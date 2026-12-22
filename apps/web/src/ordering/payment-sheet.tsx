@@ -39,7 +39,7 @@ import {
   releaseReasonWord,
 } from '@/service/payment-state-words'
 import { READ_FAILED, readAttempt } from '@/service/read-attempt'
-import { ReadFailed } from '@/service/tab-parts'
+import { FailedBlock, ReadFailed } from '@/service/tab-parts'
 import { useWho } from '@/service/who'
 import { DisputeEvidence } from './dispute-evidence'
 import { useOptionalTonightRun } from './run'
@@ -348,7 +348,8 @@ export function PaymentSheet({
   const t = useTranslations('tonight')
   const isMobile = useIsMobile()
   const tableName = useTableName()
-  // undefined while loading; null when the payment is not this venue's.
+  // undefined while loading; null when the server answered without it (not this venue's, or not for
+  // this person's role), also after it was shown.
   const [detail, setDetail] = useState<PaymentDetailView | null | undefined>(loaded)
 
   // The read never got an answer (no connection): a retry line, not a sheet that loads for ever.
@@ -367,16 +368,22 @@ export function PaymentSheet({
     if (loaded === undefined) load()
   }, [load, loaded])
 
+  // Answered and not given (#1254). A read with no answer since says that instead, with its retry.
+  const notGiven = detail === null && !failed
   const title = detail
     ? t('py_title', { table: tableName(detail.row.table, detail.row.numbered) })
     : failed
       ? t('sh_fail_t')
-      : t('loading')
+      : notGiven
+        ? t('sh_none_t')
+        : t('loading')
   const sub = detail ? t('py_number', { ref: detail.number }) : ''
   const body = detail ? (
     <Body detail={detail} frame={frame} onChanged={load} />
   ) : failed ? (
     <ReadFailed onRetry={load} />
+  ) : notGiven ? (
+    <FailedBlock text={t('sh_none')} />
   ) : null
   const close = (
     <Button type="button" variant="outline" className="h-12" onClick={onClose}>

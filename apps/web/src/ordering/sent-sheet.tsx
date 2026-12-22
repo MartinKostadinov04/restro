@@ -26,12 +26,13 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import { useIsMobile } from '@/hooks/use-mobile'
+import { cn } from '@/lib/utils'
 import { sentOrderDetailAction } from '@/server/tonight/night-actions'
 import type { Frame, SentDetailView } from '@/server/tonight/night-view'
 
 import { useMoney } from '@/service/money'
 import { READ_FAILED, readAttempt } from '@/service/read-attempt'
-import { CLOSE_44, ReadFailed } from '@/service/tab-parts'
+import { CLOSE_44, FailedBlock, ReadFailed } from '@/service/tab-parts'
 import { useWho } from '@/service/who'
 import { SentOrderAnswers } from './sent-order-answers'
 import { useReasonWord, useStateWord } from './sent-row'
@@ -163,7 +164,8 @@ export function SentOrderSheet({
   const t = useTranslations('tonight')
   const isMobile = useIsMobile()
   const tableName = useTableName()
-  // undefined while loading; null when the order is not this venue's.
+  // undefined while loading; null when the server answered without it (not this venue's, or not for
+  // this person's role), also after it was shown.
   const [detail, setDetail] = useState<SentDetailView | null | undefined>(undefined)
 
   // The read never got an answer (no connection): a retry line, not a sheet that loads for ever.
@@ -184,11 +186,16 @@ export function SentOrderSheet({
     load()
     onChanged()
   }
+  // Answered and not given (#1254). A read with no answer since says that instead, with its retry.
+  const notGiven = detail === null && !failed
   const title = detail
     ? t('sh_ref', { ref: detail.row.reference })
     : failed
       ? t('sh_fail_t')
-      : t('loading')
+      : notGiven
+        ? t('sh_none_t')
+        : t('loading')
+  const titleClass = cn('[overflow-wrap:anywhere]', notGiven ? '' : 'font-mono')
   const sub = detail
     ? t('sh_table', {
         table: tableName(detail.row.table, detail.row.numbered),
@@ -199,6 +206,8 @@ export function SentOrderSheet({
     <Body detail={detail} frame={frame} onAnswered={onAnswered} />
   ) : failed ? (
     <ReadFailed onRetry={load} />
+  ) : notGiven ? (
+    <FailedBlock text={t('sh_none')} />
   ) : null
   const close = (
     <Button type="button" variant="outline" className="h-12" onClick={onClose}>
@@ -210,7 +219,7 @@ export function SentOrderSheet({
     <Drawer open onOpenChange={(open) => !open && onClose()}>
       <DrawerContent data-testid="sent-sheet" aria-busy={detail === undefined}>
         <DrawerHeader>
-          <DrawerTitle className="font-mono [overflow-wrap:anywhere]">{title}</DrawerTitle>
+          <DrawerTitle className={titleClass}>{title}</DrawerTitle>
           <DrawerDescription>{sub}</DrawerDescription>
         </DrawerHeader>
         {body}
@@ -221,7 +230,7 @@ export function SentOrderSheet({
     <Sheet open onOpenChange={(open) => !open && onClose()}>
       <SheetContent data-testid="sent-sheet" aria-busy={detail === undefined} className={CLOSE_44}>
         <SheetHeader className="pr-14">
-          <SheetTitle className="font-mono [overflow-wrap:anywhere]">{title}</SheetTitle>
+          <SheetTitle className={titleClass}>{title}</SheetTitle>
           <SheetDescription>{sub}</SheetDescription>
         </SheetHeader>
         {body}
