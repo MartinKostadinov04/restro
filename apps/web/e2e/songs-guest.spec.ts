@@ -767,7 +767,15 @@ test('a free ask refused because the song went paid-live shows the paid form in 
 
   // Another guest's paid request for the same song goes live now, after this screen was read.
   runScript('./scripts/e2e/songs-guest.ts', 'pay-live', 'Midnight Drive')
+  const answered = page.waitForResponse(
+    (response) =>
+      response.url().includes('/api/songs/ask') && response.request().method() === 'POST',
+    { timeout: ROUND_TRIP },
+  )
   await decide.getByRole('button', { name: words.decide.sendFree, exact: true }).click()
+
+  // The venue's own answer first, so a failure below says whether the ask was refused at all.
+  expect(await (await answered).json()).toMatchObject({ ok: false, refusal: 'free_not_allowed' })
 
   // First half: the refusal's own line.
   await expect(
