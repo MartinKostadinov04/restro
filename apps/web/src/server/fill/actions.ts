@@ -18,6 +18,7 @@ import {
 import { z } from 'zod'
 
 import { FILL_LIMITS, type FillList, FillRowSchema } from '@/fill/rows'
+import { getAssetStore } from '../assets'
 import { getPool } from '../db'
 import { logError } from '../log'
 import { authPersonNames } from '../publish/load'
@@ -35,6 +36,7 @@ import {
   fillListOf,
   previewRows,
   readFillMenu,
+  withPictures,
 } from './service'
 
 const Scope = z.strictObject({ venueId: idSchema('vn'), menuId: idSchema('nd') })
@@ -130,13 +132,16 @@ async function withMenu<T extends { readonly ok: true }>(
   }
 }
 
-/** The list of the open menu: every item once, with what it has now. */
+/** The list of the open menu: every item once, with what it has now and its picture's address. */
 export async function loadFillListAction(
   input: unknown,
 ): Promise<{ readonly ok: true; readonly list: FillList } | Refused> {
   const parsed = Scope.safeParse(input)
   if (!parsed.success) return { ok: false, error: 'invalid' }
-  return withMenu(parsed.data, (menu) => ({ ok: true, list: fillListOf(menu) }))
+  return withMenu(parsed.data, async (menu, { scope }) => ({
+    ok: true,
+    list: await withPictures(scope, menu, fillListOf(menu), getAssetStore),
+  }))
 }
 
 /** What up to 100 rows of a list given back would change, in their order. Nothing is written. */

@@ -29,6 +29,7 @@ describe.skipIf(!hasDatabase)(
     let nightUser: string
     let managerUser: string
     let waiterUser: string
+    let logUser: string
     let staffMemberId: string
     let day: string
     let yesterday: string
@@ -152,6 +153,8 @@ describe.skipIf(!hasDatabase)(
       await world.addStaff(['night.view_full', 'log.view', 'money.follow_up'], managerUser)
       waiterUser = await world.addUser('member')
       await world.addStaff(['alerts.answer'], waiterUser)
+      logUser = await world.addUser('member')
+      await world.addStaff(['log.view'], logUser)
 
       const first = await readSentOrders(world.app, input(user(nightUser)))
       if (!first.ok) throw new Error(`refused: ${first.code}`)
@@ -348,6 +351,30 @@ describe.skipIf(!hasDatabase)(
         })
         if (!missing.ok) throw new Error(missing.code)
         expect(missing.detail).toBeNull()
+      })
+
+      it('opens an earlier day’s order by id only to whoever reads that day (#1243)', async () => {
+        const read = (userId: string, name: string) =>
+          readSentOrderDetail(world.app, {
+            ...input(user(userId)),
+            sentOrderId: ids[name] as string,
+          })
+        // The waiter reads tonight's, and the earlier day's no more by id than in the list.
+        expect(await read(waiterUser, 'added')).toMatchObject({
+          ok: true,
+          detail: { order: { reference: 'K1A' } },
+        })
+        expect(await read(waiterUser, 'old')).toEqual({ ok: false, code: 'permission_denied' })
+        // `night.view`, `night.view_full`, and `log.view`: the Log opens the orders of its day.
+        for (const userId of [nightUser, managerUser, logUser])
+          expect(await read(userId, 'old')).toMatchObject({
+            ok: true,
+            detail: { order: { reference: 'OLD' } },
+          })
+        // The Log's right opens the sheet of a line and not the earlier day's list.
+        expect(
+          await readSentOrders(world.app, { ...input(user(logUser)), day: yesterday }),
+        ).toEqual({ ok: false, code: 'permission_denied' })
       })
 
       it('says which lines the POS has off sale, and keeps that apart from our own mark (rule 5)', async () => {
