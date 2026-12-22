@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// The note for a request he joined (#784; D72, D105, D166). What is proved, in both languages: a paid
+// The note for a request they joined (#784; D72, D105, D166). What is proved, in both languages: a paid
 // join's note is drawn while the card step is open and gone for every ending; a free join draws its
 // own note while waiting or with the DJ and none once played or ended; it is never drawn above a row
 // that says nothing was taken; and no string says who asked first.
@@ -141,7 +141,6 @@ describe.each(LANGUAGES)('the joined note, in %s', (_name, locale) => {
   ] as const)('is gone once %s', (_ending, over) => {
     draw(locale, paid(over))
     expect(notes()).not.toContain(mine.joined)
-    expect(notes()).not.toContain(mine.joinedFree)
   })
 
   it('is never drawn beside a row that says nothing was taken', () => {
@@ -152,15 +151,13 @@ describe.each(LANGUAGES)('the joined note, in %s', (_name, locale) => {
     expect(notes()).not.toContain(mine.joined)
   })
 
-  it.each([['waiting'], ['with_dj']])('a free join draws its own note while %s', (status) => {
+  it.each([['waiting'], ['with_dj']])('a free join draws its note while %s', (status) => {
     draw(locale, free({ status }))
-    expect(notes()).toContain(mine.joinedFree)
-    expect(notes()).not.toContain(mine.joined)
+    expect(notes()).toContain(mine.joined)
   })
 
   it.each([['played'], ['withdrawn'], ['not_played']])('a free join is gone once %s', (status) => {
     draw(locale, free({ status, withdrawn: status === 'withdrawn' }))
-    expect(notes()).not.toContain(mine.joinedFree)
     expect(notes()).not.toContain(mine.joined)
   })
 
@@ -178,6 +175,21 @@ describe.each(LANGUAGES)('the joined note, in %s', (_name, locale) => {
 
   it('never says who asked first', () => {
     expect(mine.joined).not.toMatch(/somebody else|друг вече/i)
-    expect(mine.joinedFree).not.toMatch(/somebody else|друг вече/i)
+  })
+})
+
+// The two lines that explain a join carry no price (D162, D197, D199, D200, #1013): the price is on
+// the form and on the button, and "the same price" is untrue where the first asker asked free or the
+// venue has re-priced since. A price word, a digit or a currency in either would bring that back.
+describe.each(LANGUAGES)('the join lines name no price, in %s (#1013)', (_name, locale) => {
+  const { decide, mine } = stringsFor(locale).songs
+  const PRICE_TALK = /price|цена|цени|\d|€|\$|£|EUR|BGN|лв/i
+
+  it.each([
+    ['the same-song line on the form', decide.sameSong],
+    ['the joined note above the row', mine.joined],
+  ])('%s', (_line, text) => {
+    expect(text.length).toBeGreaterThan(0)
+    expect(text).not.toMatch(PRICE_TALK)
   })
 })

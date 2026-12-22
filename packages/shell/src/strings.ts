@@ -637,9 +637,12 @@ export interface SongStrings {
     /** The send button where the request is free (D196): no amount on it, because there is none. */
     readonly sendFree: string
     readonly sending: string
+    /**
+     * The same-song line, on a paid form and a free one alike. **It names no price** (D162, D197,
+     * D199, #1013): the first asker may have asked free, and the venue may have re-priced since, so
+     * "at the same price" is untrue in either case; the price is on the form and on the button.
+     */
     readonly sameSong: string
-    /** The same-song line where the request is free (D196): joining costs nothing either. */
-    readonly sameSongFree: string
     /**
      * The guest's choice where the venue lets them ask free although it has a price (D162, #992).
      * The words are Menu design's, 12-07. Each hint is tied to its own radio. The two labels are
@@ -803,8 +806,8 @@ export interface SongStrings {
     readonly releasingNotInTime: (minutes: number) => string
     readonly greetingReleasingNotInTime: (minutes: number) => string
     readonly releasing: string
+    /** The note above a request the guest joined (#784). Like `sameSong`, it names no price. */
     readonly joined: string
-    readonly joinedFree: string
   }
   /**
    * Tonight's queue as the whole room reads it, and the one button that asks for a request too
@@ -1657,8 +1660,7 @@ const EN: Strings = {
       send: (price) => `Request for ${price}`,
       sendFree: 'Send request',
       sending: 'Sending…',
-      sameSong: 'If someone already asked for this song, you join their request at the same price.',
-      sameSongFree: 'If this song was already asked for, you join that request.',
+      sameSong: 'If this song was already asked for, you join that request.',
       kindLegend: 'How would you like to ask?',
       kindPaid: (price) => `Pay ${price}`,
       kindPaidHint: 'It goes ahead of every free request.',
@@ -1743,8 +1745,7 @@ const EN: Strings = {
       greetingReleasingNotInTime: (minutes) =>
         `It was not read out within ${minutes} minutes, so we are releasing the money. It was only held, never taken.`,
       releasing: 'The money was only held, never taken, and it is being released.',
-      joined: 'This song was already asked for, so you joined that request at the same price.',
-      joinedFree: 'This song was already asked for, so you joined that request.',
+      joined: 'This song was already asked for, so you joined that request.',
     },
     queue: {
       title: 'Tonight’s queue',
@@ -2422,9 +2423,7 @@ const BG: Strings = {
       send: (price) => `Заяви за ${price}`,
       sendFree: 'Изпрати заявката',
       sending: 'Изпращане…',
-      sameSong:
-        'Ако някой вече е заявил тази песен, се присъединявате към неговата заявка на същата цена.',
-      sameSongFree: 'Ако тази песен вече е заявена, се присъединявате към тази заявка.',
+      sameSong: 'Ако тази песен вече е заявена, се присъединявате към тази заявка.',
       kindLegend: 'Как искате да я заявите?',
       kindPaid: (price) => `Плати ${price}`,
       kindPaidHint: 'Минава пред всички безплатни заявки.',
@@ -2509,8 +2508,7 @@ const BG: Strings = {
       greetingReleasingNotInTime: (minutes) =>
         `Не беше прочетен в рамките на ${minutes} минути, затова освобождаваме сумата. Беше само запазена, не е взета.`,
       releasing: 'Сумата беше само запазена, не е взета, и сега се освобождава.',
-      joined: 'Тази песен вече е заявена, затова се присъединихте към тази заявка на същата цена.',
-      joinedFree: 'Тази песен вече е заявена, затова се присъединихте към тази заявка.',
+      joined: 'Тази песен вече е заявена, затова се присъединихте към тази заявка.',
     },
     queue: {
       title: 'Опашката тази вечер',
