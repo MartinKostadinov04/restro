@@ -51,9 +51,6 @@ describe('a row whose code is on the menu', () => {
     for (const row of [
       { code, name: 'Вино', section: 'чаши', price: '4,00\u00a0€' },
       { code, name: 'Вино', section: 'Чаши' },
-      { code, name: 'Вино', price: '4,00 €' },
-      // Nothing beside the name says it is another item.
-      { code, name: 'Вино' },
       // Only this item is called that.
       { code, name: 'Wine', section: 'Бутилки', price: '30,00 €' },
     ]) {
@@ -65,6 +62,9 @@ describe('a row whose code is on the menu', () => {
       { code, name: 'Вино', section: 'Чаши', price: '30,00 €' },
       // The word for "in no section": it is in one.
       { code, name: 'Вино', section: 'Несортирани' },
+      // They fit another „Вино“ as well.
+      { code, name: 'Вино', price: '4,00 €' },
+      { code, name: 'Вино' },
     ]) {
       expect(matchRow(row, menu), JSON.stringify(row)).toEqual(suggested(code, 'namesake'))
     }
@@ -72,6 +72,12 @@ describe('a row whose code is on the menu', () => {
       kind: 'matched',
       itemId: 'nd_loose',
     })
+  })
+
+  it('is only a suggestion when nothing in the row tells two items apart', () => {
+    const twins = ['nd_one', 'nd_two'].map((id) => item(id, ['Вода'], ['Чаши'], '2,00 €'))
+    const row = { code: 'nd_one', name: 'Вода', section: 'Чаши', price: '2,00 €' }
+    expect(matchRow(row, twins)).toEqual(suggested('nd_one', 'namesake'))
   })
 
   it('is only a suggestion when the name is another: one column was sorted alone in Excel', () => {

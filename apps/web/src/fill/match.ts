@@ -1,6 +1,6 @@
 // Which item a row of the list is about (D208; spec "Matching a row to an item"). Pure. The code
 // decides, and the name beside it must agree: sorting one column alone in Excel moves every code
-// onto a wrong row. Where two items share the name, the section and the price must agree too.
+// onto a wrong row. Where two items share the name, the section and the price must leave only this one.
 // Anything less is a suggestion a person ticks, or is left out; never a near
 // match, never a new item.
 import type { FillRow } from './rows'
@@ -22,7 +22,7 @@ export type FillMatch =
   | {
       readonly kind: 'suggested'
       readonly itemId: string
-      /** `namesake`: the section or the price beside the code is not the item's, and another has its name. */
+      /** `namesake`: another item has its name, and the section and the price do not leave only this one. */
       readonly reason: 'no_known_code' | 'name_differs' | 'namesake'
     }
   | { readonly kind: 'left_out'; readonly reason: 'no_name' | 'no_match' | 'several_matches' }
@@ -55,7 +55,10 @@ export function matchRow(row: FillRow, items: readonly FillCandidate[]): FillMat
       reason,
     })
     if (name !== '' && !namesakes.includes(coded)) return suggest('name_differs')
-    if (namesakes.length > 1 && !fits(coded)) return suggest('namesake')
+    if (namesakes.length > 1) {
+      const [only, ...others] = namesakes.filter(fits)
+      if (only !== coded || others.length > 0) return suggest('namesake')
+    }
     return { kind: 'matched', itemId: coded.id }
   }
 

@@ -19,7 +19,7 @@ describe('a portion in the list', () => {
   })
 
   it('is refused when a point or a comma may stand for thousands', () => {
-    for (const unit of ['g', 'гр', 'ml', 'мл', 'pcs', 'бр']) {
+    for (const unit of ['g', 'гр', 'ml', 'мл', 'cl', 'сл', 'pcs', 'бр']) {
       expect(parsePortion(`1,000 ${unit}`), unit).toBeNull()
       expect(parsePortion(`1.500 ${unit}`), unit).toBeNull()
       expect(parsePortion(`1,50 ${unit}`), unit).toMatchObject({ value: 1.5 })
@@ -59,7 +59,7 @@ describe('a portion in the list', () => {
         (value, unit) => {
           const text = portionText({ value, unit })
           // Refused on purpose: see the thousands above.
-          fc.pre(!(/\.\d{3} /.test(text) && ['g', 'ml', 'pcs'].includes(unit)))
+          fc.pre(!(/\.\d{3} /.test(text) && ['g', 'ml', 'cl', 'pcs'].includes(unit)))
           expect(parsePortion(text)).toEqual({ value, unit })
         },
       ),

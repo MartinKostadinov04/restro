@@ -22,7 +22,7 @@ const UNITS: ReadonlyMap<string, MeasurementUnit> = new Map([
 ])
 
 /** Units nobody writes with thousandths: there `1,000` means a thousand, not one. */
-const WHOLE_UNITS: ReadonlySet<MeasurementUnit> = new Set(['g', 'ml', 'pcs'])
+const WHOLE_UNITS: ReadonlySet<MeasurementUnit> = new Set(['g', 'ml', 'cl', 'pcs'])
 
 /** The portion as the list prints it: `0.5 l`. */
 export function portionText(portion: Portion): string {
