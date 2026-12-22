@@ -246,7 +246,8 @@ export function FillPage(props: FillPageProps) {
       const day = serviceDate(new Date(), props.timeZone, props.serviceDayEndsAt)
       link.download = fillFileName(props.venueSlug, day, format)
       link.click()
-      URL.revokeObjectURL(link.href)
+      // After the click has taken the address.
+      setTimeout(() => URL.revokeObjectURL(link.href), 0)
     } catch {
       setDownloadFailed(true)
     }

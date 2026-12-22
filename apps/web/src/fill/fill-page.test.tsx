@@ -190,6 +190,25 @@ describe('step 1', () => {
     expect(await screen.findByTestId('fill-rows')).toBeTruthy()
   })
 
+  it("gives the menu as a file named after the venue's day", async () => {
+    const names: string[] = []
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      names.push(this.download)
+    })
+    URL.createObjectURL = vi.fn(() => 'blob:list')
+    URL.revokeObjectURL = vi.fn()
+    const user = userEvent.setup()
+    renderWithIntl(<FillPage {...PROPS} />)
+    await user.click(button('Download for Excel (CSV)'))
+    await user.click(button('Download for an AI (JSON)'))
+    await waitFor(() => expect(names).toHaveLength(2))
+    expect(names[0]).toMatch(/^restro-menu-club-\d{4}-\d{2}-\d{2}\.csv$/)
+    expect(names[1]).toMatch(/\.json$/)
+    click.mockRestore()
+  })
+
   it('says when a download of the menu fails', async () => {
     actions.loadFillListAction.mockResolvedValueOnce({ ok: false, error: 'failed' })
     const user = userEvent.setup()
