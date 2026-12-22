@@ -220,7 +220,7 @@ export async function organizationViewerFor(person: VenuePerson): Promise<Organi
     reachesEveryVenue(person),
   ])
   if (device !== null || everyVenue) {
-    return { sharedDevice: device !== null, everyVenue, staffOnlyAt: [] }
+    return { sharedDevice: device !== null, everyVenue, serviceOnlyAt: [] }
   }
   const roles = await Promise.all(
     (await listVenues(person.tenantId)).map((venue) => venueRoleOf(person, venue.id, false)),
@@ -234,11 +234,13 @@ export async function organizationViewerFor(person: VenuePerson): Promise<Organi
  */
 export function organizationViewerOf(
   everyVenue: boolean,
-  atVenues: readonly Pick<VenueViewer, 'venueRole' | 'staffOnly'>[],
+  atVenues: readonly Pick<VenueViewer, 'venueRole' | 'staffOnly' | 'songsOnly'>[],
 ): OrganizationViewer {
   return {
     sharedDevice: false,
     everyVenue,
-    staffOnlyAt: atVenues.filter((role) => role.venueRole).map((role) => role.staffOnly),
+    serviceOnlyAt: atVenues
+      .filter((role) => role.venueRole)
+      .map((role) => role.staffOnly || role.songsOnly),
   }
 }

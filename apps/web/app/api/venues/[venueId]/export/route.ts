@@ -3,10 +3,10 @@
 // §B): the sent orders, or the Log, of a range of service days, each one CSV in the end-of-night
 // CSV's format (UTF-8 with a byte-order mark so Excel opens Cyrillic; amounts through the money
 // module; our ids only, no POS id and no guest data). The tenant is the signed-in person's
-// organisation, never the request's; a venue of another organisation and a made-up id answer 404
-// alike. Only a role holding `log.view` and `night.view_full` gets a file (403 otherwise). A range
-// wider than what the venue still holds downloads what is held.
-import { CURRENCIES, type Currency, idSchema } from '@restro/core'
+// organisation, never the request's; a venue of another organisation, a made-up id and a venue
+// with Ordering off (D155) answer 404 alike. Only a role holding `log.view` and `night.view_full`
+// gets a file (403 otherwise). A range wider than what the venue still holds downloads what is held.
+import { CURRENCIES, type Currency, idSchema, readModules } from '@restro/core'
 import { nightCsv, readExportDays } from '@restro/core/service'
 import { getLocale, getTranslations } from 'next-intl/server'
 
@@ -45,7 +45,10 @@ export async function GET(
 
   try {
     const venue = await getVenue(organization.id, parsedId.data)
-    if (!venue) return new Response('Not found', { status: 404 })
+    // An off Ordering (D155, #461) is refused like a missing venue: Tonight and its files are gone.
+    if (!venue || !readModules(venue.settings).ordering) {
+      return new Response('Not found', { status: 404 })
+    }
     const actor = { kind: 'user' as const, userId: access.user.id, sessionId: access.sessionId }
     const read = await readExportDays(getPool(), {
       tenantId: organization.id,

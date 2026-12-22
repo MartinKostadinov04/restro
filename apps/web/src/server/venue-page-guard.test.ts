@@ -33,6 +33,7 @@ import {
   mayOpenVenueScreen,
   mayWatchPublisherAt,
   opensScreenAt,
+  organizationViewerOf,
   venueViewerOf,
 } from './venue-viewer'
 
@@ -749,24 +750,40 @@ describe('opensOrganizationSettings: the organisation’s Settings (D157)', () =
   const person = { sharedDevice: false, everyVenue: false }
 
   it('opens them to an owner, an admin and Restro’s team, never to a shared device', () => {
-    expect(opensOrganizationSettings({ ...person, everyVenue: true, staffOnlyAt: [] })).toBe(true)
+    expect(opensOrganizationSettings({ ...person, everyVenue: true, serviceOnlyAt: [] })).toBe(true)
     for (const everyVenue of [false, true])
       expect(
-        opensOrganizationSettings({ sharedDevice: true, everyVenue, staffOnlyAt: [] }),
+        opensOrganizationSettings({ sharedDevice: true, everyVenue, serviceOnlyAt: [] }),
         `everyVenue ${everyVenue}`,
       ).toBe(false)
   })
 
-  it('refuses a sign-in that is staff-only at every venue where it holds a role', () => {
-    expect(opensOrganizationSettings({ ...person, staffOnlyAt: [true] })).toBe(false)
-    expect(opensOrganizationSettings({ ...person, staffOnlyAt: [true, true] })).toBe(false)
-    // More than Staff's rights at one venue: a manager there, so not staff-only.
-    expect(opensOrganizationSettings({ ...person, staffOnlyAt: [true, false] })).toBe(true)
-    expect(opensOrganizationSettings({ ...person, staffOnlyAt: [false] })).toBe(true)
+  it('refuses a sign-in that only works the night at every venue where it holds a role', () => {
+    expect(opensOrganizationSettings({ ...person, serviceOnlyAt: [true] })).toBe(false)
+    expect(opensOrganizationSettings({ ...person, serviceOnlyAt: [true, true] })).toBe(false)
+    // More than that at one venue: a manager there.
+    expect(opensOrganizationSettings({ ...person, serviceOnlyAt: [true, false] })).toBe(true)
+    expect(opensOrganizationSettings({ ...person, serviceOnlyAt: [false] })).toBe(true)
   })
 
   it('refuses a member with no role at any venue', () => {
-    expect(opensOrganizationSettings({ ...person, staffOnlyAt: [] })).toBe(false)
+    expect(opensOrganizationSettings({ ...person, serviceOnlyAt: [] })).toBe(false)
+  })
+
+  // The admin frame draws the sidebar's row from the venues it read, by the same rule (#1254).
+  it('counts Staff and a DJ alike, from what each venue’s viewer says', () => {
+    const role = { venueRole: true, staffOnly: false, songsOnly: false }
+    const staff = { ...role, staffOnly: true }
+    const dj = { ...role, songsOnly: true }
+    const none = { ...role, venueRole: false }
+    const opens = (...atVenues: (typeof role)[]) =>
+      opensOrganizationSettings(organizationViewerOf(false, atVenues))
+    expect(opens(staff)).toBe(false)
+    expect(opens(dj)).toBe(false)
+    expect(opens(dj, staff, none)).toBe(false)
+    expect(opens(none)).toBe(false)
+    expect(opens(dj, role)).toBe(true)
+    expect(opensOrganizationSettings(organizationViewerOf(true, [dj]))).toBe(true)
   })
 })
 
@@ -789,6 +806,15 @@ describe('organizationSettingsGuard: every page of the organisation’s Settings
     vi.mocked(staffLandingVenue).mockResolvedValue(landing)
   }
 
+  /** What the person's role holds at each venue, where the two differ. */
+  function holdsAt(held: Readonly<Record<string, readonly Permission[]>>) {
+    vi.mocked(readVenueAccess).mockImplementation(async (_pool, { venueId }) => ({
+      ok: true,
+      permissions: held[venueId] ?? [],
+      device: false,
+    }))
+  }
+
   it.each([
     ['owner', 'open'],
     ['admin', 'open'],
@@ -809,6 +835,33 @@ describe('organizationSettingsGuard: every page of the organisation’s Settings
   it('gives a staff-only sign-in with no one venue the 404', async () => {
     atVenues(VISITORS['staff-only'], null)
     expect(await answer()).toBe('404')
+  })
+
+  // The DJ's account is the booth's (D157, D171): the sign-in, the venues and the venues' POS
+  // connections in there are not theirs, whether the venue's song requests are on or off (#1254).
+  it.each([
+    'DJ (the song queue alone), song requests off',
+    'DJ (the song queue and the pause), song requests off',
+  ] as const)(
+    'sends a DJ-only sign-in to its venue, and gives it the 404 with no one venue: %s',
+    async (name) => {
+      atVenues(VISITORS[name])
+      expect(await answer()).toBe(`redirect ${venuePath(VENUE)}`)
+      atVenues(VISITORS[name], null)
+      expect(await answer()).toBe('404')
+    },
+  )
+
+  it('refuses a sign-in that is a DJ at one venue and Staff at the other (#1254)', async () => {
+    atVenues(VISITORS['staff-only'], null)
+    holdsAt({ [VENUE]: ['songs.queue'], [OTHER_VENUE]: STAFF })
+    expect(await answer()).toBe('404')
+  })
+
+  it('opens them to a DJ at one venue who is a manager at the other (#1254)', async () => {
+    atVenues(VISITORS.manager)
+    holdsAt({ [VENUE]: ['songs.queue'], [OTHER_VENUE]: MANAGER })
+    expect(await answer()).toBe('open')
   })
 
   it('sends a shared device to its own venue, without reading a role (#467)', async () => {

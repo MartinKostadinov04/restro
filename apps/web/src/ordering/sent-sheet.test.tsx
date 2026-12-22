@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 // The sent-order sheet says which POS bill the order joined, as staff know it there (RR-56), and
 // nothing until it has joined one; and it offers the sold-out tap on each of its lines (D147,
-// #437), which only somebody who may mark sees.
-import { screen, waitFor } from '@testing-library/react'
+// #437), which only somebody who may mark sees. When the server answers without the order, it
+// says that (#1254).
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -86,6 +87,95 @@ describe('a sheet whose read never got an answer (RR-O32)', () => {
     expect(line.textContent).toContain('Check the connection')
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
     await waitFor(() => expect(screen.getByTestId('sent-bill')).toBeTruthy())
+  })
+})
+
+describe('a sheet the server answers and does not give (#1254)', () => {
+  function expectNotGiven() {
+    const sheet = screen.getByTestId('sent-sheet')
+    const title = within(sheet).getByRole('heading', { name: "This can't be opened" })
+    // The order number's font is for the number, not for words.
+    expect(title.className).not.toContain('font-mono')
+    expect(within(sheet).getByRole('alert').textContent).toBe(
+      "It's no longer here, or this account has no access to it. Ask a manager.",
+    )
+    expect(sheet.getAttribute('aria-busy')).toBe('false')
+    // Trying again would not help: Close is the way out.
+    expect(within(sheet).queryByRole('button', { name: 'Try again' })).toBeNull()
+    expect(within(sheet).queryByTestId('read-failed')).toBeNull()
+    expect(within(sheet).queryByTestId('sent-sheet-body')).toBeNull()
+  }
+
+  it.each([
+    ['the role may not open it', { ok: false }],
+    ['it is not there', { ok: true, detail: null }],
+  ])('says so, with Close and nothing to try again: %s', async (_why, given) => {
+    sentOrderDetailAction.mockResolvedValue(given)
+    const onClose = vi.fn()
+    renderWithIntl(
+      <RunProvider>
+        <SentOrderSheet frame={frame} sentOrderId="so_1" onClose={onClose} onChanged={vi.fn()} />
+      </RunProvider>,
+    )
+    // While the read is on its way the sheet is loading, and busy.
+    expect(screen.getByRole('heading', { name: 'Loading…' })).toBeTruthy()
+    expect(screen.getByTestId('sent-sheet').getAttribute('aria-busy')).toBe('true')
+    await screen.findByRole('alert')
+    expectNotGiven()
+    await userEvent.click(screen.getAllByRole('button', { name: 'Close' })[0] as HTMLElement)
+    expect(onClose).toHaveBeenCalled()
+  })
+
+  it('says so too when the order it was showing is not given again after a tap', async () => {
+    markSoldOutAction.mockResolvedValue({ ok: true, details: {} })
+    await openWithLine(false)
+    expect(screen.getByRole('heading', { name: 'Sent order K7Q' }).className).toContain('font-mono')
+    sentOrderDetailAction.mockResolvedValue({ ok: false })
+    await userEvent.click(screen.getByTestId('sold-out-mark'))
+    await screen.findByRole('alert')
+    expectNotGiven()
+    // Nothing of the order stays behind the words, its place and time included.
+    expect(screen.getByTestId('sent-sheet').textContent).not.toContain('Table 7')
+  })
+})
+
+describe('a sheet whose read broke at the server (#1254)', () => {
+  const broke = { ok: false, error: 'failed' }
+
+  it('says it could not load, not that it is gone, and is busy only while it reads', async () => {
+    sentOrderDetailAction.mockResolvedValueOnce(broke)
+    renderWithIntl(
+      <RunProvider>
+        <SentOrderSheet frame={frame} sentOrderId="so_1" onClose={vi.fn()} onChanged={vi.fn()} />
+      </RunProvider>,
+    )
+    const line = await screen.findByTestId('read-failed')
+    const sheet = screen.getByTestId('sent-sheet')
+    expect(line.textContent).toContain('Check the connection')
+    expect(within(sheet).getByRole('heading', { name: "Couldn't load this" })).toBeTruthy()
+    expect(screen.queryByText("This can't be opened")).toBeNull()
+    expect(sheet.getAttribute('aria-busy')).toBe('false')
+
+    let give: (answer: unknown) => void = () => {}
+    sentOrderDetailAction.mockReturnValueOnce(new Promise((resolve) => (give = resolve)))
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(sheet.getAttribute('aria-busy')).toBe('true')
+    give({ ok: true, detail: detail(true) })
+    await screen.findByTestId('sent-sheet-body')
+    expect(sheet.getAttribute('aria-busy')).toBe('false')
+  })
+
+  it('keeps the order it was showing', async () => {
+    markSoldOutAction.mockResolvedValue({ ok: true, details: {} })
+    await openWithLine(false)
+    sentOrderDetailAction.mockClear()
+    sentOrderDetailAction.mockResolvedValue(broke)
+    await userEvent.click(screen.getByTestId('sold-out-mark'))
+    await waitFor(() => expect(sentOrderDetailAction).toHaveBeenCalledTimes(1))
+    await act(async () => {})
+    expect(screen.getByRole('heading', { name: 'Sent order K7Q' })).toBeTruthy()
+    expect(screen.getByTestId('sent-sheet-body')).toBeTruthy()
+    expect(screen.queryByText("This can't be opened")).toBeNull()
   })
 })
 

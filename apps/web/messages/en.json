@@ -2498,6 +2498,8 @@
     "so_empty_b": "Go to Actions and tables",
     "sh_fail_t": "Couldn't load this",
     "sh_fail": "No answer yet. Check the connection and try again.",
+    "sh_none_t": "This can't be opened",
+    "sh_none": "It's no longer here, or this account has no access to it. Ask a manager.",
     "retry": "Try again",
     "so_fail": "Couldn't load the sent orders. Check the connection; the list tries again by itself.",
     "so_none": "No sent order matches \"{q}\" tonight.",

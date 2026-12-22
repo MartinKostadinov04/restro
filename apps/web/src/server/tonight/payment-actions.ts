@@ -5,7 +5,7 @@
 // its input with Zod, finds who is asking (`requireTenant`) and that the venue is theirs, then reads
 // as that signed-in account; the service read side checks the permission again. The answer to a
 // payment is `answerPaymentAction` (actions.ts), not here.
-import { idSchema } from '@restro/core'
+import { idSchema, readModules } from '@restro/core'
 import { getTranslations } from 'next-intl/server'
 import { z } from 'zod'
 
@@ -15,7 +15,7 @@ import { identifyAtSharedDevice } from '../staff/service'
 import { getVenue } from '../venues'
 import { loadNightPayments, loadPaymentDetail } from './payment-load'
 import type { PaymentDetailView, PaymentsView } from './payment-view'
-import { answer, FAILED, type ReadAnswer, scopeOf } from './read-scope'
+import { answer, REFUSED, type ReadAnswer, scopeOf } from './read-scope'
 import type { TonightResult } from './tables'
 
 const venueId = idSchema('vn')
@@ -34,10 +34,10 @@ export async function nightPaymentsAction(
   input: unknown,
 ): Promise<ReadAnswer<{ payments: PaymentsView }>> {
   const parsed = Payments.safeParse(input)
-  if (!parsed.success) return FAILED
+  if (!parsed.success) return REFUSED
   return answer('tonight_payments_failed', async () => {
     const scope = await scopeOf(parsed.data.venueId)
-    if (scope === null) return FAILED
+    if (scope === null) return REFUSED
     return loadNightPayments(scope, {
       ...(parsed.data.day === undefined ? {} : { day: parsed.data.day }),
       all: parsed.data.all,
@@ -61,7 +61,9 @@ export async function paymentEvidenceAction(
   try {
     const { organization, user, sessionId } = await requireTenant()
     const venue = await getVenue(organization.id, parsed.data.venueId)
-    if (!venue) return { ok: false, error: 'venue_missing' }
+    // An off Ordering (D155, #461) is refused like a missing venue: its screens are gone.
+    if (!venue || !readModules(venue.settings).ordering)
+      return { ok: false, error: 'venue_missing' }
     const identity = await identifyAtSharedDevice({
       tenantId: organization.id,
       venueId: venue.id,
@@ -98,10 +100,10 @@ export async function paymentDetailAction(
   input: unknown,
 ): Promise<ReadAnswer<{ detail: PaymentDetailView | null }>> {
   const parsed = Payment.safeParse(input)
-  if (!parsed.success) return FAILED
+  if (!parsed.success) return REFUSED
   return answer('tonight_payment_failed', async () => {
     const scope = await scopeOf(parsed.data.venueId)
-    if (scope === null) return FAILED
+    if (scope === null) return REFUSED
     return loadPaymentDetail(scope, parsed.data.paymentId)
   })
 }

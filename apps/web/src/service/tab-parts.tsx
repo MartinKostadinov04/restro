@@ -90,7 +90,8 @@ export function ShowEarlier({ onClick }: { onClick: () => void }) {
 
 /**
  * A list that cannot load: what to do, in place of the list. A list that polls tries again by
- * itself; a one-shot read passes `onRetry` and gets the button instead (D72: say what is true).
+ * itself; a one-shot read passes `onRetry` and gets the button instead (D72: say what is true). A
+ * sheet the server answered and did not give passes none: reading again would not help (#1254).
  */
 export function FailedBlock({ text, onRetry }: { text: string; onRetry?: () => void }) {
   const t = useTranslations('tonight')
