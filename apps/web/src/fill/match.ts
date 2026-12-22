@@ -125,7 +125,7 @@ export function itemsNamed(
   for (const word of new Set(words)) byRarest.get(word)?.forEach(check)
   byWord.get(rarest(words, byWord))?.forEach(check)
   return {
-    exact: byWhole.get(words.join('')) ?? [],
+    exact: words.length === 0 ? [] : (byWhole.get(words.join('')) ?? []),
     similar: [...found].sort((a, b) => a - b).flatMap((at) => items[at] ?? []),
   }
 }

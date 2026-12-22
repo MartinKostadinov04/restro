@@ -40,6 +40,10 @@ describe('a picture file', () => {
     expect(of(['mint.jpg', 'MINT.JPG'])).toEqual([null, null])
   })
 
+  it('waits when its name holds no letter or digit, whatever an item is called', () => {
+    expect(suggestPictures(['___.jpg'], [item('stars', '***')])).toEqual([null])
+  })
+
   it('belongs to the item of the row that names it, before any file name', () => {
     const named = [{ picture: ' Img_1.JPG ', itemId: 'tea' }]
     expect(of(['img_1.jpg', 'mint.jpg'], named)).toEqual([['tea', 'row'], null])
