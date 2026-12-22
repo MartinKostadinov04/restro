@@ -21,12 +21,12 @@ import {
   songs,
   withTenant,
 } from '@restro/db'
-import { and, asc, count, eq, inArray, isNull } from 'drizzle-orm'
+import { and, asc, count, eq, inArray, isNull, or } from 'drizzle-orm'
 
 import { type Opened, open, type Reader, type ReadInput } from '../night-read'
 import type { Permission } from '../permissions'
 import type { TonightRefusal } from '../read'
-import { MARK_UNDO_MS, queueOrder } from './rows'
+import { MARK_UNDO_MS, queueOrder, requestStands } from './rows'
 
 /** Why one of these reads was refused. */
 export type SongReadRefusal = TonightRefusal
@@ -241,23 +241,39 @@ export async function readSongQueue(
       .orderBy(asc(songs.title), asc(songRequests.id))
 
     // The songs behind the set. A greeting is never one of them: it has its own list (D203), and
-    // no place in a queue.
+    // no place in a queue. Neither is a song nobody stands behind yet (D207): the DJ reads a paid
+    // request from the moment a guest's card is confirmed.
     const behind = await tx
       .select(REQUEST_COLUMNS)
       .from(songRequests)
       .leftJoin(songs, eq(songs.id, songRequests.songId))
-      .where(and(unsettled, eq(songRequests.status, 'waiting'), eq(songRequests.kind, 'song')))
+      .where(
+        and(
+          unsettled,
+          eq(songRequests.status, 'waiting'),
+          eq(songRequests.kind, 'song'),
+          requestStands(),
+        ),
+      )
       .orderBy(...queueOrder())
       .limit(MAX_QUEUE_ROWS)
 
-    // The greetings waiting for the DJ, oldest first (D203): their own tray. A greeting is waiting
-    // from the moment it is ordered — there is no answer before it, the DJ's mark being the answer
-    // — so this is every unsettled greeting of the night.
+    // The greetings waiting for the DJ, oldest first (D203): their own tray. There is no answer
+    // before the DJ's mark, the mark being the answer, so this is every unsettled greeting of the
+    // night that stands: a free one from the moment it is ordered, a paid one from the moment the
+    // guest's card is confirmed (D207).
     const toRead = await tx
       .select(REQUEST_COLUMNS)
       .from(songRequests)
       .leftJoin(songs, eq(songs.id, songRequests.songId))
-      .where(and(unsettled, eq(songRequests.status, 'waiting'), eq(songRequests.kind, 'greeting')))
+      .where(
+        and(
+          unsettled,
+          eq(songRequests.status, 'waiting'),
+          eq(songRequests.kind, 'greeting'),
+          requestStands(),
+        ),
+      )
       .orderBy(asc(songRequests.askedAt), asc(songRequests.id))
       .limit(MAX_QUEUE_ROWS)
 
@@ -278,6 +294,8 @@ export async function readSongQueue(
             .where(and(eq(songRequests.venueId, venueId), inArray(songRequests.id, attachedIds)))
     const attachedById = new Map(attachedRows.map((row) => [row.songRequestId, row]))
 
+    // Every song the DJ is shown, and no other: a waiting one that stands, and each one they already
+    // have, whatever its money has done since (D166, D207).
     const [waitingRow] = await tx
       .select({ total: count() })
       .from(songRequests)
@@ -285,7 +303,10 @@ export async function readSongQueue(
         and(
           unsettled,
           eq(songRequests.kind, 'song'),
-          inArray(songRequests.status, ['waiting', 'with_dj']),
+          or(
+            eq(songRequests.status, 'with_dj'),
+            and(eq(songRequests.status, 'waiting'), requestStands()),
+          ),
         ),
       )
     const [playedRow] = await tx

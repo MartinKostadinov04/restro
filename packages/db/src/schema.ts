@@ -4995,7 +4995,8 @@ export const SONG_REQUEST_KINDS = ['song', 'greeting'] as const
  * - `not_played` — the DJ marked it not played; the money is released, never captured.
  * - `withdrawn` — the guest took it back while it was still waiting (D166).
  * - `refused` — the DJ refused it in one tap, with a reason from the fixed list (D167).
- * - `released` — it sat held longer than the venue's release time (D163). Never a refund.
+ * - `released` — it sat held longer than the venue's release time (D163), or no guest behind it had
+ *   asked free, held money or could still confirm a card (D207). Never a refund.
  * - `swept` — the night ended with it still held, and the end released it (row 1.13).
  */
 export const SONG_REQUEST_STATUSES = [
@@ -5399,7 +5400,8 @@ export const songSupports = restro.table(
  * record of how the night filled, never a position shown to anyone.
  *
  * A row leaves the set when its request is marked, withdrawn, refused, released or swept; the set
- * then fills itself from the queue (row 1.7: the working set fills itself, with no accept step).
+ * then fills itself from the queue (row 1.7: the working set fills itself, with no accept step). A
+ * song whose mark was undone may enter again: its one row is reopened with its new `entered_no`.
  */
 export const songAwaiting = restro.table(
   'song_awaiting',

@@ -158,7 +158,8 @@ const SETTINGS_SENTENCES: Readonly<Record<string, string>> = {
  * A song request's own states (#521), as the Log's codes. `support_withdrawn` is one guest leaving a
  * request others still hold; `withdrawn` is the last one leaving, which ends it. A release and a
  * sweep are never a refund (D163, row 1.18): nothing was taken, so the words never say "given
- * back".
+ * back". `not_confirmed` is a request nobody stood behind any more (D207): every card behind it was
+ * over with nothing taken, and no release time had run out.
  */
 export const SONG_STATUS_SENTENCES: Readonly<Record<string, string>> = {
   waiting: 'lg_sq_waiting',
@@ -168,13 +169,14 @@ export const SONG_STATUS_SENTENCES: Readonly<Record<string, string>> = {
   withdrawn: 'lg_sq_withdrawn',
   support_withdrawn: 'lg_sq_support_withdrawn',
   released: 'lg_sq_released',
+  not_confirmed: 'lg_sq_not_confirmed',
   swept: 'lg_sq_swept',
 }
 
 /**
  * A greeting order's own states (D203), as the Log's codes: a greeting is sent, read out or not,
- * put back by an undone mark, taken back by the guest, let go when its time runs out, or let go at
- * the night's end. Each line holds for a greeting the venue gave away as well as a paid one,
+ * put back by an undone mark, taken back by the guest, let go when its time runs out, let go because
+ * no payment went through (D207), or let go at the night's end. Each line holds for a greeting the venue gave away as well as a paid one,
  * nothing having been taken either way. A song's lines are never shown for one: the Log reads the
  * kind off the request.
  */
@@ -183,6 +185,7 @@ export const SONG_GREETING_STATUS_SENTENCES: Readonly<Record<string, string>> = 
   played: 'lg_sq_greet_read',
   not_played: 'lg_sq_greet_not_read',
   released: 'lg_sq_greet_released',
+  not_confirmed: 'lg_sq_greet_not_confirmed',
   swept: 'lg_sq_greet_swept',
   withdrawn: 'lg_sq_greet_withdrawn',
 }

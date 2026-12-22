@@ -21,6 +21,10 @@
 // refused greeting is simply ordered again, which the guest does from their own side: there is no
 // revision loop and no DJ typing to a stranger.
 //
+// **Only a request that stands can be marked** (D207): one no guest has asked for free or confirmed a
+// card on is on no screen of the DJ's, so a mark on it is a stale tap and finds nothing. A song
+// already in the set keeps both marks whatever its money has done since (D166).
+//
 // So nothing here reads words at all. There is no answer that is a state and no money, no greeting
 // state on a request or on a backing, and no mark of one kind standing in for another's.
 
@@ -29,6 +33,7 @@ import { eq, sql } from 'drizzle-orm'
 
 import type { ServiceTx } from '../definition'
 import { accepted, type ServiceResult } from '../results'
+import { moveToPaidOnItsHold } from './money'
 import {
   fillAwaitingSet,
   leaveAwaitingSet,
@@ -40,6 +45,8 @@ import {
   refuse,
   restateStandingMoney,
   type SongReason,
+  type SongRequest,
+  standsNow,
 } from './rows'
 
 /** The DJ names one request, and nothing else: he is looking at its card. */
@@ -50,6 +57,14 @@ export interface MarkSongRequest {
 /** "Didn't play", with the reason he tapped from D167's short list. */
 export interface MarkNotPlayedRequest extends MarkSongRequest {
   readonly reason: SongReason
+}
+
+/**
+ * Whether an open request is the DJ's to mark (D207): one they already have, or one waiting that
+ * stands. A waiting request nobody has paid for yet is not there to be marked, played or not.
+ */
+async function isDjsToMark(stx: ServiceTx, request: SongRequest): Promise<boolean> {
+  return request.status !== 'waiting' || (await standsNow(stx, request.id))
 }
 
 /**
@@ -70,7 +85,8 @@ export async function markSongPlayed(
   if (request.settledAt !== null) return refuse('request_settled')
   // Nothing a guest typed reaches the room before the DJ has seen it (D167's condition), and this
   // mark **is** that seeing on a greeting: the DJ has the words in front of them and taps to say
-  // they read them out (D203). So there is nothing to check here beyond the row's own state.
+  // they read them out (D203). What is checked is the row's own state, and that it is the DJ's.
+  if (!(await isDjsToMark(stx, request))) return refuse('request_missing')
   const settings = await lockSongSettingsOrCreate(stx)
 
   await stx.tx
@@ -114,6 +130,7 @@ export async function markSongNotPlayed(
     return accepted(null, { details: { songRequestId: request.id, status: 'not_played' } })
   }
   if (request.settledAt !== null) return refuse('request_settled')
+  if (!(await isDjsToMark(stx, request))) return refuse('request_missing')
   const settings = await lockSongSettingsOrCreate(stx)
 
   await stx.tx
@@ -170,7 +187,7 @@ export async function undoSongMark(
   }
   const settings = await lockSongSettingsOrCreate(stx)
 
-  await stx.tx
+  const [waiting] = await stx.tx
     .update(songRequests)
     .set({
       status: 'waiting',
@@ -183,12 +200,18 @@ export async function undoSongMark(
       updatedAt: sql`now()`,
     })
     .where(eq(songRequests.id, request.id))
+    .returning()
+  if (waiting === undefined) return refuse('request_missing')
+  // A card confirmed while the song was marked could not move it (`moveToPaidOnItsHold`), so a free
+  // song with a guest's hold on it moves to the paid block here, before its money is restated and
+  // before the set is filled in the order that block decides.
+  const moved = await moveToPaidOnItsHold(stx, waiting)
   await stx.log({
     kind: 'song_request.status',
     songRequestId: request.id,
     fromState: 'played',
     toState: 'waiting',
-    details: { undone: true },
+    details: { undone: true, ...(moved === null ? {} : { moved: true }) },
   })
   // The ask-based time above is the floor; a song waiting again with money standing on it counts
   // from the newest of that money instead (D199), which is the one place that rule is written, so
@@ -196,9 +219,12 @@ export async function undoSongMark(
   // above has already put it back to waiting. Ordinarily it only moves the time: a hold still
   // stands through the undo window (`songPaymentStep` answers `wait`). Where the money had gone
   // before the mark, a song a later guest had paid for goes back to the free block as it would have
-  // the moment that money went, and the fill below takes it back to the DJ all the same.
-  await restateStandingMoney(stx, { ...request, status: 'waiting', settledAt: null }, settings)
-  // The set takes it back at once, which is what the DJ expects to see after a mis-tap.
+  // the moment that money went, and the fill below takes it back to the DJ all the same — while one
+  // nobody stands behind any more ends here (D207), because out of the DJ's set nothing keeps it.
+  const { ended } = await restateStandingMoney(stx, moved ?? waiting, settings)
+  // The set takes back a song that stands at once, which is what the DJ expects after a mis-tap.
   await fillAwaitingSet(stx, night, settings)
-  return accepted(null, { details: { songRequestId: request.id, status: 'waiting' } })
+  return accepted(null, {
+    details: { songRequestId: request.id, status: ended ? 'released' : 'waiting' },
+  })
 }

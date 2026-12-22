@@ -119,7 +119,55 @@ describe.skipIf(!hasDatabase)("the venue's song queue file (q/<venue id>.json)",
     return id
   }
 
-  /** A guest's paid ask: the hash of his own session is the only thing of him that is stored. */
+  /**
+   * The guest's card confirmed, as the payment job writes it down: a paid song is in the file from
+   * this moment and not from the ask (D207). No provider is called; the reading is written by hand.
+   */
+  async function confirmCard(songRequestId: string) {
+    const worker: ServiceContext = {
+      tenantId,
+      venueId,
+      origin: 'worker',
+      actor: { kind: 'system' },
+      jobId: `payment-${randomUUID()}`,
+    }
+    const [payment] = await query<{ id: string; currency: string }>(
+      'select id, currency from restro.payments where song_request_id = $1',
+      [songRequestId],
+    )
+    const ref = `sim_${newId('pa').slice(3)}`
+    await apply(
+      {
+        type: 'songs.hold_created',
+        paymentId: payment?.id,
+        providerPaymentRef: ref,
+        formValues: { clientSecret: 'sim-secret' },
+      } as unknown as ServiceCommand,
+      worker,
+    )
+    await apply(
+      {
+        type: 'songs.hold_checked',
+        paymentId: payment?.id,
+        reading: {
+          ref,
+          status: 'held',
+          needsGuestAction: false,
+          currency: payment?.currency,
+          amountMinor: PRICE_MINOR,
+          heldMinor: PRICE_MINOR,
+          capturedMinor: 0,
+          captureBefore: null,
+          threeDs: null,
+          authorisationCode: null,
+          cardKey: null,
+        },
+      } as unknown as ServiceCommand,
+      worker,
+    )
+  }
+
+  /** A guest's paid ask, its card confirmed: the hash of their session is all that is stored of them. */
   async function ask(title: string, artist: string, guestName?: string) {
     const songId = await addSong(title, artist)
     const sessionHash = randomUUID().replaceAll('-', '').padEnd(64, '0')
@@ -136,6 +184,7 @@ describe.skipIf(!hasDatabase)("the venue's song queue file (q/<venue id>.json)",
     )
     const songRequestId = (result as { details: Record<string, unknown> }).details
       .songRequestId as string
+    await confirmCard(songRequestId)
     return { songRequestId, sessionHash, songId, providerRef: `ref-${songId}` }
   }
 

@@ -231,6 +231,7 @@ describe.skipIf(!hasDatabase)('joining a song the DJ already has (as the restro_
   /** This guest's hold, taken to the card form's step and then read back by the worker as held. */
   async function held(songRequestId: string, who: string) {
     const payment = await paymentOf(songRequestId, who)
+    if (payment.state === 'held') return payment
     const ref = `sim_${randomUUID().replaceAll('-', '')}`
     await world.owner.query(
       `update restro.payments set state = 'awaiting_guest', provider_payment_ref = $2 where id = $1`,
@@ -269,18 +270,21 @@ describe.skipIf(!hasDatabase)('joining a song the DJ already has (as the restro_
     )
   }
 
-  /** The DJ's set and the queue, emptied: every test below starts from a night with nothing open. */
+  /**
+   * The DJ's set and the queue, emptied: every test below starts from a night with nothing open. By
+   * hand and not by the DJ's marks, which reach nothing a guest has not paid for yet (D207).
+   */
   async function clearNight() {
-    const open = await rows(
-      'select id from restro.song_requests where venue_id = $1 and settled_at is null order by id',
+    await world.owner.query(
+      'update restro.song_awaiting set left_at = now() where venue_id = $1 and left_at is null',
       [world.venueId],
     )
-    for (const row of open) {
-      await accepted(
-        { type: 'songs.mark_not_played', songRequestId: row.id as string, reason: 'not_my_set' },
-        person(djId),
-      )
-    }
+    await world.owner.query(
+      `update restro.song_requests
+          set status = 'swept', reason = 'night_ended', settled_at = now(), release_by = null
+        where venue_id = $1 and settled_at is null`,
+      [world.venueId],
+    )
   }
 
   /** How many requests the DJ holds right now. */
@@ -294,8 +298,8 @@ describe.skipIf(!hasDatabase)('joining a song the DJ already has (as the restro_
 
   /**
    * A song the DJ already has: the night is emptied, the set is as wide as a venue may set it, so
-   * the ask is promoted the moment it is made — by the queue filling itself and no test's hand
-   * (D164). The status is asserted, so nothing below can pass against a song that is still waiting.
+   * the ask is promoted the moment it is made — or, asked as paid, the moment its card is confirmed
+   * (D207) — by the queue filling itself and no test's hand (D164). The status is asserted, so nothing below can pass against a song that is still waiting.
    */
   async function withDj(who: string, free: boolean) {
     await clearNight()
@@ -303,6 +307,7 @@ describe.skipIf(!hasDatabase)('joining a song the DJ already has (as the restro_
     const songId = await freshSong()
     const details = await tapAccepted(who, songId, free ? { free: true } : {})
     const id = details.songRequestId as string
+    if (!free) await held(id, who)
     expect(await requestRow(id)).toMatchObject({ status: 'with_dj' })
     return { id, songId }
   }
@@ -754,6 +759,7 @@ describe.skipIf(!hasDatabase)('joining a song the DJ already has (as the restro_
     const { id, songId } = await withDj('pavel', true)
     await tapAccepted('rosen', songId)
     const greeting = await orderedGreeting('rosen', id)
+    await held(greeting.id, 'rosen')
 
     const read = await readSongQueue(world.app, {
       tenantId: world.tenantId,
@@ -812,6 +818,7 @@ describe.skipIf(!hasDatabase)('joining a song the DJ already has (as the restro_
     const { id, songId } = await withDj('zdravka', true)
     await tapAccepted('yordan', songId)
     const greeting = await orderedGreeting('yordan', id)
+    await held(greeting.id, 'yordan')
     await accepted({ type: 'songs.mark_played', songRequestId: greeting.id }, person(djId))
 
     const log = await rows(
@@ -837,6 +844,7 @@ describe.skipIf(!hasDatabase)('joining a song the DJ already has (as the restro_
     const { id, songId } = await withDj('ani', true)
     await tapAccepted('bogdan', songId)
     const greeting = await orderedGreeting('bogdan', id)
+    await held(greeting.id, 'bogdan')
     await accepted({ type: 'songs.mark_played', songRequestId: greeting.id }, person(djId))
 
     // The same tap again finds it done and says so, as a song's own mark does.
@@ -1148,6 +1156,7 @@ describe.skipIf(!hasDatabase)('joining a song the DJ already has (as the restro_
     const askers = await orderedGreeting('rada', id, 'For Rada')
     await tapAccepted('simeon', songId)
     const joiners = await orderedGreeting('simeon', id, 'For Simeon')
+    await held(joiners.id, 'simeon')
 
     // Each reads their own greeting, as its own row naming the song, and not the other's.
     expect(await mineRow(askers.id, 'rada')).toMatchObject({

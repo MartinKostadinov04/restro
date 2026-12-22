@@ -15,8 +15,8 @@
 // Everything here locks, reads and refuses; nothing writes, except the two rows a venue must have
 // before anything else can happen (`lockSongSettingsOrCreate`, `lockSongNightOrCreate`), which only
 // the settings and door commands call, the awaiting-play fill, which is a write of its own, and
-// `restateStandingMoney`, which is the one answer to "the money behind this song moved" and is
-// shared by the three commands that can move it (D199).
+// `restateStandingMoney`, which is the one answer to "the money behind this request moved" and is
+// shared by the four commands that can move it (D199, D207).
 //
 // Nothing here calls a POS or a payment provider (rule 7, D127): a command decides and writes, and
 // the provider call is a worker job outside the transaction, asked for with `stx.owePaymentStep`.
@@ -34,7 +34,7 @@ import {
   songSupports,
   songs,
 } from '@restro/db'
-import { and, asc, desc, eq, inArray, isNull, lte, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNotNull, isNull, lte, sql } from 'drizzle-orm'
 
 import type { ServiceTx } from '../definition'
 import { refused, type ServiceResult } from '../results'
@@ -648,6 +648,32 @@ function standingSupportRows() {
 }
 
 /**
+ * Whether a request **stands** (D207): at least one guest behind it asked free, or has a hold that
+ * stands. It is `standingSupportRows` and nothing else, so what stands in the queue's order, in the
+ * counts and in what the DJ is shown can never be three different answers. Derived on every read
+ * and stored nowhere.
+ *
+ * This is the one condition that keeps a request nobody has paid for yet from the DJ, from the
+ * published file and from every guest's place: a paid request is the DJ's business from the moment
+ * a guest's card is confirmed, never from the tap. For a `where` alone: a request the DJ already
+ * has stays theirs whatever its money does (D166), so callers ask this of a `waiting` one only.
+ */
+export function requestStands() {
+  return sql`exists (select 1 ${standingSupportRows()})`
+}
+
+/** `requestStands` asked of one request, for a command that already holds it. */
+export async function standsNow(stx: ServiceTx, requestId: string): Promise<boolean> {
+  const [row] = await stx.tx
+    .select({ id: songRequests.id })
+    .from(songRequests)
+    .where(
+      and(eq(songRequests.id, requestId), eq(songRequests.venueId, stx.venueId), requestStands()),
+    )
+  return row !== undefined
+}
+
+/**
  * The money standing behind a request, in minor units (D193, #946): the sum of the standing
  * payments' `amount_minor` (rule 8, never a float), and 0 for a request with none, which is every
  * free one. `supporters`, the number every screen shows, is not changed: it still counts every
@@ -681,7 +707,8 @@ function realSupporters() {
  * The **first** payment, which breaks a tie in the paid block (Martin, 12-09). For an ordinary paid
  * request it is the ask itself, so nothing else about D193's order moves; for a song moved to the
  * paid block it is the paying guest's join, which is the point — the first asker's hours-old time
- * is not what that song's money arrived at.
+ * is not what that song's money arrived at. The song moves when that guest's card is confirmed
+ * (D207), and its place is still counted from their tap.
  *
  * It needs no new column: the time is on the payment rows the order already reads, through the one
  * filter `standingSupportRows` writes.
@@ -695,6 +722,27 @@ function firstStandingPaymentAt() {
   // The column's own decoder, because a bare expression is handed back as the driver's text: with
   // it, this moment is read exactly as `asked_at` beside it is, and the two can be compared.
   return sql`(select ${picked} ${standingSupportRows()})`.mapWith(payments.createdAt)
+}
+
+/**
+ * The payment `firstStandingPaymentAt` reads the time of, for one request: the earliest that stands
+ * behind it, or null where none does. For a command that already holds the request's night, which is
+ * what keeps the answer true until it commits: every write of a song payment's state takes that
+ * night first, so the payment itself is read here and not locked.
+ */
+export async function firstStandingPaymentOf(
+  stx: ServiceTx,
+  requestId: string,
+): Promise<string | null> {
+  const first = sql`select ${payments.id} ${standingSupportRows()}
+     and ${payments.id} is not null
+   order by ${payments.createdAt}, ${payments.id}
+   limit 1`
+  const [row] = await stx.tx
+    .select({ id: sql<string | null>`(${first})` })
+    .from(songRequests)
+    .where(and(eq(songRequests.id, requestId), eq(songRequests.venueId, stx.venueId)))
+  return row?.id ?? null
 }
 
 /**
@@ -767,9 +815,10 @@ function newestCommittedPaymentAt() {
  * 4. the earliest time the request has to its name — in the free block its ask, and in the paid
  *    block its **first standing payment** (D199, Martin 12-09). The two are the same moment for a
  *    request asked for as paid, so this is D193's own key under another name there; for a song a
- *    later guest paid for, it is that guest's join rather than the first asker's hours-old ask. A
- *    paid request whose holds have all gone falls back on its ask, because it has no payment time
- *    left to read;
+ *    later guest paid for, it is that guest's join rather than the first asker's hours-old ask.
+ *    Every reader of this order leaves out a request that does not stand (`requestStands`, D207),
+ *    so a paid request holding no money is here only where a guest joined it free after the venue
+ *    cleared its price (D197): it has no payment time to read and falls back on its ask;
  * 5. the earliest ask, which breaks what is left: two paid requests whose first payments came in at
  *    the same moment. Within one block key 4 is already the ask or newer, so this never reorders
  *    the free block.
@@ -896,13 +945,113 @@ export async function restateReleaseWindow(
     .where(eq(songRequests.id, request.id))
 }
 
+/** What one guest's row behind a request says about its money, for `endedByItsMoney`. */
+interface SupportMoney {
+  readonly isFree: boolean
+  readonly state: string | null
+  readonly settledAt: Date | null
+  readonly reason: string | null
+}
+
 /**
- * What a request still waiting is after the money behind it has moved (D199): its release time
- * recounted, and its kind put back where a song another guest paid for now holds nothing. The three
- * commands that change what stands behind a waiting song call it — a guest taking their ask back
- * (`ask.ts`), a hold let go and a hold reaching `held` (`money.ts`) — and each already holds this
- * request's lock. A song the DJ already has keeps its kind and has its window recounted all the
- * same, because a greeting bought on it is money that arrived (D200).
+ * Whether this guest's row can no longer bring the request to the DJ: its payment is over with
+ * nothing taken, or is being let go (`cancelling`). A free row never is, and neither is a payment
+ * still on its way (`priced`, the open card form) or one that stands.
+ */
+function moneyIsOver(row: SupportMoney): boolean {
+  if (row.isFree || row.state === null) return false
+  if (row.state === 'cancelling') return true
+  return row.settledAt !== null && !isStandingState(row.state)
+}
+
+const isStandingState = (state: string): boolean =>
+  (SONG_STANDING_PAYMENT_STATES as readonly string[]).includes(state)
+
+/**
+ * Ends a waiting request that nobody stands behind any more, and says whether it did (D207).
+ *
+ * Every guest still asking for it has a payment that is over with nothing taken, so nothing is left
+ * that could ever bring it to the DJ — and a live request holds its song, so left open it would keep
+ * every other guest from asking for that song until the release window ran out. It ends as
+ * `released` with the money's own reason, the newest of them, which is what the guest's screen
+ * already reads. The Log's word for it is its own, `not_confirmed`: no release window ran out here.
+ *
+ * **Money taken on the request keeps it open, whoever's it was**, a guest who has since taken their
+ * ask back included: the Log's line says no payment went through. No path takes money on a waiting
+ * request today, so this is a promise the line can rest on rather than a case that happens.
+ *
+ * The caller holds the request's lock, and has already written the change that may have ended it.
+ */
+async function endedByItsMoney(stx: ServiceTx, request: SongRequest): Promise<boolean> {
+  const asking: readonly SupportMoney[] = await stx.tx
+    .select({
+      isFree: songSupports.isFree,
+      state: payments.state,
+      settledAt: payments.settledAt,
+      reason: payments.reason,
+    })
+    .from(songSupports)
+    .leftJoin(
+      payments,
+      and(eq(payments.tenantId, songSupports.tenantId), eq(payments.id, songSupports.paymentId)),
+    )
+    .where(
+      and(
+        eq(songSupports.venueId, stx.venueId),
+        eq(songSupports.songRequestId, request.id),
+        isNull(songSupports.withdrawnAt),
+      ),
+    )
+    .orderBy(desc(payments.updatedAt), asc(payments.id))
+  // Nobody asking at all is a request taken back, and the withdrawal writes that one itself.
+  if (asking.length === 0 || !asking.every(moneyIsOver)) return false
+  const taken = await stx.tx
+    .select({ id: payments.id })
+    .from(payments)
+    .where(
+      and(
+        eq(payments.venueId, stx.venueId),
+        eq(payments.songRequestId, request.id),
+        isNotNull(payments.settledAt),
+        inArray(payments.state, [...SONG_STANDING_PAYMENT_STATES]),
+      ),
+    )
+    .limit(1)
+  if (taken.length > 0) return false
+
+  const reason = asking[0]?.reason ?? null
+  await stx.tx
+    .update(songRequests)
+    .set({
+      status: 'released',
+      reason,
+      settledAt: sql`now()`,
+      releaseBy: null,
+      ...stx.provenance,
+      updatedAt: sql`now()`,
+    })
+    .where(eq(songRequests.id, request.id))
+  await stx.log({
+    kind: 'song_request.status',
+    songRequestId: request.id,
+    fromState: request.status,
+    toState: 'not_confirmed',
+    ...(reason === null ? {} : { reason }),
+    details: { supporters: request.supporters },
+  })
+  return true
+}
+
+/**
+ * What a request still waiting is after the money behind it has moved (D199, D207): ended where
+ * nobody stands behind it any more; otherwise its release time recounted, and its kind put back
+ * where a song another guest paid for now holds nothing. The four commands that change what stands
+ * behind a waiting request call it — a guest taking their ask back (`ask.ts`), a hold let go and a
+ * hold reaching `held` (`money.ts`), and the undo of a mark, whose money may have gone while the DJ
+ * had the song (`queue.ts`) — and each already holds this request's lock. A song the DJ already has
+ * keeps its kind and has its window recounted all the same, and is never ended here (D166, D207).
+ *
+ * Answers whether the request ended, so a caller never reports it as still waiting.
  *
  * **Back to free is deliberately narrow** (D199, Martin's "back to free"), and each of the three
  * conditions carries its own reason:
@@ -915,6 +1064,7 @@ export async function restateReleaseWindow(
  *   is reached by a withdrawal, or by a hold the provider released or failed before then.
  * - **only a moved song.** A song asked for *as* paid that loses its money is not turned free:
  *   that would invent a free request its asker never made and spend a free slot they never used.
+ *   With every card behind it gone it has ended above instead (D207).
  *
  * Demoting restores the state the song was asked in — its amount and its price row go back to a
  * free request's nothing, as the table's own check requires (`song_requests_amount`), and the
@@ -926,20 +1076,23 @@ export async function restateStandingMoney(
   stx: ServiceTx,
   request: SongRequest,
   settings: SongSettings,
-): Promise<void> {
-  if (request.settledAt !== null) return
+): Promise<{ readonly ended: boolean }> {
+  if (request.settledAt !== null) return { ended: false }
   // A song with the DJ keeps its kind, whatever its money did: nothing a later guest does may push
   // a request out of that set (D166), and the case Martin was shown was a song still waiting. Its
   // window still moves, so the one write of it is reached from here too.
   if (request.status !== 'waiting') {
     if (request.status === 'with_dj') await restateReleaseWindow(stx, request, settings)
-    return
+    return { ended: false }
   }
+  // Before "back to free": a song asked for free keeps its asker's free row, so it is never ended
+  // here while that guest still wants it, and is put back below instead.
+  if (await endedByItsMoney(stx, request)) return { ended: true }
   const money = await requestMoneyOf(stx, request.id)
   const backToFree = money.minor <= 0 && !request.isFree && (await askedFree(stx, request))
   const releaseBy = releaseAt(request, money, settings.releaseMinutes)
   const sameTime = request.releaseBy?.getTime() === releaseBy.getTime()
-  if (!backToFree && sameTime) return
+  if (!backToFree && sameTime) return { ended: false }
 
   await stx.tx
     .update(songRequests)
@@ -950,7 +1103,7 @@ export async function restateStandingMoney(
       updatedAt: sql`now()`,
     })
     .where(eq(songRequests.id, request.id))
-  if (!backToFree) return
+  if (!backToFree) return { ended: false }
   // No state word: the request is waiting before this and waiting after it, and what changed is its
   // kind. The entry names the request and a code, as every song entry does (rule 3, D111).
   await stx.log({
@@ -958,11 +1111,14 @@ export async function restateStandingMoney(
     songRequestId: request.id,
     details: { backToFree: true, free: true },
   })
+  return { ended: false }
 }
 
 /**
  * The songs still waiting below the awaiting-play set, in queue order. A greeting is never one of
- * them: it is its own order in its own tray, oldest first, and no place in a queue (D203).
+ * them: it is its own order in its own tray, oldest first, and no place in a queue (D203). Neither
+ * is a song nobody stands behind yet (`requestStands`, D207), which is what keeps an unpaid one out
+ * of the DJ's set: `fillAwaitingSet` takes its songs from here and nowhere else.
  */
 export async function waitingRequests(stx: ServiceTx, serviceDate: string): Promise<SongRequest[]> {
   return await stx.tx
@@ -974,6 +1130,7 @@ export async function waitingRequests(stx: ServiceTx, serviceDate: string): Prom
         eq(songRequests.serviceDate, serviceDate),
         eq(songRequests.status, 'waiting'),
         eq(songRequests.kind, 'song'),
+        requestStands(),
       ),
     )
     .orderBy(...queueOrder())
@@ -1005,8 +1162,14 @@ export async function leaveAwaitingSet(stx: ServiceTx, requestId: string): Promi
 /**
  * Fills the awaiting-play set from the queue until it is as big as the venue allows (decision log
  * row 1.7: the working set fills itself, with no accept step for the DJ to tap). Called at the end
- * of every command that can change either side of it — a new request, a `song_supports` row, a
- * withdrawal, a mark, a release, the sweep, a change to the set's size.
+ * of every command that can change either side of it — a new request, a `song_supports` row, a hold
+ * reaching `held` (which is when a paid song first stands, D207), a withdrawal, a mark, a release,
+ * the sweep, a change to the set's size.
+ *
+ * A song may enter twice: the DJ's undo puts a marked one back in the queue. Its one row here is
+ * then opened again with the place it entered at this time, rather than a second row written, which
+ * the table's key would refuse — and a refusal here would undo the whole command it ends, a hold
+ * just confirmed among them.
  *
  * Only songs are in it: a greeting is its own order and the DJ reads it from the greetings waiting
  * for them, never out of this set (D203). Nothing a guest typed reaches the room before the DJ has
@@ -1034,14 +1197,20 @@ export async function fillAwaitingSet(
   let enteredNo = night.awaitingEntered
   for (const request of entering) {
     enteredNo += 1
-    await stx.tx.insert(songAwaiting).values({
-      tenantId: stx.tenantId,
-      venueId: stx.venueId,
-      serviceDate: night.serviceDate,
-      songRequestId: request.id,
-      enteredNo,
-      ...stx.provenance,
-    })
+    await stx.tx
+      .insert(songAwaiting)
+      .values({
+        tenantId: stx.tenantId,
+        venueId: stx.venueId,
+        serviceDate: night.serviceDate,
+        songRequestId: request.id,
+        enteredNo,
+        ...stx.provenance,
+      })
+      .onConflictDoUpdate({
+        target: [songAwaiting.tenantId, songAwaiting.songRequestId],
+        set: { enteredNo, enteredAt: sql`now()`, leftAt: null, ...stx.provenance },
+      })
     await stx.tx
       .update(songRequests)
       .set({ status: 'with_dj', ...stx.provenance, updatedAt: sql`now()` })

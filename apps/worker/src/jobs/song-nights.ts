@@ -138,20 +138,22 @@ export async function unsweptSongNights(
 }
 
 /**
- * What a night command owes: the payment steps and emails of `queueOwedJobs`, and the room's song
- * queue file (#525) — a release and a sweep both take requests out of the queue the phones read, so
- * the file is rewritten in the command's own transaction too.
+ * What a worker's command that changes the song queue owes: the payment steps and emails of
+ * `queueOwedJobs`, and the room's song queue file (#525), rewritten in the command's own
+ * transaction. The night's release and sweep take requests out of the queue the phones read, and so
+ * does a hold let go; a hold that stands is what puts a paid song in it (D207, `songHoldKit` in
+ * ./payments.ts). The engine asks for these only of a command it accepted.
  */
-function queueNightJobs(
+export function queueSongQueueJobs(
   queue: JobQueue,
-  night: DueSongNight,
+  venue: Pick<DueSongNight, 'tenantId' | 'venueId'>,
 ): NonNullable<ServiceOptions['queueJobs']> {
   const owedJobs = queueOwedJobs(queue)
   return async (result, db, owed) => {
     await owedJobs(result, db, owed)
     const file = prepareJob(JOB_NAMES.publishSongQueue, {
-      tenantId: night.tenantId as TenantId,
-      venueId: night.venueId as VenueId,
+      tenantId: venue.tenantId as TenantId,
+      venueId: venue.venueId as VenueId,
     })
     await queue.send(JOB_NAMES.publishSongQueue, file.data, {
       singletonKey: file.singletonKey,
@@ -187,7 +189,7 @@ async function applyNight(
     },
     // The releases the command owes ride in its own transaction, so a settled request never ends up
     // with its hold left at the provider because the job was sent and the transaction rolled back.
-    queue === undefined ? {} : { queueJobs: queueNightJobs(queue, night) },
+    queue === undefined ? {} : { queueJobs: queueSongQueueJobs(queue, night) },
   )
   if (result.status !== 'accepted') return 0
   return Number(result.details[detail] ?? 0)

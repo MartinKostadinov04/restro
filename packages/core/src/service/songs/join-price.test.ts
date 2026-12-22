@@ -34,6 +34,7 @@ import { newId } from '../../ids'
 import { openServiceWorld, type ServiceWorld } from '../../testing/service-world'
 import { applyService } from '../apply-service'
 import type { ServiceContext } from '../context'
+import { confirmCard } from './test-cards'
 
 const sessionOf = (name: string) => createHash('sha256').update(`session-${name}`).digest('hex')
 const handleOf = (name: string) =>
@@ -203,7 +204,7 @@ describe.skipIf(!hasDatabase)('the price a join is charged (as the restro_app ro
     // One request parks in the awaiting set, so every request these tests make stays `waiting` —
     // the state a guest may add their ask to.
     await accepted({ type: 'songs.set_awaiting_size', awaitingSetSize: 1 }, person(ownerId))
-    await ask('parker', 'Parked')
+    await confirmCard(world, await ask('parker', 'Parked'), sessionOf('parker'))
   }, 180_000)
 
   afterAll(async () => {

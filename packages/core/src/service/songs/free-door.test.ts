@@ -32,6 +32,7 @@ import { openServiceWorld, type ServiceWorld } from '../../testing/service-world
 import { applyService } from '../apply-service'
 import type { ServiceContext } from '../context'
 import { askForSong, readGuestSongs } from './guest'
+import { confirmCard } from './test-cards'
 
 const sessionOf = (name: string) => createHash('sha256').update(`session-${name}`).digest('hex')
 const handleOf = (name: string) =>
@@ -238,6 +239,8 @@ describe.skipIf(!hasDatabase)('the free door at a priced venue (as the restro_ap
     const details = await askAccepted('ann', 'Alpha')
     expect(details).toMatchObject({ free: false })
     expect(await paymentCount(details.songRequestId as string)).toBe(1)
+    // Their card holds, so Alpha is with the DJ (D207) and every later request waits behind it.
+    await confirmCard(world, details.songRequestId as string, sessionOf('ann'))
     // And a shut door lists nothing, though a paid request is now live: the list is read only where
     // there is a choice to take away.
     expect((await guestRead('ann')).livePaid).toEqual([])

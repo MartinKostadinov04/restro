@@ -339,9 +339,11 @@ export async function withdrawSongRequest(
   // His money goes back whatever the request does next (`songPaymentStep`): a release, never a
   // refund, because nothing of it was ever taken (decision log row 1.18).
   if (support.paymentId !== null) stx.owePaymentStep(support.paymentId)
-  // Their money leaving changes what stands behind the song, so the release time is recounted and a
-  // song that only their money had moved to the paid block goes back to the free one (D199). Not
-  // where the request itself has gone: it has left the queue, and there is nothing to put back.
+  // Their ask leaving changes what stands behind the song, so the release time is recounted and a
+  // song that only their money had moved to the paid block goes back to the free one (D199) — and
+  // where every other guest's card has already gone, theirs was the last that could bring it to the
+  // DJ, so it ends here and the song can be asked for again (D207). Not where the request itself has
+  // gone: it has left the queue, and there is nothing to put back.
   if (!gone) await restateStandingMoney(stx, request, settings)
   await fillAwaitingSet(stx, night, settings)
   return accepted(null, { details: { songRequestId: request.id, supporters: left } })
@@ -403,12 +405,14 @@ async function addSupport(
   // in its place is a greeting to be read with the song, which is its own order (D203) and writes
   // no part of this row.
   const withDj = request.status === 'with_dj'
-  // **The door this guest chose decides the kind, and a paid door on a free row moves the row**
+  // **The door this guest chose decides what their own ask is, and not yet what the song is**
   // (D199, Martin 12-09: "we let them pay, and then the song moves to the paid queue"). They asked
-  // for money to be taken, so it is taken, at tonight's price (D197) — and the song stops being a
-  // free request and becomes a paid one. D196's "a join takes the kind of the request it joins"
-  // now holds in one direction only: a free join still cannot reach a paid row, because the free
-  // door is not offered on one and an ask that arrives anyway is refused above.
+  // for money to be taken, so a payment is opened at tonight's price (D197) — and the song stays the
+  // free request it was until their card is confirmed (D207), which is when `songHoldChecked`
+  // (`money.ts`) moves it to the paid block. A card form nobody finishes therefore moves nothing,
+  // and until then the free door on the song stays open to every other guest. D196's "a join takes
+  // the kind of the request it joins" holds in one direction only: a free join cannot reach a paid
+  // row, because the free door is not offered on one and an ask that arrives anyway is refused above.
   //
   // A join with no door behind it takes the row's kind, as D196 had it: the queue's "ask for it
   // too" shows no choice, so there is nothing to read off the tap. And the venue that has since
@@ -421,13 +425,6 @@ async function addSupport(
   // What this tap costs decides whether it opens a payment at all: nothing on a song the DJ has,
   // and nothing through the free door (D199, D200).
   const free = amountMinor <= 0
-  // **The move**: the kind of a request lives in this one column, and `queueOrder` splits the two
-  // blocks on it. It is the **song's** money that moves a song, so a row paying for a greeting
-  // alone moves nothing — and a song the DJ has is never moved (D164, D200). The first asker's own
-  // `song_supports` row is untouched and stays free — their amount never moves (D162 point 4,
-  // D197) — and they are never charged; what they gain is a place number, because every paid
-  // request has one and no free one does (D162).
-  const moves = amountMinor > 0 && request.isFree
   const currency = price?.currency ?? stx.venue.currency
   // A free join is a free request this guest has waiting too (D193); a paid one is never capped. A
   // backing on a song the DJ already has is neither: the cap counts free requests still **waiting**
@@ -497,15 +494,9 @@ async function addSupport(
     })
 
   const supporters = (await supportsOf(stx, request.id)).length
-  // Beside the kind, the two columns the table's own check requires of a paid request
-  // (`song_requests_amount`): what the request costs and the price row it was charged from. They
-  // are the paying guest's, because theirs is the only money on it — the first asker's own amount
-  // stays the nothing they asked at, on their own row — and no later join reads them, a join being
-  // charged tonight's price (D197).
-  const toPaid = moves && price !== null ? { isFree: false, amountMinor, priceId: price.id } : {}
   await stx.tx
     .update(songRequests)
-    .set({ supporters, ...toPaid, ...stx.provenance, updatedAt: sql`now()` })
+    .set({ supporters, ...stx.provenance, updatedAt: sql`now()` })
     .where(eq(songRequests.id, request.id))
   await stx.log({
     kind: 'song_request.supported',
@@ -516,9 +507,6 @@ async function addSupport(
       free,
       amountMinor: free ? 0 : amountMinor,
       currency,
-      // The one entry that says this song changed block (D199), free to paid being the only way it
-      // can move; `free` above is false on it, the join that moved it having paid.
-      ...(moves ? { moved: true } : {}),
       // The backing the DJ's own set took nothing for (D200).
       ...(withDj ? { withDj: true } : {}),
     },
@@ -675,7 +663,8 @@ function releaseDeadline(settings: SongSettings) {
  * tonight (D193). The asker asked for their own request and has a `song_supports` row like every
  * second guest (D166), so one count of the guest's standing `song_supports` rows covers asking and
  * asking for it too. A request already with the DJ no longer counts, a second ask taken back frees
- * its slot, and a paid request never counts.
+ * its slot, and a paid request never counts. Neither does a paid ask of theirs on a free request
+ * whose card is not confirmed yet (D207): the request is still free then, and their own ask is not.
  */
 async function freeWaitingOf(stx: ServiceTx, sessionHash: string): Promise<number> {
   const [row] = await stx.tx
@@ -693,6 +682,7 @@ async function freeWaitingOf(stx: ServiceTx, sessionHash: string): Promise<numbe
         eq(songSupports.venueId, stx.venueId),
         eq(songSupports.guestSessionHash, sessionHash),
         isNull(songSupports.withdrawnAt),
+        eq(songSupports.isFree, true),
         eq(songRequests.serviceDate, stx.serviceDate),
         eq(songRequests.isFree, true),
         eq(songRequests.status, 'waiting'),

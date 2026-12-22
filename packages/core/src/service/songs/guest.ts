@@ -54,7 +54,7 @@ import { applyService } from '../apply-service'
 import type { ServiceOptions } from '../engine'
 import { hashPaymentHandle, type QueuePayment } from '../guest'
 import type { ServiceResult } from '../results'
-import { queueOrder, songPaymentAccountOf } from './rows'
+import { queueOrder, requestStands, songPaymentAccountOf } from './rows'
 
 /** The most requests of his own one phone reads back for a night. */
 export const GUEST_SONG_REQUESTS_SHOWN = 20
@@ -612,8 +612,9 @@ export async function readGuestSongs(
       reports.map((row) => [row.subjectId, reportOf(row.details)] as const),
     )
 
-    // The waiting order, read the way the DJ's queue is (`queueOrder`), only when one of his is in
-    // it: a place is where he stands in it, and nowhere else.
+    // The waiting order, read the way the DJ's queue is (`queueOrder`), only when one of theirs is
+    // in it: a place is where they stand in it, and nowhere else. A song nobody has paid for yet is
+    // in nobody's order (`requestStands`, D207), so it has no place of its own and takes none.
     const waiting = mine.some((row) => row.status === 'waiting' && row.withdrawnAt === null)
     const order = waiting
       ? await tx
@@ -625,12 +626,14 @@ export async function readGuestSongs(
               eq(songRequests.serviceDate, night),
               eq(songRequests.kind, 'song'),
               inArray(songRequests.status, ['waiting']),
+              requestStands(),
             ),
           )
           .orderBy(...queueOrder(), asc(songRequests.id))
       : []
-    // The venue's greetings the DJ has not marked yet, oldest first (D203), read only when one of
-    // this guest's own is among them: they are told how many are ahead of theirs, and no more.
+    // The venue's greetings the DJ can read and has not marked yet, oldest first (D203, D207), read
+    // only when one of this guest's own is waiting: they are told how many are ahead of theirs, and
+    // no more, and nothing at all while their own card is not confirmed.
     const reading = mine.some(
       (row) => row.kind === 'greeting' && row.status === 'waiting' && row.withdrawnAt === null,
     )
@@ -644,6 +647,7 @@ export async function readGuestSongs(
               eq(songRequests.serviceDate, night),
               eq(songRequests.kind, 'greeting'),
               eq(songRequests.status, 'waiting'),
+              requestStands(),
             ),
           )
           .orderBy(asc(songRequests.askedAt), asc(songRequests.id))

@@ -29,6 +29,7 @@ import type { ServiceContext } from '../context'
 import { readGuestSongs } from './guest'
 import { readSongQueue } from './read'
 import { MARK_UNDO_MS, songPaymentStep } from './rows'
+import { confirmCardIfPaid } from './test-cards'
 
 /** The two halves of `songPaymentStep`'s input, read off the stored rows rather than retyped. */
 type StepRequest = Parameters<typeof songPaymentStep>[0]
@@ -94,6 +95,7 @@ describe.skipIf(!hasDatabase)('greetings (as the restro_app role)', () => {
     return read
   }
 
+  /** An ask with its card confirmed, which is when a paid one reaches the DJ (D207). */
   async function askSong(who: string, title: string): Promise<string> {
     const details = await accepted(
       {
@@ -105,7 +107,9 @@ describe.skipIf(!hasDatabase)('greetings (as the restro_app role)', () => {
       },
       guest(),
     )
-    return details.songRequestId as string
+    const id = details.songRequestId as string
+    await confirmCardIfPaid(world, id, sessionOf(who))
+    return id
   }
   const greetingOrder = (who: string, text: string, attachedToId?: string) => ({
     type: 'song_request.order_greeting',
@@ -117,7 +121,9 @@ describe.skipIf(!hasDatabase)('greetings (as the restro_app role)', () => {
   })
   async function orderGreeting(who: string, text: string, attachedToId?: string): Promise<string> {
     const details = await accepted(greetingOrder(who, text, attachedToId), guest())
-    return details.songRequestId as string
+    const id = details.songRequestId as string
+    await confirmCardIfPaid(world, id, sessionOf(who))
+    return id
   }
 
   /**

@@ -22,6 +22,9 @@
 // 6. **A hold refused over the guest's own email tells Restro's team and nobody else** (#915; D189
 //    points 1a and 8), and neither the address nor the provider's words about it - which quote the
 //    address back - reach the alert, the Log or any step. No other refusal code raises it.
+// 7. **The room's queue file follows the hold** (D207): a song joins the queue when its hold stands
+//    and leaves it when the hold ends, so both send `publish-song-queue` with their own command, and
+//    a command that was refused sends nothing.
 import { randomUUID } from 'node:crypto'
 
 import {
@@ -392,6 +395,61 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
     expect((await steps(paymentId)).filter((step) => step.startsWith('capture'))).toHaveLength(2)
   })
 
+  /** The queue-file jobs sent so far, for this venue and inside a command's own transaction. */
+  const queueFileJobs = () => {
+    const jobs = sent.filter((job) => job.name === 'publish-song-queue')
+    for (const job of jobs) {
+      expect(job.data).toEqual({ tenantId, venueId })
+      expect(job.options.db, 'sent in the transaction of the command it follows').toBeDefined()
+    }
+    return jobs.length
+  }
+
+  it("writes the room's queue file when a hold stands and when it is let go, never before (D207)", async () => {
+    const { requestId, paymentId } = await asked('Published on the hold')
+    await preparePayment(env(), target(paymentId), deps())
+    // The card form is open and nothing is held: the room's queue has not changed.
+    expect(queueFileJobs()).toBe(0)
+
+    engine.guest.pay(providerRef((await stored(paymentId))?.provider_payment_ref ?? ''))
+    await checkPayment(env(), target(paymentId), deps())
+    expect(await stored(paymentId)).toMatchObject({ state: 'held' })
+    expect(queueFileJobs()).toBe(1)
+
+    // Not played: the DJ's own command writes its own file, and the release that follows another.
+    await apply({
+      type: 'songs.mark_not_played',
+      songRequestId: requestId,
+      reason: 'not_my_set',
+    } as unknown as ServiceCommand)
+    sent.length = 0
+    await preparePayment(env(), target(paymentId), deps())
+    expect(await stored(paymentId)).toMatchObject({ state: 'released' })
+    expect(queueFileJobs()).toBe(1)
+  })
+
+  it('ends a request whose card form ran out, with nothing taken, and writes the queue file (D207)', async () => {
+    const { requestId, paymentId } = await asked('Phone put away')
+    await preparePayment(env(), target(paymentId), deps())
+    await query(
+      `update restro.payments set session_ends_at = now() - interval '1 second' where id = $1`,
+      [paymentId],
+    )
+    sent.length = 0
+    await checkPayment(env(), target(paymentId), deps())
+    expect(await stored(paymentId)).toMatchObject({
+      state: 'released',
+      reason: 'card_not_completed',
+      captured_minor: null,
+    })
+    expect(await request(requestId)).toMatchObject({
+      status: 'released',
+      reason: 'card_not_completed',
+      release_by: null,
+    })
+    expect(queueFileJobs()).toBe(1)
+  })
+
   it('waits while the DJ can still undo his mark, and queues the moment it may move (D164)', async () => {
     const { requestId, paymentId } = await held('Undo window')
     await apply({ type: 'songs.mark_played', songRequestId: requestId } as ServiceCommand)
@@ -421,10 +479,13 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
     })
 
     // The check reads it and the one road to a capture refuses: nothing is written down as right.
+    sent.length = 0
     expect(await checkPayment(env(), target(paymentId), deps())).toEqual({
       kind: 'at',
       state: 'held',
     })
+    // And a refused command changed no queue, so it sends no queue file.
+    expect(queueFileJobs()).toBe(0)
     const row = await stored(paymentId)
     expect(row).toMatchObject({ state: 'held', captured_minor: null })
     const captures = (await moneyLog(paymentId)).filter((entry) => entry.to_state === 'captured')
