@@ -18,10 +18,10 @@
 // the same on every retry, so a call that landed is never made twice. A refused or unanswered
 // capture or release is read back before anything is settled, a reading that says the money was
 // taken is recorded as taken whatever was asked, and a payment still open after its release was
-// refused or went unanswered is asked again under a new key until it is gone. Only the provider methods the table
-// payment uses are called. The platform's gate (`prepaymentsAllowed`) is read before a hold is asked
-// for: closed, the prepayment is let go, never held. This module must not import `./payments.ts`
-// (it imports this one): what it needs from there comes in as a `PrepaymentKit`.
+// refused or went unanswered is asked again under a new key until it is gone. Only the provider
+// methods the table payment uses are called. The platform's gate (`prepaymentsAllowed`) is read before
+// a hold is asked for: closed, the prepayment is let go, never held. This module must not import
+// `./payments.ts` (it imports this one): what it needs from there comes in as a `PrepaymentKit`.
 
 import {
   type Currency,

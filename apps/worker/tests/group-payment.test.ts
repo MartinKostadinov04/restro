@@ -1578,6 +1578,27 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
           }),
         }),
       )
+      const alerts = () =>
+        query<{ kind: string; audience: string }>(
+          'select kind, audience from restro.alerts where subject_id = $1',
+          [id],
+        )
+      expect(await alerts()).toEqual([])
+      // Still refused past the bound: the table's lines wait on it, so Restro's team is told, once.
+      for (let pass = 0; pass < 2; pass += 1) {
+        // As the clock would leave it, past the `updated_at` trigger.
+        await withOwnerClient(db.ownerUrl, async (client) => {
+          await client.query('begin')
+          await client.query('set local session_replication_role = replica')
+          await client.query(
+            "update restro.payments set updated_at = now() - interval '11 minutes' where id = $1",
+            [id],
+          )
+          await client.query('commit')
+        })
+        await recoverPayments({ pool, log, now: () => clock, queue }, deps())
+        expect(await alerts()).toEqual([{ kind: 'payment_stuck', audience: 'restro' }])
+      }
       expect(await run(id)).toEqual({ kind: 'at', state: 'released' })
       await nothingCharged(id, 'expired', before)
     })

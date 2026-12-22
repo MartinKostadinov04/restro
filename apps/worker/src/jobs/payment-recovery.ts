@@ -121,6 +121,11 @@ export interface RecoveryRow {
    * a prepayment's hold that still stands (#582).
    */
   readonly releaseRefused: boolean
+  /**
+   * A group payment, one card per guest (#543): a refused release of one of its cards raises no
+   * alert of its own, as a whole-bill payment's does (`payment.release_refused`).
+   */
+  readonly shared?: boolean
   /** The last check could not read its hold: released only once a read shows it (`cancel`). */
   readonly holdUnread: boolean
   /**
@@ -194,8 +199,12 @@ export function recoveryActions(row: RecoveryRow): readonly RecoveryAction[] {
   if (row.kind === 'prepayment') return prepaymentActions(row)
   if (row.kind === 'song_request') return songHoldActions(row)
   if (row.state === 'awaiting_guest') return row.idleMs >= PAYMENT_STALE_MS ? ['check'] : []
-  if (row.state === 'cancelling' && row.releaseRefused) return ['read_back_later']
-  if (row.state === 'cancelling' && row.holdUnread) {
+  // A whole-bill payment's refused release told the owners and the team at once; a group payment's
+  // told nobody, so the team hears of it past the bound, as of any other that is stuck (#1215).
+  if (row.state === 'cancelling' && row.releaseRefused && row.shared !== true) {
+    return ['read_back_later']
+  }
+  if (row.state === 'cancelling' && (row.releaseRefused || row.holdUnread)) {
     return row.changedMs >= PAYMENT_STUCK_MS ? ['read_back_later', 'stuck'] : ['read_back_later']
   }
   const waiting = (row.state === 'held' || row.state === 'queued') && row.paymentTableId === null
@@ -345,6 +354,7 @@ const paymentFields = () => ({
   changedMs: sql<string>`(extract(epoch from now() - ${payments.updatedAt}) * 1000)::text`,
   captureDue: sql<boolean>`coalesce(${payments.captureBefore} <= now(), false)`,
   capturedMinor: payments.capturedMinor,
+  shared: sql<boolean>`${payments.sharedMinor} is not null`,
   // The guest's email, kept past any payment's time (#186): erased below.
   emailKept: sql<boolean>`(${payments.receiptEmail} is not null
     and ${payments.createdAt} < now() - make_interval(secs => ${RECEIPT_EMAIL_KEPT_MS / 1000}))`,
@@ -373,6 +383,7 @@ interface PaymentRead {
   readonly capturedMinor: number | null
   readonly emailKept: boolean | null
   readonly releaseRefused: boolean | null
+  readonly shared: boolean | null
   readonly holdUnread: boolean | null
   readonly prepaymentAnswered?: boolean | null
   readonly overdueMs?: string | null
@@ -415,6 +426,7 @@ async function recoverOne(input: PhaseInput, row: PaymentRead): Promise<void> {
       captureDue: row.captureDue === true,
       capturedMinor: row.capturedMinor,
       releaseRefused: row.releaseRefused === true,
+      shared: row.shared === true,
       holdUnread: row.holdUnread === true,
       prepaymentAnswered: row.prepaymentAnswered === true,
       overdueMs: row.overdueMs == null ? null : ms(row.overdueMs),
