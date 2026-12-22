@@ -49,7 +49,7 @@ import { liveMenuOf, menuInUse } from '@/server/composer/menu'
 import { logError } from '../log'
 import { loadTillLabels, tillLabelOf } from '../till-label'
 
-import { type LayerView, layerMap, layerView } from './layers'
+import { type LayerView, layerMap, layerView, loadedValues, masterValue } from './layers'
 import {
   fieldAccess,
   type Plan,
@@ -256,36 +256,8 @@ function buildField(state: ItemState, itemId: string, definition: FieldDefinitio
     canRevert: access.kind === 'edit' && override !== undefined,
     canKeep: access.kind === 'edit' && override !== undefined && till !== undefined && stale,
     tillValue: till?.value ?? null,
-    loaded: loadedValues(state, itemId, definition.key),
+    loaded: loadedValues(state.doc, itemId, definition.key),
   }
-}
-
-/** The value of the field's `master` row in `layer`; null when there is none or it was rejected. */
-function masterValue(
-  state: ItemState,
-  itemId: string,
-  fieldKey: string,
-  layer: keyof SheetLoadedValues,
-): unknown | null {
-  return (
-    state.doc.values.find(
-      (row) =>
-        row.nodeId === itemId &&
-        row.fieldKey === fieldKey &&
-        row.layer === layer &&
-        row.scope === 'master' &&
-        row.valid,
-    )?.value ?? null
-  )
-}
-
-/**
- * The field's `master` rows of our two layers, the slots a save writes (`opsFor`), and of the
- * till, an override's basis, as the sheet loads them: what a save is compared with (#829, #1165).
- */
-function loadedValues(state: ItemState, itemId: string, fieldKey: string): SheetLoadedValues {
-  const stored = (layer: keyof SheetLoadedValues) => masterValue(state, itemId, fieldKey, layer)
-  return { manual: stored('manual'), override: stored('override'), till: stored('till') }
 }
 
 function buildTranslations(
@@ -589,7 +561,7 @@ export async function saveField(
     !sameFieldValue(
       found.definition,
       input.loaded.till,
-      masterValue(found.state, scope.itemId, found.definition.key, 'till'),
+      masterValue(found.state.doc, scope.itemId, found.definition.key, 'till'),
     )
   ) {
     return failed('stale_value')
