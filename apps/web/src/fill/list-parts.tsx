@@ -13,22 +13,25 @@ import type { FillRowTag } from './draft'
 /** How many of a long group are shown before "Show all". */
 export const SHOWN = 20
 
-/** Who chose: Restro, the person, or nobody yet. */
-export function ChoiceTag({ id, tag }: { id: string; tag: FillRowTag }) {
+/**
+ * Who chose: Restro, the person, or nobody yet. An unknown row waits for an item; an unknown column
+ * is simply not used, so it does not ask for attention.
+ */
+export function ChoiceTag({ id, tag, of }: { id: string; tag: FillRowTag; of: 'column' | 'row' }) {
   const t = useTranslations('fill')
   return (
     <p
       id={id}
       className={cn(
         'mt-1 text-xs',
-        tag === 'unsure' || tag === 'unknown'
+        tag === 'unsure' || (tag === 'unknown' && of === 'row')
           ? 'font-semibold text-warning'
           : tag === 'chosen'
             ? 'text-success'
             : 'text-muted-foreground',
       )}
     >
-      {t(tag)}
+      {t(tag === 'unknown' && of === 'row' ? 'unknownRow' : tag)}
     </p>
   )
 }

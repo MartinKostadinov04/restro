@@ -2,6 +2,7 @@
 
 // Undoing an upload (D208): its button, and what the server's answers say came back.
 import { useTranslations } from 'next-intl'
+import { useEffect, useRef } from 'react'
 
 import { Button } from '@/components/ui/button'
 
@@ -24,11 +25,17 @@ export function Undo({
 }) {
   const t = useTranslations('fill')
   const status = state?.status
+  const over = status === 'done' || status === 'already'
+  const said = useRef<HTMLParagraphElement>(null)
+  // The button goes when there is nothing left to undo: the focus it had goes to what was done.
+  useEffect(() => {
+    if (over && document.activeElement === document.body) said.current?.focus()
+  }, [over])
   const names = [...(state?.left.values() ?? [])].filter((name) => name !== undefined)
 
   return (
-    <div className="space-y-2" data-testid="fill-undo">
-      {status === 'done' || status === 'already' ? null : (
+    <div className="flex flex-col items-start gap-2" data-testid="fill-undo">
+      {over ? null : (
         <Button
           type="button"
           variant="outline"
@@ -40,7 +47,7 @@ export function Undo({
           {t('undo')}
         </Button>
       )}
-      <p role="status" className="text-sm empty:hidden">
+      <p ref={said} role="status" tabIndex={-1} className="text-sm empty:hidden">
         {status === 'running'
           ? t('undoing', { done: Math.min(state?.handled ?? 0, total), total })
           : status === 'done'

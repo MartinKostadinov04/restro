@@ -52,10 +52,13 @@ export async function venueScreenMetadata(
 export async function VenueScreenFrame({
   context,
   screen,
+  menu,
   children,
 }: {
   context: VenuePageContext
   screen: VenueScreen
+  /** The menu the address names, for a page under the Studio: its breadcrumb leads back to it. */
+  menu?: string
   /** The screen itself, in its own Suspense with its skeleton. */
   children: ReactNode
 }) {
@@ -103,7 +106,7 @@ export async function VenueScreenFrame({
     screen === 'studio-fill'
       ? [
           { label: venue.name, href: venuePath(venue.id) },
-          { label: await screenNameOf('studio'), href: venuePath(venue.id, 'studio') },
+          { label: await screenNameOf('studio'), href: venuePath(venue.id, 'studio', { menu }) },
         ]
       : []
 

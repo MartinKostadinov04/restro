@@ -65,7 +65,9 @@ export function ItemPicker({
   function show(next: boolean) {
     setOpen(next)
     setQuery('')
-    setActive(0)
+    // It opens on the item chosen now, so Enter alone changes nothing.
+    const at = items.findIndex((item) => item.code === value)
+    setActive(at < 0 ? 0 : at + (allowNone ? 1 : 0))
   }
   function take(at: number) {
     const option = options[at]
@@ -102,7 +104,11 @@ export function ItemPicker({
           <ChevronsUpDownIcon aria-hidden className="opacity-50" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-[min(20rem,calc(100vw-2rem))] p-2">
+      <PopoverContent
+        align="start"
+        className="w-[min(20rem,calc(100vw-2rem))] p-2"
+        onOpenAutoFocus={() => move(active)}
+      >
         <Input
           role="combobox"
           aria-expanded="true"

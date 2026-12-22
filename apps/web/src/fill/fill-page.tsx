@@ -491,29 +491,31 @@ export function FillPage(props: FillPageProps) {
                     })
                   : t('barChosen', { count: ticked.length })}
             </p>
-            <Button
-              type="button"
-              variant="outline"
-              disabled={saving?.status === 'saving'}
-              onClick={cancel}
-            >
-              {t('cancel')}
-            </Button>
-            {step === 2 ? (
-              <Button type="button" onClick={() => go(3)}>
-                {t('chooseItems')}
-              </Button>
-            ) : (
+            <div className="flex gap-2">
               <Button
                 type="button"
-                disabled={!saving && ticked.length === 0}
-                // While it saves the button keeps the focus and does nothing.
-                aria-disabled={saving?.status === 'saving' || undefined}
-                onClick={saving?.status === 'saving' ? undefined : save}
+                variant="outline"
+                disabled={saving?.status === 'saving'}
+                onClick={cancel}
               >
-                {t('save')}
+                {t('cancel')}
               </Button>
-            )}
+              {step === 2 ? (
+                <Button type="button" onClick={() => go(3)}>
+                  {t('chooseItems')}
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  disabled={!saving && ticked.length === 0}
+                  // While it saves the button keeps the focus and does nothing.
+                  aria-disabled={saving?.status === 'saving' || undefined}
+                  onClick={saving?.status === 'saving' ? undefined : save}
+                >
+                  {t('save')}
+                </Button>
+              )}
+            </div>
           </div>
         </>
       )}

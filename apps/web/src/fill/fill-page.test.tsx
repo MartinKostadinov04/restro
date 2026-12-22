@@ -248,6 +248,22 @@ describe('step 2', () => {
     await waitFor(() => expect(button(/^Houseplant.*Soup/)).toBeTruthy())
   })
 
+  it('opens on the item chosen now, so Enter alone changes nothing', async () => {
+    const user = await open()
+    await user.click(button(/^Cake/))
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(document.activeElement).toBe(button(/^Cake.*Cake/)))
+    expect(bar().getByText(/^To choose: 1/)).toBeTruthy()
+  })
+
+  it('asks about a row it did not recognise, and not about a column', async () => {
+    await open()
+    const tag = (group: string) =>
+      within(screen.getByTestId(group)).getByText("Restro didn't recognise it")
+    expect(tag('fill-rows').className).toContain('text-warning')
+    expect(tag('fill-columns').className).not.toContain('text-warning')
+  })
+
   it('says what a column means, and the example takes its language', async () => {
     const user = await open()
     await choose(user, /About it/, 'Description, Bulgarian')
@@ -364,7 +380,8 @@ describe('step 3', () => {
     expect(screen.getByRole('link', { name: 'Back to the Studio' })).toBeTruthy()
 
     await user.click(button('Undo'))
-    expect(await screen.findByText('1 item is back as it was.')).toBeTruthy()
+    const undone = await screen.findByText('1 item is back as it was.')
+    expect(document.activeElement).toBe(undone)
     expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull()
   })
 

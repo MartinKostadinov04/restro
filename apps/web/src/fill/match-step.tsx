@@ -173,6 +173,7 @@ export function MatchStep({
                 </Select>
                 <ChoiceTag
                   id={`${id}-tag`}
+                  of="column"
                   tag={
                     chosen
                       ? 'chosen'
@@ -223,7 +224,7 @@ export function MatchStep({
                       onRow(view.index, itemId)
                     }}
                   />
-                  <ChoiceTag id={`${id}-tag`} tag={view.tag} />
+                  <ChoiceTag id={`${id}-tag`} of="row" tag={view.tag} />
                 </Line>
               )
             })}

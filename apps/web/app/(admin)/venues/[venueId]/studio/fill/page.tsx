@@ -32,8 +32,10 @@ export default async function FillFromFilePage({
   const own = await readFillPage({ ...scope, menuId: current.id }, venue)
   if (own === null) notFound()
 
+  const menu = query.menu ? current.id : undefined
+
   return (
-    <VenueScreenFrame context={context} screen="studio-fill">
+    <VenueScreenFrame context={context} screen="studio-fill" menu={menu}>
       <FillPage
         key={current.id}
         venueId={venue.id}
@@ -41,7 +43,7 @@ export default async function FillFromFilePage({
         venueSlug={venue.slug}
         timeZone={venue.timezone}
         serviceDayEndsAt={venue.serviceDayEndsAt}
-        studioHref={venuePath(venue.id, 'studio', { menu: query.menu ? current.id : undefined })}
+        studioHref={venuePath(venue.id, 'studio', { menu })}
         {...own}
       />
     </VenueScreenFrame>

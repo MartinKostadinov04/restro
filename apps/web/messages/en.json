@@ -4375,6 +4375,7 @@
     "chosen": "Chosen by you",
     "unsure": "Restro isn't sure. Please choose.",
     "unknown": "Restro didn't recognise it",
+    "unknownRow": "Restro didn't recognise it",
     "choose": "Choose…",
     "notUsed": "Not used",
     "search": "Search the menu",
