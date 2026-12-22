@@ -14,6 +14,7 @@ export function Result({
   summary,
   nameOf,
   total,
+  heldBack,
   undo,
   studioHref,
   onUndo,
@@ -23,6 +24,8 @@ export function Result({
   nameOf: (itemId: string) => string
   /** How many items the upload has. */
   total: number
+  /** The items left out before sending, their picture not being ready. */
+  heldBack: readonly string[]
   undo: UndoState | undefined
   studioHref: string
   onUndo: () => void
@@ -36,6 +39,7 @@ export function Result({
     ['changedSince', summary.changed],
     ['itemGone', summary.gone],
     ['itemRefused', summary.refused],
+    ['leftForPicture', [...heldBack, ...summary.notReady]],
   ] as const
 
   return (

@@ -4,6 +4,7 @@ import type { FillAnswer } from '@/server/fill/plan'
 
 import {
   chooseColumn,
+  choosePicture,
   chooseRow,
   draftOf,
   exampleOf,
@@ -13,6 +14,7 @@ import {
   isTicked,
   orderedColumns,
   orderedRows,
+  pictureViews,
   rowViews,
   rowWaits,
   sentRows,
@@ -172,6 +174,77 @@ describe('the rows', () => {
     expect(Object.keys(sent?.cells ?? {})).toEqual(['description.en_US'])
     expect(sent?.cells['description.en_US']).toHaveLength(5001)
     expect(sent?.replace).toBe(true)
+  })
+})
+
+describe('the pictures', () => {
+  const file = (name: string) => ({ name })
+  const viewsFor = (names: string[], draft = draftWith(['Lemonade', '1 l'])) =>
+    pictureViews(names.map(file), draft.candidates, viewsOf(draft), draft.pictureChoices)
+
+  it('get the item their name says, and swap when an item that has one is chosen', () => {
+    const draft = draftWith(['Lemonade', '1 l'])
+    const views = viewsFor(['soup.png', 'cake.png', 'IMG_1.png'], draft)
+    expect(views.map(({ itemId, tag }) => [itemId, tag])).toEqual([
+      ['nd_b', 'suggested'],
+      ['nd_c', 'suggested'],
+      [null, 'unsure'],
+    ])
+    const chosen = choosePicture(draft, views, 0, 'nd_c')
+    expect(chosen.swapped).toBe(true)
+    expect([...chosen.draft.pictureChoices]).toEqual([
+      [0, 'nd_c'],
+      [1, 'nd_b'],
+    ])
+    // Cake's picture gets nothing back from a file that had no item: it waits.
+    const taken = choosePicture(draft, views, 2, 'nd_b')
+    expect([...taken.draft.pictureChoices]).toEqual([
+      [2, 'nd_b'],
+      [0, 'ask'],
+    ])
+  })
+
+  it('both wait when two files have one name', () => {
+    expect(viewsFor(['soup.png', 'SOUP.PNG']).map((view) => view.tag)).toEqual(['unsure', 'unsure'])
+  })
+
+  it('go to the item of the row that names them, and follow that row', () => {
+    const draft = draftOf('list.csv', table(['Name', 'Photo'], ['Lemonade', 'DSC_001.PNG']), LIST)
+    const [first] = viewsFor(['dsc_001.png'], draft)
+    expect(first).toMatchObject({ itemId: 'nd_a', tag: 'suggested' })
+    const moved = chooseRow(draft, viewsOf(draft), 0, 'nd_b').draft
+    expect(viewsFor(['dsc_001.png'], moved)[0]).toMatchObject({ itemId: 'nd_b' })
+  })
+
+  it('send the file an item gets, on its row or alone, and no alt of another file', () => {
+    const rows: FillRowView[] = [
+      {
+        index: 0,
+        cells: { picture: 'a.png', 'alt.en_US': 'A', 'description.en_US': 'Text' },
+        itemId: 'nd_a',
+        tag: 'suggested',
+        similar: false,
+      },
+    ]
+    const picture = (name: string, itemId: string | null) => ({
+      index: 0,
+      name,
+      itemId,
+      tag: 'chosen' as const,
+      similar: false,
+    })
+    expect(sentRows(rows, [picture('A.png', 'nd_a'), picture('b.png', 'nd_b')])).toEqual([
+      {
+        itemId: 'nd_a',
+        cells: { picture: 'A.png', 'alt.en_US': 'A', 'description.en_US': 'Text' },
+        replace: true,
+      },
+      { itemId: 'nd_b', cells: { picture: 'b.png' }, replace: true },
+    ])
+    expect(sentRows(rows, [picture('c.png', 'nd_a')])[0]?.cells).toEqual({
+      picture: 'c.png',
+      'description.en_US': 'Text',
+    })
   })
 })
 

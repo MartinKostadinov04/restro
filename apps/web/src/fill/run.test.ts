@@ -82,6 +82,7 @@ describe('Save', () => {
       changed: ['nd_2'],
       gone: ['nd_3'],
       refused: ['nd_4'],
+      notReady: [],
       closed: true,
     })
   })

@@ -17,7 +17,15 @@ export const SHOWN = 20
  * Who chose: Restro, the person, or nobody yet. An unknown row waits for an item; an unknown column
  * is simply not used, so it does not ask for attention.
  */
-export function ChoiceTag({ id, tag, of }: { id: string; tag: FillRowTag; of: 'column' | 'row' }) {
+export function ChoiceTag({
+  id,
+  tag,
+  of,
+}: {
+  id: string
+  tag: FillRowTag
+  of: 'column' | 'row' | 'picture'
+}) {
   const t = useTranslations('fill')
   return (
     <p

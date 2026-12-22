@@ -4347,12 +4347,12 @@
   "fill": {
     "button": "Fill in from a file",
     "title": "Fill in from a file",
-    "intro": "Add descriptions, translations and portions to many items at once. Names, prices and sections stay as they are.",
+    "intro": "Add descriptions, translations, portions and pictures to many items at once. Names, prices and sections stay as they are.",
     "stepFiles": "1. Files",
     "stepMatch": "2. What is what",
     "stepChoose": "3. Which items",
-    "drop": "Drop the list here",
-    "dropHint": "An Excel file with your own headings, or a list from Restro. Excel (.xlsx), CSV or JSON, up to 5 MB.",
+    "drop": "Drop the list and the pictures here",
+    "dropHint": "An Excel file with your own headings, a list from Restro, or only pictures. List: Excel (.xlsx), CSV or JSON, up to 5 MB. Pictures: JPEG, PNG or WebP, up to 10 MB each.",
     "chooseFiles": "Choose files",
     "otherList": "Use another list",
     "downloadTitle": "No list yet? Start from your menu.",
@@ -4386,7 +4386,9 @@
       "section": "Section (tells items apart)",
       "price": "Price (tells items apart)",
       "description": "Description, {language}",
-      "portion": "Portion"
+      "portion": "Portion",
+      "picture": "Picture file",
+      "alt": "Alternative text, {language}"
     },
     "swapped": "The two swapped places.",
     "showAll": "Show all {count}",
@@ -4446,7 +4448,24 @@
       "section": "Section",
       "name": "Name",
       "price": "Price",
-      "guide": "Fill in the empty values for each item. Keep code, section, name and price as they are. Leave a value empty when you are not sure. Write a portion as a number and a unit: g, kg, ml, cl, l or pcs. Do not add items or fields."
-    }
+      "guide": "Fill in the empty values for each item. Keep code, section, name and price as they are. Leave a value empty when you are not sure. Write a portion as a number and a unit: g, kg, ml, cl, l or pcs. Do not add items or fields. picture is the name of a picture file. alt describes the picture for a person who can't see it.",
+      "picture_now": "Has a picture",
+      "yes": "yes",
+      "no": "no"
+    },
+    "picturesTitle": "The pictures",
+    "picturesHint": "If you choose an item that already has one of these pictures, the two swap places.",
+    "picture": "Picture",
+    "uploaded": "Pictures uploaded: {done} of {total}",
+    "tooManyPictures": "The most is 500 pictures at a time. Add the rest with a second list.",
+    "pictureMissing": "The picture {file} isn't here. Add it in step 1.",
+    "altAlone": "This item has no picture of yours, so its alternative text is left out. Add a picture too.",
+    "altTooLong": "The alternative text is too long, so it is left out. The most is {max} characters.",
+    "pictureFailed": "{file}: {reason}",
+    "ready": "Pictures ready: {ready} of {total}",
+    "readyHint": "The save finishes when every picture is ready. Until then the menu stays as it was.",
+    "notReady": "These pictures aren't ready: {files}.",
+    "saveWithout": "Save without these items",
+    "leftForPicture": "{item} was left out because its picture wasn't ready."
   }
 }

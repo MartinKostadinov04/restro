@@ -1,13 +1,17 @@
 'use client'
 
-// Step 1, "Files" (D208): the list comes in by a drop or a file chooser, or the person first takes
-// the list of the menu as it is.
+// Step 1, "Files" (D208): the list and the pictures come in by a drop or a file chooser, more
+// pictures later too, or the person first takes the list of the menu as it is.
 import { DownloadIcon, UploadIcon } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 import { useRef, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
+import { IMAGE_ACCEPT } from '@/composer/item-sheet-upload'
 import { cn } from '@/lib/utils'
+
+const LISTS = '.xlsx,.xlsm,.csv,.json'
+const ACCEPT = `${LISTS},${IMAGE_ACCEPT}`
 
 /** What the page says instead of going on with a file. */
 export type FillFileError = 'noHeadings' | 'tooBig' | 'unreadable' | 'checkFailed'
@@ -17,7 +21,7 @@ export function FilesStep({
   reading,
   error,
   downloadFailed,
-  onFile,
+  onFiles,
   onRetry,
   onDownload,
 }: {
@@ -26,7 +30,7 @@ export function FilesStep({
   reading: boolean
   error: FillFileError | null
   downloadFailed: boolean
-  onFile: (file: File) => void
+  onFiles: (files: File[]) => void
   onRetry: () => void
   onDownload: (format: 'csv' | 'json') => void
 }) {
@@ -34,11 +38,14 @@ export function FilesStep({
   const input = useRef<HTMLInputElement>(null)
   const [over, setOver] = useState(false)
 
-  const choose = () => input.current?.click()
-  // A second file waits until the first is read; of several dropped, the first is taken.
+  const choose = (accept = ACCEPT) => {
+    if (!input.current) return
+    input.current.accept = accept
+    input.current.click()
+  }
+  // A second drop waits until the first is read.
   const take = (files: FileList | null) => {
-    const file = files?.[0]
-    if (file && !reading) onFile(file)
+    if (files && files.length > 0 && !reading) onFiles([...files])
   }
 
   return (
@@ -66,7 +73,8 @@ export function FilesStep({
         <input
           ref={input}
           type="file"
-          accept=".xlsx,.xlsm,.csv,.json"
+          accept={ACCEPT}
+          multiple
           className="hidden"
           data-testid="fill-input"
           onChange={(event) => {
@@ -80,16 +88,26 @@ export function FilesStep({
           <>
             <h2 className="text-base font-semibold">{t('drop')}</h2>
             <p className="text-sm text-muted-foreground">{t('dropHint')}</p>
-            <Button type="button" onClick={choose} disabled={reading}>
+            <Button type="button" onClick={() => choose()} disabled={reading}>
               {t('chooseFiles')}
             </Button>
           </>
         ) : (
           <>
             <p className="text-base font-semibold">{fileName}</p>
-            <Button type="button" variant="outline" onClick={choose} disabled={reading}>
-              {t('otherList')}
-            </Button>
+            <div className="flex flex-wrap justify-center gap-2">
+              <Button type="button" variant="outline" onClick={() => choose()} disabled={reading}>
+                {t('chooseFiles')}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => choose(LISTS)}
+                disabled={reading}
+              >
+                {t('otherList')}
+              </Button>
+            </div>
           </>
         )}
       </div>
