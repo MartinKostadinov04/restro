@@ -145,6 +145,9 @@ export const BOOKING_CSS = `
   cursor: pointer;
   touch-action: manipulation;
 }
+.bk-answer .bk-send {
+  margin-top: 16px;
+}
 .bk-send:active:not(:disabled) {
   transform: scale(0.97);
 }

@@ -207,6 +207,7 @@ export function EditorialMarketBooking(props: EditorialMarketBookingProps) {
           <FormSlot
             slot={binding.payForm}
             label={words.prepayment.hold(booking.prepayment.amount)}
+            buttonClass="bk-send"
             locale={booking.locale}
             failedText={words.prepayment.formFailed}
           />

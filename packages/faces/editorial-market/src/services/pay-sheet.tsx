@@ -73,15 +73,25 @@ import { StatePanel } from './parts'
 import { useServicesRequired } from './provider'
 import { TipRow } from './tip-row'
 
-/** Puts the page's card form into the slot; the face loads no provider library. */
+/** The class of the form's button on the menu page, where SERVICES_CSS draws it. */
+export const SERVICES_PAY_BUTTON = 'ro-primary is-wide'
+
+/**
+ * Puts the page's card form into the slot; the face loads no provider library. `buttonClass` is the
+ * class of the form's own button, and it must be one this page's stylesheet draws: the menu, the
+ * song page and the booking page each load their own, and a class the page does not know leaves the
+ * button a line of plain text (#1238).
+ */
 export function FormSlot({
   slot,
   label,
+  buttonClass,
   locale,
   failedText,
 }: {
   readonly slot: PayFormSlot
   readonly label: string
+  readonly buttonClass: string
   readonly locale: Locale
   readonly failedText: string
 }) {
@@ -89,7 +99,7 @@ export function FormSlot({
   const handle = useRef<ReturnType<PayFormSlot['mount']> | null>(null)
   const props = {
     label,
-    buttonClass: 'ro-primary is-wide',
+    buttonClass,
     locale: payFormLocale(locale),
     failedText,
   }
@@ -956,6 +966,7 @@ export function PaymentScreen({
                 <FormSlot
                   slot={binding.payForm}
                   label={w.confirmX(money(payment.amountMinor))}
+                  buttonClass={SERVICES_PAY_BUTTON}
                   locale={o.locale}
                   failedText={w.cardFormFailed}
                 />

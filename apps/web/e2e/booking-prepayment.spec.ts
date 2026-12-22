@@ -221,7 +221,11 @@ test.describe('in the provider’s test mode', () => {
     await card.getByPlaceholder(/CVC/).fill('123')
     const postal = card.getByPlaceholder(/ZIP|Postal/i)
     if (await postal.count()) await postal.first().fill('12345')
-    await page.locator('[data-slot="pay.form.submit"]').click()
+    const pay = page.locator('[data-slot="pay.form.submit"]')
+    // The button is the page's own main button, not a line of plain text under the form (#1238).
+    expect((await pay.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44)
+    await expect(pay).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+    await pay.click()
 
     // Held, in the page's words, and in the club's book.
     await expect(page.getByRole('status')).toContainText(
