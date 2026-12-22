@@ -435,8 +435,9 @@ export const SONG_COMMANDS = {
     handle: songHoldChecked,
   }),
   // A hold that may still stand at the provider, handed to the release: the hold's own call had no
-  // answer, or a capture was refused with the hold still standing (#523). Either way the payment is
-  // only marked `cancelling`; the release settles it on a reading.
+  // answer, or a capture was refused with the hold still standing (#523). The reasons decided inside
+  // `songs.hold_checked` are not askable here (`SONG_CANCELLING_ASKS`). Either way the payment is only
+  // marked `cancelling`; the release settles it on a reading.
   'songs.hold_unknown': defineCommand({
     schema: z.strictObject({
       type: z.literal('songs.hold_unknown'),

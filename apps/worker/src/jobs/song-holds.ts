@@ -5,16 +5,19 @@
 //
 //   priced          make the hold (`createHold`) → `songs.hold_created`: the card form waits
 //   awaiting_guest  the check reads the provider (`readPayment`) → `songs.hold_checked`: held, let
-//                   go where the provider dropped it or the form's ten minutes ran out
+//                   go where the provider dropped it, or `cancelling` once the form's ten minutes
+//                   ran out (#1213). A declined card waits for another until then
 //   held            `songPaymentStep` decides, and nothing else does: a request marked played whose
 //                   undo window has closed is captured; everything else - the DJ's refusal, the
 //                   ninety minutes, the night's sweep, a withdrawal - is released. A hold that is
 //                   neither yet is read back before the provider's own authorisation deadline
 //                   (`songHoldReconcileDue`), so a hold the provider has dropped is never left
 //                   standing in Restro's record as money still frozen
-//   cancelling      a hold nobody could settle from its own answer - the hold call went
-//                   unanswered, or a capture was refused with the hold still standing: found
-//                   (`findByPaymentId`), let go, and released on a reading that shows it gone
+//   cancelling      a payment that holds a card, or still could - the hold call went unanswered, a
+//                   capture was refused with the hold still standing, or the card form ran out with
+//                   the provider's payment still open: found (`findByPaymentId`), cancelled there,
+//                   and released on the provider's word that it is. `failed` is not that word: a
+//                   declined payment still takes another card (#1213)
 //
 // **Every guest is captured on their own** (decision log row 1.10a): one payment row, one job,
 // one `payment_steps` trail, one Log entry. Nothing here promises one atomic capture across the
@@ -26,8 +29,8 @@
 // Every provider call is recorded before and after (`payment.step`, D127 3.9) under a key that is
 // the same on every retry, so a call that landed is never made twice. A refused or unanswered
 // capture or release is read back before anything is settled, a reading that says the money was
-// taken goes through the one guarded capture, and a hold that still stands after its release was
-// refused is asked again under a new key until it is gone. This module must not import
+// taken goes through the one guarded capture, and a payment still open after its release was refused
+// or went unanswered is asked again under a new key until it is gone. This module must not import
 // `./payments.ts` (it imports this one): what it needs from there comes in as a `SongHoldKit`.
 
 import {
@@ -139,7 +142,10 @@ async function read(kit: SongHoldKit) {
 
 type Read = NonNullable<Awaited<ReturnType<typeof read>>>
 
-/** A provider payment that holds nothing and never will. */
+/**
+ * After a refused capture: a hold that no longer stands. Never asked of a release: a declined
+ * payment reads `failed` too, and still takes another card (#1213).
+ */
 function isOver(payment: ProviderPayment): boolean {
   return payment.status === 'released' || payment.status === 'failed'
 }
@@ -388,11 +394,12 @@ async function release(kit: SongHoldKit, found: Read): Promise<void> {
   const settle = () => kit.apply({ type: 'songs.release_hold', paymentId: payment.id, reason })
   /**
    * Records what a reading shows: taken (a capture of ours that landed, or the venue's own in its
-   * dashboard), or let go. False where the hold may still stand.
+   * dashboard), or let go. False where a card is held or still could be, a declined payment
+   * (`failed`) included: only `released` proves the provider takes no card for it any more (#1213).
    */
   const ended = async (reading: ProviderPayment): Promise<boolean> => {
     if (reading.status === 'captured') await recordTaken(kit, payment.id, reading.capturedMinor)
-    else if (isOver(reading)) await settle()
+    else if (reading.status === 'released') await settle()
     else return false
     return true
   }
@@ -430,8 +437,8 @@ async function release(kit: SongHoldKit, found: Read): Promise<void> {
     paymentRef = found_.value.ref.provider
   }
   // A release the provider refused is read back first (the recovery does it every 10 minutes).
-  // Where the hold still stands it is asked again under a new key (`not_landed`), until it lands or
-  // the provider drops the hold: a guest's money must not stay held.
+  // Where the payment is still open it is asked again under a new key (`not_landed`), until it lands
+  // or the provider drops the payment: a guest's money must not stay held.
   const lastRelease = await kit.latestStep('release')
   if (lastRelease?.outcome === 'refused' && lastRelease.answer !== 'not_found') {
     const reading = await provider.readPayment(accountRef, providerRef(paymentRef))
@@ -466,11 +473,11 @@ async function release(kit: SongHoldKit, found: Read): Promise<void> {
     await settle()
     return
   }
-  // Unknown or refused: read back. Gone or taken is done; still held is tried again with a new
+  // Unknown or refused: read back. Gone or taken is done; still open is tried again with a new
   // key, at once (unknown) or by the recovery (refused). A pending release is never recorded as
   // money already back.
   const reading = await provider.readPayment(accountRef, providerRef(paymentRef))
-  const gone = reading.complete && isOver(reading.value)
+  const gone = reading.complete && reading.value.status === 'released'
   if (outcome.kind === 'refused') {
     await step('refused', outcome.refusal.code)
     if (reading.complete && (await ended(reading.value))) return
@@ -480,7 +487,9 @@ async function release(kit: SongHoldKit, found: Read): Promise<void> {
     )
     return
   }
-  const still = reading.complete && reading.value.status === 'held'
+  // Held, declined or never touched, the cancel did not land. The provider keeps a server error under
+  // its key and answers it again, so asking under the same one would never cancel it.
+  const still = reading.complete && !gone && reading.value.status !== 'captured'
   await step('unknown', gone ? 'landed' : still ? 'not_landed' : 'unknown')
   if (reading.complete && (await ended(reading.value))) return
   throw kit.retry('a song request’s release has an unknown outcome')
