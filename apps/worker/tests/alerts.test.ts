@@ -868,11 +868,16 @@ describe.skipIf(!hasDatabase)('alerts reach people', () => {
       expect(await pass()).toBe(2)
       expect(pushed.map((p) => p.device.endpoint)).toEqual(owners)
       expect(pushed[0]?.payload).toMatchObject({
-        title: 'Club Nova: a cancelled card payment’s hold was released (Table 7)',
+        title:
+          'Club Nova: the card payment cancelled in Restro is now cancelled at the payment provider too (Table 7)',
         body: '',
       })
       expect(sent.map((m) => [m.chatId, m.text, m.doneFor])).toEqual([
-        [TEAM_CHAT, 'Club Nova: a cancelled card payment’s hold was released (Table 7)', undefined],
+        [
+          TEAM_CHAT,
+          'Club Nova: the card payment cancelled in Restro is now cancelled at the payment provider too (Table 7)',
+          undefined,
+        ],
       ])
       expect(await pass()).toBe(0)
     })

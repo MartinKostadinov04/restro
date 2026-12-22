@@ -645,7 +645,7 @@ describe('the screen review lines (S15, S20)', () => {
     ).toBe('Payment for Table 7: payment table freed')
     expect(
       logSentence(line('payment.state', { ...base, paymentReason: 'release_refused' }), charged),
-    ).toBe('Payment for Table 7: the release of the hold was refused')
+    ).toBe('Payment for Table 7: the payment provider refused to cancel it')
     expect(logSentence(line('payment.state', base), charged)).toBe(
       'Payment for Table 7, €95.00: captured',
     )
