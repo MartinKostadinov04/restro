@@ -13,8 +13,10 @@
 //           only a full set leaves a guest waiting with a place of their own to see.
 //   closed  the same with the door closed.
 //   free-door  the priced night with the second door open (D162): the same venue as `night`, with
-//           the free-requests switch on and no song of another guest's in the DJ's set, so a guest
-//           is offered the free-or-paid choice on a song nobody has asked for.
+//           the free-requests switch on, and its set full in the same way (one song of another
+//           guest's with the DJ, a set of one): a request asked for next waits, as it does where a
+//           paid request is live for a guest to be refused a free ask on (a set with room would send
+//           it straight to the DJ, where a free ask is backed, D200).
 //   pay-live <title>  **additive, clears nothing**: plants one live paid request, `waiting`, for the
 //           seeded song with that title (a priced night must already be written, by `night` or
 //           `free-door`), as another guest's phone would have left it: the request, and the
@@ -133,7 +135,7 @@ try {
       state !== 'closed',
       state === 'free' || state === 'free-greetings',
       state === 'free-greetings',
-      state === 'night',
+      state === 'night' || state === 'free-door',
       state === 'free-door',
     )
   }
