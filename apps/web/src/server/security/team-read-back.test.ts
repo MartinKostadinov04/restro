@@ -16,6 +16,13 @@ import { saveDesignAction, saveStyleAction } from '@/server/design/actions'
 import { loadDesign } from '@/server/design/service'
 import { loadSavedStyles, loadVenueStyles } from '@/server/design/styles'
 import {
+  finishFillRunAction,
+  listFillRunsAction,
+  saveFillRowsAction,
+  startFillRunAction,
+  undoFillRunAction,
+} from '@/server/fill/actions'
+import {
   loadItemHistoryAction,
   loadItemSheetAction,
   saveItemFieldAction,
@@ -178,6 +185,36 @@ describe.skipIf(!hasDatabase)('what Restro’s team saves reads back as saved', 
       newValue: name,
       actor: { kind: 'restro_team', name: null },
     })
+  })
+
+  it('an upload of “Fill in from a file”, in the list of uploads, and its Undo', async () => {
+    const menu = { venueId: one.id, menuId: one.menu }
+    const started = await startFillRunAction({ ...menu, itemIds: [one.item] })
+    if (!started.ok) throw new Error(started.error)
+    const run = { ...menu, runId: started.runId }
+    const nothing = { manual: null, override: null, till: null }
+    const row = {
+      cells: { 'description.bg_BG': 'От файл' },
+      itemId: one.item,
+      replace: false,
+      loaded: { description: nothing, portion: nothing, image: nothing },
+    }
+    expect(await saveFillRowsAction({ ...run, rows: [row] })).toMatchObject({
+      ok: true,
+      rows: [{ kind: 'saved' }],
+    })
+    expect(await finishFillRunAction(run)).toEqual({ ok: true })
+    expect(await listFillRunsAction(menu)).toMatchObject({
+      ok: true,
+      runs: [{ runId: started.runId, by: null, byRestroTeam: true, items: 1 }],
+    })
+    expect(await undoFillRunAction(run)).toMatchObject({ ok: true, restored: 1 })
+    // The item's history: the value put back, and before it the value the upload wrote.
+    const { entries } = await loadItemHistoryAction(menu, one.item)
+    expect(entries.slice(0, 2)).toMatchObject([
+      { fieldKey: 'description', actor: { kind: 'restro_team', name: null } },
+      { fieldKey: 'description', actor: { kind: 'restro_team', name: null } },
+    ])
   })
 
   it('a publish, the return to an earlier version, and a held version turned down', async () => {

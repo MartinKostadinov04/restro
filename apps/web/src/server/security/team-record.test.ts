@@ -110,6 +110,7 @@ const OWN_ACCOUNT = new Set<string>([
 /** Reads, and calls whose only effect is outside the organisation's rows (a job, a cookie, the worker). */
 const WRITES_NOTHING = [
   'loadFillListAction',
+  'listFillRunsAction',
   'previewFillAction',
   'searchSongsAction',
   'setAdminLocale',
@@ -253,6 +254,13 @@ const MADE_ELSEWHERE = [
   "updateOrganizationAction (the victim's name)",
 ]
 
+/**
+ * The upload's own row in `job_runs`, which holds ids and counts and stores nobody (D208): who made
+ * the upload is in the events of what it wrote. An Undo with something to put back is
+ * team-read-back.test.ts's.
+ */
+const UPLOAD_ROW_ONLY = new Set(['startFillRunAction', 'finishFillRunAction', 'undoFillRunAction'])
+
 /** Refused here, and written by the very code of an action that is recorded (its `perform`, scope or `commit`). */
 const SAME_WRITER = [
   'restoreItemAction',
@@ -351,6 +359,8 @@ describe.skipIf(!hasDatabase)('what a person of Restro’s team changes', () => 
       expect(jobs, said).not.toContain(account)
       if (CHANGED_NOTHING.has(label)) {
         expect(moved, `it writes now: take it off the list. ${said}`).toEqual([])
+      } else if (UPLOAD_ROW_ONLY.has(label)) {
+        expect(moved, `it writes more now: take it off the list. ${said}`).toEqual(['job_runs'])
       } else if (OWN_ACCOUNT.has(label)) {
         expect(ownMoved, `the account is not recorded. ${said}`).not.toEqual([])
         expect(namesTeam, `it names the team now: take it off the list. ${said}`).toBe(false)
@@ -362,7 +372,8 @@ describe.skipIf(!hasDatabase)('what a person of Restro’s team changes', () => 
 
   it('lists only actions of the table', () => {
     const labels = new Set(ATTACKS.map(labelOf))
-    expect([...OWN_ACCOUNT, ...CHANGED_NOTHING].filter((label) => !labels.has(label))).toEqual([])
+    const listed = [...OWN_ACCOUNT, ...UPLOAD_ROW_ONLY, ...CHANGED_NOTHING]
+    expect(listed.filter((label) => !labels.has(label))).toEqual([])
   })
 
   describe('the changes the calls above do not reach', () => {
