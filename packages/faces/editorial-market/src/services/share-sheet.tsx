@@ -39,7 +39,7 @@ import {
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { newActionId } from './command'
 import { StatePanel } from './parts'
-import { CallWaiter, FormSlot, LegalBlock } from './pay-sheet'
+import { CallWaiter, FormSlot, LegalBlock, SERVICES_PAY_BUTTON } from './pay-sheet'
 import { useServicesRequired } from './provider'
 import { TipRow } from './tip-row'
 
@@ -430,6 +430,7 @@ export function ShareSheet({
                 <FormSlot
                   slot={binding.payForm}
                   label={w.confirmX(money(share.mine.amountMinor + share.mine.tipMinor))}
+                  buttonClass={SERVICES_PAY_BUTTON}
                   locale={locale}
                   failedText={w.cardFormFailed}
                 />

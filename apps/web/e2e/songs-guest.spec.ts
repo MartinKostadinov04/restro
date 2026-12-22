@@ -276,6 +276,9 @@ test('a guest searches, picks, gives their name, finishes the card, sees their p
   await expect(request).toHaveAttribute('data-stage', 'card', { timeout: ROUND_TRIP })
   const pay = page.locator('[data-slot="pay.form.submit"]')
   await expect(pay).toBeVisible({ timeout: ROUND_TRIP })
+  // The button is the page's own main button, not a line of plain text under the form (#1238).
+  expect((await pay.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44)
+  await expect(pay).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
   await pay.click()
 
   // Waiting: their place, a fact; the hold wording again; no time estimate; a way to take it back.

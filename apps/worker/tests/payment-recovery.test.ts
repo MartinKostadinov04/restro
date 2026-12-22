@@ -147,6 +147,17 @@ describe('one pass of the payment recovery', () => {
     ).toEqual(['read_back_later'])
   })
 
+  it("tells the team past the bound of a group payment's refused release, which alerts nobody else (#1215)", () => {
+    const refused = { state: 'cancelling', releaseRefused: true, shared: true }
+    expect(recoveryActions(row({ ...refused, changedMs: PAYMENT_STUCK_MS - 1 }))).toEqual([
+      'read_back_later',
+    ])
+    expect(recoveryActions(row({ ...refused, changedMs: PAYMENT_STUCK_MS }))).toEqual([
+      'read_back_later',
+      'stuck',
+    ])
+  })
+
   it('reads a hold the last check could not read back later, the team told past the bound', () => {
     const unread = { state: 'cancelling', holdUnread: true }
     expect(recoveryActions(row({ ...unread, changedMs: PAYMENT_STUCK_MS - 1 }))).toEqual([

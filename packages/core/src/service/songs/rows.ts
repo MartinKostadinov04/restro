@@ -83,7 +83,7 @@ export const SONG_REFUSALS = [
   'request_missing',
   /** The request is finished: nothing moves it any more. */
   'request_settled',
-  /** The same song was played too recently (D168: the venue's same-song cooldown). */
+  /** The same song was played too recently (D168: the venue's same-song cooldown; D209). */
   'song_on_cooldown',
   /**
    * Nothing of this request is a queue place to add an ask to: only a song can take a second ask
@@ -170,7 +170,8 @@ export function refuse(code: SongRefusal | (string & {})): ServiceResult {
 /**
  * How long the DJ has to undo a play-mark (D164, decision log row 1.20: "the MVP's 60-second undo
  * of a start comes across with it"). Not a venue setting: it is the length of a mis-tap, the same
- * everywhere. Nothing of a guest's money is taken while it runs.
+ * everywhere. Nothing of a guest's money is taken while it runs, and no new request for the song is
+ * taken either (D209). The owner's setting names its length in words (`sg_same_d`).
  */
 export const MARK_UNDO_MS = 60_000
 
@@ -410,12 +411,16 @@ export async function lockRequestOnItsNight(
   return { night, request }
 }
 
-/** Locks the live request for this song tonight, if the night has one (D166). */
-export async function lockLiveRequestForSong(
+/**
+ * The id of the live request for this song tonight, or null, read without locking it: one request
+ * is live at most (`song_requests_live_song_unique`), and the caller holds the night, so no other
+ * can be asked for meanwhile.
+ */
+export async function liveRequestIdForSong(
   stx: ServiceTx,
   serviceDate: string,
   songId: string,
-): Promise<SongRequest | null> {
+): Promise<string | null> {
   const [found] = await stx.tx
     .select({ id: songRequests.id })
     .from(songRequests)
@@ -427,7 +432,17 @@ export async function lockLiveRequestForSong(
         isNull(songRequests.settledAt),
       ),
     )
-  return found === undefined ? null : await lockSongRequest(stx, found.id)
+  return found?.id ?? null
+}
+
+/** Locks the live request for this song tonight, if the night has one (D166). */
+export async function lockLiveRequestForSong(
+  stx: ServiceTx,
+  serviceDate: string,
+  songId: string,
+): Promise<SongRequest | null> {
+  const id = await liveRequestIdForSong(stx, serviceDate, songId)
+  return id === null ? null : await lockSongRequest(stx, id)
 }
 
 /** Locks every request of a night that is not finished yet, in id order. */
@@ -1230,15 +1245,32 @@ export async function fillAwaitingSet(
   return entering.length
 }
 
-/** The same song's cooldown row for tonight, if it has one (D168). */
+/**
+ * The same song's cooldown row for tonight, if it has one (D168) and the mark that wrote it still
+ * stands: a mark that was undone starts no pause (D164, D209), whatever becomes of the request
+ * afterwards.
+ *
+ * **Known limit:** the row keeps the last mark alone, so once that one is undone an earlier play is
+ * not counted either. Its pause was over when the song was asked for again, so this shows only where
+ * the owner has made the pause longer since: the earlier play may be inside the longer pause, and
+ * the song can be asked for all the same.
+ */
 export async function cooldownOf(
   stx: ServiceTx,
   serviceDate: string,
   songId: string,
 ): Promise<typeof songCooldowns.$inferSelect | null> {
-  const [row] = await stx.tx
-    .select()
+  const [found] = await stx.tx
+    .select({ cooldown: songCooldowns })
     .from(songCooldowns)
+    .innerJoin(
+      songRequests,
+      and(
+        eq(songRequests.tenantId, songCooldowns.tenantId),
+        eq(songRequests.id, songCooldowns.lastRequestId),
+        eq(songRequests.status, 'played'),
+      ),
+    )
     .where(
       and(
         eq(songCooldowns.venueId, stx.venueId),
@@ -1246,7 +1278,7 @@ export async function cooldownOf(
         eq(songCooldowns.songId, songId),
       ),
     )
-  return row ?? null
+  return found?.cooldown ?? null
 }
 
 /** Records that this song has just played, so the venue's cooldown runs from now (D168). */

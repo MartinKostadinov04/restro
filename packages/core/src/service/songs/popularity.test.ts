@@ -281,7 +281,8 @@ describe.skipIf(!hasDatabase)('popularity, not bidding (as the restro_app role)'
         freeRequestsOn: true,
         greetingsOn: true,
         releaseMinutes: 90,
-        // The cooldown is not what this file is about, and a venue may set it to nothing (D171).
+        // The cooldown is not what this file is about, so it is as short as a venue can make it: the
+        // DJ's undo minute, which 0 still waits (D209).
         sameSongMinutes: 0,
       },
       person(ownerId),

@@ -37,6 +37,7 @@ import { moveToPaidOnItsHold } from './money'
 import {
   fillAwaitingSet,
   leaveAwaitingSet,
+  liveRequestIdForSong,
   lockRequestOnItsNight,
   lockSongSettingsOrCreate,
   MARK_UNDO_MS,
@@ -183,6 +184,17 @@ export async function undoSongMark(
   if (request.status !== 'played' || request.markedAt === null) return refuse('not_marked')
   const now = await stx.dbNow()
   if (now.getTime() - request.markedAt.getTime() >= MARK_UNDO_MS) {
+    return refuse('undo_window_closed')
+  }
+  // **An undo a new request overtook is too late** (D209). The song stays closed to a new request
+  // for as long as the mark can be undone, so by this command's own clock there is none. But that
+  // clock stopped when the transaction began: an undo begun just inside the minute may have waited
+  // for the night behind a request begun just past it, which now has the song's one live place. The
+  // minute is over by then, so that is the answer, and not a write the table would refuse.
+  if (
+    request.songId !== null &&
+    (await liveRequestIdForSong(stx, night.serviceDate, request.songId)) !== null
+  ) {
     return refuse('undo_window_closed')
   }
   const settings = await lockSongSettingsOrCreate(stx)

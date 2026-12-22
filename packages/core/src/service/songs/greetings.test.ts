@@ -39,7 +39,7 @@ const sessionOf = (name: string) => createHash('sha256').update(`session-${name}
 const handleOf = (name: string) =>
   createHash('sha256').update(`handle-${name}-${randomUUID()}`).digest('hex')
 
-const TITLES = ['Alpha', 'Bravo', 'Charlie'] as const
+const TITLES = ['Alpha', 'Bravo', 'Charlie', 'Delta'] as const
 const WORDS = 'Happy birthday Ana, love from the third floor'
 /** The venue's release window for this file, long enough that nothing here is swept mid-test. */
 const RELEASE_MINUTES = 90
@@ -370,7 +370,8 @@ describe.skipIf(!hasDatabase)('greetings (as the restro_app role)', () => {
   })
 
   it('plays a song whose greeting is still unsaid and takes the song’s money alone', async () => {
-    const song = await askSong('fay', 'Charlie')
+    // Not a song played earlier in this file: that one is closed for its minute (D209).
+    const song = await askSong('fay', 'Delta')
     const greeting = await orderGreeting('fay', 'Words for Fay', song)
     await accepted({ type: 'songs.mark_played', songRequestId: song }, person(djId))
 

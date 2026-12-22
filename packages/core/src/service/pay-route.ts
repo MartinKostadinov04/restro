@@ -101,6 +101,7 @@ import { orderingPaused } from './pause-scope'
 import {
   captureAttempted,
   closeAttempted,
+  closePaymentAlert,
   isFinalHold,
   isFinalPaymentState,
   lockSentOrder,
@@ -1497,10 +1498,10 @@ async function lastAnswer(stx: ServiceTx, id: string): Promise<string | null> {
 // Recovery (#112)
 
 /**
- * `payment.release_refused`: the provider refused to release the hold of a cancelled payment and
- * still holds it. Nothing Restro may do about it (it never refunds): the payment stays
- * `cancelling`, the worker reads it back until the provider drops the hold, and the owners and
- * Restro's team are told once.
+ * `payment.release_refused`: the provider refused to release a cancelled payment. It stays
+ * `cancelling`, and the owners and Restro's team are told once. A hold that stood is read back by the
+ * worker until the provider drops it (`payment.expired`); a card form still open is cancelled again
+ * until that lands (`payment.settle`, #1215). Either end closes the alert.
  */
 export function paymentReleaseRefused() {
   return defineCommand({
@@ -1593,17 +1594,7 @@ export function paymentExpired() {
       for (const kind of closing) {
         const alert = locked.alerts.get(kind)
         if (alert === undefined || alert.doneAt !== null) continue
-        await stx.tx
-          .update(alerts)
-          .set({
-            doneAt: sql`now()`,
-            doneBy: stx.provenance.actor,
-            via: stx.via,
-            nextRepeatAt: null,
-            ...stx.provenance,
-            updatedAt: sql`now()`,
-          })
-          .where(eq(alerts.id, alert.id))
+        await closePaymentAlert(stx, alert.id)
         closed.push(kind)
       }
       // Nobody answered before the hold ran out: the owners sort the bill out in the till.
