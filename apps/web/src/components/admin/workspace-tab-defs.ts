@@ -408,7 +408,7 @@ export function screenOfTab(tab: WorkspaceTabValue): VenueScreen {
   return SCREEN_OF_TAB[tab]
 }
 
-/** The tab whose name a screen carries, or null for a screen no tab opens (Design, print). */
+/** The tab whose name a screen carries, or null for a screen no tab opens (Design, filling from a file, print). */
 export function tabOfScreen(screen: VenueScreen): WorkspaceTabValue | null {
   const found = (Object.keys(SCREEN_OF_TAB) as WorkspaceTabValue[]).find(
     (tab) => SCREEN_OF_TAB[tab] === screen,
@@ -425,6 +425,7 @@ export function tabOfScreen(screen: VenueScreen): WorkspaceTabValue | null {
  */
 const KEPT_PARAMS: Readonly<Partial<Record<VenueScreen, readonly string[]>>> = {
   studio: ['menu', 'section', 'item', 'sub'],
+  'studio-fill': ['menu'],
   design: ['menu', PART_PARAM],
   tonight: ['view', 'day'],
   reservations: ['view', 'day', 'guest'],

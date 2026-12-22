@@ -6,7 +6,7 @@
 // ordered and binned in Settings > General. The layout for all menus is part of the design (D129): it
 // lives on the Design page, saved by Done with the rest.
 import { venuePath } from '@restro/core'
-import { SettingsIcon } from 'lucide-react'
+import { FileUpIcon, SettingsIcon } from 'lucide-react'
 import Link from 'next/link'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { useTranslations } from 'next-intl'
@@ -41,14 +41,18 @@ export function MenuBar({
   venueName,
   menus,
   currentId,
+  fillHref,
 }: {
   venueId: string
   /** What a menu without a header name is called. */
   venueName: string
   menus: readonly MenuChoice[]
   currentId: string
+  /** "Fill in from a file" on this menu (D208), for whoever may edit a menu with items. */
+  fillHref?: string
 }) {
   const t = useTranslations('composer.menuBar')
+  const tFill = useTranslations('fill')
   const router = useRouter()
   const pathname = usePathname()
   const searchParams = useSearchParams()
@@ -115,6 +119,14 @@ export function MenuBar({
               ))}
             </SelectContent>
           </Select>
+          {fillHref === undefined ? null : (
+            <Button asChild variant="outline" size="sm">
+              <Link href={fillHref}>
+                <FileUpIcon aria-hidden />
+                {tFill('button')}
+              </Link>
+            </Button>
+          )}
           <Button asChild variant="ghost" size="sm" className="text-muted-foreground">
             <Link href={venuePath(venueId, 'settings')}>
               <SettingsIcon aria-hidden />

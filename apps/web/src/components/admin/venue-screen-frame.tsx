@@ -31,6 +31,8 @@ export async function screenNameOf(screen: VenueScreen): Promise<string> {
   if (module !== null) return t(`nav.settingsOf.${module}`)
   // The DJ's screen is no tab of the venue's page: its own name is the module's (#526).
   if (screen === 'songs') return t('songs.title')
+  // Filling in from a file is a page under the Studio with a name of its own (D208).
+  if (screen === 'studio-fill') return t('fill.title')
   const tab = tabOfScreen(screen)
   return tab === null ? '' : t(`workspace.tabs.${tab}`)
 }
@@ -96,9 +98,21 @@ export async function VenueScreenFrame({
     </>
   )
 
+  // A page under the Studio names it in its breadcrumb, as the way back (D208).
+  const under =
+    screen === 'studio-fill'
+      ? [
+          { label: venue.name, href: venuePath(venue.id) },
+          { label: await screenNameOf('studio'), href: venuePath(venue.id, 'studio') },
+        ]
+      : []
+
   return (
     <>
-      <AdminHeader trail={[{ label: tNav('venues'), href: '/venues' }]} current={venue.name} />
+      <AdminHeader
+        trail={[{ label: tNav('venues'), href: '/venues' }, ...under]}
+        current={under.length > 0 ? await screenNameOf(screen) : venue.name}
+      />
       <div className="mx-auto w-full max-w-7xl flex-1 space-y-6 px-4 py-6 sm:px-6 lg:px-8">
         {/* The Publish bar top right and the warnings under the header (D96, D97), but on Tonight,
             where the night's work comes first and they follow it, for who may publish (RR-80). */}
