@@ -26,7 +26,8 @@ import {
   deviceAccountOf,
   signOutDeviceAccount,
 } from '../staff/device-pairing'
-import { staffServiceOptions } from '../staff/service'
+import { finishLeaving, signOutStoppedDevices } from '../staff/leaving'
+import { accountOfPerson, staffServiceOptions } from '../staff/service'
 import {
   INVALID,
   inSettingsScope,
@@ -108,18 +109,27 @@ async function revealPin(scope: SettingsScope, id: string): Promise<string | nul
   return (await reveal([id])).get(id) ?? null
 }
 
-/** Runs one command for a venue and refreshes the venue's pages when it was accepted. */
+/**
+ * Runs one command for a venue and refreshes the venue's pages when it was accepted. `after`: what
+ * the accepted command still owes outside its transaction; a throw there answers `failed`.
+ */
 async function change(
   input: { readonly venueId: string },
   command: unknown,
-  own = false,
+  options: {
+    readonly own?: boolean
+    readonly after?: (scope: SettingsScope) => Promise<void>
+  } = {},
 ): Promise<SettingsResult> {
   return inSettingsScope(input.venueId, async (scope) => {
     const result = await runSettingsCommand(scope, command, {
-      own,
+      own: options.own ?? false,
       service: staffServiceOptions(),
     })
-    if (result.ok) revalidateVenueScreens(scope.venueId)
+    if (result.ok) {
+      await options.after?.(scope)
+      revalidateVenueScreens(scope.venueId)
+    }
     return result
   })
 }
@@ -202,21 +212,39 @@ export async function assignRoleAction(input: unknown): Promise<SettingsResult> 
   return change({ venueId: venue }, { type: 'staff.assign', ...rest })
 }
 
-/** The person no longer works at this venue (they keep other venues). */
+/**
+ * The person no longer works at this venue (they keep other venues). A browser of theirs that was
+ * this venue's shared device is signed out (#1252); their own sign-ins stay.
+ */
 export async function removeFromVenueAction(input: unknown): Promise<SettingsResult> {
   const parsed = OnPerson.safeParse(input)
   if (!parsed.success) return INVALID
-  return change(parsed.data, {
-    type: 'staff.unassign',
-    staffMemberId: parsed.data.staffMemberId,
-  })
+  return change(
+    parsed.data,
+    { type: 'staff.unassign', staffMemberId: parsed.data.staffMemberId },
+    { after: (scope) => signOutStoppedDevices(scope.tenantId) },
+  )
 }
 
-/** The person leaves the organisation: every venue, and their PIN stops working. */
+/**
+ * The person leaves the organisation (D141, #1252): every venue, their PIN, and what their own
+ * account has here, all ended by the command; then they are signed out. When that last part fails
+ * the answer is `failed` though they are already out, and removing them again finishes it.
+ */
 export async function removeForGoodAction(input: unknown): Promise<SettingsResult> {
   const parsed = OnPerson.safeParse(input)
   if (!parsed.success) return INVALID
-  return change(parsed.data, { type: 'staff.archive', staffMemberId: parsed.data.staffMemberId })
+  const { staffMemberId } = parsed.data
+  return change(
+    parsed.data,
+    { type: 'staff.archive', staffMemberId },
+    {
+      after: async ({ tenantId }) => {
+        const userId = await accountOfPerson(tenantId, staffMemberId)
+        if (userId !== null) await finishLeaving({ tenantId, userId })
+      },
+    },
+  )
 }
 
 /** Links a person to an account of the organisation (their own phone), or unlinks. */
@@ -281,7 +309,7 @@ export async function archiveRoleAction(input: unknown): Promise<SettingsResult>
 export async function markSharedDeviceAction(input: unknown): Promise<SettingsResult> {
   const parsed = MarkDevice.safeParse(input)
   if (!parsed.success) return INVALID
-  return change(parsed.data, { type: 'device.mark_shared', name: parsed.data.name }, true)
+  return change(parsed.data, { type: 'device.mark_shared', name: parsed.data.name }, { own: true })
 }
 
 /** True when the signed-in person owns the organisation (pairing a tablet is the owner's, #311). */
@@ -290,9 +318,10 @@ async function isOwner(): Promise<boolean> {
 }
 
 /**
- * Stops a device being shared; done from another session. A tablet paired with a code is the
- * owner's to remove (#311), and removing it deletes its account's sessions at once, so the tablet
- * is signed out at its next request.
+ * Stops a device being shared; done from another session. Either kind is signed out at its next
+ * request. A tablet paired with a code is the owner's to remove (#311), and its account's sessions
+ * go with it. A browser marked shared loses its own session alone (#1252): the account on it is a
+ * person's, who stays signed in everywhere else.
  */
 export async function revokeSharedDeviceAction(input: unknown): Promise<SettingsResult> {
   const parsed = OnDevice.safeParse(input)
@@ -307,6 +336,7 @@ export async function revokeSharedDeviceAction(input: unknown): Promise<Settings
     )
     if (result.ok) {
       if (account !== null) await signOutDeviceAccount(account)
+      await signOutStoppedDevices(scope.tenantId)
       revalidateVenueScreens(scope.venueId)
     }
     return result

@@ -17,6 +17,7 @@ import {
   PreOpeningRuleSchema,
 } from '../ordering-settings'
 import type { ServiceTx } from './definition'
+import { endedAccounts } from './grants'
 import { accepted, refused, type ServiceResult } from './results'
 import { telegramLinkPerson } from './staff'
 
@@ -84,23 +85,29 @@ export async function setOrderingRules(
   return change(stx, command.changes as Changes, 'ordering')
 }
 
-/** `settings.alerts_set`: who gets alerts on their devices, and the Telegram group (unlink). */
+/**
+ * `settings.alerts_set`: who gets alerts on their devices, and the Telegram group (unlink). The
+ * screen sends the whole list back, so somebody on it who has left since (#1252) drops out of it.
+ */
 export async function setAlertSettings(
   stx: ServiceTx,
   command: { readonly changes: z.infer<typeof AlertChangesSchema> },
 ): Promise<ServiceResult> {
+  let changes = command.changes as Changes
   const ids = command.changes.alertRecipientUserIds
   if (ids !== undefined && ids.length > 0) {
     const members = await stx.tx
-      .select({ userId: authMember.userId })
+      .select({ userId: authMember.userId, role: authMember.role })
       .from(authMember)
       .where(and(eq(authMember.organizationId, stx.tenantId), inArray(authMember.userId, ids)))
     if (new Set(members.map((member) => member.userId)).size !== new Set(ids).size) {
       return refused(null, 'account_unknown')
     }
+    const ended = await endedAccounts(stx.tx, members)
+    changes = { ...changes, alertRecipientUserIds: ids.filter((id) => !ended.has(id)) }
   }
   const unlinks = command.changes.telegramChatId === null
-  return change(stx, command.changes as Changes, unlinks ? 'telegram_unlinked' : 'alerts')
+  return change(stx, changes, unlinks ? 'telegram_unlinked' : 'alerts')
 }
 
 /**

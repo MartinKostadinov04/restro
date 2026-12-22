@@ -28,6 +28,7 @@ import {
   digestMessage,
   doneButtonText,
   doneLine,
+  endedAccounts,
   FLOOR_TABLES_GONE_KIND,
   FLOOR_TABLES_NEW_KIND,
   linkedMessage,
@@ -202,6 +203,114 @@ const workerContext = (tenantId: string, venueId: string, job: string) => ({
   jobId: `${job}-${randomUUID()}`,
 })
 
+/** A tenant-scoped transaction, as `withTenant` hands it out. */
+type TenantTx = Parameters<Parameters<typeof withTenant>[2]>[0]
+
+/**
+ * Everyone a push of this venue may go to, with their live devices: the people switched on in the
+ * Alerts settings, and with `holders` also everyone who holds a permission here (their devices ring
+ * only when no switched-on person holds the alert's own, push-targets.ts). Nobody whose membership
+ * has ended (#1252), whatever the list or their device rows still say.
+ */
+async function recipientsOf(
+  tx: TenantTx,
+  input: {
+    readonly tenantId: string
+    readonly venueId: string
+    readonly settings: Record<string, unknown>
+    readonly holders: boolean
+  },
+): Promise<Recipient[]> {
+  const members = await tx
+    .select({ userId: authMember.userId, role: authMember.role })
+    .from(authMember)
+    .where(eq(authMember.organizationId, input.tenantId))
+  const ended = await endedAccounts(tx, members)
+  const switchedOn = new Set(
+    readOrderingSettings(input.settings).alertRecipientUserIds.filter((id) => !ended.has(id)),
+  )
+  // What each person's role at this venue holds, and the organisation's owners and admins (who hold
+  // all).
+  const holds = new Map<string, Set<string>>()
+  const owners = new Set(
+    members.flatMap((member) => (isOwnerRole(member.role) ? [member.userId] : [])),
+  )
+  const staff = await tx
+    .select({
+      userId: staffMembers.userId,
+      defaultKind: venueRoles.defaultKind,
+      permissions: venueRoles.permissions,
+      knownPermissions: venueRoles.knownPermissions,
+    })
+    .from(staffMembers)
+    .innerJoin(staffAssignments, eq(staffAssignments.staffMemberId, staffMembers.id))
+    .innerJoin(venueRoles, eq(venueRoles.id, staffAssignments.roleId))
+    .where(
+      and(
+        eq(staffAssignments.venueId, input.venueId),
+        isNull(staffAssignments.endedAt),
+        isNull(staffMembers.archivedAt),
+        isNotNull(staffMembers.userId),
+      ),
+    )
+  for (const row of staff) {
+    if (row.userId === null) continue
+    // `roleGrants`, the same reader as the permission check and the role editor (#366): an
+    // alert reaches whoever the venue's roles say holds it, edits included.
+    holds.set(row.userId, new Set([...(holds.get(row.userId) ?? []), ...roleGrants(row)]))
+    if (row.defaultKind === 'owner') owners.add(row.userId)
+  }
+  const userIds = [
+    ...new Set([...switchedOn, ...(input.holders ? [...holds.keys(), ...owners] : [])]),
+  ]
+  if (userIds.length === 0) return []
+  const devices = await tx
+    .select({
+      userId: pushSubscriptions.userId,
+      endpointHash: pushSubscriptions.endpointHash,
+      endpoint: pushSubscriptions.endpoint,
+      p256dh: pushSubscriptions.p256dh,
+      auth: pushSubscriptions.auth,
+    })
+    .from(pushSubscriptions)
+    .where(and(inArray(pushSubscriptions.userId, userIds), isNull(pushSubscriptions.revokedAt)))
+  return userIds.flatMap((userId): Recipient[] => {
+    const own = devices.filter((device) => device.userId === userId)
+    if (own.length === 0) return []
+    return [
+      {
+        userId,
+        owner: owners.has(userId),
+        switchedOn: switchedOn.has(userId),
+        holds: holds.get(userId) ?? new Set<string>(),
+        devices: own,
+      },
+    ]
+  })
+}
+
+/** `recipientsOf` as things stand now, the venue's list included. */
+async function recipientsNow(
+  pool: DbPool,
+  tenantId: string,
+  venueId: string,
+  holders: boolean,
+): Promise<Recipient[]> {
+  return withTenant(pool, tenantId, async (tx) => {
+    const [venue] = await tx
+      .select({ settings: venues.settings })
+      .from(venues)
+      .where(and(eq(venues.id, venueId), isNull(venues.archivedAt)))
+    if (venue === undefined) return []
+    return recipientsOf(tx, {
+      tenantId,
+      venueId,
+      settings: venue.settings as Record<string, unknown>,
+      holders,
+    })
+  })
+}
+
 async function deliverForVenue(
   deps: DeliveryDeps,
   tenantId: string,
@@ -225,93 +334,16 @@ async function deliverForVenue(
       .from(alerts)
       .where(and(eq(alerts.venueId, venue.id), or(isNull(alerts.doneAt), gt(alerts.doneAt, since))))
       .orderBy(alerts.raisedAt, alerts.id)
-    const recipientIds = settings.alertRecipientUserIds
-    const deviceColumns = {
-      userId: pushSubscriptions.userId,
-      endpointHash: pushSubscriptions.endpointHash,
-      endpoint: pushSubscriptions.endpoint,
-      p256dh: pushSubscriptions.p256dh,
-      auth: pushSubscriptions.auth,
-    }
-    const switchedOn =
-      recipientIds.length === 0 || deps.push === null
+    const recipients =
+      deps.push === null || rows.length === 0
         ? []
-        : await tx
-            .select(deviceColumns)
-            .from(pushSubscriptions)
-            .where(
-              and(
-                inArray(pushSubscriptions.userId, recipientIds),
-                isNull(pushSubscriptions.revokedAt),
-              ),
-            )
-
-    // Everyone who holds the permission of an alert raised with one: their role's permissions at
-    // this venue, and the organisation's owners and admins (who hold all). Read only when an alert
-    // needs it; their devices ring only when no switched-on person holds it (push-targets.ts).
-    const needed = new Set(rows.flatMap((row) => (row.permission === null ? [] : [row.permission])))
-    const holds = new Map<string, Set<string>>()
-    const organisationOwners = new Set<string>()
-    if (deps.push !== null) {
-      const members = await tx
-        .select({ userId: authMember.userId, role: authMember.role })
-        .from(authMember)
-        .where(eq(authMember.organizationId, tenantId))
-      for (const member of members) {
-        if (isOwnerRole(member.role)) organisationOwners.add(member.userId)
-      }
-      const staff = await tx
-        .select({
-          userId: staffMembers.userId,
-          defaultKind: venueRoles.defaultKind,
-          permissions: venueRoles.permissions,
-          knownPermissions: venueRoles.knownPermissions,
-        })
-        .from(staffMembers)
-        .innerJoin(staffAssignments, eq(staffAssignments.staffMemberId, staffMembers.id))
-        .innerJoin(venueRoles, eq(venueRoles.id, staffAssignments.roleId))
-        .where(
-          and(
-            eq(staffAssignments.venueId, venue.id),
-            isNull(staffAssignments.endedAt),
-            isNull(staffMembers.archivedAt),
-            isNotNull(staffMembers.userId),
-          ),
-        )
-      for (const row of staff) {
-        if (row.userId === null) continue
-        // `roleGrants`, the same reader as the permission check and the role editor (#366): an
-        // alert reaches whoever the venue's roles say holds it, edits included.
-        const list = roleGrants(row)
-        holds.set(row.userId, new Set([...(holds.get(row.userId) ?? []), ...list]))
-        if (row.defaultKind === 'owner') organisationOwners.add(row.userId)
-      }
-    }
-    const holderIds =
-      needed.size === 0 ? [] : [...new Set([...holds.keys(), ...organisationOwners])]
-    const holderDevices =
-      holderIds.length === 0
-        ? []
-        : await tx
-            .select(deviceColumns)
-            .from(pushSubscriptions)
-            .where(
-              and(
-                inArray(pushSubscriptions.userId, holderIds),
-                isNull(pushSubscriptions.revokedAt),
-              ),
-            )
-    const seen = new Set<string>()
-    const devices = [...switchedOn, ...holderDevices].filter((device) => {
-      if (seen.has(device.endpointHash)) return false
-      seen.add(device.endpointHash)
-      return true
-    })
-    const ownerIds = new Set<string>(
-      [...organisationOwners].filter((id) => devices.some((device) => device.userId === id)),
-    )
-    const switchedOnIds = new Set(recipientIds)
-    return { rows, devices, ownerIds, holds, switchedOnIds }
+        : await recipientsOf(tx, {
+            tenantId,
+            venueId: venue.id,
+            settings: venue.settings,
+            holders: rows.some((row) => row.permission !== null),
+          })
+    return { rows, recipients }
   })
 
   const loadedAlerts: LoadedAlert[] = loaded.rows.map((row) => ({
@@ -335,18 +367,6 @@ async function deliverForVenue(
   }))
   if (loadedAlerts.length === 0) return 0
 
-  const recipients = new Map<string, Recipient>()
-  for (const device of loaded.devices) {
-    const before = recipients.get(device.userId)
-    recipients.set(device.userId, {
-      userId: device.userId,
-      owner: loaded.ownerIds.has(device.userId),
-      switchedOn: loaded.switchedOnIds.has(device.userId),
-      holds: loaded.holds.get(device.userId) ?? new Set<string>(),
-      devices: [...(before?.devices ?? []), device],
-    })
-  }
-
   const window = serviceHoursWindow(settings, venue.timezone, venue.serviceDayEndsAt, now)
   const venueChatId = settings.telegramChatId
   const plan = planDelivery({
@@ -357,8 +377,9 @@ async function deliverForVenue(
       // A person switched on, or (for an alert with a permission) a holder who has a device.
       push:
         deps.push !== null &&
-        ([...recipients.values()].some((recipient) => recipient.switchedOn) ||
-          (loadedAlerts.some((alert) => alert.permission !== null) && recipients.size > 0)),
+        (loaded.recipients.some((recipient) => recipient.switchedOn) ||
+          (loadedAlerts.some((alert) => alert.permission !== null) &&
+            loaded.recipients.length > 0)),
       venueTelegram: deps.telegram !== null && venueChatId !== null,
       team: deps.telegram !== null && deps.teamChatId !== null,
     },
@@ -386,7 +407,6 @@ async function deliverForVenue(
       step,
       carried,
       words,
-      recipients: [...recipients.values()],
       venueChatId,
       window,
     })
@@ -475,7 +495,6 @@ interface StepInput {
   readonly step: DeliveryStep
   readonly carried: readonly LoadedAlert[]
   readonly words: Words
-  readonly recipients: readonly Recipient[]
   readonly venueChatId: string | null
   readonly window: { readonly date: string }
 }
@@ -544,17 +563,22 @@ async function sendStep(deps: DeliveryDeps, input: StepInput): Promise<boolean> 
     switch (step.receiver) {
       case 'push': {
         if (deps.push === null) return true
+        // Read again right before it goes: the plan may be some sends old, and somebody who left or
+        // was taken off the list since must not be rung (#1252). A message already handed to the
+        // push service can't be called back.
+        const recipients = await recipientsNow(
+          deps.pool,
+          tenantId,
+          venue.id,
+          carried.some((alert) => alert.permission !== null),
+        )
         // Each person gets the alerts they may see: one without a permission goes to the switched-on
         // people, one with a permission to the switched-on people who hold it (every holder when none
         // is switched on); people who see the same alerts share one message.
         const groups = new Map<string, { indexes: number[]; recipients: Recipient[] }>()
         const seenBy = new Map<Recipient, number[]>()
         for (const [index, alert] of carried.entries()) {
-          for (const recipient of pushTargets(
-            input.recipients,
-            alert.permission,
-            step.ownersOnly,
-          )) {
+          for (const recipient of pushTargets(recipients, alert.permission, step.ownersOnly)) {
             seenBy.set(recipient, [...(seenBy.get(recipient) ?? []), index])
           }
         }

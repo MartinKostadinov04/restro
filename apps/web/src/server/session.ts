@@ -3,20 +3,20 @@
 // so a layout check is not a guard (Next.js "Authentication" guide), and the proxy only checks
 // that a session cookie exists. The tenant is never taken from the URL or the request body: it is
 // an organisation the signed-in person is a member of, read from the database.
-import { authMember, authOrganization } from '@restro/db'
-import { asc, eq } from 'drizzle-orm'
+import { LEFT_ROLE } from '@restro/core/service'
 import { cookies, headers } from 'next/headers'
 import { redirect } from 'next/navigation'
 import { cache } from 'react'
 
 import { getAuth } from './auth'
-import { assertAuthRoleIsSafe, getAuthDb } from './db'
+import { assertAuthRoleIsSafe } from './db'
 import {
   deviceAccountHolds,
   deviceKeyOf,
   isDeviceAccountEmail,
   signOutDeviceAccount,
 } from './staff/device-pairing'
+import { endSession, finishLeaving, standingsOf } from './staff/leaving'
 
 /** An organisation the person belongs to. `id` is the tenant id (`tn_…`). */
 export interface Organization {
@@ -45,20 +45,6 @@ export interface Access {
   readonly organization: Organization | null
 }
 
-async function organizationsOf(userId: string): Promise<Organization[]> {
-  return getAuthDb()
-    .select({
-      id: authOrganization.id,
-      name: authOrganization.name,
-      slug: authOrganization.slug,
-      role: authMember.role,
-    })
-    .from(authMember)
-    .innerJoin(authOrganization, eq(authOrganization.id, authMember.organizationId))
-    .where(eq(authMember.userId, userId))
-    .orderBy(asc(authMember.createdAt))
-}
-
 /**
  * The signed-in person, or null. The active organisation is the one the session names if the
  * person is still a member of it, else the first one they joined.
@@ -66,15 +52,43 @@ async function organizationsOf(userId: string): Promise<Organization[]> {
  * A paired tablet's own account (#311) gets in only while its device is live and the tablet sends
  * the device key whose hash the device holds; a removed device, a missing row or a wrong key signs
  * the account out here, at its next request, and it never holds a member's access meanwhile.
+ *
+ * A person who left an organisation (#1252) no longer has it here, from the moment the leaving
+ * committed; when signing them out failed then, it is done now. A browser that was a shared device
+ * and was stopped is signed out and refused, whosever account is on it.
  */
 export const getAccess = cache(async (): Promise<Access | null> => {
   await assertAuthRoleIsSafe()
   const session = await getAuth().api.getSession({ headers: await headers() })
   if (!session) return null
-  const organizations = await organizationsOf(session.user.id)
+  const standings = await standingsOf({ userId: session.user.id, sessionId: session.session.id })
+  const device = isDeviceAccountEmail(session.user.email)
+  if (!device && standings.some((standing) => standing.deviceStopped)) {
+    await endSession(session.session.id)
+    return null
+  }
+  const organizations = standings
+    .filter((standing) => !standing.ended)
+    .map(
+      ({ id, name, slug, role }): Organization => ({
+        id,
+        name,
+        slug,
+        // Back after leaving: the mark on the row is spent, and they are a member as before.
+        role: role === LEFT_ROLE ? 'member' : role,
+      }),
+    )
+  const unfinished = standings.filter((standing) => standing.ended && standing.role !== LEFT_ROLE)
+  if (unfinished.length > 0) {
+    for (const { id } of unfinished) {
+      await finishLeaving({ tenantId: id, userId: session.user.id })
+    }
+    // Their sessions are gone, this one with them.
+    if (organizations.length === 0) return null
+  }
   const activeId = session.session.activeOrganizationId
   const organization = organizations.find((org) => org.id === activeId) ?? organizations[0] ?? null
-  if (isDeviceAccountEmail(session.user.email)) {
+  if (device) {
     // The key's cookie is `__Host-` wherever Better Auth's cookies are secure (#311).
     const secure = (await getAuth().$context).authCookies.sessionToken.attributes.secure === true
     const jar = await cookies()

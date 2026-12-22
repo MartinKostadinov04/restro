@@ -11,6 +11,8 @@
 //   decides, never the signed-in account's. A PIN never unlocks a settings permission. The one
 //   exception is a quick answer (`quickOnSharedDevice`) and the Tonight read: the device's own
 //   account holds what the Staff default role holds.
+// - A membership that has ended gives nothing (`endedAccounts`, D141, #1252): the account of a
+//   person who left is `actor_unknown` at every venue, as one that was never a member.
 // - Restro's admin team holds its own few permissions at any venue while its grant is active.
 // The roles, staff and PINs themselves are written by `staff.ts` (#72); this is only the check.
 
@@ -23,7 +25,7 @@ import {
   venueRoles,
 } from '@restro/db'
 import type { WriteTx } from '@restro/db/write'
-import { and, eq, isNull } from 'drizzle-orm'
+import { and, eq, inArray, isNull } from 'drizzle-orm'
 
 import type { ServiceActor } from './context'
 import {
@@ -63,11 +65,53 @@ export async function holdsOperatorGrant(tx: ReadOnly, userId: string): Promise<
 const ALL_PERMISSION_ROLES: ReadonlySet<string> = new Set(['owner', 'admin'])
 
 /** True for a Better Auth role text naming an owner or admin (it may join several with commas). */
-function holdsEverything(role: string): boolean {
+export function holdsEverything(role: string): boolean {
   return role
     .split(',')
     .map((part) => part.trim().toLowerCase())
     .some((part) => ALL_PERMISSION_ROLES.has(part))
+}
+
+/**
+ * What `auth_member.role` says of a membership that has ended (#1252). The app may not delete a
+ * membership row (D83), so the web app marks it once the person has left (`finishLeaving`).
+ */
+export const LEFT_ROLE = 'left'
+
+/**
+ * Of these members of the tenant, the accounts whose membership has ended (D141, #1252): the
+ * person left (`staff.archive`) and is no live staff member again. It holds
+ * from the moment the leaving commits, before the row is marked, and by the mark once the person's
+ * own row is erased (18 months). Never an owner or admin, whose membership is not a staff
+ * member's; never Restro's own team, whose membership is how they reach the organisation.
+ */
+export async function endedAccounts(
+  tx: ReadOnly,
+  members: readonly { readonly userId: string; readonly role: string }[],
+): Promise<Set<string>> {
+  const plain = members.filter((member) => !holdsEverything(member.role))
+  if (plain.length === 0) return new Set()
+  const rows = await tx
+    .select({ userId: staffMembers.userId, archivedAt: staffMembers.archivedAt })
+    .from(staffMembers)
+    .where(
+      inArray(
+        staffMembers.userId,
+        plain.map((member) => member.userId),
+      ),
+    )
+  const live = new Set(rows.flatMap((row) => (row.archivedAt === null ? [row.userId] : [])))
+  const left = new Set(rows.flatMap((row) => (row.archivedAt === null ? [] : [row.userId])))
+  const ended = plain
+    .filter(({ userId, role }) => !live.has(userId) && (left.has(userId) || role === LEFT_ROLE))
+    .map((member) => member.userId)
+  if (ended.length === 0) return new Set()
+  const team = await tx
+    .select({ userId: operators.userId })
+    .from(operators)
+    .where(and(inArray(operators.userId, ended), isNull(operators.revokedAt)))
+  const kept = new Set(team.map((row) => row.userId))
+  return new Set(ended.filter((userId) => !kept.has(userId)))
 }
 
 /**
@@ -179,7 +223,10 @@ export async function resolveGrants(
         .select({ id: staffMembers.id })
         .from(staffMembers)
         .where(and(eq(staffMembers.userId, actor.userId), isNull(staffMembers.archivedAt)))
-      if (member === undefined) return NONE
+      if (member === undefined) {
+        const ended = await endedAccounts(tx, [{ userId: actor.userId, role: membership.role }])
+        return ended.size > 0 ? { ok: false, code: 'actor_unknown' } : NONE
+      }
       return { ok: true, permissions: new Set(await assignedPermissions(tx, venueId, member.id)) }
     }
   }

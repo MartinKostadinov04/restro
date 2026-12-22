@@ -20,7 +20,7 @@ import {
   type ServiceOptions,
   SHARED_DEVICE_IDLE_SECONDS,
 } from '@restro/core/service'
-import { operators, withTenant } from '@restro/db'
+import { operators, staffMembers, withTenant } from '@restro/db'
 import { and, eq, isNull } from 'drizzle-orm'
 
 import { getAuthDb, getPool } from '../db'
@@ -49,6 +49,20 @@ export async function ownActor(
     return { kind: 'operator', userId: user.id }
   }
   return { kind: 'user', userId: user.id, sessionId }
+}
+
+/** The account a person of the organisation signs in with, left or not; null for none. */
+export async function accountOfPerson(
+  tenantId: string,
+  staffMemberId: string,
+): Promise<string | null> {
+  const [person] = await withTenant(getPool(), tenantId, (tx) =>
+    tx
+      .select({ userId: staffMembers.userId })
+      .from(staffMembers)
+      .where(eq(staffMembers.id, staffMemberId)),
+  )
+  return person?.userId ?? null
 }
 
 const processGuard = globalThis as typeof globalThis & { __restroPinGuard?: PinGuard }

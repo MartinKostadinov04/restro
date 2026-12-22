@@ -546,7 +546,7 @@ describe.skipIf(!hasDatabase)('the people commands (as the restro_app role)', ()
     expect(fail).toHaveBeenCalledWith(deviceId, expect.any(Date), world.tenantId)
     expect(JSON.stringify(trips.at(-1)?.details)).not.toContain(wrong)
 
-    // Revoked from another session, the device is an ordinary sign-in again.
+    // Revoked from another session, the device is no shared device any more, and no PIN works on it.
     await accepted({ type: 'device.revoke', deviceId: dv(deviceId) })
     expect(await identify(pin)).toEqual({ ok: false, code: 'not_shared_device' })
   })

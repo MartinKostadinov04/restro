@@ -105,6 +105,33 @@ export async function setOrderingSettings(
   })
 }
 
+/**
+ * Takes an account off the venue's alert recipients inside the caller's transaction (#1252:
+ * somebody who left, or left this venue). True when it was on the list. It rewrites that one key
+ * and checks no other, so hours saved before a check existed never keep a person's alerts going.
+ * A deleted venue is left alone: it sends no alerts.
+ */
+export async function dropAlertRecipientIn(
+  tx: WriteTx,
+  venueId: string,
+  userId: string,
+): Promise<boolean> {
+  const locked = await lockLiveVenue(tx, venueId, 'update')
+  if (locked.refused !== null) return false
+  const { settings } = locked.venue
+  const before = readOrderingSettings(settings).alertRecipientUserIds
+  if (!before.includes(userId)) return false
+  const ordering = {
+    ...(settings.ordering as Record<string, unknown>),
+    alertRecipientUserIds: before.filter((id) => id !== userId),
+  }
+  await tx
+    .update(venues)
+    .set({ settings: { ...settings, ordering } })
+    .where(eq(venues.id, venueId))
+  return true
+}
+
 /** What `patchOrderingSettingsIn` changed. */
 export interface OrderingSettingsPatched {
   /** What applied before. */

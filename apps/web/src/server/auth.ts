@@ -13,12 +13,10 @@
 //   packages/db/src/table-access.ts).
 import { provisionTenant } from '@restro/core/apply'
 import { FRESH_SIGN_IN_MINUTES } from '@restro/core/service'
-import { authMember } from '@restro/db'
 import { betterAuth } from 'better-auth'
 import { drizzleAdapter } from 'better-auth/adapters/drizzle'
 import { nextCookies } from 'better-auth/next-js'
 import { organization } from 'better-auth/plugins'
-import { asc, eq } from 'drizzle-orm'
 
 import { AUTH_IP_ADDRESS, countingByClientNetwork } from './auth-client-address'
 import { AUTH_COOKIE_PREFIX } from './cookie-prefix'
@@ -26,7 +24,9 @@ import { authSchema, getAuthDb, getPool } from './db'
 import { devicePairing } from './device-pairing-plugin'
 import { clientAddressFrom, serverEnv } from './env'
 import { authModelId } from './ids'
+import { endedMemberships } from './leaving-plugin'
 import { logError } from './log'
+import { membershipsOf } from './staff/leaving'
 
 /** Paths of Better Auth's HTTP API that the admin does not offer (server code is unaffected). */
 const DISABLED_HTTP_PATHS = [
@@ -89,15 +89,11 @@ export function createAuth({ scripts = false }: { scripts?: boolean } = {}) {
     databaseHooks: {
       session: {
         create: {
-          // A new session starts in the person's first organisation (the one they joined first).
+          // A new session starts in the person's first organisation (the one they joined first),
+          // of those they have not left (#1252).
           before: async (session) => {
-            const [first] = await db
-              .select({ organizationId: authMember.organizationId })
-              .from(authMember)
-              .where(eq(authMember.userId, session.userId))
-              .orderBy(asc(authMember.createdAt))
-              .limit(1)
-            return { data: { ...session, activeOrganizationId: first?.organizationId ?? null } }
+            const first = (await membershipsOf(session.userId)).find((row) => !row.ended)
+            return { data: { ...session, activeOrganizationId: first?.id ?? null } }
           },
         },
       },
@@ -124,6 +120,8 @@ export function createAuth({ scripts = false }: { scripts?: boolean } = {}) {
       }),
       // A bar tablet pairs with the owner's one-time code (D153, #311): `/device/pair`.
       devicePairing(),
+      // Somebody who left reaches nothing through the organisation endpoints either (#1252).
+      endedMemberships(),
       // Must be last: lets server actions that call `auth.api` set cookies.
       ...(scripts ? [] : [nextCookies()]),
     ],

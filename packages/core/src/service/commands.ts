@@ -276,11 +276,13 @@ function rolesChange<T extends string, F extends z.ZodRawShape>(
   type: T,
   fields: F,
   handle: CommandHandler<z.infer<z.ZodObject<F & { type: z.ZodLiteral<T> }>>>,
+  venueLock: 'share' | 'update' = 'share',
 ) {
   return defineCommand({
     schema: z.strictObject({ type: z.literal(type), ...fields }),
     origins: ['staff'],
     permission: 'settings.roles',
+    venueLock,
     freshSignIn: true,
     idempotency: 'by_nature',
     handle,
@@ -702,8 +704,9 @@ export const SERVICE_COMMANDS = {
     { staffMemberId, roleId: RoleRefSchema },
     assignStaff,
   ),
-  'staff.unassign': rolesChange('staff.unassign', { staffMemberId }, unassignStaff),
-  'staff.archive': rolesChange('staff.archive', { staffMemberId }, archiveStaff),
+  // #1252: both also rewrite the alert recipients in `venues.settings`, so they queue on the row.
+  'staff.unassign': rolesChange('staff.unassign', { staffMemberId }, unassignStaff, 'update'),
+  'staff.archive': rolesChange('staff.archive', { staffMemberId }, archiveStaff, 'update'),
   'staff.link_account': rolesChange(
     'staff.link_account',
     {

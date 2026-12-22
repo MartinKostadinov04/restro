@@ -238,7 +238,7 @@ export {
   type ServiceOptions,
 } from './engine'
 export { GONE_ARCHIVE_REASONS, MAX_GONE_TABLES, TABLE_LINKED_REASON } from './gone-tables'
-export { holdsOperatorGrant } from './grants'
+export { endedAccounts, holdsOperatorGrant, LEFT_ROLE } from './grants'
 export {
   type HoldRow,
   partOf,
@@ -315,6 +315,7 @@ export {
   type TakeResult,
   takeLease,
 } from './leases'
+export { type SignInStanding, signInStanding } from './leaving'
 export {
   checkPassKey,
   type LocationPassClaims,

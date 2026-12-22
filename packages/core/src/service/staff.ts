@@ -19,9 +19,11 @@
 //   moved, given a new PIN or have their PIN shown only by someone holding `settings.roles` and
 //   every permission that person holds, at every venue the person works at. Restro's admin team
 //   is exempt: it adds roles and changes rights at any venue (D122 §7; decision log 5.1).
+// - **Leaving (#1252).** Ending somebody's work ends what their own account has with it, in the same
+//   transaction (`leaving.ts`); the web app then signs them out.
 // - **Shared devices.** A signed-in person marks their own browser session as a shared device of
 //   the venue; from then on every staff write there asks a PIN (`grants.ts`). Revoking one is done
-//   from another session, since a shared device itself never reaches settings.
+//   from another session, since a shared device itself never reaches settings, and ends its sign-in.
 //
 // Nothing here logs or returns a PIN, its HMAC or the pepper.
 
@@ -35,9 +37,10 @@ import {
   venueRoles,
   venues,
 } from '@restro/db'
-import { and, eq, gte, inArray, isNull, ne, sql } from 'drizzle-orm'
+import { and, eq, gte, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
+import { dropAlertRecipientIn } from '../apply/ordering-settings'
 import { idSchema, newId } from '../ids'
 import { sealStaffPin } from '../seal/staff-pin'
 import { serviceDate } from '../service-day'
@@ -45,6 +48,13 @@ import type { ServiceTx } from './definition'
 import { isDeviceAccountEmail } from './device-pairing'
 import { postgresCode } from './engine'
 import { resolveGrants } from './grants'
+import {
+  accountOfStaff,
+  endPhonesOf,
+  lockLiveVenuesOf,
+  markedDevicesOf,
+  membershipIsEnded,
+} from './leaving'
 import { appendLogEntry, type LogEntryInput, recordRetainUntil } from './log'
 import {
   DEFAULT_ROLE_KINDS,
@@ -82,6 +92,9 @@ export const PermissionListSchema = z.array(PermissionSchema).max(PERMISSIONS.le
 
 /** How many times a new PIN is drawn before giving up (the organisation's PINs are nearly all used). */
 const PIN_ATTEMPTS = 20
+
+/** Postgres's `deadlock_detected`. */
+const DEADLOCK = '40P01'
 
 /** Postgres's `unique_violation`. */
 const UNIQUE_VIOLATION = '23505'
@@ -239,11 +252,13 @@ async function mayManage(
 async function manageableMember(
   stx: ServiceTx,
   staffMemberId: string,
+  /** Shared devices the command will stop: locked with the person, in the fixed order. */
+  deviceIds: readonly string[] = [],
 ): Promise<
   | { ok: true; member: Member; assignments: Map<string, { roleId: string; holds: Permission[] }> }
   | { ok: false; result: ServiceResult }
 > {
-  const { members } = await lockStaffRows(stx, [staffMemberId])
+  const { members } = await lockStaffRows(stx, [...deviceIds, staffMemberId])
   const member = members.get(staffMemberId)
   if (member === undefined || member.archivedAt !== null) {
     return { ok: false, result: refused(null, 'staff_missing') }
@@ -630,13 +645,85 @@ export async function assignStaff(
   return accepted(null, { details: { staffMemberId: member.id } })
 }
 
-/** `staff.unassign`: the person no longer works at this venue. */
+/**
+ * True when this person's work at this venue has ended already, so asking again is the same
+ * removal: accepted, with nothing left to write (#1252). `forGood`: they left the organisation.
+ */
+async function leftBefore(
+  stx: ServiceTx,
+  staffMemberId: string,
+  forGood: boolean,
+): Promise<boolean> {
+  const [row] = await stx.tx
+    .select({ archivedAt: staffMembers.archivedAt })
+    .from(staffAssignments)
+    .innerJoin(staffMembers, eq(staffMembers.id, staffAssignments.staffMemberId))
+    .where(
+      and(
+        eq(staffAssignments.staffMemberId, staffMemberId),
+        eq(staffAssignments.venueId, stx.venueId),
+        isNotNull(staffAssignments.endedAt),
+      ),
+    )
+  return row !== undefined && (!forGood || row.archivedAt !== null)
+}
+
+/** Stops the shared devices (locked already) and logs each at its own venue. */
+async function stopDevices(stx: ServiceTx, deviceIds: readonly string[]): Promise<number> {
+  if (deviceIds.length === 0) return 0
+  const stopped = await stx.tx
+    .update(sharedDevices)
+    .set({ revokedAt: stx.now, ...stx.provenance })
+    .where(and(inArray(sharedDevices.id, [...deviceIds]), isNull(sharedDevices.revokedAt)))
+    .returning({ id: sharedDevices.id, venueId: sharedDevices.venueId })
+  for (const device of stopped) {
+    await logAt(stx, device.venueId, {
+      kind: 'device.changed',
+      toState: 'revoked',
+      details: { deviceId: device.id },
+    })
+  }
+  return stopped.length
+}
+
+/** Takes the account off the alert recipients of these venues, each logged there; how many had it. */
+async function leaveAlertLists(
+  stx: ServiceTx,
+  venueIds: readonly string[],
+  userId: string,
+): Promise<number> {
+  let left = 0
+  for (const venueId of venueIds) {
+    if (!(await dropAlertRecipientIn(stx.tx, venueId, userId))) continue
+    left += 1
+    await logAt(stx, venueId, {
+      kind: 'settings.changed',
+      reason: 'alerts',
+      details: { keys: 'alertRecipientUserIds' },
+    })
+  }
+  return left
+}
+
+/**
+ * `staff.unassign`: the person no longer works at this venue. With the role end their place among
+ * this venue's alert recipients and the browsers of theirs that are shared devices here (#1252);
+ * the web app then signs those browsers out. Their account, its devices and every other venue stay.
+ */
 export async function unassignStaff(
   stx: ServiceTx,
   command: { readonly staffMemberId: string },
 ): Promise<ServiceResult> {
-  const found = await manageableMember(stx, command.staffMemberId)
-  if (!found.ok) return found.result
+  const account = await accountOfStaff(stx, command.staffMemberId)
+  const devices = account?.endable === true ? await markedDevicesOf(stx, account.userId, true) : []
+  const found = await manageableMember(stx, command.staffMemberId, devices)
+  if (!found.ok) {
+    return (await leftBefore(stx, command.staffMemberId, false))
+      ? accepted(null, { details: { staffMemberId: command.staffMemberId } })
+      : found.result
+  }
+  // Linked to another account while this waited for the person's row: asked again, it reads both.
+  if (found.member.userId !== (account?.userId ?? null)) return refused(null, 'busy')
   const current = found.assignments.get(stx.venueId)
   await stx.tx
     .update(staffAssignments)
@@ -647,10 +734,18 @@ export async function unassignStaff(
         eq(staffAssignments.venueId, stx.venueId),
       ),
     )
+  const alertListsLeft =
+    account?.endable === true ? await leaveAlertLists(stx, [stx.venueId], account.userId) : 0
+  const devicesStopped = await stopDevices(stx, devices)
   await stx.log({
     kind: 'assignment.changed',
     toState: 'ended',
-    details: { staffMemberId: found.member.id, roleId: current?.roleId ?? null },
+    details: {
+      staffMemberId: found.member.id,
+      roleId: current?.roleId ?? null,
+      alertListsLeft,
+      devicesStopped,
+    },
   })
   return accepted(null, { details: { staffMemberId: found.member.id } })
 }
@@ -658,13 +753,35 @@ export async function unassignStaff(
 /**
  * `staff.archive`: the person leaves the organisation. Every assignment ends, the PIN is cleared,
  * and the row is kept 18 months while `record` entries name them.
+ *
+ * Their access ends in this same transaction, whole or not at all (D141, #1252): the membership of
+ * their account gives nothing from the commit on (`endedAccounts`), its installed devices stop
+ * ringing, it leaves every venue's alert recipients, and the browsers it shares stop being shared
+ * devices. The web app then deletes the sign-ins (`finishLeaving`), which open nothing meanwhile.
+ * An owner or admin of the organisation keeps all of that: only the role and the PIN end.
  */
 export async function archiveStaff(
   stx: ServiceTx,
   command: { readonly staffMemberId: string },
 ): Promise<ServiceResult> {
-  const found = await manageableMember(stx, command.staffMemberId)
-  if (!found.ok) return found.result
+  let venueIds: string[]
+  try {
+    // Every venue of the organisation, before any person's row: a sign-in may be marking a device,
+    // adding a phone or being ticked for alerts at any of them, and each holds its venue's row.
+    venueIds = await lockLiveVenuesOf(stx)
+  } catch (error) {
+    // Two removals begun at two venues can wait for each other: one gives way and is asked again.
+    if (postgresCode(error) === DEADLOCK) return refused(null, 'busy')
+    throw error
+  }
+  const account = await accountOfStaff(stx, command.staffMemberId)
+  const devices = account?.endable === true ? await markedDevicesOf(stx, account.userId, false) : []
+  const found = await manageableMember(stx, command.staffMemberId, devices)
+  if (!found.ok) {
+    return (await leftBefore(stx, command.staffMemberId, true))
+      ? accepted(null, { details: { staffMemberId: command.staffMemberId } })
+      : found.result
+  }
   const { member, assignments } = found
   await stx.tx
     .update(staffAssignments)
@@ -688,10 +805,21 @@ export async function archiveStaff(
       details: { staffMemberId: member.id, roleId: assignment.roleId },
     })
   }
+  const ends = account?.endable === true
+  const phonesEnded = ends ? await endPhonesOf(stx, account.userId) : 0
+  const alertListsLeft = ends ? await leaveAlertLists(stx, venueIds, account.userId) : 0
+  const devicesStopped = await stopDevices(stx, devices)
   await stx.log({
     kind: 'staff.changed',
     toState: 'archived',
-    details: { staffMemberId: member.id },
+    details: {
+      staffMemberId: member.id,
+      signIn:
+        account === null ? 'none' : (await membershipIsEnded(stx, account)) ? 'ended' : 'kept',
+      phonesEnded,
+      alertListsLeft,
+      devicesStopped,
+    },
   })
   if (member.pinHmac !== null) {
     await stx.log({
@@ -850,7 +978,10 @@ export async function markSharedDevice(
   return accepted(null, { details: { deviceId: id } })
 }
 
-/** `device.revoke`: the session is an ordinary sign-in again; done from another session. */
+/**
+ * `device.revoke`: the browser is no shared device any more, and its sign-in is over (#1252): the
+ * web app deletes the session, and refuses it meanwhile (`signInStanding`). Done from another one.
+ */
 export async function revokeSharedDevice(
   stx: ServiceTx,
   command: { readonly deviceId: string },
