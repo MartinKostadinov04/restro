@@ -190,7 +190,12 @@ test('makes every choice with the keyboard alone, the focus staying', async ({ p
   const described = page.getByRole('option', { name: /^Описание, български$/i })
   // "Not used" has the focus; the descriptions come after what finds an item.
   await expect(page.getByRole('option', { name: 'Не се използва' })).toBeFocused()
-  for (let step = 0; step < 5; step += 1) await page.keyboard.press('ArrowDown')
+  // The menu moves its focus just after a key press: the next press waits for it.
+  for (const next of [/^Име/, /^Код/, /^Секция/, /^Цена/]) {
+    await page.keyboard.press('ArrowDown')
+    await expect(page.getByRole('option', { name: next })).toBeFocused()
+  }
+  await page.keyboard.press('ArrowDown')
   await expect(described).toBeFocused()
   await page.keyboard.press('Enter')
   await expect(column).toContainText(/Описание, български/i)
