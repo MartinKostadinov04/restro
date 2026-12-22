@@ -8,6 +8,8 @@
 // The recovery (#112): a worker killed right after it recorded any step of the hold or the cancel
 // leaves a payment the recovery's pass alone brings to `released`; a release the provider refuses
 // is read back, never sent again, until the provider drops the hold (`released`, reason `expired`).
+// A cancel refused or unanswered while the card form is still open is asked again until the provider
+// says the payment is cancelled: a declined card reads `failed` there, and still takes another (#1215).
 // The provider's breaker trips on failed calls at one venue account and lifts on good probes; it
 // pauses paying in the app only, never ordering, and never another venue's account.
 import { randomUUID } from 'node:crypto'
@@ -52,7 +54,11 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import { readFloorOf } from '../src/jobs/floor'
 import { PaymentBreakers, watchedProvider } from '../src/jobs/payment-breaker'
-import { FINAL_TABLE_READ_SECONDS, recoverPayments } from '../src/jobs/payment-recovery'
+import {
+  FINAL_TABLE_READ_SECONDS,
+  RELEASE_READ_BACK_SECONDS,
+  recoverPayments,
+} from '../src/jobs/payment-recovery'
 import { checkPayment, type PaymentJobDeps, preparePayment } from '../src/jobs/payments'
 import { ReadingBudgets, readTableOf, TABLE_READ_MIN_GAP_MS } from '../src/jobs/readings'
 import type { JobQueue } from '../src/jobs/types'
@@ -488,9 +494,14 @@ describe.skipIf(!hasDatabase)('the payment jobs', () => {
   })
 
   it('settles a cancelled Pay whose release is refused once the provider holds nothing', async () => {
-    // The release is refused, but the payment failed at the provider already: nothing is held.
+    // The release is refused, but the provider cancelled the payment already: nothing is held, and
+    // no card can be any more.
     const over = await cancelled()
-    engine.guest.decline(over.ref)
+    await provider.release({
+      accountRef: providerRef(accountRef),
+      paymentRef: over.ref,
+      idempotencyKey: `dashboard:${over.id}`,
+    })
     engine.fault('release', { kind: 'refuse', code: 'not_supported' })
     expect(await preparePayment(env(), target(over.id), deps())).toEqual({
       kind: 'at',
@@ -548,6 +559,219 @@ describe.skipIf(!hasDatabase)('the payment jobs', () => {
       ['release', 'attempting', null, `${open.id}:release`],
       ['release', 'refused', 'not_supported', `${open.id}:release`],
     ])
+  })
+
+  // A declined payment is still open for another card at the provider, as one no card was tried on
+  // is: only the provider's own `released` proves the cancel landed (#1215).
+  describe('a cancel that fails while the card form is still open (#1215)', () => {
+    const CARDS = ['declined', 'untouched'] as const
+    type Card = (typeof CARDS)[number]
+    /** What the provider itself says of this payment now: the card's own truth, not our record. */
+    const atProvider = async (ref: ReturnType<typeof providerRef>) => {
+      const reading = await provider.readPayment(providerRef(accountRef), ref)
+      if (!reading.complete) throw new Error(reading.reason)
+      return reading.value
+    }
+    /** A cancelled Pay whose card form is still open at the provider. */
+    async function openForm(card: Card) {
+      const { id, ref } = await cancelled()
+      if (card === 'declined') engine.guest.decline(ref)
+      const status = card === 'declined' ? 'failed' : 'awaiting_guest'
+      expect(await atProvider(ref)).toMatchObject({ status })
+      return { id, ref, status, reason: (await stored(id))?.reason ?? null }
+    }
+    const run = (id: string) => preparePayment(env(), target(id), deps())
+    const releases = async (id: string) =>
+      (await steps(id))
+        .filter(([step]) => step === 'release')
+        .map(([, outcome, answer, key]) => [outcome, answer, key])
+    const alerts = (id: string) =>
+      query<{ kind: string; open: boolean }>(
+        `select kind, done_at is null as open from restro.alerts where subject_id = $1`,
+        [id],
+      )
+    /** Ended: cancelled at the provider, nothing taken, and the payment's own reason kept. */
+    async function letGo(id: string, ref: ReturnType<typeof providerRef>, reason: string | null) {
+      expect(await atProvider(ref)).toMatchObject({
+        status: 'released',
+        heldMinor: 0,
+        capturedMinor: 0,
+      })
+      expect(await stored(id)).toMatchObject({ state: 'released', reason })
+      expect((await steps(id)).some(([step]) => step === 'capture')).toBe(false)
+      expect((await lines()).every((line) => !line.beingPaid)).toBe(true)
+    }
+    /** The recovery's pass, with what it queued for this payment's prepare. */
+    async function recoveryQueues(id: string) {
+      sent.length = 0
+      await recoverPayments({ pool, log, now: () => clock, queue }, deps())
+      return sent
+        .filter(
+          (job) =>
+            job.name === JOB_NAMES.paymentPrepare &&
+            (job.data as { paymentId: string }).paymentId === id,
+        )
+        .map((job) => (job.options as { startAfter?: number } | undefined)?.startAfter ?? 0)
+    }
+
+    it.each(CARDS)(
+      'refused, the card %s: not released, asked again by the recovery, told once',
+      async (card) => {
+        const { id, ref, status, reason } = await openForm(card)
+        engine.fault('release', { kind: 'refuse', code: 'not_supported' })
+        expect(await run(id)).toEqual({ kind: 'at', state: 'cancelling' })
+        expect(await atProvider(ref)).toMatchObject({ status })
+        expect(await alerts(id)).toEqual([{ kind: 'payment_release_refused', open: true }])
+
+        // Refused a second time: nobody is told again.
+        expect(await recoveryQueues(id)).toEqual([RELEASE_READ_BACK_SECONDS])
+        engine.fault('release', { kind: 'refuse', code: 'not_supported' })
+        expect(await run(id)).toEqual({ kind: 'at', state: 'cancelling' })
+        expect(await alerts(id)).toEqual([{ kind: 'payment_release_refused', open: true }])
+
+        expect(await recoveryQueues(id)).toEqual([RELEASE_READ_BACK_SECONDS])
+        expect(await run(id)).toEqual({ kind: 'at', state: 'released' })
+        await letGo(id, ref, reason)
+        expect(await alerts(id)).toEqual([{ kind: 'payment_release_refused', open: false }])
+        // Each asking has a key of its own: the provider answers a key it refused with the same no.
+        expect(await releases(id)).toEqual([
+          ['attempting', null, `${id}:release`],
+          ['refused', 'not_supported', `${id}:release`],
+          ['refused', 'not_landed', `${id}:release`],
+          ['attempting', null, `${id}:release:2`],
+          ['refused', 'not_supported', `${id}:release:2`],
+          ['refused', 'not_landed', `${id}:release:2`],
+          ['attempting', null, `${id}:release:3`],
+          ['done', null, `${id}:release:3`],
+        ])
+      },
+    )
+
+    it.each(
+      CARDS.flatMap((card) => [[card, 'timeout_before'] as const, [card, 'server_error'] as const]),
+    )(
+      'unanswered and never landed, the card %s (%s): asked again until it lands',
+      async (card, kind) => {
+        const { id, ref, status, reason } = await openForm(card)
+        engine.fault('release', { kind })
+        await expect(run(id)).rejects.toThrow(/unknown outcome/)
+        expect(await stored(id)).toMatchObject({ state: 'cancelling' })
+        expect(await atProvider(ref)).toMatchObject({ status })
+        // The job's own retry was lost too: the recovery alone brings it to its end.
+        expect(await recover(id)).toEqual({ kind: 'at', state: 'released' })
+        await letGo(id, ref, reason)
+        expect(await alerts(id)).toEqual([])
+        expect(await releases(id)).toEqual([
+          ['attempting', null, `${id}:release`],
+          ['unknown', 'not_landed', `${id}:release`],
+          ['attempting', null, `${id}:release:2`],
+          ['done', null, `${id}:release:2`],
+        ])
+      },
+    )
+
+    it.each(CARDS)('unanswered but landed, the card %s: released at once', async (card) => {
+      const { id, ref, reason } = await openForm(card)
+      engine.fault('release', { kind: 'land_then_timeout' })
+      expect(await run(id)).toEqual({ kind: 'at', state: 'released' })
+      await letGo(id, ref, reason)
+      expect(await releases(id)).toEqual([
+        ['attempting', null, `${id}:release`],
+        ['unknown', 'landed', `${id}:release`],
+      ])
+    })
+
+    // The refused cancel was of an open form, not of this hold: the rule that a standing hold's
+    // refused release is only read back (#112, R3) is not this one's.
+    it.each(
+      CARDS.flatMap((card) => [[card, 'refuse'] as const, [card, 'timeout_before'] as const]),
+    )(
+      'the card %s, the cancel failed (%s), then another card held: that hold is let go',
+      async (card, kind) => {
+        const { id, ref, reason } = await openForm(card)
+        engine.fault('release', { kind })
+        if (kind === 'refuse') expect(await run(id)).toEqual({ kind: 'at', state: 'cancelling' })
+        else await expect(run(id)).rejects.toThrow(/unknown outcome/)
+        engine.guest.pay(ref)
+        expect(await atProvider(ref)).toMatchObject({ status: 'held' })
+
+        expect(await run(id)).toEqual({ kind: 'at', state: 'released' })
+        await letGo(id, ref, reason)
+        expect((await alerts(id)).some((alert) => alert.open)).toBe(false)
+      },
+    )
+
+    // Stripe refuses the cancel of a payment it is still processing (`not_held`): the guest's second
+    // card, held by the time the payment is read back. Nothing was held when the cancel was refused.
+    it('refused because nothing was held yet, the second card held a moment later: let go', async () => {
+      const { id, ref, reason } = await openForm('declined')
+      engine.guest.pay(ref)
+      engine.fault('release', { kind: 'refuse', code: 'not_held' })
+      expect(await run(id)).toEqual({ kind: 'at', state: 'cancelling' })
+      expect(await atProvider(ref)).toMatchObject({ status: 'held' })
+      expect(await alerts(id)).toEqual([{ kind: 'payment_release_refused', open: true }])
+
+      expect(await run(id)).toEqual({ kind: 'at', state: 'released' })
+      await letGo(id, ref, reason)
+      expect(await alerts(id)).toEqual([{ kind: 'payment_release_refused', open: false }])
+    })
+
+    it('a hold whose own release is refused after that is read back, never sent again (#112, R3)', async () => {
+      const { id, ref } = await openForm('declined')
+      engine.fault('release', { kind: 'refuse', code: 'not_supported' })
+      await run(id)
+      engine.guest.pay(ref)
+      engine.fault('release', { kind: 'refuse', code: 'not_supported' })
+      expect(await run(id)).toEqual({ kind: 'at', state: 'cancelling' })
+      const asked = await releases(id)
+      expect(await run(id)).toEqual({ kind: 'at', state: 'cancelling' })
+      expect(await releases(id)).toEqual(asked)
+      expect(await atProvider(ref)).toMatchObject({ status: 'held' })
+      expect(await alerts(id)).toEqual([{ kind: 'payment_release_refused', open: true }])
+    })
+
+    it('refused and not read back, then read open: asked again', async () => {
+      const { id, ref, reason } = await openForm('declined')
+      engine.fault('release', { kind: 'refuse', code: 'not_supported' })
+      engine.failReads()
+      expect(await run(id)).toEqual({ kind: 'at', state: 'cancelling' })
+      engine.clearFaults()
+      expect(await run(id)).toEqual({ kind: 'at', state: 'released' })
+      await letGo(id, ref, reason)
+      expect(await alerts(id)).toEqual([{ kind: 'payment_release_refused', open: false }])
+    })
+
+    it('refused, then cancelled at the provider itself: released under its own reason, no second asking', async () => {
+      const { id, ref, reason } = await openForm('declined')
+      engine.fault('release', { kind: 'refuse', code: 'not_supported' })
+      expect(await run(id)).toEqual({ kind: 'at', state: 'cancelling' })
+      await provider.release({
+        accountRef: providerRef(accountRef),
+        paymentRef: ref,
+        idempotencyKey: `dashboard:${id}`,
+      })
+      expect(await run(id)).toEqual({ kind: 'at', state: 'released' })
+      await letGo(id, ref, reason)
+      expect(await alerts(id)).toEqual([{ kind: 'payment_release_refused', open: false }])
+      expect((await releases(id)).filter(([outcome]) => outcome === 'attempting')).toHaveLength(1)
+    })
+
+    it('cancels a payment found by our id that reads failed, before it is written released', async () => {
+      const { id } = await pay(0)
+      // The hold's call landed with its answer lost, and the search for it fails part-way.
+      engine.fault('createHold', { kind: 'land_then_timeout' })
+      engine.failReads()
+      await expect(run(id)).rejects.toThrow()
+      expect(await stored(id)).toMatchObject({ state: 'cancelling', provider_payment_ref: null })
+      engine.clearFaults()
+      const [made] = engine.paymentsOf(providerRef(accountRef), id as never)
+      if (made === undefined) throw new Error('the hold did not land')
+      engine.guest.decline(made.ref)
+
+      expect(await run(id)).toEqual({ kind: 'at', state: 'released' })
+      await letGo(id, made.ref, 'hold_refused')
+      expect((await releases(id)).map(([outcome]) => outcome)).toEqual(['attempting', 'done'])
+    })
   })
 
   it("reads a final payment's payment table 5 minutes later, never at once (#166)", async () => {

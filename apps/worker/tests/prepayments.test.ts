@@ -4,7 +4,8 @@
 // holds it; Confirm takes it (held → taken) and Decline lets it go (held → released), each provider
 // call recorded before and after. A prepayment never carries a table or a sitting. The money paths
 // that go wrong are here too: a lost answer, a refused capture or release, money the provider shows
-// taken, and a cancellation that races the capture. Nothing real is reached: the provider is the
+// taken, a cancellation that races the capture, and a cancel that fails while the card form is still
+// open, a declined card's included (#1215). Nothing real is reached: the provider is the
 // simulator.
 import { randomUUID } from 'node:crypto'
 
@@ -35,6 +36,7 @@ import {
 } from '@restro/sim-pay'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 
+import { RELEASE_READ_BACK_SECONDS, recoverPayments } from '../src/jobs/payment-recovery'
 import { checkPayment, type PaymentJobDeps, preparePayment } from '../src/jobs/payments'
 import type { JobQueue } from '../src/jobs/types'
 import { createLogger } from '../src/logger'
@@ -69,10 +71,10 @@ describe.skipIf(!hasDatabase)("a booking's prepayment at the provider (#582)", (
   let night: string
   let accountRef: string
   let log: Awaited<ReturnType<typeof createLogger>>
-  const sent: { name: string; data: object }[] = []
+  const sent: { name: string; data: object; options?: object }[] = []
   const queue: JobQueue = {
-    async send(name, data) {
-      sent.push({ name, data })
+    async send(name, data, options) {
+      sent.push({ name, data, ...(options === undefined ? {} : { options }) })
       return randomUUID()
     },
   }
@@ -500,6 +502,142 @@ describe.skipIf(!hasDatabase)("a booking's prepayment at the provider (#582)", (
     if (kind === 'timeout_before') await expect(run(paymentId)).rejects.toThrow(/unknown outcome/)
     expect(await run(paymentId)).toEqual({ kind: 'at', state: 'released' })
     expect(atProvider(paymentId)).toMatchObject({ status: 'released', capturedMinor: 0 })
+  })
+
+  // A declined payment is still open for another card at the provider, as one no card was tried on
+  // is: only the provider's own `released` proves the cancel landed (#1215).
+  describe('a cancel that fails while the card form is still open (#1215)', () => {
+    const CARDS = ['declined', 'untouched'] as const
+    type Card = (typeof CARDS)[number]
+    const releases = async (paymentId: string) =>
+      (await steps(paymentId)).filter((step) => step.startsWith('release'))
+    /** A request whose card form's time is over, the payment still open at the provider. */
+    async function formOver(card: Card) {
+      const asked = await ask()
+      if (asked.status !== 'accepted') throw new Error(`refused: ${JSON.stringify(asked)}`)
+      const reservationId = asked.details.reservationId as string
+      const paymentId = asked.details.prepaymentId as string
+      expect(await run(paymentId)).toEqual({ kind: 'at', state: 'awaiting_guest' })
+      const ref = providerRef((await stored(paymentId))?.provider_payment_ref ?? '')
+      if (card === 'declined') engine.guest.decline(ref)
+      const status = card === 'declined' ? 'failed' : 'awaiting_guest'
+      expect(atProvider(paymentId)).toMatchObject({ status })
+      await query(
+        `update restro.payments set session_ends_at = now() - interval '1 second' where id = $1`,
+        [paymentId],
+      )
+      expect(await checkPayment(env(), target(paymentId), deps())).toEqual({
+        kind: 'at',
+        state: 'cancelling',
+      })
+      return { reservationId, paymentId, ref, status }
+    }
+    /** The cancel is still owed: nothing says the payment was let go. */
+    async function stillCancelling({ paymentId, status }: Open) {
+      expect(await stored(paymentId)).toMatchObject({ state: 'cancelling' })
+      expect(atProvider(paymentId)).toMatchObject({ status })
+    }
+    type Open = Awaited<ReturnType<typeof formOver>>
+    async function letGo({ reservationId, paymentId }: Open) {
+      expect(atProvider(paymentId)).toMatchObject({
+        status: 'released',
+        heldMinor: 0,
+        capturedMinor: 0,
+      })
+      expect(await stored(paymentId)).toMatchObject({ state: 'released', captured_minor: null })
+      // A card never read as held leaves the booking's prepayment asked (D136 2.27).
+      expect(await reservation(reservationId)).toMatchObject({ prepay_state: 'asked' })
+      expect((await steps(paymentId)).some((step) => step.startsWith('capture'))).toBe(false)
+    }
+
+    it.each(CARDS)(
+      'refused, the card %s: not released, asked again by the recovery',
+      async (card) => {
+        const open = await formOver(card)
+        const { paymentId } = open
+        engine.fault('release', { kind: 'refuse' })
+        expect(await run(paymentId)).toEqual({ kind: 'at', state: 'cancelling' })
+        await stillCancelling(open)
+
+        sent.length = 0
+        await recoverPayments({ pool, log, now: () => new Date(), queue }, deps())
+        expect(sent).toContainEqual(
+          expect.objectContaining({
+            name: 'payment-prepare',
+            options: expect.objectContaining({
+              singletonKey: paymentId,
+              startAfter: RELEASE_READ_BACK_SECONDS,
+            }),
+          }),
+        )
+        expect(await run(paymentId)).toEqual({ kind: 'at', state: 'released' })
+        await letGo(open)
+        expect(await releases(paymentId)).toEqual([
+          'release:attempting',
+          'release:refused',
+          'release:unknown',
+          'release:attempting',
+          'release:done',
+        ])
+      },
+    )
+
+    it.each(
+      CARDS.flatMap((card) => [[card, 'timeout_before'] as const, [card, 'server_error'] as const]),
+    )('unanswered and never landed, the card %s (%s): asked again', async (card, kind) => {
+      const open = await formOver(card)
+      engine.fault('release', { kind })
+      await expect(run(open.paymentId)).rejects.toThrow(/unknown outcome/)
+      await stillCancelling(open)
+      expect(await run(open.paymentId)).toEqual({ kind: 'at', state: 'released' })
+      await letGo(open)
+    })
+
+    it.each(CARDS)('unanswered but landed, the card %s: released at once', async (card) => {
+      const open = await formOver(card)
+      engine.fault('release', { kind: 'land_then_timeout' })
+      expect(await run(open.paymentId)).toEqual({ kind: 'at', state: 'released' })
+      await letGo(open)
+      expect(await releases(open.paymentId)).toEqual(['release:attempting', 'release:unknown'])
+    })
+
+    it.each(
+      CARDS.flatMap((card) => [[card, 'refuse'] as const, [card, 'timeout_before'] as const]),
+    )(
+      'the card %s, the cancel failed (%s), then another card held: that hold is let go',
+      async (card, kind) => {
+        const open = await formOver(card)
+        engine.fault('release', { kind })
+        if (kind === 'refuse') await run(open.paymentId)
+        else await expect(run(open.paymentId)).rejects.toThrow(/unknown outcome/)
+        engine.guest.pay(open.ref)
+        expect(atProvider(open.paymentId)).toMatchObject({ status: 'held' })
+        expect(await run(open.paymentId)).toEqual({ kind: 'at', state: 'released' })
+        await letGo(open)
+      },
+    )
+
+    it('cancels a payment found by our id that reads failed, before it is written released', async () => {
+      const asked = await ask()
+      if (asked.status !== 'accepted') throw new Error(`refused: ${JSON.stringify(asked)}`)
+      const paymentId = asked.details.prepaymentId as string
+      // The hold's call landed with its answer lost, and the search for it fails part-way.
+      engine.fault('createHold', { kind: 'land_then_timeout' })
+      engine.failReads()
+      await expect(run(paymentId)).rejects.toThrow()
+      expect(await stored(paymentId)).toMatchObject({
+        state: 'cancelling',
+        provider_payment_ref: null,
+      })
+      engine.clearFaults()
+      const made = atProvider(paymentId)
+      if (made === undefined) throw new Error('the hold did not land')
+      engine.guest.decline(made.ref)
+
+      expect(await run(paymentId)).toEqual({ kind: 'at', state: 'released' })
+      expect(atProvider(paymentId)).toMatchObject({ status: 'released', capturedMinor: 0 })
+      expect(await releases(paymentId)).toEqual(['release:attempting', 'release:done'])
+    })
   })
 
   it('keeps the money when the guest cancels after Confirm, the capture not run yet', async () => {
