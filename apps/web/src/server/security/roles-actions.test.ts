@@ -25,7 +25,9 @@ import { sentOrderDetailAction, sentOrdersAction } from '@/server/tonight/night-
 
 import { getPool } from '../db'
 import { hasDatabase, openOwnerPool, useTestServerEnvironment } from '../test-database'
-import { mayOpenVenueScreen } from '../venue-viewer'
+import { opensVenueScreen } from '../venue-screen-rules'
+import { venueViewerFor } from '../venue-viewer'
+import { getVenue } from '../venues'
 import { type AskedPerson, asked, refusingFetch, seen } from './attack-session'
 import { ATTACKS, type Attack, MIXED } from './attack-table'
 import {
@@ -484,7 +486,11 @@ describe.skipIf(!hasDatabase)('roles (as restro_app)', () => {
     async function expectAll(person: AskedPerson, opens: boolean): Promise<void> {
       asked.person = person
       await orderIsTonights()
-      expect(await mayOpenVenueScreen(person, venue.id, 'tonight'), 'the screen').toBe(opens)
+      // The page guard's own path (`venuePageGuard`), not the shorter one the reads take.
+      const loaded = await getVenue(person.tenantId, venue.id)
+      if (loaded === null) throw new Error('no venue')
+      const viewer = await venueViewerFor(person, loaded)
+      expect(opensVenueScreen('tonight', viewer), 'the screen').toBe(opens)
       const bill = await tableBillAction({ venueId: venue.id, tableId: venue.table })
       const list = await sentOrdersAction({ venueId: venue.id })
       const detail = await sentOrderDetailAction({
@@ -548,15 +554,17 @@ describe.skipIf(!hasDatabase)('roles (as restro_app)', () => {
       }
     }, 60_000)
 
-    it("Restro's team reads, even with a DJ's role at the venue", async () => {
-      await setModules(SONGS_OFF)
+    it("Restro's team reads, even with a DJ's role at the venue, Song requests on or off", async () => {
       await owner.query('insert into restro.operators (user_id, granted_by) values ($1, $2)', [
         org.memberId,
         'attack-test',
       ])
       try {
         await memberHolds(org, venue, DJ)
-        await expectAll(person(org.memberId, 'member'), true)
+        for (const modules of [SONGS_OFF, SONGS_ON]) {
+          await setModules(modules)
+          await expectAll(person(org.memberId, 'member'), true)
+        }
       } finally {
         await owner.query('delete from restro.operators where user_id = $1', [org.memberId])
       }

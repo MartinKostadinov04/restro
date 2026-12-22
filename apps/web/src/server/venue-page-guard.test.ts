@@ -537,12 +537,11 @@ describe('venueScreenAnswer: the DJ’s screen (D171, #526)', () => {
   })
 
   it('never makes an owner, an admin or Restro’s team a DJ-only sign-in (#1243)', async () => {
-    // Restro's team may hold a DJ's role at the venue as well: its own reach stays. Core reads the
-    // team's own `log.view` beside that role (`open` in night-read.ts), so never a DJ's rights alone.
+    // Restro's team may hold a DJ's role at the venue as well: its own reach stays.
     visit({ role: 'member', held: ['songs.queue'], reservations: false })
     vi.mocked(readSongAccess).mockResolvedValue({
       ok: true,
-      access: { permissions: ['songs.queue', 'log.view'] },
+      access: { permissions: ['songs.queue'] },
     } as unknown as Awaited<ReturnType<typeof readSongAccess>>)
     const person = { tenantId: 'org_ours', userId: 'us_1', sessionId: 'se_1', role: 'member' }
     for (const song_requests of [false, true]) {

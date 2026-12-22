@@ -85,23 +85,17 @@ async function venueRoleOf(
 }
 
 /**
- * Whether the person holds the song queue at this venue, and nothing beyond the DJ's own rights
- * (D171, #526). Read only where the module is on: a venue without song requests has no booth, so
- * its screen is nobody's.
+ * Whether the person holds the song queue at this venue (D171, #526). Read only where the module
+ * is on: a venue without song requests has no booth, so its screen is nobody's.
  */
-async function songRightsOf(
-  person: VenuePerson,
-  venueId: string,
-  moduleOn: boolean,
-): Promise<Pick<VenueViewer, 'songs' | 'songsOnly'>> {
-  if (!moduleOn) return { songs: false, songsOnly: false }
+async function songsOf(person: VenuePerson, venueId: string, moduleOn: boolean): Promise<boolean> {
+  if (!moduleOn) return false
   const read = await readSongAccess(getPool(), {
     tenantId: person.tenantId,
     venueId,
     actor: { kind: 'user', userId: person.userId, sessionId: person.sessionId },
   })
-  if (!read.ok) return { songs: false, songsOnly: false }
-  return { songs: true, songsOnly: holdsSongRightsOnly(read.access.permissions) }
+  return read.ok
 }
 
 /**
@@ -118,20 +112,18 @@ async function viewerReading(
   const modules = readModules(venue.settings)
   const [role, reservations, songs] = await Promise.all([
     // A shared device is its own venue's and no other's (D122 §7), whoever's account it is. It holds
-    // Staff's rights there (core's `resolveGrants`), so it is never a DJ's alone by its role.
+    // Staff's rights there (core's `resolveGrants`), so it is never a DJ's alone.
     deviceVenueId !== null
       ? { venueRole: deviceVenueId === venue.id, staffOnly: false, songsOnly: false }
       : venueRoleOf(person, venue.id, everyVenue),
     read.reservations(),
-    songRightsOf(person, venue.id, read.songs && modules.song_requests),
+    songsOf(person, venue.id, read.songs && modules.song_requests),
   ])
   return {
     sharedDevice: deviceVenueId !== null,
-    venueRole: role.venueRole,
-    staffOnly: role.staffOnly,
+    ...role,
     reservations,
-    songs: songs.songs,
-    songsOnly: role.songsOnly || songs.songsOnly,
+    songs,
     modules,
   }
 }
