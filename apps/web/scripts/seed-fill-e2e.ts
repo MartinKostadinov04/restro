@@ -1,8 +1,8 @@
 // Fixtures for the end-to-end test of "Fill in from a file" (D208, #1223). Run by the test itself:
 //
 //   seed   an organisation "Fill Club" with an owner, its venue (slug `fill-club`) and a small
-//          made-up hand-made menu: three items in two sections, the lemonade already described. No
-//          portions, no other descriptions and no earlier uploads. Idempotent: a run puts the
+//          made-up hand-made menu: four items in two sections, the lemonade already described. No
+//          portions, no pictures, no other descriptions and no earlier uploads. Idempotent: a run puts the
 //          values back. Prints the venue's and the menu's ids.
 //
 // Like `db:seed:dev` this refuses to run unless NODE_ENV is development and the database is on
@@ -32,6 +32,7 @@ const ITEMS = [
   { id: nodeId('E2eFillLemonade'), bg: 'Лимонада', en: 'Lemonade', price: 500, section: 0 },
   { id: nodeId('E2eFillTarator'), bg: 'Таратор', en: 'Tarator', price: 600, section: 1 },
   { id: nodeId('E2eFillCake'), bg: 'Торта', en: 'Cake', price: 700, section: 1 },
+  { id: nodeId('E2eFillAyran'), bg: 'Айрян', en: 'Ayran', price: 300, section: 0 },
 ] as const
 const DESCRIBED = { bg_BG: 'Както си беше' }
 
@@ -143,7 +144,7 @@ async function seed(): Promise<void> {
         ...create(item.id, 'item', null),
         manual(item.id, 'name', { bg_BG: item.bg, en_US: item.en }),
         manual(item.id, 'price', { amount_minor: item.price, currency: 'EUR' }),
-        ...['description', 'portion'].map((fieldKey) => ({
+        ...['description', 'portion', 'image'].map((fieldKey) => ({
           op: 'clearField',
           node: { id: item.id },
           fieldKey,
