@@ -288,6 +288,51 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
     expect(requests).toHaveLength(1)
   })
 
+  it('logs the provider’s trace of a refusal, never its words', async () => {
+    const target = await asked()
+    const email = 'guest.name@example.com'
+    const key = ['sk', 'live', 'AbCdEf1234567890'].join('_')
+    const lines: string[] = []
+    const capture = await createLogger({
+      level: 'debug',
+      pretty: false,
+      destination: { write: (line: string) => void lines.push(line) },
+    })
+    const trace = {
+      type: 'StripePermissionError',
+      status: 403,
+      code: null,
+      requestId: 'req_Abc123',
+    }
+    answers = [
+      {
+        kind: 'refused',
+        refusal: {
+          code: 'access_lost',
+          scope: 'account',
+          detail: `permission_error 403 mail ${email} with ${key}`,
+          trace,
+        },
+      },
+    ]
+    await runPaymentRefunds(
+      { pool, log: capture, jobId: `refund-test-${randomUUID()}` },
+      { providers: new Map([[KIND, provider()]]) },
+    )
+    const entry = lines
+      .map((line) => JSON.parse(line) as Record<string, unknown>)
+      .find((line) => line.msg === 'the provider refused a refund')
+    expect(entry).toMatchObject({
+      refundId: target.refundId,
+      code: 'access_lost',
+      scope: 'account',
+      trace,
+    })
+    const output = lines.join('')
+    expect(output).not.toContain(email)
+    expect(output).not.toContain(key)
+  })
+
   it('never sends a refund outside Restro’s own bounds', async () => {
     const target = await asked(1_300)
     answers = [made(target.refundId, 're_x', 1_300)]
@@ -314,7 +359,22 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
   it('fails a refund with a word where the provider offers no line refund, and calls nothing', async () => {
     const target = await asked()
     lineRefund = false
-    expect(await run()).toMatchObject({ failed: 1 })
+    const lines: string[] = []
+    const capture = await createLogger({
+      level: 'debug',
+      pretty: false,
+      destination: { write: (line: string) => void lines.push(line) },
+    })
+    const result = await runPaymentRefunds(
+      { pool, log: capture, jobId: `refund-test-${randomUUID()}` },
+      { providers: new Map([[KIND, provider()]]) },
+    )
+    expect(result).toMatchObject({ failed: 1 })
+    expect(
+      lines
+        .map((line) => JSON.parse(line) as Record<string, unknown>)
+        .find((line) => line.msg === 'the provider offers no line refund here'),
+    ).toMatchObject({ refundId: target.refundId, code: 'not_supported' })
     expect(requests).toHaveLength(0)
     expect((await rowOf(target.refundId))?.failed_at).not.toBeNull()
   })
