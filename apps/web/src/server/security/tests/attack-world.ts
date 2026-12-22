@@ -13,6 +13,7 @@ import {
   provisionMenu,
   provisionTenant,
   provisionVenue,
+  startEnrichmentRun,
 } from '@restro/core/apply'
 import { endpointHashOf } from '@restro/core/service'
 import type pg from 'pg'
@@ -66,6 +67,8 @@ export interface SeededVenue {
   readonly bar: string
   readonly heldSnapshot: string
   readonly publishedSnapshot: string
+  /** An open upload of the menu, over its item (D208). */
+  readonly fillRun: string
 }
 
 export interface SeededOrg {
@@ -76,6 +79,8 @@ export interface SeededOrg {
   readonly memberId: string
   readonly integration: string
   readonly asset: string
+  /** A picture that is stored with its phone sizes: only its owner stands in the way of using it. */
+  readonly readyAsset: string
   /** A saved Style of the organisation (D129, My styles), which no other organisation may name. */
   readonly styleId: string
   /** A device of the owner's for Web Push, which an attack may name but never end. */
@@ -85,7 +90,7 @@ export interface SeededOrg {
 
 /** Every id the organisation holds: what must never show up in another's rows. */
 export function idsOf(org: SeededOrg): string[] {
-  const ids = [org.tenantId, org.integration, org.asset, org.styleId]
+  const ids = [org.tenantId, org.integration, org.asset, org.readyAsset, org.styleId]
   for (const venue of org.venues) {
     for (const value of Object.values(venue)) {
       if (/^[a-z]{2}_/.test(value)) ids.push(value)
@@ -389,6 +394,12 @@ async function seedVenue(
             ($5, $2, $4, $3, 2, $7, 'published', 'manual', 'system', '{}'::jsonb, null, now())`,
     [heldSnapshot, tenantId, venue.id, menuId, publishedSnapshot, hex64(), hex64()],
   )
+  const fill = await startEnrichmentRun(app, tenantId, {
+    venueId: venue.id,
+    menuId,
+    itemIds: [item],
+  })
+  if (!fill.ok) throw new Error(`upload refused: ${fill.reason}`)
   return {
     id: venue.id,
     name,
@@ -422,6 +433,7 @@ async function seedVenue(
     bar,
     heldSnapshot,
     publishedSnapshot,
+    fillRun: fill.runId,
   }
 }
 
@@ -467,6 +479,13 @@ export async function seedOrg(
     asset,
     tenantId,
   ])
+  const readyAsset = newId('as')
+  await owner.query(
+    `insert into restro.assets
+       (id, tenant_id, origin, status, checksum, storage_key, content_type, variants)
+     values ($1, $2, 'upload', 'stored', $3, $4, 'image/png', '{"thumb":320,"card":640,"full":800}')`,
+    [readyAsset, tenantId, hex64(), `attack/${readyAsset}`],
+  )
   const styleId = newId('ds')
   await owner.query(
     `insert into restro.design_styles
@@ -505,6 +524,7 @@ export async function seedOrg(
     memberId,
     integration: integration.id,
     asset,
+    readyAsset,
     styleId,
     pushEndpoint,
     venues: [one, two],

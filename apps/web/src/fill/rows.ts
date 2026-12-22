@@ -4,7 +4,7 @@
 import { LOCALES, type Locale } from '@restro/core'
 import { z } from 'zod'
 
-/** What one upload may hold. A preview takes its rows in batches: a server action's body is 1 MB. */
+/** What one upload may hold. A preview and a Save take rows in batches: an action's body is 1 MB. */
 export const FILL_LIMITS = {
   rows: 2000,
   listBytes: 5 * 1024 * 1024,
@@ -14,6 +14,8 @@ export const FILL_LIMITS = {
   /** The most characters of an alternative text, as the Media tab takes. */
   altLength: 300,
   previewRows: 100,
+  /** The most items one batch of Save writes. */
+  saveRows: 25,
 } as const
 
 /** The cells that hold a text per language. */

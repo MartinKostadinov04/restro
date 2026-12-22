@@ -647,6 +647,44 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
         'unknown_venue',
       ],
       [
+        'startEnrichmentRun',
+        (venueId, menuId) =>
+          applyEntry.startEnrichmentRun(app, tenant, { venueId, menuId, itemIds: [newId('nd')] }),
+        'venue_archived',
+        'unknown_venue',
+      ],
+      [
+        'writeEnrichment',
+        (venueId, menuId) =>
+          applyEntry.writeEnrichment(
+            app,
+            tenant,
+            { venueId, menuId, runId: newId('jb'), itemId: newId('nd'), actor: 'system' },
+            () => [],
+          ),
+        'venue_archived',
+        'unknown_venue',
+      ],
+      [
+        'finishEnrichmentRun',
+        (venueId, menuId) =>
+          applyEntry.finishEnrichmentRun(app, tenant, { venueId, menuId, runId: newId('jb') }),
+        'venue_archived',
+        'unknown_venue',
+      ],
+      [
+        'undoEnrichmentRun',
+        (venueId, menuId) =>
+          applyEntry.undoEnrichmentRun(app, tenant, {
+            venueId,
+            menuId,
+            runId: newId('jb'),
+            actor: 'system',
+          }),
+        'venue_archived',
+        'unknown_venue',
+      ],
+      [
         'publishMenu',
         (venueId, menuId) =>
           applyEntry.publishMenu(app, tenant, {

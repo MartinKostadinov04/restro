@@ -24,9 +24,12 @@ export interface LayerView {
 
 const BASE_LAYERS = ['till', 'manual', 'override'] as const
 
+/** What is read of a document here: a whole one, or the values of one item. */
+type StoredValues = Pick<MenuDocument, 'values'>
+
 /** The layers of one field of one node, for the venue `venueScope` (`venue:vn_…`). */
 export function layerView(
-  doc: MenuDocument,
+  doc: StoredValues,
   nodeId: string,
   fieldKey: string,
   venueScope: Scope,
@@ -74,7 +77,7 @@ export function layerMap(
 
 /** The value of the field's `master` row in `layer`; null when there is none or it was rejected. */
 export function masterValue(
-  doc: MenuDocument,
+  doc: StoredValues,
   nodeId: string,
   fieldKey: string,
   layer: keyof SheetLoadedValues,
@@ -96,7 +99,7 @@ export function masterValue(
  * override's basis, as a screen loads them: what a save is compared with (#829, #1165).
  */
 export function loadedValues(
-  doc: MenuDocument,
+  doc: StoredValues,
   nodeId: string,
   fieldKey: string,
 ): SheetLoadedValues {

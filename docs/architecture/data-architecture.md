@@ -215,7 +215,7 @@ The tables `staging` has are listed, with each role's privileges, in `packages/d
 | `venue_slug_history`, `organization_slug_history` | (organisation, slug), slug | Earlier address names of venues (per organisation) and of organisations (platform-wide). They keep redirecting and stay reserved (D84) |
 | `tombstones` | (kind, value) | Public codes and table tokens of purged venues; never issued again. Only the purge writes it (D83) |
 | `purge_log` | sequence | What each purge erased, without content: kind (`venue`, `menu`, `instance`, `versions`, `tables`), the subject's id and rows deleted per table (D83) |
-| `job_runs` | id | Every sync, resolve and publish run: type, status, counters, error log |
+| `job_runs` | id | Every sync, resolve and publish run, and every upload of "Fill in from a file" and its Undo (our ids only, D208): type, status, counters, error log |
 | `webhook_inbox` | `X-Webhook-ID` | *Design only* (webhooks stay out, D41). Every webhook received: payload, signature check result, processing state |
 | `events` | sequence | Append-only changelog: node, field, layer, old → new, source, actor, job. The app role cannot delete it; only the purge erases rows (older than two months, and a purged venue's own, D96) |
 | `review_queue` | id | *Design only.* Proposed changes waiting for a person: new Barsy items, stale overrides, conflicts |
