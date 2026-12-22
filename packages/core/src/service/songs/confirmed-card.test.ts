@@ -1007,19 +1007,11 @@ describe.skipIf(!hasDatabase)('a paid request and the DJ (D207, as the restro_ap
       )
     }
 
-    /**
-     * The DJ plays one of the songs in front of them, or takes back the last one they marked. A
-     * played song that has been asked for again since is not one of those: this venue has no pause
-     * between two asks for a song, and a song has one live request at a time.
-     */
+    /** The DJ plays one of the songs in front of them, or takes back the last one they marked. */
     async function play(what: string, pick: number) {
       const songs = await rows(
         `select r.id from restro.song_requests r
           where r.venue_id = $1 and r.song_id = any($2::text[]) and r.status = $3
-            and ($3 = 'with_dj' or not exists (
-                  select 1 from restro.song_requests again
-                   where again.venue_id = r.venue_id and again.song_id = r.song_id
-                     and again.settled_at is null))
           order by r.marked_at desc nulls last, r.asked_at`,
         [world.venueId, tonight, what === 'played' ? 'with_dj' : 'played'],
       )
@@ -1093,6 +1085,11 @@ describe.skipIf(!hasDatabase)('a paid request and the DJ (D207, as the restro_ap
             } else {
               const answer = await take(what, who, songs[song] as string, next + song)
               if (answer?.status === 'refused') expect(answer.code).not.toBe('busy')
+              // The walk is over in seconds, so every undo in it is inside the minute, and nothing
+              // can have taken the song's place by then: this venue set no pause of its own (D209).
+              if (what === 'undo' && answer !== null) {
+                expect(answer.status, `step ${index}: an undo inside the minute`).toBe('accepted')
+              }
             }
 
             const now = await openRequests()
