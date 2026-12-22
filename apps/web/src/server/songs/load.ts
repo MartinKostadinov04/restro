@@ -36,6 +36,12 @@ export interface DjRequest {
 export interface DjView {
   /** The venue runs song requests at all; where it does not, the door cannot be opened. */
   readonly requestsOn: boolean
+  /**
+   * Whether this person may change that switch: they hold `settings.songs` and are on their own
+   * sign-in (a shared device opens no settings). It only decides what is shown; the settings page
+   * and its command check for themselves.
+   */
+  readonly mayChangeSetting: boolean
   /** The roles holding the ordering pause may work the door (D171); others only read it. */
   readonly mayDoor: boolean
   readonly requestsOpen: boolean
@@ -70,6 +76,7 @@ const requestOf = (request: SongQueueRead['set'][number]): DjRequest => ({
 export function djViewOf(read: SongQueueRead): DjView {
   return {
     requestsOn: read.requestsOn,
+    mayChangeSetting: !read.access.device && read.access.permissions.includes('settings.songs'),
     mayDoor: read.mayDoor,
     requestsOpen: read.requestsOpen,
     autoStopped: read.autoStopped,

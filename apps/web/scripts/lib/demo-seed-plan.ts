@@ -10,7 +10,7 @@
 // - the published files are the worker's to write: they live on the volume web, worker and the
 //   simulator share, which a GitHub runner cannot reach, so the seed queues the publish job;
 // - the club is set up whole, as a real one would be: its modules switched on by name and the
-//   booking page open (song requests stay off: they are not built);
+//   booking page open, and song requests switched on with no price set;
 // - the night is only seeded when the run asks for it (`seed_night`), and the POS's bills are
 //   never written as readings: the worker reads them from the simulator itself.
 //

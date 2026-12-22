@@ -57,6 +57,7 @@ const withSong = (songRequestId: string, title: string) => ({
 const VIEW: DjView = {
   requestsOn: true,
   mayDoor: true,
+  mayChangeSetting: false,
   requestsOpen: true,
   autoStopped: false,
   awaitingSetSize: 3,
@@ -484,5 +485,94 @@ describe('the DJ’s screen: the provider’s mark (D182 point 6)', () => {
     expect(screen.getByTestId('dj-empty')).toBeTruthy()
     expect(screen.queryAllByTestId(MARK)).toHaveLength(0)
     expect(document.querySelectorAll('img')).toHaveLength(0)
+  })
+})
+
+// With 'Take song requests' off (#1225), the screen says where the switch is, and links there only
+// for whoever may change it.
+describe('the DJ’s screen: song requests switched off', () => {
+  const OFF: DjView = { ...VIEW, requestsOn: false, requestsOpen: false }
+  const NOTHING = { set: [], greetings: [], queue: [], waiting: 0 }
+  const banner = () => screen.getByTestId('closed-banner')
+
+  it('links to the settings for a person who may change the switch', () => {
+    renderWithIntl(<DjScreen venueId={VENUE} initial={{ ...OFF, mayChangeSetting: true }} />)
+    expect(banner().querySelector('p')?.textContent).toBe(
+      'Song requests are switched off. Nobody can open them until you switch on “Take song requests”.',
+    )
+    const link = within(banner()).getByRole('link', { name: 'Song request settings' })
+    expect(link.getAttribute('href')).toBe(`/venues/${VENUE}/songs/settings`)
+  })
+
+  it('tells anyone else who can switch it on, with no link', () => {
+    renderWithIntl(<DjScreen venueId={VENUE} initial={OFF} />)
+    expect(banner().textContent).toBe(
+      'Song requests are switched off. An owner or admin can switch on “Take song requests” in Song request settings.',
+    )
+    expect(within(banner()).queryByRole('link')).toBeNull()
+  })
+
+  it.each([
+    [
+      true,
+      'Заявките за песни са изключени. Никой не може да ги отвори, докато не включиш „Приемай заявки за песни“.',
+      'Настройки на заявките за песни',
+    ],
+    [
+      false,
+      'Заявките за песни са изключени. Собственик или администратор може да включи „Приемай заявки за песни“ в „Настройки на заявките за песни“.',
+      '',
+    ],
+  ])('says it in Bulgarian (may change: %s)', (mayChangeSetting, text, link) => {
+    renderWithIntl(<DjScreen venueId={VENUE} initial={{ ...OFF, mayChangeSetting }} />, {
+      locale: 'bg',
+    })
+    expect(banner().textContent).toBe(text + link)
+  })
+
+  // The switch does not close a door already open, so the banner cannot wait for the door.
+  it('says so while the door is still open', () => {
+    renderWithIntl(<DjScreen venueId={VENUE} initial={{ ...OFF, requestsOpen: true }} />)
+    expect(banner().textContent).toContain('Song requests are switched off.')
+  })
+
+  it('shows the empty state’s title only', () => {
+    renderWithIntl(<DjScreen venueId={VENUE} initial={{ ...OFF, ...NOTHING }} />)
+    expect(screen.getByTestId('dj-empty').textContent).toBe('No requests yet')
+  })
+
+  it('keeps the empty state’s invitation while the switch is on', () => {
+    renderWithIntl(
+      <DjScreen venueId={VENUE} initial={{ ...VIEW, ...NOTHING, requestsOpen: false }} />,
+    )
+    expect(screen.getByTestId('dj-empty').textContent).toContain(
+      'Open requests so guests can ask for songs.',
+    )
+  })
+
+  it('takes who may change it from each refresh', async () => {
+    const user = userEvent.setup()
+    actions.songQueueAction.mockResolvedValue({
+      ok: true,
+      view: { ...OFF, mayChangeSetting: true },
+    })
+    renderWithIntl(<DjScreen venueId={VENUE} initial={OFF} />)
+    await user.click(
+      within(screen.getAllByTestId('set-card')[0] as HTMLElement).getByTestId('card-played'),
+    )
+    await waitFor(() => expect(within(banner()).getByRole('link')).toBeTruthy())
+  })
+
+  it('names the switch in the refusal of a tap on Open requests', async () => {
+    const user = userEvent.setup()
+    actions.setDoorAction.mockResolvedValue({ ok: false, error: 'requests_off' })
+    renderWithIntl(<DjScreen venueId={VENUE} initial={OFF} />)
+    await user.click(screen.getByRole('button', { name: 'Open requests' }))
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        '“Take song requests” is switched off in Song request settings. It has to be switched on first.',
+        expect.anything(),
+      ),
+    )
   })
 })
