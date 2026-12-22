@@ -1331,6 +1331,7 @@ function Mine({
                     label={words.card.pay(
                       songAmountText(request.amountMinor, request.currency, locale),
                     )}
+                    buttonClass="sg-btn"
                     locale={locale}
                     failedText={words.card.failed}
                   />
