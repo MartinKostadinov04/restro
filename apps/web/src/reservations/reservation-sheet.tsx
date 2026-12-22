@@ -78,8 +78,8 @@ import type { WhoView } from '@/server/tonight/night-view'
 import { ConfirmDialog } from '@/service/confirm-dialog'
 import { useDateText } from '@/service/day-picker'
 import { FEED_POLL_MS } from '@/service/live-feed'
-import { READ_FAILED, readAttempt } from '@/service/read-attempt'
-import { ReadFailed } from '@/service/tab-parts'
+import { readAttempt, readFailed } from '@/service/read-attempt'
+import { FailedBlock, ReadFailed } from '@/service/tab-parts'
 import { useWho } from '@/service/who'
 import type { PartyName, PayRuleChange } from './booking-actions'
 import { ConfirmRequestDialog } from './confirm-request'
@@ -455,9 +455,11 @@ export function ReservationSheet({
   const isMobile = useIsMobile()
   const dateText = useDateText()
   const guests = useGuestsText()
-  // undefined while loading; null when the reservation is not this venue's any more.
+  // undefined while loading; null when the server answered without it (not this venue's any more,
+  // or not for this person's role), also after it was shown.
   const [detail, setDetail] = useState<RvDetailView | null | undefined>(undefined)
-  // The read never got an answer (no connection): a retry line, not a sheet that loads for ever.
+  // The read broke (no connection, or an error at the server): a retry line, not a sheet that loads
+  // for ever. What was already shown stays.
   const [failed, setFailed] = useState(false)
   // Who changed the reservation while this sheet was open, once that has happened.
   const [changedBy, setChangedBy] = useState<WhoView | null>(null)
@@ -475,14 +477,15 @@ export function ReservationSheet({
   // The newest history line the sheet has shown, which is how a change is noticed.
   const seen = useRef<number | null>(null)
 
+  // A failure stands until a read answers, so a poll does not flip the sheet back to "Loading…".
   const load = useCallback(() => {
-    setFailed(false)
     void readAttempt(() => reservationDetailAction({ venueId: frame.venueId, reservationId })).then(
       (result) => {
-        if (result === READ_FAILED) {
+        if (readFailed(result)) {
           setFailed(true)
           return
         }
+        setFailed(false)
         const fresh = result.ok ? result.detail : null
         setDetail(fresh)
         const newest = fresh?.history.at(-1)
@@ -510,7 +513,16 @@ export function ReservationSheet({
     return () => window.clearInterval(timer)
   }, [load])
 
-  const title = detail ? (detail.row.name ?? t('no_name')) : failed ? t('sh_fail_t') : t('loading')
+  const loading = detail === undefined && !failed
+  // Answered and not given (#1257). A read that broke since says that instead, with its retry.
+  const notGiven = detail === null && !failed
+  const title = detail
+    ? (detail.row.name ?? t('no_name'))
+    : failed
+      ? t('sh_fail_t')
+      : notGiven
+        ? t('sh_none_t')
+        : t('loading')
   const sub = detail
     ? [dateText(detail.day), detail.row.time, guests(detail.row.partySize)]
         .filter((part): part is string => part !== null)
@@ -647,11 +659,14 @@ export function ReservationSheet({
       onSettled={load}
     />
   ) : failed ? (
-    <ReadFailed onRetry={load} />
-  ) : detail === null ? (
-    <p className="px-4 text-sm text-muted-foreground" data-testid="rv-sheet-gone">
-      {t('sh_gone')}
-    </p>
+    <ReadFailed
+      onRetry={() => {
+        setFailed(false)
+        load()
+      }}
+    />
+  ) : notGiven ? (
+    <FailedBlock text={t('sh_none')} />
   ) : null
   const buttons = (
     <>
@@ -977,7 +992,7 @@ export function ReservationSheet({
     <>
       {isMobile ? (
         <Drawer open onOpenChange={(open) => !open && onClose()}>
-          <DrawerContent data-testid="rv-sheet" aria-busy={detail === undefined}>
+          <DrawerContent data-testid="rv-sheet" aria-busy={loading}>
             <DrawerHeader>
               <DrawerTitle className="[overflow-wrap:anywhere]">{title}</DrawerTitle>
               <DrawerDescription>{sub}</DrawerDescription>
@@ -988,7 +1003,7 @@ export function ReservationSheet({
         </Drawer>
       ) : (
         <Sheet open onOpenChange={(open) => !open && onClose()}>
-          <SheetContent data-testid="rv-sheet" aria-busy={detail === undefined}>
+          <SheetContent data-testid="rv-sheet" aria-busy={loading}>
             <SheetHeader>
               <SheetTitle className="[overflow-wrap:anywhere]">{title}</SheetTitle>
               <SheetDescription>{sub}</SheetDescription>

@@ -2,8 +2,9 @@
 // The sheet keeps itself current while it is open, and says who changed the reservation meanwhile.
 // Only somebody else's change is news (the screen review's S18): the hostess's own write already
 // said itself in its toast, so a line she wrote — on her own sign-in, or as the person a shared
-// device remembers, which the read marks `mine` — never raises the notice.
-import { cleanup, screen, waitFor } from '@testing-library/react'
+// device remembers, which the read marks `mine` — never raises the notice. And what the sheet says
+// when the server answers without the reservation, or a read of it breaks (#1257).
+import { cleanup, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ComponentProps } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -15,12 +16,8 @@ import { renderWithIntl } from '@/test-utils'
 import { ReservationSheet } from './reservation-sheet'
 
 vi.mock('@/server/reservations/actions', () => ({ reservationDetailAction: vi.fn() }))
-// The poll, fast enough for a test; the read is answered at once, without its retry.
+// The poll, fast enough for a test.
 vi.mock('@/service/live-feed', () => ({ FEED_POLL_MS: 20 }))
-vi.mock('@/service/read-attempt', () => ({
-  READ_FAILED: { ok: false, error: 'failed' },
-  readAttempt: (read: () => Promise<unknown>) => read(),
-}))
 
 const frame: RvFrame = {
   venueId: 'vn_demo',
@@ -551,5 +548,157 @@ describe('the sheet, on a booking with money (#584)', () => {
     expect(await screen.findByTestId('rv-money-question')).toBeTruthy()
     expect(screen.getByText('Choose what happens to the money.')).toBeTruthy()
     expect(screen.getByTestId('rv-cancel-dialog')).toBeTruthy()
+  })
+})
+
+describe('the sheet, when the read gives no reservation (#1257)', () => {
+  type Answer = Awaited<ReturnType<typeof reservationDetailAction>>
+
+  // Every answer is a new object, as a server action's is once it has crossed to the browser.
+  const good =
+    (history = [line(1, true, 'Maria')]) =>
+    () =>
+      Promise.resolve<Answer>({ ok: true, frame, detail: detail(history) })
+  const refused = () => Promise.resolve({ ok: false } as Answer)
+  const gone = () => Promise.resolve<Answer>({ ok: true, frame, detail: null })
+  const broke = () => Promise.resolve({ ok: false, error: 'failed' } as Answer)
+  const offline = () => Promise.reject(new Error('no connection'))
+
+  /** What every read from now on answers, the polls included. */
+  let answers: () => Promise<Answer>
+  const reads = () => vi.mocked(reservationDetailAction).mock.calls.length
+
+  /** At least two more reads have come back and been drawn. */
+  async function polled() {
+    const before = reads()
+    await waitFor(() => expect(reads()).toBeGreaterThanOrEqual(before + 3))
+  }
+
+  function open(first: () => Promise<Answer>) {
+    answers = first
+    vi.mocked(reservationDetailAction).mockImplementation(() => answers())
+    renderWithIntl(
+      <ReservationSheet
+        frame={frame}
+        reservationId="rv_one"
+        writable
+        busy={false}
+        onEdit={vi.fn()}
+        onCopy={vi.fn()}
+        onNoShow={vi.fn()}
+        onPutBack={vi.fn()}
+        onCancel={vi.fn()}
+        onConfirm={vi.fn()}
+        onDecline={vi.fn()}
+        onDelete={vi.fn()}
+        onArrive={null}
+        onGuests={null}
+        onFree={null}
+        onChangeTables={null}
+        onPayRule={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    )
+  }
+
+  const sheet = () => screen.getByTestId('rv-sheet')
+  const heading = (name: string) => within(sheet()).getByRole('heading', { name })
+
+  function expectNotGiven() {
+    expect(heading("This can't be opened")).toBeTruthy()
+    expect(within(sheet()).getByRole('alert').textContent).toBe(
+      "It's no longer here, or this account has no access to it. Ask a manager.",
+    )
+    expect(sheet().getAttribute('aria-busy')).toBe('false')
+    expect(within(sheet()).queryByRole('button', { name: 'Try again' })).toBeNull()
+    expect(within(sheet()).queryByTestId('rv-sheet-body')).toBeNull()
+    expect(within(sheet()).queryByTestId('rv-edit')).toBeNull()
+  }
+
+  it.each([
+    ['the role may not open it', refused],
+    ['it is not there', gone],
+  ])('says it cannot be opened, with nothing to try again: %s', async (_why, given) => {
+    open(given)
+    expect(heading('Loading…')).toBeTruthy()
+    expect(sheet().getAttribute('aria-busy')).toBe('true')
+    await screen.findByRole('heading', { name: "This can't be opened" })
+    expectNotGiven()
+    await polled()
+    expectNotGiven()
+  })
+
+  it.each([
+    ['refused', refused],
+    ['not there', gone],
+  ])('says the same in place of a reservation on screen: %s', async (_why, given) => {
+    open(good())
+    await screen.findByTestId('rv-sheet-body')
+    answers = given
+    await screen.findByRole('alert')
+    expectNotGiven()
+  })
+
+  it.each([
+    ['the server broke', broke],
+    ['no connection', offline],
+  ])('says it could not load, with Try again: %s', async (_why, given) => {
+    open(given)
+    await screen.findByTestId('read-failed')
+    expect(heading("Couldn't load this")).toBeTruthy()
+    expect(sheet().getAttribute('aria-busy')).toBe('false')
+    expect(screen.queryByText("This can't be opened")).toBeNull()
+
+    // A poll that reads again does not turn the sheet back to "Loading…".
+    let give: (answer: Answer) => void = () => {}
+    const held = new Promise<Answer>((resolve) => (give = resolve))
+    answers = () => held
+    await polled()
+    expect(heading("Couldn't load this")).toBeTruthy()
+
+    // The tap does: the sheet is loading again, and busy.
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(heading('Loading…')).toBeTruthy()
+    expect(sheet().getAttribute('aria-busy')).toBe('true')
+    give({ ok: true, frame, detail: detail([]) })
+    await screen.findByTestId('rv-sheet-body')
+    expect(sheet().getAttribute('aria-busy')).toBe('false')
+  })
+
+  it('shows the reservation on the next good read, without a tap', async () => {
+    open(broke)
+    await screen.findByTestId('read-failed')
+    answers = good()
+    await screen.findByTestId('rv-sheet-body')
+    expect(heading('Ivanova')).toBeTruthy()
+    expect(screen.queryByTestId('rv-stale')).toBeNull()
+  })
+
+  it.each([
+    ['the server broke', broke],
+    ['no connection', offline],
+  ])('keeps the reservation on screen: %s', async (_why, given) => {
+    open(good())
+    await screen.findByTestId('rv-sheet-body')
+    answers = given
+    await polled()
+    expect(heading('Ivanova')).toBeTruthy()
+    expect(screen.getByTestId('rv-sheet-body')).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(sheet().getAttribute('aria-busy')).toBe('false')
+  })
+
+  it('still names only somebody else’s change after a broken read', async () => {
+    open(good())
+    await screen.findByTestId('rv-sheet-body')
+    answers = broke
+    await polled()
+    answers = good([line(1, true, 'Maria'), line(2, true, 'Maria')])
+    await polled()
+    expect(screen.queryByTestId('rv-stale')).toBeNull()
+    answers = broke
+    await polled()
+    answers = good([line(1, true, 'Maria'), line(2, true, 'Maria'), line(3, false, 'Petar')])
+    await waitFor(() => expect(screen.getByTestId('rv-stale').textContent).toContain('Petar'))
   })
 })

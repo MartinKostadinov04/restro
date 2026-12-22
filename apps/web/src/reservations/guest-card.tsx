@@ -54,7 +54,7 @@ import {
 import type { RvFrame, RvGuestCardView } from '@/server/reservations/view'
 import { ConfirmDialog } from '@/service/confirm-dialog'
 import { useDateText } from '@/service/day-picker'
-import { READ_FAILED, readAttempt } from '@/service/read-attempt'
+import { readAttempt, readFailed } from '@/service/read-attempt'
 import { ReadFailed } from '@/service/tab-parts'
 import { useSettingsRun } from '@/service/use-settings-run'
 import { useGuestsText, useSpotsText, useStatusWord } from './reservation-words'
@@ -284,7 +284,7 @@ export function GuestCard({
   const load = useCallback(() => {
     setFailed(false)
     void readAttempt(() => guestCardAction({ venueId: frame.venueId, guestId })).then((result) => {
-      if (result === READ_FAILED) {
+      if (readFailed(result)) {
         setFailed(true)
         return
       }
@@ -529,7 +529,7 @@ export function GuestCard({
     <>
       {isMobile ? (
         <Drawer open onOpenChange={(open) => !open && onClose()}>
-          <DrawerContent data-testid="rv-guest" aria-busy={card === undefined}>
+          <DrawerContent data-testid="rv-guest" aria-busy={card === undefined && !failed}>
             <DrawerHeader>
               <DrawerTitle className="[overflow-wrap:anywhere]">{title}</DrawerTitle>
               <DrawerDescription className={sub === '' ? 'sr-only' : undefined}>
@@ -542,7 +542,7 @@ export function GuestCard({
         </Drawer>
       ) : (
         <Sheet open onOpenChange={(open) => !open && onClose()}>
-          <SheetContent data-testid="rv-guest" aria-busy={card === undefined}>
+          <SheetContent data-testid="rv-guest" aria-busy={card === undefined && !failed}>
             <SheetHeader>
               <SheetTitle className="[overflow-wrap:anywhere]">{title}</SheetTitle>
               <SheetDescription className={sub === '' ? 'sr-only' : undefined}>
