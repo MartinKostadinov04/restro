@@ -423,7 +423,7 @@ function refusalToError(plan: Extract<Plan, { ok: false }>): SheetErrorCode {
  * showed), each op carries its layer's loaded value as `expected`: apply() refuses it if someone
  * else changed that layer since (#829).
  */
-function opsFor(
+export function opsFor(
   itemId: string,
   fieldKey: string,
   writes: readonly PlannedWrite[],

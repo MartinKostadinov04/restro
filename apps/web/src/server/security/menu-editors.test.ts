@@ -34,6 +34,7 @@ const WRITES = [
   'createTagAction',
   'saveItemTranslationAction',
   'setItemTagsAction',
+  'saveFillRowsAction',
 ] as const
 
 type Who = 'owner' | 'admin' | 'manager' | 'member' | 'staff' | 'tablet'

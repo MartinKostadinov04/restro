@@ -1,6 +1,6 @@
 // The two reads of "Fill in from a file" (D208): the list of a menu, and what the rows of a list
 // given back would do to it. Plain functions of a database pool, so tests run them against
-// Postgres without a request; `actions.ts` wraps them. Nothing here writes.
+// Postgres without a request; `actions.ts` wraps them. Nothing here writes (`save.ts` does).
 import {
   type AssetId,
   formatMoney,
@@ -161,9 +161,29 @@ export function fillListOf(menu: FillMenu): FillList {
   }
 }
 
+/** Which item a row is about: the person's own choice counts before what the row says. */
+export type FillChoice =
+  | FillMatch
+  | { readonly kind: 'chosen'; readonly itemId: string }
+  /** The item the person chose is not on this menu (any more). */
+  | { readonly kind: 'left_out'; readonly reason: 'not_on_menu' }
+
+/** The item a row is about: the one the person chose for it, else the one its cells name. */
+export function itemOfRow(
+  menu: FillMenu,
+  { cells, itemId }: { readonly cells: FillRow; readonly itemId?: string | undefined },
+): FillChoice {
+  if (itemId === undefined) return matchRow(cells, menu.items)
+  return menu.items.some((item) => item.id === itemId)
+    ? { kind: 'chosen', itemId }
+    : { kind: 'left_out', reason: 'not_on_menu' }
+}
+
 /** A row given back, with its picture when that is up (`pending` = on its way). */
 export interface FillRowInput {
   readonly cells: FillRow
+  /** The item the person chose for the row. */
+  readonly itemId?: string | undefined
   readonly asset?: AssetId | 'pending' | undefined
   /** "Also replace what is already there", for this row. */
   readonly replace: boolean
@@ -171,8 +191,8 @@ export interface FillRowInput {
 
 /** What one row would do. */
 export type FillRowPreview =
-  | Extract<FillMatch, { kind: 'left_out' }>
-  | (Exclude<FillMatch, { kind: 'left_out' }> & {
+  | Extract<FillChoice, { kind: 'left_out' }>
+  | (Exclude<FillChoice, { kind: 'left_out' }> & {
       /** The item as the preview names it. */
       readonly item: Pick<FillMenuItem, 'name' | 'section'>
       /** For a suggestion: what the row does once a person ticks it. */
@@ -183,8 +203,8 @@ export type FillRowPreview =
 
 /** What `rows` would do to the menu, row by row in their order. */
 export function previewRows(menu: FillMenu, rows: readonly FillRowInput[]): FillRowPreview[] {
-  return rows.map(({ cells, asset = null, replace }) => {
-    const match = matchRow(cells, menu.items)
+  return rows.map(({ cells, itemId: chosen, asset = null, replace }) => {
+    const match = itemOfRow(menu, { cells, itemId: chosen })
     if (match.kind === 'left_out') return match
     const { itemId } = match
     // Only this item's values: the layers are looked up field by field, for up to 100 rows.

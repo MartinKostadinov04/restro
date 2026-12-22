@@ -95,6 +95,9 @@ const ITEM_WRITES_ACROSS_VENUES = [
   'setItemsSoldOutAction',
   'setItemSoldOutAction',
   'setItemTagsAction',
+  'startFillRunAction',
+  'finishFillRunAction',
+  'undoFillRunAction',
   'setItemPaymentModeAction',
 ] as const
 

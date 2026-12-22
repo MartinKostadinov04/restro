@@ -105,8 +105,12 @@ const DEFINITIONS = {
   image: definitionOf('image'),
 }
 
-/** What the planner reads of an item of a loaded menu, for the venue `venueScope`. */
-export function fillItemOf(doc: MenuDocument, itemId: string, venueScope: Scope): FillItem {
+/** What the planner reads of an item, from a loaded menu or the item alone, for `venueScope`. */
+export function fillItemOf(
+  doc: Pick<MenuDocument, 'values' | 'links'>,
+  itemId: string,
+  venueScope: Scope,
+): FillItem {
   const layersOf = (fieldKey: FillField) => layerView(doc, itemId, fieldKey, venueScope)
   return {
     linkedToTill: doc.links.some((link) => link.nodeId === itemId && isTillSource(link.source)),

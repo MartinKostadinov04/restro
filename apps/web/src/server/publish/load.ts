@@ -128,7 +128,7 @@ export interface ViewDeps {
 }
 
 /** The people of the organisation among `userIds`, by id. People who left are not in it. */
-async function authPersonNames(
+export async function authPersonNames(
   tenantId: string,
   userIds: readonly string[],
 ): Promise<ReadonlyMap<string, string>> {

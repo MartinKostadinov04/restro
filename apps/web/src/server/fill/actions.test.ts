@@ -1,5 +1,5 @@
-// Who may ask for the list and the preview of "Fill in from a file" (D208), on a real Postgres as
-// restro_app, through the real actions: an owner or admin on their own sign-in. Another
+// Who may ask for the list, the preview, Save and Undo of "Fill in from a file" (D208), on a real
+// Postgres as restro_app, through the real actions: an owner or admin on their own sign-in. Another
 // organisation's owner and the shared tablet are attacked with every action (`../security`).
 import { DEFAULT_ROLE_PERMISSIONS } from '@restro/core/service'
 import type pg from 'pg'
@@ -9,7 +9,15 @@ import { getPool } from '../db'
 import { asked, seen } from '../security/attack-session'
 import { removeOrgs, type SeededOrg, seedOrg } from '../security/tests/attack-world'
 import { hasDatabase, openOwnerPool, useTestServerEnvironment } from '../test-database'
-import { loadFillListAction, previewFillAction } from './actions'
+import {
+  finishFillRunAction,
+  listFillRunsAction,
+  loadFillListAction,
+  previewFillAction,
+  saveFillRowsAction,
+  startFillRunAction,
+  undoFillRunAction,
+} from './actions'
 
 vi.mock('@/server/session', async () => (await import('../security/attack-session')).sessionModule)
 vi.mock('next/cache', async () => (await import('../security/attack-session')).cacheModule)
@@ -37,6 +45,26 @@ describe.skipIf(!hasDatabase)('fill in from a file, who may ask (as restro_app)'
     rows: [{ cells: { code: org.venues[0].item, 'description.en_US': 'Made up' }, replace: false }],
     ...over,
   })
+  const nothing = { manual: null, override: null, till: null }
+  const saveRow = (over: object = {}) => ({
+    cells: { 'description.en_US': 'Made up' },
+    itemId: org.venues[0].item,
+    replace: false,
+    loaded: { description: nothing, portion: nothing, image: nothing },
+    ...over,
+  })
+  const start = async (menu?: string) => {
+    const run = await startFillRunAction({ ...target(menu), itemIds: [org.venues[0].item] })
+    if (!run.ok) throw new Error(run.error)
+    return run.runId
+  }
+  const eventCount = async () => {
+    const { rows } = await owner.query<{ count: number }>(
+      'select count(*)::int as count from restro.events where tenant_id = $1',
+      [org.tenantId],
+    )
+    return rows[0]?.count
+  }
 
   beforeAll(async () => {
     useTestServerEnvironment()
@@ -84,9 +112,131 @@ describe.skipIf(!hasDatabase)('fill in from a file, who may ask (as restro_app)'
     expect(await previewFillAction(preview())).toEqual(refusal)
   }, 30_000)
 
+  it('a member and the shared tablet can neither save nor undo, on an open run too', async () => {
+    as('owner')
+    const run = { ...target(), runId: await start() }
+    const before = await eventCount()
+    const refusal = { ok: false, error: 'not_allowed' }
+    const itemIds = [org.venues[0].item]
+    for (const who of ['member', 'tablet']) {
+      if (who === 'member') as('member')
+      else as('owner', org.venues[0].deviceSession)
+      expect(await startFillRunAction({ ...target(), itemIds })).toEqual(refusal)
+      expect(await saveFillRowsAction({ ...run, rows: [saveRow()] })).toEqual(refusal)
+      expect(await undoFillRunAction(run)).toEqual(refusal)
+      expect(await finishFillRunAction(run)).toEqual(refusal)
+      expect(await listFillRunsAction(target())).toEqual(refusal)
+    }
+    expect(await eventCount()).toBe(before)
+    as('owner')
+    expect(await finishFillRunAction(run)).toEqual({ ok: true })
+  }, 30_000)
+
+  it('saves, lists it with who and how many, and takes it back, once', async () => {
+    as('admin')
+    const { item } = org.venues[0]
+    const run = { ...target(), runId: await start() }
+    expect(await saveFillRowsAction({ ...run, rows: [saveRow()] })).toEqual({
+      ok: true,
+      rows: [{ kind: 'saved', itemId: item, written: ['description.en_US'] }],
+    })
+    expect(await finishFillRunAction(run)).toEqual({ ok: true })
+    const listed = {
+      runId: run.runId,
+      at: expect.stringMatching(/^\d{4}-\d\d-\d\dT/),
+      by: 'FILL admin',
+      items: 1,
+      undone: false,
+    }
+    as('owner')
+    expect(await listFillRunsAction(target())).toEqual({ ok: true, runs: [listed] })
+    expect(await undoFillRunAction(run)).toEqual({ ok: true, restored: 1, left: [], next: null })
+    expect(await undoFillRunAction(run)).toEqual({ ok: false, error: 'already_undone' })
+    expect(await listFillRunsAction(target())).toEqual({
+      ok: true,
+      runs: [{ ...listed, undone: true }],
+    })
+  }, 30_000)
+
+  it('a batch after Undo, or for another venue’s run, writes nothing', async () => {
+    as('owner')
+    const [mine, theirs] = org.venues
+    const run = { ...target(), runId: await start() }
+    expect(await undoFillRunAction(run)).toMatchObject({ ok: true, restored: 0 })
+    const before = await eventCount()
+    expect(await saveFillRowsAction({ ...run, rows: [saveRow()] })).toEqual({
+      ok: true,
+      rows: [{ kind: 'left_out', itemId: mine.item, reason: 'run_closed' }],
+    })
+    // The second venue's run is open, and the row is this venue's own item.
+    expect(
+      await saveFillRowsAction({ ...target(), runId: theirs.fillRun, rows: [saveRow()] }),
+    ).toEqual({ ok: false, error: 'not_found' })
+    expect(await eventCount()).toBe(before)
+  }, 30_000)
+
+  it('says by name which item Undo left as someone changed it', async () => {
+    as('owner')
+    const { item } = org.venues[0]
+    const save = async (rows: object[]) => {
+      const run = { ...target(), runId: await start() }
+      expect(await saveFillRowsAction({ ...run, rows })).toMatchObject({
+        rows: [{ kind: 'saved' }],
+      })
+      return run
+    }
+    const first = await save([saveRow({ cells: { portion: '100 ml' } })])
+    const held = { ...nothing, manual: { value: 100, unit: 'ml' } }
+    const loaded = { description: nothing, portion: held, image: nothing }
+    await save([saveRow({ cells: { portion: '200 ml' }, replace: true, loaded })])
+    expect(await undoFillRunAction(first)).toEqual({
+      ok: true,
+      restored: 0,
+      left: [{ itemId: item, fieldKey: 'portion', reason: 'changed_since', name: 'FILL item' }],
+      next: null,
+    })
+  }, 30_000)
+
+  it('Save takes up to 25 rows, each with what the preview showed and no picture still going up', async () => {
+    as('owner')
+    const run = { ...target(), runId: await start() }
+    const before = await eventCount()
+    const { loaded: _, ...unseen } = saveRow()
+    for (const wrong of [
+      { rows: Array(26).fill(saveRow()) },
+      { rows: [] },
+      { rows: [unseen] },
+      { rows: [saveRow({ asset: 'pending' })] },
+      { rows: [saveRow({ itemId: 'x' })] },
+      { rows: [saveRow({ writes: [] })] },
+      { rows: [saveRow({ cells: { allergens: 'milk' } })] },
+      { runId: 'x' },
+      { actor: 'user:us_x' },
+    ]) {
+      expect(
+        await saveFillRowsAction({ ...run, rows: [saveRow()], ...wrong }),
+        JSON.stringify(wrong).slice(0, 80),
+      ).toEqual({ ok: false, error: 'invalid' })
+    }
+    expect(await undoFillRunAction({ ...run, from: -1 })).toEqual({ ok: false, error: 'invalid' })
+    // A text Postgres cannot hold leaves its row out, and no log line has it.
+    const broken = saveRow({ cells: { 'description.bg_BG': 'Broken \u0000 text' } })
+    expect(await saveFillRowsAction({ ...run, rows: [broken] })).toMatchObject({
+      ok: true,
+      rows: [{ kind: 'left_out', reason: 'refused' }],
+    })
+    expect([...seen.errors, ...seen.warnings]).toEqual([])
+    expect(await eventCount()).toBe(before)
+  }, 30_000)
+
   it('the menu of another venue is not found, in the same organisation too', async () => {
     as('owner')
     const refusal = { ok: false, error: 'not_found' }
+    const elsewhere = target(org.venues[1].menu)
+    expect(await startFillRunAction({ ...elsewhere, itemIds: [org.venues[1].item] })).toEqual(
+      refusal,
+    )
+    expect(await listFillRunsAction(elsewhere)).toEqual(refusal)
     expect(await loadFillListAction(target(org.venues[1].menu))).toEqual(refusal)
     expect(await previewFillAction(preview(target(org.venues[1].menu)))).toEqual(refusal)
   }, 30_000)
