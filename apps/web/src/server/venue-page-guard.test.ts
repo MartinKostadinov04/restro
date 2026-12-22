@@ -24,11 +24,17 @@ import {
   offersPublishBar,
   opensOrganizationSettings,
   opensVenueScreen,
+  screenFactsOf,
   type VenueViewer,
   venueScreenAnswer,
   venueScreensOf,
 } from './venue-screen-rules'
-import { mayOpenVenueScreen, mayWatchPublisherAt, venueViewerOf } from './venue-viewer'
+import {
+  mayOpenVenueScreen,
+  mayWatchPublisherAt,
+  opensScreenAt,
+  venueViewerOf,
+} from './venue-viewer'
 
 vi.mock('next/navigation', () => ({
   notFound: () => {
@@ -108,12 +114,6 @@ const VISITORS = {
   },
   'DJ (the song queue and the pause), song requests off': {
     role: 'member',
-    held: ['songs.queue', 'ordering.pause'],
-    reservations: false,
-  },
-  'shared device holding a DJ’s rights alone, song requests off': {
-    role: 'member',
-    device: true,
     held: ['songs.queue', 'ordering.pause'],
     reservations: false,
   },
@@ -205,7 +205,6 @@ const TABLE: Readonly<Record<keyof typeof VISITORS, Readonly<Record<VenueScreen,
   // Their one screen is off with its module, and no other opens in its place: never a bill (#1243).
   'DJ (the song queue alone), song requests off': EVERY_SCREEN_404,
   'DJ (the song queue and the pause), song requests off': EVERY_SCREEN_404,
-  'shared device holding a DJ’s rights alone, song requests off': EVERY_SCREEN_404,
   // Its few rights hold no `reservations.tonight`, so the night's list sends it to the Studio.
   'Restro team': { ...EVERY_SCREEN_OPEN, reservations: 'redirect studio' },
   // A shared device works the night: the rest needs the person's own sign-in (D122 §7).
@@ -531,20 +530,19 @@ describe('venueScreenAnswer: the DJ’s screen (D171, #526)', () => {
   it('is a DJ-only sign-in with the module off too, and has no songs screen then (#1243)', async () => {
     const person = { tenantId: 'org_ours', userId: 'us_1', sessionId: 'se_1', role: 'member' }
     visit({ role: 'member', held: ['songs.queue'], reservations: false })
-    for (const device of [null, VENUE]) {
-      const viewer = await venueViewerOf(person, { id: VENUE }, device, false)
-      expect(viewer).toMatchObject({ songs: false, songsOnly: true, venueRole: true })
-      expect(venueScreensOf(viewer)).toEqual([])
-    }
+    const viewer = await venueViewerOf(person, { id: VENUE }, null, false)
+    expect(viewer).toMatchObject({ songs: false, songsOnly: true, venueRole: true })
+    expect(venueScreensOf(viewer)).toEqual([])
     expect(readSongAccess).not.toHaveBeenCalled()
   })
 
   it('never makes an owner, an admin or Restro’s team a DJ-only sign-in (#1243)', async () => {
-    // Restro's team may hold a DJ's role at the venue as well: its own reach stays.
+    // Restro's team may hold a DJ's role at the venue as well: its own reach stays. Core reads the
+    // team's own `log.view` beside that role (`open` in night-read.ts), so never a DJ's rights alone.
     visit({ role: 'member', held: ['songs.queue'], reservations: false })
     vi.mocked(readSongAccess).mockResolvedValue({
       ok: true,
-      access: { permissions: ['songs.queue'] },
+      access: { permissions: ['songs.queue', 'log.view'] },
     } as unknown as Awaited<ReturnType<typeof readSongAccess>>)
     const person = { tenantId: 'org_ours', userId: 'us_1', sessionId: 'se_1', role: 'member' }
     for (const song_requests of [false, true]) {
@@ -622,6 +620,82 @@ describe('mayOpenVenueScreen: the guard’s rule for the actions behind a screen
     expect(await mayOpenVenueScreen(staff, VENUE, 'tonight')).toBe(true)
     expect(await mayOpenVenueScreen(staff, VENUE, 'reservations')).toBe(true)
     expect(await mayOpenVenueScreen(staff, VENUE, 'settings')).toBe(false)
+  })
+})
+
+describe('opensScreenAt: one screen’s answer reads only that screen’s facts (#1203, #1243)', () => {
+  const person = { tenantId: 'org_ours', userId: 'us_1', sessionId: 'se_1' }
+  const bools = [false, true] as const
+
+  it('no screen’s answer changes with a fact that is not read for it, for any viewer', () => {
+    const viewers: VenueViewer[] = []
+    for (const sharedDevice of bools)
+      for (const venueRole of bools)
+        for (const staffOnly of bools)
+          for (const songsOnly of bools)
+            for (const ordering of bools)
+              for (const reservationsOn of bools)
+                for (const song_requests of bools)
+                  viewers.push({
+                    sharedDevice,
+                    venueRole,
+                    staffOnly,
+                    reservations: false,
+                    songs: false,
+                    songsOnly,
+                    modules: { ordering, reservations: reservationsOn, song_requests },
+                  })
+    for (const fact of ['reservations', 'songs'] as const) {
+      for (const screen of VENUE_SCREENS) {
+        const matters = viewers.some((viewer) =>
+          bools.some((other) => {
+            const beside = { ...viewer, reservations: other, songs: other }
+            return (
+              opensVenueScreen(screen, { ...beside, [fact]: true }) !==
+              opensVenueScreen(screen, { ...beside, [fact]: false })
+            )
+          }),
+        )
+        // Both ways: what is skipped never matters, and what is read is not read for nothing.
+        expect(screenFactsOf(screen)[fact], `${fact} for ${screen}`).toBe(matters)
+      }
+    }
+  })
+
+  it.each(['owner', 'staff-only', 'manager', 'shared device', 'no role at the venue'] as const)(
+    '%s: Tonight reads neither the reservations nor the song rights',
+    async (name) => {
+      const visitor: Visitor = VISITORS[name]
+      visit(visitor)
+      const settings = { modules: { ordering: true, reservations: true, song_requests: true } }
+      const opens = await opensScreenAt(
+        { ...person, role: visitor.role },
+        { id: VENUE, settings },
+        'tonight',
+      )
+      expect(opens).toBe(TABLE[name].tonight === 'open')
+      expect(reservationsOffered).not.toHaveBeenCalled()
+      expect(readSongAccess).not.toHaveBeenCalled()
+      // A shared device holds Staff's rights whoever's account it is (D122 §7): no role to read.
+      if (visitor.device === true) expect(readVenueAccess).not.toHaveBeenCalled()
+    },
+  )
+
+  it('reads nothing where the screen’s module is off', async () => {
+    visit(VISITORS['staff-only'])
+    const settings = { modules: { ordering: false, reservations: true, song_requests: true } }
+    const venue = { id: VENUE, settings }
+    expect(await opensScreenAt({ ...person, role: 'member' }, venue, 'tonight')).toBe(false)
+    for (const read of [sharedDeviceOf, isOperator, readVenueAccess])
+      expect(read).not.toHaveBeenCalled()
+  })
+
+  it('reads the one fact a screen does use', async () => {
+    visit(VISITORS['staff-only without reservations.tonight'])
+    const venue = { id: VENUE }
+    expect(await opensScreenAt({ ...person, role: 'member' }, venue, 'reservations')).toBe(false)
+    expect(reservationsOffered).toHaveBeenCalledTimes(1)
+    expect(readSongAccess).not.toHaveBeenCalled()
   })
 })
 

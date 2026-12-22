@@ -526,6 +526,9 @@ describe.skipIf(!hasDatabase)('roles (as restro_app)', () => {
         ['the song queue and the pause, Song requests off', DJ_WITH_THE_PAUSE, SONGS_OFF, false],
         // D157: a door host opens Tonight, so the reads answer them as the screen does.
         ['reservations.tonight only', ['reservations.tonight'], SONGS_OFF, true],
+        // Any other right opens the screen, and tonight's orders with it.
+        ['alerts.answer only', ['alerts.answer'], SONGS_OFF, true],
+        ['log.view only', ['log.view'], SONGS_OFF, true],
         ['Staff', DEFAULT_ROLE_PERMISSIONS.staff, SONGS_OFF, true],
         ['Staff and the song queue', [...DEFAULT_ROLE_PERMISSIONS.staff, ...DJ], SONGS_ON, true],
       ]
@@ -563,6 +566,14 @@ describe.skipIf(!hasDatabase)('roles (as restro_app)', () => {
       await setModules(SONGS_OFF)
       await expectAll(person(org.ownerId, 'owner', venue.deviceSession), true)
       await expectAll(person(org.ownerId, 'owner', org.venues[1].deviceSession), false)
+    }, 30_000)
+
+    it("a tablet on a plain member's account reads: it holds Staff's rights (D122 §7)", async () => {
+      await memberHolds(org, venue, null)
+      for (const modules of [SONGS_OFF, SONGS_ON]) {
+        await setModules(modules)
+        await expectAll(person(org.memberId, 'member', venue.deviceSession), true)
+      }
     }, 30_000)
 
     it('nobody reads with Ordering off (D155)', async () => {

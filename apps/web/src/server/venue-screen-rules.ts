@@ -113,6 +113,18 @@ export function opensVenueScreen(screen: VenueScreen, viewer: VenueViewer): bool
 }
 
 /**
+ * Which of the viewer's two costlier facts `opensVenueScreen` uses for `screen`: a reader that
+ * answers for one screen asks no other (`opensScreenAt`, #1203). Each module's Settings use
+ * neither: they go by the role alone. `venue-page-guard.test.ts` holds this against the rule.
+ */
+export function screenFactsOf(screen: VenueScreen): {
+  readonly reservations: boolean
+  readonly songs: boolean
+} {
+  return { reservations: screen === 'reservations', songs: screen === 'songs' }
+}
+
+/**
  * Whether a screen draws the venue header's Publish bar and its warnings: every screen but a
  * shared device's, Tonight (its own Publish section, below the night's work, RR-80) and the song
  * queue (RR-83, #526). The venue frame asks this for its header, so the header and

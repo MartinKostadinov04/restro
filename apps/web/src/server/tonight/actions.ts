@@ -25,8 +25,7 @@ import { enqueueJob, enqueueJobIn } from '../jobs'
 import { logError, logWarn } from '../log'
 import { requireTenant } from '../session'
 import { identifyAtSharedDevice, ownActor, personAtSharedDevice } from '../staff/service'
-import { opensVenueScreen } from '../venue-screen-rules'
-import { venuePersonOf, venueViewerFor } from '../venue-viewer'
+import { opensScreenAt, venuePersonOf } from '../venue-viewer'
 import { getVenue } from '../venues'
 import { loadTableSheet, type TableSheetBill, type TableSheetGroup } from './load'
 import { clockIn } from './night-view'
@@ -544,7 +543,7 @@ export async function undoOpenAllAction(input: unknown): Promise<TonightResult> 
 /**
  * The bill of a table as last read, and its linked group where it is in one (#540), for its sheet
  * (read-only). `group` is left out, not null, for a table in no group. It answers whoever the
- * Tonight screen opens for and nobody else, by the page guard's own rule (`opensVenueScreen`; D157,
+ * Tonight screen opens for and nobody else, by the page guard's own rule (`opensScreenAt`; D157,
  * D171, #1243): its venue's tablet reads, another venue's doesn't (RR-84), and neither does a DJ's
  * sign-in or a member with no role there.
  */
@@ -563,8 +562,7 @@ export async function tableBillAction(input: unknown): Promise<
     // An archived venue comes back as null, as another tenant's does.
     const venue = await getVenue(tenant.organization.id, parsed.data.venueId)
     if (!venue) return { ok: false }
-    const viewer = await venueViewerFor(venuePersonOf(tenant), venue)
-    if (!opensVenueScreen('tonight', viewer)) return { ok: false }
+    if (!(await opensScreenAt(venuePersonOf(tenant), venue, 'tonight'))) return { ok: false }
     const sheet = await loadTableSheet({
       tenantId: tenant.organization.id,
       venueId: venue.id,
