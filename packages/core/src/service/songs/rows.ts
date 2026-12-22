@@ -1248,8 +1248,12 @@ export async function fillAwaitingSet(
 /**
  * The same song's cooldown row for tonight, if it has one (D168) and the mark that wrote it still
  * stands: a mark that was undone starts no pause (D164, D209), whatever becomes of the request
- * afterwards. The play before it needs no looking for: the song was asked for again since, so its
- * own pause was over.
+ * afterwards.
+ *
+ * **Known limit:** the row keeps the last mark alone, so once that one is undone an earlier play is
+ * not counted either. Its pause was over when the song was asked for again, so this shows only where
+ * the owner has made the pause longer since: the earlier play may be inside the longer pause, and
+ * the song can be asked for all the same.
  */
 export async function cooldownOf(
   stx: ServiceTx,
