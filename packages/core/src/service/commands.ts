@@ -704,7 +704,8 @@ export const SERVICE_COMMANDS = {
     { staffMemberId, roleId: RoleRefSchema },
     assignStaff,
   ),
-  // #1252: these two and `staff.link_account` also rewrite the alert recipients in `venues.settings`, so they queue on the row.
+  // #1252: these two and `staff.link_account` also rewrite the alert recipients in
+  // `venues.settings`, so they queue on the row.
   'staff.unassign': rolesChange('staff.unassign', { staffMemberId }, unassignStaff, 'update'),
   'staff.archive': rolesChange('staff.archive', { staffMemberId }, archiveStaff, 'update'),
   'staff.link_account': rolesChange(
