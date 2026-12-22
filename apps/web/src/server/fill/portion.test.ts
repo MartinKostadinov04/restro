@@ -13,6 +13,19 @@ describe('a portion in the list', () => {
     expect(parsePortion(' 0.5L ')).toEqual({ value: 0.5, unit: 'l' })
     expect(parsePortion('330\u00a0МЛ.')).toEqual({ value: 330, unit: 'ml' })
     expect(parsePortion('2 бр')).toEqual({ value: 2, unit: 'pcs' })
+    for (const text of ['250 гр', '250гр.', '250 gr', '250 GR.']) {
+      expect(parsePortion(text), text).toEqual({ value: 250, unit: 'g' })
+    }
+  })
+
+  it('is refused when a point or a comma may stand for thousands', () => {
+    for (const unit of ['g', 'гр', 'ml', 'мл', 'pcs', 'бр']) {
+      expect(parsePortion(`1,000 ${unit}`), unit).toBeNull()
+      expect(parsePortion(`1.500 ${unit}`), unit).toBeNull()
+      expect(parsePortion(`1,50 ${unit}`), unit).toMatchObject({ value: 1.5 })
+    }
+    expect(parsePortion('0,330 l')).toEqual({ value: 0.33, unit: 'l' })
+    expect(parsePortion('0,250 kg')).toEqual({ value: 0.25, unit: 'kg' })
   })
 
   it('knows every unit as either interface language shows it', () => {
@@ -44,7 +57,10 @@ describe('a portion in the list', () => {
         fc.double({ min: 0.001, max: 100_000, noNaN: true }),
         fc.constantFrom(...MEASUREMENT_UNITS),
         (value, unit) => {
-          expect(parsePortion(portionText({ value, unit }))).toEqual({ value, unit })
+          const text = portionText({ value, unit })
+          // Refused on purpose: see the thousands above.
+          fc.pre(!(/\.\d{3} /.test(text) && ['g', 'ml', 'pcs'].includes(unit)))
+          expect(parsePortion(text)).toEqual({ value, unit })
         },
       ),
     )

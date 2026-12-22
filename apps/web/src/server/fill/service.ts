@@ -165,6 +165,8 @@ export function fillListOf(menu: FillMenu): FillList {
 export interface FillRowInput {
   readonly cells: FillRow
   readonly asset?: AssetId | 'pending' | undefined
+  /** "Also replace what is already there", for this row. */
+  readonly replace: boolean
 }
 
 /** What one row would do. */
@@ -180,12 +182,8 @@ export type FillRowPreview =
     })
 
 /** What `rows` would do to the menu, row by row in their order. */
-export function previewRows(
-  menu: FillMenu,
-  rows: readonly FillRowInput[],
-  replace: boolean,
-): FillRowPreview[] {
-  return rows.map(({ cells, asset = null }) => {
+export function previewRows(menu: FillMenu, rows: readonly FillRowInput[]): FillRowPreview[] {
+  return rows.map(({ cells, asset = null, replace }) => {
     const match = matchRow(cells, menu.items)
     if (match.kind === 'left_out') return match
     const { itemId } = match

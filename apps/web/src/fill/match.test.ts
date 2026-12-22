@@ -36,9 +36,42 @@ describe('a row whose code is on the menu', () => {
     expect(matchRow({ code: 'nd_tea', name: 'Чай'.normalize('NFD') }, [tea]).kind).toBe('matched')
   })
 
-  it('is matched whatever the section and the price say: they are for reading', () => {
-    const row = { code: 'nd_soup', name: 'Супа', section: 'Друга', price: '99,00 €' }
+  it('is matched whatever the section and the price say, when no other item has its name', () => {
+    const row = { code: 'nd_soup', name: 'Супа', section: 'Напитки', price: '99,00 €' }
     expect(matchRow(row, MENU).kind).toBe('matched')
+  })
+
+  it('must also fit the section and the price when another item has its name', () => {
+    const small = item('nd_small', ['Вино', 'Wine'], ['Чаши'], '4,00 €')
+    const large = item('nd_large', ['Вино'], ['Бутилки'], '30,00 €')
+    const loose = item('nd_loose', ['Вино'], [], '4,00 €')
+    const menu = [small, large, loose]
+    const matched = { kind: 'matched', itemId: 'nd_small' }
+    const code = 'nd_small'
+    for (const row of [
+      { code, name: 'Вино', section: 'чаши', price: '4,00\u00a0€' },
+      { code, name: 'Вино', section: 'Чаши' },
+      { code, name: 'Вино', price: '4,00 €' },
+      // Nothing beside the name says it is another item.
+      { code, name: 'Вино' },
+      // Only this item is called that.
+      { code, name: 'Wine', section: 'Бутилки', price: '30,00 €' },
+    ]) {
+      expect(matchRow(row, menu), JSON.stringify(row)).toEqual(matched)
+    }
+    for (const row of [
+      { code, name: 'Вино', section: 'Бутилки', price: '30,00 €' },
+      { code, name: 'Вино', section: 'Бутилки' },
+      { code, name: 'Вино', section: 'Чаши', price: '30,00 €' },
+      // The word for "in no section": it is in one.
+      { code, name: 'Вино', section: 'Несортирани' },
+    ]) {
+      expect(matchRow(row, menu), JSON.stringify(row)).toEqual(suggested(code, 'namesake'))
+    }
+    expect(matchRow({ code: 'nd_loose', name: 'Вино', section: 'Unsorted' }, menu)).toEqual({
+      kind: 'matched',
+      itemId: 'nd_loose',
+    })
   })
 
   it('is only a suggestion when the name is another: one column was sorted alone in Excel', () => {
@@ -72,7 +105,11 @@ describe('a row without a code this menu has', () => {
     expect(matchRow({ name: 'Вино', price: '4,00\u00a0€' }, menu)).toEqual(
       suggested('nd_small', 'no_known_code'),
     )
+    // A section or a price that fits none of them does not tell them apart.
     expect(matchRow({ name: 'Вино', price: '4.00 €' }, menu)).toEqual(leftOut('several_matches'))
+    expect(matchRow({ name: 'Вино', section: 'Чаши', price: '30,00 €' }, menu)).toEqual(
+      leftOut('several_matches'),
+    )
   })
 
   it('narrows to an item in no section by a section cell that no section is called', () => {
@@ -92,9 +129,14 @@ describe('a row without a code this menu has', () => {
     }
   })
 
-  it('is left out when its one namesake sits in another section or has another price', () => {
-    expect(matchRow({ name: 'Супа', section: 'Напитки' }, MENU)).toEqual(leftOut('no_match'))
-    expect(matchRow({ name: 'Супа', price: '9,00 €' }, MENU)).toEqual(leftOut('no_match'))
+  it('is a suggestion of the one item with its name, whatever the section and the price say', () => {
+    for (const row of [
+      { name: 'Супа', section: 'Напитки' },
+      { name: 'Супа', price: '9,00 €' },
+      { code: 'nd_other', name: 'Супа', section: 'Несортирани', price: '9,00 €' },
+    ]) {
+      expect(matchRow(row, MENU)).toEqual(suggested('nd_soup', 'no_known_code'))
+    }
   })
 
   it('is left out when it has no name either', () => {

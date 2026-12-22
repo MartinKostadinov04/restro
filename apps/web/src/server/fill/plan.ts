@@ -227,12 +227,14 @@ function planPortion(item: FillItem, row: FillRow, options: FillOptions): FieldP
     answers: [{ cell, answer: 'unusable', reason }],
     writes: [],
   })
+  const shown = shownIn(item, 'portion')
+  const now = shown.value === null ? null : portionText(shown.value as FieldValueOf<'measurement'>)
+  // As the list printed it: nothing to read, so nothing to refuse.
+  if (text === now) return { answers: [{ cell, answer: 'same', now, after: now }], writes: [] }
   const wanted = parsePortion(text)
   if (wanted === null || !FIELD_TYPES.measurement.validate(wanted, definition).ok) {
     return refuse('not_a_portion')
   }
-  const shown = shownIn(item, 'portion')
-  const now = shown.value === null ? null : portionText(shown.value as typeof wanted)
   const after = portionText(wanted)
   if (now === after) return { answers: [{ cell, answer: 'same', now, after }], writes: [] }
   const { linkedToTill, layers } = item

@@ -90,6 +90,28 @@ describe('descriptions, one language at a time', () => {
     })
   })
 
+  it('reads the line ends Windows writes inside a text as our own', () => {
+    const on = item({ description: { manual: entry({ bg_BG: 'Ред 1\nРед 2' }) } })
+    const row = { 'description.bg_BG': 'Ред 1\r\nРед 2' }
+    expect(plan(on, row, { replace: true })).toMatchObject({
+      cells: [{ answer: 'same' }],
+      fields: [],
+    })
+    // And saves them as our own.
+    expect(plan(item(), row).fields).toEqual([
+      { fieldKey: 'description', writes: [manual({ bg_BG: 'Ред 1\nРед 2' })] },
+    ])
+  })
+
+  it('has nothing to do for a POS text over the limit that comes back unchanged', () => {
+    const long = 'a'.repeat(5001)
+    const on = item({ description: { till: entry({ bg_BG: long }) } })
+    expect(plan(on, { 'description.bg_BG': long }, { replace: true })).toEqual({
+      cells: [{ cell: 'description.bg_BG', answer: 'same', now: long, after: long }],
+      fields: [],
+    })
+  })
+
   it('cannot use a language the venue has not switched on, or a text over 5,000 characters', () => {
     const row = { 'description.de_DE': 'Frisch', 'description.en_US': 'a'.repeat(5001) }
     expect(plan(item(), row)).toEqual({
@@ -138,6 +160,18 @@ describe('the portion', () => {
       cells: [same],
       fields: [],
     })
+  })
+
+  it('given back as the list printed it is the same, even where typing it would be refused', () => {
+    const on = item({ portion: { till: entry({ value: 1.125, unit: 'g' }) } })
+    const printed = '1.125 g'
+    expect(plan(on, { portion: printed }, { replace: true })).toEqual({
+      cells: [{ cell: 'portion', answer: 'same', now: printed, after: printed }],
+      fields: [],
+    })
+    expect(plan(on, { portion: '1.250 g' }, { replace: true }).cells).toEqual([
+      { cell: 'portion', answer: 'unusable', reason: 'not_a_portion' },
+    ])
   })
 
   it('that says what the POS says takes our own away', () => {

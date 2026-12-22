@@ -47,9 +47,9 @@ Limits: 2,000 rows, 5 MB for the list, 500 pictures, a picture as today (JPEG, P
 
 ## Matching a row to an item
 
-1. **The code (`nd_…`) is on this menu, and the name beside it is one of the item's names in any language** (or the name cell is empty): matched.
+1. **The code (`nd_…`) is on this menu, and the name beside it is one of the item's names in any language** (or the name cell is empty): matched. The section and the price are not compared, so a price the POS changed since costs nothing. **When another item of the menu has the same name,** the filled section and price cells must also be this item's; if not, it is a suggestion, because the row may be about the other one.
 2. **The code is on this menu but the name is another:** a suggestion. Somebody probably sorted one column alone in Excel.
-3. **No code, or a code this menu does not have:** a suggestion, only when the name (spaces and case ignored) fits exactly one item, narrowed by section and by the price as the list prints it when those cells are filled. This is the list made before a demo venue was reset.
+3. **No code, or a code this menu does not have:** a suggestion when exactly one item has the name (spaces and case ignored), whatever the section and the price say. When several have it, the filled section and price cells (the price as the list prints it) must leave exactly one. This is the list made before a demo venue was reset.
 4. **Anything else is left out,** and listed. Never a near match, never a new item.
 
 A suggestion counts only when a person ticks it. One box ticks them all. Two rows for one item: both are left out and listed. The browser checks this over the whole list, from the items the rows were matched to, because the server sees only one batch at a time.

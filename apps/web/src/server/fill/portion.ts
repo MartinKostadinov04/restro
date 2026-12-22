@@ -3,10 +3,12 @@ import type { FieldValueOf, MeasurementUnit } from '@restro/core'
 
 type Portion = FieldValueOf<'measurement'>
 
-/** Our units as a person may write them: the unit itself, or its Bulgarian form (`fields.units`). */
+/** Our units as a person may write them: the unit itself, its Bulgarian form (`fields.units`), „гр“. */
 const UNITS: ReadonlyMap<string, MeasurementUnit> = new Map([
   ['g', 'g'],
   ['г', 'g'],
+  ['gr', 'g'],
+  ['гр', 'g'],
   ['kg', 'kg'],
   ['кг', 'kg'],
   ['ml', 'ml'],
@@ -19,6 +21,9 @@ const UNITS: ReadonlyMap<string, MeasurementUnit> = new Map([
   ['бр', 'pcs'],
 ])
 
+/** Units nobody writes with thousandths: there `1,000` means a thousand, not one. */
+const WHOLE_UNITS: ReadonlySet<MeasurementUnit> = new Set(['g', 'ml', 'pcs'])
+
 /** The portion as the list prints it: `0.5 l`. */
 export function portionText(portion: Portion): string {
   return `${portion.value} ${portion.unit}`
@@ -28,6 +33,8 @@ export function portionText(portion: Portion): string {
 export function parsePortion(text: string): Portion | null {
   const [, number, word] = /^(\d+(?:[.,]\d+)?)\s*(\p{L}+)\.?$/u.exec(text.trim()) ?? []
   const unit = UNITS.get(word?.toLowerCase() ?? '')
-  const value = Number(number?.replace(',', '.'))
-  return unit !== undefined && value > 0 ? { value, unit } : null
+  if (number === undefined || unit === undefined) return null
+  if (WHOLE_UNITS.has(unit) && /[.,]\d{3}$/.test(number)) return null
+  const value = Number(number.replace(',', '.'))
+  return value > 0 ? { value, unit } : null
 }

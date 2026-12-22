@@ -494,8 +494,13 @@ export const ATTACKS: readonly Attack[] = [
       return fill.previewFillAction({
         venueId: x.id,
         menuId: x.menu,
-        rows: [{ cells: { code: x.item, 'description.bg_BG': 'attack' }, asset: v.asset }],
-        replace: true,
+        rows: [
+          {
+            cells: { code: x.item, 'description.bg_BG': 'attack' },
+            asset: v.asset,
+            replace: true,
+          },
+        ],
       })
     },
   },
@@ -2294,14 +2299,16 @@ export const MIXED: readonly Attack[] = [
   },
   {
     action: 'previewFillAction',
-    how: "my menu, victim's item and picture",
+    how: "my menu: victim's item, and victim's picture on my item",
     call: (v, a) => {
       const m = a.venues[0]
       return fill.previewFillAction({
         venueId: m.id,
         menuId: m.menu,
-        rows: [{ cells: { code: v.venues[0].item, picture: 'x.png' }, asset: v.asset }],
-        replace: true,
+        rows: [
+          { cells: { code: v.venues[0].item, 'description.bg_BG': 'attack' }, replace: true },
+          { cells: { code: m.item, picture: 'x.png' }, asset: v.asset, replace: true },
+        ],
       })
     },
   },

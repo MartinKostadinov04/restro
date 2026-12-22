@@ -1,6 +1,7 @@
 // Which item a row of the list is about (D208; spec "Matching a row to an item"). Pure. The code
 // decides, and the name beside it must agree: sorting one column alone in Excel moves every code
-// onto a wrong row. Anything less is a suggestion a person ticks, or is left out; never a near
+// onto a wrong row. Where two items share the name, the section and the price must agree too.
+// Anything less is a suggestion a person ticks, or is left out; never a near
 // match, never a new item.
 import type { FillRow } from './rows'
 
@@ -21,7 +22,8 @@ export type FillMatch =
   | {
       readonly kind: 'suggested'
       readonly itemId: string
-      readonly reason: 'no_known_code' | 'name_differs'
+      /** `namesake`: the section or the price beside the code is not the item's, and another has its name. */
+      readonly reason: 'no_known_code' | 'name_differs' | 'namesake'
     }
   | { readonly kind: 'left_out'; readonly reason: 'no_name' | 'no_match' | 'several_matches' }
 
@@ -33,34 +35,37 @@ function fold(text: string): string {
 /** The item `row` is about, among the items of the open menu. */
 export function matchRow(row: FillRow, items: readonly FillCandidate[]): FillMatch {
   const name = fold(row.name ?? '')
-  const isNamed = (item: FillCandidate) => item.names.some((other) => fold(other) === name)
-
-  const code = row.code?.trim()
-  const coded = items.find((item) => item.id === code)
-  if (coded !== undefined) {
-    return name === '' || isNamed(coded)
-      ? { kind: 'matched', itemId: coded.id }
-      : { kind: 'suggested', itemId: coded.id, reason: 'name_differs' }
-  }
-
-  if (name === '') return { kind: 'left_out', reason: 'no_name' }
-  const namesakes = items.filter(isNamed)
+  const namesakes = items.filter((item) => item.names.some((other) => fold(other) === name))
   const section = fold(row.section ?? '')
   const price = fold(row.price ?? '')
   const inSection = (item: FillCandidate) => item.sections.some((title) => fold(title) === section)
   // The list writes a word of the interface for "in no section", in the language it was made in:
   // a cell that names no section of this menu stands for that.
   const namesSection = items.some(inSection)
-  const fits = namesakes.filter(
-    (item) =>
-      (section === '' || inSection(item) || (!namesSection && item.sections.length === 0)) &&
-      (price === '' || fold(item.price ?? '') === price),
-  )
-  const [only] = fits
-  if (only !== undefined && fits.length === 1) {
-    return { kind: 'suggested', itemId: only.id, reason: 'no_known_code' }
+  const fits = (item: FillCandidate) =>
+    (section === '' || inSection(item) || (!namesSection && item.sections.length === 0)) &&
+    (price === '' || fold(item.price ?? '') === price)
+
+  const code = row.code?.trim()
+  const coded = items.find((item) => item.id === code)
+  if (coded !== undefined) {
+    const suggest = (reason: 'name_differs' | 'namesake'): FillMatch => ({
+      kind: 'suggested',
+      itemId: coded.id,
+      reason,
+    })
+    if (name !== '' && !namesakes.includes(coded)) return suggest('name_differs')
+    if (namesakes.length > 1 && !fits(coded)) return suggest('namesake')
+    return { kind: 'matched', itemId: coded.id }
   }
-  return { kind: 'left_out', reason: namesakes.length > 1 ? 'several_matches' : 'no_match' }
+
+  if (name === '') return { kind: 'left_out', reason: 'no_name' }
+  if (namesakes.length === 0) return { kind: 'left_out', reason: 'no_match' }
+  // One item with the name is the one, even when its section or price changed since the list.
+  const [only, ...others] = namesakes.length === 1 ? namesakes : namesakes.filter(fits)
+  return only !== undefined && others.length === 0
+    ? { kind: 'suggested', itemId: only.id, reason: 'no_known_code' }
+    : { kind: 'left_out', reason: 'several_matches' }
 }
 
 /**

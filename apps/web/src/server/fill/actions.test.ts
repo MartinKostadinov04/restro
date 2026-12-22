@@ -34,8 +34,7 @@ describe.skipIf(!hasDatabase)('fill in from a file, who may ask (as restro_app)'
   const target = (menu = org.venues[0].menu) => ({ venueId: org.venues[0].id, menuId: menu })
   const preview = (over: object = {}) => ({
     ...target(),
-    rows: [{ cells: { code: org.venues[0].item, 'description.en_US': 'Made up' } }],
-    replace: false,
+    rows: [{ cells: { code: org.venues[0].item, 'description.en_US': 'Made up' }, replace: false }],
     ...over,
   })
 
@@ -94,17 +93,19 @@ describe.skipIf(!hasDatabase)('fill in from a file, who may ask (as restro_app)'
 
   it('takes up to 100 rows, each with the list’s own cells', async () => {
     as('owner')
-    const row = { cells: { name: 'x' } }
+    const row = { cells: { name: 'x' }, replace: false }
     expect(await previewFillAction(preview({ rows: Array(100).fill(row) }))).toMatchObject({
       ok: true,
     })
     for (const wrong of [
       { rows: Array(101).fill(row) },
       { rows: [] },
-      { rows: [{ cells: { allergens: 'milk' } }] },
+      { rows: [{ ...row, cells: { allergens: 'milk' } }] },
       { rows: [{ ...row, asset: 'https://pictures.example/1.png' }] },
       { rows: [{ ...row, writes: [] }] },
-      { replace: 'yes' },
+      { rows: [{ cells: { name: 'x' } }] },
+      { rows: [{ ...row, replace: 'yes' }] },
+      { replace: true },
       { venueId: 'x' },
     ]) {
       expect(await previewFillAction(preview(wrong)), JSON.stringify(wrong).slice(0, 80)).toEqual({

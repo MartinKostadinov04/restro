@@ -29,12 +29,12 @@ const PreviewInput = Scope.extend({
         cells: FillRowSchema,
         /** The picture the row names, once it is uploaded; `pending` while it goes up. */
         asset: z.union([idSchema('as'), z.literal('pending')]).optional(),
+        /** "Also replace what is already there", for this row. */
+        replace: z.boolean(),
       }),
     )
     .min(1)
     .max(FILL_LIMITS.previewRows),
-  /** "Also replace what is already there". */
-  replace: z.boolean(),
 })
 
 type FillError = 'invalid' | 'not_allowed' | 'not_found' | 'failed'
@@ -79,6 +79,6 @@ export async function previewFillAction(
 ): Promise<{ readonly ok: true; readonly rows: readonly FillRowPreview[] } | Refused> {
   const parsed = PreviewInput.safeParse(input)
   if (!parsed.success) return { ok: false, error: 'invalid' }
-  const { rows, replace, ...scope } = parsed.data
-  return withMenu(scope, (menu) => ({ ok: true, rows: previewRows(menu, rows, replace) }))
+  const { rows, ...scope } = parsed.data
+  return withMenu(scope, (menu) => ({ ok: true, rows: previewRows(menu, rows) }))
 }

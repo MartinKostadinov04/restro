@@ -8,6 +8,7 @@ import {
   provisionMenu,
   provisionTenant,
   provisionVenue,
+  recordLanguageReport,
 } from '@restro/core/apply'
 import { createPool, type DbPool } from '@restro/db'
 import type pg from 'pg'
@@ -24,9 +25,9 @@ describe.skipIf(!hasDatabase)('fill in from a file, the reads (as restro_app)', 
   const tenant = newId('tn')
   const otherTenant = newId('tn')
   const integration = newId('in')
-  const [drinks, bottles, soda, water, loose, foreign] = Array.from({ length: 6 }, () =>
-    newId('nd'),
-  ) as [string, string, string, string, string, string]
+  const [drinks, mineral, bottles] = [newId('nd'), newId('nd'), newId('nd')]
+  const [soda, water, sparkling] = [newId('nd'), newId('nd'), newId('nd')]
+  const [loose, foreign] = [newId('nd'), newId('nd')]
   const [photo, ours] = [newId('as'), newId('as')]
   let app: DbPool
   let owner: pg.Pool
@@ -117,27 +118,37 @@ describe.skipIf(!hasDatabase)('fill in from a file, the reads (as restro_app)', 
       tenant,
       changeSet(`till:${integration}`, [
         node(drinks, 'section', scope.menuId),
+        node(mineral, 'section', drinks),
         node(bottles, 'section', scope.menuId),
         link(drinks, 'pos-category-1', 'category'),
         link(bottles, 'pos-category-2', 'category'),
+        link(mineral, 'pos-category-3', 'category'),
         fromPos(drinks, 'title', { bg_BG: 'Напитки', en_US: 'Drinks' }),
         fromPos(bottles, 'title', { bg_BG: 'Бутилки' }),
+        fromPos(mineral, 'title', { bg_BG: 'Минерални' }),
         node(soda, 'item', null),
         node(water, 'item', null),
+        node(sparkling, 'item', null),
         node(loose, 'item', null),
         link(soda, 'pos-article-77'),
         link(water, 'pos-article-78'),
         link(loose, 'pos-article-79'),
+        link(sparkling, 'pos-article-80'),
         fromPos(soda, 'name', { bg_BG: 'Газирана', en_US: 'Soda' }),
         fromPos(soda, 'price', eur(450), venueScope),
         fromPos(soda, 'portion', ml(330)),
         fromPos(soda, 'image', { asset_id: photo, alt: { bg_BG: 'Снимка' }, focal: null }),
         fromPos(water, 'name', { bg_BG: 'Вода' }),
         fromPos(water, 'price', eur(1250), venueScope),
+        fromPos(water, 'description', { fr_FR: 'Eau plate' }),
+        // The same name as the other water, in a section inside a section.
+        fromPos(sparkling, 'name', { bg_BG: 'Вода' }),
+        fromPos(sparkling, 'price', eur(300), venueScope),
         fromPos(loose, 'name', { bg_BG: 'Нова' }),
         fromPos(loose, 'price', eur(100), venueScope),
         // Water is in both sections, soda in the second only.
         place(water, drinks),
+        place(sparkling, mineral),
         place(soda, bottles),
         place(water, bottles),
       ]),
@@ -154,6 +165,14 @@ describe.skipIf(!hasDatabase)('fill in from a file, the reads (as restro_app)', 
         },
       ]),
     )
+    // French counts as a menu language of the venue, but only because the POS fills it.
+    const languages = await recordLanguageReport(app, tenant, scope.venueId, {
+      reported_at: new Date().toISOString(),
+      offered: ['bg_BG', 'fr_FR'],
+      filled: { bg_BG: 10, fr_FR: 9 },
+      total: 10,
+    })
+    expect(languages.all).toContain('fr_FR')
     await applied(
       otherTenant,
       changeSet('manual', [
@@ -197,6 +216,13 @@ describe.skipIf(!hasDatabase)('fill in from a file, the reads (as restro_app)', 
         picture_now: true,
       },
       {
+        code: sparkling,
+        section: 'Минерални',
+        name: 'Вода',
+        price: '3,00\u00a0€',
+        picture_now: false,
+      },
+      {
         code: soda,
         section: 'Бутилки',
         name: 'Газирана',
@@ -218,12 +244,52 @@ describe.skipIf(!hasDatabase)('fill in from a file, the reads (as restro_app)', 
 
   it('a list given back untouched changes nothing, with "Also replace" on', async () => {
     const menu = await menuOf()
-    const rows = fillListOf(menu).items.map(({ picture_now: _, ...cells }) => ({ cells }))
-    for (const row of previewRows(menu, rows, true)) {
+    const rows = fillListOf(menu).items.map(({ picture_now: _, ...cells }) => ({
+      cells,
+      replace: true,
+    }))
+    for (const row of previewRows(menu, rows)) {
       expect(row.kind).toBe('matched')
       if (row.kind === 'left_out') continue
       expect(row.cells.filter((cell) => cell.answer !== 'same')).toEqual([])
     }
+  })
+
+  it('knows an item by the section inside a section it is in', async () => {
+    const cells: FillRow = { name: 'Вода', section: 'Минерални' }
+    const rows = [cells, { ...cells, code: sparkling }, { ...cells, code: water }]
+    expect(
+      previewRows(
+        await menuOf(),
+        rows.map((row) => ({ cells: row, replace: false })),
+      ),
+    ).toMatchObject([
+      {
+        kind: 'suggested',
+        itemId: sparkling,
+        reason: 'no_known_code',
+        item: { section: 'Минерални' },
+      },
+      { kind: 'matched', itemId: sparkling },
+      { kind: 'suggested', itemId: water, reason: 'namesake' },
+    ])
+  })
+
+  it('cannot use a language that counts only because the POS fills it', async () => {
+    const cells: FillRow = { code: loose, 'description.fr_FR': 'Nouvelle' }
+    expect(previewRows(await menuOf(), [{ cells, replace: true }])).toMatchObject([
+      { cells: [{ cell: 'description.fr_FR', answer: 'unusable', reason: 'language_off' }] },
+    ])
+  })
+
+  it('replaces what is there only on the rows that say so', async () => {
+    const cells: FillRow = { code: soda, 'description.bg_BG': 'Леденостудена' }
+    expect(
+      previewRows(await menuOf(), [
+        { cells, replace: true },
+        { cells, replace: false },
+      ]),
+    ).toMatchObject([{ cells: [{ answer: 'replaces' }] }, { cells: [{ answer: 'kept' }] }])
   })
 
   it('answers each row in its place: its item, its cells, and what each field held', async () => {
@@ -236,8 +302,10 @@ describe.skipIf(!hasDatabase)('fill in from a file, the reads (as restro_app)', 
     }
     const rows = previewRows(
       await menuOf(),
-      [{ cells: { name: 'Няма такава' } }, { cells }, { cells: { name: 'Нова', portion: '1 l' } }],
-      false,
+      [{ name: 'Няма такава' }, cells, { name: 'Нова', portion: '1 l' }].map((row) => ({
+        cells: row,
+        replace: false,
+      })),
     )
     expect(rows).toEqual([
       { kind: 'left_out', reason: 'no_match' },
@@ -285,12 +353,12 @@ describe.skipIf(!hasDatabase)('fill in from a file, the reads (as restro_app)', 
   })
 
   it('takes a picture’s asset, or that it is on its way, by row', async () => {
-    const cells = { code: loose, picture: 'new.png' }
-    const answers = previewRows(
-      await menuOf(),
-      [{ cells, asset: ours }, { cells, asset: 'pending' }, { cells }],
-      false,
-    ).map((row) => (row.kind === 'left_out' ? [] : row.cells))
+    const row = { cells: { code: loose, picture: 'new.png' }, replace: false }
+    const answers = previewRows(await menuOf(), [
+      { ...row, asset: ours },
+      { ...row, asset: 'pending' },
+      row,
+    ]).map((row) => (row.kind === 'left_out' ? [] : row.cells))
     expect(answers).toEqual([
       [{ cell: 'picture', answer: 'new', now: null, after: ours }],
       [{ cell: 'picture', answer: 'new', now: null, after: null }],
@@ -299,14 +367,19 @@ describe.skipIf(!hasDatabase)('fill in from a file, the reads (as restro_app)', 
   })
 
   it('knows no item of another menu, by its code or its name', async () => {
-    const rows = [{ cells: { code: foreign } }, { cells: { code: foreign, name: 'Чужда' } }]
-    expect(previewRows(await menuOf(), rows, true)).toEqual([
+    const rows = [{ code: foreign }, { code: foreign, name: 'Чужда' }].map((cells) => ({
+      cells,
+      replace: true,
+    }))
+    expect(previewRows(await menuOf(), rows)).toEqual([
       { kind: 'left_out', reason: 'no_name' },
       { kind: 'left_out', reason: 'no_match' },
     ])
     // The other venue of the same organisation: this venue's items are not on its menu.
     expect(
-      previewRows(await menuOf(otherVenue), [{ cells: { code: soda, name: 'Soda' } }], true),
+      previewRows(await menuOf(otherVenue), [
+        { cells: { code: soda, name: 'Soda' }, replace: true },
+      ]),
     ).toEqual([{ kind: 'left_out', reason: 'no_match' }])
   })
 
