@@ -17,6 +17,7 @@
 // venue whose Menu source card it is.
 import { connectorLabel, isId, newId, pauseCauseOf, syncTimeZone } from '@restro/core'
 import {
+  type ChangeTrace,
   createIntegration,
   MAX_INTEGRATION_NAME_LENGTH,
   ProvisionError,
@@ -78,6 +79,8 @@ export interface IntegrationScope {
   readonly canManage: boolean
   /** Restro's admin team: they also see why a connection fails in codes (#918). */
   readonly operator?: boolean
+  /** Records in the Log what a change stores no actor for, for Restro's team only (`personRecord`). */
+  readonly trace?: ChangeTrace | undefined
 }
 
 /** Who is asking, for one venue's card. */
@@ -494,7 +497,7 @@ export async function saveSystems(
   systems: readonly string[],
 ): Promise<IntegrationActionResult> {
   if (!scope.canManage) return fail('not_allowed')
-  const saved = await setOrganizationSystems(scope.pool, scope.tenantId, systems)
+  const saved = await setOrganizationSystems(scope.pool, scope.tenantId, systems, scope.trace)
   if (saved.ok) return { ok: true }
   return fail(saved.error === 'has_instances' ? 'has_instances' : 'invalid')
 }
@@ -639,13 +642,18 @@ export async function addInstance(
   })
   if ('error' in sealed) return fail(sealed.error)
   try {
-    const created = await createIntegration(scope.pool, scope.tenantId, {
-      kind: connector.kind,
-      host,
-      id,
-      name,
-      credentialsSealed: sealed.sealed,
-    })
+    const created = await createIntegration(
+      scope.pool,
+      scope.tenantId,
+      {
+        kind: connector.kind,
+        host,
+        id,
+        name,
+        credentialsSealed: sealed.sealed,
+      },
+      scope.trace,
+    )
     // The host exists already (another request got there first).
     if (!created.created) return fail('host_in_use')
   } catch (error) {
@@ -693,17 +701,23 @@ export async function saveConnection(
   // A new host is a new installation: what was chosen and cached for the old one means nothing.
   // Forgotten first, so a failure half way never leaves old choices pointing at the new host.
   if (hostChanged) await connector.forgetInstallation(scope.pool, scope.tenantId, instance.id)
-  const updated = await updateIntegration(scope.pool, scope.tenantId, instance.id, {
-    host,
-    credentialsSealed: sealed.sealed,
-    status: 'new',
-    statusDetail: null,
-    ...(hostChanged
-      ? {
-          config: Object.fromEntries(connector.installationConfigKeys.map((key) => [key, null])),
-        }
-      : {}),
-  })
+  const updated = await updateIntegration(
+    scope.pool,
+    scope.tenantId,
+    instance.id,
+    {
+      host,
+      credentialsSealed: sealed.sealed,
+      status: 'new',
+      statusDetail: null,
+      ...(hostChanged
+        ? {
+            config: Object.fromEntries(connector.installationConfigKeys.map((key) => [key, null])),
+          }
+        : {}),
+    },
+    scope.trace,
+  )
   if (!updated) return fail('not_found')
   return { ok: true, queued: await queueConnect(scope, services, connector, instance.id) }
 }
@@ -733,7 +747,13 @@ export async function renameInstance(
   if (name === null) return fail('invalid')
   const instance = await loadInstance(scope, input.integrationId)
   if (instance === null) return fail('not_found')
-  const updated = await updateIntegration(scope.pool, scope.tenantId, instance.id, { name })
+  const updated = await updateIntegration(
+    scope.pool,
+    scope.tenantId,
+    instance.id,
+    { name },
+    scope.trace,
+  )
   return updated ? { ok: true } : fail('not_found')
 }
 
@@ -747,7 +767,12 @@ export async function removeInstance(
 ): Promise<IntegrationActionResult> {
   if (!scope.canManage) return fail('not_allowed')
   if (!isId('in', input.integrationId)) return fail('not_found')
-  const removed = await removeIntegration(scope.pool, scope.tenantId, input.integrationId)
+  const removed = await removeIntegration(
+    scope.pool,
+    scope.tenantId,
+    input.integrationId,
+    scope.trace,
+  )
   if (removed.ok) return { ok: true }
   return fail(removed.error === 'has_venues' ? 'has_venues' : 'not_found')
 }
@@ -764,7 +789,7 @@ export async function saveInstanceSettings(
   const connector = instance === null ? null : connectorServer(instance.kind)
   if (instance === null || connector === null) return fail('not_found')
   const saved = await connector.saveInstanceSettings(
-    { pool: scope.pool, tenantId: scope.tenantId, integration: instance },
+    { pool: scope.pool, tenantId: scope.tenantId, integration: instance, trace: scope.trace },
     input.settings,
   )
   return saved === 'saved' ? { ok: true } : fail(saved === 'invalid' ? 'invalid' : 'not_found')
@@ -795,6 +820,7 @@ export async function saveVenueSource(
       tenantId: scope.tenantId,
       integration: source.integration,
       link: source.link,
+      trace: scope.trace,
     },
     input.settings,
   )

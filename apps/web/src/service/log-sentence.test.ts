@@ -37,7 +37,13 @@ function context(locale: 'bg' | 'en', used: Set<string>): SentenceContext {
     say,
     table: (line) => (line.table === null ? say('lg_no_table') : say('tb', { n: line.table })),
     who: (by) =>
-      by.who.kind === 'person' ? by.who.name : by.who.kind === 'guest' ? 'guest' : 'Restro',
+      by.who.kind === 'person'
+        ? by.who.name
+        : by.who.kind === 'guest'
+          ? 'guest'
+          : by.who.kind === 'restro_team'
+            ? say('lg_restro_team')
+            : 'Restro',
     money: (minor) => `€${(minor / 100).toFixed(2)}`,
     source: 'Mistral',
     paymentStates: {},
@@ -105,6 +111,20 @@ const SETTING_WORDS = [
   'refunds',
   'setting',
 ] as const satisfies readonly LogLineView['setting'][number][]
+
+/** Everything the Log can say Restro's team changed (D211). */
+const TEAM_PARTS = [
+  'menus',
+  'tables',
+  'areas',
+  'venue',
+  'organization',
+  'system',
+  'modules',
+  'sync',
+  'publish',
+  'features',
+] as const satisfies readonly NonNullable<LogLineView['changed']>[]
 
 const SHOWN = (Object.keys(SENTENCES) as LogLineView['kind'][]).filter(
   (kind) =>
@@ -262,6 +282,45 @@ describe("the Log's sentences", () => {
     for (const entry of [marked, undone]) {
       expect(logSentence(line('receipt.brought', entry), en)).not.toMatch(/[€\d]{2,}/)
     }
+  })
+
+  it('says what Restro’s team changed, and which venue it deleted or brought back (D211)', () => {
+    const say = (locale: 'en' | 'bg') => {
+      const c = context(locale, new Set())
+      return [
+        ...TEAM_PARTS.map((changed) => logSentence(line('restro.changed', { changed }), c)),
+        logSentence(line('restro.venue_deleted'), c),
+        logSentence(line('restro.venue_restored'), c),
+      ]
+    }
+    expect(say('en')).toEqual([
+      "Restro's team changed: menus",
+      "Restro's team changed: tables",
+      "Restro's team changed: areas",
+      "Restro's team changed: the venue's details",
+      "Restro's team changed: the organisation's details",
+      "Restro's team changed: a connected system",
+      "Restro's team changed: modules",
+      "Restro's team changed: sync rules",
+      "Restro's team changed: publish rules",
+      "Restro's team changed: guest features",
+      "Restro's team deleted the venue",
+      "Restro's team restored the venue",
+    ])
+    expect(say('bg')).toEqual([
+      'Екипът на Restro промени: менютата',
+      'Екипът на Restro промени: масите',
+      'Екипът на Restro промени: зоните',
+      'Екипът на Restro промени: данните на заведението',
+      'Екипът на Restro промени: данните на организацията',
+      'Екипът на Restro промени: свързана система',
+      'Екипът на Restro промени: модулите',
+      'Екипът на Restro промени: правилата за синхронизация',
+      'Екипът на Restro промени: правилата за публикуване',
+      'Екипът на Restro промени: функциите за гостите',
+      'Екипът на Restro изтри заведението',
+      'Екипът на Restro върна заведението',
+    ])
   })
 
   it('names the scope of a pause and its cause', () => {

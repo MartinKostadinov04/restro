@@ -150,9 +150,11 @@ function userIdsOf(actors: readonly string[]): string[] {
   ]
 }
 
-/** An actor text (`user:<id>`, `integration:<id>`, `system`) as the tab shows it. */
+/** An actor text (`user:<id>`, `operator:<id>`, `integration:<id>`, `system`) as the tab shows it. */
 export function actorView(actor: string, names: ReadonlyMap<string, string>): ActorView {
   if (actor.startsWith('integration:')) return { kind: 'sync' }
+  // Restro's team is never named (D211).
+  if (actor.startsWith('operator:')) return { kind: 'restro_team' }
   if (actor.startsWith('user:')) {
     return { kind: 'person', name: names.get(actor.slice('user:'.length)) ?? null }
   }

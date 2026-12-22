@@ -116,7 +116,7 @@ export interface TonightScope {
   /** The account, or the person a PIN named on a shared device. */
   readonly actor: ServiceActor
   /**
-   * The signed-in account as a menu change's actor (`user:<id>`). A menu row's actor may only
+   * The signed-in account as a menu change's actor (`personRecord`). A menu row's actor may only
    * be a user, an integration or the system, never a staff member, so a sold-out mark made by
    * a PIN'd person is the account's write with the person in the Log (#437).
    */

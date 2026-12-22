@@ -4,7 +4,9 @@
 // (the system settings card of an instance, the part of a venue's Menu source that is the
 // connector's). Server only; the client side of the same registry is `ui.tsx`. One implementation
 // per connector, in its own folder (`barsy/server.ts` today), listed in `server.ts`.
+
 import type { IntegrationKind, JobPayload, ProducedJobName } from '@restro/core'
+import type { ChangeTrace } from '@restro/core/apply'
 import type { DbPool, Integration, ReadTx } from '@restro/db'
 
 import type { InstanceSettingsData, VenueSourceData } from './data'
@@ -79,7 +81,13 @@ export interface ConnectorServer {
   loadInstanceSettings(tx: ReadTx, integration: Integration): Promise<InstanceSettingsData>
   /** Validates and saves the system settings card's input. */
   saveInstanceSettings(
-    deps: { readonly pool: DbPool; readonly tenantId: string; readonly integration: Integration },
+    deps: {
+      readonly pool: DbPool
+      readonly tenantId: string
+      readonly integration: Integration
+      /** Records the change in the Log when Restro's team makes it (D211). */
+      readonly trace?: ChangeTrace | undefined
+    },
     input: unknown,
   ): Promise<SettingsSave>
   /** The data of the connector's part of a venue's Menu source card. */
@@ -91,6 +99,8 @@ export interface ConnectorServer {
       readonly tenantId: string
       readonly integration: Integration
       readonly link: TillVenueLink
+      /** Records the change in the Log when Restro's team makes it (D211). */
+      readonly trace?: ChangeTrace | undefined
     },
     input: unknown,
   ): Promise<SettingsSave>

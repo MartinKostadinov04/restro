@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
 import { REFUSAL_CODES } from '@restro/core'
+import { CHANGED_PARTS } from '@restro/core/apply'
 import {
   ALERT_RULES,
   type LogLine,
@@ -505,6 +506,29 @@ describe('the end of the night', () => {
   })
 })
 
+it('names Restro’s team in the file, never the person (D211)', () => {
+  const words = en.tonight as unknown as Record<string, string>
+  const read = night()
+  const view = nightView(
+    {
+      ...read,
+      fix: read.fix.map((problem) => ({
+        ...problem,
+        ...(problem.answer === null
+          ? {}
+          : { answer: { ...problem.answer, who: { kind: 'restro_team' as const } } }),
+      })),
+    },
+    'Europe/Sofia',
+  )
+  const rows = nightCsvRows(view, [], {
+    say: (key: string) => words[key] ?? key,
+    source: 'tonight',
+    timezone: 'Europe/Sofia',
+  })
+  expect(JSON.stringify(rows)).toContain("Restro's team")
+})
+
 describe('the reservation group of the end of the night (#408, D144)', () => {
   const counts = {
     resBookings: 5,
@@ -615,6 +639,15 @@ describe('the screen review Log lines (S15, S20)', () => {
     source: 'Mistral',
     venueName: 'Club',
   }
+
+  it('keeps what Restro’s team changed, and no part it does not know (D211)', () => {
+    const changed = (reason: string | null) =>
+      logLineView(line({ kind: 'restro.changed', reason }), input).changed
+    expect(CHANGED_PARTS.map(changed)).toEqual([...CHANGED_PARTS])
+    expect(changed('something_new')).toBeNull()
+    expect(changed(null)).toBeNull()
+    expect(logLineView(line(), input)).not.toHaveProperty('changed')
+  })
 
   it('names a changed setting by its part of Settings', () => {
     const changed = (reason: string, keys: string[] = []) =>

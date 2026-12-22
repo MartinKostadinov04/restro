@@ -14,6 +14,7 @@ import { revalidateVenueScreens } from '@/server/revalidate-venue'
 import { canManageIntegration } from '@/server/roles'
 import { requireTenant } from '@/server/session'
 import { onSharedDevice } from '@/server/staff/shared-device'
+import { personRecord } from '../restro-record'
 
 const venueId = idSchema('vn')
 
@@ -35,13 +36,19 @@ export async function saveGuestFeaturesAction(input: unknown) {
   const parsed = SaveFeaturesInput.safeParse(input)
   if (!parsed.success) return INVALID
   try {
-    const { organization, sessionId } = await requireTenant()
+    const { organization, user, sessionId } = await requireTenant()
     if (!canManageIntegration(organization.role)) return FORBIDDEN
     if (await onSharedDevice({ tenantId: organization.id, sessionId })) return FORBIDDEN
-    await setGuestFeatures(getPool(), organization.id, {
-      venueId: parsed.data.venueId,
-      features: parsed.data.features,
-    })
+    const { trace } = await personRecord({ tenantId: organization.id, userId: user.id, sessionId })
+    await setGuestFeatures(
+      getPool(),
+      organization.id,
+      {
+        venueId: parsed.data.venueId,
+        features: parsed.data.features,
+      },
+      trace,
+    )
     revalidateVenueScreens(parsed.data.venueId)
     return { ok: true } as const
   } catch (error) {

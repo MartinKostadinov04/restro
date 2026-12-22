@@ -23,6 +23,7 @@ import {
 import { z } from 'zod'
 import { getPool } from '@/server/db'
 import { logError } from '@/server/log'
+import { type PersonRecord, personRecord } from '@/server/restro-record'
 import { revalidateVenueScreens } from '@/server/revalidate-venue'
 import { canEditMenu } from '@/server/roles'
 import { requireTenant } from '@/server/session'
@@ -73,7 +74,7 @@ function answer(result: TagWriteResult): ActionResult {
 /** Runs one tag action for a venue of the signed-in person's organisation. */
 async function perform(
   venue: string,
-  run: (context: { tenantId: string; userId: string; venueId: string }) => Promise<ActionResult>,
+  run: (context: PersonRecord & { tenantId: string; venueId: string }) => Promise<ActionResult>,
 ): Promise<ActionResult> {
   try {
     const { organization, user, sessionId } = await requireTenant()
@@ -83,7 +84,8 @@ async function perform(
     }
     const found = await getVenue(organization.id, venue)
     if (!found) return NOT_FOUND
-    const result = await run({ tenantId: organization.id, userId: user.id, venueId: found.id })
+    const record = await personRecord({ tenantId: organization.id, userId: user.id, sessionId })
+    const result = await run({ ...record, tenantId: organization.id, venueId: found.id })
     if (result.ok) revalidateVenueScreens(found.id)
     return result
   } catch (error) {
@@ -99,8 +101,8 @@ export async function createTagAction(input: unknown): Promise<ActionResult> {
   const parsed = CreateTagInput.safeParse(input)
   if (!parsed.success) return INVALID
   const { venueId: venue, ...tag } = parsed.data
-  return perform(venue, async ({ tenantId, venueId: id }) =>
-    answer(await createTag(getPool(), tenantId, { venueId: id, ...tag })),
+  return perform(venue, async ({ tenantId, trace, venueId: id }) =>
+    answer(await createTag(getPool(), tenantId, { venueId: id, ...tag }, trace)),
   )
 }
 
@@ -109,8 +111,8 @@ export async function updateTagAction(input: unknown): Promise<ActionResult> {
   const parsed = UpdateTagInput.safeParse(input)
   if (!parsed.success) return INVALID
   const { venueId: venue, ...change } = parsed.data
-  return perform(venue, async ({ tenantId, venueId: id }) =>
-    answer(await updateTag(getPool(), tenantId, { venueId: id, ...change })),
+  return perform(venue, async ({ tenantId, trace, venueId: id }) =>
+    answer(await updateTag(getPool(), tenantId, { venueId: id, ...change }, trace)),
   )
 }
 
@@ -119,13 +121,18 @@ export async function moveTagAction(input: unknown): Promise<ActionResult> {
   const parsed = MoveTagInput.safeParse(input)
   if (!parsed.success) return INVALID
   const { venueId: venue, id: tag, beforeId } = parsed.data
-  return perform(venue, async ({ tenantId, venueId: id }) =>
+  return perform(venue, async ({ tenantId, trace, venueId: id }) =>
     answer(
-      await moveTag(getPool(), tenantId, {
-        venueId: id,
-        id: tag,
-        position: beforeId === null ? 'end' : { before: beforeId },
-      }),
+      await moveTag(
+        getPool(),
+        tenantId,
+        {
+          venueId: id,
+          id: tag,
+          position: beforeId === null ? 'end' : { before: beforeId },
+        },
+        trace,
+      ),
     ),
   )
 }
@@ -135,9 +142,14 @@ export async function setTagArchivedAction(input: unknown): Promise<ActionResult
   const parsed = ArchiveTagInput.safeParse(input)
   if (!parsed.success) return INVALID
   const { venueId: venue, id: tag, archived } = parsed.data
-  return perform(venue, async ({ tenantId, venueId: id }) =>
+  return perform(venue, async ({ tenantId, trace, venueId: id }) =>
     answer(
-      await (archived ? archiveTag : restoreTag)(getPool(), tenantId, { venueId: id, id: tag }),
+      await (archived ? archiveTag : restoreTag)(
+        getPool(),
+        tenantId,
+        { venueId: id, id: tag },
+        trace,
+      ),
     ),
   )
 }
@@ -150,7 +162,7 @@ export async function setItemTagsAction(input: unknown): Promise<ActionResult> {
   const parsed = SetItemTagsInput.safeParse(input)
   if (!parsed.success) return INVALID
   const { venueId: venue, ...change } = parsed.data
-  return perform(venue, async ({ tenantId, userId, venueId: id }) => {
+  return perform(venue, async ({ tenantId, actor, venueId: id }) => {
     // Only this venue's items (RR-72; screen review 11-18, S29), as the sold-out action checks.
     const ours = await itemsOfVenue(getPool(), tenantId, id, change.itemIds)
     if (change.itemIds.some((itemId) => !ours.has(itemId))) return NOT_FOUND
@@ -158,7 +170,7 @@ export async function setItemTagsAction(input: unknown): Promise<ActionResult> {
       await setItemTags(getPool(), tenantId, {
         venueId: id,
         ...change,
-        actor: `user:${userId}`,
+        actor,
       })
       return { ok: true }
     } catch (error) {

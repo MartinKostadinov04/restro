@@ -12,6 +12,7 @@ import { revalidateVenueScreens } from '@/server/revalidate-venue'
 import { getPool } from '../db'
 import { enqueueJob } from '../jobs'
 import { logError } from '../log'
+import { personRecord } from '../restro-record'
 import { canPublishMenu } from '../roles'
 import { requireTenant } from '../session'
 import { onSharedDevice } from '../staff/shared-device'
@@ -60,7 +61,7 @@ async function withScope<T>(
       pool: getPool(),
       tenantId: organization.id,
       venueId: parsed.data,
-      actor: `user:${user.id}`,
+      ...(await personRecord({ tenantId: organization.id, userId: user.id, sessionId })),
       canPublish: canPublishMenu(organization.role),
     }
     return await run(scope, { enqueue: enqueueJob })

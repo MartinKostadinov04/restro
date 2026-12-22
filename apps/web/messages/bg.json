@@ -344,6 +344,7 @@
     },
     "history": {
       "someone": "Някой",
+      "restroTeam": "Екип Restro",
       "tillSync": "Синхронизацията с {source}",
       "system": "Системата",
       "set": "{who} зададе {field}: {value}",
@@ -1039,6 +1040,7 @@
   "publish": {
     "actor": {
       "sync": "синхронизацията с POS системата",
+      "restro_team": "Екип Restro",
       "system": "системата",
       "person": "член на екипа"
     },
@@ -2531,6 +2533,7 @@
     "lg_fail": "Дневникът не се зареди. Проверете връзката; ще опита отново сам.",
     "lg_kept": "Подробностите за вечерта се пазят 31 дни. Промените в настройките и персонала се пазят 18 месеца.",
     "lg_restro": "Restro",
+    "lg_restro_team": "Екип Restro",
     "lg_guest": "Телефон на гост",
     "lg_via_tg": "{who} · през Telegram",
     "lg_opened": "{table} е отворена за телефони",
@@ -3014,7 +3017,20 @@
     "lg_w_table_tag": "отбелязване на маса",
     "lg_w_table_link": "масата в {source}, на която отговаря маса",
     "lg_w_tables_removed": "премахнати изчезнали маси",
-    "lg_w_tables_archived": "автоматично премахнати изчезнали маси"
+    "lg_w_tables_archived": "автоматично премахнати изчезнали маси",
+    "lg_rt_changed": "Екипът на Restro промени: {what}",
+    "lg_rt_venue_deleted": "Екипът на Restro изтри заведението",
+    "lg_rt_venue_restored": "Екипът на Restro върна заведението",
+    "lg_rw_menus": "менютата",
+    "lg_rw_tables": "масите",
+    "lg_rw_areas": "зоните",
+    "lg_rw_venue": "данните на заведението",
+    "lg_rw_organization": "данните на организацията",
+    "lg_rw_system": "свързана система",
+    "lg_rw_modules": "модулите",
+    "lg_rw_sync": "правилата за синхронизация",
+    "lg_rw_publish": "правилата за публикуване",
+    "lg_rw_features": "функциите за гостите"
   },
   "reservations": {
     "title": "Резервации",

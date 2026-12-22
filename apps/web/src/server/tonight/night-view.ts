@@ -11,6 +11,7 @@ import {
   TEAM_PAUSE_CAUSES,
   type TeamPauseCause,
 } from '@restro/core'
+import { CHANGED_PARTS, type ChangedPart } from '@restro/core/apply'
 import {
   type AlertLocale,
   alertMessage,
@@ -466,6 +467,10 @@ export function settingWordsOf(reason: string | null, keys: readonly string[]): 
   return unnamed ? [...words, 'setting'] : words
 }
 
+/** What Restro's team changed (`lg_rw_*`, D211); null for a part this version does not know. */
+const changedPartOf = (reason: string | null): ChangedPart | null =>
+  CHANGED_PARTS.find((part) => part === reason) ?? null
+
 /** The words of a guard (`lg_g_*`). */
 export type GuardWord = 'cap' | 'pace' | 'rate' | 'pin' | 'other'
 
@@ -497,6 +502,8 @@ export interface LogLineView {
   readonly guard: GuardWord | null
   /** Which settings a `settings.changed` line changed, as words (S15); empty for other lines. */
   readonly setting: readonly SettingWord[]
+  /** What a `restro.changed` line changed (D211); absent on every other line. */
+  readonly changed?: ChangedPart | null
   readonly subject: string | null
   /** What a role holds now, as a count (#366): the Log line says it in words. */
   readonly heldCount: number | null
@@ -718,6 +725,7 @@ export function logLineView(
       : null,
     guard: line.kind === 'guard.tripped' ? (GUARD_WORDS[line.reason ?? ''] ?? 'other') : null,
     setting: line.kind === 'settings.changed' ? settingWordsOf(line.reason, line.settingKeys) : [],
+    ...(line.kind === 'restro.changed' ? { changed: changedPartOf(line.reason) } : {}),
     subject: line.subject,
     heldCount: line.heldCount,
     codeCount: line.codeCount,

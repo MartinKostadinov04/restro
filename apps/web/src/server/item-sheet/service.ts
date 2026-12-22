@@ -23,6 +23,7 @@ import {
   type LocalizedText,
   liveEditions,
   newId,
+  type PersonActor,
   type ResolvedField,
   type ResolvedItem,
   readPayFirstSettings,
@@ -64,6 +65,7 @@ import {
   sameFieldValue,
 } from './plan'
 import type {
+  HistoryActor,
   HistoryEntry,
   HistoryPage,
   ItemSheetData,
@@ -391,8 +393,10 @@ export async function loadItemSheet(
 
 /** Who is saving. */
 export interface SheetActor {
-  /** The signed-in person's user id (recorded as `user:<id>`). */
+  /** The signed-in person's user id. */
   readonly userId: string
+  /** The person as the change set's actor (`personRecord`). */
+  readonly account: PersonActor
 }
 
 const failed = (error: SheetErrorCode, detail?: string): SheetResult => ({
@@ -496,7 +500,7 @@ async function commit(
       id: newId('cs'),
       source: 'manual',
       jobId: newId('jb'),
-      actor: `user:${actor.userId}`,
+      actor: actor.account,
       observedAt: new Date().toISOString(),
       ops: opsFor(scope.itemId, definition.key, plan.writes, loaded),
     }
@@ -697,8 +701,10 @@ export async function removeImage(
 
 // --- history -----------------------------------------------------------------------------------
 
-function actorOf(actor: string): { kind: 'user' | 'integration' | 'system'; id: string | null } {
+function actorOf(actor: string): { kind: HistoryActor['kind']; id: string | null } {
   if (actor.startsWith('user:')) return { kind: 'user', id: actor.slice(5) }
+  // Restro's team is never named (D211).
+  if (actor.startsWith('operator:')) return { kind: 'restro_team', id: null }
   if (actor.startsWith('integration:')) return { kind: 'integration', id: actor.slice(12) }
   return { kind: 'system', id: null }
 }

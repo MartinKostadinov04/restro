@@ -29,8 +29,19 @@ import path from 'node:path'
 
 import { LocalPublishStore } from '@restro/assets'
 import { newId, serviceDate } from '@restro/core'
-import { createArea, createTable, provisionTenant, provisionVenue } from '@restro/core/apply'
-import { PAYMENT_LINES_NOT_BACK_KIND, PAYMENT_UNCONFIRMED_KIND } from '@restro/core/service'
+import {
+  archiveVenue,
+  createArea,
+  createTable,
+  provisionTenant,
+  provisionVenue,
+  restoreVenue,
+} from '@restro/core/apply'
+import {
+  PAYMENT_LINES_NOT_BACK_KIND,
+  PAYMENT_UNCONFIRMED_KIND,
+  restroTrace,
+} from '@restro/core/service'
 import { createPool, type DbPool } from '@restro/db'
 import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -1212,6 +1223,36 @@ describe.skipIf(!hasPurge)('the service purge (as the restro_purge role)', () =>
     // Nothing more is due: no second log row.
     expect(await purgeOrphanDeviceAccounts({ purgePool }, { tenantId })).toEqual({ accounts: 0 })
     expect(await logged()).toHaveLength(1)
+  })
+
+  it('keeps what Restro’s team changed for 18 months (D211)', async () => {
+    const { venueId: v } = await venueWithTable('Team Bar')
+    const checks = { openPrepayments: async () => false }
+    const kinds = ['restro.changed', 'restro.venue_deleted', 'restro.venue_restored']
+    // Noon in Sofia on each day, written as the team's own changes write them.
+    for (const day of [RECORD_DUE, RECORD_KEPT]) {
+      const trace = restroTrace({
+        userId: 'us_team',
+        jobId: day,
+        now: new Date(`${day}T09:00:00Z`),
+      })
+      const area = await createArea(pool, tenantId, v, 'Terrace', trace)
+      if (!area.ok) throw new Error(area.reason)
+      await archiveVenue(pool, tenantId, v, checks, trace)
+      await restoreVenue(pool, tenantId, v, trace)
+    }
+    const left = async () =>
+      (
+        await query<{ line: string }>(
+          `select service_date::text || ' ' || kind as line from restro.log_entries
+            where venue_id = $1 order by seq`,
+          [v],
+        )
+      ).map((row) => row.line)
+    const of = (day: string) => kinds.map((kind) => `${day} ${kind}`)
+    expect(await left()).toEqual([...of(RECORD_DUE), ...of(RECORD_KEPT)])
+    await purgeService({ purgePool }, { tenantId, now: NOW })
+    expect(await left()).toEqual(of(RECORD_KEPT))
   })
 
   it('erases a night of song requests on its date, the guest before their payment (#521)', async () => {

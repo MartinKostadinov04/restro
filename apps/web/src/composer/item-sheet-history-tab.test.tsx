@@ -100,6 +100,19 @@ describe('the History tab', () => {
     expect(bg[1]?.textContent).toBe('Anna Test създаде артикула')
   })
 
+  it('says Restro’s team changed it, in both languages (D211)', async () => {
+    const pages = (): HistoryPage[] => [
+      { entries: [entry(1, { actor: { kind: 'restro_team', name: null } })], nextBefore: null },
+    ]
+    const { unmount } = setup(pages())
+    expect((await screen.findByTestId('history-sentence')).textContent).toMatch(
+      /^Restro's team set Description to /,
+    )
+    unmount()
+    setup(pages(), 'bg')
+    expect((await screen.findByTestId('history-sentence')).textContent).toMatch(/^Екип Restro /)
+  })
+
   it('words a first value, a removal and a barsy pull', async () => {
     setup([
       {
