@@ -445,6 +445,12 @@ export const connectionIdleCheckQueue = defineQueue({
       // Every check starts later, which wakes no one. At 10 s or more, checks 20 s apart could miss
       // the breaker's rule of three failures within a minute, and a dead POS would never pause.
       notifyPollingIntervalSeconds: WAITED_FOR_BACKSTOP_SECONDS,
+      // Two dead POSes at once never wait for each other's probe (3 s): each one's failures come at
+      // most 28 s apart (a 20 s gap, the poll, its own probe), so three span at most 56 s of the
+      // minute. That margin holds for two. From three on, a check can wait for a free fetcher, 3 s
+      // for each two ahead of it: a dead POS may then pause a check later. Never two checks of one
+      // connection at once: one job per key waits, and one runs per group.
+      localConcurrency: 2,
       groupConcurrency: 1,
     },
   },
