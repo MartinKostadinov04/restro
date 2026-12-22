@@ -657,6 +657,79 @@ describe.skipIf(!hasDatabase)('a paid request and the DJ (D207, as the restro_ap
       expect((await cardOf(world, id, sessionOf('boris'))).state).toBe('held')
     })
 
+    /** Ana's free song, played by the DJ while Boris is still at the card form for it. */
+    async function playedWithAFormOpen() {
+      const { song, id } = await freeBehindTheSet()
+      await ask('boris', song, 'paid')
+      await form('boris', id)
+      return { song, id }
+    }
+    /** The DJ plays it, the given cards land inside the undo window, and the set is full again. */
+    async function playedThen(id: string, landing: () => Promise<unknown>) {
+      await setSize(3)
+      expect(await statusOf(id)).toBe('with_dj')
+      expect((await mark(id, true)).status).toBe('accepted')
+      await landing()
+      // The two songs asked for before it are with the DJ, so an undone one has to wait.
+      await setSize(2)
+    }
+
+    // The hold finds the song played, and a played song does not change block. Undone, it waits
+    // again with that hold standing on it: left free it would hold a guest's money and no place.
+    it('moves when the card held on a played song and the DJ then undoes the mark', async () => {
+      const { id } = await playedWithAFormOpen()
+      await playedThen(id, () => confirm('boris', id))
+      expect((await cardOf(world, id, sessionOf('boris'))).state).toBe('held')
+      expect(await requestRow(id)).toMatchObject({ status: 'played', is_free: true })
+
+      expect((await undo(id)).status).toBe('waiting')
+      expect(await requestRow(id)).toMatchObject({
+        status: 'waiting',
+        is_free: false,
+        amount_minor: PRICE,
+      })
+      expect(await seen(id, 'ana')).toMatchObject({ queue: true, place: 1, filePlace: 1 })
+      expect((await logOf(id, 'song_request.status')).at(-1)).toMatchObject({
+        from_state: 'played',
+        to_state: 'waiting',
+        details: { undone: true, moved: true },
+      })
+    })
+
+    it('takes the earliest payment when several held on a song that is then undone', async () => {
+      const { song, id } = await playedWithAFormOpen()
+      const [priced] = await rows(
+        'select id from restro.song_prices where venue_id = $1 and ended_at is null',
+        [world.venueId],
+      )
+      await setPrice(700)
+      await ask('clara', song, 'paid')
+      await form('clara', id)
+      // Clara tapped second and their card is confirmed first.
+      await playedThen(id, async () => {
+        await confirm('clara', id)
+        await confirm('boris', id)
+      })
+      await undo(id)
+      expect(await requestRow(id)).toMatchObject({
+        is_free: false,
+        amount_minor: PRICE,
+        price_id: priced?.id,
+      })
+    })
+
+    it('stays free after an undone mark when the hold has gone by then', async () => {
+      const { id } = await playedWithAFormOpen()
+      await playedThen(id, async () => {
+        await confirm('boris', id)
+        await end('boris', id, 'hold_expired')
+      })
+      expect((await undo(id)).status).toBe('waiting')
+      expect(await requestRow(id)).toMatchObject({ is_free: true, amount_minor: 0 })
+      expect(await seen(id, 'ana')).toMatchObject({ queue: true, place: null, filePlace: null })
+      expect((await logOf(id, 'song_request.status')).at(-1)?.details).toEqual({ undone: true })
+    })
+
     it('does not move for a guest who took their ask back before the card held', async () => {
       const { song, id } = await freeBehindTheSet()
       await ask('boris', song, 'paid')
@@ -752,18 +825,24 @@ describe.skipIf(!hasDatabase)('a paid request and the DJ (D207, as the restro_ap
   // left blocking its song. The three facts are read off the rows by their own SQL, never through the
   // condition the code under test reads them by.
   it('holds over any order of asks, joins, holds, releases, withdrawals and marks', async () => {
+    const walkers = ['p-ana', 'p-boris', 'p-clara'] as const
     const step = fc.record({
       what: fc.constantFrom(
-        ...(['paid', 'paid', 'free', 'form', 'hold', 'hold', 'hold', 'end', 'unknown'] as const),
-        ...(['withdraw', 'played', 'not_played', 'undo', 'size'] as const),
+        ...(['paid', 'paid', 'paid', 'free', 'free', 'form', 'hold', 'hold', 'hold'] as const),
+        ...(['end', 'unknown', 'withdraw', 'played', 'played', 'not_played', 'undo'] as const),
+        'size',
       ),
       song: fc.nat({ max: 3 }),
-      who: fc.constantFrom('p-ana', 'p-boris', 'p-clara'),
+      who: fc.constantFrom(...walkers),
       next: fc.integer({ min: 1, max: 3 }),
     })
     const openRequests = () =>
       rows(
-        `select r.id, r.status,
+        `select r.id, r.status, r.is_free,
+                exists (select 1 from restro.song_supports s
+                          join restro.payments p on p.id = s.payment_id
+                         where s.song_request_id = r.id and s.withdrawn_at is null
+                           and p.state = 'held') as held,
                 exists (select 1 from restro.song_supports s
                           left join restro.payments p on p.id = s.payment_id
                          where s.song_request_id = r.id and s.withdrawn_at is null
@@ -775,11 +854,22 @@ describe.skipIf(!hasDatabase)('a paid request and the DJ (D207, as the restro_ap
            from restro.song_requests r
           where r.venue_id = $1 and r.settled_at is null and r.kind = 'song'`,
         [world.venueId],
-      ) as Promise<{ id: string; status: string; stands: boolean; over: boolean }[]>
+      ) as Promise<
+        {
+          id: string
+          status: string
+          is_free: boolean
+          held: boolean
+          stands: boolean
+          over: boolean
+        }[]
+      >
 
     /** One step of the walk. A step with nothing to act on does nothing, as a stale tap would. */
-    async function take(what: string, who: string, songId: string) {
+    async function take(what: string, who: string, songId: string, pick: number) {
       if (what === 'paid' || what === 'free') return await tap(who, songId, what)
+      if (['form', 'hold', 'end', 'unknown'].includes(what)) return await card(what, pick)
+      if (what === 'played' || what === 'undo') return await play(what, pick)
       const [live] = await rows(
         `select id from restro.song_requests
           where venue_id = $1 and song_id = $2 order by asked_at desc limit 1`,
@@ -787,27 +877,63 @@ describe.skipIf(!hasDatabase)('a paid request and the DJ (D207, as the restro_ap
       )
       if (live === undefined) return null
       const id = live.id as string
-      if (what === 'played' || what === 'not_played') return await mark(id, what === 'played')
-      if (what === 'undo') {
-        return await run({ type: 'songs.undo_mark', songRequestId: id }, person(djId))
-      }
-      if (what === 'withdraw') {
-        return await run(
-          { type: 'song_request.withdraw', sessionHash: sessionOf(who), songRequestId: id },
-          guest(),
-        )
-      }
-      const [card] = await rows(
-        `select p.id from restro.payments p join restro.song_supports s on s.payment_id = p.id
-          where s.song_request_id = $1 and s.guest_session_hash = $2`,
-        [id, sessionOf(who)],
+      if (what === 'not_played') return await mark(id, false)
+      return await run(
+        { type: 'song_request.withdraw', sessionHash: sessionOf(who), songRequestId: id },
+        guest(),
       )
-      if (card === undefined) return null
-      if (what === 'form') await form(who, id)
-      else if (what === 'hold') await confirm(who, id)
+    }
+
+    /**
+     * The DJ plays one of the songs in front of them, or takes back the last one they marked. A
+     * played song that has been asked for again since is not one of those: this venue has no pause
+     * between two asks for a song, and a song has one live request at a time.
+     */
+    async function play(what: string, pick: number) {
+      const songs = await rows(
+        `select r.id from restro.song_requests r
+          where r.venue_id = $1 and r.song_id = any($2::text[]) and r.status = $3
+            and ($3 = 'with_dj' or not exists (
+                  select 1 from restro.song_requests again
+                   where again.venue_id = r.venue_id and again.song_id = r.song_id
+                     and again.settled_at is null))
+          order by r.marked_at desc nulls last, r.asked_at`,
+        [world.venueId, tonight, what === 'played' ? 'with_dj' : 'played'],
+      )
+      const picked = songs[what === 'played' ? pick % Math.max(songs.length, 1) : 0]
+      if (picked === undefined) return null
+      const id = picked.id as string
+      if (what === 'played') return await mark(id, true)
+      return await run({ type: 'songs.undo_mark', songRequestId: id }, person(djId))
+    }
+
+    /** What a card does, to one of tonight's cards it can still happen to. */
+    async function card(what: string, pick: number) {
+      const cards = await rows(
+        `select p.id, s.song_request_id, s.guest_session_hash
+           from restro.payments p
+           join restro.song_supports s on s.payment_id = p.id
+           join restro.song_requests r on r.id = s.song_request_id
+          where r.venue_id = $1 and r.song_id = any($2::text[]) and p.state = any($3::text[])
+          order by p.created_at, p.id`,
+        [
+          world.venueId,
+          tonight,
+          what === 'form'
+            ? ['priced']
+            : what === 'hold'
+              ? ['priced', 'awaiting_guest']
+              : ['priced', 'awaiting_guest', 'held'],
+        ],
+      )
+      const picked = cards[pick % Math.max(cards.length, 1)]
+      if (picked === undefined) return null
+      const who = walkers.find((name) => sessionOf(name) === picked.guest_session_hash) as string
+      if (what === 'form') await form(who, picked.song_request_id as string)
+      else if (what === 'hold') await confirm(who, picked.song_request_id as string)
       else {
         return await workerRuns(world, {
-          paymentId: card.id,
+          paymentId: picked.id,
           ...(what === 'end'
             ? { type: 'songs.release_hold', reason: 'card_not_completed' }
             : { type: 'songs.hold_unknown' }),
@@ -815,48 +941,82 @@ describe.skipIf(!hasDatabase)('a paid request and the DJ (D207, as the restro_ap
       }
       return null
     }
+    let tonight: string[] = []
 
-    let entered = 0
+    // How often the walk reached what it is here to prove.
+    let paidEntered = 0
+    let movedToPaid = 0
     await fc.assert(
-      fc.asyncProperty(fc.array(step, { minLength: 8, maxLength: 30 }), async (steps) => {
-        await emptyNight()
-        let size = 2
-        await setSize(size)
-        const songs = [await freshSong(), await freshSong(), await freshSong(), await freshSong()]
-        let before = new Set<string>()
-        for (const [index, { what, song, who, next }] of steps.entries()) {
-          if (what === 'size') {
-            size = next
-            await setSize(size)
-          } else {
-            const answer = await take(what, who, songs[song] as string)
-            if (answer?.status === 'refused') expect(answer.code).not.toBe('busy')
-          }
+      fc.asyncProperty(
+        fc.array(step, { minLength: 25, maxLength: 40, size: 'max' }),
+        async (steps) => {
+          await emptyNight()
+          // The DJ's set starts full, with two free songs waiting below it: a song that has reached the
+          // DJ takes no paid join any more, so only a waiting one can be paid for.
+          let size = 1
+          await setSize(size)
+          const songs = [await freshSong(), await freshSong(), await freshSong(), await freshSong()]
+          const filler = await freshSong()
+          tonight = [...songs, filler]
+          await ask('filler', filler, 'free')
+          await ask('filler', songs[0] as string, 'free')
+          await ask('filler', songs[1] as string, 'free')
+          let before = new Set<string>()
+          let free = new Set<string>()
+          for (const [index, { what, song, who, next }] of steps.entries()) {
+            if (what === 'size') {
+              size = next
+              await setSize(size)
+            } else {
+              const answer = await take(what, who, songs[song] as string, next + song)
+              if (answer?.status === 'refused') expect(answer.code).not.toBe('busy')
+            }
 
-          const now = await openRequests()
-          const at = `step ${index} (${what} ${who} ${song})`
-          const withDj = now.filter((row) => row.status === 'with_dj')
-          for (const row of withDj.filter((each) => !before.has(each.id))) {
-            entered += 1
-            expect(row.stands, `${at}: entered the set with nobody behind it`).toBe(true)
-          }
-          const waiting = now.filter((row) => row.status === 'waiting')
-          if (withDj.length < size) {
+            const now = await openRequests()
+            const at = `step ${index} (${what} ${who} ${song})`
+            const withDj = now.filter((row) => row.status === 'with_dj')
+            for (const row of withDj.filter((each) => !before.has(each.id))) {
+              expect(row.stands, `${at}: entered the set with nobody behind it`).toBe(true)
+              if (!row.is_free && row.held) paidEntered += 1
+            }
+            movedToPaid += now.filter((row) => free.has(row.id) && !row.is_free).length
+            const waiting = now.filter((row) => row.status === 'waiting')
+            if (withDj.length < size) {
+              expect(
+                waiting.filter((row) => row.stands),
+                `${at}: left out while there is room`,
+              ).toEqual([])
+            }
             expect(
-              waiting.filter((row) => row.stands),
-              `${at}: left out while there is room`,
+              waiting.filter((row) => row.over),
+              `${at}: still open with every card gone`,
             ).toEqual([])
+            expect(
+              waiting.filter((row) => row.is_free && row.held),
+              `${at}: a guest's hold on a song left in the free block`,
+            ).toEqual([])
+            const file = await readSongQueueFile(
+              world.app,
+              world.tenantId,
+              world.venueId,
+              new Date(),
+            )
+            const standing = waiting.filter((row) => row.stands).map((row) => row.id)
+            expect(file?.waiting.map((row) => row.id).sort(), `${at}: the published queue`).toEqual(
+              standing.sort(),
+            )
+            expect(file?.waiting_total, `${at}: the published count`).toBe(standing.length)
+            before = new Set(withDj.map((row) => row.id))
+            free = new Set(now.filter((row) => row.is_free).map((row) => row.id))
           }
-          expect(
-            waiting.filter((row) => row.over),
-            `${at}: still open with every card gone`,
-          ).toEqual([])
-          before = new Set(withDj.map((row) => row.id))
-        }
-      }),
-      { numRuns: 25 },
+        },
+      ),
+      // Reported as found: each of these walks is a night on Postgres, and shrinking one takes minutes.
+      { numRuns: 25, endOnFailure: true },
     )
-    // The walk is worth something only if songs did reach the DJ in it.
-    expect(entered).toBeGreaterThan(10)
+    // The walk is worth something only if paid songs did reach the DJ in it, and free ones were paid
+    // for. A free ask alone reaches the DJ too, and proves nothing here.
+    expect(paidEntered).toBeGreaterThan(0)
+    expect(movedToPaid).toBeGreaterThan(0)
   }, 180_000)
 })

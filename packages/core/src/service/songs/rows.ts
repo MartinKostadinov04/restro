@@ -725,6 +725,27 @@ function firstStandingPaymentAt() {
 }
 
 /**
+ * The payment `firstStandingPaymentAt` reads the time of, for one request: the earliest that stands
+ * behind it, or null where none does. For a command that already holds the request's night, which is
+ * what keeps the answer true until it commits: every write of a song payment's state takes that
+ * night first, so the payment itself is read here and not locked.
+ */
+export async function firstStandingPaymentOf(
+  stx: ServiceTx,
+  requestId: string,
+): Promise<string | null> {
+  const first = sql`select ${payments.id} ${standingSupportRows()}
+     and ${payments.id} is not null
+   order by ${payments.createdAt}, ${payments.id}
+   limit 1`
+  const [row] = await stx.tx
+    .select({ id: sql<string | null>`(${first})` })
+    .from(songRequests)
+    .where(and(eq(songRequests.id, requestId), eq(songRequests.venueId, stx.venueId)))
+  return row?.id ?? null
+}
+
+/**
  * The payment states in which a guest's money is committed to a request **and still alive**: the
  * hold stands or has been taken (`SONG_STANDING_PAYMENT_STATES`, read from there rather than spelt
  * again), or `priced`, the step that owes the worker the provider's hold and is transient by

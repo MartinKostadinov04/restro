@@ -57,6 +57,7 @@ import { recordRetainUntil } from '../log'
 import { accepted, refused, type ServiceResult } from '../results'
 import {
   fillAwaitingSet,
+  firstStandingPaymentOf,
   lockRequestOnItsNight,
   readSongSettings,
   refuse,
@@ -204,9 +205,11 @@ export async function releaseSongHold(
 
 /**
  * **A free song becomes a paid one when a paying guest's card is confirmed** (D199, moved from the
- * tap to here by D207), and this is the one write that does it. Answers what the request is
- * afterwards, or null where it did not move: already paid, already over, or a guest who has taken
- * their ask back and whose money is on its way back with it.
+ * tap to here by D207), and this is the one write that does it. It is reached from the hold itself,
+ * and from the undo of a play-mark for a hold that landed while the song was marked
+ * (`moveToPaidOnItsHold`). Answers what the request is afterwards, or null where it did not move:
+ * already paid, already over, or a guest who has taken their ask back and whose money is on its way
+ * back with it.
  *
  * The kind of a request lives in `is_free` alone and `queueOrder` splits its two blocks on it. The
  * first asker's own `song_supports` row is untouched and stays free: they are never charged, and
@@ -265,6 +268,33 @@ async function moveToPaid(
     .where(eq(songRequests.id, request.id))
     .returning()
   return moved ?? null
+}
+
+/**
+ * The same move for a song put back to waiting by an undone play-mark (D164, D207). A card confirmed
+ * inside the undo window finds the song played, and a played song does not change block; once it is
+ * waiting again, that guest's hold stands on it like any other and has to give it a place. Where
+ * several stand, the earliest payment names the amount and the price: the same one the paid block
+ * breaks its ties by (`firstStandingPaymentAt`).
+ *
+ * The caller holds the request on its night. Null where nothing moved.
+ */
+export async function moveToPaidOnItsHold(
+  stx: ServiceTx,
+  request: SongRequest,
+): Promise<SongRequest | null> {
+  if (!request.isFree) return null
+  const paymentId = await firstStandingPaymentOf(stx, request.id)
+  if (paymentId === null) return null
+  const [row] = await stx.tx
+    .select({ payment: payments, support: songSupports })
+    .from(payments)
+    .innerJoin(
+      songSupports,
+      and(eq(songSupports.tenantId, payments.tenantId), eq(songSupports.paymentId, payments.id)),
+    )
+    .where(and(eq(payments.id, paymentId), eq(songSupports.songRequestId, request.id)))
+  return row === undefined ? null : await moveToPaid(stx, row.payment, request, row.support)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -559,8 +589,8 @@ export async function songHoldChecked(
         amountMinor: payment.amountMinor ?? 0,
         currency: payment.currency,
         captureBefore: read.captureBefore,
-        // The one entry that says this song changed block (D199), free to paid being the only way
-        // a guest's money can move it.
+        // This entry says the song changed block (D199), free to paid being the only way a guest's
+        // money can move it. Where the hold found it played, the undo's own entry says it instead.
         ...(moved === null ? {} : { moved: true }),
       },
     })

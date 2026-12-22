@@ -33,6 +33,7 @@ import { eq, sql } from 'drizzle-orm'
 
 import type { ServiceTx } from '../definition'
 import { accepted, type ServiceResult } from '../results'
+import { moveToPaidOnItsHold } from './money'
 import {
   fillAwaitingSet,
   leaveAwaitingSet,
@@ -186,7 +187,7 @@ export async function undoSongMark(
   }
   const settings = await lockSongSettingsOrCreate(stx)
 
-  await stx.tx
+  const [waiting] = await stx.tx
     .update(songRequests)
     .set({
       status: 'waiting',
@@ -199,12 +200,18 @@ export async function undoSongMark(
       updatedAt: sql`now()`,
     })
     .where(eq(songRequests.id, request.id))
+    .returning()
+  if (waiting === undefined) return refuse('request_missing')
+  // A card confirmed while the song was marked could not move it (`moveToPaidOnItsHold`), so a free
+  // song with a guest's hold on it moves to the paid block here, before its money is restated and
+  // before the set is filled in the order that block decides.
+  const moved = await moveToPaidOnItsHold(stx, waiting)
   await stx.log({
     kind: 'song_request.status',
     songRequestId: request.id,
     fromState: 'played',
     toState: 'waiting',
-    details: { undone: true },
+    details: { undone: true, ...(moved === null ? {} : { moved: true }) },
   })
   // The ask-based time above is the floor; a song waiting again with money standing on it counts
   // from the newest of that money instead (D199), which is the one place that rule is written, so
@@ -214,11 +221,7 @@ export async function undoSongMark(
   // before the mark, a song a later guest had paid for goes back to the free block as it would have
   // the moment that money went, and the fill below takes it back to the DJ all the same — while one
   // nobody stands behind any more ends here (D207), because out of the DJ's set nothing keeps it.
-  const { ended } = await restateStandingMoney(
-    stx,
-    { ...request, status: 'waiting', settledAt: null },
-    settings,
-  )
+  const { ended } = await restateStandingMoney(stx, moved ?? waiting, settings)
   // The set takes back a song that stands at once, which is what the DJ expects after a mis-tap.
   await fillAwaitingSet(stx, night, settings)
   return accepted(null, {
