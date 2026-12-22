@@ -24,7 +24,7 @@ import {
 
 allowSlowSetup()
 
-const WAIT_MS = 8_000
+const WAIT_MS = 20_000
 
 /** A promise and its release. */
 function gate() {
@@ -35,15 +35,19 @@ function gate() {
   return { opened, open }
 }
 
-async function waitFor(what: string, done: () => boolean, ms = WAIT_MS) {
+async function waitFor(what: string, done: () => boolean | Promise<boolean>, ms = WAIT_MS) {
   const until = Date.now() + ms
-  while (!done() && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 50))
-  if (!done()) throw new Error(`waited ${ms} ms for ${what}`)
+  while (!(await done())) {
+    if (Date.now() >= until) throw new Error(`waited ${ms} ms for ${what}`)
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  }
 }
 
 describe.skipIf(!hasDatabase)('the payment and Send queues on real pg-boss', () => {
   let db: TestDatabase
   let worker: Worker
+  /** Runs pg-boss gave up before they ended. */
+  let cutOff = 0
   /** What the test's handler does for each job of a key, in turn. */
   const scripts = new Map<string, (() => Promise<void>)[]>()
   const runs = new Map<string, number>()
@@ -61,6 +65,7 @@ describe.skipIf(!hasDatabase)('the payment and Send queues on real pg-boss', () 
         if ((running.get(key) ?? 0) > 1) beside += 1
         try {
           await scripts.get(key)?.shift()?.()
+          if (one.signal.aborted) cutOff += 1
         } finally {
           running.set(key, (running.get(key) ?? 0) - 1)
         }
@@ -68,8 +73,8 @@ describe.skipIf(!hasDatabase)('the payment and Send queues on real pg-boss', () 
     },
   })
 
-  beforeAll(async () => {
-    db = await createTestDatabase()
+  /** The worker with the payment and Send queues, on the test's own database. */
+  const startScripted = async (): Promise<Worker> => {
     const logger = await createLogger({
       level: 'silent',
       pretty: false,
@@ -95,11 +100,16 @@ describe.skipIf(!hasDatabase)('the payment and Send queues on real pg-boss', () 
       posSync: false,
       send: false,
     } as unknown as WorkerConfig
-    worker = await startWorker(config, {
+    return startWorker(config, {
       logger,
       schedules: false,
       jobs: [scripted(prepare as JobDefinition), scripted(send as JobDefinition)],
     })
+  }
+
+  beforeAll(async () => {
+    db = await createTestDatabase()
+    worker = await startScripted()
   }, SETUP_TIMEOUT_MS)
 
   afterAll(async () => {
@@ -110,6 +120,57 @@ describe.skipIf(!hasDatabase)('the payment and Send queues on real pg-boss', () 
   // As `prepareJob` sends them: each key in its own group.
   const send = (name: string, key: string) =>
     worker.boss.send(name, { key }, { singletonKey: key, group: { id: key } })
+
+  const failing = async () => {
+    throw new Error('a step concluded nothing')
+  }
+
+  /**
+   * Makes two jobs of a payment ready in the same instant, which wakes every fetcher (#1202): the
+   * retry of its failed first run falls due, and the job its phone asks for is sent, in one
+   * transaction. `expireInSeconds` is how long pg-boss gives each of their runs. Either of the two
+   * may be the one that is refused its run.
+   */
+  const retryMeetsSend = async (key: string, expireInSeconds?: number) => {
+    const options = {
+      singletonKey: key,
+      group: { id: key },
+      ...(expireInSeconds === undefined ? {} : { expireInSeconds }),
+    }
+    await worker.boss.send(JOB_NAMES.paymentPrepare, { key }, options)
+    await waitFor('the failed run', () => runs.get(key) === 1)
+    await withOwnerClient(db.ownerUrl, async (client) => {
+      const retry = [JOB_NAMES.paymentPrepare, key]
+      const waiting = `from pgboss.job where name = $1 and singleton_key = $2 and state = 'retry'`
+      while ((await client.query(`select id ${waiting}`, retry)).rowCount === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      }
+      await client.query('begin')
+      await client.query(
+        `update pgboss.job set start_after = now() - interval '1 second'
+          where id in (select id ${waiting})`,
+        retry,
+      )
+      await worker.boss.send(
+        JOB_NAMES.paymentPrepare,
+        { key },
+        { ...options, db: { executeSql: (text, values) => client.query(text, values) } },
+      )
+      await client.query('commit')
+    })
+  }
+
+  /** The jobs of a key, but for the ones that were only queued again as another. */
+  const jobsOf = (key: string) =>
+    withOwnerClient(db.ownerUrl, async (client) => {
+      const { rows } = await client.query(
+        `select state::text, retry_limit - retry_count as left from pgboss.job
+          where name = $1 and singleton_key = $2 and output->'queuedAgain' is null
+          order by 1, 2`,
+        [JOB_NAMES.paymentPrepare, key],
+      )
+      return rows as { state: string; left: number }[]
+    })
 
   it('a send while a run of the same payment goes waits behind it: never dropped, never beside it', async () => {
     const key = 'pay-while-running'
@@ -156,51 +217,49 @@ describe.skipIf(!hasDatabase)('the payment and Send queues on real pg-boss', () 
     expect(beside).toBe(0)
   }, 30_000)
 
+  /** The jobs of a key once all are done: no run is owed after them. */
+  const settled = async (key: string) => {
+    await waitFor('the jobs to be done', async () =>
+      (await jobsOf(key)).every(({ state }) => state === 'completed'),
+    )
+    return jobsOf(key)
+  }
+  /** Of 5 retries each: the first job used the one its failed run cost, the second none. */
+  const ONE_RETRY_USED = [
+    { state: 'completed', left: 4 },
+    { state: 'completed', left: 5 },
+  ]
+
   // #1202: a sent job wakes every fetcher of the queue in the same instant. When a payment's retry
   // has fallen due and its phone asks again, two fetchers can each take one of its jobs before
   // either sees the other's run.
   it('a retry that fell due and a job sent beside it wake the workers together: one at a time', async () => {
     const keys = Array.from({ length: 12 }, (_, index) => `pay-retry-meets-send-${index}`)
+    const slowly = () => new Promise<void>((resolve) => setTimeout(resolve, 300))
     for (const key of keys) {
-      const slowly = () => new Promise<void>((resolve) => setTimeout(resolve, 300))
-      scripts.set(key, [
-        async () => {
-          throw new Error('a step concluded nothing')
-        },
-        slowly,
-        slowly,
-      ])
-    }
-    for (const key of keys) {
-      await send(JOB_NAMES.paymentPrepare, key)
-      await waitFor('the failed run', () => runs.get(key) === 1)
-      await withOwnerClient(db.ownerUrl, async (client) => {
-        const retry = [JOB_NAMES.paymentPrepare, key]
-        const waiting = `from pgboss.job where name = $1 and singleton_key = $2 and state = 'retry'`
-        while ((await client.query(`select id ${waiting}`, retry)).rowCount === 0) {
-          await new Promise((resolve) => setTimeout(resolve, 20))
-        }
-        // The retry falls due now, and the phone's job is sent in the same moment.
-        await client.query('begin')
-        await client.query(
-          `update pgboss.job set start_after = now() - interval '1 second'
-            where id in (select id ${waiting})`,
-          retry,
-        )
-        await worker.boss.send(
-          JOB_NAMES.paymentPrepare,
-          { key },
-          {
-            singletonKey: key,
-            group: { id: key },
-            db: { executeSql: (text, values) => client.query(text, values) },
-          },
-        )
-        await client.query('commit')
-      })
+      scripts.set(key, [failing, slowly, slowly])
+      await retryMeetsSend(key)
       await waitFor('both runs', () => runs.get(key) === 3)
+      expect(await settled(key)).toEqual(ONE_RETRY_USED)
     }
     expect(beside).toBe(0)
+  }, 60_000)
+
+  // The one that finds the other's run going is not held here until it ends: pg-boss counts its
+  // expiry from its fetch, so it would start with too little left, be failed in the middle of its run
+  // and be run again beside itself.
+  it('the second of two such jobs has its whole time when it starts, and loses no retry', async () => {
+    const key = 'pay-whole-time'
+    const cutBefore = cutOff
+    const slowly = () => new Promise<void>((resolve) => setTimeout(resolve, 5_000))
+    scripts.set(key, [failing, slowly, slowly])
+    // Longer than one run, shorter than two.
+    await retryMeetsSend(key, 8)
+    await waitFor('both runs', () => runs.get(key) === 3 && running.get(key) === 0, 40_000)
+    expect(await settled(key)).toEqual(ONE_RETRY_USED)
+    expect(cutOff).toBe(cutBefore)
+    expect(beside).toBe(0)
+    expect(runs.get(key)).toBe(3)
   }, 60_000)
 
   // RR-61: one hung run must not hold the others.
@@ -285,4 +344,24 @@ describe.skipIf(!hasDatabase)('the payment and Send queues on real pg-boss', () 
     },
     60_000,
   )
+
+  // The last test: it stops the worker.
+  it('a stop with two such jobs going starts neither again, and both wait for the next worker', async () => {
+    const key = 'pay-while-stopping'
+    const release = gate()
+    scripts.set(key, [failing, () => release.opened, () => release.opened])
+    await retryMeetsSend(key)
+    await waitFor('one of the two', () => runs.get(key) === 2)
+    const states = async () => (await jobsOf(key)).map(({ state }) => state)
+    await waitFor('the other to be queued again', async () => (await states()).includes('created'))
+    // The run outlasts the stop, so pg-boss gives it up, with whatever else its workers hold.
+    await worker.boss.stop({ graceful: true, timeout: 1_000 })
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    try {
+      expect(runs.get(key)).toBe(2)
+      expect(await states()).toEqual(['created', 'retry'])
+    } finally {
+      release.open()
+    }
+  }, 60_000)
 })

@@ -27,73 +27,51 @@ function job(groupId: string | null) {
 }
 
 describe('oneRunPerGroup', () => {
-  it('runs one job of a group at a time, in turn, and other groups beside it', async () => {
-    const inTurn = oneRunPerGroup()
-    const [first, second, third, other] = [run(), run(), run(), run()]
-    const all = [
-      inTurn(job('a'), first.go),
-      inTurn(job('a'), second.go),
-      inTurn(job('a'), third.go),
-      inTurn(job('b'), other.go),
-    ]
-    await tick()
-    expect([first, second, third, other].map((r) => r.started)).toEqual([true, false, false, true])
+  it('refuses a job while a run of its group goes, and runs other groups beside it', async () => {
+    const alone = oneRunPerGroup()
+    const [first, second, other, next] = [run(), run(), run(), run()]
+    const running = alone(job('a'), first.go)
+    expect(await alone(job('a'), second.go)).toBe(false)
+    const beside = alone(job('b'), other.go)
+    expect([first, second, other].map((r) => r.started)).toEqual([true, false, true])
     first.end()
+    expect(await running).toBe(true)
     await tick()
-    expect([second.started, third.started]).toEqual([true, false])
-    second.end()
-    await tick()
-    expect(third.started).toBe(true)
-    third.end()
+    // The refused job never starts later; the next one of the group does.
+    const after = alone(job('a'), next.go)
+    expect([second.started, next.started]).toEqual([false, true])
+    next.end()
     other.end()
-    await Promise.all(all)
+    expect(await Promise.all([after, beside])).toEqual([true, true])
   })
 
   it('a failed run rethrows and lets the next one go', async () => {
-    const inTurn = oneRunPerGroup()
+    const alone = oneRunPerGroup()
     const [first, second] = [run(), run()]
-    const failing = inTurn(job('a'), first.go)
-    const waiting = inTurn(job('a'), second.go)
+    const failing = alone(job('a'), first.go)
     first.fail(new Error('no answer'))
     await expect(failing).rejects.toThrow('no answer')
     await tick()
-    expect(second.started).toBe(true)
     second.end()
-    await waiting
+    expect(await alone(job('a'), second.go)).toBe(true)
   })
 
   it('a run pg-boss gave up no longer holds its group', async () => {
-    const inTurn = oneRunPerGroup()
+    const alone = oneRunPerGroup()
     const [hung, next] = [run(), run()]
     const given = job('a')
-    void inTurn(given, hung.go)
-    const waiting = inTurn(job('a'), next.go)
-    await tick()
-    expect(next.started).toBe(false)
+    void alone(given, hung.go)
+    expect(await alone(job('a'), next.go)).toBe(false)
     given.abort()
     await tick()
-    expect(next.started).toBe(true)
     next.end()
-    await waiting
+    expect(await alone(job('a'), next.go)).toBe(true)
   })
 
-  it('a job pg-boss gave up while it waited never starts', async () => {
-    const inTurn = oneRunPerGroup()
+  it('a job without a group always runs', async () => {
+    const alone = oneRunPerGroup()
     const [first, second] = [run(), run()]
-    const holding = inTurn(job('a'), first.go)
-    const late = job('a')
-    const waiting = inTurn(late, second.go)
-    late.abort()
-    first.end()
-    await holding
-    await expect(waiting).rejects.toThrow(/while it waited/)
-    expect(second.started).toBe(false)
-  })
-
-  it('a job without a group never waits', async () => {
-    const inTurn = oneRunPerGroup()
-    const [first, second] = [run(), run()]
-    const both = [inTurn(job(null), first.go), inTurn(job(null), second.go)]
+    const both = [alone(job(null), first.go), alone(job(null), second.go)]
     expect([first.started, second.started]).toEqual([true, true])
     first.end()
     second.end()

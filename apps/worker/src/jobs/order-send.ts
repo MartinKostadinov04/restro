@@ -718,7 +718,8 @@ export const orderSendQueue = defineQueue({
     work: {
       pollingIntervalSeconds: 1,
       // No Send starts later or is retried, so each one wakes a worker. This bounds a guest's wait for
-      // their order if a wake-up is lost (the listening connection is being made again).
+      // their order when that is not enough: the wake-up is lost (the listening connection is being
+      // made again), or the fetch it caused fails, which pg-boss tries again only at the next poll.
       notifyPollingIntervalSeconds: 10,
       localConcurrency: ROUTE_RUNS_AT_ONCE,
       groupConcurrency: 1,

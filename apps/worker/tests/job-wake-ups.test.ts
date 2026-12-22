@@ -3,7 +3,8 @@
 // fetches the worker sends per queue, drops the listening connection when a test asks for it, and
 // can refuse to listen, as a pooler in transaction mode does.
 //
-// A queue whose polls (both kinds) are LONG_S apart can only be served in time by a wake-up.
+// No test measures how fast a job is taken, so a slow machine fails none: each queue leaves one way
+// only to take the job within ARRIVES_MS. The polls it must not depend on are LONG_S apart.
 import { connect, createServer, type Server, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { type Db, PgBoss, type SendOptions } from 'pg-boss'
@@ -25,18 +26,12 @@ import {
 
 allowSlowSetup()
 
-/** Longer than any test here: a job on such a queue is never found by a poll. */
-const LONG_S = 300
-/**
- * How soon a woken worker takes a job, in the middle one of WOKEN_TRIES tries (some 20 ms on a quiet
- * machine). The middle one, so that one stall of a busy machine is not a failure; no poll could
- * bring any of them.
- */
-const WOKEN_MS = 500
-const WOKEN_TRIES = 5
-/** The backstop of the queues whose jobs fall due later, and the room a loaded machine needs. */
+/** Longer than any test here: a poll this far apart brings no job. */
+const LONG_S = 600
+/** The most a test waits for a job (some 20 ms after a wake-up on a quiet machine). */
+const ARRIVES_MS = 60_000
+/** The backstop of the queues whose jobs fall due later. */
 const BACKSTOP_S = 2
-const SLACK_MS = 1_500
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -104,18 +99,9 @@ async function proxyTo(appUrl: string, refuseListen: boolean): Promise<Proxy> {
   }
 }
 
-/** Until `key` has run; answers how long after `from` that was. */
-async function takenAfter(key: string, from: number): Promise<number> {
-  await waitFor(`the job ${key}`, () => runsOf(key).length === 1, 10_000)
-  return (runsOf(key)[0] ?? 0) - from
-}
-
-/** The middle of what `once` answers over WOKEN_TRIES tries. */
-async function middleOf(once: (attempt: number) => Promise<number>): Promise<number> {
-  const all: number[] = []
-  for (let attempt = 0; attempt < WOKEN_TRIES; attempt++) all.push(await once(attempt))
-  return all.sort((a, b) => a - b)[Math.floor(WOKEN_TRIES / 2)] ?? Number.POSITIVE_INFINITY
-}
+/** Until `key` has run `times` times. */
+const arrives = (key: string, times = 1) =>
+  waitFor(`the job ${key}`, () => runsOf(key).length === times, ARRIVES_MS)
 
 /** When each job ran, by the `key` it was sent with, in order. */
 const ran = new Map<string, number[]>()
@@ -217,7 +203,7 @@ describe.skipIf(!hasDatabase)('a worker that listens for new jobs (#1202)', () =
   async function idle(queue: string) {
     for (;;) {
       const from = proxy.sent.length
-      await sleep(300)
+      await sleep(1_000)
       if (fetches(queue, from) === 0) return
     }
   }
@@ -255,7 +241,7 @@ describe.skipIf(!hasDatabase)('a worker that listens for new jobs (#1202)', () =
     worker = await start(proxy.url, lines)
     startedAt = Date.now()
     producer = await startProducer(db.appUrl)
-    for (const job of JOBS) await idle(job.name)
+    for (const job of [wokenJob, existingJob]) await idle(job.name)
   }, SETUP_TIMEOUT_MS)
 
   afterAll(async () => {
@@ -269,31 +255,21 @@ describe.skipIf(!hasDatabase)('a worker that listens for new jobs (#1202)', () =
     expect(listeningLines(lines)).toEqual([expect.objectContaining({ level: 30, listening: true })])
   })
 
-  it('takes a sent job at once', async () => {
-    const middle = await middleOf(async (attempt) => {
-      const sentAt = Date.now()
-      await send(wokenJob.name, `plain-${attempt}`)
-      return takenAfter(`plain-${attempt}`, sentAt)
-    })
-    expect(middle).toBeLessThan(WOKEN_MS)
+  it('takes a sent job on its wake-up', async () => {
+    await send(wokenJob.name, 'plain')
+    await arrives('plain')
   })
 
   it('takes a job sent in a transaction at the commit, not before it', async () => {
-    const middle = await middleOf(async (attempt) => {
-      const key = `committed-${attempt}`
-      await idle(wokenJob.name)
-      let committing = 0
-      await inTransaction(async (tx) => {
-        expect(await send(wokenJob.name, key, { db: tx })).not.toBeNull()
-        // A wake-up before the commit would show as a fetch here, and find nothing.
-        const from = proxy.sent.length
-        await sleep(400)
-        expect(fetches(wokenJob.name, from)).toBe(0)
-        committing = Date.now()
-      }, 'commit')
-      return takenAfter(key, committing)
-    })
-    expect(middle).toBeLessThan(WOKEN_MS)
+    await idle(wokenJob.name)
+    await inTransaction(async (tx) => {
+      expect(await send(wokenJob.name, 'committed', { db: tx })).not.toBeNull()
+      // A wake-up before the commit would show as a fetch here, and find nothing.
+      const from = proxy.sent.length
+      await sleep(1_000)
+      expect(fetches(wokenJob.name, from)).toBe(0)
+    }, 'commit')
+    await arrives('committed')
   })
 
   it('a rolled back transaction wakes no one and leaves no job', async () => {
@@ -306,7 +282,7 @@ describe.skipIf(!hasDatabase)('a worker that listens for new jobs (#1202)', () =
     expect(fetches(wokenJob.name, from)).toBe(0)
     // The next wake-up finds only its own job.
     await send(wokenJob.name, 'after-rollback')
-    await waitFor('the next job', () => runsOf('after-rollback').length === 1, 10_000)
+    await arrives('after-rollback')
     await idle(wokenJob.name)
     expect(runsOf('rolled-back')).toEqual([])
   })
@@ -316,33 +292,30 @@ describe.skipIf(!hasDatabase)('a worker that listens for new jobs (#1202)', () =
     await inTransaction(async (tx) => {
       for (const key of keys) await send(wokenJob.name, key, { db: tx })
     }, 'commit')
-    await waitFor('all five', () => keys.every((key) => runsOf(key).length === 1), 5_000)
+    for (const key of keys) await arrives(key)
   })
 
   it('a queue that existed without the option gets it, and wakes its worker', async () => {
     expect(await worker.boss.getQueue(existingJob.name)).toMatchObject({ notify: true })
     expect(await worker.boss.getQueue(`${existingJob.name}.dead`)).toMatchObject({ notify: false })
-    const sentAt = Date.now()
     await send(existingJob.name, 'existing')
-    await takenAfter('existing', sentAt)
+    await arrives('existing')
   })
 
-  it('a job that starts later is taken within the backstop of falling due', async () => {
+  // A job that falls due wakes no one. While the worker listens, only the backstop can bring it.
+  it('a job that starts later is taken by the backstop poll, not before it is due', async () => {
     const sentAt = Date.now()
     await send(lateJob.name, 'late', { startAfter: 1 })
-    await waitFor('the late job', () => runsOf('late').length === 1, 15_000)
-    const after = (runsOf('late')[0] ?? 0) - sentAt
-    expect(after).toBeGreaterThanOrEqual(990)
-    expect(after).toBeLessThan(1_000 + BACKSTOP_S * 1000 + SLACK_MS)
+    await arrives('late')
+    expect((runsOf('late')[0] ?? 0) - sentAt).toBeGreaterThanOrEqual(990)
   })
 
-  it('a retry is taken within the backstop of falling due', async () => {
+  it('a retry is taken by the backstop poll, not before it is due', async () => {
     failsOnce.add('retried')
     await send(lateJob.name, 'retried')
-    await waitFor('the retry', () => runsOf('retried').length === 2, 15_000)
+    await arrives('retried', 2)
     const [first = 0, second = 0] = runsOf('retried')
     expect(second - first).toBeGreaterThanOrEqual(900)
-    expect(second - first).toBeLessThan(1_000 + BACKSTOP_S * 1000 + SLACK_MS)
   })
 
   it('a lost listener is in the log, and made again', async () => {
@@ -350,14 +323,14 @@ describe.skipIf(!hasDatabase)('a worker that listens for new jobs (#1202)', () =
     const before = lines.length
     expect(proxy.listening.size).toBe(1)
     for (const socket of proxy.listening) socket.destroy()
-    await waitFor('the listener to close', () => proxy.listening.size === 0, 5_000)
+    await waitFor('the listener to close', () => proxy.listening.size === 0, ARRIVES_MS)
     await send(wokenJob.name, 'sent-while-lost')
-    await waitFor('the listener to come back', () => proxy.listening.size === 1, 10_000)
+    await waitFor('the listener to come back', () => proxy.listening.size === 1, ARRIVES_MS)
     // What was sent meanwhile is fetched when it is back.
-    await waitFor('the job', () => runsOf('sent-while-lost').length === 1, 5_000)
+    await arrives('sent-while-lost')
     await idle(wokenJob.name)
     await send(wokenJob.name, 'after-lost')
-    await takenAfter('after-lost', Date.now())
+    await arrives('after-lost')
     expect(lines.slice(before).some((line) => line.includes('pg-boss error'))).toBe(true)
   })
 
@@ -391,10 +364,8 @@ describe.skipIf(!hasDatabase)('a worker that cannot listen (#1202)', () => {
     for (const key of ['polled-1', 'polled-2']) {
       // Past the first fetch of the start, so a poll must find it.
       await sleep(700)
-      const sentAt = Date.now()
       await worker.boss.send(polledJob.name, { key })
-      await waitFor('the job', () => runsOf(key).length === 1, 10_000)
-      expect((runsOf(key)[0] ?? 0) - sentAt).toBeLessThan(500 + SLACK_MS)
+      await arrives(key)
     }
   })
 

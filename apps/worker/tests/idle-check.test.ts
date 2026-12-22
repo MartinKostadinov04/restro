@@ -24,7 +24,7 @@ import {
   provisionVenue,
   upsertBarsyVenues,
 } from '@restro/core/apply'
-import { BREAKER_CAUSES, IDLE_CHECK } from '@restro/core/service'
+import { BREAKER, BREAKER_CAUSES, IDLE_CHECK } from '@restro/core/service'
 import { createPool, type DbPool } from '@restro/db'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
@@ -226,12 +226,16 @@ describe.skipIf(!hasDatabase)('the idle check of a quiet connection', () => {
   })
 
   it('three failed checks at the widest gap still pause by the existing rule', async () => {
-    // The widest draw (20 s), its start rounded up to the queue's second, and the queue's backstop
-    // poll, since a check that falls due wakes no one (#1202): checks 25 s apart. At the fourth,
-    // 75 s after the first failure, the minute's window holds three failures.
+    // The widest draw (20 s), its start rounded up to the queue's second, the queue's backstop poll,
+    // since a check that falls due wakes no one (#1202), and a probe that uses its whole time: 28 s
+    // between two failures. Three of them span 56 s, inside the minute's window, so the fourth pauses.
+    // With a second dead POS on the queue's one fetcher its probe can come first: 31 s, and 62 s.
     const late = (connectionIdleCheckQueue.options.work?.notifyPollingIntervalSeconds ?? 30) * S
     answer = DOWN
     draw = 0.9999
+    during = async () => {
+      at += BREAKER.probeBudgetMs
+    }
     const started = at
     const times: number[] = []
     for (let check = 0; check < 4; check++) {
@@ -240,8 +244,8 @@ describe.skipIf(!hasDatabase)('the idle check of a quiet connection', () => {
       const paused = (await connectionPauses()).length > 0
       expect(paused).toBe(check === 3)
     }
-    // 25 s apart: the first check, 25 s, 50 s and 75 s after it.
-    expect(times.map((time) => time - (times[0] ?? 0))).toEqual([0, 25 * S, 50 * S, 75 * S])
+    // The first failure, and those 28 s, 56 s and 84 s after it.
+    expect(times.map((time) => time - (times[0] ?? 0))).toEqual([0, 28 * S, 56 * S, 84 * S])
     expect(await connectionPauses()).toMatchObject([{ cause: BREAKER_CAUSES.unreachable }])
   })
 
