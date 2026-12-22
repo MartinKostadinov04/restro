@@ -24,8 +24,11 @@ import { z } from 'zod'
 import { newId } from '../ids'
 import { JobIdSchema } from './context'
 
-/** The provider's own id of a track, as `songs_provider_ref` allows it. */
-const ProviderRefSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,254}$/)
+/**
+ * The provider's own id of a track, as `songs_provider_ref` allows it: the music service's ids may
+ * start with `-` or `_` (#1232).
+ */
+const ProviderRefSchema = z.string().regex(/^[A-Za-z0-9_-][A-Za-z0-9_.:-]{0,254}$/)
 
 /**
  * One track as the service answered it. Every field is the service's own: we store what it said
