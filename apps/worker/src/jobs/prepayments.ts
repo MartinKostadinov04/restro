@@ -396,7 +396,7 @@ async function capture(kit: PrepaymentKit, { payment, reservation }: Read): Prom
   if (outcome.kind === 'refused' && refusal !== 'already_captured') {
     kit.log.warn(
       { paymentId: payment.id, ...refusalFields(outcome.refusal) },
-      'the provider refused a prepayment capture',
+      'the provider answered a prepayment’s capture with a refusal; the payment is read back next',
     )
   }
   const reading = await provider.readPayment(accountRef, paymentRef)
