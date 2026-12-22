@@ -31,12 +31,14 @@
 //                   began (`songs.hold_unknown`, or a release with the provider's own reason)
 //   awaiting_guest  the reading (`songs.hold_checked`): a hold for exactly the price → `held`, which
 //                   is the moment the request reaches the DJ's lists (D207); the provider's own
-//                   cancel, or the form's time running out → released
+//                   cancel → released; the form's time running out → cancelling, because the
+//                   provider's payment is still open for a card (#1213). A declined card changes
+//                   nothing before that: the form takes another
 //   held            `songPaymentStep` decides: the play-mark captures, everything else releases.
 //                   Before the provider's authorisation deadline the hold is read back, so a hold
 //                   the provider has dropped is never mistaken for money still frozen
-//   cancelling      a hold that may stand with nobody to ask (`hold_unknown`): found, let go,
-//                   released
+//   cancelling      a hold that stands or may still come to stand, and is not wanted
+//                   (`CANCELLING_FROM` says why): found, let go, released
 
 import { createHash } from 'node:crypto'
 
@@ -361,12 +363,18 @@ const CANCELLING_FROM = {
    * provider, but it does not count, so it is only *asked* to end here and the release settles it.
    */
   same_card: ['awaiting_guest'],
+  /**
+   * The card form's time is over (#1213). The provider's payment is still open, after a decline
+   * too, so a bank that approves late could still freeze the guest's money: it is cancelled there
+   * first, and the release settles it.
+   */
+  card_not_completed: ['awaiting_guest'],
 } as const satisfies Readonly<Record<string, readonly string[]>>
 
 /** Why a hold is handed to the release without being settled. */
 export type SongCancellingReason = keyof typeof CANCELLING_FROM
 
-/** The two reasons, for the command's schema: whatever `CANCELLING_FROM` knows, and nothing else. */
+/** Every such reason: whatever `CANCELLING_FROM` knows, and nothing else. */
 export const SONG_CANCELLING_REASONS = Object.keys(CANCELLING_FROM) as [
   SongCancellingReason,
   ...SongCancellingReason[],
@@ -376,8 +384,9 @@ export const SONG_CANCELLING_REASONS = Object.keys(CANCELLING_FROM) as [
  * The reasons the **worker** may ask for, for the command's schema. `same_card` is not one of them
  * (#747): it is decided inside `songHoldChecked`, against the card behind the hold, and a command
  * that could ask for it from outside would put that label - and the guest's "this song was already
- * asked for with this card" - on a hold nothing was ever compared for. `satisfies` keeps the two
- * honest.
+ * asked for with this card" - on a hold nothing was ever compared for. Nor is `card_not_completed`
+ * (#1213): it is decided in the same place, against the form's own clock, and asked for from outside
+ * it would cancel a form the guest still has time on. `satisfies` keeps the two lists honest.
  *
  * `songs.release_hold` keeps the full `SONG_MONEY_REASONS` on purpose, and that is not a gap: the
  * worker's release relays the label this transaction already decided (`releaseReason` ->
@@ -510,8 +519,12 @@ export async function songHoldCreated(
  * - **At the card form**: a hold for exactly the price, in the right currency, becomes `held` and
  *   records the provider's authorisation deadline, which is what the reconciliation later reads.
  *   This is the moment the request stands (D207): a free song this guest pays for becomes a paid
- *   one, and the DJ's set is filled, which is how a paid song reaches the DJ at all. A payment the
- *   provider dropped, or a form whose time has run out, releases.
+ *   one, and the DJ's set is filled, which is how a paid song reaches the DJ at all. It is read
+ *   before the form's clock, so a card confirmed just as the time ran out still counts.
+ * - **At the card form with no hold**: a payment the provider itself has cancelled releases. A
+ *   declined one (`failed`) is not over: the provider keeps it open for another card, and so does
+ *   the form until its time runs out. Then the payment is marked `cancelling`, never `released`:
+ *   only the provider can say that no card can be held on it any more (#1213).
  * - **Held**: a hold the provider no longer holds is released `hold_expired` — and it is released
  *   only on a reading that shows it gone, never on a release Restro merely asked for (the ticket's
  *   "never confuse a pending release with money already back").
@@ -534,8 +547,8 @@ export async function songHoldChecked(
       capturedMinor: read.capturedMinor,
     })
   }
-  const gone = read.status === 'released' || read.status === 'failed'
   if (payment.state === 'held') {
+    const gone = read.status === 'released' || read.status === 'failed'
     if (!gone) return accepted(null, { details: { state: 'held', changed: false } })
     return await releaseSongHold(stx, { paymentId: payment.id, reason: 'hold_expired' })
   }
@@ -609,12 +622,12 @@ export async function songHoldChecked(
       details: { state: 'held', changed: true, captureBefore: read.captureBefore },
     })
   }
-  if (gone) {
+  if (read.status === 'released') {
     return await releaseSongHold(stx, { paymentId: payment.id, reason: 'card_not_completed' })
   }
   const now = (await stx.dbNow()).getTime()
   if (payment.sessionEndsAt !== null && now >= payment.sessionEndsAt.getTime()) {
-    return await releaseSongHold(stx, { paymentId: payment.id, reason: 'card_not_completed' })
+    return await songHoldUnknown(stx, { paymentId: payment.id, reason: 'card_not_completed' })
   }
   return accepted(null, { details: { state: 'awaiting_guest', changed: false } })
 }
