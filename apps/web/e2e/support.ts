@@ -82,7 +82,9 @@ export async function expectHydrated(control: Locator) {
  * test opens a dialog and presses Escape in it (#1120). A Radix menu or dialog stays on the page
  * for its closing animation, and while it is there it keeps hearing Escape: a dialog opened in
  * that time takes Escape over one render after focus has already moved into it, so an Escape in
- * between goes to the closing menu and the dialog stays open.
+ * between goes to the closing menu and the dialog stays open. The same goes for pressing a menu's
+ * button again while that menu is still closing: the closing menu takes the press as one outside
+ * it and closes the menu just opened (#1235).
  */
 export async function expectLayersClosed(page: Page) {
   await expect(

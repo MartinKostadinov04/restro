@@ -119,8 +119,8 @@ async function act(trigger: () => Promise<unknown>) {
       response.request().method() === 'POST' &&
       response.request().headers()['next-action'] !== undefined,
   )
-  await trigger()
-  await answered
+  // Together, so a failure in either is always handled and a test's `finally` clean-up can run.
+  await Promise.all([answered, trigger()])
   await page.waitForLoadState('networkidle')
 }
 
@@ -131,6 +131,9 @@ async function menuAction(owner: Locator, menuId: 'table-menu' | 'hall-menu', ac
   await expectHydrated(menu)
   // The previous action's refresh may still be pending: the menu is disabled until it is done.
   await expect(menu).toBeEnabled()
+  // The same menu still closing hears the press as one outside it and closes the menu again,
+  // while its old item is still visible (#1235).
+  await expectLayersClosed(page)
   await menu.click()
   const item = page.getByTestId(actionId)
   await expect(item).toBeVisible()
