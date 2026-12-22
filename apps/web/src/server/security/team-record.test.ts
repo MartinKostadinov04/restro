@@ -104,6 +104,8 @@ const OWN_ACCOUNT = new Set<string>([
 
 /** Reads, and calls whose only effect is outside the organisation's rows (a job, a cookie, the worker). */
 const WRITES_NOTHING = [
+  'loadFillListAction',
+  'previewFillAction',
   'searchSongsAction',
   'setAdminLocale',
   'switchOrganization (to the victim)',
