@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest'
 
-import { type Classified, classify, detailOf, type StripeErrorLike, type WriteStep } from './errors'
+import {
+  type Classified,
+  classify,
+  detailOf,
+  type StripeErrorLike,
+  traceOf,
+  type WriteStep,
+} from './errors'
 
 // Errors shaped as stripe-node 23 raises them: `type` is its class name, `rawType` Stripe's own
 // error type (stripe/esm/Error.js). The codes are the ones the sandbox answered (10-26).
@@ -180,5 +187,61 @@ describe('detailOf', () => {
     expect(detail).not.toContain('X1y2')
     expect(detail).not.toContain('secret_abc')
     expect(detail.length).toBeLessThanOrEqual(500)
+  })
+})
+
+describe('traceOf', () => {
+  it('keeps the type, status, code and request id of a permission error', () => {
+    const error: StripeErrorLike = {
+      type: 'StripePermissionError',
+      rawType: 'invalid_request_error',
+      statusCode: 403,
+      code: 'secret_key_required',
+      requestId: 'req_AbC123xyz',
+      message: 'nope',
+    }
+    expect(traceOf(error)).toEqual({
+      type: 'invalid_request_error',
+      status: 403,
+      code: 'secret_key_required',
+      requestId: 'req_AbC123xyz',
+    })
+    const classified = classify('refundLine', error)
+    expect(classified.kind === 'refused' && classified.refusal.trace).toEqual(traceOf(error))
+  })
+
+  it('falls back to the request id header and the class name, and to null for the rest', () => {
+    expect(
+      traceOf({ type: 'StripePermissionError', headers: { 'request-id': 'req_Hd1' } }),
+    ).toEqual({ type: 'StripePermissionError', status: null, code: null, requestId: 'req_Hd1' })
+  })
+
+  it('carries neither an address nor a key from the message', () => {
+    const key = ['sk', 'live', 'AbCdEf1234567890'].join('_')
+    const secret = ['pi_1', 'secret', 'Zz9'].join('_')
+    const error = apiError(400, 'parameter_invalid', {
+      message: `bad email guest.name@example.com, key ${key}, ${secret}`,
+      requestId: 'req_Ok1',
+    })
+    const text = JSON.stringify(traceOf(error))
+    expect(text).not.toContain('@')
+    expect(text).not.toContain('AbCdEf')
+    expect(text).not.toContain('Zz9')
+  })
+
+  it('turns malformed or hostile values into null', () => {
+    const key = ['sk', 'test', 'AbCdEf1234567890'].join('_')
+    const hostile: StripeErrorLike = {
+      type: 'guest.name@example.com',
+      rawType: key,
+      statusCode: 70_000,
+      code: 'this is a sentence with guest.name@example.com',
+      requestId: `req_${'a'.repeat(65)}`,
+    }
+    expect(traceOf(hostile)).toEqual({ type: null, status: null, code: null, requestId: null })
+    expect(
+      traceOf({ rawType: 'whsec_abc', code: 'rk_live_abc', requestId: 'sk_live_abc' }),
+    ).toEqual({ type: null, status: null, code: null, requestId: null })
+    expect(traceOf(null)).toEqual({ type: null, status: null, code: null, requestId: null })
   })
 })

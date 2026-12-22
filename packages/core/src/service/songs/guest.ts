@@ -87,6 +87,11 @@ export interface AskForSongInput extends Scope {
    * own, and the address is kept no longer than the hold (D189 point 8b).
    */
   readonly receiptEmail?: string | null
+  /**
+   * The guest chose a free request at a venue that has a price (D162's second door, #992). The
+   * command refuses it by name where the venue has not opened that door.
+   */
+  readonly free?: boolean
 }
 
 /** What a guest's phone sends to ask for a song somebody else already requested. */
@@ -137,10 +142,11 @@ function madeAPayment(result: ServiceResult): boolean {
 }
 
 /**
- * Asks for a song. A paid request (the default: free ones are the venue's own setting and not this
- * door's) gets a payment handle; the command only writes a payment row from the handle's hash, and
- * the worker makes the hold. A second ask for a song already requested goes to that request instead
- * (D166).
+ * Asks for a song. A paid request gets a payment handle; the command only writes a payment row from
+ * the handle's hash, and the worker makes the hold. A free one, whether the guest chose it
+ * (`input.free`) or the venue has no price (D196), opens no payment and gets no handle: the command
+ * decides, and `madeAPayment` reads its answer. A second ask for a song already requested goes to
+ * that request instead (D166).
  */
 export async function askForSong(pool: DbPool, input: AskForSongInput): Promise<GuestSongResult> {
   const handle = randomBytes(16).toString('base64url')
@@ -153,6 +159,8 @@ export async function askForSong(pool: DbPool, input: AskForSongInput): Promise<
       songId: input.songId,
       ...(input.guestName == null ? {} : { guestName: input.guestName }),
       ...(input.receiptEmail == null ? {} : { receiptEmail: input.receiptEmail }),
+      // Dropping this turns a guest's free choice into a paid ask without a word (#1206).
+      ...(input.free === true ? { free: true } : {}),
       handleHash: hashPaymentHandle(handle),
     },
     guestContext(input),

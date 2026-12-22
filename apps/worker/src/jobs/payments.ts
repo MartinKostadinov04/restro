@@ -158,6 +158,7 @@ import { ROUTE_RUNS_AT_ONCE } from '../connection'
 import type { PaymentProviders } from '../connectors'
 import { EmailSendError, type EmailSender, RECEIPT_CALL_TIMEOUT_MS } from '../email/sender'
 import type { Logger } from '../logger'
+import { refusalFields } from '../payments/refusal-log'
 import {
   assertSimAllowed,
   ServiceConnectorRefused,
@@ -786,6 +787,10 @@ async function hold(
   }
   if (outcome.kind === 'refused') {
     const code = outcome.refusal.code
+    env.log.warn(
+      { paymentId: payment.id, ...refusalFields(outcome.refusal) },
+      'the provider refused to make a hold',
+    )
     await step('refused', code)
     await settle(holdRefusalReason(code))
     return
@@ -933,7 +938,7 @@ async function cancel(
     // Nothing Restro may do about it (it never refunds): the payment stays `cancelling` for the
     // recovery to read back until the provider drops the hold; the owners and the team are told.
     env.log.error(
-      { paymentId: payment.id, code: outcome.refusal.code },
+      { paymentId: payment.id, ...refusalFields(outcome.refusal) },
       'the provider refused to release a payment Restro cancelled',
     )
     await apply(env, target, {
@@ -2488,6 +2493,10 @@ const captureStep: RouteStep = async (env, target, payment, deps) => {
     return 'next'
   }
   if (outcome.kind === 'refused' && outcome.refusal.code !== 'already_captured') {
+    env.log.warn(
+      { paymentId: payment.id, ...refusalFields(outcome.refusal) },
+      'the provider refused a capture',
+    )
     await step('refused', outcome.refusal.code)
     await route(env, target, {
       type: 'payment.captured',
@@ -3111,6 +3120,10 @@ async function createShareHold(
     return
   }
   if (outcome.kind === 'refused') {
+    env.log.warn(
+      { paymentId: payment.id, holdId: hold.id, ...refusalFields(outcome.refusal) },
+      'the provider refused to make a hold',
+    )
     await step('refused', outcome.refusal.code)
     await settleHold(env, target, hold, holdRefusalReason(outcome.refusal.code))
     return
@@ -3213,7 +3226,7 @@ async function releaseShareHold(
       return
     }
     env.log.error(
-      { paymentId: payment.id, holdId: hold.id, code: outcome.refusal.code },
+      { paymentId: payment.id, holdId: hold.id, ...refusalFields(outcome.refusal) },
       'the provider refused to release a hold Restro let go',
     )
     return
@@ -3543,6 +3556,10 @@ async function captureShare(
       continue
     }
     if (outcome.kind === 'refused' && outcome.refusal.code !== 'already_captured') {
+      env.log.warn(
+        { paymentId: payment.id, holdId: hold.id, ...refusalFields(outcome.refusal) },
+        'the provider refused a hold’s capture',
+      )
       await step('refused', outcome.refusal.code)
       const refusals = (await holdSteps(env, target, hold.id, 'capture')).filter(
         (row) => row.outcome === 'refused',
