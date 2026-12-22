@@ -29,6 +29,7 @@ export interface LineRefundRow {
   readonly amountMinor: number
   readonly failedAt: Date | null
   readonly confirmedAt: Date | null
+  /** Who wrote the row last, not who asked for the refund: that is read from the Log (#1211). */
   readonly actor: string
 }
 
@@ -46,7 +47,7 @@ export interface LineRefundStanding {
   readonly amountMinor: number
   /** What the provider confirmed went back, over every card: above zero on a line partly refunded. */
   readonly refundedMinor: number
-  /** The first row that stands: its id and who asked for it. */
+  /** The first row that stands: its id names who asked for it, from the Log (`refundAskers`). */
   readonly first: LineRefundRow
 }
 
