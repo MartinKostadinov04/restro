@@ -700,20 +700,6 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
       expect(await orderLines()).toEqual([[2, null]])
       expect(calls('addRows')).toBe(0)
     })
-
-    it('never says "not sent" of an order that may be on the till', async () => {
-      const id = await held()
-      fault({ on: 'addRows', fault: { kind: 'hang' } })
-      expect(await drive(id)).toMatchObject({ state: 'unconfirmed', reason: 'enter_unknown' })
-
-      await droppedAtProvider(id)
-      expect(await checkPayment(env(), target(id), deps())).toEqual({
-        kind: 'at',
-        state: 'released',
-      })
-      expect(await sentOrderOf(id)).toMatchObject({ state: 'unconfirmed' })
-      expect(await orderLines()).toEqual([])
-    })
   })
 
   describe('a timeout after the sent order may be on the POS: captured or unconfirmed, never released', () => {

@@ -996,5 +996,9 @@ describe.skipIf(!hasDatabase)('pay-first items (as the restro_app role)', () => 
         reason: 'cancelled',
       }),
     ).toMatchObject({ status: 'refused', code: 'enter_attempted' })
+    // Nor where the provider dropped the hold meanwhile (#1245): the order may be on the till.
+    expect(
+      await step({ type: 'payment.expired', paymentId: id, status: 'released' }),
+    ).toMatchObject({ status: 'refused', code: 'enter_attempted' })
   })
 })
