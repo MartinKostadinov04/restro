@@ -4666,7 +4666,8 @@ export const songs = restro.table(
     index('songs_refreshed_at_idx').on(t.refreshedAt),
     check('songs_id_format', sql`${t.id} ~ '^sg_[0-9A-Za-z]+$'`),
     check('songs_provider_kind', sql`${t.providerKind} ~ ${PROVIDER_KIND_PATTERN}`),
-    check('songs_provider_ref', sql`${t.providerRef} ~ ${PROVIDER_REF_PATTERN}`),
+    // The music service's ids may start with `-` or `_`, which a payment reference may not (#1232).
+    check('songs_provider_ref', sql`${t.providerRef} ~ '^[A-Za-z0-9_-][A-Za-z0-9_.:-]{0,254}$'`),
     check('songs_title', sql`length(btrim(${t.title})) between 1 and 300`),
     check('songs_artist', sql`length(btrim(${t.artist})) between 1 and 300`),
     check(
@@ -4677,9 +4678,11 @@ export const songs = restro.table(
       'songs_duration_ms',
       sql`${t.durationMs} is null or ${t.durationMs} between 1 and 86400000`,
     ),
+    // The length is its own test: a Postgres pattern counts no higher than 255, and one that asks for
+    // more is an error on every row it reads, not a refusal (#1232). 2008 is `https://` and 2000 more.
     check(
       'songs_urls',
-      sql`(${t.artworkUrl} is null or ${t.artworkUrl} ~ '^https://[^[:space:]]{3,2000}$') and (${t.previewUrl} is null or ${t.previewUrl} ~ '^https://[^[:space:]]{3,2000}$')`,
+      sql`(${t.artworkUrl} is null or (${t.artworkUrl} ~ '^https://[^[:space:]]{3,}$' and length(${t.artworkUrl}) <= 2008)) and (${t.previewUrl} is null or (${t.previewUrl} ~ '^https://[^[:space:]]{3,}$' and length(${t.previewUrl}) <= 2008))`,
     ),
     check('songs_isrc', sql`${t.isrc} is null or ${t.isrc} ~ '^[A-Z]{2}[0-9A-Z]{3}[0-9]{7}$'`),
     ...provenanceChecks('songs', t),
