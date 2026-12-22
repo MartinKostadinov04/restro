@@ -2,9 +2,10 @@
 // two values the page's header hands its publisher) for an open venue screen that is waiting for a
 // publish (#1203). The screen asks this instead of reloading the whole page, and refreshes the
 // page only when the answer says something changed. The tenant is the signed-in person's
-// organisation, never the request's. It answers the people the page's Publish header is drawn for
-// (`mayOpenVenueScreen` for the Studio, the rule the publish actions use): a venue of another
-// organisation, a made-up id, a shared device and a staff-only sign-in all answer 404; nobody
+// organisation, never the request's. It answers the people the venue's publish header is drawn for
+// (`mayWatchPublisher`, the rule the venue frame draws it by: an owner or admin, and a staff-only
+// sign-in on Reservations): a venue of another organisation, a made-up id, a shared device and a
+// person who has only Tonight or the song queue all answer 404; nobody
 // signed in answers 401 (the tab then refreshes once and the page sends them to sign in). Nothing
 // but the run's id, state, version and refusal code and the busy word leaves, all of which the page
 // already sent that person. Never cached.
@@ -14,7 +15,7 @@ import { getPool } from '@/server/db'
 import { logError } from '@/server/log'
 import { loadPublisherState } from '@/server/publish/publisher-state'
 import { getAccess } from '@/server/session'
-import { mayOpenVenueScreen, venuePersonOf } from '@/server/venue-viewer'
+import { mayWatchPublisherAt, venuePersonOf } from '@/server/venue-viewer'
 
 const NO_STORE = { 'Cache-Control': 'private, no-store' }
 
@@ -36,7 +37,7 @@ export async function GET(
       user: access.user,
       sessionId: access.sessionId,
     })
-    if (!(await mayOpenVenueScreen(person, parsedId.data, 'studio'))) {
+    if (!(await mayWatchPublisherAt(person, parsedId.data))) {
       return new Response('Not found', { status: 404, headers: NO_STORE })
     }
     const state = await loadPublisherState(getPool(), organization.id, parsedId.data)

@@ -17,7 +17,7 @@ import { guestPathOf } from '@/server/publish/summary'
 import { canPublishMenu } from '@/server/roles'
 import { requireTenant } from '@/server/session'
 import type { VenuePageContext } from '@/server/venue-page-guard'
-import { venueScreensOf } from '@/server/venue-screen-rules'
+import { offersPublishBar, venueScreensOf } from '@/server/venue-screen-rules'
 import { getVenue } from '@/server/venues'
 
 import { DeviceScreenRow } from './device-screen-row'
@@ -107,7 +107,7 @@ export async function VenueScreenFrame({
           venueId={venue.id}
           guestPath={guestPath}
           canPublish={canPublishMenu(organization.role)}
-          offerPublish={!sharedDevice && !tonight && screen !== 'songs'}
+          offerPublish={offersPublishBar(screen, viewer)}
           title={title}
         />
         {/* The DJ's screen is reached from Tonight (#526), for whoever holds the song queue where the

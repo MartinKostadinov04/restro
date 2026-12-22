@@ -109,6 +109,26 @@ export function opensVenueScreen(screen: VenueScreen, viewer: VenueViewer): bool
   return true
 }
 
+/**
+ * Whether a screen draws the venue header's Publish bar and its warnings: every screen but a
+ * shared device's, Tonight (its own Publish section, below the night's work, RR-80) and the song
+ * queue (RR-83, #526). The venue frame asks this for its header, so the header and
+ * `mayWatchPublisher` cannot drift apart.
+ */
+export function offersPublishBar(screen: VenueScreen, viewer: VenueViewer): boolean {
+  return !viewer.sharedDevice && screen !== 'tonight' && screen !== 'songs'
+}
+
+/**
+ * Whether the person sees a publish header or section at all, on any screen they open: the
+ * audience of the small read the open screen asks while a publish runs (#1203). An owner or admin
+ * (the Studio and the rest), and a staff-only sign-in on Reservations; never a shared device and
+ * never a person who has only Tonight or the song queue.
+ */
+export function mayWatchPublisher(viewer: VenueViewer): boolean {
+  return venueScreensOf(viewer).some((screen) => offersPublishBar(screen, viewer))
+}
+
 /** Every screen of the venue the person opens, in the sidebar's order; none without a role there. */
 export function venueScreensOf(viewer: VenueViewer): VenueScreen[] {
   return SCREEN_ORDER.filter((screen) => opensVenueScreen(screen, viewer))

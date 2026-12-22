@@ -10,8 +10,11 @@
 //   pace      every 3 s for the first minute after a press, then every 30 s; the next ask is made
 //             only after the last one was answered, so there are never two at once
 //   hidden    a hidden tab asks nothing; shown again, it asks at once
-//   changed   the run ended, or `busy` differs from the page's: one `router.refresh()`. The same
-//             answer does not refresh again while the page's data stays as it was
+//   changed   a run ended that the page does not hold as ended, or the job that kept it busy is
+//             gone: one `router.refresh()`. A run that only started or is still running, a job
+//             that waits, and the same answer again, refresh nothing. The end of the run and the
+//             clearing of `busy` can arrive in two answers, so two refreshes is the most one
+//             publish makes
 //   no answer an ask that gets none (connection lost, timeout, a server error) never refreshes the
 //             page, so the browser's own offline page never replaces the screen (RR-88, see
 //             `use-timed-refresh.ts`); it is tried again at the next turn
@@ -80,13 +83,18 @@ async function ask(venueId: string): Promise<Asked> {
   }
 }
 
-/** True when the answer says something the page does not: another run, or the run's end, or busy. */
+/**
+ * True when the answer says something the page needs to word: a run that has ended and that the
+ * page does not hold as ended, or the job that kept the publisher busy being gone. A run that has
+ * only started, or is still running, changes nothing the page shows, so it asks nothing of it.
+ */
 function differs(page: PublisherState, answer: Answer): boolean {
-  return (
-    page.busy !== answer.busy ||
-    page.lastRun?.id !== answer.lastRun?.id ||
-    page.lastRun?.state !== answer.lastRun?.state
-  )
+  const ended = answer.lastRun !== null && answer.lastRun.state !== 'running'
+  const unseenEnd =
+    ended &&
+    (page.lastRun?.id !== answer.lastRun?.id || page.lastRun?.state !== answer.lastRun?.state)
+  const cleared = answer.busy === null && page.busy !== null
+  return unseenEnd || cleared
 }
 
 const keyOf = (answer: Answer) => `${answer.busy}|${answer.lastRun?.id}|${answer.lastRun?.state}`

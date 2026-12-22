@@ -290,21 +290,50 @@ describe('a publish that ends', () => {
     expect(world.refresh).not.toHaveBeenCalled()
   })
 
-  it('the page learns of the queued job from the first ask when the action did not re-render it', async () => {
+  it('a job that waits and a run that is running refresh nothing: one refresh, at the end', async () => {
+    open(STATE_A)
+    actions.publishNowAction.mockImplementation(async () => {
+      // The action did not re-render the page: it still holds the press's baseline.
+      world.server = STATE_A_BUSY
+      return { ok: true, queued: true }
+    })
+    await press('press-publish')
+    // Queued, then running, as the route answers them.
+    await pass(WATCH_FAST_MS * 3)
+    world.server = { lastRun: run('jr_b', 'running'), busy: 'publish' }
+    await pass(WATCH_FAST_MS * 5)
+    expect(asks.urls.length).toBeGreaterThanOrEqual(8)
+    expect(world.refresh).not.toHaveBeenCalled()
+    // It ends, and the job is gone in the same answer.
+    world.server = ENDED
+    await pass(WATCH_FAST_MS)
+    expect(world.refresh).toHaveBeenCalledTimes(1)
+    expect(screen.getByTestId('publish-outcome-title').textContent).toBe('Version 3 is live')
+    await pass(10 * 60 * 1000)
+    expect(world.refresh).toHaveBeenCalledTimes(1)
+  })
+
+  it('queued, running, files being written, ended: the end and the files arrive apart, so two refreshes at most', async () => {
     open(STATE_A)
     actions.publishNowAction.mockImplementation(async () => {
       world.server = STATE_A_BUSY
       return { ok: true, queued: true }
     })
     await press('press-publish')
-    await pass(WATCH_FAST_MS)
-    expect(world.refresh).toHaveBeenCalledTimes(1)
-    // The page now shows the job waiting: the same answer is not refreshed for again.
-    await pass(WATCH_FAST_MS * 5)
+    await pass(WATCH_FAST_MS * 2)
+    world.server = { lastRun: run('jr_b', 'running'), busy: 'publish' }
+    await pass(WATCH_FAST_MS * 2)
+    expect(world.refresh).not.toHaveBeenCalled()
+    // The run is over but the files are still being written (`busy` is not null yet).
+    world.server = { lastRun: run('jr_b', 'published', 3), busy: 'files' }
+    await pass(WATCH_FAST_MS * 3)
     expect(world.refresh).toHaveBeenCalledTimes(1)
     world.server = ENDED
-    await pass(WATCH_FAST_MS)
+    await pass(WATCH_FAST_MS * 3)
     expect(world.refresh).toHaveBeenCalledTimes(2)
+    await pass(10 * 60 * 1000)
+    expect(world.refresh).toHaveBeenCalledTimes(2)
+    expect(screen.getByTestId('publish-outcome-title').textContent).toBe('Version 3 is live')
   })
 
   it('Reject needs no watching: the action re-renders the page and nothing stays busy', async () => {

@@ -12,6 +12,7 @@
 // is closed and says what to do.
 import { MAX_CATALOGUE_UPLOAD_BYTES } from '@restro/core'
 import { UploadIcon } from 'lucide-react'
+import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { useEffect, useId, useRef, useState } from 'react'
 import { toast } from 'sonner'
@@ -27,7 +28,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { useTimedRefresh } from '@/hooks/use-timed-refresh'
+import { refreshIfReachable, useTimedRefresh } from '@/hooks/use-timed-refresh'
 import { Notice } from '@/integration/error-note'
 import { REFRESH_INTERVAL_MS } from '@/integration/live-refresh'
 import type { InstanceView, RunView } from '@/server/integration/view'
@@ -88,11 +89,30 @@ export function TestCatalogueCard({ instance }: { instance: InstanceView }) {
   useEffect(() => {
     if (phase.kind === 'waiting' && !waiting) setPhase({ kind: 'idle' })
   }, [phase.kind, waiting])
+  // A tab left hidden past the limit stopped refreshing at the limit (#1203): when it is shown again
+  // the run may well have finished, so it refreshes once then.
+  const router = useRouter()
+  const refresh = useRef(router.refresh)
+  refresh.current = router.refresh
+  const onShown = useRef<(() => void) | null>(null)
   useEffect(() => {
     if (phase.kind !== 'waiting') return
-    const timer = setTimeout(() => setPhase({ kind: 'idle' }), WAIT_LIMIT_MS)
+    const timer = setTimeout(() => {
+      setPhase({ kind: 'idle' })
+      if (document.visibilityState === 'visible') return
+      const shown = () => {
+        if (document.visibilityState !== 'visible') return
+        document.removeEventListener('visibilitychange', shown)
+        onShown.current = null
+        void refreshIfReachable(() => refresh.current())
+      }
+      onShown.current?.()
+      document.addEventListener('visibilitychange', shown)
+      onShown.current = () => document.removeEventListener('visibilitychange', shown)
+    }, WAIT_LIMIT_MS)
     return () => clearTimeout(timer)
   }, [phase.kind])
+  useEffect(() => () => onShown.current?.(), [])
 
   function refuse(code: string): void {
     toast.error(t(`errors.${code}`), {

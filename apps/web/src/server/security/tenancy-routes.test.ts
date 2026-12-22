@@ -245,7 +245,7 @@ describe.skipIf(!hasDatabase)('the route handlers, attacked (as restro_app)', ()
       expect(await answer.text()).not.toContain(runId)
     }, 30_000)
 
-    it('answers a plain member and a shared device what the page does: nothing (404)', async () => {
+    it('answers a member with no role at the venue, and a shared device, what the page does: nothing (404)', async () => {
       const id = victim.venues[0].id
       asMemberOf(victim)
       expect((await publisherState(stateUrl(id), venueParams(id))).status).toBe(404)

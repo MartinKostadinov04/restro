@@ -19,7 +19,12 @@ import { reservationsOffered } from './reservations/load'
 import { canManageIntegration } from './roles'
 import { isOperator } from './staff/service'
 import { sharedDeviceOf } from './staff/shared-device'
-import { type OrganizationViewer, opensVenueScreen, type VenueViewer } from './venue-screen-rules'
+import {
+  mayWatchPublisher,
+  type OrganizationViewer,
+  opensVenueScreen,
+  type VenueViewer,
+} from './venue-screen-rules'
 import { getVenue, listVenues } from './venues'
 
 /** The signed-in person, as `requireTenant` gives them. */
@@ -144,6 +149,17 @@ export async function mayOpenVenueScreen(
   const venue = await getVenue(person.tenantId, venueId)
   if (venue === null) return false
   return opensVenueScreen(screen, await venueViewerFor(person, venue))
+}
+
+/**
+ * True when the signed-in person sees the venue's publish header on a screen they open
+ * (`mayWatchPublisher`), for the small read behind it (#1203). Another organisation's venue and
+ * a made-up id are false.
+ */
+export async function mayWatchPublisherAt(person: VenuePerson, venueId: string): Promise<boolean> {
+  const venue = await getVenue(person.tenantId, venueId)
+  if (venue === null) return false
+  return mayWatchPublisher(await venueViewerFor(person, venue))
 }
 
 /** Who `person` is across the organisation, for its Settings (D157). */
