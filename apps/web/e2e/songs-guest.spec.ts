@@ -2,7 +2,7 @@ import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
 import { devices, expect, type Page, test } from '@playwright/test'
-import { stringsFor } from '@restro/shell'
+import { songAmountText, stringsFor } from '@restro/shell'
 
 import { runScript } from './global-setup'
 
@@ -22,7 +22,9 @@ import { runScript } from './global-setup'
 //   - a refresh keeps their request (D121's session, D165), with no account;
 //   - a venue that has set no price takes the same walk free (D196, #982): no amount on the step,
 //     no card, no hold and no payment row;
-//   - a closed door shows no search.
+//   - a closed door shows no search;
+//   - a free ask refused because the song went paid-live in the meantime leaves the guest the paid
+//     form and not the free choice (#1011), where the seed's `free-door` and `pay-live` modes stand.
 //
 // The walk starts where a guest does: the venue's menu, whose "Ask for a song" entry is the face's own
 // (venue links, row 1.24), with a table code in the address and without one. The venue-level address
@@ -725,4 +727,61 @@ test('the offer on a song the DJ already has opens the greeting with that song c
     amount_minor: 300,
     attached_title: 'Summer Fire',
   })
+})
+
+// #1011 (D162, #992): the guest chose Free on a song, and before they sent it that song went live
+// as a paid request. The venue refuses the free ask (`free_not_allowed`), and the screen must then
+// read the state again, so the form shows what is true now: the choice gone and the paid form in its
+// place. Without the re-read the refusal says "ask for it at the price" over a form that still has
+// Free selected, so the guest can only send it and be refused again.
+//
+// **This guest has no request of their own**, on purpose. While a guest has one going, the host
+// re-reads the state every few seconds (`use-songs.ts`, `STATE_POLL_MS`), and that timer would remove
+// the choice with no help from the refusal. The queue's own poll reads the queue file and not the
+// state. So the only re-read between the choice and the answer is the refusal's own, which is the
+// line this test pins.
+//
+// It is last in the file: it leaves a planted request behind, and the next state a test writes
+// clears it.
+test('a free ask refused because the song went paid-live shows the paid form in place of the choice', async ({
+  page,
+}) => {
+  const words = stringsFor('en_US').songs
+  const price = songAmountText(500, 'EUR', 'en_US')
+  runScript('./scripts/e2e/songs-guest.ts', 'free-door')
+  await page.goto(`${path}?lang=en`)
+  await songPageLoaded(page)
+  await page.getByRole('searchbox').fill('Mid')
+  const results = page.getByRole('list', { name: /songs found|намерени песни/i })
+  await expect(results.getByRole('listitem')).toHaveCount(2, { timeout: ROUND_TRIP })
+  await results.getByRole('button', { name: /Midnight Drive/ }).click()
+
+  // Nobody has asked for the song yet, so the guest is offered the choice, and takes Free.
+  const decide = page.getByRole('region', { name: 'Your request' })
+  const choice = decide.getByRole('group', { name: words.decide.kindLegend })
+  await expect(choice).toBeVisible({ timeout: ROUND_TRIP })
+  await choice.getByLabel(words.decide.kindFree, { exact: true }).check()
+  await expect(
+    decide.getByRole('button', { name: words.decide.sendFree, exact: true }),
+  ).toBeVisible()
+
+  // Another guest's paid request for the same song goes live now, after this screen was read.
+  runScript('./scripts/e2e/songs-guest.ts', 'pay-live', 'Midnight Drive')
+  await decide.getByRole('button', { name: words.decide.sendFree, exact: true }).click()
+
+  // First half: the refusal's own line.
+  await expect(
+    decide.getByRole('alert').filter({ hasText: words.refusal.free_not_allowed }),
+  ).toBeVisible({
+    timeout: ROUND_TRIP,
+  })
+  // Second half: the choice is gone, and the paid form stands where it was.
+  await expect(choice).toHaveCount(0, { timeout: ROUND_TRIP })
+  await expect(decide.getByText(words.decide.price(price), { exact: true })).toBeVisible()
+  await expect(
+    decide.getByRole('button', { name: words.decide.send(price), exact: true }),
+  ).toBeVisible()
+
+  // The refused ask wrote nothing of this story's own.
+  expect(read().requests).toHaveLength(0)
 })

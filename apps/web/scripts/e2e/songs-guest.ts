@@ -12,6 +12,17 @@
 //           itself (D164): with room in it the next song asked for goes straight to the DJ, and
 //           only a full set leaves a guest waiting with a place of their own to see.
 //   closed  the same with the door closed.
+//   free-door  the priced night with the second door open (D162): the same venue as `night`, with
+//           the free-requests switch on and no song of another guest's in the DJ's set, so a guest
+//           is offered the free-or-paid choice on a song nobody has asked for.
+//   pay-live <title>  **additive, clears nothing**: plants one live paid request, `waiting`, for the
+//           seeded song with that title (a priced night must already be written, by `night` or
+//           `free-door`), as another guest's phone would have left it: the request, and the
+//           `song_supports` row its asker has. No payment row is planted, because `payment_id` is
+//           optional on both and the guest's screen reads only the request (`livePaid`). It stands
+//           in for the moment a request goes live after a guest's screen was read. Exits non-zero,
+//           with a message, when no seeded song has that title. `read` leaves it out, like every
+//           row this fixture writes.
 //   free    the venue of D196: the door open and **no price at all**, so every request it takes is
 //           free. No payment account either, because nothing here can take money: a free venue
 //           needs neither, and the guest's screen must ask for neither.
@@ -44,17 +55,21 @@ const TENANT_ID = `tn_${'E2eSongsGuestClub'.padEnd(22, '0')}`
 /** The simulated provider's account the e2e worker's engine is told about (playwright.config.ts). */
 const SIM_ACCOUNT = 'simpay_songs_e2e'
 
-const [state] = process.argv.slice(2)
+const [state, songTitle] = process.argv.slice(2)
 if (
   state !== 'night' &&
   state !== 'closed' &&
+  state !== 'free-door' &&
+  state !== 'pay-live' &&
   state !== 'free' &&
   state !== 'free-greetings' &&
   state !== 'refuse-greetings' &&
   state !== 'play-songs' &&
   state !== 'read'
 ) {
-  console.error('songs-guest <night|closed|free|free-greetings|refuse-greetings|play-songs|read>')
+  console.error(
+    'songs-guest <night|closed|free-door|free|free-greetings|refuse-greetings|play-songs|read|pay-live <title>>',
+  )
   process.exit(1)
 }
 
@@ -105,6 +120,8 @@ try {
         columns: columns.rows.map((row) => row.column_name),
       }),
     )
+  } else if (state === 'pay-live') {
+    await plantLivePaidRequest(venue.tenant_id, venue.id, night, songTitle)
   } else if (state === 'refuse-greetings' || state === 'play-songs') {
     await answer(venue.id, night, state === 'refuse-greetings' ? 'greeting' : 'song')
   } else {
@@ -117,6 +134,7 @@ try {
       state === 'free' || state === 'free-greetings',
       state === 'free-greetings',
       state === 'night',
+      state === 'free-door',
     )
   }
 } finally {
@@ -192,13 +210,15 @@ async function write(
   freeGreetings = false,
   /** A song of another guest's already with the DJ, in a set of one: see this file's head. */
   fullSet = false,
+  /** D162's second door: the free-requests switch on, beside the price. */
+  freeDoor = false,
 ) {
   await owner.query(
     `insert into restro.song_settings
        (tenant_id, venue_id, requests_on, free_requests_on, greetings_on, show_guest_names,
         release_minutes, free_greetings_on, awaiting_set_size, source, actor, job_id)
-     values ($1, $2, true, false, true, true, 90, $6, $7, $3, $4, $5)`,
-    [tenantId, venueId, ...SEED, freeGreetings, fullSet ? 1 : 3],
+     values ($1, $2, true, $8, true, true, 90, $6, $7, $3, $4, $5)`,
+    [tenantId, venueId, ...SEED, freeGreetings, fullSet ? 1 : 3, freeDoor],
   )
   if (!noPrice) {
     await owner.query(
@@ -275,5 +295,58 @@ async function fillTheSet(tenantId: string, venueId: string, night: string, song
     `update restro.song_nights set awaiting_entered = 1
       where venue_id = $1 and service_date = $2 and tenant_id = $3`,
     [venueId, night, tenantId],
+  )
+}
+
+/**
+ * One live paid request for a named song, as another guest's tap leaves it: `waiting`, at tonight's
+ * price, with the `song_supports` row its asker has. `lockLiveRequestForSong` finds a request by its
+ * venue, night and song with no `settled_at`, and the guest's reading (`livePaid`) by the same,
+ * paid and not settled: both hold for this row. Adds only; nothing else is cleared or rewritten.
+ */
+async function plantLivePaidRequest(
+  tenantId: string,
+  venueId: string,
+  night: string,
+  title: string | undefined,
+) {
+  if (title === undefined || title === '') {
+    throw new Error('songs-guest pay-live needs the title of a seeded song.')
+  }
+  const found = await owner.query<{ id: string }>(
+    `select id from restro.songs
+      where provider_kind = $1 and provider_ref like 'e2e-%' and title = $2`,
+    [PROVIDER, title],
+  )
+  const songId = found.rows[0]?.id
+  if (songId === undefined) {
+    throw new Error(`songs-guest pay-live: no seeded song is titled "${title}".`)
+  }
+  const price = await owner.query<{ id: string; request_minor: number }>(
+    `select id, request_minor::int as request_minor from restro.song_prices
+      where venue_id = $1 and ended_at is null`,
+    [venueId],
+  )
+  const tonight = price.rows[0]
+  if (tonight === undefined) {
+    throw new Error('songs-guest pay-live: the night has no price; write a priced night first.')
+  }
+  const asker = 'e'.repeat(64)
+  const id = newId('sq')
+  await owner.query(
+    `insert into restro.song_requests
+       (id, tenant_id, venue_id, service_date, kind, song_id, guest_session_hash, guest_name,
+        status, is_free, amount_minor, currency, price_id, supporters, asked_at, release_by,
+        source, actor, job_id)
+     values ($1, $2, $3, $4, 'song', $5, $6, 'Iva', 'waiting', false, $7, 'EUR', $8, 1,
+        now() - interval '5 minutes', now() + interval '85 minutes', $9, $10, $11)`,
+    [id, tenantId, venueId, night, songId, asker, tonight.request_minor, tonight.id, ...SEED],
+  )
+  await owner.query(
+    `insert into restro.song_supports
+       (id, tenant_id, venue_id, song_request_id, guest_session_hash, guest_name, is_free,
+        amount_minor, source, actor, job_id)
+     values ($1, $2, $3, $4, $5, 'Iva', false, $6, $7, $8, $9)`,
+    [newId('sb'), tenantId, venueId, id, asker, tonight.request_minor, ...SEED],
   )
 }
