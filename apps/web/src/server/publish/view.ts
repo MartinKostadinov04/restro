@@ -17,9 +17,13 @@ import {
   type VenueSyncSettings,
 } from '@restro/core'
 
-/** Who did it, without ever carrying an id: a person (named when we still know them), the sync, or the system. */
+/**
+ * Who did it, without ever carrying an id: a person (named when we still know
+ * them), Restro's team (never named, D211), the sync, or the system.
+ */
 export type ActorView =
   | { readonly kind: 'person'; readonly name: string | null }
+  | { readonly kind: 'restro_team' }
   | { readonly kind: 'sync' }
   | { readonly kind: 'system' }
 

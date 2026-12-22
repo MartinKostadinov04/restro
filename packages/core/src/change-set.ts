@@ -97,22 +97,28 @@ export function isScope(value: unknown): value is Scope {
 export const ScopeSchema = z.custom<Scope>(isScope, { message: 'expected master or venue:vn_…' })
 
 /**
- * Who made the change: `user:<id>`, `integration:<id>` or `system`. Never personal data such as
- * an email address.
+ * A signed-in person as the actor of a menu change: one of the organisation's own people, or an
+ * account of Restro's team (D211), which is stored as such because a grant can end or start again.
  */
-export type Actor = 'system' | `user:${string}` | `integration:${string}`
+export type PersonActor = `user:${string}` | `operator:${string}`
+
+/**
+ * Who made the change: `user:<id>`, `operator:<id>` (Restro's team), `integration:<id>` or
+ * `system`. Never personal data such as an email address.
+ */
+export type Actor = 'system' | PersonActor | `integration:${string}`
 
 /** True if `value` is a well-formed `Actor`. */
 export function isActor(value: unknown): value is Actor {
   if (value === 'system') return true
   if (typeof value !== 'string') return false
-  const match = /^(user|integration):(.+)$/.exec(value)
+  const match = /^(user|operator|integration):(.+)$/.exec(value)
   return match !== null && NAME_PATTERN.test(match[2] ?? '')
 }
 
 /** Zod schema for an `Actor`. */
 export const ActorSchema = z.custom<Actor>(isActor, {
-  message: 'expected user:<id>, integration:<id> or system',
+  message: 'expected user:<id>, operator:<id>, integration:<id> or system',
 })
 
 /** Key of a source link (doc "Identity and linking"): which external object a node mirrors. */

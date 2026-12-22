@@ -14,6 +14,7 @@ import { GET as publisherState } from '../../../app/api/venues/[venueId]/publish
 import { GET as cdnFile } from '../../../app/cdn/[...path]/route'
 import { getPool } from '../db'
 import { hasDatabase, openOwnerPool, useTestServerEnvironment } from '../test-database'
+import { paymentEvidenceAction } from '../tonight/payment-actions'
 import { asked, refusingFetch } from './attack-session'
 import { removeOrgs, type SeededOrg, seedOrg } from './tests/attack-world'
 
@@ -115,6 +116,57 @@ describe.skipIf(!hasDatabase)('the route handlers, attacked (as restro_app)', ()
       const id = victim.venues[0].table
       const answer = await qrFile(qrUrl(id), { params: Promise.resolve({ tableId: id }) })
       expect(answer.status).toBe(404)
+    }, 30_000)
+  })
+
+  // Ordering off (D155): the two CSV files are Tonight's, so they are refused like no venue (#1254).
+  describe('Ordering off at the venue', () => {
+    const setOrdering = async (on: boolean) => {
+      await owner.query(
+        `update restro.venues
+            set settings = jsonb_set(coalesce(settings, '{}'::jsonb), '{modules}', $2::jsonb)
+          where id = $1`,
+        [
+          victim.venues[0].id,
+          JSON.stringify({ ordering: on, reservations: true, song_requests: false }),
+        ],
+      )
+    }
+    const statuses = async () => {
+      const id = victim.venues[0].id
+      return {
+        sent: (await exportFile(exportUrl(id, 'sent'), venueParams(id))).status,
+        log: (await exportFile(exportUrl(id, 'log'), venueParams(id))).status,
+        night: (await nightFile(nightUrl(id), venueParams(id))).status,
+      }
+    }
+
+    afterAll(() => setOrdering(true))
+
+    it('the files answer 404 to an owner, who gets them with it on', async () => {
+      asOwnerOf(victim)
+      await setOrdering(false)
+      expect(await statuses()).toEqual({ sent: 404, log: 404, night: 404 })
+      await setOrdering(true)
+      expect(await statuses()).toEqual({ sent: 200, log: 200, night: 200 })
+    }, 60_000)
+
+    it('a plain member gets the same 404 with it off, and the 403 with it on', async () => {
+      asMemberOf(victim)
+      await setOrdering(false)
+      expect(await statuses()).toEqual({ sent: 404, log: 404, night: 404 })
+      await setOrdering(true)
+      expect(await statuses()).toEqual({ sent: 403, log: 403, night: 403 })
+    }, 60_000)
+
+    it("the evidence behind a manager's PIN answers as for no venue", async () => {
+      asOwnerOf(victim)
+      const { id, payment } = victim.venues[0]
+      const evidence = () => paymentEvidenceAction({ venueId: id, paymentId: payment, pin: '0000' })
+      await setOrdering(false)
+      expect(await evidence()).toEqual({ ok: false, error: 'venue_missing' })
+      await setOrdering(true)
+      expect(await evidence()).not.toEqual({ ok: false, error: 'venue_missing' })
     }, 30_000)
   })
 

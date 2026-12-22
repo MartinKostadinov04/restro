@@ -83,6 +83,7 @@ export {
   linkedMessage,
   type MessageContext,
   reminderMessage,
+  restroTeamName,
   type TelegramAnswer,
   tableLabel,
   telegramAnswer,
@@ -853,6 +854,7 @@ export {
   waitedMinutes,
   waitingParties,
 } from './reservations/waiting-read'
+export { restroTrace } from './restro-trace'
 export {
   REFUSAL_CODES,
   type RefusalCode,
@@ -959,6 +961,7 @@ export {
   MARK_UNDO_MS,
   SONG_HOLD_REASONS,
   SONG_MONEY_REASONS,
+  SONG_TAKE_AFTER_MS,
   type SongMoneyReason,
   type SongReason,
   songPaymentStep,

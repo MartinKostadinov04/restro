@@ -1,10 +1,11 @@
 // GET /api/venues/<vn_ id>/night?day=YYYY-MM-DD: the CSV behind "Download CSV" on the end-of-night
 // page (#86; plan `docs/deliverables/2026-10-27-tonight-end-of-night-plan.md` §6). The tenant is
-// the signed-in person's organisation, never the request's; a venue of another organisation and a
-// made-up id answer 404 alike. Only `night.view_full` (managers and owners) gets a file: staff see
-// the page without tips and have no CSV (decision log 3.4), so they get 403. The file is UTF-8
-// with a byte-order mark so Excel opens Cyrillic, and holds our ids only (rule 3).
-import { CURRENCIES, type Currency, idSchema } from '@restro/core'
+// the signed-in person's organisation, never the request's; a venue of another organisation, a
+// made-up id and a venue with Ordering off (D155) answer 404 alike. Only `night.view_full`
+// (managers and owners) gets a file: staff see the page without tips and have no CSV (decision log
+// 3.4), so they get 403. The file is UTF-8 with a byte-order mark so Excel opens Cyrillic, and
+// holds our ids only (rule 3).
+import { CURRENCIES, type Currency, idSchema, readModules } from '@restro/core'
 import { nightCsv, nightCsvName } from '@restro/core/service'
 import { getTranslations } from 'next-intl/server'
 
@@ -31,7 +32,10 @@ export async function GET(
 
   try {
     const venue = await getVenue(organization.id, parsedId.data)
-    if (!venue) return new Response('Not found', { status: 404 })
+    // An off Ordering (D155, #461) is refused like a missing venue: Tonight and its files are gone.
+    if (!venue || !readModules(venue.settings).ordering) {
+      return new Response('Not found', { status: 404 })
+    }
     const scope = {
       tenantId: organization.id,
       venue,

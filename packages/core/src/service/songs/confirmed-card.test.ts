@@ -14,7 +14,9 @@
 // - the hold landing is what fills the DJ's set, as an ask does;
 // - a free song moves to the paid block when the paying guest's card is confirmed, never at the tap;
 // - a request whose last card has gone ends at once, so the song can be asked for again;
-// - a request that has money taken on it never ends that way, whatever its other cards did.
+// - a request that has money taken on it never ends that way, whatever its other cards did;
+// - a guest whose payment is over may ask for the same song again, and the payment they asked again
+//   over is money nobody wants: it is let go, and never held, taken or counted (#1233).
 import { createHash, randomUUID } from 'node:crypto'
 
 import fc from 'fast-check'
@@ -29,6 +31,7 @@ import type { ServiceContext } from '../context'
 import { readGuestSongs } from './guest'
 import { readSongQueueFile } from './queue-file'
 import { readSongQueue } from './read'
+import { SONG_TAKE_AFTER_MS } from './rows'
 import { cardOf, confirmCard, endCard, heldReading, openCardForm, workerRuns } from './test-cards'
 
 const sessionOf = (name: string) => createHash('sha256').update(`session-${name}`).digest('hex')
@@ -879,6 +882,160 @@ describe.skipIf(!hasDatabase)('a paid request and the DJ (D207, as the restro_ap
     })
   })
 
+  // A guest has one row behind a request, so asking again puts the new payment on it and nothing names
+  // the first one any more (#1233). What the worker then does is in `song-holds.test.ts`; these are
+  // the commands' own answers.
+  describe('asking again for a song (#1233)', () => {
+    const payment = async (id: string) =>
+      (
+        await rows(
+          `select state, reason, amount_minor::int as amount, currency, provider_payment_ref as ref
+             from restro.payments where id = $1`,
+          [id],
+        )
+      )[0] as { state: string; reason: string | null; ref: string }
+    /** A song Boris stands behind, waiting below a full set, and Ana's card form open on it. */
+    async function joined() {
+      await setSize(1)
+      await confirm('clara', await ask('clara', await freshSong(), 'paid'))
+      const song = await freshSong()
+      const id = await ask('boris', song, 'paid')
+      await confirm('boris', id)
+      await ask('ana', song, 'paid')
+      return { song, id, card: await form('ana', id) }
+    }
+
+    it('never lets the first payment stand, whatever the provider reads on it', async () => {
+      const { song, id, card } = await joined()
+      await withdraw('ana', id)
+      await ask('ana', song, 'paid')
+      const before = await requestRow(id)
+      expect(await workerRuns(world, heldReading(card))).toMatchObject({
+        status: 'accepted',
+        details: { state: 'cancelling' },
+      })
+      expect(await payment(card.id)).toMatchObject({
+        state: 'cancelling',
+        reason: 'guest_withdrew',
+      })
+      expect(await requestRow(id)).toEqual(before)
+      // Nor is it ever the one a play-mark takes.
+      await setSize(2)
+      expect(await mark(id, true)).toMatchObject({ status: 'accepted' })
+      await world.owner.query(
+        `update restro.song_requests set marked_at = marked_at - interval '2 minutes' where id = $1`,
+        [id],
+      )
+      expect(await workerRuns(world, { type: 'songs.hold_due', paymentId: card.id })).toMatchObject(
+        {
+          status: 'accepted',
+          details: { due: false },
+        },
+      )
+      expect(
+        await workerRuns(world, {
+          type: 'songs.capture_hold',
+          paymentId: card.id,
+          capturedMinor: PRICE,
+        }),
+      ).toMatchObject({ status: 'refused', code: 'capture_not_due' })
+    })
+
+    it('gives up only a payment nobody’s row names, when the worker says it was asked over', async () => {
+      const { song, id, card } = await joined()
+      const over = { type: 'songs.hold_unknown', paymentId: card.id, reason: 'guest_withdrew' }
+      expect(await workerRuns(world, over)).toMatchObject({
+        status: 'accepted',
+        details: { state: 'awaiting_guest', changed: false },
+      })
+      await withdraw('ana', id)
+      await ask('ana', song, 'paid')
+      expect(await workerRuns(world, over)).toMatchObject({
+        status: 'accepted',
+        details: { state: 'cancelling', changed: true },
+      })
+    })
+
+    it.each(['cancelling', 'released'] as const)(
+      'takes a new ask from a guest whose payment is %s, and keeps them one guest',
+      async (state) => {
+        const { song, id, card } = await joined()
+        expect(await tap('ana', song, 'paid')).toMatchObject({
+          status: 'refused',
+          code: 'already_supporting',
+        })
+        await workerRuns(world, { type: 'songs.hold_unknown', paymentId: card.id })
+        if (state === 'released') await end('ana', id, 'hold_unknown')
+        expect(await payment(card.id)).toMatchObject({ state })
+
+        expect(await ask('ana', song, 'paid')).toBe(id)
+        const again = await cardOf(world, id, sessionOf('ana'))
+        expect(again.id).not.toBe(card.id)
+        expect(await requestRow(id)).toMatchObject({ status: 'waiting', supporters: 2 })
+        await confirm('ana', id)
+        expect((await cardOf(world, id, sessionOf('ana'))).state).toBe('held')
+        // Held, it is theirs again: no third payment.
+        expect(await tap('ana', song, 'paid')).toMatchObject({ code: 'already_supporting' })
+      },
+    )
+
+    // The row carries the newest tap's id alone, so an older one that arrives again finds nothing
+    // there. Its payment still does, so it opens no other and makes no request, whatever became of the
+    // song meanwhile. "That request is already over" is true of the ask it once made; "you already
+    // asked for this song" is said only to a guest who still stands behind it.
+    it.each([
+      ['stands', 'live', 'already_supporting'],
+      ['is gone', 'live', 'request_settled'],
+      ['is gone', 'over', 'request_settled'],
+      ['is gone', 'asked for anew by another guest', 'request_settled'],
+    ] as const)(
+      'refuses an earlier tap that arrives again: the guest %s, the request %s',
+      async (who, state, code) => {
+        const { song, id } = await joined()
+        await withdraw('ana', id)
+        const command = {
+          type: 'song_request.ask',
+          actionId: randomUUID(),
+          sessionHash: sessionOf('ana'),
+          songId: song,
+          handleHash: handleOf('ana'),
+        }
+        expect(await run(command, guest())).toMatchObject({ status: 'accepted' })
+        await withdraw('ana', id)
+        await ask('ana', song, 'paid')
+        if (who === 'is gone') await withdraw('ana', id)
+        if (state !== 'live') await withdraw('boris', id)
+        if (state === 'asked for anew by another guest') await ask('boris', song, 'paid')
+
+        const everything = async () =>
+          await rows(
+            `select (select count(*)::int from restro.song_requests where venue_id = $1) as requests,
+                    (select count(*)::int from restro.payments where venue_id = $1) as payments,
+                    (select count(*)::int from restro.log_entries where venue_id = $1) as entries`,
+            [world.venueId],
+          )
+        const before = await everything()
+        const again = { ...command, handleHash: handleOf('ana') }
+        expect(await run(again, guest())).toMatchObject({ status: 'refused', code })
+        // The queue's own "ask for it too" sends its taps by another command.
+        if (state === 'live') {
+          const { songId: _, ...tapped } = again
+          expect(
+            await run({ ...tapped, type: 'song_request.support', songRequestId: id }, guest()),
+          ).toMatchObject({ status: 'refused', code })
+        }
+        // Nor does the same id open a greeting's payment.
+        const { songId: _, ...words } = again
+        const greeting = { type: 'song_request.order_greeting', greetingText: 'Hello' }
+        expect(await run({ ...words, ...greeting }, guest())).toMatchObject({
+          status: 'refused',
+          code: 'request_settled',
+        })
+        expect(await everything()).toEqual(before)
+      },
+    )
+  })
+
   describe('two writes at once', () => {
     const inSet = async () =>
       (
@@ -947,13 +1104,17 @@ describe.skipIf(!hasDatabase)('a paid request and the DJ (D207, as the restro_ap
   // it, nothing that stands is left out while there is room, and nothing whose cards have all gone is
   // left blocking its song. The three facts are read off the rows by their own SQL, never through the
   // condition the code under test reads them by.
+  //
+  // And the money's own three (#1233, #1241): none is taken without a play-mark that still stands, none
+  // is written released before the worker said the provider let it go, and a payment its guest asked
+  // again over is never held or taken.
   it('holds over any order of asks, joins, holds, releases, withdrawals and marks', async () => {
     const walkers = ['p-ana', 'p-boris', 'p-clara'] as const
     const step = fc.record({
       what: fc.constantFrom(
         ...(['paid', 'paid', 'paid', 'free', 'free', 'form', 'hold', 'hold', 'hold'] as const),
         ...(['end', 'unknown', 'withdraw', 'played', 'played', 'not_played', 'undo'] as const),
-        'size',
+        ...(['size', 'over', 'over', 'over', 'late', 'late'] as const),
       ),
       song: fc.nat({ max: 3 }),
       who: fc.constantFrom(...walkers),
@@ -993,6 +1154,8 @@ describe.skipIf(!hasDatabase)('a paid request and the DJ (D207, as the restro_ap
       if (what === 'paid' || what === 'free') return await tap(who, songId, what)
       if (['form', 'hold', 'end', 'unknown'].includes(what)) return await card(what, pick)
       if (what === 'played' || what === 'undo') return await play(what, pick)
+      if (what === 'over') return await askedOver(pick)
+      if (what === 'late') return await takeLate(pick)
       const [live] = await rows(
         `select id from restro.song_requests
           where venue_id = $1 and song_id = $2 order by asked_at desc limit 1`,
@@ -1012,6 +1175,7 @@ describe.skipIf(!hasDatabase)('a paid request and the DJ (D207, as the restro_ap
       const songs = await rows(
         `select r.id from restro.song_requests r
           where r.venue_id = $1 and r.song_id = any($2::text[]) and r.status = $3
+            and (r.marked_at is null or r.marked_at > now() - interval '60 seconds')
           order by r.marked_at desc nulls last, r.asked_at`,
         [world.venueId, tonight, what === 'played' ? 'with_dj' : 'played'],
       )
@@ -1047,6 +1211,7 @@ describe.skipIf(!hasDatabase)('a paid request and the DJ (D207, as the restro_ap
       if (what === 'form') await form(who, picked.song_request_id as string)
       else if (what === 'hold') await confirm(who, picked.song_request_id as string)
       else {
+        if (what === 'end') letGo.add(picked.id as string)
         return await workerRuns(world, {
           paymentId: picked.id,
           ...(what === 'end'
@@ -1056,11 +1221,100 @@ describe.skipIf(!hasDatabase)('a paid request and the DJ (D207, as the restro_ap
       }
       return null
     }
+    /** What the provider says, or is made to do, about a payment its guest asked again over. */
+    async function askedOver(pick: number) {
+      const over = (await money()).filter((row) => !row.named && row.settled_at === null)
+      const picked = over[pick % Math.max(over.length, 1)]
+      if (picked === undefined) return null
+      askedAgain += 1
+      if (pick % 3 === 0) {
+        letGo.add(picked.id)
+        const command = { type: 'songs.release_hold', reason: 'guest_withdrew' }
+        return await workerRuns(world, { ...command, paymentId: picked.id })
+      }
+      if (pick % 3 === 1) {
+        return await workerRuns(world, {
+          type: 'songs.capture_hold',
+          paymentId: picked.id,
+          capturedMinor: PRICE,
+        })
+      }
+      const { amount, currency, ref, state } = picked
+      return await workerRuns(
+        world,
+        heldReading({ id: picked.id, amountMinor: amount, currency, ref, state }),
+      )
+    }
+
+    /** The minute of a play-mark is over and the worker takes what it may, whichever payments it asks for. */
+    async function takeLate(pick: number) {
+      const played = (await money()).filter((row) => row.status === 'played')
+      const id = played[pick % Math.max(played.length, 1)]?.request
+      if (id === undefined) return null
+      for (const [table, column, key] of [
+        ['song_requests', 'marked_at', 'id'],
+        ['song_cooldowns', 'last_played_at', 'last_request_id'],
+      ]) {
+        await world.owner.query(
+          `update restro.${table} set ${column} = ${column} - make_interval(secs => $2::float8 / 1000)
+            where ${key} = $1`,
+          [id, SONG_TAKE_AFTER_MS],
+        )
+      }
+      for (const row of played.filter((each) => each.request === id)) {
+        const result = await workerRuns(world, {
+          type: 'songs.capture_hold',
+          paymentId: row.id,
+          capturedMinor: PRICE,
+        })
+        const may = row.wanted && ['held', 'cancelling', 'captured'].includes(row.state)
+        expect(result.status, `a capture of ${row.state}, wanted ${row.wanted}`).toBe(
+          may ? 'accepted' : 'refused',
+        )
+        if (may && row.state !== 'captured') takenLate += 1
+      }
+      return null
+    }
+
+    /** Every payment of tonight's songs, and whether a guest's row still names and wants it. */
+    const money = async () =>
+      (await rows(
+        `select p.id, p.state, p.settled_at, p.amount_minor::int as amount, p.currency,
+                p.provider_payment_ref as ref, r.id as request, r.status,
+                s.payment_id is not null as named,
+                s.payment_id is not null and s.withdrawn_at is null as wanted
+           from restro.payments p
+           join restro.song_requests r on r.id = p.song_request_id
+           left join restro.song_supports s on s.song_request_id = r.id and s.payment_id = p.id
+          where r.venue_id = $1 and r.song_id = any($2::text[])
+          order by p.created_at, p.id`,
+        [world.venueId, tonight],
+      )) as unknown as {
+        id: string
+        state: string
+        settled_at: Date | null
+        amount: number
+        currency: string
+        ref: string | null
+        request: string
+        status: string
+        named: boolean
+        wanted: boolean
+      }[]
+    /** The payments the worker said the provider had let go. */
+    let letGo = new Set<string>()
     let tonight: string[] = []
 
     // How often the walk reached what it is here to prove.
     let paidEntered = 0
     let movedToPaid = 0
+    let askedAgain = 0
+    let takenLate = 0
+    // Every walk ends the same way: cards go through, the DJ plays what is in front of them and the
+    // money is taken, so that each one proves something of that too.
+    const nightsEnd = (
+      ['size', 'hold', 'hold', 'hold', 'played', 'played', 'late', 'late'] as const
+    ).map((what, index) => ({ what, song: index % 2, who: 'p-ana' as const, next: 3 }))
     await fc.assert(
       fc.asyncProperty(
         fc.array(step, { minLength: 25, maxLength: 40, size: 'max' }),
@@ -1076,9 +1330,19 @@ describe.skipIf(!hasDatabase)('a paid request and the DJ (D207, as the restro_ap
           await ask('filler', filler, 'free')
           await ask('filler', songs[0] as string, 'free')
           await ask('filler', songs[1] as string, 'free')
+          // One guest has asked again already, over a payment left at any point of its way: the walk
+          // seldom makes one of its own, and what becomes of it is what the walk is here to prove.
+          const [{ who: again, next: reached }] = steps as [(typeof steps)[number]]
+          const joined = await ask(again, songs[0] as string, 'paid')
+          if (reached === 2) await form(again, joined)
+          if (reached === 3) await confirm(again, joined)
+          await withdraw(again, joined)
+          await ask(again, songs[0] as string, 'paid')
           let before = new Set<string>()
           let free = new Set<string>()
-          for (const [index, { what, song, who, next }] of steps.entries()) {
+          letGo = new Set()
+          let states = new Map((await money()).map((row) => [row.id, row.state]))
+          for (const [index, { what, song, who, next }] of [...steps, ...nightsEnd].entries()) {
             if (what === 'size') {
               size = next
               await setSize(size)
@@ -1094,6 +1358,26 @@ describe.skipIf(!hasDatabase)('a paid request and the DJ (D207, as the restro_ap
 
             const now = await openRequests()
             const at = `step ${index} (${what} ${who} ${song})`
+            const cards = await money()
+            for (const row of cards) {
+              if (row.state === 'captured') {
+                expect(row, `${at}: taken without a play-mark`).toMatchObject({
+                  status: 'played',
+                  wanted: true,
+                })
+              }
+              if (row.state === 'released') {
+                expect(letGo.has(row.id), `${at}: released before the provider let it go`).toBe(
+                  true,
+                )
+              }
+              if (!row.named && states.get(row.id) !== 'held') {
+                expect(row.state, `${at}: a payment asked again over came to stand`).not.toBe(
+                  'held',
+                )
+              }
+            }
+            states = new Map(cards.map((row) => [row.id, row.state]))
             const withDj = now.filter((row) => row.status === 'with_dj')
             for (const row of withDj.filter((each) => !before.has(each.id))) {
               expect(row.stands, `${at}: entered the set with nobody behind it`).toBe(true)
@@ -1135,8 +1419,11 @@ describe.skipIf(!hasDatabase)('a paid request and the DJ (D207, as the restro_ap
       { numRuns: 25, endOnFailure: true },
     )
     // The walk is worth something only if paid songs did reach the DJ in it, and free ones were paid
-    // for. A free ask alone reaches the DJ too, and proves nothing here.
+    // for. A free ask alone reaches the DJ too, and proves nothing here. The same goes for a payment
+    // asked again over and for money taken.
     expect(paidEntered).toBeGreaterThan(0)
     expect(movedToPaid).toBeGreaterThan(0)
+    expect(askedAgain).toBeGreaterThan(0)
+    expect(takenLate).toBeGreaterThan(0)
   }, 180_000)
 })

@@ -4,6 +4,7 @@
 export * from './apply'
 export * from './asset-menus'
 export * from './barsy-venues'
+export * from './change-trace'
 export * from './create-asset'
 export * from './enrichment-runs'
 export * from './floor'

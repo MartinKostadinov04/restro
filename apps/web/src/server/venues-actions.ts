@@ -27,6 +27,7 @@ import {
 import {
   addVenueFromTillVenue,
   archiveVenue,
+  type ChangeTrace,
   MAX_VENUE_NAME_LENGTH,
   ProvisionError,
   provisionMenu,
@@ -45,8 +46,9 @@ import { revalidateVenueScreens } from '@/server/revalidate-venue'
 import { getPool } from './db'
 import { signInTooOld } from './fresh-sign-in'
 import { enqueueJob } from './jobs'
-import { logError } from './log'
+import { logError, logInfo } from './log'
 import { menuOfVenue } from './publish/load'
+import { personRecord } from './restro-record'
 import { canDeleteVenue, canManageIntegration } from './roles'
 import { requireTenant } from './session'
 import { onSharedDevice } from './staff/shared-device'
@@ -106,22 +108,31 @@ type CreateVenueData = z.output<typeof CreateVenueInput>
 const MAX_ADDRESS_ATTEMPTS = 20
 
 /** A hand-made venue and its empty menu; the address name is the person's. */
-async function createByHand(tenantId: string, data: CreateVenueData): Promise<CreateVenueResult> {
+async function createByHand(
+  tenantId: string,
+  data: CreateVenueData,
+  trace: ChangeTrace | undefined,
+): Promise<CreateVenueResult> {
   const { name, slug, languages } = data
   if (name === undefined || slug === undefined || languages === undefined) {
     return { ok: false, error: 'invalid' }
   }
   const pool = getPool()
-  const venue = await provisionVenue(pool, tenantId, {
-    name,
-    slug,
-    timezone: NEW_VENUE_TIMEZONE,
-    currency: NEW_VENUE_CURRENCY,
-    defaultLocale: languages.main,
-    enabledLocales: languages.enabled,
-    // A new venue starts with the menu only (D155); its modules are switched on in Settings.
-    modules: NEW_VENUE_MODULES,
-  })
+  const venue = await provisionVenue(
+    pool,
+    tenantId,
+    {
+      name,
+      slug,
+      timezone: NEW_VENUE_TIMEZONE,
+      currency: NEW_VENUE_CURRENCY,
+      defaultLocale: languages.main,
+      enabledLocales: languages.enabled,
+      // A new venue starts with the menu only (D155); its modules are switched on in Settings.
+      modules: NEW_VENUE_MODULES,
+    },
+    trace,
+  )
   try {
     await provisionMenu(pool, tenantId, venue.id)
   } catch (error) {
@@ -142,6 +153,7 @@ async function createByHand(tenantId: string, data: CreateVenueData): Promise<Cr
 async function createFromTillVenue(
   tenantId: string,
   source: { readonly integrationId: string; readonly bid: number },
+  trace: ChangeTrace | undefined,
 ): Promise<CreateVenueResult> {
   const pool = getPool()
   const till = await loadTillVenueToAdd(pool, tenantId, source.integrationId, source.bid)
@@ -151,15 +163,22 @@ async function createFromTillVenue(
   const base = suggestSlug(name) || 'venue'
   for (let attempt = 1; attempt <= MAX_ADDRESS_ATTEMPTS; attempt += 1) {
     try {
-      const added = await addVenueFromTillVenue(pool, tenantId, source.integrationId, source.bid, {
-        name,
-        slug: attempt === 1 ? base : `${base}-${attempt}`,
-        timezone: NEW_VENUE_TIMEZONE,
-        currency: NEW_VENUE_CURRENCY,
-        defaultLocale: till.defaultLocale,
-        enabledLocales: [till.defaultLocale],
-        modules: NEW_VENUE_MODULES,
-      })
+      const added = await addVenueFromTillVenue(
+        pool,
+        tenantId,
+        source.integrationId,
+        source.bid,
+        {
+          name,
+          slug: attempt === 1 ? base : `${base}-${attempt}`,
+          timezone: NEW_VENUE_TIMEZONE,
+          currency: NEW_VENUE_CURRENCY,
+          defaultLocale: till.defaultLocale,
+          enabledLocales: [till.defaultLocale],
+          modules: NEW_VENUE_MODULES,
+        },
+        trace,
+      )
       if (!added.ok) {
         return { ok: false, error: added.error === 'link_taken' ? 'link_taken' : 'invalid' }
       }
@@ -183,16 +202,17 @@ export async function createVenueAction(input: unknown): Promise<CreateVenueResu
   const parsed = CreateVenueInput.safeParse(input)
   if (!parsed.success) return { ok: false, error: 'invalid' }
   try {
-    const { organization, sessionId } = await requireTenant()
+    const { organization, user, sessionId } = await requireTenant()
     if (!canManageIntegration(organization.role)) return { ok: false, error: 'not_allowed' }
     if (await onSharedDevice({ tenantId: organization.id, sessionId })) {
       return { ok: false, error: 'not_allowed' }
     }
+    const { trace } = await personRecord({ tenantId: organization.id, userId: user.id, sessionId })
     const { source } = parsed.data
     const created =
       source.kind === 'instance'
-        ? await createFromTillVenue(organization.id, source)
-        : await createByHand(organization.id, parsed.data)
+        ? await createFromTillVenue(organization.id, source, trace)
+        : await createByHand(organization.id, parsed.data, trace)
     if (created.ok) revalidatePath('/venues')
     return created
   } catch (error) {
@@ -247,14 +267,15 @@ export async function renameVenueSlugAction(input: unknown): Promise<RenameVenue
   if (!parsed.success) return { ok: false, error: 'invalid' }
   const { venueId, slug } = parsed.data
   try {
-    const { organization, sessionId, signedInAt } = await requireTenant()
+    const { organization, user, sessionId, signedInAt } = await requireTenant()
     if (!canManageIntegration(organization.role)) return { ok: false, error: 'not_allowed' }
     if (await onSharedDevice({ tenantId: organization.id, sessionId })) {
       return { ok: false, error: 'not_allowed' }
     }
     if (signInTooOld(signedInAt)) return { ok: false, error: 'sign_in_again' }
     const pool = getPool()
-    const renamed = await renameVenueSlug(pool, organization.id, venueId, slug)
+    const { trace } = await personRecord({ tenantId: organization.id, userId: user.id, sessionId })
+    const renamed = await renameVenueSlug(pool, organization.id, venueId, slug, trace)
 
     let filesQueued = true
     try {
@@ -317,13 +338,14 @@ export async function renameVenueAction(input: unknown): Promise<RenameVenueResu
   if (!parsed.success) return { ok: false, error: 'invalid' }
   const { venueId, name } = parsed.data
   try {
-    const { organization, sessionId, signedInAt } = await requireTenant()
+    const { organization, user, sessionId, signedInAt } = await requireTenant()
     if (!canManageIntegration(organization.role)) return { ok: false, error: 'not_allowed' }
     if (await onSharedDevice({ tenantId: organization.id, sessionId })) {
       return { ok: false, error: 'not_allowed' }
     }
     if (signInTooOld(signedInAt)) return { ok: false, error: 'sign_in_again' }
-    const renamed = await renameVenue(getPool(), organization.id, venueId, name)
+    const { trace } = await personRecord({ tenantId: organization.id, userId: user.id, sessionId })
+    const renamed = await renameVenue(getPool(), organization.id, venueId, name, trace)
     revalidatePath('/', 'layout')
     return { ok: true, name: renamed.name, changed: renamed.changed }
   } catch (error) {
@@ -362,7 +384,7 @@ export async function deleteVenueAction(input: unknown): Promise<DeleteVenueResu
   if (!parsed.success) return { ok: false, error: 'invalid' }
   const { venueId, confirmName } = parsed.data
   try {
-    const { organization, sessionId, signedInAt } = await requireTenant()
+    const { organization, user, sessionId, signedInAt } = await requireTenant()
     if (!canDeleteVenue(organization.role)) return { ok: false, error: 'not_allowed' }
     if (await onSharedDevice({ tenantId: organization.id, sessionId })) {
       return { ok: false, error: 'not_allowed' }
@@ -374,9 +396,16 @@ export async function deleteVenueAction(input: unknown): Promise<DeleteVenueResu
     if (venue.archivedAt !== null) return { ok: false, error: 'venue_archived' }
     if (confirmName.trim() !== venue.name) return { ok: false, error: 'name_mismatch' }
 
-    const archived = await archiveVenue(pool, organization.id, venueId, {
-      openPrepayments: hasOpenPrepayment,
-    })
+    const { trace } = await personRecord({ tenantId: organization.id, userId: user.id, sessionId })
+    const archived = await archiveVenue(
+      pool,
+      organization.id,
+      venueId,
+      {
+        openPrepayments: hasOpenPrepayment,
+      },
+      trace,
+    )
 
     let filesQueued = true
     try {
@@ -430,14 +459,15 @@ export async function restoreVenueAction(input: unknown): Promise<RestoreVenueRe
   if (!parsed.success) return { ok: false, error: 'invalid' }
   const { venueId } = parsed.data
   try {
-    const { organization, sessionId } = await requireTenant()
+    const { organization, user, sessionId } = await requireTenant()
     if (!canDeleteVenue(organization.role)) return { ok: false, error: 'not_allowed' }
     if (await onSharedDevice({ tenantId: organization.id, sessionId })) {
       return { ok: false, error: 'not_allowed' }
     }
     const venue = await getVenueInAnyState(organization.id, venueId)
     if (venue === null) return { ok: false, error: 'invalid' }
-    const restored = await restoreVenue(getPool(), organization.id, venueId)
+    const { trace } = await personRecord({ tenantId: organization.id, userId: user.id, sessionId })
+    const restored = await restoreVenue(getPool(), organization.id, venueId, trace)
 
     revalidatePath('/', 'layout')
     return { ok: true, name: venue.name, relinked: restored.relinked }
@@ -469,7 +499,7 @@ export async function unpublishVenueAction(input: unknown): Promise<UnpublishVen
   if (!parsed.success) return { ok: false, error: 'invalid' }
   const { venueId } = parsed.data
   try {
-    const { organization, sessionId, signedInAt } = await requireTenant()
+    const { organization, user, sessionId, signedInAt } = await requireTenant()
     if (!canManageIntegration(organization.role)) return { ok: false, error: 'not_allowed' }
     if (await onSharedDevice({ tenantId: organization.id, sessionId })) {
       return { ok: false, error: 'not_allowed' }
@@ -479,7 +509,8 @@ export async function unpublishVenueAction(input: unknown): Promise<UnpublishVen
     const venue = await getVenueInAnyState(organization.id, venueId)
     if (venue === null) return { ok: false, error: 'invalid' }
     if (venue.archivedAt !== null) return { ok: false, error: 'venue_archived' }
-    const unpublished = await unpublishVenue(pool, organization.id, venueId)
+    const { trace } = await personRecord({ tenantId: organization.id, userId: user.id, sessionId })
+    const unpublished = await unpublishVenue(pool, organization.id, venueId, trace)
 
     let filesQueued = true
     try {
@@ -526,13 +557,16 @@ const PurgeVenueInput = z.strictObject({
  * typed its name. The web app erases nothing itself (the app role cannot delete venue data);
  * the worker's purge job does, through its own role, and tombstones the public code and the
  * table tokens. Without this, the daily purge erases the venue 30 days after its deletion.
+ *
+ * A purge takes the venue's Log with it, so a line there would say nothing. When Restro's team asks
+ * for one (D211), the server's own log keeps who, which organisation and which venue, as ids.
  */
 export async function purgeVenueAction(input: unknown): Promise<PurgeVenueResult> {
   const parsed = PurgeVenueInput.safeParse(input)
   if (!parsed.success) return { ok: false, error: 'invalid' }
   const { venueId, confirmName } = parsed.data
   try {
-    const { organization, sessionId, signedInAt } = await requireTenant()
+    const { organization, sessionId, signedInAt, user } = await requireTenant()
     if (!canDeleteVenue(organization.role)) return { ok: false, error: 'not_allowed' }
     if (await onSharedDevice({ tenantId: organization.id, sessionId })) {
       return { ok: false, error: 'not_allowed' }
@@ -542,12 +576,16 @@ export async function purgeVenueAction(input: unknown): Promise<PurgeVenueResult
     if (venue === null) return { ok: false, error: 'invalid' }
     if (venue.archivedAt === null) return { ok: false, error: 'not_deleted' }
     if (confirmName.trim() !== venue.name) return { ok: false, error: 'name_mismatch' }
+    const { actor } = await personRecord({ tenantId: organization.id, userId: user.id, sessionId })
     let queued = true
     try {
       await enqueueJob(JOB_NAMES.purgeVenue, {
         tenantId: organization.id as TenantId,
         venueId: venueId as VenueId,
       })
+      if (actor.startsWith('operator:')) {
+        logInfo('venue_purge_by_restro_team', { actor, tenantId: organization.id, venueId })
+      }
     } catch (error) {
       logError('venue_purge_not_queued', error)
       queued = false

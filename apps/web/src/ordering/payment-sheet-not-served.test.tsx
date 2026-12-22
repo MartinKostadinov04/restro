@@ -3,8 +3,9 @@
 // a person who may answer, on a captured payment whose line the POS closed, while Restro's refunds
 // are on; a tap on a personal phone asks once more in the sheet; the line then tells what is true:
 // "being sent" until the provider's list shows the refund (D72), then "refunded"; "did not go
-// through" says to see the bar and offers the tap again.
-import { screen, waitFor } from '@testing-library/react'
+// through" says to see the bar and offers the tap again. And what the sheet says when the server
+// answers without the payment (#1254), or does not answer.
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -76,6 +77,108 @@ beforeEach(() => {
   toast.mockClear()
   paymentDetailAction.mockReset()
   notServedAction.mockReset()
+})
+
+describe('a sheet the server answers and does not give (#1254)', () => {
+  function expectNotGiven() {
+    const sheet = screen.getByTestId('payment-sheet')
+    expect(within(sheet).getByRole('heading', { name: "This can't be opened" })).toBeTruthy()
+    expect(within(sheet).getByRole('alert').textContent).toBe(
+      "It's no longer here, or this account has no access to it. Ask a manager.",
+    )
+    expect(sheet.getAttribute('aria-busy')).toBe('false')
+    // Trying again would not help: Close is the way out.
+    expect(within(sheet).queryByRole('button', { name: 'Try again' })).toBeNull()
+    expect(within(sheet).queryByTestId('read-failed')).toBeNull()
+    expect(within(sheet).queryByTestId('payment-sheet-body')).toBeNull()
+  }
+
+  function draw(onClose = vi.fn()) {
+    renderWithIntl(
+      <RunProvider>
+        <PaymentSheet frame={frame as never} paymentId="py_1" onClose={onClose} />
+      </RunProvider>,
+    )
+  }
+
+  it.each([
+    ['the role may not open it', { ok: false }],
+    ['it is not there', { ok: true, detail: null }],
+  ])('says so, with Close and nothing to try again: %s', async (_why, given) => {
+    paymentDetailAction.mockResolvedValue(given)
+    const onClose = vi.fn()
+    draw(onClose)
+    // While the read is on its way the sheet is loading, and busy.
+    expect(screen.getByRole('heading', { name: 'Loading…' })).toBeTruthy()
+    expect(screen.getByTestId('payment-sheet').getAttribute('aria-busy')).toBe('true')
+    await screen.findByRole('alert')
+    expectNotGiven()
+    await userEvent.click(screen.getAllByRole('button', { name: 'Close' })[0] as HTMLElement)
+    expect(onClose).toHaveBeenCalled()
+  })
+
+  it('says so too when the payment it was showing is not given again after a tap', async () => {
+    notServedAction.mockResolvedValue({ ok: true, details: { refundId: 'rf_1' } })
+    await open(detail())
+    paymentDetailAction.mockResolvedValue({ ok: false })
+    await userEvent.click(screen.getByTestId('not-served'))
+    await userEvent.click(screen.getByTestId('not-served-yes'))
+    await screen.findByRole('alert')
+    expectNotGiven()
+    // Nothing of the payment stays behind the words, its number included.
+    expect(screen.getByTestId('payment-sheet').textContent).not.toContain('4821')
+  })
+
+  it('a read with no answer keeps its own words and its button', async () => {
+    paymentDetailAction.mockRejectedValueOnce(new Error('no connection'))
+    draw()
+    const line = await screen.findByTestId('read-failed')
+    expect(line.textContent).toContain('Check the connection')
+    expect(screen.getByRole('heading', { name: "Couldn't load this" })).toBeTruthy()
+    paymentDetailAction.mockResolvedValueOnce({ ok: true, detail: detail() })
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await screen.findByTestId('payment-sheet-body')
+  })
+})
+
+describe('a sheet whose read broke at the server (#1254)', () => {
+  const broke = { ok: false, error: 'failed' }
+
+  it('says it could not load, not that it is gone, and is busy only while it reads', async () => {
+    paymentDetailAction.mockResolvedValueOnce(broke)
+    renderWithIntl(
+      <RunProvider>
+        <PaymentSheet frame={frame as never} paymentId="py_1" onClose={vi.fn()} />
+      </RunProvider>,
+    )
+    const line = await screen.findByTestId('read-failed')
+    const sheet = screen.getByTestId('payment-sheet')
+    expect(line.textContent).toContain('Check the connection')
+    expect(within(sheet).getByRole('heading', { name: "Couldn't load this" })).toBeTruthy()
+    expect(screen.queryByText("This can't be opened")).toBeNull()
+    expect(sheet.getAttribute('aria-busy')).toBe('false')
+
+    let give: (answer: unknown) => void = () => {}
+    paymentDetailAction.mockReturnValueOnce(new Promise((resolve) => (give = resolve)))
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(sheet.getAttribute('aria-busy')).toBe('true')
+    give({ ok: true, detail: detail() })
+    await screen.findByTestId('payment-sheet-body')
+    expect(sheet.getAttribute('aria-busy')).toBe('false')
+  })
+
+  it('keeps the payment it was showing', async () => {
+    notServedAction.mockResolvedValue({ ok: true, details: { refundId: 'rf_1' } })
+    await open(detail())
+    paymentDetailAction.mockResolvedValue(broke)
+    await userEvent.click(screen.getByTestId('not-served'))
+    await userEvent.click(screen.getByTestId('not-served-yes'))
+    await waitFor(() => expect(paymentDetailAction).toHaveBeenCalledTimes(2))
+    await act(async () => {})
+    expect(screen.getByRole('heading', { name: 'Payment for Table 7' })).toBeTruthy()
+    expect(screen.getByTestId('payment-sheet-body')).toBeTruthy()
+    expect(screen.queryByText("This can't be opened")).toBeNull()
+  })
 })
 
 describe('the Not served control', () => {

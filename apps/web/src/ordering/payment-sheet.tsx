@@ -38,8 +38,8 @@ import {
   PAYMENT_STATE_WORDS,
   releaseReasonWord,
 } from '@/service/payment-state-words'
-import { READ_FAILED, readAttempt } from '@/service/read-attempt'
-import { ReadFailed } from '@/service/tab-parts'
+import { readAttempt, readFailed } from '@/service/read-attempt'
+import { FailedBlock, ReadFailed } from '@/service/tab-parts'
 import { useWho } from '@/service/who'
 import { DisputeEvidence } from './dispute-evidence'
 import { useOptionalTonightRun } from './run'
@@ -348,17 +348,19 @@ export function PaymentSheet({
   const t = useTranslations('tonight')
   const isMobile = useIsMobile()
   const tableName = useTableName()
-  // undefined while loading; null when the payment is not this venue's.
+  // undefined while loading; null when the server answered without it (not this venue's, or not for
+  // this person's role), also after it was shown.
   const [detail, setDetail] = useState<PaymentDetailView | null | undefined>(loaded)
 
-  // The read never got an answer (no connection): a retry line, not a sheet that loads for ever.
+  // The read broke (no connection, or an error at the server): a retry line, not a sheet that loads
+  // for ever. What was already shown stays.
   const [failed, setFailed] = useState(false)
 
   const load = useCallback(() => {
     setFailed(false)
     void readAttempt(() => paymentDetailAction({ venueId: frame.venueId, paymentId })).then(
       (result) => {
-        if (result === READ_FAILED) setFailed(true)
+        if (readFailed(result)) setFailed(true)
         else setDetail(result.ok ? result.detail : null)
       },
     )
@@ -367,16 +369,23 @@ export function PaymentSheet({
     if (loaded === undefined) load()
   }, [load, loaded])
 
+  const busy = detail === undefined && !failed
+  // Answered and not given (#1254). A read that broke since says that instead, with its retry.
+  const notGiven = detail === null && !failed
   const title = detail
     ? t('py_title', { table: tableName(detail.row.table, detail.row.numbered) })
     : failed
       ? t('sh_fail_t')
-      : t('loading')
+      : notGiven
+        ? t('sh_none_t')
+        : t('loading')
   const sub = detail ? t('py_number', { ref: detail.number }) : ''
   const body = detail ? (
     <Body detail={detail} frame={frame} onChanged={load} />
   ) : failed ? (
     <ReadFailed onRetry={load} />
+  ) : notGiven ? (
+    <FailedBlock text={t('sh_none')} />
   ) : null
   const close = (
     <Button type="button" variant="outline" className="h-12" onClick={onClose}>
@@ -386,7 +395,7 @@ export function PaymentSheet({
 
   return isMobile ? (
     <Drawer open onOpenChange={(open) => !open && onClose()}>
-      <DrawerContent data-testid="payment-sheet" aria-busy={detail === undefined}>
+      <DrawerContent data-testid="payment-sheet" aria-busy={busy}>
         <DrawerHeader>
           <DrawerTitle className="[overflow-wrap:anywhere]">{title}</DrawerTitle>
           <DrawerDescription>{sub}</DrawerDescription>
@@ -397,7 +406,7 @@ export function PaymentSheet({
     </Drawer>
   ) : (
     <Sheet open onOpenChange={(open) => !open && onClose()}>
-      <SheetContent data-testid="payment-sheet" aria-busy={detail === undefined}>
+      <SheetContent data-testid="payment-sheet" aria-busy={busy}>
         <SheetHeader>
           <SheetTitle className="[overflow-wrap:anywhere]">{title}</SheetTitle>
           <SheetDescription>{sub}</SheetDescription>

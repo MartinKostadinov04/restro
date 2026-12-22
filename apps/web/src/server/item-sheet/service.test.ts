@@ -78,7 +78,7 @@ describe.skipIf(!hasDatabase)('the item sheet against Postgres (as the restro_ap
     store,
     userNames: async (ids) => new Map(ids.map((id) => [id, 'Anna Test'])),
   }
-  const actor = { userId }
+  const actor = { userId, account: `user:${userId}` as const }
 
   const section = newId('nd')
   const linked = newId('nd')
@@ -880,6 +880,17 @@ describe.skipIf(!hasDatabase)('the item sheet against Postgres (as the restro_ap
       expect(second.entries.filter((entry) => entry.kind === 'structure')).toContainEqual(
         expect.objectContaining({ op: 'createNode' }),
       )
+    })
+
+    it('says Restro’s team changed it, and not who (D211)', async () => {
+      const team = { ...actor, account: `operator:${actor.userId}` as const }
+      okData(await saveField(scopeOf(busy), services, team, { fieldKey: 'abv', value: 0.5 }))
+      const page = await loadHistory(scopeOf(busy), services)
+      expect(page.entries[0]).toMatchObject({
+        fieldKey: 'abv',
+        actor: { kind: 'restro_team', name: null },
+      })
+      expect(JSON.stringify(page.entries[0])).not.toContain(actor.userId)
     })
 
     it("shows nothing of another tenant's item", async () => {

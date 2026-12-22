@@ -139,12 +139,12 @@ describe.skipIf(!hasDatabase)('the design record (as the restro_app role)', () =
     await owner.query('delete from restro.events where scope = $1', [`venue:${id}`])
     await owner.query(`update restro.venues set settings = '{}'::jsonb where id = $1`, [id])
   }
-  const publish = () => {
+  const publish = (reason: 'manual' | 'auto_sync' = 'manual') => {
     minutes += 1
     return publishMenu(
       app,
       tenant,
-      { menuId: menu.id, venueId, reason: 'manual', actor: 'user:us_test' },
+      { menuId: menu.id, venueId, reason, actor: 'user:us_test' },
       { now: new Date(Date.parse('2026-10-30T18:00:00Z') + minutes * 60_000) },
     )
   }
@@ -254,6 +254,27 @@ describe.skipIf(!hasDatabase)('the design record (as the restro_app role)', () =
           change_set_id: set.id,
         },
       ])
+    })
+
+    it('by Restro’s team reads back, shows in the preview and publishes (D211)', async () => {
+      const values = structuredClone(DEFAULT_DESIGN.values)
+      values.general.corners = 'extra'
+      const design = { ...DEFAULT_DESIGN, values, colors: COLOURS }
+      const { result } = await save(venueId, 0, design, { actor: 'operator:us_test' })
+      expect(result).toMatchObject({ applied: 1, rejected: [] })
+
+      const settings = await storedSettings(venueId)
+      expect(readDesign(settings)).toEqual({ revision: 1, design })
+      expect(readDesignRecord(settings)?.provenance.actor).toBe('operator:us_test')
+      const draft = await loadDraft(app, tenant, { menuId: menu.id, venueId })
+      expect(draft.snapshot.design).toEqual(values)
+      expect(draft.snapshot.theme.radius).toBe(24)
+      // The publish after a sync too: nobody is there to see that one refused.
+      expect((await publish('auto_sync')).status).toBe('published')
+      // The next save, by one of the venue's own people, finds it.
+      const next = await save(venueId, 1, DEFAULT_DESIGN)
+      expect(next.result).toMatchObject({ applied: 1, rejected: [] })
+      expect((await publish()).status).toBe('published')
     })
 
     it('counts the revision up, each event holding the record before and after', async () => {

@@ -145,6 +145,7 @@ describe.skipIf(!hasDatabase)('fill in from a file, who may ask (as restro_app)'
       runId: run.runId,
       at: expect.stringMatching(/^\d{4}-\d\d-\d\dT/),
       by: 'FILL admin',
+      byRestroTeam: false,
       items: 1,
       undone: false,
     }

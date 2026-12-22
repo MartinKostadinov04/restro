@@ -15,6 +15,7 @@ import { z } from 'zod'
 import { getPool } from '@/server/db'
 import { enqueueJob } from '@/server/jobs'
 import { logError } from '@/server/log'
+import { personRecord } from '@/server/restro-record'
 import { revalidateVenueScreens } from '@/server/revalidate-venue'
 import { canMarkSoldOut } from '@/server/roles'
 import { requireTenant } from '@/server/session'
@@ -45,12 +46,14 @@ export async function setItemsSoldOutAction(input: unknown): Promise<ActionResul
     // The tenant's rows are all the database hides: another venue's item is refused here (RR-72).
     const ours = await itemsOfVenue(getPool(), organization.id, venue.id, itemIds)
     if (itemIds.some((id) => !ours.has(id))) return { ok: false, error: 'not_found' }
+    const { actor } = await personRecord({ tenantId: organization.id, userId: user.id, sessionId })
     const result = await markSoldOutInStudio(
       {
         pool: getPool(),
         tenantId: organization.id,
         venueId,
         userId: user.id,
+        account: actor,
         sessionId,
         canMark: canMarkSoldOut(organization.role),
       },

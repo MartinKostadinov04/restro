@@ -41,6 +41,7 @@ import { deleteSectionPlan, isTillLinked, renamePlan } from '@/server/composer/s
 import { getPool } from '@/server/db'
 import { logError } from '@/server/log'
 import { getNodeBasics, isNodeInMenu } from '@/server/menus'
+import { personRecord } from '@/server/restro-record'
 import { revalidateVenueScreens } from '@/server/revalidate-venue'
 import { canEditMenu } from '@/server/roles'
 import { requireTenant } from '@/server/session'
@@ -138,7 +139,6 @@ const RenameItemInput = z.strictObject({
 /** What a build step gets: who and where. */
 interface Context {
   readonly tenantId: string
-  readonly userId: string
   readonly venueId: string
   readonly menuId: NodeId
   readonly defaultLocale: string
@@ -181,7 +181,6 @@ async function perform(
     if (!menuId) return NOT_FOUND
     const built = await build({
       tenantId: organization.id,
-      userId: user.id,
       venueId: venue.id,
       menuId,
       defaultLocale: venue.defaultLocale,
@@ -193,11 +192,12 @@ async function perform(
     const ops = built
     if (ops.length === 0) return INVALID
 
+    const { actor } = await personRecord({ tenantId: organization.id, userId: user.id, sessionId })
     const changeSet: ChangeSet = {
       id: newId('cs'),
       source: 'manual',
       jobId: newId('jb'),
-      actor: `user:${user.id}`,
+      actor,
       observedAt: new Date().toISOString(),
       ops,
     }

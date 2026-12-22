@@ -23,6 +23,7 @@ import { getPool } from '../db'
 import { queuePaymentStep } from '../guest-api'
 import { enqueueJob, enqueueJobIn } from '../jobs'
 import { logError, logWarn } from '../log'
+import { personRecord } from '../restro-record'
 import { requireTenant } from '../session'
 import { identifyAtSharedDevice, ownActor, personAtSharedDevice } from '../staff/service'
 import { opensScreenAt, venuePersonOf } from '../venue-viewer'
@@ -112,13 +113,18 @@ async function perform(
         fromSession = true
       }
     }
+    const { actor: account } = await personRecord({
+      tenantId: organization.id,
+      userId: user.id,
+      sessionId,
+    })
     const result = await act({
       pool: getPool(),
       tenantId: organization.id,
       venueId: venue.id,
       actor,
       // A menu change's actor can only be the account, whoever tapped (#437).
-      account: `user:${user.id}`,
+      account,
       signedInAt,
     })
     if (result.ok) revalidateVenueScreens(venue.id)

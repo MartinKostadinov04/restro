@@ -483,6 +483,18 @@ describe.skipIf(!hasDatabase)('alerts reach people', () => {
       expect(edits).toHaveLength(1)
     })
 
+    it('says Restro’s team when a person of it answered, never their name (D211)', async () => {
+      const id = await seedAlert('order_unconfirmed')
+      await pass()
+      await query('update restro.alerts set done_at = now(), done_by = $2 where id = $1', [
+        id,
+        `operator:${ownerId}`,
+      ])
+      await pass()
+      expect(edits).toHaveLength(1)
+      expect(edits[0]?.text).toMatch(/\n\nDone by Restro’s team, \d\d:\d\d$/)
+    })
+
     it('says it was cleared at the end of the night when the day closed on it (#162)', async () => {
       const id = await seedAlert('order_unconfirmed')
       await pass()
@@ -939,11 +951,16 @@ describe.skipIf(!hasDatabase)('alerts reach people', () => {
       expect(await pass()).toBe(2)
       expect(pushed.map((p) => p.device.endpoint)).toEqual(owners)
       expect(pushed[0]?.payload).toMatchObject({
-        title: 'Club Nova: a cancelled card payment’s hold was released (Table 7)',
+        title:
+          'Club Nova: the card payment cancelled in Restro is now cancelled at the payment provider too (Table 7)',
         body: '',
       })
       expect(sent.map((m) => [m.chatId, m.text, m.doneFor])).toEqual([
-        [TEAM_CHAT, 'Club Nova: a cancelled card payment’s hold was released (Table 7)', undefined],
+        [
+          TEAM_CHAT,
+          'Club Nova: the card payment cancelled in Restro is now cancelled at the payment provider too (Table 7)',
+          undefined,
+        ],
       ])
       expect(await pass()).toBe(0)
     })

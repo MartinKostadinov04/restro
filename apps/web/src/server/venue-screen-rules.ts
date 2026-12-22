@@ -183,26 +183,29 @@ export function venueScreenAnswer(screen: VenueScreen, viewer: VenueViewer): Ven
 
 /**
  * What decides whether a person opens the organisation's Settings (D157: "every Settings refuses"
- * a staff-only sign-in), read across the organisation's venues.
+ * a staff-only sign-in; a DJ-only one is the booth's, D171), read across the organisation's venues.
  */
 export interface OrganizationViewer {
   /** This session is a shared device (D122 §7): it works one venue's night and nothing else. */
   readonly sharedDevice: boolean
   /** An owner or admin of the organisation, or Restro's team. */
   readonly everyVenue: boolean
-  /** For each venue where the person holds a role: whether it is a staff-only one there. */
-  readonly staffOnlyAt: readonly boolean[]
+  /**
+   * For each venue where the person holds a role: whether it only works the night there, a
+   * staff-only sign-in's or a DJ-only one's (`VenueViewer.staffOnly`, `songsOnly`).
+   */
+  readonly serviceOnlyAt: readonly boolean[]
 }
 
 /**
  * True when the person opens the organisation's Settings (D157). A shared device never does; an
  * owner, an admin and Restro's team always do; anyone else only with a role somewhere whose rights
- * go beyond Staff's. A staff-only sign-in does not, and neither does a member with no role at any
- * venue. Whoever opens them changes there only what their organisation role allows (each section's
- * own check).
+ * go beyond Staff's and beyond the DJ's own. A staff-only sign-in and a DJ-only one do not (#1254),
+ * and neither does a member with no role at any venue. Whoever opens them changes there only what
+ * their organisation role allows (each section's own check).
  */
 export function opensOrganizationSettings(viewer: OrganizationViewer): boolean {
   if (viewer.sharedDevice) return false
   if (viewer.everyVenue) return true
-  return viewer.staffOnlyAt.some((staffOnly) => !staffOnly)
+  return viewer.serviceOnlyAt.some((serviceOnly) => !serviceOnly)
 }

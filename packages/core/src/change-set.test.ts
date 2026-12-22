@@ -101,6 +101,25 @@ describe('ChangeSetSchema', () => {
     expect(parsed.value.source).toBe('till:int_club')
   })
 
+  it('takes a person of Restro’s team as the actor, and no other new kind (D211)', () => {
+    const by = (actor: string) => parseChangeSet({ ...manualSet([describeWrite]), actor }).ok
+    expect(by('operator:us_42')).toBe(true)
+    for (const actor of [
+      'operator:',
+      'operator: us_42',
+      'operator:.us_42',
+      'operator:team@example.com',
+      'Operator:us_42',
+      'operators:us_42',
+      'xoperator:us_42',
+      'staff:us_42',
+      'device:us_42',
+      'restro',
+    ]) {
+      expect(by(actor), actor).toBe(false)
+    }
+  })
+
   it('rejects a change set without job, source, actor, time or ops (rule 2)', () => {
     for (const key of ['jobId', 'source', 'actor', 'observedAt', 'id']) {
       const set = manualSet([describeWrite])

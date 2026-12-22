@@ -15,6 +15,7 @@ import { getAssetStore } from '../assets'
 import { getAuthDb, getPool } from '../db'
 import { enqueueJob } from '../jobs'
 import { logError } from '../log'
+import { personRecord } from '../restro-record'
 import { canEditMenu, canMarkSoldOut } from '../roles'
 import { requireTenant } from '../session'
 import { markSoldOutInStudio } from '../sold-out/studio'
@@ -103,6 +104,7 @@ async function session(
   // without a role at this venue) reads nothing of it either.
   const person = venuePersonOf({ organization, user, sessionId })
   if (!(await mayOpenVenueScreen(person, ids.venueId, 'studio'))) return 'not_allowed'
+  const { actor } = await personRecord({ tenantId: organization.id, userId: user.id, sessionId })
   return {
     scope: {
       pool: getPool(),
@@ -117,7 +119,7 @@ async function session(
       store: await getAssetStore(),
       userNames: (userIds) => userNames(organization.id, userIds),
     },
-    actor: { userId: user.id },
+    actor: { userId: user.id, account: actor },
     sessionId,
   }
 }
@@ -313,6 +315,7 @@ export async function setItemSoldOutAction(
         tenantId: scope.tenantId,
         venueId: scope.venueId as VenueId,
         userId: actor.userId,
+        account: actor.account,
         sessionId,
         canMark: scope.canMarkSoldOut === true,
       },

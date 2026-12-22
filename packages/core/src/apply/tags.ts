@@ -34,6 +34,7 @@ import {
   TagColorSchema,
 } from '../tags'
 import { type ApplyResult, applyInTransaction } from './apply'
+import type { ChangeTrace } from './change-trace'
 import { lockTenantDocument } from './lock'
 import { lockLiveVenue, venueRefusalText } from './venue-lock'
 
@@ -208,6 +209,7 @@ export async function createTag(
   pool: DbPool,
   tenantId: string,
   input: CreateTagInput,
+  trace?: ChangeTrace,
 ): Promise<TagWriteResult> {
   const id = input.id === undefined ? newId('tg') : input.id
   const color = TagColorSchema.safeParse(input.color ?? DEFAULT_TAG_COLOR)
@@ -247,6 +249,7 @@ export async function createTag(
       })
       .onConflictDoNothing()
       .returning()
+    if (row) await trace?.(tx, { venueId: input.venueId, what: 'menus' })
     return row ? { ok: true, tag: toTag(row) } : failure('invalid_input', 'that tag id is taken')
   })
 }
@@ -264,6 +267,7 @@ export async function updateTag(
   pool: DbPool,
   tenantId: string,
   input: UpdateTagInput,
+  trace?: ChangeTrace,
 ): Promise<TagWriteResult> {
   const color = input.color === undefined ? undefined : TagColorSchema.safeParse(input.color)
   if (!idSchema('tg').safeParse(input.id).success) {
@@ -298,6 +302,7 @@ export async function updateTag(
       })
       .where(eq(tags.id, input.id))
       .returning()
+    await trace?.(tx, { venueId: input.venueId, what: 'menus' })
     return updated ? { ok: true, tag: toTag(updated) } : unknownTag(input.id)
   })
 }
@@ -307,6 +312,7 @@ export async function moveTag(
   pool: DbPool,
   tenantId: string,
   input: { readonly venueId: string; readonly id: string; readonly position: unknown },
+  trace?: ChangeTrace,
 ): Promise<TagWriteResult> {
   const position = TagPositionSchema.safeParse(input.position)
   if (!idSchema('tg').safeParse(input.id).success) {
@@ -326,6 +332,7 @@ export async function moveTag(
       .set({ sortKey })
       .where(eq(tags.id, input.id))
       .returning()
+    await trace?.(tx, { venueId: input.venueId, what: 'menus' })
     return updated ? { ok: true, tag: toTag(updated) } : unknownTag(input.id)
   })
 }
@@ -335,6 +342,7 @@ async function setArchived(
   tenantId: string,
   input: { readonly venueId: string; readonly id: string },
   archived: boolean,
+  trace?: ChangeTrace,
 ): Promise<TagWriteResult> {
   if (!idSchema('tg').safeParse(input.id).success) {
     return failure('invalid_input', 'id must be a tg_ id')
@@ -348,6 +356,7 @@ async function setArchived(
       .set({ archivedAt: archived ? sql`now()` : null })
       .where(eq(tags.id, input.id))
       .returning()
+    await trace?.(tx, { venueId: input.venueId, what: 'menus' })
     return updated ? { ok: true, tag: toTag(updated) } : unknownTag(input.id)
   })
 }
@@ -360,8 +369,9 @@ export function archiveTag(
   pool: DbPool,
   tenantId: string,
   input: { readonly venueId: string; readonly id: string },
+  trace?: ChangeTrace,
 ): Promise<TagWriteResult> {
-  return setArchived(pool, tenantId, input, true)
+  return setArchived(pool, tenantId, input, true, trace)
 }
 
 /** Brings an archived tag back. Restoring a tag that is not archived changes nothing. */
@@ -369,8 +379,9 @@ export function restoreTag(
   pool: DbPool,
   tenantId: string,
   input: { readonly venueId: string; readonly id: string },
+  trace?: ChangeTrace,
 ): Promise<TagWriteResult> {
-  return setArchived(pool, tenantId, input, false)
+  return setArchived(pool, tenantId, input, false, trace)
 }
 
 // --- assigning to items -------------------------------------------------------------------------

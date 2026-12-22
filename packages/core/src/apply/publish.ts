@@ -89,12 +89,12 @@ export type SnapshotStatus = 'published' | 'held' | 'rejected'
 /** Why a snapshot row exists. */
 export type SnapshotReason = PublishReason | 'rollback'
 
-/** Who acts: `system`, `user:<id>` or `integration:<id>` (the database checks the same). */
+/** Who acts: `system`, `user:<id>`, `operator:<id>` or `integration:<id>` (the database checks the same). */
 const ActorSchema = z
   .string()
   .regex(
-    /^(?:system|(?:user|integration):[A-Za-z0-9][A-Za-z0-9_.:-]{0,127})$/,
-    'expected system, user:<id> or integration:<id>',
+    /^(?:system|(?:user|operator|integration):[A-Za-z0-9][A-Za-z0-9_.:-]{0,127})$/,
+    'expected system, user:<id>, operator:<id> or integration:<id>',
   )
 
 const ScopeSchema = z.strictObject({ menuId: idSchema('nd'), venueId: idSchema('vn') })

@@ -464,8 +464,10 @@ async function upload(
       catalogue: neutralCatalogue(loaded.catalogue),
     })
 
-    // 5. Published as a person's publish: the operator asked for it.
-    const actor = isActor(`user:${userId}`) ? (`user:${userId}` as const) : ('system' as const)
+    // 5. Published as a person's publish: the operator asked for it, and is recorded as Restro's
+    //    team (D211), whose grant was read above.
+    const operator = `operator:${userId}` as const
+    const actor = isActor(operator) ? operator : ('system' as const)
     const job = prepareJob(JOB_NAMES.publishMenu, {
       tenantId,
       menuId: counters.menuId,

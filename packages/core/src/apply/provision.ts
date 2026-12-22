@@ -26,6 +26,7 @@ import { MODULES_SETTINGS_KEY, type VenueModules, VenueModulesSchema } from '../
 import { CURRENCIES, type Currency } from '../money'
 import { newPublicId } from '../public-id'
 import { VENUE_MENU_TEMPLATE } from '../templates/venue-menu'
+import type { ChangeTrace } from './change-trace'
 import { lockTenantDocument } from './lock'
 import { lockLiveVenue, venueRefusalText } from './venue-lock'
 
@@ -321,13 +322,16 @@ export async function provisionVenue(
   pool: DbPool,
   tenantId: string,
   input: ProvisionVenueInput,
+  trace?: ChangeTrace,
 ): Promise<Venue> {
   const checked = checkedVenue(tenantId, input)
   const insertVenue = () =>
     withTenantWrite(pool, tenantId, async (tx) => {
       // An earlier name of a venue of the organisation keeps redirecting to it (D84).
       if ((await reservedBy(tx, checked.slug)) !== null) throw slugTaken(checked.slug, null)
-      return insertVenueRow(tx, tenantId, checked)
+      const venue = await insertVenueRow(tx, tenantId, checked)
+      await trace?.(tx, { venueId: venue.id, what: 'venue_created' })
+      return venue
     })
 
   try {
@@ -401,6 +405,7 @@ export async function renameVenueSlug(
   tenantId: string,
   venueId: string,
   slug: string,
+  trace?: ChangeTrace,
 ): Promise<RenamedVenueSlug> {
   if (!isId('tn', tenantId)) throw new ProvisionError('invalid_input', 'tenantId must be a tn_ id')
   if (!isId('vn', venueId)) throw new ProvisionError('invalid_input', 'venueId must be a vn_ id')
@@ -423,6 +428,7 @@ export async function renameVenueSlug(
       .insert(venueSlugHistory)
       .values({ tenantId, venueId, slug: venue.slug })
       .onConflictDoNothing({ target: [venueSlugHistory.tenantId, venueSlugHistory.slug] })
+    await trace?.(tx, { venueId, what: 'venue' })
     return { venueId, slug, publicId: venue.publicId, changed: true }
   }).catch((error: unknown) => {
     if (isSlugClash(error)) throw slugTaken(slug, error)

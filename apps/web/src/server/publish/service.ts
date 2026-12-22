@@ -33,6 +33,7 @@ import {
   type VenueSyncSettings,
 } from '@restro/core'
 import {
+  type ChangeTrace,
   loadDraft,
   ProvisionError,
   PublishError,
@@ -59,8 +60,10 @@ export interface PublishScope {
   readonly pool: DbPool
   readonly tenantId: string
   readonly venueId: VenueId
-  /** `user:<id>`: recorded as the actor of the publish. */
+  /** The person (`personRecord`): recorded as the actor of the publish. */
   readonly actor: Actor
+  /** Records in the Log what a change stores no actor for, for Restro's team only (`personRecord`). */
+  readonly trace?: ChangeTrace | undefined
   readonly canPublish: boolean
 }
 
@@ -380,14 +383,24 @@ export async function saveAutomation(
   try {
     if ((await pauseOf(scope)) === null) return fail('not_found')
     const pause = await readOwnPause(scope.pool, scope.tenantId, scope.venueId)
-    await setVenueSyncSettings(scope.pool, scope.tenantId, {
-      venueId: scope.venueId,
-      sync: input.sync,
-    })
-    await setVenuePublishRules(scope.pool, scope.tenantId, {
-      venueId: scope.venueId,
-      rules: { after_sync: input.afterSync },
-    })
+    await setVenueSyncSettings(
+      scope.pool,
+      scope.tenantId,
+      {
+        venueId: scope.venueId,
+        sync: input.sync,
+      },
+      scope.trace,
+    )
+    await setVenuePublishRules(
+      scope.pool,
+      scope.tenantId,
+      {
+        venueId: scope.venueId,
+        rules: { after_sync: input.afterSync },
+      },
+      scope.trace,
+    )
     if (pause !== null) {
       await setVenueAutoPublishPaused(scope.pool, scope.tenantId, scope.venueId, pause)
     }
@@ -411,7 +424,7 @@ export async function saveAutomation(
 export async function resumeAutoPublish(scope: PublishScope): Promise<PublishActionResult> {
   if (!scope.canPublish) return fail('not_allowed')
   try {
-    await setVenueAutoPublishPaused(scope.pool, scope.tenantId, scope.venueId, false)
+    await setVenueAutoPublishPaused(scope.pool, scope.tenantId, scope.venueId, false, scope.trace)
     return { ok: true, queued: false }
   } catch (error) {
     if (error instanceof ProvisionError) {

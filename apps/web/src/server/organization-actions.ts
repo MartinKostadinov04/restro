@@ -44,6 +44,7 @@ import { signInTooOld } from './fresh-sign-in'
 import { enqueueJob } from './jobs'
 import { logError } from './log'
 import type { UpdateOrganizationResult } from './organization-actions-result'
+import { personRecord } from './restro-record'
 import { canManageOrganization } from './roles'
 import { requireTenant } from './session'
 import { onSharedDevice } from './staff/shared-device'
@@ -128,7 +129,7 @@ export async function updateOrganizationAction(input: {
   if (!parsed.success) return { ok: false, error: 'invalid' }
   const { name, slug } = parsed.data
   try {
-    const { organization, sessionId, signedInAt } = await requireTenant()
+    const { organization, user, sessionId, signedInAt } = await requireTenant()
     if (!canManageOrganization(organization.role)) return { ok: false, error: 'not_allowed' }
     if (await onSharedDevice({ tenantId: organization.id, sessionId })) {
       return { ok: false, error: 'not_allowed' }
@@ -156,17 +157,22 @@ export async function updateOrganizationAction(input: {
       }
     }
 
+    // One line in the Log for the save, whichever of the two changed.
+    const { trace } = await personRecord({ tenantId, userId: user.id, sessionId })
     try {
       if (slugChanged) {
-        const recorded = await recordOrganizationSlug(pool, {
-          organizationId: tenantId,
-          previousSlug: before.slug,
-        })
+        const recorded = await recordOrganizationSlug(
+          pool,
+          { organizationId: tenantId, previousSlug: before.slug },
+          trace,
+        )
         if (!recorded.ok)
           throw new Error(`the old address name was not recorded: ${recorded.reason}`)
       }
       // The tenant row's copy follows the name (also repairs one that fell behind).
-      if (name !== undefined) await renameTenant(pool, tenantId, name)
+      if (name !== undefined) {
+        await renameTenant(pool, tenantId, name, nameChanged && !slugChanged ? trace : undefined)
+      }
     } catch (error) {
       // Better Auth already saved: put it back, so no address changes without its redirect.
       if (nameChanged || slugChanged) {

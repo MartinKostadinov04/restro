@@ -18,6 +18,7 @@ import { revalidateVenueScreens } from '@/server/revalidate-venue'
 import { canSwitchModules } from '@/server/roles'
 import { requireTenant } from '@/server/session'
 import { onSharedDevice } from '@/server/staff/shared-device'
+import { personRecord } from '../restro-record'
 
 import { queueIndexForModules } from './modules-index'
 
@@ -54,7 +55,7 @@ export async function switchModuleAction(input: unknown): Promise<SwitchModuleRe
   if (!parsed.success) return { ok: false, error: 'invalid' }
   const { venueId, module, on } = parsed.data
   try {
-    const { organization, sessionId, signedInAt } = await requireTenant()
+    const { organization, user, sessionId, signedInAt } = await requireTenant()
     if (!canSwitchModules(organization.role)) return { ok: false, error: 'forbidden' }
     if (await onSharedDevice({ tenantId: organization.id, sessionId })) {
       return { ok: false, error: 'forbidden' }
@@ -62,8 +63,14 @@ export async function switchModuleAction(input: unknown): Promise<SwitchModuleRe
     if (signInTooOld(signedInAt)) return { ok: false, error: 'sign_in_again' }
     // Only the one module: the writer merges it with the row it locks, so two people switching
     // different modules at once both keep their change.
+    const { trace } = await personRecord({ tenantId: organization.id, userId: user.id, sessionId })
     const submitted = { [module]: on }
-    const modules = await setModules(getPool(), organization.id, { venueId, modules: submitted })
+    const modules = await setModules(
+      getPool(),
+      organization.id,
+      { venueId, modules: submitted },
+      trace,
+    )
     // The organisation index carries song_requests and no other module (#728): a late file is
     // not a failed switch, so the answer does not change if it cannot be queued.
     await queueIndexForModules(organization.id, submitted)

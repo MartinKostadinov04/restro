@@ -9,7 +9,7 @@
 // The Log line comes first, as Tonight's does: nothing is written for somebody the command
 // refuses. If the menu change then fails, the Log keeps a line saying the person marked the items,
 // which is true of the tap, and the Studio says it was not saved.
-import { type Actor, newId, type VenueId } from '@restro/core'
+import { newId, type PersonActor, type VenueId } from '@restro/core'
 import { applyService } from '@restro/core/service'
 import type { DbPool } from '@restro/db'
 
@@ -29,6 +29,8 @@ export interface StudioSoldOutScope {
   /** The person's Better Auth user id, and the session they signed in with. */
   readonly userId: string
   readonly sessionId: string
+  /** The person as the menu change's actor (`personRecord`). */
+  readonly account: PersonActor
   /** From the organisation role (`canMarkSoldOut`). */
   readonly canMark: boolean
 }
@@ -72,13 +74,12 @@ export async function markSoldOutInStudio(
     },
   )
   if (result.status !== 'accepted') return { ok: false, error: failureOf(result.code) }
-  const actor: Actor = `user:${scope.userId}`
   const saved = await setItemsSoldOut(
     {
       pool: scope.pool,
       tenantId: scope.tenantId,
       venueId: scope.venueId,
-      actor,
+      actor: scope.account,
       // The organisation role was checked above and the command agreed.
       canMark: true,
     },
