@@ -2,7 +2,9 @@
 // A guest card's recent bookings name their spots as the night's list does (#786, the screen
 // review's S1): a spot whose name is only a number reads «място 2», never a bare "2" beside the
 // party size, which reads as a second count. A name that says what it is stays the venue's own.
-import { cleanup, screen, within } from '@testing-library/react'
+// And what the card says when its read breaks at the server (#1257).
+import { act, cleanup, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { guestCardAction } from '@/server/reservations/actions'
@@ -19,11 +21,6 @@ vi.mock('@/server/reservations/actions', () => ({
 }))
 vi.mock('@/service/use-settings-run', () => ({
   useSettingsRun: () => ({ run: vi.fn(), pending: false, dialog: null }),
-}))
-// The read is answered at once, without its retry.
-vi.mock('@/service/read-attempt', () => ({
-  READ_FAILED: { ok: false, error: 'failed' },
-  readAttempt: (read: () => Promise<unknown>) => read(),
 }))
 
 const frame: RvFrame = {
@@ -77,13 +74,13 @@ const card: RvGuestCardView = {
   mine: null,
 }
 
-const open = (locale: 'en' | 'bg') =>
+const open = (locale: 'en' | 'bg', run = vi.fn()) =>
   renderWithIntl(
     <GuestCard
       frame={frame}
       guestId="gs_one"
       email="owner@example.test"
-      run={vi.fn()}
+      run={run}
       busy={false}
       onBook={vi.fn()}
       onChanged={vi.fn()}
@@ -120,5 +117,39 @@ describe('a guest card’s recent bookings', () => {
     open('en')
     const list = await screen.findByTestId('rv-g-bookings')
     expect(within(list).getAllByRole('listitem')[0]?.textContent).toContain('6 guests · spot 2')
+  })
+})
+
+describe('a guest card whose read broke at the server (#1257)', () => {
+  // A new object each time, as a server action's answer is once it has crossed to the browser.
+  const broke = () => ({ ok: false, error: 'failed' }) as never
+
+  it('says the card did not load, not that the guest is gone', async () => {
+    vi.mocked(guestCardAction).mockResolvedValueOnce(broke())
+    open('en')
+    await screen.findByTestId('read-failed')
+    const sheet = screen.getByTestId('rv-guest')
+    expect(within(sheet).getByRole('heading', { name: "The card didn't load" })).toBeTruthy()
+    expect(screen.queryByTestId('rv-g-gone')).toBeNull()
+    expect(sheet.getAttribute('aria-busy')).toBe('false')
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await screen.findByTestId('rv-g-body')
+  })
+
+  it('keeps the card it was showing when the read after a save breaks', async () => {
+    const run = vi.fn()
+    open('en', run)
+    await screen.findByTestId('rv-g-body')
+    await userEvent.click(screen.getByTestId('rv-g-edit-open'))
+    await userEvent.click(screen.getByTestId('rv-g-save'))
+    vi.mocked(guestCardAction).mockResolvedValueOnce(broke())
+    const spec = run.mock.calls[0]?.[0] as { onDone: () => void; after: () => void }
+    await act(async () => {
+      spec.onDone()
+      spec.after()
+    })
+    expect(screen.getByTestId('rv-g-body')).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Ivanova' })).toBeTruthy()
+    expect(screen.queryByTestId('rv-g-gone')).toBeNull()
   })
 })

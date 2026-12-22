@@ -9,8 +9,9 @@
 // input with Zod, finds who is asking (`requireTenant`: the tenant is the person's organisation,
 // never the request's) and that the venue is theirs, then reads or writes as that signed-in account
 // (or, on a shared device, as the person a PIN names). The service side checks the permission again:
-// `reservations.tonight` to read, `reservations.block` to write. A failure is a plain `{ ok: false }`
-// with the detail in the log, never on the screen.
+// `reservations.tonight` to read, `reservations.block` to write. A refused read is a plain
+// `{ ok: false }` and a read that broke says only that it failed: the detail is in the log, never on
+// the screen.
 import { addDaysToDay, idSchema, localInstant, readModules, serviceDate } from '@restro/core'
 import { guestLinkToken, guestLinkTokenHash } from '@restro/core/service'
 import type { Venue } from '@restro/db'
@@ -18,6 +19,7 @@ import { z } from 'zod'
 
 import { BLOCK_REASONS } from '@/reservations/block-reasons'
 import { BOOKING_REASONS } from '@/reservations/booking-reasons'
+import { READ_FAILED } from '@/service/read-attempt'
 
 import { serverEnv } from '../env'
 import { logError } from '../log'
@@ -56,12 +58,18 @@ const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
 const Night = z.strictObject({ venueId, day: day.optional() })
 const One = z.strictObject({ venueId, reservationId: idSchema('rv') })
 
-/** What a read answers: the data and the frame, or that it could not be read. */
+/**
+ * What a read answers: the data and the frame, that it was refused (which never says why), or that
+ * it broke. The last two are told apart so that a screen never says "it is not here, or not for
+ * you" of a read that broke (D72, #1257); `readFailed` asks which it is.
+ */
 export type RvAnswer<T> =
   | ({ readonly ok: true; readonly frame: RvFrame } & T)
   | { readonly ok: false }
+  | typeof READ_FAILED
 
-const FAILED = { ok: false } as const
+/** A refusal: the input, the venue or the read's own rights said no. */
+const REFUSED = { ok: false } as const
 
 /**
  * The scope of the signed-in account for one of its venues, or null: also for a venue whose
@@ -78,18 +86,22 @@ async function scopeOf(id: string): Promise<(RvScope & { readonly venue: Venue }
   }
 }
 
+/**
+ * Runs one read: a refusal is REFUSED, a throw is READ_FAILED (logged as `event`, and nothing of
+ * the error goes to the browser); control flow is rethrown.
+ */
 async function answer<T>(
   event: string,
   run: () => Promise<RvAnswer<T> | { readonly ok: false; readonly code: string }>,
 ): Promise<RvAnswer<T>> {
   try {
     const result = await run()
-    return result.ok ? result : FAILED
+    return result.ok ? result : REFUSED
   } catch (error) {
     // redirect() and notFound() are control flow, not failures.
     if (error instanceof Error && 'digest' in error) throw error
     logError(event, error)
-    return FAILED
+    return READ_FAILED
   }
 }
 
@@ -98,11 +110,11 @@ export async function reservationNightAction(
   input: unknown,
 ): Promise<RvAnswer<{ night: RvNightView }>> {
   const parsed = Night.safeParse(input)
-  if (!parsed.success) return FAILED
+  if (!parsed.success) return REFUSED
   const { venueId: id, day: asked } = parsed.data
   return answer('reservations_night_failed', async () => {
     const scope = await scopeOf(id)
-    if (scope === null) return FAILED
+    if (scope === null) return REFUSED
     return loadReservationNight(scope, asked === undefined ? {} : { day: asked })
   })
 }
@@ -112,10 +124,10 @@ export async function reservationDetailAction(
   input: unknown,
 ): Promise<RvAnswer<{ detail: RvDetailView | null }>> {
   const parsed = One.safeParse(input)
-  if (!parsed.success) return FAILED
+  if (!parsed.success) return REFUSED
   return answer('reservation_detail_failed', async () => {
     const scope = await scopeOf(parsed.data.venueId)
-    if (scope === null) return FAILED
+    if (scope === null) return REFUSED
     // On a shared device the account reads but the person its PIN named writes: their lines are
     // this reader's own, so their own write raises no "changed by" notice (S18). Only a notice
     // rides on it, so a failed lookup reads as nobody remembered rather than failing the sheet.
@@ -139,11 +151,11 @@ const SpotHistory = z.strictObject({ venueId, spotId: idSchema('sp') })
 /** One plan on one night: the spots, their states, and what holds them. */
 export async function floorPlanAction(input: unknown): Promise<RvAnswer<{ plan: RvPlanView }>> {
   const parsed = Plan.safeParse(input)
-  if (!parsed.success) return FAILED
+  if (!parsed.success) return REFUSED
   const { venueId: id, ...query } = parsed.data
   return answer('reservations_plan_failed', async () => {
     const scope = await scopeOf(id)
-    if (scope === null) return FAILED
+    if (scope === null) return REFUSED
     return loadFloorPlan(scope, query)
   })
 }
@@ -153,10 +165,10 @@ export async function spotHistoryAction(
   input: unknown,
 ): Promise<RvAnswer<{ history: RvSpotHistoryList }>> {
   const parsed = SpotHistory.safeParse(input)
-  if (!parsed.success) return FAILED
+  if (!parsed.success) return REFUSED
   return answer('spot_history_failed', async () => {
     const scope = await scopeOf(parsed.data.venueId)
-    if (scope === null) return FAILED
+    if (scope === null) return REFUSED
     return loadSpotHistory(scope, parsed.data.spotId)
   })
 }
@@ -260,7 +272,7 @@ export async function bookingChecksAction(
   input: unknown,
 ): Promise<{ readonly ok: true; readonly checks: RvChecksView } | { readonly ok: false }> {
   const parsed = Checks.safeParse(input)
-  if (!parsed.success) return FAILED
+  if (!parsed.success) return REFUSED
   const {
     venueId: id,
     day: night,
@@ -274,7 +286,7 @@ export async function bookingChecksAction(
   } = parsed.data
   try {
     const scope = await scopeOf(id)
-    if (scope === null) return FAILED
+    if (scope === null) return REFUSED
     const clock = (at: string) =>
       localInstant(night, at, scope.venue.timezone, scope.venue.serviceDayEndsAt)
     const result = await loadBookingChecks(scope, {
@@ -287,11 +299,11 @@ export async function bookingChecksAction(
       spotIds,
       ...(reservationId === undefined ? {} : { reservationId }),
     })
-    return result.ok ? result : FAILED
+    return result.ok ? result : REFUSED
   } catch (error) {
     if (error instanceof Error && 'digest' in error) throw error
     logError('reservation_checks_failed', error)
-    return FAILED
+    return REFUSED
   }
 }
 
@@ -616,22 +628,22 @@ export async function arrivalChecksAction(
   input: unknown,
 ): Promise<{ readonly ok: true; readonly checks: RvArrivalChecksView } | { readonly ok: false }> {
   const parsed = DoorChecks.safeParse(input)
-  if (!parsed.success) return FAILED
+  if (!parsed.success) return REFUSED
   const { venueId: id, day: night, spotIds, reservationId } = parsed.data
   try {
     const scope = await scopeOf(id)
-    if (scope === null) return FAILED
-    if (spotIds === undefined && reservationId === undefined) return FAILED
+    if (scope === null) return REFUSED
+    if (spotIds === undefined && reservationId === undefined) return REFUSED
     const result = await loadArrivalChecks(scope, {
       ...(spotIds === undefined ? {} : { spotIds }),
       ...(night === undefined ? {} : { day: night }),
       ...(reservationId === undefined ? {} : { reservationId }),
     })
-    return result.ok ? result : FAILED
+    return result.ok ? result : REFUSED
   } catch (error) {
     if (error instanceof Error && 'digest' in error) throw error
     logError('arrival_checks_failed', error)
-    return FAILED
+    return REFUSED
   }
 }
 
@@ -646,10 +658,10 @@ export async function guestListAction(
   input: unknown,
 ): Promise<RvAnswer<{ guests: RvGuestListView }>> {
   const parsed = z.strictObject({ venueId }).safeParse(input)
-  if (!parsed.success) return FAILED
+  if (!parsed.success) return REFUSED
   return answer('guest_list_failed', async () => {
     const scope = await scopeOf(parsed.data.venueId)
-    if (scope === null) return FAILED
+    if (scope === null) return REFUSED
     return loadGuestList(scope)
   })
 }
@@ -659,10 +671,10 @@ export async function guestCardAction(
   input: unknown,
 ): Promise<RvAnswer<{ card: RvGuestCardView | null }>> {
   const parsed = OneGuest.safeParse(input)
-  if (!parsed.success) return FAILED
+  if (!parsed.success) return REFUSED
   return answer('guest_card_failed', async () => {
     const scope = await scopeOf(parsed.data.venueId)
-    if (scope === null) return FAILED
+    if (scope === null) return REFUSED
     return loadGuestCard(scope, parsed.data.guestId)
   })
 }
@@ -680,16 +692,16 @@ export async function guestSuggestAction(input: unknown): Promise<
   | { readonly ok: false }
 > {
   const parsed = Suggest.safeParse(input)
-  if (!parsed.success) return FAILED
+  if (!parsed.success) return REFUSED
   try {
     const scope = await scopeOf(parsed.data.venueId)
-    if (scope === null) return FAILED
+    if (scope === null) return REFUSED
     const read = await loadGuestSuggestions(scope, parsed.data.query)
-    return read.ok ? { ok: true, suggestions: read.suggestions } : FAILED
+    return read.ok ? { ok: true, suggestions: read.suggestions } : REFUSED
   } catch (error) {
     if (error instanceof Error && 'digest' in error) throw error
     logError('guest_suggest_failed', error)
-    return FAILED
+    return REFUSED
   }
 }
 
