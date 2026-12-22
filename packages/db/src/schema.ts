@@ -4894,7 +4894,10 @@ export const songSettings = restro.table(
     awaitingSetSize: integer('awaiting_set_size').notNull().default(3),
     /** Requests stop this long before the planned end of the night (D168; D171: 30). */
     autoStopMinutes: integer('auto_stop_minutes').notNull().default(30),
-    /** The same song may not be asked again within this many minutes (D168; D171: 30). */
+    /**
+     * The same song may not be asked again within this many minutes (D168; D171: 30). 0 still waits
+     * the DJ's one-minute undo of a play-mark (D209).
+     */
     sameSongMinutes: integer('same_song_minutes').notNull().default(30),
     /** How long a held request may sit unplayed before it is released (D163; D171: 90). */
     releaseMinutes: integer('release_minutes').notNull().default(90),
@@ -5446,7 +5449,8 @@ export const songAwaiting = restro.table(
 
 /**
  * The same-song cooldown (D168; D171's `same_song_minutes`): one row per song per venue per night,
- * written when the DJ marks it played. "Already played tonight" can only ever mean "played through
+ * written when the DJ marks it played, and counted only while that request still stands as played: an
+ * undone mark starts no pause (D164, D209). "Already played tonight" can only ever mean "played through
  * Restro" — we cannot see the DJ's own software (decision log, round 2) — so this table is the whole
  * of what the cooldown knows, and the DJ's eyes are the rest.
  */

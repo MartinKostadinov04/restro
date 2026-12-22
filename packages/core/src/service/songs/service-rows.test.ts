@@ -172,8 +172,8 @@ describe.skipIf(!hasDatabase)('the song-request rows (as the restro_app role)', 
         requestsOn: true,
         greetingsOn: true,
         releaseMinutes: 90,
-        // The same song may be asked for again at once: this file is about the rows, not the
-        // cooldown, which a venue may set to nothing (D171).
+        // This file is about the rows, not the cooldown, so it is as short as a venue can make it:
+        // the DJ's undo minute, which 0 still waits (D209).
         sameSongMinutes: 0,
       },
       person(ownerId),
