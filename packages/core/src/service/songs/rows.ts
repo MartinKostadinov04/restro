@@ -176,6 +176,19 @@ export function refuse(code: SongRefusal | (string & {})): ServiceResult {
 export const MARK_UNDO_MS = 60_000
 
 /**
+ * How long after a play-mark the worker may ask the provider for the money (#1241), and the moment
+ * from which no undo is accepted any more, whenever it was tapped. An undo is judged by the moment
+ * its transaction began and may then wait for its locks, one after another and two seconds at most
+ * each (`engine.ts`): the ten seconds past the DJ's minute are longer than those waits together.
+ *
+ * **The two sides read one clock under one lock**, which is what makes the bound real: the worker's
+ * last look (`songHoldDue`) and the undo (`undoSongMark`) both take the night's row and then read
+ * the database's `clock_timestamp()`. An undo that had the night first has committed, so the worker
+ * finds no mark; one that gets it after reads a later time and is refused.
+ */
+export const SONG_TAKE_AFTER_MS = MARK_UNDO_MS + 10_000
+
+/**
  * How many greetings one guest may have waiting for the DJ at once (D203, the lead's call on it).
  * A platform constant and not a venue switch, as the undo window above is: it is the length of
  * what a DJ can read, the same everywhere.

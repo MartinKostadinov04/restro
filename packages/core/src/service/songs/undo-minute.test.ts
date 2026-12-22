@@ -11,9 +11,15 @@
 // What is held here is each side of the rule that closes it: the pause is never shorter than the
 // undo, the two are read off one clock, an undone mark leaves no pause behind, and an undo that a new
 // request overtakes at the very end of the minute is told the minute has passed.
+//
+// The money is the other thing waiting for that minute to end (#1241). The last cases here hold the
+// two apart: no undo is accepted once a guest's money has been taken, nor once the worker may ask the
+// provider for it, however early the undo was tapped. What the worker does about it is proved against
+// the simulated provider in `apps/worker/tests/song-holds.test.ts`.
 import { createHash, randomUUID } from 'node:crypto'
 
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import pg from 'pg'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { setModules } from '../../apply/modules'
 import { hasDatabase, openOwnerPool } from '../../apply/test-database'
@@ -22,7 +28,7 @@ import { openServiceWorld, type ServiceWorld } from '../../testing/service-world
 import { applyService } from '../apply-service'
 import type { ServiceContext } from '../context'
 import type { ServiceResult } from '../results'
-import { MARK_UNDO_MS } from './rows'
+import { MARK_UNDO_MS, SONG_TAKE_AFTER_MS } from './rows'
 import { cardOf, confirmCard, endCard, workerRuns } from './test-cards'
 
 const sessionOf = (name: string) => createHash('sha256').update(`session-${name}`).digest('hex')
@@ -424,5 +430,104 @@ describe.skipIf(!hasDatabase)('the minute after a play-mark (D209, as the restro
       expect(requestIdOf(asked)).toBe(id)
       expect(await liveOf(song)).toEqual([id])
     })
+
+    it('is refused once the money was taken while it waited, and the song stays played (#1241)', async () => {
+      const { song, id } = await playedSong('ana')
+      const card = await cardOf(world, id, sessionOf('ana'))
+      const { undone, asked } = await atTheLastInstant(
+        {
+          text: 'select 1 from restro.shared_devices where id = $1 for update',
+          params: [deviceId],
+        },
+        id,
+        () =>
+          workerRuns(world, {
+            type: 'songs.capture_hold',
+            paymentId: card.id,
+            capturedMinor: PRICE,
+          }),
+      )
+      expect(asked).toMatchObject({ status: 'accepted' })
+      expect(undone).toMatchObject(TOO_LATE)
+      expect(await statusOf(id)).toBe('played')
+      expect((await cardOf(world, id, sessionOf('ana'))).state).toBe('captured')
+      expect(await liveOf(song)).toEqual([])
+    })
+  })
+
+  // The money's side of the minute (#1241): the worker's last look before it asks the provider.
+  describe('the moment the money may be taken (#1241)', () => {
+    const isDue = async (paymentId: string) => {
+      const result = await workerRuns(world, { type: 'songs.hold_due', paymentId })
+      expect(result.status, JSON.stringify(result)).toBe('accepted')
+      return (result as { details: Record<string, unknown> }).details
+    }
+
+    it('comes some seconds after the DJ’s minute, and the answer says how long is left', async () => {
+      const { id } = await playedSong('ana')
+      const card = await cardOf(world, id, sessionOf('ana'))
+      await pass(id, MARK_UNDO_MS)
+      const early = await isDue(card.id)
+      expect(early).toMatchObject({ due: false })
+      expect(early.leftMs).toBeGreaterThan(0)
+      expect(early.leftMs).toBeLessThanOrEqual(SONG_TAKE_AFTER_MS - MARK_UNDO_MS)
+      await pass(id, SONG_TAKE_AFTER_MS - MARK_UNDO_MS)
+      expect(await isDue(card.id)).toEqual({ due: true, leftMs: 0 })
+      // A look and nothing else: the hold stands until the provider has answered.
+      expect((await cardOf(world, id, sessionOf('ana'))).state).toBe('held')
+    })
+
+    it('never comes for a song that is not played, whose mark was undone, or is taken already', async () => {
+      const song = await freshSong()
+      const waiting = requestIdOf(await tap('ana', song))
+      await confirmCard(world, waiting, sessionOf('ana'))
+      const card = await cardOf(world, waiting, sessionOf('ana'))
+      expect(await isDue(card.id)).toEqual({ due: false, leftMs: null })
+      await markPlayed(waiting)
+      await undo(waiting)
+      expect(await isDue(card.id)).toEqual({ due: false, leftMs: null })
+      await markPlayed(waiting)
+      await pass(waiting, SONG_TAKE_AFTER_MS)
+      await workerRuns(world, {
+        type: 'songs.capture_hold',
+        paymentId: card.id,
+        capturedMinor: PRICE,
+      })
+      expect(await isDue(card.id)).toEqual({ due: false, leftMs: null })
+    })
+
+    // An undo's own time is the moment it began. One that began inside the minute and only then lost
+    // its way - its locks, a stalled server - must still not be accepted once the worker may already
+    // have asked the provider. Each lock is waited for two seconds at most, so it is held up here on
+    // its way to the night instead.
+    it('ends the undo as well, however early it was tapped', async () => {
+      const { id } = await playedSong('ana')
+      const card = await cardOf(world, id, sessionOf('ana'))
+      await pass(id, MARK_UNDO_MS - 500)
+      const send = pg.Client.prototype.query
+      let heldUp = false
+      const slow = vi.spyOn(pg.Client.prototype, 'query').mockImplementation(function (
+        this: pg.Client,
+        ...args: unknown[]
+      ) {
+        const forward = () => Reflect.apply(send, this, args)
+        const text = String((args[0] as { text?: string } | undefined)?.text ?? args[0])
+        if (heldUp || !/song_nights.* for update/s.test(text)) return forward()
+        heldUp = true
+        return new Promise((resolve) =>
+          setTimeout(resolve, SONG_TAKE_AFTER_MS - MARK_UNDO_MS + 600),
+        ).then(forward)
+      } as unknown as typeof send)
+      try {
+        const undoing = undo(id)
+        undoing.catch(() => undefined)
+        await vi.waitFor(() => expect(heldUp).toBe(true))
+        expect(await undoing).toMatchObject(TOO_LATE)
+      } finally {
+        slow.mockRestore()
+      }
+      expect(await statusOf(id)).toBe('played')
+      expect(await isDue(card.id)).toEqual({ due: true, leftMs: 0 })
+    }, 40_000)
   })
 })

@@ -44,6 +44,7 @@ import {
   type ServiceCommand,
   type ServiceContext,
   SONG_RECONCILE_BEFORE_MS,
+  SONG_TAKE_AFTER_MS,
 } from '@restro/core/service'
 import { createPool, type DbPool } from '@restro/db'
 import {
@@ -52,6 +53,7 @@ import {
   ManualClock as SimPayClock,
   SimPayEngine,
 } from '@restro/sim-pay'
+import pg from 'pg'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 
 import { RELEASE_READ_BACK_SECONDS, recoverPayments } from '../src/jobs/payment-recovery'
@@ -1183,6 +1185,562 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
       await client.query('set local session_replication_role = replica')
       await client.query(`update restro.payments set state = 'held' where id = $1`, [paymentId])
       await client.query('commit')
+    })
+  })
+
+  // --- A payment no guest's row names any more (#1233) ------------------------------------------
+  //
+  // A guest has one row behind a request, so asking again puts the new payment on it, and nothing
+  // names the first one but the payment's own request. Nobody wants that money: it is let go at the
+  // provider before anything says so, and never taken.
+  describe('a payment its guest asked again over (#1233)', () => {
+    const settle = async (paymentId: string) =>
+      await preparePayment(env(), target(paymentId), deps())
+    const captureSteps = async (paymentId: string) =>
+      (await steps(paymentId)).filter((step) => step.startsWith('capture'))
+
+    /** A song that waits behind the DJ's set, asked for and paid by one guest. */
+    async function waitingSong(title: string) {
+      await held(`Ahead of ${title}`)
+      const first = await held(title)
+      expect(await request(first.requestId), title).toMatchObject({ status: 'waiting' })
+      return first
+    }
+    /** Another guest at the same song: their own taps, and the payment each one opened. */
+    function guestAt(requestId: string) {
+      const sessionHash = randomUUID().replaceAll('-', '').padEnd(64, 'b')
+      const joins = async () => {
+        const { result } = await applyService(
+          pool,
+          {
+            type: 'song_request.support',
+            actionId: randomUUID(),
+            sessionHash,
+            songRequestId: requestId,
+            handleHash: randomUUID().replaceAll('-', '').padEnd(64, 'c'),
+          } as unknown as ServiceCommand,
+          guest(),
+        )
+        return result
+      }
+      return {
+        joins,
+        async asks(): Promise<string> {
+          const result = await joins()
+          expect(result.status, JSON.stringify(result)).toBe('accepted')
+          const [row] = await query<{ payment_id: string }>(
+            `select payment_id from restro.song_supports
+              where song_request_id = $1 and guest_session_hash = $2`,
+            [requestId, sessionHash],
+          )
+          return row?.payment_id as string
+        },
+        takesBack: () =>
+          apply(
+            {
+              type: 'song_request.withdraw',
+              sessionHash,
+              songRequestId: requestId,
+            } as unknown as ServiceCommand,
+            guest(),
+          ),
+      }
+    }
+    /** The card form of this payment is open at the provider. */
+    async function formOpen(paymentId: string) {
+      expect(await settle(paymentId)).toEqual({ kind: 'at', state: 'awaiting_guest' })
+      return providerRef((await stored(paymentId))?.provider_payment_ref ?? '')
+    }
+    async function holdStands(paymentId: string) {
+      const ref = await formOpen(paymentId)
+      engine.guest.pay(ref)
+      expect(await checkPayment(env(), target(paymentId), deps())).toEqual({
+        kind: 'at',
+        state: 'held',
+      })
+      return ref
+    }
+    /** Let go at the provider, and only then written down; nothing taken and no refund. */
+    async function letGo(paymentId: string, ref: ReturnType<typeof providerRef>) {
+      expect(await atProvider(ref)).toMatchObject({
+        status: 'released',
+        heldMinor: 0,
+        capturedMinor: 0,
+      })
+      expect(await stored(paymentId)).toMatchObject({ state: 'released', captured_minor: null })
+      expect((await releaseSteps(paymentId)).at(-1)).toBe('release:done')
+      expect(await captureSteps(paymentId)).toEqual([])
+    }
+
+    it('cancels the first payment at the provider when its card form was still open', async () => {
+      const { requestId } = await waitingSong('Asked again, form open')
+      const ana = guestAt(requestId)
+      const first = await ana.asks()
+      const ref = await formOpen(first)
+      await ana.takesBack()
+      sent.length = 0
+      const second = await ana.asks()
+      expect(second).not.toBe(first)
+
+      expect(await settle(first)).toEqual({ kind: 'at', state: 'released' })
+      await letGo(first, ref)
+      expect(await stored(first)).toMatchObject({ reason: 'guest_withdrew', form_values: null })
+      // The bank can no longer freeze anything on it, and the second ask stands as any other does.
+      await holdStands(second)
+      expect(await request(requestId)).toMatchObject({ status: 'waiting' })
+    })
+
+    it('lets go of money already held when its release was still to come', async () => {
+      const { requestId } = await waitingSong('Asked again, held')
+      const ana = guestAt(requestId)
+      const first = await ana.asks()
+      const ref = await holdStands(first)
+      await ana.takesBack()
+      const second = await ana.asks()
+
+      expect(await settle(first)).toEqual({ kind: 'at', state: 'released' })
+      await letGo(first, ref)
+      expect(await stored(first)).toMatchObject({ reason: 'guest_withdrew' })
+      expect(await stored(second)).toMatchObject({ state: 'priced' })
+    })
+
+    it('lets go of a bank approval that arrives after the second ask, and never holds it', async () => {
+      const { requestId } = await waitingSong('Approved after the second ask')
+      const ana = guestAt(requestId)
+      const first = await ana.asks()
+      const ref = await formOpen(first)
+      await ana.takesBack()
+      await ana.asks()
+      engine.guest.pay(ref)
+
+      // What the provider's notice queues: a look at the payment.
+      expect(await checkPayment(env(), target(first), deps())).toEqual({
+        kind: 'at',
+        state: 'cancelling',
+      })
+      expect((await moneyLog(first)).map((entry) => entry.to_state)).not.toContain('held')
+      expect(await settle(first)).toEqual({ kind: 'at', state: 'released' })
+      await letGo(first, ref)
+    })
+
+    it('lets each of several earlier payments go when the guest asks again and again', async () => {
+      const { requestId } = await waitingSong('Asked four times')
+      const ana = guestAt(requestId)
+      const earlier: { id: string; ref: ReturnType<typeof providerRef> }[] = []
+      for (let turn = 0; turn < 3; turn += 1) {
+        const id = await ana.asks()
+        earlier.push({ id, ref: turn === 1 ? await holdStands(id) : await formOpen(id) })
+        await ana.takesBack()
+      }
+      const last = await ana.asks()
+      for (const { id, ref } of earlier) {
+        expect(await settle(id)).toEqual({ kind: 'at', state: 'released' })
+        await letGo(id, ref)
+      }
+      await holdStands(last)
+    })
+
+    // Neither the ask nor the hold's own call had reached the provider: nothing may be made for it.
+    it('asks the provider for no hold where the guest had already asked again', async () => {
+      const { requestId } = await waitingSong('Asked again before the hold')
+      const ana = guestAt(requestId)
+      const first = await ana.asks()
+      await ana.takesBack()
+      await ana.asks()
+      expect(await settle(first)).toEqual({ kind: 'at', state: 'released' })
+      expect(await steps(first)).toEqual([])
+      expect(engine.paymentsOf(providerRef(accountRef), first as never)).toEqual([])
+    })
+
+    it('finds and lets go a hold whose own call had no answer', async () => {
+      const { requestId } = await waitingSong('Asked again, unanswered')
+      const ana = guestAt(requestId)
+      const first = await ana.asks()
+      engine.fault('createHold', { kind: 'land_then_timeout' })
+      engine.failReads()
+      await expect(settle(first)).rejects.toThrow()
+      engine.clearFaults()
+      await ana.takesBack()
+      await ana.asks()
+      expect(await settle(first)).toEqual({ kind: 'at', state: 'released' })
+      const [made] = engine.paymentsOf(providerRef(accountRef), first as never)
+      expect(made).toMatchObject({ status: 'released', heldMinor: 0 })
+      expect(await stored(first)).toMatchObject({ state: 'released' })
+    })
+
+    // The guest reads that their payment was not completed, so the song is theirs to ask for again
+    // at once; the first payment is let go all the same.
+    it('takes a new ask while the first payment is being cancelled, and still cancels it', async () => {
+      const { requestId } = await waitingSong('Asked again, cancelling')
+      const ana = guestAt(requestId)
+      const first = await ana.asks()
+      const ref = await formOpen(first)
+      expect(await ana.joins()).toMatchObject({ status: 'refused', code: 'already_supporting' })
+      await formTimeOver(first)
+      await checkPayment(env(), target(first), deps())
+      expect(await stored(first)).toMatchObject({ state: 'cancelling' })
+
+      const second = await ana.asks()
+      expect(second).not.toBe(first)
+      expect(await settle(first)).toEqual({ kind: 'at', state: 'released' })
+      await letGo(first, ref)
+      expect(await stored(first)).toMatchObject({ reason: 'card_not_completed' })
+      await holdStands(second)
+      // One guest, one place: they are counted once, whatever they paid with.
+      const [row] = await query<{ supporters: number }>(
+        'select supporters from restro.song_requests where id = $1',
+        [requestId],
+      )
+      expect(row?.supporters).toBe(2)
+    })
+
+    it('never takes it when the song is played, and takes the second ask’s money', async () => {
+      const { requestId, paymentId: borisId } = await waitingSong('Asked again, then played')
+      const ana = guestAt(requestId)
+      const first = await ana.asks()
+      const ref = await holdStands(first)
+      await ana.takesBack()
+      const second = await ana.asks()
+      await holdStands(second)
+      await markedPlayed(requestId)
+
+      for (const id of [first, second, borisId]) await settle(id)
+      await letGo(first, ref)
+      expect(await stored(second)).toMatchObject({ state: 'captured' })
+      expect(await stored(borisId)).toMatchObject({ state: 'captured' })
+    })
+
+    it('writes down no capture of it, and tells Restro’s team where the provider shows one', async () => {
+      const { requestId } = await waitingSong('Asked again, taken elsewhere')
+      const ana = guestAt(requestId)
+      const first = await ana.asks()
+      const ref = await holdStands(first)
+      await ana.takesBack()
+      await ana.asks()
+      await provider.capture({
+        accountRef: providerRef(accountRef),
+        paymentRef: ref,
+        amountMinor: PRICE_MINOR,
+        idempotencyKey: `dashboard:${first}`,
+      })
+      await checkPayment(env(), target(first), deps())
+      expect(await stored(first)).toMatchObject({ state: 'held', captured_minor: null })
+      expect(await alertsOf(first)).toEqual([
+        expect.objectContaining({ kind: 'payment_stuck', audience: 'restro' }),
+      ])
+    })
+
+    it.each(['form open', 'held'])(
+      'is taken on by the recovery when its own job was lost (%s)',
+      async (at) => {
+        const { requestId } = await waitingSong(`Asked again, job lost, ${at}`)
+        const ana = guestAt(requestId)
+        const first = await ana.asks()
+        const ref = at === 'held' ? await holdStands(first) : await formOpen(first)
+        await ana.takesBack()
+        await ana.asks()
+        await untouchedFor(first, 2)
+        sent.length = 0
+        await recoverPayments({ pool, log, now: () => new Date(), queue }, deps())
+        const queued = sent
+          .filter((job) => (job.data as { paymentId?: string }).paymentId === first)
+          .map((job) => job.name)
+        expect(queued).toEqual([at === 'held' ? 'payment-prepare' : 'payment-check'])
+        if (at !== 'held') await checkPayment(env(), target(first), deps())
+        await settle(first)
+        await letGo(first, ref)
+      },
+    )
+  })
+
+  // A bank's approval for another amount or in another currency is no hold of ours, but it freezes
+  // money all the same (#1213, #1233): when the form's time is over it is cancelled like any other.
+  it.each([
+    ['amount', { amountMinor: PRICE_MINOR + 100, heldMinor: PRICE_MINOR + 100 }],
+    ['currency', { currency: 'USD' }],
+  ])(
+    'cancels a hold with the wrong %s at the provider before it is written released',
+    async (_what, wrong) => {
+      const { requestId, paymentId, ref } = await atTheForm(`Wrong hold, ${_what}`)
+      engine.guest.pay(ref)
+      const reading = await atProvider(ref)
+      const misread: PaymentJobDeps = {
+        ...deps(),
+        providers: new Map<string, PaymentProvider>([
+          [
+            SIM_PAY_KIND,
+            {
+              ...provider,
+              readPayment: async () => ({
+                complete: true,
+                value: { ...reading, ...wrong } as typeof reading,
+              }),
+            },
+          ],
+        ]),
+      }
+      // While the form has time it is no hold of this request's, and nothing is written down.
+      expect(await checkPayment(env(), target(paymentId), misread)).toEqual({
+        kind: 'at',
+        state: 'awaiting_guest',
+      })
+      await formTimeOver(paymentId)
+      expect(await checkPayment(env(), target(paymentId), misread)).toEqual({
+        kind: 'at',
+        state: 'cancelling',
+      })
+      expect(await atProvider(ref)).toMatchObject({ status: 'held' })
+      expect((await moneyLog(paymentId)).map((entry) => entry.to_state)).not.toContain('held')
+      await cancelledAndClosed(requestId, paymentId, ref)
+    },
+  )
+
+  // --- A cancel that never succeeds (#1233) -----------------------------------------------------
+
+  describe('a cancel the provider goes on refusing (#1233)', () => {
+    const recover = async () =>
+      await recoverPayments({ pool, log, now: () => new Date(), queue }, deps())
+    const refusedAgain = async (paymentId: string) => {
+      engine.fault('release', { kind: 'refuse' })
+      await preparePayment(env(), target(paymentId), deps())
+    }
+
+    it('tells Restro’s team once when a card form’s payment stays open, and goes on trying', async () => {
+      const { requestId, paymentId, ref } = await atTheForm('Cancel never lands')
+      await formTimeOver(paymentId)
+      await checkPayment(env(), target(paymentId), deps())
+      await refusedAgain(paymentId)
+      await untouchedFor(paymentId, 9)
+      await recover()
+      expect(await alertsOf(paymentId)).toEqual([])
+
+      await untouchedFor(paymentId, 11)
+      expect((await recover()).stuck).toBeGreaterThanOrEqual(1)
+      const raised = await alertsOf(paymentId)
+      expect(raised).toEqual([
+        expect.objectContaining({ kind: 'payment_stuck', audience: 'restro', done_at: null }),
+      ])
+      // Codes and our own ids only (D189 point 8): no amount, nothing of the guest.
+      expect(raised[0]?.details).toEqual({
+        paymentId,
+        songRequestId: requestId,
+        state: 'cancelling',
+        code: 'not_released',
+      })
+
+      // Once per payment, a closed alert included, while the recovery goes on asking.
+      expect(await preparedBy()).toContainEqual({ paymentId, after: RELEASE_READ_BACK_SECONDS })
+      await query(
+        `update restro.alerts set done_at = now(), done_by = 'system' where subject_id = $1`,
+        [paymentId],
+      )
+      await refusedAgain(paymentId)
+      await untouchedFor(paymentId, 30)
+      await recover()
+      expect(await alertsOf(paymentId)).toHaveLength(1)
+
+      expect(await preparePayment(env(), target(paymentId), deps())).toEqual({
+        kind: 'at',
+        state: 'released',
+      })
+      expect(await atProvider(ref)).toMatchObject({ status: 'released' })
+    })
+
+    it('tells them of a standing hold too, counted from when it was to be let go', async () => {
+      const { requestId, paymentId } = await held('Release never lands')
+      await untouchedFor(paymentId, 60)
+      await apply({
+        type: 'songs.mark_not_played',
+        songRequestId: requestId,
+        reason: 'not_my_set',
+      } as unknown as ServiceCommand)
+      await refusedAgain(paymentId)
+      // An hour old, but only just to be let go.
+      await recover()
+      expect(await alertsOf(paymentId)).toEqual([])
+
+      await query(
+        `update restro.song_requests set settled_at = now() - interval '11 minutes' where id = $1`,
+        [requestId],
+      )
+      await untouchedFor(paymentId, 60)
+      await recover()
+      await recover()
+      expect(await alertsOf(paymentId)).toEqual([
+        expect.objectContaining({
+          kind: 'payment_stuck',
+          audience: 'restro',
+          details: { paymentId, songRequestId: requestId, state: 'held', code: 'not_released' },
+        }),
+      ])
+      expect(await preparePayment(env(), target(paymentId), deps())).toEqual({
+        kind: 'at',
+        state: 'released',
+      })
+    })
+
+    it('says nothing of a hold that waits for the DJ, however long', async () => {
+      const { requestId, paymentId } = await held('Waits for hours')
+      await untouchedFor(paymentId, 60)
+      await recover()
+      expect(await alertsOf(paymentId)).toEqual([])
+      await apply({
+        type: 'songs.mark_not_played',
+        songRequestId: requestId,
+        reason: 'not_my_set',
+      } as unknown as ServiceCommand)
+      await preparePayment(env(), target(paymentId), deps())
+    })
+  })
+
+  // --- The end of the DJ's undo minute (#1241) --------------------------------------------------
+
+  describe('the money and the undo at the end of the minute (#1241)', () => {
+    /** Puts the mark this long ago, on the database's own clock. */
+    const markedAgo = (requestId: string, ms: number) =>
+      query(
+        `update restro.song_requests
+            set marked_at = clock_timestamp() - make_interval(secs => $2::float8 / 1000)
+          where id = $1`,
+        [requestId, ms],
+      )
+    const mark = (requestId: string) =>
+      apply({ type: 'songs.mark_played', songRequestId: requestId } as ServiceCommand)
+    const undo = async (requestId: string) =>
+      (
+        await applyService(
+          pool,
+          { type: 'songs.undo_mark', songRequestId: requestId } as ServiceCommand,
+          staff(),
+        )
+      ).result
+    /** Holds the night's row, as another command of the night would, until `release`. */
+    async function nightHeld() {
+      const client = new pg.Client(db.ownerUrl)
+      await client.connect()
+      await client.query('begin')
+      await client.query('select 1 from restro.song_nights where venue_id = $1 for update', [
+        venueId,
+      ])
+      let open = true
+      return async () => {
+        if (!open) return
+        open = false
+        await client.query('commit')
+        await client.end()
+      }
+    }
+    async function untilBlocked() {
+      const deadline = Date.now() + 10_000
+      for (;;) {
+        const [row] = await query<{ n: number }>(
+          `select count(*)::int as n from pg_stat_activity
+            where datname = current_database() and wait_event_type = 'Lock'`,
+        )
+        if ((row?.n ?? 0) > 0) return
+        if (Date.now() > deadline) throw new Error('nothing waited for the night')
+        await new Promise((resolve) => setTimeout(resolve, 10))
+      }
+    }
+
+    it('takes nothing while an undo tapped inside the minute waits for the night', async () => {
+      const { requestId, paymentId, ref } = await held('Undone at the last instant')
+      await mark(requestId)
+      const release = await nightHeld()
+      try {
+        const undoing = undo(requestId)
+        undoing.catch(() => undefined)
+        await untilBlocked()
+        // The minute ends between the undo's beginning and the worker's look.
+        await query(
+          `update restro.song_requests
+              set marked_at = (select min(xact_start) from pg_stat_activity
+                                where datname = current_database() and wait_event_type = 'Lock')
+                              - interval '59.95 seconds'
+            where id = $1`,
+          [requestId],
+        )
+        await new Promise((resolve) => setTimeout(resolve, 60))
+        const taking = preparePayment(env(), target(paymentId), deps()).catch(() => null)
+        await new Promise((resolve) => setTimeout(resolve, 500))
+        await release()
+        expect(await undoing).toMatchObject({ status: 'accepted' })
+        await taking
+      } finally {
+        await release()
+      }
+      expect(await atProvider(ref)).toMatchObject({ status: 'held', capturedMinor: 0 })
+      expect(await stored(paymentId)).toMatchObject({ state: 'held', captured_minor: null })
+      expect((await steps(paymentId)).filter((step) => step.startsWith('capture'))).toEqual([])
+      expect(await alertsOf(paymentId)).toEqual([])
+    })
+
+    it('goes by the database’s clock: a worker clock that runs ahead takes nothing', async () => {
+      const { requestId, paymentId, ref } = await held('Worker clock ahead')
+      await mark(requestId)
+      const ahead = env(() => new Date(Date.now() + 5 * 60_000))
+      expect(await preparePayment(ahead, target(paymentId), deps())).toEqual({
+        kind: 'at',
+        state: 'held',
+      })
+      expect(await atProvider(ref)).toMatchObject({ status: 'held', capturedMinor: 0 })
+      expect(await undo(requestId)).toMatchObject({ status: 'accepted' })
+    })
+
+    it('takes the money some seconds after the minute, and not before', async () => {
+      const { requestId, paymentId, ref } = await held('Taken a little later')
+      await mark(requestId)
+      await markedAgo(requestId, UNDO_MS + 2_000)
+      sent.length = 0
+      expect(await preparePayment(env(), target(paymentId), deps())).toEqual({
+        kind: 'at',
+        state: 'held',
+      })
+      expect(await atProvider(ref)).toMatchObject({ status: 'held' })
+      // Looked at again for the moment it may be taken, not left to the recovery.
+      const [next] = sent.filter((job) => job.name === 'payment-prepare')
+      expect(Number(next?.options.startAfter)).toBeGreaterThan(0)
+      expect(Number(next?.options.startAfter)).toBeLessThanOrEqual(10)
+
+      await markedAgo(requestId, SONG_TAKE_AFTER_MS)
+      expect(await preparePayment(env(), target(paymentId), deps())).toEqual({
+        kind: 'at',
+        state: 'captured',
+      })
+      expect(await atProvider(ref)).toMatchObject({
+        status: 'captured',
+        capturedMinor: PRICE_MINOR,
+      })
+    })
+
+    // The last look is taken under the night's lock, so an undo that has the night is always seen.
+    it('asks the provider for nothing while another command has the night', async () => {
+      const { requestId, paymentId, ref } = await held('Night held at the end')
+      await mark(requestId)
+      await markedAgo(requestId, SONG_TAKE_AFTER_MS + 1_000)
+      const release = await nightHeld()
+      try {
+        await expect(preparePayment(env(), target(paymentId), deps())).rejects.toThrow()
+      } finally {
+        await release()
+      }
+      expect(await atProvider(ref)).toMatchObject({ status: 'held' })
+      expect((await steps(paymentId)).filter((step) => step.startsWith('capture'))).toEqual([])
+      expect(await preparePayment(env(), target(paymentId), deps())).toEqual({
+        kind: 'at',
+        state: 'captured',
+      })
+    })
+
+    it('is taken on by the recovery only once the money may be taken', async () => {
+      const { requestId, paymentId } = await held('Recovered at the end')
+      await mark(requestId)
+      await untouchedFor(paymentId, 2)
+      await markedAgo(requestId, UNDO_MS + 2_000)
+      expect((await preparedBy()).map((job) => job.paymentId)).not.toContain(paymentId)
+      await markedAgo(requestId, SONG_TAKE_AFTER_MS)
+      expect(await preparedBy()).toContainEqual({ paymentId, after: 0 })
+      await preparePayment(env(), target(paymentId), deps())
     })
   })
 
