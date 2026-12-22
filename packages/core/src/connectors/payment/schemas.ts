@@ -103,12 +103,41 @@ export const PAYMENT_REFUSAL_CODES = [
 ] as const
 export type PaymentRefusalCode = (typeof PAYMENT_REFUSAL_CODES)[number]
 
+/**
+ * A short lower-case token of the provider's (an error type or code). It cannot hold a space, an
+ * address or a digit-led value, and never starts like a key or a secret.
+ */
+export const RefusalTokenSchema = z
+  .string()
+  .regex(/^[a-z][a-z0-9_]{0,63}$/)
+  .refine((token) => !/^(?:sk|rk|pk|whsec|pi|seti)_|_secret_/.test(token))
+
+/** An error type: a token, or a client library's class name in plain letters. */
+export const RefusalTypeSchema = z.union([RefusalTokenSchema, z.string().regex(/^[A-Za-z]{1,64}$/)])
+
+/** The provider's id of one request: a prefix, then letters and digits only. */
+export const RefusalRequestIdSchema = z.string().regex(/^req_[A-Za-z0-9]{1,64}$/)
+
+/**
+ * What the provider said about a refusal, in shapes that cannot carry free text: for the worker's
+ * log only. Each part is null when the provider gave none or one outside its shape.
+ */
+export const PaymentRefusalTraceSchema = z.strictObject({
+  type: RefusalTypeSchema.nullable(),
+  status: z.number().int().min(100).max(599).nullable(),
+  code: RefusalTokenSchema.nullable(),
+  requestId: RefusalRequestIdSchema.nullable(),
+})
+export type PaymentRefusalTrace = z.output<typeof PaymentRefusalTraceSchema>
+
 /** A definite "no", with its reach. */
 export const PaymentRefusalSchema = z.strictObject({
   code: z.enum(PAYMENT_REFUSAL_CODES),
   scope: z.enum(PAYMENT_REFUSAL_SCOPES),
   /** The provider's own words, for the Restro team's Log only: never shown to a guest. */
   detail: z.string().max(500).nullable(),
+  /** The provider's answer in safe shapes, for the worker's log only; absent on a refusal Restro makes itself. */
+  trace: PaymentRefusalTraceSchema.optional(),
 })
 export type PaymentRefusal = z.output<typeof PaymentRefusalSchema>
 

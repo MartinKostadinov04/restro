@@ -41,6 +41,7 @@ import { type DbPool, payments, reservations, venues, withTenant } from '@restro
 import { and, eq } from 'drizzle-orm'
 
 import type { Logger } from '../logger'
+import { refusalFields } from '../payments/refusal-log'
 import { type PrepaymentReceiptKit, prepaymentReceiptStep } from './prepayment-receipt'
 
 /** How many steps one prepare run takes at most (a hold, a check's hand-over, a capture). */
@@ -221,6 +222,10 @@ async function hold(kit: PrepaymentKit, { payment }: Read): Promise<void> {
     return
   }
   if (outcome.kind === 'refused') {
+    kit.log.warn(
+      { paymentId: payment.id, ...refusalFields(outcome.refusal) },
+      'the provider refused to make a prepayment hold',
+    )
     await step('refused', outcome.refusal.code)
     await settle(holdRefusalReason(outcome.refusal.code))
     return
@@ -340,7 +345,7 @@ async function release(kit: PrepaymentKit, { payment }: Read): Promise<void> {
     await step('refused', outcome.refusal.code)
     if (reading.complete && (await ended(reading.value))) return
     kit.log.error(
-      { paymentId: payment.id, code: outcome.refusal.code },
+      { paymentId: payment.id, ...refusalFields(outcome.refusal) },
       'the provider refused to release a prepayment Restro let go',
     )
     return
@@ -388,6 +393,12 @@ async function capture(kit: PrepaymentKit, { payment, reservation }: Read): Prom
   // Refused or unanswered: the provider is read before anything is settled, since an earlier call
   // of ours may have landed, its answer lost.
   const refusal = outcome.kind === 'refused' ? outcome.refusal.code : null
+  if (outcome.kind === 'refused' && refusal !== 'already_captured') {
+    kit.log.warn(
+      { paymentId: payment.id, ...refusalFields(outcome.refusal) },
+      'the provider answered a prepayment’s capture with a refusal; the payment is read back next',
+    )
+  }
   const reading = await provider.readPayment(accountRef, paymentRef)
   const landed = reading.complete && reading.value.status === 'captured'
   const gone = reading.complete && isOver(reading.value)

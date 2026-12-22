@@ -200,7 +200,15 @@ So Restro never relies on it (#503, Martin 11-28).
 3. Dashboard → **API keys** → the refund key's overflow menu (⋯) → **Manage access policy** →
    pick the policy → **Save**. Only the refund key gets it.
 4. Mark a paid line "Not served" on staging and check the refund is sent. If it fails, check the
-   address in the policy against the worker's outbound address.
+   address in the policy against the worker's outbound address, and read the worker's log (#1197):
+   - "the provider offers no line refund here": the worker has no `STRIPE_REFUND_KEY`.
+   - "the provider refused a refund" with `trace.status` 401: Stripe does not accept the key itself
+     (mistyped, cut short, expired or rotated).
+   - The same line with 403: read `trace.code`. `more_permissions_required` is a key without
+     "Charges and Refunds" Write in its Connect column; `account_invalid` is a key with no access to
+     the venue's account, for example one from another sandbox.
+   - For Stripe's own words, which the log leaves out on purpose, look `trace.requestId` up in
+     Workbench → **Logs** of the Stripe account the key belongs to.
 
 **Production.** The same steps on the live refund key with production's worker address, once
 production's host is chosen (D172); give production its own policy. Production's platform key

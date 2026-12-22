@@ -14,7 +14,15 @@
 //     parameter related to the error")
 //   https://docs.stripe.com/api/idempotent_requests.md (a key reused with other parameters)
 
-import type { PaymentRefusal, PaymentRefusalCode, PaymentWriteOutcome } from '@restro/core'
+import {
+  type PaymentRefusal,
+  type PaymentRefusalCode,
+  type PaymentRefusalTrace,
+  type PaymentWriteOutcome,
+  RefusalRequestIdSchema,
+  RefusalTokenSchema,
+  RefusalTypeSchema,
+} from '@restro/core'
 
 import { PaymentIntentSchema, type StripePaymentIntent } from './api'
 import { withoutSecrets } from './config'
@@ -26,6 +34,8 @@ export interface StripeErrorLike {
   /** Stripe's own error type (`idempotency_error`, `invalid_request_error`, ...). */
   readonly rawType?: string
   readonly statusCode?: number
+  /** Stripe's id of the request (`req_...`); the same id is in `headers['request-id']`. */
+  readonly requestId?: string
   readonly code?: string
   /** The request parameter a parameter-specific error is about. */
   readonly param?: string
@@ -62,9 +72,41 @@ export function detailOf(error: unknown): string {
   return withoutSecrets(parts.join(' ')).slice(0, 500)
 }
 
+/**
+ * What Stripe said, kept only where each part has a strict shape (a token, a status, a request
+ * id), else null: no message, so nothing a guest typed. For the worker's log.
+ */
+export function traceOf(error: unknown): PaymentRefusalTrace {
+  const e = asError(error)
+  const token = (value: unknown) => {
+    const parsed = RefusalTokenSchema.safeParse(value)
+    return parsed.success ? parsed.data : null
+  }
+  const requestId = RefusalRequestIdSchema.safeParse(e.requestId ?? e.headers?.['request-id'])
+  // Stripe's own type first; stripe-node's class name (`StripePermissionError`) only as a fallback.
+  const type = RefusalTokenSchema.safeParse(e.rawType)
+  const className = RefusalTypeSchema.safeParse(e.type)
+  const { statusCode } = e
+  return {
+    type: type.success ? type.data : className.success ? className.data : null,
+    status:
+      typeof statusCode === 'number' &&
+      Number.isInteger(statusCode) &&
+      statusCode >= 100 &&
+      statusCode <= 599
+        ? statusCode
+        : null,
+    code: token(e.code),
+    requestId: requestId.success ? requestId.data : null,
+  }
+}
+
 function refused(code: PaymentRefusalCode, error: unknown): Classified {
   const scope = code === 'access_lost' || code === 'account_restricted' ? 'account' : 'payment'
-  return { kind: 'refused', refusal: { code, scope, detail: detailOf(error) } }
+  return {
+    kind: 'refused',
+    refusal: { code, scope, detail: detailOf(error), trace: traceOf(error) },
+  }
 }
 
 /** True when the failure says nothing final: the call may or may not have landed. */

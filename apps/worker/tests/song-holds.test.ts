@@ -83,6 +83,8 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
   let accountRef: string
   let night: string
   let log: Awaited<ReturnType<typeof createLogger>>
+  /** Every line the worker logged, as written. */
+  const logged: string[] = []
   const songIds: string[] = []
   const sent: { name: string; data: object; options: Record<string, unknown> }[] = []
   const queue: JobQueue = {
@@ -281,7 +283,11 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
       'insert into restro.auth_member (id, organization_id, user_id, role) values ($1, $2, $3, $4)',
       [`mb-${ownerId}`, tenantId, ownerId, 'owner'],
     )
-    log = await createLogger({ level: 'debug', pretty: false, destination: { write: () => {} } })
+    log = await createLogger({
+      level: 'debug',
+      pretty: false,
+      destination: { write: (line: string) => void logged.push(line) },
+    })
     const venue = await provisionVenue(pool, tenantId, {
       name: 'Клуб Нощ',
       slug: testSlug('songs'),
@@ -635,6 +641,12 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
               scope:
                 code === 'access_lost' || code === 'account_restricted' ? 'account' : 'payment',
               detail: PROVIDER_WORDS,
+              trace: {
+                type: 'invalid_request_error',
+                status: 400,
+                code: null,
+                requestId: 'req_Refused1',
+              },
             },
           }),
         },
@@ -712,6 +724,19 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
     expect(written).not.toContain('guest.left.this')
     expect(written).not.toContain(PROVIDER_WORDS)
     expect(written).not.toContain('Invalid email address')
+
+    // The worker's log says what the provider answered, in its safe shapes, and none of its words.
+    const output = logged.join('')
+    const line = logged
+      .map((entry) => JSON.parse(entry) as Record<string, unknown>)
+      .find((entry) => entry.paymentId === paymentId && entry.trace !== undefined)
+    expect(line).toMatchObject({
+      code: 'request_invalid',
+      scope: 'payment',
+      trace: { type: 'invalid_request_error', status: 400, requestId: 'req_Refused1' },
+    })
+    expect(output).not.toContain('guest.left.this')
+    expect(output).not.toContain('Invalid email address')
 
     // A second refusal the same night is the same signal: one open alert per venue per service day.
     const again = await asked('Email refused again', { receiptEmail: REFUSED_ADDRESS })

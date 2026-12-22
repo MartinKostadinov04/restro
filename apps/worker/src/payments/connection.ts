@@ -24,6 +24,7 @@ import { type DbPool, paymentAccounts, withTenant } from '@restro/db'
 import { eq } from 'drizzle-orm'
 
 import type { Logger } from '../logger'
+import { refusalFields } from './refusal-log'
 
 /** What the connection steps need of a provider. */
 export type ConnectionProvider = Pick<
@@ -133,7 +134,7 @@ export async function startAccountConnection(
   }
   if (outcome.kind === 'refused') {
     env.log.warn(
-      { venueId: context.venueId, code: outcome.refusal.code, scope: outcome.refusal.scope },
+      { venueId: context.venueId, ...refusalFields(outcome.refusal) },
       'the provider refused a connection start',
     )
     return { kind: 'failed', failure: 'provider_refused' }
@@ -275,7 +276,11 @@ async function registerDomain(
       // Wallets stay off for this venue until the `wallet-domain` job (or a later reading) tries
       // again; paying itself works.
       env.log.warn(
-        { venueId: target.venueId, outcome: outcome.kind },
+        {
+          venueId: target.venueId,
+          outcome: outcome.kind,
+          ...(outcome.kind === 'refused' ? refusalFields(outcome.refusal) : {}),
+        },
         'the guest domain was not registered for wallets',
       )
       return 'failed'
