@@ -1,0 +1,366 @@
+<!doctype html>
+<html lang="bg">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sketch: fill in from a file</title>
+<style>
+/* THROWAWAY SKETCH. Question: is it clear, with a real item beside it, what Restro matched, how to
+   move what is wrong, and which items will be filled in? Made-up menu; nothing is saved anywhere.
+   Colours are the admin's own (apps/web/app/globals.css). */
+:root{
+  --bg:oklch(1 0 0);--fg:oklch(.141 .005 285.823);--card:oklch(1 0 0);
+  --primary:oklch(.21 .006 285.885);--primary-fg:oklch(.985 0 0);
+  --muted:oklch(.967 .001 286.375);--muted-fg:oklch(.5 .016 285.938);
+  --border:oklch(.92 .004 286.32);--ctl:oklch(.6 .01 286);
+  --info:oklch(.46 .15 255);--success:oklch(.45 .12 155);--warning:oklch(.5 .12 70);
+}
+@media (prefers-color-scheme:dark){:root{
+  --bg:oklch(.141 .005 285.823);--fg:oklch(.985 0 0);--card:oklch(.21 .006 285.885);
+  --primary:oklch(.92 .004 286.32);--primary-fg:oklch(.21 .006 285.885);
+  --muted:oklch(.274 .006 286.033);--muted-fg:oklch(.705 .015 286.067);
+  --border:oklch(1 0 0 / 12%);--ctl:oklch(.58 .01 286);
+  --info:oklch(.78 .12 255);--success:oklch(.78 .14 155);--warning:oklch(.82 .13 80);
+}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.45 Inter,ui-sans-serif,system-ui,"Segoe UI",sans-serif}
+button,select,input{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--info);outline-offset:2px}
+.note{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:8px 20px;background:var(--muted);color:var(--muted-fg);font-size:13px}
+.note button{border:0;background:none;text-decoration:underline;padding:8px 4px;white-space:nowrap}
+main{max-width:1120px;margin:0 auto;padding:24px 20px 120px}
+h1{font-size:24px;line-height:1.25;margin:0;letter-spacing:-.01em;text-wrap:balance}
+h2{font-size:17px;margin:0}
+p{margin:0;max-width:65ch}
+.mut{color:var(--muted-fg)}
+.small{font-size:13px}
+.steps{display:flex;gap:8px;list-style:none;padding:0;margin:20px 0 24px;flex-wrap:wrap}
+.steps button{min-height:44px;padding:0 14px;border:1px solid var(--border);border-radius:8px;background:var(--card);color:var(--muted-fg)}
+.steps button[aria-current]{border-color:var(--fg);color:var(--fg);font-weight:600}
+.steps button:disabled{cursor:default;opacity:.55}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:32px;align-items:start}
+.side{position:sticky;top:16px}
+section{margin-bottom:32px}
+.head{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin-bottom:4px}
+.list{list-style:none;margin:12px 0 0;padding:0;border:1px solid var(--border);border-radius:8px;background:var(--card)}
+.list>li{display:grid;grid-template-columns:minmax(0,1fr) 20px minmax(0,240px);gap:12px;align-items:center;padding:12px;border-top:1px solid var(--border)}
+.list>li:first-child{border-top:0}
+.from{display:flex;gap:12px;align-items:center;min-width:0}
+.from>div{min-width:0}
+.from b,.from span{display:block;overflow-wrap:anywhere}
+.thumb{width:52px;height:52px;border-radius:6px;flex:none;object-fit:cover;display:block}
+select{width:100%;min-height:44px;border:1px solid var(--ctl);border-radius:8px;background:var(--card);padding:0 10px}
+.tag{font-size:12.5px;margin-top:4px;color:var(--muted-fg)}
+.tag.ask{color:var(--warning);font-weight:600}
+.tag.you{color:var(--success)}
+.btn{min-height:44px;padding:0 16px;border-radius:8px;border:1px solid var(--border);background:var(--card);font-weight:500}
+.btn.main{background:var(--primary);color:var(--primary-fg);border-color:var(--primary)}
+.btn:disabled{opacity:.5;cursor:default}
+.drop{border:1.5px dashed var(--ctl);border-radius:10px;padding:40px 20px;text-align:center;display:grid;gap:12px;justify-items:center}
+.phone{border:1px solid var(--border);border-radius:16px;overflow:hidden;background:var(--card)}
+.phone .img{width:100%;aspect-ratio:4/3;display:block;object-fit:cover}
+.phone .noimg{aspect-ratio:4/3;display:grid;place-items:center;background:var(--muted);color:var(--muted-fg);font-size:13px}
+.phone .txt{padding:14px 16px 18px}
+.phone .top{display:flex;justify-content:space-between;gap:12px;font-weight:600;font-size:17px}
+.new{box-shadow:inset 3px 0 0 var(--info);padding-left:9px}
+.pick{display:flex;gap:8px;margin:10px 0}
+.pick .btn{padding:0 14px}
+.lang{display:flex;gap:4px;margin-top:10px}
+.lang button{min-height:44px;min-width:52px;border:1px solid var(--border);border-radius:8px;background:var(--card);color:var(--muted-fg)}
+.lang button[aria-pressed=true]{color:var(--fg);border-color:var(--fg);font-weight:600}
+.key{display:flex;gap:8px;align-items:center;margin-top:10px}
+.key i{width:3px;height:16px;background:var(--info)}
+.items>li{grid-template-columns:24px 52px minmax(0,1fr);align-items:start}
+.items input{width:20px;height:20px;margin:16px 0 0}
+.items label{display:block;cursor:pointer;min-height:44px}
+.swap{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 10px;margin-top:6px;font-size:13.5px}
+.swap dt{color:var(--muted-fg)}.swap dd{margin:0;overflow-wrap:anywhere}
+.bar{position:fixed;inset:auto 0 0 0;border-top:1px solid var(--border);background:var(--card)}
+.bar>div{max-width:1120px;margin:0 auto;padding:12px 20px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.bar .grow{flex:1 1 180px}
+.toast{position:fixed;left:50%;bottom:88px;transform:translateX(-50%);background:var(--primary);color:var(--primary-fg);padding:10px 16px;border-radius:8px;max-width:90vw}
+.done{border:1px solid var(--border);border-radius:10px;padding:24px;display:grid;gap:14px;justify-items:start;background:var(--card)}
+progress{width:100%;height:8px;accent-color:var(--info)}
+@media (max-width:860px){
+  .grid{grid-template-columns:minmax(0,1fr);gap:24px}
+  .side{position:static;order:-1}
+  .phone{display:grid;grid-template-columns:112px minmax(0,1fr)}
+  .phone .img,.phone .noimg{aspect-ratio:auto;height:100%;min-height:112px;text-align:center}
+}
+@media (max-width:560px){
+  .list:not(.items)>li{grid-template-columns:minmax(0,1fr)}
+  .arrow{display:none}
+}
+</style>
+</head>
+<body>
+<div class="note"><span id="note"></span><button type="button" id="lang"></button></div>
+<main id="app"></main>
+<div class="bar" id="bar"></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<script>
+let lang = 'bg'
+const L = (bg, en) => (lang === 'bg' ? bg : en)
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
+
+// Made-up pictures: a coloured card with a simple shape.
+const shapes = {
+  tall: '<path d="M38 22h24l-3 56H41z" fill="#fff" fill-opacity=".85"/><path d="M39.500 42h21l-2 34H41.500z" fill="C"/>',
+  low: '<path d="M30 44h40l-4 32H34z" fill="#fff" fill-opacity=".85"/><path d="M32 56h36l-3 18H35z" fill="C"/>',
+  cup: '<path d="M32 44h32v18a12 12 0 0 1-12 12h-8a12 12 0 0 1-12-12z" fill="#fff"/><path d="M64 48h6a7 7 0 0 1 0 14h-6" fill="none" stroke="#fff" stroke-width="4"/><ellipse cx="48" cy="46" rx="14" ry="3" fill="C"/>',
+  bun: '<path d="M26 50a24 18 0 0 1 48 0z" fill="#d99a4e"/><rect x="24" y="52" width="52" height="6" rx="3" fill="#7fae45"/><rect x="26" y="59" width="48" height="8" rx="4" fill="C"/><rect x="26" y="68" width="48" height="8" rx="4" fill="#d99a4e"/>',
+}
+const pic = (shape, bg, c) =>
+  'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="${bg}"/>${shapes[shape].replaceAll('C"', c + '"')}</svg>`)
+
+const items = [
+  { id: 'mojito', bg: 'Мохито', en: 'Mojito', price: '12,00 €' },
+  { id: 'negroni', bg: 'Негрони', en: 'Negroni', price: '13,00 €', now: { dbg: 'Горчив коктейл с джин.' } },
+  { id: 'old', bg: 'Олд фешън', en: 'Old Fashioned', price: '14,00 €' },
+  { id: 'gin', bg: 'Джин тоник', en: 'Gin and tonic', price: '11,00 €' },
+  { id: 'lemon', bg: 'Домашна лимонада', en: 'Homemade lemonade', price: '6,00 €' },
+  { id: 'esp', bg: 'Еспресо', en: 'Espresso', price: '3,00 €', now: { por: '30 ml' } },
+  { id: 'burger', bg: 'Бургер с телешко', en: 'Beef burger', price: '15,00 €' },
+  { id: 'fries', bg: 'Пържени картофи', en: 'French fries', price: '6,00 €' },
+]
+const cols = ['Напитка', 'Описание', 'Описание 2', 'Колич.', 'Бележка']
+const rows = [
+  ['Мохито', 'Бял ром, лайм, мента и сода.', 'White rum, lime, mint and soda.', '300 ml', 'повече лед'],
+  ['Негрони', 'Джин, червен вермут и битер, с портокалова кора.', 'Gin, red vermouth and bitters, with orange peel.', '90 ml', ''],
+  ['Old Fashioned', 'Бърбън, захар и ангостура.', 'Bourbon, sugar and Angostura.', '80 ml', 'голям лед'],
+  ['Джин тоник', 'Джин, тоник и краставица.', 'Gin, tonic and cucumber.', '300 ml', ''],
+  ['Лимонада', 'Прясно изцеден лимон, мед и мента.', 'Freshly squeezed lemon, honey and mint.', '400 ml', ''],
+  ['Еспресо', 'Смес от три вида арабика.', 'A blend of three arabicas.', '30 ml', ''],
+  ['Бургер', 'Телешко 180 г, чедър и сос на скара.', 'Beef 180 g, cheddar and grill sauce.', '350 g', 'питай за алергии'],
+]
+const pics = [
+  { f: 'mojito.jpg', src: pic('tall', '#1f5b45', '#9fd08a') },
+  { f: 'negroni.jpg', src: pic('low', '#4a1d1a', '#d8492c') },
+  { f: 'gin.jpg', src: pic('low', '#5a3a1c', '#c97f2b') },
+  { f: 'IMG_2041.jpg', src: pic('tall', '#254a63', '#cfe6ee') },
+  { f: 'limonada.png', src: pic('tall', '#8a6d12', '#f3d94e') },
+  { f: 'burger.jpg', src: pic('bun', '#33302c', '#6b3a22') },
+]
+const start = () => ({
+  step: 1,
+  col: ['name', 'dbg', '', 'por', ''],
+  colBy: ['r', 'r', 'ask', 'r', 'r'],
+  row: ['mojito', 'negroni', '', 'gin', 'lemon', 'esp', 'burger'],
+  rowBy: ['r', 'r', 'ask', 'r', 'r', 'r', 'r'],
+  // gin.jpg really shows the Old Fashioned: a suggestion that is wrong on purpose.
+  pic: ['mojito', 'negroni', 'gin', '', 'lemon', 'burger'],
+  picBy: ['r', 'r', 'r', 'ask', 'r', 'r'],
+  pick: {}, show: 'mojito', menuLang: 'bg', saving: null, saved: 0,
+})
+let s = start()
+
+const empty = (by) => (by === 'ask' ? L('Изберете…', 'Choose…') : L('Не се използва', 'Not used'))
+const FIELDS = (by) => [
+  ['', empty(by)],
+  ['name', L('Име (намира артикула)', 'Name (finds the item)')],
+  ['dbg', L('Описание, български', 'Description, Bulgarian')],
+  ['den', L('Описание, английски', 'Description, English')],
+  ['por', L('Порция', 'Portion')],
+]
+const KEYS = () => ({ dbg: L('Описание, български', 'Description, Bulgarian'), den: L('Описание, английски', 'Description, English'), por: L('Порция', 'Portion'), pic: L('Снимка', 'Picture') })
+const nameOf = (it) => (lang === 'bg' ? it.bg : it.en)
+
+/** What the file brings to an item, with the matches as they stand. */
+function brings(id) {
+  const out = {}
+  const r = s.row.indexOf(id)
+  if (r >= 0 && s.col.includes('name'))
+    s.col.forEach((field, c) => { if (field && field !== 'name' && rows[r][c]) out[field] = rows[r][c] })
+  const p = s.pic.indexOf(id)
+  if (p >= 0) out.pic = pics[p].src
+  return out
+}
+function changes(it) {
+  const now = it.now ?? {}
+  return Object.entries(brings(it.id)).filter(([k, v]) => now[k] !== v).map(([k, v]) => ({ k, now: now[k], after: v }))
+}
+const picked = (it) => {
+  const ch = changes(it)
+  return ch.length > 0 && (s.pick[it.id] ?? !ch.some((c) => c.now))
+}
+
+const options = (list, value) => list.map(([v, text]) => `<option value="${v}"${v === value ? ' selected' : ''}>${esc(text)}</option>`).join('')
+const itemOptions = (value, none) => options([['', none], ...items.map((it) => [it.id, nameOf(it)])], value)
+const tag = (by, value) =>
+  by === 'ask' && !value ? `<div class="tag ask">${L('Restro не е сигурен. Изберете.', 'Restro isn’t sure. Please choose.')}</div>`
+  : by === 'you' ? `<div class="tag you">${L('Избрано от вас', 'Chosen by you')}</div>`
+  : `<div class="tag">${value ? L('Предложено от Restro', 'Suggested by Restro') : L('Restro не я разпозна', 'Restro didn’t recognise it')}</div>`
+const waiting = (kind) => s[kind].filter((v, i) => !v && s[kind + 'By'][i] === 'ask').length
+const head = (title, kind) => {
+  const n = waiting(kind)
+  return `<div class="head"><h2>${title}</h2>${n ? `<span class="tag ask">${L(`Чака избор: ${n}`, `To choose: ${n}`)}</span>` : `<span class="tag you">${L('Готово', 'Done')}</span>`}</div>`
+}
+
+function matchStep() {
+  const li = (from, label, kind, i, opts) => `<li><div class="from">${from}</div><span class="arrow mut" aria-hidden="true">→</span><div><select aria-label="${esc(label)}" data-kind="${kind}" data-i="${i}">${opts}</select>${tag(s[kind + 'By'][i], s[kind][i])}</div></li>`
+  return `
+  <section>${head(L('Колоните във файла', 'The columns in the file'), 'col')}
+    <p class="mut">${L('Какво означава всяка колона.', 'What each column means.')}</p>
+    <ul class="list">${cols.map((c, i) => li(`<div><b>${esc(c)}</b><span class="mut small">${esc(rows[0][i])}</span></div>`, c, 'col', i, options(FIELDS(s.colBy[i]), s.col[i]))).join('')}</ul></section>
+  <section>${head(L('Снимките', 'The pictures'), 'pic')}
+    <p class="mut">${L('Ако изберете артикул, който вече има снимка от списъка, двете си сменят местата.', 'If you choose an item that already has one of these pictures, the two swap places.')}</p>
+    <ul class="list">${pics.map((p, i) => li(`<img class="thumb" alt="" src="${p.src}"><div><b>${esc(p.f)}</b></div>`, p.f, 'pic', i, itemOptions(s.pic[i], empty(s.picBy[i])))).join('')}</ul></section>
+  <section>${head(L('Редовете във файла', 'The rows in the file'), 'row')}
+    <p class="mut">${L('За кой артикул от менюто е всеки ред.', 'Which item on the menu each row is about.')}</p>
+    <ul class="list">${rows.map((r, i) => li(`<div><b>${esc(r[0])}</b><span class="mut small">${esc(r[1])}</span></div>`, r[0], 'row', i, itemOptions(s.row[i], empty(s.rowBy[i])))).join('')}</ul></section>`
+}
+
+function chooseStep() {
+  const can = items.filter((it) => changes(it).length)
+  const none = items.filter((it) => !changes(it).length)
+  const all = can.every(picked)
+  const names = KEYS()
+  const show = (k, v) => (k === 'pic' ? L('нова снимка', 'new picture') : esc(v))
+  return `<section><div class="head"><h2>${L('Кои артикули да се попълнят', 'Which items to fill in')}</h2>
+    <button type="button" class="btn" data-act="all">${all ? L('Махни всички', 'Clear all') : L('Избери всички', 'Choose all')}</button></div>
+    <p class="mut">${L('Артикул, в който нещо се заменя, не е избран, докато не го отбележите.', 'An item where something would be replaced isn’t chosen until you tick it.')}</p>
+    <ul class="list items">${can.map((it) => {
+      const ch = changes(it)
+      const p = ch.find((c) => c.k === 'pic')
+      return `<li><input type="checkbox" id="c-${it.id}" data-pick="${it.id}"${picked(it) ? ' checked' : ''}>
+        ${p ? `<img class="thumb" alt="" src="${p.after}">` : '<span class="thumb" style="background:var(--muted)"></span>'}
+        <div><label for="c-${it.id}"><b>${esc(nameOf(it))}</b><br><span class="mut small">${ch.filter((c) => !c.now).map((c) => names[c.k]).join(' · ')}</span></label>
+        ${ch.filter((c) => c.now).map((c) => `<div class="tag ask">${L('Заменя: ', 'Replaces: ')}${names[c.k]}</div><dl class="swap"><dt>${L('Сега', 'Now')}</dt><dd>${show(c.k, c.now)}</dd><dt>${L('След това', 'After')}</dt><dd>${show(c.k, c.after)}</dd></dl>`).join('')}
+        </div></li>`
+    }).join('')}</ul>
+    ${none.length ? `<p class="mut" style="margin-top:12px">${L('Без промяна, няма нищо за тях във файла: ', 'No change, the file has nothing for them: ')}${none.map((it) => esc(nameOf(it))).join(', ')}.</p>` : ''}</section>`
+}
+
+function example() {
+  const it = items.find((x) => x.id === s.show)
+  const got = brings(it.id)
+  const v = { ...(it.now ?? {}), ...got }
+  const isNew = (k) => (got[k] && got[k] !== it.now?.[k] ? ' new' : '')
+  const text = s.menuLang === 'bg' ? v.dbg : v.den
+  const textKey = s.menuLang === 'bg' ? 'dbg' : 'den'
+  return `<aside class="side" aria-label="${L('Пример', 'Example')}"><h2>${L('Така ще изглежда', 'How it will look')}</h2>
+    <div class="pick"><button type="button" class="btn" data-act="prev" aria-label="${L('Предишен артикул', 'Previous item')}">‹</button>
+    <select aria-label="${L('Артикул за пример', 'Item to show')}" data-show>${options(items.map((x) => [x.id, nameOf(x)]), s.show)}</select>
+    <button type="button" class="btn" data-act="next" aria-label="${L('Следващ артикул', 'Next item')}">›</button></div>
+    <div class="phone">${v.pic ? `<img class="img" alt="" src="${v.pic}">` : `<div class="noimg">${L('Без снимка', 'No picture')}</div>`}
+      <div class="txt"><div class="top"><span>${esc(s.menuLang === 'bg' ? it.bg : it.en)}</span><span style="white-space:nowrap">${it.price}</span></div>
+      <div class="mut${isNew('por')}" style="margin-top:4px">${v.por ? esc(v.por) : L('Без порция', 'No portion')}</div>
+      <p class="${isNew(textKey)}" style="margin-top:8px">${text ? esc(text) : `<span class="mut">${L('Без описание на този език', 'No description in this language')}</span>`}</p></div></div>
+    <div class="lang" role="group" aria-label="${L('Език на менюто', 'Menu language')}">${['bg', 'en'].map((x) => `<button type="button" data-ml="${x}" aria-pressed="${s.menuLang === x}">${x.toUpperCase()}</button>`).join('')}</div>
+    <div class="key mut small"><i></i>${L('идва от файла', 'comes from the file')}</div></aside>`
+}
+
+function render() {
+  document.documentElement.lang = lang
+  document.getElementById('note').textContent = L('Скица с измислено меню. Нищо не се записва.', 'A sketch with a made-up menu. Nothing is saved.')
+  document.getElementById('lang').textContent = lang === 'bg' ? 'English' : 'Български'
+  const steps = [L('1. Файлове', '1. Files'), L('2. Кое какво е', '2. What is what'), L('3. Кои артикули', '3. Which items')]
+  const count = items.filter(picked).length
+  const app = document.getElementById('app')
+  const bar = document.getElementById('bar')
+  const title = `<h1>${L('Попълване от файл', 'Fill in from a file')}</h1>`
+  if (s.step === 4) {
+    const total = s.saving ? s.saving.total : 0
+    app.innerHTML = title + `<div class="done" style="margin-top:24px">${s.saving
+      ? `<h2>${L(`Готови снимки: ${s.saving.n} от ${total}`, `Pictures ready: ${s.saving.n} of ${total}`)}</h2><progress max="${total}" value="${s.saving.n}"></progress><p class="mut">${L('Записът приключва, щом всички снимки са готови. Дотогава менюто остава каквото беше.', 'The save finishes when every picture is ready. Until then the menu stays as it was.')}</p>`
+      : `<h2>${L(`Записано. Попълнени артикули: ${s.saved}`, `Saved. Items filled in: ${s.saved}`)}</h2><p class="mut">${L('Гостите ще го видят, след като публикувате.', 'Guests will see it after you publish.')}</p><button type="button" class="btn" data-act="undo">${L('Върни', 'Undo')}</button>`}</div>`
+    bar.hidden = true
+    return
+  }
+  const stepper = `<ol class="steps">${steps.map((x, i) => `<li><button type="button" data-step="${i + 1}"${s.step === i + 1 ? ' aria-current="step"' : ''}${s.step === 1 && i > 0 ? ' disabled' : ''}>${x}</button></li>`).join('')}</ol>`
+  if (s.step === 1) {
+    app.innerHTML = title + stepper + `<div class="drop"><h2>${L('Пуснете тук списъка и снимките', 'Drop the list and the pictures here')}</h2>
+      <p class="mut">${L('Файл от Excel със свои заглавия, списък от Restro или само снимки.', 'An Excel file with your own headings, a list from Restro, or only pictures.')}</p>
+      <button type="button" class="btn main" data-act="files">${L('Добави примерните файлове', 'Add the sample files')}</button>
+      <p class="small mut">${L('В скицата: един списък със 7 реда и 6 снимки.', 'In this sketch: one list with 7 rows, and 6 pictures.')}</p></div>`
+    bar.hidden = true
+    return
+  }
+  app.innerHTML = title + stepper + `<div class="grid"><div>${s.step === 2 ? matchStep() : chooseStep()}</div>${example()}</div>`
+  bar.hidden = false
+  const left = waiting('col') + waiting('pic') + waiting('row')
+  const line = s.step === 2
+    ? left ? L(`Чака избор: ${left}. Каквото остане неизбрано, се пропуска.`, `To choose: ${left}. Anything you leave is skipped.`) : L('Всичко е разпределено.', 'Everything has its place.')
+    : L(`Незаписано. Избрани артикули: ${count}`, `Unsaved. Items chosen: ${count}`)
+  bar.innerHTML = `<div><span class="grow mut">${line}</span><button type="button" class="btn" data-act="cancel">${L('Отказ', 'Cancel')}</button>${s.step === 2
+    ? `<button type="button" class="btn main" data-step="3">${L('Избери артикулите', 'Choose the items')}</button>`
+    : `<button type="button" class="btn main" data-act="save"${count ? '' : ' disabled'}>${L('Запази', 'Save')}</button>`}</div>`
+}
+
+let toastTimer
+function toast(text) {
+  const box = document.getElementById('toast')
+  box.innerHTML = `<div class="toast">${esc(text)}</div>`
+  clearTimeout(toastTimer)
+  toastTimer = setTimeout(() => { box.innerHTML = '' }, 4000)
+}
+
+document.addEventListener('change', (e) => {
+  const el = e.target
+  if (el.dataset.kind) {
+    const { kind } = el.dataset
+    const i = Number(el.dataset.i)
+    const before = s[kind][i]
+    const other = el.value ? s[kind].findIndex((v, j) => v === el.value && j !== i) : -1
+    s[kind][i] = el.value
+    s[kind + 'By'][i] = 'you'
+    if (other >= 0) {
+      s[kind][other] = before
+      s[kind + 'By'][other] = before ? 'you' : 'ask'
+      toast(L('Двете си смениха местата.', 'The two swapped places.'))
+    }
+    if (kind !== 'col' && el.value) s.show = el.value
+    if (kind === 'col' && el.value === 'den') s.menuLang = 'en'
+    if (kind === 'col' && el.value === 'dbg') s.menuLang = 'bg'
+    render()
+    document.querySelector(`[data-kind="${kind}"][data-i="${i}"]`)?.focus()
+  } else if (el.dataset.pick) {
+    s.pick[el.dataset.pick] = el.checked
+    s.show = el.dataset.pick
+    render()
+    document.getElementById('c-' + el.dataset.pick)?.focus()
+  } else if ('show' in el.dataset) { s.show = el.value; render() }
+})
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('button')
+  if (!b) return
+  if (b.id === 'lang') { lang = lang === 'bg' ? 'en' : 'bg'; return render() }
+  if (b.dataset.ml) { s.menuLang = b.dataset.ml; return render() }
+  if (b.dataset.step) { s.step = Number(b.dataset.step); render(); return scrollTo(0, 0) }
+  const act = b.dataset.act
+  if (act === 'files') { s.step = 2; render(); scrollTo(0, 0) }
+  if (act === 'cancel' || act === 'undo') { s = start(); render(); scrollTo(0, 0); toast(act === 'undo' ? L('Менюто е както беше.', 'The menu is as it was.') : L('Нищо не е променено.', 'Nothing was changed.')) }
+  if (act === 'all') {
+    const can = items.filter((it) => changes(it).length)
+    const all = can.every(picked)
+    can.forEach((it) => { s.pick[it.id] = !all })
+    render()
+  }
+  if (act === 'prev' || act === 'next') {
+    const at = items.findIndex((it) => it.id === s.show) + (act === 'next' ? 1 : -1)
+    s.show = items[(at + items.length) % items.length].id
+    render()
+    document.querySelector(`[data-act=${act}]`).focus()
+  }
+  if (act === 'save') {
+    const chosen = items.filter(picked)
+    s.saved = chosen.length
+    const total = chosen.filter((it) => changes(it).some((c) => c.k === 'pic')).length
+    s.step = 4
+    s.saving = total ? { n: 0, total } : null
+    render()
+    scrollTo(0, 0)
+    const tick = () => {
+      if (!s.saving) return
+      s.saving = s.saving.n + 1 >= s.saving.total ? null : { ...s.saving, n: s.saving.n + 1 }
+      render()
+      if (s.saving) setTimeout(tick, 700)
+    }
+    if (total) setTimeout(tick, 700)
+  }
+})
+render()
+</script>
+</body>
+</html>

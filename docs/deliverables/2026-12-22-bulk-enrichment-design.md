@@ -1,17 +1,18 @@
 # Filling in a menu from a file: the combined design
 
-Written 2026-12-22 by the menu design lead (Opus). It combines two designs made the same day without sight of each other (a base by Opus, a second by Fable) with the changes Martin approved, and settles what both left open. Binding decision: D208. Checked against `staging` at a85a6970; nothing here is built or tried yet.
+Written 2026-12-22 by the menu design lead (Opus). It combines two designs made the same day without sight of each other (a base by Opus, a second by Fable). **Corrected the same day to Martin's answers,** which came after the first version: the matching is a step of its own, the person chooses the items, and Save waits for the pictures. Binding decision: D208; the answers row by row: `2026-12-22-fill-from-file-decision-log.md`; the screen Martin tried and approved: `2026-12-22-fill-from-file-sketch.html` (a made-up menu; open it in a browser). Checked against `staging` at a85a6970; the page is not built yet.
 
-Words (`GLOSSARY.md`): **enrichment** is what Restro adds to an item beyond the POS's data. A **run** is one Apply of one file. On screen the feature is called "Fill in from a file" / „Попълване от файл“.
+Words (`GLOSSARY.md`): **enrichment** is what Restro adds to an item beyond the POS's data. A **run** is one Save of one upload. On screen the feature is called "Fill in from a file" / „Попълване от файл“.
 
 ## What the person does
 
-1. In the Studio they press **Fill in from a file** and download the list: every item on the open menu, with what it has today.
-2. They fill in cells, or give the list to an AI to fill in.
-3. They give back the list and the pictures together, and read what would change.
-4. They press **Apply**, wait until the pictures are ready, and publish as always.
+The sketch binds this: three steps on one page of the Studio, "Fill in from a file".
 
-There is no step that asks what to fill in. The list always has every item and every column, and only filled cells count.
+1. **Files.** They give a list, pictures, or both. The list may be theirs, with their own headings, or one downloaded from Restro, which has every item and what it has today.
+2. **What is what.** Restro suggests what each column means, which item each picture shows and which item each row is about. They change what is wrong by choosing from a list. One item of the menu beside it shows how it will look, and changes as they choose.
+3. **Which items.** A tick per item, with what it gets. They press **Save**.
+
+Until Save is finished nothing on the menu changes: the page shows "Unsaved", Cancel throws it all away, and leaving asks first, as the Design tab does. After it, they publish as always.
 
 ## What a file can fill in
 
@@ -24,11 +25,15 @@ There is no step that asks what to fill in. The list always has every item and e
 
 Printed for reading only, never read back as a change: section, name, price, and whether the item has a picture. A changed name or price does nothing.
 
-Never in the file: a POS id, sold out, hidden, ordering mode, payment mode, the internal note, allergens. An unknown column is ignored and named in the preview.
+Never taken from a file: a POS id, sold out, hidden, ordering mode, payment mode, the internal note, allergens. A column nobody gave a meaning is not used.
 
 ## The file
 
-Both formats become the same rows in the browser. The server accepts only those rows, checked with Zod.
+Every format becomes the same rows in the browser. The server accepts only those rows, checked with Zod.
+
+**A list with the person's own headings** is read as well as ours: its first row with text is the headings, and step 2 says what each one means. Of Excel files (.xlsx) see "Waiting for Martin".
+
+Two formats are written, for whoever wants to start from the menu as it is:
 
 **CSV**, for a person with Excel:
 - UTF-8 with a byte order mark, `;` between cells, CRLF line ends, quoted cells where needed (a description may hold line breaks).
@@ -43,56 +48,68 @@ Keys: `code`, `section`, `name`, `price`, `description.<language>`, `portion`, `
 
 Limits: 2,000 rows, 5 MB for the list, 500 pictures, a picture as today (JPEG, PNG or WebP, up to 10 MB), a description up to 5,000 characters, an alternative text up to 300.
 
-**The list is one menu**, the one open in the Studio, Unsorted included. An item in two sections is one row, under the first.
+**The list Restro writes is one menu**, the one open in the Studio, Unsorted included. An item in two sections is one row, under the first.
 
-## Matching a row to an item
+## Step 2: what is what
 
-1. **The code (`nd_…`) is on this menu, and the name beside it is one of the item's names in any language** (or the name cell is empty): matched. The section and the price are not compared, so a price the POS changed since costs nothing. **When another item of the menu has the same name,** the filled section and price cells must leave only this item; if not, it is a suggestion, because the row may be about the other one.
-2. **The code is on this menu but the name is another:** a suggestion. Somebody probably sorted one column alone in Excel.
-3. **No code, or a code this menu does not have:** a suggestion when exactly one item has the name (spaces and case ignored), whatever the section and the price say. When several have it, the filled section and price cells (the price as the list prints it) must leave exactly one. This is the list made before a demo venue was reset.
-4. **Anything else is left out,** and listed. Never a near match, never a new item.
+**A choice is one of three things,** and the page says which: suggested by Restro, chosen by the person, or "Restro isn't sure. Please choose." What is left without a choice is skipped, and the page counts how many still wait. One item takes one row and one picture; one field takes one column. Choosing something already taken swaps the two.
 
-A suggestion counts only when a person ticks it. One box ticks them all. Two rows for one item: both are left out and listed. The browser checks this over the whole list, from the items the rows were matched to, because the server sees only one batch at a time.
+**Columns.** One of our own keys, in brackets or alone, is that column. Otherwise the heading is compared with a short list of words in Bulgarian and English (name, item, drink; description; portion, quantity; picture, photo; and so on). A description with no language in its heading takes the venue's main language when it is the only one; a second one waits for a choice. A heading Restro does not know is "Not used".
 
-## The preview
+The meanings on offer: Restro's code, name, section, price, a description in each language the venue has switched on, portion, picture file, alternative text in each of those languages, not used. Code, name, section and price only find the item.
+
+**Rows.**
+
+1. **The code (`nd_…`) is on this menu, and the name beside it is one of the item's names in any language** (or the name cell is empty): that item. The section and the price are not compared, so a price the POS changed since costs nothing. **When another item of the menu has the same name,** the filled section and price cells must leave only this item; if not, the row waits for a choice, because it may be about the other one.
+2. **The code is on this menu but the name is another:** the row waits for a choice. Somebody probably sorted one column alone in Excel.
+3. **No code, or a code this menu does not have:** the one item with that name is suggested (spaces and case ignored), whatever the section and the price say. When several have it, the filled section and price cells (the price as the list prints it) must leave exactly one.
+4. **No item has the name:** an item is suggested when every word of one name is in the other and that fits exactly one item, such as „Лимонада“ for „Домашна лимонада“.
+5. **Anything else waits for a choice.** Two rows suggested for one item: both wait. Never a new item.
+
+**Pictures.** A picture a row names (capital letters ignored, both names in Unicode form NFC, because a file from a Mac may store „й“ as two characters) belongs to that row's item. Any other is compared by its file name: without the extension, separators and a copy number, with the item's names in every language, and with the Bulgarian ones written in Latin letters (`src/lib/slug.ts`), by rules 3 and 4. So `mojito.jpg` and `limonada.png` are suggested, and `IMG_2041.jpg` waits. Two files with one name: both wait.
+
+**Order and length** (the sketch has seven rows, a real list has hundreds): in each group what waits for a choice comes first, then what was suggested by a similar name (rule 4), then the rest in the file's order; 20 are shown, with "Show all". The list of items to choose from can be searched.
+
+**The browser does the matching, the server checks it.** The page sends the item it holds for each row. The server takes any item of this menu, and refuses a row whose item is not on it.
+
+## Step 3: which items
 
 The server works out every row with the rules the item sheet uses today (`planFieldSave`, `planTranslation`). Per cell the answer is one of:
 
 - **new**: nothing there now;
-- **replaces**: something else is there, and "Also replace what is already there" is ticked;
-- **kept**: something else is there, and the box is not ticked;
+- **replaces**: something else is there;
 - **same**: nothing to do;
 - **cannot be used**, with the reason.
 
+**An item that only gets something new starts ticked. An item where anything would be replaced starts unticked,** with now and after shown. A tick is for the whole item: an unticked one gets nothing, its new picture included (Martin saw this and approved it as drawn). An item with no change has no tick and is named under the list.
+
 "There now" means what the item shows, wherever it comes from: a text from the POS counts as there. Descriptions are judged language by language. A portion is the same when value and unit are. Where the item shows our portion over a POS portion that is gone since, a portion from the file cannot be used: the shared rules would save it where nobody sees it.
 
-An alternative text without a new picture needs a picture of ours on the item; over the POS's own photo it cannot be used, because saving it would freeze that photo. **When a row names a picture that is not used** (missing, failed, or kept because something is already there), its alternative text is left out too: it describes a picture the item does not get. A new picture keeps the alternative text the item has, except in the languages the file fills, and starts without a focal point: exactly what the item sheet does.
+An alternative text without a new picture needs a picture of ours on the item; over the POS's own photo it cannot be used, because saving it would freeze that photo. **When a row names a picture that is not used,** its alternative text is left out too: it describes a picture the item does not get. A new picture keeps the alternative text the item has, except in the languages the file fills, and starts without a focal point: exactly what the item sheet does.
 
-Order on the page: what needs an answer (suggestions), what cannot be used, what is replaced (now and after, side by side), what is new. Nothing on the menu changes before Apply.
-
-If the venue publishes by itself after a sync, the preview says so: the next sync that changes the menu would publish these edits too, perhaps before the pictures are ready.
+If the venue publishes by itself after a sync, the page says so: the next sync that changes the menu publishes what was saved here too.
 
 ## Pictures
 
-- The `picture` cell names a file; capital letters are ignored, and both names are brought to one Unicode form (NFC) first, because a file from a Mac may store „й“ as two characters. Two files with one name: neither is used. A file no row names is listed.
-- **The browser computes each file's SHA-256 and asks the server which it already stores** (uploads of this organisation only). Those are not sent again, so a second try after a lost connection sends only the rest. For a stored picture with no phone sizes, the server queues that job again.
-- The others go through today's upload route, three at a time, three tries each, while the person reads the preview. Only pictures a usable row will use are sent.
-- Apply is possible when every picture has gone up or failed. A failed one offers "Try again"; applying without it is allowed and says how many are missing.
-- **The shared write path does not check that an item's picture exists** (it does for a logo). The item sheet does it itself, so the run does too: the asset is this organisation's and stored.
-- The result counts "Pictures ready: 60 of 87" and says to wait. After ten minutes without progress it names the items whose picture is not ready and says a publish leaves those out.
+- **They go up from step 2 on,** three at a time, three tries each, through today's upload route: only those an item will use. **The browser computes each file's SHA-256 and asks the server which it already stores** (uploads of this organisation only). Those are not sent again, so a second try after a lost connection sends only the rest. For a stored picture with no phone sizes, the server queues that job again.
+- **Save waits until every picture of the ticked items is ready:** stored, and its phone sizes made. It counts them ("Pictures ready: 60 of 87"), and only then writes the first item. So Publish needs no check of its own: it takes the last save, and the last save never holds an item without its picture.
+- **A picture that fails, or makes no progress for ten minutes,** offers "Try again". The person can also save without those items: each is left out whole, and listed.
+- **The server checks it again:** it writes an item's picture only when the asset is this organisation's, stored, and has its phone sizes. The shared write path checks none of that for an item (it does for a logo). If one is not ready, nothing of that item is written.
 
-## Apply, and what is recorded
+## Save, and what is recorded
 
 - **A run is one `job_runs` row of kind `enrichment`** with its venue and, in `details.enrichment`, our ids of the items it means to change and of the menu. Counters only; no name, text or file name is stored or logged (D190). `details` is JSON, so this needs no migration.
-- **The browser sends the items in batches** of at most 25 items and 500 KB, and shows progress. The preview goes in batches of at most 100 rows and 500 KB. A server action takes 1 MB at most today, and one long request could time out halfway. Each batch names the pictures as our asset ids, by item.
-- **A batch can be sent again.** An item this run already wrote counts as saved; an item that is not among the run's stored ids is refused, or Undo would never find it. After a lost connection, Apply goes on with the same run.
+- **The browser sends the items in batches** of at most 25 items and 500 KB, and shows progress. The preview goes in batches of at most 100 rows and 500 KB. A server action takes 1 MB at most today, and one long request could time out halfway. Each batch names, per row, the item the page holds for it and the picture as our asset id.
+- **A batch can be sent again.** An item this run already wrote counts as saved; an item that is not among the run's stored ids is refused, or Undo would never find it. After a lost connection, Save goes on with the same run.
 - **Closing a run adds to its `details` and takes the document lock.** Today's `finishJobRun` does neither: it writes `details` afresh, which would erase the item ids.
 - A run left open for two hours is failed by the existing sweep, which keeps `details`: Undo still works, and a later batch is told the run is closed.
-- **The server plans again from the rows.** It never takes a planned write from the browser. What the browser sends back from the preview is only what each field held (`loaded`), as the item sheet does today.
-- **One item is one atomic change set** (source `manual`, the person, the run's `jb_` id). If any field it writes no longer holds what the preview showed, that item is left out as "changed since the preview", and the rest go on. `expected` in the change set makes the same check under the lock.
+- **The server plans again from the rows.** It never takes a planned write from the browser. What the browser sends back from step 3 is only what each field held (`loaded`, the POS's value included), as the item sheet does today.
+- **One item is one atomic change set** (source `manual`, the person, the run's `jb_` id). If any field it writes no longer holds what step 3 showed, that item is left out as changed since, and the rest go on. `expected` in the change set makes the same check under the lock.
 - **Each item's write checks, under the document lock and in the same transaction, that the run is still open** and the venue not deleted. So a late batch cannot land after an Undo.
 
-Applying one file twice changes nothing the second time.
+Saving one file twice changes nothing the second time.
+
+The menu is half saved only for the seconds the batches take, because the pictures are waited for before. A publish in those seconds takes the items saved so far, each of them whole.
 
 ## Undo
 
@@ -106,27 +123,31 @@ Applying one file twice changes nothing the second time.
 
 ## Who
 
-As the item sheet: owner or admin, own sign-in, may open this venue's Studio. Everyone else who can open the Studio, a manager included, sees no button, and the page answers as a page that does not exist.
+Whoever may edit the menu by hand, with their own sign-in: the item sheet's own check (`canEditMenu`), and no rule of its own. Today that is an owner or admin. Everyone else who can open the Studio sees no button, and the page answers as a page that does not exist. Whether an owner can let a manager edit the menu is a question of its own, outside this feature; if it comes, this follows by itself.
 
 ## Tickets
 
 | | What | Model |
 |---|---|---|
 | 1 | The rows, the matching and the planner, with the preview read | Opus, `high` |
-| 2 | Apply, the run's record, Undo | Opus, `high` |
-| 3 | Writing and reading the CSV and the JSON list | Sonnet |
-| 4 | The page: download, preview, Apply, result, earlier uploads | Sonnet |
-| 5 | Pictures: pairing, upload during the preview, the ready count | Sonnet |
+| 2 | Save, the run's record, Undo | Opus, `high` |
+| 3 | The files: writing and reading the lists, and the suggestions for columns, rows and pictures | Sonnet |
+| 4 | The page: files, what is what, which items, Save, result, earlier uploads | Sonnet |
+| 5 | Pictures: their part of step 2, uploading, and Save waiting for them | Sonnet |
 
-One at a time, in this order. No new library, no migration.
+One at a time, in this order. No migration.
+
+## Waiting for Martin
+
+**Excel files (.xlsx).** The sketch assumes them. Reading one needs a new library, which needs Martin's plain yes. Proposed: `read-excel-file` (MIT, about 16 KB downloaded, only on this page; reads in the person's browser). Until then a list is CSV or JSON, and everything else here stands without it.
 
 ## Later, on the same path
 
-Excel (.xlsx, with the code column locked) and ZIP, each with a library Martin must approve; a tray to drag unmatched pictures onto items; names in other languages, alcohol %, dietary labels, tags; section and option texts. Not planned: pictures by web link (our server would fetch addresses others typed), pictures pasted into Excel cells (the tie to the row breaks too easily).
+Dragging a picture onto an item; ZIP files, which need a library; names in other languages, alcohol %, dietary labels, tags; section and option texts. Not planned: pictures by web link (our server would fetch addresses others typed), pictures pasted into Excel cells (the tie to the row breaks too easily).
 
 ## What other products do
 
-Read by the two designs on the vendors' own pages on 12-22: Shopify matches by a product code, takes pictures only as public links, and an empty cell wipes the value. Square puts a code of its own in every row. WooCommerce's Product Image Manager matches pictures by file name, with a dry run and a revert. Deliveroo lets a person drag photos onto items. This design takes Square's code, and WooCommerce's dry run and revert, and does not copy Shopify's empty cell.
+Read by the two designs on the vendors' own pages on 12-22: Shopify matches by a product code, takes pictures only as public links, and an empty cell wipes the value. Square puts a code of its own in every row. WooCommerce's Product Image Manager matches pictures by file name, with a dry run and a revert. Deliveroo lets a person drag photos onto items. This design takes Square's code, WooCommerce's dry run and revert, and does not copy Shopify's empty cell.
 
 ## Not verified
 
