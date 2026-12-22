@@ -456,7 +456,7 @@ _Avoid_: cancel, void, refund, reverse
 Returning money that was captured. A song request's hold is never refunded; it is released.
 
 **Song cooldown**:
-How long a venue leaves between playing one song and taking a request for it again. Set per venue, counted per song.
+How long a venue leaves between playing one song and taking a request for it again. Set per venue, counted per song, and never shorter than the minute the DJ has to undo a played mark, so 0 means one minute.
 _Avoid_: repeat block, cooloff, blacklist
 
 **Payment provider**:
