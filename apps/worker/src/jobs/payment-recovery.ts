@@ -573,15 +573,17 @@ async function recoverSongPayments(input: PhaseInput): Promise<void> {
         // How long ago this hold was to be let go (#1233): its guest took this very payment's ask
         // back (the Log has it whatever their row names by now), or the request ended without being
         // played. Never earlier than the payment's own last change; null where neither happened.
-        overdueMs: sql<string | null>`(select
+        // The Log is read by the request, which has an index and a night's few entries.
+        overdueMs: sql<string | null>`case when ${payments.state} = 'held' then (select
             (extract(epoch from now() - greatest(${payments.updatedAt}, due.at)) * 1000)::text
           from (select least(
             (select max(l.at) from restro.log_entries l
-              where l.venue_id = restro.payments.venue_id and l.payment_id = restro.payments.id
+              where l.song_request_id = restro.payments.song_request_id
+                and l.venue_id = restro.payments.venue_id and l.payment_id = restro.payments.id
                 and l.kind = 'song_request.status' and l.reason = 'guest_withdrew'),
             (select r.settled_at from restro.song_requests r
               where r.id = restro.payments.song_request_id and r.status <> 'played')) as at) due
-          where due.at is not null)`,
+          where due.at is not null) end`,
       })
       .from(payments)
       .where(and(eq(payments.kind, 'song_request'), stillOpen()))

@@ -81,7 +81,10 @@ export const SONG_REFUSALS = [
   'song_missing',
   /** This venue has no such request tonight. */
   'request_missing',
-  /** The request is finished: nothing moves it any more. */
+  /**
+   * The request is finished: nothing moves it any more. Also an old tap that arrives again after its
+   * guest took that ask back and asked anew (#1233): the ask it made is over.
+   */
   'request_settled',
   /** The same song was played too recently (D168: the venue's same-song cooldown; D209). */
   'song_on_cooldown',

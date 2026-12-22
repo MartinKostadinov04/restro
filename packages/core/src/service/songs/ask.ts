@@ -107,11 +107,7 @@ export async function askSongRequest(
 ): Promise<ServiceResult> {
   const repeat = await requestOfAction(stx, command.actionId)
   if (repeat !== null) {
-    // `repeated` says this answer wrote nothing: no second request, and no payment row, so the
-    // door above it knows not to hand out a payment handle that would name nothing (#528).
-    return accepted(command.actionId, {
-      details: { songRequestId: repeat.id, status: repeat.status, repeated: true },
-    })
+    return repeatOf(command.actionId, repeat)
   }
   const settings = await readSongSettings(stx)
   if (settings === null || !settings.requestsOn) return refuse('requests_off')
@@ -160,6 +156,7 @@ export async function askSongRequest(
       // greeting order with this song already chosen (D203), priced in front of the guest.
     })
   }
+  if (await isSpentTap(stx, command.actionId)) return refuse('request_settled')
   const cooldownRefusal = await sameSongTooSoon(stx, settings, command.songId)
   if (cooldownRefusal !== null) return refuse(cooldownRefusal)
 
@@ -397,11 +394,7 @@ async function addSupport(
   if (existing !== null && existing.withdrawnAt === null && earlier?.over !== true) {
     return refuse('already_supporting')
   }
-  // An older tap of theirs, arriving again after a newer one took its place on the row: the payment it
-  // opened is still there, and one tap never opens two.
-  if (existing !== null && (await paymentOfAction(stx, guest.actionId))) {
-    return refuse('already_supporting')
-  }
+  if (await isSpentTap(stx, guest.actionId)) return refuse('request_settled')
   // **A join is charged the venue's current price, never the amount frozen on the row it joins**
   // (D197). This guest is asking now, so what it costs is what asking costs tonight; the guest
   // who asked first is not re-priced, their own amount being already held or taken (D162 point
@@ -617,7 +610,8 @@ interface PriorTap {
  * answers from what it finds here and never walks on into `addSupport`'s insert, which would put a
  * `song_supports` row back that the guest deliberately took away. The column's own comment in the
  * schema holds the one case this cannot cover: the row is one per guest per request, so a replay of
- * a tap older than the row's current id finds nothing.
+ * a tap older than the row's current id finds nothing. Where that tap opened a payment, the payment
+ * still says so (`isSpentTap`).
  */
 async function requestOfAction(stx: ServiceTx, actionId: string): Promise<PriorTap | null> {
   const [row] = await stx.tx
@@ -669,12 +663,29 @@ async function requestOfAction(stx: ServiceTx, actionId: string): Promise<PriorT
   return { id: older.id, status: older.status, supporting: older.withdrawnAt === null }
 }
 
-/** Whether this tap already opened a payment, whichever row names it now, if any still does. */
-async function paymentOfAction(stx: ServiceTx, actionId: string): Promise<boolean> {
+/**
+ * The answer to a tap that already made its request. `repeated` says this answer wrote nothing: no
+ * second request, and no payment row, so the door above it knows not to hand out a payment handle that
+ * would name nothing (#528).
+ */
+function repeatOf(actionId: string, repeat: PriorTap): ServiceResult {
+  return accepted(actionId, {
+    details: { songRequestId: repeat.id, status: repeat.status, repeated: true },
+  })
+}
+
+/**
+ * Whether this tap already opened a payment that no row answers for any more (`requestOfAction` is
+ * asked first): the guest took that ask back and a newer tap of theirs took its place on the row
+ * (#1233). One tap never opens two payments, so when it arrives again it is refused, whatever became
+ * of the song since; the ask it once made is over. Asked with the night in hand and before anything is
+ * written, on every path that can open a payment. By the organisation, as the ids are unique.
+ */
+async function isSpentTap(stx: ServiceTx, actionId: string): Promise<boolean> {
   const [row] = await stx.tx
     .select({ id: payments.id })
     .from(payments)
-    .where(and(eq(payments.venueId, stx.venueId), eq(payments.actionId, actionId)))
+    .where(and(eq(payments.tenantId, stx.tenantId), eq(payments.actionId, actionId)))
   return row !== undefined
 }
 
@@ -849,16 +860,17 @@ export async function orderSongGreeting(
 ): Promise<ServiceResult> {
   const repeat = await requestOfAction(stx, command.actionId)
   if (repeat !== null) {
-    // `repeated` says this answer wrote nothing, so the door above it hands out no payment handle
-    // that would name nothing (#528), exactly as a repeated ask does.
-    return accepted(command.actionId, {
-      details: { songRequestId: repeat.id, status: repeat.status, repeated: true },
-    })
+    return repeatOf(command.actionId, repeat)
   }
   const settings = await readSongSettings(stx)
   if (settings === null || !settings.requestsOn) return refuse('requests_off')
   const night = await lockSongNight(stx, stx.serviceDate)
   if (night === null || !night.requestsOpen) return refuse('requests_closed')
+  // The same tap sent twice at once: the other one had the night first and has made its greeting since
+  // this one looked. A song's second tap finds the live request instead, and asks there again.
+  const other = await requestOfAction(stx, command.actionId)
+  if (other !== null) return repeatOf(command.actionId, other)
+  if (await isSpentTap(stx, command.actionId)) return refuse('request_settled')
   // **The venue's own switch for greetings**: a venue may take songs and no greetings (D169,
   // D203, D204 one switch).
   if (!settings.greetingsOn) return refuse('greetings_off')

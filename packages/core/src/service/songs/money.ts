@@ -816,8 +816,8 @@ export interface SongHoldStuckRequest {
 /**
  * `songs.hold_stuck` (#1233): the recovery tried again to let this hold go and it has not moved past its
  * bound, as `prepayment.stuck` is for a booking's. A guest's money may be frozen for a song that is not
- * being played to them, so Restro's team is told, **once per payment**; the payment itself is not
- * changed and the recovery goes on trying. Decided again here, under the locks: a hold let go
+ * being played to them, so Restro's team is told, **once per payment**, a closed alert included; the
+ * payment itself is not changed and the recovery goes on trying. Decided again here, under the locks: a hold let go
  * meanwhile, or one the DJ may still play, raises nothing.
  */
 export async function songHoldStuck(
@@ -831,19 +831,31 @@ export async function songHoldStuck(
     payment.state === 'cancelling' ||
     (payment.state === 'held' &&
       (support === null || songPaymentStep(request, support, await stx.dbNow()) === 'release'))
-  if (!toBeLetGo || (await alertsAbout(stx, payment.id)).length > 0) {
+  if (!toBeLetGo || (await alertsAbout(stx, payment.id, 'not_released')).length > 0) {
     return accepted(null, { details: { state: payment.state, changed: false } })
   }
   await raiseStuck(stx, payment, request.id, 'not_released')
   return accepted(null, { details: { state: payment.state, changed: true } })
 }
 
-/** The team's alerts about this payment, open or done. */
-async function alertsAbout(stx: ServiceTx, paymentId: string) {
+/** What is wrong with a song payment the team is told about, in the alert's `details`. */
+type StuckCode = 'capture_not_due' | 'captured_above_due' | 'not_released'
+
+/**
+ * The team's alerts that said this of this payment, open or done. **By the code**, because one payment
+ * can have more than one thing wrong with it, and an alert about the one must never hide the other.
+ */
+async function alertsAbout(stx: ServiceTx, paymentId: string, code: StuckCode) {
   return await stx.tx
     .select({ id: alerts.id, doneAt: alerts.doneAt })
     .from(alerts)
-    .where(and(eq(alerts.kind, PAYMENT_STUCK_KIND), eq(alerts.subjectId, paymentId)))
+    .where(
+      and(
+        eq(alerts.kind, PAYMENT_STUCK_KIND),
+        eq(alerts.subjectId, paymentId),
+        sql`${alerts.details} ->> 'code' = ${code}`,
+      ),
+    )
 }
 
 /**
@@ -851,7 +863,7 @@ async function alertsAbout(stx: ServiceTx, paymentId: string) {
  * allows it — taken with nothing marked played (`capture_not_due`), or more than the play-mark
  * makes due (`captured_above_due`). The payment is left exactly where it was, so the recovery reads
  * it again on every pass: without this suppression that would be the same signal over and over, and
- * a line in the worker's log on each pass is not something anybody sees.
+ * a line in the worker's log on each pass is not something anybody sees. One open alert per code.
  *
  * It is `payment_stuck`, the team's existing kind for a payment a person has to look at (#112),
  * rather than a kind of its own: nothing about this needs its own routing or its own words, and the
@@ -861,9 +873,9 @@ async function tellRestro(
   stx: ServiceTx,
   payment: typeof payments.$inferSelect,
   songRequestId: string,
-  code: 'capture_not_due' | 'captured_above_due',
+  code: Exclude<StuckCode, 'not_released'>,
 ): Promise<void> {
-  if ((await alertsAbout(stx, payment.id)).some((row) => row.doneAt === null)) return
+  if ((await alertsAbout(stx, payment.id, code)).some((row) => row.doneAt === null)) return
   await raiseStuck(stx, payment, songRequestId, code)
 }
 
@@ -872,7 +884,7 @@ async function raiseStuck(
   stx: ServiceTx,
   payment: typeof payments.$inferSelect,
   songRequestId: string,
-  code: 'capture_not_due' | 'captured_above_due' | 'not_released',
+  code: StuckCode,
 ): Promise<void> {
   const id = newId('al')
   await stx.tx.insert(alerts).values({
