@@ -71,8 +71,15 @@ export const FillRowSchema = Cells.transform(
  */
 export interface FillListItem extends FillRow {
   readonly code: string
-  /** The item shows a picture today. For reading only: never a cell of a row given back. */
+  // The rest is for reading only: never a cell of a row given back.
+  /** The item shows a picture today. */
   readonly picture_now: boolean
+  /** Where that picture is read from, for a signed-in person, for a limited time. */
+  readonly picture_url?: string
+  /** The item's names in every language: what rows and picture files are matched with. */
+  readonly names: readonly string[]
+  /** The titles of every section it is in, in every language. */
+  readonly sections: readonly string[]
 }
 
 /** The list of one menu: every item once, in the menu's order. */

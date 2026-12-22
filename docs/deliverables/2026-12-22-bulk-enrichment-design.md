@@ -60,7 +60,7 @@ Limits: 2,000 rows, 5 MB for the list, 500 pictures, a picture as today (JPEG, P
 
 **A choice is one of three things,** and the page says which: suggested by Restro, chosen by the person, or "Restro isn't sure. Please choose." What is left without a choice is skipped, and the page counts how many still wait. One item takes one row and one picture; one field takes one column. Choosing something already taken swaps the two.
 
-**Columns.** One of our own keys, in brackets or alone, is that column. Otherwise the heading is compared with a short list of words in Bulgarian and English (name, item, drink; description; portion, quantity; picture, photo; and so on). A description with no language in its heading takes the venue's main language when it is the only one; a second one waits for a choice. A heading Restro does not know is "Not used".
+**Columns.** One of our own keys, in brackets or alone, is that column. Otherwise the heading is compared with a short list of words in Bulgarian and English (name, item, drink; description; portion, quantity; picture, photo; section, category; price; alternative text). „Код“ is "Not used": a person's own code is not Restro's. A description with no language in its heading takes the venue's main language when it is the only one; a second one waits for a choice. A heading Restro does not know is "Not used".
 
 The meanings on offer: Restro's code, name, section, price, a description in each language the venue has switched on, portion, picture file, alternative text in each of those languages, not used. Code, name, section and price only find the item.
 
@@ -68,7 +68,7 @@ The meanings on offer: Restro's code, name, section, price, a description in eac
 
 1. **The code (`nd_…`) is on this menu, and the name beside it is one of the item's names in any language** (or the name cell is empty): that item. The section and the price are not compared, so a price the POS changed since costs nothing. **When another item of the menu has the same name,** the filled section and price cells must leave only this item; if not, the row waits for a choice, because it may be about the other one.
 2. **The code is on this menu but the name is another:** the row waits for a choice. Somebody probably sorted one column alone in Excel.
-3. **No code, or a code this menu does not have:** the one item with that name is suggested (spaces and case ignored), whatever the section and the price say. When several have it, the filled section and price cells (the price as the list prints it) must leave exactly one.
+3. **No code, or a code this menu does not have:** the one item with that name is suggested (spaces and case ignored), whatever the section and the price say. When several have it, the filled section and price cells (the price as the list prints it) must leave exactly one. A price that none of them has is not compared here, because a person writes it in another form ("5.00"); under rule 1, which writes without asking, it still is.
 4. **No item has the name:** an item is suggested when every word of one name is in the other and that fits exactly one item, such as „Лимонада“ for „Домашна лимонада“.
 5. **Anything else waits for a choice.** Two rows suggested for one item: both wait. Never a new item.
 
@@ -122,7 +122,7 @@ The menu is half saved only for the seconds the batches take, because the pictur
 - Undo closes the run if it is still open (a closed tab leaves it open), then reads what the run wrote from `events`, by the run's item ids and its job id. `events` has no index on the job, which is why the run stores the item ids.
 - It goes in batches too. An Undo cut short goes on where it stopped: an item it already put back is skipped, never reported as changed since. It is refused only once an Undo of that run has finished.
 - **It is offered for 60 days.** The change history is erased after 61 (`CHANGE_LOG_DAYS`), and Undo is built from it. The list of earlier uploads shows only those 60 days, and only runs that wrote something; who and how many items come from the history as well.
-- Per item, field and layer it puts back the value before the run's first write, **only if the slot still holds what the run last wrote**. Otherwise the value is left alone and listed.
+- Per item, field and layer it puts back the value before the run's first write, **only if the slot still holds what the run last wrote**. Otherwise the value is left alone and listed. So of two uploads that changed one item, the newer is undone first; the page says so.
 - Putting an `override` back uses the POS's value of today as its basis. When the POS has none now, it is left alone and listed.
 - An Undo is a run of its own (kind `enrichment_undo`, `details.enrichment.undoes`), one change set per item, so the history keeps both. To have an undone upload back, upload the file again.
 - Uploaded pictures stay stored. The clean-up of abandoned uploads (issue #830) must not remove a picture an event of a run names while that run can still be undone.

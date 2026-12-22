@@ -1,6 +1,7 @@
 // The two reads of "Fill in from a file" (D208): the list of a menu, and what the rows of a list
 // given back would do to it. Plain functions of a database pool, so tests run them against
 // Postgres without a request; `actions.ts` wraps them. Nothing here writes (`save.ts` does).
+import { ADMIN_URL_TTL_SECONDS, type AssetStore } from '@restro/assets'
 import {
   type AssetId,
   formatMoney,
@@ -21,8 +22,8 @@ import {
   venueLanguages,
 } from '@restro/core'
 import { loadMenuDocument, loadUnplacedItems } from '@restro/core/apply'
-import { type DbPool, venues, withTenant } from '@restro/db'
-import { and, eq, isNull } from 'drizzle-orm'
+import { assets, type DbPool, venues, withTenant } from '@restro/db'
+import { and, eq, inArray, isNull } from 'drizzle-orm'
 
 import { pickLocalized } from '@/fields/localized'
 import { type FillCandidate, type FillMatch, matchRow } from '@/fill/match'
@@ -30,6 +31,7 @@ import type { FillList, FillListItem, FillRow } from '@/fill/rows'
 import { menuInUse } from '../composer/menu'
 import { loadedValues } from '../item-sheet/layers'
 import type { SheetLoadedValues } from '../item-sheet/types'
+import { logError } from '../log'
 import { FILL_FIELDS, type FillAnswer, type FillField, fillItemOf, planFill } from './plan'
 import { portionText } from './portion'
 
@@ -139,12 +141,13 @@ function textCells(
   )
 }
 
-/** The list of the menu, as the file prints it. */
+/** The list of the menu, as the file prints it; `withPictures` adds the pictures' addresses. */
 export function fillListOf(menu: FillMenu): FillList {
   const { languages } = menu
   return {
     languages,
-    items: menu.items.map(({ id, name, section, price, fields }): FillListItem => {
+    items: menu.items.map((item): FillListItem => {
+      const { id, name, names, section, sections, price, fields } = item
       const portion = fields.portion?.value as Parameters<typeof portionText>[0] | null | undefined
       const picture = fields.image?.value as { alt: LocalizedText } | null | undefined
       return {
@@ -156,7 +159,50 @@ export function fillListOf(menu: FillMenu): FillList {
         ...(portion ? { portion: portionText(portion) } : {}),
         ...textCells('alt', picture?.alt ?? {}, languages),
         picture_now: Boolean(picture),
+        names,
+        sections,
       }
+    }),
+  }
+}
+
+/** The list with the address of each item's picture, as the item sheet reads it. */
+export async function withPictures(
+  { pool, tenantId }: FillScope,
+  menu: FillMenu,
+  list: FillList,
+  store: () => Promise<AssetStore>,
+): Promise<FillList> {
+  const assetOf = new Map(
+    menu.items.flatMap(({ id, fields }) => {
+      const picture = fields.image?.value as { asset_id: string } | null | undefined
+      return picture ? [[id as string, picture.asset_id]] : []
+    }),
+  )
+  if (assetOf.size === 0) return list
+  const stored = await withTenant(pool, tenantId, (tx) =>
+    tx
+      .select({ id: assets.id, storageKey: assets.storageKey })
+      .from(assets)
+      .where(and(inArray(assets.id, [...assetOf.values()]), eq(assets.status, 'stored'))),
+  )
+  const urls = new Map<string, string>()
+  const assetStore = await store()
+  await Promise.all(
+    stored.map(async ({ id, storageKey }) => {
+      if (!storageKey) return
+      try {
+        urls.set(id, await assetStore.getUrl(storageKey, ADMIN_URL_TTL_SECONDS))
+      } catch (error) {
+        logError('asset_url_failed', error)
+      }
+    }),
+  )
+  return {
+    ...list,
+    items: list.items.map((item) => {
+      const url = urls.get(assetOf.get(item.code) ?? '')
+      return url === undefined ? item : { ...item, picture_url: url }
     }),
   }
 }

@@ -40,6 +40,11 @@ const TRANSLITERATION: Readonly<Record<string, string>> = {
   я: 'ya',
 }
 
+/** `text` in lower case, its Bulgarian letters written in Latin ones; the rest stays. */
+export function latinLetters(text: string): string {
+  return Array.from(text.toLowerCase(), (char) => TRANSLITERATION[char] ?? char).join('')
+}
+
 /**
  * A slug for a venue called `name`: lower-case, Bulgarian letters transliterated, every other run
  * of characters that are not a-z or 0-9 turned into one hyphen, hyphens trimmed from both ends,
@@ -47,8 +52,7 @@ const TRANSLITERATION: Readonly<Record<string, string>> = {
  * error), so a non-empty result always passes core's `isVenueSlug`.
  */
 export function suggestSlug(name: string): string {
-  const latin = Array.from(name.toLowerCase(), (char) => TRANSLITERATION[char] ?? char).join('')
-  const slug = latin
+  const slug = latinLetters(name)
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, MAX_SUGGESTED_SLUG_LENGTH)

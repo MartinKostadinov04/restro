@@ -210,6 +210,8 @@ describe.skipIf(!hasDatabase)('fill in from a file, the reads (as restro_app)', 
     expect(list.items).toEqual([
       {
         code: water,
+        names: ['Вода'],
+        sections: ['Напитки', 'Drinks', 'Бутилки'],
         section: 'Напитки',
         name: 'Вода',
         price: '12,50\u00a0€',
@@ -217,6 +219,8 @@ describe.skipIf(!hasDatabase)('fill in from a file, the reads (as restro_app)', 
       },
       {
         code: sparkling,
+        names: ['Вода'],
+        sections: ['Минерални'],
         section: 'Минерални',
         name: 'Вода',
         price: '3,00\u00a0€',
@@ -224,6 +228,8 @@ describe.skipIf(!hasDatabase)('fill in from a file, the reads (as restro_app)', 
       },
       {
         code: soda,
+        names: ['Газирана', 'Soda'],
+        sections: ['Бутилки'],
         section: 'Бутилки',
         name: 'Газирана',
         price: '4,50\u00a0€',
@@ -233,7 +239,14 @@ describe.skipIf(!hasDatabase)('fill in from a file, the reads (as restro_app)', 
         'alt.bg_BG': 'Снимка',
         picture_now: true,
       },
-      { code: loose, name: 'Нова', price: '1,00\u00a0€', picture_now: false },
+      {
+        code: loose,
+        name: 'Нова',
+        price: '1,00\u00a0€',
+        picture_now: false,
+        names: ['Нова'],
+        sections: [],
+      },
     ])
   })
 
@@ -244,10 +257,12 @@ describe.skipIf(!hasDatabase)('fill in from a file, the reads (as restro_app)', 
 
   it('a list given back untouched changes nothing, with "Also replace" on', async () => {
     const menu = await menuOf()
-    const rows = fillListOf(menu).items.map(({ picture_now: _, ...cells }) => ({
-      cells,
-      replace: true,
-    }))
+    const rows = fillListOf(menu).items.map(
+      ({ picture_now: _, names: _names, sections: _sections, ...cells }) => ({
+        cells,
+        replace: true,
+      }),
+    )
     for (const row of previewRows(menu, rows)) {
       expect(row.kind).toBe('matched')
       if (row.kind === 'left_out') continue
