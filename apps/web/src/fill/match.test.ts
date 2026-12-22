@@ -129,10 +129,33 @@ describe('a row without a code this menu has', () => {
     )
   })
 
-  it('is left out when no item is called that, and never matched to a near name', () => {
-    for (const name of ['Супа топчета', 'Суп', 'Лимонадa']) {
+  it('is left out when no item is called that or has a name like it: letters are not guessed', () => {
+    // The last but one ends in a Latin "a".
+    for (const name of ['Суп', 'Лимонадa', 'Lemon', '—']) {
       expect(matchRow({ name }, MENU), name).toEqual(leftOut('no_match'))
     }
+  })
+
+  it('suggests the one item whose name holds every word, or has every word in it', () => {
+    const lemonade = item('nd_home', ['Домашна лимонада', 'Homemade lemonade'])
+    const burger = item('nd_burger', ['Бургер с телешко'])
+    const menu = [lemonade, burger]
+    expect(matchRow({ name: 'Лимонада' }, menu)).toEqual(suggested('nd_home', 'similar_name'))
+    expect(matchRow({ name: 'LEMONADE, homemade!' }, menu)).toEqual(
+      suggested('nd_home', 'similar_name'),
+    )
+    // The other way round, whatever the section and the price say.
+    expect(matchRow({ name: 'Бургер с телешко и сирене', price: '1,00 €' }, menu)).toEqual(
+      suggested('nd_burger', 'similar_name'),
+    )
+  })
+
+  it('waits when a similar name fits two items, and never moves an exact one', () => {
+    const red = item('nd_red', ['Червено вино'])
+    const white = item('nd_white', ['Бяло вино'])
+    expect(matchRow({ name: 'Вино' }, [red, white])).toEqual(leftOut('several_matches'))
+    const wine = item('nd_wine', ['Вино'])
+    expect(matchRow({ name: 'Вино' }, [red, wine])).toEqual(suggested('nd_wine', 'no_known_code'))
   })
 
   it('is a suggestion of the one item with its name, whatever the section and the price say', () => {

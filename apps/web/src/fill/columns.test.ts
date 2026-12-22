@@ -1,0 +1,61 @@
+// What a person's own headings are taken to mean, and which rows are then given (D208).
+import { describe, expect, it } from 'vitest'
+
+import { rowsOfTable, suggestColumns } from './columns'
+
+const LANGUAGES = ['bg_BG', 'en_US'] as const
+
+describe('the suggested meaning of a column', () => {
+  const suggest = (...headings: string[]) => suggestColumns(headings, LANGUAGES)
+
+  it('is our key, in brackets or alone, whatever the label says', () => {
+    expect(
+      suggest('Каквото и да е [code]', 'Price', 'section', 'alt.en_US', 'picture_now'),
+    ).toEqual(['code', 'price', 'section', 'alt.en_US', null])
+  })
+
+  it('comes from the words, in either language', () => {
+    expect(suggest('Артикул', 'Снимка', 'Количество')).toEqual(['name', 'picture', 'portion'])
+    expect(suggest('DRINK', 'Photo', 'Quantity:')).toEqual(['name', 'picture', 'portion'])
+    expect(suggest('Бележка', '', 'Цена на едро')).toEqual([null, null, null])
+  })
+
+  it('takes a description’s language from its heading, else the main one', () => {
+    expect(suggest('Описание (EN)', 'Описание')).toEqual(['description.en_US', 'description.bg_BG'])
+    expect(suggest('Description', 'Описание, български')).toEqual(['ask', 'description.bg_BG'])
+    expect(suggestColumns(['Описание', 'Описание'], ['en_US'])).toEqual([
+      'description.en_US',
+      'ask',
+    ])
+  })
+
+  it('offers no language the venue has not switched on', () => {
+    expect(suggestColumns(['x [description.en_US]', 'Description EN'], ['bg_BG'])).toEqual([
+      null,
+      null,
+    ])
+  })
+
+  it('gives one field one column: a second waits', () => {
+    expect(suggest('Име', 'name', 'Порция', 'Portion')).toEqual(['name', 'ask', 'portion', 'ask'])
+  })
+})
+
+describe('the rows of a table', () => {
+  it('are only those with something to fill in, and only the cells with a meaning', () => {
+    expect(
+      rowsOfTable(
+        {
+          headings: ['a', 'b', 'c', 'd'],
+          rows: [
+            ['Напитки', '', '', 'бележка'],
+            ['Мохито', '300 ml', 'x', 'бележка'],
+            ['Сок', ' ', '', ''],
+            ['', '', 'снимка.jpg', ''],
+          ],
+        },
+        ['name', 'portion', 'picture', 'ask'],
+      ),
+    ).toEqual([{ name: 'Мохито', portion: '300 ml', picture: 'x' }, { picture: 'снимка.jpg' }])
+  })
+})

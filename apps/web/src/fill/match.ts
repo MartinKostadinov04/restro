@@ -1,8 +1,8 @@
 // Which item a row of the list is about (D208; spec "Matching a row to an item"). Pure. The code
 // decides, and the name beside it must agree: sorting one column alone in Excel moves every code
 // onto a wrong row. Where two items share the name, the section and the price must leave only this one.
-// Anything less is a suggestion a person ticks, or is left out; never a near
-// match, never a new item.
+// Anything less is a suggestion a person ticks, or is left out: a similar name is only ever a
+// suggestion, and there is never a new item.
 import type { FillRow } from './rows'
 
 /** What a row is compared with: one item of the open menu. */
@@ -23,13 +23,43 @@ export type FillMatch =
       readonly kind: 'suggested'
       readonly itemId: string
       /** `namesake`: another item has its name, and the section and the price do not leave only this one. */
-      readonly reason: 'no_known_code' | 'name_differs' | 'namesake'
+      readonly reason: 'no_known_code' | 'similar_name' | 'name_differs' | 'namesake'
     }
   | { readonly kind: 'left_out'; readonly reason: 'no_name' | 'no_match' | 'several_matches' }
 
 /** A text as names are compared: spaces and case ignored, one Unicode form (a Mac's „й“ is two). */
 function fold(text: string): string {
   return text.normalize('NFC').replace(/\s+/g, '').toLowerCase()
+}
+
+function wordsOf(name: string): string[] {
+  return (
+    name
+      .normalize('NFC')
+      .toLowerCase()
+      .match(/[\p{L}\p{N}]+/gu) ?? []
+  )
+}
+
+/** Every word of one name is in the other. */
+function isSimilar(one: readonly string[], other: readonly string[]): boolean {
+  const [short, long] = one.length <= other.length ? [one, other] : [other, one]
+  return short.length > 0 && short.every((word) => long.includes(word))
+}
+
+/** The items `name` is a name of, separators aside, and those with a name like it. */
+export function itemsNamed(
+  name: string,
+  items: readonly FillCandidate[],
+): { readonly exact: FillCandidate[]; readonly similar: FillCandidate[] } {
+  const words = wordsOf(name)
+  const whole = words.join('')
+  const has = (test: (other: string[]) => boolean) =>
+    items.filter((item) => item.names.some((other) => test(wordsOf(other))))
+  return {
+    exact: whole === '' ? [] : has((other) => other.join('') === whole),
+    similar: has((other) => isSimilar(words, other)),
+  }
 }
 
 /** The item `row` is about, among the items of the open menu. */
@@ -63,7 +93,13 @@ export function matchRow(row: FillRow, items: readonly FillCandidate[]): FillMat
   }
 
   if (name === '') return { kind: 'left_out', reason: 'no_name' }
-  if (namesakes.length === 0) return { kind: 'left_out', reason: 'no_match' }
+  if (namesakes.length === 0) {
+    const [similar, ...more] = itemsNamed(row.name ?? '', items).similar
+    if (similar === undefined) return { kind: 'left_out', reason: 'no_match' }
+    return more.length === 0
+      ? { kind: 'suggested', itemId: similar.id, reason: 'similar_name' }
+      : { kind: 'left_out', reason: 'several_matches' }
+  }
   // One item with the name is the one, even when its section or price changed since the list.
   const [only, ...others] = namesakes.length === 1 ? namesakes : namesakes.filter(fits)
   return only !== undefined && others.length === 0
