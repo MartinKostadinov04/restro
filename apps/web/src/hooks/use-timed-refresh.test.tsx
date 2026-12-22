@@ -11,7 +11,7 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: navigation.refr
 
 const fetchMock = vi.fn<typeof fetch>()
 
-function Probe(props: { enabled?: boolean; visibleOnly?: boolean }) {
+function Probe(props: { enabled?: boolean; visibleOnly?: boolean; quiet?: boolean }) {
   const { offline } = useTimedRefresh({ every: 5000, ...props })
   return <p data-testid="state">{offline ? 'offline' : 'online'}</p>
 }
@@ -135,6 +135,69 @@ describe('useTimedRefresh', () => {
     state.mockReturnValue('visible')
     await pass(5000)
     expect(navigation.refresh).toHaveBeenCalledTimes(1)
+    state.mockRestore()
+  })
+})
+
+describe('useTimedRefresh, quiet (#1203)', () => {
+  const hide = () => vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+  const show = async (state: ReturnType<typeof hide>) => {
+    state.mockReturnValue('visible')
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'))
+      await vi.advanceTimersByTimeAsync(0)
+    })
+  }
+
+  it('keeps its pace for the first minute, then ticks every 30 seconds', async () => {
+    fetchMock.mockImplementation(answer)
+    render(<Probe quiet />)
+    await pass(60_000)
+    expect(navigation.refresh).toHaveBeenCalledTimes(12)
+    await pass(29_999)
+    expect(navigation.refresh).toHaveBeenCalledTimes(12)
+    await pass(1)
+    expect(navigation.refresh).toHaveBeenCalledTimes(13)
+  })
+
+  it('a job that never ends, for an hour: a small upper limit, not 720 refreshes', async () => {
+    fetchMock.mockImplementation(answer)
+    render(<Probe quiet />)
+    await pass(60 * 60 * 1000)
+    expect(navigation.refresh.mock.calls.length).toBeLessThanOrEqual(150)
+  })
+
+  it('does nothing while the tab is hidden, and refreshes at once when it is shown again', async () => {
+    fetchMock.mockImplementation(answer)
+    const state = hide()
+    render(<Probe quiet />)
+    await pass(10 * 60 * 1000)
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(navigation.refresh).not.toHaveBeenCalled()
+    await show(state)
+    expect(navigation.refresh).toHaveBeenCalledTimes(1)
+    state.mockRestore()
+  })
+
+  it('a tab shown again within the interval of its last refresh waits for the next tick', async () => {
+    fetchMock.mockImplementation(answer)
+    const state = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    render(<Probe quiet />)
+    await pass(5000)
+    expect(navigation.refresh).toHaveBeenCalledTimes(1)
+    state.mockReturnValue('hidden')
+    await pass(2000)
+    await show(state)
+    expect(navigation.refresh).toHaveBeenCalledTimes(1)
+    state.mockRestore()
+  })
+
+  it('without it, a hidden tab is still refreshed (the screens that rely on it keep their pace)', async () => {
+    fetchMock.mockImplementation(answer)
+    const state = hide()
+    render(<Probe />)
+    await pass(15_000)
+    expect(navigation.refresh).toHaveBeenCalledTimes(3)
     state.mockRestore()
   })
 })

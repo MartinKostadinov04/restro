@@ -8,7 +8,7 @@ import { type ReactNode, Suspense } from 'react'
 
 import { Skeleton } from '@/components/ui/skeleton'
 import { venuePublishState } from '@/server/publish/summary'
-import type { PublishBarView } from '@/server/publish/view'
+import { busyOfMenus, type PublishBarView } from '@/server/publish/view'
 import { getVenue } from '@/server/venues'
 
 import { PublishBar } from './publish-bar'
@@ -53,10 +53,7 @@ async function HeaderBar({
     menus: state.menus.map(({ held: _held, ...menu }) => menu),
   }
   // A person's publish of any menu waiting for the worker, else files being written after a return.
-  const busy =
-    state.menus.find((menu) => menu.busy === 'publish')?.busy ??
-    state.menus.find((menu) => menu.busy !== null)?.busy ??
-    null
+  const busy = busyOfMenus(state.menus)
   return (
     <>
       <PublisherStateSync state={{ lastRun: state.lastRun, busy }} />

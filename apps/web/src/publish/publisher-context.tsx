@@ -2,8 +2,9 @@
 
 // One `Publisher` for the venue page's header (brief S4): the Publish bar and the warnings under
 // the header (the held banner's Approve, Reject and "Publish the menu as it is now") press through
-// the same one, so they agree on what is busy, and the answer is said once, under the header. The
-// page keeps itself fresh while something is busy (LiveRefresh).
+// the same one, so they agree on what is busy, and the answer is said once, under the header. While
+// something is busy the provider asks for the publisher's small state and refreshes the page only
+// when it changed (usePublisherWatch, #1203).
 //
 // The provider sits outside the header's Suspense boundaries, so the venue's name and address are
 // drawn at once and only once; what it follows (the last publish run, a job waiting) arrives with
@@ -18,10 +19,9 @@ import {
   useState,
 } from 'react'
 
-import { LiveRefresh } from '@/integration/live-refresh'
-
 import { OutcomeNote } from './outcome-note'
 import { type Publisher, type PublisherState, usePublisher } from './use-publisher'
+import { usePublisherWatch } from './use-publisher-watch'
 
 interface PublisherContextValue {
   readonly publisher: Publisher
@@ -44,9 +44,9 @@ export function PublisherProvider({
 }) {
   const [current, setState] = useState<PublisherState>(state)
   const publisher = usePublisher(venueId, current)
+  usePublisherWatch({ venueId, active: publisher.busy, presses: publisher.presses, page: current })
   return (
     <PublisherContext.Provider value={{ publisher, setState }}>
-      <LiveRefresh active={publisher.busy} />
       {children}
     </PublisherContext.Provider>
   )

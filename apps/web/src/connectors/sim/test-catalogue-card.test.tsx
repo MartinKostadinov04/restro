@@ -2,7 +2,7 @@
 // "Load a test catalogue" (#895): where the card shows, a refusal before upload, and the loading
 // state. A made-up file only.
 import { MAX_CATALOGUE_UPLOAD_BYTES } from '@restro/core'
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -13,7 +13,8 @@ import { renderWithIntl } from '@/test-utils'
 
 const toasts = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn(), dismiss: vi.fn() }))
 vi.mock('sonner', () => ({ toast: toasts }))
-vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }))
+const navigation = vi.hoisted(() => ({ refresh: vi.fn() }))
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: navigation.refresh }) }))
 vi.mock('@/server/integration/actions', () => ({
   removeInstanceAction: vi.fn(),
   syncAllAction: vi.fn(),
@@ -24,6 +25,7 @@ const fetchMock = vi.fn()
 beforeEach(() => {
   for (const fn of Object.values(toasts)) fn.mockReset()
   fetchMock.mockReset()
+  navigation.refresh.mockReset()
   vi.stubGlobal('fetch', fetchMock)
 })
 
@@ -127,6 +129,48 @@ describe('the test catalogue card', () => {
       />,
     )
     await waitFor(() => expect(screen.getByTestId('test-catalogue-load').textContent).toBe('Load'))
+  })
+
+  it('a tab hidden past the wait limit refreshes once when it is shown again (#1203)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    try {
+      fetchMock.mockImplementation(async (url: string) =>
+        String(url).includes('test-catalogue')
+          ? new Response(JSON.stringify({ importId: 'im_x' }), { status: 202 })
+          : new Response('ok'),
+      )
+      panel(simInstance(), true)
+      const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) })
+      await user.upload(screen.getByTestId('test-catalogue-file'), menuJson())
+      await user.click(screen.getByTestId('test-catalogue-load'))
+      await waitFor(() => expect(toasts.success).toHaveBeenCalled())
+
+      // The tab is hidden, and the three minutes of waiting run out while it is.
+      visibility.mockReturnValue('hidden')
+      await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'))
+        await vi.advanceTimersByTimeAsync(10 * 60 * 1000)
+      })
+      expect(screen.getByTestId('test-catalogue-load').textContent).toBe('Load')
+      const before = navigation.refresh.mock.calls.length
+
+      visibility.mockReturnValue('visible')
+      await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'))
+        await vi.advanceTimersByTimeAsync(10)
+      })
+      expect(navigation.refresh).toHaveBeenCalledTimes(before + 1)
+      // Once: showing it again later does not refresh again.
+      await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'))
+        await vi.advanceTimersByTimeAsync(60 * 1000)
+      })
+      expect(navigation.refresh).toHaveBeenCalledTimes(before + 1)
+    } finally {
+      visibility.mockRestore()
+      vi.useRealTimers()
+    }
   })
 
   it('shows the server’s refusal as a toast that stays', async () => {

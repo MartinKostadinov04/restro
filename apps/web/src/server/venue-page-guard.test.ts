@@ -20,13 +20,15 @@ import { getVenue, listVenues } from '@/server/venues'
 import { organizationSettingsGuard, venuePageGuard } from './venue-page-guard'
 import {
   firstVenueScreen,
+  mayWatchPublisher,
+  offersPublishBar,
   opensOrganizationSettings,
   opensVenueScreen,
   type VenueViewer,
   venueScreenAnswer,
   venueScreensOf,
 } from './venue-screen-rules'
-import { mayOpenVenueScreen, venueViewerOf } from './venue-viewer'
+import { mayOpenVenueScreen, mayWatchPublisherAt, venueViewerOf } from './venue-viewer'
 
 vi.mock('next/navigation', () => ({
   notFound: () => {
@@ -569,6 +571,53 @@ describe('mayOpenVenueScreen: the guard’s rule for the actions behind a screen
     expect(await mayOpenVenueScreen(staff, VENUE, 'tonight')).toBe(true)
     expect(await mayOpenVenueScreen(staff, VENUE, 'reservations')).toBe(true)
     expect(await mayOpenVenueScreen(staff, VENUE, 'settings')).toBe(false)
+  })
+})
+
+describe('mayWatchPublisherAt: who the venue header’s publish read answers (#1203)', () => {
+  const person = { tenantId: 'org_ours', userId: 'us_1', sessionId: 'se_1' }
+
+  it.each([
+    ['owner', true],
+    ['admin', true],
+    ['manager', true],
+    ['Restro team', true],
+    // A staff-only sign-in with Reservations: the venue frame draws the header there.
+    ['staff-only', true],
+    ['staff-only door host (reservations.tonight alone)', true],
+    // Staff with neither the Studio nor Reservations has Tonight alone, which draws no header.
+    ['staff-only without reservations.tonight', false],
+    ['no role at the venue', false],
+    ['shared device', false],
+    ['shared device without reservations.tonight', false],
+    ['shared device of another venue', false],
+    ['other tenant', false],
+  ] as const)('%s: %s', async (name, watches) => {
+    const visitor: Visitor = VISITORS[name]
+    visit(visitor)
+    expect(await mayWatchPublisherAt({ ...person, role: visitor.role }, VENUE)).toBe(watches)
+  })
+
+  it('the venue frame draws its bar on the screens the watcher is for, and nowhere else', () => {
+    const owner: VenueViewer = {
+      sharedDevice: false,
+      venueRole: true,
+      staffOnly: false,
+      reservations: true,
+      songs: false,
+      songsOnly: false,
+      modules: MODULES_BEFORE_THE_SWITCH,
+    }
+    expect(offersPublishBar('studio', owner)).toBe(true)
+    expect(offersPublishBar('reservations', owner)).toBe(true)
+    expect(offersPublishBar('tonight', owner)).toBe(false)
+    expect(offersPublishBar('songs', owner)).toBe(false)
+    expect(offersPublishBar('studio', { ...owner, sharedDevice: true })).toBe(false)
+    expect(mayWatchPublisher(owner)).toBe(true)
+    const staff = { ...owner, staffOnly: true }
+    expect(mayWatchPublisher(staff)).toBe(true)
+    expect(mayWatchPublisher({ ...staff, reservations: false })).toBe(false)
+    expect(mayWatchPublisher({ ...owner, sharedDevice: true })).toBe(false)
   })
 })
 
