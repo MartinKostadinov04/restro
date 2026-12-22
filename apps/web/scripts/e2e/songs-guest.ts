@@ -18,10 +18,10 @@
 //   pay-live <title>  **additive, clears nothing**: plants one live paid request, `waiting`, for the
 //           seeded song with that title (a priced night must already be written, by `night` or
 //           `free-door`), as another guest's phone would have left it: the request, and the
-//           `song_supports` row its asker has. No payment row is planted, because `payment_id` is
-//           optional on both and the guest's screen reads only the request (`livePaid`). It stands
-//           in for the moment a request goes live after a guest's screen was read. Exits non-zero,
-//           with a message, when no seeded song has that title. `read` leaves it out, like every
+//           `song_supports` row its asker has, and the `held` payment that row must name (a paid
+//           `song_supports` row cannot have none: its check refuses it). It stands in for the moment
+//           a request goes live after a guest's screen was read. Exits non-zero, with a message, when
+//           no seeded song has that title. `read` leaves the planted payment out too, like every
 //           row this fixture writes.
 //   free    the venue of D196: the door open and **no price at all**, so every request it takes is
 //           free. No payment account either, because nothing here can take money: a free venue
@@ -105,9 +105,9 @@ try {
     )
     const payments = await owner.query(
       `select p.state, p.reason, p.amount_minor::int as amount_minor, p.table_id, p.sitting_id
-         from restro.payments p where p.venue_id = $1 and p.kind = 'song_request'
+         from restro.payments p where p.venue_id = $1 and p.kind = 'song_request' and p.job_id <> $2
         order by p.created_at`,
-      [venue.id],
+      [venue.id, SEED[2]],
     )
     const columns = await owner.query<{ column_name: string }>(
       `select column_name from information_schema.columns
@@ -342,11 +342,21 @@ async function plantLivePaidRequest(
         now() - interval '5 minutes', now() + interval '85 minutes', $9, $10, $11)`,
     [id, tenantId, venueId, night, songId, asker, tonight.request_minor, tonight.id, ...SEED],
   )
+  // The payment the request's asker holds, as the service leaves it once the hold stands: `held`,
+  // one handle of its own, at the request's amount.
+  const paymentId = newId('py')
+  await owner.query(
+    `insert into restro.payments
+       (id, tenant_id, venue_id, song_request_id, service_date, kind, state, handle_hash,
+        amount_minor, currency, provider_kind, source, actor, job_id)
+     values ($1, $2, $3, $4, $5, 'song_request', 'held', $6, $7, 'EUR', 'sim-pay', $8, $9, $10)`,
+    [paymentId, tenantId, venueId, id, night, 'd'.repeat(64), tonight.request_minor, ...SEED],
+  )
   await owner.query(
     `insert into restro.song_supports
        (id, tenant_id, venue_id, song_request_id, guest_session_hash, guest_name, is_free,
-        amount_minor, source, actor, job_id)
-     values ($1, $2, $3, $4, $5, 'Iva', false, $6, $7, $8, $9)`,
-    [newId('sb'), tenantId, venueId, id, asker, tonight.request_minor, ...SEED],
+        amount_minor, payment_id, source, actor, job_id)
+     values ($1, $2, $3, $4, $5, 'Iva', false, $6, $7, $8, $9, $10)`,
+    [newId('sb'), tenantId, venueId, id, asker, tonight.request_minor, paymentId, ...SEED],
   )
 }
