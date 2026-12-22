@@ -3,19 +3,34 @@
 // "Fill in from a file" (D208), the server actions: who may ask, what they may send, then the
 // service. The item sheet's own checks (../item-sheet/actions), for a whole menu instead of one
 // item: an owner or admin on their own sign-in who may open this venue's Studio.
-import { idSchema } from '@restro/core'
+//
+// A Save is a start, its rows in batches, and a finish. After a lost answer the same batch is sent
+// again under the same run: what it wrote answers as saved. An Undo is called until `next` is null.
+import { type Actor, idSchema } from '@restro/core'
+import {
+  type EnrichmentError,
+  type EnrichmentLeft,
+  finishEnrichmentRun,
+  listEnrichmentRuns,
+  MAX_ENRICHMENT_ITEMS,
+  undoEnrichmentRun,
+} from '@restro/core/apply'
 import { z } from 'zod'
 
 import { FILL_LIMITS, type FillList, FillRowSchema } from '@/fill/rows'
 import { getPool } from '../db'
 import { logError } from '../log'
+import { authPersonNames } from '../publish/load'
+import { revalidateVenueScreens } from '../revalidate-venue'
 import { canEditMenu } from '../roles'
 import { requireTenant } from '../session'
 import { onSharedDevice } from '../staff/shared-device'
 import { mayOpenVenueScreen, venuePersonOf } from '../venue-viewer'
+import { type FillRowResult, saveFillRows, startFillRun } from './save'
 import {
   type FillMenu,
   type FillRowPreview,
+  type FillScope,
   fillListOf,
   previewRows,
   readFillMenu,
@@ -27,6 +42,8 @@ const PreviewInput = Scope.extend({
     .array(
       z.strictObject({
         cells: FillRowSchema,
+        /** The item the person chose for the row; absent = the one its cells name. */
+        itemId: idSchema('nd').optional(),
         /** The picture the row names, once it is uploaded; `pending` while it goes up. */
         asset: z.union([idSchema('as'), z.literal('pending')]).optional(),
         /** "Also replace what is already there", for this row. */
@@ -37,13 +54,57 @@ const PreviewInput = Scope.extend({
     .max(FILL_LIMITS.previewRows),
 })
 
-type FillError = 'invalid' | 'not_allowed' | 'not_found' | 'failed'
+/** A field's layers as the preview showed them (`FillRowPreview.loaded`). */
+const Loaded = z.strictObject({ manual: z.json(), override: z.json(), till: z.json() })
+const StartInput = Scope.extend({
+  itemIds: z.array(idSchema('nd')).min(1).max(MAX_ENRICHMENT_ITEMS),
+})
+const RunInput = Scope.extend({ runId: idSchema('jb') })
+const SaveInput = RunInput.extend({
+  rows: z
+    .array(
+      z.strictObject({
+        cells: FillRowSchema,
+        itemId: idSchema('nd').optional(),
+        /** The picture the row names: Save waits until it is up. */
+        asset: idSchema('as').optional(),
+        replace: z.boolean(),
+        loaded: z.strictObject({ description: Loaded, portion: Loaded, image: Loaded }),
+      }),
+    )
+    .min(1)
+    .max(FILL_LIMITS.saveRows),
+})
+const UndoInput = RunInput.extend({
+  /** `next` of the batch before; absent = from the start. */
+  from: z.int().min(0).optional(),
+})
+
+type FillError = 'invalid' | 'not_allowed' | 'not_found' | 'too_old' | 'already_undone' | 'failed'
 type Refused = { readonly ok: false; readonly error: FillError }
+
+const REFUSALS: Readonly<Record<EnrichmentError, FillError>> = {
+  invalid_input: 'invalid',
+  unknown_venue: 'not_found',
+  venue_archived: 'not_found',
+  unknown_run: 'not_found',
+  too_old: 'too_old',
+  already_undone: 'already_undone',
+}
+
+/** Whose menu, and who asks. */
+interface Asked {
+  readonly scope: FillScope
+  readonly actor: Actor
+}
 
 /** Checks the person and reads the menu once, then answers from it. */
 async function withMenu<T extends { readonly ok: true }>(
   { venueId, menuId }: z.output<typeof Scope>,
-  answer: (menu: FillMenu) => T,
+  answer: (
+    menu: FillMenu,
+    asked: Asked,
+  ) => T | Promise<T | { readonly ok: false; readonly error: EnrichmentError }>,
 ): Promise<T | Refused> {
   try {
     const { user, organization, sessionId } = await requireTenant()
@@ -54,8 +115,11 @@ async function withMenu<T extends { readonly ok: true }>(
     if (!(await mayOpenVenueScreen(person, venueId, 'studio'))) {
       return { ok: false, error: 'not_allowed' }
     }
-    const menu = await readFillMenu({ pool: getPool(), tenantId, venueId, menuId })
-    return menu === null ? { ok: false, error: 'not_found' } : answer(menu)
+    const scope = { pool: getPool(), tenantId, venueId, menuId }
+    const menu = await readFillMenu(scope)
+    if (menu === null) return { ok: false, error: 'not_found' }
+    const answered = await answer(menu, { scope, actor: `user:${user.id}` })
+    return answered.ok ? answered : { ok: false, error: REFUSALS[answered.error] }
   } catch (error) {
     // A redirect (not signed in) must reach Next.js; anything else is logged without its values.
     if (error instanceof Error && 'digest' in error) throw error
@@ -81,4 +145,107 @@ export async function previewFillAction(
   if (!parsed.success) return { ok: false, error: 'invalid' }
   const { rows, ...scope } = parsed.data
   return withMenu(scope, (menu) => ({ ok: true, rows: previewRows(menu, rows) }))
+}
+
+/** Opens the run of a Save, over the items it means to change; those not on the menu are left out. */
+export async function startFillRunAction(
+  input: unknown,
+): Promise<{ readonly ok: true; readonly runId: string } | Refused> {
+  const parsed = StartInput.safeParse(input)
+  if (!parsed.success) return { ok: false, error: 'invalid' }
+  const { itemIds, ...target } = parsed.data
+  return withMenu(target, (menu, { scope }) => startFillRun(scope, menu, itemIds))
+}
+
+/**
+ * Saves up to 25 rows of an open run and says, in their order, what was really written of each. A
+ * row left out does not stop the others.
+ */
+export async function saveFillRowsAction(
+  input: unknown,
+): Promise<{ readonly ok: true; readonly rows: readonly FillRowResult[] } | Refused> {
+  const parsed = SaveInput.safeParse(input)
+  if (!parsed.success) return { ok: false, error: 'invalid' }
+  const { rows, runId, ...target } = parsed.data
+  const answer = await withMenu(target, (menu, { scope, actor }) =>
+    saveFillRows(scope, menu, { runId, actor, rows }),
+  )
+  if (answer.ok && answer.rows.some((row) => row.kind === 'saved')) {
+    revalidateVenueScreens(target.venueId)
+  }
+  return answer
+}
+
+/** Closes the run of a Save: nothing more is written under it. */
+export async function finishFillRunAction(
+  input: unknown,
+): Promise<{ readonly ok: true } | Refused> {
+  const parsed = RunInput.safeParse(input)
+  if (!parsed.success) return { ok: false, error: 'invalid' }
+  const { runId, ...target } = parsed.data
+  return withMenu(target, (_menu, { scope: { pool, tenantId } }) =>
+    finishEnrichmentRun(pool, tenantId, { ...target, runId }),
+  )
+}
+
+/** A batch of an Undo: what it left as it is, with the item's name if it is still on the menu. */
+export interface FillUndoBatch {
+  readonly ok: true
+  /** How many items of this batch have something put back. */
+  readonly restored: number
+  readonly left: readonly (EnrichmentLeft & { readonly name: string | undefined })[]
+  /** Send it as `from` for the next batch; null = the Undo has finished. */
+  readonly next: number | null
+}
+
+/** Takes an upload back, 25 items a call; closes its run first. */
+export async function undoFillRunAction(input: unknown): Promise<FillUndoBatch | Refused> {
+  const parsed = UndoInput.safeParse(input)
+  if (!parsed.success) return { ok: false, error: 'invalid' }
+  const { runId, from = 0, ...target } = parsed.data
+  const answer = await withMenu<FillUndoBatch>(target, async (menu, { scope, actor }) => {
+    const { pool, tenantId } = scope
+    const batch = await undoEnrichmentRun(pool, tenantId, { ...target, runId, actor, from })
+    if (!batch.ok) return batch
+    const nameOf = (id: string) => menu.items.find((item) => item.id === id)?.name
+    return { ...batch, left: batch.left.map((one) => ({ ...one, name: nameOf(one.itemId) })) }
+  })
+  if (answer.ok && answer.restored > 0) revalidateVenueScreens(target.venueId)
+  return answer
+}
+
+/** One earlier upload of the menu. */
+export interface FillRunView {
+  readonly runId: string
+  /** ISO 8601 instant. */
+  readonly at: string
+  /** Who did it; null when they are no longer in the organisation. */
+  readonly by: string | null
+  readonly items: number
+  readonly undone: boolean
+}
+
+/** The menu's uploads of the last 60 days that wrote something, newest first, 20 at most. */
+export async function listFillRunsAction(
+  input: unknown,
+): Promise<{ readonly ok: true; readonly runs: readonly FillRunView[] } | Refused> {
+  const parsed = Scope.safeParse(input)
+  if (!parsed.success) return { ok: false, error: 'invalid' }
+  return withMenu(parsed.data, async (_menu, { scope: { pool, tenantId } }) => {
+    const runs = await listEnrichmentRuns(pool, tenantId, parsed.data)
+    const userOf = (actor: string) => actor.replace(/^user:/, '')
+    const names = await authPersonNames(tenantId, [
+      ...new Set(runs.map((run) => userOf(run.actor))),
+    ])
+    return {
+      ok: true,
+      runs: runs.map(({ runId, startedAt, actor, items, undone }) => ({
+        runId,
+        at: startedAt.toISOString(),
+        by: names.get(userOf(actor)) ?? null,
+        items,
+        undone,
+      })),
+    }
+  })
 }

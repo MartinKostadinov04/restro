@@ -1,0 +1,386 @@
+// Save of "Fill in from a file" (D208) against a real Postgres, as the restro_app role: which row
+// writes which item, what is left out, and what the answer of a batch says. The run, Undo and the
+// races are core's (`packages/core/src/apply/enrichment-runs.test.ts`). All made up (D190).
+import { type ChangeSet, newId } from '@restro/core'
+import {
+  apply,
+  provisionMenu,
+  provisionTenant,
+  provisionVenue,
+  undoEnrichmentRun,
+} from '@restro/core/apply'
+import { createPool, type DbPool } from '@restro/db'
+import type pg from 'pg'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+
+import type { FillRow } from '@/fill/rows'
+import { appDatabaseUrl, hasDatabase, openOwnerPool, testSlug } from '../test-database'
+import { type FillSaveRow, saveFillRows, startFillRun } from './save'
+import { type FillMenu, type FillScope, previewRows, readFillMenu } from './service'
+
+const ml = (value: number) => ({ value, unit: 'ml' })
+
+describe.skipIf(!hasDatabase)('fill in from a file, Save (as restro_app)', () => {
+  const tenant = newId('tn')
+  const integration = newId('in')
+  const record = newId('sr')
+  const actor = 'user:us_filler' as const
+  let app: DbPool
+  let owner: pg.Pool
+  let scope: FillScope
+  let otherVenue: FillScope
+  const sections = new Map<string, string>()
+
+  const edit = async (ops: unknown[], source = 'manual') => {
+    const changeSet = {
+      id: newId('cs'),
+      source,
+      jobId: newId('jb'),
+      actor: source === 'manual' ? 'user:us_somebody' : `integration:${integration}`,
+      observedAt: new Date().toISOString(),
+      ops,
+    } as ChangeSet
+    await apply(app, tenant, changeSet, { atomic: true })
+  }
+  const byPos = (ops: unknown[]) => edit(ops, `till:${integration}`)
+  const set = (id: string, fieldKey: string, value: unknown, more: object = {}) => ({
+    op: 'setField',
+    node: { id },
+    fieldKey,
+    layer: 'manual',
+    scope: 'master',
+    value,
+    ...more,
+  })
+  const fromPos = (id: string, fieldKey: string, value: unknown) =>
+    set(id, fieldKey, value, { layer: 'till', sourceRecordId: record, mappingVersion: 1 })
+  const node = (id: string, nodeType: string, parent: string | null) => ({
+    op: 'createNode',
+    id,
+    nodeType,
+    parent: parent === null ? null : { id: parent },
+    status: 'active',
+  })
+
+  /** An item of the POS on the menu of `at`, by its name; `fields` as the POS sends them. */
+  async function newItem(name: string, fields: Record<string, unknown> = {}, at = scope) {
+    const id = newId('nd')
+    await byPos([
+      node(id, 'item', null),
+      {
+        op: 'linkSource',
+        node: { id },
+        link: { integration, externalType: 'article', externalId: `pos-${id}` },
+      },
+      fromPos(id, 'name', { bg_BG: name }),
+      ...Object.entries(fields).map(([key, value]) => fromPos(id, key, value)),
+      {
+        op: 'setPlacement',
+        item: { id },
+        section: { id: sections.get(at.menuId) },
+        sortKey: 'end',
+      },
+    ])
+    return id
+  }
+
+  const menuOf = async (at = scope): Promise<FillMenu> => {
+    const menu = await readFillMenu(at)
+    if (menu === null) throw new Error('no menu')
+    return menu
+  }
+  /** The rows as the page sends them: with what the preview showed of each item. */
+  const rowsFor = async (
+    rows: readonly Omit<FillSaveRow, 'loaded'>[],
+    menu?: FillMenu,
+  ): Promise<FillSaveRow[]> => {
+    const shown = previewRows(menu ?? (await menuOf()), rows)
+    const nothing = { manual: null, override: null, till: null }
+    return rows.map((row, place) => {
+      const preview = shown[place]
+      const loaded =
+        preview === undefined || preview.kind === 'left_out'
+          ? { description: nothing, portion: nothing, image: nothing }
+          : preview.loaded
+      return { ...row, loaded }
+    })
+  }
+  const row = (itemId: string | undefined, cells: FillRow, more: Partial<FillSaveRow> = {}) => ({
+    cells,
+    ...(itemId === undefined ? {} : { itemId }),
+    replace: false,
+    ...more,
+  })
+  const start = async (itemIds: readonly string[]) => {
+    const run = await startFillRun(scope, await menuOf(), itemIds)
+    if (!run.ok) throw new Error(run.error)
+    return run.runId
+  }
+  const save = async (runId: string, rows: readonly FillSaveRow[]) => {
+    const answer = await saveFillRows(scope, await menuOf(), { runId, actor, rows })
+    if (!answer.ok) throw new Error(answer.error)
+    return answer.rows
+  }
+  /** Opens a run over the items of the rows and saves them in one batch. */
+  const fill = async (rows: readonly Omit<FillSaveRow, 'loaded'>[], itemIds: readonly string[]) =>
+    save(await start(itemIds), await rowsFor(rows))
+
+  const stored = async (id: string, fieldKey: string, layer = 'manual') => {
+    const { rows } = await owner.query<{ value: unknown; basis: unknown }>(
+      'select value, basis from restro.field_values where node_id = $1 and field_key = $2 and layer = $3',
+      [id, fieldKey, layer],
+    )
+    return rows[0]
+  }
+  const personEvents = async (ids: readonly string[]) => {
+    const { rows } = await owner.query<{ source: string; actor: string; job_id: string }>(
+      `select source, actor, job_id from restro.events
+       where node_id = any($1) and source = 'manual' order by seq`,
+      [ids],
+    )
+    return rows
+  }
+  const en = (text: string): FillRow => ({ 'description.en_US': text })
+
+  beforeAll(async () => {
+    owner = openOwnerPool()
+    app = createPool(appDatabaseUrl(), { applicationName: 'restro-web-fill-save-tests' })
+    await provisionTenant(app, { tenantId: tenant, name: 'Fill save club' })
+    const venueAt = async (name: string): Promise<FillScope> => {
+      const venue = await provisionVenue(app, tenant, { name, slug: testSlug('fill-save') })
+      const menu = await provisionMenu(app, tenant, venue.id)
+      const section = newId('nd')
+      sections.set(menu.id, section)
+      await edit([node(section, 'section', menu.id), set(section, 'title', { bg_BG: 'Раздел' })])
+      return { pool: app, tenantId: tenant, venueId: venue.id, menuId: menu.id }
+    }
+    scope = await venueAt('Main')
+    otherVenue = await venueAt('Second')
+    await owner.query(
+      `insert into restro.integrations (id, tenant_id, kind, host) values ($1, $2, 'sim', 'demo.example')`,
+      [integration, tenant],
+    )
+    await owner.query(
+      `insert into restro.source_records
+         (id, tenant_id, integration_id, external_type, external_id, scope, content_hash, raw, payload)
+       values ($1, $2, $3, 'article', 'pos-article-1', 'master', $4, '{}', '{}'::jsonb)`,
+      [record, tenant, integration, 'a'.repeat(64)],
+    )
+  }, 60_000)
+
+  afterAll(async () => {
+    await app?.end()
+    if (owner) {
+      for (const table of [
+        'events',
+        'field_values',
+        'placements',
+        'source_links',
+        'menus',
+        'nodes',
+        'source_records',
+        'job_runs',
+        'assets',
+        'integrations',
+        'venues',
+      ]) {
+        await owner.query(`delete from restro.${table} where tenant_id = $1`, [tenant])
+      }
+      await owner.query('delete from restro.tenants where id = $1', [tenant])
+      await owner.end()
+    }
+  }, 60_000)
+
+  it('leaves out the one item changed since the preview, and saves the other two', async () => {
+    const [a, b, c] = [await newItem('А1'), await newItem('А2'), await newItem('А3')]
+    const rows = await rowsFor([row(a, en('One')), row(b, en('Two')), row(c, en('Three'))])
+    await edit([set(b, 'description', { en_US: 'Somebody else' })])
+    const before = (await personEvents([a, b, c])).length
+    const runId = await start([a, b, c])
+    expect(await save(runId, rows)).toEqual([
+      { kind: 'saved', itemId: a, written: ['description.en_US'] },
+      { kind: 'left_out', itemId: b, reason: 'changed_since' },
+      { kind: 'saved', itemId: c, written: ['description.en_US'] },
+    ])
+    expect((await stored(b, 'description'))?.value).toEqual({ en_US: 'Somebody else' })
+    const written = { source: 'manual', actor, job_id: runId }
+    expect((await personEvents([a, b, c])).slice(before)).toEqual([written, written])
+  })
+
+  it('does not write over a text the POS sent after the preview', async () => {
+    const item = await newItem('Б1')
+    const [filled] = await rowsFor([row(item, en('Ours'), { replace: true })])
+    await byPos([fromPos(item, 'description', { en_US: 'From the POS' })])
+    expect(await save(await start([item]), [filled as FillSaveRow])).toEqual([
+      { kind: 'left_out', itemId: item, reason: 'changed_since' },
+    ])
+    expect(await stored(item, 'description')).toBeUndefined()
+  })
+
+  it('a change of a field the row has no cell for is no reason to leave it out', async () => {
+    const item = await newItem('Б2')
+    const rows = await rowsFor([row(item, en('Ours'))])
+    await edit([set(item, 'portion', ml(100))])
+    expect(await save(await start([item]), rows)).toMatchObject([{ kind: 'saved' }])
+  })
+
+  it('the same rows saved twice write nothing the second time', async () => {
+    const item = await newItem('В1', { portion: ml(330) })
+    const rows = [row(item, { ...en('Same'), portion: '0,5 л' }, { replace: true })]
+    const written = ['description.en_US', 'portion']
+    const loaded = await rowsFor(rows)
+    const runId = await start([item])
+    const saved = [{ kind: 'saved', itemId: item, written }]
+    expect(await save(runId, loaded)).toEqual(saved)
+    const before = await personEvents([item])
+    // The batch sent again after a lost answer, then the file given a second time.
+    expect(await save(runId, loaded)).toEqual(saved)
+    expect(await fill(rows, [item])).toEqual([{ kind: 'unchanged', itemId: item }])
+    expect(await personEvents([item])).toEqual(before)
+  })
+
+  it('writes the item the person chose, whatever the row says its name is', async () => {
+    const [mojito, other] = [await newItem('Г1'), await newItem('Г2')]
+    const cells: FillRow = { code: other, name: 'Г2', ...en('For the first') }
+    expect(await fill([row(mojito, cells)], [mojito, other])).toMatchObject([
+      { kind: 'saved', itemId: mojito },
+    ])
+    expect((await stored(mojito, 'description'))?.value).toEqual({ en_US: 'For the first' })
+    expect(await stored(other, 'description')).toBeUndefined()
+  })
+
+  it('without a choice writes a certain match, and nothing for a suggestion', async () => {
+    const [certain, suggested] = [await newItem('Д1'), await newItem('Д2')]
+    expect(
+      await fill(
+        [
+          row(undefined, { code: certain, name: 'Д1', ...en('Certain') }),
+          row(undefined, { name: 'Д2', ...en('Only a suggestion') }),
+          row(undefined, { name: 'Няма такава', ...en('Nobody') }),
+        ],
+        [certain, suggested],
+      ),
+    ).toEqual([
+      { kind: 'saved', itemId: certain, written: ['description.en_US'] },
+      { kind: 'left_out', itemId: null, reason: 'not_chosen' },
+      { kind: 'left_out', itemId: null, reason: 'not_chosen' },
+    ])
+    expect(await stored(suggested, 'description')).toBeUndefined()
+  })
+
+  it('refuses a chosen item of another menu, and one the run was not opened for', async () => {
+    const [here, unnamed] = [await newItem('Е1'), await newItem('Е2')]
+    const there = await newItem('Е3', {}, otherVenue)
+    expect(previewRows(await menuOf(), [row(there, en('A'))])).toEqual([
+      { kind: 'left_out', reason: 'not_on_menu' },
+    ])
+    // A run opened with the other venue's item in its list does not take it in either.
+    const rows = [row(there, en('A')), row(unnamed, en('B')), row(here, en('C'))]
+    expect(await fill(rows, [here, there])).toEqual([
+      { kind: 'left_out', itemId: null, reason: 'not_on_menu' },
+      { kind: 'left_out', itemId: unnamed, reason: 'not_in_run' },
+      { kind: 'saved', itemId: here, written: ['description.en_US'] },
+    ])
+    expect(await stored(there, 'description')).toBeUndefined()
+    expect(await stored(unnamed, 'description')).toBeUndefined()
+    expect(await startFillRun(scope, await menuOf(), [there])).toMatchObject({ ok: false })
+  })
+
+  it('writes neither of two rows of one batch about the same item', async () => {
+    const [item, other] = [await newItem('Ж1'), await newItem('Ж2')]
+    const rows = [
+      row(item, en('One')),
+      row(other, en('Other')),
+      row(undefined, { code: item, ...en('Two') }),
+    ]
+    expect(await fill(rows, [item, other])).toEqual([
+      { kind: 'left_out', itemId: item, reason: 'two_rows' },
+      { kind: 'saved', itemId: other, written: ['description.en_US'] },
+      { kind: 'left_out', itemId: item, reason: 'two_rows' },
+    ])
+    expect(await stored(item, 'description')).toBeUndefined()
+  })
+
+  it('replaces only on the rows that say so, and says which cells were written', async () => {
+    const [kept, replaced] = [await newItem('З1'), await newItem('З2')]
+    for (const id of [kept, replaced]) {
+      await edit([set(id, 'description', { bg_BG: 'Има', en_US: 'There' })])
+    }
+    const cells: FillRow = { 'description.bg_BG': 'Ново', ...en('There'), portion: '1 l' }
+    expect(
+      await fill([row(kept, cells), row(replaced, cells, { replace: true })], [kept, replaced]),
+    ).toEqual([
+      { kind: 'saved', itemId: kept, written: ['portion'] },
+      { kind: 'saved', itemId: replaced, written: ['description.bg_BG', 'portion'] },
+    ])
+    expect((await stored(kept, 'description'))?.value).toEqual({ bg_BG: 'Има', en_US: 'There' })
+  })
+
+  it('a portion goes over the POS’s with its value as the basis, and comes back off', async () => {
+    const item = await newItem('И1', { portion: ml(330) })
+    const runId = await start([item])
+    await save(runId, await rowsFor([row(item, { portion: '0.5 l' }, { replace: true })]))
+    expect(await stored(item, 'portion', 'override')).toMatchObject({ basis: ml(330) })
+    const { venueId, menuId } = scope
+    expect(await undoEnrichmentRun(app, tenant, { venueId, menuId, runId, actor })).toMatchObject({
+      restored: 1,
+      left: [],
+      next: null,
+    })
+    expect(await stored(item, 'portion', 'override')).toBeUndefined()
+    // The menu is the one the preview began with, so the same row would do the same again.
+    expect(previewRows(await menuOf(), [row(item, { portion: '0.5 l' })])).toMatchObject([
+      { cells: [{ answer: 'kept', now: '330 ml' }] },
+    ])
+  })
+
+  it('writes a picture with its texts when it is ready, and none of the item when it is not', async () => {
+    const [ready, waiting] = [newId('as'), newId('as')]
+    for (const id of [ready, waiting]) {
+      await owner.query(
+        `insert into restro.assets
+           (id, tenant_id, origin, status, checksum, storage_key, content_type, variants)
+         values ($1, $2, 'upload', 'stored', $3, 'k', 'image/png', $4::jsonb)`,
+        [id, tenant, 'c'.repeat(64), id === ready ? '{"thumb":320,"card":640,"full":800}' : null],
+      )
+    }
+    const [a, b, c] = [await newItem('Й1'), await newItem('Й2'), await newItem('Й3')]
+    // An item whose own picture has no phone sizes yet: a row without a picture asks nothing of it.
+    const own = await newItem('Й4')
+    await edit([set(own, 'image', { asset_id: waiting, alt: {}, focal: null })])
+    expect(await fill([row(own, { 'alt.en_US': 'A cup', ...en('Text') })], [own])).toEqual([
+      { kind: 'saved', itemId: own, written: ['description.en_US', 'alt.en_US'] },
+    ])
+    const cells: FillRow = { picture: 'made-up.png', 'alt.en_US': 'A glass', ...en('With it') }
+    expect(
+      await fill(
+        [
+          row(a, cells, { asset: ready }),
+          row(b, cells, { asset: waiting }),
+          // A picture on its own, dropped on an item.
+          row(c, { picture: 'made-up.png' }, { asset: ready }),
+        ],
+        [a, b, c],
+      ),
+    ).toEqual([
+      { kind: 'saved', itemId: a, written: ['description.en_US', 'picture', 'alt.en_US'] },
+      { kind: 'left_out', itemId: b, reason: 'picture_not_ready' },
+      { kind: 'saved', itemId: c, written: ['picture'] },
+    ])
+    expect((await stored(a, 'image'))?.value).toEqual({
+      asset_id: ready,
+      alt: { en_US: 'A glass' },
+      focal: null,
+    })
+    expect(await stored(b, 'description')).toBeUndefined()
+    // The file's name is nobody's business once the picture is on the item (D190).
+    const { rows } = await owner.query(
+      `select 1 from restro.events where tenant_id = $1 and new_value::text like '%made-up%'
+       union all
+       select 1 from restro.job_runs r where tenant_id = $1
+         and to_jsonb(r)::text ~ 'made-up|With it|A glass'`,
+      [tenant],
+    )
+    expect(rows).toEqual([])
+  })
+})

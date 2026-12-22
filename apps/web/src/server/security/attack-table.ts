@@ -65,6 +65,21 @@ export interface Attack {
 
 const KEYS = (id: string) => [{ id, key: 'a1' }]
 
+const NOTHING = { manual: null, override: null, till: null }
+/** A row of a list as Save takes it, for `item`: its description is attacked. */
+const FILL_ROW = (item: string) => ({
+  cells: { 'description.bg_BG': 'attack' },
+  itemId: item,
+  replace: true,
+  loaded: { description: NOTHING, portion: NOTHING, image: NOTHING },
+})
+/** The upload of a venue's menu, as the actions of "Fill in from a file" name it. */
+const FILL_RUN = (x: SeededOrg['venues'][0]) => ({
+  venueId: x.id,
+  menuId: x.menu,
+  runId: x.fillRun,
+})
+
 /** All the victim's ids. */
 export const ATTACKS: readonly Attack[] = [
   // A staff device for Web Push (RR-86).
@@ -503,6 +518,32 @@ export const ATTACKS: readonly Attack[] = [
         ],
       })
     },
+  },
+  {
+    action: 'startFillRunAction',
+    call: (v) => {
+      const x = v.venues[0]
+      return fill.startFillRunAction({ venueId: x.id, menuId: x.menu, itemIds: [x.item] })
+    },
+  },
+  {
+    action: 'saveFillRowsAction',
+    call: (v) => {
+      const x = v.venues[0]
+      return fill.saveFillRowsAction({ ...FILL_RUN(x), rows: [FILL_ROW(x.item)] })
+    },
+  },
+  {
+    action: 'finishFillRunAction',
+    call: (v) => fill.finishFillRunAction(FILL_RUN(v.venues[0])),
+  },
+  {
+    action: 'undoFillRunAction',
+    call: (v) => fill.undoFillRunAction(FILL_RUN(v.venues[0])),
+  },
+  {
+    action: 'listFillRunsAction',
+    call: (v) => fill.listFillRunsAction({ venueId: v.venues[0].id, menuId: v.venues[0].menu }),
   },
 
   // Menus.
@@ -2311,6 +2352,71 @@ export const MIXED: readonly Attack[] = [
         ],
       })
     },
+  },
+  {
+    action: 'startFillRunAction',
+    how: "my menu, victim's item",
+    call: (v, a) => {
+      const m = a.venues[0]
+      return fill.startFillRunAction({
+        venueId: m.id,
+        menuId: m.menu,
+        itemIds: [v.venues[0].item],
+      })
+    },
+    refusal: 'invalid',
+  },
+  {
+    action: 'saveFillRowsAction',
+    how: "my upload, victim's item",
+    call: (v, a) =>
+      fill.saveFillRowsAction({ ...FILL_RUN(a.venues[0]), rows: [FILL_ROW(v.venues[0].item)] }),
+  },
+  {
+    action: 'saveFillRowsAction',
+    how: "my upload, menu and item, victim's picture",
+    call: (v, a) => {
+      const m = a.venues[0]
+      const row = FILL_ROW(m.item)
+      const cells = { ...row.cells, picture: 'x.png' }
+      return fill.saveFillRowsAction({
+        ...FILL_RUN(m),
+        rows: [{ ...row, cells, asset: v.readyAsset }],
+      })
+    },
+  },
+  {
+    action: 'saveFillRowsAction',
+    how: "victim's upload, my menu and item",
+    call: (v, a) => {
+      const m = a.venues[0]
+      return fill.saveFillRowsAction({
+        ...FILL_RUN(m),
+        runId: v.venues[0].fillRun,
+        rows: [FILL_ROW(m.item)],
+      })
+    },
+    refusal: 'not_found',
+  },
+  {
+    action: 'finishFillRunAction',
+    how: "victim's upload, my menu",
+    call: (v, a) =>
+      fill.finishFillRunAction({ ...FILL_RUN(a.venues[0]), runId: v.venues[0].fillRun }),
+    refusal: 'not_found',
+  },
+  {
+    action: 'undoFillRunAction',
+    how: "victim's upload, my menu",
+    call: (v, a) =>
+      fill.undoFillRunAction({ ...FILL_RUN(a.venues[0]), runId: v.venues[0].fillRun }),
+    refusal: 'not_found',
+  },
+  {
+    action: 'listFillRunsAction',
+    how: 'my venue, victim menu',
+    call: (v, a) => fill.listFillRunsAction({ venueId: a.venues[0].id, menuId: v.venues[0].menu }),
+    refusal: 'not_found',
   },
   {
     action: 'renameMenuAction',
