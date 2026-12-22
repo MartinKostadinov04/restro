@@ -1,11 +1,17 @@
 // Roles, attacked (the repair-review's A7), on a real Postgres as restro_app. A plain member of the
 // organisation against owner and admin actions, and a person with a role at one venue against the
 // other venue, and the bill of a table and the composer's items bound to the venue in the call
-// (RR-71, RR-72), and the composer's writes refused to a plain member (RR-70).
+// (RR-71, RR-72), and the composer's writes refused to a plain member (RR-70), and the reads behind
+// Tonight answering exactly whom the screen opens for (D157, D171; #1243).
 import { randomUUID } from 'node:crypto'
 
-import { newId } from '@restro/core'
-import { applyService, PERMISSIONS } from '@restro/core/service'
+import { newId, serviceDate, type VenueModules } from '@restro/core'
+import {
+  applyService,
+  DEFAULT_ROLE_PERMISSIONS,
+  PERMISSIONS,
+  type Permission,
+} from '@restro/core/service'
 import type { DbPool } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -15,10 +21,14 @@ import { setItemPaymentModeAction } from '@/composer/payment-mode-actions'
 import { setItemTagsAction } from '@/composer/tag-actions'
 import { loadItemHistoryAction, loadItemSheetAction } from '@/server/item-sheet/actions'
 import { tableBillAction } from '@/server/tonight/actions'
+import { sentOrderDetailAction, sentOrdersAction } from '@/server/tonight/night-actions'
 
 import { getPool } from '../db'
 import { hasDatabase, openOwnerPool, useTestServerEnvironment } from '../test-database'
-import { asked, refusingFetch, seen } from './attack-session'
+import { opensVenueScreen } from '../venue-screen-rules'
+import { venueViewerFor } from '../venue-viewer'
+import { getVenue } from '../venues'
+import { type AskedPerson, asked, refusingFetch, seen } from './attack-session'
 import { ATTACKS, type Attack, MIXED } from './attack-table'
 import {
   changedTables,
@@ -27,6 +37,7 @@ import {
   idsOfVenue,
   removeOrgs,
   type SeededOrg,
+  type SeededVenue,
   seedOrg,
 } from './tests/attack-world'
 
@@ -48,9 +59,8 @@ const label = (entry: Attack) =>
 export const MEMBER_MAY_AT_THE_PIN: ReadonlySet<string> = new Set([
   // The reads of the draft are the Studio's, and a plain member without a role at the venue does
   // not open it (D157, #463): the sweep below holds them refused; venue-screens.test.ts has the
-  // role matrix.
-  // Tonight's staff need the bill (RR-71 below seeds a reading).
-  'tableBillAction',
+  // role matrix. So are the reads behind Tonight (#1243), whose role matrix is at the end of this
+  // file.
   // On one's own session.
   'setAdminLocale',
   'switchOrganization',
@@ -122,6 +132,72 @@ describe.skipIf(!hasDatabase)('roles (as restro_app)', () => {
       org.venues[0].role,
       JSON.stringify(PERMISSIONS),
     ])
+  }
+
+  /** The member's account holds exactly `held` at `venue` and nothing elsewhere; null is no role. */
+  async function memberHolds(
+    org: SeededOrg,
+    venue: SeededVenue,
+    held: readonly Permission[] | null,
+  ): Promise<void> {
+    await owner.query('update restro.staff_members set user_id = null where tenant_id = $1', [
+      org.tenantId,
+    ])
+    if (held === null) return
+    await owner.query('update restro.staff_members set user_id = $2 where id = $1', [
+      venue.staff,
+      org.memberId,
+    ])
+    await owner.query('update restro.venue_roles set permissions = $2::jsonb where id = $1', [
+      venue.role,
+      JSON.stringify(held),
+    ])
+  }
+
+  /** A reading on the venue's table, so that its bill is there to read. */
+  async function recordBill(org: SeededOrg, venue: SeededVenue): Promise<void> {
+    const { result } = await applyService(
+      app,
+      {
+        type: 'reading.record',
+        tableId: venue.table,
+        reading: {
+          complete: true,
+          currency: 'EUR',
+          bills: [
+            {
+              pos: 'B1',
+              totalMinor: 4321,
+              paidMinor: 0,
+              openedAt: '2026-10-26T20:00:00.000Z',
+              openedByRestro: false,
+              paymentInFlight: false,
+              lines: [
+                {
+                  pos: 'L1',
+                  itemPos: null,
+                  posName: 'till name',
+                  quantity: '1',
+                  amountMinor: 4321,
+                  enteredBy: 'staff',
+                  enteredAt: null,
+                  restroRef: null,
+                },
+              ],
+            },
+          ],
+        },
+      } as never,
+      {
+        tenantId: org.tenantId,
+        venueId: venue.id,
+        origin: 'worker',
+        actor: { kind: 'integration', integrationId: org.integration },
+        jobId: `table-read-${randomUUID()}`,
+      },
+      { billIdKey: 'attack-test-key-'.padEnd(48, 'x') },
+    )
+    if (result.status !== 'accepted') throw new Error(`refused: ${JSON.stringify(result)}`)
   }
 
   /** The same organisation, seen with the second venue as the victim's first. */
@@ -331,53 +407,11 @@ describe.skipIf(!hasDatabase)('roles (as restro_app)', () => {
 
     beforeAll(async () => {
       org = await freshOrg()
-      // A reading on the second venue's table, so that its bill is there to read.
-      const second = org.venues[1]
-      const { result } = await applyService(
-        app,
-        {
-          type: 'reading.record',
-          tableId: second.table,
-          reading: {
-            complete: true,
-            currency: 'EUR',
-            bills: [
-              {
-                pos: 'B1',
-                totalMinor: 4321,
-                paidMinor: 0,
-                openedAt: '2026-10-26T20:00:00.000Z',
-                openedByRestro: false,
-                paymentInFlight: false,
-                lines: [
-                  {
-                    pos: 'L1',
-                    itemPos: null,
-                    posName: 'till name',
-                    quantity: '1',
-                    amountMinor: 4321,
-                    enteredBy: 'staff',
-                    enteredAt: null,
-                    restroRef: null,
-                  },
-                ],
-              },
-            ],
-          },
-        } as never,
-        {
-          tenantId: org.tenantId,
-          venueId: second.id,
-          origin: 'worker',
-          actor: { kind: 'integration', integrationId: org.integration },
-          jobId: `table-read-${randomUUID()}`,
-        },
-        { billIdKey: 'attack-test-key-'.padEnd(48, 'x') },
-      )
-      if (result.status !== 'accepted') throw new Error(`refused: ${JSON.stringify(result)}`)
+      await recordBill(org, org.venues[1])
     }, 60_000)
 
     it("venue 1 in the call doesn't read venue 2's table, whoever asks", async () => {
+      await memberHolds(org, org.venues[0], DEFAULT_ROLE_PERMISSIONS.staff)
       for (const person of [org.ownerId, org.memberId]) {
         asked.person = {
           userId: person,
@@ -393,11 +427,169 @@ describe.skipIf(!hasDatabase)('roles (as restro_app)', () => {
       }
     }, 30_000)
 
-    it("a plain member still reads their venue's table: Tonight's staff need the bill", async () => {
-      asMember(org)
+    it("a member with a Staff role at the venue reads its table: Tonight's staff need the bill", async () => {
       const second = org.venues[1]
+      await memberHolds(org, second, DEFAULT_ROLE_PERMISSIONS.staff)
+      asMember(org)
       const answer = await tableBillAction({ venueId: second.id, tableId: second.table })
       expect(answer).toMatchObject({ ok: true, bill: { totalMinor: 4321 } })
+    }, 30_000)
+
+    it('a member with no role at the venue is refused it (#1243)', async () => {
+      const second = org.venues[1]
+      // A role at the other venue is no role at this one (D157, S4).
+      for (const elsewhere of [null, DEFAULT_ROLE_PERMISSIONS.staff]) {
+        await memberHolds(org, org.venues[0], elsewhere)
+        asMember(org)
+        const answer = await tableBillAction({ venueId: second.id, tableId: second.table })
+        expect(answer).toEqual({ ok: false })
+      }
+    }, 30_000)
+  })
+
+  // The bill, the sent orders and one sent order answer whoever the Tonight screen opens for and
+  // nobody else: each row is held against the screen's own rule, so the two cannot drift apart.
+  describe('#1243: the reads behind Tonight, against the screen', () => {
+    let org: SeededOrg
+    let venue: SeededVenue
+
+    beforeAll(async () => {
+      org = await freshOrg()
+      venue = org.venues[0]
+      await recordBill(org, venue)
+    }, 60_000)
+
+    async function setModules(modules: Partial<VenueModules>): Promise<void> {
+      await owner.query(
+        `update restro.venues
+            set settings = jsonb_set(coalesce(settings, '{}'::jsonb), '{modules}', $2::jsonb)
+          where id = $1`,
+        [
+          venue.id,
+          JSON.stringify({ ordering: true, reservations: true, song_requests: false, ...modules }),
+        ],
+      )
+    }
+
+    /** The seeded sent order is tonight's by the venue's own clock, whatever the hour of the run. */
+    async function orderIsTonights(): Promise<void> {
+      const { rows } = await owner.query<{ timezone: string; ends: string }>(
+        'select timezone, service_day_ends_at::text as ends from restro.venues where id = $1',
+        [venue.id],
+      )
+      const [clock] = rows
+      if (clock === undefined) throw new Error('no venue')
+      await owner.query('update restro.sent_orders set service_date = $2 where id = $1', [
+        venue.sentOrder,
+        serviceDate(new Date(), clock.timezone, clock.ends),
+      ])
+    }
+
+    /** Asks the screen and the three reads as `person`; `opens` is what all four must say. */
+    async function expectAll(person: AskedPerson, opens: boolean): Promise<void> {
+      asked.person = person
+      await orderIsTonights()
+      // The page guard's own path (`venuePageGuard`), not the shorter one the reads take.
+      const loaded = await getVenue(person.tenantId, venue.id)
+      if (loaded === null) throw new Error('no venue')
+      const viewer = await venueViewerFor(person, loaded)
+      expect(opensVenueScreen('tonight', viewer), 'the screen').toBe(opens)
+      const bill = await tableBillAction({ venueId: venue.id, tableId: venue.table })
+      const list = await sentOrdersAction({ venueId: venue.id })
+      const detail = await sentOrderDetailAction({
+        venueId: venue.id,
+        sentOrderId: venue.sentOrder,
+      })
+      if (!opens) {
+        expect({ bill, list, detail }).toEqual({
+          bill: { ok: false },
+          list: { ok: false },
+          detail: { ok: false },
+        })
+        return
+      }
+      // Real data, so that a refusal above is a refusal and not an empty venue.
+      expect(bill).toMatchObject({ ok: true, bill: { totalMinor: 4321 } })
+      expect(list).toMatchObject({ ok: true, list: { rows: [{ id: venue.sentOrder }] } })
+      expect(detail).toMatchObject({ ok: true, detail: { row: { id: venue.sentOrder } } })
+    }
+
+    const person = (userId: string, role: string, sessionId = `s-${userId}`): AskedPerson => ({
+      userId,
+      tenantId: org.tenantId,
+      role,
+      sessionId,
+    })
+
+    const SONGS_OFF = { song_requests: false }
+    const SONGS_ON = { song_requests: true }
+    const DJ = ['songs.queue'] as const
+    const DJ_WITH_THE_PAUSE = ['songs.queue', 'ordering.pause'] as const
+    const ROLES: readonly [string, readonly Permission[] | null, Partial<VenueModules>, boolean][] =
+      [
+        ['no role', null, SONGS_OFF, false],
+        // "A DJ account sees the queue and never a bill" (#526), and with the module off no less.
+        ['the song queue only, Song requests on', DJ, SONGS_ON, false],
+        ['the song queue only, Song requests off', DJ, SONGS_OFF, false],
+        ['the song queue and the pause, Song requests on', DJ_WITH_THE_PAUSE, SONGS_ON, false],
+        ['the song queue and the pause, Song requests off', DJ_WITH_THE_PAUSE, SONGS_OFF, false],
+        // D157: a door host opens Tonight, so the reads answer them as the screen does.
+        ['reservations.tonight only', ['reservations.tonight'], SONGS_OFF, true],
+        // Any other right opens the screen, and tonight's orders with it.
+        ['alerts.answer only', ['alerts.answer'], SONGS_OFF, true],
+        ['log.view only', ['log.view'], SONGS_OFF, true],
+        ['Staff', DEFAULT_ROLE_PERMISSIONS.staff, SONGS_OFF, true],
+        ['Staff and the song queue', [...DEFAULT_ROLE_PERMISSIONS.staff, ...DJ], SONGS_ON, true],
+      ]
+    for (const [who, held, modules, opens] of ROLES) {
+      it(`a member with ${who}: ${opens ? 'reads' : 'is refused'}`, async () => {
+        await setModules(modules)
+        await memberHolds(org, venue, held)
+        await expectAll(person(org.memberId, 'member'), opens)
+      }, 30_000)
+    }
+
+    it('an owner and an admin read, Song requests on or off', async () => {
+      for (const modules of [SONGS_OFF, SONGS_ON]) {
+        await setModules(modules)
+        await expectAll(person(org.ownerId, 'owner'), true)
+        await expectAll(person(org.adminId, 'admin'), true)
+      }
+    }, 60_000)
+
+    it("Restro's team reads, even with a DJ's role at the venue, Song requests on or off", async () => {
+      await owner.query('insert into restro.operators (user_id, granted_by) values ($1, $2)', [
+        org.memberId,
+        'attack-test',
+      ])
+      try {
+        await memberHolds(org, venue, DJ)
+        for (const modules of [SONGS_OFF, SONGS_ON]) {
+          await setModules(modules)
+          await expectAll(person(org.memberId, 'member'), true)
+        }
+      } finally {
+        await owner.query('delete from restro.operators where user_id = $1', [org.memberId])
+      }
+    }, 30_000)
+
+    it("the venue's tablet reads, and the other venue's does not (RR-84)", async () => {
+      await setModules(SONGS_OFF)
+      await expectAll(person(org.ownerId, 'owner', venue.deviceSession), true)
+      await expectAll(person(org.ownerId, 'owner', org.venues[1].deviceSession), false)
+    }, 30_000)
+
+    it("a tablet on a plain member's account reads: it holds Staff's rights (D122 §7)", async () => {
+      await memberHolds(org, venue, null)
+      for (const modules of [SONGS_OFF, SONGS_ON]) {
+        await setModules(modules)
+        await expectAll(person(org.memberId, 'member', venue.deviceSession), true)
+      }
+    }, 30_000)
+
+    it('nobody reads with Ordering off (D155)', async () => {
+      await setModules({ ordering: false })
+      await expectAll(person(org.ownerId, 'owner'), false)
     }, 30_000)
   })
 })

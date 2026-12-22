@@ -14,7 +14,6 @@ import {
   ReceiptNumberSchema,
   readNightEndPreview,
   readTablesTonight,
-  readVenueAccess,
   type ServiceActor,
 } from '@restro/core/service'
 import { z } from 'zod'
@@ -26,6 +25,7 @@ import { enqueueJob, enqueueJobIn } from '../jobs'
 import { logError, logWarn } from '../log'
 import { requireTenant } from '../session'
 import { identifyAtSharedDevice, ownActor, personAtSharedDevice } from '../staff/service'
+import { opensScreenAt, venuePersonOf } from '../venue-viewer'
 import { getVenue } from '../venues'
 import { loadTableSheet, type TableSheetBill, type TableSheetGroup } from './load'
 import { clockIn } from './night-view'
@@ -542,7 +542,10 @@ export async function undoOpenAllAction(input: unknown): Promise<TonightResult> 
 
 /**
  * The bill of a table as last read, and its linked group where it is in one (#540), for its sheet
- * (read-only). `group` is left out, not null, for a table in no group.
+ * (read-only). `group` is left out, not null, for a table in no group. It answers whoever the
+ * Tonight screen opens for and nobody else, by the page guard's own rule (`opensScreenAt`; D157,
+ * D171, #1243): its venue's tablet reads, another venue's doesn't (RR-84), and neither does a DJ's
+ * sign-in or a member with no role there.
  */
 export async function tableBillAction(input: unknown): Promise<
   | {
@@ -555,19 +558,13 @@ export async function tableBillAction(input: unknown): Promise<
   const parsed = OnTableRead.safeParse(input)
   if (!parsed.success) return { ok: false }
   try {
-    const { organization, user, sessionId } = await requireTenant()
-    const venue = await getVenue(organization.id, parsed.data.venueId)
-    if (!venue || !readModules(venue.settings).ordering) return { ok: false }
-    // As Tonight's own reads ask: a quick answer, so its tablet reads, and another venue's doesn't
-    // (RR-84).
-    const access = await readVenueAccess(getPool(), {
-      tenantId: organization.id,
-      venueId: venue.id,
-      actor: { kind: 'user', userId: user.id, sessionId },
-    })
-    if (!access.ok) return { ok: false }
+    const tenant = await requireTenant()
+    // An archived venue comes back as null, as another tenant's does.
+    const venue = await getVenue(tenant.organization.id, parsed.data.venueId)
+    if (!venue) return { ok: false }
+    if (!(await opensScreenAt(venuePersonOf(tenant), venue, 'tonight'))) return { ok: false }
     const sheet = await loadTableSheet({
-      tenantId: organization.id,
+      tenantId: tenant.organization.id,
       venueId: venue.id,
       tableId: parsed.data.tableId,
     })
