@@ -1276,6 +1276,11 @@ describe.skipIf(!hasDatabase)('a paid request and the DJ (D207, as the restro_ap
     let movedToPaid = 0
     let askedAgain = 0
     let takenLate = 0
+    // Every walk ends the same way: cards go through, the DJ plays what is in front of them and the
+    // money is taken, so that each one proves something of that too.
+    const nightsEnd = (
+      ['size', 'hold', 'hold', 'hold', 'played', 'played', 'late', 'late'] as const
+    ).map((what, index) => ({ what, song: index % 2, who: 'p-ana' as const, next: 3 }))
     await fc.assert(
       fc.asyncProperty(
         fc.array(step, { minLength: 25, maxLength: 40, size: 'max' }),
@@ -1291,11 +1296,19 @@ describe.skipIf(!hasDatabase)('a paid request and the DJ (D207, as the restro_ap
           await ask('filler', filler, 'free')
           await ask('filler', songs[0] as string, 'free')
           await ask('filler', songs[1] as string, 'free')
+          // One guest has asked again already, over a payment left at any point of its way: the walk
+          // seldom makes one of its own, and what becomes of it is what the walk is here to prove.
+          const [{ who: again, next: reached }] = steps as [(typeof steps)[number]]
+          const joined = await ask(again, songs[0] as string, 'paid')
+          if (reached === 2) await form(again, joined)
+          if (reached === 3) await confirm(again, joined)
+          await withdraw(again, joined)
+          await ask(again, songs[0] as string, 'paid')
           let before = new Set<string>()
           let free = new Set<string>()
           letGo = new Set()
-          let states = new Map<string, string>()
-          for (const [index, { what, song, who, next }] of steps.entries()) {
+          let states = new Map((await money()).map((row) => [row.id, row.state]))
+          for (const [index, { what, song, who, next }] of [...steps, ...nightsEnd].entries()) {
             if (what === 'size') {
               size = next
               await setSize(size)
@@ -1372,7 +1385,8 @@ describe.skipIf(!hasDatabase)('a paid request and the DJ (D207, as the restro_ap
       { numRuns: 25, endOnFailure: true },
     )
     // The walk is worth something only if paid songs did reach the DJ in it, and free ones were paid
-    // for. A free ask alone reaches the DJ too, and proves nothing here.
+    // for. A free ask alone reaches the DJ too, and proves nothing here. The same goes for a payment
+    // asked again over and for money taken.
     expect(paidEntered).toBeGreaterThan(0)
     expect(movedToPaid).toBeGreaterThan(0)
     expect(askedAgain).toBeGreaterThan(0)
