@@ -141,7 +141,6 @@ describe.each(LANGUAGES)('a song the DJ already has, in %s', (_name, locale) => 
     expect(document.querySelector('.sg-price')).toBeNull()
     expect(screen.queryAllByRole('radio')).toHaveLength(0)
     expect(screen.queryByText(words.decide.sameSong)).toBeNull()
-    expect(screen.queryByText(words.decide.sameSongFree)).toBeNull()
     // The way to another song stays, and no button declines the offer.
     expect(screen.getByText(words.decide.change)).toBeTruthy()
     const labels = screen.getAllByRole('button').map((button) => button.textContent)
@@ -360,8 +359,7 @@ describe.each(LANGUAGES)('the guest’s own row on this path, in %s', (_name, lo
     expect(screen.queryByText(words.card.text)).toBeNull()
     expect(rowHoldRule(1)?.textContent).toBe(words.hold.ruleGreeting(90))
     // The note never names a price on this path, the card step included (D200).
-    expect(screen.getByText(words.mine.joinedFree)).toBeTruthy()
-    expect(screen.queryByText(words.mine.joined)).toBeNull()
+    expect(screen.getByText(words.mine.joined)).toBeTruthy()
   })
 
   it('keeps the song’s own words for a card step a song’s request opened', () => {
@@ -390,8 +388,8 @@ describe.each(LANGUAGES)('the guest’s own row on this path, in %s', (_name, lo
     )
     expect(screen.getByTestId('greeting-line').textContent).toBe(words.mine.greetingWaiting)
     expect(rowHoldRule(1)?.textContent).toBe(words.hold.ruleGreeting(90))
-    // The song they joined takes nothing, whatever the greeting beside it holds, so its note never
-    // names a price (D200) — and the greeting's money is never read onto it (D203).
-    expect(screen.queryByText(words.mine.joined)).toBeNull()
+    // The song they joined takes nothing, whatever the greeting beside it holds, so its note names no
+    // price (D200) — and the greeting's money is never read onto it (D203).
+    expect(screen.getByText(words.mine.joined)).toBeTruthy()
   })
 })

@@ -157,8 +157,7 @@ describe.each(LANGUAGES)('the free door on the decide screen, in %s', (_name, lo
     expect(screen.queryByTestId('song-card-form')).toBeNull()
     expect(screen.queryByLabelText(words.decide.emailLabel)).toBeNull()
     expect(panel.textContent ?? '').not.toContain(words.decide.emailHint)
-    expect(panel.textContent).toContain(words.decide.sameSongFree)
-    expect(panel.textContent).not.toContain(words.decide.sameSong)
+    expect(panel.textContent).toContain(words.decide.sameSong)
     // The one amount left on the step is the Pay radio's own label, which names that choice.
     expect((panel.textContent ?? '').replace(payLabel, '')).not.toMatch(MONEY)
     expect(send().textContent).toBe(words.decide.sendFree)

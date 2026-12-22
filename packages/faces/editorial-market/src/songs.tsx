@@ -714,9 +714,7 @@ function Decide({
           payment where the name is about what the DJ sees. It is not drawn where the request is
           free (D196), which is `useReceiptEmail`'s own reason. */}
       {free ? null : <ReceiptEmail id={id} songs={songs} words={words.decide} email={email} />}
-      <p className="sg-hint sg-top-14">
-        {free ? words.decide.sameSongFree : words.decide.sameSong}
-      </p>
+      <p className="sg-hint sg-top-14">{words.decide.sameSong}</p>
       {/* Nothing is held on a free request, so the hold rule has nothing to say (D196). */}
       {free ? null : <HoldRule words={words} minutes={state.releaseMinutes} />}
       {songs.refusal !== null ? (
@@ -910,7 +908,7 @@ function endedMoneyWord(
 function joinedNote(
   joinedId: string | null,
   mine: readonly SongGuestRequest[],
-  words: { readonly mine: { readonly joined: string; readonly joinedFree: string } },
+  words: { readonly mine: { readonly joined: string } },
 ): string | null {
   if (joinedId === null) return null
   const request = mine.find((one) => one.id === joinedId)
@@ -919,16 +917,13 @@ function joinedNote(
   // Their own ask and not the request's kind (D199): what they are told about their own tap does
   // not change because another guest has since paid for the same song.
   if (request.ownFree) {
-    return kind === 'waiting' || kind === 'with_dj' ? words.mine.joinedFree : null
+    return kind === 'waiting' || kind === 'with_dj' ? words.mine.joined : null
   }
-  // **The note never names a price on a song the DJ already has** (D200): nothing is taken for that
-  // song, whatever the greeting order beside it holds (D203), so the clause `joined` ends with is
-  // untrue there. `joinedFree` says the rest of the same sentence and no more. Which stages draw a
-  // note at all is #784's rule and is not touched: once the card step is over, the row's own lines
-  // are the only thing speaking.
-  if (request.status === 'with_dj') {
-    return kind === 'card' ? words.mine.joinedFree : null
-  }
+  // **The note never names a price** (D162, D197, D200, #1013): nothing is taken on a song the DJ
+  // already has, and a join elsewhere may pay a price that is not the first asker's, so the one line
+  // says only that the request was joined, on every row. It is drawn at different stages for a free
+  // join and a paid one, which is why the branch above stays; which stages draw a note at all is
+  // #784's rule: once the card step is over, the row's own lines are the only thing speaking.
   return kind === 'card' ? words.mine.joined : null
 }
 
@@ -1247,9 +1242,12 @@ function Queue({
         </ul>
       )}
       {beyond > 0 ? <p className="sg-hint sg-top-8">{words.queue.more(beyond)}</p> : null}
-      {/* A second ask on a free request holds nothing, so the hold rule has nothing to say
-          (D196): with no price set, no button under this list takes any money. */}
-      {canSupport && price !== null && queue.waiting.length > 0 ? (
+      {/* The hold rule is a statement about money held, so it shows only while a paid join button
+          is on screen: a waiting row with a place (D165) that is not the guest's own, because the
+          button's own gate is `canSupport && !withDj && !item.mine` and a with-DJ row is offered
+          none. A second ask on a free request holds nothing (D196), so with no price set, or a
+          list whose every joinable row is free, the rule has nothing to say (#1020). */}
+      {canSupport && price !== null && queue.waiting.some((i) => i.place !== null && !i.mine) ? (
         <HoldRule words={words} minutes={state.releaseMinutes} />
       ) : null}
       {/* The room's list is a block of provider-sourced titles, so it owes the mark once at its

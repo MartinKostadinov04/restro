@@ -178,11 +178,10 @@ describe.each(LANGUAGES)('a venue with no price, in %s (D196)', (_name, locale) 
     expect(panel.textContent ?? '').not.toContain(words.decide.emailHint)
   })
 
-  it('says the same-song line in its free form: joining costs nothing either', () => {
+  it('says the same-song line, which names no price, where nothing is paid either', () => {
     draw(locale, { picked: PICKED })
     const panel = screen.getByRole('region', { name: words.decide.title })
-    expect(panel.textContent).toContain(words.decide.sameSongFree)
-    expect(panel.textContent).not.toContain(words.decide.sameSong)
+    expect(panel.textContent).toContain(words.decide.sameSong)
   })
 
   // A greeting is its own order (D203), so the song step carries none however freely this venue
