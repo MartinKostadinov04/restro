@@ -40,6 +40,26 @@ describe('LiveRefresh', () => {
     expect(navigation.refresh).toHaveBeenCalledTimes(3)
   })
 
+  it('a job that never ends, for an hour: a small upper limit, and a hidden tab none at all (#1203)', async () => {
+    const state = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    render(<LiveRefresh active />)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60 * 60 * 1000)
+    })
+    // 20 in the first minute, then one every 30 seconds; the old pace made 1200.
+    expect(navigation.refresh.mock.calls.length).toBeLessThanOrEqual(150)
+    expect(navigation.refresh.mock.calls.length).toBeGreaterThan(100)
+
+    navigation.refresh.mockReset()
+    state.mockReturnValue('hidden')
+    render(<LiveRefresh active />)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60 * 60 * 1000)
+    })
+    expect(navigation.refresh).not.toHaveBeenCalled()
+    state.mockRestore()
+  })
+
   it('stops once the job has finished', async () => {
     const { rerender } = render(<LiveRefresh active />)
     await act(async () => {

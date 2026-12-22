@@ -82,7 +82,7 @@ export function TestCatalogueCard({ instance }: { instance: InstanceView }) {
   const latest = latestFinishedUpload(instance.runs)
   const waiting = phase.kind === 'waiting' && latest === phase.before
   const busy = phase.kind === 'uploading' || waiting
-  useTimedRefresh({ every: REFRESH_INTERVAL_MS, enabled: waiting })
+  useTimedRefresh({ every: REFRESH_INTERVAL_MS, enabled: waiting, quiet: true })
 
   // The run showed up (or the wait ran out): back to idle.
   useEffect(() => {

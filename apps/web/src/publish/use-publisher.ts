@@ -8,12 +8,14 @@
 // Publishing is the worker's job. "Publish" and "Approve" only queue it, so the action coming back
 // does not mean it happened: the hook waits until the page's data shows a publish run newer than
 // the one that was there when the button was pressed, and words how that run ended ("Version 3 is
-// live", or why it was refused). The page keeps itself fresh while `busy` (LiveRefresh).
+// live", or why it was refused). While `busy` the provider asks the server for this small state and
+// refreshes the page only when it changed (`usePublisherWatch`, #1203); the hook reads what the page
+// holds.
 import { useEffect, useState, useTransition } from 'react'
 
 import { approveHeldAction, publishNowAction, rejectHeldAction } from '@/server/publish/actions'
 import type { PublishActionError, PublishActionResult } from '@/server/publish/service'
-import type { BusyView, PublishRunView, RefusalCode } from '@/server/publish/view'
+import type { PublisherState, PublishRunView, RefusalCode } from '@/server/publish/view'
 
 /** The menu a Publish press named: a menu of the venue, or (`menuId` null) the live one. */
 export interface PublishedMenu {
@@ -65,13 +67,11 @@ export interface Publisher {
   readonly approve: (snapshotId: string) => void
   readonly reject: (snapshotId: string) => void
   readonly dismiss: () => void
+  /** How many presses (Publish, Approve, Reject) were made: a new one restarts the fast minute. */
+  readonly presses: number
 }
 
-/** What the hook follows in the page's data: the last publish run, and whether a job is waiting. */
-export interface PublisherState {
-  readonly lastRun: PublishRunView | null
-  readonly busy: BusyView
-}
+export type { PublisherState }
 
 export function usePublisher(venueId: string, view: PublisherState): Publisher {
   const [pending, startTransition] = useTransition()
@@ -83,6 +83,7 @@ export function usePublisher(venueId: string, view: PublisherState): Publisher {
   } | null>(null)
   const [outcome, setOutcome] = useState<Outcome | null>(null)
   const [slow, setSlow] = useState(false)
+  const [presses, setPresses] = useState(0)
 
   useEffect(() => {
     if (waiting === null) return
@@ -108,6 +109,7 @@ export function usePublisher(venueId: string, view: PublisherState): Publisher {
   const queue = (action: () => Promise<PublishActionResult>, menu?: PublishedMenu) => {
     setOutcome(null)
     setSlow(false)
+    setPresses((count) => count + 1)
     const baseline = view.lastRun?.id ?? null
     startTransition(async () => {
       const result = await action()
@@ -129,6 +131,7 @@ export function usePublisher(venueId: string, view: PublisherState): Publisher {
     approve: (snapshotId) => queue(() => approveHeldAction(venueId, snapshotId)),
     reject: (snapshotId) => {
       setOutcome(null)
+      setPresses((count) => count + 1)
       startTransition(async () => {
         const result = await rejectHeldAction(venueId, snapshotId)
         // Someone decided it already: the refreshed tab shows the state, and the note says so.
@@ -136,5 +139,6 @@ export function usePublisher(venueId: string, view: PublisherState): Publisher {
       })
     },
     dismiss: () => setOutcome(null),
+    presses,
   }
 }

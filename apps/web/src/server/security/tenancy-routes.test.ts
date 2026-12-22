@@ -1,6 +1,7 @@
 // Tenancy and roles on the route handlers that aren't server actions (the repair-review's A7), on a
 // real Postgres as restro_app: the CSV downloads, the QR file, the upload, the two file routes.
 import { newId } from '@restro/core'
+import { finishJobRun, startJobRun } from '@restro/core/apply'
 import type { DbPool } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -9,6 +10,7 @@ import { POST as upload } from '../../../app/api/assets/route'
 import { GET as qrFile } from '../../../app/api/tables/[tableId]/qr/route'
 import { GET as exportFile } from '../../../app/api/venues/[venueId]/export/route'
 import { GET as nightFile } from '../../../app/api/venues/[venueId]/night/route'
+import { GET as publisherState } from '../../../app/api/venues/[venueId]/publisher/route'
 import { GET as cdnFile } from '../../../app/cdn/[...path]/route'
 import { getPool } from '../db'
 import { hasDatabase, openOwnerPool, useTestServerEnvironment } from '../test-database'
@@ -190,6 +192,81 @@ describe.skipIf(!hasDatabase)('the route handlers, attacked (as restro_app)', ()
         expect(answer.status).toBe(415)
       }, 30_000)
     }
+  })
+
+  describe('the publisher state, small (#1203)', () => {
+    const stateUrl = (id: string) => new Request(`http://localhost/api/venues/${id}/publisher`)
+    let runId: string
+
+    beforeAll(async () => {
+      const started = await startJobRun(app, victim.tenantId, { kind: 'publish_menu' })
+      await finishJobRun(app, victim.tenantId, started.id, {
+        status: 'completed',
+        counters: { snapshot_version: 4, published: 1 },
+        summary: 'published version 4',
+      })
+      runId = started.id
+    }, 60_000)
+
+    it('answers the owner the run and the busy word, and nothing else, never cached', async () => {
+      asOwnerOf(victim)
+      const id = victim.venues[0].id
+      const answer = await publisherState(stateUrl(id), venueParams(id))
+      expect(answer.status).toBe(200)
+      expect(answer.headers.get('cache-control')).toBe('private, no-store')
+      const body = await answer.json()
+      expect(Object.keys(body).sort()).toEqual(['busy', 'lastRun'])
+      expect(body).toEqual({
+        lastRun: { id: runId, state: 'published', version: 4, refusal: null },
+        busy: null,
+      })
+    }, 30_000)
+
+    it("answers 404 for another organisation's venue, and says nothing of its runs", async () => {
+      asOwnerOf(attacker)
+      const id = victim.venues[0].id
+      const answer = await publisherState(stateUrl(id), venueParams(id))
+      expect(answer.status).toBe(404)
+      expect(await answer.text()).not.toContain(runId)
+    }, 30_000)
+
+    it('answers 404 for a made-up id, and for a venue id that is not one', async () => {
+      asOwnerOf(victim)
+      for (const id of [newId('vn'), 'nd_notAVenue', '../night']) {
+        expect((await publisherState(stateUrl(id), venueParams(id))).status).toBe(404)
+      }
+    }, 30_000)
+
+    it('answers 401 when nobody is signed in, with nothing of the venue', async () => {
+      asked.person = null
+      const id = victim.venues[0].id
+      const answer = await publisherState(stateUrl(id), venueParams(id))
+      expect(answer.status).toBe(401)
+      expect(await answer.text()).not.toContain(runId)
+    }, 30_000)
+
+    it('answers a plain member and a shared device what the page does: nothing (404)', async () => {
+      const id = victim.venues[0].id
+      asMemberOf(victim)
+      expect((await publisherState(stateUrl(id), venueParams(id))).status).toBe(404)
+
+      asOwnerOf(victim)
+      const device = newId('dv')
+      await owner.query(
+        `insert into restro.shared_devices
+           (id, tenant_id, venue_id, name, session_id, source, actor, job_id)
+         values ($1, $2, $3, 'publisher tablet', $4, 'restro', 'system', 'attack-seed')`,
+        [device, victim.tenantId, id, `s-${victim.ownerId}`],
+      )
+      try {
+        expect((await publisherState(stateUrl(id), venueParams(id))).status).toBe(404)
+      } finally {
+        await owner.query('update restro.shared_devices set revoked_at = now() where id = $1', [
+          device,
+        ])
+      }
+      expect((await publisherState(stateUrl(id), venueParams(id))).status).toBe(200)
+    }, 30_000)
   })
 
   describe('the file routes', () => {

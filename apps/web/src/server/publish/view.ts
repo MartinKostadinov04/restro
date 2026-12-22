@@ -223,6 +223,30 @@ export interface PublishRunView {
 export type BusyView = 'publish' | 'files' | null
 
 /**
+ * What the venue page's publisher follows: how the last publish run ended, and whether a job is
+ * waiting. The page's header hands it over on every refresh, and `GET /api/venues/<id>/publisher`
+ * answers it alone while a publish runs, so a tab can ask this small thing instead of reloading
+ * the whole page (#1203).
+ */
+export interface PublisherState {
+  readonly lastRun: PublishRunView | null
+  readonly busy: BusyView
+}
+
+/**
+ * The venue's busy state over all its menus: a person's publish of any menu waiting for the worker
+ * first, else files being written after a return, else nothing. The one rule the header's bar and
+ * the publisher's own read (`loadPublisherState`) share.
+ */
+export function busyOfMenus(menus: readonly { readonly busy: BusyView }[]): BusyView {
+  return (
+    menus.find((menu) => menu.busy === 'publish')?.busy ??
+    menus.find((menu) => menu.busy !== null)?.busy ??
+    null
+  )
+}
+
+/**
  * The venue's Automation settings (D82, D96; Settings › Publish, POS venues only): the sync mode
  * with its schedule, and whether a sync publishes by itself. Each says whether it is the venue's
  * own or still the value the connection had before the settings moved to the venue (`inherited`):

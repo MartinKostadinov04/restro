@@ -47,19 +47,32 @@ export async function refreshIfReachable(refresh: () => void): Promise<void> {
   if (await serverReachable()) refresh()
 }
 
+/** How long a quiet refresh keeps its own pace before it slows down. */
+export const QUIET_FAST_FOR_MS = 60_000
+/** How often a quiet refresh ticks once its fast minute is over. */
+export const QUIET_SLOW_EVERY_MS = 30_000
+
 /**
  * Refreshes the page's server data every `every` ms while `enabled`, skipping a tick when the server
  * cannot be reached. `visibleOnly` also skips ticks while the tab is hidden. Returns `offline`: true
  * from the first failed probe until the next one that gets an answer (which also refreshes at once).
+ *
+ * `quiet` is for a refresh that waits for a job that may never end (a stopped worker, #1203): a
+ * hidden tab does nothing at all, a tab shown again refreshes at once when its last refresh is
+ * older than `every`, and after `QUIET_FAST_FOR_MS` of running it ticks only every
+ * `QUIET_SLOW_EVERY_MS` (never faster than `every`). Without it the refresh keeps its pace for as
+ * long as it is enabled, hidden tab or not, so the screens that rely on that stay as they were.
  */
 export function useTimedRefresh({
   every,
   enabled = true,
   visibleOnly = false,
+  quiet = false,
 }: {
   every: number
   enabled?: boolean
   visibleOnly?: boolean
+  quiet?: boolean
 }): { offline: boolean } {
   const router = useRouter()
   // The router object is not guaranteed to keep its identity; the timer must not restart on it.
@@ -71,26 +84,59 @@ export function useTimedRefresh({
     if (!enabled) return
     let live = true
     let checking = false
+    const startedAt = Date.now()
+    let lastRefresh = startedAt
     async function tick() {
       if (checking) return
-      if (visibleOnly && document.visibilityState !== 'visible') return
+      if ((visibleOnly || quiet) && document.visibilityState !== 'visible') return
       checking = true
       const reachable = await serverReachable()
       checking = false
       if (!live) return
       setOffline(!reachable)
-      if (reachable) refresh.current()
+      if (reachable) {
+        lastRefresh = Date.now()
+        refresh.current()
+      }
     }
-    const timer = window.setInterval(() => void tick(), every)
     // The connection coming back is noticed at once, not at the next tick.
     const back = () => void tick()
     window.addEventListener('online', back)
+
+    let stop: () => void
+    if (quiet) {
+      // Each tick is followed by the next one at the pace of how long the refresh has been running.
+      let timer: number
+      const next = () => {
+        const wait =
+          Date.now() - startedAt < QUIET_FAST_FOR_MS ? every : Math.max(every, QUIET_SLOW_EVERY_MS)
+        timer = window.setTimeout(() => {
+          next()
+          void tick()
+        }, wait)
+      }
+      next()
+      // A tab shown again catches up when its last refresh is older than the interval.
+      const shown = () => {
+        if (document.visibilityState === 'visible' && Date.now() - lastRefresh >= every) {
+          void tick()
+        }
+      }
+      document.addEventListener('visibilitychange', shown)
+      stop = () => {
+        window.clearTimeout(timer)
+        document.removeEventListener('visibilitychange', shown)
+      }
+    } else {
+      const timer = window.setInterval(() => void tick(), every)
+      stop = () => window.clearInterval(timer)
+    }
     return () => {
       live = false
-      window.clearInterval(timer)
+      stop()
       window.removeEventListener('online', back)
     }
-  }, [every, enabled, visibleOnly])
+  }, [every, enabled, visibleOnly, quiet])
 
   return { offline }
 }
