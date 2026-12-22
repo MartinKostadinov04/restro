@@ -102,6 +102,8 @@ import {
   captureAttempted,
   closeAttempted,
   closePaymentAlert,
+  endPayFirstBeforePos,
+  enterAttempted,
   isFinalHold,
   isFinalPaymentState,
   lockSentOrder,
@@ -1544,6 +1546,7 @@ const QUESTION_KINDS = [PAYMENT_UNCONFIRMED_KIND, PAYMENT_LINES_NOT_BACK_KIND] a
  *   says so; the owners and Restro's team are told (`payment_hold_expired`), since the bill may be
  *   closed in the till with nothing charged. Answered, the route goes on (a capture of an expired
  *   hold fails and tells the owners).
+ * A pay-first payment that never reached the till also ends its sent order (`endPayFirstBeforePos`).
  * Anything else changes nothing: once the lines moved, the route runs to its end.
  */
 export function paymentExpired() {
@@ -1582,6 +1585,17 @@ export function paymentExpired() {
       ) {
         return refused(null, 'close_attempted')
       }
+      // A pay-first sent order that may be on the till ends only by a manager's answer, as in
+      // `payment.settle`: refused, the worker's next cancel asks for it.
+      if (
+        payment.kind === 'pay_first' &&
+        !asking &&
+        payment.reason !== 'no_receipt' &&
+        payment.reason !== 'not_on_till' &&
+        (await enterAttempted(stx, payment.id))
+      ) {
+        return refused(null, 'enter_attempted')
+      }
       // Stranded lines stay stranded: staff were told to move them back.
       const state = cancelling && payment.reason === 'stranded' ? 'stranded' : 'released'
       const reason = state === 'stranded' ? 'stranded' : 'expired'
@@ -1615,6 +1629,9 @@ export function paymentExpired() {
           ...(closed.length === 0 ? {} : { questionClosed: closed.join(',') }),
         },
       )
+      // A pay-first sent order that never reached the till ends as on any other release (#1245): not
+      // sent, its lines the guests' again. Left waiting, it would keep the night from closing.
+      if (payment.kind === 'pay_first' && !asking) await endPayFirstBeforePos(stx, payment, reason)
       return at(payment, state, true, { closed: closed.join(',') })
     },
   })
