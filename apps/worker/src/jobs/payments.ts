@@ -174,6 +174,7 @@ import { type PaymentBreakers, SHARED_PAYMENT_BREAKERS, watchedProvider } from '
 import type { PrepaymentReceiptKit } from './prepayment-receipt'
 import { checkPrepayment, type PrepaymentKit, preparePrepayment } from './prepayments'
 import { checkSongHold, prepareSongHold, type SongHoldKit } from './song-holds'
+import { queueSongQueueJobs } from './song-nights'
 import {
   defineJob,
   defineQueue,
@@ -341,6 +342,12 @@ function prepaymentKit(
 }
 
 /**
+ * The song commands that can change the queue the room reads (D207): a hold that stands puts its
+ * request in it, and one let go may take it out. Each writes the room's queue file with itself.
+ */
+const SONG_QUEUE_COMMANDS: readonly string[] = ['songs.hold_checked', 'songs.release_hold']
+
+/**
  * One guest's song-request hold (#523): the same helpers as the prepayment's, bound to the
  * job's payment. It needs no guest email, no POS and no platform gate — a request the venue's
  * module switch has closed is never asked for, and a hold already made is ended whatever the switch
@@ -356,7 +363,15 @@ function songHoldKit(
     log: env.log,
     now: env.now,
     target,
-    apply: (command) => apply(env, target, command),
+    apply: (command) =>
+      apply(
+        env,
+        target,
+        command,
+        SONG_QUEUE_COMMANDS.includes(command.type)
+          ? queueSongQueueJobs(env.queue, target)
+          : undefined,
+      ),
     recordStep: (step, key) => recordStep(env, target, step, key),
     latestStep: (step) => latestStep(env, target, step),
     providerKey: (step) => providerKey(env, target, step),

@@ -44,6 +44,7 @@ import { applyService } from '../apply-service'
 import type { ServiceContext } from '../context'
 import { readGuestSongs } from './guest'
 import { readSongQueue } from './read'
+import { confirmCard } from './test-cards'
 
 /** A session hash as the guest page sends one: the sha-256 of its cookie, never the cookie. */
 const sessionOf = (name: string) => createHash('sha256').update(`session-${name}`).digest('hex')
@@ -288,6 +289,7 @@ describe.skipIf(!hasDatabase)('popularity, not bidding (as the restro_app role)'
     await accepted({ type: 'songs.open_door' }, person(ownerId))
     await accepted({ type: 'songs.set_awaiting_size', awaitingSetSize: 1 }, person(ownerId))
     parked = await ask('park', 'Park')
+    await confirmCard(world, parked, sessionOf('park'))
     const [park] = await rows('select status from restro.song_requests where id = $1', [parked])
     expect(park).toMatchObject({ status: 'with_dj' })
   }, 180_000)
@@ -452,14 +454,13 @@ describe.skipIf(!hasDatabase)('popularity, not bidding (as the restro_app role)'
     expect(await indexIn(first)).toBeGreaterThan(await indexIn(second))
   })
 
-  it('keeps a paid ask in the queue but behind the paid ones until its own hold stands (#747)', async () => {
+  it('keeps a paid ask out of the queue until its own hold stands, and then in the order of its ask (#747, D207)', async () => {
     const paid = await ask('w1', await freshSong())
     await stands('w1', paid)
     const unpaid = await ask('w2', await freshSong())
-    // Asked later, never paid: not hidden, not refused, one guest, and behind.
+    // Asked later and not paid yet: not refused, one guest, and not in the queue at all.
     expect(await supportersOf(unpaid)).toBe(1)
-    const unpaidAt = await indexIn(unpaid)
-    expect(await indexIn(paid)).toBeLessThan(unpaidAt)
+    expect((await readQueue()).queue.map((row) => row.id)).not.toContain(unpaid)
 
     // Asked earlier than the other, so once both are real the tie goes to the earlier ask.
     await stands('w2', unpaid)
