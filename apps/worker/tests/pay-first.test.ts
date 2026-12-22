@@ -652,6 +652,70 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
     expect(calls('addRows')).toBe(1)
   })
 
+  describe('a hold the provider drops before anything reached the till (#1245)', () => {
+    /** The venue cancels the payment in the provider's own dashboard: the hold is gone. */
+    const droppedAtProvider = async (id: string) => {
+      const dropped = await provider.release({
+        accountRef: providerRef(accountRef),
+        paymentRef: providerRef((await stored(id))?.provider_payment_ref ?? ''),
+        idempotencyKey: `dashboard-${randomUUID()}`,
+      })
+      expect(dropped).toMatchObject({ kind: 'done' })
+    }
+
+    it('while it waits: the order was not sent, and its lines are the guest’s again', async () => {
+      const id = await held()
+      expect(await sentOrderOf(id)).toMatchObject({ state: 'waiting' })
+      expect(await orderLines()).toEqual([[2, id]])
+
+      await droppedAtProvider(id)
+      expect(await checkPayment(env(), target(id), deps())).toEqual({
+        kind: 'at',
+        state: 'released',
+      })
+      expect(await stored(id)).toMatchObject({ reason: 'expired', captured_minor: null })
+      expect(await sentOrderOf(id)).toMatchObject({ state: 'not_sent' })
+      expect(await orderLines()).toEqual([[2, null]])
+      expect(calls('addRows')).toBe(0)
+    })
+
+    it('after its release was refused: the order was not sent, and its lines are the guest’s again', async () => {
+      const id = await held()
+      // Both payment tables are a waiter's until its minute in the queue is over: cancelled.
+      for (const table of PAYMENT_TABLES)
+        sim.host.engine.waiter.addRound(table, [{ article: '2001' }])
+      simClock.advance(1100)
+      expect(await drive(id, 2)).toMatchObject({ state: 'queued' })
+      await query(
+        "update restro.payments set queue_ends_at = now() - interval '1 second' where id = $1",
+        [id],
+      )
+      engine.fault('release', { kind: 'refuse', code: 'not_supported' })
+      expect(await drive(id, 3)).toMatchObject({ state: 'cancelling' })
+      expect(await sentOrderOf(id)).toMatchObject({ state: 'waiting' })
+
+      await droppedAtProvider(id)
+      expect(await drive(id, 3)).toMatchObject({ state: 'released', reason: 'expired' })
+      expect(await sentOrderOf(id)).toMatchObject({ state: 'not_sent' })
+      expect(await orderLines()).toEqual([[2, null]])
+      expect(calls('addRows')).toBe(0)
+    })
+
+    it('never says "not sent" of an order that may be on the till', async () => {
+      const id = await held()
+      fault({ on: 'addRows', fault: { kind: 'hang' } })
+      expect(await drive(id)).toMatchObject({ state: 'unconfirmed', reason: 'enter_unknown' })
+
+      await droppedAtProvider(id)
+      expect(await checkPayment(env(), target(id), deps())).toEqual({
+        kind: 'at',
+        state: 'released',
+      })
+      expect(await sentOrderOf(id)).toMatchObject({ state: 'unconfirmed' })
+      expect(await orderLines()).toEqual([])
+    })
+  })
+
   describe('a timeout after the sent order may be on the POS: captured or unconfirmed, never released', () => {
     it('the entry, landing and then hanging: read back on the payment table and captured', async () => {
       const id = await held()
