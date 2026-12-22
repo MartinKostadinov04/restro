@@ -254,13 +254,13 @@ describe('alertMessage, in both languages, for every kind', () => {
       alertMessage({ kind: 'payment_release_refused', details: { code } }, context(locale), 'new')
         .body
     expect(refused('key_reused', 'en')).toBe(
-      'The card was not charged. Restro keeps checking until the bank drops the hold.',
+      'The card was not charged, but an amount may still be held on it. Restro keeps checking.',
     )
     expect(refused('already_captured', 'en')).toBe(
       'The card was charged. Refund the guest with the payment provider if needed.',
     )
     expect(refused('already_captured', 'bg')).toMatch(/^Картата е таксувана\./)
-    expect(refused('key_reused', 'bg')).toMatch(/^Картата не е таксувана\./)
+    expect(refused('key_reused', 'bg')).toMatch(/^Картата не е таксувана, но /)
     // A hold that ran out unanswered: nothing charged, and where to look; never an amount.
     const expired = alertMessage(
       { kind: 'payment_hold_expired', details: { amountMinor: 2200 } },
@@ -940,7 +940,7 @@ describe('the resolved notice of an alert that closed by itself (#1060)', () => 
     }
   })
 
-  it('words a refused hold release that the bank dropped after all, naming the table', () => {
+  it('words a refused cancel that is over after all, naming the table', () => {
     const released = (locale: AlertLocale) =>
       alertMessage(
         { kind: 'payment_release_refused', details: { code: 'key_reused' } },
@@ -949,11 +949,13 @@ describe('the resolved notice of an alert that closed by itself (#1060)', () => 
         'push',
       )
     expect(released('en')).toEqual({
-      title: 'Club Nova: a cancelled card payment’s hold was released (Table 7)',
+      title:
+        'Club Nova: the card payment cancelled in Restro is now cancelled at the payment provider too (Table 7)',
       body: '',
     })
     expect(released('bg')).toEqual({
-      title: 'Club Nova: блокираната сума на отменено плащане с карта е освободена (Маса 7)',
+      title:
+        'Club Nova: плащането с карта, отменено в Restro, вече е отменено и при доставчика на плащания (Маса 7)',
       body: '',
     })
   })

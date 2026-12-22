@@ -124,7 +124,7 @@ interface Strings {
   readonly paymentReleaseRefused: (venue: string, table: string) => string
   readonly paymentReleaseRefusedBody: string
   readonly paymentReleaseRefusedCapturedBody: string
-  /** The bank dropped the refused hold after all, and the alert closed by itself (#1060). */
+  /** The refused cancel is over after all, and the alert closed by itself (#1060, #1215). */
   readonly paymentReleaseReleased: (venue: string, table: string) => string
   readonly paymentHoldExpired: (venue: string, table: string) => string
   readonly paymentHoldExpiredBody: (source: string) => string
@@ -321,13 +321,13 @@ const EN: Strings = {
   paymentCaptureFailedBody: (source) =>
     `The bill is closed in ${source}, but the card was not charged.`,
   paymentReleaseRefused: (venue, table) =>
-    `${venue}: a cancelled card payment’s hold couldn’t be released (${table})`,
+    `${venue}: a card payment cancelled in Restro wasn’t cancelled at the payment provider (${table})`,
   paymentReleaseRefusedBody:
-    'The card was not charged. Restro keeps checking until the bank drops the hold.',
+    'The card was not charged, but an amount may still be held on it. Restro keeps checking.',
   paymentReleaseRefusedCapturedBody:
     'The card was charged. Refund the guest with the payment provider if needed.',
   paymentReleaseReleased: (venue, table) =>
-    `${venue}: a cancelled card payment’s hold was released (${table})`,
+    `${venue}: the card payment cancelled in Restro is now cancelled at the payment provider too (${table})`,
   paymentHoldExpired: (venue, table) =>
     `${venue}: a card payment’s hold ran out before anyone answered (${table})`,
   paymentHoldExpiredBody: (source) =>
@@ -520,13 +520,13 @@ const BG: Strings = {
   paymentCaptureFailedBody: (source) =>
     `Сметката е приключена в ${source}, но картата не е таксувана.`,
   paymentReleaseRefused: (venue, table) =>
-    `${venue}: блокираната сума на отменено плащане с карта не можа да бъде освободена (${table})`,
+    `${venue}: плащане с карта, отменено в Restro, не е отменено при доставчика на плащания (${table})`,
   paymentReleaseRefusedBody:
-    'Картата не е таксувана. Restro проверява, докато банката не освободи сумата.',
+    'Картата не е таксувана, но по нея може още да има задържана сума. Restro продължава да проверява.',
   paymentReleaseRefusedCapturedBody:
     'Картата е таксувана. Ако е нужно, върнете сумата на госта през доставчика на плащания.',
   paymentReleaseReleased: (venue, table) =>
-    `${venue}: блокираната сума на отменено плащане с карта е освободена (${table})`,
+    `${venue}: плащането с карта, отменено в Restro, вече е отменено и при доставчика на плащания (${table})`,
   paymentHoldExpired: (venue, table) =>
     `${venue}: блокираната сума на плащане с карта изтече преди някой да отговори (${table})`,
   paymentHoldExpiredBody: (source) =>
