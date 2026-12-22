@@ -35,6 +35,7 @@ import {
   lockRequestOnItsNight,
   lockSongNight,
   MARK_UNDO_MS,
+  paymentBehind,
   readSong,
   readSongSettings,
   refuse,
@@ -390,7 +391,17 @@ async function addSupport(
     })
   }
   const existing = await supportOf(stx, request.id, guest.sessionHash)
-  if (existing !== null && existing.withdrawnAt === null) return refuse('already_supporting')
+  // A guest whose payment is over reads that it was not completed, so the song is theirs to ask for
+  // again at once, while that payment is still being let go too (#1233).
+  const earlier = existing === null ? null : await paymentBehind(stx, existing)
+  if (existing !== null && existing.withdrawnAt === null && earlier?.over !== true) {
+    return refuse('already_supporting')
+  }
+  // An older tap of theirs, arriving again after a newer one took its place on the row: the payment it
+  // opened is still there, and one tap never opens two.
+  if (existing !== null && (await paymentOfAction(stx, guest.actionId))) {
+    return refuse('already_supporting')
+  }
   // **A join is charged the venue's current price, never the amount frozen on the row it joins**
   // (D197). This guest is asking now, so what it costs is what asking costs tonight; the guest
   // who asked first is not re-priced, their own amount being already held or taken (D162 point
@@ -488,6 +499,8 @@ async function addSupport(
         // This tap's address, or none: a guest asking for it again after taking their
         // ask back is this tap's choice, never the one they gave the tap before it.
         receiptEmail: free ? null : guest.receiptEmail,
+        // The card behind the payment before it says nothing about this one (#747).
+        cardHash: null,
         supportedAt: sql`now()`,
         withdrawnAt: null,
         ...stx.provenance,
@@ -513,6 +526,8 @@ async function addSupport(
     },
   })
   if (paymentId !== null) stx.owePaymentStep(paymentId)
+  // No row names the payment before it from here on: the worker lets it go (`paymentBehind`).
+  if (earlier !== null && !earlier.settled) stx.owePaymentStep(earlier.id)
   // **The window the venue set is this guest's from their own tap** (D199, #1024): money arriving
   // on a song whose ask may be hours old, which without this the sweep would take a minute later
   // (`lockExpiredRequests`). The kind is never touched here — a song the DJ has is not demoted
@@ -652,6 +667,15 @@ async function requestOfAction(stx: ServiceTx, actionId: string): Promise<PriorT
     .where(and(eq(songSupports.venueId, stx.venueId), eq(payments.actionId, actionId)))
   if (older === undefined) return null
   return { id: older.id, status: older.status, supporting: older.withdrawnAt === null }
+}
+
+/** Whether this tap already opened a payment, whichever row names it now, if any still does. */
+async function paymentOfAction(stx: ServiceTx, actionId: string): Promise<boolean> {
+  const [row] = await stx.tx
+    .select({ id: payments.id })
+    .from(payments)
+    .where(and(eq(payments.venueId, stx.venueId), eq(payments.actionId, actionId)))
+  return row !== undefined
 }
 
 /** When the venue's release time runs out on this request, by the database's clock (D163). */

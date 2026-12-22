@@ -50,7 +50,9 @@ import {
   SONG_HOLD_READING_STATUSES,
   songHoldChecked,
   songHoldCreated,
+  songHoldDue,
   songHoldEmailRefused,
+  songHoldStuck,
   songHoldUnknown,
 } from './money'
 import { markSongNotPlayed, markSongPlayed, undoSongMark } from './queue'
@@ -435,9 +437,10 @@ export const SONG_COMMANDS = {
     handle: songHoldChecked,
   }),
   // A hold that may still stand at the provider, handed to the release: the hold's own call had no
-  // answer, or a capture was refused with the hold still standing (#523). The reasons decided inside
-  // `songs.hold_checked` are not askable here (`SONG_CANCELLING_ASKS`). Either way the payment is only
-  // marked `cancelling`; the release settles it on a reading.
+  // answer, a capture was refused with the hold still standing (#523), or its guest asked again over
+  // it (#1233). The reasons decided inside `songs.hold_checked` are not askable here
+  // (`SONG_CANCELLING_ASKS`). Either way the payment is only marked `cancelling`; the release settles it
+  // on a reading.
   'songs.hold_unknown': defineCommand({
     schema: z.strictObject({
       type: z.literal('songs.hold_unknown'),
@@ -448,6 +451,24 @@ export const SONG_COMMANDS = {
     permission: null,
     idempotency: 'by_state',
     handle: songHoldUnknown,
+  }),
+  // The worker's last look before it asks the provider for a played song's money (#1241): is it due by
+  // the database's clock, with the night in hand, or how long is left? It writes nothing.
+  'songs.hold_due': defineCommand({
+    schema: z.strictObject({ type: z.literal('songs.hold_due'), paymentId }),
+    origins: ['worker'],
+    permission: null,
+    idempotency: 'by_state',
+    handle: songHoldDue,
+  }),
+  // The recovery's alarm on a hold that was to be let go and still is not (#1233), as
+  // `prepayment.stuck` is a booking's: Restro's team is told once, and the payment is not changed.
+  'songs.hold_stuck': defineCommand({
+    schema: z.strictObject({ type: z.literal('songs.hold_stuck'), paymentId }),
+    origins: ['worker'],
+    permission: null,
+    idempotency: 'by_state',
+    handle: songHoldStuck,
   }),
   // What the provider answered. The capture is refused unless the request was marked played and the
   // undo window has closed — the one road to a capture in the whole feature (#521's acceptance).

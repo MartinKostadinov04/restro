@@ -8,7 +8,9 @@
 //                   go where the provider dropped it, or `cancelling` once the form's ten minutes
 //                   ran out (#1213). A declined card waits for another until then
 //   held            `songPaymentStep` decides, and nothing else does: a request marked played whose
-//                   undo window has closed is captured; everything else - the DJ's refusal, the
+//                   undo window has closed is captured, some seconds after it closed and only once
+//                   `songs.hold_due` has said, with the night in hand, that no undo of the mark can
+//                   be accepted any more (#1241); everything else - the DJ's refusal, the
 //                   ninety minutes, the night's sweep, a withdrawal - is released. A hold that is
 //                   neither yet is read back before the provider's own authorisation deadline
 //                   (`songHoldReconcileDue`), so a hold the provider has dropped is never left
@@ -18,6 +20,13 @@
 //                   the provider's payment still open: found (`findByPaymentId`), cancelled there,
 //                   and released on the provider's word that it is. `failed` is not that word: a
 //                   declined payment still takes another card (#1213)
+//
+// **A payment no `song_supports` row names is money nobody wants** (#1233): its guest took their ask
+// back and asked again, and their row names the new payment. It is let go from whatever state it is
+// in: at the card form it is given up without waiting for the form's end, and it is never taken.
+//
+// **Whether the DJ's minute is over is read off the database's clock**, never this worker's own, which
+// may run ahead of it (#1241).
 //
 // **Every guest is captured on their own** (decision log row 1.10a): one payment row, one job,
 // one `payment_steps` trail, one Log entry. Nothing here promises one atomic capture across the
@@ -53,7 +62,7 @@ import {
   songReleaseReason,
 } from '@restro/core/service'
 import { type DbPool, payments, songRequests, songSupports, venues, withTenant } from '@restro/db'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 
 import type { Logger } from '../logger'
 import { refusalFields } from '../payments/refusal-log'
@@ -112,7 +121,11 @@ export type SongHoldRunOutcome =
   | { readonly kind: 'at'; readonly state: string }
   | { readonly kind: 'missing' }
 
-/** The payment, the request it belongs to and the guest's own row. */
+/**
+ * The payment, the request it belongs to and the guest's own row, or null for a payment whose guest
+ * asked again over it (#1233): their row names the newer one, and never this one again. `readAt` is
+ * the database's clock.
+ */
 async function read(kit: SongHoldKit) {
   return withTenant(kit.pool, kit.target.tenantId, async (tx) => {
     const [row] = await tx
@@ -126,7 +139,7 @@ async function read(kit: SongHoldKit) {
       .from(songRequests)
       .where(eq(songRequests.id, payment.songRequestId))
     if (request === undefined) return null
-    const [support] = await tx
+    const [support = null] = await tx
       .select()
       .from(songSupports)
       .where(
@@ -135,12 +148,23 @@ async function read(kit: SongHoldKit) {
           eq(songSupports.paymentId, payment.id),
         ),
       )
-    if (support === undefined) return null
-    return { payment, request, support }
+    const [clock] = await tx
+      .select({ now: sql`clock_timestamp()`.mapWith(payments.updatedAt) })
+      .from(sql`(select 1) as one`)
+    if (clock === undefined) throw new Error('the database gave no time')
+    return { payment, request, support, readAt: clock.now }
   })
 }
 
 type Read = NonNullable<Awaited<ReturnType<typeof read>>>
+/** A payment its guest's row still names. */
+type NamedRead = Read & { readonly support: NonNullable<Read['support']> }
+
+const isNamed = (found: Read): found is NamedRead => found.support !== null
+
+/** What is to happen to a standing hold now. One nobody's row names is let go. */
+const stepOf = ({ request, support, readAt }: Read) =>
+  support === null ? 'release' : songPaymentStep(request, support, readAt)
 
 /**
  * After a refused capture: a hold that no longer stands. Never asked of a release: a declined
@@ -210,7 +234,7 @@ async function recordTaken(kit: SongHoldKit, paymentId: string, capturedMinor: n
  * an address and nothing about songs. It is never logged (D189 point 8), and the hold's own ending
  * clears it.
  */
-async function hold(kit: SongHoldKit, { payment, support }: Read): Promise<void> {
+async function hold(kit: SongHoldKit, { payment, support }: NamedRead): Promise<void> {
   const letGo = (reason: SongMoneyReason) =>
     kit.apply({ type: 'songs.release_hold', paymentId: payment.id, reason })
   const account = await kit.account()
@@ -308,7 +332,7 @@ async function hold(kit: SongHoldKit, { payment, support }: Read): Promise<void>
  * shows the hold gone. Writing `released` here would say the card is free while it stays frozen
  * for the provider's whole authorisation lifetime, which is the one thing this file must never do.
  */
-async function capture(kit: SongHoldKit, found: Read): Promise<void> {
+async function capture(kit: SongHoldKit, found: NamedRead): Promise<void> {
   const { payment, support } = found
   const account = await kit.account()
   if (account === null || account.accountRef === null) {
@@ -496,31 +520,45 @@ async function release(kit: SongHoldKit, found: Read): Promise<void> {
 }
 
 /**
+ * The last look before the money is asked for (`songs.hold_due`, #1241): due now, due in so many
+ * milliseconds, or, null, not to be taken after all. A night another command holds is asked again.
+ */
+async function dueIn(kit: SongHoldKit, paymentId: string): Promise<number | null> {
+  const { code, details } = await kit.apply({ type: 'songs.hold_due', paymentId })
+  if (code !== null) {
+    throw kit.retry('a song request’s money could not be looked at before it is taken')
+  }
+  if (details.due === true) return 0
+  return typeof details.leftMs === 'number' ? details.leftMs : null
+}
+
+/**
  * A held hold: what the request says now (`songPaymentStep`, the one function that decides). A hold
- * that waits is queued for the moment it can move - the end of the DJ's undo window, or the
- * provider's own authorisation deadline, whichever comes first.
+ * that waits is queued for the moment it can move - the end of the DJ's undo window and then the
+ * seconds after it, or the provider's own authorisation deadline, whichever comes first.
  */
 async function decide(kit: SongHoldKit, found: Read): Promise<'next' | 'wait'> {
-  const { payment, request, support } = found
-  const now = kit.now()
-  const next = songPaymentStep(request, support, now)
-  if (next === 'capture') {
-    await capture(kit, found)
-    return 'next'
-  }
+  const { payment, request, readAt } = found
+  const next = stepOf(found)
   if (next === 'release') {
     await release(kit, found)
     return 'next'
   }
-  // Waiting. The undo window, where the DJ has just marked it played.
-  if (request.status === 'played' && request.markedAt !== null) {
-    const leftMs = request.markedAt.getTime() + MARK_UNDO_MS - now.getTime()
-    await kit.queuePrepare(Math.max(1, Math.ceil(leftMs / 1000)))
+  // The undo window, where the DJ has just marked it played, and the seconds after it.
+  let leftMs: number | null = null
+  if (next === 'capture' && isNamed(found)) {
+    leftMs = await dueIn(kit, payment.id)
+    if (leftMs === 0) await capture(kit, found)
+    // Taken, or the mark is gone since it was read: read again.
+    if (leftMs === 0 || leftMs === null) return 'next'
+  } else if (request.status === 'played' && request.markedAt !== null) {
+    leftMs = request.markedAt.getTime() + MARK_UNDO_MS - readAt.getTime()
   }
+  if (leftMs !== null) await kit.queuePrepare(Math.max(1, Math.ceil(leftMs / 1000)))
   // The provider's deadline, whatever the DJ does: the hold is read back before it runs out.
   const reconcileAt = songHoldReconcileAt(payment)
   if (reconcileAt !== null) {
-    await kit.queueCheck(Math.max(0, reconcileAt.getTime() - now.getTime()))
+    await kit.queueCheck(Math.max(0, reconcileAt.getTime() - kit.now().getTime()))
   }
   return 'wait'
 }
@@ -535,10 +573,18 @@ export async function prepareSongHold(kit: SongHoldKit): Promise<SongHoldRunOutc
     const found = await read(kit)
     if (found === null) return { kind: 'missing' }
     const { payment, request, support } = found
-    const where = `${payment.state}:${payment.reason}:${request.status}:${support.withdrawnAt}`
+    const ask = support === null ? 'asked over' : String(support.withdrawnAt)
+    const where = `${payment.state}:${payment.reason}:${request.status}:${ask}`
     if (where === last) return { kind: 'at', state: payment.state }
     last = where
-    if (payment.state === 'priced') await hold(kit, found)
+    if (!isNamed(found) && (payment.state === 'priced' || payment.state === 'awaiting_guest')) {
+      // Given up first, whether or not a hold was ever made: the release then finds out and ends it.
+      await kit.apply({
+        type: 'songs.hold_unknown',
+        paymentId: payment.id,
+        reason: 'guest_withdrew' satisfies SongCancellingReason,
+      })
+    } else if (payment.state === 'priced' && isNamed(found)) await hold(kit, found)
     else if (payment.state === 'cancelling') await release(kit, found)
     else if (payment.state === 'held') {
       if ((await decide(kit, found)) === 'wait') return { kind: 'at', state: payment.state }
@@ -556,7 +602,7 @@ export async function prepareSongHold(kit: SongHoldKit): Promise<SongHoldRunOutc
 export async function checkSongHold(kit: SongHoldKit): Promise<SongHoldRunOutcome> {
   const found = await read(kit)
   if (found === null) return { kind: 'missing' }
-  const { payment, request, support } = found
+  const { payment, request } = found
   if (payment.state === 'priced' || payment.state === 'cancelling') {
     await kit.queuePrepare()
     return { kind: 'at', state: payment.state }
@@ -581,6 +627,7 @@ export async function checkSongHold(kit: SongHoldKit): Promise<SongHoldRunOutcom
   // costs nothing in the healthy case. Do not delete it as noise. Ids only: no card data, no
   // fingerprint, no hash of one.
   if (
+    isNamed(found) &&
     payment.state === 'awaiting_guest' &&
     read_.value.status === 'held' &&
     read_.value.cardKey === null
@@ -598,7 +645,7 @@ export async function checkSongHold(kit: SongHoldKit): Promise<SongHoldRunOutcom
   const state = checked.state ?? payment.state
   if (state === 'cancelling') {
     await kit.queuePrepare()
-  } else if (state === 'held' && songPaymentStep(request, support, kit.now()) !== 'wait') {
+  } else if (state === 'held' && stepOf(found) !== 'wait') {
     await kit.queuePrepare()
   } else if (state === 'awaiting_guest' && payment.sessionEndsAt !== null) {
     await kit.queueCheck(payment.sessionEndsAt.getTime() - kit.now().getTime())
