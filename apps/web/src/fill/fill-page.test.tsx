@@ -480,6 +480,7 @@ describe('earlier uploads', () => {
     runId,
     at: '2026-12-01T12:00:00.000Z',
     by: 'Sam',
+    byRestroTeam: false,
     items: 30,
     undone,
   })
@@ -495,6 +496,13 @@ describe('earlier uploads', () => {
     expect(uploads.getAllByRole('button', { name: 'Undo' })).toHaveLength(2)
     expect(uploads.getByText('Undone')).toBeTruthy()
     expect(uploads.getAllByText(/Sam · 30 items/)).toHaveLength(3)
+  })
+
+  it("says Restro's team did it, without a name", async () => {
+    const byTeam = { ...run('jb_1'), by: null, byRestroTeam: true }
+    actions.listFillRunsAction.mockResolvedValue({ ok: true, runs: [byTeam] })
+    renderWithIntl(<FillPage {...PROPS} />)
+    expect(await screen.findByText(/· Restro's team · 30 items/)).toBeTruthy()
   })
 
   it('goes on with an Undo that stopped halfway', async () => {

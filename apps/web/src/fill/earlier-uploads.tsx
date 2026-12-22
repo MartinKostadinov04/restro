@@ -46,7 +46,7 @@ export function EarlierUploads({
                     minute: '2-digit',
                     timeZone,
                   }),
-                  who: run.by ?? '—',
+                  who: run.byRestroTeam ? t('uploadByTeam') : (run.by ?? '—'),
                   count: run.items,
                 })}
               </p>

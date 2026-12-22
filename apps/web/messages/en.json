@@ -4440,6 +4440,7 @@
     "uploadsOrder": "If two uploads changed the same items, undo the newer one first.",
     "uploadRow": "{when} · {who} · {count, plural, one {# item} other {# items}}",
     "uploadUndone": "Undone",
+    "uploadByTeam": "Restro's team",
     "file": {
       "code": "Code",
       "section": "Section",

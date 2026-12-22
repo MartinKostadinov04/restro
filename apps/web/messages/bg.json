@@ -4440,6 +4440,7 @@
     "uploadsOrder": "Ако две качвания са променили едни и същи артикули, първо върнете по-новото.",
     "uploadRow": "{when} · {who} · {count, plural, one {# артикул} other {# артикула}}",
     "uploadUndone": "Върнато",
+    "uploadByTeam": "Екип Restro",
     "file": {
       "code": "Код",
       "section": "Секция",
