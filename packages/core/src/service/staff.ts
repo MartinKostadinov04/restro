@@ -51,9 +51,14 @@ import { resolveGrants } from './grants'
 import {
   accountOfStaff,
   endPhonesOf,
+  keepAccountEnded,
   lockLiveVenuesOf,
   markedDevicesOf,
+  mayRemoveWithoutRole,
   membershipIsEnded,
+  peopleWithoutRole,
+  runsOrganisation,
+  type StaffAccount,
 } from './leaving'
 import { appendLogEntry, type LogEntryInput, recordRetainUntil } from './log'
 import {
@@ -254,6 +259,8 @@ async function manageableMember(
   staffMemberId: string,
   /** Shared devices the command will stop: locked with the person, in the fixed order. */
   deviceIds: readonly string[] = [],
+  /** Removing for good: a person with no role left anywhere counts too, by its own rule. */
+  forGood = false,
 ): Promise<
   | { ok: true; member: Member; assignments: Map<string, { roleId: string; holds: Permission[] }> }
   | { ok: false; result: ServiceResult }
@@ -264,11 +271,32 @@ async function manageableMember(
     return { ok: false, result: refused(null, 'staff_missing') }
   }
   const assignments = await assignmentsOf(stx, staffMemberId)
-  if (!assignments.has(stx.venueId)) return { ok: false, result: refused(null, 'staff_missing') }
+  if (!assignments.has(stx.venueId)) {
+    const refusal = forGood
+      ? await removableWithoutRole(stx, member)
+      : refused(null, 'staff_missing')
+    return refusal === null ? { ok: true, member, assignments } : { ok: false, result: refusal }
+  }
   if (!(await mayManage(stx, assignments))) {
     return { ok: false, result: refused(null, 'permission_denied') }
   }
   return { ok: true, member, assignments }
+}
+
+/**
+ * A live person with no role at any live venue whom the actor may remove for good, locked; or the
+ * refusal (`mayRemoveWithoutRole`). Their row is locked, so nobody gives them a role meanwhile.
+ */
+async function removableWithoutRole(stx: ServiceTx, member: Member): Promise<ServiceResult | null> {
+  const without = await peopleWithoutRole(stx.tx, member.id)
+  const last = without.get(member.id)
+  if (last === undefined) return refused(null, 'staff_missing')
+  const answer = mayRemoveWithoutRole(last, {
+    venueId: stx.venueId,
+    permissions: stx.permissions,
+    runsOrganisation: await runsOrganisation(stx.tx, stx.tenantId, stx.actor),
+  })
+  return answer === 'yes' ? null : refused(null, answer)
 }
 
 /** Appends a Log entry at another venue of the tenant (its own service day). */
@@ -647,7 +675,8 @@ export async function assignStaff(
 
 /**
  * True when this person's work at this venue has ended already, so asking again is the same
- * removal: accepted, with nothing left to write (#1252). `forGood`: they left the organisation.
+ * removal: accepted, with nothing left to write (#1252). `forGood`: they left the organisation;
+ * whoever runs it may have removed them from a venue they never worked at, and may ask again there.
  */
 async function leftBefore(
   stx: ServiceTx,
@@ -655,17 +684,21 @@ async function leftBefore(
   forGood: boolean,
 ): Promise<boolean> {
   const [row] = await stx.tx
-    .select({ archivedAt: staffMembers.archivedAt })
-    .from(staffAssignments)
-    .innerJoin(staffMembers, eq(staffMembers.id, staffAssignments.staffMemberId))
-    .where(
+    .select({ archivedAt: staffMembers.archivedAt, endedHere: staffAssignments.endedAt })
+    .from(staffMembers)
+    .leftJoin(
+      staffAssignments,
       and(
-        eq(staffAssignments.staffMemberId, staffMemberId),
+        eq(staffAssignments.staffMemberId, staffMembers.id),
         eq(staffAssignments.venueId, stx.venueId),
         isNotNull(staffAssignments.endedAt),
       ),
     )
-  return row !== undefined && (!forGood || row.archivedAt !== null)
+    .where(eq(staffMembers.id, staffMemberId))
+  if (row === undefined) return false
+  if (!forGood) return row.endedHere !== null
+  if (row.archivedAt === null) return false
+  return row.endedHere !== null || runsOrganisation(stx.tx, stx.tenantId, stx.actor)
 }
 
 /** Stops the shared devices (locked already) and logs each at its own venue. */
@@ -703,6 +736,56 @@ async function leaveAlertLists(
     })
   }
   return left
+}
+
+/**
+ * Every live venue of the organisation, locked before any person's row, or null when two commands
+ * begun at two venues wait for each other: this one gives way and is asked again. A sign-in may be
+ * marking a device, adding a phone or being ticked for alerts at any venue, and each of those holds
+ * its venue's row.
+ */
+async function lockAllVenues(stx: ServiceTx): Promise<string[] | null> {
+  try {
+    return await lockLiveVenuesOf(stx)
+  } catch (error) {
+    if (postgresCode(error) === DEADLOCK) return null
+    throw error
+  }
+}
+
+/** What an account lost here, as the Log and the answer say it. */
+interface AccountEnded {
+  readonly signIn: 'none' | 'ended' | 'kept'
+  readonly phonesEnded: number
+  readonly alertListsLeft: number
+  readonly devicesStopped: number
+}
+
+/**
+ * Ends what an account has in the whole organisation (#1252): its installed devices, its place on
+ * every venue's alert list, and the browsers it shares (locked already). An owner's or admin's
+ * keeps it all. Called once the person's row says they left, or that the account isn't theirs.
+ */
+async function endAccountHere(
+  stx: ServiceTx,
+  account: StaffAccount | null,
+  venueIds: readonly string[],
+  devices: readonly string[],
+): Promise<AccountEnded> {
+  if (account === null || !account.endable) {
+    return {
+      signIn: account === null ? 'none' : 'kept',
+      phonesEnded: 0,
+      alertListsLeft: 0,
+      devicesStopped: 0,
+    }
+  }
+  return {
+    signIn: (await membershipIsEnded(stx, account)) ? 'ended' : 'kept',
+    phonesEnded: await endPhonesOf(stx, account.userId),
+    alertListsLeft: await leaveAlertLists(stx, venueIds, account.userId),
+    devicesStopped: await stopDevices(stx, devices),
+  }
 }
 
 /**
@@ -759,24 +842,19 @@ export async function unassignStaff(
  * ringing, it leaves every venue's alert recipients, and the browsers it shares stop being shared
  * devices. The web app then deletes the sign-ins (`finishLeaving`), which open nothing meanwhile.
  * An owner or admin of the organisation keeps all of that: only the role and the PIN end.
+ *
+ * Somebody removed from their only venue is still a live person with no role: they are removed for
+ * good from the venue of their last role, or from any venue by whoever runs the organisation.
  */
 export async function archiveStaff(
   stx: ServiceTx,
   command: { readonly staffMemberId: string },
 ): Promise<ServiceResult> {
-  let venueIds: string[]
-  try {
-    // Every venue of the organisation, before any person's row: a sign-in may be marking a device,
-    // adding a phone or being ticked for alerts at any of them, and each holds its venue's row.
-    venueIds = await lockLiveVenuesOf(stx)
-  } catch (error) {
-    // Two removals begun at two venues can wait for each other: one gives way and is asked again.
-    if (postgresCode(error) === DEADLOCK) return refused(null, 'busy')
-    throw error
-  }
+  const venueIds = await lockAllVenues(stx)
+  if (venueIds === null) return refused(null, 'busy')
   const account = await accountOfStaff(stx, command.staffMemberId)
   const devices = account?.endable === true ? await markedDevicesOf(stx, account.userId, false) : []
-  const found = await manageableMember(stx, command.staffMemberId, devices)
+  const found = await manageableMember(stx, command.staffMemberId, devices, true)
   if (!found.ok) {
     return (await leftBefore(stx, command.staffMemberId, true))
       ? accepted(null, { details: { staffMemberId: command.staffMemberId } })
@@ -805,21 +883,11 @@ export async function archiveStaff(
       details: { staffMemberId: member.id, roleId: assignment.roleId },
     })
   }
-  const ends = account?.endable === true
-  const phonesEnded = ends ? await endPhonesOf(stx, account.userId) : 0
-  const alertListsLeft = ends ? await leaveAlertLists(stx, venueIds, account.userId) : 0
-  const devicesStopped = await stopDevices(stx, devices)
+  const ended = await endAccountHere(stx, account, venueIds, devices)
   await stx.log({
     kind: 'staff.changed',
     toState: 'archived',
-    details: {
-      staffMemberId: member.id,
-      signIn:
-        account === null ? 'none' : (await membershipIsEnded(stx, account)) ? 'ended' : 'kept',
-      phonesEnded,
-      alertListsLeft,
-      devicesStopped,
-    },
+    details: { staffMemberId: member.id, ...ended },
   })
   if (member.pinHmac !== null) {
     await stx.log({
@@ -839,9 +907,17 @@ export async function linkStaffAccount(
   stx: ServiceTx,
   command: { readonly staffMemberId: string; readonly userId: string | null },
 ): Promise<ServiceResult> {
-  const found = await manageableMember(stx, command.staffMemberId)
+  const account = await accountOfStaff(stx, command.staffMemberId)
+  const replaced = account !== null && account.userId !== command.userId
+  const venueIds = replaced && account.endable ? await lockAllVenues(stx) : []
+  if (venueIds === null) return refused(null, 'busy')
+  const devices =
+    replaced && account.endable ? await markedDevicesOf(stx, account.userId, false) : []
+  const found = await manageableMember(stx, command.staffMemberId, devices)
   if (!found.ok) return found.result
   const { member } = found
+  // Linked or unlinked while this waited for the person's row: asked again, it reads both.
+  if (member.userId !== (account?.userId ?? null)) return refused(null, 'busy')
   if (member.userId === command.userId) {
     return accepted(null, { details: { staffMemberId: member.id } })
   }
@@ -879,12 +955,22 @@ export async function linkStaffAccount(
     .update(staffMembers)
     .set({ userId: command.userId, ...stx.provenance })
     .where(eq(staffMembers.id, member.id))
+  if (replaced && account.endable) {
+    await keepAccountEnded(stx, {
+      userId: account.userId,
+      displayName: member.displayName,
+      retainUntil: recordRetainUntil(stx.now),
+    })
+  }
+  const ended = replaced ? await endAccountHere(stx, account, venueIds, devices) : null
   await stx.log({
     kind: 'staff.changed',
     toState: command.userId === null ? 'account_unlinked' : 'account_linked',
-    details: { staffMemberId: member.id },
+    details: { staffMemberId: member.id, ...ended },
   })
-  return accepted(null, { details: { staffMemberId: member.id } })
+  return accepted(null, {
+    details: { staffMemberId: member.id, ...(ended === null ? {} : { signIn: ended.signIn }) },
+  })
 }
 
 // --- PINs -------------------------------------------------------------------------------------

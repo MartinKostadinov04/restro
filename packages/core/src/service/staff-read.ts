@@ -15,10 +15,12 @@ import {
   venues,
   withTenant,
 } from '@restro/db'
-import { and, asc, eq, isNull } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull } from 'drizzle-orm'
 
+import { readOrderingSettings } from '../ordering-settings'
 import type { ServiceActor } from './context'
 import { resolveGrants } from './grants'
+import { mayRemoveWithoutRole, peopleWithoutRole, runsOrganisation } from './leaving'
 import {
   DEFAULT_ROLE_KINDS,
   DEFAULT_ROLE_NAMES,
@@ -63,6 +65,8 @@ export interface StaffView {
   readonly hasAccount: boolean
   /** The account (Better Auth user id) the person signs in with, or null. */
   readonly accountUserId: string | null
+  /** True when a venue they have or had a role at has a Telegram group linked. */
+  readonly telegramGroup: boolean
 }
 
 /** A live shared device of the venue. */
@@ -78,8 +82,13 @@ export interface DeviceView {
 export interface StaffSettings {
   readonly roles: readonly RoleView[]
   readonly staff: readonly StaffView[]
-  /** People of the organisation with no role here, who can be given one (`staff.assign`). */
-  readonly others: readonly { readonly id: string; readonly displayName: string }[]
+  /**
+   * People with no role at any venue whom the actor may remove for good from here, or give a role
+   * here again (#1252): whoever was removed from their only venue is on no venue's list.
+   */
+  readonly withoutRole: readonly Omit<StaffView, 'roleId'>[]
+  /** True when the venue has a Telegram group linked for its alerts. */
+  readonly telegramGroup: boolean
   readonly devices: readonly DeviceView[]
 }
 
@@ -168,22 +177,50 @@ export async function readStaffSettings(
       )
       .where(isNull(staffMembers.archivedAt))
       .orderBy(asc(staffMembers.displayName), asc(staffMembers.id))
+    // The venues with a Telegram group, and who has or had a role there: Restro takes nobody out
+    // of a group, so the screen says who may still be in one.
+    const groups = (
+      await tx
+        .select({ id: venues.id, settings: venues.settings })
+        .from(venues)
+        .where(isNull(venues.archivedAt))
+    ).flatMap((row) => (readOrderingSettings(row.settings).telegramChatId === null ? [] : [row.id]))
+    const inGroups = new Set(
+      groups.length === 0
+        ? []
+        : (
+            await tx
+              .select({ id: staffAssignments.staffMemberId })
+              .from(staffAssignments)
+              .where(inArray(staffAssignments.venueId, groups))
+          ).map((row) => row.id),
+    )
+    const without = await peopleWithoutRole(tx)
+    const runs = without.size > 0 && (await runsOrganisation(tx, input.tenantId, input.actor))
     const staff: StaffView[] = []
-    const others: { id: string; displayName: string }[] = []
+    const withoutRole: Omit<StaffView, 'roleId'>[] = []
     for (const person of people) {
-      if (person.roleId === null) {
-        others.push({ id: person.id, displayName: person.displayName })
-      } else {
-        staff.push({
-          id: person.id,
-          displayName: person.displayName,
-          roleId: person.roleId,
-          hasPin: person.pinSetAt !== null,
-          pinSetAt: person.pinSetAt,
-          hasAccount: person.userId !== null,
-          accountUserId: person.userId,
-        })
+      const shown = {
+        id: person.id,
+        displayName: person.displayName,
+        hasPin: person.pinSetAt !== null,
+        pinSetAt: person.pinSetAt,
+        hasAccount: person.userId !== null,
+        accountUserId: person.userId,
+        telegramGroup: inGroups.has(person.id),
       }
+      if (person.roleId !== null) {
+        staff.push({ ...shown, roleId: person.roleId })
+        continue
+      }
+      const last = without.get(person.id)
+      if (last === undefined) continue
+      const answer = mayRemoveWithoutRole(last, {
+        venueId: venue.id,
+        permissions: grants.permissions,
+        runsOrganisation: runs,
+      })
+      if (answer === 'yes') withoutRole.push(shown)
     }
 
     const sessionId = 'sessionId' in input.actor ? input.actor.sessionId : null
@@ -203,7 +240,8 @@ export async function readStaffSettings(
       settings: {
         roles: [...defaults, ...own],
         staff,
-        others,
+        withoutRole,
+        telegramGroup: groups.includes(venue.id),
         devices: devices.map((device) => ({
           id: device.id,
           name: device.name,

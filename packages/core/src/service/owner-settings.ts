@@ -97,13 +97,13 @@ export async function setAlertSettings(
   const ids = command.changes.alertRecipientUserIds
   if (ids !== undefined && ids.length > 0) {
     const members = await stx.tx
-      .select({ userId: authMember.userId, role: authMember.role })
+      .select({ userId: authMember.userId })
       .from(authMember)
       .where(and(eq(authMember.organizationId, stx.tenantId), inArray(authMember.userId, ids)))
     if (new Set(members.map((member) => member.userId)).size !== new Set(ids).size) {
       return refused(null, 'account_unknown')
     }
-    const ended = await endedAccounts(stx.tx, members)
+    const ended = await endedAccounts(stx.tx, stx.tenantId, ids)
     changes = { ...changes, alertRecipientUserIds: ids.filter((id) => !ended.has(id)) }
   }
   const unlinks = command.changes.telegramChatId === null

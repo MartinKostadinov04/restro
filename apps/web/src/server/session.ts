@@ -16,7 +16,7 @@ import {
   isDeviceAccountEmail,
   signOutDeviceAccount,
 } from './staff/device-pairing'
-import { endSession, finishLeaving, standingsOf } from './staff/leaving'
+import { endSession, finishLeaving, isUnfinished, membershipsOf, placeOf } from './staff/leaving'
 
 /** An organisation the person belongs to. `id` is the tenant id (`tn_…`). */
 export interface Organization {
@@ -55,39 +55,47 @@ export interface Access {
  *
  * A person who left an organisation (#1252) no longer has it here, from the moment the leaving
  * committed; when signing them out failed then, it is done now. A browser that was a shared device
- * and was stopped is signed out and refused, whosever account is on it.
+ * and was stopped is signed out and refused, whosever account is on it. Only the organisation they
+ * work in is asked about (`placeOf`), so `organizations` may still name another one they have left:
+ * it is a list to switch between and gives nothing, because switching to it asks then.
  */
 export const getAccess = cache(async (): Promise<Access | null> => {
   await assertAuthRoleIsSafe()
   const session = await getAuth().api.getSession({ headers: await headers() })
   if (!session) return null
-  const standings = await standingsOf({ userId: session.user.id, sessionId: session.session.id })
+  const memberships = await membershipsOf(session.user.id)
+  const activeId = session.session.activeOrganizationId ?? null
   const device = isDeviceAccountEmail(session.user.email)
-  if (!device && standings.some((standing) => standing.deviceStopped)) {
-    await endSession(session.session.id)
-    return null
-  }
-  const organizations = standings
-    .filter((standing) => !standing.ended)
-    .map(
-      ({ id, name, slug, role }): Organization => ({
-        id,
-        name,
-        slug,
-        // Back after leaving: the mark on the row is spent, and they are a member as before.
-        role: role === LEFT_ROLE ? 'member' : role,
-      }),
-    )
-  const unfinished = standings.filter((standing) => standing.ended && standing.role !== LEFT_ROLE)
-  if (unfinished.length > 0) {
+  let organizations: Organization[] = memberships
+  let organization =
+    memberships.find((membership) => membership.id === activeId) ?? memberships[0] ?? null
+  if (!device) {
+    const place = await placeOf(memberships, {
+      userId: session.user.id,
+      sessionId: session.session.id,
+      activeId,
+    })
+    if (place.deviceStopped) {
+      await endSession(session.session.id)
+      return null
+    }
+    const unfinished = place.ended.filter((row) => isUnfinished(row, row.id === activeId))
     for (const { id } of unfinished) {
       await finishLeaving({ tenantId: id, userId: session.user.id })
     }
     // Their sessions are gone, this one with them.
-    if (organizations.length === 0) return null
+    if (unfinished.length > 0 && place.current === null) return null
+    // Back after leaving, with the mark still on: they are a member as before.
+    organization =
+      place.current?.role === LEFT_ROLE ? { ...place.current, role: 'member' } : place.current
+    organizations = memberships.flatMap((row) =>
+      row.id === organization?.id
+        ? [organization]
+        : row.role === LEFT_ROLE || place.ended.includes(row)
+          ? []
+          : [row],
+    )
   }
-  const activeId = session.session.activeOrganizationId
-  const organization = organizations.find((org) => org.id === activeId) ?? organizations[0] ?? null
   if (device) {
     // The key's cookie is `__Host-` wherever Better Auth's cookies are secure (#311).
     const secure = (await getAuth().$context).authCookies.sessionToken.attributes.secure === true

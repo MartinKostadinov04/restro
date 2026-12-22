@@ -25,7 +25,7 @@ import {
   venueRoles,
 } from '@restro/db'
 import type { WriteTx } from '@restro/db/write'
-import { and, eq, inArray, isNull } from 'drizzle-orm'
+import { and, eq, exists, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 
 import type { ServiceActor } from './context'
 import {
@@ -78,40 +78,72 @@ export function holdsEverything(role: string): boolean {
  */
 export const LEFT_ROLE = 'left'
 
+/** What decides whether a membership has ended, as columns of one `auth_member` read. */
+export function endedColumns(tx: ReadOnly) {
+  const own = eq(staffMembers.userId, authMember.userId)
+  return {
+    userId: authMember.userId,
+    role: authMember.role,
+    /** A live staff member signs in with it. */
+    staff: sql<boolean>`${exists(
+      tx
+        .select({ id: staffMembers.id })
+        .from(staffMembers)
+        .where(and(own, isNull(staffMembers.archivedAt))),
+    )}`,
+    /** Somebody who signed in with it left, or it was unlinked from them. */
+    left: sql<boolean>`${exists(
+      tx
+        .select({ id: staffMembers.id })
+        .from(staffMembers)
+        .where(and(own, isNotNull(staffMembers.archivedAt))),
+    )}`,
+    /** It belongs to Restro's own team. */
+    team: sql<boolean>`${exists(
+      tx
+        .select({ userId: operators.userId })
+        .from(operators)
+        .where(and(eq(operators.userId, authMember.userId), isNull(operators.revokedAt))),
+    )}`,
+  }
+}
+
+/** Whether the membership those columns describe has ended (see `endedAccounts`). */
+export function hasEnded(row: {
+  readonly role: string
+  readonly staff: boolean
+  readonly left: boolean
+  readonly team: boolean
+}): boolean {
+  return (
+    !holdsEverything(row.role) && !row.staff && !row.team && (row.left || row.role === LEFT_ROLE)
+  )
+}
+
 /**
- * Of these members of the tenant, the accounts whose membership has ended (D141, #1252): the
- * person left (`staff.archive`) and is no live staff member again. It holds
- * from the moment the leaving commits, before the row is marked, and by the mark once the person's
- * own row is erased (18 months). Never an owner or admin, whose membership is not a staff
- * member's; never Restro's own team, whose membership is how they reach the organisation.
+ * The accounts whose membership of the tenant has ended (D141, #1252), of `userIds` or of all its
+ * members: the person left (`staff.archive`) or the account was unlinked from them, and it is no
+ * live staff member's again. It holds from the moment that commits, before the row is marked, and
+ * by the mark once the archived row is erased (18 months). Never an owner or admin, whose
+ * membership is not a staff member's; never Restro's own team, whose membership is how they reach
+ * the organisation. One statement.
  */
 export async function endedAccounts(
   tx: ReadOnly,
-  members: readonly { readonly userId: string; readonly role: string }[],
+  tenantId: string,
+  userIds?: readonly string[],
 ): Promise<Set<string>> {
-  const plain = members.filter((member) => !holdsEverything(member.role))
-  if (plain.length === 0) return new Set()
+  if (userIds?.length === 0) return new Set()
   const rows = await tx
-    .select({ userId: staffMembers.userId, archivedAt: staffMembers.archivedAt })
-    .from(staffMembers)
+    .select(endedColumns(tx))
+    .from(authMember)
     .where(
-      inArray(
-        staffMembers.userId,
-        plain.map((member) => member.userId),
+      and(
+        eq(authMember.organizationId, tenantId),
+        ...(userIds === undefined ? [] : [inArray(authMember.userId, [...userIds])]),
       ),
     )
-  const live = new Set(rows.flatMap((row) => (row.archivedAt === null ? [row.userId] : [])))
-  const left = new Set(rows.flatMap((row) => (row.archivedAt === null ? [] : [row.userId])))
-  const ended = plain
-    .filter(({ userId, role }) => !live.has(userId) && (left.has(userId) || role === LEFT_ROLE))
-    .map((member) => member.userId)
-  if (ended.length === 0) return new Set()
-  const team = await tx
-    .select({ userId: operators.userId })
-    .from(operators)
-    .where(and(inArray(operators.userId, ended), isNull(operators.revokedAt)))
-  const kept = new Set(team.map((row) => row.userId))
-  return new Set(ended.filter((userId) => !kept.has(userId)))
+  return new Set(rows.filter(hasEnded).map((row) => row.userId))
 }
 
 /**
@@ -224,7 +256,7 @@ export async function resolveGrants(
         .from(staffMembers)
         .where(and(eq(staffMembers.userId, actor.userId), isNull(staffMembers.archivedAt)))
       if (member === undefined) {
-        const ended = await endedAccounts(tx, [{ userId: actor.userId, role: membership.role }])
+        const ended = await endedAccounts(tx, tenantId, [actor.userId])
         return ended.size > 0 ? { ok: false, code: 'actor_unknown' } : NONE
       }
       return { ok: true, permissions: new Set(await assignedPermissions(tx, venueId, member.id)) }

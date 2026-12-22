@@ -225,7 +225,7 @@ async function recipientsOf(
     .select({ userId: authMember.userId, role: authMember.role })
     .from(authMember)
     .where(eq(authMember.organizationId, input.tenantId))
-  const ended = await endedAccounts(tx, members)
+  const ended = await endedAccounts(tx, input.tenantId)
   const switchedOn = new Set(
     readOrderingSettings(input.settings).alertRecipientUserIds.filter((id) => !ended.has(id)),
   )

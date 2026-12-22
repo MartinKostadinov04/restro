@@ -24,9 +24,8 @@ import { authSchema, getAuthDb, getPool } from './db'
 import { devicePairing } from './device-pairing-plugin'
 import { clientAddressFrom, serverEnv } from './env'
 import { authModelId } from './ids'
-import { endedMemberships } from './leaving-plugin'
 import { logError } from './log'
-import { membershipsOf } from './staff/leaving'
+import { firstOrganizationOf } from './staff/leaving'
 
 /** Paths of Better Auth's HTTP API that the admin does not offer (server code is unaffected). */
 const DISABLED_HTTP_PATHS = [
@@ -53,6 +52,19 @@ const DISABLED_HTTP_PATHS = [
   // Switching organisation goes through `switchOrganization` alone, which refuses a shared device
   // (step 0's S1): over HTTP a tablet could leave its device row behind and become a full sign-in.
   '/organization/set-active',
+  // Nor any that reads (#1252): the browser calls none, and Better Auth asks only whether the
+  // membership row is there, which it still is for somebody who left. A test holds this list
+  // against the library's own endpoints.
+  '/organization/get-organization',
+  '/organization/get-full-organization',
+  '/organization/list',
+  '/organization/get-invitation',
+  '/organization/list-invitations',
+  '/organization/list-user-invitations',
+  '/organization/get-active-member',
+  '/organization/get-active-member-role',
+  '/organization/list-members',
+  '/organization/has-permission',
 ]
 
 /**
@@ -91,10 +103,9 @@ export function createAuth({ scripts = false }: { scripts?: boolean } = {}) {
         create: {
           // A new session starts in the person's first organisation (the one they joined first),
           // of those they have not left (#1252).
-          before: async (session) => {
-            const first = (await membershipsOf(session.userId)).find((row) => !row.ended)
-            return { data: { ...session, activeOrganizationId: first?.id ?? null } }
-          },
+          before: async (session) => ({
+            data: { ...session, activeOrganizationId: await firstOrganizationOf(session.userId) },
+          }),
         },
       },
     },
@@ -120,8 +131,6 @@ export function createAuth({ scripts = false }: { scripts?: boolean } = {}) {
       }),
       // A bar tablet pairs with the owner's one-time code (D153, #311): `/device/pair`.
       devicePairing(),
-      // Somebody who left reaches nothing through the organisation endpoints either (#1252).
-      endedMemberships(),
       // Must be last: lets server actions that call `auth.api` set cookies.
       ...(scripts ? [] : [nextCookies()]),
     ],

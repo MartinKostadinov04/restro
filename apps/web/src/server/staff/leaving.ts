@@ -1,36 +1,36 @@
-// The sign-in side of leaving and of stopping a shared device (D141, #1252). Core's commands end
-// everything of ours in one transaction (core/service/leaving.ts); what is left is Better Auth's:
-// the membership row, which the app may not delete (D83) and so marks as left, and the sessions,
-// which it deletes.
+// The sign-in side of leaving, of unlinking an account and of stopping a shared device (D141, #1252).
+// Core's commands end everything of ours in one transaction (core/service/leaving.ts); what is left
+// is Better Auth's: the membership row, which the app may not delete (D83) and so marks as left, and
+// the sessions, which it deletes.
 //
 // Access ends first. From the command's commit the membership gives nothing and a stopped device's
 // session is refused, both read on every request (`getAccess`). So a failure here leaves the person
-// out, never in, and everything here may run again: the same removal asked again finishes it, and
+// out, never in, and everything here may run again: the same change asked again finishes it, and
 // so does the next request of the sign-in that was to end.
 //
 // Nobody is signed out of what they still have. An account with another organisation, or an
 // owner's, keeps its sessions; only a browser that was a shared device here is signed out, because
 // a device never goes back to being a person's own sign-in.
-import { endedAccounts, LEFT_ROLE, type SignInStanding, signInStanding } from '@restro/core/service'
+//
+// `getAccess` runs on every request, so it reads what one membership is worth, not all of them: the
+// active organisation's, and another's only when that one has ended (#1203).
+import { endedAccounts, LEFT_ROLE, signInStanding } from '@restro/core/service'
 import { authMember, authOrganization, authSession, sharedDevices, withTenant } from '@restro/db'
 import { and, asc, eq, inArray } from 'drizzle-orm'
 
 import { getAuthDb, getPool } from '../db'
 
-/** One membership of an account, as Better Auth's row says, and whether it has ended. */
+/** One membership of an account, as Better Auth's row says. */
 export interface Membership {
   /** The organisation's id, which is the tenant's. */
   readonly id: string
   readonly name: string
   readonly slug: string
   readonly role: string
-  readonly ended: boolean
 }
 
-type MembershipRow = Omit<Membership, 'ended'>
-
 /** The account's memberships, the one it joined first at the front. */
-async function membershipRows(userId: string): Promise<MembershipRow[]> {
+export async function membershipsOf(userId: string): Promise<Membership[]> {
   return getAuthDb()
     .select({
       id: authOrganization.id,
@@ -44,33 +44,51 @@ async function membershipRows(userId: string): Promise<MembershipRow[]> {
     .orderBy(asc(authMember.createdAt))
 }
 
-/** The account's memberships, each with whether the person has left (`endedAccounts`). */
-export async function membershipsOf(userId: string): Promise<Membership[]> {
-  return Promise.all(
-    (await membershipRows(userId)).map(async (row) => ({
-      ...row,
-      ended: await withTenant(
-        getPool(),
-        row.id,
-        async (tx) => (await endedAccounts(tx, [{ userId, role: row.role }])).size > 0,
-      ),
-    })),
-  )
+/** Where a sign-in stands, read from the memberships it was given. */
+export interface SignInPlace {
+  /** The first organisation the account still has: the active one if it can be; null for none. */
+  readonly current: Membership | null
+  /** The browser was a shared device and was stopped: it has to sign in again. */
+  readonly deviceStopped: boolean
+  /** The organisations found ended on the way. */
+  readonly ended: readonly Membership[]
 }
 
-/** The memberships as one sign-in has them: ended or not, and whether it is a stopped device. */
-export async function standingsOf(input: {
-  readonly userId: string
-  readonly sessionId: string
-}): Promise<(MembershipRow & SignInStanding)[]> {
-  return Promise.all(
-    (await membershipRows(input.userId)).map(async (row) => ({
-      ...row,
-      ...(await withTenant(getPool(), row.id, (tx) =>
-        signInStanding(tx, { ...input, role: row.role }),
-      )),
-    })),
-  )
+/**
+ * Finds the organisation a sign-in works in: the active one, else the first one joined that the
+ * person hasn't left, asking each in turn and stopping at the first that holds. The ones marked as
+ * left come last: they hold only for somebody who came back and whose mark is still on.
+ */
+export async function placeOf(
+  memberships: readonly Membership[],
+  signIn: {
+    readonly userId: string
+    readonly sessionId: string
+    readonly activeId: string | null
+  },
+): Promise<SignInPlace> {
+  const rank = (row: Membership) =>
+    row.id === signIn.activeId ? 0 : row.role === LEFT_ROLE ? 2 : 1
+  const ended: Membership[] = []
+  for (const row of [...memberships].sort((a, b) => rank(a) - rank(b))) {
+    const standing = await withTenant(getPool(), row.id, (tx) =>
+      signInStanding(tx, { tenantId: row.id, userId: signIn.userId, sessionId: signIn.sessionId }),
+    )
+    if (standing.deviceStopped) return { current: null, deviceStopped: true, ended }
+    if (!standing.ended) return { current: row, deviceStopped: false, ended }
+    ended.push(row)
+  }
+  return { current: null, deviceStopped: false, ended }
+}
+
+/** The organisation a new sign-in starts in: the first one joined that the person hasn't left. */
+export async function firstOrganizationOf(userId: string): Promise<string | null> {
+  const place = await placeOf(await membershipsOf(userId), {
+    userId,
+    sessionId: '',
+    activeId: null,
+  })
+  return place.current?.id ?? null
 }
 
 /** Ends one sign-in: its session row is deleted, so that browser has to sign in again. */
@@ -94,42 +112,91 @@ export async function signOutStoppedDevices(tenantId: string): Promise<void> {
   await getAuthDb().delete(authSession).where(inArray(authSession.id, stopped))
 }
 
+/** Puts `to` in place of `from` as the membership's role; one changed meanwhile stands. */
+async function changeMark(
+  tenantId: string,
+  userId: string,
+  from: string,
+  to: string,
+): Promise<void> {
+  await getAuthDb()
+    .update(authMember)
+    .set({ role: to })
+    .where(
+      and(
+        eq(authMember.organizationId, tenantId),
+        eq(authMember.userId, userId),
+        eq(authMember.role, from),
+      ),
+    )
+}
+
 /**
- * Finishes a leaving that core has committed: marks the membership as left, and deletes the
- * account's sessions when no organisation is left to it; otherwise the sessions stay and move to
- * one it still has. Does nothing to an account whose membership here has not ended.
+ * Finishes a leaving that core has committed: deletes the account's sessions when no organisation
+ * is left to it, or else moves them to one it still has, and marks the membership as left. Does
+ * nothing to an account whose membership here has not ended.
  */
 export async function finishLeaving(input: {
   readonly tenantId: string
   readonly userId: string
 }): Promise<void> {
   const { tenantId, userId } = input
+  // First: a stopped browser's session must be gone before the account's are moved elsewhere.
   await signOutStoppedDevices(tenantId)
   const memberships = await membershipsOf(userId)
   const here = memberships.find((membership) => membership.id === tenantId)
-  if (here?.ended !== true) return
+  if (here === undefined) return
+  // Asked about this organisation first, so `ended` says whether it has ended.
+  const place = await placeOf(memberships, { userId, sessionId: '', activeId: tenantId })
+  if (!place.ended.includes(here)) return
   const db = getAuthDb()
-  const remaining = memberships.find((membership) => !membership.ended)
-  if (remaining === undefined) {
+  if (place.current === null) {
     await db.delete(authSession).where(eq(authSession.userId, userId))
   } else {
     await db
       .update(authSession)
-      .set({ activeOrganizationId: remaining.id })
+      .set({ activeOrganizationId: place.current.id })
       .where(and(eq(authSession.userId, userId), eq(authSession.activeOrganizationId, tenantId)))
   }
-  // Last, so an unmarked row still says that the sessions are to be ended (`getAccess`). Only the
-  // role just read is replaced: one changed meanwhile, by an operator, stands.
-  if (here.role !== LEFT_ROLE) {
-    await db
-      .update(authMember)
-      .set({ role: LEFT_ROLE })
-      .where(
-        and(
-          eq(authMember.organizationId, tenantId),
-          eq(authMember.userId, userId),
-          eq(authMember.role, here.role),
-        ),
-      )
+  // Last, so an unmarked row still says that the sessions are to be ended (`isUnfinished`).
+  if (here.role !== LEFT_ROLE) await changeMark(tenantId, userId, here.role, LEFT_ROLE)
+}
+
+/**
+ * True when an ended membership's sessions are still to be ended: it isn't marked yet, or a session
+ * still works in it. The second catches somebody who came back and left again while the first
+ * leaving's mark was still on.
+ */
+export function isUnfinished(membership: { readonly role: string }, worksThere: boolean): boolean {
+  return membership.role !== LEFT_ROLE || worksThere
+}
+
+/**
+ * Brings Better Auth's rows in line with who has left the organisation and who is back, after a
+ * removal, an unlinked account or a linked one. It reads what is still owed rather than being told,
+ * so the same change asked again finishes one that failed halfway, whoever's it was.
+ */
+export async function settleMemberships(tenantId: string): Promise<void> {
+  await signOutStoppedDevices(tenantId)
+  const db = getAuthDb()
+  const [ended, members, working] = await Promise.all([
+    withTenant(getPool(), tenantId, (tx) => endedAccounts(tx, tenantId)),
+    db
+      .select({ userId: authMember.userId, role: authMember.role })
+      .from(authMember)
+      .where(eq(authMember.organizationId, tenantId)),
+    db
+      .selectDistinct({ userId: authSession.userId })
+      .from(authSession)
+      .where(eq(authSession.activeOrganizationId, tenantId)),
+  ])
+  const signedIn = new Set(working.map((row) => row.userId))
+  for (const { userId, role } of members) {
+    if (!ended.has(userId)) {
+      // Back: the mark is spent, and the next leaving starts from an unmarked row.
+      if (role === LEFT_ROLE) await changeMark(tenantId, userId, LEFT_ROLE, 'member')
+    } else if (isUnfinished({ role }, signedIn.has(userId))) {
+      await finishLeaving({ tenantId, userId })
+    }
   }
 }

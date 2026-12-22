@@ -18,6 +18,7 @@ import {
   applyService,
   DEFAULT_ROLE_PERMISSIONS,
   endpointHashOf,
+  readStaffSettings,
   readVenueAccess,
   type ServiceCommand,
   signInStanding,
@@ -151,8 +152,10 @@ describe.skipIf(!hasDatabase)('leaving (as the restro_app role)', () => {
       ...at(venueId),
       actor: { kind: 'user', userId, sessionId: randomUUID() },
     })
-  const standing = (userId: string, sessionId = 'none', role = 'member') =>
-    withTenant(world.app, world.tenantId, (tx) => signInStanding(tx, { userId, sessionId, role }))
+  const standing = (userId: string, sessionId = 'none') =>
+    withTenant(world.app, world.tenantId, (tx) =>
+      signInStanding(tx, { tenantId: world.tenantId, userId, sessionId }),
+    )
   /** A person with their own sign-in and a role at both venues, on both alert lists. */
   async function personAtBoth(orgRole = 'member') {
     const userId = await world.addUser(orgRole)
@@ -231,7 +234,7 @@ describe.skipIf(!hasDatabase)('leaving (as the restro_app role)', () => {
     const { userId, staffId } = await personAtBoth('owner')
     await accepted({ type: 'staff.archive', staffMemberId: staffId })
     expect(await access(userId)).toMatchObject({ ok: true })
-    expect(await standing(userId, 'none', 'owner')).toMatchObject({ ended: false })
+    expect(await standing(userId)).toMatchObject({ ended: false })
     expect(await livePush(world.tenantId, userId)).toBe(1)
     expect(await listOf(world.venueId)).toContain(userId)
     const log = await logOf(staffId)
@@ -303,23 +306,57 @@ describe.skipIf(!hasDatabase)('leaving (as the restro_app role)', () => {
     expect((await access(userId)).ok).toBe(false)
   })
 
-  it('answers "busy" at worst when two people are removed from two venues at once', async () => {
-    for (let round = 0; round < 2; round += 1) {
-      const one = await personAtBoth()
-      const two = await personAtBoth()
-      const [a, b] = await Promise.all([
+  it('answers "busy" to one of two removals that wait for each other, and it can be asked again', async () => {
+    const one = await personAtBoth()
+    const two = await personAtBoth()
+    // Each removal holds the venue it was asked at, then takes every venue in id order. Holding the
+    // first one until both wait for it makes them hold one venue each and want the other's: Postgres
+    // must break it, so without the deadlock handling this test fails.
+    const gate = (
+      await provisionVenue(world.app, world.tenantId, { name: 'Gate', slug: testSlug('gate') })
+    ).id
+    const first = `vn_${'0'.repeat(22)}`
+    await world.owner.query('update restro.venues set id = $2 where id = $1', [gate, first])
+    const holder = await world.owner.connect()
+    try {
+      await holder.query('begin')
+      const { rows: own } = await holder.query<{ pid: number }>('select pg_backend_pid() as pid')
+      await holder.query('select 1 from restro.venues where id = $1 for update', [first])
+      const answers = Promise.all([
         run({ type: 'staff.archive', staffMemberId: one.staffId }, owner(), at(world.venueId)),
         run({ type: 'staff.archive', staffMemberId: two.staffId }, owner(), at(secondVenue)),
       ])
-      for (const answer of [a, b]) {
-        if (answer?.status === 'refused') expect(answer.code).toBe('busy')
-      }
-      // Whoever was told "busy" is removed by asking again.
-      await accepted({ type: 'staff.archive', staffMemberId: one.staffId })
-      await accepted({ type: 'staff.archive', staffMemberId: two.staffId })
-      expect((await access(one.userId)).ok).toBe(false)
-      expect((await access(two.userId)).ok).toBe(false)
+      await expect
+        .poll(
+          async () =>
+            (
+              await world.owner.query<{ n: number }>(
+                `with recursive waits as (
+                   select pid from pg_stat_activity where $1::int = any(pg_blocking_pids(pid))
+                   union
+                   select a.pid from pg_stat_activity a, waits w
+                    where w.pid = any(pg_blocking_pids(a.pid)))
+                 select count(*)::int as n from waits`,
+                [own[0]?.pid],
+              )
+            ).rows[0]?.n,
+          { timeout: 10_000 },
+        )
+        .toBe(2)
+      await holder.query('commit')
+      expect(
+        (await answers).map((a) => (a.status === 'refused' ? a.code : a.status)).sort(),
+      ).toEqual(['accepted', 'busy'])
+    } finally {
+      await holder.query('rollback')
+      holder.release()
+      await world.owner.query('update restro.venues set archived_at = now() where id = $1', [first])
     }
+    // Whoever was told "busy" is removed by asking again.
+    await accepted({ type: 'staff.archive', staffMemberId: one.staffId })
+    await accepted({ type: 'staff.archive', staffMemberId: two.staffId })
+    expect((await access(one.userId)).ok).toBe(false)
+    expect((await access(two.userId)).ok).toBe(false)
   }, 30_000)
 
   it('ends only one venue’s things when the person leaves one venue', async () => {
@@ -366,7 +403,7 @@ describe.skipIf(!hasDatabase)('leaving (as the restro_app role)', () => {
   it('stays ended once the person’s row is erased, by the mark on the membership', async () => {
     const userId = await world.addUser('left')
     expect(await access(userId)).toMatchObject({ ok: false, code: 'actor_unknown' })
-    expect(await standing(userId, 'none', 'left')).toMatchObject({ ended: true })
+    expect(await standing(userId)).toMatchObject({ ended: true })
   })
 
   it('keeps the membership of Restro’s own team, which is how they reach the organisation', async () => {
@@ -386,5 +423,185 @@ describe.skipIf(!hasDatabase)('leaving (as the restro_app role)', () => {
     expect(await standing(userId, session)).toEqual({ ended: false, deviceStopped: false })
     await accepted({ type: 'device.revoke', deviceId: device as `dv_${string}` })
     expect(await standing(userId, session)).toEqual({ ended: false, deviceStopped: true })
+  })
+
+  describe('unlinking the account', () => {
+    it.each(['unlinked', 'replaced'] as const)(
+      'ends what the old account has here (%s), and the person keeps working with their PIN',
+      async (how) => {
+        const { userId, staffId } = await personAtBoth()
+        const device = await shareAt(secondVenue, await signIn(userId))
+        const next = how === 'unlinked' ? null : await world.addUser('member')
+        const details = await accepted({
+          type: 'staff.link_account',
+          staffMemberId: staffId,
+          userId: next,
+        })
+        expect(details).toEqual({ staffMemberId: staffId, signIn: 'ended' })
+
+        expect(await access(userId)).toMatchObject({ ok: false, code: 'actor_unknown' })
+        expect(await standing(userId)).toMatchObject({ ended: true })
+        expect(await livePush(world.tenantId, userId)).toBe(0)
+        expect(await listOf(world.venueId)).toEqual([ownerId])
+        expect(await listOf(secondVenue)).toEqual([ownerId])
+        expect(await deviceLive(device)).toBe(false)
+        if (next !== null) expect(await access(next)).toMatchObject({ ok: true })
+        const log = (await logOf(staffId)).at(-1)
+        expect(log).toMatchObject({
+          to_state: how === 'unlinked' ? 'account_unlinked' : 'account_linked',
+          details: { signIn: 'ended', phonesEnded: 1, alertListsLeft: 2, devicesStopped: 1 },
+        })
+        expect(JSON.stringify(log)).not.toContain(userId)
+
+        // The person themselves stays, and removing them for good afterwards leaves both out.
+        const team = await readStaffSettings(world.app, { ...world, actor: owner() })
+        if (!team.ok) throw new Error(team.code)
+        expect(team.settings.staff.filter((person) => person.id === staffId)).toHaveLength(1)
+        await accepted({ type: 'staff.archive', staffMemberId: staffId })
+        expect((await access(userId)).ok).toBe(false)
+        if (next !== null) expect((await access(next)).ok).toBe(false)
+      },
+    )
+
+    it('brings the person back when the same account is linked again, as often as it happens', async () => {
+      const { userId, staffId } = await personAtBoth()
+      for (let turn = 0; turn < 2; turn += 1) {
+        await accepted({ type: 'staff.link_account', staffMemberId: staffId, userId: null })
+        expect((await access(userId)).ok).toBe(false)
+        await accepted({ type: 'staff.link_account', staffMemberId: staffId, userId })
+        expect(await access(userId)).toMatchObject({ ok: true })
+        expect((await access(userId, secondVenue)).ok).toBe(true)
+      }
+      // The access only: alerts and shared devices are set up again.
+      expect(await listOf(world.venueId)).toEqual([ownerId])
+      const { rows } = await world.owner.query(
+        'select 1 from restro.staff_members where user_id = $1 and archived_at is not null',
+        [userId],
+      )
+      expect(rows).toHaveLength(1)
+    })
+
+    it('leaves an owner’s account everything it has', async () => {
+      const { userId, staffId } = await personAtBoth('owner')
+      expect(
+        await accepted({ type: 'staff.link_account', staffMemberId: staffId, userId: null }),
+      ).toEqual({ staffMemberId: staffId, signIn: 'kept' })
+      expect(await access(userId)).toMatchObject({ ok: true })
+      expect(await livePush(world.tenantId, userId)).toBe(1)
+      expect(await listOf(world.venueId)).toContain(userId)
+    })
+  })
+
+  describe('a person with no role at any venue', () => {
+    /** A user whose role at the venue holds just these. */
+    const holder = async (permissions: string[]): Promise<ServiceActor> => {
+      const userId = await world.addUser('member')
+      await world.addStaff(permissions as never, userId)
+      return { kind: 'user', userId, sessionId: randomUUID() }
+    }
+    const roleless = async () => {
+      const userId = await world.addUser('member')
+      const staffId = sm(await world.addStaff(['alerts.answer', 'sold_out'], userId))
+      await accepted({ type: 'staff.unassign', staffMemberId: staffId })
+      return { userId, staffId }
+    }
+    const listed = async (actor: ServiceActor, venueId = world.venueId) => {
+      const team = await readStaffSettings(world.app, { ...at(venueId), actor })
+      if (!team.ok) throw new Error(team.code)
+      return team.settings.withoutRole.map((person) => person.id)
+    }
+
+    it('is listed at their last venue and can be removed for good there', async () => {
+      const { userId, staffId } = await roleless()
+      const manager = await holder(['settings.roles', 'alerts.answer', 'sold_out'])
+      expect(await listed(manager)).toContain(staffId)
+      await accepted({ type: 'staff.archive', staffMemberId: staffId }, manager)
+      expect((await access(userId)).ok).toBe(false)
+      expect(await listed(manager)).not.toContain(staffId)
+      expect(await listed(owner())).not.toContain(staffId)
+      // The same removal again is the same removal.
+      await accepted({ type: 'staff.archive', staffMemberId: staffId }, manager)
+    })
+
+    it('needs settings.roles and everything the last role held', async () => {
+      const { staffId } = await roleless()
+      const command = { type: 'staff.archive', staffMemberId: staffId } as const
+      const less = await holder(['settings.roles', 'alerts.answer'])
+      expect(await run(command, less)).toMatchObject({ code: 'permission_denied' })
+      expect(await listed(less)).not.toContain(staffId)
+      const without = await holder(['alerts.answer', 'sold_out'])
+      expect(await run(command, without)).toMatchObject({ code: 'permission_denied' })
+    })
+
+    it('is another venue’s to remove for nobody but an owner or admin', async () => {
+      const { staffId } = await roleless()
+      const command = { type: 'staff.archive', staffMemberId: staffId } as const
+      const manager = await holder(['settings.roles', 'alerts.answer', 'sold_out'])
+      const managerId = manager.kind === 'user' ? manager.userId : ''
+      const { rows } = await world.owner.query<{ id: string }>(
+        'select id from restro.staff_members where user_id = $1',
+        [managerId],
+      )
+      await accepted(
+        { type: 'staff.assign', staffMemberId: sm(rows[0]?.id), roleId: 'owner' },
+        owner(),
+        at(secondVenue),
+      )
+      expect(await run(command, manager, at(secondVenue))).toMatchObject({ code: 'staff_missing' })
+      expect(await listed(manager, secondVenue)).not.toContain(staffId)
+      expect(await listed(owner(), secondVenue)).toContain(staffId)
+      await accepted(command, owner(), at(secondVenue))
+      await accepted(command, owner(), at(secondVenue))
+    })
+
+    it('covers a last venue that was deleted: an owner removes them from a venue that is left', async () => {
+      const gone = (
+        await provisionVenue(world.app, world.tenantId, { name: 'Gone', slug: testSlug('gone') })
+      ).id
+      const { staffMemberId } = await accepted(
+        { type: 'staff.add', displayName: 'From the old place', roleId: 'staff' },
+        owner(),
+        at(gone),
+      )
+      const staffId = sm(staffMemberId)
+      expect(await listed(owner())).not.toContain(staffId)
+      await world.owner.query('update restro.venues set archived_at = now() where id = $1', [gone])
+      expect(await listed(owner())).toContain(staffId)
+      await accepted({ type: 'staff.archive', staffMemberId: staffId })
+      expect(await listed(owner())).not.toContain(staffId)
+    })
+
+    it('stays another venue’s person while they have a role there', async () => {
+      const { staffId } = await personAtBoth()
+      await accepted({ type: 'staff.unassign', staffMemberId: staffId })
+      expect(await listed(owner())).not.toContain(staffId)
+      expect(await run({ type: 'staff.archive', staffMemberId: staffId })).toMatchObject({
+        code: 'staff_missing',
+      })
+    })
+  })
+
+  it('tells which people have a role where a Telegram group is linked', async () => {
+    const { staffId } = await personAtBoth()
+    const group = async () => {
+      const team = await readStaffSettings(world.app, { ...world, actor: owner() })
+      if (!team.ok) throw new Error(team.code)
+      const person = team.settings.staff.find((candidate) => candidate.id === staffId)
+      return [team.settings.telegramGroup, person?.telegramGroup]
+    }
+    expect(await group()).toEqual([false, false])
+    await world.owner.query(
+      `update restro.venues set settings = jsonb_set(settings, '{ordering,telegramChatId}', '"-100"')
+        where id = $1`,
+      [secondVenue],
+    )
+    expect(await group()).toEqual([false, true])
+    await listFor(world.venueId, [])
+    await world.owner.query(
+      `update restro.venues set settings = jsonb_set(settings, '{ordering,telegramChatId}', '"-200"')
+        where id = $1`,
+      [world.venueId],
+    )
+    expect(await group()).toEqual([true, true])
   })
 })

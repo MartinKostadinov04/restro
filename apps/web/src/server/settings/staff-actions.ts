@@ -26,8 +26,8 @@ import {
   deviceAccountOf,
   signOutDeviceAccount,
 } from '../staff/device-pairing'
-import { finishLeaving, signOutStoppedDevices } from '../staff/leaving'
-import { accountOfPerson, staffServiceOptions } from '../staff/service'
+import { settleMemberships, signOutStoppedDevices } from '../staff/leaving'
+import { staffServiceOptions } from '../staff/service'
 import {
   INVALID,
   inSettingsScope,
@@ -234,25 +234,27 @@ export async function removeFromVenueAction(input: unknown): Promise<SettingsRes
 export async function removeForGoodAction(input: unknown): Promise<SettingsResult> {
   const parsed = OnPerson.safeParse(input)
   if (!parsed.success) return INVALID
-  const { staffMemberId } = parsed.data
   return change(
     parsed.data,
-    { type: 'staff.archive', staffMemberId },
-    {
-      after: async ({ tenantId }) => {
-        const userId = await accountOfPerson(tenantId, staffMemberId)
-        if (userId !== null) await finishLeaving({ tenantId, userId })
-      },
-    },
+    { type: 'staff.archive', staffMemberId: parsed.data.staffMemberId },
+    { after: (scope) => settleMemberships(scope.tenantId) },
   )
 }
 
-/** Links a person to an account of the organisation (their own phone), or unlinks. */
+/**
+ * Links a person to an account of the organisation (their own phone), or unlinks. The account they
+ * had until then ends here as if its person had left (#1252), and is signed out; `signIn` in the
+ * answer says so. An account linked again is a member again.
+ */
 export async function linkAccountAction(input: unknown): Promise<SettingsResult> {
   const parsed = LinkAccount.safeParse(input)
   if (!parsed.success) return INVALID
   const { venueId: venue, ...rest } = parsed.data
-  return change({ venueId: venue }, { type: 'staff.link_account', ...rest })
+  return change(
+    { venueId: venue },
+    { type: 'staff.link_account', ...rest },
+    { after: (scope) => settleMemberships(scope.tenantId) },
+  )
 }
 
 /** Makes a venue's own role from a default role or another of its own. */

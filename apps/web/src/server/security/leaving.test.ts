@@ -7,7 +7,7 @@
 import { generateKeyPairSync } from 'node:crypto'
 
 import type { DbPool } from '@restro/db'
-import type pg from 'pg'
+import pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { createAuth } from '../auth'
@@ -21,6 +21,7 @@ import {
   removeFromVenueAction,
   revokeSharedDeviceAction,
 } from '../settings/staff-actions'
+import { loadStaffView } from '../settings/staff-view'
 import { hasDatabase, openOwnerPool, useTestServerEnvironment } from '../test-database'
 import { openTableAction, subscribePushAction } from '../tonight/actions'
 import { sentOrdersAction } from '../tonight/night-actions'
@@ -61,19 +62,38 @@ vi.mock('next-intl/server', async () => (await import('./attack-session')).intlM
 vi.mock('@/server/jobs', async () => (await import('./attack-session')).jobsModule)
 vi.mock('@/server/log', async () => (await import('./attack-session')).logModule)
 
-// The connection drops when a session is to be deleted, for the tests of a failure halfway.
-const signOutFails = vi.hoisted(() => ({ on: false }))
+// What goes wrong, or in between, while a leaving is finished: a write to Better Auth's tables fails
+// (deleting sessions, marking the membership), or something happens right after a delete.
+const during = vi.hoisted(() => ({
+  signOutFails: false,
+  markFails: false,
+  afterSignOut: null as (() => Promise<unknown>) | null,
+}))
 vi.mock('@/server/db', async (original) => {
   const db = await original<typeof import('../db')>()
+  const { authMember } = await import('@restro/db')
+  const lost = () => {
+    throw new Error('connection lost')
+  }
   return {
     ...db,
     getAuthDb: () =>
       new Proxy(db.getAuthDb(), {
         get(target, key) {
-          if (key === 'delete' && signOutFails.on) {
-            return () => {
-              throw new Error('connection lost')
-            }
+          if (key === 'delete') {
+            if (during.signOutFails) return lost
+            return (table: Parameters<typeof target.delete>[0]) => ({
+              where: async (condition: never) => {
+                await target.delete(table).where(condition)
+                const then = during.afterSignOut
+                during.afterSignOut = null
+                await then?.()
+              },
+            })
+          }
+          if (key === 'update') {
+            return (table: Parameters<typeof target.update>[0]) =>
+              during.markFails && (table as unknown) === authMember ? lost() : target.update(table)
           }
           const value = Reflect.get(target, key)
           return typeof value === 'function' ? value.bind(target) : value
@@ -83,6 +103,8 @@ vi.mock('@/server/db', async (original) => {
 })
 
 const PASSWORD = 'a-test-password-1'
+/** What `getAccess` asks on every request; more is traffic every open screen pays (#1203). */
+const QUERIES_PER_REQUEST = 7
 
 describe.skipIf(!hasDatabase)(
   'leaving, and stopping a shared device (as restro_app; #1252)',
@@ -243,7 +265,9 @@ describe.skipIf(!hasDatabase)(
     }, 120_000)
 
     beforeEach(() => {
-      signOutFails.on = false
+      during.signOutFails = false
+      during.markFails = false
+      during.afterSignOut = null
     })
 
     afterAll(async () => {
@@ -278,8 +302,6 @@ describe.skipIf(!hasDatabase)(
     it('gives nothing to somebody who left and signs in again with the password they know', async () => {
       const userId = await account(a)
       const staffMemberId = await hire(a, userId)
-      const before = await signIn(userId)
-      expect((await http(before, '/organization/list-members')).status).toBe(200)
       await remove(a, staffMemberId)
 
       const again = await signIn(userId)
@@ -292,7 +314,7 @@ describe.skipIf(!hasDatabase)(
         (name) => `/organization/${name}?organizationId=${a.tenantId}`,
       )) {
         const answer = await http(again, path)
-        expect(answer.status, path).toBe(403)
+        expect(answer.status, path).toBe(404)
         expect(await answer.text(), path).not.toContain(a.ownerId)
       }
     }, 60_000)
@@ -301,7 +323,7 @@ describe.skipIf(!hasDatabase)(
       const userId = await account(a)
       const staffMemberId = await hire(a, userId)
       const phone = await signIn(userId)
-      signOutFails.on = true
+      during.signOutFails = true
       expect(await remove(a, staffMemberId)).toEqual({ ok: false, error: 'failed' })
       expect(await sessionsOf(userId)).toHaveLength(1)
       // Still failing: no page, no action, no read, whatever the answer looks like.
@@ -311,7 +333,7 @@ describe.skipIf(!hasDatabase)(
           typeof answer === 'object' ? (answer as { ok: boolean }).ok : answer,
         )
       }
-      signOutFails.on = false
+      during.signOutFails = false
       expect(await next(phone, a)).toEqual(REFUSED)
       expect(await sessionsOf(userId)).toEqual([])
       expect(await memberRole(userId, a.tenantId)).toBe('left')
@@ -321,9 +343,9 @@ describe.skipIf(!hasDatabase)(
       const userId = await account(a)
       const staffMemberId = await hire(a, userId)
       await signIn(userId)
-      signOutFails.on = true
+      during.signOutFails = true
       expect(await remove(a, staffMemberId)).toMatchObject({ ok: false })
-      signOutFails.on = false
+      during.signOutFails = false
       expect(await remove(a, staffMemberId)).toMatchObject({ ok: true })
       expect(await sessionsOf(userId)).toEqual([])
     }, 60_000)
@@ -375,13 +397,13 @@ describe.skipIf(!hasDatabase)(
       expect(await as(tablet, () => page(a))).toBe(venueId)
 
       // The sign-out fails first: the tablet is refused all the same.
-      signOutFails.on = true
+      during.signOutFails = true
       expect(await asOwner(a, () => revokeSharedDeviceAction({ venueId, deviceId }))).toEqual({
         ok: false,
         error: 'failed',
       })
       expect(await as(tablet, () => page(a).catch(() => 'no answer'))).toBe('no answer')
-      signOutFails.on = false
+      during.signOutFails = false
       expect(await asOwner(a, () => revokeSharedDeviceAction({ venueId, deviceId }))).toMatchObject(
         { ok: true },
       )
@@ -430,6 +452,221 @@ describe.skipIf(!hasDatabase)(
         [userId],
       )
       expect(rows).toEqual([])
+    }, 60_000)
+
+    it.each(['unlinked', 'replaced'] as const)(
+      'signs the old account out when it is %s, and removing the person afterwards leaves nobody in',
+      async (how) => {
+        const userId = await account(a)
+        const other = await account(a)
+        const staffMemberId = await hire(a, userId, [0, 1])
+        const phone = await signIn(userId)
+        const venueId = a.venues[0].id
+        const next_ = how === 'unlinked' ? null : other
+        const link = () =>
+          asOwner(a, () => linkAccountAction({ venueId, staffMemberId, userId: next_ }))
+        during.signOutFails = true
+        expect(await link()).toEqual({ ok: false, error: 'failed' })
+        // Out already: the sign-in is there and opens nothing.
+        expect(await sessionsOf(userId)).toHaveLength(1)
+        expect(await as(phone, () => page(a).catch(() => 'no answer'))).toBe('no answer')
+        during.signOutFails = false
+        // Asked again it changes nothing more and finishes the sign-out.
+        expect(await link()).toMatchObject({ ok: true })
+        expect(await sessionsOf(userId)).toEqual([])
+        expect(await memberRole(userId, a.tenantId)).toBe('left')
+        expect(await next(phone, a)).toEqual(REFUSED)
+
+        const mine = await signIn(other)
+        if (how === 'replaced') expect(await as(mine, () => page(a))).toBe(venueId)
+        expect(await remove(a, staffMemberId)).toMatchObject({ ok: true })
+        expect(await as(await signIn(userId), () => page(a))).toBe('/no-organization')
+        if (how === 'replaced') expect(await as(mine, () => page(a))).toBe('/login')
+      },
+      60_000,
+    )
+
+    it('says what unlinking did: an owner’s account stays signed in', async () => {
+      const venueId = a.venues[0].id
+      for (const [role, signedIn, sessions] of [
+        ['member', 'ended', 0],
+        ['owner', 'kept', 1],
+        ['admin', 'kept', 1],
+      ] as const) {
+        const userId = await account(a, role)
+        const staffMemberId = await hire(a, userId)
+        await signIn(userId)
+        const answer = await asOwner(a, () =>
+          linkAccountAction({ venueId, staffMemberId, userId: null }),
+        )
+        expect(answer, role).toMatchObject({ ok: true, details: { signIn: signedIn } })
+        expect(await sessionsOf(userId), role).toHaveLength(sessions)
+      }
+    }, 60_000)
+
+    it('brings the person back when the same account is linked again, and a second leaving ends all again', async () => {
+      const userId = await account(a)
+      const staffMemberId = await hire(a, userId)
+      const venueId = a.venues[0].id
+      const link = (to: string | null) =>
+        asOwner(a, () => linkAccountAction({ venueId, staffMemberId, userId: to }))
+      await link(null)
+      expect(await memberRole(userId, a.tenantId)).toBe('left')
+      expect(await link(userId)).toMatchObject({ ok: true })
+      expect(await memberRole(userId, a.tenantId)).toBe('member')
+      const phone = await signIn(userId)
+      expect(await next(phone, a)).toMatchObject({ page: venueId, refresh: true })
+
+      during.signOutFails = true
+      expect(await remove(a, staffMemberId)).toMatchObject({ ok: false })
+      during.signOutFails = false
+      expect(await next(phone, a)).toEqual(REFUSED)
+      expect(await sessionsOf(userId)).toEqual([])
+    }, 60_000)
+
+    it('finishes a second leaving that failed halfway though the row still says "left"', async () => {
+      const userId = await account(a)
+      const staffMemberId = await hire(a, userId)
+      const phone = await signIn(userId)
+      // As when the mark of an earlier leaving was never taken off.
+      await owner.query(`update restro.auth_member set role = 'left' where user_id = $1`, [userId])
+      expect(await as(phone, () => page(a))).toBe(a.venues[0].id)
+      await owner.query(`update restro.auth_member set role = 'left' where user_id = $1`, [userId])
+      during.signOutFails = true
+      expect(await remove(a, staffMemberId)).toMatchObject({ ok: false })
+      during.signOutFails = false
+      expect(await sessionsOf(userId)).toHaveLength(1)
+      expect(await as(phone, () => page(a))).toBe('/login')
+      expect(await sessionsOf(userId)).toEqual([])
+    }, 60_000)
+
+    it('gives nothing to a sign-in made while the leaving is being finished', async () => {
+      const userId = await account(a)
+      const staffMemberId = await hire(a, userId)
+      const late: string[] = []
+      during.afterSignOut = async () => {
+        // One that saw the leaving, and one that had read the organisation just before it.
+        late.push(await signIn(userId), await signIn(userId))
+        await owner.query(
+          `update restro.auth_session set active_organization_id = $2
+            where id = (select id from restro.auth_session where user_id = $1
+                         order by created_at desc limit 1)`,
+          [userId, a.tenantId],
+        )
+      }
+      expect(await remove(a, staffMemberId)).toMatchObject({ ok: true })
+      expect(late).toHaveLength(2)
+      for (const cookie of late) {
+        const answer = await next(cookie, a)
+        for (const where of Object.values(answer)) {
+          expect(['/login', '/no-organization']).toContain(where)
+        }
+      }
+      // The one that still named the organisation is gone, not only refused.
+      expect(
+        (await sessionsOf(userId)).filter((row) => row.active_organization_id === a.tenantId),
+      ).toEqual([])
+    }, 60_000)
+
+    it('keeps the person out when marking the membership fails, and finishes it later', async () => {
+      for (const later of ['their next sign-in', 'the same removal again'] as const) {
+        const userId = await account(a)
+        const staffMemberId = await hire(a, userId)
+        const phone = await signIn(userId)
+        during.markFails = true
+        expect(await remove(a, staffMemberId), later).toEqual({ ok: false, error: 'failed' })
+        expect(await memberRole(userId, a.tenantId), later).toBe('member')
+        expect(await next(phone, a), later).toEqual(REFUSED)
+        during.markFails = false
+        if (later === 'the same removal again') {
+          expect(await remove(a, staffMemberId)).toMatchObject({ ok: true })
+        } else {
+          expect(await as(await signIn(userId), () => page(a))).toBe('/login')
+        }
+        expect(await memberRole(userId, a.tenantId), later).toBe('left')
+        expect(await as(await signIn(userId), () => page(a)), later).toBe('/no-organization')
+      }
+    }, 60_000)
+
+    it('never turns a stopped shared browser into a sign-in of another organisation', async () => {
+      const userId = await account(a)
+      await join(b, userId, 'owner')
+      const staffMemberId = await hire(a, userId)
+      const tablet = await signIn(userId)
+      const phone = await signIn(userId)
+      const venueId = a.venues[0].id
+      expect(
+        await as(tablet, () => markSharedDeviceAction({ venueId, name: 'Bar' })),
+      ).toMatchObject({ ok: true })
+      during.signOutFails = true
+      expect(await remove(a, staffMemberId)).toMatchObject({ ok: false })
+      during.signOutFails = false
+      // The phone's request finishes the leaving, for the tablet too.
+      expect(await as(phone, () => page(b))).toBe(b.venues[0].id)
+      expect(await as(tablet, () => page(b))).toBe('/login')
+    }, 60_000)
+
+    it('removes for good a person who has no role left', async () => {
+      const userId = await account(a)
+      const staffMemberId = await hire(a, userId)
+      const phone = await signIn(userId)
+      const venueId = a.venues[0].id
+      await asOwner(a, () => removeFromVenueAction({ venueId, staffMemberId }))
+      const listed = async () =>
+        (
+          await loadStaffView({
+            tenantId: a.tenantId,
+            venueId,
+            venueName: 'Club',
+            userId: a.ownerId,
+            sessionId: 'the-owner',
+            email: 'owner@example.test',
+            held: [],
+            role: 'owner',
+          })
+        )?.withoutRole.find((person) => person.id === staffMemberId)
+      expect(await listed()).toEqual({
+        id: staffMemberId,
+        name: 'Waiter',
+        accountId: userId,
+        accountKept: false,
+        telegramGroup: false,
+      })
+      await owner.query(`update restro.auth_member set role = 'admin' where user_id = $1`, [userId])
+      expect(await listed()).toMatchObject({ accountKept: true })
+      await owner.query(`update restro.auth_member set role = 'member' where user_id = $1`, [
+        userId,
+      ])
+      expect(await remove(a, staffMemberId)).toMatchObject({ ok: true })
+      expect(await sessionsOf(userId)).toEqual([])
+      expect(await as(phone, () => page(a))).toBe('/login')
+    }, 60_000)
+
+    it('asks the database as often however many organisations an account has', async () => {
+      const one = await account(a)
+      await hire(a, one)
+      const three = await account(a)
+      await hire(a, three)
+      await join(b, three)
+      const count = async (userId: string) => {
+        const cookie = await signIn(userId)
+        await as(cookie, getAccess)
+        const query = vi.spyOn(pg.Client.prototype, 'query')
+        try {
+          expect((await as(cookie, getAccess))?.organization?.id).toBe(a.tenantId)
+          return query.mock.calls.map(([asked_]) =>
+            (typeof asked_ === 'string' ? asked_ : (asked_ as { text: string }).text).slice(0, 60),
+          )
+        } finally {
+          query.mockRestore()
+        }
+      }
+      const single = await count(one)
+      expect(await count(three)).toHaveLength(single.length)
+      // The session (two), the memberships, and one tenant transaction with one statement of ours:
+      // begin, set_config, the statement, commit.
+      expect(single.filter((text) => /^begin/i.test(text))).toHaveLength(1)
+      expect(single, single.join('\n')).toHaveLength(QUERIES_PER_REQUEST)
     }, 60_000)
   },
 )
