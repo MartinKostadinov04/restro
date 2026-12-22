@@ -449,8 +449,11 @@ const EDITION_LAYER_PATTERN = sql.raw(`'^edition:[A-Za-z0-9][A-Za-z0-9_.:-]{0,12
  * venue's till (brief CF-03). The vendor is the integration's `kind`, never part of a source.
  */
 const SOURCE_PATTERN = sql.raw(`'^till:[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$'`)
-/** Actors other than `system`: user:<id>, integration:<id> (never personal data). */
-const ACTOR_PATTERN = sql.raw(`'^(user|integration):[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$'`)
+/**
+ * Actors other than `system`: user:<id>, integration:<id> or operator:<id> (an account of Restro's
+ * team, D211). Never personal data.
+ */
+const ACTOR_PATTERN = sql.raw(`'^(user|integration|operator):[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$'`)
 /** Scopes other than `master`: venue:<our vn_ id> (never a barsy bid). */
 const VENUE_SCOPE_PATTERN = sql.raw(`'^venue:vn_[0-9A-Za-z]+$'`)
 /** SHA-256 as 64 lower-case hex characters. */
@@ -1549,7 +1552,7 @@ export const snapshots = restro.table(
     body: jsonb('body').$type<Record<string, unknown>>(),
     status: text('status').notNull(),
     reason: text('reason').notNull(),
-    /** Who published: `system`, `user:<id>` or `integration:<id>` (never personal data). */
+    /** Who published: `system`, `user:<id>`, `integration:<id>` or `operator:<id>` (never personal data). */
     actor: text('actor').notNull(),
     heldReason: jsonb('held_reason').$type<SnapshotHeldReason>(),
     /** A rollback row: the earlier snapshot the pointer moved back to. */

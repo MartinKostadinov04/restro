@@ -56,6 +56,7 @@ describe('input checks (no database needed)', () => {
     ['a venue id of another kind', { venueId: newId('tn') }],
     ['an unknown reason', { reason: 'rollback' }],
     ['an actor with personal data', { actor: 'martin@example.com' }],
+    ['a team actor with personal data', { actor: 'operator:team@example.com' }],
     ['an approval on an automatic publish', { reason: 'auto_sync', approveHold: newId('sn') }],
     ['an unknown field', { force: true }],
   ])('refuses %s before touching the database', async (_label, overrides) => {
