@@ -17,6 +17,7 @@ import { defaultQrBaseUrl, serverEnv } from '../env'
 import { signInTooOld } from '../fresh-sign-in'
 import { enqueueJob, enqueueJobIn } from '../jobs'
 import { logError } from '../log'
+import { personRecord } from '../restro-record'
 import { revealConfig, revealFor } from '../reveal'
 import { canManageIntegration } from '../roles'
 import { requireTenant } from '../session'
@@ -118,12 +119,14 @@ async function perform(
     // Another tenant's venue and a made-up id both come back as null (row-level security).
     const found = await getVenue(organization.id, venueOfAction)
     if (!found) return NOT_FOUND
+    const { trace } = await personRecord({ tenantId: organization.id, userId: user.id, sessionId })
     const result = await run({
       pool: getPool(),
       tenantId: organization.id,
       venue: found,
       canManage: canManageIntegration(organization.role),
       actor: { userId: user.id, sessionId },
+      trace,
     })
     if (result.ok) {
       // The venue's address and every screen under it, the print sheet too.

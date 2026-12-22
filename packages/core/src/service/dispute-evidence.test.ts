@@ -183,6 +183,22 @@ describe('the dispute evidence text', () => {
     expect(text).toContain('Fiscal memory number: -')
   })
 
+  it('says Restro’s team where a person of it answered, never the person (D211)', () => {
+    const by = evidence({
+      steps: [
+        {
+          at: new Date('2026-10-28T21:03:00Z'),
+          kind: 'payment.answered',
+          toState: null,
+          reason: 'receipt_printed',
+          who: { kind: 'restro_team' },
+        },
+      ],
+    })
+    expect(disputeEvidenceText(by, 'en')).toContain("receipt printed (Restro's team)")
+    expect(disputeEvidenceText(by, 'bg')).toContain('(Екип Restro)')
+  })
+
   it('words an unanswered refund and a closed dispute', () => {
     const text = disputeEvidenceText(
       evidence({

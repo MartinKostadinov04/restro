@@ -109,6 +109,27 @@ describe.skipIf(!hasDatabase)('the writers of CF-09b (as the restro_app role)', 
       expect(menuRows).toHaveLength(1)
     })
 
+    it('a trace that fails leaves no venue, no menu and the till venue free (D211)', async () => {
+      const before = (await venuesOf(tenant)).length
+      const told: unknown[] = []
+      await expect(
+        addVenueFromTillVenue(
+          app,
+          tenant,
+          integrationId,
+          2,
+          { name: 'Roof terrace', slug: testSlug('roof') },
+          async (_tx, change) => {
+            told.push(change.what)
+            throw new Error('the record could not be written')
+          },
+        ),
+      ).rejects.toThrow('the record could not be written')
+      expect(told).toEqual(['venue_created'])
+      expect(await venuesOf(tenant)).toHaveLength(before)
+      expect(await linkRow(2)).toMatchObject({ venueId: null })
+    })
+
     it('a second request for the same till venue makes no second venue', async () => {
       const before = (await venuesOf(tenant)).length
       const again = await addVenueFromTillVenue(app, tenant, integrationId, 1, {

@@ -390,7 +390,7 @@ describe.skipIf(!hasDatabase)('the catalogue upload job', () => {
     })
     expect(sent.at(-1)).toMatchObject({
       name: JOB_NAMES.publishMenu,
-      data: { tenantId, venueId, reason: 'manual', actor: `user:${operator}` },
+      data: { tenantId, venueId, reason: 'manual', actor: `operator:${operator}` },
     })
     // The upload's folder is gone; the log carries no name or price of the package.
     expect(await readdir(importDir)).not.toContain(importId)

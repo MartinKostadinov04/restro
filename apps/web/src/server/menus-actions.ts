@@ -29,6 +29,7 @@ import { getPool } from './db'
 import { enqueueJob } from './jobs'
 import { logError } from './log'
 import { publishNow } from './publish/service'
+import { type PersonRecord, personRecord } from './restro-record'
 import { canManageIntegration, canPublishMenu } from './roles'
 import { requireTenant } from './session'
 import { onSharedDevice } from './staff/shared-device'
@@ -58,7 +59,7 @@ async function run<T extends { readonly ok: true }>(
   revalidate: string,
   write: (
     tenantId: string,
-    actor: `user:${string}`,
+    record: PersonRecord,
     role: string,
   ) => Promise<T | { readonly ok: false; readonly error: MenuWriteError }>,
 ): Promise<T | Failure> {
@@ -68,7 +69,8 @@ async function run<T extends { readonly ok: true }>(
     if (await onSharedDevice({ tenantId: organization.id, sessionId })) {
       return { ok: false, error: 'not_allowed' }
     }
-    const result = await write(organization.id, `user:${user.id}`, organization.role)
+    const record = await personRecord({ tenantId: organization.id, userId: user.id, sessionId })
+    const result = await write(organization.id, record, organization.role)
     if (!result.ok) return { ok: false, error: result.error }
     revalidateVenueScreens(revalidate)
     return result
@@ -93,8 +95,13 @@ export async function createMenuAction(input: unknown): Promise<MenuActionResult
   const parsed = CreateInput.safeParse(input)
   if (!parsed.success) return { ok: false, error: 'invalid' }
   const { venueId: venue, name } = parsed.data
-  return run<Success>('menu_create_failed', venue, async (tenantId) => {
-    const result = await createMenu(getPool(), tenantId, { venueId: venue, name: name ?? null })
+  return run<Success>('menu_create_failed', venue, async (tenantId, { trace }) => {
+    const result = await createMenu(
+      getPool(),
+      tenantId,
+      { venueId: venue, name: name ?? null },
+      trace,
+    )
     return result.ok ? summary(result) : result
   })
 }
@@ -106,8 +113,13 @@ export async function renameMenuAction(input: unknown): Promise<MenuActionResult
   const parsed = RenameInput.safeParse(input)
   if (!parsed.success) return { ok: false, error: 'invalid' }
   const { venueId: venue, menuId: menu, name } = parsed.data
-  return run<Success>('menu_rename_failed', venue, async (tenantId) => {
-    const result = await renameMenu(getPool(), tenantId, { venueId: venue, menuId: menu, name })
+  return run<Success>('menu_rename_failed', venue, async (tenantId, { trace }) => {
+    const result = await renameMenu(
+      getPool(),
+      tenantId,
+      { venueId: venue, menuId: menu, name },
+      trace,
+    )
     return result.ok ? summary(result) : result
   })
 }
@@ -123,8 +135,13 @@ export async function moveMenuAction(input: unknown): Promise<MenuActionResult> 
   const parsed = MoveInput.safeParse(input)
   if (!parsed.success) return { ok: false, error: 'invalid' }
   const { venueId: venue, menuId: menu, position } = parsed.data
-  return run<Success>('menu_move_failed', venue, async (tenantId) => {
-    const result = await moveMenu(getPool(), tenantId, { venueId: venue, menuId: menu, position })
+  return run<Success>('menu_move_failed', venue, async (tenantId, { trace }) => {
+    const result = await moveMenu(
+      getPool(),
+      tenantId,
+      { venueId: venue, menuId: menu, position },
+      trace,
+    )
     return result.ok ? summary(result) : result
   })
 }
@@ -136,8 +153,8 @@ export async function deleteMenuAction(input: unknown): Promise<MenuActionResult
   const parsed = MenuInput.safeParse(input)
   if (!parsed.success) return { ok: false, error: 'invalid' }
   const { venueId: venue, menuId: menu } = parsed.data
-  return run<Success>('menu_delete_failed', venue, async (tenantId) => {
-    const result = await deleteMenu(getPool(), tenantId, { venueId: venue, menuId: menu })
+  return run<Success>('menu_delete_failed', venue, async (tenantId, { trace }) => {
+    const result = await deleteMenu(getPool(), tenantId, { venueId: venue, menuId: menu }, trace)
     return result.ok ? summary(result) : result
   })
 }
@@ -147,8 +164,8 @@ export async function restoreMenuAction(input: unknown): Promise<MenuActionResul
   const parsed = MenuInput.safeParse(input)
   if (!parsed.success) return { ok: false, error: 'invalid' }
   const { venueId: venue, menuId: menu } = parsed.data
-  return run<Success>('menu_restore_failed', venue, async (tenantId) => {
-    const result = await restoreMenu(getPool(), tenantId, { venueId: venue, menuId: menu })
+  return run<Success>('menu_restore_failed', venue, async (tenantId, { trace }) => {
+    const result = await restoreMenu(getPool(), tenantId, { venueId: venue, menuId: menu }, trace)
     return result.ok ? summary(result) : result
   })
 }
@@ -166,9 +183,9 @@ export async function setLiveMenuAction(input: unknown): Promise<SetLiveMenuActi
   return run<Extract<SetLiveMenuActionResult, { ok: true }>>(
     'menu_set_live_failed',
     venue,
-    async (tenantId, actor, role) => {
+    async (tenantId, { actor, trace }, role) => {
       const pool = getPool()
-      const result = await setLiveMenu(pool, tenantId, { venueId: venue, menuId: menu })
+      const result = await setLiveMenu(pool, tenantId, { venueId: venue, menuId: menu }, trace)
       if (!result.ok) return result
       if (!result.changed) return { ok: true as const, menu: result.menu, queued: false }
       const published = await publishNow(
@@ -200,14 +217,19 @@ export async function importMenuAction(input: unknown): Promise<MenuActionResult
   const parsed = ImportInput.safeParse(input)
   if (!parsed.success) return { ok: false, error: 'invalid' }
   const { fromVenueId, fromMenuId, toVenueId, name } = parsed.data
-  return run<Success>('menu_import_failed', toVenueId, async (tenantId, actor) => {
-    const result = await importMenu(getPool(), tenantId, {
-      fromVenueId,
-      fromMenuId,
-      toVenueId,
-      ...(name === undefined ? {} : { name }),
-      actor,
-    })
+  return run<Success>('menu_import_failed', toVenueId, async (tenantId, { actor, trace }) => {
+    const result = await importMenu(
+      getPool(),
+      tenantId,
+      {
+        fromVenueId,
+        fromMenuId,
+        toVenueId,
+        ...(name === undefined ? {} : { name }),
+        actor,
+      },
+      { trace },
+    )
     return result.ok ? summary(result) : result
   })
 }

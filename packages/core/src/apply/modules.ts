@@ -18,6 +18,8 @@
 // - ordering on where the venue's source cannot take orders onto a bill: a hand-made venue has no
 //   bill. The integration layer answers that (`venueTakesOrdersOntoBill`), never a POS's name.
 
+import { isDeepStrictEqual } from 'node:util'
+
 import { type DbPool, publishPointers, snapshots, venues, withTenant } from '@restro/db'
 import { type WriteTx, withTenantWrite } from '@restro/db/write'
 import { eq, inArray } from 'drizzle-orm'
@@ -34,6 +36,7 @@ import {
 } from '../modules'
 import { serviceDate } from '../service-day'
 import { readGuestFeatures } from '../theme'
+import type { ChangeTrace } from './change-trace'
 import { lockLiveVenue, venueRefusalText } from './venue-lock'
 
 /** Why `setModules` refused. */
@@ -98,6 +101,7 @@ export async function setModules(
   pool: DbPool,
   tenantId: string,
   input: SetModulesInput,
+  trace?: ChangeTrace,
 ): Promise<VenueModules> {
   const parsed = InputSchema.safeParse(input)
   if (!parsed.success) throw new ModulesError('invalid_input', z.prettifyError(parsed.error))
@@ -150,6 +154,9 @@ export async function setModules(
 
     const settings = { ...venue.settings, [MODULES_SETTINGS_KEY]: modules }
     await tx.update(venues).set({ settings }).where(eq(venues.id, venueId))
+    if (!isDeepStrictEqual(settings, venue.settings)) {
+      await trace?.(tx, { venueId, what: 'modules' })
+    }
     return readModules(settings)
   })
 }

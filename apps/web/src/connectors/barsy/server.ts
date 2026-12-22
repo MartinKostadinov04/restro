@@ -117,7 +117,7 @@ export const barsyServer: ConnectorServer = {
     }
   },
 
-  async saveInstanceSettings({ pool, tenantId, integration }, input) {
+  async saveInstanceSettings({ pool, tenantId, integration, trace }, input) {
     const parsed = InstanceSettingsInput.safeParse(input)
     if (!parsed.success || !isLocale(parsed.data.defaultLocale)) return 'invalid'
     const { allergenKey, defaultLocale } = parsed.data
@@ -127,10 +127,16 @@ export const barsyServer: ConnectorServer = {
       )
       if (!options.some((option) => option.key === allergenKey)) return 'invalid'
     }
-    const updated = await updateIntegration(pool, tenantId, integration.id, {
-      // null removes the key: the sync detects the characteristic by its name again.
-      config: { allergen_detail_key: allergenKey, default_locale: defaultLocale },
-    })
+    const updated = await updateIntegration(
+      pool,
+      tenantId,
+      integration.id,
+      {
+        // null removes the key: the sync detects the characteristic by its name again.
+        config: { allergen_detail_key: allergenKey, default_locale: defaultLocale },
+      },
+      trace,
+    )
     return updated ? 'saved' : 'not_found'
   },
 
@@ -142,7 +148,7 @@ export const barsyServer: ConnectorServer = {
     }
   },
 
-  async saveVenueSource({ pool, tenantId, integration, link }, input) {
+  async saveVenueSource({ pool, tenantId, integration, link, trace }, input) {
     const parsed = VenueSourceInput.safeParse(input)
     if (!parsed.success) return 'invalid'
     const stored = await setVenuePriceSource(
@@ -151,6 +157,7 @@ export const barsyServer: ConnectorServer = {
       integration.id,
       link.bid,
       parsed.data.priceSource,
+      trace,
     )
     return stored ? 'saved' : 'not_found'
   },

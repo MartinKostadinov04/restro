@@ -29,6 +29,8 @@ vi.mock('../session', () => ({
   }),
 }))
 vi.mock('../staff/service', () => ({
+  // Nobody here is on Restro's team: how its changes are written down is team-record.test.ts's.
+  isOperator: async () => false,
   identifyAtSharedDevice,
   personAtSharedDevice,
   ownActor: (user: { id: string }, sessionId: string, options?: { asOperator?: boolean }) =>

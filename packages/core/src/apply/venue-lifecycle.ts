@@ -35,6 +35,7 @@ import {
   tillVenueLinks,
 } from '../connectors/till-venues'
 import { isId } from '../ids'
+import type { ChangeTrace } from './change-trace'
 import { codeFileNames } from './code-files'
 import { ProvisionError } from './provision'
 import { lockLiveVenue, venueRefusalText } from './venue-lock'
@@ -101,6 +102,7 @@ export async function renameVenue(
   tenantId: string,
   venueId: string,
   name: string,
+  trace?: ChangeTrace,
 ): Promise<RenamedVenue> {
   checkedIds(tenantId, venueId)
   const trimmed = typeof name === 'string' ? name.trim() : ''
@@ -118,6 +120,7 @@ export async function renameVenue(
     }
     if (locked.venue.name === trimmed) return { venueId, name: trimmed, changed: false }
     await tx.update(venues).set({ name: trimmed }).where(eq(venues.id, venueId))
+    await trace?.(tx, { venueId, what: 'venue' })
     return { venueId, name: trimmed, changed: true }
   })
 }
@@ -160,6 +163,7 @@ export async function archiveVenue(
   tenantId: string,
   venueId: string,
   checks: ArchiveChecks,
+  trace?: ChangeTrace,
 ): Promise<ArchivedVenue> {
   checkedIds(tenantId, venueId)
   return withTenantWrite(pool, tenantId, async (tx) => {
@@ -203,6 +207,7 @@ export async function archiveVenue(
         })
         .where(eq(venues.id, venueId))
     }
+    await trace?.(tx, { venueId, what: 'venue_deleted' })
     return {
       venueId,
       changed: true,
@@ -237,6 +242,7 @@ export async function restoreVenue(
   pool: DbPool,
   tenantId: string,
   venueId: string,
+  trace?: ChangeTrace,
 ): Promise<RestoredVenue> {
   checkedIds(tenantId, venueId)
   return withTenantWrite(pool, tenantId, async (tx) => {
@@ -267,6 +273,7 @@ export async function restoreVenue(
       }
       relinked = outcome.status === 'linked'
     }
+    await trace?.(tx, { venueId, what: 'venue_restored' })
     return { venueId, changed: true, relinked }
   })
 }
@@ -298,6 +305,7 @@ export async function unpublishVenue(
   pool: DbPool,
   tenantId: string,
   venueId: string,
+  trace?: ChangeTrace,
 ): Promise<UnpublishedVenue> {
   checkedIds(tenantId, venueId)
   return withTenantWrite(pool, tenantId, async (tx) => {
@@ -320,6 +328,7 @@ export async function unpublishVenue(
       .where(eq(venues.id, venueId))
       .returning({ unpublishedAt: venues.unpublishedAt })
     if (row?.unpublishedAt == null) throw new Error('the venue could not be unpublished')
+    await trace?.(tx, { venueId, what: 'venue' })
     return { venueId, changed: true, unpublishedAt: row.unpublishedAt, tableTokens }
   })
 }

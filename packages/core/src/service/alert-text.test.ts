@@ -11,6 +11,7 @@ import {
   doneLine,
   linkedMessage,
   reminderMessage,
+  restroTeamName,
   type TelegramAnswer,
   tableLabel,
   telegramAnswer,
@@ -42,6 +43,16 @@ describe('alertLocale', () => {
     for (const other of ['en_GB', 'en_US', 'de_DE', '', null, undefined]) {
       expect(alertLocale(other)).toBe('en')
     }
+  })
+})
+
+describe('restroTeamName', () => {
+  it('stands where a name would after Done by, in the venue’s language (D211)', () => {
+    const at = new Date('2026-10-26T21:10:00Z')
+    const line = (locale: AlertLocale) =>
+      doneLine(restroTeamName(locale), at, 'Europe/Sofia', locale)
+    expect(line('en')).toBe('Done by Restro’s team, 23:10')
+    expect(line('bg')).toBe('Готово от екипа на Restro, 23:10')
   })
 })
 

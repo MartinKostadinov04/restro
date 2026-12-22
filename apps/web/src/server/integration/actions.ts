@@ -21,6 +21,7 @@ import { serverEnv } from '../env'
 import { signInTooOld } from '../fresh-sign-in'
 import { enqueueJob } from '../jobs'
 import { logError } from '../log'
+import { personRecord } from '../restro-record'
 import { canManageIntegration } from '../roles'
 import { requireTenant } from '../session'
 import { onSharedDevice } from '../staff/shared-device'
@@ -89,15 +90,17 @@ async function performOrganisation(
   { fresh = false }: { readonly fresh?: boolean } = {},
 ): Promise<IntegrationActionResult> {
   try {
-    const { organization, sessionId, signedInAt } = await requireTenant()
+    const { organization, user, sessionId, signedInAt } = await requireTenant()
     // A shared tablet works Tonight; a POS needs the person's own sign-in (RR-84).
     if (await onSharedDevice({ tenantId: organization.id, sessionId })) return NOT_ALLOWED
     // The systems list and an instance's credentials ask for the password after 15 min (D122 §7).
     if (fresh && signInTooOld(signedInAt)) return { ok: false, error: 'sign_in_again' }
+    const { trace } = await personRecord({ tenantId: organization.id, userId: user.id, sessionId })
     const scope: IntegrationScope = {
       pool: getPool(),
       tenantId: organization.id,
       canManage: canManageIntegration(organization.role),
+      trace,
     }
     const result = await run(scope, services())
     if (result.ok) revalidateOrganisation()
@@ -116,15 +119,17 @@ async function performVenue(
   run: (scope: VenueScope, services: IntegrationServices) => Promise<IntegrationActionResult>,
 ): Promise<IntegrationActionResult> {
   try {
-    const { organization, sessionId } = await requireTenant()
+    const { organization, user, sessionId } = await requireTenant()
     if (await onSharedDevice({ tenantId: organization.id, sessionId })) return NOT_ALLOWED
     const found = await getVenue(organization.id, venue)
     if (!found) return NOT_FOUND
+    const { trace } = await personRecord({ tenantId: organization.id, userId: user.id, sessionId })
     const scope: VenueScope = {
       pool: getPool(),
       tenantId: organization.id,
       venue: { id: found.id, name: found.name, timezone: found.timezone },
       canManage: canManageIntegration(organization.role),
+      trace,
     }
     const result = await run(scope, services())
     if (result.ok) {

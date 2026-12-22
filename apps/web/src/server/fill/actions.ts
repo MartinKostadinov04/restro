@@ -22,6 +22,7 @@ import { getAssetStore } from '../assets'
 import { getPool } from '../db'
 import { logError } from '../log'
 import { authPersonNames } from '../publish/load'
+import { personRecord } from '../restro-record'
 import { revalidateVenueScreens } from '../revalidate-venue'
 import { canEditMenu } from '../roles'
 import { requireTenant } from '../session'
@@ -120,7 +121,8 @@ async function withMenu<T extends { readonly ok: true }>(
     const scope = { pool: getPool(), tenantId, venueId, menuId }
     const menu = await readFillMenu(scope)
     if (menu === null) return { ok: false, error: 'not_found' }
-    const answered = await answer(menu, { scope, actor: `user:${user.id}` })
+    const { actor } = await personRecord({ tenantId, userId: user.id, sessionId })
+    const answered = await answer(menu, { scope, actor })
     return answered.ok ? answered : { ok: false, error: REFUSALS[answered.error] }
   } catch (error) {
     // A redirect (not signed in) must reach Next.js; anything else is logged without its values.
@@ -224,8 +226,10 @@ export interface FillRunView {
   readonly runId: string
   /** ISO 8601 instant. */
   readonly at: string
-  /** Who did it; null when they are no longer in the organisation. */
+  /** Who did it; null when they are no longer in the organisation, and for Restro's team. */
   readonly by: string | null
+  /** A person of Restro's team did it, who is not named (D211). */
+  readonly byRestroTeam: boolean
   readonly items: number
   readonly undone: boolean
 }
@@ -248,6 +252,7 @@ export async function listFillRunsAction(
         runId,
         at: startedAt.toISOString(),
         by: names.get(userOf(actor)) ?? null,
+        byRestroTeam: actor.startsWith('operator:'),
         items,
         undone,
       })),

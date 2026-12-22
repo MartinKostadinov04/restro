@@ -101,7 +101,9 @@ function EntryLine({ entry, last }: { entry: HistoryEntry; last: boolean }) {
       ? (entry.actor.name ?? t('someone'))
       : entry.actor.kind === 'integration'
         ? t('tillSync', { source })
-        : t('system')
+        : entry.actor.kind === 'restro_team'
+          ? t('restroTeam')
+          : t('system')
   const provenance = layerProvenance(entry.layer)
   const flag = flagSentence(entry)
   const Icon = ICON[entry.kind]

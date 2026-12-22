@@ -21,6 +21,7 @@ import type { LinkStateName } from '../change-set'
 import { isId, newId } from '../ids'
 import { type AbsenceHeld, absenceHold } from '../sync/absence-hold'
 import { concludeFullPull } from '../sync/conclude-full-pull'
+import type { ChangeTrace } from './change-trace'
 import { lockTenantDocument } from './lock'
 import {
   ProvisionError,
@@ -268,6 +269,7 @@ export async function addVenueFromTillVenue(
   integrationId: string,
   bid: number,
   input: ProvisionVenueInput,
+  trace?: ChangeTrace,
 ): Promise<AddedVenue> {
   checked(tenantId, integrationId)
   if (!Number.isSafeInteger(bid) || bid < 0) {
@@ -290,6 +292,7 @@ export async function addVenueFromTillVenue(
       .where(and(eq(venueLinks.integrationId, integrationId), eq(venueLinks.bid, bid)))
     // Places read before the venue existed become its areas and tables now (D95).
     await mirrorTillVenueIn(tx, tenantId, integrationId, bid, new Date())
+    await trace?.(tx, { venueId: venue.id, what: 'venue_created' })
     return { ok: true, venue } as const
   })
 }
@@ -339,6 +342,7 @@ export async function setVenuePriceSource(
   integrationId: string,
   bid: number,
   priceSource: VenuePriceSource,
+  trace?: ChangeTrace,
 ): Promise<boolean> {
   checked(tenantId, integrationId)
   if (!Number.isSafeInteger(bid) || bid < 0) {
@@ -352,7 +356,10 @@ export async function setVenuePriceSource(
       .update(venueLinks)
       .set({ priceSource, updatedAt: new Date() })
       .where(and(eq(venueLinks.integrationId, integrationId), eq(venueLinks.bid, bid)))
-      .returning({ bid: venueLinks.bid })
+      .returning({ venueId: venueLinks.venueId })
+    for (const { venueId } of rows) {
+      if (venueId !== null) await trace?.(tx, { venueId, what: 'system' })
+    }
     return rows.length > 0
   })
 }

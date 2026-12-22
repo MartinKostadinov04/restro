@@ -16,6 +16,7 @@ import { randomUUID } from 'node:crypto'
 
 import { connectorLabel, isIntegrationKind, readOrderingSettings, venuePath } from '@restro/core'
 import {
+  type AlertLocale,
   type AlertMessage,
   alertLocale,
   alertMessage,
@@ -38,6 +39,7 @@ import {
   quietReceivers,
   readDelivery,
   reminderMessage,
+  restroTeamName,
   roleGrants,
   ruleOf,
   serviceHoursWindow,
@@ -620,7 +622,7 @@ async function sendStep(deps: DeliveryDeps, input: StepInput): Promise<boolean> 
             alert.details.clearedAt === CLEARED_AT_DAY_CLOSE
               ? clearedLine(locale)
               : doneLine(
-                  await doneByName(deps.pool, tenantId, alert.doneBy),
+                  await doneByName(deps.pool, tenantId, alert.doneBy, locale),
                   alert.doneAt ?? deps.now(),
                   venue.timezone,
                   locale,
@@ -677,15 +679,17 @@ function parseRef(text: string | null): MessageRef | null {
   return match === null ? null : { chatId: match[1] as string, messageId: Number(match[2]) }
 }
 
-/** The name to put after "Done by": the staff member, the account, or Restro itself. */
+/** The name to put after "Done by": the staff member, the account, Restro's team or Restro itself. */
 export async function doneByName(
   pool: DbPool,
   tenantId: string,
   actor: string | null,
+  locale: AlertLocale,
 ): Promise<string> {
   if (actor === null || actor === 'system') return 'Restro'
   const [kind, id] = actor.split(':', 2) as [string, string | undefined]
   if (id === undefined) return 'Restro'
+  if (kind === 'operator') return restroTeamName(locale)
   return withTenant(pool, tenantId, async (tx) => {
     if (kind === 'staff') {
       const [member] = await tx
@@ -694,7 +698,7 @@ export async function doneByName(
         .where(eq(staffMembers.id, id))
       return member?.name ?? 'staff'
     }
-    if (kind === 'user' || kind === 'operator') {
+    if (kind === 'user') {
       const [member] = await tx
         .select({ name: staffMembers.displayName })
         .from(staffMembers)

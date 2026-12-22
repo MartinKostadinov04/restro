@@ -14,6 +14,7 @@ import type { IntegrationKind } from '../connectors'
 import { tillVenueLinks } from '../connectors/till-venues'
 import { sha256Hex } from '../hash'
 import { isId, newId } from '../ids'
+import type { ChangeTrace } from './change-trace'
 import { lockTenantDocument } from './lock'
 import { ProvisionError } from './provision'
 
@@ -110,6 +111,7 @@ export async function createIntegration(
   pool: DbPool,
   tenantId: string,
   input: CreateIntegrationInput & { readonly id?: string },
+  trace?: ChangeTrace,
 ): Promise<CreatedIntegration> {
   checkedTenant(tenantId)
   const host = checkedHost(input.host)
@@ -138,6 +140,7 @@ export async function createIntegration(
     await tx
       .insert(integrations)
       .values({ id, tenantId, kind: input.kind, name, host, credentialsSealed: sealed })
+    await trace?.(tx, { venueId: null, what: 'system' })
     return { id, kind: input.kind, name, host, created: true }
   })
 }
@@ -170,6 +173,7 @@ export async function updateIntegration(
   tenantId: string,
   integrationId: string,
   patch: UpdateIntegrationInput,
+  trace?: ChangeTrace,
 ): Promise<Integration | null> {
   checkedTenant(tenantId)
   if (!isId('in', integrationId)) {
@@ -217,6 +221,7 @@ export async function updateIntegration(
       .set(set)
       .where(eq(integrations.id, integrationId))
       .returning()
+    if (row !== undefined) await trace?.(tx, { venueId: null, what: 'system' })
     return row ?? null
   })
 }
@@ -245,6 +250,7 @@ export async function removeIntegration(
   pool: DbPool,
   tenantId: string,
   integrationId: string,
+  trace?: ChangeTrace,
 ): Promise<IntegrationRemoved> {
   checkedTenant(tenantId)
   if (!isId('in', integrationId)) {
@@ -269,6 +275,7 @@ export async function removeIntegration(
       .update(integrations)
       .set({ removedAt: new Date() })
       .where(eq(integrations.id, integrationId))
+    await trace?.(tx, { venueId: null, what: 'system' })
     return { ok: true } as const
   })
 }

@@ -32,7 +32,7 @@ export interface SoldOutScope {
   readonly pool: DbPool
   readonly tenantId: string
   readonly venueId: VenueId
-  /** `user:<id>`: recorded as the actor of the change. */
+  /** The person (`personRecord`): recorded as the actor of the change. */
   readonly actor: Actor
   readonly canMark: boolean
 }

@@ -19,14 +19,16 @@ export function tableText(say: Say, table: string, numbered: boolean): string {
   return numbered ? say('tb', { n: table }) : table
 }
 
-/** Who did a step: a name, Restro or a guest, with " · via Telegram" where it applies. */
+/** Who did a step: a name, Restro's team, Restro or a guest, with " · via Telegram" where it applies. */
 export function whoText(say: Say, by: WhoView): string {
   const name =
     by.who.kind === 'person'
       ? by.who.name
       : by.who.kind === 'guest'
         ? say('lg_guest')
-        : say('lg_restro')
+        : by.who.kind === 'restro_team'
+          ? say('lg_restro_team')
+          : say('lg_restro')
   return by.telegram ? say('lg_via_tg', { who: name }) : name
 }
 

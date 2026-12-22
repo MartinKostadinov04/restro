@@ -65,16 +65,18 @@ export type DesignContent = z.output<typeof DesignContentSchema>
 
 /**
  * Who stored the record (rule 2): the manual layer and source (a design is the venue's own, never a
- * till's), the actor (the member who saved it, or `system` for migration 0051) and the job. The
- * actor's pattern is change-set.ts's, narrowed to the two actors a design has; it is written out
- * here because the change set imports this file.
+ * till's), the actor (the member who saved it, an account of Restro's team (D211), or `system` for
+ * migration 0051) and the job. The actor's pattern is change-set.ts's without the integrations,
+ * which never save a design; it is written out here because the change set imports this file. A
+ * record this refuses stops every publish of its venue, so whatever `apply` may store has to read
+ * here (record.test.ts holds the two together).
  */
 export const DesignProvenanceSchema = z.strictObject({
   layer: z.literal('manual'),
   source: z.literal('manual'),
   actor: z
     .string()
-    .regex(/^(?:system|user:[A-Za-z0-9][A-Za-z0-9_.:-]{0,127})$/, 'expected an actor'),
+    .regex(/^(?:system|(?:user|operator):[A-Za-z0-9][A-Za-z0-9_.:-]{0,127})$/, 'expected an actor'),
   job_id: z.string().min(1).max(128),
   /** The change set that saved it; null for the record migration 0051 wrote. */
   change_set_id: idSchema('cs').nullable(),

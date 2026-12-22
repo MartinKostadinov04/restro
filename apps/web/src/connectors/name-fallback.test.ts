@@ -320,7 +320,7 @@ describe.skipIf(!hasDatabase)('names that are the till’s own, against Postgres
     const saved = await saveField(
       scopeOf(item.typed),
       { store: noStore },
-      { userId },
+      { userId, account: `user:${userId}` },
       { fieldKey: 'name', value: { bg_BG: 'Typed here' } },
     )
     if (!saved.ok) throw new Error(`save failed: ${saved.error}`)

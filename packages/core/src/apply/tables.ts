@@ -65,6 +65,7 @@ import {
 } from '../qr'
 import { sealTableCode } from '../seal'
 import { sortKeyBetween } from '../sort-keys'
+import type { ChangeTrace } from './change-trace'
 import { codeFileNames } from './code-files'
 import { resolveRoutesIn } from './menu-routes'
 import { type QueueExecutor, queueExecutorOf } from './queue-executor'
@@ -548,6 +549,7 @@ export async function issueTableToken(
   tenantId: string,
   tableId: string,
   publicKey: SealPublicKey,
+  trace?: ChangeTrace,
 ): Promise<TableChange | TableWriteRefusal> {
   return withTenantWrite(pool, tenantId, async (tx) => {
     const found = await lockTable(tx, tableId)
@@ -561,6 +563,7 @@ export async function issueTableToken(
     }
     const code = await freshCode(tx, publicKey, found.table)
     const updated = await updatedTable(tx, found.table.id, { ...code, tag: 'guest' })
+    await trace?.(tx, { venueId: found.table.venueId, what: 'tables' })
     return {
       ok: true,
       venueId: found.table.venueId as VenueId,
@@ -603,6 +606,7 @@ export async function retireTableToken(
   pool: DbPool,
   tenantId: string,
   tableId: string,
+  trace?: ChangeTrace,
 ): Promise<TableChange | TableWriteRefusal> {
   return withTenantWrite(pool, tenantId, async (tx) => {
     const found = await lockTable(tx, tableId)
@@ -612,6 +616,7 @@ export async function retireTableToken(
       return { ok: true, venueId, table: toTable(found.table), retired: [] }
     }
     const updated = await updatedTable(tx, found.table.id, NO_CODE)
+    await trace?.(tx, { venueId: found.table.venueId, what: 'tables' })
     return {
       ok: true,
       venueId,
@@ -728,6 +733,7 @@ export async function setTableName(
   tenantId: string,
   tableId: string,
   name: string | null,
+  trace?: ChangeTrace,
 ): Promise<TableChange | TableWriteRefusal> {
   const next = tidy(name)
   if (next !== null && next.length > MAX_TABLE_LABEL_LENGTH) {
@@ -740,6 +746,7 @@ export async function setTableName(
       return refusal('no_label', 'the table has no number, so it needs a name')
     }
     const updated = await updatedTable(tx, found.table.id, { name: next })
+    await trace?.(tx, { venueId: found.table.venueId, what: 'tables' })
     return {
       ok: true,
       venueId: found.table.venueId as VenueId,
@@ -759,6 +766,7 @@ export async function setTableNumber(
   tenantId: string,
   tableId: string,
   number: string | null,
+  trace?: ChangeTrace,
 ): Promise<TableChange | TableWriteRefusal> {
   const next = tidy(number)
   if (next !== null && next.length > MAX_TABLE_LABEL_LENGTH) {
@@ -777,6 +785,7 @@ export async function setTableNumber(
       return refusal('no_label', 'the table has no name, so it needs a number')
     }
     const updated = await updatedTable(tx, found.table.id, { number: next })
+    await trace?.(tx, { venueId: found.table.venueId, what: 'tables' })
     return {
       ok: true,
       venueId: found.table.venueId as VenueId,
@@ -797,6 +806,7 @@ export async function setTableHidden(
   tableId: string,
   hidden: boolean,
   owed?: TablesOwedJobs,
+  trace?: ChangeTrace,
 ): Promise<TableChange | TableWriteRefusal> {
   return writeOwing(pool, tenantId, owed, async (tx) => {
     const found = await lockTable(tx, tableId)
@@ -807,6 +817,7 @@ export async function setTableHidden(
     }
     if (!hidden && found.table.isPaymentTable) return refusal('payment_table', PAYMENT_TABLE)
     const updated = await updatedTable(tx, found.table.id, { hidden })
+    await trace?.(tx, { venueId: found.table.venueId, what: 'tables' })
     return {
       ok: true,
       venueId,
@@ -825,6 +836,7 @@ export async function moveTable(
   tenantId: string,
   input: { readonly tableId: string; readonly areaId: string; readonly after: string | null },
   owed?: TablesOwedJobs,
+  trace?: ChangeTrace,
 ): Promise<TableChange | TableWriteRefusal> {
   if (input.after !== null && !isId('tb', input.after)) {
     return refusal('invalid_input', '`after` must be a tb_ id or null')
@@ -841,6 +853,7 @@ export async function moveTable(
     if (input.after !== null && at === -1) return refusal('unknown_table', UNKNOWN_TABLE)
     const sortKey = sortKeyBetween(siblings[at]?.sortKey ?? null, siblings[at + 1]?.sortKey ?? null)
     const updated = await updatedTable(tx, found.table.id, { areaId: area.id, sortKey })
+    await trace?.(tx, { venueId, what: 'tables' })
     return { ok: true, venueId, table: toTable(updated), retired: [] } as const
   })
 }
@@ -878,6 +891,7 @@ export async function renameArea(
   areaId: string,
   name: string,
   owed?: TablesOwedJobs,
+  trace?: ChangeTrace,
 ): Promise<AreaChange | TableWriteRefusal> {
   const next = tidy(name)
   if (next === null || next.length > MAX_AREA_NAME_LENGTH) {
@@ -887,6 +901,7 @@ export async function renameArea(
     const area = await lockArea(tx, areaId)
     if ('ok' in area) return area
     const updated = area.name === next ? area : await updatedArea(tx, area.id, { name: next })
+    if (updated !== area) await trace?.(tx, { venueId: area.venueId, what: 'areas' })
     return {
       ok: true,
       venueId: area.venueId as VenueId,
@@ -903,6 +918,7 @@ export async function setAreaHidden(
   areaId: string,
   hidden: boolean,
   owed?: TablesOwedJobs,
+  trace?: ChangeTrace,
 ): Promise<AreaChange | TableWriteRefusal> {
   return writeOwing(pool, tenantId, owed, async (tx) => {
     const area = await lockArea(tx, areaId)
@@ -911,6 +927,7 @@ export async function setAreaHidden(
     if (area.hidden === hidden) return { ok: true, venueId, area: toArea(area), retired: [] }
     const updated = await updatedArea(tx, area.id, { hidden })
     const retired = hidden ? await codeFilesOfArea(tx, area.id) : []
+    await trace?.(tx, { venueId: area.venueId, what: 'areas' })
     return { ok: true, venueId, area: toArea(updated), retired } as const
   })
 }
@@ -922,6 +939,7 @@ export async function moveArea(
   areaId: string,
   after: string | null,
   owed?: TablesOwedJobs,
+  trace?: ChangeTrace,
 ): Promise<AreaChange | TableWriteRefusal> {
   if (after !== null && !isId('ar', after)) {
     return refusal('invalid_input', '`after` must be an ar_ id or null')
@@ -940,6 +958,7 @@ export async function moveArea(
     if (after !== null && at === -1) return refusal('unknown_area', UNKNOWN_AREA)
     const sortKey = sortKeyBetween(siblings[at]?.sortKey ?? null, siblings[at + 1]?.sortKey ?? null)
     const updated = await updatedArea(tx, area.id, { sortKey })
+    await trace?.(tx, { venueId: area.venueId, what: 'areas' })
     return {
       ok: true,
       venueId: area.venueId as VenueId,
@@ -955,6 +974,7 @@ export async function createArea(
   tenantId: string,
   venueId: string,
   name: string,
+  trace?: ChangeTrace,
 ): Promise<AreaChange | TableWriteRefusal> {
   if (!isId('vn', venueId)) return refusal('invalid_input', 'venueId must be a vn_ id')
   const next = tidy(name)
@@ -982,6 +1002,7 @@ export async function createArea(
       })
       .returning()
     if (row === undefined) throw new Error('the area was not created')
+    await trace?.(tx, { venueId, what: 'areas' })
     return { ok: true, venueId: venueId as VenueId, area: toArea(row), retired: [] } as const
   })
 }
@@ -991,6 +1012,7 @@ export async function createTable(
   pool: DbPool,
   tenantId: string,
   input: { readonly areaId: string; readonly name: string | null; readonly number: string | null },
+  trace?: ChangeTrace,
 ): Promise<TableChange | TableWriteRefusal> {
   const name = tidy(input.name)
   const number = tidy(input.number)
@@ -1028,6 +1050,7 @@ export async function createTable(
       })
       .returning()
     if (row === undefined) throw new Error('the table was not created')
+    await trace?.(tx, { venueId: area.venueId, what: 'tables' })
     return {
       ok: true,
       venueId: area.venueId as VenueId,
@@ -1046,6 +1069,7 @@ export async function deleteTable(
   tenantId: string,
   tableId: string,
   owed?: TablesOwedJobs,
+  trace?: ChangeTrace,
 ): Promise<TableChange | TableWriteRefusal> {
   return writeOwing(pool, tenantId, owed, async (tx) => {
     const found = await lockTable(tx, tableId)
@@ -1054,6 +1078,7 @@ export async function deleteTable(
       return refusal('from_till', 'the tables of this venue come from its till')
     }
     const updated = await updatedTable(tx, found.table.id, { archivedAt: new Date() })
+    await trace?.(tx, { venueId: found.table.venueId, what: 'tables' })
     return {
       ok: true,
       venueId: found.table.venueId as VenueId,
@@ -1069,6 +1094,7 @@ export async function deleteArea(
   tenantId: string,
   areaId: string,
   owed?: TablesOwedJobs,
+  trace?: ChangeTrace,
 ): Promise<AreaChange | TableWriteRefusal> {
   return writeOwing(pool, tenantId, owed, async (tx) => {
     const area = await lockArea(tx, areaId)
@@ -1083,6 +1109,7 @@ export async function deleteArea(
       .set({ archivedAt: now })
       .where(and(eq(venueTables.areaId, area.id), isNull(venueTables.archivedAt)))
     const updated = await updatedArea(tx, area.id, { archivedAt: now })
+    await trace?.(tx, { venueId: area.venueId, what: 'areas' })
     return { ok: true, venueId: area.venueId as VenueId, area: toArea(updated), retired } as const
   })
 }
@@ -1099,6 +1126,7 @@ export async function issueAllTableTokens(
   tenantId: string,
   venueId: string,
   publicKey: SealPublicKey,
+  trace?: ChangeTrace,
 ): Promise<IssueAllResult> {
   if (!isId('vn', venueId)) return refusal('invalid_input', 'venueId must be a vn_ id')
   return withTenantWrite(pool, tenantId, async (tx) => {
@@ -1149,6 +1177,7 @@ export async function issueAllTableTokens(
         .set({ ...(await freshCode(tx, publicKey, row)), tag: 'guest' })
         .where(eq(venueTables.id, row.id))
     }
+    if (rows.length > 0) await trace?.(tx, { venueId, what: 'tables' })
     return {
       ok: true,
       venueId: venueId as VenueId,

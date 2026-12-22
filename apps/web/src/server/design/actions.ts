@@ -8,6 +8,7 @@
 import {
   DesignContentSchema,
   idSchema,
+  type PersonActor,
   PremadeStyleIdSchema,
   SavedStyleNameSchema,
   StyleStatusSchema,
@@ -19,6 +20,7 @@ import { revalidateVenueScreens } from '@/server/revalidate-venue'
 import { getAssetStore } from '../assets'
 import { getPool } from '../db'
 import { logError } from '../log'
+import { personRecord } from '../restro-record'
 import { canManageIntegration } from '../roles'
 import { requireTenant } from '../session'
 import { onSharedDevice } from '../staff/shared-device'
@@ -46,10 +48,11 @@ export async function saveDesignAction(input: unknown): Promise<DesignSaveResult
     }
     const venue = await getVenue(organization.id, parsed.data.venueId)
     if (!venue) return { ok: false, error: 'not_found' }
+    const { actor } = await personRecord({ tenantId: organization.id, userId: user.id, sessionId })
     const result = await saveDesign(
       getPool(),
       organization.id,
-      { ...parsed.data, actor: `user:${user.id}` },
+      { ...parsed.data, actor },
       { store: getAssetStore, role: organization.role },
     )
     if (result.ok) {
@@ -108,7 +111,7 @@ export async function setStyleStatusAction(input: unknown): Promise<StyleSaveRes
  * read when one of their pages is opened.
  */
 async function runStyleWrite(
-  write: (tenantId: string, actor: `user:${string}`) => Promise<StyleSaveResult>,
+  write: (tenantId: string, actor: PersonActor) => Promise<StyleSaveResult>,
 ): Promise<StyleSaveResult> {
   try {
     const { organization, sessionId, user } = await requireTenant()
@@ -116,7 +119,8 @@ async function runStyleWrite(
     if (await onSharedDevice({ tenantId: organization.id, sessionId })) {
       return { ok: false, error: 'forbidden' }
     }
-    return await write(organization.id, `user:${user.id}`)
+    const { actor } = await personRecord({ tenantId: organization.id, userId: user.id, sessionId })
+    return await write(organization.id, actor)
   } catch (error) {
     // redirect() and notFound() are control flow, not failures.
     if (error instanceof Error && 'digest' in error) throw error

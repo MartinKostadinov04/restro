@@ -11,6 +11,7 @@ import { z } from 'zod'
 import { readItemPayFirstDefault } from '@/server/composer/pay-first'
 import { getPool } from '@/server/db'
 import { logError } from '@/server/log'
+import { personRecord } from '@/server/restro-record'
 import { revalidateVenueScreens } from '@/server/revalidate-venue'
 import { canEditMenu } from '@/server/roles'
 import { requireTenant } from '@/server/session'
@@ -46,12 +47,13 @@ export async function setItemPaymentModeAction(input: unknown): Promise<ActionRe
     if ((await readItemPayFirstDefault(getPool(), organization.id, venue)) === null) {
       return { ok: false, error: 'invalid' }
     }
+    const { actor } = await personRecord({ tenantId: organization.id, userId: user.id, sessionId })
     try {
       await setItemPaymentMode(getPool(), organization.id, {
         venueId: venue.id,
         itemIds,
         mode,
-        actor: `user:${user.id}`,
+        actor,
       })
     } catch (error) {
       if (error instanceof ApplyError && error.code === 'change_set_rejected') {

@@ -344,6 +344,7 @@
     },
     "history": {
       "someone": "Someone",
+      "restroTeam": "Restro's team",
       "tillSync": "The {source} sync",
       "system": "The system",
       "set": "{who} set {field} to {value}",
@@ -1039,6 +1040,7 @@
   "publish": {
     "actor": {
       "sync": "the POS sync",
+      "restro_team": "Restro's team",
       "system": "the system",
       "person": "a team member"
     },
@@ -2531,6 +2533,7 @@
     "lg_fail": "Couldn't load the Log. Check the connection; it tries again by itself.",
     "lg_kept": "Night details are kept 31 days. Settings and staff changes are kept 18 months.",
     "lg_restro": "Restro",
+    "lg_restro_team": "Restro's team",
     "lg_guest": "A guest's phone",
     "lg_via_tg": "{who} · via Telegram",
     "lg_opened": "{table} opened for phones",
@@ -3014,7 +3017,21 @@
     "lg_w_table_tag": "a table’s tag",
     "lg_w_table_link": "the {source} table a table stands for",
     "lg_w_tables_removed": "gone tables removed",
-    "lg_w_tables_archived": "gone tables removed automatically"
+    "lg_w_tables_archived": "gone tables removed automatically",
+    "lg_rt_changed": "Restro's team changed: {what}",
+    "lg_rt_venue_created": "Restro's team created the venue",
+    "lg_rt_venue_deleted": "Restro's team deleted the venue",
+    "lg_rt_venue_restored": "Restro's team restored the venue",
+    "lg_rw_menus": "menus",
+    "lg_rw_tables": "tables",
+    "lg_rw_areas": "areas",
+    "lg_rw_venue": "the venue's details",
+    "lg_rw_organization": "the organisation's details",
+    "lg_rw_system": "a connected system",
+    "lg_rw_modules": "modules",
+    "lg_rw_sync": "sync rules",
+    "lg_rw_publish": "publish rules",
+    "lg_rw_features": "guest features"
   },
   "reservations": {
     "title": "Reservations",

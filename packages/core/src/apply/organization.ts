@@ -24,6 +24,7 @@ import { z } from 'zod'
 import { INTEGRATION_KINDS, type IntegrationKind } from '../connectors'
 import { isOrganizationSlug } from '../guest-files'
 import { isId } from '../ids'
+import type { ChangeTrace } from './change-trace'
 import { lockTenantDocument } from './lock'
 import { ProvisionError } from './provision'
 
@@ -87,10 +88,12 @@ export type OrganizationSlugRecorded =
  * address redirects (D84). Called right after Better Auth has saved the new slug; recording the
  * same slug twice, or the organisation's current slug, writes nothing. A slug that an older entry
  * gives to ANOTHER organisation is refused (`slug_taken`): it is theirs to redirect.
+ * `trace` records the change of slug itself, so it is called even when the history knew the old one.
  */
 export async function recordOrganizationSlug(
   pool: DbPool,
   input: { readonly organizationId: string; readonly previousSlug: string },
+  trace?: ChangeTrace,
 ): Promise<OrganizationSlugRecorded> {
   const { organizationId, previousSlug } = input
   if (!isId('tn', organizationId)) {
@@ -113,7 +116,10 @@ export async function recordOrganizationSlug(
       .from(organizationSlugHistory)
       .where(eq(organizationSlugHistory.slug, previousSlug))
     if (existing !== undefined) {
-      if (existing.organizationId === organizationId) return { ok: true, recorded: false }
+      if (existing.organizationId === organizationId) {
+        await trace?.(tx, { venueId: null, what: 'organization' })
+        return { ok: true, recorded: false }
+      }
       return {
         ok: false,
         error: 'slug_taken',
@@ -121,6 +127,7 @@ export async function recordOrganizationSlug(
       }
     }
     await tx.insert(organizationSlugHistory).values({ slug: previousSlug, organizationId })
+    await trace?.(tx, { venueId: null, what: 'organization' })
     return { ok: true, recorded: true }
   })
 }
@@ -166,12 +173,14 @@ export interface TenantRenamed {
  * Auth's (`auth_organization.name`, changed by the Organisation › General action); the tenant row
  * holds a copy made at creation, so this follows it in the same action. Trimmed, 1 to 200
  * characters (`invalid_input` otherwise); the same name again writes nothing. A tenant without a
- * row is `tenant_missing`.
+ * row is `tenant_missing`. `trace` records the change of the name itself, which Better Auth made, so it
+ * is called even when this copy had the name already; the caller passes one only for a new name.
  */
 export async function renameTenant(
   pool: DbPool,
   tenantId: string,
   name: string,
+  trace?: ChangeTrace,
 ): Promise<TenantRenamed> {
   if (!isId('tn', tenantId)) {
     throw new ProvisionError('invalid_input', 'tenantId must be a tn_ id')
@@ -187,6 +196,7 @@ export async function renameTenant(
     )
   }
   return withTenantWrite(pool, tenantId, async (tx) => {
+    await trace?.(tx, { venueId: null, what: 'organization' })
     const updated = await tx
       .update(tenants)
       .set({ name: trimmed })
@@ -259,6 +269,7 @@ export async function setOrganizationSystems(
   pool: DbPool,
   tenantId: string,
   systems: readonly string[],
+  trace?: ChangeTrace,
 ): Promise<OrganizationSystemsSaved> {
   if (!isId('tn', tenantId)) {
     throw new ProvisionError('invalid_input', 'tenantId must be a tn_ id')
@@ -283,6 +294,7 @@ export async function setOrganizationSystems(
     if (updated.length === 0) {
       throw new ProvisionError('tenant_missing', `there is no organisation ${tenantId}`)
     }
+    await trace?.(tx, { venueId: null, what: 'system' })
     return { ok: true, systems: chosen } as const
   })
 }

@@ -69,6 +69,8 @@ vi.mock('./auth', async (importOriginal) => {
 })
 
 const PASSWORD = 'a-test-password-1'
+/** Who the session says is asking. */
+const TESTER = 'us_s3tester'
 
 describe.skipIf(!hasDatabase)('updateOrganizationAction (as the restro_app role)', () => {
   const suffix = authModelId('suffix').slice(0, 10).toLowerCase()
@@ -214,6 +216,53 @@ describe.skipIf(!hasDatabase)('updateOrganizationAction (as the restro_app role)
     expect(await history(orgA)).toEqual([])
     expect(queue.jobs).toEqual([])
     expect(revalidated).toEqual([{ path: '/', type: 'layout' }])
+  })
+
+  it('a change by Restro’s team is one line in the Log of every live venue, an owner’s is none (D211)', async () => {
+    const lines = async () =>
+      (
+        await owner.query<{ line: string }>(
+          `select venue_id || ' ' || kind || ' ' || reason || ' ' || actor as line
+             from restro.log_entries where tenant_id = $1`,
+          [orgA],
+        )
+      ).rows
+        .map((entry) => entry.line)
+        .sort()
+    // The renaming above, by the owner.
+    expect(await lines()).toEqual([])
+    await owner.query('insert into restro.auth_user (id, name, email) values ($1, $1, $2)', [
+      TESTER,
+      `${TESTER}-${suffix}@example.test`,
+    ])
+    await owner.query("insert into restro.operators (user_id, granted_by) values ($1, 'test')", [
+      TESTER,
+    ])
+    try {
+      expect(await updateOrganizationAction({ name: 'Night Group' })).toMatchObject({ ok: true })
+      expect(await lines()).toEqual([])
+      // Both at once is one save: one line in each venue's Log.
+      expect(
+        await updateOrganizationAction({ name: 'By the team', slug: `s3-team-${suffix}` }),
+      ).toMatchObject({ ok: true })
+      const both = [liveVenueId, bareVenueId].map(
+        (id) => `${id} restro.changed organization operator:${TESTER}`,
+      )
+      expect(await lines()).toEqual(both.sort())
+    } finally {
+      await owner.query('delete from restro.operators where user_id = $1', [TESTER])
+      await owner.query('delete from restro.auth_user where id = $1', [TESTER])
+      await owner.query('delete from restro.log_entries where tenant_id = $1', [orgA])
+    }
+    // Back as the tests below expect it, with no memory of the name in between.
+    expect(await updateOrganizationAction({ name: 'Night Group', slug: slugA })).toMatchObject({
+      ok: true,
+    })
+    await owner.query('delete from restro.organization_slug_history where organization_id = $1', [
+      orgA,
+    ])
+    queue.jobs.length = 0
+    revalidated.length = 0
   })
 
   it('changes the address name: remembers the old one and queues the guest files of every live venue', async () => {

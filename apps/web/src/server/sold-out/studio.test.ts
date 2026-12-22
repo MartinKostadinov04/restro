@@ -24,6 +24,7 @@ const scope: StudioSoldOutScope = {
   venueId: VENUE as StudioSoldOutScope['venueId'],
   userId: 'u1',
   sessionId: 's1',
+  account: 'user:u1',
   canMark: true,
 }
 const services = { enqueue: vi.fn(async () => 'job-1') }

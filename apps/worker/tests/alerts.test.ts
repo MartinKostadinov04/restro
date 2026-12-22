@@ -400,6 +400,18 @@ describe.skipIf(!hasDatabase)('alerts reach people', () => {
       expect(edits).toHaveLength(1)
     })
 
+    it('says Restro’s team when a person of it answered, never their name (D211)', async () => {
+      const id = await seedAlert('order_unconfirmed')
+      await pass()
+      await query('update restro.alerts set done_at = now(), done_by = $2 where id = $1', [
+        id,
+        `operator:${ownerId}`,
+      ])
+      await pass()
+      expect(edits).toHaveLength(1)
+      expect(edits[0]?.text).toMatch(/\n\nDone by Restro’s team, \d\d:\d\d$/)
+    })
+
     it('says it was cleared at the end of the night when the day closed on it (#162)', async () => {
       const id = await seedAlert('order_unconfirmed')
       await pass()

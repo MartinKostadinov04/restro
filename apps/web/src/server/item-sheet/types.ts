@@ -167,7 +167,7 @@ export interface ItemSheetData {
 
 /** Whom an event is attributed to. */
 export interface HistoryActor {
-  readonly kind: 'user' | 'integration' | 'system'
+  readonly kind: 'user' | 'restro_team' | 'integration' | 'system'
   /** The person's name for a user, when it is known. */
   readonly name: string | null
 }

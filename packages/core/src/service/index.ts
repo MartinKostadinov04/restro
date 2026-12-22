@@ -83,6 +83,7 @@ export {
   linkedMessage,
   type MessageContext,
   reminderMessage,
+  restroTeamName,
   type TelegramAnswer,
   tableLabel,
   telegramAnswer,
@@ -852,6 +853,7 @@ export {
   waitedMinutes,
   waitingParties,
 } from './reservations/waiting-read'
+export { restroTrace } from './restro-trace'
 export {
   REFUSAL_CODES,
   type RefusalCode,
