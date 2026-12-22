@@ -17,7 +17,10 @@
 // 4. D193's per-guest cap on this path: it limits the free ask and never the paid one;
 // 5. **the door is for songs, and a greeting is no longer one of its asks** (D203): the ask takes
 //    no words at all, so the flag can never reach a greeting — what a greeting costs is decided on
-//    its own door, from the venue's own greeting price and switch (`no-price-free.test.ts`).
+//    its own door, from the venue's own greeting price and switch (`no-price-free.test.ts`);
+// 6. **the choice survives the phone's own way in** (#1206): `askForSong` is what the web app calls,
+//    and it once dropped the flag, so every free ask was taken as a paid one while the tests above,
+//    which send the command itself, stayed green.
 import { createHash, randomUUID } from 'node:crypto'
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -28,7 +31,7 @@ import { newId } from '../../ids'
 import { openServiceWorld, type ServiceWorld } from '../../testing/service-world'
 import { applyService } from '../apply-service'
 import type { ServiceContext } from '../context'
-import { readGuestSongs } from './guest'
+import { askForSong, readGuestSongs } from './guest'
 
 const sessionOf = (name: string) => createHash('sha256').update(`session-${name}`).digest('hex')
 const handleOf = (name: string) =>
@@ -49,6 +52,8 @@ const TITLES = [
   'Mike',
   'Nova',
   'Oscar',
+  'Papa',
+  'Quebec',
 ] as const
 
 describe.skipIf(!hasDatabase)('the free door at a priced venue (as the restro_app role)', () => {
@@ -353,6 +358,74 @@ describe.skipIf(!hasDatabase)('the free door at a priced venue (as the restro_ap
       kind: 'song',
       is_free: true,
       greeting_text: null,
+    })
+  })
+  // The phone's own way in (#1206): the function the web app calls, not the command behind it.
+  describe('through `askForSong`, as the web app asks', () => {
+    const phone = (who: string, title: string, over: { readonly free?: boolean } = {}) => {
+      const songId = songs.get(title)
+      if (songId === undefined) throw new Error(`no song ${title}`)
+      return askForSong(world.app, {
+        tenantId: world.tenantId,
+        venueId: world.venueId,
+        actionId: randomUUID(),
+        sessionHash: sessionOf(who),
+        songId,
+        ...over,
+      })
+    }
+
+    it('takes the free choice free: no payment, and no handle to open a card step with', async () => {
+      const result = await phone('phone-free', 'Papa', { free: true })
+      expect(result).toMatchObject({ status: 'accepted', details: { free: true } })
+      expect(result.paymentHandle).toBeUndefined()
+      const id = (result as { details: Record<string, unknown> }).details.songRequestId as string
+      expect(await requestRow(id)).toMatchObject({ is_free: true, amount_minor: 0 })
+      expect(await paymentCount(id)).toBe(0)
+    })
+
+    it('joins a free request free, and leaves the song free', async () => {
+      const result = await phone('phone-join', 'Papa', { free: true })
+      expect(result).toMatchObject({
+        status: 'accepted',
+        details: { supported: true, free: true },
+      })
+      expect(result.paymentHandle).toBeUndefined()
+      const id = (result as { details: Record<string, unknown> }).details.songRequestId as string
+      expect(await requestRow(id)).toMatchObject({ is_free: true })
+      expect(await paymentCount(id)).toBe(0)
+    })
+
+    it('still opens a payment for the ordinary ask, which carries no choice', async () => {
+      const result = await phone('phone-paid', 'Quebec')
+      expect(result).toMatchObject({ status: 'accepted', details: { free: false } })
+      expect(result.paymentHandle).toEqual(expect.any(String))
+      const id = (result as { details: Record<string, unknown> }).details.songRequestId as string
+      expect(await requestRow(id)).toMatchObject({ is_free: false, amount_minor: 500 })
+      expect(await paymentCount(id)).toBe(1)
+    })
+
+    it('refuses the free choice by name on a song somebody is paying for, and opens nothing', async () => {
+      const before = await rows(
+        'select count(*)::int as n from restro.payments where venue_id = $1',
+        [world.venueId],
+      )
+      const result = await phone('phone-late', 'Quebec', { free: true })
+      expect(result).toMatchObject({ status: 'refused', code: 'free_not_allowed' })
+      expect(
+        await rows('select count(*)::int as n from restro.payments where venue_id = $1', [
+          world.venueId,
+        ]),
+      ).toEqual(before)
+    })
+
+    it('refuses the free choice by name once the venue has shut the door', async () => {
+      await settings({ freeRequestsOn: false })
+      expect(await phone('phone-shut', 'Oscar', { free: true })).toMatchObject({
+        status: 'refused',
+        code: 'free_not_allowed',
+      })
+      await settings({ freeRequestsOn: true })
     })
   })
 })
