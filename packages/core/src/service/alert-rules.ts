@@ -91,7 +91,8 @@ export const PAYING_PAUSED_KIND = 'paying_paused'
 export const PAYING_UNSTABLE_KIND = 'paying_unstable'
 /**
  * A payment stayed `requested`, `priced` or `cancelling` past the recovery's bound although it was
- * tried again (#112): Restro's team looks. Audience `restro`, so its rule is the team's digest.
+ * tried again (#112), or a song request's hold that was to be let go still is not (#1233): Restro's
+ * team looks. Audience `restro`, so its rule is the team's digest.
  */
 export const PAYMENT_STUCK_KIND = 'payment_stuck'
 /**
@@ -117,7 +118,7 @@ export const PAYMENT_RECOVERY_FAILING_KIND = 'payment_recovery_failing'
  * The phases of one organisation's recovery pass, each with its own `try`, failure count and log:
  * - `table_payments`: the payments on a table's bill (on-bill and pay-first), their stuck alarm;
  * - `prepayments`: a booking's prepayments, their stuck alarm, and their receipts (#585);
- * - `song_payments`: the song requests' holds (#523; never reported stuck);
+ * - `song_payments`: the song requests' holds (#523), their stuck alarm (#1233);
  * - `orphan_tables`: the payment tables held by a payment that no longer owns them;
  * - `probes`: the paused payment providers' probes;
  * - `warnings`: a held prepayment's 48-hour warning (#583).

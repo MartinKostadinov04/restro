@@ -5280,7 +5280,9 @@ export const songSupports = restro.table(
      * **A known limit, because this is one row per guest per request and not one row per tap.** A
      * guest who takes their ask back and asks for the request again reuses this row, and the
      * newest tap's id overwrites the one before it: so a stale replay of a tap older than the
-     * current one finds nothing and is refused `already_supporting`. The alternative, keeping the
+     * current one finds nothing here. It is refused `already_supporting` while the guest stands
+     * behind the request, and `request_settled` where that tap had opened a payment, whose own
+     * `action_id` still names it (#1233). The alternative, keeping the
      * first tap's id, would leave the newest tap with no idempotency at all, and a row per tap is
      * not worth a table for a corner two taps and a withdrawal deep. What must never happen is a
      * replay reviving a `song_supports` row the guest deliberately withdrew, which is why the

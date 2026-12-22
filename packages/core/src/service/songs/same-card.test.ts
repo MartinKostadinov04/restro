@@ -350,6 +350,38 @@ describe.skipIf(!hasDatabase)('the same card behind one request (as the restro_a
     expect(await checked('sup6', request, 'card-E')).toMatchObject({ state: 'held' })
   })
 
+  // The hash is of the card behind the row's payment. A guest who asks again has another payment, and
+  // until the provider names its card nothing is known of it (#1233): the first card's hash left on the
+  // row would refuse the guest who really pays with that card.
+  it('forgets the card of a payment its guest asked again over', async () => {
+    const request = await ask('own12')
+    await support('sup12', request)
+    await support('other12', request)
+    await checked('sup12', request, 'card-J')
+    await accepted(
+      {
+        type: 'song_request.withdraw',
+        sessionHash: sessionOf('sup12'),
+        songRequestId: request,
+      },
+      guest(),
+    )
+    await support('sup12', request)
+    // Their second card carries no key at all, so nothing is compared or written for it.
+    expect(await checked('sup12', request, null)).toMatchObject({ state: 'held' })
+    expect(await checked('other12', request, 'card-J')).toMatchObject({ state: 'held' })
+  })
+
+  // What the guest reads there ("pay with another card") is something they can do (#747, #1233).
+  it('lets the guest it refused ask again with another card', async () => {
+    const request = await ask('own13')
+    await support('sup13', request)
+    await checked('own13', request, 'card-K')
+    expect(await checked('sup13', request, 'card-K')).toMatchObject({ state: 'cancelling' })
+    await support('sup13', request)
+    expect(await checked('sup13', request, 'card-L')).toMatchObject({ state: 'held' })
+  })
+
   it('orders two holds on one card reaching `held` together: one stands, one is let go', async () => {
     const request = await ask('own7')
     await support('sup7', request)

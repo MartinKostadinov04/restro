@@ -81,7 +81,10 @@ export const SONG_REFUSALS = [
   'song_missing',
   /** This venue has no such request tonight. */
   'request_missing',
-  /** The request is finished: nothing moves it any more. */
+  /**
+   * The request is finished: nothing moves it any more. Also an old tap that arrives again after its
+   * guest took that ask back and asked anew (#1233): the ask it made is over.
+   */
   'request_settled',
   /** The same song was played too recently (D168: the venue's same-song cooldown; D209). */
   'song_on_cooldown',
@@ -126,10 +129,8 @@ export const SONG_REFUSALS = [
   'greeting_limit_reached',
   /** The request has no play-mark to undo. */
   'not_marked',
-  /** The sixty seconds to undo the play-mark have passed (D164, row 1.20). */
+  /** The sixty seconds to undo the play-mark have passed (D164, row 1.20), or its money was taken. */
   'undo_window_closed',
-  /** The venue has no such payment of this request. */
-  'support_payment_missing',
   /** The hold has already reached a final state; a repeat changes nothing. */
   'hold_settled',
   /**
@@ -174,6 +175,19 @@ export function refuse(code: SongRefusal | (string & {})): ServiceResult {
  * taken either (D209). The owner's setting names its length in words (`sg_same_d`).
  */
 export const MARK_UNDO_MS = 60_000
+
+/**
+ * How long after a play-mark the worker may ask the provider for the money (#1241), and the moment
+ * from which no undo is accepted any more, whenever it was tapped. An undo is judged by the moment
+ * its transaction began and may then wait for its locks, one after another and two seconds at most
+ * each (`engine.ts`): the ten seconds past the DJ's minute are longer than those waits together.
+ *
+ * **The two sides read one clock under one lock**, which is what makes the bound real: the worker's
+ * last look (`songHoldDue`) and the undo (`undoSongMark`) both take the night's row and then read
+ * the database's `clock_timestamp()`. An undo that had the night first has committed, so the worker
+ * finds no mark; one that gets it after reads a later time and is refused.
+ */
+export const SONG_TAKE_AFTER_MS = MARK_UNDO_MS + 10_000
 
 /**
  * How many greetings one guest may have waiting for the DJ at once (D203, the lead's call on it).
@@ -558,9 +572,10 @@ export async function supportOf(
  * guest's own row alone. **This is the whole of the "a hold can only be captured by a
  * play-mark" rule** (#521's acceptance): `capture` is returned for a request marked played and for
  * nothing else, and not even for that while the sixty seconds to undo the mark are still running.
- * Every other outcome — not played, withdrawn, the ninety-minute release, the night's sweep — is
- * `release`, which is a release and never a refund (decision log row 1.18): nothing was taken, so
- * there is nothing to give back.
+ * It says what may be written down; the worker asks the provider for the money only some seconds
+ * later still (`SONG_TAKE_AFTER_MS`, #1241). Every other outcome — not played, withdrawn, the
+ * ninety-minute release, the night's sweep — is `release`, which is a release and never a refund
+ * (decision log row 1.18): nothing was taken, so there is nothing to give back.
  *
  * A guest who took their own ask back is let go whatever the request does afterwards, so one
  * guest leaving never costs the others their place (D166).
@@ -582,6 +597,19 @@ export function songPaymentStep(
   }
   if (request.status === 'waiting' || request.status === 'with_dj') return 'wait'
   return 'release'
+}
+
+/**
+ * The database's clock at this very moment, unlike `stx.dbNow()`, which is when the transaction
+ * began. Read once the night's lock is held, it is never earlier than what any command that had the
+ * night before read there (`SONG_TAKE_AFTER_MS`).
+ */
+export async function clockNow(stx: ServiceTx): Promise<Date> {
+  const [row] = await stx.tx
+    .select({ now: sql`clock_timestamp()`.mapWith(songNights.updatedAt) })
+    .from(sql`(select 1) as one`)
+  if (row === undefined) throw new Error('the database gave no time')
+  return row.now
 }
 
 /**
@@ -979,6 +1007,65 @@ function moneyIsOver(row: SupportMoney): boolean {
   return row.settledAt !== null && !isStandingState(row.state)
 }
 
+/** The payment this guest's row names, as a second ask finds it (`paymentBehind`). */
+export interface PaymentBehind {
+  readonly id: string
+  /** It can no longer bring the request to the DJ (`moneyIsOver`), so the guest may ask again. */
+  readonly over: boolean
+  /** It has reached its end: the worker owes it nothing. */
+  readonly settled: boolean
+}
+
+/**
+ * The payment behind this guest's row, or null for a free one. Asking again puts a new payment on the
+ * row, and from then on **no row names this one** (#1233): it is found through its own
+ * `song_request_id`, and it is money nobody wants, let go by the worker and never taken. A new
+ * payment is the only thing a row is ever given, so a payment left behind stays so.
+ *
+ * The caller holds the request's night, which every write of a song payment's state takes first.
+ */
+export async function paymentBehind(
+  stx: ServiceTx,
+  support: SongSupport,
+): Promise<PaymentBehind | null> {
+  if (support.paymentId === null) return null
+  const [row] = await stx.tx
+    .select({
+      id: payments.id,
+      state: payments.state,
+      settledAt: payments.settledAt,
+      reason: payments.reason,
+    })
+    .from(payments)
+    .where(and(eq(payments.id, support.paymentId), eq(payments.venueId, stx.venueId)))
+  if (row === undefined) return null
+  return {
+    id: row.id,
+    over: moneyIsOver({ ...row, isFree: support.isFree }),
+    settled: row.settledAt !== null,
+  }
+}
+
+/**
+ * Whether any guest's money has been taken on this request, whoever's it was. The caller holds the
+ * request's night, which every write of a song payment's state takes first.
+ */
+export async function moneyTakenOn(stx: ServiceTx, requestId: string): Promise<boolean> {
+  const taken = await stx.tx
+    .select({ id: payments.id })
+    .from(payments)
+    .where(
+      and(
+        eq(payments.venueId, stx.venueId),
+        eq(payments.songRequestId, requestId),
+        isNotNull(payments.settledAt),
+        inArray(payments.state, [...SONG_STANDING_PAYMENT_STATES]),
+      ),
+    )
+    .limit(1)
+  return taken.length > 0
+}
+
 const isStandingState = (state: string): boolean =>
   (SONG_STANDING_PAYMENT_STATES as readonly string[]).includes(state)
 
@@ -1020,19 +1107,7 @@ async function endedByItsMoney(stx: ServiceTx, request: SongRequest): Promise<bo
     .orderBy(desc(payments.updatedAt), asc(payments.id))
   // Nobody asking at all is a request taken back, and the withdrawal writes that one itself.
   if (asking.length === 0 || !asking.every(moneyIsOver)) return false
-  const taken = await stx.tx
-    .select({ id: payments.id })
-    .from(payments)
-    .where(
-      and(
-        eq(payments.venueId, stx.venueId),
-        eq(payments.songRequestId, request.id),
-        isNotNull(payments.settledAt),
-        inArray(payments.state, [...SONG_STANDING_PAYMENT_STATES]),
-      ),
-    )
-    .limit(1)
-  if (taken.length > 0) return false
+  if (await moneyTakenOn(stx, request.id)) return false
 
   const reason = asking[0]?.reason ?? null
   await stx.tx

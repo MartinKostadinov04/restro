@@ -7,9 +7,10 @@
 //
 // **Played is the only road to a capture.** A play-mark sets the status and nothing else; what
 // happens to each guest's money is decided by `songPaymentStep`, which answers `capture` for a
-// played request and for nothing else, and not even for that while the undo window runs. That is
-// why the undo is safe against a worker running at the same time: there is nothing to undo at the
-// provider, because nothing has been asked of it yet.
+// played request and for nothing else, and not even for that while the undo window runs. The worker
+// asks the provider only some seconds after the window, and no undo is accepted from that moment on
+// (`SONG_TAKE_AFTER_MS`). That is why the undo is safe against a worker running at the same time:
+// there is nothing to undo at the provider, because nothing has been asked of it yet.
 //
 // **Didn't play releases at once** (D167: "money released at once"), which is a release and never a
 // refund (decision log row 1.18). It has no undo: the money is already going back, so there is
@@ -35,16 +36,19 @@ import type { ServiceTx } from '../definition'
 import { accepted, type ServiceResult } from '../results'
 import { moveToPaidOnItsHold } from './money'
 import {
+  clockNow,
   fillAwaitingSet,
   leaveAwaitingSet,
   liveRequestIdForSong,
   lockRequestOnItsNight,
   lockSongSettingsOrCreate,
   MARK_UNDO_MS,
+  moneyTakenOn,
   owePaymentStepsOf,
   recordSongPlayed,
   refuse,
   restateStandingMoney,
+  SONG_TAKE_AFTER_MS,
   type SongReason,
   type SongRequest,
   standsNow,
@@ -173,6 +177,10 @@ export async function markSongNotPlayed(
  * money has moved, because `songPaymentStep` holds a capture back for exactly this long. Only a
  * play-mark can be undone — "didn't play" released the money at once (D167), so there is nothing
  * for an undo to put back.
+ *
+ * The DJ's minute is counted to the moment they tapped, however long the undo then waited for its
+ * locks. That wait has an end of its own (#1241): from `SONG_TAKE_AFTER_MS` after the mark, read off
+ * the clock with the night in hand, the worker may have asked the provider for the money already.
  */
 export async function undoSongMark(
   stx: ServiceTx,
@@ -186,6 +194,13 @@ export async function undoSongMark(
   if (now.getTime() - request.markedAt.getTime() >= MARK_UNDO_MS) {
     return refuse('undo_window_closed')
   }
+  const waited = await clockNow(stx)
+  if (waited.getTime() - request.markedAt.getTime() >= SONG_TAKE_AFTER_MS) {
+    return refuse('undo_window_closed')
+  }
+  // Money already written down as taken, by the worker or in the venue's own dashboard: the song it
+  // paid for stays played.
+  if (await moneyTakenOn(stx, request.id)) return refuse('undo_window_closed')
   // **An undo a new request overtook is too late** (D209). The song stays closed to a new request
   // for as long as the mark can be undone, so by this command's own clock there is none. But that
   // clock stopped when the transaction began: an undo begun just inside the minute may have waited
