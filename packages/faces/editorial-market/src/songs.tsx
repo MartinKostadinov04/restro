@@ -1247,9 +1247,12 @@ function Queue({
         </ul>
       )}
       {beyond > 0 ? <p className="sg-hint sg-top-8">{words.queue.more(beyond)}</p> : null}
-      {/* A second ask on a free request holds nothing, so the hold rule has nothing to say
-          (D196): with no price set, no button under this list takes any money. */}
-      {canSupport && price !== null && queue.waiting.length > 0 ? (
+      {/* The hold rule is a statement about money held, so it shows only while a paid join button
+          is on screen: a waiting row with a place (D165) that is not the guest's own, because the
+          button's own gate is `canSupport && !withDj && !item.mine` and a with-DJ row is offered
+          none. A second ask on a free request holds nothing (D196), so with no price set, or a
+          list whose every joinable row is free, the rule has nothing to say (#1020). */}
+      {canSupport && price !== null && queue.waiting.some((i) => i.place !== null && !i.mine) ? (
         <HoldRule words={words} minutes={state.releaseMinutes} />
       ) : null}
       {/* The room's list is a block of provider-sourced titles, so it owes the mark once at its

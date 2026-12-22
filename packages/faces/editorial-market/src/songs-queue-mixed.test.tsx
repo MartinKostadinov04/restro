@@ -227,3 +227,42 @@ describe.each(LANGUAGES)('the mixed queue, in %s (#992)', (_name, locale) => {
     expect(free?.getAttribute('aria-label') ?? '').not.toMatch(MONEY)
   })
 })
+
+// The hold rule is a statement about money held, so it shows only while a paid join button is on
+// screen: a waiting row that has a place, is not the guest's own, and is not with the DJ (#1020).
+describe.each(LANGUAGES)('the queue’s hold rule, in %s (#1020)', (_name, locale) => {
+  const words = stringsFor(locale).songs
+  const panel = (): HTMLElement => screen.getByRole('region', { name: words.queue.title })
+  const holdRule = (): Element | null => panel().querySelector('[data-testid="hold-rule"]')
+
+  it('shows the rule on a mixed list, where a paid row can be joined', () => {
+    draw(locale, { queue: queue({ waiting: [PAID, FREE], waitingTotal: 2 }) })
+    expect(holdRule()?.textContent).toBe(words.hold.rule(90))
+  })
+
+  it('leaves the rule off where every joinable row is free', () => {
+    draw(locale, { queue: queue({ waiting: [FREE], waitingTotal: 1 }) })
+    expect(screen.getAllByTestId('queue-support')).toHaveLength(1)
+    expect(holdRule()).toBeNull()
+  })
+
+  // A naive `some((i) => i.place !== null)` shows the rule here although the one paid row has no
+  // button: it is the guest's own.
+  it('leaves the rule off where the only paid row is the guest’s own', () => {
+    draw(locale, { queue: queue({ waiting: [{ ...PAID, mine: true }, FREE], waitingTotal: 2 }) })
+    expect(holdRule()).toBeNull()
+  })
+
+  it('leaves the rule off at a venue with no price, as before', () => {
+    draw(locale, { state: NO_PRICE, queue: queue({ waiting: [FREE] }) })
+    expect(holdRule()).toBeNull()
+  })
+
+  // A paid row with the DJ is offered no button, so it is not a paid join either.
+  it('does not count a paid row with the DJ', () => {
+    draw(locale, {
+      queue: queue({ withDj: [row({ place: 1 })], waiting: [FREE], waitingTotal: 1 }),
+    })
+    expect(holdRule()).toBeNull()
+  })
+})
