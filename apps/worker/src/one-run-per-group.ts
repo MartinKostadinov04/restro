@@ -31,7 +31,8 @@ export function oneRunPerGroup(): OneRunPerGroup {
     }
     if (going.has(group)) return false
     going.add(group)
-    const running = run()
+    // Async, so a run that throws before its first await frees its group like any failed run.
+    const running = (async () => run())()
     // A run pg-boss has given up no longer holds its group, or a hung one would hold it for good.
     void Promise.race([running.catch(() => undefined), aborted(job.signal)]).then(() => {
       going.delete(group)

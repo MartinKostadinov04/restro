@@ -56,6 +56,16 @@ describe('oneRunPerGroup', () => {
     expect(await alone(job('a'), second.go)).toBe(true)
   })
 
+  it('a run that throws before it returns a promise frees its group too', async () => {
+    const alone = oneRunPerGroup()
+    const throwing = (): Promise<void> => {
+      throw new Error('no such payment')
+    }
+    await expect(alone(job('a'), throwing)).rejects.toThrow('no such payment')
+    await tick()
+    expect(await alone(job('a'), async () => {})).toBe(true)
+  })
+
   it('a run pg-boss gave up no longer holds its group', async () => {
     const alone = oneRunPerGroup()
     const [hung, next] = [run(), run()]

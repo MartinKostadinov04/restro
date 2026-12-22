@@ -4,6 +4,9 @@ import type { Job, JobWithMetadata, PgBoss } from 'pg-boss'
 import { describe, expect, it } from 'vitest'
 
 import { WorkerStatus } from './health'
+import { connectionIdleCheckQueue } from './jobs/idle-check'
+import { orderSendQueue } from './jobs/order-send'
+import { paymentPrepareQueue } from './jobs/payments'
 import { defineJob, type JobDefinition, type WorkerContext } from './jobs/types'
 import { createLogger } from './logger'
 import {
@@ -208,6 +211,24 @@ describe('registerJobs', () => {
       ['ran'],
       ['notifyWorker', 'fetcher-3'],
     ])
+  })
+
+  it("gives pg-boss each queue's polls, the backstop with them (#1202)", async () => {
+    const { boss, calls } = fakeBoss()
+    const { ctx } = await context()
+    const queues = [paymentPrepareQueue, orderSendQueue, connectionIdleCheckQueue]
+    await registerJobs(
+      boss,
+      queues.map(({ name, options }) => job(name, { options })),
+      ctx,
+    )
+    for (const { name, options } of queues) {
+      const { localConcurrency, ...work } = options.work ?? {}
+      expect(work.notifyPollingIntervalSeconds, name).toBeGreaterThan(0)
+      expect(calls.filter(([method, queue]) => method === 'work' && queue === name)).toEqual(
+        Array(localConcurrency).fill(['work', name, work]),
+      )
+    }
   })
 
   it('refuses an invalid list before calling pg-boss', async () => {
