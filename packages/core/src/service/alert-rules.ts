@@ -69,8 +69,8 @@ export const PAYMENT_STRANDED_KIND = 'payment_stranded'
 /** A closed bill's card payment could not be captured (#111): the owners are told. */
 export const PAYMENT_CAPTURE_FAILED_KIND = 'payment_capture_failed'
 /**
- * The provider refused to release the hold of a payment Restro cancelled (#112): the owners and
- * Restro's team are told; it closes when the provider drops the hold.
+ * The provider refused to release a payment Restro cancelled (#112): the owners and Restro's team are
+ * told; it closes when the provider drops the hold, or a later cancel lands (#1215).
  */
 export const PAYMENT_RELEASE_REFUSED_KIND = 'payment_release_refused'
 /**

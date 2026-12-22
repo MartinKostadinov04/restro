@@ -15,8 +15,10 @@
 //   whose money was taken before its close (D202): it holds nothing that runs out;
 // - reads the payment table of a final payment whose lines are still on it 5 minutes later, not at
 //   once (#166), so a table that stays busy spends the POS's call budget only every 5 minutes;
-// - reads a cancelled payment whose release the provider refused back every 10 minutes, never
-//   releasing it again, and likewise one whose hold the last check could not read (RR-18);
+// - reads a cancelled payment whose release the provider refused back every 10 minutes: a table
+//   payment's standing hold is never released again, a cancel refused while the card form was open
+//   is asked again in that run (#1215). One whose hold the last check could not read is read back
+//   as often (RR-18);
 // - names a payment table held by a payment that no longer owns it (it has no deadline): logged
 //   for Restro's team, never freed by guess;
 // - probes a paused payment provider when its breaker says one is due (./payment-breaker.ts);
@@ -85,7 +87,7 @@ import { defineJob, type JobDefinition, type JobQueue } from './types'
 export const PAYMENT_STALE_MS = 60_000
 /** A payment a run can be left in, this long after its last change all the same, is stuck. */
 export const PAYMENT_STUCK_MS = 10 * 60_000
-/** How often a hold whose release the provider refused is read back. */
+/** How often a payment whose release the provider refused is read back, or asked again (#1215). */
 export const RELEASE_READ_BACK_SECONDS = 10 * 60
 /**
  * How long a final payment's table is left before its payment table is read again (#166): each
@@ -114,8 +116,9 @@ export interface RecoveryRow {
    */
   readonly capturedMinor?: number | null
   /**
-   * Its latest release was refused (not `not_found`): it is read back. A table's payment is never
-   * released again; a prepayment's hold that still stands is (#582).
+   * Its latest release was refused (not `not_found`): it is read back. A table payment's hold that
+   * stood when it was refused is never released again; a card form still open then is (#1215), and
+   * a prepayment's hold that still stands (#582).
    */
   readonly releaseRefused: boolean
   /** The last check could not read its hold: released only once a read shows it (`cancel`). */

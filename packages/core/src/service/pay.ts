@@ -29,6 +29,7 @@
 // stored: only the handle's sha-256 (`handle_hash`).
 
 import {
+  alerts,
   billReadings,
   PAYMENT_HOLD_FINAL_STATES,
   paymentHolds,
@@ -50,6 +51,7 @@ import { readPayingSettings } from '../paying-settings'
 import { DecimalQuantitySchema } from '../quantity'
 import type { RecordedServiceCapabilities } from '../service-capabilities-config'
 import { orderFromRow, releaseHeldLines } from '../table-order'
+import { PAYMENT_RELEASE_REFUSED_KIND } from './alert-rules'
 import { parseStoredBills, paymentLineName, type StoredBill, type StoredBillLine } from './bill'
 import { defineCommand, type ServiceTx } from './definition'
 import { groupPaysAcross, lockPaymentTables, touchPaymentTables } from './group-pay'
@@ -270,7 +272,8 @@ export type PaymentRow = TablePayment<typeof payments.$inferSelect>
 async function lockPayment(
   stx: ServiceTx,
   where: { readonly id: string } | { readonly handleHash: string; readonly tableId: string },
-): Promise<{ readonly payment: PaymentRow } | null> {
+  alertKind?: string,
+): Promise<{ readonly payment: PaymentRow; readonly openAlertId: string | null } | null> {
   const condition =
     'id' in where
       ? eq(payments.id, where.id)
@@ -293,6 +296,8 @@ async function lockPayment(
   await lockPaymentTables(stx, found)
   // A pay-first payment's sent order, in its place in the lock order (#113): `release` ends it.
   if (found.sentOrderId !== null) await lockSentOrder(stx, found.sentOrderId)
+  // An alert the command may close, in its place in the lock order: before the payment.
+  const openAlertId = alertKind === undefined ? null : await lockOpenAlert(stx, alertKind, found.id)
   stx.rows.claim('payment', [found.id])
   const [payment] = await stx.tx
     .select()
@@ -300,7 +305,33 @@ async function lockPayment(
     .where(eq(payments.id, found.id))
     .for('update')
   if (payment === undefined) return null
-  return { payment: tablePaymentOnly(payment) }
+  return { payment: tablePaymentOnly(payment), openAlertId }
+}
+
+/** Locks the payment's open alert of `kind`; its id, or null where none is open. */
+async function lockOpenAlert(stx: ServiceTx, kind: string, id: string): Promise<string | null> {
+  stx.rows.claim('alert', [`${kind}:${id}`])
+  const [alert] = await stx.tx
+    .select({ id: alerts.id })
+    .from(alerts)
+    .where(and(eq(alerts.kind, kind), eq(alerts.subjectId, id), isNull(alerts.doneAt)))
+    .for('update')
+  return alert?.id ?? null
+}
+
+/** Closes an alert about a payment by itself: what it told of is over. The caller locked it. */
+export async function closePaymentAlert(stx: ServiceTx, id: string): Promise<void> {
+  await stx.tx
+    .update(alerts)
+    .set({
+      doneAt: sql`now()`,
+      doneBy: stx.provenance.actor,
+      via: stx.via,
+      nextRepeatAt: null,
+      ...stx.provenance,
+      updatedAt: sql`now()`,
+    })
+    .where(eq(alerts.id, id))
 }
 
 /** Locks a pay-first payment's sent order (`sent_order` rank: after the order, before the payment). */
@@ -1310,7 +1341,8 @@ export function paymentCheck() {
  * `payment.settle`: the worker releases a payment that holds nothing at the provider (any more):
  * a cancel it carried out, or a hold the provider refused. Only from the states named. A payment
  * whose close was attempted is never released (#111), unless a manager or owner answered "No
- * receipt"; one whose lines could not move back settles `stranded`.
+ * receipt"; one whose lines could not move back settles `stranded`. Its "release refused" alert, open
+ * where the provider refused an earlier cancel of a card form with nothing held, closes (#1215).
  */
 export function paymentSettle() {
   return defineCommand({
@@ -1324,9 +1356,9 @@ export function paymentSettle() {
     permission: null,
     idempotency: 'by_state',
     async handle(stx, command) {
-      const locked = await lockPayment(stx, { id: command.paymentId })
+      const locked = await lockPayment(stx, { id: command.paymentId }, PAYMENT_RELEASE_REFUSED_KIND)
       if (locked === null) return refused(null, 'payment_missing')
-      const { payment } = locked
+      const { payment, openAlertId } = locked
       if (payment.state !== command.from) return at(command, payment, payment.state, false)
       // Money taken is never released (D202): only a manager's refund gives it back (D148).
       if (payment.capturedMinor !== null) return refused(null, 'payment_captured')
@@ -1347,6 +1379,7 @@ export function paymentSettle() {
       }
       const state = reason === 'stranded' ? 'stranded' : 'released'
       await release(stx, payment, reason, state)
+      if (openAlertId !== null) await closePaymentAlert(stx, openAlertId)
       return at(command, payment, state, true)
     },
   })

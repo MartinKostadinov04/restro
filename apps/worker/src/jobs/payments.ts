@@ -53,12 +53,16 @@
 //   then the capture and the close are the route's own: nothing after the entry releases the hold.
 // - Recovery (#112): a hold is asked for once (D127 3.15): one whose outcome is unknown, or that
 //   an earlier run left without its state, is cancelled, and the cancel finds and releases it; never
-//   asked for again with its key. A release the provider refused is read back until the provider
-//   drops the hold (`payment.expired`), never sent again. A hold that ran out while the payment
-//   waited for a table or for a manager's answer settles it `released`, reason `expired`. The
-//   close's answer is recorded with its state (`payment.closed`), so a run that finds a recorded
-//   answer goes on from it. Every provider call feeds the venue account's breaker
-//   (./payment-breaker.ts); a paused account settles a new hold `paying_paused`.
+//   asked for again with its key. A cancel ends `released` only on the provider's own `released`
+//   (or `not_found`): a declined card reads `failed` there, and its form still takes another (#1215).
+//   While the form is open with nothing held, a cancel refused or unanswered is asked again under a
+//   new key (`not_landed`) until it lands, a second card held meanwhile included. A release of a
+//   standing hold that the provider refused is read back until the provider drops the hold
+//   (`payment.expired`), never sent again. A hold that ran out while the payment waited for a table
+//   or for a manager's answer settles it `released`, reason `expired`. The close's answer is recorded
+//   with its state (`payment.closed`), so a run that finds a recorded answer goes on from it. Every
+//   provider call feeds the venue account's breaker (./payment-breaker.ts); a paused account settles
+//   a new hold `paying_paused`.
 // - One run of a payment at a time: a run takes no new step past `PAYMENT_RUN_MS` and queues the
 //   next, and pg-boss gives it longer than that and one step (`PAYMENT_PREPARE_EXPIRE_SECONDS`)
 //   before it fails it and runs it again. Should two runs meet anyway, the real table's turn is
@@ -628,17 +632,55 @@ async function providerKey(
 }
 
 /**
- * What a read of the provider says about a write whose outcome is unknown: `gone` is a hold that
- * holds nothing and never will (released or failed) where that is not the write's landing.
+ * What a read of the provider says about a capture whose outcome is unknown: `gone` is a hold that
+ * no longer stands (`isOver`), so no capture can land any more.
  */
-function landedAnswer(
+function captureAnswer(
   reading: Awaited<ReturnType<PaymentProvider['readPayment']>>,
-  landed: (payment: ProviderPayment) => boolean,
 ): 'landed' | 'not_landed' | 'gone' | 'unknown' {
   if (!reading.complete) return 'unknown'
-  if (landed(reading.value)) return 'landed'
+  if (reading.value.status === 'captured') return 'landed'
   if (reading.value.status === 'held') return 'not_landed'
   return isOver(reading.value) ? 'gone' : 'unknown'
+}
+
+/**
+ * What a read of the provider says about a release whose outcome is unknown. Held, declined or
+ * never touched, it did not land: the payment still holds a card or can take one (#1215).
+ */
+function releaseAnswer(
+  reading: Awaited<ReturnType<PaymentProvider['readPayment']>>,
+): 'landed' | 'not_landed' | 'unknown' {
+  if (!reading.complete || reading.value.status === 'captured') return 'unknown'
+  return reading.value.status === 'released' ? 'landed' : 'not_landed'
+}
+
+/**
+ * The card form is still open with nothing held: no card was tried, the last one was declined
+ * (`failed`), or one is at the bank now. Another card can be held on it until the provider cancels
+ * the payment, so a payment read like this is never written `released` (#1215).
+ */
+function formOpen(payment: ProviderPayment): boolean {
+  return payment.status === 'awaiting_guest' || payment.status === 'failed'
+}
+
+/**
+ * The recorded answer of a refused release says that nothing was held when it was refused:
+ * `not_landed`, a read right after it found the form open; or `not_held`, the provider's own word (a
+ * card was still at the bank, so a read a moment later may already show it held). Any other answer
+ * is taken for the refusal of a hold that stood (#1215).
+ */
+function refusedWithNothingHeld(answer: string | null): boolean {
+  return answer === 'not_landed' || answer === 'not_held'
+}
+
+/**
+ * A release the provider refused is asked again only where the refusal was not a standing hold's
+ * (#1215): the form is still open, or a card was held on it after the refusal. A standing hold's is
+ * read back, never sent again (#112, R3), and money taken is never released.
+ */
+function asksReleaseAgain(refusal: string | null, now: ProviderPayment): boolean {
+  return formOpen(now) || (now.status === 'held' && refusedWithNothingHeld(refusal))
 }
 
 function currencyOf(payment: Pick<StoredPayment, 'currency'>): Currency {
@@ -875,40 +917,50 @@ async function cancel(
       throw new PaymentStepRetry('the provider could not say whether a hold was made')
     }
     await find('done', found.value === null ? 'none' : 'found')
-    if (found.value === null || isOver(found.value)) {
+    // Declined (`failed`), it still takes another card: it goes on to the cancel (#1215).
+    if (found.value === null || found.value.status === 'released') {
       await settle()
       return
     }
     paymentRef = found.value.ref.provider
   }
-  // A release the provider refused is never sent again (#112, R3): the hold is read back until the
-  // provider drops it (it runs out at its capture deadline at the latest), which settles the
-  // payment `released`, reason `expired`.
   // A hold the last check could not read is read before any release: never released on a guess.
   // Unread, it stays as it is, and the recovery reads it again every 10 minutes (D125, RR-18).
   if (await holdWentUnread(env, target)) {
     const read = await provider.readPayment(accountRef, providerRef(paymentRef))
     if (!read.complete) throw new PaymentStepRetry('the unread hold could not be read back')
-    if (isOver(read.value)) {
+    if (read.value.status === 'released') {
       await expire(env, target, read.value.status)
       return
     }
   }
+  // A release of a standing hold that the provider refused is never sent again (#112, R3): the hold
+  // is read back until the provider drops it (it runs out at its capture deadline at the latest),
+  // which settles the payment `released`, reason `expired`. One refused while the card form was open
+  // with nothing held is asked again under a new key until it lands, since nothing else ends it
+  // (#1215): the payment then keeps its own reason.
   const lastRelease = await latestStep(env, target, 'release')
   if (lastRelease?.outcome === 'refused' && lastRelease.answer !== 'not_found') {
     const read = await provider.readPayment(accountRef, providerRef(paymentRef))
     if (!read.complete) throw new PaymentStepRetry('the refused hold could not be read back')
-    if (isOver(read.value)) {
-      await expire(env, target, read.value.status)
+    if (read.value.status === 'released') {
+      if (refusedWithNothingHeld(lastRelease.answer)) await settle()
+      else await expire(env, target, read.value.status)
       return
     }
-    // Still held: the owners and the team are told, once (a run that died before telling them).
-    await apply(env, target, {
-      type: 'payment.release_refused',
-      paymentId: target.paymentId,
-      code: lastRelease.answer ?? 'unknown',
-    })
-    return
+    if (!asksReleaseAgain(lastRelease.answer, read.value)) {
+      // Still held: the owners and the team are told, once (a run that died before telling them).
+      await apply(env, target, {
+        type: 'payment.release_refused',
+        paymentId: target.paymentId,
+        code: lastRelease.answer ?? 'unknown',
+      })
+      return
+    }
+    if (lastRelease.answer !== 'not_landed') {
+      const refusedKey = await providerKey(env, target, 'release')
+      await recordStep(env, target, 'release', refusedKey)('refused', 'not_landed')
+    }
   }
   const idempotencyKey = await providerKey(env, target, 'release')
   const step = recordStep(env, target, 'release', idempotencyKey)
@@ -925,11 +977,9 @@ async function cancel(
     outcome = { kind: 'unknown', reason: 'threw' }
   }
   if (outcome.kind === 'unknown') {
-    // Read back (#111): released is done; still held is tried again with a new key.
-    const answer = landedAnswer(
-      await provider.readPayment(accountRef, providerRef(paymentRef)),
-      isOver,
-    )
+    // Read back (#111): released is done; still held, or open for a card, is tried again with a new
+    // key.
+    const answer = releaseAnswer(await provider.readPayment(accountRef, providerRef(paymentRef)))
     await step('unknown', answer)
     if (answer === 'landed') {
       await settle()
@@ -943,15 +993,18 @@ async function cancel(
       await settle()
       return
     }
-    // A refusal may only mean the hold is gone already (failed, or dropped by the provider):
-    // read it back (D127 3.4), and settle a payment that holds nothing and never will.
+    // A refusal may only mean the provider cancelled the payment already: read it back (D127 3.4),
+    // and settle a payment that holds nothing and never will.
     const read = await provider.readPayment(accountRef, providerRef(paymentRef))
-    if (read.complete && isOver(read.value)) {
+    if (read.complete && read.value.status === 'released') {
       await settle()
       return
     }
-    // Nothing Restro may do about it (it never refunds): the payment stays `cancelling` for the
-    // recovery to read back until the provider drops the hold; the owners and the team are told.
+    // Refused with the form open and nothing held: recorded, so the next run asks again under a new
+    // key, whatever the guest's next card did meanwhile (#1215).
+    if (read.complete && formOpen(read.value)) await step('refused', 'not_landed')
+    // The payment stays `cancelling`: the recovery queues the next run, which asks again or, for a
+    // hold that stands, reads it back until the provider drops it. The owners and the team are told.
     env.log.error(
       { paymentId: payment.id, ...refusalFields(outcome.refusal) },
       'the provider refused to release a payment Restro cancelled',
@@ -2523,7 +2576,7 @@ const captureStep: RouteStep = async (env, target, payment, deps) => {
   }
   // Unknown, or captured already: read back. Still held is tried again with a new key.
   const reading = await provider.readPayment(accountRef, paymentRef)
-  const answer = landedAnswer(reading, (read) => read.status === 'captured')
+  const answer = captureAnswer(reading)
   await step(
     outcome.kind === 'refused' ? 'refused' : 'unknown',
     outcome.kind === 'refused' ? outcome.refusal.code : answer,
@@ -3155,8 +3208,10 @@ async function createShareHold(
 
 /**
  * A hold to let go: releases its provider payment (found by the hold's id where its reference was
- * never recorded), then `share.hold_settle`. A release the provider refused is read back, never
- * sent again; one whose answer was lost is read back before it is sent again (D125 3.9).
+ * never recorded), then `share.hold_settle`. As `cancel`: only the provider's own `released` ends it,
+ * a release refused of a standing hold is read back and never sent again, one refused while the
+ * card form was open is asked again under a new key (#1215), and one whose answer was lost is read
+ * back before it is sent again (D125 3.9).
  */
 async function releaseShareHold(
   env: PaymentEnvironment,
@@ -3190,7 +3245,7 @@ async function releaseShareHold(
       throw new PaymentStepRetry('the provider could not say whether a hold was made')
     }
     await find('done', found.value === null ? 'none' : 'found')
-    if (found.value === null || isOver(found.value)) {
+    if (found.value === null || found.value.status === 'released') {
       await settleHold(env, target, hold, reason)
       return
     }
@@ -3200,9 +3255,16 @@ async function releaseShareHold(
   if (lastRelease?.outcome === 'refused' && lastRelease.answer !== 'not_found') {
     const read = await provider.readPayment(accountRef, providerRef(paymentRef))
     if (!read.complete) throw new PaymentStepRetry('the refused hold could not be read back')
-    if (isOver(read.value)) await settleHold(env, target, hold, reason)
+    if (read.value.status === 'released') {
+      await settleHold(env, target, hold, reason)
+      return
+    }
     // Still held: nothing Restro may do (it never refunds); read back until the provider drops it.
-    return
+    if (!asksReleaseAgain(lastRelease.answer, read.value)) return
+    if (lastRelease.answer !== 'not_landed') {
+      const refusedKey = await holdKey(env, target, hold.id, 'release')
+      await recordHoldStep(env, target, hold.id, 'release', refusedKey)('refused', 'not_landed')
+    }
   }
   const idempotencyKey = await holdKey(env, target, hold.id, 'release')
   const step = recordHoldStep(env, target, hold.id, 'release', idempotencyKey)
@@ -3219,10 +3281,7 @@ async function releaseShareHold(
     outcome = { kind: 'unknown', reason: 'threw' }
   }
   if (outcome.kind === 'unknown') {
-    const answer = landedAnswer(
-      await provider.readPayment(accountRef, providerRef(paymentRef)),
-      isOver,
-    )
+    const answer = releaseAnswer(await provider.readPayment(accountRef, providerRef(paymentRef)))
     await step('unknown', answer)
     if (answer === 'landed') {
       await settleHold(env, target, hold, reason)
@@ -3236,10 +3295,12 @@ async function releaseShareHold(
       outcome.refusal.code === 'not_found'
         ? null
         : await provider.readPayment(accountRef, providerRef(paymentRef))
-    if (read === null || (read.complete && isOver(read.value))) {
+    if (read === null || (read.complete && read.value.status === 'released')) {
       await settleHold(env, target, hold, reason)
       return
     }
+    // The form is open with nothing held: the next run asks again under a new key (#1215).
+    if (read.complete && formOpen(read.value)) await step('refused', 'not_landed')
     env.log.error(
       { paymentId: payment.id, holdId: hold.id, ...refusalFields(outcome.refusal) },
       'the provider refused to release a hold Restro let go',
@@ -3587,7 +3648,7 @@ async function captureShare(
       continue
     }
     const reading = await provider.readPayment(accountRef, paymentRef)
-    const answer = landedAnswer(reading, (read) => read.status === 'captured')
+    const answer = captureAnswer(reading)
     await step(
       outcome.kind === 'refused' ? 'refused' : 'unknown',
       outcome.kind === 'refused' ? outcome.refusal.code : answer,
@@ -3733,7 +3794,11 @@ function routeStep(payment: RouteState): RouteStep | null {
 
 const sleepFor = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
-/** A provider payment that holds nothing and never will. */
+/**
+ * A payment that was held and whose hold no longer stands. Asked only of one that was held (the
+ * capture, the last check, a hold that waits). Never of a release: a declined card reads `failed`
+ * too, and its form still takes another (#1215).
+ */
 function isOver(
   payment: ProviderPayment,
 ): payment is ProviderPayment & { readonly status: 'released' | 'failed' } {
