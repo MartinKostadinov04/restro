@@ -70,6 +70,7 @@ export default async function AdminLayout({ children }: { children: ReactNode })
             name: venue.name,
             venueRole: viewer.venueRole,
             staffOnly: viewer.staffOnly,
+            songsOnly: viewer.songsOnly,
             reservations: viewer.reservations,
             modules: viewer.modules,
             screens: venueScreensOf(viewer),

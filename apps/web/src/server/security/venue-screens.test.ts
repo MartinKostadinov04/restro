@@ -6,7 +6,7 @@
 // manager is refused at the venue where they hold no role (step 0's S4). The page guard's own table,
 // every screen × every visitor, is `venue-page-guard.test.ts`.
 import type { VenueScreen } from '@restro/core'
-import { DEFAULT_ROLE_PERMISSIONS } from '@restro/core/service'
+import { DEFAULT_ROLE_PERMISSIONS, type Permission } from '@restro/core/service'
 import type { DbPool } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -54,8 +54,13 @@ describe.skipIf(!hasDatabase)('who opens what at a venue (as restro_app; D157)',
   let app: DbPool
   const orgs: SeededOrg[] = []
 
-  /** An organisation where the member's account holds `kind`'s default rights at the first venue. */
-  async function orgWith(kind: 'manager' | 'staff' | null): Promise<SeededOrg> {
+  /**
+   * An organisation where the member's account holds `kind`'s default rights, or the rights listed,
+   * at the first venue.
+   */
+  async function orgWith(
+    kind: 'manager' | 'staff' | readonly Permission[] | null,
+  ): Promise<SeededOrg> {
     const org = await seedOrg(app, owner, 'SCREENS')
     orgs.push(org)
     if (kind !== null) {
@@ -65,7 +70,7 @@ describe.skipIf(!hasDatabase)('who opens what at a venue (as restro_app; D157)',
       ])
       await owner.query('update restro.venue_roles set permissions = $2::jsonb where id = $1', [
         org.venues[0].role,
-        JSON.stringify(DEFAULT_ROLE_PERMISSIONS[kind]),
+        JSON.stringify(typeof kind === 'string' ? DEFAULT_ROLE_PERMISSIONS[kind] : kind),
       ])
     }
     return org
@@ -199,5 +204,28 @@ describe.skipIf(!hasDatabase)('who opens what at a venue (as restro_app; D157)',
     // A member with no role at any venue: refused, so the venues' POS connections stay hidden.
     const plain = await orgWith(null)
     expect(await settingsOpen(plain, 'member')).toBe(false)
+  }, 120_000)
+
+  it('the organisation’s Settings are refused to a DJ-only account (D171, #1254)', async () => {
+    const DJS: readonly (readonly Permission[])[] = [
+      ['songs.queue'],
+      ['songs.queue', 'ordering.pause'],
+    ]
+    for (const held of DJS) {
+      const dj = await orgWith(held)
+      expect(
+        opensOrganizationSettings(
+          await organizationViewerFor({ tenantId: dj.tenantId, ...as(dj, 'member') }),
+        ),
+        held.join(' + '),
+      ).toBe(false)
+    }
+    // One right beyond the DJ's own and beyond Staff's: not a DJ-only account, as before.
+    const more = await orgWith(['songs.queue', 'settings.songs'])
+    expect(
+      opensOrganizationSettings(
+        await organizationViewerFor({ tenantId: more.tenantId, ...as(more, 'member') }),
+      ),
+    ).toBe(true)
   }, 120_000)
 })
