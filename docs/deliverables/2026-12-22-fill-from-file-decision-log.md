@@ -15,7 +15,8 @@ Only D-numbers bind; this log is the index to them. Statuses: firm, later, on re
 | 1.5 | **Publishing takes the last save,** as in the Design tab: no block, and no "Publish without them" button. This replaces the lead's recommendation that publishing waits. | "publishing works with the last save every time - treat it with the same logic as what you have for the designer". | firm | D208 |
 | 1.6 | **The page is the sketch:** three steps, choosing from a list, the example beside it, a tick per item. | Asked "After trying the sketch: is this how you want the matching to work?": "Yes, like this". | firm | D208 |
 | 1.7 | An item that would lose something it has starts unticked, and an unticked item does not get its new picture either. | The lead pointed out the picture and suggested unticking only the replaced text. The answer was to the sketch as drawn. | firm | D208 |
-| 1.8 | Dragging a picture onto an item. | Choosing from a list is enough for now, and works on a phone. | later | D208 |
+| 1.8 | **A person may bring an Excel file (.xlsx),** read with one new library, `read-excel-file`. | Asked "may we add this library, and shall I start the questions for the Menu permissions?", after hearing that it is small and free, reads the file on the person's own computer, is never loaded by guests, cannot open old .xls files and had not been tried yet: "Yes to both". | firm | D208, #1222 |
+| 1.9 | Dragging a picture onto an item. | Choosing from a list is enough for now, and works on a phone. | later | D208 |
 
 ## 2. What the lead decided
 
@@ -28,9 +29,6 @@ Not Martin's words; reported to Martin rather than asked.
 | 2.3 | A row whose code and name disagree, or two rows for one item, wait for a choice. | Sorting one column alone in Excel moves every code onto a wrong row. | firm | D208, #1220 |
 | 2.4 | Long lists show what waits for a choice first, then 20 rows with "Show all", and the item list can be searched. | The sketch has seven rows; a real list has hundreds. | firm | #1223 |
 
-## 3. Still open
+## 3. Decided elsewhere
 
-| # | Decision | Why | Status | Recorded in |
-|---|---|---|---|---|
-| 3.1 | May a person bring an Excel file (.xlsx)? | The sketch assumes it. It needs a new library, which needs Martin's plain yes. Recommended: yes, `read-excel-file`. | open | #1222 |
-| 3.2 | Can an owner let a manager edit the menu? | Asked apart from this feature; 1.2 makes this one follow whatever is decided. | open | D208 |
+"Edit the menu" as a permission an owner can give a manager: Martin wants it as a group that opens into single permissions for the composer and the designer. It is a feature of its own, with its own questions and log. Row 1.2 makes this feature follow it.

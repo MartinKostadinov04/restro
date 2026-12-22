@@ -31,7 +31,13 @@ Never taken from a file: a POS id, sold out, hidden, ordering mode, payment mode
 
 Every format becomes the same rows in the browser. The server accepts only those rows, checked with Zod.
 
-**A list with the person's own headings** is read as well as ours: its first row with text is the headings, and step 2 says what each one means. Of Excel files (.xlsx) see "Waiting for Martin".
+**A list with the person's own headings** is read as well as ours, and step 2 says what each one means. The headings are the first row with text in two cells or more, so a title above them does no harm; in a list of one column, the first row with text. A row with nothing to fill in, such as a section's name on a line of its own, is not shown.
+
+**Excel files (.xlsx, .xlsm)** are read in the person's browser by `read-excel-file` (MIT; Martin: "Yes to both"), pinned at 9.3.32 and loaded only when such a file is chosen. The first sheet that has rows counts. Tried on 12-22 in Chromium with files Excel itself saved (made up):
+- texts, line breaks, bold parts, formulas (their stored result), merged cells and hidden rows all arrive; 2,000 rows of 8 columns take a tenth of a second;
+- **a cell shown as `90 ml` may hold only 90,** with `ml` in its number format. The option `detailed: true` gives that format, and the reader adds its quoted text, so the list says what the person sees. Versions before 9.3.31 do not have the option;
+- a date arrives as a date and is written as `22.12.2026`; a cell with an error is empty;
+- an old .xls, a file locked with a password, an .xlsb and a cut-off file are refused, all with the same advice: save it as .xlsx without a password. The library cannot tell the first two apart.
 
 Two formats are written, for whoever wants to start from the menu as it is:
 
@@ -135,11 +141,7 @@ Whoever may edit the menu by hand, with their own sign-in: the item sheet's own 
 | 4 | The page: files, what is what, which items, Save, result, earlier uploads | Sonnet |
 | 5 | Pictures: their part of step 2, uploading, and Save waiting for them | Sonnet |
 
-One at a time, in this order. No migration.
-
-## Waiting for Martin
-
-**Excel files (.xlsx).** The sketch assumes them. Reading one needs a new library, which needs Martin's plain yes. Proposed: `read-excel-file` (MIT, about 16 KB downloaded, only on this page; reads in the person's browser). Until then a list is CSV or JSON, and everything else here stands without it.
+One at a time, in this order. No migration. One new library, `read-excel-file`, in ticket 3.
 
 ## Later, on the same path
 
