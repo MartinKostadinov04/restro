@@ -83,6 +83,7 @@ import { refundsToDo } from './payment-todos'
 import type { Permission } from './permissions'
 import { type ReceiptNotBrought, receiptsNotBrought } from './receipt-rows'
 import { advanceLineRefunds } from './refund-advance'
+import { refundAskers, UNKNOWN_ASKER } from './refund-asker'
 import { withoutTipMinor } from './staff-amount'
 
 export { PAYMENT_ALERT_KINDS }
@@ -244,8 +245,11 @@ export interface NightRefund {
   /** The refund did not go through at the provider. */
   readonly failed: boolean
   /**
-   * For a refund Restro sent for a line staff marked "Not served" (148): who asked. Null for a refund
-   * the venue made at the provider.
+   * For a refund Restro sent for a line staff marked "Not served" (148): who asked for it, read from
+   * its request in the Log (`refundAskers`), not from the row's actor, which is whoever wrote the row
+   * last (#1211); Restro where the Log holds no request. An automatic retry names the one who asked
+   * for the refund it follows. Null for a refund the venue made at the provider and for a card's
+   * whole capture given back when its group payment ended (`share_ended`).
    */
   readonly requestedBy: Who | null
   /** Restro sent it and the provider's list does not show it yet. */
@@ -947,7 +951,6 @@ async function moneySections(
       stornoBy: paymentRefunds.stornoBy,
       origin: paymentRefunds.origin,
       confirmedAt: paymentRefunds.confirmedAt,
-      actor: paymentRefunds.actor,
       stornoVia: sql<string | null>`(select l.via from ${logEntries} l
         where l.venue_id = ${paymentRefunds.venueId} and l.kind = 'payment.storno'
           and l.to_state = 'done' and l.details ->> 'refundId' = ${paymentRefunds.id}
@@ -1011,9 +1014,17 @@ async function moneySections(
     const latest = seenEntries.filter((entry) => entry.details.refundId === refundId).at(-1)
     return latest?.toState === 'seen' ? latest : undefined
   }
+  // Who asked for each refund Restro sent: its request in the Log, one read for the page (#1211).
+  const lineRefunds = refundRows.filter((row) => row.origin === 'line')
+  const askers = await refundAskers(
+    tx,
+    venue.id,
+    lineRefunds.map((row) => ({ refundId: row.refundId, paymentId: row.paymentId })),
+    lineRefunds.map((row) => row.serviceDate).reduce((a, b) => (a < b ? a : b), day),
+  )
   const stornoNames = await whoOf(tx, [
     ...refundRows.flatMap((row) => (row.stornoBy === null ? [] : [row.stornoBy])),
-    ...refundRows.flatMap((row) => (row.origin === 'line' ? [row.actor] : [])),
+    ...askers.values(),
     ...failedIds.flatMap((id) => seenOf(id)?.actor ?? []),
   ])
   // Section 6: the disputes opened on the day (a dispute read before its times were kept belongs
@@ -1093,7 +1104,10 @@ async function moneySections(
         earlier:
           row.reservationId === null && row.songRequestId === null && row.serviceDate !== day,
         failed: row.failedAt !== null,
-        requestedBy: row.origin === 'line' ? (stornoNames.get(row.actor) ?? RESTRO) : null,
+        requestedBy:
+          row.origin === 'line'
+            ? (stornoNames.get(askers.get(row.refundId) ?? UNKNOWN_ASKER) ?? RESTRO)
+            : null,
         sending: ownRefund(row) && row.failedAt === null && row.confirmedAt === null,
         wholeCard: row.origin === 'share_ended',
         storno:
@@ -1204,6 +1218,7 @@ export interface PaymentLineDetail {
     readonly state: 'sending' | 'refunded' | 'failed'
     readonly amountMinor: number
     readonly refundedMinor: number
+    /** Who asked for the refund that stands first, from its request in the Log (#1211). */
     readonly by: Who
   } | null
 }
@@ -1220,7 +1235,10 @@ export interface PaymentRefundLine {
    * owed); or the venue made it at the provider.
    */
   readonly origin: 'provider' | 'line' | 'share_ended'
-  /** For a refund Restro sent: who asked, and whether the provider's list shows it yet. */
+  /**
+   * For a refund Restro sent for a line: who asked for it, from its request in the Log, as
+   * `NightRefund.requestedBy` (#1211), and whether the provider's list shows it yet.
+   */
   readonly requestedBy: Who | null
   readonly confirmed: boolean
   readonly storno: { readonly who: Who; readonly via: string | null; readonly at: Date } | null
@@ -1276,6 +1294,7 @@ export async function readPaymentDetail(
           failedAt: paymentRefunds.failedAt,
           confirmedAt: paymentRefunds.confirmedAt,
           actor: paymentRefunds.actor,
+          serviceDate: paymentRefunds.serviceDate,
         })
         .from(paymentRefunds)
         .where(and(eq(paymentRefunds.paymentId, row.id), eq(paymentRefunds.origin, 'line')))
@@ -1328,15 +1347,35 @@ export async function readPaymentDetail(
             stornoBy: paymentRefunds.stornoBy,
             origin: paymentRefunds.origin,
             confirmedAt: paymentRefunds.confirmedAt,
-            actor: paymentRefunds.actor,
+            serviceDate: paymentRefunds.serviceDate,
           })
           .from(paymentRefunds)
           .where(eq(paymentRefunds.paymentId, row.id))
           .orderBy(asc(paymentRefunds.seenAt), asc(paymentRefunds.id))
       : []
+    // Who asked for each refund shown: its request in the Log (#1211). A part that went back to
+    // the booking's prepayment is a row of that payment, requested on this bill's own day.
+    const lineRefunds = [
+      ...lineRefundRows.map((refund) => ({
+        refundId: refund.refundId,
+        paymentId: refund.paymentId,
+      })),
+      ...refundRows.flatMap((refund) =>
+        refund.origin === 'line' ? [{ refundId: refund.refundId, paymentId: row.id }] : [],
+      ),
+    ]
+    const askers = await refundAskers(
+      tx,
+      reader.venue.id,
+      lineRefunds,
+      [...lineRefundRows, ...refundRows].reduce(
+        (earliest, refund) =>
+          'serviceDate' in refund && refund.serviceDate < earliest ? refund.serviceDate : earliest,
+        row.serviceDate,
+      ),
+    )
     const names = await whoOf(tx, [
-      ...lineRefundRows.map((refund) => refund.actor),
-      ...refundRows.flatMap((refund) => (refund.origin === 'line' ? [refund.actor] : [])),
+      ...askers.values(),
       ...steps.map((step) => step.actor),
       ...refundRows.flatMap((refund) => (refund.stornoBy === null ? [] : [refund.stornoBy])),
     ])
@@ -1373,7 +1412,10 @@ export async function readPaymentDetail(
         failed: refund.failedAt !== null,
         origin:
           refund.origin === 'line' || refund.origin === 'share_ended' ? refund.origin : 'provider',
-        requestedBy: refund.origin === 'line' ? (names.get(refund.actor) ?? RESTRO) : null,
+        requestedBy:
+          refund.origin === 'line'
+            ? (names.get(askers.get(refund.refundId) ?? UNKNOWN_ASKER) ?? RESTRO)
+            : null,
         confirmed: !ownRefund(refund) || refund.confirmedAt !== null,
         storno:
           refund.stornoAt === null || refund.stornoBy === null
@@ -1401,7 +1443,7 @@ export async function readPaymentDetail(
                 state: refund.state,
                 amountMinor: refund.amountMinor,
                 refundedMinor: refund.refundedMinor,
-                by: names.get(refund.first.actor) ?? RESTRO,
+                by: names.get(askers.get(refund.first.refundId) ?? UNKNOWN_ASKER) ?? RESTRO,
               },
       }
     })
