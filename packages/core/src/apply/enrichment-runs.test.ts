@@ -369,6 +369,17 @@ describe.skipIf(!hasDatabase)('filling in from a file: a run and its Undo (as re
       expect((await stored(item, 'image'))?.value).toMatchObject({ asset_id: ready })
     })
 
+    it('asks nothing of the picture the item has: a new text on it is saved', async () => {
+      const own = await asset('stored', null)
+      const item = await newItem((id) => [picture(id, own)])
+      const runId = await start([item])
+      const named = { asset_id: own, alt: { en_US: 'A glass' }, focal: null }
+      const ops = [...text(item, 'Filled'), set(item, 'image', named)]
+      expect(await write(runId, item, ops)).toMatchObject({ kind: 'saved' })
+      expect((await stored(item, 'image'))?.value).toEqual(named)
+      expect(await description(item)).toEqual({ en_US: 'Filled' })
+    })
+
     it('writes nothing of the item, its texts included, for any other', async () => {
       const item = await newItem()
       const runId = await start([item])
@@ -431,17 +442,35 @@ describe.skipIf(!hasDatabase)('filling in from a file: a run and its Undo (as re
       expect((await stored(item, 'portion'))?.value).toEqual(ml(100))
     })
 
-    it('leaves the same text when a later upload is what put it there', async () => {
+    it('two uploads taken back, the later one first, end in what was there before both', async () => {
       const item = await newItem((id) => text(id, 'First'))
-      const early = await start([item])
-      await write(early, item, text(item, 'Ours'))
-      await edit(text(item, 'Between'))
-      const late = await start([item])
-      await write(late, item, text(item, 'Ours'))
-      expect((await undoAll(early)).left).toMatchObject([{ reason: 'changed_since' }])
-      expect(await description(item)).toEqual({ en_US: 'Ours' })
-      expect(await undoAll(late)).toEqual({ restored: 1, left: [] })
-      expect(await description(item)).toEqual({ en_US: 'Between' })
+      const [one, two] = [await start([item]), await start([item])]
+      await write(one, item, text(item, 'A'))
+      await write(two, item, text(item, 'B'))
+      expect(await undoAll(two)).toEqual({ restored: 1, left: [] })
+      expect(await description(item)).toEqual({ en_US: 'A' })
+      expect(await undoAll(one)).toEqual({ restored: 1, left: [] })
+      expect(await description(item)).toEqual({ en_US: 'First' })
+    })
+
+    it('leaves what a later upload wrote while that one stands', async () => {
+      const item = await newItem((id) => text(id, 'First'))
+      const [one, two] = [await start([item]), await start([item])]
+      await write(one, item, text(item, 'A'))
+      await write(two, item, text(item, 'B'))
+      expect((await undoAll(one)).left).toMatchObject([{ reason: 'changed_since' }])
+      expect(await description(item)).toEqual({ en_US: 'B' })
+    })
+
+    it('takes back a value changed and changed back: what it holds counts, not who wrote it', async () => {
+      const item = await newItem((id) => text(id, 'First'))
+      const runId = await start([item])
+      await write(runId, item, [...text(item, 'Ours'), set(item, 'portion', ml(40))])
+      await edit([...text(item, 'Between'), clear(item, 'portion')])
+      await edit([...text(item, 'Ours'), set(item, 'portion', ml(40))])
+      expect(await undoAll(runId)).toEqual({ restored: 1, left: [] })
+      expect(await description(item)).toEqual({ en_US: 'First' })
+      expect(await stored(item, 'portion')).toBeUndefined()
     })
 
     it('puts our value back over the POS’s value of today; with none today, leaves it', async () => {
@@ -460,6 +489,18 @@ describe.skipIf(!hasDatabase)('filling in from a file: a run and its Undo (as re
       const back = { value: ml(500), basis: ml(400) }
       expect(await stored(item, 'portion', 'override')).toMatchObject(back)
       expect(await stored(gone, 'portion', 'override')).toBeUndefined()
+    })
+
+    it('a value changed since is that, whether or not the POS has one today', async () => {
+      const item = await newPosItem()
+      const runId = await start([item])
+      await edit([set(item, 'portion', ml(500), over(ml(330)))])
+      await write(runId, item, [clear(item, 'portion', 'override')])
+      await edit([set(item, 'portion', ml(250), over(ml(330)))])
+      await byPos([clear(item, 'portion', 'till')])
+      expect((await undoAll(runId)).left).toEqual([
+        { itemId: item, fieldKey: 'portion', reason: 'changed_since' },
+      ])
     })
 
     it('one cut short goes on where it stopped, and lists nothing wrongly', async () => {
@@ -658,6 +699,23 @@ describe.skipIf(!hasDatabase)('filling in from a file: a run and its Undo (as re
       ])
       expect(await listEnrichmentRuns(app, otherTenant, menu)).toEqual([])
     })
+
+    it('an upload whose Undo stopped halfway is not shown as undone', async () => {
+      const items = await newItems(ENRICHMENT_UNDO_BATCH + 1)
+      const runId = await start(items)
+      const [first, last] = [items[0], items.at(-1)] as [NodeId, NodeId]
+      await write(runId, first, text(first, 'Filled'))
+      await write(runId, last, text(last, 'Filled'))
+      const undone = async () => {
+        const list = await listEnrichmentRuns(app, tenant, scope)
+        return list.find((run) => run.runId === runId)?.undone
+      }
+      const half = await undo(runId)
+      expect(half).toMatchObject({ next: ENRICHMENT_UNDO_BATCH })
+      expect(await undone()).toBe(false)
+      expect(await undo(runId, { from: ENRICHMENT_UNDO_BATCH })).toMatchObject({ next: null })
+      expect(await undone()).toBe(true)
+    }, 60_000)
 
     it('holds 20 at most', async () => {
       const item = await newItem()

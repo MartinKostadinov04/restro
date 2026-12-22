@@ -345,6 +345,12 @@ describe.skipIf(!hasDatabase)('fill in from a file, Save (as restro_app)', () =>
       )
     }
     const [a, b, c] = [await newItem('Й1'), await newItem('Й2'), await newItem('Й3')]
+    // An item whose own picture has no phone sizes yet: a row without a picture asks nothing of it.
+    const own = await newItem('Й4')
+    await edit([set(own, 'image', { asset_id: waiting, alt: {}, focal: null })])
+    expect(await fill([row(own, { 'alt.en_US': 'A cup', ...en('Text') })], [own])).toEqual([
+      { kind: 'saved', itemId: own, written: ['description.en_US', 'alt.en_US'] },
+    ])
     const cells: FillRow = { picture: 'made-up.png', 'alt.en_US': 'A glass', ...en('With it') }
     expect(
       await fill(

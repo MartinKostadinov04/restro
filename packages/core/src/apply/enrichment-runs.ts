@@ -11,7 +11,7 @@
 //   sync, another person, another batch) can slip in between the plan and the write;
 // - an item the run already wrote is answered from the changelog and not written again, so a batch
 //   may be sent twice;
-// - Undo touches a value only while the last change of it is the run's own.
+// - Undo touches a value only while it still holds what the run last wrote there.
 //
 // Which item a row is about and what its cells become is the web app's (`apps/web/src/server/fill`).
 // `job_runs` holds our ids and counts only: no name, text or file name (D190).
@@ -42,6 +42,7 @@ import {
   tillSource,
 } from '../change-set'
 import type { MenuDocument } from '../document/types'
+import { canonicalJson } from '../hash'
 import { isId, type NodeId, newId } from '../ids'
 import { CHANGE_LOG_DAYS, cutoff } from '../purge'
 import { ApplyError, applyInTransaction } from './apply'
@@ -271,13 +272,14 @@ export async function writeEnrichment(
       .where(and(eq(nodes.id, itemId), eq(nodes.nodeType, 'item')))
     if (node === undefined || node.status === 'archived') return leftOut('item_gone')
 
-    const ops = plan(await readHeld(tx, itemId, `venue:${venueId}` as Scope))
+    const held = await readHeld(tx, itemId, `venue:${venueId}` as Scope)
+    const ops = plan(held)
     if (ops === null) return leftOut('changed_since')
     if (ops.length === 0) return answer({ kind: 'unchanged' })
     if (ops.some((op) => !('id' in op.node) || op.node.id !== itemId)) {
       throw new Error('an item of an upload was planned a write on another one')
     }
-    if (!(await picturesReady(tx, ops))) return leftOut('picture_not_ready')
+    if (!(await picturesReady(tx, ops, held))) return leftOut('picture_not_ready')
     try {
       const changeSet = changeSetOf(input, runId, ops)
       await applyInTransaction(tx, tenantId, changeSet, { atomic: true })
@@ -369,17 +371,24 @@ async function readHeld(tx: WriteTx, itemId: NodeId, venueScope: Scope): Promise
 }
 
 /**
- * Whether every picture `ops` would write is stored for this organisation with its phone sizes.
- * apply() checks none of it for an item. Another organisation's is invisible here (row-level
- * security), so it reads as missing.
+ * Whether every picture `ops` would put on the item is stored for this organisation with its phone
+ * sizes; the one it holds already is not asked about, so its text alone can change. apply() checks
+ * none of it for an item. Another organisation's is invisible here (row-level security), so it reads
+ * as missing.
  */
 async function picturesReady(
   tx: WriteTx,
   ops: readonly (FieldWrite | ClearField)[],
+  held: EnrichmentHeld,
 ): Promise<boolean> {
+  const assetOf = (value: unknown) => (value as { asset_id: string } | undefined)?.asset_id
   for (const op of ops) {
     if (op.op !== 'setField' || op.fieldKey !== 'image') continue
-    const { asset_id: assetId } = op.value as { asset_id: string }
+    const assetId = assetOf(op.value) ?? ''
+    const now = held.values.find(
+      (value) => value.fieldKey === 'image' && value.layer === op.layer && value.scope === op.scope,
+    )
+    if (assetOf(now?.value) === assetId) continue
     const [asset] = await tx
       .select({ status: assets.status, variants: assets.variants })
       .from(assets)
@@ -396,8 +405,9 @@ export interface EnrichmentLeft {
   readonly itemId: NodeId
   readonly fieldKey: string
   /**
-   * `changed_since`: someone wrote it after the run. `no_till_value`: it was ours over the POS's
-   * value, and the POS has none today to lay it over. `refused`: apply() refused the earlier value.
+   * `changed_since`: it no longer holds what the run wrote. `no_till_value`: it was ours over the
+   * POS's value, and the POS has none today to lay it over. `refused`: apply() refused the earlier
+   * value.
    */
   readonly reason: 'changed_since' | 'no_till_value' | 'refused'
 }
@@ -518,22 +528,20 @@ async function undoItem(
   undo: OpenUndo,
   itemId: NodeId,
 ): Promise<{ ok: true; restored: boolean; left: EnrichmentLeft[] }> {
-  // Every change of the item since the run's first one on it; none when the run wrote nothing here.
-  const since = await tx
+  // What the run changed on the item, and what an earlier try of this Undo put back.
+  const ours = await tx
     .select()
     .from(events)
     .where(
       and(
         eq(events.nodeId, itemId),
         inArray(events.op, ['setField', 'clearField']),
-        sql`${events.seq} >= (
-          select min(e.seq) from restro.events e
-          where e.node_id = ${itemId} and e.job_id = ${input.runId})`,
+        inArray(events.jobId, [input.runId, ...undo.undoIds]),
       ),
     )
     .orderBy(asc(events.seq))
-  const bySlot = new Map<string, typeof since>()
-  for (const change of since) {
+  const bySlot = new Map<string, typeof ours>()
+  for (const change of ours) {
     const slot = JSON.stringify([change.fieldKey, change.layer, change.scope])
     bySlot.set(slot, [...(bySlot.get(slot) ?? []), change])
   }
@@ -542,16 +550,11 @@ async function undoItem(
   const left: EnrichmentLeft[] = []
   const ops: (FieldWrite | ClearField)[] = []
   for (const changes of bySlot.values()) {
-    const first = changes.find((change) => change.jobId === input.runId)
-    const last = changes.at(-1)
+    const [first, last] = [changes[0], changes.at(-1)]
     if (first === undefined || last === undefined) continue
     const { fieldKey } = first
-    if (changes.some((change) => undo.undoIds.includes(change.jobId))) {
+    if (undo.undoIds.includes(last.jobId)) {
       restored = true
-      continue
-    }
-    if (last.jobId !== input.runId) {
-      left.push({ itemId, fieldKey, reason: 'changed_since' })
       continue
     }
     const slot = {
@@ -571,20 +574,26 @@ async function undoItem(
       ops.push({ op: 'setField', ...slot, value })
       continue
     }
-    const [till] = await tx
-      .select({ value: fieldValues.value })
+    const layers = await tx
+      .select({ layer: fieldValues.layer, value: fieldValues.value })
       .from(fieldValues)
       .where(
         and(
           eq(fieldValues.nodeId, itemId),
           eq(fieldValues.fieldKey, fieldKey),
-          eq(fieldValues.layer, 'till'),
           eq(fieldValues.scope, slot.scope),
           eq(fieldValues.valid, true),
         ),
       )
-    if (till === undefined) left.push({ itemId, fieldKey, reason: 'no_till_value' })
-    else ops.push({ op: 'setField', ...slot, value, basis: till.value as FieldWrite['value'] })
+    const heldBy = (layer: Layer) => layers.find((row) => row.layer === layer)?.value
+    const basis = heldBy('till')
+    if (basis !== undefined) {
+      ops.push({ op: 'setField', ...slot, value, basis: basis as FieldWrite['value'] })
+      continue
+    }
+    // No op, so apply() does not compare it.
+    const same = canonicalJson(heldBy('override') ?? null) === canonicalJson(slot.expected)
+    left.push({ itemId, fieldKey, reason: same ? 'no_till_value' : 'changed_since' })
   }
   if (ops.length === 0) return { ok: true, restored, left }
   // Not atomic: a value that cannot go back does not hold up the item's others.
