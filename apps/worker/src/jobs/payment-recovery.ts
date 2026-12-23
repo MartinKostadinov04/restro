@@ -37,9 +37,10 @@
 //   step was lost) once its request is settled, its guest took their ask back or asked again over it
 //   (#1233), or the money of its play-mark may be taken (`SONG_TAKE_AFTER_MS`, #1241), and **read
 //   back before the provider's authorisation deadline** (`songReconcileDue`), which is the one
-//   deadline no tap of the DJ's can wait for. Restro's team is told once (`songs.hold_stuck`,
-//   #1233) when one that is to be let go still is not 10 minutes later, the prepayment's bound; it
-//   goes on being tried.
+//   deadline no tap of the DJ's can wait for. Restro's team is told once each (`songs.hold_stuck`)
+//   when one that is to be let go still is not 10 minutes later (#1233), and when one whose money
+//   is due still is not taken 10 minutes after the worker could first ask for it (#1261); that is
+//   the prepayment's bound, and either goes on being tried.
 // Each organisation is read in phases (#1050, `RECOVERY_PHASES`: table payments, prepayments, song
 // payments, orphan tables, probes, warnings), each in its own `try`: a phase that fails is logged at
 // error level and counted in the pass's `failed`, and the other phases and organisations run all the
@@ -57,6 +58,7 @@ import {
   applyService,
   isFinalPaymentState,
   PAYMENT_RECOVERY_FAILING_KIND,
+  PAYMENT_STUCK_MS,
   PAYMENT_UNCONFIRMED_REASONS,
   PREPAYMENT_RECEIPT_REACH_MS,
   PREPAYMENT_WARN_BEFORE_MS,
@@ -88,8 +90,6 @@ import { defineJob, type JobDefinition, type JobQueue } from './types'
 
 /** A payment nobody touched for this long is taken on again. */
 export const PAYMENT_STALE_MS = 60_000
-/** A payment a run can be left in, this long after its last change all the same, is stuck. */
-export const PAYMENT_STUCK_MS = 10 * 60_000
 /** How often a payment whose release the provider refused is read back, or asked again (#1215). */
 export const RELEASE_READ_BACK_SECONDS = 10 * 60
 /**
@@ -139,8 +139,9 @@ export interface RecoveryRow {
   /**
    * A held prepayment's capture is overdue by this much (#661): since it was to be taken (its `due`
    * Log entry) or since its hold's deadline, whichever came first; null where neither came yet.
-   * For a song request's held hold (#1233): the time since it was to be let go, or null where it is
-   * not. Left out for a table's payment.
+   * For a song request's held hold: the time since it was to be let go (#1233) or since the worker
+   * could first ask for its money (#1261), or null where it is to wait. Left out for a table's
+   * payment.
    */
   readonly overdueMs?: number | null
   /**
@@ -160,7 +161,8 @@ export interface RecoveryRow {
 /**
  * What a pass does about one guest's song-request hold (#523). Pure. It has no table, so none
  * of the table's rules is its. One that is to be let go and still is not after the table payment's
- * bound is reported, as a booking's prepayment is (#1233); one that waits for the DJ never is.
+ * bound is reported, as a booking's prepayment is (#1233), and so is one whose money is due and is
+ * not taken (#1261); one that waits for the DJ never is.
  */
 function songHoldActions(row: RecoveryRow): readonly RecoveryAction[] {
   const stale = row.idleMs >= PAYMENT_STALE_MS
@@ -572,8 +574,11 @@ async function recoverSongPayments(input: PhaseInput): Promise<void> {
         and ${payments.captureBefore} - make_interval(secs => ${SONG_RECONCILE_BEFORE_MS / 1000}) <= now()`,
         // How long ago this hold was to be let go (#1233): its guest took this very payment's ask
         // back (the Log has it whatever their row names by now), or the request ended without being
-        // played. Never earlier than the payment's own last change; null where neither happened.
-        // The Log is read by the request, which has an index and a night's few entries.
+        // played. Or how long ago its money could first be asked for (#1261): the request was marked
+        // played `SONG_TAKE_AFTER_MS` before, and the guest's row still names this payment. Never
+        // earlier than the payment's own last change; null where none of them happened.
+        // `songs.hold_stuck` judges it again under the locks. The Log is read by the request, which
+        // has an index and a night's few entries.
         overdueMs: sql<string | null>`case when ${payments.state} = 'held' then (select
             (extract(epoch from now() - greatest(${payments.updatedAt}, due.at)) * 1000)::text
           from (select least(
@@ -582,7 +587,13 @@ async function recoverSongPayments(input: PhaseInput): Promise<void> {
                 and l.venue_id = restro.payments.venue_id and l.payment_id = restro.payments.id
                 and l.kind = 'song_request.status' and l.reason = 'guest_withdrew'),
             (select r.settled_at from restro.song_requests r
-              where r.id = restro.payments.song_request_id and r.status <> 'played')) as at) due
+              where r.id = restro.payments.song_request_id and r.status <> 'played'),
+            (select r.marked_at + make_interval(secs => ${SONG_TAKE_AFTER_MS / 1000})
+              from restro.song_requests r
+              join restro.song_supports s
+                on s.song_request_id = r.id and s.payment_id = restro.payments.id
+              where r.id = restro.payments.song_request_id and r.status = 'played'
+                and s.withdrawn_at is null and s.amount_minor > 0)) as at) due
           where due.at is not null) end`,
       })
       .from(payments)

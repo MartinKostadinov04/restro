@@ -14,8 +14,9 @@
 //
 // The money is the other thing waiting for that minute to end (#1241). The last cases here hold the
 // two apart: no undo is accepted once a guest's money has been taken, nor once the worker may ask the
-// provider for it, however early the undo was tapped. What the worker does about it is proved against
-// the simulated provider in `apps/worker/tests/song-holds.test.ts`.
+// provider for it, however early the undo was tapped. Money still not taken long after that is told to
+// Restro's team, and not before (#1261). What the worker does about it is proved against the simulated
+// provider in `apps/worker/tests/song-holds.test.ts`.
 import { createHash, randomUUID } from 'node:crypto'
 
 import pg from 'pg'
@@ -25,6 +26,7 @@ import { setModules } from '../../apply/modules'
 import { hasDatabase, openOwnerPool } from '../../apply/test-database'
 import { newId } from '../../ids'
 import { openServiceWorld, type ServiceWorld } from '../../testing/service-world'
+import { PAYMENT_STUCK_MS } from '../alert-rules'
 import { applyService } from '../apply-service'
 import type { ServiceContext } from '../context'
 import type { ServiceResult } from '../results'
@@ -494,6 +496,63 @@ describe.skipIf(!hasDatabase)('the minute after a play-mark (D209, as the restro
         capturedMinor: PRICE,
       })
       expect(await isDue(card.id)).toEqual({ due: false, leftMs: null })
+    })
+
+    // Restro's team is told once money that may be taken has not been taken for the recovery's bound
+    // (#1261). The recovery reads the mark before the command runs, so the command goes by the mark
+    // that stands now. Read 9 seconds early, which is less than `SONG_TAKE_AFTER_MS` adds to the DJ's
+    // minute, so a bound counted from the end of that minute fails here.
+    it('tells Restro’s team when the stuck bound has passed since, and not seconds before', async () => {
+      const early = 9_000
+      const { id } = await playedSong('ana')
+      const card = await cardOf(world, id, sessionOf('ana'))
+      const isStuck = async () =>
+        (
+          (await workerRuns(world, { type: 'songs.hold_stuck', paymentId: card.id })) as {
+            details?: Record<string, unknown>
+          }
+        ).details
+      /** Dates the payment's own last change, past the trigger that would date it now. */
+      const changedAgo = async (ms: number) => {
+        const client = await world.owner.connect()
+        try {
+          await client.query('begin')
+          await client.query('set local session_replication_role = replica')
+          await client.query(
+            `update restro.payments
+                set updated_at = clock_timestamp() - make_interval(secs => $2::float8 / 1000)
+              where id = $1`,
+            [card.id, ms],
+          )
+          await client.query('commit')
+        } finally {
+          client.release()
+        }
+      }
+      const nothing = { state: 'held', changed: false }
+
+      await changedAgo(60 * 60_000)
+      expect(await isStuck()).toEqual(nothing)
+      await pass(id, SONG_TAKE_AFTER_MS + PAYMENT_STUCK_MS - early)
+      expect(await isStuck()).toEqual(nothing)
+      await pass(id, early)
+      // The payment's own last change counts as the mark does: whichever came later.
+      await changedAgo(PAYMENT_STUCK_MS - early)
+      expect(await isStuck()).toEqual(nothing)
+      await changedAgo(PAYMENT_STUCK_MS)
+      expect(await isStuck()).toEqual({ state: 'held', changed: true })
+      expect(await isStuck()).toEqual(nothing)
+      const raised = await world.owner.query(
+        'select kind, audience, details from restro.alerts where subject_id = $1',
+        [card.id],
+      )
+      expect(raised.rows).toEqual([
+        {
+          kind: 'payment_stuck',
+          audience: 'restro',
+          details: { paymentId: card.id, songRequestId: id, state: 'held', code: 'not_taken' },
+        },
+      ])
     })
 
     // An undo's own time is the moment it began. One that began inside the minute and only then lost
