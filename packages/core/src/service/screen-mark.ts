@@ -4,13 +4,15 @@
 //
 // The hash is of the rows themselves, not of a counter: Log numbers are handed out before commit,
 // so the highest number can stand still while an entry with a lower one lands, and not every write
-// leaves a Log entry. A new column of a listed table is in the mark by itself.
+// leaves a Log entry. The columns are taken from `schema.ts`, so a new column of a listed table is
+// in the mark by itself; the test holds `schema.ts` to the database's own columns.
 //
 // What is listed here must cover what the screen's reads take: `screen-mark.test.ts` records the
 // statements of those reads and fails on a table that is neither listed for the screen nor in
 // `SCREEN_MARK_SLOW_TABLES` with a reason. A slow table is picked up by the screen's full refresh.
-import { type DbPool, withTenant } from '@restro/db'
-import { type SQL, sql } from 'drizzle-orm'
+import * as db from '@restro/db'
+import { getTableColumns, getTableName, type SQL, sql } from 'drizzle-orm'
+import type { PgTable } from 'drizzle-orm/pg-core'
 
 import { COVERED_VENUES_KEY } from './pause-scope'
 import { OPEN_SENT_ORDER_STATES, TONIGHT_LOG_LIMIT } from './read'
@@ -33,7 +35,7 @@ interface MarkScope {
 }
 
 interface MarkTable {
-  readonly table: string
+  readonly table: PgTable
   /** Which of its rows the screen can show (`t` is the table), with `order by … limit` if needed. */
   readonly rows: (scope: MarkScope) => SQL
   /**
@@ -44,6 +46,12 @@ interface MarkTable {
   /** Set where the screen takes less than the row: what to hash of `t` instead of the whole row. */
   readonly take?: SQL
 }
+
+/** The columns of the table that are in the mark: all but `without`. */
+const columnsOf = ({ table, without = [] }: MarkTable): string[] =>
+  Object.values(getTableColumns(table))
+    .map((column) => column.name)
+    .filter((name) => !without.includes(name))
 
 /**
  * A row that changed lately is taken whatever its day or state: a change to an old row (a refund of
@@ -67,12 +75,12 @@ const indexedOpenStates = sql.raw(
 /** `job_id` is the run or request that wrote the row last: it moves when a write changes nothing. */
 const PROVENANCE_RUN = ['job_id'] as const
 
-const venue: MarkTable = { table: 'venues', rows: ({ venueId }) => sql`t.id = ${venueId}` }
-const venueTables: MarkTable = { table: 'tables', rows: inVenue }
-const areas: MarkTable = { table: 'areas', rows: inVenue }
+const venue: MarkTable = { table: db.venues, rows: ({ venueId }) => sql`t.id = ${venueId}` }
+const venueTables: MarkTable = { table: db.venueTables, rows: inVenue }
+const areas: MarkTable = { table: db.areas, rows: inVenue }
 
 const sittings: MarkTable = {
-  table: 'sittings',
+  table: db.sittings,
   rows: ({ venueId, day }) =>
     sql`t.venue_id = ${venueId}
       and (t.ended_at is null or t.service_date = ${day} or t.updated_at > ${lately})`,
@@ -80,7 +88,7 @@ const sittings: MarkTable = {
 }
 
 const sentOrders: MarkTable = {
-  table: 'sent_orders',
+  table: db.sentOrders,
   rows: ({ venueId, day }) =>
     sql`t.venue_id = ${venueId}
       and (t.service_date = ${day} or t.state in (${indexedOpenStates})
@@ -89,7 +97,7 @@ const sentOrders: MarkTable = {
 }
 
 const payments: MarkTable = {
-  table: 'payments',
+  table: db.payments,
   // The refunds whose storno is open are read first, as an array: `in (select …)` inside an `or`
   // makes Postgres test every payment of the venue.
   rows: ({ venueId, day }) =>
@@ -103,7 +111,7 @@ const payments: MarkTable = {
 }
 
 const paymentRefunds: MarkTable = {
-  table: 'payment_refunds',
+  table: db.paymentRefunds,
   rows: ({ venueId, day }) =>
     sql`t.venue_id = ${venueId}
       and (t.storno_at is null or t.service_date = ${day} or t.updated_at > ${lately}
@@ -112,20 +120,20 @@ const paymentRefunds: MarkTable = {
 }
 
 const paymentLines: MarkTable = {
-  table: 'payment_lines',
+  table: db.paymentLines,
   rows: ({ venueId }) => sql`t.venue_id = ${venueId} and (t.open or t.updated_at > ${lately})`,
   without: [...PROVENANCE_RUN, 'updated_at'],
 }
 
 const paymentHolds: MarkTable = {
-  table: 'payment_holds',
+  table: db.paymentHolds,
   rows: ({ venueId }) =>
     sql`t.venue_id = ${venueId} and (t.settled_at is null or t.updated_at > ${lately})`,
   without: [...PROVENANCE_RUN, 'updated_at'],
 }
 
 const paymentAccounts: MarkTable = {
-  table: 'payment_accounts',
+  table: db.paymentAccounts,
   rows: inVenue,
   // The breaker's state is written on the worker's schedule, and no screen reads it. `checks` stays
   // in: it is written only on a change, and Tonight says from it what paying still needs.
@@ -133,7 +141,7 @@ const paymentAccounts: MarkTable = {
 }
 
 const logEntries: MarkTable = {
-  table: 'log_entries',
+  table: db.logEntries,
   // The Log only grows, so the numbers of the newest entries say all. An entry that commits after
   // one with a higher number is still a number the mark did not have.
   // `nulls last` changes no result (`at` is never null) and is how the venue's index is sorted:
@@ -145,7 +153,7 @@ const logEntries: MarkTable = {
 }
 
 const reservations: MarkTable = {
-  table: 'reservations',
+  table: db.reservations,
   rows: ({ venueId, day }) =>
     sql`t.venue_id = ${venueId}
       and (t.service_date = ${day} or t.updated_at > ${lately} or t.status = 'requested'
@@ -155,7 +163,7 @@ const reservations: MarkTable = {
 }
 
 const guests: MarkTable = {
-  table: 'guests',
+  table: db.guests,
   rows: ({ venueId, day }) =>
     sql`t.venue_id = ${venueId}
       and (t.updated_at > ${lately} or t.id in (select r.guest_id from restro.reservations r
@@ -164,7 +172,7 @@ const guests: MarkTable = {
 }
 
 const reservationNights: MarkTable = {
-  table: 'reservation_nights',
+  table: db.reservationNights,
   rows: ({ venueId, day }) =>
     sql`t.venue_id = ${venueId} and (t.service_date = ${day} or t.updated_at > ${lately})`,
   without: [...PROVENANCE_RUN],
@@ -172,17 +180,17 @@ const reservationNights: MarkTable = {
 
 /** The closed day's totals, which the end of the night shows. */
 const serviceDays: MarkTable = {
-  table: 'service_days',
+  table: db.serviceDays,
   rows: ({ venueId, day }) => sql`t.venue_id = ${venueId} and t.service_date = ${day}`,
   without: [...PROVENANCE_RUN],
 }
 
-const reservationSettings: MarkTable = { table: 'reservation_settings', rows: inVenue }
+const reservationSettings: MarkTable = { table: db.reservationSettings, rows: inVenue }
 
-const spots: MarkTable = { table: 'spots', rows: inVenue }
+const spots: MarkTable = { table: db.spots, rows: inVenue }
 
 const reservationSpots: MarkTable = {
-  table: 'reservation_spots',
+  table: db.reservationSpots,
   rows: ({ venueId, day }) =>
     sql`t.reservation_id in (select r.id from restro.reservations r
       where r.venue_id = ${venueId}
@@ -198,7 +206,7 @@ const openSittingsOf = (venueId: string, column: 'id' | 'service_date'): SQL =>
 
 /** The plan reads which tables are open: a sitting that ends drops out, which moves the mark. */
 const openSittings: MarkTable = {
-  table: 'sittings',
+  table: db.sittings,
   rows: ({ venueId }) => sql`t.venue_id = ${venueId} and t.ended_at is null`,
   without: [...PROVENANCE_RUN],
 }
@@ -209,7 +217,7 @@ const openSittings: MarkTable = {
  * changed day end.
  */
 const openSittingsWithAnOrder: MarkTable = {
-  table: 'sent_orders',
+  table: db.sentOrders,
   rows: ({ venueId }) =>
     sql`t.venue_id = ${venueId}
       and t.sitting_id in (${openSittingsOf(venueId, 'id')})
@@ -221,7 +229,7 @@ const openSittingsWithAnOrder: MarkTable = {
 
 /** The list reads each booking's own prepayment, the bin's too; the plan reads no payment. */
 const nightPrepayments: MarkTable = {
-  table: 'payments',
+  table: db.payments,
   rows: ({ venueId, day }) =>
     sql`t.venue_id = ${venueId}
       and t.id in (select r.prepay_payment_id from restro.reservations r
@@ -234,13 +242,13 @@ const SCREEN_TABLES: Record<MarkScreen, readonly MarkTable[]> = {
     venue,
     venueTables,
     areas,
-    { table: 'bars', rows: inVenue },
+    { table: db.bars, rows: inVenue },
     serviceDays,
-    { table: 'menu_routes', rows: inVenue },
+    { table: db.menuRoutes, rows: inVenue },
     sittings,
     sentOrders,
     {
-      table: 'alerts',
+      table: db.alerts,
       rows: ({ venueId, day }) =>
         sql`t.venue_id = ${venueId}
           and (t.done_at is null or t.service_date = ${day} or t.updated_at > ${lately})`,
@@ -248,13 +256,13 @@ const SCREEN_TABLES: Record<MarkScreen, readonly MarkTable[]> = {
       without: ['next_repeat_at', 'telegram_message_ref', 'updated_at', ...PROVENANCE_RUN],
     },
     {
-      table: 'waiter_calls',
+      table: db.waiterCalls,
       rows: ({ venueId, day }) =>
         sql`t.venue_id = ${venueId} and (t.done_at is null or t.service_date = ${day})`,
       without: [...PROVENANCE_RUN],
     },
     {
-      table: 'pauses',
+      table: db.pauses,
       // The rows `pausesOfVenue` takes: the venue's own, and a connection pause stored under
       // another venue that lists this one as covered.
       rows: ({ venueId, day }) =>
@@ -263,7 +271,10 @@ const SCREEN_TABLES: Record<MarkScreen, readonly MarkTable[]> = {
           and (t.lifted_at is null or t.service_date = ${day} or t.updated_at > ${lately})`,
       // A paused connection is probed every few seconds: the count, the next probe, `details`
       // (the breaker's state and the diagnosis: the integration status card reads it, and has no
-      // mark; no screen with a mark does) and who wrote the probe.
+      // mark; no screen with a mark does) and who wrote the probe. Tonight does show `actor`, as
+      // who paused, but only of a pause a person started (`restro_started` is false). The writes
+      // that leave a pause active (a probe, a venue that joins) are of connection pauses, which
+      // Restro starts. Every other write lifts the pause, and `lifted_at` is in the mark.
       without: [
         'details',
         'probe_count',
@@ -287,7 +298,7 @@ const SCREEN_TABLES: Record<MarkScreen, readonly MarkTable[]> = {
     reservationSpots,
     spots,
     {
-      table: 'song_requests',
+      table: db.songRequests,
       rows: ({ venueId, day }) =>
         sql`t.venue_id = ${venueId}
           and (t.settled_at is null or t.service_date = ${day} or t.updated_at > ${lately})`,
@@ -301,7 +312,7 @@ const SCREEN_TABLES: Record<MarkScreen, readonly MarkTable[]> = {
     openSittings,
     openSittingsWithAnOrder,
     {
-      table: 'table_orders',
+      table: db.tableOrders,
       rows: ({ venueId }) =>
         sql`t.venue_id = ${venueId} and t.sitting_id in (select s.id from restro.sittings s
           where s.venue_id = ${venueId} and s.ended_at is null)`,
@@ -312,8 +323,8 @@ const SCREEN_TABLES: Record<MarkScreen, readonly MarkTable[]> = {
     guests,
     reservationSpots,
     spots,
-    { table: 'floor_plans', rows: inVenue },
-    { table: 'venue_spot_kinds', rows: inVenue },
+    { table: db.floorPlans, rows: inVenue },
+    { table: db.venueSpotKinds, rows: inVenue },
     reservationSettings,
     reservationNights,
     nightPrepayments,
@@ -321,14 +332,14 @@ const SCREEN_TABLES: Record<MarkScreen, readonly MarkTable[]> = {
   alerts: [
     venue,
     {
-      table: 'staff_members',
+      table: db.staffMembers,
       rows: ({ venueId }) =>
         sql`t.id in (select a.staff_member_id from restro.staff_assignments a
           where a.venue_id = ${venueId})`,
     },
-    { table: 'staff_assignments', rows: inVenue },
+    { table: db.staffAssignments, rows: inVenue },
     {
-      table: 'push_subscriptions',
+      table: db.pushSubscriptions,
       rows: ({ venueId }) =>
         sql`t.user_id in (select m.user_id from restro.staff_members m
           join restro.staff_assignments a on a.staff_member_id = m.id
@@ -337,7 +348,7 @@ const SCREEN_TABLES: Record<MarkScreen, readonly MarkTable[]> = {
       take: sql`jsonb_build_array(t.user_id, t.endpoint_hash, t.revoked_at is null)`,
     },
     {
-      table: 'log_entries',
+      table: db.logEntries,
       // The Telegram group's news is a new entry, so the last day's say it, and the venue's index
       // reaches them without reading the whole Log for a kind it holds few of.
       rows: ({ venueId }) =>
@@ -349,14 +360,32 @@ const SCREEN_TABLES: Record<MarkScreen, readonly MarkTable[]> = {
 
 /** The tables in each screen's mark, for the test that keeps the lists honest. */
 export const SCREEN_MARK_TABLES = Object.fromEntries(
-  MARK_SCREENS.map((screen) => [screen, SCREEN_TABLES[screen].map((entry) => entry.table)]),
+  MARK_SCREENS.map((screen) => [
+    screen,
+    SCREEN_TABLES[screen].map((entry) => getTableName(entry.table)),
+  ]),
 ) as unknown as Record<MarkScreen, readonly string[]>
 
 /** The columns left out of each screen's mark, for the test that they are real columns. */
 export const SCREEN_MARK_LEFT_COLUMNS = MARK_SCREENS.flatMap((screen) =>
   SCREEN_TABLES[screen].flatMap((entry) =>
-    (entry.without ?? []).map((column) => ({ table: entry.table, column })),
+    (entry.without ?? []).map((column) => ({ table: getTableName(entry.table), column })),
   ),
+)
+
+/**
+ * What each screen's mark takes of its tables, for the test that every real column is either in
+ * the mark or left out by name. A table with a `take` is not here: it says itself what it takes.
+ */
+export const SCREEN_MARK_COLUMNS = MARK_SCREENS.flatMap((screen) =>
+  SCREEN_TABLES[screen]
+    .filter((entry) => entry.take === undefined)
+    .map((entry) => ({
+      screen,
+      table: getTableName(entry.table),
+      taken: columnsOf(entry),
+      left: entry.without ?? [],
+    })),
 )
 
 /**
@@ -386,23 +415,37 @@ export const SCREEN_MARK_SLOW_TABLES: Readonly<Record<string, string>> = {
   tenants: 'the organisation itself',
 }
 
+/**
+ * One hash of a set of rows, whatever order they are found in. `values` is what to take of a row,
+ * `from` where the rows come from.
+ *
+ * `record_send` gives a row's values as Postgres sends them to a client in binary: how many there
+ * are, then each with its length, null having a length of its own. So null, "" and "null" stay
+ * apart, and no value can run into the next. Unlike the text of a row it does not depend on the
+ * session's time zone, date style or float digits, and it is cheaper than text or JSON to make.
+ *
+ * Each row becomes a hash of a fixed length, so rows cannot run into each other either, and what is
+ * sorted is short and compared by bytes. The collation belongs inside: named at the `order by` it
+ * makes a second expression, and Postgres then hashes every row twice.
+ */
+export function hashOfRows(values: SQL, from: SQL): SQL {
+  return sql`(select md5(coalesce(string_agg(x.r, '' order by x.r), ''))
+    from (select md5(record_send(row(${values}))) collate "C" as r from ${from}) as x)`
+}
+
 function rowsOf(entry: MarkTable, scope: MarkScope): SQL {
-  const table = sql.raw(`restro.${entry.table} as t`)
-  const left = [...(entry.without ?? [])].map((column) => `'${column}'`).join(', ')
-  const whole =
-    left === '' ? sql`to_jsonb(t)` : sql`(to_jsonb(t) - array[${sql.raw(left)}]::text[])`
-  const taken = entry.take ?? whole
-  // Sorted by the value itself, so the order never depends on how the rows were found. JSON keeps
-  // null, "" and a missing value apart.
-  return sql`(select md5(coalesce(jsonb_agg(x.r order by x.r)::text, ''))
-    from (select ${taken} as r from ${table} where ${entry.rows(scope)}) as x)`
+  const columns = columnsOf(entry).map((name) => `t."${name}"`)
+  return hashOfRows(
+    entry.take ?? sql.raw(columns.join(', ')),
+    sql`${sql.raw(`restro.${getTableName(entry.table)} as t`)} where ${entry.rows(scope)}`,
+  )
 }
 
 /** The screen's mark. Two calls agree exactly when the rows the screen reads are the same. */
-export async function readScreenMark(pool: DbPool, input: ScreenMarkInput): Promise<string> {
+export async function readScreenMark(pool: db.DbPool, input: ScreenMarkInput): Promise<string> {
   const scope = { venueId: input.venueId, day: input.day }
   const parts = SCREEN_TABLES[input.screen].map((entry) => rowsOf(entry, scope))
-  return withTenant(pool, input.tenantId, async (tx) => {
+  return db.withTenant(pool, input.tenantId, async (tx) => {
     const { rows } = await tx.execute<{ mark: string }>(
       sql`select md5(jsonb_build_array(${input.day}::text, ${sql.join(parts, sql`, `)})::text)
         as mark`,
