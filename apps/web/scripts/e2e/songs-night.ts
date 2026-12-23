@@ -97,7 +97,11 @@ async function write(tenantId: string, venueId: string, night: string, scene: st
   if (scene === 'empty') return
 
   let entered = 0
-  let minutes = 120
+  // How long ago each request was asked, oldest first. **Every one is inside the venue's release
+  // time** (90 minutes by default), as on a real night: the worker runs beside this test and ends a
+  // request whose time is over, and an Undo counts that time from the asking again. Half a minute
+  // apart, so the hundred and twenty of `many` still fit between the oldest and now.
+  let askedSecondsAgo = 75 * 60
   let counter = 0
 
   async function song(title: string): Promise<string> {
@@ -127,7 +131,7 @@ async function write(tenantId: string, venueId: string, night: string, scene: st
     const id = newId('sq')
     const hash = createHash('sha256').update(id).digest('hex')
     const songId = input.title === undefined ? null : await song(input.title)
-    minutes -= 1
+    askedSecondsAgo -= 30
     const played = input.status === 'played'
     await owner.query(
       `insert into restro.song_requests
@@ -136,7 +140,11 @@ async function write(tenantId: string, venueId: string, night: string, scene: st
           currency, supporters, asked_at, release_by, marked_at, marked_by, settled_at,
           source, actor, job_id)
        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, true, 0, 'EUR', $12,
-          now() - make_interval(mins => $13), now() + interval '60 minutes', $14, $15, $16, $17, $18, $19)`,
+          now() - make_interval(secs => $13),
+          case when $16::timestamptz is null then now() - make_interval(secs => $13)
+            + make_interval(mins =>
+                (select release_minutes from restro.song_settings where venue_id = $3)) end,
+          $14, $15, $16, $17, $18, $19)`,
       [
         id,
         tenantId,
@@ -150,7 +158,7 @@ async function write(tenantId: string, venueId: string, night: string, scene: st
         input.greetingText ?? null,
         input.status,
         input.supporters ?? 1,
-        minutes,
+        askedSecondsAgo,
         played ? new Date(Date.now() - 3_600_000) : null,
         played ? 'user:e2e' : null,
         played ? new Date(Date.now() - 3_600_000) : null,
