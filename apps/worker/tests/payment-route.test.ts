@@ -1403,6 +1403,36 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       await endsPaidOnce(id, moved)
     })
 
+    it('answered "already captured" with no reading, then refused: read back first, not refused', async () => {
+      const moved = engine.movedMinor(own())
+      const id = await held(1)
+      // The money is taken under a key this capture does not carry.
+      const taken = watching({
+        before: (paymentRef) => {
+          engine.capture({
+            accountRef: own(),
+            paymentRef: providerRef(paymentRef),
+            amountMinor: 2_200,
+            idempotencyKey: `earlier-${id}`,
+          })
+          engine.failReads()
+        },
+      })
+      await drive(id, 1, taken.overrides)
+      expect(await captureSteps(id)).toEqual([
+        'capture:attempting',
+        'capture:refused:already_captured',
+      ])
+      const { overrides, asked } = watching({ at: closedOff() })
+      await drive(id, 1, overrides)
+      expect(asked.slice(0, 2)).toEqual(['capture', 'readPayment'])
+      expect((await captureSteps(id)).at(-1)).toBe('capture:refused:access_lost')
+      await notCalledRefused(id)
+      engine.clearFaults()
+      await drive(id)
+      await endsPaidOnce(id, moved)
+    })
+
     it('the reading after the refusal says still held: the refusal stands', async () => {
       const moved = engine.movedMinor(own())
       const id = await unanswered('timeout_before')
