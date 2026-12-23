@@ -31,6 +31,7 @@ import { type Venue, withTenant } from '@restro/db'
 import { getLocale } from 'next-intl/server'
 import { Suspense } from 'react'
 import { readNameFallbackNodeIds } from '@/connectors/sync-reads'
+import { fillHrefOf } from '@/fill/entry'
 import { isAdminLocale, toDataLocale } from '@/i18n/locales'
 import { composerMenusOf } from '@/server/composer/menu'
 import { readItemPayFirstDefault } from '@/server/composer/pay-first'
@@ -156,6 +157,7 @@ async function StructureSubtab({ tenantId, role, venue, menu: requested }: Compo
         venueName={venue.name}
         menus={menus.map(menuChoice)}
         currentId={menuId}
+        fillHref={fillHrefOf(role, venue.id, menuId, Object.keys(view.items).length)}
       />
       <Composer
         // Another menu is another document: nothing of the last one's screen state carries over.
