@@ -1,0 +1,358 @@
+// What somebody holds and may do, as closed types (the permissions plan, §3): they answer
+// questions and never show a set of names, so part of a menu, a limit or a region can come later
+// without touching every caller.
+//
+// - `Held` is what a person's roles contain, uncut. Power over other people always compares it.
+// - `Access` is what they may do right now: `Held`, cut by the venue's modules and by how they
+//   signed in (a shared tablet adds its own short list). Everything else asks it.
+// - `Can<'key'>` is the proof a passed check returns, and nothing else does.
+//
+// The makers are for `core/service/access` only, which reads the roles they are made from
+// (dependency-cruiser: `access-makers-only-from-access`); `index.ts` exports none of them, and the
+// three classes as types alone. Nothing here reads anything: no I/O.
+
+import type { VenueModules } from '../modules'
+import { type SignInLevel, signInReaches } from './entry'
+import {
+  isPermissionKey,
+  type OrgKey,
+  PERMISSION_KEYS,
+  PERMISSION_LIST,
+  type PermissionKey,
+} from './list'
+import {
+  type PersonWayIn,
+  TABLET_PERMISSIONS,
+  TELEGRAM_PERMISSIONS,
+  WAYS_IN,
+  type WayInRow,
+} from './ways-in'
+
+/**
+ * Where a question is asked: a venue, or null for the whole organisation. A permission of the
+ * whole organisation asked at a venue, or the other way round, does not compile.
+ */
+export type Where<K extends PermissionKey> = K extends OrgKey
+  ? { readonly venueId: null }
+  : { readonly venueId: string }
+
+/** One thing an action needs. An action that needs several has a list of these. */
+export type Need = {
+  [K in PermissionKey]: { readonly key: K } & Where<K>
+}[PermissionKey]
+
+/** Who acts: what every row a checked write leaves behind carries. */
+export type Who =
+  /** `staffMemberId` is null for an owner or admin with no entry in the team, and on a bare tablet. */
+  | {
+      readonly kind: 'person'
+      readonly staffMemberId: string | null
+      readonly userId: string | null
+    }
+  /** A person of Restro's own team. */
+  | { readonly kind: 'restro'; readonly userId: string }
+  /** One of Restro's own jobs, with the reason it may write: there is no person to ask. */
+  | { readonly kind: 'system'; readonly reason: SystemReason }
+
+/** Why the system writes. Closed: a new reason is a line here. */
+export type SystemReason = 'sync' | 'purge'
+
+/** One role a person has, and where. */
+export type HeldRole =
+  /** Always for the whole organisation, and always everything a club can hold. */
+  | { readonly kind: 'owner'; readonly venueId: null }
+  | { readonly kind: 'admin'; readonly venueId: null; readonly keys: readonly string[] }
+  | {
+      /** Null for a role the club made. */
+      readonly kind: 'venue_owner' | 'manager' | 'staff' | null
+      /** Null when it is held for the whole organisation. */
+      readonly venueId: string | null
+      /** As stored: a key the list doesn't know, a retired one or one of Restro's grants nothing. */
+      readonly keys: readonly string[]
+    }
+
+/** Only this file has it, so a class reached through one of its objects still can't make another. */
+const MAKER = Symbol('access')
+
+function onlyFromHere(token: symbol): void {
+  if (token !== MAKER) throw new Error('access: only a passed check makes this')
+}
+
+type Keys = ReadonlySet<PermissionKey>
+
+const NOTHING: Keys = new Set()
+
+function clubKeys(): Keys {
+  return new Set(PERMISSION_KEYS.filter((key) => PERMISSION_LIST[key].place !== 'restro'))
+}
+
+function subset(part: Keys, ...wholes: Keys[]): boolean {
+  for (const key of part) if (!wholes.some((whole) => whole.has(key))) return false
+  return true
+}
+
+/** What a person's roles contain, before modules and sign-in. */
+export class Held {
+  readonly #tenantId: string
+  readonly #everywhere: Keys
+  /** Every venue of the organisation, with what is held only there. */
+  readonly #at: ReadonlyMap<string, Keys>
+
+  constructor(
+    token: symbol,
+    tenantId: string,
+    everywhere: Keys,
+    venues: ReadonlyMap<string, Keys>,
+  ) {
+    onlyFromHere(token)
+    this.#tenantId = tenantId
+    this.#everywhere = everywhere
+    this.#at = venues
+    Object.freeze(this)
+  }
+
+  /** True when a role of theirs has it at that place. A venue of another organisation: no. */
+  holds<K extends PermissionKey>(key: K, where: Where<K>): boolean {
+    if (!isPermissionKey(key)) return false
+    if (PERMISSION_LIST[key].place === 'org') {
+      return where.venueId === null && this.#everywhere.has(key)
+    }
+    if (where.venueId === null) return false
+    const here = this.#at.get(where.venueId)
+    return here !== undefined && (this.#everywhere.has(key) || here.has(key))
+  }
+
+  /**
+   * True when they hold everything `other` does, at every place. What `other` holds for the whole
+   * organisation has to be held for the whole organisation: at each venue there is today is not
+   * enough, or the next venue opened would break it.
+   */
+  covers(other: Held): boolean {
+    if (other.#tenantId !== this.#tenantId) return false
+    if (!subset(other.#everywhere, this.#everywhere)) return false
+    for (const [venueId, keys] of other.#at) {
+      if (!subset(keys, this.#everywhere, this.#at.get(venueId) ?? NOTHING)) return false
+    }
+    return true
+  }
+}
+
+export interface HeldInput {
+  readonly tenantId: string
+  /** Every venue of the organisation. A role at a venue that isn't here counts for nothing. */
+  readonly venueIds: readonly string[]
+  readonly roles: readonly HeldRole[]
+}
+
+export function makeHeld({ tenantId, venueIds, roles }: HeldInput): Held {
+  const everywhere = new Set<PermissionKey>()
+  const at = new Map(venueIds.map((venueId) => [venueId, new Set<PermissionKey>()]))
+  for (const role of roles) {
+    if (role.kind === 'owner') {
+      // Read from the database, so the type alone is no proof of the place.
+      if (role.venueId === null) for (const key of clubKeys()) everywhere.add(key)
+      continue
+    }
+    for (const key of role.keys) {
+      if (!isPermissionKey(key)) continue
+      const { place } = PERMISSION_LIST[key]
+      if (place === 'restro') continue
+      if (role.venueId === null) everywhere.add(key)
+      else if (place === 'venue') at.get(role.venueId)?.add(key)
+    }
+  }
+  return new Held(MAKER, tenantId, everywhere, at)
+}
+
+/** Restro's team at one organisation: everything, its own permissions included. */
+export function makeRestroHeld(input: Omit<HeldInput, 'roles'>): Held {
+  const at = new Map(input.venueIds.map((venueId) => [venueId, NOTHING]))
+  return new Held(MAKER, input.tenantId, new Set(PERMISSION_KEYS), at)
+}
+
+/** The proof that a check for this permission passed, at this place, for this person. */
+export class Can<K extends PermissionKey> {
+  readonly #passed = true
+  readonly key: K
+  readonly tenantId: string
+  /** Null for a permission of the whole organisation. */
+  readonly venueId: string | null
+  readonly who: Who
+
+  constructor(token: symbol, key: K, tenantId: string, venueId: string | null, who: Who) {
+    onlyFromHere(token)
+    this.key = key
+    this.tenantId = tenantId
+    this.venueId = venueId
+    this.who = who
+    Object.freeze(this)
+  }
+
+  static isProof(value: unknown): value is Can<PermissionKey> {
+    return typeof value === 'object' && value !== null && #passed in value && value.#passed
+  }
+}
+
+/**
+ * True when `can` really came from a passed check for `key` in this organisation at this place.
+ * The compiler already asks for the right proof; a writer asks this too, with the venue of the row
+ * it loaded, because a proof for one venue says nothing about another.
+ */
+export function proves<K extends PermissionKey>(
+  can: unknown,
+  key: K,
+  where: Where<K> & { readonly tenantId: string },
+): can is Can<K> {
+  return (
+    Can.isProof(can) &&
+    can.key === key &&
+    can.tenantId === where.tenantId &&
+    can.venueId === where.venueId
+  )
+}
+
+/** What somebody may do right now. */
+export class Access {
+  readonly #tenantId: string
+  readonly #venues: ReadonlyMap<string, VenueModules>
+  readonly #allows: (key: PermissionKey, venueId: string | null) => boolean
+  readonly #who: Who | null
+
+  constructor(
+    token: symbol,
+    tenantId: string,
+    venues: ReadonlyMap<string, VenueModules>,
+    who: Who | null,
+    allows: (key: PermissionKey, venueId: string | null) => boolean,
+  ) {
+    onlyFromHere(token)
+    this.#tenantId = tenantId
+    this.#venues = venues
+    this.#who = who
+    this.#allows = allows
+    Object.freeze(this)
+  }
+
+  /** True when they may do it there, now. */
+  holds<K extends PermissionKey>(key: K, where: Where<K>): boolean {
+    return this.#may(key, where.venueId)
+  }
+
+  /** True when they may do every one of them. Nothing asked is not a yes. */
+  holdsAll(needs: readonly Need[]): boolean {
+    return needs.length > 0 && needs.every((need) => this.#may(need.key, need.venueId))
+  }
+
+  /** True when they may do everything `other` may, at every place. */
+  covers(other: Access): boolean {
+    if (other.#tenantId !== this.#tenantId) return false
+    const places = [null, ...other.#venues.keys()]
+    return places.every((venueId) =>
+      PERMISSION_KEYS.every((key) => !other.#may(key, venueId) || this.#may(key, venueId)),
+    )
+  }
+
+  /** The proof that they may, or null. */
+  check<K extends PermissionKey>(key: K, where: Where<K>): Can<K> | null {
+    if (this.#who === null || !this.#may(key, where.venueId)) return null
+    return new Can(MAKER, key, this.#tenantId, where.venueId, this.#who)
+  }
+
+  #may(key: PermissionKey, venueId: string | null): boolean {
+    if (!isPermissionKey(key)) return false
+    const { place, module } = PERMISSION_LIST[key]
+    if ((place === 'org') !== (venueId === null)) return false
+    if (venueId !== null) {
+      const modules = this.#venues.get(venueId)
+      if (modules === undefined || (module !== null && !modules[module])) return false
+    }
+    return this.#allows(key, venueId)
+  }
+}
+
+export interface AccessVenue {
+  readonly venueId: string
+  /** Which modules it has on. */
+  readonly modules: VenueModules
+}
+
+interface AccessPlace {
+  readonly tenantId: string
+  /** Every venue of the organisation. */
+  readonly venues: readonly AccessVenue[]
+}
+
+export interface AccessInput extends AccessPlace {
+  readonly roles: readonly HeldRole[]
+  readonly wayIn: PersonWayIn
+  readonly who: Extract<Who, { kind: 'person' }>
+}
+
+function modulesByVenue(venues: readonly AccessVenue[]): ReadonlyMap<string, VenueModules> {
+  return new Map(venues.map(({ venueId, modules }) => [venueId, modules]))
+}
+
+function reaches(given: SignInLevel, key: PermissionKey): boolean {
+  return signInReaches(given, PERMISSION_LIST[key].signIn)
+}
+
+/** What a person of the club may do, by their roles and how they reached us. */
+export function makeAccess(input: AccessInput): Access {
+  const { tenantId, venues, wayIn } = input
+  const venueIds = venues.map(({ venueId }) => venueId)
+  // A PIN never carries the Owner or Admin role, only the person's other roles.
+  const roles =
+    wayIn.way === 'tablet_pin'
+      ? input.roles.filter(({ kind }) => kind !== 'owner' && kind !== 'admin')
+      : input.roles
+  const held = makeHeld({ tenantId, venueIds, roles })
+  const holds = (key: PermissionKey, venueId: string | null) =>
+    held.holds(key, { venueId } as Where<PermissionKey>)
+  const onTablet: Keys = new Set(TABLET_PERMISSIONS)
+  const byTelegram: Keys = new Set(TELEGRAM_PERMISSIONS)
+
+  const { signIn, reach }: Partial<WayInRow> = WAYS_IN[wayIn.way] ?? {}
+  const level = wayIn.way === 'session' && wayIn.fresh ? 'fresh' : signIn
+  /** Their roles hold it, and how they signed in is strong enough for it. */
+  const byRole = (key: PermissionKey, venueId: string | null) =>
+    holds(key, venueId) &&
+    (level === 'not_asked' || (level !== undefined && level !== null && reaches(level, key)))
+  const byTablet = (key: PermissionKey) => onTablet.has(key) && reaches('tap', key)
+  // A tablet belongs to one venue and answers only there.
+  const atTablet = (venueId: string | null) => 'venueId' in wayIn && venueId === wayIn.venueId
+
+  const allows = (key: PermissionKey, venueId: string | null): boolean => {
+    switch (reach) {
+      case 'roles':
+        return byRole(key, venueId)
+      case 'tablet_list':
+        return atTablet(venueId) && byTablet(key)
+      case 'roles_and_tablet_list':
+        return atTablet(venueId) && (byTablet(key) || byRole(key, venueId))
+      case 'alert_answer':
+        return byTelegram.has(key) && byRole(key, venueId)
+      default:
+        // A way in that no person of the club has, or that is not on the list: refused.
+        return false
+    }
+  }
+  return new Access(MAKER, tenantId, modulesByVenue(venues), input.who, allows)
+}
+
+export interface RestroAccessInput extends AccessPlace {
+  /** Confirmed in the last 15 minutes. */
+  readonly fresh: boolean
+  readonly userId: string
+}
+
+/** What Restro's team may do at one organisation: everything its modules allow. */
+export function makeRestroAccess({ tenantId, venues, fresh, userId }: RestroAccessInput): Access {
+  return new Access(MAKER, tenantId, modulesByVenue(venues), { kind: 'restro', userId }, (key) =>
+    reaches(fresh ? 'fresh' : 'own', key),
+  )
+}
+
+/** A guest, the system or a POS integration: nothing. */
+export function makeNoAccess(tenantId: string): Access {
+  return new Access(MAKER, tenantId, new Map(), null, () => false)
+}
