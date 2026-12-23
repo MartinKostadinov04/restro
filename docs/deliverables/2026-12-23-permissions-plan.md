@@ -131,7 +131,7 @@ One function holds these rules for every people and role command, always on `Hel
 | A venue's own roles | Kept, moved to the organisation, used where they are used today |
 | "Owner" of the whole organisation | The Owner role |
 | "Owner" given at one venue | A role of its own, "Owner" with the venue's name, with exactly what it opens today; fixed until step 8, then editable by an owner |
-| Organisation "admin" | An ordinary role "Admin" for every venue, with exactly what it opens today: so without modules, tablets, deleting a venue and renaming the organisation |
+| Organisation "admin" | An ordinary role "Admin" for every venue, with exactly what it opens today: so without modules, adding a tablet, deleting a venue and renaming the organisation |
 | One role for a person at a venue | Several, which add up |
 | "Restro ships this role" marker (`known_permissions`) | Replaced by `edited_at`, `catalogue_seen` and the list's version |
 | The central check (`applyService`) | Kept and extended |
@@ -299,7 +299,7 @@ Fable tested twelve likely wishes against the plan. None needs a rebuild, as lon
 |---|---|---|---|---|
 | **Tables and orders** | | Маси и поръчки | | |
 | `tonight.see` | See tonight’s tables | Вижда масите тази вечер | tap | any permission, except a DJ-only role |
-| `tonight.bill_see` | See a table’s bill | Вижда сметката на маса | tap | `tables.open_close` |
+| `tonight.bill_see` | See a table’s bill | Вижда сметката на маса | tap | any permission, except a DJ-only role |
 | `tonight.orders_see` | See sent orders | Вижда изпратените поръчки | tap | any permission, except a DJ-only role |
 | `tonight.table_open` | Open and close a table | Отваря и затваря маса | tap | `tables.open_close` |
 | `tonight.table_all` | Open and close all tables | Отваря и затваря всички маси | PIN | `tables.open_close` |
@@ -410,7 +410,7 @@ Fable tested twelve likely wishes against the plan. None needs a rebuild, as lon
 | **Tablets** | | Таблети | | |
 | `devices.see` | See the tablets | Вижда таблетите | own | `settings.roles` |
 | `devices.add` | Add a tablet | Добавя таблет | fresh | owner only |
-| `devices.remove` | Remove a tablet | Маха таблет | fresh | owner only |
+| `devices.remove` | Remove a tablet | Маха таблет | fresh | `settings.roles` |
 
 ### Venue settings (Настройки на заведението) · per venue
 
