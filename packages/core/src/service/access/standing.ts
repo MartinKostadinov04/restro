@@ -26,6 +26,7 @@ import {
 } from '../../access'
 import {
   type AccessVenue,
+  type Held,
   type HeldRole,
   makeAccess,
   makeHeld,
@@ -123,11 +124,12 @@ function whyNot(
   {
     access,
     level,
-    holds,
+    held,
   }: {
-    access: Access
-    level: Level
-    holds: (key: PermissionKey, where: Where<PermissionKey>) => boolean
+    readonly access: Access
+    readonly level: Level
+    /** What their roles contain, or null where nobody is named and there is no role to look at. */
+    readonly held: Held | null
   },
   places: readonly AccessVenue[],
   key: PermissionKey,
@@ -135,18 +137,21 @@ function whyNot(
 ): WhyNot[] {
   if (access.holds(key, where)) return []
   const { module, signIn, place } = PERMISSION_LIST[key]
+  const reasons: WhyNot[] = []
+  let inRoles = held?.holds(key, where) ?? false
   if (place !== 'org') {
     const venue = places.find(({ venueId }) => venueId === where.venueId)
-    if (venue === undefined) return ['venue_missing']
-    if (module !== null && !venue.modules[module]) return ['module_off']
+    if (venue === undefined) {
+      reasons.push('venue_missing')
+      // No role is held at a venue that isn't there: only what is held for all of them counts.
+      inRoles = held?.holdsEverywhere(key) ?? false
+    } else if (module !== null && !venue.modules[module]) reasons.push('module_off')
   }
-  const reasons: WhyNot[] = []
   if (level !== null && !signInReaches(level, signIn)) {
     if (level === 'own') reasons.push('sign_in_again')
     else reasons.push(signIn === 'pin' ? 'pin_required' : 'own_sign_in_required')
   }
-  // On a tablet with nobody named there is no role to look at.
-  if (reasons.length === 0 || (level !== 'tap' && !holds(key, where))) reasons.push('not_allowed')
+  if (reasons.length === 0 || (held !== null && !inRoles)) reasons.push('not_allowed')
   return reasons
 }
 
@@ -162,12 +167,16 @@ export async function standingIn(tx: ReadOnly, input: StandingInput): Promise<St
   const venueIds = places.map(({ venueId }) => venueId)
   const fresh = isFreshSignIn(input.signedInAt, input.now ?? new Date())
 
-  const answer = (access: Access, level: Level, holds: Parameters<typeof whyNot>[0]['holds']) => ({
+  const answer = (access: Access, level: Level, held: Held | null) => ({
     access,
     whyNot: <K extends PermissionKey>(key: K, where: Where<K>) =>
-      whyNot({ access, level, holds }, places, key, where),
+      whyNot({ access, level, held }, places, key, where),
   })
-  const nothing = answer(makeNoAccess(tenantId), null, () => false)
+  const nothing = answer(
+    makeNoAccess(tenantId),
+    null,
+    makeHeld({ tenantId, venueIds: [], roles: [] }),
+  )
 
   switch (actor.kind) {
     case 'guest':
@@ -178,7 +187,7 @@ export async function standingIn(tx: ReadOnly, input: StandingInput): Promise<St
       if (!(await operatorMayAct(tx, tenantId, actor))) return nothing
       const access = makeRestroAccess({ tenantId, venues: places, fresh, userId: actor.userId })
       const held = makeRestroHeld({ tenantId, venueIds })
-      return answer(access, fresh ? 'fresh' : 'own', (key, where) => held.holds(key, where))
+      return answer(access, fresh ? 'fresh' : 'own', held)
     }
     case 'staff': {
       const tabletAt = await sharedDeviceVenueOf(tx, tenantId, actor.sessionId)
@@ -197,7 +206,7 @@ export async function standingIn(tx: ReadOnly, input: StandingInput): Promise<St
         who: { kind: 'person', staffMemberId: member.id, userId: member.userId },
       })
       const held = makeHeld({ tenantId, venueIds, roles })
-      return answer(access, 'pin', (key, where) => held.holds(key, where))
+      return answer(access, 'pin', held)
     }
     case 'user': {
       const { userId } = actor
@@ -215,7 +224,7 @@ export async function standingIn(tx: ReadOnly, input: StandingInput): Promise<St
           wayIn: { way: 'tablet', venueId: tabletAt },
           who: { kind: 'person', staffMemberId: null, userId },
         })
-        return answer(access, 'tap', () => false)
+        return answer(access, 'tap', null)
       }
       const [member] = await tx
         .select({ id: staffMembers.id })
@@ -240,7 +249,7 @@ export async function standingIn(tx: ReadOnly, input: StandingInput): Promise<St
         who: { kind: 'person', staffMemberId: member?.id ?? null, userId },
       })
       const held = makeHeld({ tenantId, venueIds, roles })
-      return answer(access, fresh ? 'fresh' : 'own', (key, where) => held.holds(key, where))
+      return answer(access, fresh ? 'fresh' : 'own', held)
     }
   }
 }

@@ -14,6 +14,7 @@ import {
   type Where,
 } from '../../access'
 import { hasDatabase } from '../../apply/test-database'
+import { newId } from '../../ids'
 import { openServiceWorld, type ServiceWorld } from '../../testing/service-world'
 import type { ServiceActor } from '../context'
 import { DEFAULT_ROLE_PERMISSIONS, type Permission } from '../permissions'
@@ -169,6 +170,25 @@ describe.skipIf(!hasDatabase)('what somebody may do (as the restro_app role)', (
     const ended = await world.addUser()
     await world.addOperator(ended, true)
     expect(held(await standing({ ...operator(), userId: ended } as ServiceActor))).toEqual([])
+  })
+
+  it('says no right of theirs opens it too, where the venue is missing or its module is off', async () => {
+    const nowhere = { venueId: newId('vn') }
+    const owner = user(await world.addUser('owner'))
+    const member = await world.addUser('member')
+    await world.addStaff(['night.view_full', 'log.view'], member)
+    expect((await standing(owner)).whyNot('venue.features', nowhere)).toEqual(['venue_missing'])
+    const staff = await standing(user(member))
+    expect(staff.whyNot('venue.features', nowhere)).toEqual(['venue_missing', 'not_allowed'])
+    // Held at one venue is not held at one that is not there.
+    expect(staff.whyNot('records.log', nowhere)).toEqual(['venue_missing', 'not_allowed'])
+    await setModules(world, { ordering: true, reservations: true, song_requests: false })
+    const off = await standing(user(member))
+    await setModules(world, { ordering: true, reservations: true, song_requests: true })
+    expect(off.whyNot('songs.play', { venueId: world.venueId })).toEqual([
+      'module_off',
+      'not_allowed',
+    ])
   })
 
   it('refuses what belongs to a module that is off, and a deleted venue', async () => {
