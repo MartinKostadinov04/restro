@@ -36,8 +36,11 @@ export function queueSongSettingsFile(scope: SongQueueFileScope): ServiceOptions
 
 /**
  * The venue's song queue file, owed with a switch of song requests and queued in the switch's own
- * transaction: the module is never off while the names stay in the file with no job to take them
- * out. Undefined when the submitted modules leave song requests alone.
+ * transaction: where the job cannot be queued, the switch is not made either. Where a job of the
+ * venue already waits, it stands for this one and no second is saved. Should that job start and
+ * read the venue just before the switch commits, the file is right again only with its next write:
+ * at the latest the night's sweep, which runs with the module off too. Undefined when the submitted
+ * modules leave song requests alone.
  */
 export function songQueueFileOwed(
   scope: SongQueueFileScope,

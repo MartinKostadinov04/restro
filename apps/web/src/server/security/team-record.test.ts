@@ -173,7 +173,11 @@ const REFUSED_COMMANDS = [
   'undoArrivalAction',
 ]
 
-/** Changes the seeded organisation refuses or already has: made for real at the end of this file. */
+/**
+ * Changes the seeded organisation refuses or already has: made for real at the end of this file.
+ * All but `switchModuleAction (on)`: that row is Ordering, which is on already, so its save writes
+ * nothing. The switches made for real there are of reservations and song requests.
+ */
 const MADE_BELOW = [
   'saveDesignAction',
   'deleteMenuAction',
