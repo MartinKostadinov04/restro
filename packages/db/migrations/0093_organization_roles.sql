@@ -3,6 +3,10 @@
 -- Every pending migration runs in one transaction, so a lock is held from its statement to the end:
 -- the tables written all the time come last, in the order the app mostly writes them, the Log last
 -- of all. Each takes its strongest lock first, so none is upgraded halfway (a deadlock).
+-- Whatever asks for a table after this does waits behind it, so it waits for a lock 2 seconds at
+-- most, as long as a service write waits before it answers "busy". Then the whole transaction
+-- fails with nothing changed, and it can be run again.
+SET LOCAL lock_timeout = '2s';--> statement-breakpoint
 CREATE TABLE "restro"."roles" (
 	"id" text PRIMARY KEY NOT NULL,
 	"tenant_id" text NOT NULL,
@@ -77,4 +81,6 @@ ALTER TABLE "restro"."log_entries"
 	ALTER COLUMN "venue_id" DROP NOT NULL,
 	ALTER COLUMN "service_date" DROP NOT NULL,
 	ADD CONSTRAINT "log_entries_organization" CHECK (("restro"."log_entries"."venue_id" is null) = ("restro"."log_entries"."service_date" is null) and ("restro"."log_entries"."venue_id" is not null or "restro"."log_entries"."retention" = 'record'));--> statement-breakpoint
-CREATE INDEX "log_entries_organization_at_idx" ON "restro"."log_entries" USING btree ("tenant_id","at" DESC NULLS LAST) WHERE "restro"."log_entries"."venue_id" is null;
+CREATE INDEX "log_entries_organization_at_idx" ON "restro"."log_entries" USING btree ("tenant_id","at" DESC NULLS LAST) WHERE "restro"."log_entries"."venue_id" is null;--> statement-breakpoint
+-- For this migration only: the next one in the same transaction waits as it did before.
+SET LOCAL lock_timeout TO DEFAULT;

@@ -1,7 +1,8 @@
 // The migration that adds the organisation's roles (0093, D212), on a scratch database of its own:
 // migrated to the one before, given the rows the changed tables hold today, then migrated through
 // it. Every row must stay as it was, the new columns empty, and nothing is filled in: that is the
-// conversion's (issue 1271). Skipped without a database.
+// conversion's (issue 1271). Before that it is tried once while somebody writes the Log, and must
+// give up and change nothing. Skipped without a database.
 import { randomUUID } from 'node:crypto'
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -38,6 +39,12 @@ function migrationsFolder(through: boolean): string {
   return folder
 }
 
+/** The database's own code for a failure; Drizzle wraps the error it came in. */
+function postgresCodeOf(error: unknown): unknown {
+  const { code, cause } = error as { code?: unknown; cause?: unknown }
+  return code ?? (cause === undefined ? error : postgresCodeOf(cause))
+}
+
 describe.skipIf(!hasDatabase)("the migration of the organisation's roles (0093)", () => {
   const database = `restro_rol_${randomUUID().replaceAll('-', '').slice(0, 12)}`
   const before = migrationsFolder(false)
@@ -46,6 +53,8 @@ describe.skipIf(!hasDatabase)("the migration of the organisation's roles (0093)"
   let client: pg.Client
   let was: Record<string, unknown>
   let files: Record<string, unknown>
+  /** What the first try answered, how long it waited, and whether it left a table behind. */
+  let tried: { code: unknown; waited: number; roles: unknown }
 
   const migrateTo = (folder: string) =>
     migrate(drizzle({ client }), {
@@ -105,6 +114,18 @@ describe.skipIf(!hasDatabase)("the migration of the organisation's roles (0093)"
     `)
     was = await rowsNow()
     files = await filesNow()
+    const writer = new pg.Client({ connectionString: url.toString() })
+    await writer.connect()
+    try {
+      await writer.query('begin')
+      await writer.query('lock table restro.log_entries in row exclusive mode')
+      const from = Date.now()
+      const code = await migrateTo(through).then(() => null, postgresCodeOf)
+      const { rows } = await client.query(`select to_regclass('restro.roles') as roles`)
+      tried = { code, waited: Date.now() - from, roles: rows[0]?.roles }
+    } finally {
+      await writer.end()
+    }
     await migrateTo(through)
   }, 120_000)
 
@@ -117,6 +138,12 @@ describe.skipIf(!hasDatabase)("the migration of the organisation's roles (0093)"
     rmSync(before, { recursive: true, force: true })
     rmSync(through, { recursive: true, force: true })
   }, 60_000)
+
+  it('gives up after a short wait when the Log is in use, and changes nothing', () => {
+    expect(tried).toMatchObject({ code: '55P03', roles: null })
+    expect(tried.waited).toBeGreaterThanOrEqual(1_900)
+    expect(tried.waited).toBeLessThan(30_000)
+  })
 
   it('keeps every row as it was and rewrites no table', async () => {
     expect(await rowsNow()).toEqual(was)
