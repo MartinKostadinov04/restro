@@ -237,6 +237,16 @@ async function recordTaken(kit: SongHoldKit, paymentId: string, capturedMinor: n
 async function hold(kit: SongHoldKit, { payment, support }: NamedRead): Promise<void> {
   const letGo = (reason: SongMoneyReason) =>
     kit.apply({ type: 'songs.release_hold', paymentId: payment.id, reason })
+  // Read before the account and the amount are: whatever they say now, a hold an earlier call may
+  // have made is not written released before the provider was asked for it (#1261).
+  const earlier = await kit.latestStep('createHold')
+  if (earlier !== null) {
+    // A refusal ends as it did; any other earlier call may have made a hold, so it is marked
+    // `cancelling` and the release finds it and lets it go.
+    if (earlier.outcome === 'refused') await letGo(holdRefusalReason(earlier.answer))
+    else await kit.apply({ type: 'songs.hold_unknown', paymentId: payment.id })
+    return
+  }
   const account = await kit.account()
   if (
     account === null ||
@@ -251,14 +261,6 @@ async function hold(kit: SongHoldKit, { payment, support }: NamedRead): Promise<
   const amountMinor = payment.amountMinor
   if (amountMinor === null || amountMinor <= 0) {
     await letGo('hold_refused')
-    return
-  }
-  const earlier = await kit.latestStep('createHold')
-  if (earlier !== null) {
-    // A refusal ends as it did; any other earlier call may have made a hold, so it is marked
-    // `cancelling` and the release finds it and lets it go.
-    if (earlier.outcome === 'refused') await letGo(holdRefusalReason(earlier.answer))
-    else await kit.apply({ type: 'songs.hold_unknown', paymentId: payment.id })
     return
   }
   const provider = kit.provider(payment.providerKind)
@@ -428,12 +430,20 @@ async function release(kit: SongHoldKit, found: Read): Promise<void> {
     return true
   }
   const account = await kit.account()
-  if (account === null || account.accountRef === null) {
+  // Another provider's account counts as none (#1261): asked there, the payment's own provider would
+  // find nothing, and that answer would be written down as a release.
+  if (
+    account === null ||
+    account.accountRef === null ||
+    account.providerKind !== payment.providerKind
+  ) {
     if (payment.providerPaymentRef === null && (await kit.latestStep('createHold')) === null) {
       await settle()
       return
     }
-    throw kit.retry("the venue's account is gone while a song request's hold may stand")
+    throw kit.retry(
+      "the venue's account at this payment's provider is gone while a song request's hold may stand",
+    )
   }
   const provider = kit.provider(payment.providerKind)
   const accountRef = providerRef(account.accountRef)

@@ -300,6 +300,39 @@ describe('a recovery phase that fails (#1050)', () => {
     expect(written).not.toContain('is taken')
   })
 
+  it('reports each organisation’s overdue song hold at its own venue, whatever fails elsewhere (#1261)', async () => {
+    const broken = newId('tn')
+    const [one, other] = [newId('tn'), newId('tn')]
+    const [oneVenue, otherVenue] = [newId('vn'), newId('vn')]
+    const [oneHold, otherHold] = [newId('py'), newId('py')]
+    world.organisations = [broken, one, other]
+    world.failing.add(`${broken}:song_payments`)
+    const overdue = {
+      kind: 'song_request',
+      state: 'held',
+      songStepDue: true,
+      songReconcileDue: false,
+      overdueMs: ELEVEN_MINUTES,
+    }
+    world.rows.set(`${one}:song_payments`, [payment(oneHold, oneVenue, overdue)])
+    world.rows.set(`${other}:song_payments`, [payment(otherHold, otherVenue, overdue)])
+    const { send, pass } = harness()
+
+    const summary = await pass()
+    expect(summary).toMatchObject({ failed: 1, stuck: 2, prepared: 2 })
+    expect(
+      world.applied.map((applied) => [
+        applied.context.tenantId,
+        applied.context.venueId,
+        applied.command,
+      ]),
+    ).toEqual([
+      [one, oneVenue, { type: 'songs.hold_stuck', paymentId: oneHold }],
+      [other, otherVenue, { type: 'songs.hold_stuck', paymentId: otherHold }],
+    ])
+    expect(send).toHaveBeenCalledTimes(2)
+  })
+
   it('counts the failures in a row of each organisation and phase apart, and a good pass starts them again', async () => {
     const broken = newId('tn')
     world.organisations = [broken]

@@ -61,7 +61,7 @@ import {
 import { and, desc, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm'
 
 import { newId } from '../../ids'
-import { PAYMENT_STUCK_KIND, SONG_HOLD_EMAIL_REFUSED_KIND } from '../alert-rules'
+import { PAYMENT_STUCK_KIND, PAYMENT_STUCK_MS, SONG_HOLD_EMAIL_REFUSED_KIND } from '../alert-rules'
 import type { ServiceTx } from '../definition'
 import { recordRetainUntil } from '../log'
 import { accepted, refused, type ServiceResult } from '../results'
@@ -808,17 +808,24 @@ export async function songHoldEmailRefused(
   return accepted(null, { details: { raised: true } })
 }
 
-/** Which hold was to be let go and still is not. */
+/** Which hold was to be let go and still is not, or was to be taken and still is not. */
 export interface SongHoldStuckRequest {
   readonly paymentId: string
 }
 
 /**
- * `songs.hold_stuck` (#1233): the recovery tried again to let this hold go and it has not moved past its
- * bound, as `prepayment.stuck` is for a booking's. A guest's money may be frozen for a song that is not
- * being played to them, so Restro's team is told, **once per payment**, a closed alert included; the
- * payment itself is not changed and the recovery goes on trying. Decided again here, under the locks: a hold let go
- * meanwhile, or one the DJ may still play, raises nothing.
+ * `songs.hold_stuck`: the recovery goes on trying and this hold has not moved past its bound, as
+ * `prepayment.stuck` is for a booking's. Restro's team is told which of the two it is:
+ *
+ * - `not_released` (#1233): it was to be let go, so a guest's money may be frozen for a song that is
+ *   not being played to them;
+ * - `not_taken` (#1261): the song was played and its money is due, and the hold still stands. Not
+ *   said where the team was already told that more was taken than was due (`captured_above_due`).
+ *
+ * **Once per payment for each**, a closed alert included, and neither hides the other. The payment
+ * itself is not changed, and an alert stays open until a person closes it, the money taken or let go
+ * since or not. Decided again here, under the locks: a hold that ended meanwhile, or one the DJ may
+ * still play, raises nothing.
  */
 export async function songHoldStuck(
   stx: ServiceTx,
@@ -827,19 +834,54 @@ export async function songHoldStuck(
   const locked = await lockSongPayment(stx, command.paymentId)
   if ('refusal' in locked) return refuse(locked.refusal)
   const { payment, request, support } = locked
+  const nothing = accepted(null, { details: { state: payment.state, changed: false } })
   const toBeLetGo =
     payment.state === 'cancelling' ||
     (payment.state === 'held' &&
       (support === null || songPaymentStep(request, support, await stx.dbNow()) === 'release'))
-  if (!toBeLetGo || (await alertsAbout(stx, payment.id, 'not_released')).length > 0) {
-    return accepted(null, { details: { state: payment.state, changed: false } })
+  const code = toBeLetGo ? 'not_released' : (await isTakeOverdue(stx, locked)) ? 'not_taken' : null
+  if (code === null || (await alertsAbout(stx, payment.id, code)).length > 0) return nothing
+  // More was taken than was due, and the team knows: "not taken" would send them the wrong way.
+  if (
+    code === 'not_taken' &&
+    (await alertsAbout(stx, payment.id, 'captured_above_due')).length > 0
+  ) {
+    return nothing
   }
-  await raiseStuck(stx, payment, request.id, 'not_released')
+  await raiseStuck(stx, payment, request.id, code)
   return accepted(null, { details: { state: payment.state, changed: true } })
 }
 
+/**
+ * Is this hold's money due, and still not taken `PAYMENT_STUCK_MS` after the worker could first ask
+ * for it (`SONG_TAKE_AFTER_MS` after the mark, or the payment's own last change where that is later)?
+ * The whole bound is measured again, on the database's clock with the night in hand: an undo and a
+ * new mark since the recovery read the row start it over.
+ */
+async function isTakeOverdue(
+  stx: ServiceTx,
+  {
+    payment,
+    request,
+    support,
+  }: {
+    readonly payment: typeof payments.$inferSelect
+    readonly request: SongRequest
+    readonly support: SongSupport | null
+  },
+): Promise<boolean> {
+  if (payment.state !== 'held' || support === null || request.markedAt === null) return false
+  const now = await clockNow(stx)
+  if (songPaymentStep(request, support, now) !== 'capture') return false
+  const dueAt = Math.max(
+    request.markedAt.getTime() + SONG_TAKE_AFTER_MS,
+    payment.updatedAt.getTime(),
+  )
+  return now.getTime() - dueAt >= PAYMENT_STUCK_MS
+}
+
 /** What is wrong with a song payment the team is told about, in the alert's `details`. */
-type StuckCode = 'capture_not_due' | 'captured_above_due' | 'not_released'
+type StuckCode = 'capture_not_due' | 'captured_above_due' | 'not_released' | 'not_taken'
 
 /**
  * The team's alerts that said this of this payment, open or done. **By the code**, because one payment
@@ -873,7 +915,7 @@ async function tellRestro(
   stx: ServiceTx,
   payment: typeof payments.$inferSelect,
   songRequestId: string,
-  code: Exclude<StuckCode, 'not_released'>,
+  code: Exclude<StuckCode, 'not_released' | 'not_taken'>,
 ): Promise<void> {
   if ((await alertsAbout(stx, payment.id, code)).some((row) => row.doneAt === null)) return
   await raiseStuck(stx, payment, songRequestId, code)

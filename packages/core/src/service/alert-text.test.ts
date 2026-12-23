@@ -529,6 +529,20 @@ describe("a booking's prepayment not taken or stuck (#657, #661)", () => {
     )
   })
 
+  // The code in the details is for Restro's team; no words are chosen by it (#1261).
+  it('words every code of a stuck song payment alike', () => {
+    const wordsOf = (code: string, locale: AlertLocale) =>
+      alertMessage(
+        { kind: 'payment_stuck', details: { songRequestId: 'sr_1', state: 'held', code } },
+        noTable(locale),
+        'new',
+      )
+    for (const locale of ['en', 'bg'] as const) {
+      expect(wordsOf('not_taken', locale).title).not.toBe('')
+      expect(wordsOf('not_taken', locale)).toEqual(wordsOf('not_released', locale))
+    }
+  })
+
   it('reads the Log’s own marker the same way, which keeps no details', () => {
     const logged = { kind: 'payment_stuck', details: { booking: true } }
     expect(alertMessage(logged, noTable('en'), 'new').title).toBe(

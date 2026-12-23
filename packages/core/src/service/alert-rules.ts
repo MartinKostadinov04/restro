@@ -91,10 +91,16 @@ export const PAYING_PAUSED_KIND = 'paying_paused'
 export const PAYING_UNSTABLE_KIND = 'paying_unstable'
 /**
  * A payment stayed `requested`, `priced` or `cancelling` past the recovery's bound although it was
- * tried again (#112), or a song request's hold that was to be let go still is not (#1233): Restro's
- * team looks. Audience `restro`, so its rule is the team's digest.
+ * tried again (#112), or a song request's hold that was to be let go still is not (#1233), or its
+ * money was due and still is not taken (#1261): Restro's team looks. Audience `restro`, so its rule
+ * is the team's digest.
  */
 export const PAYMENT_STUCK_KIND = 'payment_stuck'
+/**
+ * How long a payment may stay where it should not before that alert. The recovery reads it to find
+ * the payment, and `songs.hold_stuck` judges a song's money again by it, under its locks (#1261).
+ */
+export const PAYMENT_STUCK_MS = 10 * 60_000
 /**
  * The payment provider refused a song request's hold because of the email the guest left for the
  * provider's own confirmation of the payment (#915; D189 point 1a). Audience `restro`, one open per
