@@ -340,6 +340,29 @@ describe('POST /api/booking', () => {
 })
 
 describe('GET /api/booking/payment', () => {
+  it('answers with the terms of the prepayment, as core read them (#1283)', async () => {
+    const read = {
+      state: 'preparing',
+      terms: {
+        amount_minor: 5000,
+        currency: 'EUR',
+        wording: { en: 'The club holds a prepayment.' },
+        refund_wording: {},
+      },
+      form: null,
+    }
+    core.readBookingPrepayment.mockReset()
+    core.readBookingPrepayment.mockResolvedValue(read)
+    const response = await handleBookingPayment(
+      new Request(`http://localhost/api/booking/payment?organization=${ORG}&venue=${VENUE}`, {
+        headers: { 'X-Forwarded-For': '203.0.113.9', 'X-Restro-Payment': 'h'.repeat(22) },
+      }),
+      deps(),
+    )
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual(read)
+  })
+
   it('makes a network that asks about prepayments too often wait, before core is asked', async () => {
     core.readBookingPrepayment.mockReset()
     core.readBookingPrepayment.mockResolvedValue(null)

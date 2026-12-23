@@ -40,12 +40,14 @@ import {
   type BookingHostProps,
   type BookingNightReply,
   BookingNightReplySchema,
+  type BookingPaymentReply,
   BookingPaymentReplySchema,
   type BookingPrepaymentState,
   type BookingRefusal,
   BookingReplySchema,
   type BookingRequest,
   type BookingStage,
+  bookingPaymentTermsOf,
   bookingViewOf,
   buildViewModel,
   GuestCancelReplySchema,
@@ -179,6 +181,8 @@ function useBookingBinding(
   loaded: LoadedBooking | null,
   /** The venue's look for the card form (D130), from the snapshot's view. */
   cardLook: CardFormLook | null,
+  /** The language the page is drawn in, for the prepayment's amount and the club's words. */
+  locale: Locale,
   /** Bumped when a guest's link kept a new prepayment to follow (#583). */
   resume = 0,
 ): BookingBinding | undefined {
@@ -188,6 +192,8 @@ function useBookingBinding(
   // The request's prepayment (#582): the handle the answer gave, and how it stands.
   const [kept, setKept] = useState<KeptPrepayment | null>(null)
   const [prepayment, setPrepayment] = useState<BookingPrepaymentState | null>(null)
+  // What it asks for, as the server says it: the file was read once, maybe before the club set it.
+  const [terms, setTerms] = useState<BookingPaymentReply['terms']>(null)
   // The guest is back from the card form: the next ask is a POST, so the check runs at once.
   const returned = useRef(false)
   const [nudge, setNudge] = useState(0)
@@ -217,6 +223,7 @@ function useBookingBinding(
     if (found === null) return
     setKept(found)
     setPrepayment('preparing')
+    setTerms(null)
     setStage('paying')
     returned.current = back
   }, [venueId, resume])
@@ -250,6 +257,8 @@ function useBookingBinding(
         if (response.ok && parsed.success) {
           const { state } = parsed.data
           form.current = parsed.data.form
+          const next = parsed.data.terms
+          setTerms((now) => (JSON.stringify(now) === JSON.stringify(next) ? now : next))
           setPrepayment(state)
           if (state !== 'preparing' && state !== 'form') {
             setStage(kept.confirmed ? 'confirmed' : 'sent')
@@ -356,6 +365,7 @@ function useBookingBinding(
               keepPrepayment(tabStorage(), venueId, next)
               setKept(next)
               setPrepayment('preparing')
+              setTerms(null)
               setStage('paying')
               return
             }
@@ -375,8 +385,10 @@ function useBookingBinding(
     [organizationId, venueId, checkNight],
   )
 
+  const prepaymentTerms = useMemo(() => bookingPaymentTermsOf({ terms }, locale), [terms, locale])
+
   if (loaded === null) return undefined
-  return { stage, refusal, night, checkNight, send, prepayment, payForm }
+  return { stage, refusal, night, checkNight, send, prepayment, prepaymentTerms, payForm }
 }
 
 /**
@@ -683,7 +695,7 @@ export function BookingPage({
   const [resume, setResume] = useState(0)
   const [reread, setReread] = useState(0)
   const onPaying = useCallback(() => setResume((n) => n + 1), [])
-  const binding = useBookingBinding(loaded, cardLook, resume)
+  const binding = useBookingBinding(loaded, cardLook, view?.locale ?? locale, resume)
   const guestLink = useGuestLinkBinding(loaded, token, onPaying, reread)
   const linkPaying = token !== undefined && binding?.stage === 'paying'
   const wasPaying = useRef(false)

@@ -5,10 +5,12 @@ import {
   BOOKING_NIGHT_ANSWERS,
   BOOKING_REFUSALS,
   BookingNightReplySchema,
+  BookingPaymentReplySchema,
   BookingReplySchema,
   BookingRequestSchema,
   bookingNightLabel,
   bookingNightText,
+  bookingPaymentTermsOf,
   bookingPlanViewOf,
   bookingRefusalOf,
   bookingViewOf,
@@ -276,5 +278,27 @@ describe('the plans and Areas of the booking view (#580)', () => {
       box: { left: 4.55, top: 14.29, width: 22.73, height: 71.43 },
     })
     expect(plan.spots[1]).toMatchObject({ area: null, box: { left: 72.73 } })
+  })
+})
+
+describe("the payment answer's own terms (#1283)", () => {
+  const terms = {
+    amount_minor: 5000,
+    currency: 'EUR',
+    wording: { bg: 'Клубът задържа предплата.', en: 'The club holds a prepayment.' },
+    refund_wording: {},
+  }
+
+  it("shows this payment's amount and the club's words in the page's language", () => {
+    const reply = BookingPaymentReplySchema.parse({ state: 'form', terms, form: null })
+    const shown = bookingPaymentTermsOf(reply, 'en_US')
+    expect(shown?.amount).toContain('50')
+    expect(shown?.wording).toBe('The club holds a prepayment.')
+    expect(shown?.refundWording).toBeNull()
+  })
+
+  it('reads an answer without terms as none', () => {
+    const reply = BookingPaymentReplySchema.parse({ state: 'preparing', form: null })
+    expect(bookingPaymentTermsOf(reply, 'en_US')).toBeNull()
   })
 })

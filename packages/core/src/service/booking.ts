@@ -699,6 +699,11 @@ export type BookingPrepaymentStanding =
 /** The booking page's prepayment, by its handle: how it stands, and the card form's values. */
 export interface BookingPrepaymentRead {
   readonly state: BookingPrepaymentStanding
+  /** This payment's own amount, with the club's wording as it stands now; null for no amount. */
+  readonly terms: Pick<
+    NonNullable<BookingFile['prepayment']>,
+    'amount_minor' | 'currency' | 'wording' | 'refund_wording'
+  > | null
   readonly form: { readonly provider: string; readonly values: Record<string, string> } | null
 }
 
@@ -744,6 +749,8 @@ export async function readBookingPrepayment(
         formValues: payments.formValues,
         sessionEndsAt: payments.sessionEndsAt,
         reason: payments.reason,
+        amountMinor: payments.amountMinor,
+        currency: payments.currency,
       })
       .from(payments)
       .where(
@@ -753,10 +760,15 @@ export async function readBookingPrepayment(
           eq(payments.kind, 'prepayment'),
         ),
       )
-    return row === undefined ? null : { row, now: new Date() }
+    if (row === undefined) return null
+    const [settings] = await tx
+      .select({ online: reservationSettings.online })
+      .from(reservationSettings)
+      .where(eq(reservationSettings.venueId, input.venueId))
+    return { row, online: readOnlineSettings(settings?.online), now: new Date() }
   })
   if (found === null) return null
-  const { row, now } = found
+  const { row, online, now } = found
   const target = { tenantId: input.tenantId, venueId: input.venueId, paymentId: row.id }
   const overdue =
     row.state === 'awaiting_guest' &&
@@ -776,6 +788,15 @@ export async function readBookingPrepayment(
   const atForm = row.state === 'awaiting_guest' && Object.keys(values).length > 0
   return {
     state: standingOf(row, atForm),
+    terms:
+      row.amountMinor === null
+        ? null
+        : {
+            amount_minor: Number(row.amountMinor),
+            currency: row.currency,
+            wording: { ...online.prepaymentWording },
+            refund_wording: { ...online.refundWording },
+          },
     form: atForm ? { provider: row.providerKind, values } : null,
   }
 }

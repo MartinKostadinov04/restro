@@ -182,31 +182,36 @@ export function EditorialMarketBooking(props: EditorialMarketBookingProps) {
     if (parsed.success) binding.send(parsed.data)
   }
 
+  // What the request's prepayment asks for: the server's word on it, over the file's.
+  const prepayment = binding?.prepaymentTerms ?? booking.prepayment
+  // The club's words where the request form did not show them: the guest reads them before paying.
+  const unread =
+    prepayment?.wording === booking.prepayment?.wording &&
+    prepayment?.refundWording === booking.prepayment?.refundWording
+      ? null
+      : prepayment
+
   let body: ReactNode
   if (props.guestLink !== undefined) {
     // A guest's own link (#579): that one booking, whether or not the page takes requests now.
     body = <GuestLinkBody link={props.guestLink} locale={booking.locale} />
-  } else if (!booking.on) {
-    body = (
-      <section className="bk-answer" aria-labelledby={`${id}-off`}>
-        <h2 id={`${id}-off`}>{words.offTitle}</h2>
-        <p>{words.offText}</p>
-      </section>
-    )
-  } else if (binding?.stage === 'paying' && booking.prepayment !== null) {
-    // The club has the request; the card form holds the prepayment (#582).
+  } else if (binding?.stage === 'paying') {
+    // The club has the request; the card form holds the prepayment (#582). Never the request form
+    // again, whatever the page's file says: it may be older than the club's settings (#1283).
     const atForm = binding.prepayment === 'form'
     body = (
       <section className="bk-answer" role="status" aria-labelledby={`${id}-paying`}>
         <h2 id={`${id}-paying`} ref={answer} tabIndex={-1}>
           {words.prepayment.title}
         </h2>
-        <p>{words.prepayment.amount(booking.prepayment.amount)}</p>
+        {prepayment === null ? null : <p>{words.prepayment.amount(prepayment.amount)}</p>}
+        {unread?.wording == null ? null : <p>{unread.wording}</p>}
+        {unread?.refundWording == null ? null : <p>{unread.refundWording}</p>}
         <p>{atForm ? words.prepayment.formText : words.prepayment.preparing}</p>
-        {atForm && binding.payForm !== undefined ? (
+        {atForm && prepayment !== null && binding.payForm !== undefined ? (
           <FormSlot
             slot={binding.payForm}
-            label={words.prepayment.hold(booking.prepayment.amount)}
+            label={words.prepayment.hold(prepayment.amount)}
             buttonClass="bk-send"
             locale={booking.locale}
             failedText={words.prepayment.formFailed}
@@ -215,7 +220,7 @@ export function EditorialMarketBooking(props: EditorialMarketBookingProps) {
       </section>
     )
   } else if (binding?.stage === 'confirmed') {
-    const line = prepaymentLine(binding.prepayment, booking.prepayment, words)
+    const line = prepaymentLine(binding.prepayment, prepayment, words)
     body = (
       <section className="bk-answer" role="status" aria-labelledby={`${id}-confirmed`}>
         <h2 id={`${id}-confirmed`} ref={answer} tabIndex={-1}>
@@ -226,7 +231,7 @@ export function EditorialMarketBooking(props: EditorialMarketBookingProps) {
       </section>
     )
   } else if (binding?.stage === 'sent') {
-    const line = prepaymentLine(binding.prepayment, booking.prepayment, words)
+    const line = prepaymentLine(binding.prepayment, prepayment, words)
     body = (
       <section className="bk-answer" role="status" aria-labelledby={`${id}-sent`}>
         <h2 id={`${id}-sent`} ref={answer} tabIndex={-1}>
@@ -234,6 +239,13 @@ export function EditorialMarketBooking(props: EditorialMarketBookingProps) {
         </h2>
         <p>{words.sentText}</p>
         {line === null ? null : <p data-part="booking.prepayment">{line}</p>}
+      </section>
+    )
+  } else if (!booking.on) {
+    body = (
+      <section className="bk-answer" aria-labelledby={`${id}-off`}>
+        <h2 id={`${id}-off`}>{words.offTitle}</h2>
+        <p>{words.offText}</p>
       </section>
     )
   } else if (booking.nights.length === 0) {

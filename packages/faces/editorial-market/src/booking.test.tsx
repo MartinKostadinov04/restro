@@ -244,6 +244,69 @@ describe('the booking page of the Editorial Market (#577)', () => {
     expect(binding.send).toHaveBeenCalledWith(expect.objectContaining({ receiptByEmail: true }))
   })
 
+  it('never draws the request form again once the club has the request, whatever the file asked for', () => {
+    // The page was opened before the club switched its prepayment on: its file names none, and the
+    // server asked one.
+    render(
+      <EditorialMarketBooking
+        view={view}
+        booking={BOOKING}
+        binding={bindingOf({ stage: 'paying', prepayment: 'preparing' })}
+      />,
+    )
+    expect(screen.queryByRole('button', { name: 'Send the request' })).toBeNull()
+    expect(screen.getByText('Getting the card form ready…')).toBeTruthy()
+  })
+
+  const SERVER_TERMS = {
+    amount: '€50.00',
+    wording: 'The club holds a prepayment.',
+    refundWording: 'It comes back if you cancel the day before.',
+    receiptEmail: false,
+  }
+
+  it("shows the server's amount and the club's words where the request form named none (#1283)", () => {
+    render(
+      <EditorialMarketBooking
+        view={view}
+        booking={BOOKING}
+        binding={bindingOf({ stage: 'paying', prepayment: 'form', prepaymentTerms: SERVER_TERMS })}
+      />,
+    )
+    expect(screen.getByText(/€50\.00/)).toBeTruthy()
+    expect(screen.getByText(SERVER_TERMS.wording)).toBeTruthy()
+    expect(screen.getByText(SERVER_TERMS.refundWording)).toBeTruthy()
+  })
+
+  it("names the server's amount over an older file's, and does not repeat words already read", () => {
+    render(
+      <EditorialMarketBooking
+        view={view}
+        booking={{ ...BOOKING, prepayment: { ...SERVER_TERMS, amount: '€20.00' } }}
+        binding={bindingOf({ stage: 'paying', prepayment: 'form', prepaymentTerms: SERVER_TERMS })}
+      />,
+    )
+    expect(screen.getByText(/€50\.00/)).toBeTruthy()
+    expect(screen.queryByText(/€20\.00/)).toBeNull()
+    expect(screen.queryByText(SERVER_TERMS.wording)).toBeNull()
+  })
+
+  it('keeps the pay step and the answer on screen when the club switches booking off', () => {
+    const off = { ...BOOKING, on: false }
+    const { rerender } = render(
+      <EditorialMarketBooking
+        view={view}
+        booking={off}
+        binding={bindingOf({ stage: 'paying', prepayment: 'preparing' })}
+      />,
+    )
+    expect(screen.getByText('Getting the card form ready…')).toBeTruthy()
+    rerender(
+      <EditorialMarketBooking view={view} booking={off} binding={bindingOf({ stage: 'sent' })} />,
+    )
+    expect(screen.getByRole('status').textContent).toContain('Your request is with the club')
+  })
+
   it('shows the answer screen only once the host says the club took it (D72)', () => {
     const binding = bindingOf()
     const { rerender } = render(

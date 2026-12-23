@@ -23,6 +23,7 @@ import {
   cancelGuestBooking,
   guestLinkToken,
   hasOpenPrepayment,
+  readBookingPrepayment,
   requestBooking,
   type ServiceCommand,
   type ServiceContext,
@@ -709,6 +710,15 @@ describe.skipIf(!hasDatabase)("a booking's prepayment at the provider (#582)", (
 
     const again = await ask({ phone, actionId })
     expect(again).toMatchObject({ status: 'accepted', prepaymentHandle: expect.any(String) })
+    // The handle that comes back opens the payment: a phone that lost the first answer still pays.
+    if (again.status !== 'accepted' || again.prepaymentHandle === undefined) throw new Error('none')
+    const read = await readBookingPrepayment(pool, {
+      tenantId,
+      venueId,
+      handle: again.prepaymentHandle,
+    })
+    // And says what this payment asks for, whatever the page's file said (#1283).
+    expect(read?.terms).toMatchObject({ amount_minor: AMOUNT_MINOR, currency: 'EUR' })
   })
 
   // Last: without the refusal it deletes the venue every other case uses.
