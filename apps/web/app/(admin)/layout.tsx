@@ -95,7 +95,8 @@ export default async function AdminLayout({ children }: { children: ReactNode })
         <SidebarProvider defaultOpen={defaultOpen}>
           <AppSidebar
             // A venue where the person opens no screen (no role there, D157) is not listed: its
-            // address would answer the 404 of no venue.
+            // address would answer the 404 of no venue, or tell a DJ that song requests are off
+            // there (#1265).
             venues={venues.filter((venue) => venue.screens.length > 0)}
             organizations={organizations.map(({ id, name }) => ({ id, name }))}
             activeOrganizationId={organization.id}

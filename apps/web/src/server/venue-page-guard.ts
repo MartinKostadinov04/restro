@@ -6,7 +6,7 @@
 // so each page asks here itself. No `loading.tsx` above a venue's page: it would stream a 200
 // before this can answer 404. The server actions behind a screen ask `mayOpenVenueScreen`, the
 // same rule (D157: refused, not only hidden).
-import { type VenueScreen, venuePath } from '@restro/core'
+import { songsOffPath, type VenueScreen, venuePath } from '@restro/core'
 import { notFound, redirect } from 'next/navigation'
 
 import {
@@ -22,6 +22,7 @@ import { sharedDeviceOf } from './staff/shared-device'
 import { staffLandingVenue } from './tonight/landing'
 import {
   opensOrganizationSettings,
+  songsOffFor,
   type VenueViewer,
   venueScreenAnswer,
 } from './venue-screen-rules'
@@ -44,7 +45,8 @@ export interface VenuePageContext {
 /**
  * Opens `screen` of the venue `venueId` for the signed-in person, or answers for it: a 404 when the
  * venue is not their organisation's (or an off module's screen), a redirect to the screen they are
- * sent to instead. Every venue page calls it before reading anything else.
+ * sent to instead, or to the page that tells a DJ song requests are off (#1265). Every venue page
+ * calls it before reading anything else.
  */
 export async function venuePageGuard(
   venueId: string,
@@ -56,6 +58,7 @@ export async function venuePageGuard(
   const viewer = await venueViewerFor(venuePersonOf(tenant), venue)
   const answer = venueScreenAnswer(screen, viewer)
   if (answer.kind === 'not-found') notFound()
+  if (answer.kind === 'songs-off') redirect(songsOffPath(venue.id))
   if (answer.kind === 'redirect') redirect(venuePath(venue.id, answer.to))
   return {
     organization: tenant.organization,
@@ -65,6 +68,21 @@ export async function venuePageGuard(
     venue,
     viewer,
   }
+}
+
+/**
+ * The guard of the page that tells a DJ their venue's song requests are off (`songsOffPath`, #1265).
+ * It answers exactly the sign-in `venuePageGuard` sends there (`songsOffFor`). Another
+ * organisation's venue and a made-up id are the same 404 as everywhere; anyone else, and this DJ once
+ * the module is on, goes to the venue's own address, which answers them as it always does.
+ */
+export async function songsOffGuard(venueId: string): Promise<{ readonly venueId: string }> {
+  const tenant = await requireTenant()
+  const venue = await getVenue(tenant.organization.id, venueId)
+  if (!venue) notFound()
+  if (!songsOffFor(await venueViewerFor(venuePersonOf(tenant), venue)))
+    redirect(venuePath(venue.id))
+  return { venueId: venue.id }
 }
 
 /**

@@ -154,16 +154,16 @@ export async function seedRecordWorld(app: DbPool, owner: pg.Pool): Promise<Reco
     )
     return userId
   }
-  const membership = (userId: string, role = 'member') =>
+  const membership = (userId: string, role = 'member', world = org) =>
     owner.query(
       'insert into restro.auth_member (id, organization_id, user_id, role) values ($1, $2, $3, $4)',
-      [`mb-${userId}`, org.tenantId, userId, role],
+      [`mb-${userId}`, world.tenantId, userId, role],
     )
   let pins = 4100
   /** A staff member of the organisation with an account and a PIN; `role` is what they hold at `venueId`. */
-  const staffMember = async (role: string, venueId: string, archived = false) => {
+  const staffMember = async (role: string, venueId: string, archived = false, world = org) => {
     const userId = await account()
-    await membership(userId)
+    await membership(userId, 'member', world)
     const id = newId('sm')
     // Whoever left has no PIN any more; what they type is nobody's.
     pins += 1
@@ -177,10 +177,10 @@ export async function seedRecordWorld(app: DbPool, owner: pg.Pool): Promise<Reco
                case when $5::text is null then null else now() end, $6, $7, $8)`,
       [
         id,
-        org.tenantId,
+        world.tenantId,
         userId,
         archived ? new Date() : null,
-        archived ? null : pinHmacOf(org.tenantId, pin),
+        archived ? null : pinHmacOf(world.tenantId, pin),
         ...SEED,
       ],
     )
@@ -188,7 +188,7 @@ export async function seedRecordWorld(app: DbPool, owner: pg.Pool): Promise<Reco
       `insert into restro.staff_assignments
          (tenant_id, staff_member_id, venue_id, role_id, ended_at, source, actor, job_id)
        values ($1, $2, $3, $4, $5, $6, $7, $8)`,
-      [org.tenantId, id, venueId, role, archived ? new Date() : null, ...SEED],
+      [world.tenantId, id, venueId, role, archived ? new Date() : null, ...SEED],
     )
     return { id, userId, pin }
   }
@@ -197,13 +197,14 @@ export async function seedRecordWorld(app: DbPool, owner: pg.Pool): Promise<Reco
     venueId: string,
     holds: readonly Permission[],
     kind: string | null = null,
+    world = org,
   ) => {
     const id = newId('rl')
     await owner.query(
       `insert into restro.venue_roles
          (id, tenant_id, venue_id, name, permissions, default_kind, source, actor, job_id)
        values ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9)`,
-      [id, org.tenantId, venueId, name.slice(0, 40), JSON.stringify(holds), kind, ...SEED],
+      [id, world.tenantId, venueId, name.slice(0, 40), JSON.stringify(holds), kind, ...SEED],
     )
     return id
   }
@@ -336,6 +337,11 @@ export async function seedRecordWorld(app: DbPool, owner: pg.Pool): Promise<Reco
 
   // The same question to a venue with every module off.
   add('owner', 'every module off', await signIn(quiet.ownerId, quiet.tenantId), NO_PIN, quiet)
+  // Their one screen is off with its module: every page of the venue says so (#1265).
+  const booth = quiet.venues[0].id
+  const queue = await role('DJ', booth, ['songs.queue', 'ordering.pause'], null, quiet)
+  const dj = await staffMember(queue, booth, false, quiet)
+  add('DJ', 'every module off', await signIn(dj.userId, quiet.tenantId), dj.pin, quiet)
 
   return { org, quiet, people, accounts }
 }

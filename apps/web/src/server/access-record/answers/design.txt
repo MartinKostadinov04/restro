@@ -16,6 +16,7 @@ own sign-in | another organisation | not_found
 tablet, nobody named | marked, paired | forbidden
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | forbidden
 every module off | owner | ok
+every module off | DJ | forbidden
 
 ## saveStyleAction
 own sign-in | owner, admin, Restro's team, Restro's team as member, another organisation | ok
@@ -25,6 +26,7 @@ own sign-in | Restro's team before entering | sent to /organizations
 tablet, nobody named | marked, paired | forbidden
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | forbidden
 every module off | owner | ok
+every module off | DJ | forbidden
 
 ## setStyleStatusAction
 own sign-in | owner, admin, Restro's team, Restro's team as member | ok
@@ -35,3 +37,4 @@ own sign-in | another organisation | not_found
 tablet, nobody named | marked, paired | forbidden
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | forbidden
 every module off | owner | ok
+every module off | DJ | forbidden

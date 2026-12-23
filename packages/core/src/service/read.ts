@@ -29,6 +29,7 @@ import {
   sharedDevices,
   sittings,
   tableOrders,
+  type Venue,
   venues,
   venueTables,
   waiterCalls,
@@ -1433,7 +1434,12 @@ export async function readTonight(
     readonly now?: Date
   },
 ): Promise<
-  | { readonly ok: true; readonly tonight: Tonight }
+  | {
+      readonly ok: true
+      readonly tonight: Tonight
+      /** The venue as this read found it: a caller may have loaded its own copy earlier (#1301). */
+      readonly venue: Pick<Venue, 'timezone' | 'serviceDayEndsAt' | 'currency' | 'settings'>
+    }
   | { readonly ok: false; readonly code: TonightRefusal }
 > {
   const { actor } = input
@@ -1903,6 +1909,7 @@ export async function readTonight(
         ? await readPrepaymentWarnings(tx, venue.id, input.now ?? new Date())
         : null,
     }
-    return { ok: true, tonight } as const
+    const { timezone, serviceDayEndsAt, currency, settings } = venue
+    return { ok: true, tonight, venue: { timezone, serviceDayEndsAt, currency, settings } } as const
   })
 }
