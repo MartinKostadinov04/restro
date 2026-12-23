@@ -184,7 +184,7 @@ describe.skipIf(!hasDatabase)('a reveal (as restro_app)', () => {
       RevealRequestSchema.parse({
         tenantId: victim.tenantId,
         venueId: victim.venueId,
-        actor: { kind: 'operator', userId: attackerOwner },
+        actor: { kind: 'operator', userId: attackerOwner, sessionId: attackerSession },
         tableIds: [table],
       }),
     )
@@ -399,20 +399,25 @@ describe.skipIf(!hasDatabase)('RR-9 and RR-10 (as restro_app)', () => {
       expect(answer.status).toBe('accepted')
     }, 30_000)
 
-    it('an operator has no session here: their PIN reveal still works', async () => {
-      const operator = await world.addUser('member')
+    it('Restro’s team shows PINs through a live sign-in of their own, and no other (D211)', async () => {
+      const operator = await world.addUser()
       await world.addOperator(operator)
-      const answer = await reveal(
-        deps(),
-        RevealRequestSchema.parse({
-          tenantId: world.tenantId,
-          venueId: world.venueId,
-          actor: { kind: 'operator', userId: operator },
-          signedInAt: new Date().toISOString(),
-          staffMemberIds: [person],
-        }),
-      )
-      expect(answer.status).toBe('accepted')
+      const pins = (sessionId: string) =>
+        reveal(
+          deps(),
+          RevealRequestSchema.parse({
+            tenantId: world.tenantId,
+            venueId: world.venueId,
+            actor: { kind: 'operator', userId: operator, sessionId },
+            signedInAt: new Date().toISOString(),
+            staffMemberIds: [person],
+          }),
+        )
+      const unknown = { status: 'refused', code: 'session_unknown' }
+      expect(await pins('sess-made-up')).toEqual(unknown)
+      expect(await pins(await signIn(world, ownerId))).toEqual(unknown)
+      expect(await pins(await signIn(world, operator, -60_000))).toEqual(unknown)
+      expect((await pins(await signIn(world, operator))).status).toBe('accepted')
     }, 30_000)
   })
 

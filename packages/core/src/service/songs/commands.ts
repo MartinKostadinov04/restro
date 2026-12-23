@@ -461,8 +461,9 @@ export const SONG_COMMANDS = {
     idempotency: 'by_state',
     handle: songHoldDue,
   }),
-  // The recovery's alarm on a hold that was to be let go and still is not (#1233), as
-  // `prepayment.stuck` is a booking's: Restro's team is told once, and the payment is not changed.
+  // The recovery's alarm on a hold that was to be let go and still is not (#1233), or whose money is
+  // due and is not taken (#1261), as `prepayment.stuck` is a booking's: Restro's team is told once of
+  // each, and the payment is not changed.
   'songs.hold_stuck': defineCommand({
     schema: z.strictObject({ type: z.literal('songs.hold_stuck'), paymentId }),
     origins: ['worker'],

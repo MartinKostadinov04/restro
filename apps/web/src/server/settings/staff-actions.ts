@@ -116,14 +116,10 @@ async function revealPin(scope: SettingsScope, id: string): Promise<string | nul
 async function change(
   input: { readonly venueId: string },
   command: unknown,
-  options: {
-    readonly own?: boolean
-    readonly after?: (scope: SettingsScope) => Promise<void>
-  } = {},
+  options: { readonly after?: (scope: SettingsScope) => Promise<void> } = {},
 ): Promise<SettingsResult> {
   return inSettingsScope(input.venueId, async (scope) => {
     const result = await runSettingsCommand(scope, command, {
-      own: options.own ?? false,
       service: staffServiceOptions(),
     })
     if (result.ok) {
@@ -307,11 +303,11 @@ export async function archiveRoleAction(input: unknown): Promise<SettingsResult>
   return change(parsed.data, { type: 'role.archive', roleId: parsed.data.roleId })
 }
 
-/** Makes this browser a shared device (the account's own session, never Restro's admin team). */
+/** Makes this browser a shared device (a venue's own account only: the core refuses Restro's team). */
 export async function markSharedDeviceAction(input: unknown): Promise<SettingsResult> {
   const parsed = MarkDevice.safeParse(input)
   if (!parsed.success) return INVALID
-  return change(parsed.data, { type: 'device.mark_shared', name: parsed.data.name }, { own: true })
+  return change(parsed.data, { type: 'device.mark_shared', name: parsed.data.name })
 }
 
 /** True when the signed-in person owns the organisation (pairing a tablet is the owner's, #311). */

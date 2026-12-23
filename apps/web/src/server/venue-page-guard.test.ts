@@ -12,7 +12,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { reservationsOffered } from '@/server/reservations/load'
 import { requireTenant } from '@/server/session'
-import { isOperator } from '@/server/staff/service'
+import { isRestroTeam } from '@/server/staff/acting'
 import { sharedDeviceOf } from '@/server/staff/shared-device'
 import { staffLandingVenue } from '@/server/tonight/landing'
 import { getVenue, listVenues } from '@/server/venues'
@@ -50,7 +50,14 @@ vi.mock('@/server/db', () => ({ getPool: () => ({}) }))
 vi.mock('@/server/venues', () => ({ getVenue: vi.fn(), listVenues: vi.fn() }))
 vi.mock('@/server/tonight/landing', () => ({ staffLandingVenue: vi.fn() }))
 vi.mock('@/server/staff/shared-device', () => ({ sharedDeviceOf: vi.fn() }))
-vi.mock('@/server/staff/service', () => ({ isOperator: vi.fn() }))
+vi.mock('@/server/staff/acting', () => ({
+  isRestroTeam: vi.fn(),
+  signedInActor: async (signIn: { userId: string; sessionId: string }) => ({
+    kind: 'user',
+    userId: signIn.userId,
+    sessionId: signIn.sessionId,
+  }),
+}))
 vi.mock('@/server/reservations/load', () => ({ reservationsOffered: vi.fn() }))
 vi.mock('@restro/core/service', async (original) => ({
   ...(await original<typeof import('@restro/core/service')>()),
@@ -75,7 +82,7 @@ interface Visitor {
   readonly device?: boolean
   /** The shared device is another venue's of the organisation, not this one's. */
   readonly deviceElsewhere?: boolean
-  /** On Restro's admin team. */
+  /** On Restro's team, on its own sign-in. */
   readonly operator?: boolean
   /** What the person's role at this venue holds (`readVenueAccess`); none without one. */
   readonly held?: readonly Permission[]
@@ -118,8 +125,8 @@ const VISITORS = {
     held: ['songs.queue', 'ordering.pause'],
     reservations: false,
   },
-  // Restro's admin team keeps today's reach: it manages roles at any venue (D122 §7).
-  'Restro team': { role: 'member', operator: true, held: [], reservations: false },
+  // Restro's team holds every right at any venue, whatever its membership says (D211).
+  'Restro team': { role: 'member', operator: true, reservations: true },
   'shared device': { role: 'owner', device: true, reservations: true },
   'shared device without reservations.tonight': {
     role: 'owner',
@@ -139,6 +146,7 @@ type Expected = 'open' | '404' | `redirect ${VenueScreen}`
 
 const EVERY_SCREEN_OPEN: Readonly<Record<VenueScreen, Expected>> = {
   studio: 'open',
+  'studio-fill': 'open',
   design: 'open',
   tables: 'open',
   'tables-print': 'open',
@@ -155,6 +163,7 @@ const EVERY_SCREEN_OPEN: Readonly<Record<VenueScreen, Expected>> = {
 
 const EVERY_SCREEN_404: Readonly<Record<VenueScreen, Expected>> = {
   studio: '404',
+  'studio-fill': '404',
   design: '404',
   tables: '404',
   'tables-print': '404',
@@ -173,6 +182,7 @@ const serviceOnly = (
   reservations: Expected = 'open',
 ): Readonly<Record<VenueScreen, Expected>> => ({
   studio: `redirect ${to}`,
+  'studio-fill': `redirect ${to}`,
   design: `redirect ${to}`,
   tables: `redirect ${to}`,
   'tables-print': `redirect ${to}`,
@@ -206,8 +216,7 @@ const TABLE: Readonly<Record<keyof typeof VISITORS, Readonly<Record<VenueScreen,
   // Their one screen is off with its module, and no other opens in its place: never a bill (#1243).
   'DJ (the song queue alone), song requests off': EVERY_SCREEN_404,
   'DJ (the song queue and the pause), song requests off': EVERY_SCREEN_404,
-  // Its few rights hold no `reservations.tonight`, so the night's list sends it to the Studio.
-  'Restro team': { ...EVERY_SCREEN_OPEN, reservations: 'redirect studio' },
+  'Restro team': EVERY_SCREEN_OPEN,
   // A shared device works the night: the rest needs the person's own sign-in (D122 §7).
   'shared device': serviceOnly('tonight'),
   'shared device without reservations.tonight': serviceOnly('tonight', 'redirect tonight'),
@@ -234,7 +243,7 @@ function visit(visitor: Visitor) {
         } as Awaited<ReturnType<typeof sharedDeviceOf>>)
       : null,
   )
-  vi.mocked(isOperator).mockResolvedValue(visitor.operator === true)
+  vi.mocked(isRestroTeam).mockResolvedValue(visitor.operator === true)
   vi.mocked(readVenueAccess).mockResolvedValue({
     ok: true,
     permissions: visitor.held ?? [],
@@ -686,7 +695,7 @@ describe('opensScreenAt: one screen’s answer reads only that screen’s facts 
     const settings = { modules: { ordering: false, reservations: true, song_requests: true } }
     const venue = { id: VENUE, settings }
     expect(await opensScreenAt({ ...person, role: 'member' }, venue, 'tonight')).toBe(false)
-    for (const read of [sharedDeviceOf, isOperator, readVenueAccess])
+    for (const read of [sharedDeviceOf, isRestroTeam, readVenueAccess])
       expect(read).not.toHaveBeenCalled()
   })
 

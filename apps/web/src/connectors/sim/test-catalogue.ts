@@ -69,8 +69,11 @@ function failure(code: CatalogueUploadFailure): Response {
 export interface CatalogueUploadDependencies {
   /** The signed-in person: their organisation and their account; null when nobody is signed in. */
   readonly signedIn: () => Promise<{ readonly tenantId: string; readonly userId: string } | null>
-  /** Whether the account is one of Restro's operators (a grant that is not revoked). */
-  readonly operator: (userId: string) => Promise<boolean>
+  /** Whether this sign-in is Restro's team (a grant that is not revoked). */
+  readonly operator: (who: {
+    readonly tenantId: string
+    readonly userId: string
+  }) => Promise<boolean>
   /** Whether this deployment is not production (`simOffered`). */
   readonly offered: () => boolean
   /** Whether this sign-in is a shared device: an upload needs the person's own. */
@@ -117,10 +120,11 @@ export async function handleCatalogueUpload(
   const who = await deps.signedIn()
   if (who === null) return failure('unauthorized')
   if (!isSameOrigin(request)) return failure('bad_origin')
-  // Never shown to anyone else, and checked here again (and by the worker a third time).
-  if (!(await deps.operator(who.userId))) return failure('not_allowed')
-  if (!deps.offered() || deps.importDir === undefined) return failure('not_offered')
+  // A shared device is never the team's own sign-in, so it is told that before anything else.
   if (await deps.sharedDevice(who.tenantId)) return failure('own_sign_in')
+  // Never shown to anyone else, and checked here again (and by the worker a third time).
+  if (!(await deps.operator(who))) return failure('not_allowed')
+  if (!deps.offered() || deps.importDir === undefined) return failure('not_offered')
 
   const params = new URL(request.url).searchParams
   const integrationId = params.get('integrationId') ?? ''

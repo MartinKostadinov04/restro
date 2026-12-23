@@ -11,6 +11,7 @@ import { getTranslations } from 'next-intl/server'
 
 import { logError } from '@/server/log'
 import { getAccess } from '@/server/session'
+import { signedInActor } from '@/server/staff/acting'
 import { nightCsvRows } from '@/server/tonight/night-csv'
 import { loadNight, loadSentOrders } from '@/server/tonight/night-load'
 import { loadNightPayments } from '@/server/tonight/payment-load'
@@ -39,7 +40,11 @@ export async function GET(
     const scope = {
       tenantId: organization.id,
       venue,
-      actor: { kind: 'user' as const, userId: access.user.id, sessionId: access.sessionId },
+      actor: await signedInActor({
+        tenantId: organization.id,
+        userId: access.user.id,
+        sessionId: access.sessionId,
+      }),
       sourceNone: (await getTranslations('tonight'))('source_none'),
     }
     const night = await loadNight(scope, day === undefined ? {} : { day })

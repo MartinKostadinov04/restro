@@ -98,6 +98,13 @@ describe('the test catalogue upload', () => {
     expect(await readdir(importDir)).toEqual([])
   })
 
+  it('asks for the own sign-in on a shared device before who it is', async () => {
+    const operator = vi.fn(async () => false)
+    const { all } = deps({ sharedDevice: async () => true, operator })
+    expect(await errorOf(await handleCatalogueUpload(upload(MENU_JSON), all))).toBe('own_sign_in')
+    expect(operator).not.toHaveBeenCalled()
+  })
+
   it('refuses in production, and where the deployment takes no upload', async () => {
     const production = await handleCatalogueUpload(
       upload(MENU_JSON),

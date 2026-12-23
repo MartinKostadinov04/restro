@@ -18,6 +18,7 @@ import {
   type RvScope,
 } from '@/server/reservations/load'
 import { drawnMark, type MarkViewer } from '@/server/screen-mark'
+import { signedInActor } from '@/server/staff/acting'
 
 import { FloorPlan } from './floor-plan'
 import { GuestsView } from './guests-view'
@@ -59,7 +60,7 @@ export async function ReservationsTab({
   const scope: RvScope = {
     tenantId,
     venue,
-    actor: { kind: 'user', userId, sessionId },
+    actor: await signedInActor({ tenantId, userId, sessionId }),
   }
   const noAccess = (
     <Empty>

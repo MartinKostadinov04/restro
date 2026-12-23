@@ -573,7 +573,12 @@ describe.skipIf(!hasDatabase)("the mark of a staff screen's rows", () => {
 
     it('covers Tonight, Sent orders, the Log and the end of the night', async () => {
       const read = await tablesRead(async () => {
-        for (const actor of [asOwner(), reader({ kind: 'operator', userId: operatorId })]) {
+        const operator = {
+          kind: 'operator',
+          userId: operatorId,
+          sessionId: 'sess-operator',
+        } as const
+        for (const actor of [asOwner(), reader(operator)]) {
           expect((await readTonight(world.app, actor)).ok).toBe(true)
           expect((await readSentOrders(world.app, actor)).ok).toBe(true)
           expect((await readLog(world.app, actor)).ok).toBe(true)

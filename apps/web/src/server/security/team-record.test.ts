@@ -3,9 +3,9 @@
 // who also holds an `operators` row: the only way the team reaches an organisation before it can
 // enter one. `tenancy-actions.test.ts` fails when an exported action has no entry there, so a new
 // action cannot stay out of this test either: whatever it writes has to name `operator:<id>`, or
-// it is put on one of the lists below by hand, which are checked both ways. `OWN_ACCOUNT` and some of
-// `REFUSED_COMMANDS` still name the person: those lists say which and until when. That what is
-// written also reads back is team-read-back.test.ts's.
+// it is put on one of the lists below by hand, which are checked both ways. No row and no job may
+// name the person's own account, `user:<id>`, instead. That what is written also reads back is
+// team-read-back.test.ts's.
 //
 // What this cannot see: route handlers and pages (no entry in the table), what the worker writes
 // later from a job (the job's own actor is checked, its writes are not), a branch of an action the
@@ -32,8 +32,8 @@ import { ATTACKS, type Attack } from './attack-table'
 import {
   changedTables,
   fingerprint,
-  fingerprintMentioning,
   removeOrgs,
+  rowsActedBy,
   rowsMentioning,
   type SeededOrg,
   seedOrg,
@@ -60,58 +60,12 @@ vi.mock('@/server/jobs', async () => {
 })
 vi.mock('@/server/log', async () => (await import('./attack-session')).logModule)
 
-/**
- * What still names the person today, `user:<id>`, although they are on Restro's team: a person's own
- * device, and the service commands of Tonight, the bookings, the song requests, a table's new code
- * and sold out in the Studio, which hand `applyService` the account. The owner's settings already
- * name the team there. Here it would take rights away: `operator` holds four permissions
- * (`OPERATOR_PERMISSIONS`), and a team account runs these only as a member of the organisation. The
- * next pull request of #1226, which lets the team in, names the team and widens the permissions
- * together, and takes these off this list.
- */
-const OWN_ACCOUNT = new Set<string>([
-  'subscribePushAction',
-  'revokePushAction',
-  'addDeviceAction',
-  'issueCodeAction',
-  'openTableAction',
-  'closeTableAction',
-  'newGuestsAction',
-  'openAllTablesAction',
-  'closeAllTablesAction',
-  'endNightAction',
-  'handleWaiterCallAction',
-  'prepaymentReceiptNumberAction',
-  'pauseOrderingAction',
-  'resumeTableAction',
-  'stornoDoneAction',
-  'doneAlertAction',
-  'notServedAction',
-  'blockSpotAction',
-  'unblockSpotAction',
-  'saveBookingAction (a new booking at the victim’s venue)',
-  'cancelBookingAction',
-  'deleteBookingAction',
-  'copyBookingAction',
-  'noShowAction',
-  'saveGuestAction',
-  'saveGuestAction (a new guest at the victim venue)',
-  'eraseGuestAction',
-  'arriveAction',
-  "addWaitingAction (a party onto the victim's waiting list)",
-  'setGuestsAction',
-  "setPayRuleAction (how the victim's party pays)",
-  "recordReservationMoneyAction (the money recorded on the victim's booking)",
-  'freeSpotsAction',
-  'holdSpotsAction',
-  'changeTablesAction',
-])
-
 /** Reads, and calls whose only effect is outside the organisation's rows (a job, a cookie, the worker). */
 const WRITES_NOTHING = [
   'loadFillListAction',
   'listFillRunsAction',
   'previewFillAction',
+  'storedFillPicturesAction',
   'searchSongsAction',
   'setAdminLocale',
   'switchOrganization (to the victim)',
@@ -151,24 +105,20 @@ const WRITES_NOTHING = [
 ]
 
 /**
- * Service commands the seeded organisation refuses, for their state or for the team's four
- * permissions, so this test sees no record of them. `applyService` writes no row without an actor,
- * but which one depends on the screen: the owner's settings and the POS tables' tags hand it
- * `operator:<id>`, while those of Tonight, the bookings and the song requests hand it `user:<id>`
- * and would name the person, like `OWN_ACCOUNT` above. The next pull request of #1226 changes the
- * second kind.
+ * Service commands refused here, so this test sees no record of them: most for the seeded
+ * organisation's state, and a few because they are a person's own, which Restro's team does not
+ * have (D211): phone alerts on this device, their private notes on a guest (D140) and making their
+ * browser a shared device. `applyService` writes no row without an actor, and the web app takes the
+ * actor of a signed-in account from one place (`staff/acting.ts`, guarded by its test).
  */
 const REFUSED_COMMANDS = [
+  'subscribePushAction',
+  'revokePushAction',
   'setRecipientsAction',
   'unlinkGroupAction',
   'unlinkPersonAction',
-  'saveOrderingAction',
-  'saveReservationRulesAction',
-  'addClosedDateAction',
   'removeClosedDateAction',
-  'saveOnlineBookingAction',
   'saveOnlineGuestsAction',
-  'addWebsiteAction',
   'removeWebsiteAction',
   'saveOnlinePrepaymentAction',
   'savePrepaymentOffBillAction',
@@ -176,18 +126,12 @@ const REFUSED_COMMANDS = [
   'saveSongPricesAction',
   'clearSongPricesAction',
   'saveSongSetSizeAction',
-  'startPlanAction',
-  'savePlanAction',
-  'saveSpotAction',
-  'removeSpotAction',
-  'saveSpotKindAction',
   'removeSpotKindAction',
   'startConnectionAction',
   'finishSimPayFormAction',
   'finishConnectionAction',
   'assignRoleAction',
   'archiveRoleAction',
-  'setPinFallAction',
   'markSharedDeviceAction',
   'cancelDeviceCodeAction',
   'markPaymentTableAction',
@@ -198,7 +142,6 @@ const REFUSED_COMMANDS = [
   'receiptBroughtAction',
   'cancelShareAction',
   'receiptUnbroughtAction',
-  'liftOrderingAction',
   'switchRefundsOnAction',
   'undoPauseAction',
   'answerSentOrderAction',
@@ -338,7 +281,7 @@ describe.skipIf(!hasDatabase)('what a person of Restro’s team changes', () => 
       const team = `operator:${org.ownerId}`
       const account = `user:${org.ownerId}`
       const before = await fingerprint(owner, org.tenantId)
-      const accountBefore = await fingerprintMentioning(owner, org.tenantId, [account])
+      const accountBefore = await rowsActedBy(owner, org.tenantId, account)
       let answer: unknown
       try {
         answer = await entry.call(org, org)
@@ -346,9 +289,9 @@ describe.skipIf(!hasDatabase)('what a person of Restro’s team changes', () => 
         answer = { thrown: error instanceof Error ? error.message : String(error) }
       }
       const moved = changedTables(before, await fingerprint(owner, org.tenantId))
-      const ownMoved = changedTables(
-        accountBefore,
-        await fingerprintMentioning(owner, org.tenantId, [account]),
+      // Written or changed by this call and still the account's.
+      const own = [...(await rowsActedBy(owner, org.tenantId, account))].filter(
+        (row) => !accountBefore.has(row),
       )
       const namesTeam = (await rowsMentioning(owner, org.tenantId, [team])).length > 0
       const jobs = JSON.stringify(seen.jobs)
@@ -357,13 +300,11 @@ describe.skipIf(!hasDatabase)('what a person of Restro’s team changes', () => 
       const said = `moved ${moved.join(', ') || 'nothing'}; answered ${JSON.stringify(answer)?.slice(0, 200)}`
       // A job that carries who asked for it carries the team.
       expect(jobs, said).not.toContain(account)
+      expect(own, `it names the person's own account. ${said}`).toEqual([])
       if (CHANGED_NOTHING.has(label)) {
         expect(moved, `it writes now: take it off the list. ${said}`).toEqual([])
       } else if (UPLOAD_ROW_ONLY.has(label)) {
         expect(moved, `it writes more now: take it off the list. ${said}`).toEqual(['job_runs'])
-      } else if (OWN_ACCOUNT.has(label)) {
-        expect(ownMoved, `the account is not recorded. ${said}`).not.toEqual([])
-        expect(namesTeam, `it names the team now: take it off the list. ${said}`).toBe(false)
       } else {
         expect(namesTeam || jobs.includes(team), `no record of the team. ${said}`).toBe(true)
       }
@@ -372,7 +313,7 @@ describe.skipIf(!hasDatabase)('what a person of Restro’s team changes', () => 
 
   it('lists only actions of the table', () => {
     const labels = new Set(ATTACKS.map(labelOf))
-    const listed = [...OWN_ACCOUNT, ...UPLOAD_ROW_ONLY, ...CHANGED_NOTHING]
+    const listed = [...UPLOAD_ROW_ONLY, ...CHANGED_NOTHING]
     expect(listed.filter((label) => !labels.has(label))).toEqual([])
   })
 

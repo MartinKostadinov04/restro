@@ -1227,6 +1227,8 @@ export interface TonightPause extends PauseView {
   readonly targetId: string
   /** Who started a staff pause: a staff member's name, or null when no person is named. */
   readonly startedBy: string | null
+  /** True when an account of Restro's team started a staff pause (D211): the team, not a person. */
+  readonly startedByRestroTeam: boolean
   /**
    * A table paused by the cap per sent order (D118): the refused sent order's total and the cap,
    * in minor units, from the trip's `guard.tripped` Log entry (S10). Absent for any other pause,
@@ -1877,6 +1879,7 @@ export async function readTonight(
         return {
           ...pause,
           startedBy: pause.restroStarted ? null : (named.get(starter) ?? null),
+          startedByRestroTeam: !pause.restroStarted && starter.startsWith('operator:'),
           ...(cap === undefined ? {} : { cap }),
         }
       }),

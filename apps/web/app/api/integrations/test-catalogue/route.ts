@@ -10,7 +10,7 @@ import { getPool } from '@/server/db'
 import { serverEnv } from '@/server/env'
 import { enqueueJob } from '@/server/jobs'
 import { getAccess } from '@/server/session'
-import { isOperator } from '@/server/staff/service'
+import { isRestroTeam } from '@/server/staff/acting'
 import { onSharedDevice } from '@/server/staff/shared-device'
 
 export async function POST(request: Request): Promise<Response> {
@@ -18,7 +18,8 @@ export async function POST(request: Request): Promise<Response> {
   return handleCatalogueUpload(request, {
     signedIn: async () =>
       access?.organization ? { tenantId: access.organization.id, userId: access.user.id } : null,
-    operator: isOperator,
+    operator: async (who) =>
+      access !== null && (await isRestroTeam({ ...who, sessionId: access.sessionId })),
     offered: () => simOffered(),
     sharedDevice: async (tenantId) =>
       access !== null && (await onSharedDevice({ tenantId, sessionId: access.sessionId })),

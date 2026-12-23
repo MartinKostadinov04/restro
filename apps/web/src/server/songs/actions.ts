@@ -11,6 +11,7 @@ import { z } from 'zod'
 
 import { logError } from '../log'
 import { requireTenant } from '../session'
+import { signedInActor } from '../staff/acting'
 import { getVenue } from '../venues'
 import { type DjView, loadDjView } from './load'
 import { invalidSongWrite, performSongWrite, type SongCommand, type SongWriteResult } from './write'
@@ -38,7 +39,7 @@ export async function songQueueAction(input: unknown): Promise<DjAnswer> {
     const read = await loadDjView({
       tenantId: organization.id,
       venueId: venue.id,
-      actor: { kind: 'user', userId: user.id, sessionId },
+      actor: await signedInActor({ tenantId: organization.id, userId: user.id, sessionId }),
     })
     return read.ok ? read : { ok: false }
   } catch (error) {

@@ -25,6 +25,7 @@ import { serverEnv } from '../env'
 import { logError } from '../log'
 import { prepaymentTermsOf } from '../prepayment-terms'
 import { requireTenant } from '../session'
+import { signedInActor } from '../staff/acting'
 import { personAtSharedDevice } from '../staff/service'
 import { getVenue } from '../venues'
 import {
@@ -82,7 +83,7 @@ async function scopeOf(id: string): Promise<(RvScope & { readonly venue: Venue }
   return {
     tenantId: organization.id,
     venue,
-    actor: { kind: 'user', userId: user.id, sessionId },
+    actor: await signedInActor({ tenantId: organization.id, userId: user.id, sessionId }),
   }
 }
 

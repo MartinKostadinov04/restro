@@ -23,6 +23,7 @@ import type { Venue } from '@restro/db'
 
 import { getPool } from '../db'
 import { prepaymentTermsOf } from '../prepayment-terms'
+import { signedInActor } from '../staff/acting'
 import {
   type RvArrivalChecksView,
   type RvChecksView,
@@ -86,7 +87,7 @@ export async function reservationsOffered(input: {
   const read = await readReservationAccess(getPool(), {
     tenantId: input.tenantId,
     venueId: input.venueId,
-    actor: { kind: 'user', userId: input.userId, sessionId: input.sessionId },
+    actor: await signedInActor(input),
   })
   return read.ok
 }
@@ -101,7 +102,7 @@ export async function reservationsOfferedAt(input: {
   return readReservationsOfferedAt(getPool(), {
     tenantId: input.tenantId,
     venueIds: input.venueIds,
-    actor: { kind: 'user', userId: input.userId, sessionId: input.sessionId },
+    actor: await signedInActor(input),
   })
 }
 

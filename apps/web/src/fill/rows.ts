@@ -82,6 +82,14 @@ export interface FillListItem extends FillRow {
   readonly sections: readonly string[]
 }
 
+/** A picture this organisation has stored, by the SHA-256 of its bytes. */
+export interface FillStoredPicture {
+  readonly checksum: string
+  readonly assetId: string
+  /** Its phone sizes are made. */
+  readonly ready: boolean
+}
+
 /** The list of one menu: every item once, in the menu's order. */
 export interface FillList {
   /** The languages the venue has switched on, its main one first: the list's text columns. */

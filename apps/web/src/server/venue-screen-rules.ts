@@ -29,6 +29,7 @@ import type { VenueModule, VenueModules, VenueScreen } from '@restro/core'
 /** The module a screen belongs to, or null for the menu's screens and the venue's own. */
 export const SCREEN_MODULE: Readonly<Record<VenueScreen, VenueModule | null>> = {
   studio: null,
+  'studio-fill': null,
   design: null,
   tables: null,
   'tables-print': null,
@@ -86,6 +87,7 @@ const SERVICE_SCREENS: ReadonlySet<VenueScreen> = new Set(['tonight', 'reservati
 /** The order the screens are listed in (`venueScreensOf`): the sidebar's. */
 const SCREEN_ORDER: readonly VenueScreen[] = [
   'studio',
+  'studio-fill',
   'design',
   'tables',
   'tables-print',

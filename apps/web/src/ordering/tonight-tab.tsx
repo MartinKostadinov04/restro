@@ -12,6 +12,7 @@ import { getLocale, getTranslations } from 'next-intl/server'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { webPushPublicKey } from '@/server/env'
 import { drawnMark, type MarkViewer } from '@/server/screen-mark'
+import { signedInActor } from '@/server/staff/acting'
 import { rememberedAtSharedDevice } from '@/server/staff/service'
 import { loadTonightView } from '@/server/tonight/load'
 import {
@@ -61,7 +62,7 @@ export async function TonightTab({
   const scope: NightScope = {
     tenantId,
     venue,
-    actor: { kind: 'user', userId, sessionId },
+    actor: await signedInActor({ tenantId, userId, sessionId }),
     remembered,
     // A venue with no POS still reads right where a sentence names its system.
     sourceNone: t('source_none'),
@@ -98,7 +99,8 @@ export async function TonightTab({
       <TonightPanel
         view={result.view}
         mark={mark}
-        pushKey={result.view.can.answer ? webPushPublicKey() : undefined}
+        // Push alerts belong to the venue's own people: core refuses Restro's team the address.
+        pushKey={result.view.can.answer && !result.view.operator ? webPushPublicKey() : undefined}
         tablet={result.view.barTablet ? { email } : undefined}
       />
     ) : (

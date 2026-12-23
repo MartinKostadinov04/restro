@@ -396,7 +396,11 @@ export async function deleteVenueAction(input: unknown): Promise<DeleteVenueResu
     if (venue.archivedAt !== null) return { ok: false, error: 'venue_archived' }
     if (confirmName.trim() !== venue.name) return { ok: false, error: 'name_mismatch' }
 
-    const { trace } = await personRecord({ tenantId: organization.id, userId: user.id, sessionId })
+    const { actor, trace } = await personRecord({
+      tenantId: organization.id,
+      userId: user.id,
+      sessionId,
+    })
     const archived = await archiveVenue(
       pool,
       organization.id,
@@ -406,6 +410,10 @@ export async function deleteVenueAction(input: unknown): Promise<DeleteVenueResu
       },
       trace,
     )
+    // A deleted venue's Log can no longer be opened, so the server's log says who did it too.
+    if (actor.startsWith('operator:')) {
+      logInfo('venue_delete_by_restro_team', { actor, tenantId: organization.id, venueId })
+    }
 
     let filesQueued = true
     try {

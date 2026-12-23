@@ -9,6 +9,7 @@ import { READ_FAILED } from '@/service/read-attempt'
 
 import { logError } from '../log'
 import { requireTenant } from '../session'
+import { signedInActor } from '../staff/acting'
 import { rememberedAtSharedDevice } from '../staff/service'
 import { opensScreenAt, venuePersonOf } from '../venue-viewer'
 import { getVenue } from '../venues'
@@ -49,7 +50,7 @@ export async function scopeOf(id: string): Promise<NightScope | null> {
   return {
     tenantId: organization.id,
     venue,
-    actor: { kind: 'user', userId: user.id, sessionId },
+    actor: await signedInActor({ tenantId: organization.id, userId: user.id, sessionId }),
     remembered,
     sourceNone: t('source_none'),
   }

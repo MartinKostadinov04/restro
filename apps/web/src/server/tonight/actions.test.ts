@@ -12,6 +12,8 @@ const personAtSharedDevice = vi.hoisted(() =>
     async (): Promise<{ deviceId: string; staffMemberId: string; name: string } | null> => null,
   ),
 )
+/** The account's place on Restro's team; nobody is on it unless a test says so. */
+const team = vi.hoisted(() => ({ on: false }))
 const getVenue = vi.hoisted(() =>
   vi.fn(async (_tenant: string, id: string): Promise<{ id: string } | null> => ({ id })),
 )
@@ -28,16 +30,17 @@ vi.mock('../session', () => ({
     signedInAt: new Date('2026-10-29T20:00:00Z'),
   }),
 }))
-vi.mock('../staff/service', () => ({
-  // Nobody here is on Restro's team: how its changes are written down is team-record.test.ts's.
-  isOperator: async () => false,
-  identifyAtSharedDevice,
-  personAtSharedDevice,
-  ownActor: (user: { id: string }, sessionId: string, options?: { asOperator?: boolean }) =>
-    options?.asOperator === true
-      ? { kind: 'operator', userId: user.id }
-      : { kind: 'user', userId: user.id, sessionId },
+vi.mock('../staff/service', () => ({ identifyAtSharedDevice, personAtSharedDevice }))
+vi.mock('../staff/acting', () => ({
+  isRestroTeam: async () => team.on,
+  signedInActor: async (signIn: { userId: string; sessionId: string }) => ({
+    kind: team.on ? 'operator' : 'user',
+    userId: signIn.userId,
+    sessionId: signIn.sessionId,
+  }),
 }))
+// How the team's changes are written down is team-record.test.ts's.
+vi.mock('../restro-record', () => ({ personRecord: async () => ({}) }))
 vi.mock('../venues', () => ({ getVenue }))
 vi.mock('../guest-api', () => ({ queuePaymentStep }))
 vi.mock('./load', () => ({ loadTableSheet: vi.fn() }))
@@ -70,6 +73,7 @@ const PAYMENT = 'py_0123456789ABCDEFGHIJKL'
 const ALERT = 'al_0123456789ABCDEFGHIJKL'
 
 afterEach(() => {
+  team.on = false
   runTableCommand.mockReset()
   queuePaymentStep.mockReset()
   // The device remembers nobody unless a test says so (D141 12.11, #324).
@@ -267,11 +271,12 @@ describe('the undo token of a staff Undo (#219)', () => {
   })
 
   it('lifts a Restro pause as the Restro team, never as the person at the venue (D120)', async () => {
+    team.on = true
     runTableCommand.mockResolvedValue(ok)
     await liftRestroPauseAction({ venueId: VENUE, pauseId: PAUSE })
     const [scope, command] = runTableCommand.mock.calls[0] as [{ actor: unknown }, unknown]
     expect(command).toEqual({ type: 'ordering.lift', pauseId: PAUSE })
-    expect(scope.actor).toEqual({ kind: 'operator', userId: 'us_1' })
+    expect(scope.actor).toEqual({ kind: 'operator', userId: 'us_1', sessionId: 'sess-1' })
     // A PIN is no way in: only the session's own grant, which the command path checks.
     expect(await liftRestroPauseAction({ venueId: VENUE, pauseId: PAUSE, pin: '1234' })).toEqual({
       ok: false,
@@ -280,11 +285,12 @@ describe('the undo token of a staff Undo (#219)', () => {
   })
 
   it('switches refunds from Restro back on as the Restro team only (#503)', async () => {
+    team.on = true
     runTableCommand.mockResolvedValue(ok)
     await switchRefundsOnAction({ venueId: VENUE })
     const [scope, command] = runTableCommand.mock.calls[0] as [{ actor: unknown }, unknown]
     expect(command).toEqual({ type: 'payment_account.refund_route_on' })
-    expect(scope.actor).toEqual({ kind: 'operator', userId: 'us_1' })
+    expect(scope.actor).toEqual({ kind: 'operator', userId: 'us_1', sessionId: 'sess-1' })
     expect(personAtSharedDevice).not.toHaveBeenCalled()
     // A PIN is no way in, and core refuses anyone who is not the Restro team.
     expect(await switchRefundsOnAction({ venueId: VENUE, pin: '1234' })).toEqual({
@@ -516,7 +522,17 @@ describe('the person a shared device remembers (D141 12.11, #324)', () => {
     })
   })
 
+  it('does any other work of the night as the Restro team too (D211)', async () => {
+    team.on = true
+    runTableCommand.mockResolvedValue({ ok: true, details: { changed: true } })
+    await closeTableAction({ venueId: VENUE, tableId: TABLE })
+    expect(runTableCommand.mock.calls[0]?.[0]).toMatchObject({
+      actor: { kind: 'operator', userId: 'us_1', sessionId: 'sess-1' },
+    })
+  })
+
   it('never asks the device about the Restro team own pause (D120)', async () => {
+    team.on = true
     runTableCommand.mockResolvedValue({ ok: true, details: { changed: true } })
     personAtSharedDevice.mockResolvedValue(maria)
     await liftRestroPauseAction({ venueId: VENUE, pauseId: PAUSE })

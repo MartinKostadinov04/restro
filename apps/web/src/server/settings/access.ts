@@ -4,7 +4,7 @@
 import { type Permission, readVenueAccess } from '@restro/core/service'
 
 import { getPool } from '../db'
-import { isOperator } from '../staff/service'
+import { signedInActor } from '../staff/acting'
 
 /** What the Settings tab needs to know about the person. */
 export interface SettingsAccess {
@@ -12,7 +12,7 @@ export interface SettingsAccess {
   readonly held: readonly Permission[]
   /** True on a shared device, where settings never open with a PIN (D122 §7). */
   readonly sharedDevice: boolean
-  /** True for Restro's admin team. */
+  /** True for Restro's team. */
   readonly operator: boolean
 }
 
@@ -23,13 +23,12 @@ export async function loadSettingsAccess(input: {
   readonly userId: string
   readonly sessionId: string
 }): Promise<SettingsAccess> {
-  const operator = await isOperator(input.userId)
+  const actor = await signedInActor(input)
+  const operator = actor.kind === 'operator'
   const access = await readVenueAccess(getPool(), {
     tenantId: input.tenantId,
     venueId: input.venueId,
-    actor: operator
-      ? { kind: 'operator', userId: input.userId }
-      : { kind: 'user', userId: input.userId, sessionId: input.sessionId },
+    actor,
   })
   return access.ok
     ? { held: access.permissions, sharedDevice: access.device, operator }

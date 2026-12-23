@@ -306,16 +306,17 @@ describe.skipIf(!hasDatabase)('the service write path (as the restro_app role)',
       })
     })
 
-    it("gives Restro's admin team its own permissions while its grant is active", async () => {
+    it("gives Restro's team every permission while its grant is active (D211)", async () => {
       const active = await world.addUser()
       await world.addOperator(active)
       const revoked = await world.addUser()
       await world.addOperator(revoked, true)
-      const operator = (userId: string) => staff({ kind: 'operator', userId })
+      const operator = (userId: string) =>
+        staff({ kind: 'operator', userId, sessionId: 'sess-operator' })
       expect(await run({ type: 'test.lift' }, operator(active))).toMatchObject({
         status: 'accepted',
       })
-      expect(await run(open(), operator(active))).toMatchObject({ code: 'permission_denied' })
+      expect(await run(open(), operator(active))).toMatchObject({ status: 'accepted' })
       expect(await run({ type: 'test.lift' }, operator(revoked))).toMatchObject({
         code: 'actor_unknown',
       })

@@ -545,6 +545,15 @@ export const ATTACKS: readonly Attack[] = [
     action: 'listFillRunsAction',
     call: (v) => fill.listFillRunsAction({ venueId: v.venues[0].id, menuId: v.venues[0].menu }),
   },
+  {
+    action: 'storedFillPicturesAction',
+    call: (v) =>
+      fill.storedFillPicturesAction({
+        venueId: v.venues[0].id,
+        checksums: ['a'.repeat(64)],
+        queue: true,
+      }),
+  },
 
   // Menus.
   {

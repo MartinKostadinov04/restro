@@ -14,6 +14,7 @@ import { applyService } from '@restro/core/service'
 import type { DbPool } from '@restro/db'
 
 import { logError } from '../log'
+import { signedInActor } from '../staff/acting'
 import {
   type SoldOutFailure,
   type SoldOutResult,
@@ -69,7 +70,7 @@ export async function markSoldOutInStudio(
       venueId: scope.venueId,
       origin: 'staff',
       via: 'studio',
-      actor: { kind: 'user', userId: scope.userId, sessionId: scope.sessionId },
+      actor: await signedInActor(scope),
       jobId: newId('jb'),
     },
   )

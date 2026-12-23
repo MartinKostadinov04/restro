@@ -268,11 +268,10 @@ async function connectAndAskPrepayment(
   const accepted = (step: string, result: { ok: boolean; error?: string }): void => {
     if (!result.ok) throw new Error(`${step} was refused: ${result.error}`)
   }
-  const connected = await runSettingsCommand(
-    scope,
-    { type: 'payment_account.connect', providerKind },
-    { own: true },
-  )
+  const connected = await runSettingsCommand(scope, {
+    type: 'payment_account.connect',
+    providerKind,
+  })
   // A second run against the same database finds the account already connected.
   if (!connected.ok && connected.error !== 'already_connected') accepted('connecting', connected)
   accepted(
@@ -301,18 +300,14 @@ async function connectAndAskPrepayment(
   )
   accepted(
     'the prepayment',
-    await runSettingsCommand(
-      scope,
-      {
-        type: 'reservation_online_prepayment.set',
-        prepayment: true,
-        prepaymentMinor: PREPAY_MINOR,
-        prepaymentWording: { language: 'en', text: PREPAY_WORDING },
-        refundWording: { language: 'en', text: REFUND_WORDING },
-        providerMinimumMinor: PROVIDER_MINIMUM_MINOR,
-      },
-      { own: true },
-    ),
+    await runSettingsCommand(scope, {
+      type: 'reservation_online_prepayment.set',
+      prepayment: true,
+      prepaymentMinor: PREPAY_MINOR,
+      prepaymentWording: { language: 'en', text: PREPAY_WORDING },
+      refundWording: { language: 'en', text: REFUND_WORDING },
+      providerMinimumMinor: PROVIDER_MINIMUM_MINOR,
+    }),
   )
 }
 

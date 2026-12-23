@@ -6,12 +6,12 @@
 // manager's answer; a refused release is read back
 // later, never at once; a final payment and an answered one are left alone. The passes themselves
 // run on Postgres in payments.test.ts and payment-route.test.ts.
+import { PAYMENT_STUCK_MS } from '@restro/core/service'
 import { describe, expect, it } from 'vitest'
 
 import {
   FINAL_TABLE_READ_SECONDS,
   PAYMENT_STALE_MS,
-  PAYMENT_STUCK_MS,
   type RecoveryRow,
   recoveryActions,
 } from '../src/jobs/payment-recovery'
@@ -156,6 +156,23 @@ describe('one pass of the payment recovery', () => {
       'read_back_later',
       'stuck',
     ])
+  })
+
+  // Its money is due, or it is to be let go (#1233, #1261): `overdueMs` says since when.
+  it("tells the team of a song request's overdue hold at the bound, and goes on trying", () => {
+    const held = { kind: 'song_request', state: 'held', songStepDue: true }
+    const stale = { ...held, idleMs: PAYMENT_STALE_MS }
+    expect(recoveryActions(row({ ...stale, overdueMs: PAYMENT_STUCK_MS - 1 }))).toEqual(['prepare'])
+    expect(recoveryActions(row({ ...stale, overdueMs: PAYMENT_STUCK_MS }))).toEqual([
+      'prepare',
+      'stuck',
+    ])
+    // Tried a moment ago: not queued again yet, and told all the same.
+    expect(recoveryActions(row({ ...held, overdueMs: PAYMENT_STUCK_MS }))).toEqual(['stuck'])
+    expect(
+      recoveryActions(row({ ...stale, songReconcileDue: true, overdueMs: PAYMENT_STUCK_MS })),
+    ).toEqual(['check', 'stuck'])
+    expect(recoveryActions(row({ ...stale, overdueMs: null }))).toEqual(['prepare'])
   })
 
   it('reads a hold the last check could not read back later, the team told past the bound', () => {

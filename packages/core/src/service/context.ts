@@ -50,7 +50,7 @@ export const JobIdSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$
  * - `user`: a signed-in account, with the session it signed in with (a shared device is a
  *   session an owner marked).
  * - `staff`: a person identified by their PIN on a shared device, with that device's session.
- * - `operator`: a signed-in account of Restro's admin team.
+ * - `operator`: a signed-in account of Restro's team, with its session (never a shared device's).
  * - `system`: the worker itself; `integration`: the worker acting for one POS instance.
  */
 export const ServiceActorSchema = z.discriminatedUnion('kind', [
@@ -65,7 +65,11 @@ export const ServiceActorSchema = z.discriminatedUnion('kind', [
     staffMemberId: idSchema('sm'),
     sessionId: z.string().min(1),
   }),
-  z.strictObject({ kind: z.literal('operator'), userId: AccountIdSchema }),
+  z.strictObject({
+    kind: z.literal('operator'),
+    userId: AccountIdSchema,
+    sessionId: z.string().min(1),
+  }),
   z.strictObject({ kind: z.literal('system') }),
   z.strictObject({ kind: z.literal('integration'), integrationId: idSchema('in') }),
 ])
@@ -75,7 +79,7 @@ export type ServiceActor =
   | { readonly kind: 'guest' }
   | { readonly kind: 'user'; readonly userId: string; readonly sessionId: string }
   | { readonly kind: 'staff'; readonly staffMemberId: string; readonly sessionId: string }
-  | { readonly kind: 'operator'; readonly userId: string }
+  | { readonly kind: 'operator'; readonly userId: string; readonly sessionId: string }
   | { readonly kind: 'system' }
   | { readonly kind: 'integration'; readonly integrationId: string }
 
@@ -215,7 +219,7 @@ export function actorText(actor: ServiceActor): string {
   }
 }
 
-/** The `source` of a write: the origin's, except that Restro's admin team writes as `restro`. */
+/** The `source` of a write: the origin's, except that Restro's team writes as `restro`. */
 export function sourceOf(origin: ServiceOrigin, actor: ServiceActor): ServiceSource {
   if (actor.kind === 'operator') return 'restro'
   return origin

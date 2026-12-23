@@ -62,6 +62,7 @@ export {
   bookingCalendarOfFile,
   bookingNightLabel,
   bookingNightText,
+  bookingPaymentTermsOf,
   bookingPlanViewOf,
   bookingPrepaymentViewOf,
   bookingRefusalOf,

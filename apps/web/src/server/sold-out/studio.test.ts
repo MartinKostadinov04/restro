@@ -5,12 +5,14 @@
 // ./service.test.ts the menu change.
 import type { ServiceResult } from '@restro/core/service'
 import type { DbPool } from '@restro/db'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const applyService = vi.hoisted(() => vi.fn())
 const setItemsSoldOut = vi.hoisted(() => vi.fn())
+const signedInActor = vi.hoisted(() => vi.fn())
 vi.mock('@restro/core/service', () => ({ applyService }))
 vi.mock('./service', () => ({ setItemsSoldOut }))
+vi.mock('../staff/acting', () => ({ signedInActor }))
 vi.mock('../log', () => ({ logError: vi.fn() }))
 
 import { markSoldOutInStudio, type StudioSoldOutScope } from './studio'
@@ -36,6 +38,10 @@ const answers = (result: { status: 'accepted' } | { status: 'refused'; code: str
       : ({ actionId: null, details: {}, ...result } as ServiceResult)
   applyService.mockResolvedValueOnce({ result: full })
 }
+
+beforeEach(() => {
+  signedInActor.mockResolvedValue({ kind: 'user', userId: 'u1', sessionId: 's1' })
+})
 
 afterEach(() => {
   applyService.mockReset()
@@ -74,6 +80,18 @@ describe('a sold-out mark made in the Studio', () => {
     expect(applyService.mock.invocationCallOrder[0]).toBeLessThan(
       setItemsSoldOut.mock.invocationCallOrder[0] ?? 0,
     )
+  })
+
+  it('logs the tap as Restro’s team when the sign-in acts as the team', async () => {
+    const team = { kind: 'operator', userId: 'u1', sessionId: 's1' }
+    signedInActor.mockResolvedValue(team)
+    answers({ status: 'accepted' })
+    setItemsSoldOut.mockResolvedValueOnce(ok)
+    await markSoldOutInStudio(scope, services, { itemIds: ITEMS, soldOut: true })
+    expect(signedInActor).toHaveBeenCalledWith(
+      expect.objectContaining({ tenantId: TENANT, userId: 'u1', sessionId: 's1' }),
+    )
+    expect(applyService.mock.calls[0]?.[2]).toMatchObject({ actor: team })
   })
 
   it('takes the mark off the same way', async () => {

@@ -14,6 +14,7 @@ import { toDataLocale } from '@/i18n/locales'
 import { getPool } from '@/server/db'
 import { logError } from '@/server/log'
 import { getAccess } from '@/server/session'
+import { signedInActor } from '@/server/staff/acting'
 import { logExportRows, sentExportRows } from '@/server/tonight/export-csv'
 import { loadLog, loadSentOrders, type NightScope } from '@/server/tonight/night-load'
 import { getVenue } from '@/server/venues'
@@ -49,7 +50,11 @@ export async function GET(
     if (!venue || !readModules(venue.settings).ordering) {
       return new Response('Not found', { status: 404 })
     }
-    const actor = { kind: 'user' as const, userId: access.user.id, sessionId: access.sessionId }
+    const actor = await signedInActor({
+      tenantId: organization.id,
+      userId: access.user.id,
+      sessionId: access.sessionId,
+    })
     const read = await readExportDays(getPool(), {
       tenantId: organization.id,
       venueId: venue.id,

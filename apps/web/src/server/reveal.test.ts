@@ -103,7 +103,7 @@ describe('the reveal client', () => {
     expect(errors.join('\n')).not.toContain(CONFIG.token)
   })
 
-  it('asks for PINs with the sign-in time, as the venue own person or as Restro admin team (#72)', async () => {
+  it('asks for PINs with the sign-in time, as the venue own person or as Restro’s team (#72)', async () => {
     const calls: Call[] = []
     const fetchImpl = (async (url: string, init: RequestInit) => {
       calls.push({ url, init })
@@ -135,6 +135,7 @@ describe('the reveal client', () => {
     expect(JSON.parse(String(calls[1]?.init.body)).actor).toEqual({
       kind: 'operator',
       userId: 'us_owner',
+      sessionId: 'session-1',
     })
   })
 

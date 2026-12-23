@@ -40,7 +40,11 @@ export const TelegramRequestSchema = z.strictObject({
       userId: z.string().min(1).max(128),
       sessionId: z.string().min(1).max(256),
     }),
-    z.strictObject({ kind: z.literal('operator'), userId: z.string().min(1).max(128) }),
+    z.strictObject({
+      kind: z.literal('operator'),
+      userId: z.string().min(1).max(128),
+      sessionId: z.string().min(1).max(256),
+    }),
   ]),
   signedInAt: z.iso.datetime({ offset: true }).optional(),
   action: z.enum(['link_group', 'link_person', 'test']),
