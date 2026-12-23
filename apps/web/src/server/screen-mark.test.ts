@@ -2,6 +2,7 @@
 // against the page's read, on a real Postgres as restro_app. The poll must never come to read the
 // screen's rows: its statements and the rows they hand back stay a fixed few however much the
 // night holds.
+import { DEFAULT_ORDERING_SETTINGS } from '@restro/core'
 import { SCREEN_MARK_SLOW_TABLES, SCREEN_MARK_TABLES } from '@restro/core/service'
 import type { DbPool } from '@restro/db'
 import pg from 'pg'
@@ -138,5 +139,36 @@ describe.skipIf(!hasDatabase)('a Tonight poll when nothing changed (as restro_ap
     expect(read.size).toBeGreaterThan(2)
     const named = [...SCREEN_MARK_TABLES.alerts, ...Object.keys(SCREEN_MARK_SLOW_TABLES)]
     expect([...read].filter((table) => !named.includes(table))).toEqual([])
+  }, 60_000)
+
+  // The page loads the venue first and makes the mark after it: what changed in between has to be
+  // in the read, or the mark already holds it and no later question brings it to the screen.
+  it('the alerts section reads who is told and the group after the venue was loaded', async () => {
+    const venue = await getVenue(org.tenantId, org.venues[0].id)
+    if (venue === null) throw new Error('no venue')
+    const load = () =>
+      loadAlertsView({
+        tenantId: org.tenantId,
+        venue,
+        email: 'owner@example.test',
+        canUnlinkPerson: true,
+      })
+    expect(await load()).toMatchObject({ recipientIds: [], telegram: { state: 'none' } })
+    await owner.query(
+      `update restro.venues set settings = jsonb_set(settings, '{ordering}', $2::jsonb)
+        where id = $1`,
+      [
+        venue.id,
+        JSON.stringify({
+          ...DEFAULT_ORDERING_SETTINGS,
+          alertRecipientUserIds: [org.ownerId],
+          telegramChatId: '-1001234567890',
+        }),
+      ],
+    )
+    expect(await load()).toMatchObject({
+      recipientIds: [org.ownerId],
+      telegram: { state: 'linked' },
+    })
   }, 60_000)
 })

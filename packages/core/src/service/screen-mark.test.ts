@@ -4,6 +4,8 @@
 // database.
 import { createHash, randomUUID } from 'node:crypto'
 
+import { createPool, withTenant } from '@restro/db'
+import { sql } from 'drizzle-orm'
 import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
@@ -22,9 +24,11 @@ import { readFloorPlan } from './reservations/plan-read'
 import { HOLD_LAPSED_REASON } from './reservations/prepayment-life'
 import { readReservationNight } from './reservations/read'
 import {
+  hashOfRows,
   MARK_SCREENS,
   type MarkScreen,
   readScreenMark,
+  SCREEN_MARK_COLUMNS,
   SCREEN_MARK_LEFT_COLUMNS,
   SCREEN_MARK_SLOW_TABLES,
   SCREEN_MARK_TABLES,
@@ -290,6 +294,39 @@ describe.skipIf(!hasDatabase)("the mark of a staff screen's rows", () => {
         sentOrderId,
       ]),
     )
+  })
+
+  it('holds a sent order of an earlier service day that waits for approval, however old', async () => {
+    const sentOrderId = await world.addSentOrder({
+      tableId: tableId(0),
+      sittingId,
+      actionId: randomUUID(),
+      reference: 'AC4',
+      serviceDate: '2020-01-02',
+    })
+    // Neither the night nor the last day holds it: its state alone does. The table's trigger would
+    // write now into `updated_at`, so this one writes with the triggers off.
+    const write = async (state: string, totalMinor: number) => {
+      const client = await world.owner.connect()
+      try {
+        await client.query('begin')
+        await client.query('set local session_replication_role = replica')
+        await client.query(
+          `update restro.sent_orders
+              set state = $2, total_minor = $3, updated_at = '2020-01-03T00:00:00Z'
+            where id = $1`,
+          [sentOrderId, state, totalMinor],
+        )
+        await client.query('commit')
+      } finally {
+        client.release()
+      }
+    }
+    await write('added', 500)
+    await stays(() => write('added', 600))
+    await moves(() => write('awaiting_approval', 600))
+    await moves(() => write('awaiting_approval', 700))
+    await moves(() => write('added', 700))
   })
 
   it('moves when a waiter is called, and when the call is answered', async () => {
@@ -703,6 +740,167 @@ describe.skipIf(!hasDatabase)("the mark of a staff screen's rows", () => {
     const real = new Set(rows.map((row) => `${row.table_name}.${row.column_name}`))
     for (const { table, column } of SCREEN_MARK_LEFT_COLUMNS) {
       expect(real).toContain(`${table}.${column}`)
+    }
+  })
+
+  it('takes every column the database has, but those left out by name', async () => {
+    const { rows } = await world.owner.query<{ table_name: string; column_name: string }>(
+      `select table_name, column_name from information_schema.columns where table_schema = 'restro'`,
+    )
+    expect(SCREEN_MARK_COLUMNS.map((entry) => entry.table)).toContain('sent_orders')
+    for (const { screen, table, taken, left } of SCREEN_MARK_COLUMNS) {
+      const real = rows.filter((row) => row.table_name === table).map((row) => row.column_name)
+      expect([...taken, ...left].sort(), `${screen}: ${table}`).toEqual(real.sort())
+    }
+  })
+
+  describe('the hash of a set of rows', () => {
+    type Pair = readonly [string | null, string | null]
+
+    /** The hash of rows of two text columns, found in the order given. */
+    const hashOf = (pairs: readonly Pair[]) =>
+      withTenant(world.app, world.tenantId, async (tx) => {
+        const values = pairs.map(([a, b]) => sql`(${a}::text, ${b}::text)`)
+        const from =
+          pairs.length === 0
+            ? sql`(select null::text as a, null::text as b where false) as t`
+            : sql`(values ${sql.join(values, sql`, `)}) as t(a, b)`
+        const { rows } = await tx.execute<{ hash: string }>(
+          sql`select ${hashOfRows(sql`t.a, t.b`, from)} as hash`,
+        )
+        return rows[0]?.hash as string
+      })
+
+    it('differs for any two different sets of rows', async () => {
+      const sets: readonly (readonly Pair[])[] = [
+        [],
+        [[null, null]],
+        [
+          [null, null],
+          [null, null],
+        ],
+        [['', '']],
+        [[null, '']],
+        [['', null]],
+        [['null', null]],
+        [['NULL', null]],
+        [[null, 'null']],
+        [['null', 'null']],
+        // One value's end is the next one's beginning.
+        [['a,b', 'c']],
+        [['a', 'b,c']],
+        [['a","b', 'c']],
+        [['a', 'b","c']],
+        [['a\nb', 'c']],
+        [['a', 'b\nc']],
+        [['a\\', ',b']],
+        [['a\\,', 'b']],
+        [['ab', '']],
+        [['a', 'b']],
+        [['', 'ab']],
+        // One row that reads like two, and the same values in other rows.
+        [['a),(b', 'c']],
+        [['a,b),(c,d', '']],
+        [
+          ['a', 'b'],
+          ['c', 'd'],
+        ],
+        [
+          ['a', 'd'],
+          ['c', 'b'],
+        ],
+        [
+          ['a', 'b'],
+          ['a', 'b'],
+        ],
+        [['{"a":null}', '[]']],
+        [['{"a":"null"}', '[]']],
+      ]
+      const hashes = await Promise.all(sets.map(hashOf))
+      const first = new Map<string, readonly Pair[]>()
+      for (const [index, hash] of hashes.entries()) {
+        expect([first.get(hash), sets[index]]).toEqual([undefined, sets[index]])
+        first.set(hash, sets[index] as readonly Pair[])
+      }
+    })
+
+    it('is the same in whatever order the rows are found', async () => {
+      // Capitals, accents and Cyrillic, which a language's own order and the bytes sort differently.
+      const pairs: Pair[] = [
+        ['b', '1'],
+        ['B', '1'],
+        ['a', null],
+        ['Ä', '2'],
+        ['я', '3'],
+        ['Б', ''],
+        ['-a', ' '],
+      ]
+      const hash = await hashOf(pairs)
+      expect(await hashOf([...pairs].reverse())).toBe(hash)
+      expect(await hashOf([...pairs.slice(3), ...pairs.slice(0, 3)])).toBe(hash)
+    })
+  })
+
+  it("tells a guest's missing value from an empty one and from its neighbour's", async () => {
+    const id = newId('gu')
+    await run(
+      `insert into restro.guests (id, tenant_id, venue_id, phone_key, source, actor, job_id)
+       values ($1, $2, $3, '359880001122', $4, $5, $6)`,
+      [id, world.tenantId, world.venueId, ...SEED],
+    )
+    /** Writes the two alone: the trigger that sets `updated_at` would move the mark by itself. */
+    async function write(email: string | null, note: string | null) {
+      const owner = await world.owner.connect()
+      try {
+        await owner.query('begin')
+        await owner.query('set local session_replication_role = replica')
+        await owner.query('update restro.guests set email = $2, note = $3 where id = $1', [
+          id,
+          email,
+          note,
+        ])
+        await owner.query('commit')
+      } finally {
+        owner.release()
+      }
+    }
+    const before = await markOf()
+    const marks = [before]
+    for (const [email, note] of [
+      ['', null],
+      [null, ''],
+      ['', ''],
+      ['null', null],
+      [null, 'null'],
+      ['a,', 'b'],
+      ['a', ',b'],
+    ] as const) {
+      await write(email, note)
+      marks.push(await markOf())
+    }
+    expect(new Set(marks).size).toBe(marks.length)
+    await write(null, null)
+    expect(await markOf()).toBe(before)
+  })
+
+  it('is the same in a session with another time zone, date style and float digits', async () => {
+    const url = new URL(process.env.DATABASE_URL as string)
+    url.searchParams.set(
+      'options',
+      '-c TimeZone=Asia/Tokyo -c DateStyle=German -c extra_float_digits=-5',
+    )
+    const other = createPool(url.href)
+    try {
+      const { rows } = await withTenant(other, world.tenantId, (tx) =>
+        tx.execute<{ now: string }>(sql`select '2026-12-23 20:00Z'::timestamptz::text as now`),
+      )
+      expect(rows).toEqual([{ now: '24.12.2026 05:00:00 JST' }])
+      for (const screen of MARK_SCREENS) {
+        const input = { tenantId: world.tenantId, venueId: world.venueId, screen, day }
+        expect(await readScreenMark(other, input)).toBe(await markOf(screen))
+      }
+    } finally {
+      await other.end()
     }
   })
 

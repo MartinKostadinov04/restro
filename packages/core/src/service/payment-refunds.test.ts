@@ -664,6 +664,43 @@ describe.skipIf(!hasDatabase)('refunds and disputes (as the restro_app role)', (
       expect((await refundRows(target.id))[0]?.storno_at).toBeInstanceOf(Date)
     })
 
+    it("shows each of one payment's two refunds its own storno, at the end of the night", async () => {
+      const target = await captured()
+      const other = await captured()
+      await run(observe(target, { refunds: [made(500), made(300)] }), worker())
+      await run(observe(other, { refunds: [made(200)] }), worker())
+      const idOf = async (payment: string, ref: string) =>
+        (await refundRows(payment)).find((row) => row.provider_refund_ref === ref)?.id as string
+      const first = await idOf(target.id, 're_500')
+      const second = await idOf(target.id, 're_300')
+      const elsewhere = await idOf(other.id, 're_200')
+      const marks = async () => {
+        const night = await readNightPayments(world.app, {
+          tenantId: world.tenantId,
+          venueId: world.venueId,
+          actor: user(managerId),
+        })
+        if (!night.ok) throw new Error(night.code)
+        const of = (refundId: string) =>
+          night.payments.money?.refunds.find((row) => row.refundId === refundId)?.storno
+        return [of(first), of(second), of(elsewhere)]
+      }
+      expect(await marks()).toEqual([null, null, null])
+
+      const answer = (refundId: string, via: string) =>
+        run(done(refundId), { ...context(user(managerId)), via } as ServiceContext)
+      expect(await answer(first, 'tonight')).toMatchObject({ status: 'accepted' })
+      expect(await marks()).toMatchObject([{ via: 'tonight' }, null, null])
+      // The payment's later entry is the other refund's: the first keeps its own.
+      expect(await answer(second, 'telegram')).toMatchObject({ status: 'accepted' })
+      expect(await answer(elsewhere, 'tonight')).toMatchObject({ status: 'accepted' })
+      expect(await marks()).toMatchObject([
+        { via: 'tonight' },
+        { via: 'telegram' },
+        { via: 'tonight' },
+      ])
+    })
+
     it('needs money.follow_up: a staff member without it is refused, and a refund that failed has none', async () => {
       const target = await captured()
       await run(observe(target, { refunds: [made(500)] }), worker())
