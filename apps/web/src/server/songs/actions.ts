@@ -134,5 +134,3 @@ export async function setDoorAction(input: unknown): Promise<SongWriteResult> {
     type: parsed.data.open ? 'songs.open_door' : 'songs.close_door',
   })
 }
-
-export async function proofAction(): Promise<void> {}
