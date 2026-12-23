@@ -819,8 +819,9 @@ export interface SongHoldStuckRequest {
  *
  * - `not_released` (#1233): it was to be let go, so a guest's money may be frozen for a song that is
  *   not being played to them;
- * - `not_taken` (#1261): the song was played and its money is due, and the hold still stands. Not
- *   said where the team was already told that more was taken than was due (`captured_above_due`).
+ * - `not_taken` (#1261): the song was played, its money is due, and Restro has not recorded it taken.
+ *   A capture may have landed all the same, where no read-back could say so. Not said where the team
+ *   was already told that more was taken than was due (`captured_above_due`).
  *
  * **Once per payment for each**, a closed alert included, and neither hides the other. The payment
  * itself is not changed, and an alert stays open until a person closes it, the money taken or let go

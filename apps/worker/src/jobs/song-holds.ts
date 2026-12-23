@@ -431,7 +431,8 @@ async function release(kit: SongHoldKit, found: Read): Promise<void> {
   }
   const account = await kit.account()
   // Another provider's account counts as none (#1261): asked there, the payment's own provider would
-  // find nothing, and that answer would be written down as a release.
+  // find nothing, and that answer would be written down as a release. A new account at the SAME
+  // provider is not told apart here, because a payment does not store its account (#1287).
   if (
     account === null ||
     account.accountRef === null ||
