@@ -16,6 +16,7 @@
 
 import { songSourceView } from '@restro/shell'
 import { BanIcon, MusicIcon } from 'lucide-react'
+import Link from 'next/link'
 import { useTranslations } from 'next-intl'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
@@ -133,10 +134,13 @@ function ProviderMark() {
   )
 }
 
-/** The whole page's state while requests are closed (Patterns: "A state of the whole page"). */
-function ClosedBanner({ view }: { view: DjView }) {
+/**
+ * The whole page's state while requests are closed (Patterns: "A state of the whole page") or
+ * switched off. The switch leaves an open door open, so off is said whatever the door says.
+ */
+function ClosedBanner({ venueId, view }: { venueId: string; view: DjView }) {
   const t = useTranslations('songs')
-  if (view.requestsOpen) return null
+  if (view.requestsOpen && view.requestsOn) return null
   return (
     <div
       role="status"
@@ -146,11 +150,19 @@ function ClosedBanner({ view }: { view: DjView }) {
       <BanIcon aria-hidden className="size-5 shrink-0 text-info" />
       <p className="min-w-0 flex-1 text-base [overflow-wrap:anywhere]">
         {!view.requestsOn
-          ? t('door.off')
+          ? t(view.mayChangeSetting ? 'door.off' : 'door.offAsk')
           : view.autoStopped
             ? `${t('door.closedBanner')} ${t('door.autoStopped')}`
             : t('door.closedBanner')}
       </p>
+      {!view.requestsOn && view.mayChangeSetting ? (
+        <Link
+          href={`/venues/${venueId}/songs/settings`}
+          className="tap-area underline underline-offset-4"
+        >
+          {t('door.offLink')}
+        </Link>
+      ) : null}
     </div>
   )
 }
@@ -260,7 +272,7 @@ export function DjScreen({ venueId, initial }: { venueId: string; initial: DjVie
 
   return (
     <div className="space-y-6" data-testid="dj-screen">
-      <ClosedBanner view={view} />
+      <ClosedBanner venueId={venueId} view={view} />
       <Door view={view} onToggle={toggleDoor} busy={doorBusy} />
 
       {nothing ? (
@@ -268,9 +280,12 @@ export function DjScreen({ venueId, initial }: { venueId: string; initial: DjVie
           <EmptyHeader>
             <MusicIcon aria-hidden className="size-6 text-muted-foreground" />
             <EmptyTitle>{t('empty.title')}</EmptyTitle>
-            <EmptyDescription>
-              {view.requestsOpen ? t('empty.open') : t('empty.closed')}
-            </EmptyDescription>
+            {/* Neither line is true while requests are switched off: no guest can ask. */}
+            {view.requestsOn ? (
+              <EmptyDescription>
+                {view.requestsOpen ? t('empty.open') : t('empty.closed')}
+              </EmptyDescription>
+            ) : null}
           </EmptyHeader>
         </Empty>
       ) : null}

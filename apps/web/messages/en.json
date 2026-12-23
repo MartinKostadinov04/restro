@@ -4271,7 +4271,9 @@
       "closedToast": "Requests are closed",
       "closedBanner": "Requests are closed. Nobody can ask for a song until you open them.",
       "autoStopped": "Closed automatically before the end of the night.",
-      "off": "Song requests are switched off in the venue's settings. Switch them on there before you open them."
+      "off": "Song requests are switched off. Nobody can open them until you switch on “Take song requests”.",
+      "offLink": "Song request settings",
+      "offAsk": "Song requests are switched off. An owner or admin can switch on “Take song requests” in Song request settings."
     },
     "set": {
       "title": "Your set",
@@ -4330,7 +4332,7 @@
       "request_missing": "This request is no longer here. The screen refreshes.",
       "undo_window_closed": "The minute to undo has passed.",
       "not_marked": "There is nothing to undo here.",
-      "requests_off": "Song requests are switched off in the venue's settings. Switch them on there first.",
+      "requests_off": "“Take song requests” is switched off in Song request settings. It has to be switched on first.",
       "module_off": "Song requests are switched off for this venue.",
       "door_unchanged": "The requests were already like that. The screen refreshes.",
       "venue_missing": "This venue isn't available any more."
