@@ -176,6 +176,11 @@ export const TABLE_ACCESS = {
   staff_members: { tenancy: 'tenant', app: ['SELECT', 'INSERT', 'UPDATE'], purge: PURGED },
   venue_roles: { tenancy: 'tenant', app: ['SELECT', 'INSERT', 'UPDATE'], purge: PURGED },
   staff_assignments: { tenancy: 'tenant', app: ['SELECT', 'INSERT', 'UPDATE'], purge: PURGED },
+  // The organisation's roles and who has them (migration 0093, D212): archived and ended, never
+  // deleted by the app. An assignment at a venue is erased with the venue, a person's with the
+  // person; a role belongs to no venue, so nothing erases it.
+  roles: { tenancy: 'tenant', app: ['SELECT', 'INSERT', 'UPDATE'], purge: ['SELECT'] },
+  role_assignments: { tenancy: 'tenant', app: ['SELECT', 'INSERT', 'UPDATE'], purge: PURGED },
   shared_devices: { tenancy: 'tenant', app: ['SELECT', 'INSERT', 'UPDATE'], purge: PURGED },
   // A bar tablet's one-time pairing codes (migration 0074, D153): marked when used, expired,
   // locked or cancelled, never deleted by the app; erased with the venue.
