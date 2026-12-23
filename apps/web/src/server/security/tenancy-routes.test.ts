@@ -536,7 +536,7 @@ describe.skipIf(!hasDatabase)('the route handlers, attacked (as restro_app)', ()
       )
     })
 
-    // The other tests share this organisation: the people, their accounts and their roles go.
+    // The other tests share this organisation: the accounts go, the roles and staff lines are archived.
     afterAll(async () => {
       asOwnerOf(victim)
       const venueId = victim.venues[0].id
