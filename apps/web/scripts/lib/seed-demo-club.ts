@@ -386,19 +386,15 @@ async function seedPlan(
 ): Promise<{ planId: string; spots: number; spotIds: Map<string, string> }> {
   const { kinds, spots, scenery } = clubBiadFloor()
   for (const kind of kinds) {
-    const saved = await runSettingsCommand(
-      scope,
-      {
-        type: 'spot_kind.save',
-        key: kind.key,
-        label: kind.label,
-        symbol: kind.symbol,
-        filters: kind.filters,
-        defaultSeats: kind.defaultSeats,
-        sortKey: kind.sortKey,
-      },
-      { own: true },
-    )
+    const saved = await runSettingsCommand(scope, {
+      type: 'spot_kind.save',
+      key: kind.key,
+      label: kind.label,
+      symbol: kind.symbol,
+      filters: kind.filters,
+      defaultSeats: kind.defaultSeats,
+      sortKey: kind.sortKey,
+    })
     if (!saved.ok) throw new Error(`the spot kind ${kind.key} was refused: ${saved.error}`)
   }
 
@@ -415,17 +411,13 @@ async function seedPlan(
       )
       .limit(1),
   )
-  const plan = await runSettingsCommand(
-    scope,
-    {
-      type: 'plan.save',
-      ...(existingPlan === undefined ? {} : { planId: existingPlan.id }),
-      name: DEMO_PLAN_NAME,
-      scenery,
-      makeCurrent: true,
-    },
-    { own: true },
-  )
+  const plan = await runSettingsCommand(scope, {
+    type: 'plan.save',
+    ...(existingPlan === undefined ? {} : { planId: existingPlan.id }),
+    name: DEMO_PLAN_NAME,
+    scenery,
+    makeCurrent: true,
+  })
   if (!plan.ok) throw new Error(`the club's plan was refused: ${plan.error}`)
   const planId = plan.details.planId
   if (typeof planId !== 'string') throw new Error('the plan was saved without an id')
@@ -435,9 +427,7 @@ async function seedPlan(
   const before = await readSeededReservations(scope)
   const byName = new Map(before.spots.map((one) => [one.name, one.id]))
   for (const spot of spots) {
-    const saved = await runSettingsCommand(scope, spotCommand(spot, planId, byName, tables), {
-      own: true,
-    })
+    const saved = await runSettingsCommand(scope, spotCommand(spot, planId, byName, tables))
     if (!saved.ok) throw new Error(`the spot "${spot.name}" was refused: ${saved.error}`)
   }
   const after = await readSeededReservations(scope)
@@ -510,15 +500,11 @@ async function seedDesign(pool: DbPool, tenantId: string, venueId: VenueId): Pro
 async function seedSettings(scope: Scope): Promise<void> {
   // The legal details first: ordering from phones turns on only once the venue has a privacy
   // notice link on file (RR-O44), and paying needs the details too (#198).
-  const legal = await runSettingsCommand(
-    scope,
-    {
-      type: 'settings.paying_set',
-      changes: { legalDetails: { ...DEMO_LEGAL } },
-      providerMinMinor: 0,
-    },
-    { own: true },
-  )
+  const legal = await runSettingsCommand(scope, {
+    type: 'settings.paying_set',
+    changes: { legalDetails: { ...DEMO_LEGAL } },
+    providerMinMinor: 0,
+  })
   if (!legal.ok) throw new Error(`the club's legal details were refused: ${legal.error}`)
 
   // The night's hours and the venue's spot on the map. The location check is left off, so the
@@ -526,14 +512,10 @@ async function seedSettings(scope: Scope): Promise<void> {
   // settings are still the defaults: once they were set (by an earlier run, or by the owner in the
   // app) a repeat run leaves them alone, so it never undoes what the owner changed (#570).
   if (!(await orderingIsUntouched(scope))) return seedReservationRules(scope)
-  const ordering = await runSettingsCommand(
-    scope,
-    {
-      type: 'settings.ordering_set',
-      changes: { serviceHours: DEMO_WEEK, spot: { ...DEMO_VENUE_SPOT }, locationCheck: false },
-    },
-    { own: true },
-  )
+  const ordering = await runSettingsCommand(scope, {
+    type: 'settings.ordering_set',
+    changes: { serviceHours: DEMO_WEEK, spot: { ...DEMO_VENUE_SPOT }, locationCheck: false },
+  })
   if (!ordering.ok) throw new Error(`the club's ordering settings were refused: ${ordering.error}`)
   await seedReservationRules(scope)
 }
@@ -554,17 +536,13 @@ async function orderingIsUntouched(scope: Scope): Promise<boolean> {
 async function seedReservationRules(scope: Scope): Promise<void> {
   // The reservation rules. The turn time is the one setting a venue must have before any booking
   // can be taken (D135: no invented default), so nothing in the night works without this.
-  const rules = await runSettingsCommand(
-    scope,
-    {
-      type: 'reservation_settings.set',
-      turnMinutes: DEMO_TURN_MINUTES,
-      editPastNights: false,
-      privateNotesOn: true,
-      phoneRequired: true,
-    },
-    { own: true },
-  )
+  const rules = await runSettingsCommand(scope, {
+    type: 'reservation_settings.set',
+    turnMinutes: DEMO_TURN_MINUTES,
+    editPastNights: false,
+    privateNotesOn: true,
+    phoneRequired: true,
+  })
   if (!rules.ok) throw new Error(`the club's reservation rules were refused: ${rules.error}`)
 }
 
@@ -578,11 +556,10 @@ async function seedReservationRules(scope: Scope): Promise<void> {
  */
 async function seedPaying(scope: Scope, integrationId: string): Promise<void> {
   const worker = { pool: scope.pool, tenantId: scope.tenantId, venueId: scope.venueId }
-  const connected = await runSettingsCommand(
-    scope,
-    { type: 'payment_account.connect', providerKind: DEMO_PAY_PROVIDER },
-    { own: true },
-  )
+  const connected = await runSettingsCommand(scope, {
+    type: 'payment_account.connect',
+    providerKind: DEMO_PAY_PROVIDER,
+  })
   // `connected` is what a venue that already takes card payments answers: a second run is not a
   // failure, and the two commands below then only confirm what is already recorded.
   if (!connected.ok && connected.error !== 'already_connected') {
@@ -613,11 +590,11 @@ async function seedPaying(scope: Scope, integrationId: string): Promise<void> {
   )
   if (!observed.ok) throw new Error(`the provider's reading was refused: ${observed.error}`)
   for (const check of OWNER_TICKS) {
-    const ticked = await runSettingsCommand(
-      scope,
-      { type: 'payment_account.tick', check, done: true },
-      { own: true },
-    )
+    const ticked = await runSettingsCommand(scope, {
+      type: 'payment_account.tick',
+      check,
+      done: true,
+    })
     if (!ticked.ok) throw new Error(`the owner's "${check}" tick was refused: ${ticked.error}`)
   }
 }
@@ -634,11 +611,7 @@ async function seedSongRequests(scope: Scope): Promise<void> {
       .where(eq(songSettings.venueId, scope.venueId)),
   )
   if (stored.length > 0) return
-  const on = await runSettingsCommand(
-    scope,
-    { type: 'song_settings.set', requestsOn: true },
-    { own: true },
-  )
+  const on = await runSettingsCommand(scope, { type: 'song_settings.set', requestsOn: true })
   if (!on.ok) throw new Error(`the club's song requests were refused: ${on.error}`)
 }
 
@@ -659,17 +632,16 @@ async function seedWholeClub(scope: Scope): Promise<void> {
     modules: { ordering: true, reservations: true, song_requests: true },
   })
   await seedSongRequests(scope)
-  const page = await runSettingsCommand(
-    scope,
-    { type: 'reservation_online.set', bookingPage: true },
-    { own: true },
-  )
+  const page = await runSettingsCommand(scope, {
+    type: 'reservation_online.set',
+    bookingPage: true,
+  })
   if (!page.ok) throw new Error(`the club's booking page was refused: ${page.error}`)
-  const guests = await runSettingsCommand(
-    scope,
-    { type: 'reservation_online_guests.set', guestMay: 'area', autoConfirm: false },
-    { own: true },
-  )
+  const guests = await runSettingsCommand(scope, {
+    type: 'reservation_online_guests.set',
+    guestMay: 'area',
+    autoConfirm: false,
+  })
   if (!guests.ok) throw new Error(`what guests may ask for was refused: ${guests.error}`)
 }
 

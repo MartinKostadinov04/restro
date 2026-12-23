@@ -409,11 +409,12 @@ describe.skipIf(!hasDatabase)('leaving (as the restro_app role)', () => {
     expect(await standing(userId)).toMatchObject({ ended: true })
   })
 
-  it('keeps the membership of Restro’s own team, which is how they reach the organisation', async () => {
+  it('ends the membership of an account of Restro’s team like any other: the grant is apart (D211)', async () => {
     const { userId, staffId } = await personAtBoth()
     await world.addOperator(userId)
     await accepted({ type: 'staff.archive', staffMemberId: staffId })
-    expect(await standing(userId)).toMatchObject({ ended: false })
+    expect(await standing(userId)).toMatchObject({ ended: true })
+    expect(await access(userId)).toMatchObject({ ok: false, code: 'actor_unknown' })
     expect(await livePush(world.tenantId, userId)).toBe(0)
   })
 

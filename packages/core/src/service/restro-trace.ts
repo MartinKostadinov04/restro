@@ -20,13 +20,14 @@ import { appendLogEntry, type LogEntryInput } from './log'
  */
 export function restroTrace(by: {
   readonly userId: string
+  readonly sessionId: string
   readonly jobId: string
   /** The moment of the change (tests); now by default. */
   readonly now?: Date
 }): ChangeTrace {
   const provenance = provenanceOf({
     origin: 'staff',
-    actor: { kind: 'operator', userId: by.userId },
+    actor: { kind: 'operator', userId: by.userId, sessionId: by.sessionId },
     jobId: by.jobId,
   })
   return async (tx, change) => {

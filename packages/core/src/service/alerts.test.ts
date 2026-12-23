@@ -218,11 +218,10 @@ describe.skipIf(!hasDatabase)('alerts (as the restro_app role)', () => {
         { type: 'alert.done', alertId: id },
         {
           ...user(operatorId),
-          actor: { kind: 'operator', userId: operatorId },
+          actor: { kind: 'operator', userId: operatorId, sessionId: 'sess-operator' },
         },
       )
-      // An operator holds `ordering.lift` and `settings.roles` only: Done needs `alerts.answer`.
-      expect(result).toMatchObject({ status: 'refused', code: 'permission_denied' })
+      expect(result).toMatchObject({ status: 'accepted' })
     })
 
     it('has no Done for a pause, which closes when it lifts', async () => {

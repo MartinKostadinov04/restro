@@ -21,6 +21,7 @@ import { personRecord } from '../restro-record'
 import { revealConfig, revealFor } from '../reveal'
 import { canManageIntegration } from '../roles'
 import { requireTenant } from '../session'
+import { isRestroTeam } from '../staff/acting'
 import { onSharedDevice } from '../staff/shared-device'
 import { getVenue } from '../venues'
 import {
@@ -157,7 +158,12 @@ export async function revealCodesAction(input: unknown): Promise<RevealCodesResu
     // Another tenant's venue and a made-up id both come back as null (row-level security).
     const found = await getVenue(organization.id, parsed.data.venueId)
     if (!found) return { ok: false, error: 'not_found' }
-    const actor = { userId: user.id, sessionId }
+    const operator = await isRestroTeam({
+      tenantId: organization.id,
+      userId: user.id,
+      sessionId,
+    })
+    const actor = { userId: user.id, sessionId, operator }
     return await revealCodes(
       {
         pool: getPool(),

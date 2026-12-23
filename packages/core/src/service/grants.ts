@@ -13,7 +13,8 @@
 //   account holds what the Staff default role holds.
 // - A membership that has ended gives nothing (`endedAccounts`, D141, #1252): the account of a
 //   person who left is `actor_unknown` at every venue, as one that was never a member.
-// - Restro's admin team holds its own few permissions at any venue while its grant is active.
+// - Restro's team holds every permission at any venue while its grant is active (D211), and never
+//   through a shared device: whosever account a tablet was paired with, it is a device.
 // The roles, staff and PINs themselves are written by `staff.ts` (#72); this is only the check.
 
 import {
@@ -98,13 +99,6 @@ export function endedColumns(tx: ReadOnly) {
         .from(staffMembers)
         .where(and(own, isNotNull(staffMembers.archivedAt))),
     )}`,
-    /** It belongs to Restro's own team. */
-    team: sql<boolean>`${exists(
-      tx
-        .select({ userId: operators.userId })
-        .from(operators)
-        .where(and(eq(operators.userId, authMember.userId), isNull(operators.revokedAt))),
-    )}`,
   }
 }
 
@@ -113,11 +107,8 @@ export function hasEnded(row: {
   readonly role: string
   readonly staff: boolean
   readonly left: boolean
-  readonly team: boolean
 }): boolean {
-  return (
-    !holdsEverything(row.role) && !row.staff && !row.team && (row.left || row.role === LEFT_ROLE)
-  )
+  return !holdsEverything(row.role) && !row.staff && (row.left || row.role === LEFT_ROLE)
 }
 
 /**
@@ -125,8 +116,8 @@ export function hasEnded(row: {
  * members: the person left (`staff.archive`) or the account was unlinked from them, and it is no
  * live staff member's again. It holds from the moment that commits, before the row is marked, and
  * by the mark once the archived row is erased (18 months). Never an owner or admin, whose
- * membership is not a staff member's; never Restro's own team, whose membership is how they reach
- * the organisation. One statement.
+ * membership is not a staff member's. An account of Restro's team is no exception: what it holds
+ * as the team comes from its grant, not from a membership (D211). One statement.
  */
 export async function endedAccounts(
   tx: ReadOnly,
@@ -214,6 +205,9 @@ export async function resolveGrants(
       return NONE
     case 'operator': {
       if (!(await holdsOperatorGrant(tx, actor.userId))) return { ok: false, code: 'actor_unknown' }
+      if ((await sharedDeviceVenueOf(tx, tenantId, actor.sessionId)) !== null) {
+        return { ok: false, code: 'actor_unknown' }
+      }
       return { ok: true, permissions: new Set(OPERATOR_PERMISSIONS) }
     }
     case 'staff': {

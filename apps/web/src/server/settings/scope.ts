@@ -1,14 +1,13 @@
 // What every owner-settings server action shares (#87): who is asking, that the venue is theirs, and
 // one call into the service write path. The tenant is the person's organisation, never the request's;
-// the actor is the signed-in account (Restro's admin team acts as `operator`, except where a command
-// is the account's own session). A settings change takes the person's own sign-in of the last 15
-// minutes: the service path refuses `sign_in_again` and the screen asks for the password. The answer
-// is plain data: accepted with the path's details, or refused with its code (D72); the screen words
-// the code.
+// the actor is the signed-in account (Restro's team acts as `operator`). A settings change takes the
+// person's own sign-in of the last 15 minutes: the service path refuses `sign_in_again` and the
+// screen asks for the password. The answer is plain data: accepted with the path's details, or
+// refused with its code (D72); the screen words the code.
 import { getPool } from '../db'
 import { logError } from '../log'
 import { requireTenant } from '../session'
-import { isOperator } from '../staff/service'
+import { isRestroTeam } from '../staff/acting'
 import { getVenue } from '../venues'
 import type { SettingsResult, SettingsScope } from './command'
 
@@ -44,7 +43,7 @@ export async function inSettingsScope<R extends SettingsResult>(
       userId: user.id,
       sessionId,
       signedInAt,
-      operator: await isOperator(user.id),
+      operator: await isRestroTeam({ tenantId: organization.id, userId: user.id, sessionId }),
     })
   } catch (error) {
     // redirect() and notFound() are control flow, not failures.

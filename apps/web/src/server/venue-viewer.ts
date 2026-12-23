@@ -4,8 +4,8 @@
 //
 // A role at the venue is read through the service read side (`readVenueAccess`), the same check
 // every command makes: an owner or admin of the organisation holds every right at every venue, and
-// Restro's admin team keeps the reach it has today (it manages roles at any venue, D122 §7). Anyone
-// else holds what their one live assignment at the venue holds, and nothing without one.
+// so does Restro's team (D211). Anyone else holds what their one live assignment at the venue
+// holds, and nothing without one.
 import { readModules, type VenueScreen } from '@restro/core'
 import {
   holdsSongRightsOnly,
@@ -17,7 +17,7 @@ import {
 import { getPool } from './db'
 import { reservationsOffered } from './reservations/load'
 import { canManageIntegration } from './roles'
-import { isOperator } from './staff/service'
+import { isRestroTeam, signedInActor } from './staff/acting'
 import { sharedDeviceOf } from './staff/shared-device'
 import {
   mayWatchPublisher,
@@ -54,7 +54,7 @@ export function venuePersonOf(tenant: {
 
 /** A person with every venue's screens: an owner or admin of the organisation, or Restro's team. */
 export async function reachesEveryVenue(person: VenuePerson): Promise<boolean> {
-  return canManageIntegration(person.role) || (await isOperator(person.userId))
+  return canManageIntegration(person.role) || (await isRestroTeam(person))
 }
 
 /**
@@ -71,7 +71,7 @@ async function venueRoleOf(
   const access = await readVenueAccess(getPool(), {
     tenantId: person.tenantId,
     venueId,
-    actor: { kind: 'user', userId: person.userId, sessionId: person.sessionId },
+    actor: await signedInActor(person),
   })
   // A refused read (an archived venue, an account that is not the organisation's) is no role.
   if (!access.ok || access.permissions.length === 0) {
@@ -93,7 +93,7 @@ async function songsOf(person: VenuePerson, venueId: string, moduleOn: boolean):
   const read = await readSongAccess(getPool(), {
     tenantId: person.tenantId,
     venueId,
-    actor: { kind: 'user', userId: person.userId, sessionId: person.sessionId },
+    actor: await signedInActor(person),
   })
   return read.ok
 }

@@ -10,6 +10,7 @@ import { and, eq, isNull } from 'drizzle-orm'
 import { getPool } from '../db'
 import { reservationsOffered } from '../reservations/load'
 import { canManageIntegration } from '../roles'
+import { signedInActor } from '../staff/acting'
 import { getVenue } from '../venues'
 
 /** The one venue a staff-only sign-in works at, and whether this session is a shared device. */
@@ -88,7 +89,7 @@ export async function staffLanding(input: {
   // A module the venue switched off has no screen to land on (D155, #461).
   const modules = readModules((await getVenue(input.tenantId, venueId))?.settings)
   if (device) return { venueId, tab: modules.ordering ? 'tonight' : null }
-  const actor = { kind: 'user', userId: input.userId, sessionId: input.sessionId } as const
+  const actor = await signedInActor(input)
   if (
     modules.reservations &&
     (await reservationsOffered({

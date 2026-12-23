@@ -200,13 +200,15 @@ async function expired(stx: ServiceTx, code: CodeRow): Promise<boolean> {
  * `device.code_issue`: a new code for a new device of the venue. The caller made the code and
  * hands in its selector and hash; a selector a live code of the organisation holds already is
  * refused `code_taken`, and the caller makes another code (it never takes another code over).
- * Only a person's own sign-in: which device sits on the bar is the venue's choice (D122 §7).
+ * Only a person's own sign-in, or Restro's team's, which holds every right (D211).
  */
 export async function issueDeviceCode(
   stx: ServiceTx,
   command: { readonly name: string; readonly selector: string; readonly codeHash: string },
 ): Promise<ServiceResult> {
-  if (stx.actor.kind !== 'user') return refused(null, 'own_session_required')
+  if (stx.actor.kind !== 'user' && stx.actor.kind !== 'operator') {
+    return refused(null, 'own_session_required')
+  }
   await markExpired(stx)
   // At most a few live codes per organisation, so no one fills the selectors (a 1 in 32,768
   // space shared by every organisation). Counted under a lock of the organisation's own, so two

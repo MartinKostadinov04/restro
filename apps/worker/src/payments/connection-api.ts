@@ -44,7 +44,11 @@ const Actor = z.discriminatedUnion('kind', [
     userId: z.string().min(1).max(128),
     sessionId: z.string().min(1).max(256),
   }),
-  z.strictObject({ kind: z.literal('operator'), userId: z.string().min(1).max(128) }),
+  z.strictObject({
+    kind: z.literal('operator'),
+    userId: z.string().min(1).max(128),
+    sessionId: z.string().min(1).max(256),
+  }),
 ])
 
 /** What the web app sends. */

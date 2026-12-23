@@ -15,13 +15,13 @@ import { eq } from 'drizzle-orm'
 
 import { getAuthDb, getPool } from '../db'
 import { canDeleteVenue, canManageIntegration } from '../roles'
+import { signedInActor } from '../staff/acting'
 import {
   isDeviceAccountEmail,
   type PendingDevice,
   pairedDeviceIdsOf,
   pendingDevicesOf,
 } from '../staff/device-pairing'
-import { isOperator } from '../staff/service'
 
 /** One role as the screen draws it. */
 export interface StaffRoleView {
@@ -101,7 +101,7 @@ export interface StaffView {
   readonly canPairDevices: boolean
   /** What the actor holds: a tick the actor doesn't hold can't be given. */
   readonly held: readonly Permission[]
-  /** True for Restro's admin team: it may give any right and never shares a device. */
+  /** True for Restro's team: it holds every right and never shares a device. */
   readonly operator: boolean
   /**
    * Where the PIN falls on a shared device (D141, #324): where each reservation action falls at
@@ -260,13 +260,12 @@ export async function loadStaffView(input: {
   /** The person's role in the organisation: its owner pairs tablets (#311). */
   readonly role: string
 }): Promise<StaffView | null> {
-  const operator = await isOperator(input.userId)
+  const actor = await signedInActor(input)
+  const operator = actor.kind === 'operator'
   const read = await readStaffSettings(getPool(), {
     tenantId: input.tenantId,
     venueId: input.venueId,
-    actor: operator
-      ? { kind: 'operator', userId: input.userId }
-      : { kind: 'user', userId: input.userId, sessionId: input.sessionId },
+    actor,
   }).catch(() => null)
   if (read === null || !read.ok) return null
   const [pinFall, pendingDevices, pairedDeviceIds] = await Promise.all([

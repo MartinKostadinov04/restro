@@ -25,7 +25,8 @@ import { enqueueJob, enqueueJobIn } from '../jobs'
 import { logError, logWarn } from '../log'
 import { personRecord } from '../restro-record'
 import { requireTenant } from '../session'
-import { identifyAtSharedDevice, ownActor, personAtSharedDevice } from '../staff/service'
+import { signedInActor } from '../staff/acting'
+import { identifyAtSharedDevice, personAtSharedDevice } from '../staff/service'
 import { opensScreenAt, venuePersonOf } from '../venue-viewer'
 import { getVenue } from '../venues'
 import { loadTableSheet, type TableSheetBill, type TableSheetGroup } from './load'
@@ -65,21 +66,25 @@ const NOT_FOUND: TonightResult = { ok: false, error: 'venue_missing' }
 
 /**
  * Runs one action for a venue of the signed-in person's organisation, as the account or as the
- * person a PIN names, then refreshes the venue's pages. `asDevice` keeps the account acting even
- * while a shared device remembers a person: the device's own work (its push address) is never
- * that person's.
+ * person a PIN names, then refreshes the venue's pages. `asAccount` keeps the account acting even
+ * while a shared device remembers a person: the device's own work (its push address) and what only
+ * Restro's team does are never that person's.
  */
 async function perform(
   input: { readonly venueId: string; readonly pin?: string | undefined },
   act: (scope: TonightScope) => Promise<TonightResult>,
-  options: { readonly asOperator?: boolean; readonly asDevice?: boolean } = {},
+  options: { readonly asAccount?: boolean } = {},
 ): Promise<TonightResult> {
   try {
     const { organization, user, sessionId, signedInAt } = await requireTenant()
     // Another tenant's venue and a made-up id both come back as null (row-level security).
     const venue = await getVenue(organization.id, input.venueId)
     if (!venue) return NOT_FOUND
-    let actor: ServiceActor = await ownActor(user, sessionId, options)
+    let actor: ServiceActor = await signedInActor({
+      tenantId: organization.id,
+      userId: user.id,
+      sessionId,
+    })
     let named: string | null = null
     /** True when the person acting is the one the device remembers, not a PIN typed just now. */
     let fromSession = false
@@ -98,7 +103,7 @@ async function perform(
       }
       actor = { kind: 'staff', staffMemberId: identity.staffMemberId, sessionId }
       named = identity.name
-    } else if (options.asOperator !== true && options.asDevice !== true) {
+    } else if (options.asAccount !== true) {
       // No PIN with this action: on a shared device the person who typed one a moment ago is
       // still on it, and their own short session acts (D141 12.11). Elsewhere there is no such
       // person and the account acts, exactly as before.
@@ -247,7 +252,7 @@ export async function nightEndPreviewAction(
     const read = await readNightEndPreview(getPool(), {
       tenantId: organization.id,
       venueId: venue.id,
-      actor: { kind: 'user', userId: user.id, sessionId },
+      actor: await signedInActor({ tenantId: organization.id, userId: user.id, sessionId }),
       now,
     })
     if (!read.ok) return { ok: false, error: read.code }
@@ -452,7 +457,7 @@ export async function liftRestroPauseAction(input: unknown): Promise<TonightResu
   if (!parsed.success) return INVALID
   const { pauseId } = parsed.data
   return perform(parsed.data, (scope) => command(scope, { type: 'ordering.lift', pauseId }), {
-    asOperator: true,
+    asAccount: true,
   })
 }
 
@@ -469,9 +474,7 @@ export async function switchRefundsOnAction(input: unknown): Promise<TonightResu
   return perform(
     parsed.data,
     (scope) => command(scope, { type: 'payment_account.refund_route_on' }),
-    {
-      asOperator: true,
-    },
+    { asAccount: true },
   )
 }
 
@@ -611,7 +614,7 @@ export async function tableBookedLaterAction(
     const read = await readTablesTonight(getPool(), {
       tenantId: organization.id,
       venueId: venue.id,
-      actor: { kind: 'user', userId: user.id, sessionId },
+      actor: await signedInActor({ tenantId: organization.id, userId: user.id, sessionId }),
       tableIds: [parsed.data.tableId],
     })
     if (!read.ok) return { ok: false }
@@ -799,7 +802,7 @@ export async function subscribePushAction(input: unknown): Promise<TonightResult
   return perform(
     parsed.data,
     (scope) => command(scope, { type: 'push.subscribe', endpoint, p256dh, auth }),
-    { asDevice: true },
+    { asAccount: true },
   )
 }
 

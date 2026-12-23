@@ -63,7 +63,7 @@ describe.skipIf(!hasDatabase)('pauses (as the restro_app role)', () => {
     via: 'tonight',
   })
   const owner = () => staff({ kind: 'user', userId: ownerId, sessionId: `sess-${randomUUID()}` })
-  const operator = () => staff({ kind: 'operator', userId: operatorId })
+  const operator = () => staff({ kind: 'operator', userId: operatorId, sessionId: 'sess-operator' })
   const worker = (venueId = world.venueId): ServiceContext => ({
     tenantId: world.tenantId,
     venueId,

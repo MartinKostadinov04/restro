@@ -1,10 +1,10 @@
 // The venue permissions of the service side (D122 §7; design `2026-10-21-service-data-design.md`
 // §5; spec #64 Implementation Decisions 12). A fixed list in code: a venue role holds some of
-// them, organisation owners and admins hold all of them implicitly, and Restro's admin team holds
-// its own few. The default roles (Staff, Manager, Owner) carry the design's §5 table, which is
-// what a venue starts from: a preselection it may tick and untick in place, not a fixed set
-// (Martin 11-09, ticket #366; this supersedes the 10-21 clause that a venue copies a default role
-// rather than editing it). `roleGrants` below is the one place that decides what any role holds.
+// them; organisation owners and admins hold all of them implicitly, and so does Restro's team
+// (D211). The default roles (Staff, Manager, Owner) carry the design's §5 table, which is what
+// a venue starts from: a preselection it may tick and untick in place, not a fixed set (Martin
+// 11-09, ticket #366; this supersedes the 10-21 clause that a venue copies a default role rather
+// than editing it). `roleGrants` below is the one place that decides what any role holds.
 //
 // Pure data: no I/O.
 
@@ -110,17 +110,10 @@ export function isSettingsPermission(permission: Permission): boolean {
 }
 
 /**
- * What Restro's admin team holds at any venue (D122 §7; spec #64, 12): it adds roles, changes
- * rights and manages staff PINs (`settings.roles`), lifts any pause (`ordering.lift`), connects a
- * venue's payment account (`settings.connect_payments`, D125 2.2), and reads the Log, where its
- * own alerts are (`log.view`, RR-55).
+ * What Restro's team holds at any venue: everything on the list, and so whatever is added to it
+ * (D211, which replaces the four rights of D122 §7). The one place that says so.
  */
-export const OPERATOR_PERMISSIONS: readonly Permission[] = [
-  'settings.roles',
-  'ordering.lift',
-  'settings.connect_payments',
-  'log.view',
-]
+export const OPERATOR_PERMISSIONS: readonly Permission[] = PERMISSIONS
 
 /** The default roles every venue has (D122 §7; decision log 4.4: the names are Martin's). */
 export const DEFAULT_ROLE_KINDS = ['staff', 'manager', 'owner'] as const

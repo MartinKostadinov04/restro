@@ -361,6 +361,8 @@ export interface PauseBanner {
   readonly barId: string | null
   readonly barName: string | null
   readonly who: string | null
+  /** Restro's team paused it (D211): the banner names the team, never Restro itself. */
+  readonly restroTeam: boolean
   readonly at: string
   /**
    * Why Restro paused (#921): the cause with words of its own, or null for a cause with none
@@ -633,6 +635,7 @@ export function buildTonightView(input: {
             barId: null,
             barName: null,
             who: null,
+            restroTeam: false,
             at: clock(restro[0]?.startedAt ?? null) ?? '',
             cause: pauseCauseOf(restro[0]?.cause),
           },
@@ -645,6 +648,7 @@ export function buildTonightView(input: {
             barId: pause.scope === 'bar' ? pause.targetId : null,
             barName: pause.scope === 'bar' ? (barName.get(pause.targetId) ?? '') : null,
             who: pause.startedBy,
+            restroTeam: pause.startedByRestroTeam,
             at: clock(pause.startedAt) ?? '',
             cause: null,
           }))

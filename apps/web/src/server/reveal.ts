@@ -12,6 +12,7 @@ import { z } from 'zod'
 
 import { serverEnv } from './env'
 import { logError } from './log'
+import { actorOfSignIn } from './staff/acting'
 
 /** The signed-in person asking, with their session. */
 export interface RevealActor {
@@ -19,7 +20,7 @@ export interface RevealActor {
   readonly sessionId: string
   /** When they last entered their password (their session's start): PINs need it fresh. */
   readonly signedInAt?: Date
-  /** True when they ask as Restro's admin team (`isOperator`), not as the venue's own staff. */
+  /** True when they ask as Restro's team (`isRestroTeam`), not as the venue's own staff. */
   readonly operator?: boolean
 }
 
@@ -143,10 +144,7 @@ async function revealBatch(
         tenantId: target.tenantId,
         venueId: target.venueId,
         [kind.field]: ids,
-        actor:
-          actor.operator === true
-            ? { kind: 'operator', userId: actor.userId }
-            : { kind: 'user', userId: actor.userId, sessionId: actor.sessionId },
+        actor: actorOfSignIn(actor, actor.operator === true),
         ...(actor.signedInAt === undefined ? {} : { signedInAt: actor.signedInAt.toISOString() }),
       }),
       cache: 'no-store',

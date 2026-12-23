@@ -624,6 +624,25 @@ export function idsOfVenue(venue: SeededVenue): string[] {
   return Object.values(venue).filter((value) => /^[a-z]{2}_/.test(value))
 }
 
+/** Every row of `tenantId` whose `actor` is `actor`, as `table: row`. */
+export async function rowsActedBy(
+  owner: pg.Pool,
+  tenantId: string,
+  actor: string,
+): Promise<Set<string>> {
+  const { rows } = await owner.query<{ line: string }>(
+    (await tenantTables(owner))
+      .map(
+        (table) =>
+          `select '${table}: ' || t::text as line
+             from restro."${table}" t where tenant_id = $1 and to_jsonb(t)->>'actor' = $2`,
+      )
+      .join(' union all '),
+    [tenantId, actor],
+  )
+  return new Set(rows.map((row) => row.line))
+}
+
 /** Per table, a hash of the organisation's rows that mention one of `ids`. */
 export async function fingerprintMentioning(
   owner: pg.Pool,
