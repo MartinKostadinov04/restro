@@ -3,6 +3,8 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
+import ts from 'typescript'
+
 export interface Door {
   /** An action's name, `GET /api/…`, or a page's address. */
   readonly name: string
@@ -20,38 +22,66 @@ function sources(folder: 'src' | 'app'): { file: string; text: string }[] {
     .map((file) => ({ file, text: readFileSync(`${WEB}${file}`, 'utf8') }))
 }
 
-const USE_SERVER = /^\s*(?:\/\/.*\n\s*|\/\*[\s\S]*?\*\/\s*)*['"]use server['"]/
-/** `'use server'` inside a function makes an action that no list of a file's exports shows. */
-const INNER_USE_SERVER = /^\s+['"]use server['"]/m
+const USE_SERVER = /['"]use server['"]/
+
+const parsed = (file: string, text: string) =>
+  ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true)
+
+const saysUseServer = (statement: ts.Statement | undefined) =>
+  statement !== undefined &&
+  ts.isExpressionStatement(statement) &&
+  ts.isStringLiteral(statement.expression) &&
+  statement.expression.text === 'use server'
+
+/** The names a variable gives, taken apart or not. */
+function namesIn(name: ts.BindingName): string[] {
+  if (ts.isIdentifier(name)) return [name.text]
+  return name.elements.flatMap((part) => (ts.isBindingElement(part) ? namesIn(part.name) : []))
+}
+
+/** Every value a file exports, by name. A type is not one. */
+export function exportsOf(file: string, text: string): string[] {
+  return parsed(file, text).statements.flatMap((statement) => {
+    if (ts.isExportDeclaration(statement)) {
+      if (statement.isTypeOnly) return []
+      const clause = statement.exportClause
+      if (clause === undefined || !ts.isNamedExports(clause)) {
+        throw new Error(`${file}: name each export, so the record of access can ask at it`)
+      }
+      return clause.elements.filter((one) => !one.isTypeOnly).map((one) => one.name.text)
+    }
+    if (ts.isExportAssignment(statement)) return ['default']
+    const modifiers = ts.canHaveModifiers(statement) ? (ts.getModifiers(statement) ?? []) : []
+    if (!modifiers.some(({ kind }) => kind === ts.SyntaxKind.ExportKeyword)) return []
+    if (ts.isFunctionDeclaration(statement)) return [statement.name?.text ?? 'default']
+    if (ts.isVariableStatement(statement)) {
+      return statement.declarationList.declarations.flatMap(({ name }) => namesIn(name))
+    }
+    return []
+  })
+}
 
 /** Every function a `'use server'` file offers the browser. */
 export function serverActions(): Door[] {
-  return [...sources('src'), ...sources('app')].flatMap(({ file, text }) => {
-    if (!USE_SERVER.test(text)) return []
-    const names = [
-      ...text.matchAll(/^export (?:async function|const) (\w+)/gm),
-      ...text.matchAll(/^export default async function (\w+)/gm),
-    ].map((match) => match[1] ?? '')
-    const listed = [...text.matchAll(/^export \{([^}]*)\}/gm)].flatMap((match) =>
-      (match[1] ?? '')
-        .split(',')
-        .map(
-          (name) =>
-            name
-              .trim()
-              .split(/\s+as\s+/)
-              .at(-1) ?? '',
-        )
-        .filter((name) => name !== ''),
-    )
-    return [...names, ...listed].map((name) => ({ name, file }))
-  })
+  return [...sources('src'), ...sources('app')].flatMap(({ file, text }) =>
+    USE_SERVER.test(text) && saysUseServer(parsed(file, text).statements[0])
+      ? exportsOf(file, text).map((name) => ({ name, file }))
+      : [],
+  )
+}
+
+/** Whether `'use server'` stands inside a function: an action that no export of the file shows. */
+export function hidesAction(file: string, text: string): boolean {
+  const within = (node: ts.Node): boolean =>
+    (ts.isBlock(node) && saysUseServer(node.statements[0])) ||
+    ts.forEachChild(node, (child) => within(child) || undefined) === true
+  return USE_SERVER.test(text) && within(parsed(file, text))
 }
 
 /** Files with an action inside a component or a function, which the record could not find. */
 export function hiddenActions(): string[] {
   return [...sources('src'), ...sources('app')]
-    .filter(({ text }) => !USE_SERVER.test(text) && INNER_USE_SERVER.test(text))
+    .filter(({ file, text }) => hidesAction(file, text))
     .map(({ file }) => file)
 }
 
@@ -61,20 +91,17 @@ function addressOf(file: string): string {
   return `/${parts.filter((part) => !/^\(.*\)$/.test(part)).join('/')}`
 }
 
-const METHODS = 'GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS'
+const METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']
 
 /** Every method of every route handler. */
 export function routes(): Door[] {
-  return sources('app').flatMap(({ file, text }) => {
-    if (!/\/route\.tsx?$/.test(file)) return []
-    const methods = [
-      ...text.matchAll(
-        new RegExp(`^export (?:async function|function|const) (${METHODS})\\b`, 'gm'),
-      ),
-      ...text.matchAll(new RegExp(`\\b\\w+ as (${METHODS})\\b`, 'g')),
-    ].map((match) => match[1])
-    return methods.map((method) => ({ name: `${method} ${addressOf(file)}`, file }))
-  })
+  return sources('app').flatMap(({ file, text }) =>
+    /\/route\.tsx?$/.test(file)
+      ? exportsOf(file, text)
+          .filter((name) => METHODS.includes(name))
+          .map((method) => ({ name: `${method} ${addressOf(file)}`, file }))
+      : [],
+  )
 }
 
 /** Every page, and every layout that decides something for the pages in it. */

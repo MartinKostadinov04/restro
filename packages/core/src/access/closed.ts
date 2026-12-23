@@ -4,7 +4,7 @@
 //
 // - `Held` is what a person's roles contain, uncut. Power over other people always compares it.
 // - `Access` is what they may do right now: `Held`, cut by the venue's modules and by how they
-//   signed in. Everything else asks it.
+//   signed in (a shared tablet adds its own short list). Everything else asks it.
 // - `Can<'key'>` is the proof a passed check returns, and nothing else does.
 //
 // The makers are for `core/service/access` only, which reads the roles they are made from
@@ -20,7 +20,13 @@ import {
   PERMISSION_LIST,
   type PermissionKey,
 } from './list'
-import { type PersonWayIn, TABLET_PERMISSIONS, TELEGRAM_PERMISSIONS } from './ways-in'
+import {
+  type PersonWayIn,
+  TABLET_PERMISSIONS,
+  TELEGRAM_PERMISSIONS,
+  WAYS_IN,
+  type WayInRow,
+} from './ways-in'
 
 /**
  * Where a question is asked: a venue, or null for the whole organisation. A permission of the
@@ -45,6 +51,11 @@ export type Who =
     }
   /** A person of Restro's own team. */
   | { readonly kind: 'restro'; readonly userId: string }
+  /** One of Restro's own jobs, with the reason it may write: there is no person to ask. */
+  | { readonly kind: 'system'; readonly reason: SystemReason }
+
+/** Why the system writes. Closed: a new reason is a line here. */
+export type SystemReason = 'sync' | 'purge'
 
 /** One role a person has, and where. */
 export type HeldRole =
@@ -300,24 +311,28 @@ export function makeAccess(input: AccessInput): Access {
   const onTablet: Keys = new Set(TABLET_PERMISSIONS)
   const byTelegram: Keys = new Set(TELEGRAM_PERMISSIONS)
 
+  const { signIn, reach }: Partial<WayInRow> = WAYS_IN[wayIn.way] ?? {}
+  const level = wayIn.way === 'session' && wayIn.fresh ? 'fresh' : signIn
+  /** Their roles hold it, and how they signed in is strong enough for it. */
+  const byRole = (key: PermissionKey, venueId: string | null) =>
+    holds(key, venueId) &&
+    (level === 'not_asked' || (level !== undefined && level !== null && reaches(level, key)))
+  const byTablet = (key: PermissionKey) => onTablet.has(key) && reaches('tap', key)
+  // A tablet belongs to one venue and answers only there.
+  const atTablet = (venueId: string | null) => 'venueId' in wayIn && venueId === wayIn.venueId
+
   const allows = (key: PermissionKey, venueId: string | null): boolean => {
-    switch (wayIn.way) {
-      case 'session':
-        return reaches(wayIn.fresh ? 'fresh' : 'own', key) && holds(key, venueId)
-      case 'tablet':
-        return venueId === wayIn.venueId && onTablet.has(key) && reaches('tap', key)
-      case 'tablet_pin':
-        return (
-          venueId === wayIn.venueId &&
-          ((onTablet.has(key) && reaches('tap', key)) ||
-            (reaches('pin', key) && holds(key, venueId)))
-        )
-      case 'telegram':
-        return byTelegram.has(key) && reaches('pin', key) && holds(key, venueId)
-      case 'set_for_later':
-        return holds(key, venueId)
+    switch (reach) {
+      case 'roles':
+        return byRole(key, venueId)
+      case 'tablet_list':
+        return atTablet(venueId) && byTablet(key)
+      case 'roles_and_tablet_list':
+        return atTablet(venueId) && (byTablet(key) || byRole(key, venueId))
+      case 'alert_answer':
+        return byTelegram.has(key) && byRole(key, venueId)
       default:
-        // A way in that is not on the list, from code the compiler didn't see: refused.
+        // A way in that no person of the club has, or that is not on the list: refused.
         return false
     }
   }

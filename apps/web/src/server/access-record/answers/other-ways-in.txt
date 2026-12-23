@@ -238,10 +238,11 @@ waiting.reorder | from staff | reservations.tonight; no PIN on a tablet
 
 ## Done on an alert, pressed in Telegram
 own sign-in | owner, admin, venue owner, manager, staff, staff and log | ok
-own sign-in | member, DJ, reservations only, empty role, manager elsewhere, left, Restro's team, Restro's team as member, another organisation | ok, but also result.code; no result.details
+own sign-in | member, DJ, reservations only, empty role, manager elsewhere, Restro's team as member | permission_denied
+own sign-in | left, Restro's team, another organisation | actor_unknown
 own sign-in | nobody | no account
 one old permission | alerts.answer | ok
 tablet, nobody named | marked | ok
-tablet, nobody named | paired | ok, but also result.code; no result.details
+tablet, nobody named | paired | permission_denied
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, left | ok
 every module off | owner | ok

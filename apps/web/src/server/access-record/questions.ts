@@ -1,6 +1,6 @@
 // The questions the record asks: every server action (with the attack tests' own calls, each made
 // inside the person's own venue instead of somebody else's), every route handler, every page and
-// every way in that is not a browser's.
+// Telegram's Done, the one way in of a person that is not a browser's.
 import { newId } from '@restro/core'
 import { applyService, SERVICE_COMMANDS } from '@restro/core/service'
 
@@ -105,10 +105,10 @@ const load = (door: Door): Promise<unknown> =>
   import(/* @vite-ignore */ new URL(`../../../${door.file}`, import.meta.url).href)
 
 /** An address nobody asked from before: how often one address asks is no part of the record. */
-let asked = 0
+let addresses = 0
 function newAddress(): string {
-  asked += 1
-  return `10.${(asked >> 8) & 255}.${asked & 255}.1`
+  addresses += 1
+  return `10.${(addresses >> 8) & 255}.${addresses & 255}.1`
 }
 
 type Handler = (request: Request, context: { params: Promise<unknown> }) => Promise<Response>
@@ -274,27 +274,28 @@ function pageQuestions(): Question[] {
   }))
 }
 
-/** The ways in that are not a browser's: Telegram, a job of the worker, a guest's phone. */
+/** A person's way in that is not a browser: a press in Telegram, which the worker answers. */
 function otherQuestions(): Question[] {
   return [
     {
       name: 'Done on an alert, pressed in Telegram',
       area: 'other-ways-in',
-      call: async (person) =>
-        person.userId === ''
-          ? { ok: false, error: 'no account' }
-          : applyService(
-              getPool(),
-              { type: 'alert.done', alertId: person.world.venues[0].alert } as never,
-              {
-                tenantId: person.world.tenantId,
-                venueId: person.world.venues[0].id,
-                origin: 'staff',
-                actor: { kind: 'user', userId: person.userId, sessionId: 'telegram:1' },
-                via: 'telegram',
-                jobId: newId('jb'),
-              } as never,
-            ),
+      call: async (person) => {
+        if (person.userId === '') return { ok: false, error: 'no account' }
+        const { result } = await applyService(
+          getPool(),
+          { type: 'alert.done', alertId: person.world.venues[0].alert } as never,
+          {
+            tenantId: person.world.tenantId,
+            venueId: person.world.venues[0].id,
+            origin: 'staff',
+            actor: { kind: 'user', userId: person.userId, sessionId: 'telegram:1' },
+            via: 'telegram',
+            jobId: newId('jb'),
+          } as never,
+        )
+        return result.status === 'refused' ? { ok: false, code: result.code } : result
+      },
     },
   ]
 }

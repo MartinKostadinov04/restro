@@ -1,5 +1,5 @@
 // The people the record of access asks about, on a real Postgres: one organisation with two venues
-// (the attack tests' world), everybody who can stand in front of it, and each one's way in. Every
+// (the attack tests' world) and another with every module off, everybody who can stand in front of it, and each one's way in. Every
 // person has a real sign-in: a session row and the signed cookie Better Auth reads, so the real
 // `getAccess` finds them. Written with the owner's connection, as the attack tests' seed is.
 //
@@ -56,7 +56,7 @@ export interface RecordWorld {
   readonly accounts: readonly string[]
 }
 
-/** What the record's roles hold at the venue. `null`: the default role of that name, unedited. */
+/** What the record's roles hold at the venue. No `holds`: the default role of that kind, unedited. */
 const ROLES: readonly {
   readonly name: string
   readonly kind?: 'owner' | 'manager' | 'staff'

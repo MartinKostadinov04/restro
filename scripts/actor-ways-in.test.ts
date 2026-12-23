@@ -9,8 +9,8 @@ import { WAYS_IN, type WayInName } from '../packages/core/src/access'
 
 // Every place that names who is acting has a way in from the closed list (the permissions plan §6;
 // `packages/core/src/access/ways-in.ts`). A command can only name an actor in a few ways, and this
-// reads the source for all of them: `{ kind: 'user', … }`, the text `user:<id>`, and a plain
-// `actor: 'system'`. A new place fails until it is listed below with how that somebody got in; one
+// reads the source for them: `{ kind: 'user', … }`, `actor.kind = 'user'`, the text `user:<id>`, and
+// a plain `actor: 'system'`. It can't follow a kind that comes out of a variable of another name. A new place fails until it is listed below with how that somebody got in; one
 // that is gone fails until its line is removed. Adding a line is a decision: if none of the ways in
 // fits, the way in is new, and what it may do is Martin's.
 
@@ -160,14 +160,26 @@ function actorsIn(path: string, source: string): Kind[] {
         : /actor/i.test(name)
       if (names) found.push(...spelled(node.initializer))
     }
-    if (ts.isTemplateExpression(node)) {
-      const [kind = '', rest] = node.head.text.split(':')
-      if (rest === '' && isKind(kind)) found.push(kind)
+    if (
+      ts.isBinaryExpression(node) &&
+      node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      /(^|\.)kind$|actor$/i.test(node.left.getText())
+    ) {
+      found.push(...spelled(node.right))
     }
+    const start = ts.isTemplateExpression(node)
+      ? node.head.text
+      : ts.isBinaryExpression(node) &&
+          node.operatorToken.kind === ts.SyntaxKind.PlusToken &&
+          ts.isStringLiteralLike(node.left)
+        ? node.left.text
+        : ''
+    const [kind = '', rest] = start.split(':')
+    if (rest === '' && isKind(kind)) found.push(kind)
     ts.forEachChild(node, visit)
   }
-  const kind = path.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS
-  visit(ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true, kind))
+  const script = path.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS
+  visit(ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true, script))
   return found
 }
 
@@ -227,6 +239,8 @@ describe('who is acting, and how they got in', () => {
     expect(actors("apply({ actor: 'system' })")).toEqual(['system'])
     expect(actors("const ACTOR: Actor = 'system'")).toEqual(['system'])
     expect(actors(`apply({ actor: \`integration:\${id}\` })`)).toEqual(['integration'])
+    expect(actors("actor.kind = 'staff'")).toEqual(['staff'])
+    expect(actors("apply({ by: 'user:' + id })")).toEqual(['user'])
     expect(actors("type A = { readonly kind: 'user'; readonly userId: string }")).toEqual([])
     expect(actors("const row = { kind: 'price' }")).toEqual([])
   })

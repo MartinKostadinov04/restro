@@ -1,6 +1,6 @@
 import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
-
+import * as closedFile from './closed'
 import {
   type AccessInput,
   Can,
@@ -14,6 +14,7 @@ import {
   type Where,
 } from './closed'
 import type { Access, Held } from './index'
+import * as folder from './index'
 import {
   PERMISSION_KEYS,
   PERMISSION_LIST,
@@ -269,6 +270,12 @@ describe('closed', () => {
       expect(Object.isFrozen(closed)).toBe(true)
     }
     expect(Object.isFrozen(can)).toBe(true)
+  })
+
+  it('leaves the folder without its makers or its classes', () => {
+    expect(Object.keys(folder).filter((name) => /^make|^(Held|Access|Can)$/.test(name))).toEqual([])
+    const closed = Object.keys(closedFile).filter((name) => name in folder)
+    expect(closed).toEqual(['proves'])
   })
 
   it('cannot be made from one that exists', () => {

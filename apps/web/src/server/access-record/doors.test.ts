@@ -5,7 +5,15 @@ import { fileURLToPath } from 'node:url'
 
 import { describe, expect, it } from 'vitest'
 
-import { type Door, hiddenActions, pages, routes, serverActions } from './doors'
+import {
+  type Door,
+  exportsOf,
+  hiddenActions,
+  hidesAction,
+  pages,
+  routes,
+  serverActions,
+} from './doors'
 
 const WEB = fileURLToPath(new URL('../../../', import.meta.url))
 const ANSWERS = fileURLToPath(new URL('./answers/', import.meta.url))
@@ -62,5 +70,22 @@ describe('the record of who gets what today', () => {
 
   it('finds no server action hidden inside a function', () => {
     expect(hiddenActions()).toEqual([])
+    const inside = (body: string) => hidesAction('x.tsx', body)
+    expect(inside("const save = async () => { 'use server'; await write() }")).toBe(true)
+    expect(inside("'use server'\nexport async function save() {}")).toBe(false)
+  })
+
+  it('finds a door however its file exports it, and refuses an export with no names', () => {
+    const names = (text: string) => exportsOf('route.ts', text)
+    expect(names('export async function GET() {}\nexport function POST() {}')).toEqual([
+      'GET',
+      'POST',
+    ])
+    expect(names('export const { GET, POST: PUT } = handlers')).toEqual(['GET', 'PUT'])
+    expect(names('export { GET, handle as POST, type Body }')).toEqual(['GET', 'POST'])
+    expect(names("export { GET } from './other'")).toEqual(['GET'])
+    expect(names('export default async function save() {}')).toEqual(['save'])
+    expect(names('export type A = string\nexport interface B {}\nconst c = 1')).toEqual([])
+    expect(() => names("export * from './other'")).toThrow('name each export')
   })
 })

@@ -20,7 +20,7 @@ type Reach =
   /** Nothing: it runs only commands that need no permission. */
   | 'nothing'
 
-interface WayInRow {
+export interface WayInRow {
   /** How strong it is. A session and Restro's team reach `fresh` once confirmed (`fresh`). */
   readonly signIn: SignInLevel | 'not_asked' | null
   readonly reach: Reach
