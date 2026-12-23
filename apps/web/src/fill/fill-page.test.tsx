@@ -10,6 +10,7 @@ import { parsePortion, portionText } from '@/server/fill/portion'
 import { renderWithIntl } from '@/test-utils'
 
 import { FillPage, type FillPageProps } from './fill-page'
+import { readFillList } from './read'
 import type { FillList, FillListItem, FillRow } from './rows'
 
 const actions = vi.hoisted(() => ({
@@ -24,6 +25,11 @@ const actions = vi.hoisted(() => ({
 vi.mock('@/server/fill/actions', () => actions)
 const toast = vi.hoisted(() => vi.fn())
 vi.mock('sonner', () => ({ toast }))
+// The real reader, which one test makes fail as when its Excel part does not load.
+vi.mock('./read', async (original) => {
+  const real = await original<typeof import('./read')>()
+  return { ...real, readFillList: vi.fn(real.readFillList) }
+})
 
 const item = (code: string, name: string, extra: Partial<FillListItem> = {}): FillListItem => ({
   code,
@@ -186,6 +192,17 @@ describe('step 1', () => {
       dataTransfer: { files: [csv(STANDARD)] },
     })
     expect((await screen.findByRole('alert')).textContent).toMatch(/couldn't be checked/)
+    await user.click(button('Try again'))
+    expect(await screen.findByTestId('fill-rows')).toBeTruthy()
+  })
+
+  it('does not blame the file when the reader did not load, and reads it again', async () => {
+    vi.mocked(readFillList).mockRejectedValueOnce(new Error('offline'))
+    const user = userEvent.setup()
+    renderWithIntl(<FillPage {...PROPS} />)
+    await user.upload(screen.getByTestId('fill-input'), csv(STANDARD))
+    expect((await screen.findByRole('alert')).textContent).toMatch(/couldn't be checked/)
+    expect(actions.loadFillListAction).not.toHaveBeenCalled()
     await user.click(button('Try again'))
     expect(await screen.findByTestId('fill-rows')).toBeTruthy()
   })

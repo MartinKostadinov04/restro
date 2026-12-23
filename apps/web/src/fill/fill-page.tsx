@@ -49,7 +49,7 @@ import { useFieldName } from './field-name'
 import { fillFileName } from './file'
 import { FilesStep, type FillFileError } from './files-step'
 import { MatchStep } from './match-step'
-import { type FillTable, readFillList } from './read'
+import { type FillRead, type FillTable, readFillList } from './read'
 import { Result } from './result'
 import { FILL_LIMITS, type FillCell, type FillList } from './rows'
 import { previewAll, type SaveRun, saveRun, summaryOf, type UndoState, undoRun } from './run'
@@ -110,8 +110,8 @@ export function FillPage(props: FillPageProps) {
     answers: readonly FillRowPreview[] | null
   } | null>(null)
   const [attempt, setAttempt] = useState(0)
-  /** The file whose list could not be fetched, for "Try again". */
-  const unread = useRef<{ name: string; table: FillTable } | null>(null)
+  /** What "Try again" does after a check that failed. */
+  const again = useRef<(() => Promise<void>) | null>(null)
   const sending = useRef(false)
   const focusStep = useRef(false)
 
@@ -181,7 +181,7 @@ export function FillPage(props: FillPageProps) {
     }
     setReading(false)
     if (list === undefined) {
-      unread.current = { name, table: read }
+      again.current = () => loadList(name, read)
       setFileError('checkFailed')
       return
     }
@@ -195,11 +195,19 @@ export function FillPage(props: FillPageProps) {
     // A file over the limit is not even read.
     if (file.size > FILL_LIMITS.listBytes) return setFileError('tooBig')
     setReading(true)
-    let read: Awaited<ReturnType<typeof readFillList>>
+    const bytes = await file.arrayBuffer().catch(() => null)
+    let read: FillRead
     try {
-      read = await readFillList(new Uint8Array(await file.arrayBuffer()))
+      read =
+        bytes === null
+          ? { ok: false, reason: 'unreadable' }
+          : await readFillList(new Uint8Array(bytes))
     } catch {
-      read = { ok: false, reason: 'unreadable' }
+      // The Excel reader did not load, which says nothing about the file.
+      again.current = () => takeFile(file)
+      setReading(false)
+      setFileError('checkFailed')
+      return
     }
     if (!read.ok) {
       setReading(false)
@@ -431,7 +439,7 @@ export function FillPage(props: FillPageProps) {
             error={fileError}
             downloadFailed={downloadFailed}
             onFile={takeFile}
-            onRetry={() => unread.current && loadList(unread.current.name, unread.current.table)}
+            onRetry={() => again.current?.()}
             onDownload={download}
           />
           <EarlierUploads runs={runs} timeZone={props.timeZone} undos={undos} onUndo={undo} />

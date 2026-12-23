@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 
 import { expect, type Locator, type Page, test } from '@playwright/test'
 
+import { ML, num, text, workbook } from '../src/fill/excel-test-data'
 import { runScript } from './global-setup'
 import { signInAs } from './sign-in'
 
@@ -25,6 +26,8 @@ const LIST = [
   'Торта;Шоколадова торта;120 g',
 ]
 
+const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+
 let venueId = ''
 let menuId = ''
 const studio = (item?: string) =>
@@ -43,15 +46,15 @@ async function tap(target: Locator) {
   await target.click()
 }
 
-/** Chooses the list in the file window that `opener` opens. */
-async function addList(page: Page, opener: () => Promise<void>, lines: string[]) {
+/** Chooses the list in the file window that `opener` opens: a CSV's lines, or a workbook's bytes. */
+async function addList(page: Page, opener: () => Promise<void>, list: string[] | Uint8Array) {
   const chooser = page.waitForEvent('filechooser')
   await opener()
-  await (await chooser).setFiles({
-    name: 'spisak.csv',
-    mimeType: 'text/csv',
-    buffer: Buffer.from(lines.join('\r\n')),
-  })
+  await (await chooser).setFiles(
+    Array.isArray(list)
+      ? { name: 'spisak.csv', mimeType: 'text/csv', buffer: Buffer.from(list.join('\r\n')) }
+      : { name: 'spisak.xlsx', mimeType: XLSX, buffer: Buffer.from(list) },
+  )
 }
 
 const chooseFiles = (page: Page) => page.getByRole('button', { name: 'Избери файлове' })
@@ -111,11 +114,20 @@ test('puts a list on the menu, shows it, and takes it back', async ({ page, cont
   await sheet.close()
 })
 
-test('takes an upload back later, from the list of earlier ones', async ({ page }) => {
+test('takes an Excel list, and takes it back later from the earlier ones', async ({ page }) => {
   await signInAs(page, OWNER_EMAIL)
   await page.goto(studio())
   await fillLink(page).click()
-  await addList(page, () => chooseFiles(page).click(), ['Напитка;Колич.', 'Торта;150 g'])
+  await addList(
+    page,
+    () => chooseFiles(page).click(),
+    workbook([
+      [text('Напитка'), text('Колич.')],
+      [text('Торта'), num(150, ML)],
+    ]),
+  )
+  // The number as Excel shows it, with the text of its format.
+  await expect(page.getByTestId('fill-example-card')).toContainText('150 ml')
   await page.getByRole('button', { name: 'Избери артикулите' }).click()
   await page.getByRole('button', { name: 'Запази' }).click()
   await expect(page.getByText('Записано. Попълнени артикули: 1')).toBeVisible()
