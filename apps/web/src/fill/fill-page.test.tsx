@@ -127,7 +127,7 @@ beforeEach(() => {
   actions.finishFillRunAction.mockResolvedValue({ ok: true })
   actions.listFillRunsAction.mockResolvedValue({ ok: true, runs: [] })
   actions.undoFillRunAction.mockResolvedValue({ ok: true, restored: 1, left: [], next: null })
-  store.clear()
+  store = new Map()
   actions.storedFillPicturesAction.mockImplementation(async ({ checksums }) => ({
     ok: true,
     stored: (checksums as string[]).flatMap((checksum) => {
@@ -135,18 +135,25 @@ beforeEach(() => {
       return found ? [{ checksum, ...found }] : []
     }),
   }))
-  upload.mockImplementation(async (file: File) => {
-    store.set(await checksumOf(file), { assetId: `as_${file.name}`, ready: true })
-    return { ok: true, assetId: `as_${file.name}` }
-  })
+  upload.mockImplementation(keeps(true))
 })
 
-/** What the server holds, by checksum. */
-const store = new Map<string, { assetId: string; ready: boolean }>()
+/** What the server holds, by checksum. Each test has its own: an upload may end after its test. */
+let store = new Map<string, { assetId: string; ready: boolean }>()
 
 async function checksumOf(file: File) {
   const digest = await crypto.subtle.digest('SHA-256', new Uint8Array(await file.arrayBuffer()))
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('')
+}
+
+/** An upload that this test's server keeps. */
+function keeps(ready: boolean) {
+  const held = store
+  return async (file: File) => {
+    const assetId = `as_${file.name}`
+    held.set(await checksumOf(file), { assetId, ready })
+    return { ok: true, assetId }
+  }
 }
 
 /** A made-up picture: its bytes are its name. */
@@ -255,7 +262,7 @@ describe('step 1', () => {
     const user = userEvent.setup()
     renderWithIntl(<FillPage {...PROPS} />)
     await user.upload(screen.getByTestId('fill-input'), csv(STANDARD))
-    expect((await screen.findByRole('alert')).textContent).toMatch(/couldn't be checked/)
+    expect((await screen.findByRole('alert')).textContent).toMatch(/couldn't check the files/)
     expect(actions.loadFillListAction).not.toHaveBeenCalled()
     await user.click(button('Try again'))
     expect(await screen.findByTestId('fill-rows')).toBeTruthy()
@@ -692,10 +699,7 @@ describe('pictures', () => {
   })
 
   it('write nothing until the phone sizes of every ticked picture are made', async () => {
-    upload.mockImplementation(async (file: File) => {
-      store.set(await checksumOf(file), { assetId: 'as_soup', ready: false })
-      return { ok: true, assetId: 'as_soup' }
-    })
+    upload.mockImplementation(keeps(false))
     const user = await openPictures([picture('soup.png')])
     await waitFor(() => expect(screen.queryByTestId('fill-uploaded')).toBeNull())
     await toStep3(user)
@@ -710,11 +714,10 @@ describe('pictures', () => {
   }, 15_000)
 
   it('write nothing of an item whose picture failed when saved without it', async () => {
-    upload.mockImplementation(async (file: File) => {
-      if (file.name === 'soup.png') return { ok: false, error: 'corrupt' }
-      store.set(await checksumOf(file), { assetId: 'as_cake', ready: true })
-      return { ok: true, assetId: 'as_cake' }
-    })
+    const keep = keeps(true)
+    upload.mockImplementation(async (file: File) =>
+      file.name === 'soup.png' ? { ok: false, error: 'corrupt' } : keep(file),
+    )
     const user = userEvent.setup()
     renderWithIntl(<FillPage {...PROPS} />)
     await give(user, [
