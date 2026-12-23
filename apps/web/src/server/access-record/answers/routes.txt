@@ -121,8 +121,8 @@ everybody | 401
 own sign-in | owner, admin, member, venue owner, manager, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, another organisation | 403 not_allowed
 own sign-in | left, Restro's team, nobody | 401 unauthorized
 own sign-in | Restro's team as member | 403 not_offered
-tablet, nobody named | marked, paired | 403 not_allowed
-tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, left | 403 not_allowed
+tablet, nobody named | marked, paired | 403 own_sign_in
+tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, left | 403 own_sign_in
 every module off | owner | 403 not_allowed
 
 ## POST /api/payments/notices/[kind] (with nothing in it)
