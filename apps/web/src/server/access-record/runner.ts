@@ -1,0 +1,110 @@
+// Asks everybody every question of some areas, on the real server code, and holds the answers
+// against the files in `answers/`. A test of the record is one call of `recordOf`; they are
+// several files so that CI asks them side by side.
+//
+// An intended change of an answer: run the tests with `-u` and commit the lines that moved.
+//   DATABASE_URL_OWNER=… pnpm vitest run --project apps/web apps/web/src/server/access-record -u
+import { fileURLToPath } from 'node:url'
+
+import type pg from 'pg'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+
+import { getPool } from '../db'
+import { asked, seen } from '../security/attack-session'
+import { hasDatabase, openOwnerPool, useTestServerEnvironment } from '../test-database'
+import { type Outcome, outcomeOf, outcomeOfError, sectionOf } from './answer'
+import { browser, openPrepayments, useRecordEnvironment } from './fakes'
+import { keepOutside, OneTransaction } from './one-transaction'
+import { type Area, commandLines, type Question, questions } from './questions'
+import { recordFetch } from './worker'
+import { type RecordWorld, removeRecordWorld, seedRecordWorld } from './world'
+
+const LEGEND = `# Who gets what today. Made by the access record's tests from the running code: see runner.ts.
+# Each line is: how they got in | who | what they were answered.
+# "everybody" is every person in the record, nobody signed in included. "signed in earlier" and
+# "one old permission" have a line only where the answer differs from the plain sign-in, or from
+# a role with nothing in it. "ok, but" is held against what the organisation's owner is shown.
+`
+
+/** The two minutes before midnight in UTC: the world's night would end while it is being asked. */
+const NEAR_MIDNIGHT_MS = 120_000
+
+async function waitPastMidnight(): Promise<void> {
+  const day = 24 * 60 * 60 * 1000
+  const left = day - (Date.now() % day)
+  if (left < NEAR_MIDNIGHT_MS) await new Promise((done) => setTimeout(done, left + 1000))
+}
+
+/** One person's answer to one question, with everything it wrote taken back. */
+async function ask(
+  one: OneTransaction,
+  question: Question,
+  person: RecordWorld['people'][number],
+): Promise<Outcome> {
+  browser.cookie = person.cookie
+  openPrepayments(question.takesPrepayments === true)
+  // Wrong PINs are counted for each organisation: one person's never close the door for the next.
+  Reflect.deleteProperty(globalThis, '__restroPinGuard')
+  try {
+    return await one.takeBack(async () => {
+      try {
+        return await outcomeOf(await question.call(person))
+      } catch (error) {
+        return outcomeOfError(error)
+      }
+    })
+  } finally {
+    seen.reset()
+  }
+}
+
+/** The tests of some areas of the record. */
+export function recordOf(...areas: readonly Area[]): void {
+  describe.skipIf(!hasDatabase)('the record of who gets what today', () => {
+    let owner: pg.Pool
+    let world: RecordWorld
+    let one: OneTransaction
+
+    beforeAll(async () => {
+      useTestServerEnvironment()
+      useRecordEnvironment()
+      vi.stubGlobal('fetch', recordFetch)
+      await waitPastMidnight()
+      owner = keepOutside(openOwnerPool())
+      world = await seedRecordWorld(getPool(), owner)
+      asked.person = null
+      one = new OneTransaction(process.env.DATABASE_URL ?? '')
+      await one.open()
+    }, 180_000)
+
+    afterAll(async () => {
+      await one?.close()
+      if (world !== undefined) await removeRecordWorld(owner, world)
+      await owner?.end()
+      vi.unstubAllGlobals()
+    })
+
+    it.each(areas)(
+      '%s',
+      async (area) => {
+        const [anybody] = world.people
+        if (anybody === undefined) throw new Error('nobody to ask')
+        const sections: string[] = []
+        for (const question of questions(anybody).filter((q) => q.area === area)) {
+          const answers = []
+          for (const person of world.people) {
+            answers.push({ person, outcome: await ask(one, question, person) })
+          }
+          const heading = question.how ? `${question.name} (${question.how})` : question.name
+          sections.push(sectionOf(heading, answers))
+        }
+        if (area === 'other-ways-in')
+          sections.push(`## Commands of the service engine\n${commandLines().join('\n')}`)
+        sections.sort()
+        const file = fileURLToPath(new URL(`./answers/${area}.txt`, import.meta.url))
+        await expect(`${[LEGEND, ...sections].join('\n\n')}\n`).toMatchFileSnapshot(file)
+      },
+      600_000,
+    )
+  })
+}

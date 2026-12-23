@@ -1,0 +1,115 @@
+# Who gets what today. Made by the access record's tests from the running code: see runner.ts.
+# Each line is: how they got in | who | what they were answered.
+# "everybody" is every person in the record, nobody signed in included. "signed in earlier" and
+# "one old permission" have a line only where the answer differs from the plain sign-in, or from
+# a role with nothing in it. "ok, but" is held against what the organisation's owner is shown.
+
+
+## addInstanceAction
+own sign-in | owner, admin, another organisation | invalid
+own sign-in | member, venue owner, manager, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, Restro's team as member | not_allowed
+own sign-in | left, nobody | sent to /login
+own sign-in | Restro's team | sent to /no-organization
+signed in earlier | owner, admin, venue owner, manager | sign_in_again
+tablet, nobody named | marked, paired | not_allowed
+tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, left | not_allowed
+every module off | owner | invalid
+
+## checkConnectionAction
+own sign-in | owner, admin, another organisation | not_found
+own sign-in | member, venue owner, manager, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, Restro's team as member | not_allowed
+own sign-in | left, nobody | sent to /login
+own sign-in | Restro's team | sent to /no-organization
+tablet, nobody named | marked, paired | not_allowed
+tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, left | not_allowed
+every module off | owner | not_found
+
+## finishSimPayFormAction
+own sign-in | owner, admin, venue owner, Restro's team as member | not_connecting
+own sign-in | member, manager, staff, staff and log, DJ, reservations only, empty role, manager elsewhere | permission_denied
+own sign-in | left, nobody | sent to /login
+own sign-in | Restro's team | sent to /no-organization
+own sign-in | another organisation | venue_missing
+one old permission | settings.connect_payments | not_connecting
+tablet, nobody named | marked, paired | pin_required
+tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, left | pin_required
+every module off | owner | not_connecting
+
+## removeInstanceAction
+own sign-in | owner, admin | ok
+own sign-in | member, venue owner, manager, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, Restro's team as member | not_allowed
+own sign-in | left, nobody | sent to /login
+own sign-in | Restro's team | sent to /no-organization
+own sign-in | another organisation | not_found
+signed in earlier | owner, admin, venue owner, manager | sign_in_again
+tablet, nobody named | marked, paired | not_allowed
+tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, left | not_allowed
+every module off | owner | ok
+
+## renameInstanceAction
+own sign-in | owner, admin | ok
+own sign-in | member, venue owner, manager, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, Restro's team as member | not_allowed
+own sign-in | left, nobody | sent to /login
+own sign-in | Restro's team | sent to /no-organization
+own sign-in | another organisation | not_found
+tablet, nobody named | marked, paired | not_allowed
+tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, left | not_allowed
+every module off | owner | ok
+
+## saveConnectionAction
+own sign-in | owner, admin, another organisation | not_found
+own sign-in | member, venue owner, manager, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, Restro's team as member | not_allowed
+own sign-in | left, nobody | sent to /login
+own sign-in | Restro's team | sent to /no-organization
+signed in earlier | owner, admin, venue owner, manager | sign_in_again
+tablet, nobody named | marked, paired | not_allowed
+tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, left | not_allowed
+every module off | owner | not_found
+
+## saveInstanceSettingsAction
+own sign-in | owner, admin, another organisation | not_found
+own sign-in | member, venue owner, manager, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, Restro's team as member | not_allowed
+own sign-in | left, nobody | sent to /login
+own sign-in | Restro's team | sent to /no-organization
+tablet, nobody named | marked, paired | not_allowed
+tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, left | not_allowed
+every module off | owner | not_found
+
+## saveSystemsAction
+own sign-in | owner, admin, another organisation | has_instances
+own sign-in | member, venue owner, manager, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, Restro's team as member | not_allowed
+own sign-in | left, nobody | sent to /login
+own sign-in | Restro's team | sent to /no-organization
+signed in earlier | owner, admin, venue owner, manager | sign_in_again
+tablet, nobody named | marked, paired | not_allowed
+tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, left | not_allowed
+every module off | owner | has_instances
+
+## saveVenueSourceAction
+own sign-in | owner, admin | not_ready
+own sign-in | member, venue owner, manager, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, Restro's team as member | not_allowed
+own sign-in | left, nobody | sent to /login
+own sign-in | Restro's team | sent to /no-organization
+own sign-in | another organisation | not_found
+tablet, nobody named | marked, paired | not_allowed
+tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, left | not_allowed
+every module off | owner | not_ready
+
+## syncAllAction
+own sign-in | owner, admin, another organisation | not_found
+own sign-in | member, venue owner, manager, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, Restro's team as member | not_allowed
+own sign-in | left, nobody | sent to /login
+own sign-in | Restro's team | sent to /no-organization
+tablet, nobody named | marked, paired | not_allowed
+tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, left | not_allowed
+every module off | owner | not_found
+
+## syncNowAction
+own sign-in | owner, admin | not_ready
+own sign-in | member, venue owner, manager, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, Restro's team as member | not_allowed
+own sign-in | left, nobody | sent to /login
+own sign-in | Restro's team | sent to /no-organization
+own sign-in | another organisation | not_found
+tablet, nobody named | marked, paired | not_allowed
+tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, left | not_allowed
+every module off | owner | not_ready

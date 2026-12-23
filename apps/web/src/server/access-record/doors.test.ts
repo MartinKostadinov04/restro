@@ -1,0 +1,66 @@
+// The record is whole: every server action, route and page found in the web app's code has its
+// answers in `answers/`, and nothing in there is of a door that is gone. Needs no database.
+import { readdirSync, readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+
+import { describe, expect, it } from 'vitest'
+
+import { type Door, hiddenActions, pages, routes, serverActions } from './doors'
+
+const WEB = fileURLToPath(new URL('../../../', import.meta.url))
+const ANSWERS = fileURLToPath(new URL('./answers/', import.meta.url))
+
+/** Every heading of the record: the door's name, and what it was asked where that is said. */
+const headings = readdirSync(ANSWERS).flatMap((file) =>
+  [...readFileSync(`${ANSWERS}${file}`, 'utf8').matchAll(/^## (.+?)(?: \((.+)\))?$/gm)].map(
+    (match) => ({ file, name: match[1] ?? '', how: match[2] ?? '' }),
+  ),
+)
+const recorded = new Set(headings.map(({ name }) => name))
+
+const missing = (doors: readonly Door[]) =>
+  doors.filter(({ name }) => !recorded.has(name)).map(({ name, file }) => `${name}, in ${file}`)
+
+const isSignIn = ({ name }: Door) => name.includes('/api/auth/')
+
+describe('the record of who gets what today', () => {
+  it('has the answers of every server action', () => {
+    expect(serverActions().length).toBeGreaterThan(200)
+    expect(missing(serverActions())).toEqual([])
+  })
+
+  it('has the answers of every route, the sign-in address by its own endpoints', () => {
+    expect(missing(routes().filter((door) => !isSignIn(door)))).toEqual([])
+    expect(routes().filter(isSignIn).length).toBeGreaterThan(0)
+    expect(headings.filter(({ file }) => file === 'sign-in.txt').length).toBeGreaterThan(20)
+  })
+
+  it('has the answers of every page', () => {
+    expect(missing(pages())).toEqual([])
+  })
+
+  it('asks a route that reads who is signed in a real question', () => {
+    const unasked = headings
+      .filter(({ file, how }) => file === 'routes.txt' && how === 'with nothing in it')
+      .map(({ name }) => routes().find((door) => door.name === name))
+      .filter((door) => door !== undefined)
+      .filter(({ file }) =>
+        /\b(?:getAccess|requireAccess|requireTenant|getSession)\b/.test(
+          readFileSync(`${WEB}${file}`, 'utf8'),
+        ),
+      )
+    expect(unasked).toEqual([])
+  })
+
+  it('has nothing of a door that is gone', () => {
+    const found = new Set([...serverActions(), ...routes(), ...pages()].map(({ name }) => name))
+    const gone = headings
+      .filter(({ file }) => file !== 'sign-in.txt' && file !== 'other-ways-in.txt')
+      .filter(({ name }) => !found.has(name))
+    expect(gone).toEqual([])
+  })
+
+  it('finds no server action hidden inside a function', () => {
+    expect(hiddenActions()).toEqual([])
+  })
+})

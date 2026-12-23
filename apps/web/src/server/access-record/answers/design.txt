@@ -1,0 +1,35 @@
+# Who gets what today. Made by the access record's tests from the running code: see runner.ts.
+# Each line is: how they got in | who | what they were answered.
+# "everybody" is every person in the record, nobody signed in included. "signed in earlier" and
+# "one old permission" have a line only where the answer differs from the plain sign-in, or from
+# a role with nothing in it. "ok, but" is held against what the organisation's owner is shown.
+
+
+## saveDesignAction
+own sign-in | owner, admin | ok
+own sign-in | member, venue owner, manager, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, Restro's team as member | forbidden
+own sign-in | left, nobody | sent to /login
+own sign-in | Restro's team | sent to /no-organization
+own sign-in | another organisation | not_found
+tablet, nobody named | marked, paired | forbidden
+tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, left | forbidden
+every module off | owner | ok
+
+## saveStyleAction
+own sign-in | owner, admin, another organisation | ok
+own sign-in | member, venue owner, manager, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, Restro's team as member | forbidden
+own sign-in | left, nobody | sent to /login
+own sign-in | Restro's team | sent to /no-organization
+tablet, nobody named | marked, paired | forbidden
+tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, left | forbidden
+every module off | owner | ok
+
+## setStyleStatusAction
+own sign-in | owner, admin | ok
+own sign-in | member, venue owner, manager, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, Restro's team as member | forbidden
+own sign-in | left, nobody | sent to /login
+own sign-in | Restro's team | sent to /no-organization
+own sign-in | another organisation | not_found
+tablet, nobody named | marked, paired | forbidden
+tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, left | forbidden
+every module off | owner | ok

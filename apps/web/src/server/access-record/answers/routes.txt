@@ -1,0 +1,147 @@
+# Who gets what today. Made by the access record's tests from the running code: see runner.ts.
+# Each line is: how they got in | who | what they were answered.
+# "everybody" is every person in the record, nobody signed in included. "signed in earlier" and
+# "one old permission" have a line only where the answer differs from the plain sign-in, or from
+# a role with nothing in it. "ok, but" is held against what the organisation's owner is shown.
+
+
+## GET /api/assets/file/[...key] (a file that is not there)
+own sign-in | owner, admin, member, venue owner, manager, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, Restro's team as member, another organisation | 404
+own sign-in | left, Restro's team, nobody | 401
+tablet, nobody named | marked, paired | 404
+tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, left | 404
+every module off | owner | 404
+
+## GET /api/booking/link/[token] (with nothing in it)
+everybody | 404
+
+## GET /api/booking/night (with nothing in it)
+everybody | 400
+
+## GET /api/booking/payment (with nothing in it)
+everybody | 400
+
+## GET /api/guest/payment (with nothing in it)
+everybody | 401
+
+## GET /api/guest/share (with nothing in it)
+everybody | 401
+
+## GET /api/guest/state (with nothing in it)
+everybody | 401
+
+## GET /api/health (with nothing in it)
+everybody | ok
+
+## GET /api/songs (with nothing in it)
+everybody | 400
+
+## GET /api/songs/payment (with nothing in it)
+everybody | 400
+
+## GET /api/tables/[tableId]/qr
+own sign-in | owner, admin | ok
+own sign-in | member, venue owner, manager, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, Restro's team as member, another organisation | 404
+own sign-in | left, Restro's team, nobody | 401
+tablet, nobody named | marked, paired | 404
+tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, left | 404
+every module off | owner | ok
+
+## GET /api/venues/[venueId]/export (the Log)
+own sign-in | owner, admin, venue owner, manager | ok
+own sign-in | member, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, Restro's team as member | 403
+own sign-in | left, Restro's team, nobody | 401
+own sign-in | another organisation | 404
+tablet, nobody named | marked, paired | 403
+tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, left | 403
+every module off | owner | 404
+
+## GET /api/venues/[venueId]/export (the sent orders)
+own sign-in | owner, admin, venue owner, manager | ok
+own sign-in | member, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, Restro's team as member | 403
+own sign-in | left, Restro's team, nobody | 401
+own sign-in | another organisation | 404
+tablet, nobody named | marked, paired | 403
+tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, left | 403
+every module off | owner | 404
+
+## GET /api/venues/[venueId]/night
+own sign-in | owner, admin, venue owner, manager | ok
+own sign-in | member, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, Restro's team as member | 403
+own sign-in | left, Restro's team, nobody | 401
+own sign-in | another organisation | 404
+one old permission | night.view_full | ok
+tablet, nobody named | marked, paired | 403
+tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, left | 403
+every module off | owner | 404
+
+## GET /api/venues/[venueId]/publisher
+own sign-in | owner, admin, venue owner, manager, staff, staff and log, reservations only, Restro's team as member | ok
+own sign-in | member, DJ, empty role, manager elsewhere, another organisation | 404
+own sign-in | left, Restro's team, nobody | 401
+one old permission | ordering.lift, log.view, night.view_full, money.follow_up, reservations.tonight, reservations.manage, reservations.pay_rule, reservations.block, reservations.edit_past, reservations.end_night, settings.guards, settings.codes, settings.payment_tables, settings.alerts, settings.connect_payments, settings.roles, settings.reservations, settings.guests, settings.songs | ok
+tablet, nobody named | marked, paired | 404
+tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, left | 404
+every module off | owner | ok
+
+## GET /cdn/[...path] (with nothing in it)
+everybody | 404
+
+## GET /t/[token] (with nothing in it)
+everybody | 404
+
+## POST /api/assets (a file that is no picture)
+own sign-in | owner, admin, another organisation | 415 unsupported_type
+own sign-in | member, venue owner, manager, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, Restro's team as member | 403 not_allowed
+own sign-in | left, Restro's team, nobody | 401 unauthorized
+tablet, nobody named | marked | 403 own_sign_in
+tablet, nobody named | paired | 403 not_allowed
+tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, left | 403 own_sign_in
+every module off | owner | 415 unsupported_type
+
+## POST /api/booking (with nothing in it)
+everybody | 400
+
+## POST /api/booking/link/[token] (with nothing in it)
+everybody | 400
+
+## POST /api/booking/link/[token]/pay (with nothing in it)
+everybody | 400
+
+## POST /api/booking/payment (with nothing in it)
+everybody | 400
+
+## POST /api/guest/actions (with nothing in it)
+everybody | 401
+
+## POST /api/guest/events (with nothing in it)
+everybody | 401
+
+## POST /api/integrations/test-catalogue (an empty file)
+own sign-in | owner, admin, member, venue owner, manager, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, another organisation | 403 not_allowed
+own sign-in | left, Restro's team, nobody | 401 unauthorized
+own sign-in | Restro's team as member | 403 not_offered
+tablet, nobody named | marked, paired | 403 not_allowed
+tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, left | 403 not_allowed
+every module off | owner | 403 not_allowed
+
+## POST /api/payments/notices/[kind] (with nothing in it)
+everybody | 503
+
+## POST /api/songs/ask (with nothing in it)
+everybody | 400
+
+## POST /api/songs/order-greeting (with nothing in it)
+everybody | 400
+
+## POST /api/songs/payment (with nothing in it)
+everybody | 400
+
+## POST /api/songs/report (with nothing in it)
+everybody | 400
+
+## POST /api/songs/support (with nothing in it)
+everybody | 400
+
+## POST /api/songs/withdraw (with nothing in it)
+everybody | 400
