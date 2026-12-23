@@ -11,7 +11,14 @@
 // The fixture is scripts/seed-tonight-e2e.ts `book` (scripts/e2e/reservations-night.ts): one plan
 // of eight spots with five kinds, a terrace plan beside it, Маса 7 held by a late booking, Сепаре 1
 // with a party at it and Маса 8 blocked for repair. The admin is read in English.
-import { type BrowserContext, expect, type Locator, type Page, test } from '@playwright/test'
+import {
+  type BrowserContext,
+  expect,
+  type Locator,
+  type Page,
+  type Request,
+  test,
+} from '@playwright/test'
 
 import { runScriptWith } from './global-setup'
 import { signInAs } from './sign-in'
@@ -90,17 +97,30 @@ test('the wheel scrolls the page over the plan, the box fits the window, and zoo
   await expect.poll(() => roomTransform(page)).not.toBe(before)
   await page.getByTestId('rv-zoom-fit').click()
 
-  // Zoom is view state: right after the live read has just run, a burst of zoom taps sends none.
-  await page.waitForRequest((request) => request.method() === 'POST')
-  const posts: string[] = []
+  // Zoom is view state. Right after the timed check has asked whether the night changed (#1203), a
+  // burst of zoom taps asks this app nothing: only that same question may fall among them.
+  const { origin } = new URL(page.url())
+  const timedCheck = (request: Request) => {
+    const url = new URL(request.url())
+    return (
+      request.method() === 'GET' &&
+      url.origin === origin &&
+      url.pathname === `/api/venues/${venueId}/changes` &&
+      url.searchParams.get('of') === 'reservations'
+    )
+  }
+  await page.waitForResponse((response) => timedCheck(response.request()))
+  const asked: string[] = []
   page.on('request', (request) => {
-    if (request.method() === 'POST') posts.push(request.url())
+    const url = new URL(request.url())
+    if (url.origin !== origin || timedCheck(request)) return
+    asked.push(`${request.method()} ${url.pathname}`)
   })
   for (let tap = 0; tap < 7; tap += 1) {
     await page.getByTestId('rv-zoom-in').click()
     await page.getByTestId('rv-zoom-out').click()
   }
-  expect(posts).toEqual([])
+  expect(asked).toEqual([])
 })
 
 /** Enters the plan afresh, as a hostess coming back to the screen does. */
