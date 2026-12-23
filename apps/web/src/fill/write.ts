@@ -1,5 +1,5 @@
 // The list of a menu as the two files Restro writes (D208; spec "The file"). Runs in the browser.
-import { type FillColumn, type FillPictureSwitch, FORMULA, JSON_FORMAT, JSON_VERSION } from './file'
+import { type FillColumn, FORMULA, JSON_FORMAT, JSON_VERSION } from './file'
 import type { FillList, FillListItem } from './rows'
 
 /** The words of a written list, in the admin's language. */
@@ -14,7 +14,7 @@ export interface FillWords {
   readonly guide: string
 }
 
-function columnsOf({ languages }: FillList, { pictures }: FillPictureSwitch): FillColumn[] {
+function columnsOf({ languages }: FillList): FillColumn[] {
   return [
     'code',
     'section',
@@ -22,13 +22,9 @@ function columnsOf({ languages }: FillList, { pictures }: FillPictureSwitch): Fi
     'price',
     ...languages.map((locale) => `description.${locale}` as const),
     'portion',
-    ...(pictures
-      ? ([
-          'picture_now',
-          'picture',
-          ...languages.map((locale) => `alt.${locale}` as const),
-        ] as const)
-      : []),
+    'picture_now',
+    'picture',
+    ...languages.map((locale) => `alt.${locale}` as const),
   ]
 }
 
@@ -42,12 +38,8 @@ function textOf(item: FillListItem, column: FillColumn, words: FillWords): strin
  * UTF-8 with a byte order mark, `;` between cells (Excel on a Bulgarian computer splits there),
  * CRLF line ends. A cell Excel would run as a formula gets one more `'`; `./columns` takes it off.
  */
-export function writeFillCsv(
-  list: FillList,
-  words: FillWords,
-  options: FillPictureSwitch,
-): Uint8Array<ArrayBuffer> {
-  const columns = columnsOf(list, options)
+export function writeFillCsv(list: FillList, words: FillWords): Uint8Array<ArrayBuffer> {
+  const columns = columnsOf(list)
   const cell = (text: string) => {
     const safe = FORMULA.test(text) ? `'${text}` : text
     return /[";,\t\r\n]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe
@@ -61,12 +53,8 @@ export function writeFillCsv(
 }
 
 /** Every item with every column, an empty one as `""`, so there is a place to fill it in. */
-export function writeFillJson(
-  list: FillList,
-  words: FillWords,
-  options: FillPictureSwitch,
-): Uint8Array<ArrayBuffer> {
-  const columns = columnsOf(list, options)
+export function writeFillJson(list: FillList, words: FillWords): Uint8Array<ArrayBuffer> {
+  const columns = columnsOf(list)
   const file = {
     format: JSON_FORMAT,
     version: JSON_VERSION,

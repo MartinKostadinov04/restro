@@ -11,6 +11,7 @@ import { parsePortion, portionText } from '@/server/fill/portion'
 
 import { type FillColumnSuggestion, rowsOfTable, suggestColumns } from './columns'
 import { type FillCandidate, matchRow, rowsOnOneItem } from './match'
+import { sameFile, suggestPictures } from './pictures'
 import type { FillTable } from './read'
 import {
   FILL_LIMITS,
@@ -20,9 +21,6 @@ import {
   type FillListItem,
   type FillRow,
 } from './rows'
-
-/** Pictures arrive with ticket 5 (#1224): until then no list has them and no column means one. */
-export const PICTURES = { pictures: false } as const
 
 export interface FillColumnState {
   /** null = not used; `ask` = it waits for a choice. */
@@ -40,7 +38,8 @@ export interface FillTick {
 }
 
 export interface FillDraft {
-  readonly fileName: string
+  /** The list's file; undefined = pictures alone, and the table is empty. */
+  readonly fileName: string | undefined
   readonly table: FillTable
   /** The menu as it was when the list was read. */
   readonly list: FillList
@@ -48,6 +47,9 @@ export interface FillDraft {
   readonly candidates: readonly FillCandidate[]
   readonly columns: readonly FillColumnState[]
   readonly choices: ReadonlyMap<number, FillRowChoice>
+  /** The picture files, only ever added to: a picture is known by its place here. */
+  readonly pictures: readonly File[]
+  readonly pictureChoices: ReadonlyMap<number, FillRowChoice>
   readonly ticks: ReadonlyMap<string, FillTick>
   /** The item the example shows, when the person or their last choice named one. */
   readonly shown: string | undefined
@@ -57,8 +59,8 @@ export interface FillDraft {
 const textLanguage = (meaning: FillColumnSuggestion): Locale | undefined =>
   meaning?.startsWith('description.') ? (meaning.slice('description.'.length) as Locale) : undefined
 
-export function draftOf(fileName: string, table: FillTable, list: FillList): FillDraft {
-  const meanings = suggestColumns(table.headings, list.languages, PICTURES)
+export function draftOf(fileName: string | undefined, table: FillTable, list: FillList): FillDraft {
+  const meanings = suggestColumns(table.headings, list.languages)
   const described = meanings.map(textLanguage).filter((language) => language !== undefined)
   const [main = 'bg_BG'] = list.languages
   return {
@@ -73,6 +75,8 @@ export function draftOf(fileName: string, table: FillTable, list: FillList): Fil
     })),
     columns: meanings.map((meaning) => ({ meaning, chosen: false })),
     choices: new Map(),
+    pictures: [],
+    pictureChoices: new Map(),
     ticks: new Map(),
     shown: undefined,
     // The venue's main language, unless the list describes in others only.
@@ -102,8 +106,9 @@ export interface FillRowView {
   readonly similar: boolean
 }
 
-/** A row without an item that the person has not said "not used" about. */
-export const rowWaits = (row: FillRowView): boolean => row.tag === 'unsure' || row.tag === 'unknown'
+/** A row or a picture without an item that the person has not said "not used" about. */
+export const rowWaits = (row: Pick<FillRowView, 'tag'>): boolean =>
+  row.tag === 'unsure' || row.tag === 'unknown'
 
 /**
  * The rows that fill something in, with the item of each: the person's choice, else what the
@@ -143,9 +148,53 @@ export function rowViews(
   )
 }
 
+export interface FillPictureView {
+  /** Its place among the draft's pictures. */
+  readonly index: number
+  readonly name: string
+  /** The item it shows as things stand; null = none, and it is not used. */
+  readonly itemId: string | null
+  readonly tag: 'suggested' | 'chosen' | 'unsure'
+  /** Suggested by a similar name only. */
+  readonly similar: boolean
+}
+
+/**
+ * Each picture with its item: the person's choice, else what a row that names it says, else what
+ * its file's name fits. A picture a row names follows the row's item.
+ */
+export function pictureViews(
+  pictures: readonly { readonly name: string }[],
+  candidates: readonly FillCandidate[],
+  rows: readonly FillRowView[],
+  choices: ReadonlyMap<number, FillRowChoice>,
+): FillPictureView[] {
+  if (pictures.length === 0) return []
+  const named = rows.flatMap(({ cells, itemId }) =>
+    cells.picture === undefined ? [] : [{ picture: cells.picture, itemId }],
+  )
+  const matches = suggestPictures(
+    pictures.map((picture) => picture.name),
+    candidates,
+    named,
+  )
+  const taken = new Set([...choices.values()].filter((choice) => choice !== null))
+  return pictures.map(({ name }, index): FillPictureView => {
+    const picture = { index, name, similar: false }
+    const choice = choices.get(index)
+    if (choice === 'ask') return { ...picture, itemId: null, tag: 'unsure' }
+    if (choice !== undefined) return { ...picture, itemId: choice, tag: 'chosen' }
+    const match = matches[index]
+    // An item a person gave to a picture is that picture's.
+    if (!match || taken.has(match.itemId)) return { ...picture, itemId: null, tag: 'unsure' }
+    const similar = match.by === 'similar_name'
+    return { ...picture, itemId: match.itemId, tag: 'suggested', similar }
+  })
+}
+
 /** What waits for a choice first, then what a similar name suggested, then the file's order. */
-export function orderedRows(views: readonly FillRowView[]): FillRowView[] {
-  const rank = (view: FillRowView) => (rowWaits(view) ? 0 : view.similar ? 1 : 2)
+export function orderedRows<T extends FillRowView | FillPictureView>(views: readonly T[]): T[] {
+  const rank = (view: T) => (rowWaits(view) ? 0 : view.similar ? 1 : 2)
   return [...views].sort((a, b) => rank(a) - rank(b) || a.index - b.index)
 }
 
@@ -207,6 +256,27 @@ export function chooseRow(
   }
 }
 
+/** The person says which item a picture shows; null = not used. One item takes one picture. */
+export function choosePicture(
+  draft: FillDraft,
+  views: readonly FillPictureView[],
+  index: number,
+  itemId: string | null,
+): FillChosen {
+  const before = views.find((view) => view.index === index)?.itemId ?? null
+  const other =
+    itemId === null
+      ? undefined
+      : views.find((view) => view.index !== index && view.itemId === itemId)
+  const pictureChoices = new Map(draft.pictureChoices)
+  pictureChoices.set(index, itemId)
+  if (other !== undefined) pictureChoices.set(other.index, before ?? 'ask')
+  return {
+    draft: { ...draft, pictureChoices, shown: itemId ?? draft.shown },
+    swapped: other !== undefined,
+  }
+}
+
 // --- step 3 --------------------------------------------------------------------------------------
 
 /** What is sent about one item: its id and the cells that fill it in. */
@@ -217,35 +287,60 @@ export interface FillSentRow {
   readonly replace: true
 }
 
-const FILLS = /^(description\.|portion$)/
+const FILLS = /^(description\.|alt\.|portion$)/
 
 /**
  * A cell over its limit is cut to one character over: its answer stays "cannot be used", and a
  * very long one does not make a batch too big to send.
  */
 function cut(key: string, text: string): string {
-  const max = key === 'portion' ? 100 : FILL_LIMITS.descriptionLength
+  const max = key.startsWith('alt.')
+    ? FILL_LIMITS.altLength
+    : key === 'portion'
+      ? 100
+      : key === 'picture'
+        ? 300
+        : FILL_LIMITS.descriptionLength
   const tidy = text.trim()
   return tidy.length > max ? `${tidy.slice(0, max)}…` : text
 }
 
 /**
  * One row per item over the whole list, so an item is never sent twice in one run, whichever
- * batches its rows would fall in. Rows that share an item are all left out.
+ * batches its rows would fall in. Rows that share an item are all left out. `cells.picture` is the
+ * file the item gets, else the one its row names; an item with a picture and no row has a row too.
  */
-export function sentRows(views: readonly FillRowView[]): FillSentRow[] {
+export function sentRows(
+  views: readonly FillRowView[],
+  pictures: readonly FillPictureView[] = [],
+): FillSentRow[] {
   const twice = new Set(rowsOnOneItem(views.map((view) => view.itemId)).flat())
-  return views.flatMap((view, place) => {
-    if (view.itemId === null || twice.has(place)) return []
-    const cells = Object.fromEntries(
-      Object.entries(view.cells).flatMap(([key, text]) =>
-        FILLS.test(key) && text !== undefined ? [[key, cut(key, text)]] : [],
+  const own = new Map(
+    pictures.flatMap((picture) =>
+      picture.itemId === null ? [] : [[picture.itemId, picture.name] as const],
+    ),
+  )
+  const sent = (itemId: string, row: FillRow): FillSentRow[] => {
+    const file = own.get(itemId)
+    own.delete(itemId)
+    // An alternative text describes the picture its row names, not another file the item gets.
+    const other =
+      file !== undefined && row.picture !== undefined && sameFile(row.picture) !== sameFile(file)
+    const cells: Record<string, string> = Object.fromEntries(
+      Object.entries(row).flatMap(([key, text]) =>
+        FILLS.test(key) && text !== undefined && !(other && key.startsWith('alt.'))
+          ? [[key, cut(key, text)]]
+          : [],
       ),
     )
-    return Object.keys(cells).length === 0
-      ? []
-      : [{ itemId: view.itemId, cells, replace: true as const }]
-  })
+    const picture = file ?? row.picture
+    if (picture !== undefined) cells.picture = cut('picture', picture)
+    return Object.keys(cells).length === 0 ? [] : [{ itemId, cells, replace: true }]
+  }
+  const rows = views.flatMap((view, place) =>
+    view.itemId === null || twice.has(place) ? [] : sent(view.itemId, view.cells),
+  )
+  return [...rows, ...[...own.keys()].flatMap((itemId) => sent(itemId, {}))]
 }
 
 /** A cell that changes the item, and one that cannot be used. */

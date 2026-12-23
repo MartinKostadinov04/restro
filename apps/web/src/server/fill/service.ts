@@ -1,9 +1,11 @@
-// The two reads of "Fill in from a file" (D208): the list of a menu, and what the rows of a list
-// given back would do to it. Plain functions of a database pool, so tests run them against
-// Postgres without a request; `actions.ts` wraps them. Nothing here writes (`save.ts` does).
+// The reads of "Fill in from a file" (D208): the list of a menu, what the rows of a list given back
+// would do to it, and which pictures are stored already. Plain functions of a database pool, so
+// tests run them against Postgres without a request; `actions.ts` wraps them. Nothing here writes
+// (`save.ts` does).
 import { ADMIN_URL_TTL_SECONDS, type AssetStore } from '@restro/assets'
 import {
   type AssetId,
+  assetVariantFile,
   formatMoney,
   isLocale,
   LOCALES,
@@ -14,6 +16,7 @@ import {
   type Money,
   mergeDocumentParts,
   type NodeId,
+  parseAssetVariants,
   type ResolvedField,
   type ResolvedItem,
   type ResolvedSection,
@@ -27,7 +30,8 @@ import { and, eq, inArray, isNull } from 'drizzle-orm'
 
 import { pickLocalized } from '@/fields/localized'
 import { type FillCandidate, type FillMatch, matchRow } from '@/fill/match'
-import type { FillList, FillListItem, FillRow } from '@/fill/rows'
+import type { FillList, FillListItem, FillRow, FillStoredPicture } from '@/fill/rows'
+import { CDN_BASE } from '@/guest/cdn'
 import { menuInUse } from '../composer/menu'
 import { loadedValues } from '../item-sheet/layers'
 import type { SheetLoadedValues } from '../item-sheet/types'
@@ -166,7 +170,10 @@ export function fillListOf(menu: FillMenu): FillList {
   }
 }
 
-/** The list with the address of each item's picture, as the item sheet reads it. */
+/**
+ * The list with the address of each item's picture: its small published size, for the page shows many
+ * at once; the original, by a link that expires, while the sizes are not made.
+ */
 export async function withPictures(
   { pool, tenantId }: FillScope,
   menu: FillMenu,
@@ -182,14 +189,19 @@ export async function withPictures(
   if (assetOf.size === 0) return list
   const stored = await withTenant(pool, tenantId, (tx) =>
     tx
-      .select({ id: assets.id, storageKey: assets.storageKey })
+      .select({ id: assets.id, storageKey: assets.storageKey, variants: assets.variants })
       .from(assets)
       .where(and(inArray(assets.id, [...assetOf.values()]), eq(assets.status, 'stored'))),
   )
   const urls = new Map<string, string>()
   const assetStore = await store()
   await Promise.all(
-    stored.map(async ({ id, storageKey }) => {
+    stored.map(async ({ id, storageKey, variants }) => {
+      const sizes = parseAssetVariants(variants)
+      if (sizes !== null) {
+        urls.set(id, `${CDN_BASE}/${assetVariantFile(id as AssetId, sizes.card)}`)
+        return
+      }
       if (!storageKey) return
       try {
         urls.set(id, await assetStore.getUrl(storageKey, ADMIN_URL_TTL_SECONDS))
@@ -205,6 +217,39 @@ export async function withPictures(
       return url === undefined ? item : { ...item, picture_url: url }
     }),
   }
+}
+
+/**
+ * Which of these SHA-256 checksums are uploads this organisation has stored, one asset each: one
+ * with its phone sizes when there is one. Another organisation's is invisible (row-level security).
+ */
+export async function storedPictures(
+  { pool, tenantId }: Pick<FillScope, 'pool' | 'tenantId'>,
+  checksums: readonly string[],
+): Promise<FillStoredPicture[]> {
+  const rows = await withTenant(pool, tenantId, (tx) =>
+    tx
+      .select({ id: assets.id, checksum: assets.checksum, variants: assets.variants })
+      .from(assets)
+      .where(
+        and(
+          inArray(assets.checksum, [...checksums]),
+          eq(assets.origin, 'upload'),
+          eq(assets.status, 'stored'),
+        ),
+      )
+      .orderBy(assets.id),
+  )
+  const found = new Map<string, FillStoredPicture>()
+  for (const { id, checksum, variants } of rows) {
+    if (checksum === null) continue
+    const ready = parseAssetVariants(variants) !== null
+    const had = found.get(checksum)
+    if (had === undefined || (ready && !had.ready)) {
+      found.set(checksum, { checksum, assetId: id, ready })
+    }
+  }
+  return [...found.values()]
 }
 
 /** Which item a row is about: the person's own choice counts before what the row says. */

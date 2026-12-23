@@ -4,6 +4,7 @@
 //   - always: the page sends ONE Content-Security-Policy, the guest policy (the card form's script
 //     and frame hosts, Turnstile) and the page's frame-ancestors together (#613): two headers would
 //     each be enforced, and the stricter one would block the card form or the club's own site;
+//   - always: a page opened before the club set its prepayment still shows the pay step (#1283);
 //   - in the provider's test mode only: the form shows the amount and the club's own prepayment
 //     and refund wording; Send opens the card form, inside a frame from an origin the policy allows;
 //     a test card holds the amount ("Your card holds …"), and the club's Confirm takes it.
@@ -110,6 +111,45 @@ test('the booking page sends one policy: the card form’s and Turnstile’s hos
   )
   expect(frames.length).toBeGreaterThan(0)
   expect(frames.every((source) => source.startsWith('https://'))).toBe(true)
+})
+
+test('a page opened before the club set its prepayment shows the pay step with no refresh (#1283)', async ({
+  page,
+}) => {
+  // The published file names no prepayment; the server, asked later, wants one. Both of its answers
+  // are played here, so no provider is needed.
+  const { path, open } = seed()
+  await page.route('**/api/booking', (route) =>
+    route.request().method() === 'POST'
+      ? route.fulfill({ json: { ok: true, prepayment: { handle: 'h'.repeat(22) } } })
+      : route.fallback(),
+  )
+  await page.route('**/api/booking/payment?*', (route) =>
+    route.fulfill({
+      json: {
+        state: 'preparing',
+        terms: {
+          amount_minor: 5000,
+          currency: 'EUR',
+          wording: { en: 'The club holds a prepayment.' },
+          refund_wording: { en: 'It comes back if you cancel the day before.' },
+        },
+        form: null,
+      },
+    }),
+  )
+  await openBooking(page, path)
+  await expect(page.locator('[data-part="booking.prepayment"]')).toHaveCount(0)
+  await page.getByLabel('Night').selectOption(open)
+  await fillGuest(page, 'Mira Ivanova')
+  await page.getByRole('button', { name: 'Send the request' }).click()
+
+  const paying = page.getByRole('status')
+  await expect(paying).toContainText('50.00', { timeout: 20_000 })
+  await expect(paying).toContainText('The club holds a prepayment.')
+  await expect(paying).toContainText('It comes back if you cancel the day before.')
+  await expect(paying).toContainText('Getting the card form ready…')
+  await expect(page.getByRole('button', { name: 'Send the request' })).toHaveCount(0)
 })
 
 test.describe('in the provider’s test mode', () => {

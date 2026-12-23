@@ -112,6 +112,7 @@ const WRITES_NOTHING = [
   'loadFillListAction',
   'listFillRunsAction',
   'previewFillAction',
+  'storedFillPicturesAction',
   'searchSongsAction',
   'setAdminLocale',
   'switchOrganization (to the victim)',

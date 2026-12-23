@@ -2,7 +2,7 @@
 // in the browser.
 import type { Locale } from '@restro/core'
 
-import { FILL_COLUMNS, type FillPictureSwitch, FORMULA } from './file'
+import { FILL_COLUMNS, FORMULA } from './file'
 import type { FillTable } from './read'
 import { type FillCell, type FillKey, type FillRow, FillRowSchema } from './rows'
 
@@ -48,10 +48,7 @@ const LANGUAGE_WORDS: Readonly<Record<string, Locale>> = {
 }
 
 /** The meanings a person may choose for a column; `languages` as the list read gives them. */
-export function fillColumnKeys(
-  languages: readonly Locale[],
-  { pictures }: FillPictureSwitch,
-): FillKey[] {
+export function fillColumnKeys(languages: readonly Locale[]): FillKey[] {
   return [
     'code',
     'name',
@@ -59,9 +56,8 @@ export function fillColumnKeys(
     'price',
     ...languages.map((locale) => `description.${locale}` as const),
     'portion',
-    ...(pictures
-      ? (['picture', ...languages.map((locale) => `alt.${locale}` as const)] as const)
-      : []),
+    'picture',
+    ...languages.map((locale) => `alt.${locale}` as const),
   ]
 }
 
@@ -78,9 +74,8 @@ const ourColumn = (key: string) =>
 export function suggestColumns(
   headings: readonly string[],
   languages: readonly Locale[],
-  options: FillPictureSwitch,
 ): FillColumnSuggestion[] {
-  const offered = fillColumnKeys(languages, options)
+  const offered = fillColumnKeys(languages)
   const suggestions: FillColumnSuggestion[] = headings.map(() => null)
   const taken = new Set<FillKey>()
   const suggest = (at: number, key: string | undefined) => {

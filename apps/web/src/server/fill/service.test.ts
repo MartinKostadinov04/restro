@@ -1,6 +1,7 @@
 // The reads of "Fill in from a file" against a real Postgres, as the restro_app role: what the
 // list of a menu holds, what a batch of rows would do to it, and which menus answer at all.
 // Everything here is made up (D190).
+import type { AssetStore } from '@restro/assets'
 import { type ChangeSet, newId } from '@restro/core'
 import {
   apply,
@@ -15,8 +16,16 @@ import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import type { FillRow } from '@/fill/rows'
+import { CDN_BASE } from '@/guest/cdn'
 import { appDatabaseUrl, hasDatabase, openOwnerPool, testSlug } from '../test-database'
-import { type FillMenu, type FillScope, fillListOf, previewRows, readFillMenu } from './service'
+import {
+  type FillMenu,
+  type FillScope,
+  fillListOf,
+  previewRows,
+  readFillMenu,
+  withPictures,
+} from './service'
 
 const eur = (amountMinor: number) => ({ amount_minor: amountMinor, currency: 'EUR' })
 const ml = (value: number) => ({ value, unit: 'ml' })
@@ -195,6 +204,7 @@ describe.skipIf(!hasDatabase)('fill in from a file, the reads (as restro_app)', 
         'nodes',
         'source_records',
         'integrations',
+        'assets',
         'venues',
       ]) {
         await owner.query(`delete from restro.${table} where tenant_id = any($1)`, [tenants])
@@ -248,6 +258,28 @@ describe.skipIf(!hasDatabase)('fill in from a file, the reads (as restro_app)', 
         sections: [],
       },
     ])
+  })
+
+  it('shows the small size of a picture, and the original while no sizes are made', async () => {
+    const stored = [
+      { id: photo, checksum: 'b'.repeat(64), variants: '{"thumb":320,"card":640,"full":800}' },
+      { id: ours, checksum: 'c'.repeat(64), variants: null },
+    ]
+    for (const { id, checksum, variants } of stored) {
+      await owner.query(
+        `insert into restro.assets
+           (id, tenant_id, origin, status, checksum, storage_key, content_type, variants)
+         values ($1, $2, 'upload', 'stored', $3, $4, 'image/png', $5::jsonb)`,
+        [id, tenant, checksum, `fill/${id}`, variants],
+      )
+    }
+    const store = { getUrl: async (key: string) => `signed:${key}` } as unknown as AssetStore
+    const menu = await menuOf()
+    const list = await withPictures(scope, menu, fillListOf(menu), async () => store)
+    const address = (code: string) => list.items.find((item) => item.code === code)?.picture_url
+    expect(address(soda)).toBe(`${CDN_BASE}/a/${photo}/w640.webp`)
+    expect(address(water)).toBe(`signed:fill/${ours}`)
+    expect(address(loose)).toBeUndefined()
   })
 
   it('holds no POS id and no key but the list’s own (rule 3)', async () => {

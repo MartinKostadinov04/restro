@@ -196,9 +196,22 @@ export const BookingPaymentQuerySchema = z.strictObject({
   venue: idSchema('vn'),
 })
 
-/** `GET /api/booking/payment`'s answer: where it stands, and the card form's values at the form. */
+/**
+ * `GET /api/booking/payment`'s answer: where it stands, the card form's values at the form, and
+ * the prepayment's own terms. The page's file is read once, so it may be older than the club's
+ * setting: what this payment asks for comes from here (#1283).
+ */
 export const BookingPaymentReplySchema = z.strictObject({
   state: z.enum(BOOKING_PREPAYMENT_STATES),
+  terms: z
+    .strictObject({
+      amount_minor: z.int().min(1),
+      currency: z.string().regex(/^[A-Z]{3}$/),
+      wording: z.record(z.string(), z.string()),
+      refund_wording: z.record(z.string(), z.string()),
+    })
+    .nullable()
+    .default(null),
   form: z
     .strictObject({
       provider: z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/),
@@ -243,6 +256,16 @@ export function bookingPrepaymentViewOf(
     refundWording: wordingIn(prepayment.refund_wording, locale),
     receiptEmail: prepayment.receipt_email,
   }
+}
+
+/** The terms the server's payment answer carries, as the page shows them; null where it has none. */
+export function bookingPaymentTermsOf(
+  reply: Pick<BookingPaymentReply, 'terms'>,
+  locale: Locale,
+): BookingPrepaymentView | null {
+  if (reply.terms === null) return null
+  // The receipt's tick belongs to the request form, which is behind the guest by now.
+  return bookingPrepaymentViewOf({ prepayment: { ...reply.terms, receipt_email: false } }, locale)
 }
 
 /** A refusal code from the command, as the page's words know it; anything else is `unavailable`. */
@@ -418,6 +441,11 @@ export interface BookingBinding {
   readonly send: (form: BookingForm) => void
   /** How the request's prepayment stands (#582), as the server last said; null for none. */
   readonly prepayment?: BookingPrepaymentState | null
+  /**
+   * What this request's prepayment asks for, as the server last said; null or absent before its
+   * first answer. It stands over the file's own, which may be from before the club set it (#1283).
+   */
+  readonly prepaymentTerms?: BookingPrepaymentView | null
   /**
    * The card form's slot (#582), as the table's pay screen has it (`ServiceBinding.payForm`): the
    * face puts an empty element where the form belongs while `prepayment` is `form`, and the page

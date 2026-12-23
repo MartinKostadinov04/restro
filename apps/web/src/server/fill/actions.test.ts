@@ -1,6 +1,7 @@
 // Who may ask for the list, the preview, Save and Undo of "Fill in from a file" (D208), on a real
 // Postgres as restro_app, through the real actions: an owner or admin on their own sign-in. Another
 // organisation's owner and the shared tablet are attacked with every action (`../security`).
+import { JOB_NAMES, newId } from '@restro/core'
 import { DEFAULT_ROLE_PERMISSIONS } from '@restro/core/service'
 import type pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -16,6 +17,7 @@ import {
   previewFillAction,
   saveFillRowsAction,
   startFillRunAction,
+  storedFillPicturesAction,
   undoFillRunAction,
 } from './actions'
 
@@ -241,6 +243,51 @@ describe.skipIf(!hasDatabase)('fill in from a file, who may ask (as restro_app)'
     expect(await loadFillListAction(target(org.venues[1].menu))).toEqual(refusal)
     expect(await previewFillAction(preview(target(org.venues[1].menu)))).toEqual(refusal)
   }, 30_000)
+
+  it('says which pictures this organisation has stored, and queues missing phone sizes', async () => {
+    const other = await seedOrg(getPool(), owner, 'FILLB')
+    try {
+      const [made, unmade, theirs] = [newId('as'), newId('as'), newId('as')]
+      const [a, b, c, d] = ['a', 'b', 'c', 'd'].map((one) => one.repeat(64))
+      for (const [id, tenantId, checksum, variants] of [
+        [made, org.tenantId, a, '{"thumb":320,"card":640,"full":800}'],
+        [unmade, org.tenantId, b, null],
+        [theirs, other.tenantId, c, '{"thumb":320,"card":640,"full":800}'],
+      ]) {
+        await owner.query(
+          `insert into restro.assets
+             (id, tenant_id, origin, status, checksum, storage_key, content_type, variants)
+           values ($1, $2, 'upload', 'stored', $3, $4, 'image/png', $5::jsonb)`,
+          [id, tenantId, checksum, `fill/${id}`, variants],
+        )
+      }
+      const ask = (queue: boolean, checksums = [a, b, c, d]) =>
+        storedFillPicturesAction({ venueId: org.venues[0].id, checksums, queue })
+      const stored = [
+        { checksum: a, assetId: made, ready: true },
+        { checksum: b, assetId: unmade, ready: false },
+      ]
+      as('owner')
+      expect(await ask(false)).toEqual({ ok: true, stored: expect.arrayContaining(stored) })
+      expect(await ask(false, [c, d] as string[])).toEqual({ ok: true, stored: [] })
+      expect(seen.jobs).toEqual([])
+      expect(await ask(true)).toMatchObject({ ok: true })
+      expect(seen.jobs).toEqual([
+        { name: JOB_NAMES.assetVariants, data: { tenantId: org.tenantId, assetId: unmade } },
+      ])
+      expect(await ask(false, ['not a checksum'])).toEqual({ ok: false, error: 'invalid' })
+      expect(await ask(false, Array(501).fill(a))).toEqual({ ok: false, error: 'invalid' })
+
+      const refusal = { ok: false, error: 'not_allowed' }
+      as('member')
+      expect(await ask(true)).toEqual(refusal)
+      as('owner', org.venues[0].deviceSession)
+      expect(await ask(true)).toEqual(refusal)
+      expect(seen.jobs).toHaveLength(1)
+    } finally {
+      await removeOrgs(owner, [other])
+    }
+  }, 60_000)
 
   it('takes up to 100 rows, each with the list’s own cells', async () => {
     as('owner')

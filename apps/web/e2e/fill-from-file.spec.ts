@@ -2,15 +2,16 @@ import { readFile } from 'node:fs/promises'
 
 import { expect, type Locator, type Page, test } from '@playwright/test'
 
+import { makePng } from '../../../packages/assets/src/test-images'
 import { ML, num, text, workbook } from '../src/fill/excel-test-data'
 import { runScript } from './global-setup'
 import { signInAs } from './sign-in'
 
-// "Fill in from a file" (D208, #1223), end to end on a made-up menu, in Bulgarian: a list with
-// its own headings, one column and one row put right, the item that would lose a text left as it
-// was, Save, the texts in the item sheet, Undo; the list of the menu; a phone's width and the
-// keyboard alone. The taps counted are the ticket's targets (choosing a file in the computer's own
-// window is not one).
+// "Fill in from a file" (D208, #1223, #1224), end to end on a made-up menu, in Bulgarian: a list
+// with its own headings and three pictures, one column, one row and one picture put right, the item
+// that would lose a text left as it was, Save, the texts and pictures in the item sheet, Undo;
+// pictures with no list; the list of the menu; a phone's width and the keyboard alone. The taps
+// counted are the tickets' targets (choosing a file in the computer's own window is not one).
 test.describe.configure({ mode: 'serial' })
 
 const OWNER_EMAIL = 'fill-owner@demo-club.test'
@@ -18,6 +19,8 @@ const NEW_TARATOR = 'Студен таратор с орехи'
 const AS_BEFORE = 'Както си беше'
 const TARATOR = 'nd_E2eFillTarator'.padEnd(25, '0')
 const LEMONADE = 'nd_E2eFillLemonade'.padEnd(25, '0')
+const CAKE = 'nd_E2eFillCake'.padEnd(25, '0')
+const AYRAN = 'nd_E2eFillAyran'.padEnd(25, '0')
 
 const LIST = [
   'Напитка;За нея;Колич.',
@@ -27,6 +30,20 @@ const LIST = [
 ]
 
 const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+
+/** A made-up picture, each of its own colour. */
+const png = (name: string, red: number) => ({
+  name,
+  mimeType: 'image/png',
+  buffer: Buffer.from(makePng(320, 240, [red, 72, 153])),
+})
+/** One a row names with other capital letters, one its own name says, one nobody's. */
+const NAMED = png('dsc_001.png', 40)
+const OWN_NAME = png('torta.png', 140)
+const BY_HAND = png('IMG_2041.png', 240)
+const LIST_WITH_PICTURES = LIST.map(
+  (line, at) => `${line};${['Снимка', '', 'DSC_001.PNG', ''][at]}`,
+)
 
 let venueId = ''
 let menuId = ''
@@ -46,15 +63,22 @@ async function tap(target: Locator) {
   await target.click()
 }
 
-/** Chooses the list in the file window that `opener` opens: a CSV's lines, or a workbook's bytes. */
-async function addList(page: Page, opener: () => Promise<void>, list: string[] | Uint8Array) {
+/** Chooses the list (a CSV's lines, or a workbook's bytes), the pictures or both in the file window
+ * that `opener` opens. */
+async function addFiles(
+  page: Page,
+  opener: () => Promise<void>,
+  list: string[] | Uint8Array | null,
+  pictures: ReturnType<typeof png>[] = [],
+) {
   const chooser = page.waitForEvent('filechooser')
   await opener()
-  await (await chooser).setFiles(
-    Array.isArray(list)
+  const file =
+    list &&
+    (Array.isArray(list)
       ? { name: 'spisak.csv', mimeType: 'text/csv', buffer: Buffer.from(list.join('\r\n')) }
-      : { name: 'spisak.xlsx', mimeType: XLSX, buffer: Buffer.from(list) },
-  )
+      : { name: 'spisak.xlsx', mimeType: XLSX, buffer: Buffer.from(list) })
+  await (await chooser).setFiles(file ? [file, ...pictures] : pictures)
 }
 
 const chooseFiles = (page: Page) => page.getByRole('button', { name: 'Избери файлове' })
@@ -68,16 +92,35 @@ async function field(page: Page, item: string, key: 'description' | 'portion') {
   return row
 }
 
-test('puts a list on the menu, shows it, and takes it back', async ({ page, context }) => {
+/** The Media tab of one item's sheet, opened by its address. */
+async function media(page: Page, item: string) {
+  await page.goto(studio(item))
+  const sheet = page.getByTestId('item-sheet')
+  const tab = sheet.getByRole('tab', { name: 'Медия' })
+  // The tab may be drawn before it listens: press until it is the open one.
+  await expect(async () => {
+    await tab.click()
+    await expect(tab).toHaveAttribute('aria-selected', 'true', { timeout: 1_000 })
+  }).toPass()
+  return sheet.getByTestId('item-sheet-media')
+}
+
+test('puts a list and pictures on the menu, shows them, and takes them back', async ({
+  page,
+  context,
+}) => {
+  // The pictures wait for the worker's phone sizes.
+  test.setTimeout(150_000)
   await signInAs(page, OWNER_EMAIL)
   await page.goto(studio())
   taps = 0
 
   await tap(fillLink(page))
   await expect(page.getByTestId('venue-screen-title')).toHaveText('Попълване от файл')
-  await addList(page, () => tap(chooseFiles(page)), LIST)
+  const pictures = [NAMED, OWN_NAME, BY_HAND]
+  await addFiles(page, () => tap(chooseFiles(page)), LIST_WITH_PICTURES, pictures)
 
-  // One column Restro did not recognise, and one row.
+  // One column Restro did not recognise, one row, and one picture.
   const column = page.getByRole('combobox', { name: /За нея/ })
   await expect(column).toContainText('Не се използва')
   await tap(column)
@@ -88,29 +131,70 @@ test('puts a list on the menu, shows it, and takes it back', async ({ page, cont
   await expect(card).toContainText('Таратор')
   await expect(card).toContainText(NEW_TARATOR)
   await expect(card).toContainText('идва от файла')
+  // The other two pictures have their items already: the row's one went with its row.
+  await expect(page.getByRole('button', { name: /^dsc_001\.png/ })).toContainText('Таратор')
+  await expect(page.getByRole('button', { name: /^torta\.png/ })).toContainText('Торта')
+  await tap(page.getByRole('button', { name: /^IMG_2041\.png/ }))
+  await tap(page.getByRole('option', { name: /^Айрян/ }))
   await expect(page.getByText('Всичко е разпределено.')).toBeVisible()
 
   await tap(page.getByRole('button', { name: 'Избери артикулите' }))
   const lemonade = page.getByRole('checkbox', { name: 'Лимонада' })
   await expect(lemonade).not.toBeChecked()
   await expect(page.getByRole('checkbox', { name: 'Таратор' })).toBeChecked()
-  await expect(page.getByText('Незаписано. Избрани артикули: 2')).toBeVisible()
+  await expect(page.getByText('Незаписано. Избрани артикули: 3')).toBeVisible()
   await tap(page.getByRole('button', { name: 'Запази' }))
-  await expect(page.getByText('Записано. Попълнени артикули: 2')).toBeVisible()
-  // 4 for the whole list, and 2 for each of the two that were wrong.
-  expect(taps).toBe(8)
+  await expect(page.getByText('Записано. Попълнени артикули: 3')).toBeVisible({ timeout: 60_000 })
+  // 4 for the whole upload, and 2 for each of the three that were wrong.
+  expect(taps).toBe(10)
 
   const sheet = await context.newPage()
   await expect(await field(sheet, TARATOR, 'description')).toContainText(NEW_TARATOR)
   await expect(await field(sheet, TARATOR, 'portion')).toContainText('250')
   await expect(await field(sheet, LEMONADE, 'description')).toContainText(AS_BEFORE)
+  for (const item of [TARATOR, CAKE, AYRAN]) {
+    await expect((await media(sheet, item)).getByTestId('item-image')).toBeVisible()
+  }
 
   taps = 0
   await tap(page.getByRole('button', { name: 'Върни' }))
-  await expect(page.getByText('2 артикула са върнати както бяха.')).toBeVisible()
+  await expect(page.getByText('3 артикула са върнати както бяха.')).toBeVisible()
   expect(taps).toBe(1)
   await expect(await field(sheet, TARATOR, 'description')).not.toContainText(NEW_TARATOR)
   await expect(await field(sheet, TARATOR, 'portion')).not.toContainText('250')
+  for (const item of [TARATOR, CAKE, AYRAN]) {
+    await expect(await media(sheet, item)).toContainText('Още няма снимка')
+  }
+  await sheet.close()
+})
+
+test('takes pictures with no list, and sends none it has already', async ({ page, context }) => {
+  await signInAs(page, OWNER_EMAIL)
+  await page.goto(studio())
+  const sent: string[] = []
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname === '/api/assets') sent.push(request.method())
+  })
+  taps = 0
+
+  await tap(fillLink(page))
+  // The same bytes as before: the store has them.
+  await addFiles(page, () => tap(chooseFiles(page)), null, [OWN_NAME])
+  await expect(page.getByTestId('fill-pictures')).toBeVisible()
+  await expect(page.getByTestId('fill-columns')).toHaveCount(0)
+  await expect(page.getByTestId('fill-rows')).toHaveCount(0)
+  await tap(page.getByRole('button', { name: 'Избери артикулите' }))
+  await expect(page.getByRole('checkbox', { name: 'Торта' })).toBeChecked()
+  await tap(page.getByRole('button', { name: 'Запази' }))
+  await expect(page.getByText('Записано. Попълнени артикули: 1')).toBeVisible({ timeout: 60_000 })
+  expect(taps).toBe(4)
+  expect(sent).toEqual([])
+
+  const sheet = await context.newPage()
+  await expect((await media(sheet, CAKE)).getByTestId('item-image')).toBeVisible()
+  await page.getByRole('button', { name: 'Върни' }).click()
+  await expect(page.getByText('1 артикул е върнат както беше.')).toBeVisible()
+  await expect(await media(sheet, CAKE)).toContainText('Още няма снимка')
   await sheet.close()
 })
 
@@ -118,7 +202,7 @@ test('takes an Excel list, and takes it back later from the earlier ones', async
   await signInAs(page, OWNER_EMAIL)
   await page.goto(studio())
   await fillLink(page).click()
-  await addList(
+  await addFiles(
     page,
     () => chooseFiles(page).click(),
     workbook([
@@ -174,12 +258,14 @@ test('fits a phone, the example above the lists', async ({ page }) => {
   await expect(chooseFiles(page)).toBeVisible()
   await expectNoSidewaysScroll(page)
 
-  await addList(page, () => chooseFiles(page).click(), [
+  const lines = [
     'Напитка;Описание;Колич.',
     `Лимонада;${'много'.repeat(60)};330 ml`,
     'Дядова супа с много дълго име, което не се побира на един ред;x;1 чаша',
     'Торта;Шоколадова;1 парче',
-  ])
+  ]
+  const long = png(`${'snimka-s-mnogo-dalgo-ime-'.repeat(6)}torta.png`, 90)
+  await addFiles(page, () => chooseFiles(page).click(), lines, [long])
   const columns = page.getByTestId('fill-columns')
   await expect(columns).toBeVisible()
   await expectNoSidewaysScroll(page)
@@ -195,7 +281,7 @@ test('fits a phone, the example above the lists', async ({ page }) => {
 test('makes every choice with the keyboard alone, the focus staying', async ({ page }) => {
   await signInAs(page, OWNER_EMAIL)
   await page.goto(`/venues/${venueId}/studio/fill?menu=${menuId}`)
-  await addList(page, () => chooseFiles(page).press('Enter'), LIST)
+  await addFiles(page, () => chooseFiles(page).press('Enter'), LIST)
 
   const column = page.getByRole('combobox', { name: /За нея/ })
   await column.press('Enter')
