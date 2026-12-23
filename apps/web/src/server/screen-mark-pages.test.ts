@@ -58,7 +58,7 @@ vi.mock('../reservations/reservations-tabs', () => ({ ReservationsTabs: () => nu
 const venue = { id: 'vn_1', timezone: 'Europe/Sofia', serviceDayEndsAt: '07:00' } as Venue
 const viewer = {
   sharedDevice: false,
-  venueRole: 'owner',
+  venueRole: true,
   staffOnly: false,
   songsOnly: false,
 } as const

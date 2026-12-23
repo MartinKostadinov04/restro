@@ -340,9 +340,7 @@ function rowsOf(entry: MarkTable, scope: MarkScope): SQL {
   const table = sql.raw(`restro.${entry.table} as t`)
   const left = [...(entry.without ?? [])].map((column) => `'${column}'`).join(', ')
   const whole =
-    left === ''
-      ? sql`to_jsonb(t)`
-      : sql`(to_jsonb(t) - array[${sql.raw(left)}]::text[])`
+    left === '' ? sql`to_jsonb(t)` : sql`(to_jsonb(t) - array[${sql.raw(left)}]::text[])`
   const taken = entry.take ?? whole
   // Sorted by the value itself, so the order never depends on how the rows were found. JSON keeps
   // null, "" and a missing value apart.
