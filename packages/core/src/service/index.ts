@@ -15,6 +15,7 @@ export {
   PinGuard,
   type PinGuardCheck,
 } from '../pin-guard'
+export * from './access'
 export { ACTION_RING_SIZE } from './action-ring'
 export {
   CLEARED_AT_DAY_CLOSE,

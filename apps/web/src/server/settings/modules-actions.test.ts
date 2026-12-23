@@ -186,6 +186,14 @@ describe.skipIf(!hasDatabase)('the actions of the Modules card', () => {
         await openModuleAction({ venueId: id, module: 'song_requests', opened: true }),
       ).toEqual(again)
       expect(await stateOf(id)).toEqual(before)
+
+      // The team is asked before it hears that a venue is missing; nobody else is asked at all.
+      const elsewhere = { venueId: newId('vn'), module: 'song_requests', opened: true }
+      expect(await openModuleAction(elsewhere)).toEqual(again)
+      as('owner', { signedInAt })
+      expect(await openModuleAction(elsewhere)).toEqual(FORBIDDEN)
+      as('team', { signedInAt, sessionId: org.venues[0].deviceSession })
+      expect(await openModuleAction(elsewhere)).toEqual(FORBIDDEN)
     })
   })
 

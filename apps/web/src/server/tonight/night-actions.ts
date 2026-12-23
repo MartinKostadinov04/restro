@@ -5,14 +5,21 @@
 // with Zod, finds who is asking (`requireTenant`: the tenant is the person's organisation, never
 // the request's) and that the venue is theirs, then reads as that signed-in account; the service
 // read side checks the permission again. The answers to a sent order are `answerSentOrderAction`
-// (actions.ts), not here.
+// (actions.ts), not here. The Log is made by the wrapper (`@/server/action`), which does all of that
+// before the read and asks for `records.log`.
 import { idSchema } from '@restro/core'
 import { getLocale } from 'next-intl/server'
 import { z } from 'zod'
 
+import { READ_FAILED } from '@/service/read-attempt'
+
+import { action } from '../action'
 import { loadLog, loadSentOrderDetail, loadSentOrders } from './night-load'
 import type { LogView, SentDetailView, SentListView } from './night-view'
 import { answer, REFUSED, type ReadAnswer, scopeOf } from './read-scope'
+
+/** The event a broken read of the Log is logged under. */
+const LOG_FAILED = 'tonight_log_failed'
 
 const venueId = idSchema('vn')
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
@@ -68,20 +75,26 @@ export async function sentOrderDetailAction(
 }
 
 /** The Log of one service day (screen 3), for those who hold `log.view`. */
-export async function logAction(input: unknown): Promise<ReadAnswer<{ log: LogView }>> {
-  const parsed = Log.safeParse(input)
-  if (!parsed.success) return REFUSED
-  const { venueId: id, ...query } = parsed.data
-  return answer('tonight_log_failed', async () => {
-    const scope = await scopeOf(id)
-    if (scope === null) return REFUSED
-    const locale = (await getLocale()) === 'en' ? 'en' : 'bg'
-    return loadLog(scope, {
-      locale,
-      ...(query.day === undefined ? {} : { day: query.day }),
-      ...(query.search === undefined ? {} : { search: query.search }),
-      ...(query.group === undefined ? {} : { group: query.group }),
-      ...(query.limit === undefined ? {} : { limit: query.limit }),
-    })
-  })
-}
+export const logAction = action(
+  {
+    permission: 'records.log',
+    input: Log,
+    venue: (input) => input.venueId,
+    refused: (why): ReadAnswer<{ log: LogView }> =>
+      why.includes('failed') ? READ_FAILED : REFUSED,
+    event: LOG_FAILED,
+  },
+  ({ input: { venueId: id, ...query } }) =>
+    answer<{ log: LogView }>(LOG_FAILED, async () => {
+      const scope = await scopeOf(id)
+      if (scope === null) return REFUSED
+      const locale = (await getLocale()) === 'en' ? 'en' : 'bg'
+      return loadLog(scope, {
+        locale,
+        ...(query.day === undefined ? {} : { day: query.day }),
+        ...(query.search === undefined ? {} : { search: query.search }),
+        ...(query.group === undefined ? {} : { group: query.group }),
+        ...(query.limit === undefined ? {} : { limit: query.limit }),
+      })
+    }),
+)

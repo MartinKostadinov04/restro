@@ -4,8 +4,8 @@
 //   - `switchModuleAction` switches one module on or off: the organisation's owner, and Restro's
 //     team, which carries the owner's role in the organisation it entered (`canSwitchModules`).
 //   - `openModuleAction` gives the venue access to one module, or removes it: Restro's team only.
-//     The role cannot tell the team from an owner, so it asks `isRestroTeam`, which reads the
-//     team's grant and refuses a shared device.
+//     It names `restro.module_open`, which no role of an organisation holds: it is read from the
+//     team's grant, never on a shared device.
 // Both check their input with Zod, take the organisation from the session and never from the
 // request (`requireTenant`), refuse a shared device, and want a sign-in made in the last 15 minutes
 // (D122 §7: `sign_in_again` otherwise). They write through core/apply (rule 1), whose writers merge
@@ -14,13 +14,13 @@ import { idSchema, VENUE_MODULES, type VenueModules } from '@restro/core'
 import { ModulesError, setModules, setOpenedModules } from '@restro/core/apply'
 import { z } from 'zod'
 
+import { action, type Refusal } from '@/server/action'
 import { getPool } from '@/server/db'
 import { signInTooOld } from '@/server/fresh-sign-in'
 import { logError } from '@/server/log'
 import { revalidateVenueScreens } from '@/server/revalidate-venue'
 import { canSwitchModules } from '@/server/roles'
 import { requireTenant } from '@/server/session'
-import { isRestroTeam } from '@/server/staff/acting'
 import { onSharedDevice } from '@/server/staff/shared-device'
 import { personRecord } from '../restro-record'
 
@@ -99,32 +99,50 @@ export async function switchModuleAction(input: unknown): Promise<SwitchModuleRe
   }
 }
 
+function openRefused(why: readonly Refusal[]): Refused {
+  if (why.includes('failed')) return { ok: false, error: 'failed' }
+  if (why.includes('invalid')) return { ok: false, error: 'invalid' }
+  // Whoever is not of the team hears only that, whatever else stands in the way.
+  if (why.includes('not_allowed') || why.includes('own_sign_in_required')) {
+    return { ok: false, error: 'forbidden' }
+  }
+  if (why.includes('sign_in_again')) return { ok: false, error: 'sign_in_again' }
+  if (why.includes('venue_missing')) return { ok: false, error: 'venue_missing' }
+  return { ok: false, error: 'forbidden' }
+}
+
 /**
  * Gives the venue access to one module, or removes it, leaving the others and every switch as they
  * are. Nothing a guest reads carries the access, so no file is written again.
  */
-export async function openModuleAction(input: unknown): Promise<OpenModuleResult> {
-  const parsed = OpenInput.safeParse(input)
-  if (!parsed.success) return { ok: false, error: 'invalid' }
-  const { venueId, module, opened } = parsed.data
-  try {
-    const { organization, user, sessionId, signedInAt } = await requireTenant()
-    const signIn = { tenantId: organization.id, userId: user.id, sessionId }
-    if (!(await isRestroTeam(signIn))) return { ok: false, error: 'forbidden' }
-    if (signInTooOld(signedInAt)) return { ok: false, error: 'sign_in_again' }
-    const { trace } = await personRecord(signIn)
-    const now = await setOpenedModules(
-      getPool(),
-      organization.id,
-      { venueId, opened: { [module]: opened } },
-      trace,
-    )
-    revalidateVenueScreens(venueId)
-    return { ok: true, opened: now }
-  } catch (error) {
-    return refusalOf(error)
-  }
-}
+export const openModuleAction = action(
+  {
+    permission: 'restro.module_open',
+    input: OpenInput,
+    venue: (input) => input.venueId,
+    refused: openRefused,
+    event: 'modules_action_failed',
+  },
+  async ({
+    input: { venueId, module, opened },
+    person: { organization, user, sessionId },
+  }): Promise<OpenModuleResult> => {
+    try {
+      const signIn = { tenantId: organization.id, userId: user.id, sessionId }
+      const { trace } = await personRecord(signIn)
+      const now = await setOpenedModules(
+        getPool(),
+        organization.id,
+        { venueId, opened: { [module]: opened } },
+        trace,
+      )
+      revalidateVenueScreens(venueId)
+      return { ok: true, opened: now }
+    } catch (error) {
+      return refusalOf(error)
+    }
+  },
+)
 
 /** The code for what an action threw; redirect() and notFound() are control flow and go on. */
 function refusalOf(error: unknown): Refused {

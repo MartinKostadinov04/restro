@@ -167,6 +167,16 @@ jobs:
       - name: Import rules
         run: pnpm deps:check
 
+      # The list of actions that don't name their permission yet may only get shorter (#1269). It is
+      # compared with the pull request's base, or the commit before a push. A new branch has no
+      # commit before it (all zeros): it is compared with where it left staging.
+      - name: The list of actions not moved yet has not grown
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [[ "$BASE" =~ ^0+$ ]]; then BASE=$(git merge-base HEAD origin/staging); fi
+          node scripts/not-moved.mjs "$BASE"
+
       # The e2e shards run the files scripts/e2e-shards.mjs lists (`--test-list`, which stays green
       # on a name it does not know): fail here if those are not the files Playwright collects.
       # `--list` needs no build, browser or server.

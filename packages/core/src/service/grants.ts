@@ -39,7 +39,7 @@ import {
 } from './permissions'
 
 /** The read side of a transaction: the check never writes. */
-type ReadOnly = Pick<WriteTx, 'select'>
+export type ReadOnly = Pick<WriteTx, 'select'>
 
 /** What the actor holds at the venue, or why the actor can't act there at all. */
 export type Grants =
@@ -63,14 +63,17 @@ export async function holdsOperatorGrant(tx: ReadOnly, userId: string): Promise<
 }
 
 /** The organisation roles that hold every venue permission. */
-const ALL_PERMISSION_ROLES: ReadonlySet<string> = new Set(['owner', 'admin'])
+const ALL_PERMISSION_ROLES = ['owner', 'admin'] as const
 
-/** True for a Better Auth role text naming an owner or admin (it may join several with commas). */
+/** Which of those a Better Auth role text names (it may join several with commas). */
+export function rolesOfMembership(role: string): (typeof ALL_PERMISSION_ROLES)[number][] {
+  const named = role.split(',').map((part) => part.trim().toLowerCase())
+  return ALL_PERMISSION_ROLES.filter((part) => named.includes(part))
+}
+
+/** True for a role text naming an owner or admin. */
 export function holdsEverything(role: string): boolean {
-  return role
-    .split(',')
-    .map((part) => part.trim().toLowerCase())
-    .some((part) => ALL_PERMISSION_ROLES.has(part))
+  return rolesOfMembership(role).length > 0
 }
 
 /**
@@ -141,7 +144,7 @@ export async function endedAccounts(
  * The venue whose live shared device is signed in with `sessionId`, or null. A session is at most
  * one live device of an organisation (`shared_devices_session_unique`).
  */
-async function sharedDeviceVenueOf(
+export async function sharedDeviceVenueOf(
   tx: ReadOnly,
   tenantId: string,
   sessionId: string,

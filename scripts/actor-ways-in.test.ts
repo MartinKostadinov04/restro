@@ -46,6 +46,7 @@ const SESSION = 'session/tablet'
 /** The places, file by file, in the order they stand in the file. */
 const PLACES: Record<string, readonly string[]> = {
   'apps/web/src/music/budget.ts': ['guest'],
+  'apps/web/src/server/action/index.ts': ['tablet_pin'],
   'apps/web/src/server/device-pairing-plugin.ts': ['guest', 'guest'],
   'apps/web/src/server/reservations/write.ts': ['tablet_pin', 'tablet_pin'],
   'apps/web/src/server/restro-record.ts': [SESSION, 'restro'],

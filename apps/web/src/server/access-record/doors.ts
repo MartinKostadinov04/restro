@@ -1,5 +1,6 @@
 // Every door of the web app, found in its code: the server actions, the route handlers and the
-// pages. The record asks at each of them, and `doors.test.ts` fails on one it does not ask at.
+// pages. The record asks at each of them, and `doors.test.ts` fails on one it does not ask at, or
+// that stands in a file not read here.
 import { readdirSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
@@ -13,6 +14,7 @@ export interface Door {
 }
 
 const WEB = fileURLToPath(new URL('../../../', import.meta.url))
+const ROOT = fileURLToPath(new URL('../../../../../', import.meta.url))
 
 function sources(folder: 'src' | 'app'): { file: string; text: string }[] {
   return readdirSync(`${WEB}${folder}`, { recursive: true, encoding: 'utf8' })
@@ -22,16 +24,22 @@ function sources(folder: 'src' | 'app'): { file: string; text: string }[] {
     .map((file) => ({ file, text: readFileSync(`${WEB}${file}`, 'utf8') }))
 }
 
+/** A door's file, as it stands. */
+export const textOf = ({ file }: Door): string => readFileSync(`${WEB}${file}`, 'utf8')
+
 const USE_SERVER = /['"]use server['"]/
 
 const parsed = (file: string, text: string) =>
   ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true)
 
-const saysUseServer = (statement: ts.Statement | undefined) =>
-  statement !== undefined &&
-  ts.isExpressionStatement(statement) &&
-  ts.isStringLiteral(statement.expression) &&
-  statement.expression.text === 'use server'
+/** Whether a file or a function says `'use server'`: alone, or among its other directives. */
+function saysUseServer(statements: readonly ts.Statement[]): boolean {
+  for (const statement of statements) {
+    if (!ts.isExpressionStatement(statement) || !ts.isStringLiteral(statement.expression)) break
+    if (statement.expression.text === 'use server') return true
+  }
+  return false
+}
 
 /** The names a variable gives, taken apart or not. */
 function namesIn(name: ts.BindingName): string[] {
@@ -61,19 +69,21 @@ export function exportsOf(file: string, text: string): string[] {
   })
 }
 
+/** Whether every export of a file is a server action. */
+export const isServerActions = (file: string, text: string): boolean =>
+  USE_SERVER.test(text) && saysUseServer(parsed(file, text).statements)
+
 /** Every function a `'use server'` file offers the browser. */
 export function serverActions(): Door[] {
   return [...sources('src'), ...sources('app')].flatMap(({ file, text }) =>
-    USE_SERVER.test(text) && saysUseServer(parsed(file, text).statements[0])
-      ? exportsOf(file, text).map((name) => ({ name, file }))
-      : [],
+    isServerActions(file, text) ? exportsOf(file, text).map((name) => ({ name, file })) : [],
   )
 }
 
 /** Whether `'use server'` stands inside a function: an action that no export of the file shows. */
 export function hidesAction(file: string, text: string): boolean {
   const within = (node: ts.Node): boolean =>
-    (ts.isBlock(node) && saysUseServer(node.statements[0])) ||
+    (ts.isBlock(node) && saysUseServer(node.statements)) ||
     ts.forEachChild(node, (child) => within(child) || undefined) === true
   return USE_SERVER.test(text) && within(parsed(file, text))
 }
@@ -83,6 +93,39 @@ export function hiddenActions(): string[] {
   return [...sources('src'), ...sources('app')]
     .filter(({ file, text }) => hidesAction(file, text))
     .map(({ file }) => file)
+}
+
+const CODE = /\.[cm]?[jt]sx?$/
+
+/**
+ * Whether a file has a door that nothing here finds: a route, page or layout of the web app that is
+ * not TypeScript, or a server action in such a file or in a package.
+ */
+export function isOutOfReach(file: string, text: string): boolean {
+  const inPackage = file.startsWith('packages/')
+  if (!CODE.test(file) || (!inPackage && /\.tsx?$/.test(file))) return false
+  if (/^app\/(?:.*\/)?(?:route|page|layout)\.\w+$/.test(file)) return true
+  return isServerActions(file, text) || hidesAction(file, text)
+}
+
+/** Every file of code in a folder and the folders in it, but not what is installed or built there. */
+function codeIn(root: string, folder: string): string[] {
+  return readdirSync(`${root}${folder}`, { withFileTypes: true }).flatMap((entry) => {
+    const path = `${folder}/${entry.name}`
+    if (entry.isDirectory()) {
+      return ['node_modules', 'dist'].includes(entry.name) ? [] : codeIn(root, path)
+    }
+    return CODE.test(entry.name) ? [path] : []
+  })
+}
+
+/** The files with a door out of reach. A server action belongs in a TypeScript file of the web app. */
+export function doorsOutOfReach(): string[] {
+  const found = (root: string, folder: string) =>
+    codeIn(root, folder).filter((file) =>
+      isOutOfReach(file, readFileSync(`${root}${file}`, 'utf8')),
+    )
+  return [...found(WEB, 'src'), ...found(WEB, 'app'), ...found(ROOT, 'packages')]
 }
 
 /** The address a file in `app` answers at: route groups such as `(admin)` are not in it. */

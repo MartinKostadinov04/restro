@@ -112,6 +112,12 @@ describe('what a person holds', () => {
     expect(yes(held(malformed), A)).toEqual([])
   })
 
+  it('holds everywhere only what is held for the whole organisation', () => {
+    expect(held(club(null, 'menu.see')).holdsEverywhere('menu.see')).toBe(true)
+    expect(held(club(A, 'menu.see'), club(B, 'menu.see')).holdsEverywhere('menu.see')).toBe(false)
+    expect(held(OWNER).holdsEverywhere('restro.module_open')).toBe(false)
+  })
+
   it('covers another only where it holds as much, place by place', () => {
     expect(held(club(A, 'menu.see')).covers(held(club(A, 'menu.see')))).toBe(true)
     expect(held(club(A, 'menu.see')).covers(held(club(B, 'menu.see')))).toBe(false)
@@ -289,7 +295,7 @@ describe('closed', () => {
   it('does not compile when made by hand, asked at the wrong place, or used for another key', () => {
     const notRun = () => {
       // @ts-expect-error nothing but the makers gives a Held
-      const byHand: Held = { holds: () => true, covers: () => true }
+      const byHand: Held = { holds: () => true, holdsEverywhere: () => true, covers: () => true }
       const accessByHand: Access = {
         holds: () => true,
         holdsAll: () => true,

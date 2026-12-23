@@ -431,6 +431,31 @@ module.exports = {
       },
     },
 
+    // Standings made from chosen permissions (#1269): they are access out of nothing.
+    {
+      name: 'access-testing-only-from-tests',
+      severity: 'error',
+      comment:
+        'Only tests (*.test.ts) may import @restro/core/service/access-testing (packages/core/src/service/access/testing.ts): it makes access without reading any role. No test-* helper needs it, and a production file may have such a name (test-catalogue.ts).',
+      from: { pathNot: '\\.test\\.[jt]sx?$' },
+      to: {
+        path: [
+          '^packages/core/src/service/access/testing\\.ts$',
+          '^@restro/core/service/access-testing(/|$)',
+        ],
+      },
+    },
+    {
+      name: 'access-made-only-in-its-folder',
+      severity: 'error',
+      comment:
+        "Only access/index.ts, access/testing.ts and standing.ts's own test may import packages/core/src/service/access/standing.ts: it makes access from whatever it is given. Read somebody's standing with readStanding, from packages/core/src/service/access.",
+      from: {
+        pathNot: '^packages/core/src/service/access/(index|testing|standing\\.test)\\.ts$',
+      },
+      to: { path: '^packages/core/src/service/access/standing\\.ts$' },
+    },
+
     // The guest page (rule 4): it reads published files and nothing else. Its code (app/m and
     // src/guest) never imports the database, apply(), the asset and publish stores, or the
     // server-only helpers of the web app; it calls no server action either.

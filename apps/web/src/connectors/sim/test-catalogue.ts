@@ -62,7 +62,8 @@ const STATUS: Record<CatalogueUploadFailure, number> = {
   server_error: 500,
 }
 
-function failure(code: CatalogueUploadFailure): Response {
+/** The answer that says why nothing was taken. */
+export function uploadFailure(code: CatalogueUploadFailure): Response {
   return Response.json({ error: code }, { status: STATUS[code] })
 }
 
@@ -118,19 +119,19 @@ export async function handleCatalogueUpload(
   deps: CatalogueUploadDependencies,
 ): Promise<Response> {
   const who = await deps.signedIn()
-  if (who === null) return failure('unauthorized')
-  if (!isSameOrigin(request)) return failure('bad_origin')
+  if (who === null) return uploadFailure('unauthorized')
+  if (!isSameOrigin(request)) return uploadFailure('bad_origin')
   // A shared device is never the team's own sign-in, so it is told that before anything else.
-  if (await deps.sharedDevice(who.tenantId)) return failure('own_sign_in')
+  if (await deps.sharedDevice(who.tenantId)) return uploadFailure('own_sign_in')
   // Never shown to anyone else, and checked here again (and by the worker a third time).
-  if (!(await deps.operator(who))) return failure('not_allowed')
-  if (!deps.offered() || deps.importDir === undefined) return failure('not_offered')
+  if (!(await deps.operator(who))) return uploadFailure('not_allowed')
+  if (!deps.offered() || deps.importDir === undefined) return uploadFailure('not_offered')
 
   const params = new URL(request.url).searchParams
   const integrationId = params.get('integrationId') ?? ''
   const venueId = params.get('venueId') ?? ''
-  if (!isId('in', integrationId) || !isId('vn', venueId)) return failure('not_found')
-  if (!(await deps.target(who.tenantId, integrationId, venueId))) return failure('not_found')
+  if (!isId('in', integrationId) || !isId('vn', venueId)) return uploadFailure('not_found')
+  if (!(await deps.target(who.tenantId, integrationId, venueId))) return uploadFailure('not_found')
 
   const importId = newId('im')
   const folder = join(deps.importDir, importId)
@@ -143,8 +144,8 @@ export async function handleCatalogueUpload(
       join(folder, MENU_JSON_FILE),
       MAX_CATALOGUE_UPLOAD_BYTES,
     )
-    if (size === null) return failure('too_large')
-    if (size === 0) return failure('empty')
+    if (size === null) return uploadFailure('too_large')
+    if (size === 0) return uploadFailure('empty')
     let jobId: string | null
     try {
       jobId = await deps.queue({
@@ -156,14 +157,14 @@ export async function handleCatalogueUpload(
       })
     } catch (error) {
       logError('catalogue_upload_not_queued', error)
-      return failure('queue_unavailable')
+      return uploadFailure('queue_unavailable')
     }
-    if (jobId === null) return failure('busy')
+    if (jobId === null) return uploadFailure('busy')
     queued = true
     return Response.json({ importId }, { status: 202 })
   } catch (error) {
     logError('catalogue_upload_failed', error)
-    return failure('server_error')
+    return uploadFailure('server_error')
   } finally {
     // A file no job will read is not left behind; a queued job deletes its own folder.
     if (!queued) await rm(folder, { recursive: true, force: true }).catch(() => undefined)

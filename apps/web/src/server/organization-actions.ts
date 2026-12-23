@@ -5,8 +5,8 @@
 // = the first part of every guest address `/m/<organisation>/<venue>`, unique platform-wide), and
 // renaming it over HTTP is switched off (`DISABLED_HTTP_PATHS` in auth.ts), so this calls the
 // plugin's server API directly, like `switchOrganization` does for the active organisation.
-// Zod first, then `requireTenant()` (the tenant is the person's organisation, never the
-// request's), then the role (owners only), then:
+// For those who hold `owner.rename` (owners, in their own sign-in confirmed lately), in the
+// organisation the screen was drawn in. Then:
 //   1. the address name is checked free before anything is changed (`organizationSlugIsFree`:
 //      not another organisation's current or earlier name);
 //   2. Better Auth saves name and slug together (it checks the role and the slug once more).
@@ -44,6 +44,7 @@ import { revalidatePath } from 'next/cache'
 import { headers } from 'next/headers'
 import { z } from 'zod'
 
+import { action, type Person, type Refusal } from './action'
 import { getAuth } from './auth'
 import { getAuthDb, getPool } from './db'
 import {
@@ -51,14 +52,10 @@ import {
   OTHER_ORGANIZATION,
   type OtherOrganization,
 } from './drawn-organization'
-import { signInTooOld } from './fresh-sign-in'
 import { enqueueJob } from './jobs'
 import { logError } from './log'
 import type { UpdateOrganizationResult } from './organization-actions-result'
 import { personRecord } from './restro-record'
-import { canManageOrganization } from './roles'
-import { requireTenant } from './session'
-import { onSharedDevice } from './staff/shared-device'
 import { listVenues } from './venues'
 
 const UpdateOrganizationInput = z
@@ -141,91 +138,99 @@ async function queueAddressFiles(tenantId: string): Promise<boolean> {
   return allQueued
 }
 
+function refused(why: readonly Refusal[]): UpdateOrganizationResult | OtherOrganization {
+  if (why.includes('failed')) return { ok: false, error: 'failed' }
+  if (why.includes('invalid')) return { ok: false, error: 'invalid' }
+  if (why.includes('other_organization')) return OTHER_ORGANIZATION
+  // Signing in again is asked only of somebody it would help.
+  if (why.every((reason) => reason === 'sign_in_again'))
+    return { ok: false, error: 'sign_in_again' }
+  return { ok: false, error: 'not_allowed' }
+}
+
 /**
  * Changes the organisation's name and/or its address name. Owners only. Either field may be sent
  * alone; sending the values it has now saves nothing. The old address name keeps working: guests
  * who open it are sent to the new one once the worker has written the redirect.
  */
-export async function updateOrganizationAction(input: {
-  organizationId: string
-  name?: string
-  slug?: string
-}): Promise<UpdateOrganizationResult | OtherOrganization> {
-  const parsed = UpdateOrganizationInput.safeParse(input)
-  if (!parsed.success) return { ok: false, error: 'invalid' }
-  const { name, slug } = parsed.data
-  try {
-    const { organization, user, sessionId, signedInAt, restroTeam } = await requireTenant()
-    if (parsed.data.organizationId !== organization.id) return OTHER_ORGANIZATION
-    if (!canManageOrganization(organization.role)) return { ok: false, error: 'not_allowed' }
-    if (await onSharedDevice({ tenantId: organization.id, sessionId })) {
-      return { ok: false, error: 'not_allowed' }
-    }
-    if (signInTooOld(signedInAt)) return { ok: false, error: 'sign_in_again' }
-    const pool = getPool()
-    const tenantId = organization.id
-    const before: OrganizationAddress | null = await organizationAddress(pool, tenantId)
-    if (before === null) return { ok: false, error: 'invalid' }
-
-    const slugChanged = slug !== undefined && slug !== before.slug
-    if (slugChanged && !(await organizationSlugIsFree(pool, tenantId, slug))) {
-      return { ok: false, error: 'taken' }
-    }
-    const nameChanged = name !== undefined && name !== before.name
-    const saved = { organizationId: tenantId, restroTeam }
-    if (nameChanged || slugChanged) {
-      try {
-        await saveOrganization(saved, {
-          ...(nameChanged ? { name } : {}),
-          ...(slugChanged ? { slug } : {}),
-        })
-      } catch (error) {
-        if (isSlugTaken(error)) return { ok: false, error: 'taken' }
-        throw error
-      }
-    }
-
-    // One line in the Log for the save, whichever of the two changed.
-    const { trace } = await personRecord({ tenantId, userId: user.id, sessionId })
+export const updateOrganizationAction = action(
+  {
+    permission: 'owner.rename',
+    input: UpdateOrganizationInput,
+    organization: (input) => input.organizationId,
+    refused,
+    event: 'organization_update_failed',
+  },
+  async ({ input, person }) => {
     try {
-      if (slugChanged) {
-        const recorded = await recordOrganizationSlug(
-          pool,
-          { organizationId: tenantId, previousSlug: before.slug },
-          trace,
-        )
-        if (!recorded.ok)
-          throw new Error(`the old address name was not recorded: ${recorded.reason}`)
-      }
-      // The tenant row's copy follows the name (also repairs one that fell behind).
-      if (name !== undefined) {
-        await renameTenant(pool, tenantId, name, nameChanged && !slugChanged ? trace : undefined)
-      }
+      return await updateOrganization(input, person)
     } catch (error) {
-      // Better Auth already saved: put it back, so no address changes without its redirect.
-      if (nameChanged || slugChanged) {
-        await saveOrganization(saved, { name: before.name, slug: before.slug }).catch(
-          (revertError: unknown) => logError('organization_update_not_reverted', revertError),
-        )
+      if (error instanceof ProvisionError && error.code === 'invalid_input') {
+        return refused(['invalid'])
       }
       throw error
     }
+  },
+)
 
-    const filesQueued = slugChanged ? await queueAddressFiles(tenantId) : true
-    revalidatePath('/', 'layout')
-    return {
-      ok: true,
-      name: name ?? before.name,
-      slug: slug ?? before.slug,
-      filesQueued,
+async function updateOrganization(
+  { name, slug }: z.output<typeof UpdateOrganizationInput>,
+  { organization, user, sessionId, restroTeam }: Person,
+): Promise<UpdateOrganizationResult> {
+  const pool = getPool()
+  const tenantId = organization.id
+  const before: OrganizationAddress | null = await organizationAddress(pool, tenantId)
+  if (before === null) return { ok: false, error: 'invalid' }
+
+  const slugChanged = slug !== undefined && slug !== before.slug
+  if (slugChanged && !(await organizationSlugIsFree(pool, tenantId, slug))) {
+    return { ok: false, error: 'taken' }
+  }
+  const nameChanged = name !== undefined && name !== before.name
+  const saved = { organizationId: tenantId, restroTeam }
+  if (nameChanged || slugChanged) {
+    try {
+      await saveOrganization(saved, {
+        ...(nameChanged ? { name } : {}),
+        ...(slugChanged ? { slug } : {}),
+      })
+    } catch (error) {
+      if (isSlugTaken(error)) return { ok: false, error: 'taken' }
+      throw error
+    }
+  }
+
+  // One line in the Log for the save, whichever of the two changed.
+  const { trace } = await personRecord({ tenantId, userId: user.id, sessionId })
+  try {
+    if (slugChanged) {
+      const recorded = await recordOrganizationSlug(
+        pool,
+        { organizationId: tenantId, previousSlug: before.slug },
+        trace,
+      )
+      if (!recorded.ok) throw new Error(`the old address name was not recorded: ${recorded.reason}`)
+    }
+    // The tenant row's copy follows the name (also repairs one that fell behind).
+    if (name !== undefined) {
+      await renameTenant(pool, tenantId, name, nameChanged && !slugChanged ? trace : undefined)
     }
   } catch (error) {
-    // redirect() and notFound() are control flow, not failures.
-    if (error instanceof Error && 'digest' in error) throw error
-    if (error instanceof ProvisionError && error.code === 'invalid_input') {
-      return { ok: false, error: 'invalid' }
+    // Better Auth already saved: put it back, so no address changes without its redirect.
+    if (nameChanged || slugChanged) {
+      await saveOrganization(saved, { name: before.name, slug: before.slug }).catch(
+        (revertError: unknown) => logError('organization_update_not_reverted', revertError),
+      )
     }
-    logError('organization_update_failed', error)
-    return { ok: false, error: 'failed' }
+    throw error
+  }
+
+  const filesQueued = slugChanged ? await queueAddressFiles(tenantId) : true
+  revalidatePath('/', 'layout')
+  return {
+    ok: true,
+    name: name ?? before.name,
+    slug: slug ?? before.slug,
+    filesQueued,
   }
 }

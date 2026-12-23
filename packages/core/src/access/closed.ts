@@ -122,6 +122,11 @@ export class Held {
     return here !== undefined && (this.#everywhere.has(key) || here.has(key))
   }
 
+  /** True when a role of theirs has it for the whole organisation, so at any venue it ever has. */
+  holdsEverywhere(key: PermissionKey): boolean {
+    return isPermissionKey(key) && this.#everywhere.has(key)
+  }
+
   /**
    * True when they hold everything `other` does, at every place. What `other` holds for the whole
    * organisation has to be held for the whole organisation: at each venue there is today is not

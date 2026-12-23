@@ -102,7 +102,7 @@ function actionQuestions(): Question[] {
 }
 
 /** The module behind a door, loaded as the app loads it. */
-const load = (door: Door): Promise<unknown> =>
+export const load = (door: Door): Promise<unknown> =>
   import(/* @vite-ignore */ new URL(`../../../${door.file}`, import.meta.url).href)
 
 /** An address nobody asked from before: how often one address asks is no part of the record. */

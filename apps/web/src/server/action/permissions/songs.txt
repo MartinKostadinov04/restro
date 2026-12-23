@@ -1,0 +1,4 @@
+markNotPlayedAction | songs.refuse | src/server/songs/actions.ts
+markPlayedAction | songs.play | src/server/songs/actions.ts
+saveSongSettingsAction | songs.settings | src/server/settings/songs-actions.ts
+undoMarkAction | songs.play | src/server/songs/actions.ts

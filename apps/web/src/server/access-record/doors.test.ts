@@ -5,17 +5,21 @@ import { fileURLToPath } from 'node:url'
 
 import { describe, expect, it } from 'vitest'
 
+import { saysOf } from '../action/declared'
 import {
   type Door,
+  doorsOutOfReach,
   exportsOf,
   hiddenActions,
   hidesAction,
+  isOutOfReach,
+  isServerActions,
   pages,
   routes,
   serverActions,
+  textOf,
 } from './doors'
 
-const WEB = fileURLToPath(new URL('../../../', import.meta.url))
 const ANSWERS = fileURLToPath(new URL('./answers/', import.meta.url))
 
 /** Every heading of the record: the door's name, and what it was asked where that is said. */
@@ -47,15 +51,15 @@ describe('the record of who gets what today', () => {
     expect(missing(pages())).toEqual([])
   })
 
-  it('asks a route that reads who is signed in a real question', () => {
+  it('asks a route that reads who is signed in, itself or by a permission, a real question', () => {
     const unasked = headings
       .filter(({ file, how }) => file === 'routes.txt' && how === 'with nothing in it')
       .map(({ name }) => routes().find((door) => door.name === name))
       .filter((door) => door !== undefined)
-      .filter(({ file }) =>
-        /\b(?:getAccess|requireAccess|requireTenant|getSession)\b/.test(
-          readFileSync(`${WEB}${file}`, 'utf8'),
-        ),
+      .filter(
+        (door) =>
+          /\b(?:getAccess|requireAccess|requireTenant|getSession)\b/.test(textOf(door)) ||
+          'permission' in (saysOf(door) ?? {}),
       )
     expect(unasked).toEqual([])
   })
@@ -73,6 +77,40 @@ describe('the record of who gets what today', () => {
     const inside = (body: string) => hidesAction('x.tsx', body)
     expect(inside("const save = async () => { 'use server'; await write() }")).toBe(true)
     expect(inside("'use server'\nexport async function save() {}")).toBe(false)
+    expect(inside("const save = async () => { 'use strict'; 'use server'; await write() }")).toBe(
+      true,
+    )
+  })
+
+  it("sees 'use server' after another directive, and nowhere else at the top of a file", () => {
+    const offers = (text: string) => isServerActions('x.ts', text)
+    expect(offers("'use server'\nexport async function save() {}")).toBe(true)
+    expect(offers("// Saves.\n'use strict'\n'use server'\nexport async function save() {}")).toBe(
+      true,
+    )
+    expect(offers("import 'server-only'\n'use server'")).toBe(false)
+    expect(offers("const words = 'use server'")).toBe(false)
+  })
+
+  it('finds no door in a file it does not read: write it in TypeScript, in the web app', () => {
+    expect(doorsOutOfReach()).toEqual([])
+    const action = "'use strict'\n'use server'\nexport async function save() {}"
+    const hidden = "export const save = async () => { 'use server'; await write() }"
+    for (const file of ['src/server/save.js', 'src/save.jsx', 'app/save.mjs', 'app/save.mts']) {
+      expect(isOutOfReach(file, action), file).toBe(true)
+      expect(isOutOfReach(file, hidden), file).toBe(true)
+      expect(isOutOfReach(file, 'export const words = 1'), file).toBe(false)
+    }
+    for (const file of ['app/api/x/route.js', 'app/route.mjs', 'app/x/page.jsx', 'app/layout.js']) {
+      expect(isOutOfReach(file, 'export const words = 1'), file).toBe(true)
+    }
+    for (const file of ['core/src/menu/save.ts', 'faces/one/src/save.tsx', 'core/src/save.js']) {
+      expect(isOutOfReach(`packages/${file}`, action), file).toBe(true)
+      expect(isOutOfReach(`packages/${file}`, hidden), file).toBe(true)
+      expect(isOutOfReach(`packages/${file}`, 'export const words = 1'), file).toBe(false)
+    }
+    expect(isOutOfReach('src/server/save.ts', action)).toBe(false)
+    expect(isOutOfReach('app/api/x/route.ts', 'export async function GET() {}')).toBe(false)
   })
 
   it('finds a door however its file exports it, and refuses an export with no names', () => {

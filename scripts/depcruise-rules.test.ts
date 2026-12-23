@@ -998,6 +998,68 @@ describe('the payment conformance suite is for tests only (#103)', () => {
   })
 })
 
+describe('access made out of nothing is for tests only (#1269)', () => {
+  const kit: Files = {
+    ...base,
+    'packages/core/src/service/access/testing.ts': "export { standing } from './standing'",
+    'packages/core/src/service/access/standing.ts': 'export const standing = 1',
+  }
+
+  it('rejects it from the web app, the worker and core, by name and by path', async () => {
+    const lines = await expectRules(
+      {
+        ...kit,
+        'apps/web/src/server/action/contest.ts': "import '@restro/core/service/access-testing'",
+        'apps/worker/src/jobs/pay.ts':
+          "import '../../../../packages/core/src/service/access/testing'",
+        'packages/core/src/service/index.ts': "import './access/testing'",
+      },
+      ['access-testing-only-from-tests'],
+    )
+    expect(lines).toHaveLength(3)
+  })
+
+  it('rejects it from the simulated POS and from a helper, whatever their names start with', async () => {
+    const lines = await expectRules(
+      {
+        ...kit,
+        'apps/web/src/connectors/sim/test-catalogue.ts':
+          "import '@restro/core/service/access-testing'",
+        'apps/web/src/server/test-database.ts': "import '@restro/core/service/access-testing'",
+      },
+      ['access-testing-only-from-tests', 'core-service-only-from-service-callers'],
+    )
+    expect(lines.filter((line) => line.startsWith('access-testing-only'))).toHaveLength(2)
+  })
+
+  it('rejects the file that makes it from the rest of core, and from any other package', async () => {
+    const lines = await expectRules(
+      {
+        ...kit,
+        'packages/core/src/service/access/convert.ts': "import './standing'",
+        'packages/core/src/service/bills.ts': "import './access/standing'",
+        'packages/core/src/service/bills.test.ts': "import './access/standing'",
+        'apps/web/src/server/action/contest.ts':
+          "import '../../../../../packages/core/src/service/access/standing'",
+      },
+      ['access-made-only-in-its-folder'],
+    )
+    expect(lines).toHaveLength(4)
+  })
+
+  it('allows both where they are needed', async () => {
+    await expectRules(
+      {
+        ...kit,
+        'apps/web/src/server/action/asked.test.ts': "import '@restro/core/service/access-testing'",
+        'packages/core/src/service/access/index.ts': "export { standing } from './standing'",
+        'packages/core/src/service/access/standing.test.ts': "import './standing'",
+      },
+      [],
+    )
+  })
+})
+
 describe('the purge role: only the worker purge job imports @restro/db/purge (D83)', () => {
   const withPurge: Files = {
     ...base,

@@ -1,6 +1,7 @@
 // The "Guest features" action against a real Postgres, as the restro_app role (brief SH-05b): what
 // saveGuestFeaturesAction writes, who may call it, and what it drops. The session is the only fake:
-// it says which organisation and role is asking.
+// it says who is asking and in which organisation. Each role is a real member, since what somebody
+// may do is read from the database.
 import { newId } from '@restro/core'
 import { provisionTenant, provisionVenue } from '@restro/core/apply'
 import type pg from 'pg'
@@ -17,13 +18,14 @@ import {
 
 import { saveGuestFeaturesAction } from './guest-features-actions'
 
-const asked = vi.hoisted(() => ({ tenantId: '', role: 'owner' }))
+const asked = vi.hoisted(() => ({ tenantId: '', role: 'owner', people: new Map<string, string>() }))
 const revalidated = vi.hoisted(() => [] as string[])
 
 vi.mock('@/server/session', () => ({
   requireTenant: async () => ({
-    user: { id: 'us_sh05btester', name: 'Tester', email: 'tester@example.test' },
+    user: { id: asked.people.get(asked.role), name: 'Tester', email: 'tester@example.test' },
     organizations: [],
+    sessionId: 'session-sh05b',
     organization: { id: asked.tenantId, name: 'SH-05b club', slug: 'sh05b-club', role: asked.role },
   }),
 }))
@@ -60,6 +62,24 @@ describe.skipIf(!hasDatabase)('the Guest features actions (as the restro_app rol
     await provisionTenant(pool, { tenantId: tenant, name: 'SH-05b club' })
     await provisionTenant(pool, { tenantId: otherTenant, name: 'Another club' })
     asked.tenantId = tenant
+    await owner.query('insert into restro.auth_organization (id, name, slug) values ($1, $2, $3)', [
+      tenant,
+      'SH-05b club',
+      testSlug('sh05b'),
+    ])
+    for (const role of ['owner', 'admin', 'member', 'member,owner']) {
+      const userId = `sh05b-${newId('us').slice(3)}`
+      asked.people.set(role, userId)
+      await owner.query('insert into restro.auth_user (id, name, email) values ($1, $2, $3)', [
+        userId,
+        'Tester',
+        `${userId}@example.test`,
+      ])
+      await owner.query(
+        'insert into restro.auth_member (id, organization_id, user_id, role) values ($1, $2, $3, $4)',
+        [`mb-${userId}`, tenant, userId, role],
+      )
+    }
     venueId = (await provisionVenue(pool, tenant, { name: 'Main', slug: testSlug('features') })).id
     foreignVenueId = (
       await provisionVenue(pool, otherTenant, { name: 'Else', slug: testSlug('else') })
@@ -79,6 +99,11 @@ describe.skipIf(!hasDatabase)('the Guest features actions (as the restro_app rol
         await owner.query(`delete from restro.${table} where tenant_id = any($1)`, [tenants])
       }
       await owner.query('delete from restro.tenants where id = any($1)', [tenants])
+      await owner.query('delete from restro.auth_member where organization_id = $1', [tenant])
+      await owner.query('delete from restro.auth_organization where id = $1', [tenant])
+      await owner.query('delete from restro.auth_user where id = any($1)', [
+        [...asked.people.values()],
+      ])
       await owner.end()
     }
   })
