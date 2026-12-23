@@ -783,6 +783,18 @@ describe.skipIf(!hasDatabase)('paying tables (migration 0030)', () => {
     expect(await databaseError(step(testId('ph')))).toMatch(/payment_steps_hold_fk/)
   })
 
+  it('keeps a provider account in the form of a provider’s reference (migration 0091)', async () => {
+    const at = (providerAccountRef: string | null) =>
+      withTenantWrite(app, a.tenantId, (tx) =>
+        tx.insert(payments).values(paymentRow(a, { providerAccountRef })),
+      )
+    for (const wrong of ['', ' acct_1', 'acct 1', 'a'.repeat(256)]) {
+      expect(await databaseError(at(wrong)), wrong).toMatch(/payments_provider_account_ref/)
+    }
+    await at('acct_1')
+    await at(null)
+  })
+
   it('lets only an on-bill payment with no card of its own be a group payment (migration 0058)', async () => {
     const group = (patch: Partial<typeof payments.$inferInsert>) =>
       withTenantWrite(app, a.tenantId, (tx) =>

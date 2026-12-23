@@ -19,8 +19,10 @@
 // capture or release is read back before anything is settled, a reading that says the money was
 // taken is recorded as taken whatever was asked, and a payment still open after its release was
 // refused or went unanswered is asked again under a new key until it is gone. Only the provider
-// methods the table payment uses are called. The platform's gate (`prepaymentsAllowed`) is read before
-// a hold is asked for: closed, the prepayment is let go, never held. This module must not import
+// methods the table payment uses are called. A hold is asked about at the account it was made at,
+// which the payment keeps (`accountToAsk`, #1287). The platform's gate (`prepaymentsAllowed`) is read
+// before a hold is asked for: closed, a prepayment with no hold asked for yet is let go, never held;
+// one whose hold may have been made is looked for at the provider first. This module must not import
 // `./payments.ts` (it imports this one): what it needs from there comes in as a `PrepaymentKit`.
 
 import {
@@ -44,6 +46,7 @@ import { and, eq } from 'drizzle-orm'
 
 import type { Logger } from '../logger'
 import { refusalFields } from '../payments/refusal-log'
+import { accountToAsk } from './payment-account'
 import { type PrepaymentReceiptKit, prepaymentReceiptStep } from './prepayment-receipt'
 
 /** How many steps one prepare run takes at most (a hold, a check's hand-over, a capture). */
@@ -83,12 +86,16 @@ export interface PrepaymentKit {
   recordStep(
     step: StepName,
     idempotencyKey: string,
+    /** The account a hold is asked at, for `createHold` only (#1287). */
+    providerAccountRef?: string,
   ): (outcome: StepOutcome, answer?: string | null) => Promise<void>
   latestStep(
     step: StepName,
   ): Promise<{ readonly outcome: string; readonly answer: string | null } | null>
   providerKey(step: 'capture' | 'release'): Promise<string>
   provider(kind: string): PaymentProvider
+  /** The provider with no breaker, for an account that is not the venue's any more (#1287). */
+  unwatchedProvider(kind: string): PaymentProvider
   account(): Promise<PrepaymentAccount | null>
   currency(code: string): Currency
   queuePrepare(afterSeconds?: number): Promise<void>
@@ -172,6 +179,16 @@ async function descriptionOf(kit: PrepaymentKit): Promise<string> {
 async function hold(kit: PrepaymentKit, { payment }: Read): Promise<void> {
   const settle = (reason: string) =>
     kit.apply({ type: 'prepayment.settle', paymentId: payment.id, from: 'priced', reason })
+  // Read before the gate, the account and the amount are: whatever they say now, a hold an earlier
+  // call may have made is not settled before the provider was asked for it (#1287).
+  const earlier = await kit.latestStep('createHold')
+  if (earlier !== null) {
+    // A refusal settles as it did; any other earlier call may have made a hold: it is cancelled,
+    // and the cancel finds the hold and releases it.
+    if (earlier.outcome === 'refused') await settle(holdRefusalReason(earlier.answer))
+    else await kit.apply({ type: 'prepayment.hold_unknown', paymentId: payment.id })
+    return
+  }
   if (!kit.allowed) {
     await settle('prepayments_closed')
     return
@@ -195,17 +212,9 @@ async function hold(kit: PrepaymentKit, { payment }: Read): Promise<void> {
     await settle('below_minimum')
     return
   }
-  const earlier = await kit.latestStep('createHold')
-  if (earlier !== null) {
-    // A refusal settles as it did; any other earlier call may have made a hold: it is cancelled,
-    // and the cancel finds the hold and releases it.
-    if (earlier.outcome === 'refused') await settle(holdRefusalReason(earlier.answer))
-    else await kit.apply({ type: 'prepayment.hold_unknown', paymentId: payment.id })
-    return
-  }
   const provider = kit.provider(payment.providerKind)
   const idempotencyKey = `${payment.id}:hold`
-  const step = kit.recordStep('createHold', idempotencyKey)
+  const step = kit.recordStep('createHold', idempotencyKey, account.accountRef)
   await step('attempting')
   let outcome: Awaited<ReturnType<PaymentProvider['createHold']>>
   try {
@@ -281,16 +290,23 @@ async function release(kit: PrepaymentKit, { payment }: Read): Promise<void> {
     else return false
     return true
   }
-  const account = await kit.account()
-  if (account === null || account.accountRef === null) {
-    if (payment.providerPaymentRef === null && (await kit.latestStep('createHold')) === null) {
-      await settle()
-      return
-    }
-    throw kit.retry("the venue's account is gone while a prepayment hold may stand")
+  const asked = await accountToAsk(kit, payment)
+  if (asked.kind === 'never_asked') {
+    // No call was ever made, so nothing is held.
+    await settle()
+    return
   }
-  const provider = kit.provider(payment.providerKind)
-  const accountRef = providerRef(account.accountRef)
+  if (asked.kind === 'none') {
+    throw kit.retry('there is no account to ask about a prepayment hold that may stand')
+  }
+  const { provider, accountRef } = asked
+  /** The account has no such payment: nothing is held, where that account's word proves it (#1287). */
+  const notFound = async () => {
+    if (!asked.notFoundIsProof) {
+      throw kit.retry('a prepayment hold may stand at an account that is not known')
+    }
+    await settle()
+  }
   let paymentRef = payment.providerPaymentRef
   if (paymentRef === null) {
     // The hold's call may have reached the provider: ask (D127 3.9).
@@ -303,7 +319,7 @@ async function release(kit: PrepaymentKit, { payment }: Read): Promise<void> {
     }
     await find('done', found.value === null ? 'none' : 'found')
     if (found.value === null) {
-      await settle()
+      await notFound()
       return
     }
     if (await ended(found.value)) return
@@ -340,7 +356,7 @@ async function release(kit: PrepaymentKit, { payment }: Read): Promise<void> {
   }
   if (outcome.kind === 'refused' && outcome.refusal.code === 'not_found') {
     await step('refused', 'not_found')
-    await settle()
+    await notFound()
     return
   }
   // Unknown or refused: read back. Gone or taken is done; still open is tried again with a new
@@ -372,16 +388,15 @@ const NOT_A_NO: readonly string[] = ['key_reused', 'already_captured']
 
 /** `held`, to be taken: take the amount (never above what the card holds). */
 async function capture(kit: PrepaymentKit, { payment, reservation }: Read): Promise<void> {
-  const account = await kit.account()
-  if (account === null || account.accountRef === null) {
-    throw kit.retry("the venue's account is gone while a prepayment hold stands")
+  const asked = await accountToAsk(kit, payment)
+  if (asked.kind !== 'ask') {
+    throw kit.retry('there is no account to take a prepayment hold at')
   }
   const amountMinor = prepaymentCaptureMinor(payment, reservation ?? { prepayMinor: null })
   if (payment.providerPaymentRef === null || amountMinor === null || amountMinor <= 0) {
     throw kit.retry('the prepayment has no hold to take')
   }
-  const provider = kit.provider(payment.providerKind)
-  const accountRef = providerRef(account.accountRef)
+  const { provider, accountRef } = asked
   const paymentRef = providerRef(payment.providerPaymentRef)
   const idempotencyKey = await kit.providerKey('capture')
   const step = kit.recordStep('capture', idempotencyKey)
@@ -500,13 +515,12 @@ export async function checkPrepayment(kit: PrepaymentKit): Promise<PrepaymentRun
     (payment.state === 'awaiting_guest' || payment.state === 'held') &&
     payment.providerPaymentRef !== null
   if (!reading || payment.providerPaymentRef === null) return { kind: 'at', state: payment.state }
-  const account = await kit.account()
-  if (account === null || account.accountRef === null) {
-    throw kit.retry("the venue's account is gone while a prepayment hold may stand")
+  const asked = await accountToAsk(kit, payment)
+  if (asked.kind !== 'ask') {
+    throw kit.retry('there is no account to read a prepayment hold at')
   }
-  const provider = kit.provider(payment.providerKind)
-  const read_ = await provider.readPayment(
-    providerRef(account.accountRef),
+  const read_ = await asked.provider.readPayment(
+    asked.accountRef,
     providerRef(payment.providerPaymentRef),
   )
   if (!read_.complete) throw kit.retry("the provider's prepayment could not be read")

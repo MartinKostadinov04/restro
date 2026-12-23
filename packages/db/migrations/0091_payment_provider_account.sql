@@ -1,0 +1,2 @@
+ALTER TABLE "restro"."payments" ADD COLUMN "provider_account_ref" text;--> statement-breakpoint
+ALTER TABLE "restro"."payments" ADD CONSTRAINT "payments_provider_account_ref" CHECK ("restro"."payments"."provider_account_ref" is null or "restro"."payments"."provider_account_ref" ~ '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,254}$');

@@ -332,10 +332,11 @@ function prepaymentKit(
     allowed: deps.prepaymentsAllowed ?? prepaymentsAllowed(process.env),
     // The prepayment's commands owe the guest's email (taken, no longer held): queued with them.
     apply: (command) => apply(env, target, command, queueOwedJobs(env.queue)),
-    recordStep: (step, key) => recordStep(env, target, step, key),
+    recordStep: (step, key, accountRef) => recordStep(env, target, step, key, null, accountRef),
     latestStep: (step) => latestStep(env, target, step),
     providerKey: (step) => providerKey(env, target, step),
     provider: (kind) => providerFor(env, target, deps, kind),
+    unwatchedProvider: (kind) => providerOf(deps, kind),
     account: () => accountOf(env, target),
     currency: (code) => currencyOf({ currency: code }),
     queuePrepare: (afterSeconds) => queuePrepare(env, target, afterSeconds),
@@ -376,10 +377,11 @@ function songHoldKit(
           ? queueSongQueueJobs(env.queue, target)
           : undefined,
       ),
-    recordStep: (step, key) => recordStep(env, target, step, key),
+    recordStep: (step, key, accountRef) => recordStep(env, target, step, key, null, accountRef),
     latestStep: (step) => latestStep(env, target, step),
     providerKey: (step) => providerKey(env, target, step),
     provider: (kind) => providerFor(env, target, deps, kind),
+    unwatchedProvider: (kind) => providerOf(deps, kind),
     account: () => accountOf(env, target),
     currency: (code) => currencyOf({ currency: code }),
     queuePrepare: (afterSeconds) => queuePrepare(env, target, afterSeconds),
@@ -549,6 +551,8 @@ function recordStep(
   idempotencyKey: string,
   /** A move back's lines, recorded on its `attempting` row only (#153). */
   lines: PaymentStepLines | null = null,
+  /** The account a hold is asked at, recorded with its `attempting` row only (#1287). */
+  providerAccountRef: string | null = null,
 ) {
   return async (
     outcome: 'attempting' | 'done' | 'refused' | 'unknown',
@@ -562,6 +566,7 @@ function recordStep(
       answer,
       idempotencyKey,
       lines: outcome === 'attempting' ? lines : null,
+      providerAccountRef: outcome === 'attempting' ? providerAccountRef : null,
     })
     if (recorded.code !== null) throw new PaymentStepRetry(`the ${step} step was not recorded`)
     await env.onStep?.({ step, outcome })
