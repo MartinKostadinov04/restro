@@ -36,6 +36,7 @@
     "item-sheet.spec.ts": 40,
     "navigation.spec.ts": 15,
     "no-till.spec.ts": 33,
+    "nothing-to-open.spec.ts": 25,
     "owner-paying.spec.ts": 101,
     "owner-reservations.spec.ts": 50,
     "owner-settings.spec.ts": 94,

@@ -56,7 +56,8 @@ export function venuePath(
 }
 
 /**
- * The address of the page that tells a DJ their venue's song requests are off (#1265):
+ * The address of the page that says there is nothing to open at a venue: a DJ's song requests are off
+ * (#1265), or a role there opens no screen (#1305).
  * `/venues/<id>/songs/off`. It is no screen, so no menu lists it and `venueScreenOfPath` reads null.
  */
 export function songsOffPath(venueId: string): string {

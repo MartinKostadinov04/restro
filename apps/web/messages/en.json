@@ -619,6 +619,21 @@
       "description": "Create your first venue with the New venue button.",
       "descriptionReadOnly": "An owner or admin of the organisation can create the first venue."
     },
+    "nothingAtVenue": {
+      "title": "This account has nothing to open at this venue",
+      "description": "Ask the organisation's owner. The owner chooses which parts of Restro the venue uses and what each role can do.",
+      "checkAgain": "Check again"
+    },
+    "nothingAtVenues": {
+      "title": "You have nothing to open at your venues",
+      "description": "Ask the organisation's owner. The owner chooses which parts of Restro each venue uses and what each role can do.",
+      "checkAgain": "Check again"
+    },
+    "noAccess": {
+      "title": "You have no access to any venue",
+      "description": "Ask an owner or admin of the organisation to give you a role at a venue.",
+      "checkAgain": "Check again"
+    },
     "unpublish": {
       "button": "Unpublish…",
       "dialog": {

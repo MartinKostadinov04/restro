@@ -8,6 +8,7 @@
 // same rule (D157: refused, not only hidden).
 import { songsOffPath, type VenueScreen, venuePath } from '@restro/core'
 import { notFound, redirect } from 'next/navigation'
+import { cache } from 'react'
 
 import {
   NO_SETTINGS_RIGHTS,
@@ -21,8 +22,9 @@ import { requireTenant } from './session'
 import { sharedDeviceOf } from './staff/shared-device'
 import { staffLandingVenue } from './tonight/landing'
 import {
+  nothingToOpenWords,
+  opensNothingAt,
   opensOrganizationSettings,
-  songsOffFor,
   type VenueViewer,
   venueScreenAnswer,
 } from './venue-screen-rules'
@@ -45,8 +47,8 @@ export interface VenuePageContext {
 /**
  * Opens `screen` of the venue `venueId` for the signed-in person, or answers for it: a 404 when the
  * venue is not their organisation's (or an off module's screen), a redirect to the screen they are
- * sent to instead, or to the page that tells a DJ song requests are off (#1265). Every venue page
- * calls it before reading anything else.
+ * sent to instead, or to the page that says there is nothing to open here (#1265, #1305). Every
+ * venue page calls it before reading anything else.
  */
 export async function venuePageGuard(
   venueId: string,
@@ -58,7 +60,7 @@ export async function venuePageGuard(
   const viewer = await venueViewerFor(venuePersonOf(tenant), venue)
   const answer = venueScreenAnswer(screen, viewer)
   if (answer.kind === 'not-found') notFound()
-  if (answer.kind === 'songs-off') redirect(songsOffPath(venue.id))
+  if (answer.kind === 'nothing-to-open') redirect(songsOffPath(venue.id))
   if (answer.kind === 'redirect') redirect(venuePath(venue.id, answer.to))
   return {
     organization: tenant.organization,
@@ -71,19 +73,20 @@ export async function venuePageGuard(
 }
 
 /**
- * The guard of the page that tells a DJ their venue's song requests are off (`songsOffPath`, #1265).
- * It answers exactly the sign-in `venuePageGuard` sends there (`songsOffFor`). Another
- * organisation's venue and a made-up id are the same 404 as everywhere; anyone else, and this DJ once
- * the module is on, goes to the venue's own address, which answers them as it always does.
+ * The guard of the page that says there is nothing to open at this venue (`songsOffPath`, #1265,
+ * #1305), and which words it says. It answers exactly the sign-ins `venuePageGuard` sends there
+ * (`opensNothingAt`). Another organisation's venue and a made-up id are the same 404 as everywhere;
+ * anyone else, and these once a screen opens, goes to the venue's own address, which answers them as
+ * it always does. Read once for the page and its title.
  */
-export async function songsOffGuard(venueId: string): Promise<{ readonly venueId: string }> {
+export const nothingToOpenGuard = cache(async (venueId: string) => {
   const tenant = await requireTenant()
   const venue = await getVenue(tenant.organization.id, venueId)
   if (!venue) notFound()
-  if (!songsOffFor(await venueViewerFor(venuePersonOf(tenant), venue)))
-    redirect(venuePath(venue.id))
-  return { venueId: venue.id }
-}
+  const viewer = await venueViewerFor(venuePersonOf(tenant), venue)
+  if (!opensNothingAt(viewer)) redirect(venuePath(venue.id))
+  return { venueId: venue.id, words: nothingToOpenWords(viewer) }
+})
 
 /**
  * The guard every page of the organisation's Settings calls first (D157: "every Settings refuses" a
