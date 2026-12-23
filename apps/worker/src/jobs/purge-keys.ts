@@ -189,6 +189,8 @@ export const PURGED_KEY_ANSWERS: Readonly<Record<string, string>> = {
     'guarded: only the venue purge erases the devices, so `purgeService` keeps the member a device was last used by (`not exists`)',
   'staff_assignments.staff_assignments_staff_member_fk':
     'children first: the assignments go in the statement before the member',
+  'role_assignments.role_assignments_staff_member_fk':
+    'children first: the assignments go in a statement before the member',
   // `tables`, erased by the venue purge (after every service row) and `purgeTables` (a table deleted 30 days ago).
   'bill_readings.bill_readings_table_fk':
     'children first: the readings go in the statement before the tables',
@@ -294,6 +296,8 @@ export const PURGED_KEY_ANSWERS: Readonly<Record<string, string>> = {
   'song_supports.song_supports_venue_fk':
     'children first: erased by a step of the venue purge before the venue row',
   'spots.spots_venue_fk':
+    'children first: erased by a step of the venue purge before the venue row',
+  'role_assignments.role_assignments_venue_fk':
     'children first: erased by a step of the venue purge before the venue row',
   'staff_assignments.staff_assignments_venue_fk':
     'children first: erased by a step of the venue purge before the venue row',
