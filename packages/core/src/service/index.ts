@@ -973,6 +973,7 @@ export {
   type SongSettingsView,
 } from './songs/settings-read'
 export { MAX_REVEALED_PINS } from './staff'
+export { staffNames } from './staff-names'
 export {
   type DeviceView,
   type RoleView,

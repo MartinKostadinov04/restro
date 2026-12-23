@@ -24,7 +24,7 @@ import { applyService, type ServiceContext } from '@restro/core/service'
 import { createPool, type DbPool } from '@restro/db'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
-import { deliverAlerts } from '../src/alerts/deliver'
+import { deliverAlerts, doneByName } from '../src/alerts/deliver'
 import type { DeviceSubscription, PushOutcome, PushPayload, PushSender } from '../src/alerts/push'
 import type { MessageRef, TelegramClient } from '../src/alerts/telegram'
 import { handlePress } from '../src/alerts/telegram-poller'
@@ -332,6 +332,25 @@ describe.skipIf(!hasDatabase)('alerts reach people', () => {
   beforeEach(wipe)
 
   describe('a person who left (#1252)', () => {
+    it('is still the name after "Done by", unless somebody else has the account now', async () => {
+      const userId = await addUser('member')
+      const name = () => doneByName(pool, tenantId, `user:${userId}`, 'en')
+      expect(await name()).toBe('A person')
+      const left = (who: string, daysAgo: number) =>
+        query(
+          `update restro.staff_members set archived_at = now() - make_interval(days => $3)
+            where user_id = $1 and display_name = $2`,
+          [userId, who, daysAgo],
+        )
+      await addStaff('Ana', [], userId, null)
+      await left('Ana', 2)
+      expect(await name()).toBe('Ana')
+      await addStaff('Boris', [], userId, null)
+      expect(await name()).toBe('Boris')
+      await left('Boris', 1)
+      expect(await name()).toBe('Boris')
+    })
+
     /** Somebody with a phone, ticked for alerts, whose role holds the money alerts too. */
     async function joins(): Promise<{ userId: string; staffMemberId: string; endpoint: string }> {
       const userId = await addUser('member')

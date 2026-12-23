@@ -18,7 +18,7 @@ import {
   venues,
 } from '@restro/db'
 import type { WriteTx } from '@restro/db/write'
-import { and, asc, eq, exists, isNotNull, isNull, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, exists, isNotNull, isNull, sql } from 'drizzle-orm'
 
 import { newId } from '../ids'
 import type { ServiceActor } from './context'
@@ -116,18 +116,21 @@ export async function endPhonesOf(stx: ServiceTx, userId: string): Promise<numbe
 /**
  * Keeps an unlinked account's membership ended (#1252). The person stays, with no account or another
  * one, so nothing on their own row says the old account was theirs: an archived staff row of its own
- * does, which `endedAccounts` reads and which is erased like any other (18 months). Once per account.
+ * does, which `endedAccounts` reads and which is erased like any other (18 months). It keeps the
+ * person's name, by which the Log goes on calling the account (`staffNames`); unlinked from the
+ * same name again, no second row is needed.
  */
 export async function keepAccountEnded(
   stx: ServiceTx,
   input: { readonly userId: string; readonly displayName: string; readonly retainUntil: Date },
 ): Promise<void> {
   const [before] = await stx.tx
-    .select({ id: staffMembers.id })
+    .select({ name: staffMembers.displayName })
     .from(staffMembers)
     .where(and(eq(staffMembers.userId, input.userId), isNotNull(staffMembers.archivedAt)))
+    .orderBy(desc(staffMembers.archivedAt), asc(staffMembers.id))
     .limit(1)
-  if (before !== undefined) return
+  if (before?.name === input.displayName) return
   await stx.tx.insert(staffMembers).values({
     id: newId('sm'),
     tenantId: stx.tenantId,

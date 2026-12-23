@@ -11,6 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { provisionVenue } from '../apply/provision'
 import { hasDatabase, testSlug } from '../apply/test-database'
+import { newId } from '../ids'
 import { DEFAULT_ORDERING_SETTINGS, readOrderingSettings } from '../ordering-settings'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import type { ServiceActor } from './context'
@@ -19,10 +20,12 @@ import {
   DEFAULT_ROLE_PERMISSIONS,
   endpointHashOf,
   readStaffSettings,
+  readTonight,
   readVenueAccess,
   type ServiceCommand,
   signInStanding,
 } from './index'
+import { whoOf } from './night-read'
 
 const { publicKey } = generateKeyPairSync('x25519')
 const OPTIONS = {
@@ -479,6 +482,73 @@ describe.skipIf(!hasDatabase)('leaving (as the restro_app role)', () => {
         [userId],
       )
       expect(rows).toHaveLength(1)
+    })
+
+    /** The name both readers give the account: the Log's, and a pause's on the Tonight screen. */
+    const namesOf = async (userId: string) => {
+      const logged = await withTenant(world.app, world.tenantId, (tx) =>
+        whoOf(tx, [`user:${userId}`]),
+      )
+      const tonight = await readTonight(world.app, { ...at(world.venueId), actor: owner() })
+      if (!tonight.ok) throw new Error(tonight.code)
+      const pause = newId('pa')
+      await world.owner.query(
+        `insert into restro.pauses (id, tenant_id, venue_id, service_date, scope, target_id, cause,
+                                    restro_started, source, actor, job_id)
+         values ($1, $2, $3, $4, 'venue', $3, 'staff', false, 'staff', $5, 'test-seed')`,
+        [pause, world.tenantId, world.venueId, tonight.tonight.serviceDate, `user:${userId}`],
+      )
+      const paused = await readTonight(world.app, { ...at(world.venueId), actor: owner() })
+      await world.owner.query('delete from restro.pauses where id = $1', [pause])
+      if (!paused.ok) throw new Error(paused.code)
+      return [
+        logged.get(`user:${userId}`),
+        paused.tonight.pauses.find((row) => row.id === pause)?.startedBy,
+      ]
+    }
+    const called = (name: string) => [{ kind: 'person', name }, name]
+    const person = async (name: string, userId?: string) => {
+      const id = await world.addStaff(DEFAULT_ROLE_PERMISSIONS.staff, userId)
+      await world.owner.query('update restro.staff_members set display_name = $2 where id = $1', [
+        id,
+        name,
+      ])
+      return id
+    }
+    /** Writes one of the account's rows again, so the database returns it last. */
+    const rewrite = (userId: string, name: string) =>
+      world.owner.query(
+        `update restro.staff_members set updated_at = updated_at
+          where user_id = $1 and display_name = $2`,
+        [userId, name],
+      )
+
+    it('names whoever has the account now, or had it last, in the Log and on the Tonight screen', async () => {
+      const userId = await world.addUser('member')
+      const ana = await person('Ana', userId)
+      const boris = await person('Boris')
+      const link = (staffMemberId: string, to: string | null) =>
+        accepted({ type: 'staff.link_account', staffMemberId: sm(staffMemberId), userId: to })
+      await link(ana, null)
+      expect(await namesOf(userId)).toEqual(called('Ana'))
+      await link(boris, userId)
+      for (const last of ['Ana', 'Boris']) {
+        await rewrite(userId, last)
+        expect(await namesOf(userId), last).toEqual(called('Boris'))
+      }
+      // Unlinked from Boris too: nobody has it, and Boris had it last.
+      await link(boris, null)
+      for (const last of ['Ana', 'Boris']) {
+        await rewrite(userId, last)
+        expect(await namesOf(userId), last).toEqual(called('Boris'))
+      }
+      // And back to Ana, who then leaves for good.
+      await link(ana, userId)
+      await accepted({ type: 'staff.archive', staffMemberId: sm(ana) })
+      for (const last of ['Boris', 'Ana']) {
+        await rewrite(userId, last)
+        expect(await namesOf(userId), last).toEqual(called('Ana'))
+      }
     })
 
     it('leaves an owner’s account everything it has', async () => {

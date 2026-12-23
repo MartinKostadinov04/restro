@@ -64,6 +64,7 @@ import { sentOrderLinesOf } from './sent-lines'
 import { type ReadServiceDayTotals, readStoredTotals, serviceDayTotals } from './service-day-close'
 import { itemIdsOfLogEntry } from './sold-out-mark'
 import { withoutTipMinor } from './staff-amount'
+import { staffNames } from './staff-names'
 
 /**
  * The Log kinds that name a refund's own amount, which may hold the tip: those who read no tips never
@@ -234,22 +235,8 @@ export async function whoOf(tx: ReadTx, actors: readonly string[]): Promise<Map<
     else named.set(actor, { kind: 'restro' })
   }
   if (memberIds.length > 0 || accountIds.length > 0) {
-    const people = await tx
-      .select({ id: staffMembers.id, userId: staffMembers.userId, name: staffMembers.displayName })
-      .from(staffMembers)
-      .where(
-        or(
-          memberIds.length > 0 ? inArray(staffMembers.id, memberIds) : undefined,
-          accountIds.length > 0 ? inArray(staffMembers.userId, accountIds) : undefined,
-        ),
-      )
-    for (const person of people) {
-      named.set(`staff:${person.id}`, { kind: 'person', name: person.name })
-      if (person.userId !== null) {
-        const key = `user:${person.userId}`
-        if (!named.has(key)) named.set(key, { kind: 'person', name: person.name })
-      }
-    }
+    const people = await staffNames(tx, { staffMemberIds: memberIds, userIds: accountIds })
+    for (const [actor, name] of people) named.set(actor, { kind: 'person', name })
     // A signed-in account that is no staff member (a shared device's account): its own name.
     const bare = accountIds.filter((id) => !named.has(`user:${id}`))
     if (bare.length > 0) {

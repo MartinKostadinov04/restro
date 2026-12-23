@@ -44,6 +44,7 @@ import {
   roleGrants,
   ruleOf,
   serviceHoursWindow,
+  staffNames,
   tableLabel,
 } from '@restro/core/service'
 import {
@@ -716,18 +717,12 @@ export async function doneByName(
   if (kind === 'operator') return restroTeamName(locale)
   return withTenant(pool, tenantId, async (tx) => {
     if (kind === 'staff') {
-      const [member] = await tx
-        .select({ name: staffMembers.displayName })
-        .from(staffMembers)
-        .where(eq(staffMembers.id, id))
-      return member?.name ?? 'staff'
+      const names = await staffNames(tx, { staffMemberIds: [id], userIds: [] })
+      return names.get(actor) ?? 'staff'
     }
     if (kind === 'user') {
-      const [member] = await tx
-        .select({ name: staffMembers.displayName })
-        .from(staffMembers)
-        .where(and(eq(staffMembers.userId, id), isNull(staffMembers.archivedAt)))
-      if (member !== undefined) return member.name
+      const name = (await staffNames(tx, { staffMemberIds: [], userIds: [id] })).get(actor)
+      if (name !== undefined) return name
       const [user] = await tx
         .select({ name: authUser.name })
         .from(authUser)
