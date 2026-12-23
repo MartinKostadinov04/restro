@@ -952,7 +952,8 @@ async function moneySections(
       origin: paymentRefunds.origin,
       confirmedAt: paymentRefunds.confirmedAt,
       stornoVia: sql<string | null>`(select l.via from ${logEntries} l
-        where l.venue_id = ${paymentRefunds.venueId} and l.kind = 'payment.storno'
+        where l.venue_id = ${paymentRefunds.venueId} and l.payment_id = ${paymentRefunds.paymentId}
+          and l.kind = 'payment.storno'
           and l.to_state = 'done' and l.details ->> 'refundId' = ${paymentRefunds.id}
         order by l.seq desc limit 1)`,
     })
