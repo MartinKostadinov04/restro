@@ -1,0 +1,1 @@
+openModuleAction | restro.module_open | src/server/settings/modules-actions.ts

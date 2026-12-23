@@ -116,6 +116,9 @@ describe.skipIf(!hasDatabase)('an action asks for its own permission and nothing
         wayIn.way !== 'session' || wayIn.fresh,
       )
 
+    const team = (fresh: boolean) =>
+      standingOfRestro({ ...organisation(), fresh, userId: insider().userId })
+
     /** What the door answers for these reasons, as the door itself says them. */
     const refusal = async (...why: Refusal[]): Promise<Outcome> => {
       const made = ((await load(door)) as Record<string, object>)[exportOf(door)]
@@ -155,13 +158,7 @@ describe.skipIf(!hasDatabase)('an action asks for its own permission and nothing
 
     it('gives somebody with only its own what the owner gets', async () => {
       const only =
-        place === 'restro'
-          ? standingOfRestro({
-              ...organisation(),
-              fresh: signIn === 'fresh',
-              userId: insider().userId,
-            })
-          : member([...withNeeds(permission)])
+        place === 'restro' ? team(signIn === 'fresh') : member([...withNeeds(permission)])
       const owners = (await answers(null)).map(({ said }) => said)
       expect(owners).not.toContain((await refusal('not_allowed')).said)
       expect((await answers(only)).map(({ said }) => said)).toEqual(owners)
@@ -189,7 +186,10 @@ describe.skipIf(!hasDatabase)('an action asks for its own permission and nothing
       const [{ id: venueId }] = insider().world.venues
       const keys = [...withNeeds(permission)]
       if (signIn === 'fresh') {
-        const earlier = member(keys, { wayIn: { way: 'session', fresh: false } })
+        const earlier =
+          place === 'restro'
+            ? team(false)
+            : member(keys, { wayIn: { way: 'session', fresh: false } })
         await allRefused(await answers(earlier), 'sign_in_again')
       }
       const tablet = member(keys, { wayIn: { way: 'tablet', venueId } })
