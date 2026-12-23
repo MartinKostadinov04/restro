@@ -177,7 +177,7 @@ describe('the "For guests" card', () => {
   })
 
   describe('a refusal', () => {
-    it('says "switch Ordering on first" when the module is off, and Undo is not offered', async () => {
+    it('says that Ordering is off and who switches it on, and Undo is not offered', async () => {
       vi.mocked(saveGuestFeaturesAction).mockResolvedValue({
         ok: false,
         error: 'ordering_off',
@@ -186,7 +186,7 @@ describe('the "For guests" card', () => {
       await userEvent.click(switchNamed('Pay from the phone'))
       await waitFor(() => expect(toast.error).toHaveBeenCalled())
       expect(vi.mocked(toast.error).mock.calls[0]?.[0]).toBe(
-        'Switch Ordering on in Settings › General › Modules first.',
+        "Ordering is off for this venue. If the venue has access to it, the organisation's owner switches it on in Venue settings › General › Modules.",
       )
       expect(toast.success).not.toHaveBeenCalled()
       // The switch is back where it was saved (the optimistic value ends with the failed save).

@@ -17,6 +17,7 @@ import { getPool } from '../db'
 import * as design from '../design/actions'
 import * as integration from '../integration/actions'
 import * as organization from '../organization-actions'
+import * as modules from '../settings/modules-actions'
 import * as tables from '../tables/actions'
 import { hasDatabase, openOwnerPool, useTestServerEnvironment } from '../test-database'
 import * as venues from '../venues-actions'
@@ -50,7 +51,7 @@ vi.mock('@/server/tables/download', async (importOriginal) => {
 })
 
 /**
- * Every action of these six files: none of them is Tonight's, or the tablet's landing's. The design
+ * Every action of these seven files: none of them is Tonight's, or the tablet's landing's. The design
  * ones are here since #177: a Style is the organisation's, not a venue's, so they take no venue to
  * aim at and only the device check can refuse them on a shared tablet.
  */
@@ -60,6 +61,7 @@ const ADMIN_ACTIONS: ReadonlySet<string> = new Set([
   ...Object.keys(venues),
   ...Object.keys(organization),
   ...Object.keys(design),
+  ...Object.keys(modules),
   // Switching organisation would turn the tablet into the account's full sign-in elsewhere (S1).
   ...Object.keys(switching),
 ])
@@ -164,6 +166,7 @@ describe.skipIf(!hasDatabase)('the shared tablet and the admin writes (RR-84)', 
       'unpublishVenueAction',
       'purgeVenueAction',
       'updateOrganizationAction',
+      'switchModuleAction',
     ])
     let org: SeededOrg
 

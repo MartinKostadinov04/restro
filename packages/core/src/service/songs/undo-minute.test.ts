@@ -22,7 +22,6 @@ import { createHash, randomUUID } from 'node:crypto'
 import pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { setModules } from '../../apply/modules'
 import { hasDatabase, openOwnerPool } from '../../apply/test-database'
 import { newId } from '../../ids'
 import { openServiceWorld, type ServiceWorld } from '../../testing/service-world'
@@ -168,10 +167,7 @@ describe.skipIf(!hasDatabase)('the minute after a play-mark (D209, as the restro
       jobId: `staff-${randomUUID()}`,
       via: 'tonight',
     }
-    await setModules(world.app, world.tenantId, {
-      venueId: world.venueId,
-      modules: { song_requests: true },
-    })
+    await world.switchSongRequestsOn()
     await world.owner.query(
       `insert into restro.payment_accounts
          (tenant_id, venue_id, provider_kind, account_ref, state, connected_at,

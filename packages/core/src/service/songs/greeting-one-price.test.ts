@@ -12,7 +12,6 @@ import { createHash, randomUUID } from 'node:crypto'
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-import { setModules } from '../../apply/modules'
 import { hasDatabase, openOwnerPool } from '../../apply/test-database'
 import { newId } from '../../ids'
 import { openServiceWorld, type ServiceWorld } from '../../testing/service-world'
@@ -89,10 +88,7 @@ describe.skipIf(!hasDatabase)('one greeting price (as the restro_app role)', () 
   beforeAll(async () => {
     world = await openServiceWorld('songs-one-greeting-price')
     ownerId = await world.addUser('owner')
-    await setModules(world.app, world.tenantId, {
-      venueId: world.venueId,
-      modules: { song_requests: true },
-    })
+    await world.switchSongRequestsOn()
     await world.owner.query(
       `insert into restro.payment_accounts
          (tenant_id, venue_id, provider_kind, account_ref, state, connected_at,

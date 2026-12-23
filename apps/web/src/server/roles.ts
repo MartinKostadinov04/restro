@@ -37,8 +37,9 @@ export function canManageOrganization(role: string | null | undefined): boolean 
 
 /**
  * True for an owner of the organisation: the only role that switches a venue's modules on and off
- * (D155, #461; its recommendation, "who switches" still open). Like deleting a venue, it changes
- * what the venue is; admins and members read the switch.
+ * (D155, #461; D210), those the venue has access to. Restro's team works with this role in the
+ * organisation it entered (D211), so it switches too; that it alone gives access is asked of the
+ * session, never of a role. Admins and members read the switch.
  */
 export function canSwitchModules(role: string | null | undefined): boolean {
   return canDeleteVenue(role)

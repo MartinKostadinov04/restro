@@ -26,7 +26,13 @@ import {
   SongQueueFileSchema,
   type VenueId,
 } from '@restro/core'
-import { archiveVenue, provisionTenant, provisionVenue, setModules } from '@restro/core/apply'
+import {
+  archiveVenue,
+  provisionTenant,
+  provisionVenue,
+  setModules,
+  setOpenedModules,
+} from '@restro/core/apply'
 import {
   applyService,
   forbiddenPaths,
@@ -247,7 +253,8 @@ describe.skipIf(!hasDatabase)("the venue's song queue file (q/<venue id>.json)",
       slug: testSlug('song-queue'),
     })
     venueId = venue.id as VenueId
-    // A venue starts with song requests off (D155): its one writer switches them on.
+    // A venue starts with no access to song requests (D155, D210): it is given, then switched on.
+    await setOpenedModules(pool, tenantId, { venueId, opened: { song_requests: true } })
     await setModules(pool, tenantId, { venueId, modules: { song_requests: true } })
     // A paid ask needs a connected account to write its payment row against; no provider is called
     // in this test (rule 7), so the account is only a row.
@@ -402,6 +409,25 @@ describe.skipIf(!hasDatabase)("the venue's song queue file (q/<venue id>.json)",
 
     // Names back on: the guest's own choice is still there to publish (his half never moved).
     await apply({ type: 'song_settings.set', showGuestNames: true } as unknown as ServiceCommand)
+    await runQueueJob()
+    expect((await published()).with_dj[0]?.name).toBe('Мартин')
+  })
+
+  it('publishes an empty queue when the module is switched off, requests still on (#1026)', async () => {
+    const [settings] = await query<{ requests_on: boolean }>(
+      'select requests_on from restro.song_settings where venue_id = $1',
+      [venueId],
+    )
+    expect(settings?.requests_on).toBe(true)
+    expect(await readFile(filePath(), 'utf8')).toContain('Мартин')
+
+    await setModules(pool, tenantId, { venueId, modules: { song_requests: false } })
+    await runQueueJob()
+    expect(await readFile(filePath(), 'utf8')).not.toContain('Мартин')
+    expect(await published()).toMatchObject({ with_dj: [], waiting: [], waiting_total: 0 })
+
+    // On again: the request was only hidden, so it comes back with its name.
+    await setModules(pool, tenantId, { venueId, modules: { song_requests: true } })
     await runQueueJob()
     expect((await published()).with_dj[0]?.name).toBe('Мартин')
   })

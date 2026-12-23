@@ -17,7 +17,7 @@
 
 import { createPublishStore, publishStoreConfig } from '@restro/assets'
 import { type TenantId, WEEKDAYS } from '@restro/core'
-import { setModules } from '@restro/core/apply'
+import { setModules, setOpenedModules } from '@restro/core/apply'
 import { venues, withTenant } from '@restro/db'
 import { eq } from 'drizzle-orm'
 import { writeOrganizationIndex } from '../../worker/src/publish/organization-index'
@@ -54,6 +54,10 @@ async function seed(simHost: string): Promise<void> {
     tx.select().from(venues).where(eq(venues.slug, DEMO_BAR_VENUE.slug)),
   )
   if (venue === undefined) throw new Error('Demo Bar went missing')
+  await setOpenedModules(pool, TENANT_ID, {
+    venueId: venue.id,
+    opened: { ordering: true, song_requests: true },
+  })
   await setModules(pool, TENANT_ID, {
     venueId: venue.id,
     modules: { ordering: true, reservations: false, song_requests: true },

@@ -1,14 +1,17 @@
 'use server'
 
-// Venue › Settings › Modules (D155, #461): one module switched on or off. The action checks who is
-// asking (`requireTenant`: the organisation is the person's, never the request's), that they are
-// its owner (`canSwitchModules`) on their own sign-in (not a shared device) made in the last 15
-// minutes (D122 §7: `sign_in_again` otherwise), checks its input with Zod, and writes through
-// core/apply (rule 1): `setModules`, which merges the one module under the venue's lock, refuses
-// what would leave a guest's service, the night's tables or a booking behind, and answers in the
-// codes the card words.
-import { idSchema, type VenueModules } from '@restro/core'
-import { ModulesError, setModules } from '@restro/core/apply'
+// Venue › Settings › Modules (D155, #461; D210, #1026). Two actions, and who may ask each:
+//   - `switchModuleAction` switches one module on or off: the organisation's owner, and Restro's
+//     team, which carries the owner's role in the organisation it entered (`canSwitchModules`).
+//   - `openModuleAction` gives the venue access to one module, or removes it: Restro's team only.
+//     The role cannot tell the team from an owner, so it asks `isRestroTeam`, which reads the
+//     team's grant and refuses a shared device.
+// Both check their input with Zod, take the organisation from the session and never from the
+// request (`requireTenant`), refuse a shared device, and want a sign-in made in the last 15 minutes
+// (D122 §7: `sign_in_again` otherwise). They write through core/apply (rule 1), whose writers merge
+// the one module under the venue's lock and answer in the codes the card words.
+import { idSchema, VENUE_MODULES, type VenueModules } from '@restro/core'
+import { ModulesError, setModules, setOpenedModules } from '@restro/core/apply'
 import { z } from 'zod'
 
 import { getPool } from '@/server/db'
@@ -17,37 +20,50 @@ import { logError } from '@/server/log'
 import { revalidateVenueScreens } from '@/server/revalidate-venue'
 import { canSwitchModules } from '@/server/roles'
 import { requireTenant } from '@/server/session'
+import { isRestroTeam } from '@/server/staff/acting'
 import { onSharedDevice } from '@/server/staff/shared-device'
 import { personRecord } from '../restro-record'
 
 import { queueIndexForModules } from './modules-index'
-
-/** The modules the card switches: song requests are not built yet (T82). */
-export type SwitchedModule = 'ordering' | 'reservations'
+import { songQueueFileOwed } from './songs-file'
 
 const SwitchInput = z.strictObject({
   venueId: idSchema('vn'),
-  module: z.enum(['ordering', 'reservations']),
+  module: z.enum(VENUE_MODULES),
   on: z.boolean(),
 })
 
+const OpenInput = z.strictObject({
+  venueId: idSchema('vn'),
+  module: z.enum(VENUE_MODULES),
+  opened: z.boolean(),
+})
+
+/** Why one of the two actions changed nothing. */
+export type ModuleActionError =
+  | 'invalid'
+  | 'forbidden'
+  | 'sign_in_again'
+  | 'failed'
+  | 'venue_missing'
+  | 'guest_features_on'
+  | 'tables_open'
+  | 'booking_page_on'
+  | 'bookings_to_come'
+  | 'no_bill'
+  | 'module_not_opened'
+  | 'module_on'
+
+interface Refused {
+  readonly ok: false
+  readonly error: ModuleActionError
+}
+
 /** What the card's switch answers: the modules now, or why nothing changed. */
-export type SwitchModuleResult =
-  | { readonly ok: true; readonly modules: VenueModules }
-  | {
-      readonly ok: false
-      readonly error:
-        | 'invalid'
-        | 'forbidden'
-        | 'sign_in_again'
-        | 'failed'
-        | 'venue_missing'
-        | 'guest_features_on'
-        | 'tables_open'
-        | 'booking_page_on'
-        | 'bookings_to_come'
-        | 'no_bill'
-    }
+export type SwitchModuleResult = { readonly ok: true; readonly modules: VenueModules } | Refused
+
+/** What the card's access button answers: the access now, or why nothing changed. */
+export type OpenModuleResult = { readonly ok: true; readonly opened: VenueModules } | Refused
 
 /** Switches one module of the venue on or off, leaving the others as they are. */
 export async function switchModuleAction(input: unknown): Promise<SwitchModuleResult> {
@@ -70,31 +86,66 @@ export async function switchModuleAction(input: unknown): Promise<SwitchModuleRe
       organization.id,
       { venueId, modules: submitted },
       trace,
+      songQueueFileOwed({ tenantId: organization.id, venueId }, submitted),
     )
-    // The organisation index carries song_requests and no other module (#728): a late file is
-    // not a failed switch, so the answer does not change if it cannot be queued.
+    // Two files guests read follow song_requests, and no other module. The venue's song queue may
+    // hold guests' names, so its job was saved with the switch or neither was. The organisation
+    // index (#728) is only late when it cannot be queued: the answer does not change.
     await queueIndexForModules(organization.id, submitted)
     revalidateVenueScreens(venueId)
     return { ok: true, modules }
   } catch (error) {
-    // redirect() and notFound() are control flow, not failures.
-    if (error instanceof Error && 'digest' in error) throw error
-    if (error instanceof ModulesError) {
-      switch (error.code) {
-        case 'guest_features_on':
-        case 'tables_open':
-        case 'booking_page_on':
-        case 'bookings_to_come':
-        case 'no_bill':
-          return { ok: false, error: error.code }
-        case 'venue_not_found':
-        case 'venue_archived':
-          return { ok: false, error: 'venue_missing' }
-        case 'invalid_input':
-          return { ok: false, error: 'invalid' }
-      }
-    }
-    logError('modules_action_failed', error)
-    return { ok: false, error: 'failed' }
+    return refusalOf(error)
   }
+}
+
+/**
+ * Gives the venue access to one module, or removes it, leaving the others and every switch as they
+ * are. Nothing a guest reads carries the access, so no file is written again.
+ */
+export async function openModuleAction(input: unknown): Promise<OpenModuleResult> {
+  const parsed = OpenInput.safeParse(input)
+  if (!parsed.success) return { ok: false, error: 'invalid' }
+  const { venueId, module, opened } = parsed.data
+  try {
+    const { organization, user, sessionId, signedInAt } = await requireTenant()
+    const signIn = { tenantId: organization.id, userId: user.id, sessionId }
+    if (!(await isRestroTeam(signIn))) return { ok: false, error: 'forbidden' }
+    if (signInTooOld(signedInAt)) return { ok: false, error: 'sign_in_again' }
+    const { trace } = await personRecord(signIn)
+    const now = await setOpenedModules(
+      getPool(),
+      organization.id,
+      { venueId, opened: { [module]: opened } },
+      trace,
+    )
+    revalidateVenueScreens(venueId)
+    return { ok: true, opened: now }
+  } catch (error) {
+    return refusalOf(error)
+  }
+}
+
+/** The code for what an action threw; redirect() and notFound() are control flow and go on. */
+function refusalOf(error: unknown): Refused {
+  if (error instanceof Error && 'digest' in error) throw error
+  if (error instanceof ModulesError) {
+    switch (error.code) {
+      case 'guest_features_on':
+      case 'tables_open':
+      case 'booking_page_on':
+      case 'bookings_to_come':
+      case 'no_bill':
+      case 'module_not_opened':
+      case 'module_on':
+        return { ok: false, error: error.code }
+      case 'venue_not_found':
+      case 'venue_archived':
+        return { ok: false, error: 'venue_missing' }
+      case 'invalid_input':
+        return { ok: false, error: 'invalid' }
+    }
+  }
+  logError('modules_action_failed', error)
+  return { ok: false, error: 'failed' }
 }

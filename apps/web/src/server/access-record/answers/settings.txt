@@ -54,6 +54,24 @@ tablet, nobody named | marked, paired | pin_required
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | pin_required
 every module off | owner | module_off
 
+## openModuleAction (give access)
+own sign-in | owner, admin, member, venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, another organisation | forbidden
+own sign-in | left, nobody | sent to /login
+own sign-in | Restro's team, Restro's team as member | ok
+own sign-in | Restro's team before entering | sent to /organizations
+tablet, nobody named | marked, paired | forbidden
+tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | forbidden
+every module off | owner | forbidden
+
+## openModuleAction (remove access)
+own sign-in | owner, admin, member, venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, another organisation | forbidden
+own sign-in | left, nobody | sent to /login
+own sign-in | Restro's team, Restro's team as member | module_on
+own sign-in | Restro's team before entering | sent to /organizations
+tablet, nobody named | marked, paired | forbidden
+tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | forbidden
+every module off | owner | forbidden
+
 ## removeSpotAction
 own sign-in | owner, admin, venue owner, manager, reservations only, Restro's team, Restro's team as member | ok
 own sign-in | member, staff, staff and log, DJ, reservations.manage only, empty role, manager elsewhere | permission_denied
@@ -201,6 +219,17 @@ signed in earlier | owner | sign_in_again
 tablet, nobody named | marked, paired | forbidden
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | forbidden
 every module off | owner | no_bill
+
+## switchModuleAction (song requests on)
+own sign-in | owner, Restro's team, Restro's team as member | ok
+own sign-in | admin, member, venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere | forbidden
+own sign-in | left, nobody | sent to /login
+own sign-in | Restro's team before entering | sent to /organizations
+own sign-in | another organisation | venue_missing
+signed in earlier | owner | sign_in_again
+tablet, nobody named | marked, paired | forbidden
+tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | forbidden
+every module off | owner | module_not_opened
 
 ## testTelegramAction
 own sign-in | owner, admin, venue owner, Restro's team, Restro's team as member | ok

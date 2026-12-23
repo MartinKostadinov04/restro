@@ -902,7 +902,7 @@
         "invalid": "These changes could not be saved. Reload the page and try again.",
         "failed": "Something went wrong. Try again.",
         "privacy_missing": "Add the venue's privacy notice link in Settings › Ordering first.",
-        "ordering_off": "Switch Ordering on in Settings › General › Modules first."
+        "ordering_off": "Ordering is off for this venue. If the venue has access to it, the organisation's owner switches it on in Venue settings › General › Modules."
       }
     },
     "toolbar": {
@@ -3615,10 +3615,17 @@
     "md_reservations_line": "Reservations, the plan and the guests",
     "md_song_requests": "Song requests",
     "md_song_requests_line": "Song requests from guests and the DJ's screen",
-    "md_song_requests_locked": "Only Restro switches this module on or off.",
     "md_on": "{module} is on.",
     "md_off": "{module} is off.",
-    "md_read_only": "Only the organisation's owner switches modules.",
+    "md_read_only": "Only the organisation's owner or Restro's team switches modules.",
+    "md_no_access": "This venue has no access to this module. Restro's team gives access.",
+    "md_access_yes": "This venue has access.",
+    "md_access_no": "This venue has no access.",
+    "md_access_give": "Give access",
+    "md_access_remove": "Remove access",
+    "md_access_given": "This venue now has access to {module}. The module is still off.",
+    "md_access_removed": "This venue no longer has access to {module}.",
+    "md_access_on": "This module is still on. Switch it off first, then remove the access.",
     "md_guest_features_on": "Turn the guest features off and publish first.",
     "md_tables_open": "Tables are still open tonight. Close them first.",
     "md_booking_page_on": "Turn the booking page off first.",
@@ -3643,7 +3650,7 @@
     "gf_needs_card": "Guests see this once card payments are connected for the venue",
     "gf_saved": "Saved. Guests see it after the next publish",
     "gf_forbidden": "Only owners and admins can change what guests can use.",
-    "gf_ordering_off": "Switch Ordering on in Settings › General › Modules first.",
+    "gf_ordering_off": "Ordering is off for this venue. If the venue has access to it, the organisation's owner switches it on in Venue settings › General › Modules.",
     "err": {
       "account_missing": "Connect a payment provider first.",
       "failed": "Couldn't save. Check the connection and try again.",
@@ -3681,7 +3688,7 @@
       "closed_dates_full": "That's the most closed dates a venue can keep. Remove an old one first.",
       "websites_full": "That's the most websites a venue can add. Remove one first.",
       "spot_missing": "That spot is gone. The list reloads.",
-      "module_off": "This part of Restro is off for the venue. Its owner switches it on in Settings › General › Modules.",
+      "module_off": "This part of Restro is off for the venue. If the venue has access to it, the organisation's owner switches it on in Venue settings › General › Modules.",
       "no_price": "Set the price of a request first, then the greeting price."
     },
     "sg_title": "Song requests",

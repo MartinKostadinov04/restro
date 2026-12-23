@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto'
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-import { setModules } from '../apply/modules'
+import { setModules, setOpenedModules } from '../apply/modules'
 import { hasDatabase } from '../apply/test-database'
 import type { VenueModules } from '../modules'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
@@ -139,6 +139,10 @@ describe.skipIf(!hasDatabase)('the service engine and an off module', () => {
 
   it('keeps both of two switches made at once, each of its own module', async () => {
     await switchTo({ ...ALL_ON, ordering: false })
+    await setOpenedModules(world.app, world.tenantId, {
+      venueId: world.venueId,
+      opened: { song_requests: true },
+    })
     const both = await world.saveTogether([
       () =>
         setModules(world.app, world.tenantId, {
@@ -159,6 +163,38 @@ describe.skipIf(!hasDatabase)('the service engine and an off module', () => {
       )
     ).rows
     expect(row.modules).toEqual({ ordering: false, reservations: false, song_requests: true })
+    await switchTo(ALL_ON)
+  })
+
+  it('keeps both a switch and an access given at once', async () => {
+    const access = async () =>
+      (
+        await world.owner.query(
+          "select settings -> 'modules' as modules, settings -> 'modules_opened' as opened from restro.venues where id = $1",
+          [world.venueId],
+        )
+      ).rows[0]
+    await switchTo(ALL_ON)
+    await world.owner.query(
+      "update restro.venues set settings = settings - 'modules_opened' where id = $1",
+      [world.venueId],
+    )
+    await world.saveTogether([
+      () =>
+        setOpenedModules(world.app, world.tenantId, {
+          venueId: world.venueId,
+          opened: { song_requests: true },
+        }),
+      () =>
+        setModules(world.app, world.tenantId, {
+          venueId: world.venueId,
+          modules: { reservations: false },
+        }),
+    ])
+    expect(await access()).toEqual({
+      modules: { ...ALL_ON, reservations: false },
+      opened: { ordering: true, reservations: true, song_requests: true },
+    })
     await switchTo(ALL_ON)
   })
 
