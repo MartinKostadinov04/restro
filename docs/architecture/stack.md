@@ -112,7 +112,7 @@ restro/
 │  ├─ web/        Next.js: guest pages (menu, booking, song queue), venue admin, staff screens, guest API, payment-notice route; modules in src/<module>/
 │  └─ worker/     Node: pg-boss jobs (POS sync and readings, sending orders, publishing, images, paying and refunds, modules, alerts, purge, backups)
 ├─ packages/
-│  ├─ core/       field types, Zod schemas, apply(), applyService() (core/service), the guest events' writer (core/events), resolver, checks, snapshot builder, design contract, seals
+│  ├─ core/       field types, Zod schemas, apply(), applyService() (core/service), the permission list and what somebody holds (core/access, D212), the guest events' writer (core/events), resolver, checks, snapshot builder, design contract, seals
 │  ├─ shell/      population rules → view model (pure: no React, no database)
 │  ├─ faces/      guest templates (editorial-market today), each passing one contract (D105)
 │  ├─ db/         Drizzle schema, migrations, row-level security, tenant-scoped client, roles

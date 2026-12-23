@@ -1210,6 +1210,60 @@ describe('one folder per module: no module imports another (#466)', () => {
   })
 })
 
+describe('the permission list and what somebody holds', () => {
+  const access: Files = {
+    ...base,
+    'packages/core/src/modules.ts': 'export const modules = 1',
+    'packages/core/src/access/list.ts': 'export const list = 1',
+    'packages/core/src/access/closed.ts':
+      "import { modules } from '../modules'\nimport { list } from './list'\nexport const makeHeld = [modules, list]",
+    'packages/core/src/access/index.ts': "export { makeHeld } from './closed'",
+    'packages/core/src/service/access/held.ts':
+      "import { makeHeld } from '../../access/closed'\nexport const held = makeHeld",
+    'packages/core/src/apply/writer.ts':
+      "import { makeHeld } from '../access/index'\nexport const w = makeHeld",
+  }
+
+  it('allows the list, the check that makes them, and anybody who asks through the index', async () => {
+    await expectRules(access, [])
+  })
+
+  it('rejects the list reading anything: a database, a file, a package, another part of core', async () => {
+    const lines = await expectRules(
+      {
+        ...access,
+        'packages/core/src/access/db.ts':
+          "import { db } from '../../../db/src/index'\nexport const a = db",
+        'packages/core/src/access/file.ts':
+          "import { readFileSync } from 'node:fs'\nexport const b = readFileSync",
+        'packages/core/src/access/package.ts': "import '@restro/db'",
+        'packages/core/src/access/part.ts':
+          "import { core } from '../index'\nexport const c = core",
+      },
+      ['core-access-reads-nothing'],
+    )
+    expect(lines).toHaveLength(4)
+  })
+
+  it('rejects the makers from the rest of core, the web app and the worker', async () => {
+    const lines = await expectRules(
+      {
+        ...access,
+        'packages/core/src/apply/make.ts':
+          "import { makeHeld } from '../access/closed'\nexport const a = makeHeld",
+        'packages/core/src/service/grants.ts':
+          "import { makeHeld } from '../access/closed'\nexport const b = makeHeld",
+        'apps/web/src/server/make.ts':
+          "import { makeHeld } from '../../../../packages/core/src/access/closed'\nexport const c = makeHeld",
+        'apps/worker/src/make.ts':
+          "import { makeHeld } from '../../../packages/core/src/access/closed'\nexport const d = makeHeld",
+      },
+      ['access-makers-only-from-access'],
+    )
+    expect(lines).toHaveLength(4)
+  })
+})
+
 describe('coverage of the rule set', () => {
   it('has a case above for every forbidden rule in the config', () => {
     const configured = (config.forbidden ?? []).map((rule) => rule.name).sort()
