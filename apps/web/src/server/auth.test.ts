@@ -166,6 +166,31 @@ describe.skipIf(!hasDatabase)('organisation = tenant (Better Auth over the app r
     expect(response.status).toBe(404)
   })
 
+  it('answers none of the organisation endpoints over HTTP, whichever the library has', async () => {
+    const plugin = auth.options.plugins.find((candidate) => candidate.id === 'organization')
+    const endpoints = Object.values(
+      (plugin as { endpoints?: Record<string, { path?: string; options?: { method?: unknown } }> })
+        .endpoints ?? {},
+    ).flatMap(({ path, options }) =>
+      // An endpoint with no path is server code only.
+      path === undefined
+        ? []
+        : [options?.method ?? 'GET'].flat().map((method) => ({ path, method })),
+    )
+    // Read from the library, so one that an upgrade adds fails here until auth.ts closes it.
+    expect(endpoints.length).toBeGreaterThan(20)
+    for (const { path, method } of endpoints) {
+      const response = await auth.handler(
+        new Request(`http://localhost:3000/api/auth${path}`, {
+          method: String(method),
+          headers: { 'content-type': 'application/json', origin: 'http://localhost:3000' },
+          ...(method === 'GET' ? {} : { body: '{}' }),
+        }),
+      )
+      expect(response.status, `${method} ${path}`).toBe(404)
+    }
+  })
+
   it('leaves no new user behind after a refused sign-up', async () => {
     const { rows } = await owner.query('select id from restro.auth_user where email = $1', [
       `new-${suffix}@example.test`,

@@ -9,10 +9,13 @@ import { returnToOrganization } from '@/server/actions'
 import {
   addPersonAction,
   assignRoleAction,
+  linkAccountAction,
   newPinAction,
+  removeForGoodAction,
   removeFromVenueAction,
   resetRoleAction,
   revealPinAction,
+  revokeSharedDeviceAction,
   setPinFallAction,
   updateRoleAction,
 } from '@/server/settings/staff-actions'
@@ -134,6 +137,8 @@ function view(overrides: Partial<StaffView> = {}): StaffView {
         roleRef: 'staff',
         hasPin: true,
         accountId: null,
+        accountKept: false,
+        telegramGroup: false,
         manageable: true,
         neededRole: null,
       },
@@ -143,10 +148,14 @@ function view(overrides: Partial<StaffView> = {}): StaffView {
         roleRef: 'owner',
         hasPin: true,
         accountId: 'u1',
+        accountKept: true,
+        telegramGroup: false,
         manageable: false,
         neededRole: 'Owner',
       },
     ],
+    withoutRole: [],
+    telegramGroup: false,
     accounts: [],
     devices: [],
     pendingDevices: [],
@@ -170,9 +179,12 @@ beforeEach(() => {
   for (const action of [
     addPersonAction,
     assignRoleAction,
+    linkAccountAction,
     newPinAction,
+    removeForGoodAction,
     removeFromVenueAction,
     revealPinAction,
+    revokeSharedDeviceAction,
     setPinFallAction,
     updateRoleAction,
   ]) {
@@ -274,6 +286,157 @@ describe('Settings › Staff and roles', () => {
         roleId: 'staff',
       }),
     )
+  })
+
+  describe('leaving (#1252)', () => {
+    const TELEGRAM =
+      'If Ana is in the Telegram group, remove them there too. Until then they can still read the alerts in it.'
+    const ana = (over: Partial<StaffView['people'][number]> = {}) => {
+      const person = view().people[0]
+      if (person === undefined) throw new Error('no Ana')
+      return { ...person, ...over }
+    }
+    const choose = async (shown: StaffView, item: string) => {
+      const user = userEvent.setup()
+      renderWithIntl(<StaffPanel view={shown} />)
+      await user.click(screen.getByRole('button', { name: 'Ana' }))
+      await user.click(await screen.findByRole('menuitem', { name: item }))
+      return user
+    }
+    const said = () => vi.mocked(toast.success).mock.calls[0]
+
+    it.each([
+      [
+        'a PIN only',
+        {},
+        'Ana is removed from every venue and their PIN stops working. Their past actions stay in the Log.',
+        false,
+      ],
+      [
+        'a PIN only and a Telegram group',
+        { telegramGroup: true },
+        'Ana is removed from every venue and their PIN stops working. Their past actions stay in the Log.',
+        true,
+      ],
+      [
+        'their own account and a Telegram group',
+        { accountId: 'u2', telegramGroup: true },
+        'Ana is removed from every venue. Their PIN, their access with their own account and the alerts sent to them personally stop at once. A shared device signed in with their account is signed out too. Their past actions stay in the Log.',
+        true,
+      ],
+      [
+        'an owner’s account and a Telegram group',
+        { accountId: 'u2', accountKept: true, telegramGroup: true },
+        'Ana loses the role and the PIN at every venue. As an owner or admin of the organisation, they can still sign in and manage everything. Their past actions stay in the Log.',
+        false,
+      ],
+    ])('says what removing for good ends: %s', async (_who, over, words, telegram) => {
+      await choose(view({ people: [ana(over)] }), 'Remove for good')
+      const dialog = await screen.findByRole('dialog')
+      expect(within(dialog).getByText(words)).toBeTruthy()
+      expect(within(dialog).queryByText(TELEGRAM) !== null).toBe(telegram)
+    })
+
+    it.each([
+      ['a PIN only', {}, false, 'Saved', false],
+      ['a PIN only and a group here', {}, true, 'Saved', true],
+      ['a group at another venue alone', { telegramGroup: true }, false, 'Saved', false],
+      [
+        'their own account and a group here',
+        { accountId: 'u2' },
+        true,
+        'Ana is removed from Club Nova. Undo brings back only the role. Alerts and shared devices have to be set up again.',
+        true,
+      ],
+      ['an owner’s account', { accountId: 'u2', accountKept: true }, true, 'Saved', false],
+    ])(
+      'says what Undo leaves out after removing from one venue: %s',
+      async (_who, over, group, words, telegram) => {
+        vi.mocked(removeFromVenueAction).mockResolvedValue(OK)
+        await choose(view({ people: [ana(over)], telegramGroup: group }), 'Remove from Club Nova')
+        await waitFor(() => expect(toast.success).toHaveBeenCalled())
+        expect(said()?.[0]).toBe(words)
+        expect(said()?.[1]).toMatchObject({ action: { label: 'Undo' } })
+        expect((said()?.[1] as { description?: string } | undefined)?.description).toBe(
+          telegram ? TELEGRAM : undefined,
+        )
+      },
+    )
+
+    it.each([
+      [
+        'ended',
+        'Ana no longer signs in here with that account. Their alerts and shared devices here have stopped. Linking it again brings back only the sign-in.',
+      ],
+      ['kept', 'Saved'],
+    ])('says what unlinking did when the sign-in is %s', async (signIn, words) => {
+      vi.mocked(linkAccountAction).mockResolvedValue({ ok: true, details: { signIn } })
+      await choose(view({ people: [ana({ accountId: 'u2' })] }), 'Unlink the account')
+      await waitFor(() => expect(toast.success).toHaveBeenCalled())
+      expect(said()?.[0]).toBe(words)
+    })
+
+    it('lists the people with no role apart, to give a role or remove for good', async () => {
+      const MILA = 'sm_0000000000000000000003'
+      vi.mocked(assignRoleAction).mockResolvedValue(OK)
+      vi.mocked(removeForGoodAction).mockResolvedValue(OK)
+      const user = userEvent.setup()
+      renderWithIntl(
+        <StaffPanel
+          view={view({
+            people: [],
+            withoutRole: [
+              { id: MILA, name: 'Mila', accountId: null, accountKept: false, telegramGroup: true },
+            ],
+          })}
+        />,
+      )
+      const group = screen.getByRole('region', { name: 'No role at any venue' })
+      await user.click(within(group).getByRole('combobox', { name: 'Role: Mila' }))
+      await user.click(await screen.findByRole('option', { name: 'Manager' }))
+      await waitFor(() =>
+        expect(assignRoleAction).toHaveBeenCalledWith({
+          venueId: VENUE,
+          staffMemberId: MILA,
+          roleId: 'manager',
+        }),
+      )
+      await user.click(within(group).getByRole('button', { name: 'Remove for good: Mila' }))
+      const dialog = await screen.findByRole('dialog')
+      expect(dialog.textContent).toContain('If Mila is in the Telegram group')
+      await user.click(within(dialog).getByRole('button', { name: 'Remove Mila' }))
+      await waitFor(() =>
+        expect(removeForGoodAction).toHaveBeenCalledWith({ venueId: VENUE, staffMemberId: MILA }),
+      )
+    })
+
+    it('shows no such group while everybody has a role', () => {
+      renderWithIntl(<StaffPanel view={view()} />)
+      expect(screen.queryByText('No role at any venue')).toBeNull()
+    })
+
+    it('says a stopped shared device is signed out', async () => {
+      const user = userEvent.setup()
+      renderWithIntl(
+        <StaffPanel
+          view={view({
+            devices: [
+              {
+                id: 'dv_0000000000000000000001',
+                name: 'Bar tablet',
+                since: '2026-12-01T10:00:00.000Z',
+                isThisSession: false,
+                paired: false,
+              },
+            ],
+          })}
+        />,
+      )
+      await user.click(screen.getByRole('button', { name: /Stop sharing/ }))
+      expect((await screen.findByRole('dialog')).textContent).toContain(
+        '“Bar tablet” is signed out at once. To share it again, sign in on it with a staff account.',
+      )
+    })
   })
 
   it('asks for the password again after 15 minutes, then does the change', async () => {

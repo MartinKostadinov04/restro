@@ -13,12 +13,10 @@
 //   packages/db/src/table-access.ts).
 import { provisionTenant } from '@restro/core/apply'
 import { FRESH_SIGN_IN_MINUTES } from '@restro/core/service'
-import { authMember } from '@restro/db'
 import { betterAuth } from 'better-auth'
 import { drizzleAdapter } from 'better-auth/adapters/drizzle'
 import { nextCookies } from 'better-auth/next-js'
 import { organization } from 'better-auth/plugins'
-import { asc, eq } from 'drizzle-orm'
 
 import { AUTH_IP_ADDRESS, countingByClientNetwork } from './auth-client-address'
 import { AUTH_COOKIE_PREFIX } from './cookie-prefix'
@@ -27,6 +25,7 @@ import { devicePairing } from './device-pairing-plugin'
 import { clientAddressFrom, serverEnv } from './env'
 import { authModelId } from './ids'
 import { logError } from './log'
+import { firstOrganizationOf } from './staff/leaving'
 
 /** Paths of Better Auth's HTTP API that the admin does not offer (server code is unaffected). */
 const DISABLED_HTTP_PATHS = [
@@ -53,6 +52,19 @@ const DISABLED_HTTP_PATHS = [
   // Switching organisation goes through `switchOrganization` alone, which refuses a shared device
   // (step 0's S1): over HTTP a tablet could leave its device row behind and become a full sign-in.
   '/organization/set-active',
+  // Nor any that reads (#1252): the browser calls none, and Better Auth asks only whether the
+  // membership row is there, which it still is for somebody who left. A test holds this list
+  // against the library's own endpoints.
+  '/organization/get-organization',
+  '/organization/get-full-organization',
+  '/organization/list',
+  '/organization/get-invitation',
+  '/organization/list-invitations',
+  '/organization/list-user-invitations',
+  '/organization/get-active-member',
+  '/organization/get-active-member-role',
+  '/organization/list-members',
+  '/organization/has-permission',
 ]
 
 /**
@@ -89,16 +101,11 @@ export function createAuth({ scripts = false }: { scripts?: boolean } = {}) {
     databaseHooks: {
       session: {
         create: {
-          // A new session starts in the person's first organisation (the one they joined first).
-          before: async (session) => {
-            const [first] = await db
-              .select({ organizationId: authMember.organizationId })
-              .from(authMember)
-              .where(eq(authMember.userId, session.userId))
-              .orderBy(asc(authMember.createdAt))
-              .limit(1)
-            return { data: { ...session, activeOrganizationId: first?.organizationId ?? null } }
-          },
+          // A new session starts in the person's first organisation (the one they joined first),
+          // of those they have not left (#1252).
+          before: async (session) => ({
+            data: { ...session, activeOrganizationId: await firstOrganizationOf(session.userId) },
+          }),
         },
       },
     },

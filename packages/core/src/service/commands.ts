@@ -276,11 +276,13 @@ function rolesChange<T extends string, F extends z.ZodRawShape>(
   type: T,
   fields: F,
   handle: CommandHandler<z.infer<z.ZodObject<F & { type: z.ZodLiteral<T> }>>>,
+  venueLock: 'share' | 'update' = 'share',
 ) {
   return defineCommand({
     schema: z.strictObject({ type: z.literal(type), ...fields }),
     origins: ['staff'],
     permission: 'settings.roles',
+    venueLock,
     freshSignIn: true,
     idempotency: 'by_nature',
     handle,
@@ -702,8 +704,10 @@ export const SERVICE_COMMANDS = {
     { staffMemberId, roleId: RoleRefSchema },
     assignStaff,
   ),
-  'staff.unassign': rolesChange('staff.unassign', { staffMemberId }, unassignStaff),
-  'staff.archive': rolesChange('staff.archive', { staffMemberId }, archiveStaff),
+  // #1252: these two and `staff.link_account` also rewrite the alert recipients in
+  // `venues.settings`, so they queue on the row.
+  'staff.unassign': rolesChange('staff.unassign', { staffMemberId }, unassignStaff, 'update'),
+  'staff.archive': rolesChange('staff.archive', { staffMemberId }, archiveStaff, 'update'),
   'staff.link_account': rolesChange(
     'staff.link_account',
     {
@@ -714,6 +718,7 @@ export const SERVICE_COMMANDS = {
         .nullable(),
     },
     linkStaffAccount,
+    'update',
   ),
   // #87: a person's Telegram id (who may press Done in the venue's group); the owner can only
   // unlink here (`null`). Only the worker's `telegram.link` sets an id, once the person pressed Start

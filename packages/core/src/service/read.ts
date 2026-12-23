@@ -28,7 +28,6 @@ import {
   sentOrders,
   sharedDevices,
   sittings,
-  staffMembers,
   tableOrders,
   venues,
   venueTables,
@@ -137,6 +136,7 @@ import { type SeatedParty, seatedPartiesAtTables } from './reservations/seated-p
 import { sentOrderLinesOf } from './send'
 import { type GatheringShare, gatheringShares } from './share-rows'
 import { withoutTipMinor } from './staff-amount'
+import { staffNames } from './staff-names'
 import { readTableCapabilities } from './table-capabilities'
 import { orderedKinds } from './waiter-call'
 
@@ -1728,23 +1728,8 @@ export async function readTonight(
     const accountIds = starters.flatMap((a) => (a.startsWith('user:') ? [a.slice(5)] : []))
     const named = new Map<string, string>()
     if (memberIds.length > 0 || accountIds.length > 0) {
-      const people = await tx
-        .select({
-          id: staffMembers.id,
-          userId: staffMembers.userId,
-          name: staffMembers.displayName,
-        })
-        .from(staffMembers)
-        .where(
-          or(
-            memberIds.length > 0 ? inArray(staffMembers.id, memberIds) : undefined,
-            accountIds.length > 0 ? inArray(staffMembers.userId, accountIds) : undefined,
-          ),
-        )
-      for (const person of people) {
-        named.set(`staff:${person.id}`, person.name)
-        if (person.userId !== null) named.set(`user:${person.userId}`, person.name)
-      }
+      const people = await staffNames(tx, { staffMemberIds: memberIds, userIds: accountIds })
+      for (const [actor, name] of people) named.set(actor, name)
       const bare = accountIds.filter((id) => !named.has(`user:${id}`))
       if (bare.length > 0) {
         const accounts = await tx

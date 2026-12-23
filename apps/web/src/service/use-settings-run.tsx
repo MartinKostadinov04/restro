@@ -35,8 +35,10 @@ export interface Answer {
 
 /** What a run may ask for besides the action itself. */
 export interface RunOptions<R extends Answer> {
-  /** The success toast; none for a change that needs none. */
-  readonly done?: string
+  /** The success toast, or how to word it from the answer; none for a change that needs none. */
+  readonly done?: string | ((answer: R) => string)
+  /** A line of its own under the success toast. */
+  readonly note?: string
   /** Puts the change back; the toast then carries "Undo". */
   readonly undo?: () => Promise<R>
   /** Called with the accepted answer. */
@@ -135,8 +137,9 @@ export function useSettingsRun(email: string) {
         }
         options.onOk?.(answer)
         if (options.done === undefined) return
-        const { undo } = options
-        toast.success(options.done, {
+        const { undo, note } = options
+        toast.success(typeof options.done === 'string' ? options.done : options.done(answer), {
+          ...(note === undefined ? {} : { description: note }),
           ...(undo === undefined
             ? {}
             : {

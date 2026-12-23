@@ -22,9 +22,9 @@ import {
 } from '@restro/core/apply'
 import { applyService, type ServiceContext } from '@restro/core/service'
 import { createPool, type DbPool } from '@restro/db'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
-import { deliverAlerts } from '../src/alerts/deliver'
+import { deliverAlerts, doneByName } from '../src/alerts/deliver'
 import type { DeviceSubscription, PushOutcome, PushPayload, PushSender } from '../src/alerts/push'
 import type { MessageRef, TelegramClient } from '../src/alerts/telegram'
 import { handlePress } from '../src/alerts/telegram-poller'
@@ -80,9 +80,14 @@ describe.skipIf(!hasDatabase)('alerts reach people', () => {
 
   const pushed: { device: DeviceSubscription; payload: PushPayload }[] = []
   const outcomes = new Map<string, PushOutcome>()
+  /** Runs once, while the first push of a pass is on its way. */
+  let whileSending: (() => Promise<unknown>) | null = null
   const push: PushSender = {
     async send(device, payload) {
       pushed.push({ device, payload })
+      const meanwhile = whileSending
+      whileSending = null
+      await meanwhile?.()
       return outcomes.get(device.endpoint) ?? 'sent'
     },
   }
@@ -325,6 +330,103 @@ describe.skipIf(!hasDatabase)('alerts reach people', () => {
   })
 
   beforeEach(wipe)
+
+  describe('a person who left (#1252)', () => {
+    it('is still the name after "Done by", unless somebody else has the account now', async () => {
+      const userId = await addUser('member')
+      const name = () => doneByName(pool, tenantId, `user:${userId}`, 'en')
+      expect(await name()).toBe('A person')
+      const left = (who: string, daysAgo: number) =>
+        query(
+          `update restro.staff_members set archived_at = now() - make_interval(days => $3)
+            where user_id = $1 and display_name = $2`,
+          [userId, who, daysAgo],
+        )
+      await addStaff('Ana', [], userId, null)
+      await left('Ana', 2)
+      expect(await name()).toBe('Ana')
+      await addStaff('Boris', [], userId, null)
+      expect(await name()).toBe('Boris')
+      await left('Boris', 1)
+      expect(await name()).toBe('Boris')
+    })
+
+    /** Somebody with a phone, ticked for alerts, whose role holds the money alerts too. */
+    async function joins(): Promise<{ userId: string; staffMemberId: string; endpoint: string }> {
+      const userId = await addUser('member')
+      await addStaff('Leaver', ['alerts.answer', 'money.follow_up'], userId, null)
+      const rows = (await query('select id from restro.staff_members where user_id = $1', [
+        userId,
+      ])) as { id: string }[]
+      const endpoint = `https://fcm.googleapis.com/fcm/send/${userId}`
+      await applyService(
+        pool,
+        { type: 'push.subscribe', endpoint, p256dh: 'B'.repeat(87), auth: 'a'.repeat(22) },
+        user(userId),
+      )
+      await setOrdering({ alertRecipientUserIds: [userId, ownerId] })
+      return { userId, staffMemberId: rows[0]?.id ?? '', endpoint }
+    }
+    const leaves = async (type: 'staff.archive' | 'staff.unassign', staffMemberId: string) => {
+      const { result } = await applyService(
+        pool,
+        { type, staffMemberId },
+        { ...user(ownerId), signedInAt: new Date() },
+      )
+      if (result.status !== 'accepted') throw new Error(`refused: ${result.code}`)
+    }
+    const rang = (endpoint: string) =>
+      pushed.filter((push) => push.device.endpoint === endpoint).length
+
+    afterEach(async () => {
+      whileSending = null
+      await setOrdering({})
+      await query('delete from restro.push_subscriptions where not (user_id = any($1))', [
+        [ownerId, answererId],
+      ])
+    })
+
+    it('gets no alert, on the list or by the permission their role held', async () => {
+      const { staffMemberId, endpoint } = await joins()
+      await leaves('staff.archive', staffMemberId)
+      await seedAlert('order_unconfirmed')
+      await seedAlert('payment_unconfirmed', { permission: 'money.follow_up' })
+      await pass()
+      expect(pushed.length).toBeGreaterThan(0)
+      expect(rang(endpoint)).toBe(0)
+    })
+
+    it('gets none either when they left before their phone and their tick ended with them', async () => {
+      const { userId, staffMemberId, endpoint } = await joins()
+      await leaves('staff.archive', staffMemberId)
+      // As rows from before #1252 are: the phone live and the tick still on.
+      await query('update restro.push_subscriptions set revoked_at = null where user_id = $1', [
+        userId,
+      ])
+      await setOrdering({ alertRecipientUserIds: [userId, ownerId] })
+      // Raised with no permission, it goes to the list alone, whatever anyone's role holds.
+      const id = await seedAlert('order_unconfirmed')
+      await query('update restro.alerts set permission = null where id = $1', [id])
+      await pass()
+      expect(pushed.length).toBeGreaterThan(0)
+      expect(rang(endpoint)).toBe(0)
+    })
+
+    it.each(['staff.archive', 'staff.unassign'] as const)(
+      'is not rung by an alert already on its way when they leave (%s)',
+      async (type) => {
+        const { staffMemberId, endpoint } = await joins()
+        await seedAlert('order_unconfirmed', { secondsAgo: 90 })
+        await seedAlert('payment_unconfirmed', { permission: 'money.follow_up' })
+        // Both are planned with them on the list; they leave while the first is being sent.
+        whileSending = () => leaves(type, staffMemberId)
+        await pass()
+        expect(rang(endpoint)).toBe(1)
+        // The rest of the list still hears both.
+        expect(pushed).toHaveLength(3)
+      },
+    )
+  })
 
   describe('an Unconfirmed order', () => {
     it('goes once to the ticked devices, the venue group with Done, and the Restro team', async () => {

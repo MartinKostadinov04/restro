@@ -44,7 +44,7 @@ import {
   renamePersonAction,
   revealPinAction,
 } from '@/server/settings/staff-actions'
-import type { StaffPersonView, StaffView } from '@/server/settings/staff-view'
+import type { StaffLeavingView, StaffPersonView, StaffView } from '@/server/settings/staff-view'
 
 import type { useSettingsRun } from '@/service/use-settings-run'
 
@@ -91,7 +91,7 @@ function useShownPins() {
 type Ask =
   | { readonly kind: 'rename'; readonly person: StaffPersonView }
   | { readonly kind: 'link'; readonly person: StaffPersonView }
-  | { readonly kind: 'forGood'; readonly person: StaffPersonView }
+  | { readonly kind: 'forGood'; readonly person: StaffLeavingView }
 
 export function StaffPeople({ view, runner }: { view: StaffView; runner: Runner }) {
   const t = useTranslations('ownerSettings')
@@ -137,10 +137,25 @@ export function StaffPeople({ view, runner }: { view: StaffView; runner: Runner 
     })
   }
 
+  /** Gives somebody with no role anywhere a role here again. */
+  function giveRole(person: StaffLeavingView, ref: string) {
+    run(() => assignRoleAction({ venueId: view.venueId, staffMemberId: person.id, roleId: ref }), {
+      done: t('st_saved'),
+      words: (error) => deniedWords(error, person.name),
+    })
+  }
+
   function removeHere(person: StaffPersonView) {
     const previous = person.roleRef
+    // Undo gives back the role alone: what their own account had here has to be set up again
+    // (#1252). An owner's or admin's account loses nothing, and stays in the Telegram group.
+    const { name, accountKept } = person
     run(() => removeFromVenueAction({ venueId: view.venueId, staffMemberId: person.id }), {
-      done: t('st_saved'),
+      done:
+        person.accountId === null || accountKept
+          ? t('st_saved')
+          : t('sf_removed_here', { name, venue: view.venueName }),
+      ...(view.telegramGroup && !accountKept ? { note: t('sf_remove_telegram', { name }) } : {}),
       undo: () =>
         assignRoleAction({ venueId: view.venueId, staffMemberId: person.id, roleId: previous }),
       words: (error) => deniedWords(error, person.name),
@@ -274,7 +289,13 @@ export function StaffPeople({ view, runner }: { view: StaffView; runner: Runner 
                                       staffMemberId: person.id,
                                       userId: null,
                                     }),
-                                  { done: t('st_saved') },
+                                  {
+                                    // Only an account whose access ended: an owner's stays.
+                                    done: (answer) =>
+                                      answer.ok && answer.details.signIn === 'ended'
+                                        ? t('sf_unlinked', { name: person.name })
+                                        : t('st_saved'),
+                                  },
                                 )
                               }
                             >
@@ -306,6 +327,46 @@ export function StaffPeople({ view, runner }: { view: StaffView; runner: Runner 
         </>
       )}
 
+      {view.withoutRole.length > 0 ? (
+        <section className="grid grid-cols-1 gap-2" aria-labelledby="staff-without-role">
+          <h4 id="staff-without-role" className="text-sm font-medium text-muted-foreground">
+            {t('sf_no_role_title')}
+          </h4>
+          <ul className="divide-y rounded-lg border bg-card" data-testid="staff-without-role">
+            {view.withoutRole.map((person) => (
+              <li key={person.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 p-3">
+                <p className="min-w-0 flex-1 basis-40 break-words font-medium">{person.name}</p>
+                <Select value="" onValueChange={(ref) => giveRole(person, ref)} disabled={pending}>
+                  <SelectTrigger
+                    className="w-44 max-w-full"
+                    aria-label={`${t('sf_role')}: ${person.name}`}
+                  >
+                    <SelectValue placeholder={t('sf_role')} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {view.roles.map((role) => (
+                      <SelectItem key={role.ref} value={role.ref}>
+                        {role.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className={WRAPS_FORM}
+                  disabled={pending}
+                  aria-label={`${t('sf_remove_all')}: ${person.name}`}
+                  onClick={() => setAsk({ kind: 'forGood', person })}
+                >
+                  {t('sf_remove_all')}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+
       <AddPersonDialog
         view={view}
         runner={runner}
@@ -333,8 +394,13 @@ export function StaffPeople({ view, runner }: { view: StaffView; runner: Runner 
               <DialogHeader>
                 <DialogTitle>{t('sf_remove_all')}</DialogTitle>
                 <DialogDescription>
-                  {t('sf_remove_all_body', { name: ask.person.name })}
+                  {t(removalWords(ask.person), { name: ask.person.name })}
                 </DialogDescription>
+                {ask.person.telegramGroup && !ask.person.accountKept ? (
+                  <p className="text-sm text-muted-foreground">
+                    {t('sf_remove_telegram', { name: ask.person.name })}
+                  </p>
+                ) : null}
               </DialogHeader>
               <DialogFooter>
                 <Button variant="outline" onClick={() => setAsk(null)}>
@@ -365,6 +431,12 @@ export function StaffPeople({ view, runner }: { view: StaffView; runner: Runner 
       </Dialog>
     </section>
   )
+}
+
+/** What removing somebody for good ends depends on the account they sign in with (#1252). */
+function removalWords(person: StaffLeavingView) {
+  if (person.accountId === null) return 'sf_remove_all_body'
+  return person.accountKept ? 'sf_remove_all_owner' : 'sf_remove_all_account'
 }
 
 function AddPersonDialog({
