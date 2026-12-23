@@ -49,6 +49,20 @@ _Avoid_: archived, removed
 The permanent erasure of an archived venue's own data, which makes it Deleted: 30 days after archiving, or at once when an owner deletes it permanently.
 _Avoid_: hard delete, wipe
 
+**Permission**:
+One thing a person may do or see, named on its own ("Change prices", "Take a refund"). Permissions stand in groups, and every group belongs to an area such as Menu or Reservations. A person without it does not see the button and is refused if they try.
+_Avoid_: right, access, capability (that is what a POS can do)
+_Interface_: "Permission" / „Право“.
+
+**Role**:
+A named set of permissions that the organisation gives to people, for one venue, several, or the whole organisation. A person may have several, and they add up. Restro starts every organisation with some, which it changes and adds to; only Owner is fixed.
+_Avoid_: profile, job title, group, access level
+_Interface_: "Role" / „Роля“.
+
+**Shared tablet**:
+A tablet that belongs to a venue and to nobody in it, paired with a one-time code. Whoever does something that needs a name enters their PIN on it (D153).
+_Avoid_: bar tablet account, kiosk, terminal
+
 ## POS and sync
 
 **POS**:
@@ -477,6 +491,6 @@ One phone's anonymous visit to a venue's guest page, with or without a table cod
 _Avoid_: user, account, login
 
 **DJ**:
-Whoever runs a venue's request queue. Not a role Restro ships: a venue makes a role holding the song-queue permission and nothing else, so a DJ account cannot read a bill.
+Whoever runs a venue's request queue. Not a role Restro ships: an organisation makes a role holding the song-queue permission and nothing else, so a DJ account cannot read a bill.
 _Avoid_: deejay, host, operator
 _Interface_: "DJ" / „диджей“.
