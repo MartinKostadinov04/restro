@@ -112,6 +112,8 @@ export function usePrepaymentAmount({
             return t('pp_above', { held: money(details.heldMinor, currency) })
           }
           if (error === 'prepayment_settled') return t('pp_settled')
+          if (error === 'prepayment_unknown') return t('pp_unknown')
+          if (error === 'prepayment_not_charged') return t('pp_not_charged')
           if (error === 'prepayment_answered') return t('pp_answered')
           return null
         },
@@ -167,6 +169,8 @@ function usePendingRefusal() {
         if (error === 'prepayment_held') return t('pp_already_held')
         if (error === 'prepayment_busy') return t('pp_busy')
         if (error === 'prepayment_settled') return t('pp_settled')
+        if (error === 'prepayment_unknown') return t('pp_unknown')
+        if (error === 'prepayment_not_charged') return t('pp_not_charged')
         if (error === 'prepayment_not_asked') return t('pp_not_asked')
         if (error === 'prepayment_not_overdue') return t('pp_unres_early')
         if (error === 'prepayment_amount_changed' && typeof details?.amountMinor === 'number') {
@@ -256,6 +260,9 @@ const STATE_WORDS = {
   lapsed: 'pp_lapsed',
   cash: 'pp_cash',
   unresolved: 'pp_unresolved',
+  // Restro lost access to the venue's payment account (D213).
+  not_charged: 'pp_not_charged',
+  outcome_unknown: 'pp_outcome_unknown',
 } as const
 
 /** A plain shape check of a typed address: the server's own check decides. */

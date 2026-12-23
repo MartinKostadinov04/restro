@@ -497,7 +497,9 @@ describe('in Bulgarian', () => {
           ? bg.share.billChanged
           : scenario.end === 'refunded'
             ? bg.share.refunded
-            : said[scenario.screen]
+            : scenario.end === 'not_charged'
+              ? bg.ended.no_receipt
+              : said[scenario.screen]
       expect(text, `${scenario.name}: ${want}`).toContain(want)
       // The share's own words are Bulgarian throughout: no English screen slipped in.
       expect(text, scenario.name).not.toContain('Paying together')

@@ -122,6 +122,14 @@ describe('GET /api/booking/link/<token>', () => {
     expect(await response.json()).toEqual({ ...WIRE_BOOKING, prepayment })
   })
 
+  it('carries how a prepayment ended when Restro lost access to the account (D213)', async () => {
+    for (const prepaymentEnded of ['not_charged', 'checking']) {
+      core.readGuestBooking.mockResolvedValue({ ...CORE_BOOKING, prepaymentEnded })
+      const response = await handleGuestLinkRead(read(), TOKEN, deps())
+      expect(await response.json()).toEqual({ ...WIRE_BOOKING, prepaymentEnded })
+    }
+  })
+
   it('gives an unknown, a malformed and an expired token the same 404', async () => {
     core.readGuestBooking.mockResolvedValue(null)
     const bodies: unknown[] = []
@@ -345,6 +353,18 @@ describe('POST /api/booking/link/<token>/pay (#583)', () => {
     const settled = await handleGuestLinkPay(post(FORM), TOKEN, deps())
     expect(settled.status).toBe(409)
     expect((await settled.json()).ok).toBe(false)
+  })
+
+  it('answers a prepayment nobody knows the outcome of with a 409 and no staff word (D213)', async () => {
+    core.payGuestBooking.mockResolvedValueOnce({
+      status: 'refused',
+      actionId: ACTION,
+      code: 'prepayment_unknown',
+      details: {},
+    })
+    const response = await handleGuestLinkPay(post(FORM), TOKEN, deps())
+    expect(response.status).toBe(409)
+    expect(await response.json()).toEqual({ ok: false, refusal: 'unavailable' })
   })
 
   it('refuses a body of the wrong shape before asking the database, and logs no token', async () => {

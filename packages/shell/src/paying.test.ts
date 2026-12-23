@@ -620,7 +620,25 @@ describe("the payment's screens (#110, D127)", () => {
   it('stops polling a payment at its end, and not before', () => {
     const finals = PAYMENT_STATES.filter((state) => paymentIsFinal(payment({ state })))
     // Unconfirmed is read on: a manager's answer moves it to captured or released (D127 3.5).
-    expect(finals).toEqual(['captured', 'released', 'stranded', 'capture_failed'])
+    expect(finals).toEqual([
+      'captured',
+      'released',
+      'stranded',
+      'capture_failed',
+      'not_charged',
+      'outcome_unknown',
+    ])
+  })
+
+  it('ends without "Pay again" where Restro lost access and nothing was charged, and is being checked where nobody knows (D213)', () => {
+    for (const mode of ['bill', 'pay_first'] as const) {
+      for (const reason of [null, 'busy', 'access_lost']) {
+        const screenOf = (state: 'not_charged' | 'outcome_unknown') =>
+          payScreen(payment({ state, reason, mode }))
+        expect(screenOf('not_charged')).toEqual({ kind: 'ended', end: 'no_receipt', again: false })
+        expect(screenOf('outcome_unknown')).toEqual({ kind: 'checking' })
+      }
+    }
   })
 })
 

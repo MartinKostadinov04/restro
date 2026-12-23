@@ -472,7 +472,10 @@ export type PayScreen =
   | { readonly kind: 'waiting' }
   /** "Paid", the payment number, the lines. */
   | { readonly kind: 'paid' }
-  /** "The venue is checking the payment": unconfirmed, stranded, capture failed. */
+  /**
+   * "The venue is checking the payment": unconfirmed, stranded, capture failed, or no answer whether
+   * the card was charged before Restro lost access to the venue's account (D213).
+   */
   | { readonly kind: 'checking' }
   /** Ended with nothing charged; `again` offers "Pay again". `cancelled` is the guest's own. */
   | { readonly kind: 'ended'; readonly end: PayEnd; readonly again: boolean }
@@ -525,7 +528,12 @@ export function payScreen(payment: PaymentView): PayScreen {
       return payment.taken ? { kind: 'paid' } : { kind: 'checking' }
     case 'stranded':
     case 'capture_failed':
+    case 'outcome_unknown':
       return { kind: 'checking' }
+    // Restro lost access to the venue's payment account before any money was taken (D213). Not "Pay
+    // again": the bill's items are not back on the guests' table yet.
+    case 'not_charged':
+      return { kind: 'ended', end: 'no_receipt', again: false }
     case 'released': {
       // A pay-first sent order that reached the till and was ended "No receipt" is ordered and unpaid:
       // its own words, never "The payment wasn't completed" (Martin 10-29).
@@ -547,7 +555,9 @@ export function paymentIsFinal(payment: PaymentView): boolean {
     payment.state === 'captured' ||
     payment.state === 'released' ||
     payment.state === 'stranded' ||
-    payment.state === 'capture_failed'
+    payment.state === 'capture_failed' ||
+    payment.state === 'not_charged' ||
+    payment.state === 'outcome_unknown'
   )
 }
 

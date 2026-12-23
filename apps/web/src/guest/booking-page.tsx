@@ -168,12 +168,26 @@ function keepPrepayment(
   }
 }
 
-/** A prepayment state after which the page asks no more (the card was never held, or it is done). */
-function settled(state: BookingPrepaymentState, confirmed: boolean): boolean {
-  if (state === 'taken' || state === 'released' || state === 'not_taken') return true
-  // A held prepayment waits for the club's answer: a request asks no more, a confirmed booking
-  // asks until it is taken.
-  return state === 'held' && !confirmed
+/**
+ * A prepayment state after which the page asks no more (the card was never held, or it is done).
+ * Exported for its tests.
+ */
+export function settled(state: BookingPrepaymentState, confirmed: boolean): boolean {
+  switch (state) {
+    case 'taken':
+    case 'released':
+    case 'not_taken':
+    case 'not_charged':
+    case 'checking':
+      return true
+    // A held prepayment waits for the club's answer: a request asks no more, a confirmed booking
+    // asks until it is taken.
+    case 'held':
+      return !confirmed
+    case 'preparing':
+    case 'form':
+      return false
+  }
 }
 
 /** The host's side of the form: the night it asked about, the request and its answer. */
@@ -394,9 +408,9 @@ function useBookingBinding(
 /**
  * The host's side of a guest's own link (#579): the booking as the server says it, read from the
  * one narrow endpoint keyed by the token in its path, and its Cancel. Undefined without a token.
- * The page shows the booking cancelled only from the server's answer (D72).
+ * The page shows the booking cancelled only from the server's answer (D72). Exported for its tests.
  */
-function useGuestLinkBinding(
+export function useGuestLinkBinding(
   loaded: LoadedBooking | null,
   token: string | undefined,
   /** The pay step kept a payment handle in the tab: the booking binding follows it now (#583). */

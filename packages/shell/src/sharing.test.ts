@@ -280,6 +280,30 @@ describe('the screens', () => {
     expect(shareScreen(shareView({ mine: gaveBack })).kind).toBe('open')
   })
 
+  it('tells each guest the ending of their own card once Restro lost access (D213)', () => {
+    const endings = ['not_charged', 'outcome_unknown'] as const
+    const never = { kind: 'ended', end: 'not_charged', again: false }
+    for (const state of [...endings, 'captured', 'released'] as const) {
+      const on = (hold: 'not_charged' | 'outcome_unknown') =>
+        shareScreen(shareView({ state, mine: shareHold({ state: hold, form: null }) }))
+      expect(on('not_charged'), state).toEqual(never)
+      // "Nothing was charged" must never reach the guest whose own card may have been.
+      expect(on('outcome_unknown'), state).toEqual({ kind: 'checking' })
+    }
+    // A phone with no part of its own, or with a part it took back, follows the whole payment.
+    const back = shareHold({ state: 'released', reason: 'withdrawn', form: null })
+    for (const mine of [null, back]) {
+      expect(shareScreen(shareView({ state: 'not_charged', mine }))).toEqual(never)
+      expect(shareScreen(shareView({ state: 'outcome_unknown', mine }))).toEqual({
+        kind: 'checking',
+      })
+    }
+    for (const locale of ['en_US', 'bg_BG'] as const) {
+      const paying = stringsFor(locale).services.paying
+      expect(shareEndText(paying, 'not_charged')).toBe(paying.ended.no_receipt)
+    }
+  })
+
   it('says why the share ended where it knows, and nothing was charged for the others', () => {
     expect(shareEndText(words, 'bill_changed')).toBe('The bill changed. Nothing was charged.')
     // The time ran out has its own words (#1186), in both languages.

@@ -100,6 +100,13 @@ export function GuestLinkBody({
           {refusal}
         </p>
       )}
+      {booking.prepaymentEnded === undefined ? null : (
+        <p className="bk-link-note" data-part="booking.prepayment">
+          {booking.prepaymentEnded === 'checking'
+            ? stringsFor(locale).booking.prepayment.checking
+            : stringsFor(locale).booking.prepayment.notCharged}
+        </p>
+      )}
       {booking.prepayment === null ? null : (
         <section
           className="bk-prepayment"

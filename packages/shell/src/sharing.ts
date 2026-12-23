@@ -258,7 +258,10 @@ export type ShareScreen =
   | { readonly kind: 'paid' }
   /** The table paid, on a phone that took no part of its own. */
   | { readonly kind: 'settled' }
-  /** "The venue is checking the payment": a capture that did not go through. */
+  /**
+   * "The venue is checking the payment": a capture that did not go through, or nobody knows whether
+   * the card was charged (D213).
+   */
   | { readonly kind: 'checking' }
   /**
    * Ended before the bill was paid: with nothing charged, or (`refunded`) with each card taken
@@ -290,6 +293,12 @@ const SHARE_SHORT = 'share_short'
 export function shareShortOfCard(share: Pick<ShareView, 'state' | 'reason'>): boolean {
   return shareGathering(share) && share.reason === SHARE_SHORT
 }
+
+/**
+ * The card was never charged and Restro lost access to the venue's account (D213). No "Start
+ * again": the bill's items are not back on the guests' table yet.
+ */
+const NOT_CHARGED: ShareScreen = { kind: 'ended', end: 'not_charged', again: false }
 
 function endedScreen(reason: string | null): ShareScreen {
   const known = reason === null ? undefined : ENDS[reason]
@@ -324,7 +333,10 @@ function shareOnly(share: ShareView): ShareScreen {
     case 'unconfirmed':
     case 'stranded':
     case 'capture_failed':
+    case 'outcome_unknown':
       return { kind: 'checking' }
+    case 'not_charged':
+      return NOT_CHARGED
     case 'released':
       return endedScreen(share.reason)
   }
@@ -357,6 +369,12 @@ export function shareScreen(share: ShareView): ShareScreen {
       return share.reason === SHARE_REFUNDED ? endedScreen(share.reason) : { kind: 'paid' }
     case 'capture_failed':
       return { kind: 'checking' }
+    // This guest's own card, whatever the others' cards and the whole payment ended as (D213): "Nothing was
+    // charged" must never reach a guest whose own card may have been.
+    case 'outcome_unknown':
+      return { kind: 'checking' }
+    case 'not_charged':
+      return NOT_CHARGED
     case 'released':
       // Nothing of this phone's card is held any more: the share itself says what is true now.
       return shareOnly(share)
@@ -378,6 +396,8 @@ export function shareEndText(words: PayingStrings, end: ShareEnd): string {
   if (end === 'bill_changed') return words.share.billChanged
   if (end === 'expired') return words.share.expired
   if (end === 'refunded') return words.share.refunded
+  // One line for a bill and for a group payment (D213).
+  if (end === 'not_charged') return words.ended.no_receipt
   return words.share.nothingCharged
 }
 
