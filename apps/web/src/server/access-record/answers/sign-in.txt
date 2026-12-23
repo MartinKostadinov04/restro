@@ -8,43 +8,33 @@
 
 
 ## GET /api/auth/account-info
-everybody | 400
+everybody | 404
 
 ## GET /api/auth/callback/:id
-everybody | 302
+everybody | 404
 
 ## GET /api/auth/delete-user/callback
 everybody | 404
 
 ## GET /api/auth/error
-everybody | ok
+everybody | 404
 
 ## GET /api/auth/get-session
-own sign-in | owner, admin, member, venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left, Restro's team as member, another organisation | ok
-own sign-in | Restro's team | ok, but no session.activeOrganizationId
+own sign-in | owner, admin, member, venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left, Restro's team, Restro's team as member, another organisation | ok
+own sign-in | Restro's team before entering | ok, but no session.activeOrganizationId
 own sign-in | nobody | nothing
 tablet, nobody named | marked, paired | ok
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | ok
 every module off | owner | ok
 
 ## GET /api/auth/list-accounts
-own sign-in | owner, admin, member, venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left, Restro's team, Restro's team as member, another organisation | ok
-own sign-in | nobody | 401
-tablet, nobody named | marked, paired | ok
-tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | ok
-every module off | owner | ok
+everybody | 404
 
 ## GET /api/auth/list-sessions
-own sign-in | owner, admin, member, venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left, Restro's team as member, another organisation | ok
-own sign-in | Restro's team | ok, but no [].activeOrganizationId
-own sign-in | nobody | 401
-signed in earlier | owner, admin, venue owner, manager | 403
-tablet, nobody named | marked, paired | ok
-tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | ok
-every module off | owner | ok
+everybody | 404
 
 ## GET /api/auth/ok
-everybody | ok
+everybody | 404
 
 ## GET /api/auth/organization/get-active-member
 everybody | 404
@@ -74,19 +64,19 @@ everybody | 404
 everybody | 404
 
 ## GET /api/auth/reset-password/:token
-everybody | 400
+everybody | 404
 
 ## GET /api/auth/verify-email
-everybody | 400
+everybody | 404
 
 ## POST /api/auth/callback/:id
-everybody | 302
+everybody | 404
 
 ## POST /api/auth/change-email
 everybody | 404
 
 ## POST /api/auth/change-password
-everybody | 400
+everybody | 404
 
 ## POST /api/auth/delete-user
 everybody | 404
@@ -95,7 +85,7 @@ everybody | 404
 everybody | 400
 
 ## POST /api/auth/get-access-token
-everybody | 400
+everybody | 404
 
 ## POST /api/auth/get-session
 everybody | 405
@@ -143,33 +133,25 @@ everybody | 404
 everybody | 404
 
 ## POST /api/auth/refresh-token
-everybody | 400
+everybody | 404
 
 ## POST /api/auth/request-password-reset
-everybody | 400
+everybody | 404
 
 ## POST /api/auth/reset-password
-everybody | 400
+everybody | 404
 
 ## POST /api/auth/revoke-other-sessions
-own sign-in | owner, admin, member, venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left, Restro's team, Restro's team as member, another organisation | ok
-own sign-in | nobody | 401
-tablet, nobody named | marked, paired | ok
-tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | ok
-every module off | owner | ok
+everybody | 404
 
 ## POST /api/auth/revoke-session
-everybody | 400
+everybody | 404
 
 ## POST /api/auth/revoke-sessions
-own sign-in | owner, admin, member, venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left, Restro's team, Restro's team as member, another organisation | ok
-own sign-in | nobody | 401
-tablet, nobody named | marked, paired | ok
-tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | ok
-every module off | owner | ok
+everybody | 404
 
 ## POST /api/auth/send-verification-email
-everybody | 400
+everybody | 404
 
 ## POST /api/auth/sign-in/email
 everybody | 400
@@ -187,14 +169,10 @@ everybody | 404
 everybody | 404
 
 ## POST /api/auth/update-session
-own sign-in | owner, admin, member, venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left, Restro's team, Restro's team as member, another organisation | 400
-own sign-in | nobody | 401
-tablet, nobody named | marked, paired | 400
-tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | 400
-every module off | owner | 400
+everybody | 404
 
 ## POST /api/auth/update-user
 everybody | 404
 
 ## POST /api/auth/verify-password
-everybody | 400
+everybody | 404

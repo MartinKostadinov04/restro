@@ -48,6 +48,8 @@ export interface Person {
   readonly pin: string
   /** Their account; empty for nobody signed in. */
   readonly userId: string
+  /** The organisation their pages were drawn in, which a form sends back (`drawn-organization.ts`). */
+  readonly drawnIn: string
 }
 
 export interface RecordWorld {
@@ -235,8 +237,10 @@ export async function seedRecordWorld(app: DbPool, owner: pg.Pool): Promise<Reco
     signedIn: { readonly cookie: string; readonly userId: string },
     pin = NO_PIN,
     world = org,
+    drawnIn = world.tenantId,
   ) => {
-    people.push({ name, way, cookie: signedIn.cookie, userId: signedIn.userId, pin, world })
+    const { cookie, userId } = signedIn
+    people.push({ name, way, cookie, userId, pin, world, drawnIn })
   }
   /** Somebody on the tablet: the owner's account signed it in, their PIN says who they are. */
   const onTablet = async (name: string, person: { id: string; pin: string }) => {
@@ -293,21 +297,29 @@ export async function seedRecordWorld(app: DbPool, owner: pg.Pool): Promise<Reco
   add('left', 'own sign-in', await signIn(gone.userId, org.tenantId))
   await onTablet('left', gone)
 
-  // Restro's team: with no membership of the organisation, and as a member of it.
-  for (const member of [false, true]) {
+  // Restro's team: in the organisation, which is the one its session names; there with a membership
+  // of its own too; and signed in but in none yet.
+  for (const [name, entered, member] of [
+    ["Restro's team", true, false],
+    ["Restro's team as member", true, true],
+    ["Restro's team before entering", false, false],
+  ] as const) {
     const userId = await account()
     await owner.query(
       `insert into restro.operators (user_id, granted_by) values ($1, 'access record')`,
       [userId],
     )
     if (member) await membership(userId)
-    add(
-      member ? "Restro's team as member" : "Restro's team",
-      'own sign-in',
-      await signIn(userId, member ? org.tenantId : null),
-    )
+    add(name, 'own sign-in', await signIn(userId, entered ? org.tenantId : null))
   }
-  add('another organisation', 'own sign-in', await signIn(quiet.ownerId, quiet.tenantId))
+  add(
+    'another organisation',
+    'own sign-in',
+    await signIn(quiet.ownerId, quiet.tenantId),
+    NO_PIN,
+    org,
+    quiet.tenantId,
+  )
   add('nobody', 'own sign-in', { cookie: '', userId: '' })
 
   // One role for each permission of today, with that permission alone.

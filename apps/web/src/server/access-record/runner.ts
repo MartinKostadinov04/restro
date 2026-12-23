@@ -44,6 +44,9 @@ async function ask(
   person: RecordWorld['people'][number],
 ): Promise<Outcome> {
   browser.cookie = person.cookie
+  // Who is asking is the cookie's to say. The attack tests' calls read only the organisation the
+  // form was drawn in from here.
+  asked.person = { userId: person.userId, tenantId: person.drawnIn, role: '', sessionId: '' }
   openPrepayments(question.takesPrepayments === true)
   // Wrong PINs are counted for each organisation: one person's never close the door for the next.
   Reflect.deleteProperty(globalThis, '__restroPinGuard')
@@ -74,7 +77,7 @@ export function recordOf(...areas: readonly Area[]): void {
       await waitPastMidnight()
       owner = keepOutside(openOwnerPool())
       world = await seedRecordWorld(getPool(), owner)
-      asked.person = null
+      browser.asking = true
       one = new OneTransaction(process.env.DATABASE_URL ?? '')
       await one.open()
     }, 180_000)

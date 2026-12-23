@@ -9,8 +9,11 @@ import { generateKeyPairSync } from 'node:crypto'
 
 import { vi } from 'vitest'
 
-/** The browser that asks, and whether the environment takes prepayments for this question. */
-const browser = vi.hoisted(() => ({ cookie: '', takesPrepayments: false }))
+/**
+ * The browser that asks (`asking` is false while the world is still being written), and whether the
+ * environment takes prepayments for this question.
+ */
+const browser = vi.hoisted(() => ({ asking: false, cookie: '', takesPrepayments: false }))
 
 vi.mock('next/headers', () => ({
   headers: async () => new Headers({ cookie: browser.cookie }),
@@ -26,8 +29,8 @@ vi.mock('next/headers', () => ({
 }))
 vi.mock('@/server/session', async (original) => {
   const real = await original<typeof import('../session')>()
-  const { asked, sessionModule } = await import('../security/attack-session')
-  const now = () => (asked.person === null ? real : sessionModule)
+  const { sessionModule } = await import('../security/attack-session')
+  const now = () => (browser.asking ? real : sessionModule)
   return {
     ...real,
     getAccess: () => now().getAccess(),

@@ -8,10 +8,10 @@
 
 
 ## addDeviceAction
-own sign-in | owner | ok
-own sign-in | admin, member, venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, Restro's team as member | owner_only
+own sign-in | owner, Restro's team, Restro's team as member | ok
+own sign-in | admin, member, venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere | owner_only
 own sign-in | left, nobody | sent to /login
-own sign-in | Restro's team | sent to /no-organization
+own sign-in | Restro's team before entering | sent to /organizations
 own sign-in | another organisation | venue_missing
 signed in earlier | owner | sign_in_again
 tablet, nobody named | marked | pin_required
@@ -21,10 +21,10 @@ paired tablet with a PIN | reservations.manage only | owner_only
 every module off | owner | ok
 
 ## addPersonAction
-own sign-in | owner, admin, venue owner, Restro's team as member | ok
+own sign-in | owner, admin, venue owner, Restro's team, Restro's team as member | ok
 own sign-in | member, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere | permission_denied
 own sign-in | left, nobody | sent to /login
-own sign-in | Restro's team | sent to /no-organization
+own sign-in | Restro's team before entering | sent to /organizations
 own sign-in | another organisation | venue_missing
 one old permission | settings.roles | permission_not_held
 signed in earlier | owner, admin, venue owner, manager | sign_in_again
@@ -33,10 +33,10 @@ tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations
 every module off | owner | ok
 
 ## archiveRoleAction
-own sign-in | owner, admin, venue owner, Restro's team as member | role_in_use
+own sign-in | owner, admin, venue owner, Restro's team, Restro's team as member | role_in_use
 own sign-in | member, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere | permission_denied
 own sign-in | left, nobody | sent to /login
-own sign-in | Restro's team | sent to /no-organization
+own sign-in | Restro's team before entering | sent to /organizations
 own sign-in | another organisation | venue_missing
 one old permission | settings.roles | role_in_use
 signed in earlier | owner, admin, venue owner, manager | sign_in_again
@@ -45,10 +45,10 @@ tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations
 every module off | owner | role_in_use
 
 ## assignRoleAction
-own sign-in | owner, admin, venue owner, Restro's team as member | ok
+own sign-in | owner, admin, venue owner, Restro's team, Restro's team as member | ok
 own sign-in | member, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere | permission_denied
 own sign-in | left, nobody | sent to /login
-own sign-in | Restro's team | sent to /no-organization
+own sign-in | Restro's team before entering | sent to /organizations
 own sign-in | another organisation | venue_missing
 one old permission | settings.roles | permission_not_held
 signed in earlier | owner, admin, venue owner, manager | sign_in_again
@@ -57,10 +57,10 @@ tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations
 every module off | owner | ok
 
 ## cancelDeviceCodeAction
-own sign-in | owner | device_missing
-own sign-in | admin, member, venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, Restro's team as member | owner_only
+own sign-in | owner, Restro's team, Restro's team as member | device_missing
+own sign-in | admin, member, venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere | owner_only
 own sign-in | left, nobody | sent to /login
-own sign-in | Restro's team | sent to /no-organization
+own sign-in | Restro's team before entering | sent to /organizations
 own sign-in | another organisation | venue_missing
 signed in earlier | owner | sign_in_again
 tablet, nobody named | marked | pin_required
@@ -70,10 +70,10 @@ paired tablet with a PIN | reservations.manage only | owner_only
 every module off | owner | device_missing
 
 ## copyRoleAction
-own sign-in | owner, admin, venue owner, Restro's team as member | ok
+own sign-in | owner, admin, venue owner, Restro's team, Restro's team as member | ok
 own sign-in | member, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere | permission_denied
 own sign-in | left, nobody | sent to /login
-own sign-in | Restro's team | sent to /no-organization
+own sign-in | Restro's team before entering | sent to /organizations
 own sign-in | another organisation | venue_missing
 one old permission | settings.roles | permission_not_held
 signed in earlier | owner, admin, venue owner, manager | sign_in_again
@@ -82,10 +82,10 @@ tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations
 every module off | owner | ok
 
 ## linkAccountAction
-own sign-in | owner, admin, venue owner, Restro's team as member | ok
+own sign-in | owner, admin, venue owner, Restro's team, Restro's team as member | ok
 own sign-in | member, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere | permission_denied
 own sign-in | left, nobody | sent to /login
-own sign-in | Restro's team | sent to /no-organization
+own sign-in | Restro's team before entering | sent to /organizations
 own sign-in | another organisation | venue_missing
 signed in earlier | owner, admin, venue owner, manager | sign_in_again
 tablet, nobody named | marked, paired | pin_required
@@ -97,8 +97,8 @@ own sign-in | owner, admin, venue owner, manager, staff and log | staff_account_
 own sign-in | member, DJ, reservations only, reservations.manage only, empty role, manager elsewhere | permission_denied
 own sign-in | staff | ok
 own sign-in | left, nobody | sent to /login
-own sign-in | Restro's team | sent to /no-organization
-own sign-in | Restro's team as member | own_session_required
+own sign-in | Restro's team, Restro's team as member | own_session_required
+own sign-in | Restro's team before entering | sent to /organizations
 own sign-in | another organisation | venue_missing
 one old permission | night.view | ok
 signed in earlier | owner, admin, venue owner, manager | sign_in_again
@@ -107,10 +107,10 @@ tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations
 every module off | owner | staff_account_required
 
 ## newPinAction
-own sign-in | owner, admin, venue owner, Restro's team as member | ok
+own sign-in | owner, admin, venue owner, Restro's team, Restro's team as member | ok
 own sign-in | member, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere | permission_denied
 own sign-in | left, nobody | sent to /login
-own sign-in | Restro's team | sent to /no-organization
+own sign-in | Restro's team before entering | sent to /organizations
 own sign-in | another organisation | venue_missing
 signed in earlier | owner, admin, venue owner, manager | sign_in_again
 tablet, nobody named | marked, paired | pin_required
@@ -118,10 +118,10 @@ tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations
 every module off | owner | ok
 
 ## removeForGoodAction
-own sign-in | owner, admin, venue owner, Restro's team as member | ok
+own sign-in | owner, admin, venue owner, Restro's team, Restro's team as member | ok
 own sign-in | member, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere | permission_denied
 own sign-in | left, nobody | sent to /login
-own sign-in | Restro's team | sent to /no-organization
+own sign-in | Restro's team before entering | sent to /organizations
 own sign-in | another organisation | venue_missing
 signed in earlier | owner, admin, venue owner, manager | sign_in_again
 tablet, nobody named | marked, paired | pin_required
@@ -129,10 +129,10 @@ tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations
 every module off | owner | ok
 
 ## removeFromVenueAction
-own sign-in | owner, admin, venue owner, Restro's team as member | ok
+own sign-in | owner, admin, venue owner, Restro's team, Restro's team as member | ok
 own sign-in | member, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere | permission_denied
 own sign-in | left, nobody | sent to /login
-own sign-in | Restro's team | sent to /no-organization
+own sign-in | Restro's team before entering | sent to /organizations
 own sign-in | another organisation | venue_missing
 signed in earlier | owner, admin, venue owner, manager | sign_in_again
 tablet, nobody named | marked, paired | pin_required
@@ -140,10 +140,10 @@ tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations
 every module off | owner | ok
 
 ## renamePersonAction
-own sign-in | owner, admin, venue owner, Restro's team as member | ok
+own sign-in | owner, admin, venue owner, Restro's team, Restro's team as member | ok
 own sign-in | member, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere | permission_denied
 own sign-in | left, nobody | sent to /login
-own sign-in | Restro's team | sent to /no-organization
+own sign-in | Restro's team before entering | sent to /organizations
 own sign-in | another organisation | venue_missing
 signed in earlier | owner, admin, venue owner, manager | sign_in_again
 tablet, nobody named | marked, paired | pin_required
@@ -151,10 +151,10 @@ tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations
 every module off | owner | ok
 
 ## resetRoleAction
-own sign-in | owner, admin, venue owner, Restro's team as member | ok
+own sign-in | owner, admin, venue owner, Restro's team, Restro's team as member | ok
 own sign-in | member, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere | permission_denied
 own sign-in | left, nobody | sent to /login
-own sign-in | Restro's team | sent to /no-organization
+own sign-in | Restro's team before entering | sent to /organizations
 own sign-in | another organisation | venue_missing
 one old permission | settings.roles | ok
 signed in earlier | owner, admin, venue owner, manager | sign_in_again
@@ -163,10 +163,10 @@ tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations
 every module off | owner | ok
 
 ## revealPinAction
-own sign-in | owner, admin, venue owner, Restro's team as member | ok
+own sign-in | owner, admin, venue owner, Restro's team, Restro's team as member | ok
 own sign-in | member, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere | pin_unavailable
 own sign-in | left, nobody | sent to /login
-own sign-in | Restro's team | sent to /no-organization
+own sign-in | Restro's team before entering | sent to /organizations
 own sign-in | another organisation | venue_missing
 signed in earlier | owner, admin, venue owner, manager | sign_in_again
 tablet, nobody named | marked, paired | pin_unavailable
@@ -174,10 +174,10 @@ tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations
 every module off | owner | ok
 
 ## revokeSharedDeviceAction
-own sign-in | owner, admin, venue owner, Restro's team as member | ok
+own sign-in | owner, admin, venue owner, Restro's team, Restro's team as member | ok
 own sign-in | member, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere | permission_denied
 own sign-in | left, nobody | sent to /login
-own sign-in | Restro's team | sent to /no-organization
+own sign-in | Restro's team before entering | sent to /organizations
 own sign-in | another organisation | venue_missing
 one old permission | settings.roles | ok
 signed in earlier | owner, admin, venue owner, manager | sign_in_again
@@ -186,10 +186,10 @@ tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations
 every module off | owner | ok
 
 ## setPinFallAction
-own sign-in | owner, admin, venue owner, manager, reservations only, Restro's team as member | ok
+own sign-in | owner, admin, venue owner, manager, reservations only, Restro's team, Restro's team as member | ok
 own sign-in | member, staff, staff and log, DJ, reservations.manage only, empty role, manager elsewhere | permission_denied
 own sign-in | left, nobody | sent to /login
-own sign-in | Restro's team | sent to /no-organization
+own sign-in | Restro's team before entering | sent to /organizations
 own sign-in | another organisation | venue_missing
 one old permission | settings.reservations | ok
 signed in earlier | owner, admin, venue owner, manager | sign_in_again
@@ -198,10 +198,10 @@ tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations
 every module off | owner | module_off
 
 ## updateRoleAction
-own sign-in | owner, admin, venue owner, Restro's team as member | ok
+own sign-in | owner, admin, venue owner, Restro's team, Restro's team as member | ok
 own sign-in | member, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere | permission_denied
 own sign-in | left, nobody | sent to /login
-own sign-in | Restro's team | sent to /no-organization
+own sign-in | Restro's team before entering | sent to /organizations
 own sign-in | another organisation | venue_missing
 one old permission | settings.roles | ok
 signed in earlier | owner, admin, venue owner, manager | sign_in_again

@@ -8,29 +8,29 @@
 
 
 ## saveDesignAction
-own sign-in | owner, admin | ok
-own sign-in | member, venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, Restro's team as member | forbidden
+own sign-in | owner, admin, Restro's team, Restro's team as member | ok
+own sign-in | member, venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere | forbidden
 own sign-in | left, nobody | sent to /login
-own sign-in | Restro's team | sent to /no-organization
+own sign-in | Restro's team before entering | sent to /organizations
 own sign-in | another organisation | not_found
 tablet, nobody named | marked, paired | forbidden
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | forbidden
 every module off | owner | ok
 
 ## saveStyleAction
-own sign-in | owner, admin, another organisation | ok
-own sign-in | member, venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, Restro's team as member | forbidden
+own sign-in | owner, admin, Restro's team, Restro's team as member, another organisation | ok
+own sign-in | member, venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere | forbidden
 own sign-in | left, nobody | sent to /login
-own sign-in | Restro's team | sent to /no-organization
+own sign-in | Restro's team before entering | sent to /organizations
 tablet, nobody named | marked, paired | forbidden
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | forbidden
 every module off | owner | ok
 
 ## setStyleStatusAction
-own sign-in | owner, admin | ok
-own sign-in | member, venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, Restro's team as member | forbidden
+own sign-in | owner, admin, Restro's team, Restro's team as member | ok
+own sign-in | member, venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere | forbidden
 own sign-in | left, nobody | sent to /login
-own sign-in | Restro's team | sent to /no-organization
+own sign-in | Restro's team before entering | sent to /organizations
 own sign-in | another organisation | not_found
 tablet, nobody named | marked, paired | forbidden
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | forbidden

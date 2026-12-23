@@ -241,7 +241,7 @@ waiting.reorder | from staff | reservations.tonight; no PIN on a tablet
 ## Done on an alert, pressed in Telegram
 own sign-in | owner, admin, venue owner, manager, staff, staff and log | ok
 own sign-in | member, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, Restro's team as member | permission_denied
-own sign-in | left, Restro's team, another organisation | actor_unknown
+own sign-in | left, Restro's team, Restro's team before entering, another organisation | actor_unknown
 own sign-in | nobody | no account
 one old permission | alerts.answer | ok
 tablet, nobody named | marked | ok
