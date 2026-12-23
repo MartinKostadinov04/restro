@@ -10,9 +10,11 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { GET as screenChanges } from '../../app/api/venues/[venueId]/changes/route'
 import { getPool } from './db'
+import { loadFloorPlan, loadReservationNight } from './reservations/load'
 import { asked, refusingFetch } from './security/attack-session'
 import { removeOrgs, type SeededOrg, seedOrg } from './security/tests/attack-world'
 import { loadAlertsView } from './settings/alerts-view'
+import { signedInActor } from './staff/acting'
 import { hasDatabase, openOwnerPool, useTestServerEnvironment } from './test-database'
 import { loadTonightView } from './tonight/load'
 import { getVenue } from './venues'
@@ -171,4 +173,86 @@ describe.skipIf(!hasDatabase)('a Tonight poll when nothing changed (as restro_ap
       telegram: { state: 'linked' },
     })
   }, 60_000)
+
+  // The page loads the venue first and makes the mark after it: what changed in between has to be
+  // in the read, or the mark already holds it and no later question brings it to the screen (#1301).
+  describe('a venue setting saved after the page loaded the venue', () => {
+    // Friday 15 January, 12:00 UTC: 14:00 in Sofia, 07:00 in New York.
+    const now = new Date('2027-01-15T12:00:00Z')
+    const hours = { opens: '10:00', lastOrders: '13:00', closes: '14:00' }
+    const everyDay = Object.fromEntries(
+      ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'].map((day) => [day, hours]),
+    )
+
+    /** The venue as the page holds it, stored with known values first. */
+    async function loadedVenue() {
+      const { id } = org.venues[0]
+      await owner.query(
+        `update restro.venues
+            set timezone = 'Europe/Sofia', service_day_ends_at = '07:00', currency = 'EUR',
+                settings = settings - 'ordering'
+          where id = $1`,
+        [id],
+      )
+      const venue = await getVenue(org.tenantId, id)
+      if (venue === null) throw new Error('no venue')
+      return venue
+    }
+
+    const save = (assignment: string, value: string) =>
+      owner.query(`update restro.venues set ${assignment} where id = $1`, [org.venues[0].id, value])
+
+    it('is in what Tonight draws', async () => {
+      const venue = await loadedVenue()
+      const drawn = async () => {
+        const read = await loadTonightView({
+          tenantId: org.tenantId,
+          venue,
+          userId: org.ownerId,
+          sessionId: `s-${org.ownerId}`,
+          now,
+        })
+        if (!read.ok) throw new Error(read.code)
+        return { currency: read.view.currency, phoneOrders: read.view.phoneOrders }
+      }
+      expect(await drawn()).toEqual({ currency: 'EUR', phoneOrders: null })
+
+      // Each save alone changes the answer, so each value is proved on its own.
+      await save(
+        `settings = jsonb_set(settings, '{ordering}', $2::jsonb)`,
+        JSON.stringify({ ...DEFAULT_ORDERING_SETTINGS, serviceHours: everyDay }),
+      )
+      expect(await drawn()).toEqual({ currency: 'EUR', phoneOrders: { state: 'none' } })
+      await save('timezone = $2', 'America/New_York')
+      expect(await drawn()).toEqual({
+        currency: 'EUR',
+        phoneOrders: { state: 'later', at: '10:00' },
+      })
+      await save('service_day_ends_at = $2::time', '08:00')
+      expect(await drawn()).toEqual({ currency: 'EUR', phoneOrders: { state: 'none' } })
+      await save('currency = $2', 'USD')
+      expect(await drawn()).toEqual({ currency: 'USD', phoneOrders: { state: 'none' } })
+    }, 60_000)
+
+    it('is in what the Reservations list and plan draw', async () => {
+      const venue = await loadedVenue()
+      const scope = {
+        tenantId: org.tenantId,
+        venue,
+        actor: await signedInActor({
+          tenantId: org.tenantId,
+          userId: org.ownerId,
+          sessionId: `s-${org.ownerId}`,
+        }),
+        now,
+      }
+      await save('timezone = $2', 'America/New_York')
+      await save('service_day_ends_at = $2::time', '08:00')
+      const saved = { timezone: 'America/New_York', dayEndsAt: '08:00', today: '2027-01-14' }
+      for (const read of [await loadReservationNight(scope, {}), await loadFloorPlan(scope, {})]) {
+        if (!read.ok) throw new Error(read.code)
+        expect(read.frame).toMatchObject(saved)
+      }
+    }, 60_000)
+  })
 })
