@@ -58,6 +58,8 @@ Each layer takes the most widely used tool that has a free or usage-priced tier,
 
 Already in the admin, and kept: Sonner (the one Toaster), vaul (drawers), clsx and class-variance-authority (class names), `@hello-pangea/dnd` (the composer's drag and keyboard reorder), tw-animate-css (shadcn's enter and exit classes). A guest template adds none of them (the designer guide's §9.1: React and nothing else).
 
+Also in the admin: `read-excel-file` (D208), which reads an Excel list in the person's browser. Only `apps/web/src/fill/excel.ts` imports it, and it loads only when such a file is chosen.
+
 Considered and not adopted, so nobody proposes them again (D109):
 
 | Library | Why not |

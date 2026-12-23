@@ -5,12 +5,13 @@
 // address by hand. Pure: no I/O, and nothing in it but our own ids (rule 3).
 
 /**
- * A venue's screens, each at its own path. The menu's (Studio, Table manager, with the Design page and
- * the printed sheet of table codes beside them), each module's (Tonight, Reservations and the DJ's
+ * A venue's screens, each at its own path. The menu's (Studio, Table manager, with the Design page,
+ * filling in from a file and the printed sheet of table codes beside them), each module's (Tonight, Reservations and the DJ's
  * song requests, and their Settings; D155, D156) and the venue's own Settings.
  */
 export const VENUE_SCREEN_PATHS = {
   studio: 'studio',
+  'studio-fill': 'studio/fill',
   design: 'design',
   tables: 'tables',
   'tables-print': 'tables/print',

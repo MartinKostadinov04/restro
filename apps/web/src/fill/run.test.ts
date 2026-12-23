@@ -1,0 +1,116 @@
+import { describe, expect, it, vi } from 'vitest'
+
+import type { FillRowResult } from '@/server/fill/save'
+
+import {
+  BATCH_BYTES,
+  nextBatch,
+  previewAll,
+  type SaveActions,
+  type SaveRun,
+  saveRun,
+  summaryOf,
+  undoRun,
+} from './run'
+
+type Row = { itemId: string }
+const rows = (count: number): Row[] =>
+  Array.from({ length: count }, (_, at) => ({ itemId: `nd_${at}` }))
+const savedOf = (batch: Row[]): FillRowResult[] =>
+  batch.map(({ itemId }) => ({ kind: 'saved', itemId, written: [] }) as unknown as FillRowResult)
+
+describe('the batches', () => {
+  it('hold so many rows and so many bytes, and always one row', () => {
+    expect(nextBatch(rows(60), 0, 25)).toHaveLength(25)
+    expect(nextBatch(rows(60), 50, 25)).toHaveLength(10)
+    const big = [1, 2, 3].map(() => ({ text: 'x'.repeat(BATCH_BYTES * 0.6) }))
+    expect(nextBatch(big, 0, 25)).toHaveLength(1)
+  })
+
+  it('preview every row, and nothing when one batch fails', async () => {
+    const send = vi.fn(async (batch: Row[]) => ({ ok: true as const, rows: batch }))
+    expect(await previewAll(rows(150), send)).toHaveLength(150)
+    expect(send).toHaveBeenCalledTimes(2)
+    send.mockRejectedValueOnce(new Error('gone'))
+    expect(await previewAll(rows(150), send)).toBeNull()
+  })
+})
+
+describe('Save', () => {
+  const start = (run: Row[]): SaveRun<Row> => ({ rows: run, runId: null, answers: [] })
+
+  it('goes on with the same run after an answer is lost', async () => {
+    let calls = 0
+    const actions: SaveActions<Row> = {
+      start: vi.fn(async () => ({ ok: true as const, runId: 'jb_1' })),
+      save: vi.fn(async (_runId, batch) => {
+        calls += 1
+        if (calls === 2) throw new Error('offline')
+        return { ok: true as const, rows: savedOf(batch) }
+      }),
+      finish: vi.fn(async () => ({ ok: true })),
+    }
+    const first = await saveRun(start(rows(60)), actions, () => undefined)
+    expect(first.end).toBe('stopped')
+    expect(first.run.answers).toHaveLength(25)
+    expect(actions.finish).not.toHaveBeenCalled()
+
+    const second = await saveRun(first.run, actions, () => undefined)
+    expect(second.end).toBe('finished')
+    expect(actions.start).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(actions.save).mock.calls.map((call) => call[1][0]?.itemId)).toEqual([
+      'nd_0',
+      'nd_25',
+      'nd_25',
+      'nd_50',
+    ])
+    expect(summaryOf(second.run).saved).toBe(60)
+    expect(actions.finish).toHaveBeenCalledWith('jb_1')
+  })
+
+  it('counts what the answers say, and stops at a closed run', async () => {
+    const answers: FillRowResult[] = [
+      { kind: 'saved', itemId: 'nd_0' } as unknown as FillRowResult,
+      { kind: 'unchanged', itemId: 'nd_1' },
+      { kind: 'left_out', itemId: 'nd_2', reason: 'changed_since' },
+      { kind: 'left_out', itemId: 'nd_3', reason: 'item_gone' },
+      { kind: 'left_out', itemId: 'nd_4', reason: 'refused' },
+      { kind: 'left_out', itemId: null, reason: 'run_closed' },
+    ]
+    expect(summaryOf({ rows: rows(6), runId: 'jb_1', answers })).toEqual({
+      saved: 1,
+      changed: ['nd_2'],
+      gone: ['nd_3'],
+      refused: ['nd_4'],
+      notReady: [],
+      closed: true,
+    })
+  })
+})
+
+describe('Undo', () => {
+  it('goes on from the last batch answered when pressed again', async () => {
+    const send = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true, restored: 25, left: [], next: 25 })
+      .mockRejectedValueOnce(new Error('offline'))
+    const stopped = await undoRun(undefined, send, () => undefined)
+    expect(stopped).toMatchObject({ status: 'failed', handled: 25, restored: 25 })
+
+    send.mockResolvedValueOnce({
+      ok: true,
+      restored: 4,
+      left: [{ itemId: 'nd_9', fieldKey: 'portion', reason: 'changed_since', name: 'Soup' }],
+      next: null,
+    })
+    const done = await undoRun(stopped, send, () => undefined)
+    expect(send.mock.calls.map((call) => call[0])).toEqual([0, 25, 25])
+    expect(done).toMatchObject({ status: 'done', restored: 29 })
+    expect([...done.left.values()]).toEqual(['Soup'])
+  })
+
+  it('says an upload was already undone', async () => {
+    const send = async () => ({ ok: false as const, error: 'already_undone' })
+    expect((await undoRun(undefined, send, () => undefined)).status).toBe('already')
+  })
+})

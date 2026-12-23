@@ -1,6 +1,45 @@
-// Which item each picture file shows (D208; spec "Step 2", Pictures). Runs in the browser.
+// The picture files of an upload (D208; spec "Step 2", Pictures): which files are pictures, which
+// are taken, and which item each shows. Runs in the browser.
+import type { UploadFailure } from '../composer/item-sheet-support'
+import { precheckImage } from '../composer/item-sheet-upload'
 import { latinLetters } from '../lib/slug'
 import { type FillCandidate, itemsNamed } from './match'
+import { FILL_LIMITS } from './rows'
+
+/** A file that is meant as a picture, whether or not Restro accepts it; the rest are lists. */
+export const isPicture = ({ name, type }: { name: string; type: string }): boolean =>
+  type.startsWith('image/') || /\.(jpe?g|png|webp|gif|heic|heif|avif|bmp|tiff?)$/i.test(name)
+
+type Picture = Pick<File, 'name' | 'type' | 'size' | 'lastModified'>
+
+export interface FillTakenPictures<T> {
+  readonly pictures: readonly T[]
+  /** The files that cannot be sent at all, with why. */
+  readonly refused: readonly { readonly name: string; readonly reason: UploadFailure }[]
+  /** Some were left because an upload holds 500 at most. */
+  readonly tooMany: boolean
+}
+
+/** Which of `added` join the pictures in hand: the very same file again is taken once. */
+export function takePictures<T extends Picture>(
+  held: readonly Picture[],
+  added: readonly T[],
+): FillTakenPictures<T> {
+  const idOf = ({ name, size, lastModified }: Picture) => JSON.stringify([name, size, lastModified])
+  const seen = new Set(held.map(idOf))
+  const pictures: T[] = []
+  const refused: { name: string; reason: UploadFailure }[] = []
+  let tooMany = false
+  for (const file of added) {
+    if (seen.has(idOf(file))) continue
+    seen.add(idOf(file))
+    const reason = precheckImage(file)
+    if (reason !== null) refused.push({ name: file.name, reason })
+    else if (held.length + pictures.length >= FILL_LIMITS.pictures) tooMany = true
+    else pictures.push(file)
+  }
+  return { pictures, refused, tooMany }
+}
 
 export interface FillPictureMatch {
   readonly itemId: string
@@ -14,7 +53,8 @@ export interface FillNamedPicture {
   readonly itemId: string | null
 }
 
-const sameFile = (name: string) => name.trim().normalize('NFC').toLowerCase()
+/** A file's name as two are compared: capital letters and the Unicode form ignored. */
+export const sameFile = (name: string) => name.trim().normalize('NFC').toLowerCase()
 
 /** The one item a file's name fits, the Bulgarian names also in Latin letters. */
 function byFileName(file: string, items: readonly FillCandidate[]): FillPictureMatch | null {

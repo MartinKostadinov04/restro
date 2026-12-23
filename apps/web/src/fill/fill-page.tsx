@@ -1,0 +1,740 @@
+'use client'
+
+// "Fill in from a file" (D208): the three steps, then Save, its result and Undo. The draft lives
+// here, in the browser; nothing is written before Save. The server is asked for the list, for the
+// preview of what the rows would do, and to write them, always in batches (`./run`). Pictures go
+// up while the person is choosing (`./use-pictures`), and Save waits for those of the ticked items
+// (`./wait`) before it opens the run.
+import { serviceDate } from '@restro/core'
+import { useTranslations } from 'next-intl'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { toast } from 'sonner'
+
+import { UnsavedBadge } from '@/components/admin/unsaved-badge'
+import { Button } from '@/components/ui/button'
+import type { UploadFailure } from '@/composer/item-sheet-support'
+import { useLeaveWarning } from '@/lib/use-leave-warning'
+import {
+  type FillRunView,
+  finishFillRunAction,
+  listFillRunsAction,
+  loadFillListAction,
+  previewFillAction,
+  saveFillRowsAction,
+  startFillRunAction,
+  undoFillRunAction,
+} from '@/server/fill/actions'
+import type { FillAnswer } from '@/server/fill/plan'
+import type { FillRowPreview } from '@/server/fill/service'
+
+import { ChooseStep, type FillCheck, type FillEntry, isListed } from './choose-step'
+import { fillColumnKeys } from './columns'
+import {
+  changesOf,
+  chooseColumn,
+  choosePicture,
+  chooseRow,
+  draftOf,
+  exampleOf,
+  type FillChosen,
+  type FillDraft,
+  type FillNames,
+  type FillSentRow,
+  filledRows,
+  isTicked,
+  pictureViews,
+  rowViews,
+  rowWaits,
+  sentRows,
+  unusableOf,
+  withTicks,
+} from './draft'
+import { EarlierUploads } from './earlier-uploads'
+import { Example } from './example'
+import { useFieldName } from './field-name'
+import { fillFileName } from './file'
+import { FilesStep, type FillFileError } from './files-step'
+import { MatchStep } from './match-step'
+import { PictureWait } from './picture-wait'
+import { isPicture, sameFile, takePictures } from './pictures'
+import { type FillRead, type FillTable, readFillList } from './read'
+import { Result } from './result'
+import { FILL_LIMITS, type FillCell, type FillList } from './rows'
+import { previewAll, type SaveRun, saveRun, summaryOf, type UndoState, undoRun } from './run'
+import { PAGE_DEPS, usePictures } from './use-pictures'
+import { type FillToSave, picturesNow, readyRows, waitForPictures } from './wait'
+import { writeFillCsv, writeFillJson } from './write'
+
+export interface FillPageProps {
+  readonly venueId: string
+  readonly menuId: string
+  readonly venueSlug: string
+  readonly timeZone: string
+  /** When the venue's day ends, for the date in a downloaded file's name. */
+  readonly serviceDayEndsAt: string
+  /** The POS by its name, for the texts that name it; '' for a venue without one. */
+  readonly source: string
+  /** The venue publishes by itself after a sync, and that is not paused. */
+  readonly publishesItself: boolean
+  readonly names: FillNames
+  readonly studioHref: string
+}
+
+type Step = 1 | 2 | 3
+
+/** The preview of a row that names an item of the menu. */
+type Answered = Exclude<FillRowPreview, { kind: 'left_out' }>
+
+/** A row as Save sends it: with the values the preview read, which the server writes over. */
+type SaveRow = FillSentRow & { readonly loaded: Answered['loaded'] }
+
+interface Saving {
+  readonly run: SaveRun<SaveRow>
+  readonly status: 'saving' | 'stopped' | 'done'
+}
+
+/** A Save that waits for pictures: the ticked rows, and the pictures it waits for. */
+interface Waiting {
+  readonly chosen: readonly FillToSave<SaveRow>[]
+  readonly keys: readonly number[]
+  readonly stuck: boolean
+}
+
+type Notes = Pick<ReturnType<typeof takePictures>, 'refused' | 'tooMany'>
+
+/** The table of an upload of pictures alone. */
+const NO_TABLE: FillTable = { headings: [], rows: [] }
+const NO_NOTES: Notes = { refused: [], tooMany: false }
+
+const NONE: Pick<
+  FillDraft,
+  'table' | 'columns' | 'candidates' | 'choices' | 'pictures' | 'pictureChoices'
+> = {
+  table: NO_TABLE,
+  columns: [],
+  candidates: [],
+  choices: new Map(),
+  pictures: [],
+  pictureChoices: new Map(),
+}
+
+export function FillPage(props: FillPageProps) {
+  const { venueId, menuId } = props
+  const scope = useMemo(() => ({ venueId, menuId }), [venueId, menuId])
+  const t = useTranslations('fill')
+  const tComposer = useTranslations('composer')
+  const tUpload = useTranslations('itemSheet.media.errors')
+  const fieldName = useFieldName()
+  const { queue, states, reset: dropUploads } = usePictures(venueId)
+
+  const [draft, setDraft] = useState<FillDraft | null>(null)
+  const [step, setStep] = useState<Step>(1)
+  const [reading, setReading] = useState(false)
+  const [fileError, setFileError] = useState<FillFileError | null>(null)
+  const [downloadFailed, setDownloadFailed] = useState(false)
+  const [saving, setSaving] = useState<Saving | null>(null)
+  const [runs, setRuns] = useState<readonly FillRunView[]>([])
+  const [undos, setUndos] = useState<ReadonlyMap<string, UndoState>>(new Map())
+  const [checked, setChecked] = useState<{
+    rows: readonly FillSentRow[]
+    answers: readonly FillRowPreview[] | null
+  } | null>(null)
+  const [attempt, setAttempt] = useState(0)
+  /** What "Try again" does after a check that failed. */
+  const again = useRef<(() => Promise<void>) | null>(null)
+  const [notes, setNotes] = useState<Notes>(NO_NOTES)
+  const [waiting, setWaiting] = useState<Waiting | null>(null)
+  /** The items a Save left out because their picture wasn't ready. */
+  const [heldBack, setHeldBack] = useState<readonly string[]>([])
+  const waitStop = useRef<AbortController | null>(null)
+  const sending = useRef(false)
+  const focusStep = useRef(false)
+
+  const saved = saving?.status === 'done'
+  useLeaveWarning(draft !== null && !saved)
+
+  // Leaving the page ends a Save that waits.
+  useEffect(() => () => waitStop.current?.abort(), [])
+
+  const { table, columns, candidates, choices, pictures: files, pictureChoices } = draft ?? NONE
+  const filled = useMemo(() => filledRows({ table, columns }), [table, columns])
+  const views = useMemo(() => rowViews(filled, candidates, choices), [filled, candidates, choices])
+  const pictured = useMemo(
+    () => pictureViews(files, candidates, views, pictureChoices),
+    [files, candidates, views, pictureChoices],
+  )
+  const sent = useMemo(() => sentRows(views, pictured), [views, pictured])
+
+  /** The picture of each item that has one. */
+  const pictureOf = useMemo(
+    () =>
+      new Map(
+        pictured.flatMap(({ itemId, index }) =>
+          itemId === null ? [] : [[itemId, index] as const],
+        ),
+      ),
+    [pictured],
+  )
+  const withItem = useMemo(() => [...pictureOf.values()].sort((a, b) => a - b), [pictureOf])
+  useEffect(() => {
+    queue.add(files)
+  }, [queue, files])
+  useEffect(() => {
+    queue.want(withItem)
+  }, [queue, withItem])
+
+  // What the preview is told of each row's picture: a stored one by its id, else that it is on its
+  // way. That does not change as a picture goes up, so the list is not checked again for it.
+  const assets = sent
+    .map(({ itemId }) => {
+      const key = pictureOf.get(itemId)
+      if (key === undefined) return ''
+      const state = states.get(key)
+      if (state === undefined || state.at === 'checking') return 'wait'
+      return state.at === 'stored' && state.found ? state.assetId : 'pending'
+    })
+    .join()
+  const asked = useMemo(() => {
+    const each = assets.split(',')
+    if (each.includes('wait')) return null
+    return sent.map((row, at) => (each[at] ? { ...row, asset: each[at] } : row))
+  }, [sent, assets])
+
+  // Step 3 asks what the rows would do, again whenever they are others.
+  const wanted = step === 3 && saving === null && waiting === null ? asked : null
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` asks the same rows again
+  useEffect(() => {
+    if (wanted === null) return undefined
+    let stale = false
+    setChecked(null)
+    previewAll(wanted, (batch) => previewFillAction({ ...scope, rows: batch })).then((answers) => {
+      if (!stale) setChecked({ rows: wanted, answers })
+    })
+    return () => {
+      stale = true
+    }
+  }, [wanted, attempt, scope])
+
+  const refreshRuns = useCallback(async () => {
+    try {
+      const answer = await listFillRunsAction(scope)
+      if (answer.ok) setRuns(answer.runs)
+    } catch {
+      // The list of earlier uploads is extra: without it the page works as it did.
+    }
+  }, [scope])
+  useEffect(() => {
+    refreshRuns()
+  }, [refreshRuns])
+
+  // A button that leads to another step is gone with its step: the focus goes to the step's name.
+  useEffect(() => {
+    if (!focusStep.current) return
+    focusStep.current = false
+    document.getElementById(`fill-step-${step}`)?.focus()
+  })
+  function go(next: Step) {
+    focusStep.current = true
+    setStep(next)
+  }
+
+  function reset() {
+    setDraft(null)
+    setSaving(null)
+    setChecked(null)
+    setFileError(null)
+    setNotes(NO_NOTES)
+    setWaiting(null)
+    setHeldBack([])
+    dropUploads()
+    go(1)
+  }
+
+  /** `added`: the pictures that came with the list. Those in hand stay, with their choices. */
+  async function loadList(name: string | undefined, read: FillTable, added: readonly File[]) {
+    setReading(true)
+    setFileError(null)
+    let list: FillList | undefined
+    try {
+      const answer = await loadFillListAction(scope)
+      if (answer.ok) list = answer.list
+    } catch {
+      // Said below, with "Try again".
+    }
+    setReading(false)
+    if (list === undefined) {
+      again.current = () => loadList(name, read, added)
+      setFileError('checkFailed')
+      return
+    }
+    const next = draftOf(name, read, list)
+    setDraft((before) => ({
+      ...next,
+      pictures: [...(before?.pictures ?? []), ...added],
+      pictureChoices: before?.pictureChoices ?? next.pictureChoices,
+    }))
+    setSaving(null)
+    go(2)
+  }
+
+  /** Pictures join those in hand; of several lists, the first is taken. */
+  async function takeFiles(taken: File[]) {
+    // A dropped folder may hold none that can be used.
+    if (taken.length === 0) return setFileError('emptyFolder')
+    setFileError(null)
+    const { pictures: added, refused, tooMany } = takePictures(files, taken.filter(isPicture))
+    setNotes({ refused, tooMany })
+    const file = taken.find((one) => !isPicture(one))
+    if (file === undefined) {
+      if (added.length === 0) return
+      if (draft === null) return loadList(undefined, NO_TABLE, added)
+      setDraft({ ...draft, pictures: [...draft.pictures, ...added] })
+      return go(2)
+    }
+    // A file over the limit is not even read.
+    if (file.size > FILL_LIMITS.listBytes) return setFileError('tooBig')
+    setReading(true)
+    const bytes = await file.arrayBuffer().catch(() => null)
+    let read: FillRead
+    try {
+      read =
+        bytes === null
+          ? { ok: false, reason: 'unreadable' }
+          : await readFillList(new Uint8Array(bytes))
+    } catch {
+      // The Excel reader did not load, which says nothing about the file.
+      again.current = () => takeFiles(taken)
+      setReading(false)
+      setFileError('checkFailed')
+      return
+    }
+    if (!read.ok) {
+      setReading(false)
+      setFileError(
+        read.reason === 'no_headings'
+          ? 'noHeadings'
+          : read.reason === 'unreadable'
+            ? 'unreadable'
+            : 'tooBig',
+      )
+      return
+    }
+    await loadList(file.name, read.table, added)
+  }
+
+  async function download(format: 'csv' | 'json') {
+    setDownloadFailed(false)
+    try {
+      const answer = await loadFillListAction(scope)
+      if (!answer.ok) throw new Error('refused')
+      const { list } = answer
+      const headings = Object.fromEntries(
+        [...fillColumnKeys(list.languages), 'picture_now' as const].map((key) => [
+          key,
+          key === 'code' ||
+          key === 'section' ||
+          key === 'name' ||
+          key === 'price' ||
+          key === 'picture_now'
+            ? t(`file.${key}`)
+            : fieldName(key),
+        ]),
+      )
+      const words = {
+        headings: headings as Parameters<typeof writeFillCsv>[1]['headings'],
+        unsorted: tComposer('unsorted'),
+        yes: t('file.yes'),
+        no: t('file.no'),
+        guide: t('file.guide'),
+      }
+      const write = format === 'csv' ? writeFillCsv : writeFillJson
+      const blob = new Blob([write(list, words)], {
+        type: format === 'csv' ? 'text/csv;charset=utf-8' : 'application/json',
+      })
+      const link = document.createElement('a')
+      link.href = URL.createObjectURL(blob)
+      const day = serviceDate(new Date(), props.timeZone, props.serviceDayEndsAt)
+      link.download = fillFileName(props.venueSlug, day, format)
+      link.click()
+      // After the click has taken the address.
+      setTimeout(() => URL.revokeObjectURL(link.href), 0)
+    } catch {
+      setDownloadFailed(true)
+    }
+  }
+
+  function chosen({ draft: next, swapped }: FillChosen) {
+    setDraft(next)
+    if (swapped) toast(t('swapped'))
+  }
+
+  async function send(run: SaveRun<SaveRow>) {
+    // Every ticked item was left out for its picture: there is no upload to open.
+    if (run.rows.length === 0) return setSaving({ run, status: 'done' })
+    if (sending.current) return
+    sending.current = true
+    setSaving({ run, status: 'saving' })
+    const result = await saveRun(
+      run,
+      {
+        start: (itemIds) => startFillRunAction({ ...scope, itemIds }),
+        save: (runId, rows) => saveFillRowsAction({ ...scope, runId, rows }),
+        finish: (runId) => finishFillRunAction({ ...scope, runId }),
+      },
+      (next) => setSaving({ run: next, status: 'saving' }),
+    )
+    setSaving({ run: result.run, status: result.end === 'finished' ? 'done' : 'stopped' })
+    sending.current = false
+    refreshRuns()
+  }
+
+  async function undo(runId: string) {
+    const after = await undoRun(
+      undos.get(runId),
+      (from) => undoFillRunAction({ ...scope, runId, from }),
+      (state) => setUndos((all) => new Map(all).set(runId, state)),
+    )
+    if (after.status !== 'failed') refreshRuns()
+  }
+
+  /** Sends the ticked rows; an item whose picture is not ready is not among them. */
+  function write(chosen: readonly FillToSave<SaveRow>[]) {
+    const { rows, held } = readyRows(chosen, queue.states())
+    setWaiting(null)
+    setHeldBack(held)
+    send({ rows, runId: null, answers: [] })
+  }
+
+  async function wait(chosen: readonly FillToSave<SaveRow>[]) {
+    waitStop.current?.abort()
+    const stop = new AbortController()
+    waitStop.current = stop
+    const keys = chosen.flatMap(({ picture }) => (picture?.changes ? [picture.key] : []))
+    setWaiting({ chosen, keys, stuck: false })
+    const end = await waitForPictures(
+      { ...PAGE_DEPS, look: () => picturesNow(queue.states(), keys), ask: queue.ask },
+      stop.signal,
+    )
+    if (end === 'ready') write(chosen)
+    else if (end === 'stuck') setWaiting({ chosen, keys, stuck: true })
+  }
+
+  /** Cancel: nothing was sent, or what was written is shown with its Undo. */
+  function cancel() {
+    waitStop.current?.abort()
+    const runId = saving?.run.runId
+    if (saving && runId) {
+      finishFillRunAction({ ...scope, runId }).catch(() => undefined)
+      if (summaryOf(saving.run).saved > 0) return setSaving({ run: saving.run, status: 'done' })
+      // An answer may have been lost: the page does not say that nothing was changed.
+      reset()
+      refreshRuns()
+      return
+    }
+    reset()
+    toast(t('cancelled'))
+  }
+
+  const itemNames = useMemo(
+    () => new Map(draft?.list.items.map((item) => [item.code, item.name ?? ''])),
+    [draft?.list],
+  )
+  const nameOf = (itemId: string) => itemNames.get(itemId) ?? ''
+
+  // What the preview said, item by item, in the menu's order. Once Save is pressed it stands.
+  const check: FillCheck =
+    checked === null || (saving === null && checked.rows !== asked)
+      ? 'checking'
+      : checked.answers === null
+        ? 'failed'
+        : 'ready'
+  const entries: FillEntry[] = []
+  const gone: string[] = []
+  const answerOf = new Map<string, Answered>()
+  const goneIds = new Set<string>()
+  const inHand = new Set(files.map((file) => sameFile(file.name)))
+  const problemOf = (key: number) => {
+    const state = states.get(key)
+    return state?.at === 'failed'
+      ? { file: files[key]?.name ?? '', reason: tUpload(state.reason as UploadFailure) }
+      : undefined
+  }
+  if (draft && check === 'ready') {
+    sent.forEach((row, at) => {
+      const answer = checked?.answers?.[at]
+      if (answer === undefined) return
+      if (answer.kind === 'left_out') {
+        goneIds.add(row.itemId)
+        gone.push(nameOf(row.itemId))
+        return
+      }
+      answerOf.set(row.itemId, answer)
+      const key = pictureOf.get(row.itemId)
+      const named = row.cells.picture
+      const cells = answer.cells.flatMap((cell): FillAnswer[] => {
+        if (cell.cell !== 'picture') return [cell]
+        // A file that is here, but given to another item or to none, is not missing.
+        if (cell.answer === 'unusable') return named && inHand.has(sameFile(named)) ? [] : [cell]
+        // The file stands for the picture, so that a tick does not hold for another one.
+        return [{ ...cell, after: String(key) }]
+      })
+      if (!isListed(cells)) return
+      const gets = changesOf(cells).some((change) => change.cell === 'picture')
+      const own = key !== undefined && gets ? key : undefined
+      const file = own === undefined ? undefined : files[own]
+      const problem = own === undefined ? undefined : problemOf(own)
+      entries.push({
+        itemId: row.itemId,
+        name: answer.item.name ?? nameOf(row.itemId),
+        cells,
+        sent: row.cells,
+        ticked: isTicked(draft.ticks, row.itemId, cells),
+        picture: file && {
+          file,
+          now: draft.list.items.find((item) => item.code === row.itemId)?.picture_url,
+        },
+        problem: problem && t('pictureFailed', problem),
+      })
+    })
+    const place = new Map(draft.list.items.map((item, at) => [item.code, at]))
+    entries.sort((a, b) => (place.get(a.itemId) ?? 0) - (place.get(b.itemId) ?? 0))
+  }
+  const listed = new Set(entries.map((entry) => entry.itemId))
+  const unchanged =
+    draft && check === 'ready'
+      ? draft.list.items
+          .filter((item) => !listed.has(item.code) && !goneIds.has(item.code))
+          .map((item) => item.name ?? '')
+      : []
+  const ticked = entries.filter((entry) => entry.ticked)
+
+  function save() {
+    if (saving) return void send(saving.run)
+    const on = new Set(ticked.map((entry) => entry.itemId))
+    const chosen = sent.flatMap((row): FillToSave<SaveRow>[] => {
+      const loaded = answerOf.get(row.itemId)?.loaded
+      const entry = ticked.find((one) => one.itemId === row.itemId)
+      if (!on.has(row.itemId) || !loaded || !entry) return []
+      const key = pictureOf.get(row.itemId)
+      const changes = changesOf(entry.cells).some((change) => change.cell === 'picture')
+      const picture = key === undefined ? undefined : { key, changes }
+      return [{ row: { ...row, loaded }, picture }]
+    })
+    if (chosen.length === 0) return
+    if (chosen.some(({ picture }) => picture?.changes)) wait(chosen)
+    else write(chosen)
+  }
+
+  const example = (() => {
+    if (draft === null || step === 1) return null
+    const brought = [...views, ...pictured].find((view) => view.itemId !== null)?.itemId
+    const itemId = draft.shown ?? brought ?? draft.list.items[0]?.code
+    const item = draft.list.items.find((one) => one.code === itemId)
+    if (item === undefined) return null
+    const blocked = new Set<FillCell>(
+      unusableOf(answerOf.get(item.code)?.cells ?? []).map((cell) => cell.cell),
+    )
+    const cells = views.find((view) => view.itemId === item.code)?.cells
+    const key = pictureOf.get(item.code)
+    return (
+      <Example
+        list={draft.list}
+        itemId={item.code}
+        example={exampleOf(item, cells, draft.menuLanguage, props.names, blocked)}
+        file={key === undefined || blocked.has('picture') ? undefined : files[key]}
+        language={draft.menuLanguage}
+        onShow={(shown) => setDraft({ ...draft, shown })}
+        onLanguage={(menuLanguage) => setDraft({ ...draft, menuLanguage })}
+      />
+    )
+  })()
+
+  const toChoose =
+    columns.filter((column) => column.meaning === 'ask').length +
+    pictured.filter(rowWaits).length +
+    views.filter(rowWaits).length
+  const frozen = saving !== null
+  const uploaded = withItem.filter((key) => states.get(key)?.at === 'stored').length
+
+  if (saved && saving) {
+    return (
+      <Result
+        summary={summaryOf(saving.run)}
+        nameOf={nameOf}
+        total={saving.run.rows.length}
+        heldBack={heldBack}
+        undo={undos.get(saving.run.runId ?? '')}
+        studioHref={props.studioHref}
+        onUndo={() => undo(saving.run.runId ?? '')}
+        onAnother={reset}
+      />
+    )
+  }
+
+  if (waiting) {
+    const unready = waiting.keys.filter((key) => {
+      const state = states.get(key)
+      return state?.at !== 'stored' || !state.ready
+    })
+    const names = unready.map((key) => files[key]?.name ?? '')
+    const failed = unready.flatMap((key) => problemOf(key) ?? [])
+    return (
+      <PictureWait
+        ready={waiting.keys.length - unready.length}
+        total={waiting.keys.length}
+        stuck={waiting.stuck ? { files: names, failed } : null}
+        onRetry={() => {
+          queue.retry(waiting.keys)
+          wait(waiting.chosen)
+        }}
+        onWithout={() => write(waiting.chosen)}
+        onCancel={cancel}
+      />
+    )
+  }
+
+  return (
+    <div className="@container space-y-6" data-testid="fill-page">
+      <p className="text-sm text-muted-foreground">{t('intro')}</p>
+      <div className="flex flex-wrap items-center gap-2">
+        <ol className="flex flex-wrap gap-1">
+          {([1, 2, 3] as const).map((one) => (
+            <li key={one}>
+              <Button
+                id={`fill-step-${one}`}
+                type="button"
+                variant={one === step ? 'secondary' : 'ghost'}
+                size="sm"
+                className="h-auto min-h-8 whitespace-normal phone:h-auto phone:min-h-11"
+                aria-current={one === step ? 'step' : undefined}
+                disabled={(one > 1 && draft === null) || (frozen && one !== step)}
+                onClick={() => setStep(one)}
+              >
+                {t(one === 1 ? 'stepFiles' : one === 2 ? 'stepMatch' : 'stepChoose')}
+              </Button>
+            </li>
+          ))}
+        </ol>
+        {draft !== null && step !== 3 ? <UnsavedBadge /> : null}
+      </div>
+
+      {notes.refused.length === 0 && !notes.tooMany ? null : (
+        <div role="alert" className="space-y-1 text-sm text-warning [overflow-wrap:anywhere]">
+          {notes.refused.map(({ name, reason }, at) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: two files may have one name
+            <p key={at}>{t('pictureFailed', { file: name, reason: tUpload(reason) })}</p>
+          ))}
+          {notes.tooMany ? <p>{t('tooManyPictures')}</p> : null}
+        </div>
+      )}
+
+      {step === 1 || draft === null ? (
+        <div className="max-w-2xl space-y-6">
+          <FilesStep
+            fileName={draft?.fileName}
+            pictures={files.length}
+            reading={reading}
+            error={fileError}
+            downloadFailed={downloadFailed}
+            onFiles={takeFiles}
+            onRetry={() => again.current?.()}
+            onDownload={download}
+          />
+          <EarlierUploads runs={runs} timeZone={props.timeZone} undos={undos} onUndo={undo} />
+          {/* A full page load: the browser warns first while a list is unsaved. */}
+          <Button asChild variant="ghost">
+            <a href={props.studioHref}>{t('back')}</a>
+          </Button>
+        </div>
+      ) : (
+        <>
+          <div className="grid gap-6 @3xl:grid-cols-[minmax(0,1fr)_20rem] @3xl:items-start">
+            <div className="min-w-0">
+              {step === 2 ? (
+                <MatchStep
+                  draft={draft}
+                  views={views}
+                  pictures={pictured}
+                  uploads={states}
+                  onColumn={(at, meaning) => chosen(chooseColumn(draft, at, meaning))}
+                  onPicture={(index, itemId) =>
+                    chosen(choosePicture(draft, pictured, index, itemId))
+                  }
+                  onRow={(index, itemId) => chosen(chooseRow(draft, views, index, itemId))}
+                />
+              ) : (
+                <fieldset disabled={frozen} className="min-w-0">
+                  <ChooseStep
+                    check={check}
+                    entries={entries}
+                    pictures={files.length > 0}
+                    unchanged={unchanged}
+                    gone={gone}
+                    source={props.source}
+                    publishesItself={props.publishesItself}
+                    onTick={(entry, on) =>
+                      setDraft({ ...withTicks(draft, [entry], on), shown: entry.itemId })
+                    }
+                    onTickAll={(on) => setDraft(withTicks(draft, entries, on))}
+                    onRetry={() => setAttempt((one) => one + 1)}
+                  />
+                </fieldset>
+              )}
+            </div>
+            {example}
+          </div>
+
+          <div
+            className="sticky bottom-[var(--venue-bar-offset,0px)] z-10 flex flex-wrap items-center justify-end gap-2 border-t bg-background py-3"
+            data-testid="fill-bar"
+          >
+            <div className="min-w-0 flex-1 basis-56 text-sm [overflow-wrap:anywhere]">
+              <p role={saving?.status === 'stopped' ? 'alert' : 'status'}>
+                {step === 2
+                  ? toChoose > 0
+                    ? t('barWaiting', { count: toChoose })
+                    : t('barDone')
+                  : saving
+                    ? t(saving.status === 'saving' ? 'saving' : 'stopped', {
+                        done: saving.run.answers.length,
+                        total: saving.run.rows.length,
+                      })
+                    : t('barChosen', { count: ticked.length })}
+              </p>
+              {uploaded < withItem.length && !saving ? (
+                <p className="text-muted-foreground" data-testid="fill-uploaded">
+                  {t('uploaded', { done: uploaded, total: withItem.length })}
+                </p>
+              ) : null}
+            </div>
+            <div className="flex gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={saving?.status === 'saving'}
+                onClick={cancel}
+              >
+                {t('cancel')}
+              </Button>
+              {step === 2 ? (
+                <Button type="button" onClick={() => go(3)}>
+                  {t('chooseItems')}
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  disabled={!saving && ticked.length === 0}
+                  // While it saves the button keeps the focus and does nothing.
+                  aria-disabled={saving?.status === 'saving' || undefined}
+                  onClick={saving?.status === 'saving' ? undefined : save}
+                >
+                  {t('save')}
+                </Button>
+              )}
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  )
+}

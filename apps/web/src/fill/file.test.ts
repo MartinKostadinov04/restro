@@ -9,7 +9,6 @@ import { FILL_LIMITS, type FillList, type FillListItem, type FillRow } from './r
 import { type FillWords, writeFillCsv, writeFillJson } from './write'
 
 const LANGUAGES = ['bg_BG', 'en_US'] as const
-const ON = { pictures: true }
 
 const WORDS: FillWords = {
   // Labels with what a CSV reader could trip over.
@@ -38,8 +37,7 @@ async function tableOf(bytes: Uint8Array): Promise<FillTable> {
   return read.table
 }
 
-const rowsOf = (table: FillTable) =>
-  rowsOfTable(table, suggestColumns(table.headings, LANGUAGES, ON))
+const rowsOf = (table: FillTable) => rowsOfTable(table, suggestColumns(table.headings, LANGUAGES))
 
 describe('a list written and read back', () => {
   /** Whatever a spreadsheet or a CSV reader could trip over. */
@@ -78,17 +76,13 @@ describe('a list written and read back', () => {
 
   it('is the same rows, in both formats', async () => {
     await fc.assert(
-      fc.asyncProperty(items, fc.boolean(), async (rows, pictures) => {
+      fc.asyncProperty(items, async (rows) => {
         const list: FillList = { languages: LANGUAGES, items: rows.map((row) => item(row)) }
         const expected = rows.map(
-          ({ 'alt.bg_BG': alt, ...cells }): FillRow => ({
-            ...cells,
-            section: cells.section ?? WORDS.unsorted,
-            ...(pictures && alt !== undefined ? { 'alt.bg_BG': alt } : {}),
-          }),
+          (cells): FillRow => ({ ...cells, section: cells.section ?? WORDS.unsorted }),
         )
         for (const write of [writeFillCsv, writeFillJson]) {
-          expect(rowsOf(await tableOf(write(list, WORDS, { pictures })))).toEqual(expected)
+          expect(rowsOf(await tableOf(write(list, WORDS)))).toEqual(expected)
         }
       }),
     )
@@ -103,19 +97,17 @@ describe('a list written and read back', () => {
     const headings = Object.fromEntries(
       FILL_COLUMNS.map((key) => [key, 'H']),
     ) as FillWords['headings']
-    const bytes = writeFillCsv(list, { ...WORDS, headings }, { pictures: false })
+    const bytes = writeFillCsv(list, { ...WORDS, headings })
     expect([...bytes.slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf])
     expect(new TextDecoder().decode(bytes)).toBe(
       'H [code];H [section];H [name];H [price];H [description.bg_BG];H [description.en_US];' +
-        'H [portion]\r\n' +
-        'nd_one;Несортирани;\'=1+1;;"\'\'-не; ""да""\r\nред";;\r\n',
+        'H [portion];H [picture_now];H [picture];H [alt.bg_BG];H [alt.en_US]\r\n' +
+        'nd_one;Несортирани;\'=1+1;;"\'\'-не; ""да""\r\nред";;;да;;;\r\n',
     )
   })
 
-  it('leaves the picture columns out unless asked for them', async () => {
-    const headings = async (pictures: boolean) =>
-      (await tableOf(writeFillJson(list, WORDS, { pictures }))).headings
-    const without = [
+  it('has the picture columns after the others', async () => {
+    expect((await tableOf(writeFillJson(list, WORDS))).headings).toEqual([
       'code',
       'section',
       'name',
@@ -123,10 +115,6 @@ describe('a list written and read back', () => {
       'description.bg_BG',
       'description.en_US',
       'portion',
-    ]
-    expect(await headings(false)).toEqual(without)
-    expect(await headings(true)).toEqual([
-      ...without,
       'picture_now',
       'picture',
       'alt.bg_BG',
@@ -135,7 +123,7 @@ describe('a list written and read back', () => {
   })
 
   it('writes the JSON with its guide, every column of every item, and the words', () => {
-    const bytes = writeFillJson(list, WORDS, { pictures: true })
+    const bytes = writeFillJson(list, WORDS)
     const file = JSON.parse(new TextDecoder().decode(bytes))
     expect(file).toMatchObject({
       format: 'restro-fill',
