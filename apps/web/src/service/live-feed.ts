@@ -9,6 +9,8 @@
 import { unstable_rethrow } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
+import { type RefreshQuestion, useChangeCheck } from '@/hooks/use-timed-refresh'
+
 /** How often the list asks the server again. */
 export const FEED_POLL_MS = 5000
 /** "At the top": the page has not been scrolled further than this. */
@@ -27,6 +29,11 @@ interface Options<V> {
   readonly query: readonly unknown[]
   /** False for a night that is over: nothing new can come. */
   readonly live: boolean
+  /**
+   * The screen's mark and where to ask for it (#1203): a tick then loads only when the mark moved,
+   * or a minute passed. Without it every tick loads.
+   */
+  readonly ask?: RefreshQuestion | undefined
 }
 
 /** A read that never got an answer is a failed read (RR-O47), not an unhandled rejection. */
@@ -46,6 +53,7 @@ export function useLiveFeed<V>(options: Options<V>) {
   latest.current = options
   const generation = useRef(0)
   const first = useRef(true)
+  const changes = useChangeCheck(options.ask)
   const queryKey = JSON.stringify(options.query)
 
   // A new query: ask at once and replace the list.
@@ -56,6 +64,7 @@ export function useLiveFeed<V>(options: Options<V>) {
       return
     }
     const mine = ++generation.current
+    changes.forget()
     setLoading(true)
     void ask(latest.current.load).then((view) => {
       if (mine !== generation.current) return
@@ -74,15 +83,23 @@ export function useLiveFeed<V>(options: Options<V>) {
   // biome-ignore lint/correctness/useExhaustiveDependencies: restarts with the query
   useEffect(() => {
     if (!options.live) return
-    const timer = window.setInterval(() => {
-      if (document.visibilityState !== 'visible') return
+    async function tick() {
       const mine = generation.current
+      const next = await changes.check()
+      if (mine !== generation.current || next.state === 'same') return
+      // No answer at all: the same notice as a load that failed, and nothing is loaded (RR-88).
+      if (next.state === 'offline') {
+        changes.forget()
+        setFailed(true)
+        return
+      }
       void ask(latest.current.load).then((view) => {
         if (mine !== generation.current) return
         if (view === null) {
           setFailed(true)
           return
         }
+        next.done()
         setFailed(false)
         if (window.scrollY < TOP_PX) {
           setShown(view)
@@ -92,6 +109,9 @@ export function useLiveFeed<V>(options: Options<V>) {
           setPending(view)
         }
       })
+    }
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void tick()
     }, FEED_POLL_MS)
     return () => window.clearInterval(timer)
   }, [options.live, queryKey])
@@ -111,12 +131,13 @@ export function useLiveFeed<V>(options: Options<V>) {
   /** Reads again now and shows the result, wherever the page is scrolled (after an answer). */
   const reload = useCallback(() => {
     const mine = ++generation.current
+    changes.forget()
     void ask(latest.current.load).then((view) => {
       if (mine !== generation.current || view === null) return
       setShown(view)
       setPending(null)
     })
-  }, [])
+  }, [changes])
 
   return { shown, fresh, show, failed, loading, reload } as const
 }

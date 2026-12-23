@@ -8,6 +8,7 @@
 // list as well.
 import type { Venue } from '@restro/db'
 import { getTranslations } from 'next-intl/server'
+import { z } from 'zod'
 
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import {
@@ -16,7 +17,9 @@ import {
   loadReservationNight,
   type RvScope,
 } from '@/server/reservations/load'
+import { drawnMark, type MarkViewer } from '@/server/screen-mark'
 import { signedInActor } from '@/server/staff/acting'
+
 import { FloorPlan } from './floor-plan'
 import { GuestsView } from './guests-view'
 import { NightList } from './night-list'
@@ -36,7 +39,10 @@ export async function ReservationsTab({
   view,
   day,
   guest,
+  viewer,
 }: {
+  /** The page guard's facts about the person, for the screen's mark (#1203). */
+  viewer: MarkViewer
   tenantId: string
   venue: Venue
   userId: string
@@ -66,14 +72,26 @@ export async function ReservationsTab({
   )
   const views: readonly ReservationViewName[] = RESERVATION_VIEW_NAMES
   const open: ReservationViewName = isReservationView(view) && views.includes(view) ? view : 'list'
+  // The mark of what the list and the plan read, made before they read it (#1203).
+  const markNow = () =>
+    drawnMark({
+      tenantId,
+      venue,
+      screen: 'reservations',
+      viewer,
+      day: z.iso.date().safeParse(day).data,
+    })
   if (open === 'plan') {
+    const mark = await markNow()
     const read = await loadFloorPlan(scope, day === undefined ? {} : { day })
     if (!read.ok) return noAccess
     return (
       <ReservationsTabs
         views={views}
         contents={{
-          plan: <FloorPlan key={read.plan.day} initial={read.plan} frame={read.frame} />,
+          plan: (
+            <FloorPlan key={read.plan.day} initial={read.plan} frame={read.frame} mark={mark} />
+          ),
         }}
       />
     )
@@ -92,8 +110,11 @@ export async function ReservationsTab({
       />
     )
   }
+  const mark = await markNow()
   const result = await loadReservationNight(scope, day === undefined ? {} : { day })
   if (!result.ok) return noAccess
-  const content = <NightList key={result.night.day} initial={result.night} frame={result.frame} />
+  const content = (
+    <NightList key={result.night.day} initial={result.night} frame={result.frame} mark={mark} />
+  )
   return <ReservationsTabs views={views} contents={{ [open]: content }} />
 }

@@ -8,13 +8,25 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { GET as assetFile } from '../../../app/api/assets/file/[...key]/route'
 import { POST as upload } from '../../../app/api/assets/route'
 import { GET as qrFile } from '../../../app/api/tables/[tableId]/qr/route'
+import { GET as screenChanges } from '../../../app/api/venues/[venueId]/changes/route'
 import { GET as exportFile } from '../../../app/api/venues/[venueId]/export/route'
 import { GET as nightFile } from '../../../app/api/venues/[venueId]/night/route'
 import { GET as publisherState } from '../../../app/api/venues/[venueId]/publisher/route'
 import { GET as cdnFile } from '../../../app/cdn/[...path]/route'
 import { getPool } from '../db'
+import { drawnMark } from '../screen-mark'
+import {
+  archiveRoleAction,
+  copyRoleAction,
+  linkAccountAction,
+  removeForGoodAction,
+  removeFromVenueAction,
+  updateRoleAction,
+} from '../settings/staff-actions'
 import { hasDatabase, openOwnerPool, useTestServerEnvironment } from '../test-database'
 import { paymentEvidenceAction } from '../tonight/payment-actions'
+import { venueViewerFor } from '../venue-viewer'
+import { getVenue } from '../venues'
 import { asked, refusingFetch } from './attack-session'
 import { removeOrgs, type SeededOrg, seedOrg } from './tests/attack-world'
 
@@ -349,6 +361,251 @@ describe.skipIf(!hasDatabase)('the route handlers, attacked (as restro_app)', ()
       }
       expect((await publisherState(stateUrl(id), venueParams(id))).status).toBe(200)
     }, 30_000)
+  })
+
+  describe("a screen's mark (#1203)", () => {
+    const ask = async (id: string, query: string) => {
+      const url = `http://localhost/api/venues/${id}/changes?${query}`
+      return screenChanges(new Request(url), venueParams(id))
+    }
+    const queries = ['of=tonight', `of=reservations&day=${DAY}`, 'of=alerts']
+
+    const setModules = (ordering: boolean) =>
+      owner.query(
+        `update restro.venues
+            set settings = jsonb_set(coalesce(settings, '{}'::jsonb), '{modules}', $2::jsonb)
+          where id = $1`,
+        [
+          victim.venues[0].id,
+          JSON.stringify({ ordering, reservations: true, song_requests: false }),
+        ],
+      )
+
+    beforeAll(() => setModules(true))
+
+    it('answers the owner a mark and nothing else, never cached, the same while nothing moves', async () => {
+      asOwnerOf(victim)
+      const id = victim.venues[0].id
+      for (const query of queries) {
+        const answer = await ask(id, query)
+        expect(answer.status, query).toBe(200)
+        expect(answer.headers.get('cache-control')).toBe('private, no-store')
+        const body = (await answer.json()) as Record<string, unknown>
+        expect(Object.keys(body)).toEqual(['mark'])
+        expect(body.mark).toMatch(/^[A-Za-z0-9_-]{22}$/)
+        expect(await (await ask(id, query)).json()).toEqual(body)
+      }
+    }, 30_000)
+
+    it('is the mark the page makes, from what the page guard reads', async () => {
+      asOwnerOf(victim)
+      const venue = await getVenue(victim.tenantId, victim.venues[0].id)
+      if (venue === null) throw new Error('no venue')
+      const person = {
+        tenantId: victim.tenantId,
+        userId: victim.ownerId,
+        sessionId: `s-${victim.ownerId}`,
+        role: 'owner',
+      }
+      const page = await drawnMark({
+        tenantId: victim.tenantId,
+        venue,
+        screen: 'tonight',
+        viewer: await venueViewerFor(person, venue),
+      })
+      expect(await (await ask(venue.id, 'of=tonight')).json()).toEqual({ mark: page })
+    }, 30_000)
+
+    it("answers 404 for another organisation's venue", async () => {
+      asOwnerOf(attacker)
+      for (const query of queries) {
+        const answer = await ask(victim.venues[0].id, query)
+        expect(answer.status, query).toBe(404)
+        expect(answer.headers.get('cache-control')).toBe('private, no-store')
+      }
+    }, 30_000)
+
+    it('answers 404 for a made-up id, an id that is not one and a question it does not know', async () => {
+      asOwnerOf(victim)
+      for (const id of [newId('vn'), 'nd_notAVenue', '../night']) {
+        expect((await ask(id, 'of=tonight')).status).toBe(404)
+      }
+      const id = victim.venues[0].id
+      for (const query of ['', 'of=everything', 'of=reservations', 'of=reservations&day=today']) {
+        expect((await ask(id, query)).status, query).toBe(404)
+      }
+    }, 30_000)
+
+    it('answers 401 when nobody is signed in', async () => {
+      asked.person = null
+      for (const query of queries) {
+        const answer = await ask(victim.venues[0].id, query)
+        expect(answer.status, query).toBe(401)
+        expect(answer.headers.get('cache-control')).toBe('private, no-store')
+      }
+    }, 30_000)
+
+    it('answers 404 to a member with no role at the venue, and for a screen switched off', async () => {
+      asMemberOf(victim)
+      for (const query of queries) {
+        expect((await ask(victim.venues[0].id, query)).status, query).toBe(404)
+      }
+      asOwnerOf(victim)
+      await setModules(false)
+      try {
+        expect((await ask(victim.venues[0].id, 'of=tonight')).status).toBe(404)
+        // The alerts' settings are Ordering's Settings screen, which goes with the module.
+        expect((await ask(victim.venues[0].id, 'of=alerts')).status).toBe(404)
+      } finally {
+        await setModules(true)
+      }
+    }, 30_000)
+  })
+
+  // Access is read at every ask: nothing remembers that this person opened the screen a moment ago.
+  describe("a screen's mark, with access lost between two asks (#1203)", () => {
+    const screens = ['of=tonight', `of=reservations&day=${DAY}`]
+    const hired: { userId: string; staffMemberId: string; roleId: string }[] = []
+
+    const statuses = async (queries: readonly string[] = screens) => {
+      const id = victim.venues[0].id
+      const answers: number[] = []
+      for (const query of queries) {
+        const url = `http://localhost/api/venues/${id}/changes?${query}`
+        answers.push((await screenChanges(new Request(url), venueParams(id))).status)
+      }
+      return answers
+    }
+    const done = <T extends { ok: boolean }>(result: T) => {
+      expect(result).toMatchObject({ ok: true })
+      return result as T & { ok: true }
+    }
+
+    /** A new account of the organisation at the venue, on a copy of Staff's role of its own. */
+    async function hire(label: string) {
+      const userId = newId('us')
+      await owner.query('insert into restro.auth_user (id, name, email) values ($1, $2, $3)', [
+        userId,
+        'A made-up person',
+        `${userId}@example.test`,
+      ])
+      await owner.query(
+        'insert into restro.auth_member (id, organization_id, user_id, role) values ($1, $2, $3, $4)',
+        [`mb-${userId}`, victim.tenantId, userId, 'member'],
+      )
+      asOwnerOf(victim)
+      const venue = victim.venues[0].id
+      const role = done(
+        await copyRoleAction({ venueId: venue, fromRoleId: 'staff', name: label }),
+      ).details
+      const roleId = role.roleId as string
+      // By SQL: adding through the screen also asks the worker to show a PIN.
+      const staffMemberId = newId('sm')
+      await owner.query(
+        `insert into restro.staff_members (id, tenant_id, display_name, source, actor, job_id)
+         values ($1, $2, $3, 'restro', 'system', 'test')`,
+        [staffMemberId, victim.tenantId, label],
+      )
+      await owner.query(
+        `insert into restro.staff_assignments
+           (tenant_id, staff_member_id, venue_id, role_id, source, actor, job_id)
+         values ($1, $2, $3, $4, 'restro', 'system', 'test')`,
+        [victim.tenantId, staffMemberId, venue, roleId],
+      )
+      done(await linkAccountAction({ venueId: venue, staffMemberId, userId }))
+      const person = { userId, staffMemberId, roleId }
+      hired.push(person)
+      return person
+    }
+    const as = (person: { userId: string }) => {
+      asked.person = {
+        userId: person.userId,
+        tenantId: victim.tenantId,
+        role: 'member',
+        sessionId: `s-${person.userId}`,
+      }
+    }
+
+    beforeAll(async () => {
+      await owner.query(
+        `update restro.venues
+            set settings = jsonb_set(coalesce(settings, '{}'::jsonb), '{modules}',
+              '{"ordering": true, "reservations": true, "song_requests": false}'::jsonb)
+          where id = $1`,
+        [victim.venues[0].id],
+      )
+    })
+
+    // The other tests share this organisation: the accounts go, the roles and staff lines are archived.
+    afterAll(async () => {
+      asOwnerOf(victim)
+      const venueId = victim.venues[0].id
+      for (const { userId, staffMemberId, roleId } of hired) {
+        done(await removeForGoodAction({ venueId, staffMemberId }))
+        done(await archiveRoleAction({ venueId, roleId }))
+        // The removed person's line keeps the account it was linked to.
+        await owner.query('update restro.staff_members set user_id = null where id = $1', [
+          staffMemberId,
+        ])
+        await owner.query('delete from restro.auth_member where user_id = $1', [userId])
+        await owner.query('delete from restro.auth_user where id = $1', [userId])
+      }
+      asked.person = null
+    })
+
+    it('answers 404 at the very next ask once the person is taken off the venue', async () => {
+      const person = await hire('Taken off')
+      as(person)
+      expect(await statuses()).toEqual([200, 200])
+
+      asOwnerOf(victim)
+      done(
+        await removeFromVenueAction({
+          venueId: victim.venues[0].id,
+          staffMemberId: person.staffMemberId,
+        }),
+      )
+      as(person)
+      expect(await statuses()).toEqual([404, 404])
+      asOwnerOf(victim)
+      expect(await statuses()).toEqual([200, 200])
+    }, 60_000)
+
+    it("answers 404 at the very next ask once the role loses the screen's permission", async () => {
+      const person = await hire('Role changed')
+      as(person)
+      expect(await statuses()).toEqual([200, 200])
+
+      const change = async (permissions: readonly string[]) => {
+        asOwnerOf(victim)
+        done(
+          await updateRoleAction({
+            venueId: victim.venues[0].id,
+            roleId: person.roleId,
+            permissions,
+          }),
+        )
+      }
+      const { rows } = await owner.query<{ permissions: string[] }>(
+        'select permissions from restro.venue_roles where id = $1',
+        [person.roleId],
+      )
+      const held = rows[0]?.permissions ?? []
+      expect(held).toContain('reservations.tonight')
+
+      // Reservations is opened by one right; Tonight by any right at the venue.
+      await change(held.filter((permission) => permission !== 'reservations.tonight'))
+      as(person)
+      expect(await statuses()).toEqual([200, 404])
+
+      await change([])
+      as(person)
+      expect(await statuses()).toEqual([404, 404])
+
+      // A change of somebody else's role locks no owner out.
+      asOwnerOf(victim)
+      expect(await statuses()).toEqual([200, 200])
+    }, 60_000)
   })
 
   describe('the file routes', () => {

@@ -4,7 +4,12 @@
 import { act, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { refreshIfReachable, serverReachable, useTimedRefresh } from './use-timed-refresh'
+import {
+  changesUrl,
+  refreshIfReachable,
+  serverReachable,
+  useTimedRefresh,
+} from './use-timed-refresh'
 
 const navigation = vi.hoisted(() => ({ refresh: vi.fn() }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: navigation.refresh }) }))
@@ -210,5 +215,123 @@ describe('refreshIfReachable', () => {
     fetchMock.mockImplementationOnce(lost)
     await refreshIfReachable(navigation.refresh)
     expect(navigation.refresh).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('useTimedRefresh, asking first (#1203)', () => {
+  const URL = changesUrl('vn_a', 'tonight')
+  function Asking({ drawn, visibleOnly }: { drawn: string | null; visibleOnly?: boolean }) {
+    const { offline } = useTimedRefresh({
+      every: 5000,
+      ask: { url: URL, drawn },
+      ...(visibleOnly === undefined ? {} : { visibleOnly }),
+    })
+    return <p data-testid="state">{offline ? 'offline' : 'online'}</p>
+  }
+  const marked = (mark: string) => () =>
+    Promise.resolve(new Response(JSON.stringify({ mark }), { status: 200 }))
+  const status = (code: number) => () => Promise.resolve(new Response('', { status: code }))
+  const state = () => screen.getByTestId('state').textContent
+
+  it('asks for the mark and refreshes nothing while it is the one drawn', async () => {
+    fetchMock.mockImplementation(marked('a'))
+    render(<Asking drawn="a" />)
+    await pass(55_000)
+    expect(navigation.refresh).not.toHaveBeenCalled()
+    expect(fetchMock).toHaveBeenCalledTimes(11)
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/venues/vn_a/changes?of=tonight')
+    expect(fetchMock.mock.calls[0]?.[1]?.cache).toBe('no-store')
+    expect(state()).toBe('online')
+  })
+
+  it('refreshes when the mark moves, and at each tick until the new one is drawn', async () => {
+    fetchMock.mockImplementation(marked('b'))
+    const view = render(<Asking drawn="a" />)
+    await pass(10_000)
+    // A refresh that failed is tried again at the next tick: the drawn mark is what counts.
+    expect(navigation.refresh).toHaveBeenCalledTimes(2)
+    view.rerender(<Asking drawn="b" />)
+    await pass(10_000)
+    expect(navigation.refresh).toHaveBeenCalledTimes(2)
+  })
+
+  it('refreshes where the page could not make a mark', async () => {
+    fetchMock.mockImplementation(marked('a'))
+    render(<Asking drawn={null} />)
+    await pass(5000)
+    expect(navigation.refresh).toHaveBeenCalledTimes(1)
+  })
+
+  it('refreshes when it is refused or sent elsewhere, so the person reaches sign-in', async () => {
+    for (const code of [401, 403, 404]) {
+      navigation.refresh.mockReset()
+      fetchMock.mockImplementation(status(code))
+      const view = render(<Asking drawn="a" />)
+      await pass(5000)
+      expect(navigation.refresh, String(code)).toHaveBeenCalledTimes(1)
+      view.unmount()
+    }
+    navigation.refresh.mockReset()
+    fetchMock.mockImplementation(() =>
+      Promise.resolve({ type: 'opaqueredirect', status: 0, ok: false } as Response),
+    )
+    render(<Asking drawn="a" />)
+    await pass(5000)
+    expect(navigation.refresh).toHaveBeenCalledTimes(1)
+  })
+
+  it('reads anyway when the server fails to say: a missed order is worse than a read', async () => {
+    fetchMock.mockImplementation((url) => (url === '/api/health' ? answer() : status(500)()))
+    render(<Asking drawn="a" />)
+    await pass(5000)
+    expect(navigation.refresh).toHaveBeenCalledTimes(1)
+    expect(state()).toBe('online')
+  })
+
+  it('says offline, and leaves the screen alone, when nothing answers', async () => {
+    fetchMock.mockImplementation(lost)
+    render(<Asking drawn="a" />)
+    await pass(20_000)
+    expect(navigation.refresh).not.toHaveBeenCalled()
+    expect(state()).toBe('offline')
+    fetchMock.mockImplementation(marked('a'))
+    await pass(5000)
+    expect(state()).toBe('online')
+    expect(navigation.refresh).not.toHaveBeenCalled()
+  })
+
+  it('reads in full once a minute, for what moves with the clock alone', async () => {
+    fetchMock.mockImplementation(marked('a'))
+    render(<Asking drawn="a" />)
+    await pass(59_999)
+    expect(navigation.refresh).not.toHaveBeenCalled()
+    await pass(1)
+    expect(navigation.refresh).toHaveBeenCalledTimes(1)
+    await pass(60_000)
+    expect(navigation.refresh).toHaveBeenCalledTimes(2)
+  })
+
+  it('counts that minute only while seen, and reads at once when shown again', async () => {
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    fetchMock.mockImplementation(marked('a'))
+    render(<Asking drawn="a" />)
+    await pass(600_000)
+    expect(navigation.refresh).not.toHaveBeenCalled()
+    visibility.mockReturnValue('visible')
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'))
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(navigation.refresh).toHaveBeenCalledTimes(1)
+    visibility.mockRestore()
+  })
+
+  it('a hidden tab of a screen that skips hidden ticks does not ask at all', async () => {
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    fetchMock.mockImplementation(marked('b'))
+    render(<Asking drawn="a" visibleOnly />)
+    await pass(600_000)
+    expect(fetchMock).not.toHaveBeenCalled()
+    visibility.mockRestore()
   })
 })

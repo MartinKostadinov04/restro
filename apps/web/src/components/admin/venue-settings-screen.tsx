@@ -218,6 +218,7 @@ export function VenueSettingsScreen({
                       venue={venue}
                       email={user.email}
                       canUnlinkPerson={rights.roles}
+                      viewer={context.viewer}
                     />
                   </Suspense>
                 ) : (

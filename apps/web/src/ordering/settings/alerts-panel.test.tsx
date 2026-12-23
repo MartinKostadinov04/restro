@@ -95,7 +95,7 @@ afterEach(() => {
 
 describe('Settings › Alerts', () => {
   it('lists the people with their own account, devices and a switch; a PIN-only person is not listed', () => {
-    renderWithIntl(<AlertsPanel view={view()} />)
+    renderWithIntl(<AlertsPanel view={view()} mark={null} />)
     const list = screen.getByTestId('alerts-people')
     expect(within(list).getAllByRole('listitem')).toHaveLength(2)
     expect(within(list).getByText('2 devices')).toBeTruthy()
@@ -109,7 +109,7 @@ describe('Settings › Alerts', () => {
   })
 
   it('says under the switches who payment alerts ring for', () => {
-    renderWithIntl(<AlertsPanel view={view()} />)
+    renderWithIntl(<AlertsPanel view={view()} mark={null} />)
     expect(screen.getByTestId('alerts-money-line').textContent).toBe(
       'Payment alerts ring only for people who may follow up payments; if none of them is switched on, they ring for all of them.',
     )
@@ -118,7 +118,7 @@ describe('Settings › Alerts', () => {
   it('ticks a person, keeping the others ticked, with Undo', async () => {
     vi.mocked(setRecipientsAction).mockResolvedValue(OK)
     const user = userEvent.setup()
-    renderWithIntl(<AlertsPanel view={view()} />)
+    renderWithIntl(<AlertsPanel view={view()} mark={null} />)
     await user.click(screen.getByRole('switch', { name: 'Pavel' }))
     await waitFor(() =>
       expect(setRecipientsAction).toHaveBeenCalledWith({
@@ -140,7 +140,7 @@ describe('Settings › Alerts', () => {
   })
 
   it('says to add people first when nobody works here', () => {
-    renderWithIntl(<AlertsPanel view={view({ people: [] })} />)
+    renderWithIntl(<AlertsPanel mark={null} view={view({ people: [] })} />)
     expect(screen.getByTestId('alerts-no-staff').textContent).toBe(
       'Add people first, in Staff and roles.',
     )
@@ -156,7 +156,7 @@ describe('Settings › Alerts', () => {
       svg: null,
     })
     const user = userEvent.setup()
-    const { rerender } = renderWithIntl(<AlertsPanel view={view()} />)
+    const { rerender } = renderWithIntl(<AlertsPanel view={view()} mark={null} />)
     await user.click(screen.getByRole('button', { name: 'Link a Telegram group' }))
     expect((await screen.findByTestId('alerts-tg-waiting')).textContent).toContain(
       'Waiting for the bot to join… Pick the group in Telegram and add the bot.',
@@ -168,7 +168,10 @@ describe('Settings › Alerts', () => {
     )
     // The page asks again by itself; the group shows once linked.
     rerender(
-      <AlertsPanel view={view({ telegram: { state: 'linked', group: 'Club Nova staff' } })} />,
+      <AlertsPanel
+        view={view({ telegram: { state: 'linked', group: 'Club Nova staff' } })}
+        mark={null}
+      />,
     )
     expect((await screen.findByTestId('alerts-tg-linked')).textContent).toBe(
       'Linked to Club Nova staff',
@@ -187,7 +190,7 @@ describe('Settings › Alerts', () => {
       svg: null,
     })
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
-    renderWithIntl(<AlertsPanel view={view()} />)
+    renderWithIntl(<AlertsPanel view={view()} mark={null} />)
     await user.click(screen.getByRole('button', { name: 'Link a Telegram group' }))
     await screen.findByTestId('alerts-tg-waiting')
     await act(async () => {
@@ -204,7 +207,10 @@ describe('Settings › Alerts', () => {
 
   it('names the group the bot left and offers the link again', () => {
     renderWithIntl(
-      <AlertsPanel view={view({ telegram: { state: 'left', group: 'Club Nova staff' } })} />,
+      <AlertsPanel
+        view={view({ telegram: { state: 'left', group: 'Club Nova staff' } })}
+        mark={null}
+      />,
     )
     expect(screen.getByTestId('alerts-tg-left').textContent).toBe(
       "Restro's bot left Club Nova staff. Link it again.",
@@ -216,7 +222,10 @@ describe('Settings › Alerts', () => {
     vi.mocked(testTelegramAction).mockResolvedValueOnce(OK)
     const user = userEvent.setup()
     renderWithIntl(
-      <AlertsPanel view={view({ telegram: { state: 'linked', group: 'Club Nova staff' } })} />,
+      <AlertsPanel
+        view={view({ telegram: { state: 'linked', group: 'Club Nova staff' } })}
+        mark={null}
+      />,
     )
     await user.click(screen.getByRole('button', { name: 'Send a test message' }))
     await waitFor(() =>
@@ -236,7 +245,10 @@ describe('Settings › Alerts', () => {
     vi.mocked(unlinkGroupAction).mockResolvedValue(OK)
     const user = userEvent.setup()
     renderWithIntl(
-      <AlertsPanel view={view({ telegram: { state: 'linked', group: 'Club Nova staff' } })} />,
+      <AlertsPanel
+        view={view({ telegram: { state: 'linked', group: 'Club Nova staff' } })}
+        mark={null}
+      />,
     )
     await user.click(screen.getByRole('button', { name: 'Telegram group' }))
     await user.click(await screen.findByRole('menuitem', { name: 'Unlink the group' }))
@@ -260,7 +272,9 @@ describe('Settings › Alerts', () => {
     })
     const user = userEvent.setup()
     const group = { state: 'linked', group: 'Club Nova staff' } as const
-    const { rerender } = renderWithIntl(<AlertsPanel view={view({ telegram: group })} />)
+    const { rerender } = renderWithIntl(
+      <AlertsPanel mark={null} view={view({ telegram: group })} />,
+    )
     const row = screen.getByTestId('alerts-done-people')
     await user.click(within(row).getAllByRole('button', { name: 'Link' })[0] as HTMLElement)
     expect(await screen.findByTestId('alerts-person-qr')).toBeTruthy()
@@ -272,6 +286,7 @@ describe('Settings › Alerts', () => {
     ).toBeTruthy()
     rerender(
       <AlertsPanel
+        mark={null}
         view={view({
           telegram: group,
           people: [
@@ -288,7 +303,7 @@ describe('Settings › Alerts', () => {
   it('words a Telegram that is not set up', async () => {
     vi.mocked(linkGroupAction).mockResolvedValue({ ok: false, error: 'telegram_off' })
     const user = userEvent.setup()
-    renderWithIntl(<AlertsPanel view={view()} />)
+    renderWithIntl(<AlertsPanel view={view()} mark={null} />)
     await user.click(screen.getByRole('button', { name: 'Link a Telegram group' }))
     await waitFor(() =>
       expect(toast.error).toHaveBeenCalledWith("Telegram isn't set up for this installation yet.", {

@@ -56,7 +56,8 @@ const viewOf = (over: Partial<TonightView>) =>
     ...over,
   }) as unknown as TonightView
 
-const draw = (over: Partial<TonightView>) => renderWithIntl(<TonightPanel view={viewOf(over)} />)
+const draw = (over: Partial<TonightView>) =>
+  renderWithIntl(<TonightPanel mark={null} view={viewOf(over)} />)
 
 describe('Tonight with nothing waiting', () => {
   it('tells a venue with no tables where to add them, and offers no Open all', () => {
@@ -430,7 +431,10 @@ describe('a card’s whole refund that did not go through (D202, #1068)', () => 
     }
     const shown = draw({ provider: 'Stripe' } as Partial<TonightView>)
     shown.rerender(
-      <TonightPanel view={viewOf({ provider: 'Stripe', rows: [row] } as Partial<TonightView>)} />,
+      <TonightPanel
+        mark={null}
+        view={viewOf({ provider: 'Stripe', rows: [row] } as Partial<TonightView>)}
+      />,
     )
     const announced = screen.getByTestId('announcement').textContent ?? ''
     expect(announced).toMatch(

@@ -131,6 +131,44 @@ describe('the test catalogue card', () => {
     await waitFor(() => expect(screen.getByTestId('test-catalogue-load').textContent).toBe('Load'))
   })
 
+  it('a shown tab refreshes once when the wait limit is reached (#1203)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      // The server answers a health check only once the card has stopped waiting, so none of the
+      // waiting's own refreshes happens: what is counted is the one the limit brings.
+      fetchMock.mockImplementation(async (url: string) => {
+        if (String(url).includes('test-catalogue')) {
+          return new Response(JSON.stringify({ importId: 'im_x' }), { status: 202 })
+        }
+        await new Promise((resolve) => setTimeout(resolve, 100))
+        if (screen.getByTestId('test-catalogue-load').textContent !== 'Load') {
+          throw new TypeError('offline')
+        }
+        return new Response('ok')
+      })
+      panel(simInstance(), true)
+      const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) })
+      await user.upload(screen.getByTestId('test-catalogue-file'), menuJson())
+      await user.click(screen.getByTestId('test-catalogue-load'))
+      await waitFor(() => expect(toasts.success).toHaveBeenCalled())
+      const before = navigation.refresh.mock.calls.length
+
+      // Over the limit in small steps, so that the card is drawn idle before the answers arrive.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(170 * 1000)
+      })
+      for (let step = 0; step < 400; step++) {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(50)
+        })
+      }
+      expect(screen.getByTestId('test-catalogue-load').textContent).toBe('Load')
+      expect(navigation.refresh).toHaveBeenCalledTimes(before + 1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('a tab hidden past the wait limit refreshes once when it is shown again (#1203)', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')

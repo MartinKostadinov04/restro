@@ -4,6 +4,7 @@
 // service write path checks again.
 import type { Venue } from '@restro/db'
 
+import { drawnMark, type MarkViewer } from '@/server/screen-mark'
 import { loadAlertsView } from '@/server/settings/alerts-view'
 import { SectionFailed } from '@/service/section-notices'
 import { AlertsPanel } from './alerts-panel'
@@ -13,13 +14,18 @@ export async function AlertsSection({
   venue,
   email,
   canUnlinkPerson,
+  viewer,
 }: {
+  /** The page guard's facts about the person, for the screen's mark (#1203). */
+  viewer: MarkViewer
   tenantId: string
   venue: Venue
   email: string
   canUnlinkPerson: boolean
 }) {
+  // Before the read, so a change that lands between the two is asked about again.
+  const mark = await drawnMark({ tenantId, venue, screen: 'alerts', viewer })
   const view = await loadAlertsView({ tenantId, venue, email, canUnlinkPerson }).catch(() => null)
   if (view === null) return <SectionFailed what="alerts" />
-  return <AlertsPanel view={view} />
+  return <AlertsPanel view={view} mark={mark} />
 }

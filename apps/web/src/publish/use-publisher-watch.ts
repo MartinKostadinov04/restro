@@ -13,8 +13,8 @@
 //   changed   a run ended that the page does not hold as ended, or the job that kept it busy is
 //             gone: one `router.refresh()`. A run that only started or is still running, a job
 //             that waits, and the same answer again, refresh nothing. The end of the run and the
-//             clearing of `busy` can arrive in two answers, so two refreshes is the most one
-//             publish makes
+//             clearing of `busy` can arrive in two answers, so a publish makes two refreshes; a
+//             job that fails and is tried again ends a run each time, so it can make more
 //   no answer an ask that gets none (connection lost, timeout, a server error) never refreshes the
 //             page, so the browser's own offline page never replaces the screen (RR-88, see
 //             `use-timed-refresh.ts`); it is tried again at the next turn
