@@ -17,6 +17,7 @@ import { type FormEvent, useId, useState, useTransition } from 'react'
 import { toast } from 'sonner'
 
 import { UnsavedBadge } from '@/components/admin/unsaved-badge'
+import { useDrawnOrganization } from '@/components/admin/use-drawn-organization'
 import { Button } from '@/components/ui/button'
 import { FormSection } from '@/components/ui/form-section'
 import { Input } from '@/components/ui/input'
@@ -45,6 +46,7 @@ interface OrganizationGeneralProps {
 export function OrganizationGeneral({ name, slug, canEdit }: OrganizationGeneralProps) {
   const t = useTranslations('settings.general')
   const rename = useTranslations('composer.rename')
+  const drawn = useDrawnOrganization()
   const formId = useId()
   const [saved, setSaved] = useState({ name, slug })
   const [editingName, setEditingName] = useState(false)
@@ -70,9 +72,11 @@ export function OrganizationGeneral({ name, slug, canEdit }: OrganizationGeneral
   function saveName(next: string) {
     if (!canEdit || namePending) return
     startName(async () => {
-      const result = await updateOrganizationAction({ name: next }).catch(
-        () => ({ ok: false, error: 'failed' }) as const,
-      )
+      const result = await updateOrganizationAction({
+        organizationId: drawn.id,
+        name: next,
+      }).catch(() => ({ ok: false, error: 'failed' }) as const)
+      if (drawn.refused(result)) return
       if (result.ok) {
         setSaved((previous) => ({ ...previous, name: result.name }))
         setEditingName(false)
@@ -96,9 +100,11 @@ export function OrganizationGeneral({ name, slug, canEdit }: OrganizationGeneral
       return
     }
     startSlug(async () => {
-      const result = await updateOrganizationAction({ slug: slugValue }).catch(
-        () => ({ ok: false, error: 'failed' }) as const,
-      )
+      const result = await updateOrganizationAction({
+        organizationId: drawn.id,
+        slug: slugValue,
+      }).catch(() => ({ ok: false, error: 'failed' }) as const)
+      if (drawn.refused(result)) return
       if (result.ok) {
         setSaved((previous) => ({ ...previous, slug: result.slug }))
         setSlugValue(result.slug)

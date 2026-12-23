@@ -66,7 +66,7 @@ describe.skipIf(!hasDatabase)(
         signedInAt: new Date(),
         operator: false,
       }
-      return { scope, canManage: true }
+      return { scope, canManage: true, trace: undefined }
     }
     const id = (number: string) => {
       const found = ids.get(number)
@@ -96,6 +96,7 @@ describe.skipIf(!hasDatabase)(
       tenantId: tenant,
       venue: { id: venue.id, name: venue.name },
       canManage: true,
+      trace: undefined,
     })
 
     beforeAll(async () => {

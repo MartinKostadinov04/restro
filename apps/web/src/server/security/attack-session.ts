@@ -13,6 +13,8 @@ export interface AskedPerson {
   readonly sessionId: string
   /** When the password was typed; now unless a test asks for an older sign-in (D122 §7). */
   readonly signedInAt?: Date
+  /** A sign-in of Restro's team (D211). */
+  readonly restroTeam?: boolean
 }
 
 export const asked: { person: AskedPerson | null } = { person: null }
@@ -53,6 +55,7 @@ function access() {
       slug: 'attack-organisation',
       role: person.role,
     },
+    restroTeam: person.restroTeam ?? false,
   }
 }
 

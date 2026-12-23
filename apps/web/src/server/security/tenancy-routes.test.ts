@@ -170,6 +170,36 @@ describe.skipIf(!hasDatabase)('the route handlers, attacked (as restro_app)', ()
     }, 30_000)
   })
 
+  // The worker writes the reveal's Log entry under the actor this request names (D211).
+  describe('the QR file asks the worker for the code', () => {
+    it.each([
+      { restroTeam: false, kind: 'user' },
+      { restroTeam: true, kind: 'operator' },
+    ])(
+      'as $kind when the sign-in is Restro’s team: $restroTeam',
+      async ({ restroTeam, kind }) => {
+        asOwnerOf(victim)
+        if (asked.person !== null) asked.person = { ...asked.person, restroTeam }
+        const { table, tableCode } = victim.venues[0]
+        const bodies: string[] = []
+        vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+          bodies.push(String(init.body))
+          return Response.json({ status: 'accepted', codes: { [table]: tableCode } })
+        })
+        try {
+          const answer = await qrFile(qrUrl(table), { params: Promise.resolve({ tableId: table }) })
+          expect(answer.status).toBe(200)
+        } finally {
+          vi.stubGlobal('fetch', refusingFetch)
+        }
+        expect(bodies.map((body) => JSON.parse(body).actor)).toEqual([
+          { kind, userId: victim.ownerId, sessionId: `s-${victim.ownerId}` },
+        ])
+      },
+      30_000,
+    )
+  })
+
   describe('nobody signed in', () => {
     it('every private route answers 401', async () => {
       asked.person = null

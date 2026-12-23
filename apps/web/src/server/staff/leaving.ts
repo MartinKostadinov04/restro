@@ -10,13 +10,22 @@
 //
 // Nobody is signed out of what they still have. An account with another organisation, or an
 // owner's, keeps its sessions; only a browser that was a shared device here is signed out, because
-// a device never goes back to being a person's own sign-in.
+// a device never goes back to being a person's own sign-in. An account of Restro's team keeps its
+// sessions too: they work where the team entered, and no membership moves or ends them (D211).
 //
 // `getAccess` runs on every request, so it reads what one membership is worth, not all of them: the
 // active organisation's, and another's only when that one has ended (#1203).
-import { endedAccounts, LEFT_ROLE, signInStanding } from '@restro/core/service'
-import { authMember, authOrganization, authSession, sharedDevices, withTenant } from '@restro/db'
-import { and, asc, eq, inArray } from 'drizzle-orm'
+import { endedAccounts, holdsOperatorGrant, LEFT_ROLE, signInStanding } from '@restro/core/service'
+import {
+  authMember,
+  authOrganization,
+  authSession,
+  authUser,
+  operators,
+  sharedDevices,
+  withTenant,
+} from '@restro/db'
+import { and, asc, eq, inArray, isNull } from 'drizzle-orm'
 
 import { getAuthDb, getPool } from '../db'
 
@@ -29,19 +38,46 @@ export interface Membership {
   readonly role: string
 }
 
-/** The account's memberships, the one it joined first at the front. */
-export async function membershipsOf(userId: string): Promise<Membership[]> {
-  return getAuthDb()
+/** What an account was given: memberships, and a place on Restro's team. */
+export interface Account {
+  /** The one it joined first at the front. */
+  readonly memberships: Membership[]
+  readonly email: string | null
+  /** When its grant of Restro's team was given (`staff/team.ts` says whether it holds); null for none. */
+  readonly teamSince: Date | null
+}
+
+/** Reads an account's memberships and grant in one question, because every request asks both. */
+export async function accountOf(userId: string): Promise<Account> {
+  const rows = await getAuthDb()
     .select({
-      id: authOrganization.id,
-      name: authOrganization.name,
-      slug: authOrganization.slug,
+      email: authUser.email,
+      teamSince: operators.grantedAt,
+      membership: {
+        id: authOrganization.id,
+        name: authOrganization.name,
+        slug: authOrganization.slug,
+      },
       role: authMember.role,
     })
-    .from(authMember)
-    .innerJoin(authOrganization, eq(authOrganization.id, authMember.organizationId))
-    .where(eq(authMember.userId, userId))
+    .from(authUser)
+    .leftJoin(operators, and(eq(operators.userId, authUser.id), isNull(operators.revokedAt)))
+    .leftJoin(authMember, eq(authMember.userId, authUser.id))
+    .leftJoin(authOrganization, eq(authOrganization.id, authMember.organizationId))
+    .where(eq(authUser.id, userId))
     .orderBy(asc(authMember.createdAt))
+  return {
+    memberships: rows.flatMap(({ membership, role }) =>
+      membership === null || role === null ? [] : [{ ...membership, role }],
+    ),
+    email: rows[0]?.email ?? null,
+    teamSince: rows[0]?.teamSince ?? null,
+  }
+}
+
+/** The account's memberships, the one it joined first at the front. */
+export async function membershipsOf(userId: string): Promise<Membership[]> {
+  return (await accountOf(userId)).memberships
 }
 
 /** Where a sign-in stands, read from the memberships it was given. */
@@ -81,8 +117,12 @@ export async function placeOf(
   return { current: null, deviceStopped: false, ended }
 }
 
-/** The organisation a new sign-in starts in: the first one joined that the person hasn't left. */
+/**
+ * The organisation a new sign-in starts in: the first one joined that the person hasn't left. None
+ * for Restro's team, which works in an organisation only after entering it (D211).
+ */
 export async function firstOrganizationOf(userId: string): Promise<string | null> {
+  if (await holdsOperatorGrant(getAuthDb(), userId)) return null
   const place = await placeOf(await membershipsOf(userId), {
     userId,
     sessionId: '',
@@ -150,9 +190,10 @@ export async function finishLeaving(input: {
   const place = await placeOf(memberships, { userId, sessionId: '', activeId: tenantId })
   if (!place.ended.includes(here)) return
   const db = getAuthDb()
-  if (place.current === null) {
+  const team = await holdsOperatorGrant(db, userId)
+  if (!team && place.current === null) {
     await db.delete(authSession).where(eq(authSession.userId, userId))
-  } else {
+  } else if (!team && place.current !== null) {
     await db
       .update(authSession)
       .set({ activeOrganizationId: place.current.id })

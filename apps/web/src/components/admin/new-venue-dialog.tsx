@@ -19,6 +19,7 @@ import { useRouter } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
 import { type FormEvent, type ReactNode, useEffect, useId, useState, useTransition } from 'react'
 
+import { useDrawnOrganization } from '@/components/admin/use-drawn-organization'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
@@ -328,6 +329,7 @@ function InstanceStep({
   readonly onCreated: (venueId: string) => void
 }) {
   const t = useTranslations('venues.new')
+  const drawn = useDrawnOrganization()
   const group = useId()
   const [pending, startTransition] = useTransition()
   const [picked, setPicked] = useState<number | null>(null)
@@ -345,8 +347,10 @@ function InstanceStep({
     setError(null)
     startTransition(async () => {
       const result = await createVenueAction({
+        organizationId: drawn.id,
         source: { kind: 'instance', integrationId: instance.id, bid },
       }).catch(() => ({ ok: false, error: 'failed' }) as const)
+      if (drawn.refused(result)) return
       if (result.ok) {
         onCreated(result.venueId)
         return
@@ -441,6 +445,7 @@ function HandStep({
   readonly onCreated: (venueId: string) => void
 }) {
   const t = useTranslations('venues.new')
+  const drawn = useDrawnOrganization()
   const uiLocale = useLocale()
   const formId = useId()
   const [pending, startTransition] = useTransition()
@@ -486,11 +491,13 @@ function HandStep({
     if (nameMissing || !slugValid || pending) return
     startTransition(async () => {
       const result = await createVenueAction({
+        organizationId: drawn.id,
         source: { kind: 'hand' },
         name: name.trim(),
         slug,
         languages: { main: defaultLocale, enabled: chosen },
       }).catch(() => ({ ok: false, error: 'failed' }) as const)
+      if (drawn.refused(result)) return
       if (result.ok) onCreated(result.venueId)
       else setError(result.error)
     })

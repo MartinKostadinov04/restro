@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { DesignView } from '@/server/design/service'
 import type { MyStyles } from '@/server/design/styles'
-import { renderWithIntl } from '@/test-utils'
+import { DRAWN_IN, renderWithIntl } from '@/test-utils'
 
 import { DesignPage } from './design-page'
 
@@ -178,7 +178,12 @@ describe('My styles', () => {
     await userEvent.click(screen.getByTestId('design-save-style-confirm'))
     await waitFor(() => expect(actions.saveStyleAction).toHaveBeenCalledTimes(1))
     const sent = actions.saveStyleAction.mock.lastCall?.[0]
-    expect(sent).toMatchObject({ styleId: null, name: 'Editorial ours', style: 'editorial' })
+    expect(sent).toMatchObject({
+      organizationId: DRAWN_IN,
+      styleId: null,
+      name: 'Editorial ours',
+      style: 'editorial',
+    })
     // A Style carries no body font: it is the venue's brand.
     expect(sent.values.general.body_font).toBeUndefined()
     expect(sent.values.general.screen).toBe('auto')
@@ -219,6 +224,7 @@ describe('My styles', () => {
     await userEvent.click(screen.getByTestId('design-my-style-update'))
     await waitFor(() => expect(actions.saveStyleAction).toHaveBeenCalledTimes(1))
     expect(actions.saveStyleAction.mock.lastCall?.[0]).toMatchObject({
+      organizationId: DRAWN_IN,
       styleId: STYLE_ID,
       name: 'Club night',
       style: 'classic',

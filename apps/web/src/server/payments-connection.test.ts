@@ -10,7 +10,12 @@ const config = { url: 'http://worker.railway.internal:8081/', token: 'service-to
 const target = {
   tenantId: 'tn_a',
   venueId: 'vn_b',
-  actor: { userId: 'user-1', sessionId: 'sess-1', signedInAt: new Date('2026-10-27T10:00:00Z') },
+  actor: {
+    userId: 'user-1',
+    sessionId: 'sess-1',
+    signedInAt: new Date('2026-10-27T10:00:00Z'),
+    operator: false,
+  },
 }
 const START = {
   action: 'start',

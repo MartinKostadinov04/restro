@@ -163,7 +163,13 @@ describe.skipIf(!hasDatabase)('what Restro’s team saves reads back as saved', 
 
   it('a Style of the organisation', async () => {
     const values = styleValuesOf(DEFAULT_DESIGN.values)
-    const saved = await saveStyleAction({ styleId: null, name: 'Team', style: 'basic', values })
+    const saved = await saveStyleAction({
+      organizationId: org.tenantId,
+      styleId: null,
+      name: 'Team',
+      style: 'basic',
+      values,
+    })
     if (!saved.ok) throw new Error(saved.error)
     expect(await loadSavedStyles(app, org.tenantId)).toContainEqual({
       id: saved.styleId,

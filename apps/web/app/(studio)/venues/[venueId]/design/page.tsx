@@ -7,8 +7,10 @@
 // The guard answers before anything streams, and the skeleton shows only after it (no `loading.tsx`,
 // which would send a 200 before a 404).
 import { getTranslations } from 'next-intl/server'
-import { Suspense } from 'react'
+import { type CSSProperties, Suspense } from 'react'
 
+import { DrawnOrganization } from '@/components/admin/drawn-organization'
+import { TeamBar } from '@/components/admin/team-bar'
 import { DesignPage } from '@/design/design-page'
 import { DesignSkeleton } from '@/design/design-skeleton'
 import { PagePublishBar } from '@/publish/venue-header'
@@ -52,13 +54,14 @@ async function LoadedDesignPage({
   context: VenuePageContext
   menu: string | string[] | undefined
 }) {
-  const [initial, myStyles, { current }, guestPath] = await Promise.all([
+  const [{ restroTeam }, initial, myStyles, { current }, guestPath] = await Promise.all([
+    requireTenant(),
     loadDesign(getPool(), organization.id, venue, getAssetStore, organization.role),
     loadMyStyles(getPool(), organization.id, venue.id),
     composerMenusOf(organization.id, venue.id, menu),
     guestPathOf(getPool(), organization.id, venue.slug),
   ])
-  return (
+  const page = (
     <DesignPage
       venueId={venue.id}
       venueName={venue.name}
@@ -75,5 +78,18 @@ async function LoadedDesignPage({
         />
       }
     />
+  )
+  return (
+    <DrawnOrganization key={organization.id} id={organization.id}>
+      {restroTeam ? (
+        // The page fills the window, so it leaves out what the bar takes (its `md:h-12`).
+        <div style={{ '--team-bar': '3rem' } as CSSProperties}>
+          <TeamBar organization={organization.name} />
+          {page}
+        </div>
+      ) : (
+        page
+      )}
+    </DrawnOrganization>
   )
 }

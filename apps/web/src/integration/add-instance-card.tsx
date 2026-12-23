@@ -8,6 +8,7 @@ import { KeyRoundIcon } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 import { type FormEvent, useId, useState, useTransition } from 'react'
 
+import { useDrawnOrganization } from '@/components/admin/use-drawn-organization'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { FormSection } from '@/components/ui/form-section'
@@ -42,6 +43,7 @@ export function AddInstanceCard({
   const [pending, startTransition] = useTransition()
   const source = system.label
   const again = useSignInAgain()
+  const drawn = useDrawnOrganization()
 
   const exampleKey = `${system.kind}.connect.hostExample`
   const example = connectors.has(exampleKey) ? connectors(exampleKey) : ''
@@ -49,13 +51,14 @@ export function AddInstanceCard({
   function submit(event: FormEvent) {
     event.preventDefault()
     setError(null)
-    const sent = { kind: system.kind, name, host, user, password }
+    const sent = { organizationId: drawn.id, kind: system.kind, name, host, user, password }
     // The password leaves the form the moment it is sent, whatever comes back.
     setPassword('')
     // Sent again as it was after the password dialog (D122 §7); dropped if it is closed.
     const send = () =>
       startTransition(async () => {
         const result = await addInstanceAction(sent)
+        if (drawn.refused(result)) return
         if (!result.ok && result.error === 'sign_in_again') {
           // The API user stays in the form if the dialog is closed; the password does not.
           again.ask(send)

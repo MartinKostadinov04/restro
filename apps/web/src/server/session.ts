@@ -2,7 +2,8 @@
 // and server action calls `requireAccess()` itself: layouts do not re-run on client navigation,
 // so a layout check is not a guard (Next.js "Authentication" guide), and the proxy only checks
 // that a session cookie exists. The tenant is never taken from the URL or the request body: it is
-// an organisation the signed-in person is a member of, read from the database.
+// an organisation the signed-in person is a member of, read from the database, or for Restro's team
+// the one they entered (D211).
 import { LEFT_ROLE } from '@restro/core/service'
 import { cookies, headers } from 'next/headers'
 import { redirect } from 'next/navigation'
@@ -16,14 +17,18 @@ import {
   isDeviceAccountEmail,
   signOutDeviceAccount,
 } from './staff/device-pairing'
-import { endSession, finishLeaving, isUnfinished, membershipsOf, placeOf } from './staff/leaving'
+import { accountOf, endSession, finishLeaving, isUnfinished, placeOf } from './staff/leaving'
+import { organizationById, teamSignInOf } from './staff/team'
 
-/** An organisation the person belongs to. `id` is the tenant id (`tn_…`). */
+/** An organisation the person belongs to, or as Restro's team is in. `id` is the tenant id (`tn_…`). */
 export interface Organization {
   readonly id: string
   readonly name: string
   readonly slug: string
-  /** The person's role in it: `owner`, `admin` or `member` (Better Auth may join several with commas). */
+  /**
+   * The person's role in it: `owner`, `admin` or `member` (Better Auth may join several with
+   * commas). Restro's team holds everything, in every organisation (D211): `owner`.
+   */
   readonly role: string
 }
 
@@ -41,8 +46,13 @@ export interface Access {
    */
   readonly signedInAt: Date
   readonly organizations: readonly Organization[]
-  /** The organisation (tenant) every data query is scoped to; null if they belong to none. */
+  /**
+   * The organisation (tenant) every data query is scoped to; null if they belong to none, or are
+   * Restro's team and have entered none.
+   */
   readonly organization: Organization | null
+  /** A sign-in of Restro's team (D211): in an organisation because it entered it, not as a member. */
+  readonly restroTeam: boolean
 }
 
 /**
@@ -58,14 +68,35 @@ export interface Access {
  * and was stopped is signed out and refused, whosever account is on it. Only the organisation they
  * work in is asked about (`placeOf`), so `organizations` may still name another one they have left:
  * it is a list to switch between and gives nothing, because switching to it asks then.
+ *
+ * Restro's team (D211) is in the organisation its session entered (`enterOrganization`) and in no
+ * other, a membership of their own included. Their grant is read here on every request, and a
+ * sign-in older than 12 hours, or than the grant, is ended.
  */
 export const getAccess = cache(async (): Promise<Access | null> => {
   await assertAuthRoleIsSafe()
   const session = await getAuth().api.getSession({ headers: await headers() })
   if (!session) return null
-  const memberships = await membershipsOf(session.user.id)
   const activeId = session.session.activeOrganizationId ?? null
   const device = isDeviceAccountEmail(session.user.email)
+  const signedIn = {
+    user: { id: session.user.id, name: session.user.name, email: session.user.email },
+    sessionId: session.session.id,
+    signedInAt: new Date(session.session.createdAt),
+  }
+  const account = await accountOf(session.user.id)
+  const team = await teamSignInOf(account, signedIn)
+  if (team === 'over') {
+    await endSession(session.session.id)
+    return null
+  }
+  if (team === 'live') {
+    const entered = activeId === null ? null : await organizationById(activeId)
+    const organization = entered === null ? null : { ...entered, role: 'owner' }
+    const organizations = organization === null ? [] : [organization]
+    return { ...signedIn, organizations, organization, restroTeam: true }
+  }
+  const { memberships } = account
   let organizations: Organization[] = memberships
   let organization =
     memberships.find((membership) => membership.id === activeId) ?? memberships[0] ?? null
@@ -111,17 +142,14 @@ export const getAccess = cache(async (): Promise<Access | null> => {
       return null
     }
   }
-  return {
-    user: { id: session.user.id, name: session.user.name, email: session.user.email },
-    sessionId: session.session.id,
-    signedInAt: new Date(session.session.createdAt),
-    organizations,
-    organization,
-  }
+  return { ...signedIn, organizations, organization, restroTeam: false }
 })
 
 /** Where to send someone who is not signed in. */
 export const LOGIN_PATH = '/login'
+
+/** Where Restro's team chooses the organisation to enter. */
+export const TEAM_PATH = '/organizations'
 
 /** The signed-in person, or a redirect to the sign-in page. */
 export async function requireAccess(): Promise<Access> {
@@ -133,6 +161,6 @@ export async function requireAccess(): Promise<Access> {
 /** Like `requireAccess`, for pages that need a tenant: returns the organisation too. */
 export async function requireTenant(): Promise<Access & { organization: Organization }> {
   const access = await requireAccess()
-  if (!access.organization) redirect('/no-organization')
+  if (!access.organization) redirect(access.restroTeam ? TEAM_PATH : '/no-organization')
   return { ...access, organization: access.organization }
 }

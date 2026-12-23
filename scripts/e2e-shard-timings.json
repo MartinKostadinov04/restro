@@ -58,6 +58,7 @@
     "reservations-requests.spec.ts": 20,
     "reservations-waiting.spec.ts": 22,
     "reservations.spec.ts": 35,
+    "restro-team.spec.ts": 15,
     "sold-out.spec.ts": 95,
     "songs-guest.spec.ts": 60,
     "songs.spec.ts": 60,

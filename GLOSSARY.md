@@ -343,11 +343,11 @@ Restro's check, before a venue opens, that it can work with the venue's POS. A f
 _Avoid_: health check, smoke test
 
 **Log**:
-A venue's record of what happened in service, one entry per step: orders and each of their states, payments, pauses, alerts and tripped guards, and what Restro's team changed. Searchable by the venue for a month.
+A venue's record of what happened in service, one entry per step: orders and each of their states, payments, pauses, alerts and tripped guards, and when Restro's team entered and what it changed. Searchable by the venue for a month.
 _Avoid_: history, audit trail, orphaned-orders list, activity feed
 
 **Restro's team**:
-The people of Restro itself, who help an organisation set up and run its venues. The record of what they change says "Restro's team" and not the person; the commands of Tonight, bookings and song requests, a table's new code and sold out in the Studio still show the person, until the team can enter an organisation (D211). Code: `operator`.
+The people of Restro itself, who help an organisation set up and run its venues. They work in one by entering it, not as its members, and its Log shows each time they do (D211). The record of what they change says "Restro's team" and not the person. Code: `operator`.
 _Avoid_: operator (in text), support, admin, superuser
 _Interface_: "Restro's team" / „Екип Restro“.
 

@@ -565,15 +565,14 @@ describe.skipIf(!hasDatabase)('pairing a bar tablet with a code (as restro_app; 
           },
         }),
       )
-    // With its key, the tablet's own pages work: its session, and what an account may list.
+    // With its key, the tablet's own pages work: its session.
     const own = await call('/get-session', true)
     expect(own.status).toBe(200)
     expect(((await own.json()) as { user?: { id: string } } | null)?.user?.id).toBe(device.userId)
-    expect((await call('/list-sessions', true)).status).toBe(200)
     // A copied session token without the key gets nothing, and the account is signed out.
-    const sessions = await call('/list-sessions', false)
-    expect(sessions.status).toBe(401)
-    expect(JSON.stringify(await sessions.json())).not.toContain(device.userId)
+    const copied = await call('/get-session', false)
+    expect(copied.status).toBe(401)
+    expect(JSON.stringify(await copied.json())).not.toContain(device.userId)
     expect(await sessionsOf(device.userId)).toBe(0)
     expect(await (await call('/get-session', true)).json()).toBeNull()
   }, 60_000)

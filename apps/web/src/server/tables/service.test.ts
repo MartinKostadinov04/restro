@@ -99,7 +99,11 @@ describe.skipIf(!hasDatabase)('the Table manager service (as the restro_app role
     return new Map(tableIds.map((id) => [id, fakeCode(id)]))
   }
   /** The signed-in owner a re-issue's Log entry names (a member of the organisation). */
-  const actor = { userId: `us-tables-${newId('jb').slice(3)}`, sessionId: 'session-tables-test' }
+  const actor = {
+    userId: `us-tables-${newId('jb').slice(3)}`,
+    sessionId: 'session-tables-test',
+    operator: false,
+  }
   const errors: string[] = []
   let spy: { mockRestore: () => void }
 
@@ -115,6 +119,7 @@ describe.skipIf(!hasDatabase)('the Table manager service (as the restro_app role
     tenantId: tenant,
     venue: await current(),
     canManage: true,
+    trace: undefined,
     ...overrides,
   })
   const view = async (overrides: Partial<TablesScope> = {}) =>
@@ -129,6 +134,7 @@ describe.skipIf(!hasDatabase)('the Table manager service (as the restro_app role
     tenantId: tenant,
     venue: { id: hand.id, name: hand.name },
     canManage: true,
+    trace: undefined,
     ...overrides,
   })
   const handView = (overrides: Partial<TablesScope> = {}) =>

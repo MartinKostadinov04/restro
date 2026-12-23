@@ -6,7 +6,9 @@ import { screen } from '@testing-library/react'
 import { createTranslator } from 'next-intl'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { revealFor } from '@/server/reveal'
 import { canManageIntegration } from '@/server/roles'
+import { requireTenant } from '@/server/session'
 import { sharedDeviceOf } from '@/server/staff/shared-device'
 import { loadTablesView } from '@/server/tables/service'
 import type { TablesView } from '@/server/tables/view'
@@ -28,6 +30,8 @@ vi.mock('next/navigation', () => ({
     throw new Error(`redirect ${to}`)
   },
 }))
+// The bar of a sign-in of Restro's team has its own test (team-screens.test.tsx).
+vi.mock('@/components/admin/team-bar', () => ({ TeamBar: () => null }))
 vi.mock('@/server/staff/shared-device', () => ({ sharedDeviceOf: vi.fn(async () => null) }))
 vi.mock('@/server/reservations/load', () => ({ reservationsOffered: vi.fn(async () => true) }))
 vi.mock('@/server/tonight/landing', () => ({ staffLandingVenue: vi.fn(async () => null) }))
@@ -64,6 +68,7 @@ vi.mock('@/server/session', () => ({
     organization: { id: 'org_1', role: 'owner' },
     user: { id: 'us_1' },
     sessionId: 'se_1',
+    restroTeam: false,
   })),
 }))
 vi.mock('@/server/tables/service', () => ({ loadTablesView: vi.fn() }))
@@ -124,6 +129,19 @@ describe('the print page on a shared tablet (C3)', () => {
       'redirect /venues/vn_0123456789ABCDEFGHIJKL/tonight',
     )
     expect(loadTablesView).not.toHaveBeenCalled()
+  })
+})
+
+describe('who the print page asks for the codes as (D211)', () => {
+  it.each([true, false])('says whether the sign-in is Restro’s team: %s', async (restroTeam) => {
+    const access = await requireTenant()
+    vi.mocked(requireTenant).mockResolvedValue({ ...access, restroTeam })
+    vi.mocked(revealFor).mockClear()
+    await renderPage(revealed())
+    vi.mocked(requireTenant).mockResolvedValue(access)
+    const actor = { userId: 'us_1', sessionId: 'se_1', operator: restroTeam }
+    expect(vi.mocked(revealFor).mock.calls.map(([, target]) => target.actor)).toEqual([actor])
+    expect(vi.mocked(loadTablesView).mock.calls[0]?.[0].actor).toEqual(actor)
   })
 })
 
