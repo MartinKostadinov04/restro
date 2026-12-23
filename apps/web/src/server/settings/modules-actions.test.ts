@@ -6,6 +6,7 @@
 import { randomUUID } from 'node:crypto'
 
 import {
+  JOB_NAMES,
   NEW_VENUE_MODULES,
   newId,
   readModules,
@@ -15,10 +16,10 @@ import {
 import { provisionVenue, setOpenedModules } from '@restro/core/apply'
 import type { DbPool } from '@restro/db'
 import type pg from 'pg'
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { getPool } from '../db'
-import { asked, seen } from '../security/attack-session'
+import { asked, jobsModule, seen } from '../security/attack-session'
 import { removeOrgs, type SeededOrg, seedOrg } from '../security/tests/attack-world'
 import { hasDatabase, openOwnerPool, useTestServerEnvironment } from '../test-database'
 import { openModuleAction, switchModuleAction } from './modules-actions'
@@ -74,6 +75,10 @@ describe.skipIf(!hasDatabase)('the actions of the Modules card', () => {
 
   beforeEach(() => {
     seen.reset()
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
   })
 
   /** Asks as the person, on their own sign-in unless the test names another. */
@@ -291,16 +296,70 @@ describe.skipIf(!hasDatabase)('the actions of the Modules card', () => {
     }
   })
 
-  it('writes the organisation’s file again when song requests are switched, and only then', async () => {
-    const id = await venueWith({ reservations: true, song_requests: true })
-    for (const module of ['reservations', 'song_requests'] as const) {
+  describe('the files guests read', () => {
+    const queueFile = (venueId: string) => ({
+      name: JOB_NAMES.publishSongQueue,
+      data: { tenantId: org.tenantId, venueId },
+    })
+    const index = () => ({
+      name: JOB_NAMES.publishOrganizationIndex,
+      data: { tenantId: org.tenantId },
+    })
+
+    it.each([
+      { to: 'on', on: true },
+      { to: 'off', on: false },
+    ])(
+      'writes the song queue and the organisation’s file again when song requests go $to',
+      async ({ on }) => {
+        const id = await venueWith({ song_requests: true })
+        as('owner')
+        if (!on) await switchModuleAction({ venueId: id, module: 'song_requests', on: true })
+        seen.reset()
+        expect(
+          await switchModuleAction({ venueId: id, module: 'song_requests', on }),
+        ).toMatchObject({
+          ok: true,
+        })
+        expect(seen.jobs).toEqual([queueFile(id), index()])
+      },
+    )
+
+    it('writes neither when another module is switched', async () => {
+      const id = await venueWith({ reservations: true })
       for (const on of [true, false]) {
         as('owner')
-        seen.reset()
-        expect(await switchModuleAction({ venueId: id, module, on })).toMatchObject({ ok: true })
-        expect(seen.jobs.length).toBe(module === 'song_requests' ? 1 : 0)
+        expect(await switchModuleAction({ venueId: id, module: 'reservations', on })).toMatchObject(
+          { ok: true },
+        )
       }
-    }
+      expect(seen.jobs).toEqual([])
+    })
+
+    it('never switches song requests off without the song queue’s job', async () => {
+      const id = await venueWith({ song_requests: true })
+      as('owner')
+      await switchModuleAction({ venueId: id, module: 'song_requests', on: true })
+      seen.reset()
+      vi.spyOn(jobsModule, 'enqueueJobIn').mockRejectedValueOnce(new Error('queue down'))
+      expect(await switchModuleAction({ venueId: id, module: 'song_requests', on: false })).toEqual(
+        { ok: false, error: 'failed' },
+      )
+      expect((await stateOf(id)).on).toEqual({ ...NOTHING, song_requests: true })
+      expect(seen.jobs).toEqual([])
+      expect(seen.errors).toEqual([expect.stringContaining('modules_action_failed')])
+    })
+
+    it('still writes the song queue again when the organisation’s file cannot be queued', async () => {
+      const id = await venueWith({ song_requests: true })
+      as('owner')
+      vi.spyOn(jobsModule, 'enqueueJob').mockRejectedValueOnce(new Error('queue down'))
+      expect(
+        await switchModuleAction({ venueId: id, module: 'song_requests', on: true }),
+      ).toMatchObject({ ok: true })
+      expect(seen.jobs).toEqual([queueFile(id)])
+      expect(seen.errors).toEqual([expect.stringContaining('modules_index_not_queued')])
+    })
   })
 
   it('records what the team does as the team’s, and leaves no line for the owner', async () => {

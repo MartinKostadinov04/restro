@@ -85,6 +85,11 @@ export const jobsModule = {
     seen.jobs.push({ name, data })
     return 'job-attack'
   },
+  /** A job in the caller's own transaction: seen the same, and nothing runs on the transaction. */
+  enqueueJobIn: async (_db: unknown, name: string, data: unknown) => {
+    seen.jobs.push({ name, data })
+    return 'job-attack'
+  },
   JOB_NAMES: {},
 }
 

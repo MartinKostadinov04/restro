@@ -265,11 +265,11 @@ describe.skipIf(!hasDatabase)('what Restro’s team changed (as the restro_app r
       ['features', (t) => setGuestFeatures(app, tenantId, { venueId, features: null }, t)],
       [
         'modules',
-        (t) => setModules(app, tenantId, { venueId, modules: { reservations: true } }, t),
+        (t) => setOpenedModules(app, tenantId, { venueId, opened: { song_requests: true } }, t),
       ],
       [
         'modules',
-        (t) => setOpenedModules(app, tenantId, { venueId, opened: { song_requests: true } }, t),
+        (t) => setModules(app, tenantId, { venueId, modules: { song_requests: true } }, t),
       ],
       [
         'publish',

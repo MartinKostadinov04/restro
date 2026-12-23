@@ -463,12 +463,12 @@ describe.skipIf(!hasDatabase)('setModules against Postgres', () => {
     it('records a change of access or of a switch, and nothing where the same is saved again', async () => {
       const id = await venueWith()
       const line = [{ venueId: id, what: 'modules' }]
-      // The first switches this venue stores.
+      // The first switches this venue stores say what already applied: both keys, and no line.
       expect(
         await recorded((t) =>
           setModules(app, tenant, { venueId: id, modules: { reservations: true } }, t),
         ),
-      ).toEqual(line)
+      ).toEqual([])
       expect(await stored(id)).toMatchObject({ modules: ALL_ON, modules_opened: ALL_ON })
 
       const give = (t: ChangeTrace) =>

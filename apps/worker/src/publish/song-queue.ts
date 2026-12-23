@@ -6,7 +6,7 @@
 //
 // Written by the `publish-song-queue` job, which every write that moves the queue queues in its own
 // transaction (a guest's ask or withdrawal, the DJ's marks and his door, the night's releases and
-// its sweep), merged per venue (`SONG_QUEUE_MERGE_SECONDS`). Idempotent: the file is put only when
+// its sweep), as does a switch of the module (#1026: off, the file has no song in it), merged per venue (`SONG_QUEUE_MERGE_SECONDS`). Idempotent: the file is put only when
 // its bytes differ, so a mark that changes nothing a guest can see writes nothing.
 //
 // The forbidden-values walk (rule 3): the tenant id must not be anywhere in it, nor any asking

@@ -49,6 +49,7 @@ import {
 import { serviceDate } from '../service-day'
 import { readGuestFeatures } from '../theme'
 import type { ChangeTrace } from './change-trace'
+import { type QueueExecutor, queueExecutorOf } from './queue-executor'
 import { lockLiveVenue, venueRefusalText } from './venue-lock'
 
 /** Why `setModules` or `setOpenedModules` refused. */
@@ -109,17 +110,26 @@ const InputSchema = z.strictObject({
 export type SetModulesInput = z.input<typeof InputSchema>
 
 /**
+ * What a switch owes beyond the venue's row, queued in its own transaction (the outbox pattern,
+ * #592), as `TablesOwedJobs` does for the tables: the caller's job inserts, on `queue`. A throw
+ * rolls the switch back.
+ */
+export type ModulesOwedJobs = (queue: QueueExecutor) => Promise<void>
+
+/**
  * Saves the venue's modules (those named; the rest keep their stored value) and returns what now
  * applies. The venue's access stays as it was, and is stored beside the switches; other keys of
  * `venues.settings` are left alone. Idempotent: saving what is stored writes it again and refuses
- * nothing (only a module that changes is checked). `trace` is called only when the stored switches
- * changed.
+ * nothing (only a module that changes is checked). `trace` is called only when a switch moved: the
+ * first switches a venue stores are no change where they say what already applied. `owed` is called
+ * with every accepted save, moved or not: what it queues can be done again.
  */
 export async function setModules(
   pool: DbPool,
   tenantId: string,
   input: SetModulesInput,
   trace?: ChangeTrace,
+  owed?: ModulesOwedJobs,
 ): Promise<VenueModules> {
   const parsed = InputSchema.safeParse(input)
   if (!parsed.success) throw new ModulesError('invalid_input', z.prettifyError(parsed.error))
@@ -171,9 +181,8 @@ export async function setModules(
       [MODULES_OPENED_SETTINGS_KEY]: opened,
     }
     await tx.update(venues).set({ settings }).where(eq(venues.id, venueId))
-    if (!isDeepStrictEqual(modules, venue.settings[MODULES_SETTINGS_KEY])) {
-      await trace?.(tx, { venueId, what: 'modules' })
-    }
+    if (!isDeepStrictEqual(modules, previous)) await trace?.(tx, { venueId, what: 'modules' })
+    await owed?.(queueExecutorOf(tx))
     return modules
   })
 }

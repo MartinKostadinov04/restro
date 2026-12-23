@@ -25,6 +25,7 @@ import { onSharedDevice } from '@/server/staff/shared-device'
 import { personRecord } from '../restro-record'
 
 import { queueIndexForModules } from './modules-index'
+import { songQueueFileOwed } from './songs-file'
 
 const SwitchInput = z.strictObject({
   venueId: idSchema('vn'),
@@ -85,9 +86,11 @@ export async function switchModuleAction(input: unknown): Promise<SwitchModuleRe
       organization.id,
       { venueId, modules: submitted },
       trace,
+      songQueueFileOwed({ tenantId: organization.id, venueId }, submitted),
     )
-    // The organisation index carries song_requests and no other module (#728): a late file is
-    // not a failed switch, so the answer does not change if it cannot be queued.
+    // Two files guests read follow song_requests, and no other module. The venue's song queue may
+    // hold guests' names, so its job was saved with the switch or neither was. The organisation
+    // index (#728) is only late when it cannot be queued: the answer does not change.
     await queueIndexForModules(organization.id, submitted)
     revalidateVenueScreens(venueId)
     return { ok: true, modules }
