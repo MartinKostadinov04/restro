@@ -10,6 +10,8 @@ import {
 } from '@restro/core/service'
 import type { DbPool } from '@restro/db'
 
+import { actorOfSignIn } from '../staff/acting'
+
 /** The facts an accepted answer carries. */
 export type ResultDetails = Extract<ServiceResult, { status: 'accepted' }>['details']
 
@@ -27,25 +29,23 @@ export interface SettingsScope {
   readonly sessionId: string
   /** When the account last entered its password: its session's start. */
   readonly signedInAt: Date
-  /** True when the account belongs to Restro's admin team. */
+  /** True when the sign-in acts as Restro's team (`isRestroTeam`). */
   readonly operator: boolean
 }
 
-/** The actor a command names: the account with its session, or Restro's admin team. */
-export function actorOf(scope: SettingsScope, own = false): ServiceActor {
-  return scope.operator && !own
-    ? { kind: 'operator', userId: scope.userId }
-    : { kind: 'user', userId: scope.userId, sessionId: scope.sessionId }
+/** The actor a command names: the account or Restro's team, with the session. */
+export function actorOf(scope: SettingsScope): ServiceActor {
+  return actorOfSignIn(scope, scope.operator)
 }
 
 /**
- * Applies one command as the signed-in person (`own`: as the account itself, never as Restro's
- * admin team) and answers in the shape the screens use.
+ * Applies one command as the signed-in account or Restro's team and answers in the shape the
+ * screens use.
  */
 export async function runSettingsCommand(
   scope: SettingsScope,
   command: unknown,
-  options: { readonly own?: boolean; readonly service?: ServiceOptions } = {},
+  options: { readonly service?: ServiceOptions } = {},
 ): Promise<SettingsResult> {
   const { result } = await applyService(
     scope.pool,
@@ -54,7 +54,7 @@ export async function runSettingsCommand(
       tenantId: scope.tenantId,
       venueId: scope.venueId,
       origin: 'staff',
-      actor: actorOf(scope, options.own),
+      actor: actorOf(scope),
       jobId: newId('jb'),
       signedInAt: scope.signedInAt,
     },

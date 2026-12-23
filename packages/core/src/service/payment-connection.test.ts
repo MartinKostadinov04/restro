@@ -181,7 +181,7 @@ describe.skipIf(!hasDatabase)('connecting a payment account (as the restro_app r
     it('lets the organisation’s owner, Restro’s admin team and a role given it connect', async () => {
       for (const actor of [
         user(ownerId),
-        { kind: 'operator', userId: operatorId } as const,
+        { kind: 'operator', userId: operatorId, sessionId: 'sess-operator' } as const,
         user(holderId),
       ]) {
         await reset()

@@ -1237,6 +1237,7 @@ describe.skipIf(!hasPurge)('the service purge (as the restro_purge role)', () =>
     for (const day of [RECORD_DUE, RECORD_KEPT]) {
       const trace = restroTrace({
         userId: 'us_team',
+        sessionId: 'sess-team',
         jobId: day,
         now: new Date(`${day}T09:00:00Z`),
       })

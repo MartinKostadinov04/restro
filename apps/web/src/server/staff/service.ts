@@ -1,9 +1,7 @@
 // The people settings' server side (#72; the screens are #87): who is asking, and the shared
 // device's PIN check. The writes are the service write path's (`role.*`, `staff.*`, `pin.*`,
 // `device.*` in @restro/core/service), which checks every right again inside its transaction.
-// - Restro's admin team: an account with an unrevoked `operators` row acts at any venue as an
-//   `operator` actor (adds roles, changes rights, sees and resets PINs). The row is read as the
-//   app role, which may only SELECT that system table; nothing here bypasses row-level security.
+// - The signed-in account itself is named by `signedInActor` (./acting.ts), Restro's team included.
 // - On a shared device every staff write asks for a PIN first (`identifyAtSharedDevice`); the
 //   wrong-PIN counters live in this process's memory (design §8). The PIN starts that person's
 //   own short session on the device (D141 12.11), which `personAtSharedDevice` reads for the
@@ -16,40 +14,13 @@ import {
   identifyStaffByPin,
   PinGuard,
   type PinIdentity,
-  type ServiceActor,
   type ServiceOptions,
   SHARED_DEVICE_IDLE_SECONDS,
 } from '@restro/core/service'
-import { operators, withTenant } from '@restro/db'
-import { and, eq, isNull } from 'drizzle-orm'
+import { withTenant } from '@restro/db'
 
-import { getAuthDb, getPool } from '../db'
+import { getPool } from '../db'
 import { serverEnv } from '../env'
-
-/** True when the account belongs to Restro's admin team (an unrevoked `operators` row). */
-export async function isOperator(userId: string): Promise<boolean> {
-  const [row] = await getAuthDb()
-    .select({ userId: operators.userId })
-    .from(operators)
-    .where(and(eq(operators.userId, userId), isNull(operators.revokedAt)))
-    .limit(1)
-  return row !== undefined
-}
-
-/**
- * The actor a signed-in person's own write names: Restro's admin team as `operator` when asked
- * to act as such, else the account with its session (D122 §7).
- */
-export async function ownActor(
-  user: { readonly id: string },
-  sessionId: string,
-  options: { readonly asOperator?: boolean } = {},
-): Promise<ServiceActor> {
-  if (options.asOperator === true && (await isOperator(user.id))) {
-    return { kind: 'operator', userId: user.id }
-  }
-  return { kind: 'user', userId: user.id, sessionId }
-}
 
 const processGuard = globalThis as typeof globalThis & { __restroPinGuard?: PinGuard }
 

@@ -539,14 +539,21 @@ describe.skipIf(!hasDatabase)(
         expect(venue.reasons).toEqual(['ordering_paused'])
         expect(venue.days).not.toContain(lonelyDay)
 
-        const team = await alertsFor({ kind: 'operator', userId: operatorId })
+        const team = await alertsFor({
+          kind: 'operator',
+          userId: operatorId,
+          sessionId: 'sess-operator',
+        })
         expect(team.reasons).toContain('ordering_paused')
         for (const reason of TEAM_ALERT_KINDS) expect(team.reasons).toContain(reason)
         expect(team.days).toContain(lonelyDay)
         // Nothing else moves: both read the same other lines.
         expect(team.others).toBe(venue.others)
-        // The same person signed in as themselves, as the admin app reads.
-        expect(await alertsFor(user(operatorId))).toEqual(team)
+        // Named as a plain account, as on a shared device, the grant opens nothing.
+        expect(await readLog(world.app, input(user(operatorId)))).toMatchObject({
+          ok: false,
+          code: 'permission_denied',
+        })
       })
 
       it('says Restro’s team for a person of it, never who (D211)', async () => {

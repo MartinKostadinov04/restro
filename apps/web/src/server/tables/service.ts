@@ -78,6 +78,7 @@ import { eq } from 'drizzle-orm'
 import { tillVenueLinks } from '../../connectors/till-venues'
 import { logError } from '../log'
 import { type RevealActor, type RevealCodes, revealNothing } from '../reveal'
+import { signedInActor } from '../staff/acting'
 import { tillLabelOfKind } from '../till-label'
 import { codeAddress, codeBaseUrl } from './address'
 import { type ManagerFacts, readManagerFacts } from './manager-read'
@@ -646,7 +647,7 @@ export async function issueCode(
       tenantId: scope.tenantId,
       venueId: scope.venue.id,
       origin: 'staff',
-      actor: { kind: 'user', userId: scope.actor.userId, sessionId: scope.actor.sessionId },
+      actor: await signedInActor({ ...scope.actor, tenantId: scope.tenantId }),
       jobId: newId('jb'),
     },
     { sealPublicKey },

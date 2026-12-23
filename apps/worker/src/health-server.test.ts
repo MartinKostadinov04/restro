@@ -209,7 +209,7 @@ describe('startHealthServer', () => {
       // Table codes or PINs, never both in one request.
       const both = { ...REQUEST, staffMemberIds: ['sm_0000000000000000000001'] }
       expect((await reveal(port, { body: both })).status).toBe(400)
-      // Restro's admin team names no session; a user always does.
+      // Every signed-in person names their session, Restro's team too.
       const sessionless = { ...REQUEST, actor: { kind: 'user', userId: 'user-1' } }
       expect((await reveal(port, { body: sessionless })).status).toBe(400)
       expect((await reveal(port, { body: 'x'.repeat(40 * 1024) })).status).toBe(413)
@@ -246,7 +246,7 @@ describe('startHealthServer', () => {
         tenantId: REQUEST.tenantId,
         venueId: REQUEST.venueId,
         staffMemberIds: ['sm_0000000000000000000001'],
-        actor: { kind: 'operator', userId: 'user-2' },
+        actor: { kind: 'operator', userId: 'user-2', sessionId: 'session-2' },
         signedInAt: '2026-10-22T20:00:00.000Z',
       }
       const accepted = await reveal(port, { body })

@@ -17,8 +17,8 @@
 // - **Who may manage whom.** Nobody hands out more than they hold: a role, an assignment or a
 //   copy may carry only permissions the actor holds at the venue, and a person can be renamed,
 //   moved, given a new PIN or have their PIN shown only by someone holding `settings.roles` and
-//   every permission that person holds, at every venue the person works at. Restro's admin team
-//   is exempt: it adds roles and changes rights at any venue (D122 §7; decision log 5.1).
+//   every permission that person holds, at every venue the person works at. Restro's team holds
+//   every permission everywhere (D211), so none of this stops it.
 // - **Leaving (#1252).** Ending somebody's work ends what their own account has with it, in the same
 //   transaction (`leaving.ts`); the web app then signs them out.
 // - **Shared devices.** A signed-in person marks their own browser session as a shared device of
@@ -116,14 +116,8 @@ function roleHolds(
   return roleGrants(role)
 }
 
-/** True for Restro's admin team, which may grant what it doesn't hold itself (D122 §7). */
-function isOperator(stx: ServiceTx): boolean {
-  return stx.actor.kind === 'operator'
-}
-
-/** The permissions in `wanted` the actor doesn't hold at the venue (none for Restro's admin team). */
+/** The permissions in `wanted` the actor doesn't hold at the venue. */
 function notHeld(stx: ServiceTx, wanted: readonly Permission[]): Permission[] {
-  if (isOperator(stx)) return []
   return wanted.filter((permission) => !stx.permissions.has(permission))
 }
 
@@ -229,7 +223,7 @@ async function assignmentsOf(
 
 /**
  * Whether the actor may manage this person: `settings.roles` and every permission the person
- * holds, at every venue the person works at (Restro's admin team: `settings.roles` is enough).
+ * holds, at every venue the person works at.
  */
 async function mayManage(
   stx: ServiceTx,
@@ -243,9 +237,7 @@ async function mayManage(
       held = grants.permissions
     }
     if (!held.has('settings.roles')) return false
-    if (!isOperator(stx) && assignment.holds.some((permission) => !held.has(permission))) {
-      return false
-    }
+    if (assignment.holds.some((permission) => !held.has(permission))) return false
   }
   return true
 }
@@ -1035,7 +1027,8 @@ export async function revealPins(
 
 /**
  * `device.mark_shared`: the actor's own browser session becomes a shared device of the venue.
- * Restro's admin team can't: which account sits on the bar device is the venue's choice (D122 §7).
+ * Restro's team can't, though it may make a tablet's code (`device.code_issue`): the browser it is
+ * signed in with is its own way in to every organisation, never a bar's device.
  * Only a staff-only account may (RR-O35, Martin 11-06): an owner's, an admin's or a manager's would
  * ring with the money alerts and show the tips on the bar's screen (RR-92); they get
  * `staff_account_required`. The owner still sees and stops every shared device in Settings.

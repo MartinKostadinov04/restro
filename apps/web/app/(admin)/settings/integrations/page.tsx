@@ -6,7 +6,7 @@ import { getPool } from '@/server/db'
 import { serverEnv } from '@/server/env'
 import { loadIntegrationsView } from '@/server/integration/service'
 import { canManageIntegration } from '@/server/roles'
-import { isOperator } from '@/server/staff/service'
+import { isRestroTeam } from '@/server/staff/acting'
 import { organizationSettingsGuard } from '@/server/venue-page-guard'
 
 export async function generateMetadata() {
@@ -23,7 +23,11 @@ export default async function SettingsIntegrationsPage() {
   const tenant = await organizationSettingsGuard()
   const { organization } = tenant
   const t = await getTranslations('settings')
-  const operator = await isOperator(tenant.user.id)
+  const operator = await isRestroTeam({
+    tenantId: organization.id,
+    userId: tenant.user.id,
+    sessionId: tenant.sessionId,
+  })
   const view = await loadIntegrationsView(
     {
       pool: getPool(),

@@ -34,6 +34,7 @@ import {
 import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 import type { PayRule } from '../../pay-first-settings'
 import { readPayFirstSettings } from '../../pay-first-settings'
+import { actorText } from '../context'
 import { open, type Reader, type ReadInput, type Who, whoOf } from '../night-read'
 import type { Permission } from '../permissions'
 import type { TonightRefusal } from '../read'
@@ -882,7 +883,9 @@ export async function readReservationDetail(
     const me = await staffMemberFor(tx, input)
     const device = input.deviceStaffMemberId ?? null
     const myActors = new Set<string>([
-      ...(input.actor.kind === 'user' ? [`user:${input.actor.userId}`] : []),
+      ...(input.actor.kind === 'user' || input.actor.kind === 'operator'
+        ? [actorText(input.actor)]
+        : []),
       ...(me === null ? [] : [`staff:${me}`]),
       ...(device === null ? [] : [`staff:${device}`]),
     ])

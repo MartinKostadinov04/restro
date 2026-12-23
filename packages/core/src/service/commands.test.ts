@@ -362,6 +362,6 @@ describe('the service context', () => {
   it('writes actors as the database pattern expects', () => {
     expect(actorText({ kind: 'guest' })).toBe('guest')
     expect(actorText({ kind: 'staff', staffMemberId: 'sm_1', sessionId: 's' })).toBe('staff:sm_1')
-    expect(actorText({ kind: 'operator', userId: 'u9' })).toBe('operator:u9')
+    expect(actorText({ kind: 'operator', userId: 'u9', sessionId: 's9' })).toBe('operator:u9')
   })
 })

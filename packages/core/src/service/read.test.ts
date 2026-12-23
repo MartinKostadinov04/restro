@@ -133,9 +133,13 @@ describe.skipIf(!hasDatabase)('the service read side (as the restro_app role)', 
     expect(tonight.log).toBeNull()
   })
 
-  it("shows Restro's admin team its own alerts as well", async () => {
-    const tonight = await tonightOf({ kind: 'operator', userId: operatorId })
-    expect(alertNames(tonight.alerts)).toEqual(['open', 'restro'])
+  it("shows Restro's team every alert, its own included (D211)", async () => {
+    const tonight = await tonightOf({
+      kind: 'operator',
+      userId: operatorId,
+      sessionId: 'sess-operator',
+    })
+    expect(alertNames(tonight.alerts)).toEqual(['answer', 'money', 'open', 'restro'])
   })
 
   it("shows a shared device's own account what Staff see, without the Log (#85)", async () => {
@@ -225,8 +229,26 @@ describe.skipIf(!hasDatabase)('the service read side (as the restro_app role)', 
       `user:${ownerId}`,
     ])
     const tonight = await tonightOf(user(ownerId))
-    expect(tonight.pauses.find((pause) => pause.id === byOwner)?.startedBy).toBe('Test person')
+    expect(tonight.pauses.find((pause) => pause.id === byOwner)).toMatchObject({
+      startedBy: 'Test person',
+      startedByRestroTeam: false,
+    })
     await world.owner.query('delete from restro.pauses where id = $1', [byOwner])
+
+    // An account of Restro's team is the team, never a person at the venue (D211).
+    const byTeam = newId('pa')
+    await world.owner.query(insert, [
+      byTeam,
+      world.tenantId,
+      world.venueId,
+      day,
+      `operator:${ownerId}`,
+    ])
+    expect((await tonightOf(user(ownerId))).pauses.find((one) => one.id === byTeam)).toMatchObject({
+      startedBy: null,
+      startedByRestroTeam: true,
+    })
+    await world.owner.query('delete from restro.pauses where id = $1', [byTeam])
 
     await world.owner.query(insert, [
       byDevice,

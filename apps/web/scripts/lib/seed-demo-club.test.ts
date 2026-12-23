@@ -108,7 +108,6 @@ describe.skipIf(!hasDatabase)('the demo club’s song requests (as restro_app)',
         operator: false,
       },
       { type: 'song_settings.set', requestsOn: false },
-      { own: true },
     )
     expect(off.ok).toBe(true)
 

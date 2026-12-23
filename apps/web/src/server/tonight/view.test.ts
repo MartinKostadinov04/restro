@@ -75,6 +75,7 @@ const pause = (over: Record<string, unknown>) => ({
   startedAt: new Date('2026-10-27T20:10:00Z'),
   targetId: BAR1,
   startedBy: 'Maria',
+  startedByRestroTeam: false,
   ...over,
 })
 
@@ -599,6 +600,7 @@ describe('the pause banners', () => {
         barId: BAR1,
         barName: 'Main bar',
         who: 'Maria',
+        restroTeam: false,
         at: '22:10',
         cause: null,
       },
@@ -612,6 +614,11 @@ describe('the pause banners', () => {
     expect(tiles.map((x) => x.state)).toEqual(['paused', 'closed', 'open'])
     // Pause ordering stays offered for the bar that is not paused, and not for all bars.
     expect(v.pausableBars).toEqual([{ id: BAR2, name: 'Second bar' }])
+  })
+
+  it('marks a staff pause Restro’s team set, which names no person (D211)', () => {
+    const v = view(tonight({ pauses: [pause({ startedBy: null, startedByRestroTeam: true })] }))
+    expect(v.banners).toMatchObject([{ kind: 'staff', who: null, restroTeam: true }])
   })
 
   it('hides the bar banners an all-bars pause covers', () => {

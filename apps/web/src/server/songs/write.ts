@@ -22,7 +22,8 @@ import { getPool } from '../db'
 import { enqueuePaymentStepsIn } from '../jobs'
 import { logError } from '../log'
 import { requireTenant } from '../session'
-import { ownActor, personAtSharedDevice } from '../staff/service'
+import { signedInActor } from '../staff/acting'
+import { personAtSharedDevice } from '../staff/service'
 import { getVenue } from '../venues'
 import { queueSongQueueFileIn } from './queue-file'
 
@@ -74,7 +75,11 @@ export async function performSongWrite(
     const { organization, user, sessionId, signedInAt } = await requireTenant()
     const venue = await getVenue(organization.id, venueId)
     if (!venue) return NOT_FOUND
-    let actor: ServiceActor = await ownActor(user, sessionId)
+    let actor: ServiceActor = await signedInActor({
+      tenantId: organization.id,
+      userId: user.id,
+      sessionId,
+    })
     let named: string | null = null
     const person = await personAtSharedDevice({
       tenantId: organization.id,

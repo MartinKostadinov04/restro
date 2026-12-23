@@ -17,7 +17,7 @@ import { enqueueJob, enqueueJobIn } from '../jobs'
 import { logError } from '../log'
 import { canManageIntegration } from '../roles'
 import { requireTenant } from '../session'
-import { isOperator } from '../staff/service'
+import { isRestroTeam } from '../staff/acting'
 import { onSharedDevice } from '../staff/shared-device'
 import { getVenue } from '../venues'
 import type { TablesServices } from './service'
@@ -67,7 +67,7 @@ async function perform(
         userId: user.id,
         sessionId,
         signedInAt,
-        operator: await isOperator(user.id),
+        operator: await isRestroTeam({ tenantId: organization.id, userId: user.id, sessionId }),
       },
       canManage: canManageIntegration(organization.role),
     })

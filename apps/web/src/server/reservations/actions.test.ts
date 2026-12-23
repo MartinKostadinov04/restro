@@ -19,6 +19,7 @@ vi.mock('../session', () => ({
   }),
 }))
 vi.mock('../staff/service', () => ({ personAtSharedDevice: async () => null }))
+vi.mock('../staff/acting', () => ({ signedInActor: async () => ({ kind: 'user' }) }))
 vi.mock('../venues', () => ({ getVenue: vi.fn() }))
 vi.mock('./load', () => ({ loadReservationDetail: vi.fn() }))
 vi.mock('./write', () => ({ invalidWrite: vi.fn(), performReservationWrite: vi.fn() }))

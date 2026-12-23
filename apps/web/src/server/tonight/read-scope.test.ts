@@ -26,6 +26,7 @@ vi.mock('../staff/service', () => ({
   rememberedAtSharedDevice: async () => null,
   identifyAtSharedDevice: vi.fn(),
 }))
+vi.mock('../staff/acting', () => ({ signedInActor: async () => ({ kind: 'user' }) }))
 vi.mock('../venue-viewer', () => ({ opensScreenAt: vi.fn(), venuePersonOf: () => ({}) }))
 vi.mock('../venues', () => ({ getVenue: async (_tenant: string, id: string) => ({ id }) }))
 vi.mock('./night-load', () => ({

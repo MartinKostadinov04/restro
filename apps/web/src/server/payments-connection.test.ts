@@ -47,7 +47,7 @@ describe('askConnection', () => {
     })
   })
 
-  it('asks as Restro’s admin team when the person is an operator, and returns the state of a return', async () => {
+  it('asks as Restro’s team when the person is an operator, and returns the state of a return', async () => {
     const fetcher = reply(200, { status: 'accepted', state: 'connected' })
     const answer = await askConnection(
       config,
@@ -57,7 +57,11 @@ describe('askConnection', () => {
     )
     expect(answer).toEqual({ ok: true, state: 'connected' })
     const [, init] = fetcher.mock.calls[0] as unknown as [string, RequestInit]
-    expect(JSON.parse(init.body as string).actor).toEqual({ kind: 'operator', userId: 'user-1' })
+    expect(JSON.parse(init.body as string).actor).toEqual({
+      kind: 'operator',
+      userId: 'user-1',
+      sessionId: 'sess-1',
+    })
   })
 
   it('answers the worker’s refusal as its code', async () => {

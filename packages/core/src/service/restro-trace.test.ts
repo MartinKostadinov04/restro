@@ -371,7 +371,7 @@ describe.skipIf(!hasDatabase)('what Restro’s team changed (as the restro_app r
       const jobId = newId('jb')
       // 03:00 in Sofia is still the night before.
       const now = new Date('2026-12-05T01:00:00Z')
-      const trace = restroTrace({ userId: teamId, jobId, now })
+      const trace = restroTrace({ userId: teamId, sessionId: 'sess-team', jobId, now })
       made(await createArea(world.app, world.tenantId, world.venueId, 'By the team', trace))
       expect(await lines(jobId)).toEqual([
         {
@@ -394,7 +394,12 @@ describe.skipIf(!hasDatabase)('what Restro’s team changed (as the restro_app r
       const gone = await provisionVenue(app, tenantId, { name: 'Gone', slug: testSlug('trace') })
       await archiveVenue(app, tenantId, gone.id, checks)
       const jobId = newId('jb')
-      await renameTenant(app, tenantId, 'Renamed', restroTrace({ userId: teamId, jobId }))
+      await renameTenant(
+        app,
+        tenantId,
+        'Renamed',
+        restroTrace({ userId: teamId, sessionId: 'sess-team', jobId }),
+      )
       const { rows } = await owner.query<{ id: string }>(
         'select id from restro.venues where tenant_id = $1 and archived_at is null order by id collate "C"',
         [tenantId],
@@ -411,7 +416,7 @@ describe.skipIf(!hasDatabase)('what Restro’s team changed (as the restro_app r
       const { app, tenantId } = world
       const checks = { openPrepayments: async () => false }
       const jobId = newId('jb')
-      const trace = restroTrace({ userId: teamId, jobId })
+      const trace = restroTrace({ userId: teamId, sessionId: 'sess-team', jobId })
       const input = { name: 'Off', slug: testSlug('trace') }
       const venue = await provisionVenue(app, tenantId, input, trace)
       await archiveVenue(app, tenantId, venue.id, checks, trace)
@@ -445,7 +450,7 @@ describe.skipIf(!hasDatabase)('what Restro’s team changed (as the restro_app r
     it('a new venue’s line is saved with the venue or not at all', async () => {
       const { app, tenantId } = world
       const jobId = newId('jb')
-      const trace = restroTrace({ userId: teamId, jobId })
+      const trace = restroTrace({ userId: teamId, sessionId: 'sess-team', jobId })
       const slug = testSlug('trace')
       let venueId = ''
       const made = provisionVenue(app, tenantId, { name: 'Lost', slug }, async (tx, one) => {

@@ -33,6 +33,7 @@ const restro: PauseBanner = {
   barId: null,
   barName: null,
   who: null,
+  restroTeam: false,
   at: '21:10',
   cause: 'pos_unreachable',
 }
@@ -83,6 +84,24 @@ describe('the banner of a Restro pause', () => {
     expect(liftOrderingAction).not.toHaveBeenCalled()
     await waitFor(() => expect(toast).toHaveBeenCalledTimes(1))
     expect(toast.mock.calls[0]?.[1]).not.toHaveProperty('action')
+  })
+})
+
+describe('the banner of a pause by Restro’s team (D211)', () => {
+  const byTeam: PauseBanner = { ...restro, kind: 'staff', restroTeam: true, cause: null }
+
+  it('names the team, never a person or Restro itself', () => {
+    draw({ banners: [byTeam] })
+    expect(screen.getByTestId('pause-banner').textContent).toContain(
+      "was paused by Restro's team at 21:10",
+    )
+  })
+
+  it('names the team in Bulgarian', () => {
+    draw({ banners: [byTeam] }, 'bg')
+    expect(screen.getByTestId('pause-banner').textContent).toContain(
+      'са спрени от екипа на Restro в 21:10',
+    )
   })
 })
 

@@ -12,8 +12,7 @@ import { newId, type PersonActor } from '@restro/core'
 import type { ChangeTrace } from '@restro/core/apply'
 import { restroTrace } from '@restro/core/service'
 
-import { isOperator } from './staff/service'
-import { onSharedDevice } from './staff/shared-device'
+import { isRestroTeam } from './staff/acting'
 
 /** How one action of a signed-in person is written down. */
 export interface PersonRecord {
@@ -29,9 +28,10 @@ export async function personRecord(input: {
   readonly userId: string
   readonly sessionId: string
 }): Promise<PersonRecord> {
-  const { tenantId, userId, sessionId } = input
-  if (!(await isOperator(userId)) || (await onSharedDevice({ tenantId, sessionId }))) {
-    return { actor: `user:${userId}`, trace: undefined }
+  const { userId, sessionId } = input
+  if (!(await isRestroTeam(input))) return { actor: `user:${userId}`, trace: undefined }
+  return {
+    actor: `operator:${userId}`,
+    trace: restroTrace({ userId, sessionId, jobId: newId('jb') }),
   }
-  return { actor: `operator:${userId}`, trace: restroTrace({ userId, jobId: newId('jb') }) }
 }
