@@ -1,0 +1,453 @@
+// The mark of what a staff screen reads (#1203) on a real Postgres, as the restro_app role: each
+// kind of change moves it, what is only a heartbeat does not, another venue's or organisation's
+// change does not, and the lists of tables cover what the screens' reads take. Skipped without a
+// database.
+import { createHash, randomUUID } from 'node:crypto'
+
+import pg from 'pg'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+
+import { provisionVenue } from '../apply/provision'
+import { hasDatabase, testSlug } from '../apply/test-database'
+import { type Id, newId } from '../ids'
+import { serviceDate as serviceDateOf } from '../service-day'
+import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
+import { applyService } from './apply-service'
+import type { ServiceActor, ServiceContext } from './context'
+import type { ServiceCommand } from './index'
+import { readLog, readSentOrders } from './night-read'
+import { readTonight } from './read'
+import { readFloorPlan } from './reservations/plan-read'
+import { readReservationNight } from './reservations/read'
+import {
+  MARK_SCREENS,
+  type MarkScreen,
+  readScreenMark,
+  SCREEN_MARK_LEFT_COLUMNS,
+  SCREEN_MARK_SLOW_TABLES,
+  SCREEN_MARK_TABLES,
+} from './screen-mark'
+
+const SEED = ['worker', 'system', 'test-seed'] as const
+
+describe.skipIf(!hasDatabase)("the mark of a staff screen's rows", () => {
+  let world: ServiceWorld
+  let elsewhere: ServiceWorld
+  let neighbourId: string
+  let ownerId: string
+  let operatorId: string
+  let day: string
+  let sittingId: string
+
+  const markOf = (screen: MarkScreen = 'tonight', venueId = world.venueId) =>
+    readScreenMark(world.app, { tenantId: world.tenantId, venueId, screen, day })
+
+  /** Says that `change` moves the mark, and that nothing else does between the two reads. */
+  async function moves(change: () => Promise<unknown>, screen: MarkScreen = 'tonight') {
+    const before = await markOf(screen)
+    expect(await markOf(screen)).toBe(before)
+    await change()
+    expect(await markOf(screen)).not.toBe(before)
+  }
+
+  async function stays(change: () => Promise<unknown>, screen: MarkScreen = 'tonight') {
+    const before = await markOf(screen)
+    await change()
+    expect(await markOf(screen)).toBe(before)
+  }
+
+  const run = (sql: string, values: readonly unknown[] = []) => world.owner.query(sql, [...values])
+
+  const tableId = (index: number) => world.tables[index] as string
+
+  async function addPayment(input: {
+    readonly state: string
+    readonly settled?: boolean
+    readonly shared?: boolean
+    readonly receipt?: boolean
+    readonly disputed?: boolean
+    readonly serviceDate?: string
+  }) {
+    const id = newId('py')
+    await run(
+      `insert into restro.payments
+         (id, tenant_id, venue_id, table_id, sitting_id, service_date, kind, state, handle_hash,
+          action_id, amount_minor, captured_minor, currency, provider_kind, shared_minor,
+          settled_at, receipt_to_bring_at, dispute, dispute_opened_at, source, actor, job_id)
+       values ($1, $2, $3, $4, $5, $6, 'on_bill', $7, $8, $9, 1200, $10, 'EUR', 'sim', $11,
+               case when $12 then now() end, case when $13 then now() end, $14,
+               case when $14 = 'open' then now() end, 'guest', 'guest', 'test-seed')`,
+      [
+        id,
+        world.tenantId,
+        world.venueId,
+        tableId(0),
+        sittingId,
+        input.serviceDate ?? day,
+        input.state,
+        createHash('sha256').update(randomUUID()).digest('hex'),
+        randomUUID(),
+        input.settled === true ? 1200 : null,
+        input.shared === true ? 1200 : null,
+        input.settled === true,
+        input.receipt === true,
+        input.disputed === true ? 'open' : null,
+      ],
+    )
+    return id
+  }
+
+  async function addAlert(venueId: string, details: Record<string, unknown> = {}) {
+    const id = newId('al')
+    await run(
+      `insert into restro.alerts
+         (id, tenant_id, venue_id, service_date, kind, audience, subject_id, details,
+          source, actor, job_id)
+       values ($1, $2, $3, $4, 'send_failed', 'venue', $5, $6::jsonb, $7, $8, $9)`,
+      [id, world.tenantId, venueId, day, tableId(0), JSON.stringify(details), ...SEED],
+    )
+    return id
+  }
+
+  const logEntry = (client: Pick<pg.Pool, 'query'>) =>
+    client.query(
+      `insert into restro.log_entries
+         (tenant_id, venue_id, service_date, kind, table_id, via, retention, source, actor, job_id)
+       values ($1, $2, $3, 'waiter_call.called', $4, 'guest_page', 'night', 'guest', 'guest',
+               'test-seed')`,
+      [world.tenantId, world.venueId, day, tableId(0)],
+    )
+
+  const staff = (): ServiceContext => ({
+    tenantId: world.tenantId,
+    venueId: world.venueId,
+    origin: 'staff',
+    actor: { kind: 'user', userId: ownerId, sessionId: `sess-${randomUUID()}` },
+    jobId: `req-${randomUUID()}`,
+    signedInAt: new Date(),
+  })
+
+  async function accept(command: ServiceCommand) {
+    const { result } = await applyService(world.app, command, staff())
+    if (result.status !== 'accepted') {
+      throw new Error(`${command.type} refused: ${result.code} ${JSON.stringify(result.details)}`)
+    }
+    return result.details
+  }
+
+  beforeAll(async () => {
+    world = await openServiceWorld('mark')
+    elsewhere = await openServiceWorld('mark-else')
+    ownerId = await world.addUser('owner')
+    operatorId = await world.addUser()
+    await world.addOperator(operatorId)
+    neighbourId = (
+      await provisionVenue(world.app, world.tenantId, {
+        name: 'Next door',
+        slug: testSlug('mark-next'),
+      })
+    ).id
+    await run(
+      `update restro.venues set settings = jsonb_set(settings, '{modules}',
+         '{"ordering": true, "reservations": true, "song_requests": false}'::jsonb)
+       where id = $1`,
+      [world.venueId],
+    )
+    const venue = (
+      await world.owner.query<{ timezone: string; ends_at: string }>(
+        'select timezone, service_day_ends_at::text as ends_at from restro.venues where id = $1',
+        [world.venueId],
+      )
+    ).rows[0]
+    day = serviceDateOf(new Date(), venue?.timezone ?? 'UTC', venue?.ends_at ?? '07:00:00')
+    sittingId = await world.openSitting(tableId(0), day)
+  }, 60_000)
+
+  afterAll(async () => {
+    await world?.close()
+    await elsewhere?.close()
+  })
+
+  it('moves when an order is sent, and when its state moves', async () => {
+    let sentOrderId = ''
+    await moves(async () => {
+      sentOrderId = await world.addSentOrder({
+        tableId: tableId(0),
+        sittingId,
+        actionId: randomUUID(),
+        reference: 'AC3',
+        serviceDate: day,
+      })
+    })
+    await moves(() =>
+      run(`update restro.sent_orders set state = 'unconfirmed', updated_at = now() where id = $1`, [
+        sentOrderId,
+      ]),
+    )
+  })
+
+  it('moves when a waiter is called, and when the call is answered', async () => {
+    const id = newId('wc')
+    await moves(() =>
+      run(
+        `insert into restro.waiter_calls
+           (id, tenant_id, venue_id, table_id, sitting_id, service_date, source, actor, job_id)
+         values ($1, $2, $3, $4, $5, $6, 'guest', 'guest', 'test-seed')`,
+        [id, world.tenantId, world.venueId, tableId(0), sittingId, day],
+      ),
+    )
+    await moves(() =>
+      run(
+        `update restro.waiter_calls set state = 'done', done_at = now(), done_by = 'system',
+                via = 'tonight' where id = $1`,
+        [id],
+      ),
+    )
+  })
+
+  it('moves when an alert is raised, and when it is answered', async () => {
+    let id = ''
+    await moves(async () => {
+      id = await addAlert(world.venueId)
+    })
+    await moves(() =>
+      run(
+        `update restro.alerts set done_at = now(), done_by = 'system', via = 'tonight',
+                updated_at = now() where id = $1`,
+        [id],
+      ),
+    )
+  })
+
+  it('moves when something is paused, and not while the pause is probed', async () => {
+    const id = newId('pa')
+    await moves(() =>
+      run(
+        `insert into restro.pauses
+           (id, tenant_id, venue_id, service_date, scope, target_id, cause, restro_started, details,
+            source, actor, job_id)
+         values ($1, $2, $3, $4, 'table', $5, 'staff', false, '{"breaker": {"n": 1}}'::jsonb, $6, $7, $8)`,
+        [id, world.tenantId, world.venueId, day, tableId(1), ...SEED],
+      ),
+    )
+    await stays(() =>
+      run(
+        `update restro.pauses set probe_count = probe_count + 1, next_probe_at = now(),
+                details = '{"breaker": {"n": 2}}'::jsonb, job_id = 'probe', updated_at = now()
+          where id = $1`,
+        [id],
+      ),
+    )
+    await moves(() =>
+      run(
+        `update restro.pauses set lifted_at = now(), lifted_by = 'system',
+                lift_reason = 'lifted' where id = $1`,
+        [id],
+      ),
+    )
+  })
+
+  it('moves when a payment is made and when it moves on, a week old one too', async () => {
+    let id = ''
+    await moves(async () => {
+      id = await addPayment({ state: 'held' })
+    })
+    await moves(() =>
+      run(
+        `update restro.payments set state = 'captured', captured_minor = 1200, settled_at = now()
+          where id = $1`,
+        [id],
+      ),
+    )
+    const old = await addPayment({ state: 'captured', settled: true, serviceDate: '2020-01-01' })
+    await run(`update restro.payments set updated_at = now() - interval '7 days' where id = $1`, [
+      old,
+    ])
+    await moves(() =>
+      run(
+        `update restro.payments set dispute = 'open', dispute_opened_at = now(), updated_at = now()
+          where id = $1`,
+        [old],
+      ),
+    )
+  })
+
+  it('moves when a table is renamed', async () => {
+    await moves(() => run(`update restro.tables set name = 'Terrace' where id = $1`, [tableId(2)]))
+    await moves(
+      () => run(`update restro.tables set name = 'Window' where id = $1`, [tableId(2)]),
+      'reservations',
+    )
+  })
+
+  it('tells an empty value from a missing one', async () => {
+    const id = await addAlert(world.venueId, { note: null })
+    await moves(() =>
+      run(`update restro.alerts set details = '{"note": ""}'::jsonb where id = $1`, [id]),
+    )
+  })
+
+  it('moves for a Log entry that commits after one with a higher number', async () => {
+    const slow = await world.owner.connect()
+    try {
+      await slow.query('begin')
+      // Takes its number now and commits last.
+      await logEntry(slow)
+      await logEntry(world.owner)
+      await moves(() => slow.query('commit'))
+    } finally {
+      slow.release()
+    }
+  })
+
+  it('moves with the service day, on the same rows', async () => {
+    const tonight = await markOf()
+    const another = await readScreenMark(world.app, {
+      tenantId: world.tenantId,
+      venueId: world.venueId,
+      screen: 'tonight',
+      day: '2020-01-01',
+    })
+    expect(another).not.toBe(tonight)
+  })
+
+  it('stays for a change at another venue of the organisation, or in another organisation', async () => {
+    for (const screen of MARK_SCREENS) {
+      await stays(async () => {
+        await addAlert(neighbourId)
+        await run(`update restro.venues set name = $2 where id = $1`, [
+          neighbourId,
+          `Next door ${randomUUID()}`,
+        ])
+        await elsewhere.openSitting(elsewhere.tables[MARK_SCREENS.indexOf(screen)] as string, day)
+        await elsewhere.owner.query(`update restro.tables set name = $2 where id = $1`, [
+          elsewhere.tables[0],
+          `Else ${randomUUID().slice(0, 8)}`,
+        ])
+      }, screen)
+    }
+  })
+
+  it('reads nothing of a venue for the wrong organisation', async () => {
+    const asElsewhere = () =>
+      readScreenMark(world.app, {
+        tenantId: elsewhere.tenantId,
+        venueId: world.venueId,
+        screen: 'tonight',
+        day,
+      })
+    const before = await asElsewhere()
+    await addAlert(world.venueId)
+    expect(await asElsewhere()).toBe(before)
+  })
+
+  it('leaves out only columns that exist', async () => {
+    const { rows } = await world.owner.query<{ table_name: string; column_name: string }>(
+      `select table_name, column_name from information_schema.columns where table_schema = 'restro'`,
+    )
+    const real = new Set(rows.map((row) => `${row.table_name}.${row.column_name}`))
+    for (const { table, column } of SCREEN_MARK_LEFT_COLUMNS) {
+      expect(real).toContain(`${table}.${column}`)
+    }
+  })
+
+  describe('the list of tables', () => {
+    beforeAll(async () => {
+      await world.addSentOrder({
+        tableId: tableId(1),
+        sittingId: await world.openSitting(tableId(1), day),
+        actionId: randomUUID(),
+        reference: 'DE4',
+        serviceDate: day,
+      })
+      await accept({ type: 'reservation_settings.set', turnMinutes: 90 } as ServiceCommand)
+      const planId = (await accept({ type: 'plan.save', name: 'Floor', makeCurrent: true }))
+        .planId as string
+      await accept({ type: 'spot_kind.save', key: 'table', label: 'Table', defaultSeats: 4 })
+      await accept({
+        type: 'spot.save',
+        planId,
+        name: 'D1',
+        kind: 'table',
+        shape: 'rect',
+        x: 0,
+        y: 0,
+        width: 80,
+        height: 80,
+        tableId: tableId(1) as Id<'tb'>,
+      } as ServiceCommand)
+      const booked = await accept({
+        type: 'reservation.create',
+        serviceDate: day,
+        startsAt: new Date().toISOString(),
+        kind: 'booking',
+        status: 'reserved',
+        partySize: 2,
+        guestName: 'Petrov',
+        phone: '+359881234567',
+      } as ServiceCommand)
+      await addAlert(world.venueId, { reservationId: booked.reservationId })
+      await addPayment({ state: 'awaiting_guest', shared: true })
+      await addPayment({ state: 'captured', settled: true, receipt: true, disputed: true })
+    }, 60_000)
+
+    /** The tables the statements of `reads` name, as Postgres was sent them. */
+    async function tablesRead(reads: () => Promise<unknown>): Promise<Set<string>> {
+      const spy = vi.spyOn(pg.Client.prototype, 'query')
+      try {
+        await reads()
+        const names = new Set<string>()
+        for (const [first] of spy.mock.calls as readonly unknown[][]) {
+          const text = typeof first === 'string' ? first : (first as { text: string }).text
+          for (const found of text.matchAll(/(?:"restro"\."|\brestro\.)([a-z_]+)/g)) {
+            names.add(found[1] as string)
+          }
+        }
+        return names
+      } finally {
+        spy.mockRestore()
+      }
+    }
+
+    const reader = (actor: ServiceActor) => ({
+      tenantId: world.tenantId,
+      venueId: world.venueId,
+      actor,
+    })
+    const asOwner = () =>
+      reader({ kind: 'user', userId: ownerId, sessionId: `sess-${randomUUID()}` })
+
+    async function expectCovered(screen: MarkScreen, read: ReadonlySet<string>) {
+      const listed = new Set(SCREEN_MARK_TABLES[screen])
+      const missing = [...read].filter(
+        (table) => !listed.has(table) && !(table in SCREEN_MARK_SLOW_TABLES),
+      )
+      expect(missing.sort()).toEqual([])
+    }
+
+    it('covers Tonight, Sent orders and the Log', async () => {
+      const read = await tablesRead(async () => {
+        for (const actor of [asOwner(), reader({ kind: 'operator', userId: operatorId })]) {
+          expect((await readTonight(world.app, actor)).ok).toBe(true)
+          expect((await readSentOrders(world.app, actor)).ok).toBe(true)
+          expect((await readLog(world.app, actor)).ok).toBe(true)
+        }
+      })
+      expect(read).toContain('sent_orders')
+      expect(read).toContain('payments')
+      await expectCovered('tonight', read)
+    })
+
+    it('covers the reservations list and the floor plan', async () => {
+      const read = await tablesRead(async () => {
+        expect((await readReservationNight(world.app, asOwner())).ok).toBe(true)
+        expect((await readFloorPlan(world.app, asOwner())).ok).toBe(true)
+      })
+      expect(read).toContain('reservations')
+      expect(read).toContain('spots')
+      // A spot's table is open with an order on it, so the plan asks what is on it.
+      expect(read).toContain('table_orders')
+      await expectCovered('reservations', read)
+    })
+  })
+})

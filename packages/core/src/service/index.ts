@@ -863,6 +863,15 @@ export {
 } from './results'
 export type { RowLocks, SentOrder, Sitting, TableOrder } from './rows'
 export {
+  MARK_SCREENS,
+  type MarkScreen,
+  readScreenMark,
+  SCREEN_MARK_LEFT_COLUMNS,
+  SCREEN_MARK_SLOW_TABLES,
+  SCREEN_MARK_TABLES,
+  type ScreenMarkInput,
+} from './screen-mark'
+export {
   drawReference,
   REFERENCE_ALPHABET,
   SEND_REFUSALS,

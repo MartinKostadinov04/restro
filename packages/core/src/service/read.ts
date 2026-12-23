@@ -141,7 +141,7 @@ import { readTableCapabilities } from './table-capabilities'
 import { orderedKinds } from './waiter-call'
 
 /** The sent order states that still hold the table's attention (D116). */
-const OPEN_SENT_ORDER_STATES = [
+export const OPEN_SENT_ORDER_STATES = [
   'waiting',
   'sending',
   'checking',
