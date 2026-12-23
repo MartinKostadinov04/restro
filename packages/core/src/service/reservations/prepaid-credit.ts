@@ -46,7 +46,7 @@ import { partyHoldsAt, tablesOfParty } from './linked-group'
 import { deductedMinorOf, prepaidCreditMinor, readMoney } from './money'
 
 export {
-  ADVANCE_FREEING_STATES,
+  advanceHeld,
   deductedMinorOf,
   NOTHING_DEDUCTED_MINOR,
   prepaidCreditMinor,

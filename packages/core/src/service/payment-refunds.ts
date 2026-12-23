@@ -20,7 +20,7 @@
 // none either (#796) and is locked the same way.
 
 import { alerts, logEntries, paymentRefunds, payments, TABLE_PAYMENT_KINDS } from '@restro/db'
-import { and, asc, desc, eq, inArray, isNotNull, isNull, notInArray, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { idSchema, newId } from '../ids'
@@ -30,7 +30,7 @@ import { defineCommand, type ServiceTx } from './definition'
 import { type Locked, lockRoute, refusedLock } from './pay-route'
 import { prepaymentOf, songPaymentOf, tablePaymentOf } from './payment-kind'
 import { advancePrepaymentOf } from './refund-advance'
-import { ADVANCE_FREEING_STATES } from './reservations/money'
+import { advanceHeld } from './reservations/money'
 import { accepted, refused, type ServiceResult } from './results'
 import { REFUND_CARD_TRIES } from './share-refund-state'
 import { changedSince, tokenEntry, UndoTokenSchema } from './undo'
@@ -435,7 +435,7 @@ export async function advanceLinePayments(
         and(
           eq(payments.venueId, stx.venueId),
           eq(payments.advanceReservationId, payment.reservationId),
-          notInArray(payments.state, [...ADVANCE_FREEING_STATES]),
+          advanceHeld(payments),
         ),
       )
     return bill === undefined ? null : [payment.id, bill.id]

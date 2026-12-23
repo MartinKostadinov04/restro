@@ -44,6 +44,8 @@ import { type PayRuleBeaten, payRuleBeatenAt, storedPayRule } from './pay-rule'
 import { compareSpotNames, LATE_AFTER_MINUTES } from './plan-state'
 import { prepaymentNotTaken, prepaymentUnresolved, prepaymentUnresolvedFrom } from './prepayment'
 import {
+  type AccessLostEnding,
+  accessLostEnding,
   confirmOffersLink,
   type PrepaymentLife,
   paidInCashOffered,
@@ -249,7 +251,8 @@ export interface ReservationPrepaymentRead {
   /**
    * Asked (the card not held yet), held, taken, let go, not taken (the capture failed), lapsed (the
    * hold ran out at its deadline, #583), paid in cash (#583), or closed by an owner as unresolved
-   * (#661: Restro never learnt how it ended; the provider's dashboard says).
+   * (#661: Restro never learnt how it ended; the provider's dashboard says), or ended because
+   * Restro lost access to the payment account: never charged, or not known if charged (D213).
    */
   readonly state:
     | 'asked'
@@ -260,6 +263,7 @@ export interface ReservationPrepaymentRead {
     | 'lapsed'
     | 'cash'
     | 'unresolved'
+    | AccessLostEnding
   /** Its life as `prepaymentLife` reads it (#583). */
   readonly life: PrepaymentLife
   /** A payment of the guest's card stands behind it, so its amount can change before Confirm. */
@@ -332,9 +336,12 @@ async function prepaymentOfRow(
             ),
           )
   const life = prepaymentLife({ ...row, payment: payment ?? null }, now)
+  const lost = payment === undefined ? null : accessLostEnding(payment.state)
   const state = cash
     ? 'cash'
-    : payment !== undefined && prepaymentNotTaken(payment)
+    : lost !== null
+      ? lost
+      : payment !== undefined && prepaymentNotTaken(payment)
       ? 'not_taken'
       : payment !== undefined && prepaymentUnresolved(payment)
         ? 'unresolved'

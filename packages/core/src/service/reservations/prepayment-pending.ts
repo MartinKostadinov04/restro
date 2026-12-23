@@ -111,6 +111,7 @@ async function lifeOf(
 function refusalOf(life: PrepaymentLife, status: string): ServiceResult {
   if (life === 'held') return refuse('prepayment_held')
   if (life === 'taken') return refuse('prepayment_settled')
+  if (life === 'unknown') return refuse('prepayment_unknown')
   if (status !== 'requested' && status !== 'reserved') return refuse('reservation_closed')
   return refuse('prepayment_not_asked')
 }
@@ -264,8 +265,8 @@ export type GuestPayCommand = z.output<typeof GuestPaySchema>
  * the link's Cancel finds it, `link_unknown` alike for every miss) gets a prepayment for the amount
  * asked, which the worker makes a hold for; a card form already open is this page's now. Only a
  * booking that reads "Prepayment pending" (`prepayment_not_asked` otherwise; a held card or money
- * on the record is `prepayment_settled`), with the venue's account able to take it
- * (`paying_not_set_up`). Answers the prepayment's id.
+ * on the record is `prepayment_settled`, one nobody knows the outcome of `prepayment_unknown`,
+ * D213), with the venue's account able to take it (`paying_not_set_up`). Answers the prepayment's id.
  */
 export async function payReservationByGuest(
   stx: ServiceTx,
@@ -300,6 +301,7 @@ export async function payReservationByGuest(
   const { reservation, payment } = locked
   const life = await lifeOf(stx, reservation, payment)
   if (life === 'held' || life === 'taken') return refused(command.actionId, 'prepayment_settled')
+  if (life === 'unknown') return refused(command.actionId, 'prepayment_unknown')
   if (life !== 'pending' || !paymentLinkOffered(life, reservation.status)) {
     return refused(command.actionId, 'prepayment_not_asked')
   }
@@ -398,7 +400,7 @@ export async function paidInCash(
   }
   const life = await lifeOf(stx, reservation, payment)
   if (!paidInCashOffered(life, reservation.status)) {
-    return life === 'held' || life === 'taken'
+    return life === 'held' || life === 'taken' || life === 'unknown'
       ? refusalOf(life, reservation.status)
       : ['requested', 'reserved', 'waiting', 'seated'].includes(reservation.status)
         ? refuse('prepayment_not_asked')

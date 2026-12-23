@@ -31,6 +31,7 @@
 import {
   alerts,
   billReadings,
+  PAYMENT_FINAL_STATES,
   PAYMENT_HOLD_FINAL_STATES,
   paymentHolds,
   paymentLines,
@@ -136,8 +137,6 @@ export const SHARE_GATHERING_MS = 10 * 60_000
 
 /** The payment states before a hold is made: a cancel still wins. */
 const BEFORE_HOLD = ['requested', 'priced', 'awaiting_guest'] as const
-/** The final states (`PAYMENT_FINAL_STATES` in `@restro/db`). */
-const FINAL = new Set(['captured', 'released', 'unconfirmed', 'stranded', 'capture_failed'])
 
 const tableId = idSchema('tb')
 const actionId = z.uuid()
@@ -1630,7 +1629,7 @@ export function paymentStep() {
   })
 }
 
-/** True for a state no command moves on from. */
+/** True for a payment in a final state (`PAYMENT_FINAL_STATES`). */
 export function isFinalPaymentState(state: string): boolean {
-  return FINAL.has(state)
+  return (PAYMENT_FINAL_STATES as readonly string[]).includes(state)
 }

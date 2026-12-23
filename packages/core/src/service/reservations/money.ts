@@ -43,7 +43,8 @@ import {
   type ReadTx,
   reservations,
 } from '@restro/db'
-import { and, asc, eq, isNotNull, isNull, ne, notInArray, or, sql } from 'drizzle-orm'
+import { and, asc, eq, isNotNull, isNull, ne, or, type SQL, sql } from 'drizzle-orm'
+import type { AnyPgColumn } from 'drizzle-orm/pg-core'
 import { z } from 'zod'
 
 import { idSchema } from '../../ids'
@@ -216,17 +217,26 @@ export function moneyHeldMinor(
 export const NOTHING_DEDUCTED_MINOR = 0
 
 /**
- * The payment states that let a claimed advance go (D181, #682): the payment ended without a close,
- * so no discount reached the POS. Every other state keeps it: one on the way to the close, a closed
- * or captured one, and `unconfirmed` (D127 3.10: the close may have landed). The partial unique
- * index `payments_advance_reservation_unique` uses the same list.
+ * Whether a payment still holds the advance it claimed (D181, #682), as SQL over `payments` or an
+ * alias of it. A released or stranded payment ended without a close, so no discount reached the POS
+ * and it lets the advance go; a `not_charged` one lets it go once its items were proven back on the
+ * guests' table (`lines_back_at`, D213). Every other payment keeps it: one on the way to the close, a
+ * closed or captured one, `unconfirmed` (D127 3.10: the close may have landed) and
+ * `outcome_unknown` (its card may have been charged). The partial unique index
+ * `payments_advance_reservation_unique` states the same rule.
  */
-export const ADVANCE_FREEING_STATES = ['released', 'stranded'] as const
+export function advanceHeld(bill: {
+  readonly state: AnyPgColumn
+  readonly linesBackAt: AnyPgColumn
+}): SQL {
+  return sql`(${bill.state} not in ('released', 'stranded') and not (${bill.state} = 'not_charged' and ${bill.linesBackAt} is not null))`
+}
 
 /**
  * What was taken off a bill of a party's prepayment through the app, minor units (D181, #682): the
  * advance of the payment that claimed it, while that payment holds it (claimed with the lines, or
- * closed). A released or stranded payment never closed and lowers nothing. "Deducted in the POS"
+ * closed: {@link advanceHeld}). A released or stranded payment never closed and lowers nothing.
+ * "Deducted in the POS"
  * on Tonight only writes the Log (D180) and lifts nothing, so it is not read here.
  *
  * Less what Restro gave back to the prepayment for that bill's not-served lines (#683), once the
@@ -245,7 +255,7 @@ export async function deductedMinorOf(
     .where(
       and(
         eq(payments.advanceReservationId, reservationId),
-        notInArray(payments.state, [...ADVANCE_FREEING_STATES]),
+        advanceHeld(payments),
       ),
     )
   const advanceMinor = rows.reduce(
