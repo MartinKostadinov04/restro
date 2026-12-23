@@ -136,8 +136,9 @@ export function offersPublishBar(screen: VenueScreen, viewer: VenueViewer): bool
 
 /**
  * Whether the person sees a publish header or section at all, on any screen they open: the
- * audience of the small read the open screen asks while a publish runs (#1203). An owner or admin
- * (the Studio and the rest), and a staff-only sign-in on Reservations; never a shared device and
+ * audience of the small read the open screen asks while a publish runs (#1203). Anyone who opens
+ * the Studio and the rest (owners, admins, Restro's team, and a role here above Staff's, a
+ * manager's among them), and a staff-only sign-in on Reservations; never a shared device and
  * never a person who has only Tonight or the song queue.
  */
 export function mayWatchPublisher(viewer: VenueViewer): boolean {
