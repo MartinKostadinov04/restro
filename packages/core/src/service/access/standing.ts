@@ -1,0 +1,246 @@
+// What somebody may do right now, read from the roles that decide today and answered in the new
+// permissions (the permissions plan, §3 and §7). One read for a whole request: every role of the
+// person in the organisation, its venues with their modules, and how they reached us. The actor
+// comes already named (`staff/acting.ts` in the web app names a signed-in account); nothing here
+// believes more of them than the database says, as `resolveGrants` does.
+
+import {
+  authMember,
+  type DbPool,
+  staffAssignments,
+  staffMembers,
+  venueRoles,
+  venues,
+  withTenant,
+} from '@restro/db'
+import { and, eq, isNull } from 'drizzle-orm'
+
+import {
+  type Access,
+  PERMISSION_KEYS,
+  PERMISSION_LIST,
+  type PermissionKey,
+  type SignInLevel,
+  signInReaches,
+  type Where,
+} from '../../access'
+import {
+  type AccessVenue,
+  type HeldRole,
+  makeAccess,
+  makeHeld,
+  makeNoAccess,
+  makeRestroAccess,
+  makeRestroHeld,
+} from '../../access/closed'
+import { readModules } from '../../modules'
+import { isFreshSignIn, type ServiceActor } from '../context'
+import {
+  endedAccounts,
+  operatorMayAct,
+  type ReadOnly,
+  rolesOfMembership,
+  sharedDeviceVenueOf,
+} from '../grants'
+import { roleGrants } from '../permissions'
+import { newPermissionsOfRole } from './convert'
+
+/** One reason a check says no. */
+export type WhyNot =
+  /** The organisation has no such venue, or it was deleted. */
+  | 'venue_missing'
+  | 'module_off'
+  /** A shared tablet with nobody named: a PIN is enough. */
+  | 'pin_required'
+  /** A shared tablet, for something no PIN opens. */
+  | 'own_sign_in_required'
+  /** Their own sign-in, but not confirmed in the last 15 minutes. */
+  | 'sign_in_again'
+  /** No role of theirs has it there. */
+  | 'not_allowed'
+
+/** Somebody in one organisation, now. */
+export interface Standing {
+  readonly access: Access
+  /**
+   * Everything that stands in the way, not only the first, because today's screens do not all say
+   * the same one first. Empty exactly when the check passes.
+   */
+  whyNot<K extends PermissionKey>(key: K, where: Where<K>): readonly WhyNot[]
+}
+
+export interface StandingInput {
+  readonly tenantId: string
+  readonly actor: ServiceActor
+  /** When the person last entered their password; without it a sign-in counts as old. */
+  readonly signedInAt?: Date | undefined
+  readonly now?: Date
+}
+
+/** What the shipped Admin role has: every permission of a club but the owner's own. */
+const ADMIN_KEYS = PERMISSION_KEYS.filter((key) =>
+  (PERMISSION_LIST[key].roles as readonly string[]).includes('admin'),
+)
+
+/** The roles a person has through the team, at each venue. */
+async function venueRolesOf(tx: ReadOnly, staffMemberId: string): Promise<HeldRole[]> {
+  const rows = await tx
+    .select({
+      venueId: staffAssignments.venueId,
+      permissions: venueRoles.permissions,
+      knownPermissions: venueRoles.knownPermissions,
+      defaultKind: venueRoles.defaultKind,
+    })
+    .from(staffAssignments)
+    .innerJoin(venueRoles, eq(venueRoles.id, staffAssignments.roleId))
+    .where(
+      and(
+        eq(staffAssignments.staffMemberId, staffMemberId),
+        eq(venueRoles.venueId, staffAssignments.venueId),
+        isNull(staffAssignments.endedAt),
+        isNull(venueRoles.archivedAt),
+      ),
+    )
+  return rows.map((role) => ({
+    kind: null,
+    venueId: role.venueId,
+    keys: newPermissionsOfRole(roleGrants(role)),
+  }))
+}
+
+async function liveVenues(tx: ReadOnly): Promise<AccessVenue[]> {
+  const rows = await tx
+    .select({ venueId: venues.id, settings: venues.settings })
+    .from(venues)
+    .where(isNull(venues.archivedAt))
+  return rows.map(({ venueId, settings }) => ({ venueId, modules: readModules(settings) }))
+}
+
+/** How strong a sign-in is, `null` where there is no person of the club or of Restro's team. */
+type Level = SignInLevel | null
+
+function whyNot(
+  {
+    access,
+    level,
+    holds,
+  }: {
+    access: Access
+    level: Level
+    holds: (key: PermissionKey, where: Where<PermissionKey>) => boolean
+  },
+  places: readonly AccessVenue[],
+  key: PermissionKey,
+  where: Where<PermissionKey>,
+): WhyNot[] {
+  if (access.holds(key, where)) return []
+  const { module, signIn, place } = PERMISSION_LIST[key]
+  if (place !== 'org') {
+    const venue = places.find(({ venueId }) => venueId === where.venueId)
+    if (venue === undefined) return ['venue_missing']
+    if (module !== null && !venue.modules[module]) return ['module_off']
+  }
+  const reasons: WhyNot[] = []
+  if (level !== null && !signInReaches(level, signIn)) {
+    if (level === 'own') reasons.push('sign_in_again')
+    else reasons.push(signIn === 'pin' ? 'pin_required' : 'own_sign_in_required')
+  }
+  // On a tablet with nobody named there is no role to look at.
+  if (reasons.length === 0 || (level !== 'tap' && !holds(key, where))) reasons.push('not_allowed')
+  return reasons
+}
+
+/** Reads what the actor may do in the organisation. */
+export async function readStanding(pool: DbPool, input: StandingInput): Promise<Standing> {
+  return withTenant(pool, input.tenantId, (tx) => standingIn(tx, input))
+}
+
+/** `readStanding`, inside a transaction that already runs. */
+export async function standingIn(tx: ReadOnly, input: StandingInput): Promise<Standing> {
+  const { tenantId, actor } = input
+  const places = await liveVenues(tx)
+  const venueIds = places.map(({ venueId }) => venueId)
+  const fresh = isFreshSignIn(input.signedInAt, input.now ?? new Date())
+
+  const answer = (access: Access, level: Level, holds: Parameters<typeof whyNot>[0]['holds']) => ({
+    access,
+    whyNot: <K extends PermissionKey>(key: K, where: Where<K>) =>
+      whyNot({ access, level, holds }, places, key, where),
+  })
+  const nothing = answer(makeNoAccess(tenantId), null, () => false)
+
+  switch (actor.kind) {
+    case 'guest':
+    case 'system':
+    case 'integration':
+      return nothing
+    case 'operator': {
+      if (!(await operatorMayAct(tx, tenantId, actor))) return nothing
+      const access = makeRestroAccess({ tenantId, venues: places, fresh, userId: actor.userId })
+      const held = makeRestroHeld({ tenantId, venueIds })
+      return answer(access, fresh ? 'fresh' : 'own', (key, where) => held.holds(key, where))
+    }
+    case 'staff': {
+      const tabletAt = await sharedDeviceVenueOf(tx, tenantId, actor.sessionId)
+      if (tabletAt === null) return nothing
+      const [member] = await tx
+        .select({ id: staffMembers.id, userId: staffMembers.userId })
+        .from(staffMembers)
+        .where(and(eq(staffMembers.id, actor.staffMemberId), isNull(staffMembers.archivedAt)))
+      if (member === undefined) return nothing
+      const roles = await venueRolesOf(tx, member.id)
+      const access = makeAccess({
+        tenantId,
+        venues: places,
+        roles,
+        wayIn: { way: 'tablet_pin', venueId: tabletAt },
+        who: { kind: 'person', staffMemberId: member.id, userId: member.userId },
+      })
+      const held = makeHeld({ tenantId, venueIds, roles })
+      return answer(access, 'pin', (key, where) => held.holds(key, where))
+    }
+    case 'user': {
+      const { userId } = actor
+      const [membership] = await tx
+        .select({ role: authMember.role })
+        .from(authMember)
+        .where(and(eq(authMember.organizationId, tenantId), eq(authMember.userId, userId)))
+      if (membership === undefined) return nothing
+      const tabletAt = await sharedDeviceVenueOf(tx, tenantId, actor.sessionId)
+      if (tabletAt !== null) {
+        const access = makeAccess({
+          tenantId,
+          venues: places,
+          roles: [],
+          wayIn: { way: 'tablet', venueId: tabletAt },
+          who: { kind: 'person', staffMemberId: null, userId },
+        })
+        return answer(access, 'tap', () => false)
+      }
+      const [member] = await tx
+        .select({ id: staffMembers.id })
+        .from(staffMembers)
+        .where(and(eq(staffMembers.userId, userId), isNull(staffMembers.archivedAt)))
+      const whole = rolesOfMembership(membership.role)
+      if (whole.length === 0 && member === undefined) {
+        if ((await endedAccounts(tx, tenantId, [userId])).size > 0) return nothing
+      }
+      const roles: HeldRole[] = [
+        ...whole.map(
+          (kind): HeldRole =>
+            kind === 'owner' ? { kind, venueId: null } : { kind, venueId: null, keys: ADMIN_KEYS },
+        ),
+        ...(member === undefined ? [] : await venueRolesOf(tx, member.id)),
+      ]
+      const access = makeAccess({
+        tenantId,
+        venues: places,
+        roles,
+        wayIn: { way: 'session', fresh },
+        who: { kind: 'person', staffMemberId: member?.id ?? null, userId },
+      })
+      const held = makeHeld({ tenantId, venueIds, roles })
+      return answer(access, fresh ? 'fresh' : 'own', (key, where) => held.holds(key, where))
+    }
+  }
+}

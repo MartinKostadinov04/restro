@@ -4,11 +4,14 @@
 //
 // - A key is never renamed for better wording; only its label changes.
 // - A key that ends moves to `RETIRED_PERMISSIONS` and can't come back.
-// - Any change to the list raises `PERMISSION_LIST_VERSION` by one.
+// - Adding or ending a permission raises `PERMISSION_LIST_VERSION` by one; a new label does not.
 
 import type { PermissionListWithout, RetiredPermission } from './entry'
 
-/** A whole number, one higher with each change. Never a date: writing and deploying are days apart. */
+/**
+ * A whole number, one higher each time a permission is added or ended. Never a date: writing and
+ * deploying are days apart.
+ */
 export const PERMISSION_LIST_VERSION = 1
 
 /** The permissions that ended. A key here does not compile on the list below. */
@@ -2026,7 +2029,7 @@ export const PERMISSION_LIST = {
     needs: [],
     roles: [],
     since: 1,
-    label: { en: 'Open a module for a club', bg: 'Отваря модул за клуб' },
+    label: { en: 'Give or remove access to a module', bg: 'Дава и маха достъп до модул' },
     today: 'restro',
   },
   'restro.pause_lift': {

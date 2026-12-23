@@ -241,6 +241,7 @@ export {
 } from './engine'
 export { GONE_ARCHIVE_REASONS, MAX_GONE_TABLES, TABLE_LINKED_REASON } from './gone-tables'
 export { endedAccounts, holdsOperatorGrant, LEFT_ROLE } from './grants'
+export * from './access'
 export {
   type HoldRow,
   partOf,

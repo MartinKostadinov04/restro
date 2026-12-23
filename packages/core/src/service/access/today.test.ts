@@ -9,31 +9,18 @@ import {
   type PermissionEntry,
   type PermissionKey,
   TABLET_PERMISSIONS,
-  type TodayRule,
 } from '../../access'
 import {
   DEFAULT_ROLE_PERMISSIONS,
   type DefaultRoleKind,
-  holdsSongRightsOnly,
-  holdsStaffRightsOnly,
   isPermission,
   isSettingsPermission,
   PERMISSIONS,
   type Permission,
 } from '../permissions'
+import { newPermissionsOfRole } from './convert'
 
 const entries = Object.entries(PERMISSION_LIST) as [PermissionKey, PermissionEntry][]
-
-/** Whether a venue role that holds `held` has it today. */
-function venueRoleHas(rule: TodayRule, held: readonly Permission[]): boolean {
-  const has = (key: OldPermission) => held.includes(key)
-  if (typeof rule === 'object') {
-    return 'anyOf' in rule ? rule.anyOf.some(has) : rule.allOf.every(has)
-  }
-  if (rule === 'beyond_staff') return held.length > 0 && !holdsStaffRightsOnly(held)
-  if (rule === 'not_only_dj') return held.length > 0 && !holdsSongRightsOnly(held)
-  return false
-}
 
 const SHIPPED = {
   owner: 'venue_owner',
@@ -58,10 +45,9 @@ describe('the permission list and today', () => {
     'gives the shipped %s role at a venue what it has today',
     (kind, role) => {
       const listed = entries.filter(([, { roles }]) => roles.includes(role))
-      const today = entries.filter(([, entry]) =>
-        venueRoleHas(entry.today, DEFAULT_ROLE_PERMISSIONS[kind]),
+      expect(listed.map(([key]) => key)).toEqual(
+        newPermissionsOfRole(DEFAULT_ROLE_PERMISSIONS[kind]),
       )
-      expect(listed.map(([key]) => key)).toEqual(today.map(([key]) => key))
     },
   )
 
@@ -77,9 +63,9 @@ describe('the permission list and today', () => {
   it('gives a shared tablet with nobody named what it has today', () => {
     // `resolveGrants`: the shipped Staff role without its settings, whoever the tablet's account is.
     const device = DEFAULT_ROLE_PERMISSIONS.staff.filter((key) => !isSettingsPermission(key))
-    const today = entries.filter(
-      ([, entry]) => entry.signIn === 'tap' && venueRoleHas(entry.today, device),
+    const today = newPermissionsOfRole(device).filter(
+      (key) => PERMISSION_LIST[key].signIn === 'tap',
     )
-    expect(today.map(([key]) => key)).toEqual([...TABLET_PERMISSIONS])
+    expect(today).toEqual([...TABLET_PERMISSIONS])
   })
 })

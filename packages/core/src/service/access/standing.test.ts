@@ -1,0 +1,193 @@
+// What somebody may do, read from today's roles and answered in the new permissions (the
+// permissions plan, §3 and §7), on a real Postgres as the restro_app role: it agrees with
+// `resolveGrants`, which decides today, for every kind of person and way in, and it says why not.
+// Skipped without a database.
+import { randomUUID } from 'node:crypto'
+
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+
+import {
+  PERMISSION_KEYS,
+  PERMISSION_LIST,
+  type PermissionKey,
+  type ShippedRole,
+  type Where,
+} from '../../access'
+import { hasDatabase } from '../../apply/test-database'
+import { openServiceWorld, type ServiceWorld } from '../../testing/service-world'
+import type { ServiceActor } from '../context'
+import { DEFAULT_ROLE_PERMISSIONS, type Permission } from '../permissions'
+import { readVenueAccess } from '../staff-read'
+import { newPermissionsOfRole } from './convert'
+import { readStanding, type Standing } from './standing'
+
+const shippedFor = (key: PermissionKey): readonly ShippedRole[] => PERMISSION_LIST[key].roles
+const VENUE_KEYS = PERMISSION_KEYS.filter((key) => PERMISSION_LIST[key].place === 'venue')
+
+describe.skipIf(!hasDatabase)('what somebody may do (as the restro_app role)', () => {
+  let world: ServiceWorld
+  let other: ServiceWorld
+  let tabletSession: string
+
+  beforeAll(async () => {
+    world = await openServiceWorld('standing')
+    other = await openServiceWorld('standing-other')
+    tabletSession = randomUUID()
+    await world.addSharedDevice(tabletSession)
+    // Every module on, so that only the person decides below.
+    await setModules(world, { ordering: true, reservations: true, song_requests: true })
+  })
+  afterAll(async () => {
+    await other?.close()
+    await world?.close()
+  })
+
+  const setModules = (at: ServiceWorld, modules: Record<string, boolean>) =>
+    at.owner.query(
+      `update restro.venues set settings = settings || jsonb_build_object('modules', $2::jsonb) where id = $1`,
+      [at.venueId, JSON.stringify(modules)],
+    )
+  const user = (userId: string, sessionId: string = randomUUID()): ServiceActor => ({
+    kind: 'user',
+    userId,
+    sessionId,
+  })
+  const standing = (actor: ServiceActor, signedInAt: Date | undefined = new Date()) =>
+    readStanding(world.app, { tenantId: world.tenantId, actor, signedInAt })
+  const here = <K extends PermissionKey>(key: K) =>
+    ({ venueId: PERMISSION_LIST[key].place === 'org' ? null : world.venueId }) as Where<K>
+  const held = ({ access }: Standing, keys: readonly PermissionKey[] = PERMISSION_KEYS) =>
+    keys.filter((key) => access.holds(key, here(key)))
+  const roleKeys = (today: readonly Permission[]) => newPermissionsOfRole(today)
+
+  it('gives an owner everything a club can hold, and an admin all but the owner’s own', async () => {
+    const owner = await standing(user(await world.addUser('owner')))
+    expect(held(owner)).toEqual(PERMISSION_KEYS.filter((key) => shippedFor(key).includes('owner')))
+    // Better Auth may join several roles in one text.
+    const admin = await standing(user(await world.addUser('member, admin')))
+    expect(held(admin)).toEqual(PERMISSION_KEYS.filter((key) => shippedFor(key).includes('admin')))
+  })
+
+  it.each([
+    ['staff', DEFAULT_ROLE_PERMISSIONS.staff],
+    ['manager', DEFAULT_ROLE_PERMISSIONS.manager],
+    ['a DJ', ['songs.queue', 'ordering.pause']],
+    ['one with a single right', ['reservations.manage']],
+  ] as const)('gives %s what their role holds today, and at no other venue', async (_, today) => {
+    const userId = await world.addUser('member')
+    await world.addStaff(today, userId)
+    const actor = user(userId)
+    const now = await readVenueAccess(world.app, {
+      tenantId: world.tenantId,
+      venueId: world.venueId,
+      actor,
+    })
+    expect(now.ok && now.permissions.toSorted()).toEqual(today.toSorted())
+    const person = await standing(actor)
+    expect(held(person)).toEqual(roleKeys(today))
+    expect(person.access.holds('tonight.see', { venueId: other.venueId })).toBe(false)
+    expect(person.whyNot('tonight.see', { venueId: other.venueId })).toContain('venue_missing')
+  })
+
+  it('gives nothing to a member with no role, a person who left, a stranger and a guest', async () => {
+    const left = await world.addUser('member')
+    const staffMemberId = await world.addStaff(DEFAULT_ROLE_PERMISSIONS.manager, left)
+    await world.owner.query('update restro.staff_members set archived_at = now() where id = $1', [
+      staffMemberId,
+    ])
+    const nobody = [
+      user(await world.addUser('member')),
+      user(left),
+      user(await world.addUser()),
+      user(await other.addUser('owner')),
+      { kind: 'guest', deviceId: 'dv_x' } as unknown as ServiceActor,
+    ]
+    for (const actor of nobody) expect(held(await standing(actor))).toEqual([])
+  })
+
+  it('cuts by how old the sign-in is, and says to sign in again', async () => {
+    const actor = user(await world.addUser('owner'))
+    const old = await standing(actor, new Date(Date.now() - 16 * 60_000))
+    expect(held(old)).toEqual(
+      PERMISSION_KEYS.filter(
+        (key) => shippedFor(key).includes('owner') && PERMISSION_LIST[key].signIn !== 'fresh',
+      ),
+    )
+    expect(old.whyNot('owner.rename', { venueId: null })).toEqual(['sign_in_again'])
+    expect((await standing(actor)).whyNot('owner.rename', { venueId: null })).toEqual([])
+    expect(held(await readStanding(world.app, { tenantId: world.tenantId, actor }))).toEqual(
+      held(old),
+    )
+  })
+
+  it('gives a shared tablet its own list, whoever’s account it is, and a PIN the person’s', async () => {
+    const owner = await world.addUser('owner')
+    const tablet = await standing(user(owner, tabletSession))
+    expect(held(tablet)).toEqual(
+      roleKeys(DEFAULT_ROLE_PERMISSIONS.staff).filter(
+        (key) => PERMISSION_LIST[key].signIn === 'tap',
+      ),
+    )
+    expect(tablet.whyNot('records.log', { venueId: world.venueId })).toEqual(['pin_required'])
+    // A tap opens it for a person, but the tablet's own list doesn't have it (ticket #1269).
+    expect(tablet.whyNot('songs.play', { venueId: world.venueId })).toEqual(['not_allowed'])
+    expect(tablet.whyNot('publish.now', { venueId: world.venueId })).toEqual([
+      'own_sign_in_required',
+    ])
+    const manager = await world.addStaff(DEFAULT_ROLE_PERMISSIONS.manager)
+    const pin = (staffMemberId: string, sessionId: string): ServiceActor => ({
+      kind: 'staff',
+      staffMemberId: staffMemberId as `sm_${string}`,
+      sessionId,
+    })
+    const named = await standing(pin(manager, tabletSession))
+    expect(held(named)).toEqual(
+      roleKeys(DEFAULT_ROLE_PERMISSIONS.manager).filter((key) =>
+        ['tap', 'pin'].includes(PERMISSION_LIST[key].signIn),
+      ),
+    )
+    // Not on a tablet: a PIN is good for nothing.
+    expect(held(await standing(pin(manager, randomUUID())))).toEqual([])
+    const [first] = held(named)
+    expect(first && named.access.check(first, here(first))?.who).toEqual({
+      kind: 'person',
+      staffMemberId: manager,
+      userId: null,
+    })
+  })
+
+  it('gives Restro’s team everything while its grant is live, but not on a tablet', async () => {
+    const team = await world.addUser()
+    await world.addOperator(team)
+    const operator = (sessionId: string = randomUUID()): ServiceActor => ({
+      kind: 'operator',
+      userId: team,
+      sessionId,
+    })
+    expect(held(await standing(operator()))).toEqual([...PERMISSION_KEYS])
+    expect(held(await standing(operator(tabletSession)))).toEqual([])
+    const ended = await world.addUser()
+    await world.addOperator(ended, true)
+    expect(held(await standing({ ...operator(), userId: ended } as ServiceActor))).toEqual([])
+  })
+
+  it('refuses what belongs to a module that is off, and a deleted venue', async () => {
+    const actor = user(await world.addUser('owner'))
+    await setModules(world, { ordering: true, reservations: true, song_requests: false })
+    const off = await standing(actor)
+    expect(off.whyNot('songs.play', { venueId: world.venueId })).toEqual(['module_off'])
+    expect(held(off, VENUE_KEYS)).toEqual(
+      VENUE_KEYS.filter((key) => PERMISSION_LIST[key].module !== 'song_requests'),
+    )
+    await setModules(world, { ordering: true, reservations: true, song_requests: true })
+    await world.owner.query('update restro.venues set archived_at = now() where id = $1', [
+      world.venueId,
+    ])
+    const gone = await standing(actor)
+    await world.owner.query('update restro.venues set archived_at = null where id = $1', [
+      world.venueId,
+    ])
+    expect(held(gone, VENUE_KEYS)).toEqual([])
+    expect(gone.whyNot('menu.see', { venueId: world.venueId })).toEqual(['venue_missing'])
+  })
+})
