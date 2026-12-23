@@ -1,8 +1,8 @@
 // The people the record of access asks about, on a real Postgres: one organisation with two venues
-// (the attack tests' world) and another with every module off, everybody who can stand in front of
-// it, and each one's way in. Every person has a real sign-in: a session row and the signed cookie
-// Better Auth reads, so the real `getAccess` finds them. Written with the owner's connection, as the
-// attack tests' seed is.
+// (the attack tests' world), another with every module off and a third with Ordering off and
+// Reservations on, everybody who can stand in front of them, and each one's way in. Every person has
+// a real sign-in: a session row and the signed cookie Better Auth reads, so the real `getAccess`
+// finds them. Written with the owner's connection, as the attack tests' seed is.
 //
 // A new kind of person (another door for Restro's team, a new way in) is one more `add` in
 // `seedRecordWorld`; the record then names them on every line.
@@ -33,6 +33,7 @@ export const WAYS = [
   'tablet with a PIN',
   'paired tablet with a PIN',
   'every module off',
+  'ordering off',
 ] as const
 export type Way = (typeof WAYS)[number]
 
@@ -56,6 +57,8 @@ export interface RecordWorld {
   readonly org: SeededOrg
   /** Another organisation, whose venues have every module off. */
   readonly quiet: SeededOrg
+  /** A third, whose venues have Reservations on and Ordering off. */
+  readonly half: SeededOrg
   readonly people: readonly Person[]
   readonly accounts: readonly string[]
 }
@@ -106,25 +109,27 @@ const pinHmacOf = (tenantId: string, pin: string) =>
 export async function seedRecordWorld(app: DbPool, owner: pg.Pool): Promise<RecordWorld> {
   const org = await seedOrg(app, owner, 'RECORD')
   const quiet = await seedOrg(app, owner, 'QUIET')
+  const half = await seedOrg(app, owner, 'HALF')
   const accounts: string[] = []
   const people: Person[] = []
   const [here, elsewhere] = org.venues
 
-  const setModules = (world: SeededOrg, on: boolean) =>
+  const setModules = (world: SeededOrg, on: boolean, ordering = on) =>
     owner.query(
       `update restro.venues
           set settings = jsonb_set(coalesce(settings, '{}'::jsonb), '{modules}', $2::jsonb)
         where tenant_id = $1`,
-      [world.tenantId, JSON.stringify({ ordering: on, reservations: on, song_requests: on })],
+      [world.tenantId, JSON.stringify({ ordering, reservations: on, song_requests: on })],
     )
   await setModules(org, true)
   await setModules(quiet, false)
+  await setModules(half, true, false)
   // The venue's service day is the calendar's day in UTC, which is the day the world is written
   // for: at any hour the record is made, "tonight" is the same night.
   await owner.query(
     `update restro.venues set timezone = 'UTC', service_day_ends_at = '00:00'
       where tenant_id = any($1)`,
-    [[org.tenantId, quiet.tenantId]],
+    [[org.tenantId, quiet.tenantId, half.tenantId]],
   )
 
   /** A signed-in browser of `userId`: the session's id and the cookie that carries it. */
@@ -213,6 +218,7 @@ export async function seedRecordWorld(app: DbPool, owner: pg.Pool): Promise<Reco
     sessionId: string,
     staffMemberId: string | null,
     paired: { userId: string; key: string } | null = null,
+    world = org,
   ) =>
     owner.query(
       `insert into restro.shared_devices
@@ -223,8 +229,8 @@ export async function seedRecordWorld(app: DbPool, owner: pg.Pool): Promise<Reco
                $6, $7, $8, $9, $10)`,
       [
         newId('dv'),
-        org.tenantId,
-        here.id,
+        world.tenantId,
+        world.venues[0].id,
         sessionId,
         staffMemberId,
         paired?.userId ?? null,
@@ -343,15 +349,40 @@ export async function seedRecordWorld(app: DbPool, owner: pg.Pool): Promise<Reco
   const dj = await staffMember(queue, booth, false, quiet)
   add('DJ', 'every module off', await signIn(dj.userId, quiet.tenantId), dj.pin, quiet)
 
-  return { org, quiet, people, accounts }
+  // Staff-only, and a tablet, where no screen opens (#1305).
+  const floor = await role('staff', booth, [], 'staff', quiet)
+  const waiter = await staffMember(floor, booth, false, quiet)
+  add('staff', 'every module off', await signIn(waiter.userId, quiet.tenantId), waiter.pin, quiet)
+  const idle = await signIn(quiet.ownerId, quiet.tenantId)
+  await tablet(idle.id, null, null, quiet)
+  add('marked', 'every module off', idle, NO_PIN, quiet)
+
+  // Reservations on, Ordering off, and a role that may not open the night's reservations.
+  const front = half.venues[0].id
+  const withoutTonight = DEFAULT_ROLE_PERMISSIONS.staff.filter((p) => p !== 'reservations.tonight')
+  const host = await role('staff without Tonight', front, withoutTonight, null, half)
+  const hostess = await staffMember(host, front, false, half)
+  add(
+    'staff without reservations.tonight',
+    'ordering off',
+    await signIn(hostess.userId, half.tenantId),
+    hostess.pin,
+    half,
+  )
+
+  return { org, quiet, half, people, accounts }
 }
 
 /** Takes the whole world out again. */
 export async function removeRecordWorld(owner: pg.Pool, world: RecordWorld): Promise<void> {
-  const members = [world.org, world.quiet].flatMap((o) => [o.ownerId, o.adminId, o.memberId])
+  const members = [world.org, world.quiet, world.half].flatMap((o) => [
+    o.ownerId,
+    o.adminId,
+    o.memberId,
+  ])
   const everybody = [...world.accounts, ...members]
   await owner.query('delete from restro.auth_session where user_id = any($1)', [everybody])
   await owner.query('delete from restro.operators where user_id = any($1)', [everybody])
-  await removeOrgs(owner, [world.org, world.quiet])
+  await removeOrgs(owner, [world.org, world.quiet, world.half])
   await owner.query('delete from restro.auth_user where id = any($1)', [world.accounts])
 }

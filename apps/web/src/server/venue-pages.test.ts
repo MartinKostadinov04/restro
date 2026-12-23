@@ -30,8 +30,8 @@ const NOT_SCREENS: Readonly<Record<string, RegExp>> = {
   '': /venuePageGuard\(\(await params\)\.venueId, target\.screen\)/,
   // A frame of the Design page reads no data; what it draws comes from the page around it.
   'design/frame': /reads no data/,
-  // What a DJ is told where song requests are off (#1265): a guard of its own, the first thing asked.
-  'songs/off': /await songsOffGuard\(\(await params\)\.venueId\)/,
+  // What somebody with nothing to open is told (#1265, #1305): a guard of its own, the first thing asked.
+  'songs/off': /await nothingToOpenGuard\(\(await params\)\.venueId\)/,
 }
 
 describe('every venue page calls the guard with its screen (#460)', () => {

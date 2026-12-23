@@ -13,7 +13,8 @@ own sign-in | left, nobody | sent to /login
 own sign-in | Restro's team before entering | sent to /organizations
 tablet, nobody named | marked, paired | sent to /venues
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | sent to /venues
-every module off | owner, DJ | sent to /venues
+every module off | owner, DJ, staff, marked | sent to /venues
+ordering off | staff without reservations.tonight | sent to /venues
 
 ## /book/[...address]
 everybody | ok
@@ -30,7 +31,8 @@ own sign-in | left, nobody | sent to /login
 own sign-in | Restro's team before entering | sent to /organizations
 tablet, nobody named | marked, paired | ok
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | ok
-every module off | owner, DJ | ok
+every module off | owner, DJ, staff, marked | ok
+ordering off | staff without reservations.tonight | ok
 
 ## /legal/privacy
 everybody | ok
@@ -43,7 +45,8 @@ own sign-in | owner, admin, member, venue owner, manager, staff, staff and log, 
 own sign-in | left, nobody | ok
 tablet, nobody named | marked, paired | sent to /
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | sent to /
-every module off | owner, DJ | sent to /
+every module off | owner, DJ, staff, marked | sent to /
+ordering off | staff without reservations.tonight | sent to /
 
 ## /m/[...address]
 everybody | ok
@@ -54,7 +57,8 @@ own sign-in | left, nobody | sent to /login
 own sign-in | Restro's team before entering | sent to /organizations
 tablet, nobody named | marked, paired | sent to /venues
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | sent to /venues
-every module off | owner, DJ | sent to /venues
+every module off | owner, DJ, staff, marked | sent to /venues
+ordering off | staff without reservations.tonight | sent to /venues
 
 ## /organizations
 own sign-in | owner, admin, member, venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, another organisation | sent to /
@@ -62,14 +66,16 @@ own sign-in | left, nobody | sent to /login
 own sign-in | Restro's team, Restro's team as member, Restro's team before entering | ok
 tablet, nobody named | marked, paired | sent to /
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | sent to /
-every module off | owner, DJ | sent to /
+every module off | owner, DJ, staff, marked | sent to /
+ordering off | staff without reservations.tonight | sent to /
 
 ## /pair
 own sign-in | owner, admin, member, venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, Restro's team, Restro's team as member, Restro's team before entering, another organisation | sent to /
 own sign-in | left, nobody | ok
 tablet, nobody named | marked, paired | sent to /
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | sent to /
-every module off | owner, DJ | sent to /
+every module off | owner, DJ, staff, marked | sent to /
+ordering off | staff without reservations.tonight | sent to /
 
 ## /settings
 own sign-in | owner, admin, venue owner, manager, staff and log, reservations only, reservations.manage only, manager elsewhere, Restro's team, Restro's team as member, another organisation | sent to /settings/general
@@ -82,7 +88,8 @@ one old permission | ordering.lift, log.view, night.view_full, money.follow_up, 
 tablet, nobody named | marked, paired | sent to /venues/…
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | sent to /venues/…
 every module off | owner | sent to /settings/general
-every module off | DJ | sent to /venues/…
+every module off | DJ, staff, marked | sent to /venues/…
+ordering off | staff without reservations.tonight | sent to /venues/…
 
 ## /settings/deleted-venues
 own sign-in | owner, Restro's team, Restro's team as member, another organisation | ok
@@ -96,7 +103,8 @@ one old permission | ordering.lift, log.view, night.view_full, money.follow_up, 
 tablet, nobody named | marked, paired | sent to /venues/…
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | sent to /venues/…
 every module off | owner | ok
-every module off | DJ | sent to /venues/…
+every module off | DJ, staff, marked | sent to /venues/…
+ordering off | staff without reservations.tonight | sent to /venues/…
 
 ## /settings/general
 own sign-in | owner, Restro's team, Restro's team as member, another organisation | ok
@@ -110,7 +118,8 @@ one old permission | ordering.lift, log.view, night.view_full, money.follow_up, 
 tablet, nobody named | marked, paired | sent to /venues/…
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | sent to /venues/…
 every module off | owner | ok
-every module off | DJ | sent to /venues/…
+every module off | DJ, staff, marked | sent to /venues/…
+ordering off | staff without reservations.tonight | sent to /venues/…
 
 ## /settings/integrations
 own sign-in | owner, admin, Restro's team, Restro's team as member, another organisation | ok
@@ -124,24 +133,28 @@ one old permission | ordering.lift, log.view, night.view_full, money.follow_up, 
 tablet, nobody named | marked, paired | sent to /venues/…
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | sent to /venues/…
 every module off | owner | ok
-every module off | DJ | sent to /venues/…
+every module off | DJ, staff, marked | sent to /venues/…
+ordering off | staff without reservations.tonight | sent to /venues/…
 
 ## /sim-pay/onboard/[ref]
 everybody | not found
 
 ## /venues
 own sign-in | owner, admin, Restro's team, Restro's team as member, another organisation | ok
-own sign-in | member | ok, but also BuildingComplex, Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle; no NewVenueButton, VenueCard
+own sign-in | member, empty role | ok, but also BuildingComplex, Button, Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle; no NewVenueButton, VenueCard
 own sign-in | venue owner, manager, staff, staff and log, reservations only, manager elsewhere | sent to /venues/…/reservations
-own sign-in | DJ, reservations.manage only, empty role | sent to /venues/…/studio
+own sign-in | DJ, reservations.manage only | sent to /venues/…/studio
 own sign-in | left, nobody | sent to /login
 own sign-in | Restro's team before entering | sent to /organizations
 one old permission | tables.open_close | sent to /venues/…/tonight
+one old permission | tables.resume, ordering.pause, ordering.lift, alerts.answer, sold_out, log.view, night.view, night.view_full, money.follow_up, reservations.manage, reservations.pay_rule, reservations.block, reservations.edit_past, reservations.end_night, settings.guards, settings.codes, settings.payment_tables, settings.alerts, settings.connect_payments, settings.roles, settings.reservations, settings.guests, songs.queue, settings.songs | sent to /venues/…/studio
 one old permission | reservations.tonight | sent to /venues/…/reservations
 tablet, nobody named | marked, paired | sent to /venues/…
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | sent to /venues/…
 every module off | owner | ok
-every module off | DJ | sent to /venues/…/studio
+every module off | DJ, staff | sent to /venues/…/studio
+every module off | marked | sent to /venues/…
+ordering off | staff without reservations.tonight | sent to /venues/…/studio
 
 ## /venues/[venueId]
 own sign-in | owner, admin, venue owner, manager, staff and log, reservations only, reservations.manage only, Restro's team, Restro's team as member | sent to /venues/…/studio
@@ -157,7 +170,8 @@ one old permission | songs.queue | sent to /venues/…/songs
 tablet, nobody named | marked, paired | sent to /venues/…/tonight
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | sent to /venues/…/tonight
 every module off | owner | sent to /venues/…/studio
-every module off | DJ | sent to /venues/…/songs/off
+every module off | DJ, staff, marked | sent to /venues/…/songs/off
+ordering off | staff without reservations.tonight | sent to /venues/…/songs/off
 
 ## /venues/[venueId]/design
 own sign-in | owner, admin | ok
@@ -176,7 +190,8 @@ one old permission | songs.queue | sent to /venues/…/songs
 tablet, nobody named | marked, paired | sent to /venues/…/tonight
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | sent to /venues/…/tonight
 every module off | owner | ok, but LoadedDesignPage.context.venue.settings.modules.{ordering, reservations, song_requests}, LoadedDesignPage.context.viewer.modules.{ordering, reservations, song_requests} false
-every module off | DJ | sent to /venues/…/songs/off
+every module off | DJ, staff, marked | sent to /venues/…/songs/off
+ordering off | staff without reservations.tonight | sent to /venues/…/songs/off
 
 ## /venues/[venueId]/design/frame
 everybody | ok
@@ -199,7 +214,8 @@ one old permission | songs.queue | sent to /venues/…/songs
 tablet, nobody named | marked, paired | sent to /venues/…/tonight
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | sent to /venues/…/tonight
 every module off | owner | not found
-every module off | DJ | sent to /venues/…/songs/off
+every module off | DJ, staff, marked | sent to /venues/…/songs/off
+ordering off | staff without reservations.tonight | sent to /venues/…/songs/off
 
 ## /venues/[venueId]/reservations
 own sign-in | owner, admin, Restro's team, Restro's team as member | ok
@@ -219,7 +235,8 @@ tablet, nobody named | paired | ok, but also DeviceScreenRow; VenueHeader.{canPu
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | ok, but also DeviceScreenRow; VenueHeader.offerPublish false
 paired tablet with a PIN | reservations.manage only | ok, but also DeviceScreenRow; VenueHeader.{canPublish, offerPublish} false
 every module off | owner | not found
-every module off | DJ | sent to /venues/…/songs/off
+every module off | DJ, staff, marked | sent to /venues/…/songs/off
+ordering off | staff without reservations.tonight | sent to /venues/…/songs/off
 
 ## /venues/[venueId]/reservations/settings
 own sign-in | owner, admin, venue owner, Restro's team, Restro's team as member | ok
@@ -239,7 +256,8 @@ one old permission | songs.queue | sent to /venues/…/songs
 tablet, nobody named | marked, paired | sent to /venues/…/tonight
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | sent to /venues/…/tonight
 every module off | owner | not found
-every module off | DJ | sent to /venues/…/songs/off
+every module off | DJ, staff, marked | sent to /venues/…/songs/off
+ordering off | staff without reservations.tonight | sent to /venues/…/songs/off
 
 ## /venues/[venueId]/settings
 own sign-in | owner, admin, venue owner, Restro's team, Restro's team as member | ok
@@ -259,7 +277,8 @@ one old permission | songs.queue | sent to /venues/…/songs
 tablet, nobody named | marked, paired | sent to /venues/…/tonight
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | sent to /venues/…/tonight
 every module off | owner | ok, but VenueSettingsScreen.context.venue.settings.modules.{ordering, reservations, song_requests}, VenueSettingsScreen.context.viewer.modules.{ordering, reservations, song_requests}, VenueSettingsScreen.settings.rights.modules.{ordering, reservations, song_requests} false
-every module off | DJ | sent to /venues/…/songs/off
+every module off | DJ, staff, marked | sent to /venues/…/songs/off
+ordering off | staff without reservations.tonight | sent to /venues/…/songs/off
 
 ## /venues/[venueId]/songs
 own sign-in | owner, admin, Restro's team, Restro's team as member | ok
@@ -278,7 +297,8 @@ one old permission | songs.queue | ok, but DjScreen.initial.{mayChangeSetting, m
 tablet, nobody named | marked, paired | sent to /venues/…/tonight
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | sent to /venues/…/tonight
 every module off | owner | not found
-every module off | DJ | sent to /venues/…/songs/off
+every module off | DJ, staff, marked | sent to /venues/…/songs/off
+ordering off | staff without reservations.tonight | sent to /venues/…/songs/off
 
 ## /venues/[venueId]/songs/off
 own sign-in | owner, admin, member, venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, Restro's team, Restro's team as member | sent to /venues/…
@@ -288,7 +308,8 @@ own sign-in | another organisation | not found
 tablet, nobody named | marked, paired | sent to /venues/…
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | sent to /venues/…
 every module off | owner | sent to /venues/…
-every module off | DJ | ok
+every module off | DJ, staff, marked | ok
+ordering off | staff without reservations.tonight | ok
 
 ## /venues/[venueId]/songs/settings
 own sign-in | owner, admin, venue owner, Restro's team, Restro's team as member | ok
@@ -308,7 +329,8 @@ one old permission | songs.queue | sent to /venues/…/songs
 tablet, nobody named | marked, paired | sent to /venues/…/tonight
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | sent to /venues/…/tonight
 every module off | owner | not found
-every module off | DJ | sent to /venues/…/songs/off
+every module off | DJ, staff, marked | sent to /venues/…/songs/off
+ordering off | staff without reservations.tonight | sent to /venues/…/songs/off
 
 ## /venues/[venueId]/studio
 own sign-in | owner, admin, Restro's team, Restro's team as member | ok
@@ -326,7 +348,8 @@ one old permission | songs.queue | sent to /venues/…/songs
 tablet, nobody named | marked, paired | sent to /venues/…/tonight
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | sent to /venues/…/tonight
 every module off | owner | ok, but ComposerTab.venue.settings.modules.{ordering, reservations, song_requests}, VenueScreenFrame.context.venue.settings.modules.{ordering, reservations, song_requests}, VenueScreenFrame.context.viewer.modules.{ordering, reservations, song_requests} false
-every module off | DJ | sent to /venues/…/songs/off
+every module off | DJ, staff, marked | sent to /venues/…/songs/off
+ordering off | staff without reservations.tonight | sent to /venues/…/songs/off
 
 ## /venues/[venueId]/studio/fill
 own sign-in | owner, admin, Restro's team, Restro's team as member | ok
@@ -341,7 +364,8 @@ one old permission | songs.queue | sent to /venues/…/songs
 tablet, nobody named | marked, paired | sent to /venues/…/tonight
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | sent to /venues/…/tonight
 every module off | owner | ok, but VenueScreenFrame.context.venue.settings.modules.{ordering, reservations, song_requests}, VenueScreenFrame.context.viewer.modules.{ordering, reservations, song_requests} false
-every module off | DJ | sent to /venues/…/songs/off
+every module off | DJ, staff, marked | sent to /venues/…/songs/off
+ordering off | staff without reservations.tonight | sent to /venues/…/songs/off
 
 ## /venues/[venueId]/tables
 own sign-in | owner, admin, Restro's team, Restro's team as member | ok
@@ -359,7 +383,8 @@ one old permission | songs.queue | sent to /venues/…/songs
 tablet, nobody named | marked, paired | sent to /venues/…/tonight
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | sent to /venues/…/tonight
 every module off | owner | ok, but TablesTab.venue.settings.modules.{ordering, reservations, song_requests}, VenueScreenFrame.context.venue.settings.modules.{ordering, reservations, song_requests}, VenueScreenFrame.context.viewer.modules.{ordering, reservations, song_requests} false
-every module off | DJ | sent to /venues/…/songs/off
+every module off | DJ, staff, marked | sent to /venues/…/songs/off
+ordering off | staff without reservations.tonight | sent to /venues/…/songs/off
 
 ## /venues/[venueId]/tables/print
 own sign-in | owner, admin | ok
@@ -377,7 +402,8 @@ one old permission | songs.queue | sent to /venues/…/songs
 tablet, nobody named | marked, paired | sent to /venues/…/tonight
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | sent to /venues/…/tonight
 every module off | owner | ok
-every module off | DJ | sent to /venues/…/songs/off
+every module off | DJ, staff, marked | sent to /venues/…/songs/off
+ordering off | staff without reservations.tonight | sent to /venues/…/songs/off
 
 ## /venues/[venueId]/tonight
 own sign-in | owner, admin, Restro's team, Restro's team as member | ok
@@ -398,7 +424,8 @@ tablet, nobody named | paired | ok, but also DeviceScreenRow; no LinkComponent, 
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | ok, but also DeviceScreenRow; no LinkComponent, Music, TonightPublish
 paired tablet with a PIN | reservations.manage only | ok, but also DeviceScreenRow; no LinkComponent, Music, TonightPublish; VenueHeader.canPublish false
 every module off | owner | not found
-every module off | DJ | sent to /venues/…/songs/off
+every module off | DJ, staff, marked | sent to /venues/…/songs/off
+ordering off | staff without reservations.tonight | sent to /venues/…/songs/off
 
 ## the frame of admin
 own sign-in | owner, admin | ok
@@ -420,7 +447,9 @@ one old permission | songs.queue | ok, but AdminFrameProvider.value.staffOnly, A
 tablet, nobody named | marked, paired | ok, but AdminFrameProvider.value.staffOnly true; no AppSidebar, VenueBottomBar
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | ok, but AdminFrameProvider.value.staffOnly true; no AppSidebar, VenueBottomBar
 every module off | owner | ok, but AppSidebar.venues.modules.{ordering, reservations, song_requests} false; no AppSidebar.venues.screens.{ordering-settings, reservations, reservations-settings, songs, songs-settings, tonight}, VenueBottomBar.venues.screens.{ordering-settings, reservations, reservations-settings, songs, songs-settings, tonight}
-every module off | DJ | ok, but AdminFrameProvider.value.staffOnly, AppSidebar.staffOnly true; AppSidebar.{canCreateVenue, organizationSettings} false; no AppSidebar.venues.modules.{ordering, reservations, song_requests}, AppSidebar.venues.{reservations, songsOnly, staffOnly, venueRole}, AppSidebar.venues.screens.{design, ordering-settings, reservations, reservations-settings, settings, songs, songs-settings, studio, studio-fill, tables, tables-print, tonight}, VenueBottomBar.venues.screens.{design, ordering-settings, reservations, reservations-settings, settings, songs, songs-settings, studio, studio-fill, tables, tables-print, tonight}
+every module off | DJ, staff | ok, but AdminFrameProvider.value.staffOnly, AppSidebar.staffOnly true; AppSidebar.{canCreateVenue, organizationSettings} false; no AppSidebar.venues.modules.{ordering, reservations, song_requests}, AppSidebar.venues.{reservations, songsOnly, staffOnly, venueRole}, AppSidebar.venues.screens.{design, ordering-settings, reservations, reservations-settings, settings, songs, songs-settings, studio, studio-fill, tables, tables-print, tonight}, VenueBottomBar.venues.screens.{design, ordering-settings, reservations, reservations-settings, settings, songs, songs-settings, studio, studio-fill, tables, tables-print, tonight}
+every module off | marked | ok, but AdminFrameProvider.value.staffOnly true; no AppSidebar, VenueBottomBar
+ordering off | staff without reservations.tonight | ok, but AdminFrameProvider.value.staffOnly, AppSidebar.staffOnly true; AppSidebar.{canCreateVenue, organizationSettings} false; no AppSidebar.venues.modules.{ordering, reservations, song_requests}, AppSidebar.venues.{reservations, songsOnly, staffOnly, venueRole}, AppSidebar.venues.screens.{design, ordering-settings, reservations, reservations-settings, settings, songs, songs-settings, studio, studio-fill, tables, tables-print, tonight}, VenueBottomBar.venues.screens.{design, ordering-settings, reservations, reservations-settings, settings, songs, songs-settings, studio, studio-fill, tables, tables-print, tonight}
 
 ## the frame of admin/settings
 own sign-in | owner, Restro's team, Restro's team as member, another organisation | ok
@@ -430,4 +459,6 @@ own sign-in | Restro's team before entering | sent to /organizations
 tablet, nobody named | marked, paired | sent to /venues/…
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | sent to /venues/…
 every module off | owner | ok
-every module off | DJ | ok, but SettingsNav.isOwner false
+every module off | DJ, staff | ok, but SettingsNav.isOwner false
+every module off | marked | sent to /venues/…
+ordering off | staff without reservations.tonight | ok, but SettingsNav.isOwner false

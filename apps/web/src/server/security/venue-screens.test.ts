@@ -13,7 +13,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { getPool } from '../db'
 import { hasDatabase, openOwnerPool, useTestServerEnvironment } from '../test-database'
-import { songsOffGuard, venuePageGuard } from '../venue-page-guard'
+import { nothingToOpenGuard, venuePageGuard } from '../venue-page-guard'
 import { opensOrganizationSettings } from '../venue-screen-rules'
 import { mayOpenVenueScreen, organizationViewerFor } from '../venue-viewer'
 import { asked, refusingFetch } from './attack-session'
@@ -246,7 +246,7 @@ describe.skipIf(!hasDatabase)('who opens what at a venue (as restro_app; D157)',
       const [here, elsewhere] = dj.venues
       const guard = (screen: VenueScreen, venueId: string = here.id) =>
         answerOf(() => venuePageGuard(venueId, screen))
-      const page = (venueId: string = here.id) => answerOf(() => songsOffGuard(venueId))
+      const page = (venueId: string = here.id) => answerOf(() => nothingToOpenGuard(venueId))
 
       // With access to the module and without: off is all it takes.
       for (const modules_opened of [on, off]) {
