@@ -1110,7 +1110,7 @@ export const PERMISSION_LIST = {
       en: 'Delete someone else’s booking and restore one',
       bg: 'Изтрива чужда резервация и връща изтрита',
     },
-    today: { anyOf: ['reservations.manage'] },
+    today: { allOf: ['reservations.tonight', 'reservations.manage'] },
   },
   'bookings.put_back': {
     place: 'venue',
@@ -1125,7 +1125,7 @@ export const PERMISSION_LIST = {
       en: 'Put back a booking the night’s end closed',
       bg: 'Връща резервация, приключена с нощта',
     },
-    today: { anyOf: ['reservations.manage'] },
+    today: { allOf: ['reservations.tonight', 'reservations.manage'] },
   },
   'bookings.block': {
     place: 'venue',
