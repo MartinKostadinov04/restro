@@ -1887,9 +1887,17 @@ export const ATTACKS: readonly Attack[] = [
   },
   {
     action: 'openModuleAction',
+    how: 'give access',
     call: (v) =>
       modules.openModuleAction({ venueId: v.venues[0].id, module: 'song_requests', opened: true }),
     // An owner is refused as an owner: only Restro's team gives access (D210).
+    refusal: 'forbidden',
+  },
+  {
+    action: 'openModuleAction',
+    how: 'remove access',
+    call: (v) =>
+      modules.openModuleAction({ venueId: v.venues[0].id, module: 'reservations', opened: false }),
     refusal: 'forbidden',
   },
   {
