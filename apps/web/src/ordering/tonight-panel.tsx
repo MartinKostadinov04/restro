@@ -28,7 +28,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
-import { useTimedRefresh } from '@/hooks/use-timed-refresh'
+import { changesUrl, useTimedRefresh } from '@/hooks/use-timed-refresh'
 import { cn } from '@/lib/utils'
 import { WRAPS } from '@/lib/wrapping'
 import {
@@ -155,15 +155,21 @@ function Content({
   view,
   pushKey,
   tablet,
+  mark,
 }: {
   view: TonightView
   pushKey: string | undefined
   tablet: Tablet | undefined
+  mark: string | null
 }) {
   const t = useTranslations('tonight')
   const money = useMoney()
   const { run, busy } = useTonightRun()
-  const { offline } = useTimedRefresh({ every: REFRESH_MS, visibleOnly: true })
+  const { offline } = useTimedRefresh({
+    every: REFRESH_MS,
+    visibleOnly: true,
+    ask: { url: changesUrl(view.venueId, 'tonight'), drawn: mark },
+  })
   const ago = useAgo(view.now)
   const tableName = useTableName()
   const [part, setPart] = useState<'needs' | 'tables'>('needs')
@@ -574,8 +580,11 @@ export function TonightPanel({
   view,
   pushKey,
   tablet,
+  mark,
 }: {
   view: TonightView
+  /** The mark made before `view` was read (#1203): a refresh asks whether it still holds. */
+  mark: string | null
   /** The Web Push public key, for whoever may answer alerts; without it the control doesn't show. */
   pushKey?: string | undefined
   /** Set when "Make this the bar tablet" is offered. */
@@ -586,7 +595,7 @@ export function TonightPanel({
   const named = view.source === '' ? { ...view, source: t('source_none') } : view
   return (
     <RunProvider asks={view.asks} source={view.source}>
-      <Content view={named} pushKey={pushKey} tablet={tablet} />
+      <Content view={named} pushKey={pushKey} tablet={tablet} mark={mark} />
     </RunProvider>
   )
 }

@@ -15,7 +15,7 @@ export function SectionFailed({ what }: { what: 'settings' | 'staff' | 'alerts' 
   const t = useTranslations('ownerSettings')
   // Offline it does not ask (the page would be replaced by the browser's own); the line already says
   // to check the connection.
-  useTimedRefresh({ every: RETRY_MS })
+  useTimedRefresh({ every: RETRY_MS, quiet: true })
   return (
     <Alert variant="destructive" role="alert" data-testid={`settings-failed-${what}`}>
       <AlertDescription>

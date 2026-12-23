@@ -3,12 +3,12 @@
 // publish (#1203). The screen asks this instead of reloading the whole page, and refreshes the
 // page only when the answer says something changed. The tenant is the signed-in person's
 // organisation, never the request's. It answers the people the venue's publish header is drawn for
-// (`mayWatchPublisher`, the rule the venue frame draws it by: an owner or admin, and a staff-only
-// sign-in on Reservations): a venue of another organisation, a made-up id, a shared device and a
-// person who has only Tonight or the song queue all answer 404; nobody
-// signed in answers 401 (the tab then refreshes once and the page sends them to sign in). Nothing
-// but the run's id, state, version and refusal code and the busy word leaves, all of which the page
-// already sent that person. Never cached.
+// (`mayWatchPublisher`, the rule the venue frame draws it by: owners, admins, Restro's team and a
+// role here above Staff's, and a staff-only sign-in on Reservations): a venue of another
+// organisation, a made-up id, a shared device and a person who has only Tonight or the song queue
+// all answer 404; nobody signed in answers 401 (the tab then refreshes once and the page sends them
+// to sign in). Nothing but the run's id, state, version and refusal code and the busy word leaves,
+// all of which the page already sent that person. Never cached.
 import { idSchema } from '@restro/core'
 
 import { getPool } from '@/server/db'

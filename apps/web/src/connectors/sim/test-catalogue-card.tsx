@@ -89,8 +89,9 @@ export function TestCatalogueCard({ instance }: { instance: InstanceView }) {
   useEffect(() => {
     if (phase.kind === 'waiting' && !waiting) setPhase({ kind: 'idle' })
   }, [phase.kind, waiting])
-  // A tab left hidden past the limit stopped refreshing at the limit (#1203): when it is shown again
-  // the run may well have finished, so it refreshes once then.
+  // The waiting's refreshes stop at the limit, and a run can have finished since the last one (or
+  // while the computer slept), so the limit brings one more (#1203): at once on a shown tab, else
+  // when it is shown again.
   const router = useRouter()
   const refresh = useRef(router.refresh)
   refresh.current = router.refresh
@@ -99,7 +100,10 @@ export function TestCatalogueCard({ instance }: { instance: InstanceView }) {
     if (phase.kind !== 'waiting') return
     const timer = setTimeout(() => {
       setPhase({ kind: 'idle' })
-      if (document.visibilityState === 'visible') return
+      if (document.visibilityState === 'visible') {
+        void refreshIfReachable(() => refresh.current())
+        return
+      }
       const shown = () => {
         if (document.visibilityState !== 'visible') return
         document.removeEventListener('visibilitychange', shown)
