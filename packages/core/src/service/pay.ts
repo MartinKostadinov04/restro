@@ -1527,6 +1527,11 @@ export function paymentStep() {
         answer: PosRefSchema.nullable(),
         idempotencyKey: ProviderRefTextSchema,
         lines: PaymentStepLinesSchema.nullable().default(null),
+        /**
+         * The provider account the hold is about to be asked at (#1287), kept on the payment. Backend
+         * only (rule 3): no refusal, Log line or answer names it.
+         */
+        providerAccountRef: ProviderRefTextSchema.nullable().default(null),
       })
       .refine(
         (command) =>
@@ -1540,6 +1545,14 @@ export function paymentStep() {
           command.lines === null ||
           (command.step === 'undoIsolate' && command.outcome === 'attempting'),
         { message: 'lines go only on a move back, before the call' },
+      )
+      .refine(
+        (command) =>
+          command.providerAccountRef === null ||
+          (command.step === 'createHold' &&
+            command.outcome === 'attempting' &&
+            command.holdId === null),
+        { message: 'an account goes only on a payment’s own hold, before the call' },
       ),
     origins: ['worker'],
     permission: null,
@@ -1547,11 +1560,19 @@ export function paymentStep() {
     async handle(stx, command) {
       // Locked: two runs that both try to start a close or an entry are taken one at a time.
       const [payment] = await stx.tx
-        .select({ id: payments.id })
+        .select({ id: payments.id, providerAccountRef: payments.providerAccountRef })
         .from(payments)
         .where(and(eq(payments.id, command.paymentId), eq(payments.venueId, stx.venueId)))
         .for('update')
       if (payment === undefined) return refused(null, 'payment_missing')
+      // One payment keeps to one account: a hold asked at another would leave the first out of sight.
+      if (
+        command.providerAccountRef !== null &&
+        payment.providerAccountRef !== null &&
+        payment.providerAccountRef !== command.providerAccountRef
+      ) {
+        return refused(null, 'provider_account_differs')
+      }
       if (command.holdId !== null) {
         const [hold] = await stx.tx
           .select({ state: paymentHolds.state })
@@ -1581,6 +1602,16 @@ export function paymentStep() {
         if (latest !== undefined && (command.step !== 'addLines' || latest.outcome !== 'refused')) {
           return refused(null, 'step_attempted', { step: command.step })
         }
+      }
+      if (command.providerAccountRef !== null && payment.providerAccountRef === null) {
+        await stx.tx
+          .update(payments)
+          .set({
+            providerAccountRef: command.providerAccountRef,
+            ...stx.provenance,
+            updatedAt: sql`now()`,
+          })
+          .where(eq(payments.id, payment.id))
       }
       await stx.tx.insert(paymentSteps).values({
         tenantId: stx.tenantId,

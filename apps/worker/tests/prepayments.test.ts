@@ -13,6 +13,7 @@ import {
   DEFAULT_ORDERING_SETTINGS,
   newId,
   type PaymentJob,
+  type PaymentProvider,
   providerRef,
   serviceDate,
   type VenueId,
@@ -37,6 +38,7 @@ import {
 } from '@restro/sim-pay'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 
+import { PaymentBreakers } from '../src/jobs/payment-breaker'
 import { RELEASE_READ_BACK_SECONDS, recoverPayments } from '../src/jobs/payment-recovery'
 import { checkPayment, type PaymentJobDeps, preparePayment } from '../src/jobs/payments'
 import type { JobQueue } from '../src/jobs/types'
@@ -745,6 +747,374 @@ describe.skipIf(!hasDatabase)("a booking's prepayment at the provider (#582)", (
     expect(await run(paymentId)).toEqual({ kind: 'at', state: 'captured' })
     expect(await stored(paymentId)).toMatchObject({ captured_minor: '1500' })
     expect(await read()).toMatchObject({ state: 'taken', terms: { amount_minor: 1500 } })
+  })
+
+  // --- The venue's account changed under a hold (#1287) ------------------------------------------
+
+  describe('a hold at an account that is not the venue’s any more (#1287)', () => {
+    type Account = ReturnType<typeof connected>
+    type Booked = { reservationId: string; paymentId: string }
+    const connected = () => {
+      const account = engine.addAccount()
+      engine.finishConnecting(account)
+      return account
+    }
+    /** Runs `during` with the venue's account row changed, and puts it back. */
+    async function withAccount(
+      change: { account_ref?: string; paying_paused_at?: Date },
+      during: () => Promise<void>,
+    ) {
+      const put = (ref: string, pausedAt: Date | null) =>
+        query(
+          'update restro.payment_accounts set account_ref = $2, paying_paused_at = $3 where venue_id = $1',
+          [venueId, ref, pausedAt],
+        )
+      await put(change.account_ref ?? accountRef, change.paying_paused_at ?? null)
+      try {
+        await during()
+      } finally {
+        await put(accountRef, null)
+      }
+    }
+    /** Runs `during` at a venue whose account was `first` when `begin` ran and is `second` now. */
+    async function movedOn<Hold>(
+      begin: () => Promise<Hold>,
+      during: (hold: Hold, first: Account, second: Account) => Promise<void>,
+    ) {
+      const first = connected()
+      const second = connected()
+      let hold: Hold | undefined
+      await withAccount({ account_ref: first.provider }, async () => {
+        hold = await begin()
+      })
+      await withAccount({ account_ref: second.provider }, () => during(hold as Hold, first, second))
+    }
+    /** The provider, with every call and the account it named. */
+    function watching(breakers?: PaymentBreakers) {
+      const calls: { call: string; account: string }[] = []
+      const noted: PaymentProvider = {
+        ...provider,
+        createHold: (request) => {
+          calls.push({ call: 'createHold', account: request.accountRef.provider })
+          return provider.createHold(request)
+        },
+        capture: (request) => {
+          calls.push({ call: 'capture', account: request.accountRef.provider })
+          return provider.capture(request)
+        },
+        release: (request) => {
+          calls.push({ call: 'release', account: request.accountRef.provider })
+          return provider.release(request)
+        },
+        findByPaymentId: (account, ...rest) => {
+          calls.push({ call: 'findByPaymentId', account: account.provider })
+          return provider.findByPaymentId(account, ...rest)
+        },
+        readPayment: (account, ref) => {
+          calls.push({ call: 'readPayment', account: account.provider })
+          return provider.readPayment(account, ref)
+        },
+      }
+      const watched: PaymentJobDeps = {
+        ...deps(),
+        providers: new Map([[SIM_PAY_KIND, noted]]),
+        ...(breakers === undefined ? {} : { breakers }),
+      }
+      return { calls, deps: watched }
+    }
+    /** What stands at the provider for this payment on this account, whoever may still read it. */
+    const standingAt = (account: Account, paymentId: string) =>
+      engine.paymentsOf(account, paymentId as never).map((payment) => payment.status)
+    /** One run of the job, whatever it answers: the tests look at what it left behind. */
+    const tries = (paymentId: string, withDeps: PaymentJobDeps) =>
+      preparePayment(env(), target(paymentId), withDeps).catch(() => undefined)
+    const recover = () => recoverPayments({ pool, log, now: () => new Date(), queue }, deps())
+    const alertsOf = (paymentId: string) =>
+      query<{ kind: string; audience: string; details: object }>(
+        'select kind, audience, details from restro.alerts where subject_id = $1',
+        [paymentId],
+      )
+    /** Moves the payment's last change, and the time it fell due, 11 minutes back, past the touch trigger. */
+    const untouched = (paymentId: string) =>
+      withOwnerClient(db.ownerUrl, async (client) => {
+        await client.query('begin')
+        await client.query('set local session_replication_role = replica')
+        await client.query(
+          `update restro.payments set updated_at = updated_at - interval '11 minutes' where id = $1`,
+          [paymentId],
+        )
+        await client.query(
+          `update restro.log_entries set at = at - interval '11 minutes'
+            where payment_id = $1 and kind = 'reservation.prepayment' and to_state = 'due'`,
+          [paymentId],
+        )
+        await client.query('commit')
+      })
+
+    async function requested(): Promise<Booked> {
+      const asked = await ask()
+      if (asked.status !== 'accepted') throw new Error(`refused: ${JSON.stringify(asked)}`)
+      return {
+        reservationId: asked.details.reservationId as string,
+        paymentId: asked.details.prepaymentId as string,
+      }
+    }
+    /** A hold that stands and is to be let go. */
+    async function toLetGo(): Promise<Booked> {
+      const booked = await heldBooking()
+      await decline(booked.reservationId)
+      return booked
+    }
+    /** A hold that was made with no answer, and could not be looked for: nobody knows its ref. */
+    async function unanswered(): Promise<Booked> {
+      const booked = await requested()
+      engine.fault('createHold', { kind: 'land_then_timeout' })
+      engine.failReads()
+      await expect(run(booked.paymentId)).rejects.toThrow()
+      engine.clearFaults()
+      expect(await stored(booked.paymentId)).toMatchObject({
+        state: 'cancelling',
+        provider_payment_ref: null,
+      })
+      return booked
+    }
+    /** The same, by a run that ended before it could cancel: the payment is still `priced`. */
+    async function unansweredAndPriced(): Promise<Booked> {
+      const booked = await requested()
+      engine.fault('createHold', { kind: 'land_then_timeout' })
+      const ends = {
+        ...env(),
+        onStep: async ({ outcome }: { outcome: string }) => {
+          if (outcome === 'unknown') throw new Error('the worker ended here')
+        },
+      }
+      await expect(preparePayment(ends, target(booked.paymentId), deps())).rejects.toThrow()
+      engine.clearFaults()
+      expect(await stored(booked.paymentId)).toMatchObject({
+        state: 'priced',
+        provider_payment_ref: null,
+      })
+      return booked
+    }
+
+    it.each([
+      ['a hold that stands', toLetGo, 'held'],
+      ['a hold whose call had no answer', unanswered, 'awaiting_guest'],
+      ['an unanswered hold the worker had not cancelled', unansweredAndPriced, 'awaiting_guest'],
+    ])(
+      'never writes %s released when Restro’s access to its account is gone, and tells the team',
+      async (_what, begin, status) => {
+        await movedOn(begin, async ({ reservationId, paymentId }, first, second) => {
+          engine.revokeAccess(first)
+          const { calls, deps: watched } = watching()
+          for (let pass = 0; pass < 3; pass += 1) await tries(paymentId, watched)
+
+          expect(await stored(paymentId)).toMatchObject({
+            state: 'cancelling',
+            captured_minor: null,
+          })
+          expect(standingAt(first, paymentId)).toEqual([status])
+          // The venue's new account is asked nothing, and no second hold is made there.
+          expect(calls.length).toBeGreaterThan(0)
+          expect(calls.filter((call) => call.account !== first.provider)).toEqual([])
+          expect(standingAt(second, paymentId)).toEqual([])
+
+          await recover()
+          expect(await alertsOf(paymentId)).toEqual([])
+          await untouched(paymentId)
+          await recover()
+          await recover()
+          expect(await alertsOf(paymentId)).toEqual([
+            expect.objectContaining({
+              kind: 'payment_stuck',
+              audience: 'restro',
+              details: expect.objectContaining({ paymentId, reservationId, state: 'cancelling' }),
+            }),
+          ])
+        })
+      },
+    )
+
+    it.each([
+      ['a hold that stands', toLetGo],
+      ['a hold whose call had no answer', unanswered],
+      ['an unanswered hold the worker had not cancelled', unansweredAndPriced],
+    ])('lets %s go at its own account while that still answers', async (_what, begin) => {
+      await movedOn(begin, async ({ paymentId }, first, second) => {
+        const { calls, deps: watched } = watching()
+        await tries(paymentId, watched)
+        await tries(paymentId, watched)
+        expect(await stored(paymentId)).toMatchObject({ state: 'released', captured_minor: null })
+        expect(standingAt(first, paymentId)).toEqual(['released'])
+        expect(standingAt(second, paymentId)).toEqual([])
+        expect(new Set(calls.map((call) => call.account))).toEqual(new Set([first.provider]))
+        expect(await alertsOf(paymentId)).toEqual([])
+      })
+    })
+
+    const toTake = async (): Promise<Booked> => {
+      const booked = await heldBooking()
+      await confirm(booked.reservationId)
+      return booked
+    }
+
+    it('takes nothing when the access to the hold’s account is gone, and tells the team', async () => {
+      await movedOn(toTake, async ({ reservationId, paymentId }, first) => {
+        engine.revokeAccess(first)
+        const { calls, deps: watched } = watching()
+        for (let pass = 0; pass < 3; pass += 1) await tries(paymentId, watched)
+        const now = await stored(paymentId)
+        expect(now?.captured_minor).toBeNull()
+        expect(['captured', 'released']).not.toContain(now?.state)
+        expect(standingAt(first, paymentId)).toEqual(['held'])
+        expect(calls.map((call) => call.call)).toContain('capture')
+        expect(calls.filter((call) => call.account !== first.provider)).toEqual([])
+
+        await untouched(paymentId)
+        await recover()
+        expect((await alertsOf(paymentId)).map((alert) => alert.details)).toEqual([
+          expect.objectContaining({ paymentId, reservationId, state: now?.state }),
+        ])
+      })
+    })
+
+    it('takes the money at the hold’s own account while that still answers', async () => {
+      await movedOn(toTake, async ({ paymentId }, first) => {
+        const { calls, deps: watched } = watching()
+        await tries(paymentId, watched)
+        expect(await stored(paymentId)).toMatchObject({
+          state: 'captured',
+          captured_minor: String(AMOUNT_MINOR),
+        })
+        expect(standingAt(first, paymentId)).toEqual(['captured'])
+        expect(calls.filter((call) => call.account !== first.provider)).toEqual([])
+      })
+    })
+
+    it.each([true, false])(
+      'checks a card form at its own account only (access kept: %s)',
+      async (kept) => {
+        const atTheForm = async () => {
+          const booked = await requested()
+          await run(booked.paymentId)
+          return booked
+        }
+        await movedOn(atTheForm, async ({ paymentId }, first) => {
+          engine.guest.pay(providerRef((await stored(paymentId))?.provider_payment_ref ?? ''))
+          if (!kept) engine.revokeAccess(first)
+          const { calls, deps: watched } = watching()
+          await checkPayment(env(), target(paymentId), watched).catch(() => undefined)
+          expect(calls).toEqual([{ call: 'readPayment', account: first.provider }])
+          expect(await stored(paymentId)).toMatchObject({
+            state: kept ? 'held' : 'awaiting_guest',
+            captured_minor: null,
+          })
+        })
+      },
+    )
+
+    // The hold's call may have landed, so it is looked for whatever the venue says by then.
+    it.each(['paused paying', 'closed prepayments'])(
+      'looks for an unanswered hold at a venue that has since %s, before it settles',
+      async (what) => {
+        const { paymentId } = await unansweredAndPriced()
+        const { calls, deps: watched } = watching()
+        const closed = { ...watched, prepaymentsAllowed: what !== 'closed prepayments' }
+        await withAccount(
+          what === 'paused paying' ? { paying_paused_at: new Date() } : {},
+          async () => {
+            engine.failReads()
+            await tries(paymentId, closed)
+            expect(await stored(paymentId)).toMatchObject({ state: 'cancelling' })
+            engine.clearFaults()
+            await tries(paymentId, closed)
+          },
+        )
+        expect(calls.map((call) => call.call)).toContain('findByPaymentId')
+        expect(await stored(paymentId)).toMatchObject({ state: 'released' })
+        expect(atProvider(paymentId)).toMatchObject({ status: 'released', capturedMinor: 0 })
+      },
+    )
+
+    // From before the account was kept: nobody can say at which account the hold was asked.
+    it.each([
+      ['a hold that stands', toLetGo, 'held'],
+      ['a hold whose call had no answer', unanswered, 'awaiting_guest'],
+    ])(
+      'with no account kept, takes “not found” as no proof for %s',
+      async (_what, begin, status) => {
+        await movedOn(begin, async ({ reservationId, paymentId }, first, second) => {
+          await query('update restro.payments set provider_account_ref = null where id = $1', [
+            paymentId,
+          ])
+          const { calls, deps: watched } = watching()
+          for (let pass = 0; pass < 2; pass += 1) await tries(paymentId, watched)
+          expect(await stored(paymentId)).toMatchObject({ state: 'cancelling' })
+          expect(standingAt(first, paymentId)).toEqual([status])
+          expect(new Set(calls.map((call) => call.account))).toEqual(new Set([second.provider]))
+          await untouched(paymentId)
+          await recover()
+          expect((await alertsOf(paymentId)).map((alert) => alert.details)).toEqual([
+            expect.objectContaining({ paymentId, reservationId, state: 'cancelling' }),
+          ])
+        })
+      },
+    )
+
+    it('with no account kept, takes “not found” as no answer for money that is due', async () => {
+      await movedOn(toTake, async ({ reservationId, paymentId }, first, second) => {
+        await query('update restro.payments set provider_account_ref = null where id = $1', [
+          paymentId,
+        ])
+        const { calls, deps: watched } = watching()
+        for (let pass = 0; pass < 3; pass += 1) await tries(paymentId, watched)
+        expect(await stored(paymentId)).toMatchObject({ state: 'held', captured_minor: null })
+        expect(standingAt(first, paymentId)).toEqual(['held'])
+        expect(calls.map((call) => call.call)).toContain('capture')
+        expect(new Set(calls.map((call) => call.account))).toEqual(new Set([second.provider]))
+
+        await untouched(paymentId)
+        for (let pass = 0; pass < 2; pass += 1) await recover()
+        expect(await alertsOf(paymentId)).toEqual([
+          expect.objectContaining({
+            kind: 'payment_stuck',
+            details: expect.objectContaining({ paymentId, reservationId, state: 'held' }),
+          }),
+        ])
+      })
+    })
+
+    it('with no account kept and no hold ever asked for, settles without a call', async () => {
+      const { paymentId } = await requested()
+      const { calls, deps: watched } = watching()
+      await tries(paymentId, { ...watched, prepaymentsAllowed: false })
+      expect(await stored(paymentId)).toMatchObject({
+        state: 'released',
+        reason: 'prepayments_closed',
+      })
+      expect(calls).toEqual([])
+    })
+
+    it.each(['times out', 'refuses'])(
+      'feeds the venue’s breaker nothing when the hold’s earlier account %s',
+      async (how) => {
+        const fed: string[] = []
+        class NotingBreakers extends PaymentBreakers {
+          override async record(...args: Parameters<PaymentBreakers['record']>) {
+            fed.push(args[2].kind)
+            return null
+          }
+        }
+        await movedOn(toLetGo, async ({ paymentId }, first) => {
+          if (how === 'refuses') engine.revokeAccess(first)
+          else engine.fault('release', { kind: 'timeout_before' })
+          const { calls, deps: watched } = watching(new NotingBreakers())
+          await tries(paymentId, watched)
+          expect(calls).toContainEqual({ call: 'release', account: first.provider })
+          expect(fed).toEqual([])
+        })
+      },
+    )
   })
 
   // Last: without the refusal it deletes the venue every other case uses.

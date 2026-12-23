@@ -10,6 +10,8 @@
 // A call that answered counts as good, a refusal too (the provider answered); one that threw or
 // whose write answered `unknown` counts as failed. A reading that came back incomplete counts for
 // nothing: it can be one payment's own data (a duplicate, a missing intent), not an outage.
+// The breaker judges the venue's account as it stands now: a call about a song's or a booking's hold
+// that was asked at another account of the venue is not fed to it, whatever it answers (#1287).
 // The database stays the gate: the hold step, `pay.start` and the queue read `paying_paused_at`.
 // A step's state is kept only once what it answered is written, so a failed write is repeated by
 // the next event.
