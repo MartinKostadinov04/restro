@@ -3,7 +3,7 @@
 // simulated payment provider (`@restro/sim-pay`). A refused capture raises the venue's
 // `payment_capture_failed` alert once, as a table's does, and a retry that takes the money raises
 // nothing; a prepayment stuck `cancelling`, or held past its capture, tells Restro's team once
-// (`payment_stuck`); and an owner closes one the provider never answered for, 7 days past its
+// (`payment_stuck`), and so does one whose card form is over and cannot be read (#1294); and an owner closes one the provider never answered for, 7 days past its
 // deadline, which unblocks disconnecting the provider and deleting the venue. Nothing real is
 // reached: the provider is the simulator.
 import { randomUUID } from 'node:crypto'
@@ -12,6 +12,8 @@ import {
   DEFAULT_ORDERING_SETTINGS,
   newId,
   type PaymentJob,
+  type PaymentProvider,
+  type ProviderPayment,
   providerRef,
   serviceDate,
   type VenueId,
@@ -20,6 +22,7 @@ import { archiveVenue, provisionTenant, provisionVenue } from '@restro/core/appl
 import {
   applyService,
   hasOpenPrepayment,
+  PAYMENT_STUCK_MS,
   requestBooking,
   type ServiceCommand,
   type ServiceContext,
@@ -34,7 +37,12 @@ import {
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 
 import { recoverPayments } from '../src/jobs/payment-recovery'
-import { checkPayment, type PaymentJobDeps, preparePayment } from '../src/jobs/payments'
+import {
+  checkPayment,
+  type PaymentJobDeps,
+  PaymentStepRetry,
+  preparePayment,
+} from '../src/jobs/payments'
 import type { JobQueue } from '../src/jobs/types'
 import { createLogger } from '../src/logger'
 import {
@@ -68,7 +76,15 @@ describe.skipIf(!hasDatabase)("a booking's prepayment that goes wrong (#657, #66
   let night: string
   let accountRef: string
   let log: Awaited<ReturnType<typeof createLogger>>
-  const queue: JobQueue = { send: async () => randomUUID() }
+  /** Every line the worker logged, as written. */
+  const logged: string[] = []
+  const sent: string[] = []
+  const queue: JobQueue = {
+    async send(name) {
+      sent.push(name)
+      return randomUUID()
+    },
+  }
 
   const query = <Row extends object = Record<string, unknown>>(
     sql: string,
@@ -149,8 +165,8 @@ describe.skipIf(!hasDatabase)("a booking's prepayment that goes wrong (#657, #66
 
   const somePhone = () => `+35988${Math.floor(1_000_000 + Math.random() * 8_999_999)}`
 
-  /** A guest's request from the booking page, its prepayment held on his card, then confirmed. */
-  async function confirmedBooking() {
+  /** A guest's request from the booking page, its card form open at the provider. */
+  async function bookingAtTheForm() {
     const asked = await requestBooking(pool, {
       tenantId,
       venueId,
@@ -176,7 +192,13 @@ describe.skipIf(!hasDatabase)("a booking's prepayment that goes wrong (#657, #66
       'select provider_payment_ref as ref from restro.payments where id = $1',
       [paymentId],
     )
-    engine.guest.pay(providerRef(row?.ref ?? ''))
+    return { reservationId, paymentId, ref: providerRef(row?.ref ?? '') }
+  }
+
+  /** The same, its prepayment held on the guest's card, then confirmed. */
+  async function confirmedBooking() {
+    const { reservationId, paymentId, ref } = await bookingAtTheForm()
+    engine.guest.pay(ref)
     expect(await checkPayment(env(), target(paymentId), deps())).toEqual({
       kind: 'at',
       state: 'held',
@@ -213,7 +235,11 @@ describe.skipIf(!hasDatabase)("a booking's prepayment that goes wrong (#657, #66
       'insert into restro.auth_member (id, organization_id, user_id, role) values ($1, $2, $3, $4)',
       [`mb-${ownerId}`, tenantId, ownerId, 'owner'],
     )
-    log = await createLogger({ level: 'debug', pretty: false, destination: { write: () => {} } })
+    log = await createLogger({
+      level: 'debug',
+      pretty: false,
+      destination: { write: (line: string) => void logged.push(line) },
+    })
     const venue = await provisionVenue(pool, tenantId, {
       name: 'Club Нощ',
       slug: testSlug('pp-alerts'),
@@ -361,6 +387,136 @@ describe.skipIf(!hasDatabase)("a booking's prepayment that goes wrong (#657, #66
     expect(raised[0]?.details).toMatchObject({ reservationId, tableId: null, state: 'held' })
 
     expect(await run(paymentId)).toEqual({ kind: 'at', state: 'captured' })
+  })
+
+  describe('a card form that is over and cannot be read (#1294)', () => {
+    /** The form's time ended this long ago, on the database's own clock. */
+    const formOverFor = (paymentId: string, ms: number) =>
+      query(
+        `update restro.payments
+            set session_ends_at = clock_timestamp() - make_interval(secs => $2::float8 / 1000)
+          where id = $1`,
+        [paymentId, ms],
+      )
+    const check = (paymentId: string) => checkPayment(env(), target(paymentId), deps())
+    const isStuck = async (paymentId: string) =>
+      (
+        await applyService(
+          pool,
+          { type: 'prepayment.stuck', paymentId, unreadForm: true } as ServiceCommand,
+          {
+            tenantId,
+            venueId,
+            origin: 'worker',
+            actor: { kind: 'system' },
+            jobId: `worker-${randomUUID()}`,
+          },
+        )
+      ).result
+
+    it("tells Restro's team once, not before the bound, and goes on trying", async () => {
+      const { reservationId, paymentId, ref } = await bookingAtTheForm()
+      engine.guest.pay(ref)
+      engine.failReads()
+      for (const ms of [-60_000, 1_000, PAYMENT_STUCK_MS - 30_000]) {
+        await formOverFor(paymentId, ms)
+        await expect(check(paymentId)).rejects.toThrow(PaymentStepRetry)
+        expect(await alertsOf(paymentId, 'payment_stuck')).toEqual([])
+      }
+
+      await formOverFor(paymentId, PAYMENT_STUCK_MS)
+      await expect(check(paymentId)).rejects.toThrow(PaymentStepRetry)
+      await expect(check(paymentId)).rejects.toThrow(PaymentStepRetry)
+      const raised = await alertsOf(paymentId, 'payment_stuck')
+      expect(raised.map((alert) => alert.details)).toEqual([
+        { paymentId, reservationId, tableId: null, state: 'awaiting_guest' },
+      ])
+      expect(await stored(paymentId)).toMatchObject({ state: 'awaiting_guest' })
+
+      // Closed by a person, then cancelling past its own bound: the team was told already.
+      await query('update restro.alerts set done_at = now() where subject_id = $1', [paymentId])
+      await expect(check(paymentId)).rejects.toThrow(PaymentStepRetry)
+      await backdate(
+        `update restro.payments
+            set state = 'cancelling', form_values = null, updated_at = now() - interval '11 minutes'
+          where id = $1`,
+        [paymentId],
+      )
+      await recover()
+      expect(await alertsOf(paymentId, 'payment_stuck')).toHaveLength(1)
+
+      // Settled, so the next case starts clean.
+      engine.clearFaults()
+      expect(await run(paymentId)).toEqual({ kind: 'at', state: 'released' })
+    })
+
+    // The provider answers, and Restro refuses the answer: the payment stays where it was all the same.
+    it.each<[string, (read: ProviderPayment) => ProviderPayment]>([
+      ['another payment', (read) => ({ ...read, ref: providerRef('another_payment') })],
+      [
+        'more taken than was asked',
+        (read) => ({ ...read, status: 'captured', capturedMinor: (read.amountMinor ?? 0) + 1 }),
+      ],
+    ])(
+      'tells the team of a reading Restro refuses to record, and queues no check at once: %s',
+      async (_, changed) => {
+        const { paymentId, ref } = await bookingAtTheForm()
+        engine.guest.pay(ref)
+        const other: PaymentProvider = {
+          ...provider,
+          readPayment: async (...args) => {
+            const read = await provider.readPayment(...args)
+            if (!read.complete) throw new Error('the double could not read the payment')
+            return { ...read, value: changed(read.value) }
+          },
+        }
+        const refused = { ...deps(), providers: new Map([[SIM_PAY_KIND, other]]) }
+        const checkRefused = () => checkPayment(env(), target(paymentId), refused)
+        sent.length = 0
+        logged.length = 0
+        for (const ms of [-60_000, 1_000, PAYMENT_STUCK_MS - 30_000]) {
+          await formOverFor(paymentId, ms)
+          expect(await checkRefused()).toEqual({ kind: 'at', state: 'awaiting_guest' })
+          expect(await alertsOf(paymentId, 'payment_stuck')).toEqual([])
+        }
+        await formOverFor(paymentId, PAYMENT_STUCK_MS)
+        await checkRefused()
+        await checkRefused()
+        expect(await alertsOf(paymentId, 'payment_stuck')).toHaveLength(1)
+        expect(await stored(paymentId)).toMatchObject({ state: 'awaiting_guest' })
+        expect(sent).toEqual([])
+        const refusals = logged.filter((line) => line.includes('a payment step was refused'))
+        expect(refusals).toHaveLength(5)
+        expect(refusals.every((line) => line.includes('"code":"payment_mismatch"'))).toBe(true)
+
+        // A reading Restro takes moves it on. Then let go, so the later cases start with none open.
+        expect(await check(paymentId)).toEqual({ kind: 'at', state: 'held' })
+        await backdate(`update restro.payments set state = 'cancelling' where id = $1`, [paymentId])
+        expect(await run(paymentId)).toEqual({ kind: 'at', state: 'released' })
+      },
+    )
+
+    it('says nothing of a form that reads as not completed, however late', async () => {
+      const { paymentId } = await bookingAtTheForm()
+      await formOverFor(paymentId, PAYMENT_STUCK_MS + 60 * 60_000)
+      expect(await check(paymentId)).toEqual({ kind: 'at', state: 'cancelling' })
+      expect(await run(paymentId)).toEqual({ kind: 'at', state: 'released' })
+      expect(await alertsOf(paymentId, 'payment_stuck')).toEqual([])
+    })
+
+    it('decides under the locks: early, or moved on, it raises nothing', async () => {
+      const { paymentId } = await bookingAtTheForm()
+      await formOverFor(paymentId, PAYMENT_STUCK_MS - 30_000)
+      expect(await isStuck(paymentId)).toMatchObject({ details: { changed: false } })
+      await formOverFor(paymentId, PAYMENT_STUCK_MS)
+      expect(await check(paymentId)).toEqual({ kind: 'at', state: 'cancelling' })
+      expect(await isStuck(paymentId)).toMatchObject({
+        details: { changed: false, state: 'cancelling' },
+      })
+      expect(await run(paymentId)).toEqual({ kind: 'at', state: 'released' })
+      expect(await isStuck(paymentId)).toMatchObject({ details: { changed: false } })
+      expect(await alertsOf(paymentId, 'payment_stuck')).toEqual([])
+    })
   })
 
   it('closes nothing when the booking points to another payment once both are locked', async () => {
