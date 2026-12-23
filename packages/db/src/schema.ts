@@ -2889,7 +2889,14 @@ export const operators = restro.table(
 // IP, or the payment handle itself (only its hash). Columns marked *backend* hold POS or provider
 // references that never reach a guest (rule 3).
 
-/** The states of a payment (D127 §The route; design §5): the route's steps and its final states. */
+/**
+ * The states of a payment (D127 §The route; design §5): the route's steps and its final states. The
+ * last two end a payment whose venue took Restro's access to its account away (D213, #1290):
+ * `not_charged` where the money was never asked for, or every ask was refused for certain, and the
+ * hold could not be let go; `outcome_unknown` where an ask for the money has no certain answer.
+ * Neither is `released` (the provider confirmed the hold let go), `capture_failed` (the provider
+ * refused it while Restro had access) or `unconfirmed` (the POS's close is not known).
+ */
 export const PAYMENT_STATES = [
   'requested',
   'priced',
@@ -2906,6 +2913,8 @@ export const PAYMENT_STATES = [
   'unconfirmed',
   'stranded',
   'capture_failed',
+  'not_charged',
+  'outcome_unknown',
 ] as const
 
 /**
@@ -2939,6 +2948,8 @@ export const PAYMENT_FINAL_STATES = [
   'unconfirmed',
   'stranded',
   'capture_failed',
+  'not_charged',
+  'outcome_unknown',
 ] as const
 
 /** The outcomes of a payment step (design §5.1). */
@@ -2964,7 +2975,8 @@ export const PAYMENT_DISPUTE_STATES = ['open', 'won', 'lost'] as const
  * made its payment, `awaiting_guest` while that guest's phone confirms the card, `held` once the
  * provider reports the card authorised, `releasing` while the provider is told to let it go, and
  * the final states. Why a hold was released (the guest took it back, the time ran out, staff
- * cancelled, the bill changed) is its `reason`, not a state.
+ * cancelled, the bill changed) is its `reason`, not a state. `not_charged` and `outcome_unknown`
+ * mean for one card what they mean for a payment (D213).
  */
 export const PAYMENT_HOLD_STATES = [
   'requested',
@@ -2974,10 +2986,18 @@ export const PAYMENT_HOLD_STATES = [
   'released',
   'captured',
   'capture_failed',
+  'not_charged',
+  'outcome_unknown',
 ] as const
 
 /** The final states of a hold. */
-export const PAYMENT_HOLD_FINAL_STATES = ['released', 'captured', 'capture_failed'] as const
+export const PAYMENT_HOLD_FINAL_STATES = [
+  'released',
+  'captured',
+  'capture_failed',
+  'not_charged',
+  'outcome_unknown',
+] as const
 
 /**
  * What a provider's notice is about, in the platform's words (#108): the provider's web part maps
@@ -3090,7 +3110,8 @@ export const payments = restro.table(
      * The reservation whose prepayment `advance_minor` is (D181); null when it is 0. Same tenant (the
      * key below). One payment holds a reservation's credit at a time
      * (`payments_advance_reservation_unique`): a released or stranded payment, which never closed,
-     * lets it go; every other state keeps it (`unconfirmed` included, D127 3.10).
+     * lets it go, and a `not_charged` one once `lines_back_at` is set (D213); every other state keeps
+     * it (`unconfirmed` included, D127 3.10, and `outcome_unknown`).
      */
     advanceReservationId: text('advance_reservation_id'),
     /** What was captured, once captured: never above the amount held. */
@@ -3170,6 +3191,13 @@ export const payments = restro.table(
      * a provider's metadata; never read by the guest page.
      */
     receiptEmail: text('receipt_email'),
+    /**
+     * When the bill's items this payment took were proven back on the guests' table (D213, #1290),
+     * for a payment whose venue removed Restro at the provider; null until then and on every other
+     * payment. It frees the lines and the advance of a `not_charged` payment only: an
+     * `outcome_unknown` one keeps both, set or not. Written before the state or after it.
+     */
+    linesBackAt: timestamp('lines_back_at', { withTimezone: true }),
     /** When it reached a final state. */
     settledAt: timestamp('settled_at', { withTimezone: true }),
     /** Set when it is final: 18 months on (D122 §8, D127 4.2); the purge only compares it. */
@@ -3235,11 +3263,13 @@ export const payments = restro.table(
       .on(t.reservationId)
       .where(sql`${t.reservationId} is not null`),
     // One deduction per reservation (D181, #682): the payment that claimed its credit, until it is
-    // released or stranded without a close. Two phones claiming one credit: the second fails here.
+    // released or stranded without a close, or `not_charged` with its items proven back (D213). Two
+    // phones claiming one credit: the second fails here. Core states the same rule
+    // (`advanceHeld`, reservations/money.ts).
     uniqueIndex('payments_advance_reservation_unique')
       .on(t.advanceReservationId)
       .where(
-        sql`${t.advanceReservationId} is not null and ${t.state} not in ('released', 'stranded')`,
+        sql`${t.advanceReservationId} is not null and ${t.state} not in ('released', 'stranded') and not (${t.state} = 'not_charged' and ${t.linesBackAt} is not null)`,
       ),
     // One song request's payments (#521): the capture at the play-mark, and every release.
     index('payments_song_request_id_idx')
@@ -3329,6 +3359,11 @@ export const payments = restro.table(
     check(
       'payments_form_values',
       sql`${t.formValues} is null or (${t.state} = 'awaiting_guest' and jsonb_typeof(${t.formValues}) = 'object')`,
+    ),
+    // Only a table's payment has items to put back (D213).
+    check(
+      'payments_lines_back',
+      sql`${t.linesBackAt} is null or ${t.kind} in ${sqlWords(TABLE_PAYMENT_KINDS)}`,
     ),
     check(
       'payments_settled',
@@ -3510,8 +3545,10 @@ export const paymentLines = restro.table(
     closedQuantity: numeric('closed_quantity', { precision: 21, scale: 6 }),
     /**
      * True while its payment claims it; the database clears it when the payment ends (`captured`,
-     * `released`, `stranded` or `capture_failed`). An `unconfirmed` payment is settled but has not
-     * ended: a manager's answer can still capture its card, so its lines stay claimed (0043). A POS
+     * `released`, `stranded` or `capture_failed`), and when a `not_charged` one's items are proven
+     * back (`payments.lines_back_at`, D213). An `unconfirmed` payment is settled but has not
+     * ended: a manager's answer can still capture its card, so its lines stay claimed (0043). An
+     * `outcome_unknown` one's stay claimed for good: its card may have been charged. A POS
      * line is in one open payment at a time (D127 5.2): the unique index below refuses a second.
      */
     open: boolean('open').notNull().default(true),
@@ -3597,6 +3634,12 @@ export const paymentHolds = restro.table(
     /** *Backend*: the provider's id of this hold's payment. */
     providerPaymentRef: text('provider_payment_ref'),
     /**
+     * *Backend*: the provider's id of the venue account this card's hold was asked at, as
+     * `payments.provider_account_ref` (D213, #1290). Nothing writes it yet; null for good on a hold
+     * asked before it is written, whose payment is never closed on a guess.
+     */
+    providerAccountRef: text('provider_account_ref'),
+    /**
      * *Backend*: what this guest's card form needs, only while `awaiting_guest`, served only to the
      * phone holding the hold's handle (as `payments.form_values`, #110).
      */
@@ -3650,6 +3693,10 @@ export const paymentHolds = restro.table(
     check(
       'payment_holds_provider_payment_ref',
       sql`${t.providerPaymentRef} is null or ${t.providerPaymentRef} ~ ${PROVIDER_REF_PATTERN}`,
+    ),
+    check(
+      'payment_holds_provider_account_ref',
+      sql`${t.providerAccountRef} is null or ${t.providerAccountRef} ~ ${PROVIDER_REF_PATTERN}`,
     ),
     check(
       'payment_holds_form_values',
