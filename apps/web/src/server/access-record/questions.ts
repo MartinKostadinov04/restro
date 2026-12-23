@@ -8,6 +8,7 @@ import { getAuth } from '../auth'
 import { getPool } from '../db'
 import { ATTACKS } from '../security/attack-table'
 import type { SeededVenue } from '../security/tests/attack-world'
+import { actorOfSignIn } from '../staff/acting'
 import { paymentEvidenceAction } from '../tonight/payment-actions'
 import { type Door, pages, routes, serverActions } from './doors'
 import { shownIn } from './screen'
@@ -289,7 +290,8 @@ function otherQuestions(): Question[] {
             tenantId: person.world.tenantId,
             venueId: person.world.venues[0].id,
             origin: 'staff',
-            actor: { kind: 'user', userId: person.userId, sessionId: 'telegram:1' },
+            // The worker names whoever pressed as an account, Restro's team too.
+            actor: actorOfSignIn({ userId: person.userId, sessionId: 'telegram:1' }, false),
             via: 'telegram',
             jobId: newId('jb'),
           } as never,
