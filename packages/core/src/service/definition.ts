@@ -42,6 +42,8 @@ export interface ServiceTx extends LeaseTx {
   readonly via: Via
   /** Who acts, as the caller resolved it and the engine checked it. */
   readonly actor: ServiceActor
+  /** When the actor last entered their password, when the caller said it. */
+  readonly signedInAt: Date | undefined
   /** What the actor holds at the venue (empty for guests and the worker). */
   readonly permissions: ReadonlySet<Permission>
   /** The worker's public seal key, when the caller passed one (a new table code is sealed). */

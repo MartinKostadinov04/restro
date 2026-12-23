@@ -122,6 +122,12 @@ describe.skipIf(!hasDatabase)('organisation = tenant (Better Auth over the app r
     const session = await auth.api.getSession({ headers: new Headers({ cookie }) })
     expect(session?.session.activeOrganizationId).toBe(orgA)
     expect(session?.user.email).toBe(emailA)
+    // Its row says how it was made (D212); the answer a browser can ask for does not.
+    const made = await owner.query('select made_by from restro.auth_session where id = $1', [
+      session?.session.id,
+    ])
+    expect(made.rows).toEqual([{ made_by: 'password' }])
+    expect(session?.session).not.toHaveProperty('madeBy')
     // A person's own session lasts 30 days from the password (D122 §7, #72).
     const lasts =
       new Date(session?.session.expiresAt ?? 0).getTime() -

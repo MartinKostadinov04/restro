@@ -1266,6 +1266,68 @@ describe.skipIf(!hasPurge)('the service purge (as the restro_purge role)', () =>
     expect(await left()).toEqual(of(RECORD_KEPT))
   })
 
+  it('erases an entry of the organisation 18 months after it was written (D212)', async () => {
+    const entry = async (at: string) => {
+      const [row] = await query<{ seq: string }>(
+        `insert into restro.log_entries
+           (tenant_id, kind, retention, details, at, source, actor, job_id)
+         values ($1, 'role.changed', 'record', '{}', $2, $3, $4, $5) returning seq::text`,
+        [tenantId, at, ...SEED],
+      )
+      return row?.seq ?? ''
+    }
+    const due = await entry('2025-04-26T12:00:00Z')
+    const kept = await entry('2025-04-26T12:00:01Z')
+    const { counts } = await purgeService({ purgePool }, { tenantId, now: NOW })
+    expect(counts.log_entries).toBe(1)
+    expect(await exists('log_entries', due, 'seq')).toBe(false)
+    expect(await exists('log_entries', kept, 'seq')).toBe(true)
+  })
+
+  it('erases who had which role with the person, and with the venue it was held in (D212)', async () => {
+    const { venueId: venue } = await venueWithTable('Roles')
+    const roleId = newId('rl')
+    await query(
+      `insert into restro.roles
+         (id, tenant_id, name, permissions, catalogue_seen, source, actor, job_id)
+       values ($1, $2, 'Door', '{}', 1, $3, $4, $5)`,
+      [roleId, tenantId, ...SEED],
+    )
+    const hold = async (staffMemberId: string, venueId: string | null) => {
+      const id = newId('ra')
+      await query(
+        `insert into restro.role_assignments
+           (id, tenant_id, staff_member_id, role_id, role_holder, venue_id, source, actor, job_id)
+         values ($1, $2, $3, $4, 'any', $5, $6, $7, $8)`,
+        [id, tenantId, staffMemberId, roleId, venueId, ...SEED],
+      )
+      return id
+    }
+    const gone = await archivedStaff(venue, UNTIL_DUE)
+    const stays = await archivedStaff(venue, UNTIL_KEPT)
+    const heldByGone = await hold(gone, null)
+    const everywhere = await hold(stays, null)
+    const here = await hold(stays, venue)
+    await purgeService({ purgePool }, { tenantId, now: NOW })
+    expect(await exists('staff_members', gone)).toBe(false)
+    expect(await exists('role_assignments', heldByGone)).toBe(false)
+    expect(await exists('role_assignments', here)).toBe(true)
+
+    await query(`update restro.venues set archived_at = '2026-01-01' where id = $1`, [venue])
+    const root = await mkdtemp(path.join(tmpdir(), 'restro-purge-roles-'))
+    try {
+      const store = new LocalPublishStore({ rootDir: root })
+      const purged = await purgeVenue({ purgePool, pool, store }, { tenantId, venueId: venue })
+      expect(purged.status).toBe('purged')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+    expect(await exists('venues', venue)).toBe(false)
+    expect(await exists('role_assignments', here)).toBe(false)
+    expect(await exists('role_assignments', everywhere)).toBe(true)
+    expect(await exists('roles', roleId)).toBe(true)
+  })
+
   it('erases a night of song requests on its date, the guest before their payment (#521)', async () => {
     const { venueId: v } = await venueWithTable('Song Bar')
     // Past the record cutoff: everything of that night goes, and the guest's row must go

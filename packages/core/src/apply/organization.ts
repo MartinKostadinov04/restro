@@ -286,6 +286,9 @@ export async function setOrganizationSystems(
     if (inUse.some((row) => !chosen.includes(row.kind as IntegrationKind))) {
       return { ok: false, error: 'has_instances' } as const
     }
+    // Before the organisation's own row: the trace writes in the venues' Logs, and a venue is
+    // always locked before the organisation (`LOCK_RANKS` in core/service).
+    await trace?.(tx, { venueId: null, what: 'system' })
     const updated = await tx
       .update(tenants)
       .set({ settings: sql`${tenants.settings} || ${JSON.stringify({ systems: chosen })}::jsonb` })
@@ -294,7 +297,6 @@ export async function setOrganizationSystems(
     if (updated.length === 0) {
       throw new ProvisionError('tenant_missing', `there is no organisation ${tenantId}`)
     }
-    await trace?.(tx, { venueId: null, what: 'system' })
     return { ok: true, systems: chosen } as const
   })
 }

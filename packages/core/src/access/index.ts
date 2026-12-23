@@ -5,4 +5,5 @@ export type { Access, Can, Held, Need, SystemReason, Where, Who } from './closed
 export { proves } from './closed'
 export * from './entry'
 export * from './list'
+export * from './shipped'
 export * from './ways-in'

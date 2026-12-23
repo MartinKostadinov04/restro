@@ -383,6 +383,9 @@ const VENUE_SERVICE_TABLES = [
   'service_days',
   'staff_assignments',
   'venue_roles',
+  // Only what was held in this one venue (D212): the organisation's roles stay, and so does
+  // whatever somebody holds in every venue.
+  'role_assignments',
   // `shared_devices` is not here: `eraseVenueDevices` erases the venue's devices after this list,
   // through the routine that takes their own accounts with them (#863).
   // A bar tablet's pairing codes (D153, #311): they name the venue alone.
@@ -1386,7 +1389,8 @@ function idIn(column: string, ids: readonly string[]): SQL {
  *     payment's question or a guest's report, until the 18-month cutoff), the lifted pauses (an active pause is never
  *     erased: it makes the menu more cautious, rule 5), the table orders of ended sittings, and
  *     the `night` Log entries;
- *   - after 18 months: the `record` Log entries;
+ *   - after 18 months: the `record` Log entries; the organisation's own (no venue, so no service
+ *     day, D212) 18 months after the moment they were written;
  *   - at their `retain_until` (18 months after their day ended, set by `service_day.close`): the
  *     sent orders no payment and no kept duplicate names, then the ended sittings nothing names
  *     any more. A row without `retain_until` is never due.
@@ -1610,6 +1614,16 @@ export async function purgeService(
         ),
       )
     }
+    count(
+      counts,
+      'log_entries',
+      await deleteRows(
+        tx,
+        'log_entries',
+        sql`venue_id is null and retention = 'record'
+            and at <= ${monthsBefore(now, RECORD_RETENTION_MONTHS).toISOString()}::timestamptz`,
+      ),
+    )
     // Archived staff members, once no record entry names them (as its actor or in its details)
     // and no other kept row of the organisation names them either (#706). Each of those keys is
     // `on delete no action`, so a row left naming the member does not erase anything wrongly — it
@@ -1629,6 +1643,15 @@ export async function purgeService(
                        where n.staff_member_id = staff_members.id)
       and not exists (select 1 from restro.shared_devices d
                        where d.person_staff_member_id = staff_members.id)`
+    count(
+      counts,
+      'role_assignments',
+      await deleteRows(
+        tx,
+        'role_assignments',
+        sql`staff_member_id in (select id from restro.staff_members where ${archivedAndFree})`,
+      ),
+    )
     count(
       counts,
       'staff_assignments',

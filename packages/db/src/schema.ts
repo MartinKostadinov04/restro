@@ -330,8 +330,19 @@ export const authSession = restro.table(
       .notNull()
       .references(() => authUser.id, { onDelete: 'cascade' }),
     activeOrganizationId: text('active_organization_id'),
+    /**
+     * How it was made: with a password, a passkey, or by pairing a shared tablet. Null on a session
+     * from before this was kept (migration 0093).
+     */
+    madeBy: text('made_by'),
   },
-  (t) => [index('auth_session_user_id_idx').on(t.userId)],
+  (t) => [
+    index('auth_session_user_id_idx').on(t.userId),
+    check(
+      'auth_session_made_by',
+      sql`${t.madeBy} is null or ${t.madeBy} in ('password', 'passkey', 'tablet')`,
+    ),
+  ],
 )
 
 /** A way to sign in (for us: the email + password pair). `password` is a scrypt hash. */
@@ -2224,6 +2235,9 @@ export const billReadings = restro.table(
  * The Log (D120): every state change of a sent order, sitting, pause, alert, waiter call, setting,
  * role and permission. Append-only; `night` entries are kept 31 days, `record` entries (guard and
  * permission changes) 18 months (D122 §7). The Log screen reads payment steps beside it (part 2).
+ *
+ * An entry of the organisation itself (its roles and owners, D212) has no venue and so no service
+ * day: both are empty together, it is always a `record`, and its age is counted from `at`.
  */
 export const logEntries = restro.table(
   'log_entries',
@@ -2232,9 +2246,11 @@ export const logEntries = restro.table(
     tenantId: text('tenant_id')
       .notNull()
       .references(() => tenants.id, { onDelete: 'restrict' }),
-    venueId: text('venue_id').notNull(),
+    /** Null on an entry of the organisation itself. */
+    venueId: text('venue_id'),
     at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
-    serviceDate: date('service_date', { mode: 'string' }).notNull(),
+    /** The venue's service day; null exactly when there is no venue. */
+    serviceDate: date('service_date', { mode: 'string' }),
     /** A kind from core's list, e.g. `sent_order.state`, `guard.tripped`. */
     kind: text('kind').notNull(),
     sentOrderId: text('sent_order_id'),
@@ -2287,7 +2303,15 @@ export const logEntries = restro.table(
     index('log_entries_payment_id_idx')
       .on(t.paymentId, t.seq)
       .where(sql`${t.paymentId} is not null`),
+    // The organisation's own entries, newest first (D212): the purge asks for the old ones.
+    index('log_entries_organization_at_idx')
+      .on(t.tenantId, t.at.desc())
+      .where(sql`${t.venueId} is null`),
     check('log_entries_kind', sql`${t.kind} ~ ${NAME_PATTERN}`),
+    check(
+      'log_entries_organization',
+      sql`(${t.venueId} is null) = (${t.serviceDate} is null) and (${t.venueId} is not null or ${t.retention} = 'record')`,
+    ),
     check(
       'log_entries_ids',
       sql`(${t.sentOrderId} is null or ${t.sentOrderId} ~ '^so_[0-9A-Za-z]+$') and (${t.paymentId} is null or ${t.paymentId} ~ '^py_[0-9A-Za-z]+$') and (${t.tableId} is null or ${t.tableId} ~ '^tb_[0-9A-Za-z]+$') and (${t.sittingId} is null or ${t.sittingId} ~ '^st_[0-9A-Za-z]+$') and (${t.reservationId} is null or ${t.reservationId} ~ '^rv_[0-9A-Za-z]+$') and (${t.guestId} is null or ${t.guestId} ~ '^gu_[0-9A-Za-z]+$') and (${t.songRequestId} is null or ${t.songRequestId} ~ '^sq_[0-9A-Za-z]+$')`,
@@ -2687,6 +2711,133 @@ export const staffAssignments = restro.table(
   ],
 )
 
+/** The roles Restro ships (core's `SHIPPED_ROLES`); a role the club made has none of these. */
+const ROLE_KIND_VALUES = sql.raw(
+  `('owner', 'admin', 'venue_owner', 'manager', 'staff', 'shared_tablet')`,
+)
+
+/**
+ * A role of the organisation (`rl_`; D212): a name and the permissions it holds, which are the
+ * truth for a shipped role too. Core's list (`core/access`) says which permissions there are.
+ * Nothing reads this table yet: `venue_roles` is asked until the conversion (issue 1271).
+ */
+export const roles = restro.table(
+  'roles',
+  {
+    id: text('id').primaryKey(),
+    tenantId: text('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'restrict' }),
+    name: text('name').notNull(),
+    /** Exactly the ticked keys, never a group. One of Restro's own is refused. */
+    permissions: text('permissions').array().notNull(),
+    /** Which role Restro ships this is; null for a role the club made. */
+    kind: text('kind'),
+    /** When the club last changed it; null = as Restro ships it. */
+    editedAt: timestamp('edited_at', { withTimezone: true }),
+    /** The version of the permission list the club last saw: a later permission shows as new. */
+    catalogueSeen: integer('catalogue_seen').notNull(),
+    /** The shipped role it was copied from. */
+    madeFrom: text('made_from'),
+    /** Rises with every change. */
+    version: integer('version').notNull().default(1),
+    archivedAt: timestamp('archived_at', { withTimezone: true }),
+    /**
+     * Who can hold it, derived from the kind and never written. The foreign keys to a role carry
+     * it, so the database itself refuses the Owner or Admin role on a tablet, the Shared tablet
+     * role on a person, and the Owner role for one venue.
+     */
+    holder: text('holder')
+      .notNull()
+      .generatedAlwaysAs(
+        sql`case kind when 'owner' then 'owner' when 'admin' then 'admin' when 'shared_tablet' then 'tablet' else 'any' end`,
+      ),
+    ...serviceProvenance(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    unique('roles_tenant_id_id_holder_unique').on(t.tenantId, t.id, t.holder),
+    // One each: `venue_owner`, `manager` and `staff` are kept for each venue until they are merged.
+    uniqueIndex('roles_shipped_unique')
+      .on(t.tenantId, t.kind)
+      .where(sql`${t.kind} in ('owner', 'admin', 'shared_tablet') and ${t.archivedAt} is null`),
+    check('roles_id_format', sql`${t.id} ~ '^rl_[0-9A-Za-z]+$'`),
+    // Room for "Owner" with a venue's name, which the conversion gives one venue's owner.
+    check(
+      'roles_name_length',
+      sql`char_length(${t.name}) between 1 and 120 and ${t.name} = btrim(${t.name})`,
+    ),
+    check('roles_kind', sql`${t.kind} is null or ${t.kind} in ${ROLE_KIND_VALUES}`),
+    check('roles_made_from', sql`${t.madeFrom} is null or ${t.madeFrom} in ${ROLE_KIND_VALUES}`),
+    // Keys only, and none of Restro's own, which all begin with `restro.`.
+    check(
+      'roles_permissions',
+      sql`array_position(${t.permissions}, null) is null and (cardinality(${t.permissions}) = 0 or array_to_string(${t.permissions}, ',') ~ '^[a-z_]+[.][a-z_]+(,[a-z_]+[.][a-z_]+)*$') and array_to_string(${t.permissions}, ',') !~ '(^|,)restro[.]'`,
+    ),
+    // The Owner role is fixed.
+    check(
+      'roles_owner_fixed',
+      sql`${t.kind} is distinct from 'owner' or (${t.editedAt} is null and ${t.archivedAt} is null)`,
+    ),
+    check('roles_versions', sql`${t.catalogueSeen} > 0 and ${t.version} > 0`),
+    ...provenanceChecks('roles', t),
+  ],
+)
+
+/**
+ * A role a person has (`ra_`; D212), for the whole organisation (no venue) or at one venue. Several
+ * add up. One ends by an update (`ended_at`), never a delete; having it again is a new row.
+ */
+export const roleAssignments = restro.table(
+  'role_assignments',
+  {
+    id: text('id').primaryKey(),
+    tenantId: text('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'restrict' }),
+    staffMemberId: text('staff_member_id').notNull(),
+    roleId: text('role_id').notNull(),
+    /** The role's own `holder`, held equal by the foreign key: never a tablet's. */
+    roleHolder: text('role_holder').notNull(),
+    /** Null = the whole organisation. */
+    venueId: text('venue_id'),
+    endedAt: timestamp('ended_at', { withTimezone: true }),
+    ...serviceProvenance(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    venueFk('role_assignments', t),
+    foreignKey({
+      name: 'role_assignments_staff_member_fk',
+      columns: [t.tenantId, t.staffMemberId],
+      foreignColumns: [staffMembers.tenantId, staffMembers.id],
+    }),
+    foreignKey({
+      name: 'role_assignments_role_fk',
+      columns: [t.tenantId, t.roleId, t.roleHolder],
+      foreignColumns: [roles.tenantId, roles.id, roles.holder],
+    }),
+    // Two, because the database takes two empty venues for different ones.
+    uniqueIndex('role_assignments_live_venue_unique')
+      .on(t.tenantId, t.staffMemberId, t.roleId, t.venueId)
+      .where(sql`${t.venueId} is not null and ${t.endedAt} is null`),
+    uniqueIndex('role_assignments_live_organization_unique')
+      .on(t.tenantId, t.staffMemberId, t.roleId)
+      .where(sql`${t.venueId} is null and ${t.endedAt} is null`),
+    index('role_assignments_role_id_idx').on(t.roleId),
+    index('role_assignments_venue_id_idx').on(t.venueId),
+    check('role_assignments_id_format', sql`${t.id} ~ '^ra_[0-9A-Za-z]+$'`),
+    check('role_assignments_holder', sql`${t.roleHolder} in ('owner', 'admin', 'any')`),
+    check(
+      'role_assignments_owner_everywhere',
+      sql`${t.roleHolder} <> 'owner' or ${t.venueId} is null`,
+    ),
+    ...provenanceChecks('role_assignments', t),
+  ],
+)
+
 /**
  * A signed-in browser an owner marked as a shared device of one venue (`dv_`; D122 §7): there
  * every staff write asks a PIN, and the PIN's person's role decides.
@@ -2719,6 +2870,13 @@ export const sharedDevices = restro.table(
      */
     accountUserId: text('account_user_id').references(() => authUser.id, { onDelete: 'restrict' }),
     credentialHash: text('credential_hash'),
+    /**
+     * The role of the organisation that says what the tablet may do with nobody named (D212), and
+     * that role's own `holder`, held equal by the foreign key: never the Owner's or Admin's. Both
+     * null until the conversion gives every tablet one (issue 1271); nothing reads them yet.
+     */
+    roleId: text('role_id'),
+    roleHolder: text('role_holder'),
     revokedAt: timestamp('revoked_at', { withTimezone: true }),
     ...serviceProvenance(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -2740,6 +2898,15 @@ export const sharedDevices = restro.table(
       columns: [t.tenantId, t.personStaffMemberId],
       foreignColumns: [staffMembers.tenantId, staffMembers.id],
     }),
+    foreignKey({
+      name: 'shared_devices_role_fk',
+      columns: [t.tenantId, t.roleId, t.roleHolder],
+      foreignColumns: [roles.tenantId, roles.id, roles.holder],
+    }),
+    check(
+      'shared_devices_role',
+      sql`(${t.roleId} is null) = (${t.roleHolder} is null) and (${t.roleHolder} is null or ${t.roleHolder} in ('tablet', 'any'))`,
+    ),
     check('shared_devices_id_format', sql`${t.id} ~ '^dv_[0-9A-Za-z]+$'`),
     check(
       'shared_devices_name_length',

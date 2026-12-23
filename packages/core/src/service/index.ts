@@ -1,10 +1,12 @@
 // @restro/core/service: the service write path (D122 §9; design
 // `docs/deliverables/2026-10-21-service-data-design.md` §2; spec #64 Implementation Decisions 3).
-// `applyService(command)` is the only writer of the service tables (sittings, the table's order,
-// sent orders, locks, readings, the Log, waiter calls, alerts, pauses, service days and the staff
-// side), beside `apply()`, which stays the menu's only write path. `readTableState`, `readTonight`
-// and `readStaffSettings` are its read side; `identifyStaffByPin` finds the person a PIN names on
-// a shared device (#72). Only the worker, the guest API's route handlers and the admin's
+// `applyService(command)`, with its form for the organisation, is the only writer of the service
+// tables (sittings, the table's order, sent orders, locks, readings, the Log, waiter calls, alerts,
+// pauses, service days and the staff side), beside `apply()`, which stays the menu's only write
+// path. That form is `applyOrganization(command)`: what belongs to the organisation and to no one
+// venue (D212), with the same steps and its own commands. `readTableState`, `readTonight` and
+// `readStaffSettings` are its read side; `identifyStaffByPin` finds the person a PIN names on a
+// shared device (#72). Only the worker, the guest API's route handlers and the admin's
 // server actions may import this entry (dependency-cruiser: `core-service-only-from-service-callers`);
 // which tables it writes is pinned by `write-targets.test.ts`.
 
@@ -420,6 +422,7 @@ export {
   type Who,
 } from './night-read'
 export { ORDER_RATE_ALERT } from './order-rate'
+export * from './organization'
 export {
   type DueGroup,
   GROUP_REASONS,

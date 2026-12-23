@@ -11,8 +11,8 @@ import { z } from 'zod'
  * `tp` template, `cs` change set, `ev` event, `jb` job run, `in` integration, `us` user,
  * `sr` source record, `tg` tag (a venue-defined tag of the guest menu, D60), `ar` area (a hall
  * or other group of tables, D95). Ordering (D122 §9, D124): `br` bar, `st` sitting, `to` table
- * order, `ol` order line, `so` sent order, `wc` waiter call, `al` alert, `pa` pause, `rl` venue
- * role, `sm` staff member, `dv` shared device. Paying (D127): `py` payment. Readings (#74): `rd`
+ * order, `ol` order line, `so` sent order, `wc` waiter call, `al` alert, `pa` pause, `rl` role
+ * (a venue's, and the organisation's of D212), `ra` who has an organisation's role (D212), `sm` staff member, `dv` shared device. Paying (D127): `py` payment. Readings (#74): `rd`
  * one POS bill of a table's reading, `bn` one line of it. Refunds (#222): `rf` one refund the venue made in its provider's dashboard.
  * My styles (D129): `ds` one saved Style of an organisation.
  * Reservations (D134, D140; ticket #323): `fp` one floor plan of a venue, `sp` one spot on it (a
@@ -49,6 +49,7 @@ export const ID_KINDS = [
   'al',
   'pa',
   'rl',
+  'ra',
   'sm',
   'dv',
   'py',
@@ -124,6 +125,10 @@ export type AlertId = Id<'al'>
 export type PauseId = Id<'pa'>
 /** Id of a role at a venue. */
 export type VenueRoleId = Id<'rl'>
+/** Id of a role of the organisation (D212). */
+export type RoleId = Id<'rl'>
+/** Id of a role a person has: for the whole organisation, or at one venue (D212). */
+export type RoleAssignmentId = Id<'ra'>
 /** Id of a staff member of an organisation (D122 §7). */
 export type StaffMemberId = Id<'sm'>
 /** Id of a shared device of a venue (D122 §7). */

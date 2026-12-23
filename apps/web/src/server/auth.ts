@@ -115,7 +115,15 @@ export const SESSION_OPTIONS = {
   expiresIn: 30 * 24 * 60 * 60,
   disableSessionRefresh: true,
   freshAge: FRESH_SIGN_IN_MINUTES * 60,
+  additionalFields: {
+    // How the session was made (D212), kept on its row only: no request sets it and no answer
+    // of Better Auth's carries it.
+    madeBy: { type: 'string', required: false, input: false, returned: false },
+  },
 } as const
+
+/** Better Auth's own path of the password sign-in, the one way a person starts a session today. */
+const PASSWORD_SIGN_IN_PATH = '/sign-in/email'
 
 /** `scripts: true` leaves out the Next.js cookie plugin, which only works inside a request. */
 export function createAuth({ scripts = false }: { scripts?: boolean } = {}) {
@@ -142,8 +150,16 @@ export function createAuth({ scripts = false }: { scripts?: boolean } = {}) {
         create: {
           // A new session starts in the person's first organisation (the one they joined first),
           // of those they have not left (#1252); a sign-in of Restro's team starts in none (D211).
-          before: async (session) => ({
-            data: { ...session, activeOrganizationId: await firstOrganizationOf(session.userId) },
+          // The row says how the session was made (D212): the maker names it, as a tablet's
+          // pairing does, or the path does. Made any other way, it stays empty and counts for
+          // nothing that asks how.
+          before: async (session, context) => ({
+            data: {
+              ...session,
+              activeOrganizationId: await firstOrganizationOf(session.userId),
+              madeBy:
+                session.madeBy ?? (context?.path === PASSWORD_SIGN_IN_PATH ? 'password' : null),
+            },
           }),
         },
       },

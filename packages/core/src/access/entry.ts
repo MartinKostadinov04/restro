@@ -95,10 +95,20 @@ export const PERMISSION_GROUPS = {
 
 export type PermissionGroup = keyof typeof PERMISSION_GROUPS
 
-/** The roles Restro ships. A role a club makes has no kind. */
-export const SHIPPED_ROLES = ['owner', 'admin', 'venue_owner', 'manager', 'staff'] as const
+/** The roles Restro ships for people, and the one it ships for a shared tablet. A role a club makes has no kind. */
+export const SHIPPED_ROLES = [
+  'owner',
+  'admin',
+  'venue_owner',
+  'manager',
+  'staff',
+  'shared_tablet',
+] as const
 
 export type ShippedRole = (typeof SHIPPED_ROLES)[number]
+
+/** The shipped roles a person can have. What the shared tablet's holds is `TABLET_PERMISSIONS`. */
+export type ShippedPersonRole = Exclude<ShippedRole, 'shared_tablet'>
 
 /**
  * A permission of the list before this one, still what `service/permissions.ts` checks.
@@ -170,8 +180,8 @@ export type PermissionEntry = Shelf & {
    * not ask for these. `list.test.ts` holds each to a key of the same place.
    */
   readonly needs: readonly string[]
-  /** The shipped roles that have it. */
-  readonly roles: readonly ShippedRole[]
+  /** The shipped roles for people that have it. */
+  readonly roles: readonly ShippedPersonRole[]
   /** The version of the list it came with (`PERMISSION_LIST_VERSION`). */
   readonly since: number
   readonly label: PermissionLabel

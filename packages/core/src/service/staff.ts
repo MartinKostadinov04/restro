@@ -17,8 +17,10 @@
 // - **Who may manage whom.** Nobody hands out more than they hold: a role, an assignment or a
 //   copy may carry only permissions the actor holds at the venue, and a person can be renamed,
 //   moved, given a new PIN or have their PIN shown only by someone holding `settings.roles` and
-//   every permission that person holds, at every venue the person works at. Restro's team holds
-//   every permission everywhere (D211), so none of this stops it.
+//   every permission that person holds, at every venue the person works at. Removing them or changing
+//   the account they sign in with also asks for everything their roles in the organisation hold
+//   (D212), and of an owner only an owner may do it (`mayEndRolesOf`). Restro's team holds every
+//   permission everywhere (D211), so none of this stops it.
 // - **Leaving (#1252).** Ending somebody's work ends what their own account has with it, in the same
 //   transaction (`leaving.ts`); the web app then signs them out.
 // - **Shared devices.** A signed-in person marks their own browser session as a shared device of
@@ -31,6 +33,7 @@ import {
   authMember,
   authUser,
   logEntries,
+  roleAssignments,
   sharedDevices,
   staffAssignments,
   staffMembers,
@@ -44,6 +47,7 @@ import { dropAlertRecipientIn } from '../apply/ordering-settings'
 import { idSchema, newId } from '../ids'
 import { sealStaffPin } from '../seal/staff-pin'
 import { serviceDate } from '../service-day'
+import { standingIn } from './access'
 import type { ServiceTx } from './definition'
 import { isDeviceAccountEmail } from './device-pairing'
 import { postgresCode } from './engine'
@@ -60,7 +64,15 @@ import {
   runsOrganisation,
   type StaffAccount,
 } from './leaving'
-import { appendLogEntry, type LogEntryInput, recordRetainUntil } from './log'
+import {
+  appendLogEntry,
+  appendOrganizationLogEntry,
+  type LogEntryInput,
+  listDetails,
+  recordRetainUntil,
+} from './log'
+import { OWNERS_PERMISSION, refusalOf } from './organization/sender'
+import { holdOwners } from './owners'
 import {
   DEFAULT_ROLE_KINDS,
   DEFAULT_ROLE_NAMES,
@@ -76,6 +88,7 @@ import {
 } from './permissions'
 import { generatePin, pinHmac } from './pins'
 import { accepted, refused, type ServiceResult } from './results'
+import { type HeldAssignment, logRole, type RoleLogs, rolesHeld } from './roles-held'
 
 /** The most people one `pin.reveal` shows: a venue's whole team. */
 export const MAX_REVEALED_PINS = 200
@@ -249,10 +262,18 @@ async function mayManage(
 async function manageableMember(
   stx: ServiceTx,
   staffMemberId: string,
-  /** Shared devices the command will stop: locked with the person, in the fixed order. */
-  deviceIds: readonly string[] = [],
-  /** Removing for good: a person with no role left anywhere counts too, by its own rule. */
-  forGood = false,
+  {
+    deviceIds = [],
+    forGood = false,
+    endsAccess = false,
+  }: {
+    /** Shared devices the command will stop: locked with the person, in the fixed order. */
+    readonly deviceIds?: readonly string[]
+    /** Removing for good: a person with no role left anywhere counts too, by its own rule. */
+    readonly forGood?: boolean
+    /** It takes the person's roles or their sign-in away: `mayEndRolesOf` is asked as well. */
+    readonly endsAccess?: boolean
+  } = {},
 ): Promise<
   | { ok: true; member: Member; assignments: Map<string, { roleId: string; holds: Permission[] }> }
   | { ok: false; result: ServiceResult }
@@ -267,12 +288,33 @@ async function manageableMember(
     const refusal = forGood
       ? await removableWithoutRole(stx, member)
       : refused(null, 'staff_missing')
-    return refusal === null ? { ok: true, member, assignments } : { ok: false, result: refusal }
+    if (refusal !== null) return { ok: false, result: refusal }
+  } else if (!(await mayManage(stx, assignments))) {
+    return { ok: false, result: refused(null, 'permission_denied') }
   }
-  if (!(await mayManage(stx, assignments))) {
+  if (endsAccess && !(await mayEndRolesOf(stx, member.id))) {
     return { ok: false, result: refused(null, 'permission_denied') }
   }
   return { ok: true, member, assignments }
+}
+
+/**
+ * Whether the actor may take away the organisation's roles this person has, or their sign-in (the
+ * permissions plan, §5): an owner's only if `owner.remove` would take them, anybody else's if they
+ * hold everything those roles do, place by place. Read once the person's row is locked, so a role
+ * given while this waited counts.
+ */
+async function mayEndRolesOf(stx: ServiceTx, staffMemberId: string): Promise<boolean> {
+  const held = await rolesHeld(stx.tx, staffMemberId)
+  if (held.length === 0) return true
+  if (held.some(({ kind }) => kind === 'owner')) {
+    return (await refusalOf(stx.tx, stx, OWNERS_PERMISSION)) === null
+  }
+  const { tenantId, actor, signedInAt, now } = stx
+  const standing = await standingIn(stx.tx, { tenantId, actor, signedInAt, now })
+  return standing.holdsAllOf(
+    held.map(({ venueId, permissions }) => ({ venueId, keys: permissions })),
+  )
 }
 
 /**
@@ -312,26 +354,25 @@ async function logAt(stx: ServiceTx, venueId: string, entry: LogEntryInput): Pro
   )
 }
 
-/**
- * A permission list as Log details: comma-joined under `key`, spilling into `key2` when it is
- * longer than one detail may be.
- */
-function listDetails(key: string, list: readonly string[]): Record<string, string> {
-  const details: Record<string, string> = {}
-  let part = 1
-  let current = ''
-  for (const item of list) {
-    const next = current === '' ? item : `${current},${item}`
-    if (next.length > 200) {
-      details[part === 1 ? key : `${key}${part}`] = current
-      part += 1
-      current = item
-    } else {
-      current = next
-    }
+/** The organisation's roles that ended with the person, each in the Logs it reaches (D212). */
+async function logRolesEnded(
+  stx: ServiceTx,
+  venueIds: readonly string[],
+  staffMemberId: string,
+  before: readonly HeldAssignment[],
+  ended: readonly Pick<HeldAssignment, 'roleId' | 'venueId'>[],
+): Promise<void> {
+  const { tenantId, provenance, via } = stx
+  const logs: RoleLogs<{ id: string }> = {
+    venues: venueIds.map((id) => ({ id })),
+    log: async (entry) => {
+      await appendOrganizationLogEntry(stx.tx, { tenantId, provenance, via }, entry)
+    },
+    logAt: (venue, entry) => logAt(stx, venue.id, entry),
   }
-  if (current !== '') details[part === 1 ? key : `${key}${part}`] = current
-  return details
+  for (const role of ended) {
+    await logRole(logs, 'ended', { staffMemberId, role, before, after: [] })
+  }
 }
 
 /** The keys needed to write a PIN: the pepper and the worker's public seal key. */
@@ -791,7 +832,7 @@ export async function unassignStaff(
 ): Promise<ServiceResult> {
   const account = await accountOfStaff(stx, command.staffMemberId)
   const devices = account?.endable === true ? await markedDevicesOf(stx, account.userId, true) : []
-  const found = await manageableMember(stx, command.staffMemberId, devices)
+  const found = await manageableMember(stx, command.staffMemberId, { deviceIds: devices })
   if (!found.ok) {
     return (await leftBefore(stx, command.staffMemberId, false))
       ? accepted(null, { details: { staffMemberId: command.staffMemberId } })
@@ -844,15 +885,21 @@ export async function archiveStaff(
 ): Promise<ServiceResult> {
   const venueIds = await lockAllVenues(stx)
   if (venueIds === null) return refused(null, 'busy')
+  const owners = await holdOwners(stx, command.staffMemberId)
   const account = await accountOfStaff(stx, command.staffMemberId)
   const devices = account?.endable === true ? await markedDevicesOf(stx, account.userId, false) : []
-  const found = await manageableMember(stx, command.staffMemberId, devices, true)
+  const found = await manageableMember(stx, command.staffMemberId, {
+    deviceIds: devices,
+    forGood: true,
+    endsAccess: true,
+  })
   if (!found.ok) {
     return (await leftBefore(stx, command.staffMemberId, true))
       ? accepted(null, { details: { staffMemberId: command.staffMemberId } })
       : found.result
   }
   const { member, assignments } = found
+  const held = await rolesHeld(stx.tx, member.id)
   await stx.tx
     .update(staffAssignments)
     .set({ endedAt: stx.now, ...stx.provenance })
@@ -868,6 +915,12 @@ export async function archiveStaff(
       ...stx.provenance,
     })
     .where(eq(staffMembers.id, member.id))
+  const endedRoles = await stx.tx
+    .update(roleAssignments)
+    .set({ endedAt: stx.now, updatedAt: stx.now, ...stx.provenance })
+    .where(and(eq(roleAssignments.staffMemberId, member.id), isNull(roleAssignments.endedAt)))
+    .returning({ roleId: roleAssignments.roleId, venueId: roleAssignments.venueId })
+  if (await owners.lastOneGone()) return refused(null, 'last_owner')
   for (const [venueId, assignment] of [...assignments].sort(([a], [b]) => (a < b ? -1 : 1))) {
     await logAt(stx, venueId, {
       kind: 'assignment.changed',
@@ -875,6 +928,7 @@ export async function archiveStaff(
       details: { staffMemberId: member.id, roleId: assignment.roleId },
     })
   }
+  await logRolesEnded(stx, venueIds, member.id, held, endedRoles)
   const ended = await endAccountHere(stx, account, venueIds, devices)
   await stx.log({
     kind: 'staff.changed',
@@ -903,9 +957,13 @@ export async function linkStaffAccount(
   const replaced = account !== null && account.userId !== command.userId
   const venueIds = replaced && account.endable ? await lockAllVenues(stx) : []
   if (venueIds === null) return refused(null, 'busy')
+  const owners = replaced ? await holdOwners(stx, command.staffMemberId) : null
   const devices =
     replaced && account.endable ? await markedDevicesOf(stx, account.userId, false) : []
-  const found = await manageableMember(stx, command.staffMemberId, devices)
+  const found = await manageableMember(stx, command.staffMemberId, {
+    deviceIds: devices,
+    endsAccess: true,
+  })
   if (!found.ok) return found.result
   const { member } = found
   // Linked or unlinked while this waited for the person's row: asked again, it reads both.
@@ -947,6 +1005,7 @@ export async function linkStaffAccount(
     .update(staffMembers)
     .set({ userId: command.userId, ...stx.provenance })
     .where(eq(staffMembers.id, member.id))
+  if ((await owners?.lastOneGone()) === true) return refused(null, 'last_owner')
   if (replaced && account.endable) {
     await keepAccountEnded(stx, {
       userId: account.userId,

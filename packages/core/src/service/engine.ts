@@ -336,6 +336,7 @@ export async function executeCommand(
         origin: context.origin,
         via,
         actor: context.actor,
+        signedInAt: context.signedInAt,
         permissions: grants.permissions,
         sealPublicKey: options.sealPublicKey ?? null,
         pinPepper: options.pinPepper ?? null,
