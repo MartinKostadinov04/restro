@@ -28,6 +28,10 @@
 // **Whether the DJ's minute is over is read off the database's clock**, never this worker's own, which
 // may run ahead of it (#1241).
 //
+// **A hold is asked about at the account it was made at** (#1287), which the payment keeps, whatever
+// account the venue has by now; `accountToAsk` says which, and whether "not found" there proves that
+// nothing is held.
+//
 // **Every guest is captured on their own** (decision log row 1.10a): one payment row, one job,
 // one `payment_steps` trail, one Log entry. Nothing here promises one atomic capture across the
 // guests of a request; two of them can end differently and both endings are written down.
@@ -66,6 +70,7 @@ import { and, eq, sql } from 'drizzle-orm'
 
 import type { Logger } from '../logger'
 import { refusalFields } from '../payments/refusal-log'
+import { accountToAsk } from './payment-account'
 
 /** How many steps one prepare run takes at most (a hold, a check's hand-over, a capture). */
 const PREPARE_STEPS = 6
@@ -102,12 +107,16 @@ export interface SongHoldKit {
   recordStep(
     step: StepName,
     idempotencyKey: string,
+    /** The account a hold is asked at, for `createHold` only (#1287). */
+    providerAccountRef?: string,
   ): (outcome: StepOutcome, answer?: string | null) => Promise<void>
   latestStep(
     step: StepName,
   ): Promise<{ readonly outcome: string; readonly answer: string | null } | null>
   providerKey(step: 'capture' | 'release'): Promise<string>
   provider(kind: string): PaymentProvider
+  /** The provider with no breaker, for an account that is not the venue's any more (#1287). */
+  unwatchedProvider(kind: string): PaymentProvider
   account(): Promise<SongHoldAccount | null>
   currency(code: string): Currency
   queuePrepare(afterSeconds?: number): Promise<void>
@@ -265,7 +274,7 @@ async function hold(kit: SongHoldKit, { payment, support }: NamedRead): Promise<
   }
   const provider = kit.provider(payment.providerKind)
   const idempotencyKey = `${payment.id}:hold`
-  const step = kit.recordStep('createHold', idempotencyKey)
+  const step = kit.recordStep('createHold', idempotencyKey, account.accountRef)
   await step('attempting')
   let outcome: Awaited<ReturnType<PaymentProvider['createHold']>>
   try {
@@ -336,9 +345,9 @@ async function hold(kit: SongHoldKit, { payment, support }: NamedRead): Promise<
  */
 async function capture(kit: SongHoldKit, found: NamedRead): Promise<void> {
   const { payment, support } = found
-  const account = await kit.account()
-  if (account === null || account.accountRef === null) {
-    throw kit.retry("the venue's account is gone while a song request's hold stands")
+  const asked = await accountToAsk(kit, payment)
+  if (asked.kind !== 'ask') {
+    throw kit.retry('there is no account to take a song request’s hold at')
   }
   // The whole of this guest's hold: it stood for one order, and that order's mark is what makes
   // it due (D203).
@@ -346,8 +355,7 @@ async function capture(kit: SongHoldKit, found: NamedRead): Promise<void> {
   if (payment.providerPaymentRef === null || amountMinor <= 0) {
     throw kit.retry('a song request’s hold has nothing to take')
   }
-  const provider = kit.provider(payment.providerKind)
-  const accountRef = providerRef(account.accountRef)
+  const { provider, accountRef } = asked
   const paymentRef = providerRef(payment.providerPaymentRef)
   const idempotencyKey = await kit.providerKey('capture')
   const step = kit.recordStep('capture', idempotencyKey)
@@ -429,32 +437,25 @@ async function release(kit: SongHoldKit, found: Read): Promise<void> {
     else return false
     return true
   }
-  const account = await kit.account()
-  // Another provider's account counts as none (#1261): asked there, the payment's own provider would
-  // find nothing, and that answer would be written down as a release. A new account at the SAME
-  // provider is not told apart here, because a payment does not store its account (#1287).
-  if (
-    account === null ||
-    account.accountRef === null ||
-    account.providerKind !== payment.providerKind
-  ) {
-    if (payment.providerPaymentRef === null && (await kit.latestStep('createHold')) === null) {
-      await settle()
-      return
-    }
-    throw kit.retry(
-      "the venue's account at this payment's provider is gone while a song request's hold may stand",
-    )
+  const asked = await accountToAsk(kit, payment)
+  if (asked.kind === 'never_asked') {
+    // No call was ever made, so nothing is held: the release is only a record.
+    await settle()
+    return
   }
-  const provider = kit.provider(payment.providerKind)
-  const accountRef = providerRef(account.accountRef)
+  if (asked.kind === 'none') {
+    throw kit.retry('there is no account to ask about a song request’s hold that may stand')
+  }
+  const { provider, accountRef } = asked
+  /** The account has no such payment: nothing is held, where that account's word proves it (#1287). */
+  const notFound = async () => {
+    if (!asked.notFoundIsProof) {
+      throw kit.retry('a song request’s hold may stand at an account that is not known')
+    }
+    await settle()
+  }
   let paymentRef = payment.providerPaymentRef
   if (paymentRef === null) {
-    if ((await kit.latestStep('createHold')) === null) {
-      // No call was ever made, so nothing is held: the release is only a record.
-      await settle()
-      return
-    }
     // The hold's call may have reached the provider: ask (D127 3.9).
     const find = kit.recordStep('findByPaymentId', `${payment.id}:find`)
     await find('attempting')
@@ -465,7 +466,7 @@ async function release(kit: SongHoldKit, found: Read): Promise<void> {
     }
     await find('done', found_.value === null ? 'none' : 'found')
     if (found_.value === null) {
-      await settle()
+      await notFound()
       return
     }
     if (await ended(found_.value)) return
@@ -505,7 +506,7 @@ async function release(kit: SongHoldKit, found: Read): Promise<void> {
   }
   if (outcome.kind === 'refused' && outcome.refusal.code === 'not_found') {
     await step('refused', 'not_found')
-    await settle()
+    await notFound()
     return
   }
   // Unknown or refused: read back. Gone or taken is done; still open is tried again with a new
@@ -622,13 +623,12 @@ export async function checkSongHold(kit: SongHoldKit): Promise<SongHoldRunOutcom
     (payment.state === 'awaiting_guest' || payment.state === 'held') &&
     payment.providerPaymentRef !== null
   if (!reading || payment.providerPaymentRef === null) return { kind: 'at', state: payment.state }
-  const account = await kit.account()
-  if (account === null || account.accountRef === null) {
-    throw kit.retry("the venue's account is gone while a song request's hold may stand")
+  const asked = await accountToAsk(kit, payment)
+  if (asked.kind !== 'ask') {
+    throw kit.retry('there is no account to read a song request’s hold at')
   }
-  const provider = kit.provider(payment.providerKind)
-  const read_ = await provider.readPayment(
-    providerRef(account.accountRef),
+  const read_ = await asked.provider.readPayment(
+    asked.accountRef,
     providerRef(payment.providerPaymentRef),
   )
   if (!read_.complete) throw kit.retry('a song request’s payment could not be read')
