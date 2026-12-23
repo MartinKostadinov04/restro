@@ -18,6 +18,7 @@ Only D-numbers bind; this log is the index to them. Statuses: firm, later, on re
 | 1.8 | **A role belongs to the organisation** and is used at one or more venues. This replaces copying a role to another venue. | "yes" | firm | D212 |
 | 1.9 | **Restro's admin role holds everything,** with no reason asked and no time limit. This replaces Fable's proposal of a timed visit with a reason. | "Restro admin is a general full permission superadmin role for setup and etc, idt if we need reason" | firm | D211, D212 |
 | 1.10 | **Build it now, before the walk.** Asked whether to build before the walk, after it, or change something first. The yes covers rewriting the tests of the old rules, the two libraries, the short stop and the named losses, all listed with the question. | "do it now" | firm | D212 |
+| 1.11 | **Each club decides what a shared tablet may do with nobody named.** Asked whether a role with only reservations should see Tonight and its bills, and whether a shared tablet in the DJ booth should see bills. The lead's way to build it: the tablet holds a role. | "that depends on each individual team, right now we are setting up just an instance" and "same" | firm | D212; the plan, §6 |
 
 ## 2. What the lead decided
 
@@ -29,7 +30,7 @@ Not Martin's words; reported to Martin with the plan.
 | 2.2 | Taking permissions out of a role asks the same as changing the people who have it. | Fable's finding 7: an office manager could empty the role of the owner's partner. | firm | D212; the plan, §5 |
 | 2.3 | The site and the background worker stop for the few minutes of the conversion. | Fable's finding 2: the old version could bring back a right that was just taken away. | firm | D212; the plan, §7 |
 | 2.4 | One conversion of everything, then area by area the checks move. | No real club works on it yet, so two systems side by side would cost more than they protect. | firm | the plan, §7 and §10, under D212 |
-| 2.5 | Part of the menu only, a manager's PIN to approve one action, a refund limit, a tablet with a list of its own. | None needs a rebuild later; each has its own questions first. | later | D212; the plan, §12 |
+| 2.5 | Part of the menu only, a manager's PIN to approve one action, a refund limit. (A tablet with a list of its own was here too; 1.11 brought it in.) | None needs a rebuild later; each has its own questions first. | later | D212; the plan, §12 |
 
 ## 3. What the reviews changed
 

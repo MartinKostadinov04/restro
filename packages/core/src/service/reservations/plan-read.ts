@@ -791,19 +791,27 @@ export async function readSpotHistory(
       ok: true,
       access,
       spot: { id: spot.id, name: spot.name },
-      history: entries.map((entry) => ({
-        seq: entry.seq,
-        at: entry.at,
-        serviceDate: entry.serviceDate,
-        kind: entry.kind,
-        fromState: entry.fromState,
-        toState: entry.toState,
-        reason: entry.reason,
-        who: named.get(entry.actor) ?? { kind: 'restro' as const },
-        via: entry.via,
-        reservationId: entry.reservationId,
-        name: entry.reservationId === null ? null : (parties.get(entry.reservationId) ?? null),
-      })),
+      // An entry of a venue always has its day; only the organisation's own have none.
+      history: entries.flatMap(({ serviceDate, ...entry }) =>
+        serviceDate === null
+          ? []
+          : [
+              {
+                seq: entry.seq,
+                at: entry.at,
+                serviceDate,
+                kind: entry.kind,
+                fromState: entry.fromState,
+                toState: entry.toState,
+                reason: entry.reason,
+                who: named.get(entry.actor) ?? { kind: 'restro' as const },
+                via: entry.via,
+                reservationId: entry.reservationId,
+                name:
+                  entry.reservationId === null ? null : (parties.get(entry.reservationId) ?? null),
+              },
+            ],
+      ),
     } as const
   })
 }

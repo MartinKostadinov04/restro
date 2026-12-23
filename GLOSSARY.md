@@ -60,7 +60,7 @@ _Avoid_: profile, job title, group, access level
 _Interface_: "Role" / „Роля“.
 
 **Shared tablet**:
-A tablet that belongs to a venue and to nobody in it, paired with a one-time code. Whoever does something that needs a name enters their PIN on it (D153).
+A tablet that belongs to a venue and to nobody in it, paired with a one-time code. Whoever does something that needs a name enters their PIN on it (D153). What it may do with nobody named is a role it holds (D212).
 _Avoid_: bar tablet account, kiosk, terminal
 
 ## POS and sync
@@ -343,7 +343,7 @@ Restro's check, before a venue opens, that it can work with the venue's POS. A f
 _Avoid_: health check, smoke test
 
 **Log**:
-A venue's record of what happened in service, one entry per step: orders and each of their states, payments, pauses, alerts and tripped guards, and when Restro's team entered and what it changed. Searchable by the venue for a month.
+A venue's record of what happened in service, one entry per step: orders and each of their states, payments, pauses, alerts and tripped guards, and when Restro's team entered and what it changed. Searchable by the venue for a month. A change that belongs to no one venue, such as who is an owner, is an entry of the organisation (D212).
 _Avoid_: history, audit trail, orphaned-orders list, activity feed
 
 **Restro's team**:

@@ -23,14 +23,15 @@ Built inside Restro. No policy engine, no outside service, no Redis, no roles fr
 
 ## 2. Data
 
-Migration 0091 (the next free number; confirm with the branching manager).
+Migration 0093.
 
-- **`roles`**: `id` (`rl_`), `tenant_id`, `name`, `permissions text[]`, `kind` (`owner`, `admin`, `venue_owner`, `staff`, `manager`, or null for a role the club made), `edited_at` (null = as Restro ships it), `catalogue_seen` (the version of the permission list the club last saw), `made_from` (the shipped role it was copied from), `version`, `archived_at`, provenance.
+- **`roles`**: `id` (`rl_`), `tenant_id`, `name`, `permissions text[]`, `kind` (`owner`, `admin`, `venue_owner`, `staff`, `manager`, `shared_tablet`, or null for a role the club made), `edited_at` (null = as Restro ships it), `catalogue_seen` (the version of the permission list the club last saw), `made_from` (the shipped role it was copied from), `version`, `archived_at`, provenance.
   - Exactly the ticked keys are stored. "Everything" on a group stores each key, never the group: otherwise a new permission would silently reach everybody who had the group.
   - **The row is always the truth,** for a shipped role too. Nothing reads a shipped role's permissions from code. How a shipped role gets a new permission is in §7.
   - A role never stores a Restro-only key.
   - `owner` is fixed, holds everything a club can hold, and is always held for the whole organisation.
 - **`role_assignments`**: `id`, `tenant_id`, `staff_member_id`, `role_id`, `venue_id` (null = the whole organisation), `ended_at`, provenance. One live row for each person, role and place, held by two partial unique indexes (with a venue, and without one, because the database treats two empty venues as different). Rows end; they are never deleted.
+- **`shared_devices`** gains the role a tablet holds with nobody named (§6): a role of the same organisation, held by a foreign key that includes the tenant, and empty until the conversion has run. A tablet can never hold the Owner or the Admin role, and the `shared_tablet` role can never be given to a person; the database refuses both.
 - **Passkeys, in two tables.** The key itself belongs to the account, like `auth_account`, because a sign-in finds it before any organisation is known. `person_phones` belongs to the organisation: which person, who gave the code, when, and `revoked_at`.
 - **One account may belong to several organisations,** as today: an owner with a club and a restaurant as two companies keeps one email. Each organisation has its own `staff_members` row for them; the unique index is on organisation and account together, for live rows.
 - **`auth_session`** gains how it was made: password, passkey, or a tablet's.
@@ -101,7 +102,7 @@ One function holds these rules for every people and role command, always on `Hel
 - **You give or assign only what you hold at that place.** A role for the whole organisation can be given only by somebody who holds all of it for the whole organisation; holding it at each venue that exists today is not enough, or the next venue opened would break the rule.
 - You change, remove, reset or see the PIN of, or give a phone code for, only a person who holds nothing you don't, across **all** their roles and venues, compared place by place.
 - Editing a role changes everybody who has it. You need `roles.edit` at every venue where it is used, and for the whole organisation if anybody holds it that way. **You can add only what you hold at every one of those places,** read after the role is locked: somebody who may refund at one club cannot add refunds to a role that is also used at another. **You can take permissions out only if nobody who has the role holds more than you:** an office manager cannot empty the role of the owner's partner. Today anybody who may edit roles can.
-- Only an owner adds or removes an owner.
+- Only an owner adds or removes an owner. That covers both removing the person from the team and changing the account they sign in with.
 - **When one person is given more,** and somebody who holds less has seen their PIN, a new PIN is drawn and shown to whoever gave the role; phones added with such a person's code end. The Log records who saw whose PIN (today it keeps only a count).
 - **When a role is edited, or somebody who saw a PIN is given less,** nobody's PIN changes mid-shift. The page names the people it applies to and offers new PINs in one tap; until then they stay marked and the owner sees it. Phones added with the code of somebody who now holds less end at once.
 - Every change is in the Log with what was held before and after.
@@ -111,7 +112,7 @@ One function holds these rules for every people and role command, always on `Hel
 
 ## 6. Signing in
 
-- **Shared tablet:** as today, with the PIN. A PIN never carries the Owner or Admin role, only the person's other roles there: an owner who is also on the Staff list is Staff at the tablet, as today. A role the club made and gave for the whole organisation does count with a PIN, only for what the PIN level allows. What it may do with nobody named stays the fixed list it has now. Wrong PINs are counted in the database for each tablet; the organisation's count slows and alerts, and never blocks a tablet that made no mistakes.
+- **Shared tablet:** as today, with the PIN. A PIN never carries the Owner or Admin role, only the person's other roles there: an owner who is also on the Staff list is Staff at the tablet, as today. A role the club made and gave for the whole organisation does count with a PIN, only for what the PIN level allows. **What it may do with nobody named is a role of the organisation, held by the tablet at its own venue.** Restro ships the role "Shared tablet" with exactly the list every tablet has today, and the conversion gives it to every paired tablet. A club may edit it or make another, such as "DJ booth" with only the song permissions. Only permissions of the "tap" level work with nobody named, whatever the role holds. Whoever may add a tablet (`devices.add`) chooses its role, and only one whose permissions they hold themselves (§5). A tablet never holds the Owner or Admin role, and the "Shared tablet" role is never given to a person. Wrong PINs are counted in the database for each tablet; the organisation's count slows and alerts, and never blocks a tablet that made no mistakes.
 - **A person's own phone:** somebody who may (`people.phone`) shows a code for one named person; it works once, for 10 minutes. The phone then makes a **passkey**: from then on signing in is a fingerprint, a face or the phone's own lock. No email and no password.
   - The code signs out whatever the phone was signed in to, is spent in the same step that saves the phone, and is refused if the phone's lock was not used.
   - It works only for an account made for that one person at that one club. Somebody with an email account adds a phone themselves, from their own fresh sign-in. Otherwise a manager here could open the club where that person is an owner.
@@ -136,6 +137,7 @@ One function holds these rules for every people and role command, always on `Hel
 | "Restro ships this role" marker (`known_permissions`) | Replaced by `edited_at`, `catalogue_seen` and the list's version |
 | The central check (`applyService`) | Kept and extended |
 | PINs, paired tablets, which reservation action asks a PIN | Kept |
+| A shared tablet's fixed list | The role "Shared tablet", with exactly that list. Every paired tablet gets it in the conversion; a club may then edit it or choose another (§6) |
 | Marking any browser as a shared tablet | Removed; pairing with a code is the one way. Those browsers are signed out and paired again, on an afternoon |
 | Linking a person to an email account | Replaced by the phone code; accounts already linked stay |
 | Restro's four rights | Replaced by the full role (D211) |
@@ -183,18 +185,18 @@ Each step is a pull request (two or more where it says so) that leaves staging w
 |---|---|---|
 | 0 | First, already under way: bills and sent orders (issue 1243), leaving (issue 1252), and Restro's admin role (issue 1226), both parts. It is the way back in if a club is ever locked out | Opus |
 | 1 | The record of today's answers, first. Then the list in code, the types, the ways in, the wrapper with its shrinking list, the generated tests. Nothing changes for anybody | Opus: every later step rests on it |
-| 2a | The new tables, organisation commands and their Log. Nothing reads them yet | Opus: migration, tenancy |
-| 2b | The conversion with its proof, the one question, new clubs, the worker's alerts, one query for a page. The short stop happens here | Opus: migration, tenancy |
+| 2a | The new tables, the role a shared tablet holds, organisation commands and their Log. Nothing reads them yet | Opus: migration, tenancy |
+| 2b | The conversion with its proof, every tablet's role with it, the one question, new clubs, the worker's alerts, one query for a page. The short stop happens here | Opus: migration, tenancy |
 | 3 | The menu's check inside its write: `core.apply`; then design, publishing, tables, venue and POS writers (two pull requests) | Opus: the one write path |
 | 4 | Menu, design and publishing move to their own permissions | Sonnet |
-| 5 | Tables, codes, Tonight, payments, the Log and their alerts | Opus: refunds and money |
+| 5 | Tables, codes, Tonight, payments, the Log and their alerts. From here on, a screen opens on a shared tablet by what the tablet's role holds | Opus: refunds and money |
 | 6 | Reservations, guests and songs | Sonnet |
-| 7 | Venue settings, payment account, POS and organisation | Sonnet |
+| 7 | Venue settings, payment account, POS and organisation. The role of a shared tablet is chosen here, when it is added and later | Sonnet |
 | 8 | Several roles for a person and the rules of §5, together with the new roles page and "what this person can do, and through which role" (two pull requests, released together) | Opus for the rules, Sonnet for the page |
 | 9 | Phones with passkeys | Opus: sign-in |
 | 10 | Remove the old parts; an automatic check refuses their return | Sonnet |
 | 11 | A security review of the whole, by somebody who built none of it | Opus |
-| Later | Part of the menu only; a manager's PIN to approve one action; a refund limit; a tablet with a list of its own | after its own questions |
+| Later | Part of the menu only; a manager's PIN to approve one action; a refund limit | after its own questions |
 
 Steps 4 to 7 can run beside each other once 3 is in. 9 needs only 2 and 8, nothing needs 9, and it can wait without holding anything up.
 

@@ -3,7 +3,7 @@
 // `log_entries`. Each kind has its retention class fixed here, so a writer can't keep a guard
 // change for 31 days or a night's detail for 18 months: `night` entries go after 31 days, `record`
 // entries (guard and permission changes) after 18 months. The purge compares the class and the
-// service day only.
+// service day only; an organisation's entry has no service day, so there it compares the time.
 //
 // `appendLogEntry` is also the one crossing the write-target guard allows from the menu side: a
 // menu-side writer whose change the Log must show calls it inside its own transaction with its
@@ -217,7 +217,48 @@ export async function appendLogEntry(
   scope: LogEntryScope,
   input: LogEntryInput,
 ): Promise<{ readonly seq: number; readonly at: Date }> {
+  return insertEntry(tx, scope, LogEntryInputSchema.parse(input))
+}
+
+/** Where an organisation's entry belongs: no venue, so no service day either. */
+export type OrganizationLogScope = Omit<LogEntryScope, 'venueId' | 'serviceDate'>
+
+/** What only a venue has: an entry that names one of these belongs in that venue's Log. */
+const VENUE_ONLY = [
+  'sentOrderId',
+  'paymentId',
+  'tableId',
+  'sittingId',
+  'reservationId',
+  'guestId',
+  'songRequestId',
+] as const satisfies readonly (keyof LogEntryInput)[]
+
+/**
+ * Appends one entry that belongs to the organisation and to no venue (D212): it carries its time
+ * and no service day. Only a `record` kind may: a night's entry is always a venue's.
+ */
+export async function appendOrganizationLogEntry(
+  tx: WriteTx,
+  scope: OrganizationLogScope,
+  input: LogEntryInput,
+): Promise<{ readonly seq: number; readonly at: Date }> {
   const entry = LogEntryInputSchema.parse(input)
+  if (retentionOf(entry.kind) !== 'record') {
+    throw new TypeError(`a ${entry.kind} entry belongs to a venue`)
+  }
+  const named = VENUE_ONLY.find((key) => entry[key] !== undefined)
+  if (named !== undefined) {
+    throw new TypeError(`an entry of the organisation names no ${named}`)
+  }
+  return insertEntry(tx, { ...scope, venueId: null, serviceDate: null }, entry)
+}
+
+async function insertEntry(
+  tx: WriteTx,
+  scope: LogEntryScope | (OrganizationLogScope & { venueId: null; serviceDate: null }),
+  entry: z.output<typeof LogEntryInputSchema>,
+): Promise<{ readonly seq: number; readonly at: Date }> {
   if (scope.via !== null && !(VIA_VALUES as readonly string[]).includes(scope.via)) {
     throw new TypeError(`unknown via ${scope.via}`)
   }
@@ -248,6 +289,28 @@ export async function appendLogEntry(
     .returning({ seq: logEntries.seq, at: logEntries.at })
   if (row === undefined) throw new Error('the Log entry could not be written')
   return row
+}
+
+/**
+ * A list (permissions, roles) as Log details: comma-joined under `key`, spilling into `key2` when it is
+ * longer than one detail may be.
+ */
+export function listDetails(key: string, list: readonly string[]): Record<string, string> {
+  const details: Record<string, string> = {}
+  let part = 1
+  let current = ''
+  for (const item of list) {
+    const next = current === '' ? item : `${current},${item}`
+    if (next.length > 200) {
+      details[part === 1 ? key : `${key}${part}`] = current
+      part += 1
+      current = item
+    } else {
+      current = next
+    }
+  }
+  if (current !== '') details[part === 1 ? key : `${key}${part}`] = current
+  return details
 }
 
 /**

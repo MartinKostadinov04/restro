@@ -195,7 +195,7 @@ export function devicePairing() {
             const session = await ctx.context.internalAdapter.createSession(
               user.id,
               false,
-              { expiresAt },
+              { expiresAt, madeBy: 'tablet' },
               true,
             )
             attempt = session.token

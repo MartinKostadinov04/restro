@@ -934,7 +934,8 @@ export async function readLog(
         day,
         today: day === reader.today,
         hasMore: found.length > limit,
-        days: dayRows.map((row) => row.day),
+        // An entry of a venue always has its day; only the organisation's own have none.
+        days: dayRows.flatMap((row) => row.day ?? []),
         rows: page.map((row): LogLine => {
           const pause = pauseOf.get(detailText(row.details, 'pauseId') ?? '')
           const barId = pause?.scope === 'bar' ? pause.targetId : detailText(row.details, 'barId')
@@ -1517,7 +1518,7 @@ export async function readExportDays(
       ok: true,
       access: accessOf(reader),
       sentDays: sent.map((row) => row.day),
-      logDays: log.map((row) => row.day),
+      logDays: log.flatMap((row) => row.day ?? []),
     } as const
   })
 }

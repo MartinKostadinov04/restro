@@ -39,7 +39,7 @@ export type Via = (typeof VIA_VALUES)[number]
  * A Better Auth id as the actor text may carry it: what the database's actor pattern allows after
  * the `user:` prefix.
  */
-const AccountIdSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/)
+export const AccountIdSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/)
 
 /** The id the server made for the web request, or the worker's job run (`job_id`). */
 export const JobIdSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/)
