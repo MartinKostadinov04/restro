@@ -28,7 +28,13 @@ import type pg from 'pg'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import type { RevealCodes } from '../reveal'
-import { appDatabaseUrl, hasDatabase, openOwnerPool, testSlug } from '../test-database'
+import {
+  appDatabaseUrl,
+  hasDatabase,
+  openOwnerPool,
+  testSlug,
+  useTestServerEnvironment,
+} from '../test-database'
 import { buildQrDownload, fileNamePart, parseFormat } from './download'
 import {
   addArea,
@@ -179,6 +185,7 @@ describe.skipIf(!hasDatabase)('the Table manager service (as the restro_app role
   }
 
   beforeAll(async () => {
+    useTestServerEnvironment()
     spy = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
       errors.push(args.map(String).join(' '))
     })
