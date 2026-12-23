@@ -10,7 +10,7 @@
 // answers `{ code: 'failed' }` with 500, so the test fails on 200 against 500 and the schema's own
 // message is in the log, not in the assertion. The assertion's message says where to look.
 import { newId } from '@restro/core'
-import { provisionTenant, provisionVenue, setModules } from '@restro/core/apply'
+import { provisionTenant, provisionVenue, setModules, setOpenedModules } from '@restro/core/apply'
 import { SongsStateSchema } from '@restro/shell'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -43,6 +43,7 @@ describe.skipIf(!hasDatabase)('GET /api/songs on a real venue (as the restro_app
     const pool = getPool()
     await provisionTenant(pool, { tenantId: tenant, name: 'Songs seam club' })
     venueId = (await provisionVenue(pool, tenant, { name: 'Main', slug: testSlug('songs') })).id
+    await setOpenedModules(pool, tenant, { venueId, opened: { song_requests: true } })
     await setModules(pool, tenant, { venueId, modules: { song_requests: true } })
     const seeded = ["'restro'", "'system'", "'test-seed'"].join(', ')
     await owner.query(

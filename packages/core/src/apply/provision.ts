@@ -22,7 +22,12 @@ import { and, eq, isNull } from 'drizzle-orm'
 import { isVenueSlug } from '../guest-files'
 import { isId, type NodeId, newId } from '../ids'
 import { LOCALES, type Locale } from '../locales'
-import { MODULES_SETTINGS_KEY, type VenueModules, VenueModulesSchema } from '../modules'
+import {
+  MODULES_OPENED_SETTINGS_KEY,
+  MODULES_SETTINGS_KEY,
+  type VenueModules,
+  VenueModulesSchema,
+} from '../modules'
 import { CURRENCIES, type Currency } from '../money'
 import { newPublicId } from '../public-id'
 import { VENUE_MENU_TEMPLATE } from '../templates/venue-menu'
@@ -150,10 +155,10 @@ export interface ProvisionVenueInput {
   readonly defaultLocale?: Locale
   readonly enabledLocales?: readonly Locale[]
   /**
-   * The modules the venue starts with (D155, #461): the admin's "new venue" passes
-   * `NEW_VENUE_MODULES`, the menu only. Left out, the venue stores no switch and reads as every
-   * venue did before it (`MODULES_BEFORE_THE_SWITCH`): what scripts and tests that make a venue to
-   * work its night rely on.
+   * The modules the venue starts with on, and with access to (D155, #461; D210): the admin's "new
+   * venue" passes `NEW_VENUE_MODULES`, the menu only. Left out, the venue stores neither and reads
+   * as every venue did before the switch (`MODULES_BEFORE_THE_SWITCH`): what scripts and tests that
+   * make a venue to work its night rely on.
    */
   readonly modules?: VenueModules
 }
@@ -181,7 +186,7 @@ interface CheckedVenue {
   readonly currency: Currency
   readonly defaultLocale: Locale
   readonly enabledLocales: Locale[]
-  /** The venue's first settings: its modules, when the input names them. */
+  /** The venue's first settings: its modules and its access to them, when the input names them. */
   readonly settings: Record<string, unknown>
 }
 
@@ -234,7 +239,10 @@ function checkedVenue(tenantId: string, input: ProvisionVenueInput): CheckedVenu
     const modules = VenueModulesSchema.safeParse(input.modules)
     if (!modules.success)
       throw new ProvisionError('invalid_input', 'the modules must be three switches')
-    settings = { [MODULES_SETTINGS_KEY]: modules.data }
+    settings = {
+      [MODULES_SETTINGS_KEY]: modules.data,
+      [MODULES_OPENED_SETTINGS_KEY]: modules.data,
+    }
   }
   return {
     name,

@@ -130,12 +130,9 @@ describe.skipIf(!hasDatabase)('the song-request rows (as the restro_app role)', 
   beforeAll(async () => {
     world = await openServiceWorld('songs')
     ownerId = await world.addUser('owner')
-    // Song requests are a module, and a venue starts with it off (D155, #461): the venue switches
-    // it on through its one writer before any song command of this file can be accepted.
-    await setModules(world.app, world.tenantId, {
-      venueId: world.venueId,
-      modules: { song_requests: true },
-    })
+    // Song requests are a module, and a venue starts with no access to it (D155, D210): no song
+    // command of this file can be accepted before it is on.
+    await world.switchSongRequestsOn()
     // The DJ's own account: his one key and nothing else, which is what keeps him off the bills.
     djId = await world.addUser('staff')
     await world.addStaff(['songs.queue'], djId)

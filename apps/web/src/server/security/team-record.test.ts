@@ -173,7 +173,11 @@ const REFUSED_COMMANDS = [
   'undoArrivalAction',
 ]
 
-/** Changes the seeded organisation refuses or already has: made for real at the end of this file. */
+/**
+ * Changes the seeded organisation refuses or already has: made for real at the end of this file.
+ * All but `switchModuleAction (on)`: that row is Ordering, which is on already, so its save writes
+ * nothing. The switches made for real there are of reservations and song requests.
+ */
 const MADE_BELOW = [
   'saveDesignAction',
   'deleteMenuAction',
@@ -181,6 +185,9 @@ const MADE_BELOW = [
   'setLiveMenuAction',
   'importMenuAction (victim to victim)',
   'switchModuleAction (off)',
+  'switchModuleAction (on)',
+  'switchModuleAction (song requests on)',
+  'openModuleAction (remove access)',
   'restoreVenueAction',
   // Erases the venue's Log too, so its record is a line of the server's own log.
   'purgeVenueAction',
@@ -368,7 +375,7 @@ describe.skipIf(!hasDatabase)('what a person of Restro’s team changes', () => 
       expect(await logged(two.id)).toEqual(['restro.changed:menus'])
     })
 
-    it('switching a module off', async () => {
+    it('giving access to a module, switching it on and off, and removing the access', async () => {
       asTeam()
       const [, two] = org.venues
       await owner.query('delete from restro.reservation_spots where tenant_id = $1', [org.tenantId])
@@ -380,6 +387,15 @@ describe.skipIf(!hasDatabase)('what a person of Restro’s team changes', () => 
         await modules.switchModuleAction({ venueId: two.id, module: 'reservations', on: false }),
       ).toMatchObject({ ok: true })
       expect((await logged(two.id)).at(-1)).toBe('restro.changed:modules')
+      const before = (await logged(two.id)).length
+      const songs = { venueId: two.id, module: 'song_requests' }
+      expect(await modules.openModuleAction({ ...songs, opened: true })).toMatchObject({ ok: true })
+      expect(await modules.switchModuleAction({ ...songs, on: true })).toMatchObject({ ok: true })
+      expect(await modules.switchModuleAction({ ...songs, on: false })).toMatchObject({ ok: true })
+      expect(await modules.openModuleAction({ ...songs, opened: false })).toMatchObject({
+        ok: true,
+      })
+      expect((await logged(two.id)).slice(before)).toEqual(Array(4).fill('restro.changed:modules'))
     })
 
     it('a new design', async () => {

@@ -30,6 +30,7 @@ import {
   renameVenueSlug,
   restoreVenue,
   setModules,
+  setOpenedModules,
   unpublishVenue,
 } from '@restro/core/apply'
 import { hasOpenPrepayment } from '@restro/core/service'
@@ -212,6 +213,10 @@ describe.skipIf(!hasDatabase)('the organisation index (o/<slug>.json)', () => {
     expect(await entryOf()).not.toHaveProperty('song_requests')
 
     // The module alone is not enough: the venue must take requests too.
+    await setOpenedModules(world.pool, world.tenantId, {
+      venueId: world.venueId,
+      opened: { song_requests: true },
+    })
     await setModules(world.pool, world.tenantId, {
       venueId: world.venueId,
       modules: { song_requests: true },
@@ -225,12 +230,14 @@ describe.skipIf(!hasDatabase)('the organisation index (o/<slug>.json)', () => {
     )
     expect(await entryOf()).toHaveProperty('song_requests', true)
 
-    // Off again with the module: the index says nothing about song requests.
+    // Off again with the module: the index says nothing about song requests, although the venue
+    // still has access to them (D210).
     await setModules(world.pool, world.tenantId, {
       venueId: world.venueId,
       modules: { song_requests: false },
     })
     expect(await entryOf()).not.toHaveProperty('song_requests')
+    expect(JSON.stringify(await index())).not.toContain('opened')
     await world.query('delete from restro.song_settings where venue_id = $1', [world.venueId])
   })
 

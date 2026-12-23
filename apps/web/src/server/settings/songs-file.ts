@@ -11,7 +11,12 @@
 // `requestsOn`, so turning `requestsOn` on or off must republish it. Every save queues it rather
 // than detecting a change: the publish is idempotent and merged per organisation, and a change
 // check here would be a second mechanism with a missed edge.
-import { JOB_NAMES, type TenantId } from '@restro/core'
+//
+// The song requests module's own switch (Settings › Modules, #1026) owes the queue file for the same
+// reason: with the module off the file has no song and no name in it. Its index job is
+// `queueIndexForModules`, after the save.
+import { JOB_NAMES, type TenantId, type VenueModules } from '@restro/core'
+import type { ModulesOwedJobs } from '@restro/core/apply'
 import type { ServiceOptions } from '@restro/core/service'
 
 import { enqueueJobIn } from '../jobs'
@@ -27,4 +32,20 @@ export function queueSongSettingsFile(scope: SongQueueFileScope): ServiceOptions
       })
     },
   }
+}
+
+/**
+ * The venue's song queue file, owed with a switch of song requests and queued in the switch's own
+ * transaction: where the job cannot be queued, the switch is not made either. Where a job of the
+ * venue already waits, it stands for this one and no second is saved. Should that job start and
+ * read the venue just before the switch commits, the file is right again only with its next write:
+ * at the latest the night's sweep, which runs with the module off too. Undefined when the submitted
+ * modules leave song requests alone.
+ */
+export function songQueueFileOwed(
+  scope: SongQueueFileScope,
+  submitted: Partial<VenueModules>,
+): ModulesOwedJobs | undefined {
+  if (!('song_requests' in submitted)) return undefined
+  return (queue) => queueSongQueueFileIn(queue, scope)
 }

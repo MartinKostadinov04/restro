@@ -35,6 +35,8 @@ export interface VenuePageContext {
   readonly organization: Tenant['organization']
   readonly user: Tenant['user']
   readonly sessionId: string
+  /** A sign-in of Restro's team (D211), never one on a shared device. */
+  readonly restroTeam: boolean
   readonly venue: NonNullable<Awaited<ReturnType<typeof getVenue>>>
   readonly viewer: VenueViewer
 }
@@ -59,6 +61,7 @@ export async function venuePageGuard(
     organization: tenant.organization,
     user: tenant.user,
     sessionId: tenant.sessionId,
+    restroTeam: tenant.restroTeam,
     venue,
     viewer,
   }

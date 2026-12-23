@@ -9,8 +9,8 @@
 //   which only the owner can connect (its hosted onboarding), so the seed fakes none;
 // - the published files are the worker's to write: they live on the volume web, worker and the
 //   simulator share, which a GitHub runner cannot reach, so the seed queues the publish job;
-// - the club is set up whole, as a real one would be: its modules switched on by name and the
-//   booking page open, and song requests switched on with no price set;
+// - the club is set up whole, as a real one would be: access to every module, each switched on by
+//   name, the booking page open, and song requests switched on with no price set;
 // - the night is only seeded when the run asks for it (`seed_night`), and the POS's bills are
 //   never written as readings: the worker reads them from the simulator itself.
 //
@@ -37,7 +37,7 @@ export interface DemoClubOptions {
   readonly paying: 'simulated_account' | 'owner_connects'
   /** `write_files`: the published files are written from here. `queue_worker`: the worker's job. */
   readonly publish: 'write_files' | 'queue_worker'
-  /** The modules switched on by name and the booking page open, as a real club has them. */
+  /** Access to every module, each switched on by name, and the booking page open, as a real club. */
   readonly wholeClub: boolean
 }
 

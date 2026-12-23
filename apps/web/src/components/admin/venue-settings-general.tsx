@@ -24,6 +24,7 @@ export async function VenueSettingsGeneral({
   email,
   venue,
   hasTill,
+  restroTeam,
 }: {
   tenantId: string
   role: string
@@ -31,6 +32,8 @@ export async function VenueSettingsGeneral({
   email: string
   venue: Venue
   hasTill: boolean
+  /** A sign-in of Restro's team, which gives a venue access to a module (D210). */
+  restroTeam: boolean
 }) {
   const [all, source, modules] = await Promise.all([
     listMenus(getPool(), tenantId, venue.id, { includeDeleted: true }),
@@ -71,8 +74,10 @@ export async function VenueSettingsGeneral({
           venueId={venue.id}
           email={email}
           modules={modules.modules}
+          opened={modules.opened}
           takesOrders={modules.takesOrders}
           canSwitch={canSwitchModules(role)}
+          restroTeam={restroTeam}
         />
       )}
       {/* The end of the tab (D76): only an owner deletes a venue; the action checks again. */}

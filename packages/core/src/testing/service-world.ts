@@ -8,6 +8,7 @@ import { createPool, type DbPool } from '@restro/db'
 import type pg from 'pg'
 
 import { upsertBarsyVenues } from '../apply/barsy-venues'
+import { setModules, setOpenedModules } from '../apply/modules'
 import { provisionTenant, provisionVenue } from '../apply/provision'
 import { createIntegration } from '../apply/sources'
 import { createArea, createTable } from '../apply/tables'
@@ -36,6 +37,8 @@ export interface ServiceWorld {
   addSharedDevice(sessionId: string): Promise<string>
   /** A grant to Restro's admin team for this account. */
   addOperator(userId: string, revoked?: boolean): Promise<void>
+  /** Gives the venue access to song requests and switches them on: a venue starts with neither. */
+  switchSongRequestsOn(): Promise<void>
   /** Opens a sitting on the table (what `table.open` will do) and returns its id. */
   openSitting(tableId: string, serviceDate?: string): Promise<string>
   /**
@@ -219,6 +222,12 @@ export async function openServiceWorld(name: string): Promise<ServiceWorld> {
         ],
       )
       return id
+    },
+
+    async switchSongRequestsOn() {
+      const venueId = venue.id
+      await setOpenedModules(app, tenantId, { venueId, opened: { song_requests: true } })
+      await setModules(app, tenantId, { venueId, modules: { song_requests: true } })
     },
 
     async saveTogether(starts) {
