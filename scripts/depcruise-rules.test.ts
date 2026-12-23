@@ -998,6 +998,38 @@ describe('the payment conformance suite is for tests only (#103)', () => {
   })
 })
 
+describe('access made out of nothing is for tests only (#1269)', () => {
+  const kit: Files = {
+    ...base,
+    'packages/core/src/service/access/testing.ts': "export { standing } from './standing'",
+    'packages/core/src/service/access/standing.ts': 'export const standing = 1',
+  }
+
+  it('rejects it from the web app, the worker and core, by name and by path', async () => {
+    const lines = await expectRules(
+      {
+        ...kit,
+        'apps/web/src/server/action/contest.ts': "import '@restro/core/service/access-testing'",
+        'apps/worker/src/jobs/pay.ts':
+          "import '../../../../packages/core/src/service/access/testing'",
+        'packages/core/src/service/index.ts': "import './access/testing'",
+      },
+      ['access-testing-only-from-tests'],
+    )
+    expect(lines).toHaveLength(3)
+  })
+
+  it('allows it in a test', async () => {
+    await expectRules(
+      {
+        ...kit,
+        'apps/web/src/server/action/asked.test.ts': "import '@restro/core/service/access-testing'",
+      },
+      [],
+    )
+  })
+})
+
 describe('the purge role: only the worker purge job imports @restro/db/purge (D83)', () => {
   const withPurge: Files = {
     ...base,

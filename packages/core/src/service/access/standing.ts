@@ -25,6 +25,7 @@ import {
   type Where,
 } from '../../access'
 import {
+  type AccessInput,
   type AccessVenue,
   type Held,
   type HeldRole,
@@ -33,6 +34,7 @@ import {
   makeNoAccess,
   makeRestroAccess,
   makeRestroHeld,
+  type RestroAccessInput,
 } from '../../access/closed'
 import { readModules } from '../../modules'
 import { isFreshSignIn, type ServiceActor } from '../context'
@@ -159,6 +161,47 @@ function whyNot(
   return reasons
 }
 
+const standing = (
+  about: { access: Access; level: Level; fresh: boolean; held: Held | null },
+  places: readonly AccessVenue[],
+): Standing => ({
+  access: about.access,
+  whyNot: (key, where) => whyNot(about, places, key, where),
+})
+
+/** A person of the club, from the roles they have and how they reached us. */
+export function standingOfPerson(input: AccessInput, fresh: boolean): Standing {
+  const { tenantId, venues: places, roles, wayIn } = input
+  const about = { access: makeAccess(input), fresh }
+  // The tablet's own account is nobody: it has no role to look at.
+  if (wayIn.way === 'tablet') return standing({ ...about, level: 'tap', held: null }, places)
+  const own = fresh ? 'fresh' : 'own'
+  const venueIds = places.map(({ venueId }) => venueId)
+  return standing(
+    {
+      ...about,
+      level: wayIn.way === 'session' ? own : 'pin',
+      held: makeHeld({ tenantId, venueIds, roles }),
+    },
+    places,
+  )
+}
+
+/** A person of Restro's team, in an organisation they may act in. */
+export function standingOfRestro(input: RestroAccessInput): Standing {
+  const { tenantId, venues: places, fresh } = input
+  const venueIds = places.map(({ venueId }) => venueId)
+  return standing(
+    {
+      access: makeRestroAccess(input),
+      level: fresh ? 'fresh' : 'own',
+      fresh,
+      held: makeRestroHeld({ tenantId, venueIds }),
+    },
+    places,
+  )
+}
+
 /** Reads what the actor may do in the organisation. */
 export async function readStanding(pool: DbPool, input: StandingInput): Promise<Standing> {
   return withTenant(pool, input.tenantId, (tx) => standingIn(tx, input))
@@ -168,18 +211,15 @@ export async function readStanding(pool: DbPool, input: StandingInput): Promise<
 export async function standingIn(tx: ReadOnly, input: StandingInput): Promise<Standing> {
   const { tenantId, actor } = input
   const places = await liveVenues(tx)
-  const venueIds = places.map(({ venueId }) => venueId)
   const fresh = isFreshSignIn(input.signedInAt, input.now ?? new Date())
-
-  const answer = (access: Access, level: Level, held: Held | null) => ({
-    access,
-    whyNot: <K extends PermissionKey>(key: K, where: Where<K>) =>
-      whyNot({ access, level, fresh, held }, places, key, where),
-  })
-  const nothing = answer(
-    makeNoAccess(tenantId),
-    null,
-    makeHeld({ tenantId, venueIds: [], roles: [] }),
+  const nothing = standing(
+    {
+      access: makeNoAccess(tenantId),
+      level: null,
+      fresh,
+      held: makeHeld({ tenantId, venueIds: [], roles: [] }),
+    },
+    places,
   )
 
   switch (actor.kind) {
@@ -189,9 +229,7 @@ export async function standingIn(tx: ReadOnly, input: StandingInput): Promise<St
       return nothing
     case 'operator': {
       if (!(await operatorMayAct(tx, tenantId, actor))) return nothing
-      const access = makeRestroAccess({ tenantId, venues: places, fresh, userId: actor.userId })
-      const held = makeRestroHeld({ tenantId, venueIds })
-      return answer(access, fresh ? 'fresh' : 'own', held)
+      return standingOfRestro({ tenantId, venues: places, fresh, userId: actor.userId })
     }
     case 'staff': {
       const tabletAt = await sharedDeviceVenueOf(tx, tenantId, actor.sessionId)
@@ -201,16 +239,16 @@ export async function standingIn(tx: ReadOnly, input: StandingInput): Promise<St
         .from(staffMembers)
         .where(and(eq(staffMembers.id, actor.staffMemberId), isNull(staffMembers.archivedAt)))
       if (member === undefined) return nothing
-      const roles = await venueRolesOf(tx, member.id)
-      const access = makeAccess({
-        tenantId,
-        venues: places,
-        roles,
-        wayIn: { way: 'tablet_pin', venueId: tabletAt },
-        who: { kind: 'person', staffMemberId: member.id, userId: member.userId },
-      })
-      const held = makeHeld({ tenantId, venueIds, roles })
-      return answer(access, 'pin', held)
+      return standingOfPerson(
+        {
+          tenantId,
+          venues: places,
+          roles: await venueRolesOf(tx, member.id),
+          wayIn: { way: 'tablet_pin', venueId: tabletAt },
+          who: { kind: 'person', staffMemberId: member.id, userId: member.userId },
+        },
+        fresh,
+      )
     }
     case 'user': {
       const { userId } = actor
@@ -221,14 +259,16 @@ export async function standingIn(tx: ReadOnly, input: StandingInput): Promise<St
       if (membership === undefined) return nothing
       const tabletAt = await sharedDeviceVenueOf(tx, tenantId, actor.sessionId)
       if (tabletAt !== null) {
-        const access = makeAccess({
-          tenantId,
-          venues: places,
-          roles: [],
-          wayIn: { way: 'tablet', venueId: tabletAt },
-          who: { kind: 'person', staffMemberId: null, userId },
-        })
-        return answer(access, 'tap', null)
+        return standingOfPerson(
+          {
+            tenantId,
+            venues: places,
+            roles: [],
+            wayIn: { way: 'tablet', venueId: tabletAt },
+            who: { kind: 'person', staffMemberId: null, userId },
+          },
+          fresh,
+        )
       }
       const [member] = await tx
         .select({ id: staffMembers.id })
@@ -245,15 +285,16 @@ export async function standingIn(tx: ReadOnly, input: StandingInput): Promise<St
         ),
         ...(member === undefined ? [] : await venueRolesOf(tx, member.id)),
       ]
-      const access = makeAccess({
-        tenantId,
-        venues: places,
-        roles,
-        wayIn: { way: 'session', fresh },
-        who: { kind: 'person', staffMemberId: member?.id ?? null, userId },
-      })
-      const held = makeHeld({ tenantId, venueIds, roles })
-      return answer(access, fresh ? 'fresh' : 'own', held)
+      return standingOfPerson(
+        {
+          tenantId,
+          venues: places,
+          roles,
+          wayIn: { way: 'session', fresh },
+          who: { kind: 'person', staffMemberId: member?.id ?? null, userId },
+        },
+        fresh,
+      )
     }
   }
 }
