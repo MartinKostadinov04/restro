@@ -13,7 +13,7 @@
 // change set commits.
 
 import { type DbPool, type ReadTx, withTenant } from '@restro/db'
-import { sql } from 'drizzle-orm'
+import { type SQL, sql } from 'drizzle-orm'
 
 import type { MenuDocument } from '../document/types'
 import { isId, type NodeId } from '../ids'
@@ -54,7 +54,33 @@ export async function readMenuDocument(tx: ReadTx, menuId: string): Promise<Menu
   if (!isId('nd', menuId)) {
     throw new ApplyError('menu_not_found', 'a menu id is the nd_ id of its root node')
   }
-  const result = await tx.execute<Record<keyof DocumentRow, unknown>>(sql`
+  const result = await tx.execute<Record<keyof DocumentRow, unknown>>(menuDocumentSql(menuId))
+  const row = result.rows[0] as DocumentRow | undefined
+  if (!row?.menu) throw new ApplyError('menu_not_found', `this tenant has no menu ${menuId}`)
+  const { menu } = row
+  return {
+    menu: {
+      id: menu.id as NodeId,
+      venueId: menu.venue_id,
+      templateKey: menu.template_key,
+      templateVersion: menu.template_version,
+      rootNodeId: menu.root_node_id as NodeId,
+    },
+    ...documentPartsFromRows(row),
+    placements: row.placements.map((placement) => ({
+      itemId: placement.itemId as NodeId,
+      sectionId: placement.sectionId as NodeId,
+      sortKey: placement.sortKey,
+    })),
+  }
+}
+
+/**
+ * The one statement that reads a menu's document; `loadDraftStamp` hashes what it returns without
+ * fetching it (#1203), so the two cannot drift apart.
+ */
+export function menuDocumentSql(menuId: string): SQL {
+  return sql`
       with recursive
       menu as (
         select id, venue_id, template_key, template_version, root_node_id
@@ -106,23 +132,5 @@ export async function readMenuDocument(tx: ReadTx, menuId: string): Promise<Menu
           from restro.source_links l
           join restro.integrations i on i.id = l.integration_id
           where l.node_id in (select id from reach)
-        ), '[]'::json) as links`)
-  const row = result.rows[0] as DocumentRow | undefined
-  if (!row?.menu) throw new ApplyError('menu_not_found', `this tenant has no menu ${menuId}`)
-  const { menu } = row
-  return {
-    menu: {
-      id: menu.id as NodeId,
-      venueId: menu.venue_id,
-      templateKey: menu.template_key,
-      templateVersion: menu.template_version,
-      rootNodeId: menu.root_node_id as NodeId,
-    },
-    ...documentPartsFromRows(row),
-    placements: row.placements.map((placement) => ({
-      itemId: placement.itemId as NodeId,
-      sectionId: placement.sectionId as NodeId,
-      sortKey: placement.sortKey,
-    })),
-  }
+        ), '[]'::json) as links`
 }
