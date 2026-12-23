@@ -4,9 +4,12 @@
 // service. The item sheet's own checks (../item-sheet/actions), for a whole menu instead of one
 // item: an owner or admin on their own sign-in who may open this venue's Studio.
 //
+// Pictures go up through the upload route; here the browser only asks which are stored already, and
+// which have their phone sizes.
+//
 // A Save is a start, its rows in batches, and a finish. After a lost answer the same batch is sent
 // again under the same run: what it wrote answers as saved. An Undo is called until `next` is null.
-import { type Actor, idSchema } from '@restro/core'
+import { type Actor, type AssetId, idSchema, JOB_NAMES, type TenantId } from '@restro/core'
 import {
   type EnrichmentError,
   type EnrichmentLeft,
@@ -17,9 +20,10 @@ import {
 } from '@restro/core/apply'
 import { z } from 'zod'
 
-import { FILL_LIMITS, type FillList, FillRowSchema } from '@/fill/rows'
+import { FILL_LIMITS, type FillList, FillRowSchema, type FillStoredPicture } from '@/fill/rows'
 import { getAssetStore } from '../assets'
 import { getPool } from '../db'
+import { enqueueJob } from '../jobs'
 import { logError } from '../log'
 import { authPersonNames } from '../publish/load'
 import { personRecord } from '../restro-record'
@@ -36,6 +40,7 @@ import {
   fillListOf,
   previewRows,
   readFillMenu,
+  storedPictures,
   withPictures,
 } from './service'
 
@@ -78,6 +83,16 @@ const SaveInput = RunInput.extend({
     .min(1)
     .max(FILL_LIMITS.saveRows),
 })
+const PicturesInput = z.strictObject({
+  venueId: idSchema('vn'),
+  /** The SHA-256 of each file, as the browser worked it out. */
+  checksums: z
+    .array(z.string().regex(/^[0-9a-f]{64}$/))
+    .min(1)
+    .max(FILL_LIMITS.pictures),
+  /** Ask the worker again for the phone sizes of a stored picture without them. */
+  queue: z.boolean(),
+})
 const UndoInput = RunInput.extend({
   /** `next` of the batch before; absent = from the start. */
   from: z.int().min(0).optional(),
@@ -101,13 +116,17 @@ interface Asked {
   readonly actor: Actor
 }
 
-/** Checks the person and reads the menu once, then answers from it. */
-async function withMenu<T extends { readonly ok: true }>(
-  { venueId, menuId }: z.output<typeof Scope>,
-  answer: (
-    menu: FillMenu,
-    asked: Asked,
-  ) => T | Promise<T | { readonly ok: false; readonly error: EnrichmentError }>,
+/** A signed-in person who may edit the menu of the venue they ask about. */
+interface Editor {
+  readonly tenantId: string
+  readonly userId: string
+  readonly sessionId: string
+}
+
+/** Checks the person, then answers them. */
+async function asEditor<T extends { readonly ok: boolean }>(
+  venueId: string,
+  answer: (editor: Editor) => Promise<T>,
 ): Promise<T | Refused> {
   try {
     const { user, organization, sessionId } = await requireTenant()
@@ -118,18 +137,58 @@ async function withMenu<T extends { readonly ok: true }>(
     if (!(await mayOpenVenueScreen(person, venueId, 'studio'))) {
       return { ok: false, error: 'not_allowed' }
     }
-    const scope = { pool: getPool(), tenantId, venueId, menuId }
-    const menu = await readFillMenu(scope)
-    if (menu === null) return { ok: false, error: 'not_found' }
-    const { actor } = await personRecord({ tenantId, userId: user.id, sessionId })
-    const answered = await answer(menu, { scope, actor })
-    return answered.ok ? answered : { ok: false, error: REFUSALS[answered.error] }
+    return await answer({ tenantId, userId: user.id, sessionId })
   } catch (error) {
     // A redirect (not signed in) must reach Next.js; anything else is logged without its values.
     if (error instanceof Error && 'digest' in error) throw error
     logError('fill_action_failed', error)
     return { ok: false, error: 'failed' }
   }
+}
+
+/** Checks the person and reads the menu once, then answers from it. */
+function withMenu<T extends { readonly ok: true }>(
+  { venueId, menuId }: z.output<typeof Scope>,
+  answer: (
+    menu: FillMenu,
+    asked: Asked,
+  ) => T | Promise<T | { readonly ok: false; readonly error: EnrichmentError }>,
+): Promise<T | Refused> {
+  return asEditor<T | Refused>(venueId, async ({ tenantId, userId, sessionId }) => {
+    const scope = { pool: getPool(), tenantId, venueId, menuId }
+    const menu = await readFillMenu(scope)
+    if (menu === null) return { ok: false, error: 'not_found' }
+    const { actor } = await personRecord({ tenantId, userId, sessionId })
+    const answered = await answer(menu, { scope, actor })
+    return answered.ok ? answered : { ok: false, error: REFUSALS[answered.error] }
+  })
+}
+
+/**
+ * Which pictures of up to 500 checksums are stored uploads of this organisation, and whether each
+ * has its phone sizes. A checksum that is not listed is not stored.
+ */
+export async function storedFillPicturesAction(
+  input: unknown,
+): Promise<{ readonly ok: true; readonly stored: readonly FillStoredPicture[] } | Refused> {
+  const parsed = PicturesInput.safeParse(input)
+  if (!parsed.success) return { ok: false, error: 'invalid' }
+  const { venueId, checksums, queue } = parsed.data
+  return asEditor(venueId, async ({ tenantId }) => {
+    const stored = await storedPictures({ pool: getPool(), tenantId }, checksums)
+    for (const { assetId, ready } of queue ? stored : []) {
+      if (ready) continue
+      try {
+        await enqueueJob(JOB_NAMES.assetVariants, {
+          tenantId: tenantId as TenantId,
+          assetId: assetId as AssetId,
+        })
+      } catch (error) {
+        logError('asset_variants_not_queued', error)
+      }
+    }
+    return { ok: true as const, stored }
+  })
 }
 
 /** The list of the open menu: every item once, with what it has now and its picture's address. */

@@ -21,6 +21,7 @@ const actions = vi.hoisted(() => ({
   finishFillRunAction: vi.fn(),
   listFillRunsAction: vi.fn(),
   undoFillRunAction: vi.fn(),
+  storedFillPicturesAction: vi.fn(),
 }))
 vi.mock('@/server/fill/actions', () => actions)
 const toast = vi.hoisted(() => vi.fn())
@@ -30,6 +31,11 @@ vi.mock('./read', async (original) => {
   const real = await original<typeof import('./read')>()
   return { ...real, readFillList: vi.fn(real.readFillList) }
 })
+const upload = vi.hoisted(() => vi.fn())
+vi.mock('@/composer/item-sheet-upload', async (original) => ({
+  ...(await original<typeof import('@/composer/item-sheet-upload')>()),
+  uploadImage: upload,
+}))
 
 const item = (code: string, name: string, extra: Partial<FillListItem> = {}): FillListItem => ({
   code,
@@ -53,12 +59,22 @@ const list = (items = [LEMONADE, SOUP, CAKE]): FillList => ({
 
 /** The preview's answers as the server gives them: what each cell would do. */
 function previewOf(current: FillList) {
-  return async ({ rows }: { rows: { itemId: string; cells: FillRow }[] }) => ({
+  return async ({ rows }: { rows: { itemId: string; cells: FillRow; asset?: string }[] }) => ({
     ok: true,
-    rows: rows.map(({ itemId, cells }) => {
+    rows: rows.map(({ itemId, cells, asset }) => {
       const found = current.items.find((one) => one.code === itemId)
       if (!found) return { kind: 'left_out', reason: 'not_on_menu' }
       const answers = Object.entries(cells).map(([cell, text]): FillAnswer => {
+        if (cell === 'picture') {
+          if (!asset) return { cell, answer: 'unusable', reason: 'picture_missing' }
+          const answer = found.picture_now ? 'replaces' : 'new'
+          return {
+            cell,
+            answer,
+            now: null,
+            after: asset === 'pending' ? null : asset,
+          } as FillAnswer
+        }
         const now = (found as unknown as Record<string, string | undefined>)[cell] ?? ''
         const portion = cell === 'portion' ? parsePortion(text as string) : undefined
         if (portion === null)
@@ -111,7 +127,52 @@ beforeEach(() => {
   actions.finishFillRunAction.mockResolvedValue({ ok: true })
   actions.listFillRunsAction.mockResolvedValue({ ok: true, runs: [] })
   actions.undoFillRunAction.mockResolvedValue({ ok: true, restored: 1, left: [], next: null })
+  store = new Map()
+  actions.storedFillPicturesAction.mockImplementation(async ({ checksums }) => ({
+    ok: true,
+    stored: (checksums as string[]).flatMap((checksum) => {
+      const found = store.get(checksum)
+      return found ? [{ checksum, ...found }] : []
+    }),
+  }))
+  upload.mockImplementation(keeps(true))
 })
+
+/** What the server holds, by checksum. Each test has its own: an upload may end after its test. */
+let store = new Map<string, { assetId: string; ready: boolean }>()
+
+async function checksumOf(file: File) {
+  const digest = await crypto.subtle.digest('SHA-256', new Uint8Array(await file.arrayBuffer()))
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('')
+}
+
+/** An upload that this test's server keeps. */
+function keeps(ready: boolean) {
+  const held = store
+  return async (file: File) => {
+    const assetId = `as_${file.name}`
+    held.set(await checksumOf(file), { assetId, ready })
+    return { ok: true, assetId }
+  }
+}
+
+/** A made-up picture: its bytes are its name. */
+const picture = (name: string, bytes = name) => new File([bytes], name, { type: 'image/png' })
+
+async function give(user: ReturnType<typeof userEvent.setup>, files: File[]) {
+  await user.upload(screen.getByTestId('fill-input'), files)
+}
+
+async function openPictures(files: File[]) {
+  const user = userEvent.setup()
+  renderWithIntl(<FillPage {...PROPS} />)
+  await give(user, files)
+  await screen.findByTestId('fill-pictures')
+  return user
+}
+
+const written = () =>
+  actions.saveFillRowsAction.mock.calls.flatMap((call) => call[0].rows as { itemId: string }[])
 
 const csv = (lines: string[], name = 'list.csv') =>
   new File([lines.join('\n')], name, { type: 'text/csv' })
@@ -147,7 +208,7 @@ async function pickItem(user: ReturnType<typeof userEvent.setup>, row: RegExp, n
 async function toStep3(user: ReturnType<typeof userEvent.setup>) {
   await user.click(button('Choose the items'))
   await screen.findByTestId('fill-choose')
-  await waitFor(() => expect(screen.queryByText('Checking the list…')).toBeNull())
+  await waitFor(() => expect(screen.queryByText('Checking what changes…')).toBeNull())
 }
 
 describe('step 1', () => {
@@ -155,7 +216,7 @@ describe('step 1', () => {
     renderWithIntl(<FillPage {...PROPS} />)
     expect(button('2. What is what')).toHaveProperty('disabled', true)
     expect(button('3. Which items')).toHaveProperty('disabled', true)
-    expect(screen.getByText('Drop the list here')).toBeTruthy()
+    expect(screen.getByText('Drop the list and the pictures here')).toBeTruthy()
     expect(screen.queryByTestId('unsaved')).toBeNull()
   })
 
@@ -165,7 +226,7 @@ describe('step 1', () => {
     const user = userEvent.setup()
     renderWithIntl(<FillPage {...PROPS} />)
     await user.upload(screen.getByTestId('fill-input'), csv(STANDARD))
-    expect(await screen.findByText('Reading the list…')).toBeTruthy()
+    expect(await screen.findByText('Reading the files…')).toBeTruthy()
     answer({ ok: true, list: current })
     expect(await screen.findByTestId('unsaved')).toBeTruthy()
     expect(document.activeElement?.textContent).toBe('2. What is what')
@@ -191,7 +252,7 @@ describe('step 1', () => {
     fireEvent.drop(screen.getByTestId('fill-drop'), {
       dataTransfer: { files: [csv(STANDARD)] },
     })
-    expect((await screen.findByRole('alert')).textContent).toMatch(/couldn't be checked/)
+    expect((await screen.findByRole('alert')).textContent).toMatch(/couldn't check the files/)
     await user.click(button('Try again'))
     expect(await screen.findByTestId('fill-rows')).toBeTruthy()
   })
@@ -201,7 +262,7 @@ describe('step 1', () => {
     const user = userEvent.setup()
     renderWithIntl(<FillPage {...PROPS} />)
     await user.upload(screen.getByTestId('fill-input'), csv(STANDARD))
-    expect((await screen.findByRole('alert')).textContent).toMatch(/couldn't be checked/)
+    expect((await screen.findByRole('alert')).textContent).toMatch(/couldn't check the files/)
     expect(actions.loadFillListAction).not.toHaveBeenCalled()
     await user.click(button('Try again'))
     expect(await screen.findByTestId('fill-rows')).toBeTruthy()
@@ -323,7 +384,7 @@ describe('step 2', () => {
     const user = await open()
     await user.click(button('Cancel'))
     expect(toast).toHaveBeenCalledWith('Nothing was changed.')
-    expect(screen.getByText('Drop the list here')).toBeTruthy()
+    expect(screen.getByText('Drop the list and the pictures here')).toBeTruthy()
     expect(screen.queryByTestId('unsaved')).toBeNull()
   })
 })
@@ -335,7 +396,7 @@ describe('step 3', () => {
     actions.previewFillAction.mockRejectedValueOnce(new Error('offline'))
     const user = await open(described)
     await user.click(button('Choose the items'))
-    expect(await screen.findByText(/couldn't be checked/)).toBeTruthy()
+    expect(await screen.findByText(/couldn't check the files/)).toBeTruthy()
     expect(button('Save')).toHaveProperty('disabled', true)
     await user.click(button('Try again'))
     expect(await screen.findByRole('checkbox', { name: 'Cake' })).toBeTruthy()
@@ -374,7 +435,7 @@ describe('step 3', () => {
     use([item('nd_cake', 'Cake', { portion: '1 l' })])
     const user = await open(['Name,Portion', 'Cake,1 l'])
     await toStep3(user)
-    expect(screen.getByText(/This list changes nothing/)).toBeTruthy()
+    expect(screen.getByText(/Nothing on the menu would change/)).toBeTruthy()
     expect(button('Save')).toHaveProperty('disabled', true)
   })
 
@@ -555,5 +616,157 @@ describe('in Bulgarian', () => {
     expect(await screen.findByText('Всичко е разпределено.')).toBeTruthy()
     await user.click(screen.getByRole('button', { name: 'Избери артикулите' }))
     expect(await screen.findByText('Незаписано. Избрани артикули: 1')).toBeTruthy()
+  })
+})
+
+describe('pictures', () => {
+  it('go from step 1 to Undo with no list, each to the item its name says', async () => {
+    const user = await openPictures([picture('soup.png'), picture('cake.png')])
+    expect(screen.queryByTestId('fill-columns')).toBeNull()
+    expect(screen.queryByTestId('fill-rows')).toBeNull()
+    expect(bar().getByText('Everything has its place.')).toBeTruthy()
+    await toStep3(user)
+    expect(screen.getByRole('checkbox', { name: 'Soup' }).getAttribute('aria-checked')).toBe('true')
+    await user.click(button('Save'))
+    expect(await screen.findByText('Saved. Items filled in: 2')).toBeTruthy()
+    expect(written()).toEqual([
+      expect.objectContaining({ itemId: 'nd_soup', asset: 'as_soup.png' }),
+      expect.objectContaining({ itemId: 'nd_cake', asset: 'as_cake.png' }),
+    ])
+    await user.click(button('Undo'))
+    expect(await screen.findByText('1 item is back as it was.')).toBeTruthy()
+  })
+
+  it('are counted in step 1, where more can join them', async () => {
+    const user = await openPictures([picture('soup.png')])
+    await user.click(button('1. Files'))
+    expect(screen.getByText('Pictures: 1')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Use another list' })).toBeNull()
+    await give(user, [picture('cake.png')])
+    await screen.findByTestId('fill-pictures')
+    await user.click(button('1. Files'))
+    expect(screen.getByText('Pictures: 2')).toBeTruthy()
+  })
+
+  it('come out of a dropped folder, and a folder without any says so', async () => {
+    renderWithIntl(<FillPage {...PROPS} />)
+    const drop = (held: File[]) => {
+      const parts = [
+        held.map((one) => ({ name: one.name, file: (done: (one: File) => void) => done(one) })),
+        [],
+      ]
+      const folder = {
+        name: 'pictures',
+        isDirectory: true,
+        createReader: () => ({
+          readEntries: (done: (part: unknown) => void) => done(parts.shift() ?? []),
+        }),
+      }
+      fireEvent.drop(screen.getByTestId('fill-drop'), {
+        dataTransfer: {
+          files: [new File([''], 'pictures')],
+          items: [{ kind: 'file', webkitGetAsEntry: () => folder }],
+        },
+      })
+    }
+    drop([new File(['x'], 'Thumbs.db')])
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'This folder has no pictures and no list.',
+    )
+    drop([picture('soup.png')])
+    await screen.findByTestId('fill-pictures')
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('send only those with an item, and the same files a second time send nothing', async () => {
+    const files = [picture('soup.png'), picture('IMG_1.png')]
+    const first = await openPictures(files)
+    expect(within(screen.getByTestId('fill-pictures')).getByText('To choose: 1')).toBeTruthy()
+    await waitFor(() => expect(upload).toHaveBeenCalledTimes(1))
+    await first.click(button('Cancel'))
+    await give(first, files)
+    await screen.findByTestId('fill-pictures')
+    await toStep3(first)
+    await first.click(button('Save'))
+    await screen.findByText('Saved. Items filled in: 1')
+    expect(upload).toHaveBeenCalledTimes(1)
+  })
+
+  it('wait for a choice when two files have one name', async () => {
+    await openPictures([picture('soup.png', 'a'), picture('SOUP.png', 'b')])
+    expect(within(screen.getByTestId('fill-pictures')).getByText('To choose: 2')).toBeTruthy()
+    expect(upload).not.toHaveBeenCalled()
+  })
+
+  it('write nothing until the phone sizes of every ticked picture are made', async () => {
+    upload.mockImplementation(keeps(false))
+    const user = await openPictures([picture('soup.png')])
+    await waitFor(() => expect(screen.queryByTestId('fill-uploaded')).toBeNull())
+    await toStep3(user)
+    await user.click(button('Save'))
+    const heading = await screen.findByRole('heading', { name: 'Pictures ready: 0 of 1' })
+    expect(document.activeElement).toBe(heading)
+    expect(actions.startFillRunAction).not.toHaveBeenCalled()
+    for (const [checksum, one] of store) store.set(checksum, { ...one, ready: true })
+    expect(
+      await screen.findByText('Saved. Items filled in: 1', {}, { timeout: 8_000 }),
+    ).toBeTruthy()
+  }, 15_000)
+
+  it('write nothing of an item whose picture failed when saved without it', async () => {
+    const keep = keeps(true)
+    upload.mockImplementation(async (file: File) =>
+      file.name === 'soup.png' ? { ok: false, error: 'corrupt' } : keep(file),
+    )
+    const user = userEvent.setup()
+    renderWithIntl(<FillPage {...PROPS} />)
+    await give(user, [
+      csv(['Drink,Description EN', 'Soup,Warm', 'Cake,Sweet']),
+      picture('soup.png'),
+      picture('cake.png'),
+    ])
+    await screen.findByTestId('fill-pictures')
+    await toStep3(user)
+    await user.click(button('Save'))
+    expect(await screen.findByText("These pictures aren't ready: soup.png.")).toBeTruthy()
+    expect(actions.startFillRunAction).not.toHaveBeenCalled()
+    await user.click(button('Save without these items'))
+    expect(await screen.findByText('Saved. Items filled in: 1')).toBeTruthy()
+    expect(screen.getByText("Soup was left out because its picture wasn't ready.")).toBeTruthy()
+    expect(actions.startFillRunAction.mock.calls[0]?.[0].itemIds).toEqual(['nd_cake'])
+    expect(written().map((row) => row.itemId)).toEqual(['nd_cake'])
+  })
+
+  it('open no upload when every item is left out, and can try again first', async () => {
+    upload.mockResolvedValue({ ok: false, error: 'network' })
+    const user = await openPictures([picture('soup.png')])
+    await toStep3(user)
+    await user.click(button('Save'))
+    await user.click(await screen.findByRole('button', { name: 'Try again' }, { timeout: 8_000 }))
+    await user.click(
+      await screen.findByRole('button', { name: 'Save without these items' }, { timeout: 8_000 }),
+    )
+    expect(await screen.findByText(/Soup was left out/)).toBeTruthy()
+    expect(upload).toHaveBeenCalledTimes(6)
+    expect(actions.startFillRunAction).not.toHaveBeenCalled()
+  }, 30_000)
+
+  it('change nothing when the wait is cancelled', async () => {
+    upload.mockReturnValue(new Promise(() => undefined))
+    const user = await openPictures([picture('soup.png')])
+    await toStep3(user)
+    await user.click(button('Save'))
+    await screen.findByTestId('fill-waiting')
+    await user.click(button('Cancel'))
+    expect(toast).toHaveBeenCalledWith('Nothing was changed.')
+    expect(screen.getByText('Drop the list and the pictures here')).toBeTruthy()
+    expect(actions.startFillRunAction).not.toHaveBeenCalled()
+  })
+
+  it('say why a file is not taken', async () => {
+    const user = userEvent.setup({ applyAccept: false })
+    renderWithIntl(<FillPage {...PROPS} />)
+    await give(user, [new File(['x'], 'menu.gif', { type: 'image/gif' })])
+    expect((await screen.findByRole('alert')).textContent).toMatch(/^menu\.gif: /)
   })
 })

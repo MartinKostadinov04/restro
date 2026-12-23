@@ -12,6 +12,7 @@ import { cn } from '@/lib/utils'
 import type { FillExample } from './draft'
 import { ItemPicker } from './item-picker'
 import type { FillList } from './rows'
+import { Thumbnail } from './thumbnail'
 
 /** A line that comes from the file is marked, for the eye and for a screen reader. */
 function Value({
@@ -44,6 +45,7 @@ export function Example({
   list,
   itemId,
   example,
+  file,
   language,
   onShow,
   onLanguage,
@@ -51,6 +53,8 @@ export function Example({
   list: FillList
   itemId: string
   example: FillExample
+  /** The picture the item gets from the files; undefined = it keeps what it has. */
+  file: File | undefined
   language: FillList['languages'][number]
   onShow: (itemId: string) => void
   onLanguage: (language: FillList['languages'][number]) => void
@@ -105,7 +109,13 @@ export function Example({
         className="grid grid-cols-[7rem_minmax(0,1fr)] overflow-hidden rounded-2xl border bg-card @3xl:grid-cols-1"
         data-testid="fill-example-card"
       >
-        {example.picture === undefined ? (
+        {file !== undefined ? (
+          <Thumbnail
+            file={file}
+            width={640}
+            className="h-full min-h-28 w-full @3xl:aspect-4/3 @3xl:h-auto"
+          />
+        ) : example.picture === undefined ? (
           <div className="grid min-h-28 place-items-center bg-muted p-2 text-center text-xs text-muted-foreground @3xl:aspect-4/3">
             {t('noPicture')}
           </div>

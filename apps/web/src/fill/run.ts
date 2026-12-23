@@ -113,6 +113,7 @@ export interface SaveSummary {
   /** Our ids of the items left out, by why. */
   readonly changed: readonly string[]
   readonly gone: readonly string[]
+  readonly notReady: readonly string[]
   readonly refused: readonly string[]
   /** The run was closed before the Save was done. */
   readonly closed: boolean
@@ -121,6 +122,7 @@ export interface SaveSummary {
 export function summaryOf<T extends { readonly itemId: string }>(run: SaveRun<T>): SaveSummary {
   const changed: string[] = []
   const gone: string[] = []
+  const notReady: string[] = []
   const refused: string[] = []
   let saved = 0
   run.answers.forEach((answer, at) => {
@@ -130,9 +132,10 @@ export function summaryOf<T extends { readonly itemId: string }>(run: SaveRun<T>
     if (answer.kind !== 'left_out' || answer.reason === 'run_closed') return
     if (answer.reason === 'changed_since') changed.push(itemId)
     else if (answer.reason === 'item_gone' || answer.reason === 'not_on_menu') gone.push(itemId)
+    else if (answer.reason === 'picture_not_ready') notReady.push(itemId)
     else refused.push(itemId)
   })
-  return { saved, changed, gone, refused, closed: run.answers.some(isClosed) }
+  return { saved, changed, gone, notReady, refused, closed: run.answers.some(isClosed) }
 }
 
 export interface UndoState {

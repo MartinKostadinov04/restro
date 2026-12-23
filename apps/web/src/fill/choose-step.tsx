@@ -8,12 +8,14 @@ import { useTranslations } from 'next-intl'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
+import { cn } from '@/lib/utils'
 import type { FillAnswer } from '@/server/fill/plan'
 
 import { changesOf, type FillUnusable, unusableOf } from './draft'
 import { useFieldName } from './field-name'
 import { ShowAll, useShowAll } from './list-parts'
 import { FILL_LIMITS, type FillRow } from './rows'
+import { Thumbnail } from './thumbnail'
 
 /** One item the list says something about, with the preview's answers. */
 export interface FillEntry {
@@ -23,15 +25,26 @@ export interface FillEntry {
   /** The cells sent for it: the file's own text, for a value that cannot be used. */
   readonly sent: FillRow
   readonly ticked: boolean
+  /** The picture the item gets, and the one it shows now. */
+  readonly picture?: { readonly file: File; readonly now: string | undefined } | undefined
+  /** Why that picture did not go up. */
+  readonly problem?: string | undefined
 }
 
 export type FillCheck = 'checking' | 'failed' | 'ready'
 
 /**
- * The reasons the page has words for. The picture ones cannot happen while pictures are out; a
- * language switched off after the list was read has no words, and its text is left out unsaid.
+ * The reasons the page has words for. A language switched off after the list was read has none,
+ * and its text is left out unsaid; so is the alternative text of a picture that is missing, which
+ * the line about the picture covers.
  */
-const SAID = new Set(['not_a_portion', 'till_portion_gone', 'too_long'])
+const SAID = new Set([
+  'not_a_portion',
+  'till_portion_gone',
+  'too_long',
+  'picture_missing',
+  'no_own_picture',
+])
 
 const saidOf = (cells: readonly FillAnswer[]): FillUnusable[] =>
   unusableOf(cells).filter((cell) => SAID.has(cell.reason))
@@ -45,10 +58,13 @@ const entryId = (itemId: string) => `fill-item-${itemId}`
 function Entry({
   entry,
   source,
+  pictures,
   onTick,
 }: {
   entry: FillEntry
   source: string
+  /** The upload has pictures: every item keeps a place for one. */
+  pictures: boolean
   onTick: (on: boolean) => void
 }) {
   const t = useTranslations('fill')
@@ -57,10 +73,27 @@ function Entry({
   const changes = changesOf(entry.cells)
   const added = changes.filter((change) => change.answer === 'new')
   const replaced = changes.filter((change) => change.answer === 'replaces')
+  const { picture } = entry
+  const said = saidOf(entry.cells).map(({ cell, reason }) => {
+    if (reason === 'not_a_portion') return t('badPortion', { value: entry.sent.portion ?? '' })
+    if (reason === 'till_portion_gone') return t('tillPortionGone', { source })
+    if (reason === 'picture_missing') {
+      return t('pictureMissing', { file: entry.sent.picture ?? '' })
+    }
+    if (reason === 'no_own_picture') return t('altAlone')
+    return cell.startsWith('alt.')
+      ? t('altTooLong', { max: FILL_LIMITS.altLength })
+      : t('tooLong', { max: FILL_LIMITS.descriptionLength })
+  })
+  // Two languages may be left out for one reason: it is said once.
+  const warnings = new Set(entry.problem === undefined ? said : [...said, entry.problem])
 
   return (
     <li
-      className="grid grid-cols-[2rem_minmax(0,1fr)] items-start gap-2 p-3"
+      className={cn(
+        'grid items-start gap-2 p-3',
+        pictures ? 'grid-cols-[2rem_3.25rem_minmax(0,1fr)]' : 'grid-cols-[2rem_minmax(0,1fr)]',
+      )}
       data-item={entry.name}
     >
       <div className="pt-0.5">
@@ -74,6 +107,11 @@ function Entry({
           />
         )}
       </div>
+      {!pictures ? null : picture === undefined ? (
+        <span aria-hidden className="size-13 rounded-md bg-muted" />
+      ) : (
+        <Thumbnail file={picture.file} className="size-13 rounded-md" />
+      )}
       <div className="min-w-0 [overflow-wrap:anywhere]">
         <label htmlFor={changes.length === 0 ? undefined : id} className="block font-medium">
           {entry.name}
@@ -81,29 +119,46 @@ function Entry({
         <div id={`${id}-detail`} className="space-y-1 text-sm">
           {added.length === 0 ? null : (
             <p className="text-muted-foreground">
-              {added.map((change) => fieldName(change.cell)).join(' · ')}
+              {added.map((change) => fieldName(change.cell, true)).join(' · ')}
             </p>
           )}
           {replaced.map((change) => (
             <div key={change.cell}>
               <p className="font-semibold text-warning">
-                {t('replaces', { field: fieldName(change.cell) })}
+                {t('replaces', { field: fieldName(change.cell, true) })}
               </p>
-              <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2">
+              <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-1">
                 <dt className="text-muted-foreground">{t('now')}</dt>
-                <dd className="whitespace-pre-line">{change.now}</dd>
+                <dd className="whitespace-pre-line">
+                  {change.cell !== 'picture' ? (
+                    change.now
+                  ) : picture?.now === undefined ? (
+                    <span aria-hidden className="block size-13 rounded-md bg-muted" />
+                  ) : (
+                    // biome-ignore lint/performance/noImgElement: plain <img> by decision U7
+                    <img
+                      src={picture.now}
+                      alt=""
+                      loading="lazy"
+                      decoding="async"
+                      className="size-13 rounded-md object-cover"
+                    />
+                  )}
+                </dd>
                 <dt className="text-muted-foreground">{t('after')}</dt>
-                <dd className="whitespace-pre-line">{change.after}</dd>
+                <dd className="whitespace-pre-line">
+                  {change.cell !== 'picture' ? (
+                    change.after
+                  ) : picture === undefined ? null : (
+                    <Thumbnail file={picture.file} className="size-13 rounded-md" />
+                  )}
+                </dd>
               </dl>
             </div>
           ))}
-          {saidOf(entry.cells).map(({ cell, reason }) => (
-            <p key={cell} className="text-warning">
-              {reason === 'not_a_portion'
-                ? t('badPortion', { value: entry.sent.portion ?? '' })
-                : reason === 'till_portion_gone'
-                  ? t('tillPortionGone', { source })
-                  : t('tooLong', { max: FILL_LIMITS.descriptionLength })}
+          {[...warnings].map((line) => (
+            <p key={line} className="text-warning">
+              {line}
             </p>
           ))}
         </div>
@@ -115,6 +170,7 @@ function Entry({
 export function ChooseStep({
   check,
   entries,
+  pictures,
   unchanged,
   gone,
   source,
@@ -125,6 +181,7 @@ export function ChooseStep({
 }: {
   check: FillCheck
   entries: readonly FillEntry[]
+  pictures: boolean
   /** The names of the items with no change. */
   unchanged: readonly string[]
   /** The names of the items the menu no longer has. */
@@ -186,6 +243,7 @@ export function ChooseStep({
                   key={entry.itemId}
                   entry={entry}
                   source={source}
+                  pictures={pictures}
                   onTick={(on) => onTick(entry, on)}
                 />
               ))}
