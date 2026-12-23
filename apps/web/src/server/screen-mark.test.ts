@@ -213,25 +213,43 @@ describe.skipIf(!hasDatabase)('a Tonight poll when nothing changed (as restro_ap
           now,
         })
         if (!read.ok) throw new Error(read.code)
-        return { currency: read.view.currency, phoneOrders: read.view.phoneOrders }
+        const { timezone, currency, phoneOrders } = read.view
+        return { timezone, currency, phoneOrders }
       }
-      expect(await drawn()).toEqual({ currency: 'EUR', phoneOrders: null })
+      expect(await drawn()).toEqual({
+        timezone: 'Europe/Sofia',
+        currency: 'EUR',
+        phoneOrders: null,
+      })
 
       // Each save alone changes the answer, so each value is proved on its own.
       await save(
         `settings = jsonb_set(settings, '{ordering}', $2::jsonb)`,
         JSON.stringify({ ...DEFAULT_ORDERING_SETTINGS, serviceHours: everyDay }),
       )
-      expect(await drawn()).toEqual({ currency: 'EUR', phoneOrders: { state: 'none' } })
+      expect(await drawn()).toEqual({
+        timezone: 'Europe/Sofia',
+        currency: 'EUR',
+        phoneOrders: { state: 'none' },
+      })
       await save('timezone = $2', 'America/New_York')
       expect(await drawn()).toEqual({
+        timezone: 'America/New_York',
         currency: 'EUR',
         phoneOrders: { state: 'later', at: '10:00' },
       })
       await save('service_day_ends_at = $2::time', '08:00')
-      expect(await drawn()).toEqual({ currency: 'EUR', phoneOrders: { state: 'none' } })
+      expect(await drawn()).toEqual({
+        timezone: 'America/New_York',
+        currency: 'EUR',
+        phoneOrders: { state: 'none' },
+      })
       await save('currency = $2', 'USD')
-      expect(await drawn()).toEqual({ currency: 'USD', phoneOrders: { state: 'none' } })
+      expect(await drawn()).toEqual({
+        timezone: 'America/New_York',
+        currency: 'USD',
+        phoneOrders: { state: 'none' },
+      })
     }, 60_000)
 
     it('is in what the Reservations list and plan draw', async () => {
