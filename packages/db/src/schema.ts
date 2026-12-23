@@ -3121,6 +3121,13 @@ export const payments = restro.table(
     /** *Backend*: the provider's id of the payment. */
     providerPaymentRef: text('provider_payment_ref'),
     /**
+     * *Backend*: the provider's id of the venue account this payment's hold was asked at, written with
+     * the `createHold` step before the provider is called and never changed (#1287). A venue's
+     * `payment_accounts` row names only its present account. Null on a payment whose hold was asked
+     * before the column existed or was never asked, and on every table payment (#1290).
+     */
+    providerAccountRef: text('provider_account_ref'),
+    /**
      * *Backend*: what the paying phone's card form needs (the provider's form values, e.g. a client
      * secret), only while `awaiting_guest`: set in the step that enters it, cleared in the one that
      * leaves it, served only to the phone holding the payment's handle (#110).
@@ -3282,6 +3289,10 @@ export const payments = restro.table(
     check(
       'payments_provider_payment_ref',
       sql`${t.providerPaymentRef} is null or ${t.providerPaymentRef} ~ ${PROVIDER_REF_PATTERN}`,
+    ),
+    check(
+      'payments_provider_account_ref',
+      sql`${t.providerAccountRef} is null or ${t.providerAccountRef} ~ ${PROVIDER_REF_PATTERN}`,
     ),
     check(
       'payments_fiscal_numbers',

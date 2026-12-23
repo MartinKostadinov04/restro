@@ -131,7 +131,7 @@ One function holds these rules for every people and role command, always on `Hel
 | A venue's own roles | Kept, moved to the organisation, used where they are used today |
 | "Owner" of the whole organisation | The Owner role |
 | "Owner" given at one venue | A role of its own, "Owner" with the venue's name, with exactly what it opens today; fixed until step 8, then editable by an owner |
-| Organisation "admin" | An ordinary role "Admin" for every venue, with exactly what it opens today: so without modules, tablets, deleting a venue and renaming the organisation |
+| Organisation "admin" | An ordinary role "Admin" for every venue, with exactly what it opens today: so without modules, adding a tablet, deleting a venue and renaming the organisation |
 | One role for a person at a venue | Several, which add up |
 | "Restro ships this role" marker (`known_permissions`) | Replaced by `edited_at`, `catalogue_seen` and the list's version |
 | The central check (`applyService`) | Kept and extended |
@@ -144,14 +144,15 @@ One function holds these rules for every people and role command, always on `Hel
 **Nobody gains or loses anything on the day:**
 
 - The conversion looks at everything a role holds together, because some actions need two of today's permissions at once.
+- A role gets exactly what follows from the permissions it holds today, and nothing is added because a permission `needs` it (§3). So a converted role may hold a permission without what it `needs`, such as a role with other reservation permissions and not `bookings.see`: the check doesn't ask for it, and what opens on such a permission alone today still opens. The editor adds what is needed only when somebody saves the role.
 - Rights that were never ticks become ticks for whoever has them today: a role with something beyond Staff gets the "see" permissions of the Studio, Design, Tables, settings and the POS.
 - Every role keeps its own venue until step 8, because the old page edits one venue at a time. In step 8, with the new page, Staff and Manager roles nobody edited become one for the organisation, and only when their stored permissions are equal, with a test that every person holds the same at every venue before and after; an edited one stays apart, with its venue's name. Nothing else is merged.
 - **One truth from the first day.** The new tables are the only ones read and written after the conversion. Checks not yet moved ask the old question, and the answer is worked out from the new list: "owner or admin" from the kind of the role held for the whole organisation, and "Staff only" or "DJ only" from the new "see" permissions. The old tables are kept until step 10. New clubs, venues and owners are written in the new form at once.
 - **Restro is stopped for the few minutes of the conversion,** on an afternoon, both the site and the background worker (a step for the Guide). Otherwise the old version could take a role away from somebody just dismissed after the conversion had already copied it, and the right would come back. The migration ends by taking away the app's right to write the old tables, so an old copy that is still running fails loudly.
 - **Checked already on paper:** turning 200,000 random sets of the 26 old permissions into the new list and back gives the same permissions, but for two: "Re-issue table codes" is not carried, because it does nothing without being owner or admin (what it opened by being "beyond Staff" is carried by the "see" permissions), and "the whole night" comes back with "the night", which it contains.
 - **One set of rules:** the migration is generated from the same table of rules the test uses, and a database test converts sample rows both ways.
-- **The proof when built:** before anything changes, step 1 records today's answers from the untouched code: every kind of role, all 239 actions, every way of signing in, and what each read shows. The record is committed. Every later step must give the same answers, and each exception is one reviewed line in that file. The one named gain: a manager can also mark sold out from the Studio, which they can already do from Tonight. Two named losses: a role with only Staff and song permissions no longer opens the Studio and the settings, which it opens today by accident (found by the ordering area, 12-22); and somebody who may edit roles can no longer take permissions out of a role when a person who has it holds more than they do (§5).
-- **Before it runs anywhere,** the real roles, admins, owners, linked accounts and tablets on staging and production are counted (a read-only step for the Guide). An organisation without an owner, a duplicate account, or a Restro account that is a club's member (perhaps its only owner) is settled by hand first. Somebody in two organisations is only counted; nothing about them changes.
+- **The proof when built:** before anything changes, step 1 records today's answers from the untouched code: every kind of role, all 239 actions, every way of signing in, and what each read shows. The record is committed. Every later step must give the same answers, and each exception is one reviewed line in that file. The one named gain: a manager can also mark sold out from the Studio, which they can already do from Tonight. Four named losses: a role with only Staff and song permissions no longer opens the Studio and the settings, which it opens today by accident (found by the ordering area, 12-22); somebody who may edit roles can no longer take permissions out of a role when a person who has it holds more than they do (§5); stopping or starting new song requests asks for `songs.queue` beside `ordering.pause`, so a hand-made call from somebody with `ordering.pause` and not `songs.queue` stops getting through, the shipped Staff role and a tablet with nobody named included (nothing on any screen changes with this one, because the only control for it is on the DJ's screen, which already asks for `songs.queue`); and a role with `reservations.manage` and not `reservations.tonight` can no longer restore a deleted booking with its PIN at a shared tablet, and the hand-made calls for restoring one and for undoing a put-back stop too. No shipped role is like that last one, and the count below looks for any that is.
+- **Before it runs anywhere,** the real roles, admins, owners, linked accounts and tablets on staging and production are counted (a read-only step for the Guide). An organisation without an owner, a duplicate account, or a Restro account that is a club's member (perhaps its only owner) is settled by hand first. The count also lists by name every role with `reservations.manage` and not `reservations.tonight`: if there is one, it is settled by hand with Martin before the conversion runs, never widened or narrowed silently. Somebody in two organisations is only counted; nothing about them changes.
 - **Until step 8** the fine permissions follow from the old 26, so a permission that turns out to be cut wrongly is fixed by converting again. After step 8 clubs have their own fine roles, and the same fix is a split. Steps 4 to 7 are the time to find those. The old editor's "Re-issue table codes" tick is hidden from step 2, because it no longer does anything.
 
 **New permissions later.** One function does this, run by the migration of every change to the list:
@@ -299,7 +300,7 @@ Fable tested twelve likely wishes against the plan. None needs a rebuild, as lon
 |---|---|---|---|---|
 | **Tables and orders** | | Маси и поръчки | | |
 | `tonight.see` | See tonight’s tables | Вижда масите тази вечер | tap | any permission, except a DJ-only role |
-| `tonight.bill_see` | See a table’s bill | Вижда сметката на маса | tap | `tables.open_close` |
+| `tonight.bill_see` | See a table’s bill | Вижда сметката на маса | tap | any permission, except a DJ-only role |
 | `tonight.orders_see` | See sent orders | Вижда изпратените поръчки | tap | any permission, except a DJ-only role |
 | `tonight.table_open` | Open and close a table | Отваря и затваря маса | tap | `tables.open_close` |
 | `tonight.table_all` | Open and close all tables | Отваря и затваря всички маси | PIN | `tables.open_close` |
@@ -352,8 +353,8 @@ Fable tested twelve likely wishes against the plan. None needs a rebuild, as lon
 | `bookings.no_show` | Mark a no-show and put it back | Отбелязва неявили се и ги връща | tap | `reservations.tonight` |
 | `bookings.tables` | Change tables | Сменя маси | tap | `reservations.tonight` |
 | `bookings.waiting` | Waiting list | Списък с чакащи | tap | `reservations.tonight` |
-| `bookings.delete_any` | Delete someone else’s booking and restore one | Изтрива чужда резервация и връща изтрита | PIN | `reservations.manage` |
-| `bookings.put_back` | Put back a booking the night’s end closed | Връща резервация, приключена с нощта | PIN | `reservations.manage` |
+| `bookings.delete_any` | Delete someone else’s booking and restore one | Изтрива чужда резервация и връща изтрита | PIN | `reservations.tonight` + `reservations.manage` |
+| `bookings.put_back` | Put back a booking the night’s end closed | Връща резервация, приключена с нощта | PIN | `reservations.tonight` + `reservations.manage` |
 | `bookings.block` | Block a table | Блокира маса | PIN | `reservations.block` |
 | `bookings.past_night` | Change a night that has passed | Променя минала нощ | PIN | `reservations.edit_past` |
 | `bookings.end_night` | End the night | Приключва нощта | PIN | `reservations.end_night` |
@@ -410,7 +411,7 @@ Fable tested twelve likely wishes against the plan. None needs a rebuild, as lon
 | **Tablets** | | Таблети | | |
 | `devices.see` | See the tablets | Вижда таблетите | own | `settings.roles` |
 | `devices.add` | Add a tablet | Добавя таблет | fresh | owner only |
-| `devices.remove` | Remove a tablet | Маха таблет | fresh | owner only |
+| `devices.remove` | Remove a tablet | Маха таблет | fresh | `settings.roles` |
 
 ### Venue settings (Настройки на заведението) · per venue
 

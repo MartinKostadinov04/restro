@@ -179,6 +179,9 @@ interface Stored {
  */
 const RESTRICTED_ALLOWS: ReadonlySet<string> = new Set(['prepareDomain', 'release'])
 
+/** What a payment read answers about an account Restro has no access to (`revokeAccess`). */
+const NO_ACCESS = { complete: false, reason: 'no access to this account' } as const
+
 export class SimPayEngine {
   readonly switches: SimPaySwitches
   readonly #clock: Clock
@@ -550,6 +553,7 @@ export class SimPayEngine {
     holdId?: PaymentHoldId,
   ): Reading<ProviderPayment | null> {
     if (this.#failReads) return { complete: false, reason: 'the search failed part-way' }
+    if (this.#account(accountRef) === undefined) return NO_ACCESS
     const carrying = [...this.#payments.values()].filter(
       (p) => p.account === accountRef.provider && p.paymentId === paymentId,
     )
@@ -572,6 +576,7 @@ export class SimPayEngine {
 
   readPayment(accountRef: ProviderRef, paymentRef: ProviderRef): Reading<ProviderPayment> {
     if (this.#failReads) return { complete: false, reason: 'the payment read failed part-way' }
+    if (this.#account(accountRef) === undefined) return NO_ACCESS
     const payment = this.#payments.get(paymentRef.provider)
     if (payment === undefined || payment.account !== accountRef.provider) {
       return { complete: false, reason: 'no such payment on this account' }

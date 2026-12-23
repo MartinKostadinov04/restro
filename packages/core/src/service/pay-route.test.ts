@@ -654,6 +654,85 @@ describe.skipIf(!hasDatabase)('answering an unconfirmed close (as the restro_app
     expect(PaymentStepLinesSchema.parse(rows[0]?.lines)).toEqual(lines)
   })
 
+  // The account a payment's hold is asked at, written before the provider is asked (#1287).
+  describe('the provider account a hold is asked at', () => {
+    const step = (id: string, fields: Record<string, unknown>) =>
+      applyService(
+        world.app,
+        {
+          type: 'payment.step',
+          paymentId: id,
+          step: 'createHold',
+          outcome: 'attempting',
+          answer: null,
+          idempotencyKey: `${id}:hold`,
+          ...fields,
+        },
+        worker(),
+      )
+    const kept = async (id: string) => ({
+      account: (
+        await world.owner.query<{ provider_account_ref: string | null }>(
+          'select provider_account_ref from restro.payments where id = $1',
+          [id],
+        )
+      ).rows[0]?.provider_account_ref,
+      steps: (
+        await world.owner.query<{ step: string; outcome: string }>(
+          'select step, outcome from restro.payment_steps where payment_id = $1 order by seq',
+          [id],
+        )
+      ).rows.map((row) => `${row.step}:${row.outcome}`),
+    })
+
+    it('is written with the step, takes the same one again and refuses another', async () => {
+      const id = await payment('priced')
+      expect((await step(id, { providerAccountRef: 'acct_a' })).result).toMatchObject({
+        status: 'accepted',
+      })
+      expect(await kept(id)).toEqual({ account: 'acct_a', steps: ['createHold:attempting'] })
+
+      expect((await step(id, { providerAccountRef: 'acct_a' })).result).toMatchObject({
+        status: 'accepted',
+      })
+      const twice = {
+        account: 'acct_a',
+        steps: ['createHold:attempting', 'createHold:attempting'],
+      }
+      expect(await kept(id)).toEqual(twice)
+
+      const other = (await step(id, { providerAccountRef: 'acct_b' })).result
+      expect(other).toMatchObject({ status: 'refused', code: 'provider_account_differs' })
+      // The answer names neither account: it reaches the worker's log.
+      expect(JSON.stringify(other)).not.toMatch(/acct_/)
+      expect(await kept(id)).toEqual(twice)
+    })
+
+    it('stays as it is through a step that names none', async () => {
+      const id = await payment('priced')
+      await step(id, { providerAccountRef: 'acct_a' })
+      expect((await step(id, { outcome: 'done' })).result).toMatchObject({ status: 'accepted' })
+      expect(await kept(id)).toEqual({
+        account: 'acct_a',
+        steps: ['createHold:attempting', 'createHold:done'],
+      })
+    })
+
+    it.each<[string, Record<string, unknown>]>([
+      ['another outcome', { outcome: 'done' }],
+      ['another step', { step: 'release' }],
+      ['one hold of a group payment', { holdId: newId('ph') }],
+      ['a text no provider account has', { providerAccountRef: 'acct a' }],
+    ])('is refused on %s, with nothing written', async (_what, fields) => {
+      const id = await payment('priced')
+      expect((await step(id, { providerAccountRef: 'acct_a', ...fields })).result).toMatchObject({
+        status: 'refused',
+        code: 'invalid_command',
+      })
+      expect(await kept(id)).toEqual({ account: null, steps: [] })
+    })
+  })
+
   /** A payment in `state` with no lines, unsettled unless `settled`. */
   async function payment(state: string, reason: string | null = null): Promise<string> {
     const id = newId('py')
