@@ -1,7 +1,7 @@
 // What a page shows somebody, without a browser: the page's own function is called, every async
-// server component in what it returns is called too, and two things are kept. Which components were drawn,
-// and which rights they were handed (`canManage`, `screens`…). What a component then draws in the
-// browser from those rights is not in the record.
+// server component in what it returns is called too, and two things are kept. Which components were
+// drawn, and which rights they were handed (`canManage`, `screens`…). What a component then draws in
+// the browser from those rights is not in the record.
 interface Element {
   readonly type: unknown
   readonly props: Record<string, unknown>

@@ -90,10 +90,11 @@ every module off | owner | ok
 
 ## markSharedDeviceAction
 own sign-in | owner, admin, venue owner, manager, staff and log | staff_account_required
-own sign-in | member, DJ, reservations only, empty role, manager elsewhere, Restro's team as member | permission_denied
+own sign-in | member, DJ, reservations only, empty role, manager elsewhere | permission_denied
 own sign-in | staff | ok
 own sign-in | left, nobody | sent to /login
 own sign-in | Restro's team | sent to /no-organization
+own sign-in | Restro's team as member | own_session_required
 own sign-in | another organisation | venue_missing
 one old permission | night.view | ok
 signed in earlier | owner, admin, venue owner, manager | sign_in_again
@@ -181,8 +182,8 @@ tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations
 every module off | owner | ok
 
 ## setPinFallAction
-own sign-in | owner, admin, venue owner, manager, reservations only | ok
-own sign-in | member, staff, staff and log, DJ, empty role, manager elsewhere, Restro's team as member | permission_denied
+own sign-in | owner, admin, venue owner, manager, reservations only, Restro's team as member | ok
+own sign-in | member, staff, staff and log, DJ, empty role, manager elsewhere | permission_denied
 own sign-in | left, nobody | sent to /login
 own sign-in | Restro's team | sent to /no-organization
 own sign-in | another organisation | venue_missing

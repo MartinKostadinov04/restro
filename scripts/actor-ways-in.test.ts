@@ -10,9 +10,11 @@ import { WAYS_IN, type WayInName } from '../packages/core/src/access'
 // Every place that names who is acting has a way in from the closed list (the permissions plan §6;
 // `packages/core/src/access/ways-in.ts`). A command can only name an actor in a few ways, and this
 // reads the source for them: `{ kind: 'user', … }`, `actor.kind = 'user'`, the text `user:<id>`, and
-// a plain `actor: 'system'`. It can't follow a kind that comes out of a variable of another name. A new place fails until it is listed below with how that somebody got in; one
-// that is gone fails until its line is removed. Adding a line is a decision: if none of the ways in
-// fits, the way in is new, and what it may do is Martin's.
+// a plain `actor: 'system'`. It can't follow a kind that comes out of a variable of another name.
+// A new place fails until it is listed below with how that somebody got in; one that is gone fails
+// until its line is removed. Adding a line is a decision: if none of the ways in fits, the way in is
+// new, and what it may do is Martin's. The web app names a signed-in account in one place,
+// `staff/acting.ts`.
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url))
 
@@ -43,36 +45,16 @@ const SESSION = 'session/tablet'
 
 /** The places, file by file, in the order they stand in the file. */
 const PLACES: Record<string, readonly string[]> = {
-  'apps/web/app/api/venues/[venueId]/export/route.ts': [SESSION],
-  'apps/web/app/api/venues/[venueId]/night/route.ts': [SESSION],
   'apps/web/src/music/budget.ts': ['guest'],
-  'apps/web/src/ordering/tonight-tab.tsx': [SESSION],
-  'apps/web/src/reservations/reservations-tab.tsx': [SESSION],
   'apps/web/src/server/device-pairing-plugin.ts': ['guest', 'guest'],
-  'apps/web/src/server/payments-connection.ts': ['restro', SESSION],
-  'apps/web/src/server/reservations/actions.ts': [SESSION],
-  'apps/web/src/server/reservations/load.ts': [SESSION, SESSION],
   'apps/web/src/server/reservations/write.ts': ['tablet_pin', 'tablet_pin'],
   'apps/web/src/server/restro-record.ts': [SESSION, 'restro'],
-  'apps/web/src/server/reveal.ts': ['restro', SESSION],
   'apps/web/src/server/seed/service.ts': ['guest', 'integration'],
-  'apps/web/src/server/settings/access.ts': ['restro', SESSION],
-  'apps/web/src/server/settings/command.ts': ['restro', SESSION],
-  'apps/web/src/server/settings/staff-view.ts': ['restro', SESSION],
-  'apps/web/src/server/sold-out/studio.ts': [SESSION],
-  'apps/web/src/server/songs/actions.ts': [SESSION],
   'apps/web/src/server/songs/catalogue.ts': ['guest'],
   'apps/web/src/server/songs/write.ts': ['tablet_pin'],
-  'apps/web/src/server/staff/service.ts': ['restro', SESSION],
-  'apps/web/src/server/tables/service.ts': [SESSION],
-  'apps/web/src/server/telegram-link.ts': ['restro', SESSION],
-  'apps/web/src/server/tonight/actions.ts': ['tablet_pin', 'tablet_pin', SESSION, SESSION],
-  'apps/web/src/server/tonight/landing.ts': [SESSION],
-  'apps/web/src/server/tonight/load.ts': [SESSION, 'restro'],
+  'apps/web/src/server/staff/acting.ts': ['restro', SESSION],
+  'apps/web/src/server/tonight/actions.ts': ['tablet_pin', 'tablet_pin'],
   'apps/web/src/server/tonight/payment-actions.ts': ['tablet_pin'],
-  'apps/web/src/server/tonight/read-scope.ts': [SESSION],
-  'apps/web/src/server/venue-viewer.ts': [SESSION, SESSION],
-  'apps/web/src/songs/songs-tab.tsx': [SESSION],
   'apps/worker/src/alerts/deliver.ts': ['system'],
   'apps/worker/src/alerts/telegram-linking.ts': ['system', 'system'],
   'apps/worker/src/alerts/telegram-poller.ts': ['telegram', 'system'],
@@ -124,7 +106,7 @@ const ONLY_NAMES: Record<string, { readonly places: number; readonly why: string
   'packages/core/src/service/context.ts': { places: 4, why: 'the actor as a row stores it' },
   'packages/core/src/service/night-read.ts': { places: 3, why: 'names in the night’s export' },
   'packages/core/src/service/read.ts': { places: 2, why: 'names on Tonight' },
-  'packages/core/src/service/reservations/read.ts': { places: 5, why: 'names on a reservation' },
+  'packages/core/src/service/reservations/read.ts': { places: 4, why: 'names on a reservation' },
   'packages/core/src/service/staff-names.ts': { places: 2, why: 'names of staff' },
 }
 

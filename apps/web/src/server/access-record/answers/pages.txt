@@ -147,12 +147,11 @@ every module off | owner | sent to /venues/…/studio
 ## /venues/[venueId]/design
 own sign-in | owner, admin | ok
 own sign-in | member, empty role, manager elsewhere, another organisation | not found
-own sign-in | venue owner, manager, staff and log, reservations only | ok, but DesignPage.initial.canEdit, PagePublishBar.canPublish false
+own sign-in | venue owner, manager, staff and log, reservations only, Restro's team as member | ok, but DesignPage.initial.canEdit, PagePublishBar.canPublish false
 own sign-in | staff | sent to /venues/…/reservations
 own sign-in | DJ | sent to /venues/…/songs
 own sign-in | left, nobody | sent to /login
 own sign-in | Restro's team | sent to /no-organization
-own sign-in | Restro's team as member | ok, but DesignPage.initial.canEdit, LoadedDesignPage.context.viewer.reservations, PagePublishBar.canPublish false
 one old permission | tables.open_close, tables.resume, ordering.pause, alerts.answer, sold_out, night.view | sent to /venues/…/tonight
 one old permission | ordering.lift, log.view, night.view_full, money.follow_up, reservations.manage, reservations.pay_rule, reservations.block, reservations.edit_past, reservations.end_night, settings.guards, settings.codes, settings.payment_tables, settings.alerts, settings.connect_payments, settings.roles, settings.reservations, settings.guests, settings.songs | ok, but DesignPage.initial.canEdit, LoadedDesignPage.context.viewer.reservations, PagePublishBar.canPublish false
 one old permission | reservations.tonight | sent to /venues/…/reservations
@@ -165,14 +164,13 @@ every module off | owner | ok, but LoadedDesignPage.context.venue.settings.modul
 everybody | ok
 
 ## /venues/[venueId]/ordering/settings
-own sign-in | owner, admin, venue owner | ok
+own sign-in | owner, admin, venue owner, Restro's team as member | ok
 own sign-in | member, empty role, manager elsewhere, another organisation | not found
 own sign-in | manager, staff and log, reservations only | ok, but VenueSettingsScreen.settings.rights.{alerts, roles} false
 own sign-in | staff | sent to /venues/…/reservations
 own sign-in | DJ | sent to /venues/…/songs
 own sign-in | left, nobody | sent to /login
 own sign-in | Restro's team | sent to /no-organization
-own sign-in | Restro's team as member | ok, but VenueSettingsScreen.context.viewer.reservations, VenueSettingsScreen.settings.rights.alerts false
 one old permission | tables.open_close, tables.resume, ordering.pause, alerts.answer, sold_out, night.view | sent to /venues/…/tonight
 one old permission | ordering.lift, log.view, night.view_full, money.follow_up, reservations.manage, reservations.pay_rule, reservations.block, reservations.edit_past, reservations.end_night, settings.guards, settings.codes, settings.payment_tables, settings.connect_payments, settings.reservations, settings.guests, settings.songs | ok, but VenueSettingsScreen.context.viewer.reservations, VenueSettingsScreen.settings.rights.{alerts, roles} false
 one old permission | reservations.tonight | sent to /venues/…/reservations
@@ -186,12 +184,11 @@ every module off | owner | not found
 ## /venues/[venueId]/reservations
 own sign-in | owner, admin | ok
 own sign-in | member, empty role, manager elsewhere, another organisation | not found
-own sign-in | venue owner, manager, staff and log, reservations only | ok, but VenueHeader.canPublish false
+own sign-in | venue owner, manager, staff and log, reservations only, Restro's team as member | ok, but VenueHeader.canPublish false
 own sign-in | staff | ok, but VenueHeader.canPublish false; VenueScreenFrame.context.viewer.staffOnly true
 own sign-in | DJ | sent to /venues/…/songs
 own sign-in | left, nobody | sent to /login
 own sign-in | Restro's team | sent to /no-organization
-own sign-in | Restro's team as member | sent to /venues/…/studio
 one old permission | tables.open_close, tables.resume, ordering.pause, alerts.answer, sold_out, night.view | sent to /venues/…/tonight
 one old permission | ordering.lift, log.view, night.view_full, money.follow_up, reservations.manage, reservations.pay_rule, reservations.block, reservations.edit_past, reservations.end_night, settings.guards, settings.codes, settings.payment_tables, settings.alerts, settings.connect_payments, settings.roles, settings.reservations, settings.guests, settings.songs | sent to /venues/…/studio
 one old permission | reservations.tonight | ok, but VenueHeader.canPublish false; VenueScreenFrame.context.viewer.staffOnly true
@@ -202,14 +199,13 @@ tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations
 every module off | owner | not found
 
 ## /venues/[venueId]/reservations/settings
-own sign-in | owner, admin, venue owner | ok
+own sign-in | owner, admin, venue owner, Restro's team as member | ok
 own sign-in | member, empty role, manager elsewhere, another organisation | not found
 own sign-in | manager, staff and log, reservations only | ok, but VenueSettingsScreen.settings.rights.{alerts, roles} false
 own sign-in | staff | sent to /venues/…/reservations
 own sign-in | DJ | sent to /venues/…/songs
 own sign-in | left, nobody | sent to /login
 own sign-in | Restro's team | sent to /no-organization
-own sign-in | Restro's team as member | ok, but VenueSettingsScreen.context.viewer.reservations, VenueSettingsScreen.settings.rights.alerts false
 one old permission | tables.open_close, tables.resume, ordering.pause, alerts.answer, sold_out, night.view | sent to /venues/…/tonight
 one old permission | ordering.lift, log.view, night.view_full, money.follow_up, reservations.manage, reservations.pay_rule, reservations.block, reservations.edit_past, reservations.end_night, settings.guards, settings.codes, settings.payment_tables, settings.connect_payments, settings.reservations, settings.guests, settings.songs | ok, but VenueSettingsScreen.context.viewer.reservations, VenueSettingsScreen.settings.rights.{alerts, roles} false
 one old permission | reservations.tonight | sent to /venues/…/reservations
@@ -221,14 +217,13 @@ tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations
 every module off | owner | not found
 
 ## /venues/[venueId]/settings
-own sign-in | owner, admin, venue owner | ok
+own sign-in | owner, admin, venue owner, Restro's team as member | ok
 own sign-in | member, empty role, manager elsewhere, another organisation | not found
 own sign-in | manager, staff and log, reservations only | ok, but VenueSettingsScreen.settings.rights.{alerts, roles} false
 own sign-in | staff | sent to /venues/…/reservations
 own sign-in | DJ | sent to /venues/…/songs
 own sign-in | left, nobody | sent to /login
 own sign-in | Restro's team | sent to /no-organization
-own sign-in | Restro's team as member | ok, but VenueSettingsScreen.context.viewer.reservations, VenueSettingsScreen.settings.rights.alerts false
 one old permission | tables.open_close, tables.resume, ordering.pause, alerts.answer, sold_out, night.view | sent to /venues/…/tonight
 one old permission | ordering.lift, log.view, night.view_full, money.follow_up, reservations.manage, reservations.pay_rule, reservations.block, reservations.edit_past, reservations.end_night, settings.guards, settings.codes, settings.payment_tables, settings.connect_payments, settings.reservations, settings.guests, settings.songs | ok, but VenueSettingsScreen.context.viewer.reservations, VenueSettingsScreen.settings.rights.{alerts, roles} false
 one old permission | reservations.tonight | sent to /venues/…/reservations
@@ -242,10 +237,10 @@ every module off | owner | ok, but VenueSettingsScreen.context.venue.settings.mo
 ## /venues/[venueId]/songs
 own sign-in | owner, admin | ok
 own sign-in | member, empty role, manager elsewhere, another organisation | not found
-own sign-in | venue owner | ok, but VenueHeader.canPublish false
+own sign-in | venue owner, Restro's team as member | ok, but VenueHeader.canPublish false
 own sign-in | manager | ok, but DjScreen.initial.mayChangeSetting, VenueHeader.canPublish false
 own sign-in | staff | sent to /venues/…/reservations
-own sign-in | staff and log, reservations only, Restro's team as member | sent to /venues/…/studio
+own sign-in | staff and log, reservations only | sent to /venues/…/studio
 own sign-in | DJ | ok, but DjScreen.initial.mayChangeSetting, VenueHeader.canPublish, VenueScreenFrame.context.viewer.reservations false; VenueScreenFrame.context.viewer.songsOnly true
 own sign-in | left, nobody | sent to /login
 own sign-in | Restro's team | sent to /no-organization
@@ -258,14 +253,13 @@ tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations
 every module off | owner | not found
 
 ## /venues/[venueId]/songs/settings
-own sign-in | owner, admin, venue owner | ok
+own sign-in | owner, admin, venue owner, Restro's team as member | ok
 own sign-in | member, empty role, manager elsewhere, another organisation | not found
 own sign-in | manager, staff and log, reservations only | ok, but VenueSettingsScreen.settings.rights.{alerts, roles} false
 own sign-in | staff | sent to /venues/…/reservations
 own sign-in | DJ | sent to /venues/…/songs
 own sign-in | left, nobody | sent to /login
 own sign-in | Restro's team | sent to /no-organization
-own sign-in | Restro's team as member | ok, but VenueSettingsScreen.context.viewer.reservations, VenueSettingsScreen.settings.rights.alerts false
 one old permission | tables.open_close, tables.resume, ordering.pause, alerts.answer, sold_out, night.view | sent to /venues/…/tonight
 one old permission | ordering.lift, log.view, night.view_full, money.follow_up, reservations.manage, reservations.pay_rule, reservations.block, reservations.edit_past, reservations.end_night, settings.guards, settings.codes, settings.payment_tables, settings.connect_payments, settings.reservations, settings.guests, settings.songs | ok, but VenueSettingsScreen.context.viewer.reservations, VenueSettingsScreen.settings.rights.{alerts, roles} false
 one old permission | reservations.tonight | sent to /venues/…/reservations
@@ -279,12 +273,11 @@ every module off | owner | not found
 ## /venues/[venueId]/studio
 own sign-in | owner, admin | ok
 own sign-in | member, empty role, manager elsewhere, another organisation | not found
-own sign-in | venue owner, manager, staff and log, reservations only | ok, but VenueHeader.canPublish false
+own sign-in | venue owner, manager, staff and log, reservations only, Restro's team as member | ok, but VenueHeader.canPublish false
 own sign-in | staff | sent to /venues/…/reservations
 own sign-in | DJ | sent to /venues/…/songs
 own sign-in | left, nobody | sent to /login
 own sign-in | Restro's team | sent to /no-organization
-own sign-in | Restro's team as member | ok, but VenueHeader.canPublish, VenueScreenFrame.context.viewer.reservations false
 one old permission | tables.open_close, tables.resume, ordering.pause, alerts.answer, sold_out, night.view | sent to /venues/…/tonight
 one old permission | ordering.lift, log.view, night.view_full, money.follow_up, reservations.manage, reservations.pay_rule, reservations.block, reservations.edit_past, reservations.end_night, settings.guards, settings.codes, settings.payment_tables, settings.alerts, settings.connect_payments, settings.roles, settings.reservations, settings.guests, settings.songs | ok, but VenueHeader.canPublish, VenueScreenFrame.context.viewer.reservations false
 one old permission | reservations.tonight | sent to /venues/…/reservations
@@ -310,12 +303,11 @@ every module off | owner | ok, but VenueScreenFrame.context.venue.settings.modul
 ## /venues/[venueId]/tables
 own sign-in | owner, admin | ok
 own sign-in | member, empty role, manager elsewhere, another organisation | not found
-own sign-in | venue owner, manager, staff and log, reservations only | ok, but TablesPanel.view.canManage, VenueHeader.canPublish false
+own sign-in | venue owner, manager, staff and log, reservations only, Restro's team as member | ok, but TablesPanel.view.canManage, VenueHeader.canPublish false
 own sign-in | staff | sent to /venues/…/reservations
 own sign-in | DJ | sent to /venues/…/songs
 own sign-in | left, nobody | sent to /login
 own sign-in | Restro's team | sent to /no-organization
-own sign-in | Restro's team as member | ok, but TablesPanel.view.canManage, VenueHeader.canPublish, VenueScreenFrame.context.viewer.reservations false
 one old permission | tables.open_close, tables.resume, ordering.pause, alerts.answer, sold_out, night.view | sent to /venues/…/tonight
 one old permission | ordering.lift, log.view, night.view_full, money.follow_up, reservations.manage, reservations.pay_rule, reservations.block, reservations.edit_past, reservations.end_night, settings.guards, settings.codes, settings.payment_tables, settings.alerts, settings.connect_payments, settings.roles, settings.reservations, settings.guests, settings.songs | ok, but TablesPanel.view.canManage, VenueHeader.canPublish, VenueScreenFrame.context.viewer.reservations false
 one old permission | reservations.tonight | sent to /venues/…/reservations
@@ -343,13 +335,12 @@ every module off | owner | ok
 ## /venues/[venueId]/tonight
 own sign-in | owner, admin | ok
 own sign-in | member, empty role, manager elsewhere, another organisation | not found
-own sign-in | venue owner, manager | ok, but no TonightPublish; VenueHeader.canPublish false
+own sign-in | venue owner, manager, Restro's team as member | ok, but no TonightPublish; VenueHeader.canPublish false
 own sign-in | staff | ok, but no LinkComponent, Music, TonightPublish; VenueHeader.canPublish false; VenueScreenFrame.context.viewer.staffOnly true
 own sign-in | staff and log, reservations only | ok, but no LinkComponent, Music, TonightPublish; VenueHeader.canPublish false
 own sign-in | DJ | sent to /venues/…/songs
 own sign-in | left, nobody | sent to /login
 own sign-in | Restro's team | sent to /no-organization
-own sign-in | Restro's team as member | ok, but no LinkComponent, Music, TonightPublish; VenueHeader.canPublish, VenueScreenFrame.context.viewer.reservations false
 one old permission | tables.open_close, tables.resume, ordering.pause, alerts.answer, sold_out, night.view | ok, but no LinkComponent, Music, TonightPublish; VenueHeader.canPublish, VenueScreenFrame.context.viewer.reservations false; VenueScreenFrame.context.viewer.staffOnly true
 one old permission | ordering.lift, log.view, night.view_full, money.follow_up, reservations.manage, reservations.pay_rule, reservations.block, reservations.edit_past, reservations.end_night, settings.guards, settings.codes, settings.payment_tables, settings.alerts, settings.connect_payments, settings.roles, settings.reservations, settings.guests, settings.songs | ok, but no LinkComponent, Music, TonightPublish; VenueHeader.canPublish, VenueScreenFrame.context.viewer.reservations false
 one old permission | reservations.tonight | ok, but no LinkComponent, Music, TonightPublish; VenueHeader.canPublish false; VenueScreenFrame.context.viewer.staffOnly true
@@ -369,7 +360,7 @@ own sign-in | DJ | ok, but AdminFrameProvider.value.staffOnly, AppSidebar.staffO
 own sign-in | empty role | ok, but AdminFrameProvider.value.staffOnly, AppSidebar.staffOnly true; AppSidebar.{canCreateVenue, organizationSettings} false; no AppSidebar.venues.modules.{ordering, reservations, song_requests}, AppSidebar.venues.{reservations, songsOnly, staffOnly, venueRole}, AppSidebar.venues.screens.{design, ordering-settings, reservations, reservations-settings, settings, songs, songs-settings, studio, studio-fill, tables, tables-print, tonight}, VenueBottomBar.venues.screens.{design, ordering-settings, reservations, reservations-settings, settings, songs, songs-settings, studio, studio-fill, tables, tables-print, tonight}
 own sign-in | left, nobody | sent to /login
 own sign-in | Restro's team | sent to /no-organization
-own sign-in | Restro's team as member | ok, but AppSidebar.canCreateVenue, AppSidebar.venues.reservations false; no AppSidebar.venues.screens.{reservations, songs}, VenueBottomBar.venues.screens.{reservations, songs}
+own sign-in | Restro's team as member | ok, but AppSidebar.canCreateVenue false
 own sign-in | another organisation | ok, but AppSidebar.venues.modules.{ordering, reservations, song_requests} false; no AppSidebar.venues.screens.{ordering-settings, reservations, reservations-settings, songs, songs-settings, tonight}, VenueBottomBar.venues.screens.{ordering-settings, reservations, reservations-settings, songs, songs-settings, tonight}
 one old permission | tables.open_close, tables.resume, ordering.pause, alerts.answer, sold_out, night.view | ok, but AdminFrameProvider.value.staffOnly, AppSidebar.staffOnly, AppSidebar.venues.staffOnly true; AppSidebar.{canCreateVenue, organizationSettings}, AppSidebar.venues.reservations false; no AppSidebar.venues.screens.{design, ordering-settings, reservations, reservations-settings, settings, songs, songs-settings, studio, studio-fill, tables, tables-print}, VenueBottomBar.venues.screens.{design, ordering-settings, reservations, reservations-settings, settings, songs, songs-settings, studio, studio-fill, tables, tables-print}
 one old permission | ordering.lift, log.view, night.view_full, money.follow_up, reservations.manage, reservations.pay_rule, reservations.block, reservations.edit_past, reservations.end_night, settings.guards, settings.codes, settings.payment_tables, settings.alerts, settings.connect_payments, settings.roles, settings.reservations, settings.guests, settings.songs | ok, but AdminFrameProvider.value.staffOnly, AppSidebar.staffOnly true; AppSidebar.canCreateVenue, AppSidebar.venues.reservations false; no AppSidebar.venues.screens.{reservations, songs}, VenueBottomBar.venues.screens.{reservations, songs}

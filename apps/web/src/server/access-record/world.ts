@@ -1,7 +1,8 @@
 // The people the record of access asks about, on a real Postgres: one organisation with two venues
-// (the attack tests' world) and another with every module off, everybody who can stand in front of it, and each one's way in. Every
-// person has a real sign-in: a session row and the signed cookie Better Auth reads, so the real
-// `getAccess` finds them. Written with the owner's connection, as the attack tests' seed is.
+// (the attack tests' world) and another with every module off, everybody who can stand in front of
+// it, and each one's way in. Every person has a real sign-in: a session row and the signed cookie
+// Better Auth reads, so the real `getAccess` finds them. Written with the owner's connection, as the
+// attack tests' seed is.
 //
 // A new kind of person (another door for Restro's team, a new way in) is one more `add` in
 // `seedRecordWorld`; the record then names them on every line.

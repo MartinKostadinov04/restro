@@ -48,8 +48,8 @@ tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations
 every module off | owner | ok
 
 ## GET /api/venues/[venueId]/export (the Log)
-own sign-in | owner, admin, venue owner, manager | ok
-own sign-in | member, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, Restro's team as member | 403
+own sign-in | owner, admin, venue owner, manager, Restro's team as member | ok
+own sign-in | member, staff, staff and log, DJ, reservations only, empty role, manager elsewhere | 403
 own sign-in | left, Restro's team, nobody | 401
 own sign-in | another organisation | 404
 tablet, nobody named | marked, paired | 403
@@ -57,8 +57,8 @@ tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations
 every module off | owner | 404
 
 ## GET /api/venues/[venueId]/export (the sent orders)
-own sign-in | owner, admin, venue owner, manager | ok
-own sign-in | member, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, Restro's team as member | 403
+own sign-in | owner, admin, venue owner, manager, Restro's team as member | ok
+own sign-in | member, staff, staff and log, DJ, reservations only, empty role, manager elsewhere | 403
 own sign-in | left, Restro's team, nobody | 401
 own sign-in | another organisation | 404
 tablet, nobody named | marked, paired | 403
@@ -66,8 +66,8 @@ tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations
 every module off | owner | 404
 
 ## GET /api/venues/[venueId]/night
-own sign-in | owner, admin, venue owner, manager | ok
-own sign-in | member, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, Restro's team as member | 403
+own sign-in | owner, admin, venue owner, manager, Restro's team as member | ok
+own sign-in | member, staff, staff and log, DJ, reservations only, empty role, manager elsewhere | 403
 own sign-in | left, Restro's team, nobody | 401
 own sign-in | another organisation | 404
 one old permission | night.view_full | ok

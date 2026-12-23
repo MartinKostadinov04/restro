@@ -6,8 +6,8 @@
 
 
 ## clearSongPricesAction
-own sign-in | owner, admin, venue owner | ok
-own sign-in | member, manager, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, Restro's team as member | permission_denied
+own sign-in | owner, admin, venue owner, Restro's team as member | ok
+own sign-in | member, manager, staff, staff and log, DJ, reservations only, empty role, manager elsewhere | permission_denied
 own sign-in | left, nobody | sent to /login
 own sign-in | Restro's team | sent to /no-organization
 own sign-in | another organisation | venue_missing
@@ -18,8 +18,8 @@ tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations
 every module off | owner | module_off
 
 ## markNotPlayedAction
-own sign-in | owner, admin, venue owner, manager, DJ | request_missing
-own sign-in | member, staff, staff and log, reservations only, empty role, manager elsewhere, Restro's team as member | permission_denied
+own sign-in | owner, admin, venue owner, manager, DJ, Restro's team as member | request_missing
+own sign-in | member, staff, staff and log, reservations only, empty role, manager elsewhere | permission_denied
 own sign-in | left, nobody | sent to /login
 own sign-in | Restro's team | sent to /no-organization
 own sign-in | another organisation | venue_missing
@@ -30,8 +30,8 @@ tablet with a PIN | staff, staff and log, reservations only, empty role, manager
 every module off | owner | venue_missing
 
 ## markPlayedAction
-own sign-in | owner, admin, venue owner, manager, DJ | request_missing
-own sign-in | member, staff, staff and log, reservations only, empty role, manager elsewhere, Restro's team as member | permission_denied
+own sign-in | owner, admin, venue owner, manager, DJ, Restro's team as member | request_missing
+own sign-in | member, staff, staff and log, reservations only, empty role, manager elsewhere | permission_denied
 own sign-in | left, nobody | sent to /login
 own sign-in | Restro's team | sent to /no-organization
 own sign-in | another organisation | venue_missing
@@ -42,8 +42,8 @@ tablet with a PIN | staff, staff and log, reservations only, empty role, manager
 every module off | owner | venue_missing
 
 ## saveSongPricesAction
-own sign-in | owner, admin, venue owner | ok
-own sign-in | member, manager, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, Restro's team as member | permission_denied
+own sign-in | owner, admin, venue owner, Restro's team as member | ok
+own sign-in | member, manager, staff, staff and log, DJ, reservations only, empty role, manager elsewhere | permission_denied
 own sign-in | left, nobody | sent to /login
 own sign-in | Restro's team | sent to /no-organization
 own sign-in | another organisation | venue_missing
@@ -54,8 +54,8 @@ tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations
 every module off | owner | module_off
 
 ## saveSongSetSizeAction
-own sign-in | owner, admin, venue owner, manager, DJ | ok
-own sign-in | member, staff, staff and log, reservations only, empty role, manager elsewhere, Restro's team as member | permission_denied
+own sign-in | owner, admin, venue owner, manager, DJ, Restro's team as member | ok
+own sign-in | member, staff, staff and log, reservations only, empty role, manager elsewhere | permission_denied
 own sign-in | left, nobody | sent to /login
 own sign-in | Restro's team | sent to /no-organization
 own sign-in | another organisation | venue_missing
@@ -65,8 +65,8 @@ tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations
 every module off | owner | module_off
 
 ## saveSongSettingsAction
-own sign-in | owner, admin, venue owner | ok
-own sign-in | member, manager, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, Restro's team as member | permission_denied
+own sign-in | owner, admin, venue owner, Restro's team as member | ok
+own sign-in | member, manager, staff, staff and log, DJ, reservations only, empty role, manager elsewhere | permission_denied
 own sign-in | left, nobody | sent to /login
 own sign-in | Restro's team | sent to /no-organization
 own sign-in | another organisation | venue_missing
@@ -80,8 +80,8 @@ every module off | owner | module_off
 everybody | refused
 
 ## setDoorAction
-own sign-in | owner, admin, venue owner, manager, staff, staff and log, DJ | door_unchanged
-own sign-in | member, reservations only, empty role, manager elsewhere, Restro's team as member | permission_denied
+own sign-in | owner, admin, venue owner, manager, staff, staff and log, DJ, Restro's team as member | door_unchanged
+own sign-in | member, reservations only, empty role, manager elsewhere | permission_denied
 own sign-in | left, nobody | sent to /login
 own sign-in | Restro's team | sent to /no-organization
 own sign-in | another organisation | venue_missing
@@ -92,8 +92,8 @@ tablet with a PIN | reservations only, empty role, manager elsewhere | permissio
 every module off | owner | venue_missing
 
 ## songQueueAction
-own sign-in | owner, admin, venue owner | ok
-own sign-in | member, staff, staff and log, reservations only, empty role, manager elsewhere, Restro's team as member, another organisation | refused
+own sign-in | owner, admin, venue owner, Restro's team as member | ok
+own sign-in | member, staff, staff and log, reservations only, empty role, manager elsewhere, another organisation | refused
 own sign-in | manager, DJ | ok, but view.mayChangeSetting false
 own sign-in | left, nobody | sent to /login
 own sign-in | Restro's team | sent to /no-organization
@@ -103,8 +103,8 @@ tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations
 every module off | owner | refused
 
 ## undoMarkAction
-own sign-in | owner, admin, venue owner, manager, DJ | request_missing
-own sign-in | member, staff, staff and log, reservations only, empty role, manager elsewhere, Restro's team as member | permission_denied
+own sign-in | owner, admin, venue owner, manager, DJ, Restro's team as member | request_missing
+own sign-in | member, staff, staff and log, reservations only, empty role, manager elsewhere | permission_denied
 own sign-in | left, nobody | sent to /login
 own sign-in | Restro's team | sent to /no-organization
 own sign-in | another organisation | venue_missing
