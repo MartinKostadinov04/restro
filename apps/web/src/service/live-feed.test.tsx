@@ -141,3 +141,96 @@ describe('useLiveFeed', () => {
     expect(result.current.shown.rows.map((row) => row.id)).toEqual([3, 2, 1])
   })
 })
+
+describe('useLiveFeed, asking first (#1203)', () => {
+  let mark = 'a'
+  let reachable = true
+  const asked = vi.fn<typeof fetch>(async () => {
+    if (!reachable) throw new TypeError('Failed to fetch')
+    return new Response(JSON.stringify({ mark }), { status: 200 })
+  })
+  const fed = (load: () => Promise<View | null>) =>
+    renderHook(
+      ({ query }) =>
+        useLiveFeed<View>({
+          initial: view([1, 'one']),
+          ask: { url: '/api/venues/vn_a/changes?of=tonight', drawn: 'a' },
+          query,
+          live: true,
+          load,
+          keysOf: (v) => v.rows.map((row) => row.id),
+          refresh: (shown) => shown,
+        }),
+      { initialProps: { query: ['a'] } },
+    )
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    scrolled(0)
+    mark = 'a'
+    reachable = true
+    asked.mockClear()
+    vi.stubGlobal('fetch', asked)
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  it('loads nothing while the mark stands, and the list once it moves', async () => {
+    const load = vi.fn(async () => view([2, 'two'], [1, 'one']))
+    const { result } = fed(load)
+    await tick()
+    await tick()
+    expect(asked).toHaveBeenCalledTimes(2)
+    expect(load).not.toHaveBeenCalled()
+    mark = 'b'
+    await tick()
+    await tick()
+    expect(load).toHaveBeenCalledTimes(1)
+    expect(result.current.shown.rows.map((row) => row.id)).toEqual([2, 1])
+  })
+
+  it('tries a load that failed again at the next tick', async () => {
+    mark = 'b'
+    const load = vi.fn<() => Promise<View | null>>()
+    load.mockResolvedValueOnce(null)
+    load.mockResolvedValueOnce(view([1, 'one']))
+    const { result } = fed(load)
+    await tick()
+    expect(result.current.failed).toBe(true)
+    await tick()
+    expect(load).toHaveBeenCalledTimes(2)
+    expect(result.current.failed).toBe(false)
+  })
+
+  it('loads once a minute for what moves with the clock alone', async () => {
+    const load = vi.fn(async () => view([1, 'one']))
+    fed(load)
+    for (let ticks = 0; ticks < 24; ticks += 1) await tick()
+    expect(load).toHaveBeenCalledTimes(2)
+  })
+
+  it('flags a lost connection without loading, and loads when it is back', async () => {
+    reachable = false
+    const load = vi.fn(async () => view([1, 'one']))
+    const { result } = fed(load)
+    await tick()
+    expect(result.current.failed).toBe(true)
+    expect(load).not.toHaveBeenCalled()
+    reachable = true
+    await tick()
+    expect(load).toHaveBeenCalledTimes(1)
+    expect(result.current.failed).toBe(false)
+  })
+
+  it('reads again after a new query, whose rows are newer than the mark drawn', async () => {
+    const load = vi.fn(async () => view([1, 'one']))
+    const { rerender } = fed(load)
+    rerender({ query: ['b'] })
+    await tick()
+    expect(load).toHaveBeenCalledTimes(2)
+    await tick()
+    expect(load).toHaveBeenCalledTimes(2)
+  })
+})

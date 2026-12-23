@@ -108,7 +108,7 @@ const night = (over: Partial<RvNightView> = {}): RvNightView => {
 }
 
 const draw = (view: RvNightView = night(), over: Partial<RvFrame> = {}) =>
-  renderWithIntl(<NightList initial={view} frame={frame(over)} />)
+  renderWithIntl(<NightList mark={null} initial={view} frame={frame(over)} />)
 
 beforeEach(() => {
   toast.error.mockReset()
@@ -333,9 +333,12 @@ describe('what the role may do', () => {
 
 describe('in Bulgarian', () => {
   it('draws the night in Bulgarian, with no key left in English', () => {
-    renderWithIntl(<NightList initial={night({ rows: [row({ late: true })] })} frame={frame()} />, {
-      locale: 'bg',
-    })
+    renderWithIntl(
+      <NightList mark={null} initial={night({ rows: [row({ late: true })] })} frame={frame()} />,
+      {
+        locale: 'bg',
+      },
+    )
     expect(screen.getByTestId('rv-filter-all').textContent).toContain('Всички')
     expect(screen.getByTestId('rv-row').textContent).toContain('гости')
     expect(screen.getByTestId('rv-late-note').textContent).toContain('не се освобождава само')

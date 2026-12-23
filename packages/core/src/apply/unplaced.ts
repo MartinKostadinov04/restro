@@ -21,7 +21,7 @@
 //     so a hand-made item must not reach its menu through Unsorted (screen review 11-18, S14).
 
 import { type DbPool, type ReadTx, withTenant } from '@restro/db'
-import { sql } from 'drizzle-orm'
+import { type SQL, sql } from 'drizzle-orm'
 import { tillVenueLinks } from '../connectors/till-venues'
 import type { DocumentParts } from '../document/merge'
 import { isId, type NodeId } from '../ids'
@@ -62,7 +62,15 @@ export async function readUnplacedItems(tx: ReadTx, menuId: string): Promise<Unp
   if (!isId('nd', menuId)) {
     throw new ApplyError('menu_not_found', 'a menu id is the nd_ id of its root node')
   }
-  const result = await tx.execute<Record<keyof UnplacedRow, unknown>>(sql`
+  const result = await tx.execute<Record<keyof UnplacedRow, unknown>>(unplacedItemsSql(menuId))
+  const row = result.rows[0] as UnplacedRow | undefined
+  if (!row?.menu) throw new ApplyError('menu_not_found', `this tenant has no menu ${menuId}`)
+  return { itemIds: row.itemIds as NodeId[], ...documentPartsFromRows(row) }
+}
+
+/** The one statement behind `readUnplacedItems`, which `loadDraftStamp` hashes too (#1203). */
+export function unplacedItemsSql(menuId: string): SQL {
+  return sql`
       with recursive
       menu as (
         select id, venue_id, root_node_id from restro.menus where id = ${menuId}
@@ -130,10 +138,7 @@ export async function readUnplacedItems(tx: ReadTx, menuId: string): Promise<Unp
           from restro.source_links l
           join restro.integrations i on i.id = l.integration_id
           where l.node_id in (select id from reach)
-        ), '[]'::json) as links`)
-  const row = result.rows[0] as UnplacedRow | undefined
-  if (!row?.menu) throw new ApplyError('menu_not_found', `this tenant has no menu ${menuId}`)
-  return { itemIds: row.itemIds as NodeId[], ...documentPartsFromRows(row) }
+        ), '[]'::json) as links`
 }
 
 /**

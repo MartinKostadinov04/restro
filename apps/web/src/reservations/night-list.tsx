@@ -41,6 +41,7 @@ import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import { changesUrl } from '@/hooks/use-timed-refresh'
 import { WRAPS } from '@/lib/wrapping'
 import { addWaitingAction, reservationNightAction } from '@/server/reservations/actions'
 import type { RvDetailView, RvFrame, RvNightView, RvRowView } from '@/server/reservations/view'
@@ -203,7 +204,16 @@ function Banner({ night, frame }: { night: RvNightView; frame: RvFrame }) {
 }
 
 /** The night's list. `initial` is always the venue's own tonight, as the server read it. */
-export function NightList({ initial, frame }: { initial: RvNightView; frame: RvFrame }) {
+export function NightList({
+  initial,
+  frame,
+  mark,
+}: {
+  initial: RvNightView
+  frame: RvFrame
+  /** The mark made before `initial` was read (#1203). */
+  mark: string | null
+}) {
   const t = useTranslations('reservations')
   const word = useFilterWord()
   const duration = useDuration()
@@ -224,6 +234,7 @@ export function NightList({ initial, frame }: { initial: RvNightView; frame: RvF
 
   const feed = useLiveFeed<RvNightView>({
     initial,
+    ask: { url: changesUrl(frame.venueId, 'reservations', day), drawn: mark },
     query: [day],
     // Only tonight moves: a night that is over, and one still to come, stand still.
     live: day === frame.today,

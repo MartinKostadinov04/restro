@@ -417,6 +417,8 @@ describe('Settings › Ordering', () => {
         changes: { spot: { lat: 42.69751, lng: 23.32415 } },
       }),
     )
+    // The button is off until the save has answered, and a click on it then does nothing.
+    await waitFor(() => expect(button.hasAttribute('disabled')).toBe(false))
 
     getCurrentPosition.mockImplementationOnce(
       (_: PositionCallback, refuse: PositionErrorCallback) =>

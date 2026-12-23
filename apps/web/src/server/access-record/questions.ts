@@ -146,6 +146,13 @@ const ROUTE_CALLS: Readonly<
   'GET /api/venues/[venueId]/night': (venue) => [
     { query: `?day=${today()}`, params: { venueId: venue.id } },
   ],
+  // Each screen's "has anything changed" is a question of its own: who opens one may not open another.
+  'GET /api/venues/[venueId]/changes': (venue) =>
+    [
+      ['Tonight', '?of=tonight'],
+      ['Reservations', `?of=reservations&day=${today()}`],
+      ['Alerts in Settings', '?of=alerts'],
+    ].map(([how, query]) => ({ how, query, params: { venueId: venue.id } })),
   'GET /api/venues/[venueId]/publisher': (venue) => [{ params: { venueId: venue.id } }],
   'GET /api/tables/[tableId]/qr': (venue) => [
     { query: '?format=svg', params: { tableId: venue.table } },

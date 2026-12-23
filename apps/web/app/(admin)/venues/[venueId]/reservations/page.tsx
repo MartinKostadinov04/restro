@@ -17,7 +17,7 @@ export default async function ReservationsPage({
   const context = await venuePageGuard((await params).venueId, 'reservations')
   const query = await searchParams
   keepScreenAddress(context, 'reservations', query)
-  const { organization, venue, user, sessionId } = context
+  const { organization, venue, user, sessionId, viewer } = context
   return (
     <VenueScreenFrame context={context} screen="reservations">
       <Suspense fallback={<ReservationsSkeleton />}>
@@ -27,6 +27,7 @@ export default async function ReservationsPage({
           userId={user.id}
           email={user.email}
           sessionId={sessionId}
+          viewer={viewer}
           view={typeof query.view === 'string' ? query.view : undefined}
           day={typeof query.day === 'string' ? query.day : undefined}
           guest={typeof query.guest === 'string' ? query.guest : undefined}

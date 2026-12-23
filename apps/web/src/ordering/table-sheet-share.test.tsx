@@ -50,6 +50,7 @@ const tile = (id: string, label: string, share?: TableTile['share']): TableTile 
 function open(share: TableTile['share'], openClose = true) {
   renderWithIntl(
     <TonightPanel
+      mark={null}
       view={
         {
           venueId: VENUE,

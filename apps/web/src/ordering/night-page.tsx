@@ -13,7 +13,7 @@ import { useTranslations } from 'next-intl'
 import { useCallback, useEffect, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
-import { useTimedRefresh } from '@/hooks/use-timed-refresh'
+import { changesUrl, useTimedRefresh } from '@/hooks/use-timed-refresh'
 import { WRAPS } from '@/lib/wrapping'
 import { sentOrdersAction } from '@/server/tonight/night-actions'
 import type { Frame, NightView, SentListView } from '@/server/tonight/night-view'
@@ -62,7 +62,7 @@ export function Section({
   )
 }
 
-function Content({ view, frame, slots }: { view: NightView; frame: Frame; slots: NightSlots }) {
+function Content({ view, frame, slots, mark }: NightPageProps) {
   const t = useTranslations('tonight')
   const router = useRouter()
   const money = useMoney()
@@ -79,7 +79,12 @@ function Content({ view, frame, slots }: { view: NightView; frame: Frame; slots:
     failed: boolean
   } | null>(null)
 
-  const { offline } = useTimedRefresh({ every: REFRESH_MS, enabled: view.today, visibleOnly: true })
+  const { offline } = useTimedRefresh({
+    every: REFRESH_MS,
+    enabled: view.today,
+    visibleOnly: true,
+    ask: { url: changesUrl(frame.venueId, 'tonight'), drawn: mark },
+  })
 
   const day = view.day
   const limit = all?.limit
@@ -362,8 +367,16 @@ function Content({ view, frame, slots }: { view: NightView; frame: Frame; slots:
   )
 }
 
+interface NightPageProps {
+  view: NightView
+  frame: Frame
+  slots: NightSlots
+  /** The mark made before `view` was read (#1203). */
+  mark: string | null
+}
+
 /** The end of one night for a venue. */
-export function NightPage(props: { view: NightView; frame: Frame; slots: NightSlots }) {
+export function NightPage(props: NightPageProps) {
   return (
     <RunProvider asks={props.frame.asks} source={props.frame.source}>
       <Content {...props} />
@@ -374,6 +387,6 @@ export function NightPage(props: { view: NightView; frame: Frame; slots: NightSl
 /** The page when it could not be read: the failure block; it asks again by itself. */
 export function NightFailed() {
   const t = useTranslations('tonight')
-  useTimedRefresh({ every: REFRESH_MS })
+  useTimedRefresh({ every: REFRESH_MS, quiet: true })
   return <FailedBlock text={t('nt_fail')} />
 }
