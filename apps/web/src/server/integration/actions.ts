@@ -17,6 +17,11 @@ import { z } from 'zod'
 import { revalidateAllVenueScreens, revalidateVenueScreens } from '@/server/revalidate-venue'
 
 import { getPool } from '../db'
+import {
+  DrawnOrganizationId,
+  OTHER_ORGANIZATION,
+  type OtherOrganization,
+} from '../drawn-organization'
 import { serverEnv } from '../env'
 import { signInTooOld } from '../fresh-sign-in'
 import { enqueueJob } from '../jobs'
@@ -51,8 +56,12 @@ const Credentials = {
   user: z.string().min(1).max(256),
   password: z.string().min(1).max(1024),
 }
-const Systems = z.strictObject({ systems: z.array(z.string().min(1).max(64)).max(32) })
+const Systems = z.strictObject({
+  organizationId: DrawnOrganizationId,
+  systems: z.array(z.string().min(1).max(64)).max(32),
+})
 const NewInstance = z.strictObject({
+  organizationId: DrawnOrganizationId,
   kind: z.string().min(1).max(64),
   name: z.string().max(200).optional(),
   ...Credentials,
@@ -84,13 +93,30 @@ function revalidateOrganisation(): void {
   revalidateAllVenueScreens()
 }
 
-/** Runs one organisation-wide action for the signed-in person's organisation. */
+type OrganisationRun = (
+  scope: IntegrationScope,
+  services: IntegrationServices,
+) => Promise<IntegrationActionResult>
+
+/**
+ * Runs one organisation-wide action for the signed-in person's organisation; one that names no
+ * instance also says which organisation it was drawn in.
+ */
 async function performOrganisation(
-  run: (scope: IntegrationScope, services: IntegrationServices) => Promise<IntegrationActionResult>,
-  { fresh = false }: { readonly fresh?: boolean } = {},
-): Promise<IntegrationActionResult> {
+  run: OrganisationRun,
+  options?: { readonly fresh?: boolean },
+): Promise<IntegrationActionResult>
+async function performOrganisation(
+  run: OrganisationRun,
+  options: { readonly fresh?: boolean; readonly drawnIn: string },
+): Promise<IntegrationActionResult | OtherOrganization>
+async function performOrganisation(
+  run: OrganisationRun,
+  { fresh = false, drawnIn }: { readonly fresh?: boolean; readonly drawnIn?: string } = {},
+): Promise<IntegrationActionResult | OtherOrganization> {
   try {
     const { organization, user, sessionId, signedInAt } = await requireTenant()
+    if (drawnIn !== undefined && drawnIn !== organization.id) return OTHER_ORGANIZATION
     // A shared tablet works Tonight; a POS needs the person's own sign-in (RR-84).
     if (await onSharedDevice({ tenantId: organization.id, sessionId })) return NOT_ALLOWED
     // The systems list and an instance's credentials ask for the password after 15 min (D122 §7).
@@ -147,17 +173,26 @@ async function performVenue(
 // --- Settings -> Integrations (the organisation) ---------------------------------------------
 
 /** Saves the systems the organisation uses; one with instances cannot be left out. */
-export async function saveSystemsAction(input: unknown): Promise<IntegrationActionResult> {
+export async function saveSystemsAction(
+  input: unknown,
+): Promise<IntegrationActionResult | OtherOrganization> {
   const parsed = Systems.safeParse(input)
   if (!parsed.success) return INVALID
-  return performOrganisation((scope) => saveSystems(scope, parsed.data.systems), FRESH)
+  const { organizationId: drawnIn, systems } = parsed.data
+  return performOrganisation((scope) => saveSystems(scope, systems), { ...FRESH, drawnIn })
 }
 
 /** "Add {source}": a new instance with its sealed credentials; queues the connection check. */
-export async function addInstanceAction(input: unknown): Promise<IntegrationActionResult> {
+export async function addInstanceAction(
+  input: unknown,
+): Promise<IntegrationActionResult | OtherOrganization> {
   const parsed = NewInstance.safeParse(input)
   if (!parsed.success) return INVALID
-  return performOrganisation((scope, deps) => addInstance(scope, deps, parsed.data), FRESH)
+  const { organizationId: drawnIn, ...instance } = parsed.data
+  return performOrganisation((scope, deps) => addInstance(scope, deps, instance), {
+    ...FRESH,
+    drawnIn,
+  })
 }
 
 /** Seals and stores the address and API user of an instance, and queues the connection check. */

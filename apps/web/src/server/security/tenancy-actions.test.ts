@@ -6,11 +6,16 @@
 import { appendFileSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 
+import { DEFAULT_DESIGN, styleValuesOf } from '@restro/core'
 import type { DbPool } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as composer from '@/composer/actions'
+import * as design from '@/server/design/actions'
+import * as integration from '@/server/integration/actions'
+import * as organization from '@/server/organization-actions'
+import * as venues from '@/server/venues-actions'
 
 import { getPool } from '../db'
 import { hasDatabase, openOwnerPool, useTestServerEnvironment } from '../test-database'
@@ -152,6 +157,67 @@ describe.skipIf(!hasDatabase)('organisation B against organisation A (as restro_
         }
       })
     }
+  })
+
+  // A page left open in one organisation while the session moved to another (#1226): the five
+  // actions that name no venue save nothing into the one the session is in.
+  describe('a page drawn in another organisation than the session is in', () => {
+    const values = styleValuesOf(DEFAULT_DESIGN.values)
+    const stale: readonly [string, (organizationId: string) => Promise<unknown>][] = [
+      [
+        'saveStyleAction',
+        (organizationId) =>
+          design.saveStyleAction({
+            organizationId,
+            styleId: null,
+            name: 'x',
+            style: 'basic',
+            values,
+          }),
+      ],
+      [
+        'saveSystemsAction',
+        (organizationId) => integration.saveSystemsAction({ organizationId, systems: [] }),
+      ],
+      [
+        'addInstanceAction',
+        (organizationId) =>
+          integration.addInstanceAction({
+            organizationId,
+            kind: 'sim',
+            host: 'attack.test',
+            user: 'u',
+            password: 'p',
+          }),
+      ],
+      [
+        'updateOrganizationAction',
+        (organizationId) =>
+          organization.updateOrganizationAction({ organizationId, name: 'attack' }),
+      ],
+      [
+        'createVenueAction',
+        (organizationId) =>
+          venues.createVenueAction({
+            organizationId,
+            source: { kind: 'hand' },
+            name: 'attack',
+            slug: 'attack-stale',
+            languages: { main: 'bg_BG', enabled: ['bg_BG'] },
+          }),
+      ],
+    ]
+    it.each(stale)('%s: nothing saved in either', async (action, call) => {
+      const before = await fingerprint(owner, attacker.tenantId)
+      const result = await attack({ action, call: (v) => call(v.tenantId) })
+      expect(result.answer).toEqual({ ok: false, error: 'other_organization' })
+      expect(result.changed, "the page's organisation moved").toEqual([])
+      expect(
+        changedTables(before, await fingerprint(owner, attacker.tenantId)),
+        "the session's organisation moved",
+      ).toEqual([])
+      expect([...seen.jobs, ...result.fetches]).toEqual([])
+    })
   })
 
   describe("the attacker's own venue, the victim's child ids", () => {

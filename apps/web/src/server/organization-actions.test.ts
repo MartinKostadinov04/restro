@@ -32,6 +32,7 @@ const asked = vi.hoisted(() => ({
   role: 'owner',
   headers: new Headers(),
   signedInAt: undefined as Date | undefined,
+  restroTeam: false,
 }))
 const revalidated = vi.hoisted(() => [] as { path: string; type: string | undefined }[])
 const queue = vi.hoisted(() => ({
@@ -47,6 +48,7 @@ vi.mock('@/server/session', () => ({
     user: { id: 'us_s3tester', name: 'Tester', email: 'tester@example.test' },
     organizations: [],
     organization: { id: asked.tenantId, name: 'S3 club', slug: 's3-club', role: asked.role },
+    restroTeam: asked.restroTeam,
   }),
 }))
 vi.mock('next/cache', () => ({
@@ -67,6 +69,10 @@ vi.mock('./auth', async (importOriginal) => {
   let instance: ReturnType<typeof original.createAuth> | undefined
   return { ...original, getAuth: () => (instance ??= original.createAuth({ scripts: true })) }
 })
+
+/** Saves as the General page does, from a page drawn in the organisation of the session. */
+const save = (input: { name?: string; slug?: string }) =>
+  updateOrganizationAction({ organizationId: asked.tenantId, ...input })
 
 const PASSWORD = 'a-test-password-1'
 /** Who the session says is asking. */
@@ -205,7 +211,7 @@ describe.skipIf(!hasDatabase)('updateOrganizationAction (as the restro_app role)
   })
 
   it('renames the organisation: Better Auth and the tenant row follow, no files are queued', async () => {
-    const result = await updateOrganizationAction({ name: '  Night Group  ' })
+    const result = await save({ name: '  Night Group  ' })
     expect(result).toEqual({ ok: true, name: 'Night Group', slug: slugA, filesQueued: true })
     expect(await row(orgA)).toEqual({
       name: 'Night Group',
@@ -238,24 +244,42 @@ describe.skipIf(!hasDatabase)('updateOrganizationAction (as the restro_app role)
     await owner.query("insert into restro.operators (user_id, granted_by) values ($1, 'test')", [
       TESTER,
     ])
+    // No membership and no cookie of a member: what is saved is saved on the team's right alone.
+    asked.restroTeam = true
+    asked.headers = new Headers()
     try {
-      expect(await updateOrganizationAction({ name: 'Night Group' })).toMatchObject({ ok: true })
+      expect(await save({ slug: slugB }), 'an address name another organisation has').toEqual({
+        ok: false,
+        error: 'taken',
+      })
+      expect(await save({ name: 'Night Group' })).toMatchObject({ ok: true })
       expect(await lines()).toEqual([])
       // Both at once is one save: one line in each venue's Log.
-      expect(
-        await updateOrganizationAction({ name: 'By the team', slug: `s3-team-${suffix}` }),
-      ).toMatchObject({ ok: true })
+      expect(await save({ name: 'By the team', slug: `s3-team-${suffix}` })).toMatchObject({
+        ok: true,
+      })
       const both = [liveVenueId, bareVenueId].map(
         (id) => `${id} restro.changed organization operator:${TESTER}`,
       )
       expect(await lines()).toEqual(both.sort())
+      expect(await row(orgA)).toMatchObject({
+        name: 'By the team',
+        slug: `s3-team-${suffix}`,
+        tenant_name: 'By the team',
+      })
+      const members = await owner.query('select 1 from restro.auth_member where user_id = $1', [
+        TESTER,
+      ])
+      expect(members.rowCount, 'the team became a member').toBe(0)
     } finally {
+      asked.restroTeam = false
+      asOwner()
       await owner.query('delete from restro.operators where user_id = $1', [TESTER])
       await owner.query('delete from restro.auth_user where id = $1', [TESTER])
       await owner.query('delete from restro.log_entries where tenant_id = $1', [orgA])
     }
     // Back as the tests below expect it, with no memory of the name in between.
-    expect(await updateOrganizationAction({ name: 'Night Group', slug: slugA })).toMatchObject({
+    expect(await save({ name: 'Night Group', slug: slugA })).toMatchObject({
       ok: true,
     })
     await owner.query('delete from restro.organization_slug_history where organization_id = $1', [
@@ -265,9 +289,18 @@ describe.skipIf(!hasDatabase)('updateOrganizationAction (as the restro_app role)
     revalidated.length = 0
   })
 
+  it('saves nothing from a page drawn in another organisation than the session is in', async () => {
+    const before = [await row(orgA), await row(orgB)]
+    expect(await updateOrganizationAction({ organizationId: orgB, name: 'Stale page' })).toEqual({
+      ok: false,
+      error: 'other_organization',
+    })
+    expect([await row(orgA), await row(orgB)]).toEqual(before)
+  })
+
   it('changes the address name: remembers the old one and queues the guest files of every live venue', async () => {
     const fresh = `s3-night-${suffix}`
-    const result = await updateOrganizationAction({ slug: fresh })
+    const result = await save({ slug: fresh })
     expect(result).toEqual({ ok: true, name: 'Night Group', slug: fresh, filesQueued: true })
     expect((await row(orgA))?.slug).toBe(fresh)
     expect(await history(orgA)).toEqual([slugA])
@@ -298,7 +331,7 @@ describe.skipIf(!hasDatabase)('updateOrganizationAction (as the restro_app role)
   })
 
   it('takes an earlier address name of its own back, and remembers the one it leaves', async () => {
-    const result = await updateOrganizationAction({ slug: slugA })
+    const result = await save({ slug: slugA })
     expect(result).toMatchObject({ ok: true, slug: slugA, filesQueued: true })
     expect((await row(orgA))?.slug).toBe(slugA)
     // Both names are remembered now; the current one is never listed as an earlier one.
@@ -307,7 +340,7 @@ describe.skipIf(!hasDatabase)('updateOrganizationAction (as the restro_app role)
   })
 
   it('changes both at once', async () => {
-    const result = await updateOrganizationAction({
+    const result = await save({
       name: 'Both Group',
       slug: `s3-both-${suffix}`,
     })
@@ -327,7 +360,7 @@ describe.skipIf(!hasDatabase)('updateOrganizationAction (as the restro_app role)
 
   it('saves nothing, and queues nothing, when the values are the ones it has', async () => {
     const before = await row(orgA)
-    const result = await updateOrganizationAction({ name: before?.name, slug: before?.slug })
+    const result = await save({ name: before?.name, slug: before?.slug })
     expect(result).toEqual({
       ok: true,
       name: before?.name,
@@ -341,14 +374,14 @@ describe.skipIf(!hasDatabase)('updateOrganizationAction (as the restro_app role)
   it('repairs a tenant row whose copy of the name fell behind', async () => {
     const current = await row(orgA)
     await owner.query("update restro.tenants set name = 'Stale copy' where id = $1", [orgA])
-    expect(await updateOrganizationAction({ name: current?.name })).toMatchObject({ ok: true })
+    expect(await save({ name: current?.name })).toMatchObject({ ok: true })
     expect((await row(orgA))?.tenant_name).toBe(current?.name)
   })
 
   describe('an address name another organisation has', () => {
     it('is refused when it is that organisation’s current name', async () => {
       const before = await row(orgA)
-      expect(await updateOrganizationAction({ slug: slugB })).toEqual({
+      expect(await save({ slug: slugB })).toEqual({
         ok: false,
         error: 'taken',
       })
@@ -363,13 +396,13 @@ describe.skipIf(!hasDatabase)('updateOrganizationAction (as the restro_app role)
         await recordOrganizationSlug(getPool(), { organizationId: orgB, previousSlug: earlier }),
       ).toEqual({ ok: true, recorded: true })
       const before = await row(orgA)
-      expect(await updateOrganizationAction({ slug: earlier })).toEqual({
+      expect(await save({ slug: earlier })).toEqual({
         ok: false,
         error: 'taken',
       })
       expect(await row(orgA)).toEqual(before)
       // The name sent with it is not saved either: the refusal changes nothing.
-      expect(await updateOrganizationAction({ name: 'Never saved', slug: earlier })).toEqual({
+      expect(await save({ name: 'Never saved', slug: earlier })).toEqual({
         ok: false,
         error: 'taken',
       })
@@ -394,10 +427,10 @@ describe.skipIf(!hasDatabase)('updateOrganizationAction (as the restro_app role)
       { name: 'Fine', extra: true },
     ]
     for (const input of bad) {
-      expect(
-        await updateOrganizationAction(input as { name?: string; slug?: string }),
-        JSON.stringify(input),
-      ).toEqual({ ok: false, error: 'invalid' })
+      expect(await save(input as { name?: string; slug?: string }), JSON.stringify(input)).toEqual({
+        ok: false,
+        error: 'invalid',
+      })
     }
     expect(await row(orgA)).toEqual(before)
     expect(queue.jobs).toEqual([])
@@ -407,10 +440,10 @@ describe.skipIf(!hasDatabase)('updateOrganizationAction (as the restro_app role)
     const before = await row(orgA)
     for (const role of ['admin', 'member', 'member,admin', '']) {
       asked.role = role
-      expect(
-        await updateOrganizationAction({ name: 'Mine now', slug: `s3-mine-${suffix}` }),
-        role,
-      ).toEqual({ ok: false, error: 'not_allowed' })
+      expect(await save({ name: 'Mine now', slug: `s3-mine-${suffix}` }), role).toEqual({
+        ok: false,
+        error: 'not_allowed',
+      })
     }
     expect(await row(orgA)).toEqual(before)
     expect(await history(orgA)).not.toContain(before?.slug)
@@ -421,9 +454,10 @@ describe.skipIf(!hasDatabase)('updateOrganizationAction (as the restro_app role)
     const before = await row(orgA)
     asked.signedInAt = new Date(Date.now() - 16 * 60_000)
     try {
-      expect(
-        await updateOrganizationAction({ name: 'Too late', slug: `s3-late-${suffix}` }),
-      ).toEqual({ ok: false, error: 'sign_in_again' })
+      expect(await save({ name: 'Too late', slug: `s3-late-${suffix}` })).toEqual({
+        ok: false,
+        error: 'sign_in_again',
+      })
     } finally {
       asked.signedInAt = undefined
     }
@@ -433,7 +467,7 @@ describe.skipIf(!hasDatabase)('updateOrganizationAction (as the restro_app role)
 
   it('leaves the other organisation alone', async () => {
     const other = await row(orgB)
-    await updateOrganizationAction({ name: 'Only A changes', slug: `s3-only-a-${suffix}` })
+    await save({ name: 'Only A changes', slug: `s3-only-a-${suffix}` })
     expect(await row(orgB)).toEqual(other)
     expect(await history(orgB)).toContain(`s3-b-before-${suffix}`)
   })
@@ -441,7 +475,7 @@ describe.skipIf(!hasDatabase)('updateOrganizationAction (as the restro_app role)
   it('is refused by Better Auth too, when the person is only a member there', async () => {
     const before = await row(orgA)
     asked.headers = new Headers({ cookie: memberCookie })
-    expect(await updateOrganizationAction({ name: 'Sneaky' })).toEqual({
+    expect(await save({ name: 'Sneaky' })).toEqual({
       ok: false,
       error: 'failed',
     })
@@ -452,7 +486,7 @@ describe.skipIf(!hasDatabase)('updateOrganizationAction (as the restro_app role)
   it('says the files are late when the queue is down, though the change is saved', async () => {
     queue.failing = true
     const fresh = `s3-late-${suffix}`
-    const result = await updateOrganizationAction({ slug: fresh })
+    const result = await save({ slug: fresh })
     expect(result).toEqual({
       ok: true,
       name: (await row(orgA))?.name,
@@ -473,9 +507,10 @@ describe.skipIf(!hasDatabase)('updateOrganizationAction (as the restro_app role)
       [before?.slug, orgB],
     )
     try {
-      expect(
-        await updateOrganizationAction({ name: 'Never kept', slug: `s3-no-way-${suffix}` }),
-      ).toEqual({ ok: false, error: 'failed' })
+      expect(await save({ name: 'Never kept', slug: `s3-no-way-${suffix}` })).toEqual({
+        ok: false,
+        error: 'failed',
+      })
       expect(await row(orgA)).toEqual(before)
       expect(queue.jobs).toEqual([])
       expect(logged).toEqual(['organization_update_failed'])

@@ -20,8 +20,11 @@ export interface RevealActor {
   readonly sessionId: string
   /** When they last entered their password (their session's start): PINs need it fresh. */
   readonly signedInAt?: Date
-  /** True when they ask as Restro's team (`isRestroTeam`), not as the venue's own staff. */
-  readonly operator?: boolean
+  /**
+   * True when they ask as Restro's team (`isRestroTeam`), not as the venue's own staff. Always
+   * said: the worker decides and writes the Log by it.
+   */
+  readonly operator: boolean
 }
 
 /** Who asks and where. */
@@ -144,7 +147,7 @@ async function revealBatch(
         tenantId: target.tenantId,
         venueId: target.venueId,
         [kind.field]: ids,
-        actor: actorOfSignIn(actor, actor.operator === true),
+        actor: actorOfSignIn(actor, actor.operator),
         ...(actor.signedInAt === undefined ? {} : { signedInAt: actor.signedInAt.toISOString() }),
       }),
       cache: 'no-store',

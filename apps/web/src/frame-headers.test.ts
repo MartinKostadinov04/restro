@@ -28,6 +28,7 @@ describe("the admin's framing headers", () => {
     '/venues/vn_abc/design/frame',
     '/settings/general',
     '/no-organization',
+    '/organizations',
     '/menus',
     '/team',
     '/cdnx',

@@ -159,6 +159,16 @@ async function sharedDeviceVenueOf(
   return device?.venueId ?? null
 }
 
+/** Whether a sign-in acts as Restro's team in the tenant: a live grant, and no live shared device. */
+export async function operatorMayAct(
+  tx: ReadOnly,
+  tenantId: string,
+  signIn: { readonly userId: string; readonly sessionId: string },
+): Promise<boolean> {
+  if (!(await holdsOperatorGrant(tx, signIn.userId))) return false
+  return (await sharedDeviceVenueOf(tx, tenantId, signIn.sessionId)) === null
+}
+
 /** The permissions of a staff member's live assignment at the venue; none without one. */
 async function assignedPermissions(
   tx: ReadOnly,
@@ -203,13 +213,10 @@ export async function resolveGrants(
     case 'system':
     case 'integration':
       return NONE
-    case 'operator': {
-      if (!(await holdsOperatorGrant(tx, actor.userId))) return { ok: false, code: 'actor_unknown' }
-      if ((await sharedDeviceVenueOf(tx, tenantId, actor.sessionId)) !== null) {
-        return { ok: false, code: 'actor_unknown' }
-      }
-      return { ok: true, permissions: new Set(OPERATOR_PERMISSIONS) }
-    }
+    case 'operator':
+      return (await operatorMayAct(tx, tenantId, actor))
+        ? { ok: true, permissions: new Set(OPERATOR_PERMISSIONS) }
+        : { ok: false, code: 'actor_unknown' }
     case 'staff': {
       // A PIN is entered only on a shared device of this venue.
       if ((await sharedDeviceVenueOf(tx, tenantId, actor.sessionId)) !== venueId) {

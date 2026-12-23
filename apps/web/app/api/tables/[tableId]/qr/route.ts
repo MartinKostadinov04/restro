@@ -26,7 +26,11 @@ export async function GET(
   if (await onSharedDevice({ tenantId, sessionId: access.sessionId })) {
     return new Response('Not found', { status: 404 })
   }
-  const actor = { userId: access.user.id, sessionId: access.sessionId }
+  const actor = {
+    userId: access.user.id,
+    sessionId: access.sessionId,
+    operator: access.restroTeam,
+  }
   const { tableId } = await params
   const format = parseFormat(new URL(request.url).searchParams.get('format'))
   const file = await buildQrDownload(

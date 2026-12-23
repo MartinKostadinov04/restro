@@ -10,7 +10,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { updateOrganizationAction } from '@/server/organization-actions'
-import { renderWithIntl } from '@/test-utils'
+import { DRAWN_IN, renderWithIntl } from '@/test-utils'
 
 import { OrganizationGeneral } from './organization-general'
 
@@ -159,7 +159,10 @@ describe('Settings › General for an owner', () => {
     await rename(user, '  Day Group  ')
 
     await waitFor(() => expect(toasts.success).toHaveBeenCalledWith('Name saved.'))
-    expect(updateOrganizationAction).toHaveBeenCalledWith({ name: 'Day Group' })
+    expect(updateOrganizationAction).toHaveBeenCalledWith({
+      organizationId: DRAWN_IN,
+      name: 'Day Group',
+    })
     await waitFor(() => expect(nameText()).toBe('Day Group'))
     // The address name was not touched.
     expect(slugInput().value).toBe('night-group')
@@ -178,7 +181,10 @@ describe('Settings › General for an owner', () => {
     await user.click(slugSave())
 
     await waitFor(() => expect(toasts.success).toHaveBeenCalledTimes(1))
-    expect(updateOrganizationAction).toHaveBeenCalledWith({ slug: 'day-group' })
+    expect(updateOrganizationAction).toHaveBeenCalledWith({
+      organizationId: DRAWN_IN,
+      slug: 'day-group',
+    })
     expect(String(toasts.success.mock.calls[0]?.[0])).toContain(
       'Guests who open the old address are taken to the new one',
     )

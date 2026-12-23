@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { SystemOption } from '@/server/integration/view'
-import { renderWithIntl } from '@/test-utils'
+import { DRAWN_IN, renderWithIntl } from '@/test-utils'
 
 import { SystemsPicker } from './systems-picker'
 
@@ -72,7 +72,10 @@ describe('the systems picker', () => {
     expect(save.disabled).toBe(false)
     await user.click(save)
     // The systems in the picker's order, whatever the order of the clicks.
-    expect(actions.saveSystemsAction).toHaveBeenCalledWith({ systems: ['barsy', 'other_pos'] })
+    expect(actions.saveSystemsAction).toHaveBeenCalledWith({
+      organizationId: DRAWN_IN,
+      systems: ['barsy', 'other_pos'],
+    })
     await waitFor(() => expect(toasts.success).toHaveBeenCalledWith('Systems saved.'))
   })
 
@@ -132,7 +135,10 @@ describe('the systems picker', () => {
       'Other POS still has connections. Remove them before you unselect it.',
     )
     await user.click(screen.getByRole('button', { name: 'Save systems' }))
-    expect(actions.saveSystemsAction).toHaveBeenCalledWith({ systems: ['barsy'] })
+    expect(actions.saveSystemsAction).toHaveBeenCalledWith({
+      organizationId: DRAWN_IN,
+      systems: ['barsy'],
+    })
     await waitFor(() =>
       expect(toasts.error).toHaveBeenCalledWith(
         'Other POS still has connections. Remove them before you unselect it.',
@@ -149,7 +155,10 @@ describe('the systems picker', () => {
     await user.click(screen.getByRole('checkbox', { name: /barsy/ }))
     expect(screen.queryByTestId('systems-blocking')).toBeNull()
     await user.click(screen.getByRole('button', { name: 'Save systems' }))
-    expect(actions.saveSystemsAction).toHaveBeenCalledWith({ systems: [] })
+    expect(actions.saveSystemsAction).toHaveBeenCalledWith({
+      organizationId: DRAWN_IN,
+      systems: [],
+    })
   })
 
   it('shows another refusal from the server', async () => {

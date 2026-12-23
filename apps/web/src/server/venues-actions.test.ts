@@ -53,6 +53,7 @@ vi.mock('./jobs', () => ({
 
 /** A hand-made venue's request (D85: name, address name and languages come from the form). */
 const valid = (overrides: Record<string, unknown> = {}) => ({
+  organizationId: asked.tenantId,
   source: { kind: 'hand' },
   name: 'Демо Клуб',
   slug: testSlug('demo-klub'),
@@ -262,6 +263,7 @@ describe.skipIf(!hasDatabase)('createVenueAction from a POS venue (as the restro
     return bid
   }
   const instanceSource = (integrationId: string, tillBid: number) => ({
+    organizationId: asked.tenantId,
     source: { kind: 'instance', integrationId, bid: tillBid },
   })
   const venueRow = async (venueId: string) =>
@@ -489,7 +491,7 @@ describe.skipIf(!hasDatabase)('createVenueAction from a POS venue (as the restro
   })
 
   it('refuses malformed sources as invalid', async () => {
-    const bad: unknown[] = [
+    const bad: { source: unknown }[] = [
       { source: { kind: 'instance' } },
       { source: { kind: 'instance', integrationId: english } },
       { source: { kind: 'instance', integrationId: english, bid: -1 } },
@@ -499,7 +501,8 @@ describe.skipIf(!hasDatabase)('createVenueAction from a POS venue (as the restro
       { source: { kind: 'instance', integrationId: newId('vn'), bid: 5 } },
       { source: { kind: 'instance', integrationId: english, bid: 5, host: 'evil.test' } },
     ]
-    for (const request of bad) {
+    for (const source of bad) {
+      const request = { organizationId: tenant, ...source }
       expect(await createVenueAction(request), JSON.stringify(request)).toEqual({
         ok: false,
         error: 'invalid',

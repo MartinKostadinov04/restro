@@ -4,7 +4,7 @@
 //
 // What is deliberately switched off or narrowed:
 // - Sign-up (the admin is invite-only; the first owner comes from `pnpm db:seed:dev` or, later,
-//   an operator) and every endpoint that would create, rename, delete or invite over HTTP.
+//   an operator) and every endpoint the browser does not use over HTTP.
 // - Rate limits by an address a client chooses: Better Auth reads only the address the app's own
 //   limiters read (`auth-client-address.ts`, #867).
 // - Organisation creation by users: `allowUserToCreateOrganization: false` refuses it for anyone
@@ -13,7 +13,7 @@
 //   packages/db/src/table-access.ts).
 import { provisionTenant } from '@restro/core/apply'
 import { FRESH_SIGN_IN_MINUTES } from '@restro/core/service'
-import { betterAuth } from 'better-auth'
+import { type BetterAuthPlugin, betterAuth } from 'better-auth'
 import { drizzleAdapter } from 'better-auth/adapters/drizzle'
 import { nextCookies } from 'better-auth/next-js'
 import { organization } from 'better-auth/plugins'
@@ -27,7 +27,11 @@ import { authModelId } from './ids'
 import { logError } from './log'
 import { firstOrganizationOf } from './staff/leaving'
 
-/** Paths of Better Auth's HTTP API that the admin does not offer (server code is unaffected). */
+/**
+ * Paths of Better Auth's HTTP API that the admin does not offer (server code is unaffected). The
+ * browser uses only sign-in, sign-out, its session and tablet pairing; everything else is closed,
+ * here or in `CLOSED_HTTP_PREFIXES`. A test holds both lists against the library's own endpoints.
+ */
 const DISABLED_HTTP_PATHS = [
   '/sign-up/email',
   '/sign-in/social',
@@ -38,6 +42,24 @@ const DISABLED_HTTP_PATHS = [
   '/change-email',
   // A rename would change the name on past Log entries (names are read at display time, D122 §7).
   '/update-user',
+  // Restro's code writes what it needs of a session itself; the browser changes nothing in one.
+  '/update-session',
+  '/list-sessions',
+  '/revoke-session',
+  '/revoke-sessions',
+  '/revoke-other-sessions',
+  '/list-accounts',
+  '/account-info',
+  '/get-access-token',
+  '/refresh-token',
+  '/change-password',
+  '/verify-password',
+  '/request-password-reset',
+  '/reset-password',
+  '/send-verification-email',
+  '/verify-email',
+  '/ok',
+  '/error',
   '/organization/create',
   '/organization/update',
   '/organization/delete',
@@ -53,8 +75,7 @@ const DISABLED_HTTP_PATHS = [
   // (step 0's S1): over HTTP a tablet could leave its device row behind and become a full sign-in.
   '/organization/set-active',
   // Nor any that reads (#1252): the browser calls none, and Better Auth asks only whether the
-  // membership row is there, which it still is for somebody who left. A test holds this list
-  // against the library's own endpoints.
+  // membership row is there, which it still is for somebody who left.
   '/organization/get-organization',
   '/organization/get-full-organization',
   '/organization/list',
@@ -68,9 +89,27 @@ const DISABLED_HTTP_PATHS = [
 ]
 
 /**
+ * The closed paths that end in a parameter (`/callback/:id`, `/reset-password/:token`), by how they
+ * begin: `disabledPaths` compares whole paths, so one with a parameter listed there closes nothing.
+ */
+const CLOSED_HTTP_PREFIXES = ['/callback/', '/reset-password/']
+
+/** Answers those as Better Auth answers a disabled path. */
+const closedPrefixes = {
+  id: 'closed-prefixes',
+  onRequest: async (request, ctx) => {
+    const base = new URL(ctx.baseURL).pathname.replace(/\/+$/, '')
+    const { pathname } = new URL(request.url)
+    return CLOSED_HTTP_PREFIXES.some((prefix) => pathname.startsWith(`${base}${prefix}`))
+      ? { response: new Response('Not Found', { status: 404 }) }
+      : undefined
+  },
+} satisfies BetterAuthPlugin
+
+/**
  * A person's own session (D122 §7; #72): signed in for up to 30 days from the password, never
- * stretched by use; "fresh" for 15 minutes, after which Better Auth's sensitive endpoints and
- * Restro's settings changes (`freshSignIn` commands) ask for the password again.
+ * stretched by use; "fresh" for 15 minutes, after which Restro's settings changes
+ * (`freshSignIn` commands) ask for the password again.
  */
 export const SESSION_OPTIONS = {
   expiresIn: 30 * 24 * 60 * 60,
@@ -102,7 +141,7 @@ export function createAuth({ scripts = false }: { scripts?: boolean } = {}) {
       session: {
         create: {
           // A new session starts in the person's first organisation (the one they joined first),
-          // of those they have not left (#1252).
+          // of those they have not left (#1252); a sign-in of Restro's team starts in none (D211).
           before: async (session) => ({
             data: { ...session, activeOrganizationId: await firstOrganizationOf(session.userId) },
           }),
@@ -131,6 +170,7 @@ export function createAuth({ scripts = false }: { scripts?: boolean } = {}) {
       }),
       // A bar tablet pairs with the owner's one-time code (D153, #311): `/device/pair`.
       devicePairing(),
+      closedPrefixes,
       // Must be last: lets server actions that call `auth.api` set cookies.
       ...(scripts ? [] : [nextCookies()]),
     ],

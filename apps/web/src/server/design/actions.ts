@@ -19,6 +19,11 @@ import { revalidateVenueScreens } from '@/server/revalidate-venue'
 
 import { getAssetStore } from '../assets'
 import { getPool } from '../db'
+import {
+  DrawnOrganizationId,
+  OTHER_ORGANIZATION,
+  type OtherOrganization,
+} from '../drawn-organization'
 import { logError } from '../log'
 import { personRecord } from '../restro-record'
 import { canManageIntegration } from '../roles'
@@ -74,6 +79,7 @@ export async function saveDesignAction(input: unknown): Promise<DesignSaveResult
  * a role that may change the design, and their own device, never a shared tablet.
  */
 const StyleInput = z.strictObject({
+  organizationId: DrawnOrganizationId,
   /** Null saves a new Style; an id replaces the name and values of that one. */
   styleId: idSchema('ds').nullable(),
   name: SavedStyleNameSchema,
@@ -88,11 +94,15 @@ const StyleStatusInput = z.strictObject({
 })
 
 /** Saves a Style of the organisation: "Save this look as a style", or "Update with this design". */
-export async function saveStyleAction(input: unknown): Promise<StyleSaveResult> {
+export async function saveStyleAction(
+  input: unknown,
+): Promise<StyleSaveResult | OtherOrganization> {
   const parsed = StyleInput.safeParse(input)
   if (!parsed.success) return { ok: false, error: 'invalid' }
-  return runStyleWrite((tenantId, actor) =>
-    saveStyle(getPool(), tenantId, { ...parsed.data, actor }),
+  const { organizationId, ...style } = parsed.data
+  return runStyleWrite(
+    (tenantId, actor) => saveStyle(getPool(), tenantId, { ...style, actor }),
+    organizationId,
   )
 }
 
@@ -105,16 +115,26 @@ export async function setStyleStatusAction(input: unknown): Promise<StyleSaveRes
   )
 }
 
+type StyleWrite = (tenantId: string, actor: PersonActor) => Promise<StyleSaveResult>
+
 /**
- * The checks both Style writes share. Nothing is revalidated: the list is read by the Design page
+ * The checks both Style writes share; a new or updated Style also says which organisation it was
+ * drawn in. Nothing is revalidated: the list is read by the Design page
  * itself, which refreshes after a write, and the Styles of the organisation's other venues are only
  * read when one of their pages is opened.
  */
+async function runStyleWrite(write: StyleWrite): Promise<StyleSaveResult>
 async function runStyleWrite(
-  write: (tenantId: string, actor: PersonActor) => Promise<StyleSaveResult>,
-): Promise<StyleSaveResult> {
+  write: StyleWrite,
+  drawnIn: string,
+): Promise<StyleSaveResult | OtherOrganization>
+async function runStyleWrite(
+  write: StyleWrite,
+  drawnIn?: string,
+): Promise<StyleSaveResult | OtherOrganization> {
   try {
     const { organization, sessionId, user } = await requireTenant()
+    if (drawnIn !== undefined && drawnIn !== organization.id) return OTHER_ORGANIZATION
     if (!canManageIntegration(organization.role)) return { ok: false, error: 'forbidden' }
     if (await onSharedDevice({ tenantId: organization.id, sessionId })) {
       return { ok: false, error: 'forbidden' }

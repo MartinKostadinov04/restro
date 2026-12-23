@@ -151,6 +151,7 @@ describe.skipIf(!hasDatabase)('organisation = tenant (Better Auth over the app r
     '/api/auth/organization/set-active',
     '/api/auth/delete-user',
     '/api/auth/update-user',
+    '/api/auth/update-session',
   ])('does not answer %s over HTTP', async (path) => {
     const response = await auth.handler(
       new Request(`http://localhost:3000${path}`, {
@@ -166,29 +167,45 @@ describe.skipIf(!hasDatabase)('organisation = tenant (Better Auth over the app r
     expect(response.status).toBe(404)
   })
 
-  it('answers none of the organisation endpoints over HTTP, whichever the library has', async () => {
-    const plugin = auth.options.plugins.find((candidate) => candidate.id === 'organization')
-    const endpoints = Object.values(
-      (plugin as { endpoints?: Record<string, { path?: string; options?: { method?: unknown } }> })
-        .endpoints ?? {},
-    ).flatMap(({ path, options }) =>
-      // An endpoint with no path is server code only.
-      path === undefined
-        ? []
-        : [options?.method ?? 'GET'].flat().map((method) => ({ path, method })),
+  it('answers only the addresses the browser uses over HTTP, whichever the library has', async () => {
+    // The whole list of open ones, each with its caller.
+    const open = [
+      'POST /sign-in/email', // the sign-in form
+      'POST /sign-out', // the sign-out button
+      'GET /get-session', // scripts and tests that sign in over HTTP
+      'POST /get-session', // the same address; the library itself refuses this method
+      'POST /device/pair', // the tablet's pairing page
+    ]
+    type Endpoint = {
+      path?: string
+      options?: { method?: string | string[]; metadata?: { SERVER_ONLY?: boolean } }
+    }
+    const endpoints = Object.values(auth.api as unknown as Record<string, Endpoint>).flatMap(
+      ({ path, options }) =>
+        // One with no path, or marked so, is server code only: the library gives it no address.
+        path === undefined || options?.metadata?.SERVER_ONLY === true
+          ? []
+          : [options?.method ?? 'GET'].flat().map((method) => ({ path, method })),
     )
     // Read from the library, so one that an upgrade adds fails here until auth.ts closes it.
-    expect(endpoints.length).toBeGreaterThan(20)
+    expect(endpoints.length).toBeGreaterThan(50)
+    const answered: string[] = []
     for (const { path, method } of endpoints) {
       const response = await auth.handler(
-        new Request(`http://localhost:3000/api/auth${path}`, {
-          method: String(method),
+        // A parameter is filled in: `/callback/:id` is asked for as `/callback/x`.
+        new Request(`http://localhost:3000/api/auth${path.replace(/:\w+/g, 'x')}`, {
+          method,
           headers: { 'content-type': 'application/json', origin: 'http://localhost:3000' },
           ...(method === 'GET' ? {} : { body: '{}' }),
         }),
       )
-      expect(response.status, `${method} ${path}`).toBe(404)
+      // A closed address says "Not Found"; one the library doesn't know is a 404 with no body, so
+      // a request this test got wrong fails.
+      if (response.status === 404 && (await response.text()) === 'Not Found') continue
+      expect(response.status, `${method} ${path}`).not.toBe(404)
+      answered.push(`${method} ${path}`)
     }
+    expect(answered.toSorted()).toEqual(open.toSorted())
   })
 
   it('leaves no new user behind after a refused sign-up', async () => {

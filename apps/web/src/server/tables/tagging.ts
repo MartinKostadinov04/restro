@@ -3,7 +3,7 @@
 // the worker's `publish-table-tokens` job for the codes that came or went. The server actions
 // (tag-actions.ts) say who is asking; the tests call these with a pool.
 import { JOB_NAMES, MAX_RETIRED_TOKENS, type TenantId, type VenueId } from '@restro/core'
-import { archivedCodeFiles, findVenueTable } from '@restro/core/apply'
+import { archivedCodeFiles, type ChangeTrace, findVenueTable } from '@restro/core/apply'
 import { MAX_GONE_TABLES, type ServiceOptions } from '@restro/core/service'
 
 import { logError } from '../log'
@@ -35,6 +35,8 @@ export interface TagContext {
   readonly scope: SettingsScope
   /** The same person as an owner or admin of the organisation: may show a hidden table. */
   readonly canManage: boolean
+  /** Records in the Log that a hidden table was shown, for Restro's team only (`personRecord`). */
+  readonly trace: ChangeTrace | undefined
 }
 
 /** The code files a command retired, from its answer's comma list. */
@@ -72,7 +74,8 @@ export async function tagTable(
     tenantId: scope.tenantId,
     venue: { id: scope.venueId, name: '' },
     canManage: context.canManage,
-    actor: { userId: scope.userId, sessionId: scope.sessionId },
+    actor: { userId: scope.userId, sessionId: scope.sessionId, operator: scope.operator },
+    trace: context.trace,
   }
   let queued = true
   if (result.details.changed === true || retired.length > 0) {

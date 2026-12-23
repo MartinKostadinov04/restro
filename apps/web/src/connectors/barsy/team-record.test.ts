@@ -1,9 +1,10 @@
 // What an account of Restro's team changes on an organisation that uses barsy, and that the record
 // says so (D211, #1226): the systems, a connection, a till venue's price source, the venue made
-// from one, its sync settings, and an item's payment mode. These are the actions the guard over
-// every action (src/server/security/team-record.test.ts) names as made here, because its seeded
-// organisation has no such system. The session, the job queue and pay first being possible are the
-// only fakes; everything is written as the restro_app role on a real Postgres.
+// from one, its sync settings, a hidden table shown by its tag, and an item's payment mode. These
+// are the actions the guard over every action (src/server/security/team-record.test.ts) names as
+// made here, because its seeded organisation has no such system. The session, the job queue and pay
+// first being possible are the only fakes; everything is written as the restro_app role on a real
+// Postgres.
 import { generateKeyPairSync } from 'node:crypto'
 
 import { newId } from '@restro/core'
@@ -12,6 +13,7 @@ import {
   provisionTenant,
   provisionVenue,
   upsertBarsyVenues,
+  upsertPlaces,
 } from '@restro/core/apply'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -28,6 +30,7 @@ import {
 } from '@/server/integration/actions'
 import { saveAutomationAction } from '@/server/publish/actions'
 import { asked, seen } from '@/server/security/attack-session'
+import { setTableTagAction } from '@/server/tables/tag-actions'
 import {
   hasDatabase,
   openOwnerPool,
@@ -41,7 +44,13 @@ vi.mock(
   async () => (await import('@/server/security/attack-session')).sessionModule,
 )
 vi.mock('next/cache', async () => (await import('@/server/security/attack-session')).cacheModule)
-vi.mock('@/server/jobs', async () => (await import('@/server/security/attack-session')).jobsModule)
+vi.mock('@/server/jobs', async () => {
+  const { jobsModule } = await import('@/server/security/attack-session')
+  return {
+    ...jobsModule,
+    enqueueJobIn: (_db: unknown, name: string, data: unknown) => jobsModule.enqueueJob(name, data),
+  }
+})
 vi.mock('@/server/log', async () => (await import('@/server/security/attack-session')).logModule)
 vi.mock('@/server/composer/pay-first', () => ({ readItemPayFirstDefault: async () => 'on_bill' }))
 
@@ -54,6 +63,9 @@ describe.skipIf(!hasDatabase)('what Restro’s team changes on a barsy organisat
   const OK = { ok: true }
   let owner: pg.Pool
   let otherVenue = ''
+  // Made in the first test: the connection, and the venue on it.
+  let integrationId = ''
+  let tillVenue = ''
 
   /** What the action added to the Log, in every venue of the organisation. */
   async function added(run: () => Promise<unknown>): Promise<{ venue: string; line: string }[]> {
@@ -107,6 +119,10 @@ describe.skipIf(!hasDatabase)('what Restro’s team changes on a barsy organisat
         'placements',
         'menus',
         'nodes',
+        'places',
+        'tables',
+        'areas',
+        'job_runs',
         'barsy_venues',
         'integrations',
         'venue_slug_history',
@@ -123,13 +139,19 @@ describe.skipIf(!hasDatabase)('what Restro’s team changes on a barsy organisat
 
   it('the systems, a connection and its settings, a venue made from it and what it reads', async () => {
     const system = [{ venue: otherVenue, line: 'restro.changed:system' }]
-    expect(await added(() => saveSystemsAction({ systems: ['barsy'] }))).toEqual(system)
+    expect(
+      await added(() => saveSystemsAction({ organizationId: tenant, systems: ['barsy'] })),
+    ).toEqual(system)
 
     const host = `${testSlug('team')}.barsyonline.com`
-    let integrationId = ''
     expect(
       await added(async () => {
-        const made = await addInstanceAction({ kind: 'barsy', host, ...CREDENTIALS })
+        const made = await addInstanceAction({
+          organizationId: tenant,
+          kind: 'barsy',
+          host,
+          ...CREDENTIALS,
+        })
         if (made.ok) integrationId = made.integrationId ?? ''
         return made
       }),
@@ -151,14 +173,17 @@ describe.skipIf(!hasDatabase)('what Restro’s team changes on a barsy organisat
       integrationId,
     ])
     await upsertBarsyVenues(getPool(), tenant, integrationId, [{ bid: 5, name: 'Till bar' }])
-    let venueId = ''
     const lines = await added(async () => {
-      const made = await createVenueAction({ source: { kind: 'instance', integrationId, bid: 5 } })
-      if (made.ok) venueId = made.venueId
+      const made = await createVenueAction({
+        organizationId: tenant,
+        source: { kind: 'instance', integrationId, bid: 5 },
+      })
+      if (made.ok) tillVenue = made.venueId
       return made
     })
     // The new venue's own Log only.
-    expect(lines).toEqual([{ venue: venueId, line: 'restro.venue_created' }])
+    expect(lines).toEqual([{ venue: tillVenue, line: 'restro.venue_created' }])
+    const venueId = tillVenue
 
     expect(
       await added(() =>
@@ -176,6 +201,34 @@ describe.skipIf(!hasDatabase)('what Restro’s team changes on a barsy organisat
     ).toEqual([
       { venue: venueId, line: 'restro.changed:sync' },
       { venue: venueId, line: 'restro.changed:publish' },
+    ])
+  })
+
+  it('tagging a hidden table Guest: the tag, and that the table is shown again', async () => {
+    await upsertPlaces(
+      getPool(),
+      tenant,
+      integrationId,
+      5,
+      [{ placeId: '1', placeNum: '1', salonName: 'Main hall', isPublic: false }],
+      { pagesOk: [true] },
+    )
+    const table = async () =>
+      (
+        await owner.query<{ id: string; tag: string; hidden: boolean }>(
+          'select id, tag, hidden from restro.tables where venue_id = $1',
+          [tillVenue],
+        )
+      ).rows[0]
+    const before = await table()
+    expect(before).toMatchObject({ tag: 'not_assigned', hidden: true })
+    const lines = await added(() =>
+      setTableTagAction({ venueId: tillVenue, tableId: before?.id, tag: 'guest' }),
+    )
+    expect(await table()).toMatchObject({ tag: 'guest', hidden: false })
+    expect(lines).toEqual([
+      { venue: tillVenue, line: 'settings.changed:table_tag' },
+      { venue: tillVenue, line: 'restro.changed:tables' },
     ])
   })
 
