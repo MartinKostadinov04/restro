@@ -15,10 +15,19 @@ function ticksGive(rule: Extract<TodayRule, object>, held: readonly Permission[]
   return 'anyOf' in rule ? rule.anyOf.some(has) : rule.allOf.every(has)
 }
 
+/**
+ * True when a role holds nothing beyond the Staff role and the DJ's queue, so it opens neither the
+ * Studio nor the settings (the plan's first named loss: today Staff with the queue ticked opens
+ * both by accident). `settings.songs` is not of these: its settings page must still open.
+ */
+function staffAndQueueOnly(held: readonly Permission[]): boolean {
+  return held.every((key) => key === 'songs.queue' || holdsStaffRightsOnly([key]))
+}
+
 /** Whether a venue role that holds `held` has a permission with this rule today. */
 function roleHasToday(rule: TodayRule, held: readonly Permission[]): boolean {
   if (typeof rule === 'object') return ticksGive(rule, held)
-  if (rule === 'beyond_staff') return held.length > 0 && !holdsStaffRightsOnly(held)
+  if (rule === 'beyond_staff') return held.length > 0 && !staffAndQueueOnly(held)
   if (rule === 'not_only_dj') return held.length > 0 && !holdsSongRightsOnly(held)
   // The organisation's owner and admin, and Restro's team: never through a role at a venue.
   return false

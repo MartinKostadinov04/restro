@@ -5,7 +5,7 @@ import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 
 import { PERMISSION_LIST } from '../../access'
-import { PERMISSIONS, type Permission } from '../permissions'
+import { DEFAULT_ROLE_PERMISSIONS, PERMISSIONS, type Permission } from '../permissions'
 import { newPermissionsOfRole, oldPermissionsOfRole } from './convert'
 
 /** The two that do not come back as they went (plan §7), and what they come back as. */
@@ -41,6 +41,18 @@ describe('today’s permissions as the new list, and back', () => {
       expect(newPermissionsOfRole(['reservations.tonight', 'reservations.manage'])).toContain(key)
     }
     expect(newPermissionsOfRole(['reservations.manage'])).toContain('booking_money.cash')
+  })
+
+  it('does not open the Studio and the settings for Staff with the DJ’s queue', () => {
+    const staff = DEFAULT_ROLE_PERMISSIONS.staff
+    const opens = (held: readonly Permission[]) => newPermissionsOfRole(held).includes('menu.see')
+    expect(opens([...staff, 'songs.queue'])).toBe(false)
+    expect(opens(['songs.queue', 'ordering.pause'])).toBe(false)
+    expect(opens(['songs.queue'])).toBe(false)
+    // Anything else beyond Staff still opens them, the song settings included.
+    expect(opens([...staff, 'settings.songs'])).toBe(true)
+    expect(opens([...staff, 'songs.queue', 'log.view'])).toBe(true)
+    expect(newPermissionsOfRole([...staff, 'songs.queue'])).toContain('songs.see')
   })
 
   it('gives nothing for nothing, and never the owner’s or Restro’s own', () => {
