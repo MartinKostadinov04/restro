@@ -31,6 +31,10 @@ import {
 
 const SEED = ['worker', 'system', 'test-seed'] as const
 
+// Left out of the mark like the slow tables: the guest phones' counts at the end of the night, where
+// every tap adds one. Named here because core/service's own files may not name the table (D103).
+const COUNTED_SLOWLY = 'guest_events'
+
 describe.skipIf(!hasDatabase)("the mark of a staff screen's rows", () => {
   let world: ServiceWorld
   let elsewhere: ServiceWorld
@@ -421,7 +425,8 @@ describe.skipIf(!hasDatabase)("the mark of a staff screen's rows", () => {
     async function expectCovered(screen: MarkScreen, read: ReadonlySet<string>) {
       const listed = new Set(SCREEN_MARK_TABLES[screen])
       const missing = [...read].filter(
-        (table) => !listed.has(table) && !(table in SCREEN_MARK_SLOW_TABLES),
+        (table) =>
+          !listed.has(table) && !(table in SCREEN_MARK_SLOW_TABLES) && table !== COUNTED_SLOWLY,
       )
       expect(missing.sort()).toEqual([])
     }

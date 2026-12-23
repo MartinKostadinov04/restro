@@ -298,7 +298,6 @@ export const SCREEN_MARK_LEFT_COLUMNS = MARK_SCREENS.flatMap((screen) =>
  * tick.
  */
 export const SCREEN_MARK_SLOW_TABLES: Readonly<Record<string, string>> = {
-  guest_events: "the guest phones' counts at the end of the night; every tap adds one",
   auth_user: 'account names; a person renames themselves rarely',
   auth_session: 'whether a shared device is signed in; renewed all the time',
   auth_member: 'who may see what',
