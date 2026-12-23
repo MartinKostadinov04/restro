@@ -103,7 +103,7 @@ describe('prepaymentLife', () => {
     })
 
     it('offers neither link nor cash for an unknown outcome, only recording by hand', () => {
-      expect(prepaymentWanted('unknown', 'reserved')).toBe(false)
+      expect(prepaymentWanted('unknown')).toBe(false)
       for (const status of ['requested', 'reserved', 'seated']) {
         expect(paymentLinkOffered('unknown', status), status).toBe(false)
         expect(paidInCashOffered('unknown', status), status).toBe(false)

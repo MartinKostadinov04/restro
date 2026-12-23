@@ -8,7 +8,12 @@ import { describe, expect, it, vi } from 'vitest'
 import type { RvDetailView, RvFrame } from '@/server/reservations/view'
 import { renderWithIntl } from '@/test-utils'
 
-import { PrepaymentSection } from './reservation-prepayment'
+import {
+  PrepaymentSection,
+  usePrepaymentAmount,
+  usePrepaymentPending,
+} from './reservation-prepayment'
+import type { RvRunSpec } from './use-reservation-run'
 
 type ReservationPrepaymentRead = NonNullable<RvDetailView['prepayment']>
 
@@ -386,6 +391,84 @@ describe("the sheet's money still wanted (#583)", () => {
     expect(screen.getByTestId('rv-prepay-cant').textContent).toBe(
       'Only someone who sets the pay rule changes the amount.',
     )
+  })
+})
+
+describe('a payment that ended when Restro lost access to the payment account (D213)', () => {
+  it('says nothing was taken, and still offers the link and cash', () => {
+    renderWithIntl(
+      <PrepaymentSection
+        detail={pendingDetail(
+          { ...HELD, state: 'not_charged', life: 'released' },
+          { link: true, cash: true },
+        )}
+        frame={frame(true)}
+        busy={false}
+        onAmount={vi.fn()}
+        onSendLink={vi.fn()}
+        onCash={vi.fn()}
+      />,
+    )
+    expect(screen.getByTestId('rv-prepay-state').textContent).toBe(
+      'Nothing taken · Restro lost access to your payment account',
+    )
+    expect(screen.getByTestId('rv-prepay-link')).toBeTruthy()
+    expect(screen.getByTestId('rv-prepay-cash')).toBeTruthy()
+  })
+
+  it('says it is not known if it was taken, with no amount to change', () => {
+    renderWithIntl(
+      <PrepaymentSection
+        detail={detail({ ...HELD, state: 'outcome_unknown', life: 'unknown' })}
+        frame={frame(true)}
+        busy={false}
+        onAmount={vi.fn()}
+        onSendLink={vi.fn()}
+        onCash={vi.fn()}
+      />,
+    )
+    expect(screen.getByTestId('rv-prepay-state').textContent).toBe(
+      'Not known if taken · check it in the payment account used then',
+    )
+    expect(screen.queryByTestId('rv-prepay-amount')).toBeNull()
+    expect(screen.queryByTestId('rv-prepay-link')).toBeNull()
+    expect(screen.queryByTestId('rv-prepay-cash')).toBeNull()
+  })
+
+  it('answers all four staff commands with the ending, never the general wording', () => {
+    const specs: RvRunSpec[] = []
+    const run = (spec: RvRunSpec) => {
+      specs.push(spec)
+    }
+    const one = { reservationId: 'rv_one', party: 'Maria', currency: 'EUR', done: vi.fn() }
+    function Commands() {
+      const amount = usePrepaymentAmount({ frame: frame(true), run, onChanged: vi.fn() })
+      const pending = usePrepaymentPending({ frame: frame(true), run, onChanged: vi.fn() })
+      return (
+        <button
+          type="button"
+          onClick={() => {
+            amount({ ...one, amountMinor: 1500, previousMinor: 2000, settled: vi.fn() })
+            pending.sendLink({ ...one, email: null })
+            pending.paidInCash({ ...one, amountMinor: 2000 })
+            pending.closeUnresolved(one)
+          }}
+        >
+          all four
+        </button>
+      )
+    }
+    renderWithIntl(<Commands />)
+    screen.getByRole('button').click()
+    expect(specs).toHaveLength(4)
+    for (const spec of specs) {
+      expect(spec.refusal?.('prepayment_unknown', undefined), spec.id).toBe(
+        'It is not known if the prepayment was taken. Check it in the payment account used then.',
+      )
+      expect(spec.refusal?.('prepayment_not_charged', undefined), spec.id).toBe(
+        'Nothing taken · Restro lost access to your payment account',
+      )
+    }
   })
 })
 

@@ -116,6 +116,27 @@ describe.skipIf(!hasDatabase)('closing a service day (as the restro_app role)', 
         randomUUID(),
       ],
     )
+    // Two that ended when Restro lost access to the account (D213): over, so the day does not wait
+    // for them, and in the count of payments alone.
+    for (const state of ['not_charged', 'outcome_unknown']) {
+      await world.owner.query(
+        `insert into restro.payments
+           (id, tenant_id, venue_id, table_id, sitting_id, service_date, kind, state, handle_hash,
+            amount_minor, tip_minor, currency, provider_kind, settled_at, source, actor, job_id)
+         values ($1, $2, $3, $4, $5, $6, 'on_bill', $7, $8, 1500, 300, 'EUR', 'sim', now(),
+                 'guest', 'guest', 'test-seed')`,
+        [
+          `py_${randomUUID().replaceAll('-', '')}`,
+          world.tenantId,
+          world.venueId,
+          t2,
+          sittingB,
+          CLOSED_DAY,
+          state,
+          createHash('sha256').update(randomUUID()).digest('hex'),
+        ],
+      )
+    }
     // A booking of the day whose prepayment was taken (#582): never a part of the night's money.
     const booking = `rv_${randomUUID().replaceAll('-', '')}`
     await world.owner.query(
@@ -248,7 +269,7 @@ describe.skipIf(!hasDatabase)('closing a service day (as the restro_app role)', 
       sentOrdersUnconfirmed: 1,
       addedMinor: 500,
       waiterCalls: 0,
-      payments: 1,
+      payments: 3,
       capturedMinor: 1200,
       tipMinor: 200,
       paymentsTipped: 1,
