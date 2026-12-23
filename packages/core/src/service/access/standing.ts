@@ -53,6 +53,8 @@ export type WhyNot =
   /** The organisation has no such venue, or it was deleted. */
   | 'venue_missing'
   | 'module_off'
+  /** Nobody the venue knows: somebody who left, a stranger, or a tablet of another venue. */
+  | 'actor_unknown'
   /** A shared tablet with nobody named: a PIN is enough. */
   | 'pin_required'
   /** A shared tablet, for something no PIN opens. */
@@ -80,7 +82,7 @@ export interface StandingInput {
   readonly now?: Date
 }
 
-/** What the shipped Admin role has: every permission of a club but the owner's own. */
+/** What the shipped Admin role has: every permission of an organisation but the owner's own. */
 const ADMIN_KEYS = PERMISSION_KEYS.filter((key) =>
   (PERMISSION_LIST[key].roles as readonly string[]).includes('admin'),
 )
@@ -119,27 +121,32 @@ async function liveVenues(tx: ReadOnly): Promise<AccessVenue[]> {
   return rows.map(({ venueId, settings }) => ({ venueId, modules: readModules(settings) }))
 }
 
-/** How strong a sign-in is, `null` where there is no person of the club or of Restro's team. */
+/** How strong a sign-in is, `null` where there is no person of the organisation or of Restro's team. */
 type Level = SignInLevel | null
 
+interface About {
+  readonly access: Access
+  readonly level: Level
+  /** Whether they entered their password lately, on whatever screen this is. */
+  readonly fresh: boolean
+  /** What their roles contain, or null where nobody is named and there is no role to look at. */
+  readonly held: Held | null
+  /** Where they are somebody at all: a tablet is known only at its own venue. */
+  readonly knownAt: 'everywhere' | 'nowhere' | { readonly venueId: string }
+}
+
+const isKnown = ({ knownAt }: About, venueId: string | null) =>
+  typeof knownAt === 'object'
+    ? venueId === null || venueId === knownAt.venueId
+    : knownAt === 'everywhere'
+
 function whyNot(
-  {
-    access,
-    level,
-    fresh,
-    held,
-  }: {
-    readonly access: Access
-    readonly level: Level
-    /** Whether they entered their password lately, on whatever screen this is. */
-    readonly fresh: boolean
-    /** What their roles contain, or null where nobody is named and there is no role to look at. */
-    readonly held: Held | null
-  },
+  about: About,
   places: readonly AccessVenue[],
   key: PermissionKey,
   where: Where<PermissionKey>,
 ): WhyNot[] {
+  const { access, level, fresh, held } = about
   if (access.holds(key, where)) return []
   const { module, signIn, place } = PERMISSION_LIST[key]
   const reasons: WhyNot[] = []
@@ -152,6 +159,9 @@ function whyNot(
       inRoles = held?.holdsEverywhere(key) ?? false
     } else if (module !== null && !venue.modules[module]) reasons.push('module_off')
   }
+  if (!reasons.includes('venue_missing') && !isKnown(about, where.venueId)) {
+    reasons.push('actor_unknown')
+  }
   if (level !== null && !signInReaches(level, signIn)) {
     if (signIn === 'pin') reasons.push('pin_required')
     else if (level !== 'own') reasons.push('own_sign_in_required')
@@ -161,18 +171,16 @@ function whyNot(
   return reasons
 }
 
-const standing = (
-  about: { access: Access; level: Level; fresh: boolean; held: Held | null },
-  places: readonly AccessVenue[],
-): Standing => ({
+const standing = (about: About, places: readonly AccessVenue[]): Standing => ({
   access: about.access,
   whyNot: (key, where) => whyNot(about, places, key, where),
 })
 
-/** A person of the club, from the roles they have and how they reached us. */
+/** A person of the organisation, from the roles they have and how they reached us. */
 export function standingOfPerson(input: AccessInput, fresh: boolean): Standing {
   const { tenantId, venues: places, roles, wayIn } = input
-  const about = { access: makeAccess(input), fresh }
+  const knownAt = wayIn.way === 'session' ? 'everywhere' : { venueId: wayIn.venueId }
+  const about = { access: makeAccess(input), fresh, knownAt } as const
   // The tablet's own account is nobody: it has no role to look at.
   if (wayIn.way === 'tablet') return standing({ ...about, level: 'tap', held: null }, places)
   const own = fresh ? 'fresh' : 'own'
@@ -197,6 +205,7 @@ export function standingOfRestro(input: RestroAccessInput): Standing {
       level: fresh ? 'fresh' : 'own',
       fresh,
       held: makeRestroHeld({ tenantId, venueIds }),
+      knownAt: 'everywhere',
     },
     places,
   )
@@ -207,38 +216,41 @@ export async function readStanding(pool: DbPool, input: StandingInput): Promise<
   return withTenant(pool, input.tenantId, (tx) => standingIn(tx, input))
 }
 
-/** `readStanding`, inside a transaction that already runs. */
-export async function standingIn(tx: ReadOnly, input: StandingInput): Promise<Standing> {
+async function standingIn(tx: ReadOnly, input: StandingInput): Promise<Standing> {
   const { tenantId, actor } = input
   const places = await liveVenues(tx)
   const fresh = isFreshSignIn(input.signedInAt, input.now ?? new Date())
-  const nothing = standing(
-    {
-      access: makeNoAccess(tenantId),
-      level: null,
-      fresh,
-      held: makeHeld({ tenantId, venueIds: [], roles: [] }),
-    },
-    places,
-  )
+  const nothing = (knownAt: About['knownAt']) =>
+    standing(
+      {
+        access: makeNoAccess(tenantId),
+        level: null,
+        fresh,
+        held: makeHeld({ tenantId, venueIds: [], roles: [] }),
+        knownAt,
+      },
+      places,
+    )
+  const unknown = nothing('nowhere')
 
   switch (actor.kind) {
     case 'guest':
     case 'system':
     case 'integration':
-      return nothing
+      // They are who they say, and hold no permission.
+      return nothing('everywhere')
     case 'operator': {
-      if (!(await operatorMayAct(tx, tenantId, actor))) return nothing
+      if (!(await operatorMayAct(tx, tenantId, actor))) return unknown
       return standingOfRestro({ tenantId, venues: places, fresh, userId: actor.userId })
     }
     case 'staff': {
       const tabletAt = await sharedDeviceVenueOf(tx, tenantId, actor.sessionId)
-      if (tabletAt === null) return nothing
+      if (tabletAt === null) return unknown
       const [member] = await tx
         .select({ id: staffMembers.id, userId: staffMembers.userId })
         .from(staffMembers)
         .where(and(eq(staffMembers.id, actor.staffMemberId), isNull(staffMembers.archivedAt)))
-      if (member === undefined) return nothing
+      if (member === undefined) return unknown
       return standingOfPerson(
         {
           tenantId,
@@ -256,7 +268,7 @@ export async function standingIn(tx: ReadOnly, input: StandingInput): Promise<St
         .select({ role: authMember.role })
         .from(authMember)
         .where(and(eq(authMember.organizationId, tenantId), eq(authMember.userId, userId)))
-      if (membership === undefined) return nothing
+      if (membership === undefined) return unknown
       const tabletAt = await sharedDeviceVenueOf(tx, tenantId, actor.sessionId)
       if (tabletAt !== null) {
         return standingOfPerson(
@@ -276,7 +288,7 @@ export async function standingIn(tx: ReadOnly, input: StandingInput): Promise<St
         .where(and(eq(staffMembers.userId, userId), isNull(staffMembers.archivedAt)))
       const whole = rolesOfMembership(membership.role)
       if (whole.length === 0 && member === undefined) {
-        if ((await endedAccounts(tx, tenantId, [userId])).size > 0) return nothing
+        if ((await endedAccounts(tx, tenantId, [userId])).size > 0) return unknown
       }
       const roles: HeldRole[] = [
         ...whole.map(

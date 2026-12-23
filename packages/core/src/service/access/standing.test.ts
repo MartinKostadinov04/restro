@@ -13,7 +13,8 @@ import {
   type ShippedRole,
   type Where,
 } from '../../access'
-import { hasDatabase } from '../../apply/test-database'
+import { provisionVenue } from '../../apply/provision'
+import { hasDatabase, testSlug } from '../../apply/test-database'
 import { newId } from '../../ids'
 import { openServiceWorld, type ServiceWorld } from '../../testing/service-world'
 import type { ServiceActor } from '../context'
@@ -61,7 +62,7 @@ describe.skipIf(!hasDatabase)('what somebody may do (as the restro_app role)', (
     keys.filter((key) => access.holds(key, here(key)))
   const roleKeys = (today: readonly Permission[]) => newPermissionsOfRole(today)
 
-  it('gives an owner everything a club can hold, and an admin all but the owner’s own', async () => {
+  it('gives an owner everything an organisation can hold, and an admin all but the owner’s own', async () => {
     const owner = await standing(user(await world.addUser('owner')))
     expect(held(owner)).toEqual(PERMISSION_KEYS.filter((key) => shippedFor(key).includes('owner')))
     // Better Auth may join several roles in one text.
@@ -195,6 +196,42 @@ describe.skipIf(!hasDatabase)('what somebody may do (as the restro_app role)', (
     expect(off.whyNot('songs.play', { venueId: world.venueId })).toEqual([
       'module_off',
       'not_allowed',
+    ])
+  })
+
+  it('does not know somebody who left, nor a tablet at a venue it is not of', async () => {
+    const here = { venueId: world.venueId }
+    const second = await provisionVenue(world.app, world.tenantId, {
+      name: 'Second',
+      slug: testSlug('standing'),
+    })
+    await world.owner.query(
+      `update restro.venues set settings =
+         (select settings from restro.venues where id = $1) where id = $2`,
+      [world.venueId, second.id],
+    )
+    const left = await world.addUser('member')
+    await world.owner.query('update restro.staff_members set archived_at = now() where id = $1', [
+      await world.addStaff(DEFAULT_ROLE_PERMISSIONS.manager, left),
+    ])
+    for (const userId of [left, await world.addUser()]) {
+      const gone = await standing(user(userId))
+      expect(gone.whyNot('songs.play', here)).toEqual(['actor_unknown', 'not_allowed'])
+    }
+    // A member who never had a role is known: they only hold nothing.
+    const plain = await standing(user(await world.addUser('member')))
+    expect(plain.whyNot('songs.play', here)).toEqual(['not_allowed'])
+
+    const tablet = await standing(user(await world.addUser('owner'), tabletSession))
+    const elsewhere = { venueId: second.id }
+    expect(tablet.whyNot('songs.play', elsewhere)).toEqual(['actor_unknown'])
+    expect(tablet.whyNot('songs.settings', elsewhere)).toEqual([
+      'actor_unknown',
+      'own_sign_in_required',
+    ])
+    expect(tablet.whyNot('songs.settings', here)).toEqual(['own_sign_in_required'])
+    await world.owner.query('update restro.venues set archived_at = now() where id = $1', [
+      second.id,
     ])
   })
 

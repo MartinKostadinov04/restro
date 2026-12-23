@@ -4,8 +4,9 @@
 // the screen current without moving anything under his thumb, and its writes. Each one checks its
 // input with Zod, finds who is asking (`requireTenant`: the tenant is the person's organisation,
 // never the request's) and that the venue is theirs and has song requests on (D155), then reads or
-// writes as that signed-in account. The service side checks the right again: `songs.queue` to read
-// and to mark, `ordering.pause` for the door (D171).
+// writes as that signed-in account. The marks are made by the wrapper (`server/action`), which does
+// all of that and checks their permission first. The service side checks the right again:
+// `songs.queue` to read and to mark, `ordering.pause` for the door (D171).
 import { idSchema, readModules } from '@restro/core'
 import { z } from 'zod'
 
@@ -62,6 +63,7 @@ function refused(why: readonly Refusal[]): SongWriteResult {
   if (why.includes('venue_missing') || why.includes('module_off')) {
     return { ok: false, error: 'venue_missing' }
   }
+  if (why.includes('actor_unknown')) return { ok: false, error: 'actor_unknown' }
   return { ok: false, error: 'permission_denied' }
 }
 

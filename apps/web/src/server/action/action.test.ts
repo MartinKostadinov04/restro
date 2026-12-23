@@ -1,11 +1,14 @@
 // The wrapper every server action and route is made through, against a real Postgres as the
 // restro_app role. The session is the only fake.
+import { newId } from '@restro/core'
 import type pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 
 import { getPool } from '../db'
 import { asked, seen } from '../security/attack-session'
+import { saveSongSettingsAction } from '../settings/songs-actions'
+import { markNotPlayedAction, markPlayedAction, undoMarkAction } from '../songs/actions'
 import { removeOrgs, type SeededOrg, seedOrg } from '../security/tests/attack-world'
 import { hasDatabase, openOwnerPool, useTestServerEnvironment } from '../test-database'
 import { action, declarationOf, type Refusal, route } from '.'
@@ -160,6 +163,30 @@ describe.skipIf(!hasDatabase)('the wrapper (as the restro_app role)', () => {
     expect(await made()(here())).toEqual(refused(['not_allowed']))
     await name(null)
     expect(await made(true)(here())).toEqual(refused(['not_allowed']))
+  })
+
+  it('does not know a tablet of another venue, as before the wrapper', async () => {
+    const [{ id: here }, { id: venueId }] = org.venues
+    await owner.query(
+      `update restro.venues
+          set settings = jsonb_set(coalesce(settings, '{}'), '{modules}', $2::jsonb) where id = $1`,
+      [venueId, JSON.stringify({ ordering: true, reservations: true, song_requests: true })],
+    )
+    asOwner({ sessionId: tablet })
+    const mark = { venueId, songRequestId: newId('sq') }
+    const unknown = { ok: false, error: 'actor_unknown' }
+    expect(await markPlayedAction(mark)).toEqual(unknown)
+    expect(await undoMarkAction(mark)).toEqual(unknown)
+    expect(await markNotPlayedAction({ ...mark, reason: 'not_my_set' })).toEqual(unknown)
+    expect(await saveSongSettingsAction({ venueId, requestsOn: true })).toEqual({
+      ...unknown,
+      details: {},
+    })
+    expect(await features({ venueId })).toEqual(
+      refused(['actor_unknown', 'own_sign_in_required']),
+    )
+    // At its own venue it is known, and a PIN or a sign-in is what is missing.
+    expect(await features({ venueId: here })).toEqual(refused(['own_sign_in_required']))
   })
 
   it('answers for a failure, logs it, and lets a redirect through', async () => {

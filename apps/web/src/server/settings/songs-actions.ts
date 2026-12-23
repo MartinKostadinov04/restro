@@ -3,7 +3,8 @@
 // The Song requests section's server actions (#529): thin wrappers over `song_settings.set`,
 // `song_prices.set` and the set size. Each is a person's settings change: `settings.songs` (the set
 // size is the DJ's `songs.queue`, which the owner holds too) and a sign-in of the last 15 minutes,
-// which the service write path checks and the screen words. Every save queues the venue's song
+// which the service write path checks and the screen words. The settings are made by the wrapper
+// (`server/action`), which checks `songs.settings` first and refuses as the write path would. Every save queues the venue's song
 // queue file in its own transaction (`songs-file.ts`): names and the switch decide its contents.
 import { idSchema } from '@restro/core'
 import { z } from 'zod'
@@ -56,10 +57,12 @@ function refused(why: readonly Refusal[]): SettingsResult {
   if (why.includes('failed')) return { ok: false, error: 'failed' }
   if (why.includes('invalid')) return INVALID
   if (why.includes('venue_missing')) return { ok: false, error: 'venue_missing' }
-  if (why.includes('sign_in_again')) return { ok: false, error: 'sign_in_again' }
-  if (why.includes('module_off')) return { ok: false, error: 'module_off' }
-  if (why.includes('own_sign_in_required')) return { ok: false, error: 'pin_required' }
-  return { ok: false, error: 'permission_denied' }
+  const said = (error: string): SettingsResult => ({ ok: false, error, details: {} })
+  if (why.includes('sign_in_again')) return said('sign_in_again')
+  if (why.includes('module_off')) return said('module_off')
+  if (why.includes('actor_unknown')) return said('actor_unknown')
+  if (why.includes('own_sign_in_required')) return said('pin_required')
+  return said('permission_denied')
 }
 
 /** Sets one or more of the venue's song settings. */
