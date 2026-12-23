@@ -5,8 +5,9 @@
 // published (rules 3, 4): both are the admin's, and a guest sees only what the guest features and
 // the published menu offer.
 //
-// Both lock the venue row and merge what they were given into what is stored under the lock, and
-// both leave `modules_opened` stored, so a venue that had no such key keeps access to a module it
+// Both lock the venue row and merge what they were given into what applies under the lock. A save
+// that moves none of it writes nothing: neither the row nor the change's record. A change by either
+// leaves `modules_opened` stored, so a venue that had no such key keeps access to a module it
 // switches off.
 //
 // Switching a module off deletes nothing; it hides the module's screens and refuses its pages,
@@ -118,11 +119,11 @@ export type ModulesOwedJobs = (queue: QueueExecutor) => Promise<void>
 
 /**
  * Saves the venue's modules (those named; the rest keep their stored value) and returns what now
- * applies. The venue's access stays as it was, and is stored beside the switches; other keys of
- * `venues.settings` are left alone. Idempotent: saving what is stored writes it again and refuses
- * nothing (only a module that changes is checked). `trace` is called only when a switch moved: the
- * first switches a venue stores are no change where they say what already applied. `owed` is called
- * with every accepted save, moved or not: what it queues can be done again.
+ * applies. Where a switch moved, the row is updated and `trace` is called; the access that applied
+ * before the change is stored beside the switches, and other keys of `venues.settings` are left
+ * alone. A save of what already applies writes nothing, for a venue with neither key stored too.
+ * `owed` is called with every accepted save, moved or not, so that saving again repairs a file that
+ * is missing: what it queues can be done again.
  */
 export async function setModules(
   pool: DbPool,
@@ -175,13 +176,15 @@ export async function setModules(
       throw new ModulesError('module_not_opened', 'the venue has no access to the module')
     }
 
-    const settings = {
-      ...venue.settings,
-      [MODULES_SETTINGS_KEY]: modules,
-      [MODULES_OPENED_SETTINGS_KEY]: opened,
+    if (!isDeepStrictEqual(modules, previous)) {
+      const settings = {
+        ...venue.settings,
+        [MODULES_SETTINGS_KEY]: modules,
+        [MODULES_OPENED_SETTINGS_KEY]: opened,
+      }
+      await tx.update(venues).set({ settings }).where(eq(venues.id, venueId))
+      await trace?.(tx, { venueId, what: 'modules' })
     }
-    await tx.update(venues).set({ settings }).where(eq(venues.id, venueId))
-    if (!isDeepStrictEqual(modules, previous)) await trace?.(tx, { venueId, what: 'modules' })
     await owed?.(queueExecutorOf(tx))
     return modules
   })
@@ -198,8 +201,9 @@ export type SetOpenedModulesInput = z.input<typeof OpenedInputSchema>
 
 /**
  * Gives a venue access to modules, or removes it (D210), and returns the access that now applies.
- * It switches nothing on or off, and refuses to remove the access to a module that is on. `trace`
- * is called only when the access moved. Who may call it is the caller's check: Restro's team only.
+ * It switches nothing on or off, and refuses to remove the access to a module that is on. Where the
+ * access moved, the row is updated and `trace` is called; otherwise nothing is written. Who may call
+ * it is the caller's check: Restro's team only.
  */
 export async function setOpenedModules(
   pool: DbPool,
@@ -219,9 +223,11 @@ export async function setOpenedModules(
     if (VENUE_MODULES.some((module) => on[module] && !opened[module])) {
       throw new ModulesError('module_on', 'switch the module off before removing its access')
     }
-    const settings = { ...venue.settings, [MODULES_OPENED_SETTINGS_KEY]: opened }
-    await tx.update(venues).set({ settings }).where(eq(venues.id, venueId))
-    if (!isDeepStrictEqual(opened, previous)) await trace?.(tx, { venueId, what: 'modules' })
+    if (!isDeepStrictEqual(opened, previous)) {
+      const settings = { ...venue.settings, [MODULES_OPENED_SETTINGS_KEY]: opened }
+      await tx.update(venues).set({ settings }).where(eq(venues.id, venueId))
+      await trace?.(tx, { venueId, what: 'modules' })
+    }
     return opened
   })
 }

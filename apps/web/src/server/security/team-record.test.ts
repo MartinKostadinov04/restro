@@ -181,6 +181,7 @@ const MADE_BELOW = [
   'setLiveMenuAction',
   'importMenuAction (victim to victim)',
   'switchModuleAction (off)',
+  'switchModuleAction (on)',
   'switchModuleAction (song requests on)',
   'openModuleAction (remove access)',
   'restoreVenueAction',

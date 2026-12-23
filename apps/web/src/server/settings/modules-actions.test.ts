@@ -325,6 +325,17 @@ describe.skipIf(!hasDatabase)('the actions of the Modules card', () => {
       },
     )
 
+    it('writes both again when song requests are saved as they already are', async () => {
+      const id = await venueWith({ song_requests: true })
+      as('owner')
+      await switchModuleAction({ venueId: id, module: 'song_requests', on: true })
+      seen.reset()
+      expect(
+        await switchModuleAction({ venueId: id, module: 'song_requests', on: true }),
+      ).toMatchObject({ ok: true })
+      expect(seen.jobs).toEqual([queueFile(id), index()])
+    })
+
     it('writes neither when another module is switched', async () => {
       const id = await venueWith({ reservations: true })
       for (const on of [true, false]) {

@@ -463,14 +463,6 @@ describe.skipIf(!hasDatabase)('setModules against Postgres', () => {
     it('records a change of access or of a switch, and nothing where the same is saved again', async () => {
       const id = await venueWith()
       const line = [{ venueId: id, what: 'modules' }]
-      // The first switches this venue stores say what already applied: both keys, and no line.
-      expect(
-        await recorded((t) =>
-          setModules(app, tenant, { venueId: id, modules: { reservations: true } }, t),
-        ),
-      ).toEqual([])
-      expect(await stored(id)).toMatchObject({ modules: ALL_ON, modules_opened: ALL_ON })
-
       const give = (t: ChangeTrace) =>
         setOpenedModules(app, tenant, { venueId: id, opened: { song_requests: true } }, t)
       expect(await recorded(give)).toEqual(line)
@@ -481,13 +473,43 @@ describe.skipIf(!hasDatabase)('setModules against Postgres', () => {
       expect(await recorded(off)).toEqual([])
     })
 
-    it('records nothing when access is stored for the first time as it already applied', async () => {
+    it('writes nothing where a venue with neither key is saved as it already is', async () => {
       const id = await venueWith()
+      const same = { ordering: true, reservations: true }
       expect(
-        await recorded((t) =>
-          setOpenedModules(app, tenant, { venueId: id, opened: { ordering: true } }, t),
-        ),
+        await recorded(async (t) => {
+          expect(await setModules(app, tenant, { venueId: id, modules: same }, t)).toEqual(ALL_ON)
+          expect(await setOpenedModules(app, tenant, { venueId: id, opened: same }, t)).toEqual(
+            ALL_ON,
+          )
+        }),
       ).toEqual([])
+      expect(await stored(id)).toEqual({})
+    })
+
+    it('stores the access from before the change with the first switch of a venue with neither key', async () => {
+      const id = await venueWith()
+      const ordering = (on: boolean) =>
+        setModules(app, tenant, { venueId: id, modules: { ordering: on } })
+      const off = { ...ALL_ON, ordering: false }
+      expect(await ordering(false)).toEqual(off)
+      expect(await stored(id)).toEqual({ modules: off, modules_opened: ALL_ON })
+      expect(await ordering(true)).toEqual(ALL_ON)
+    })
+
+    it('calls what a save owes on every accepted save, moved or not', async () => {
+      const id = await venueWith()
+      let owed = 0
+      const save = (modules: Partial<VenueModules>) =>
+        setModules(app, tenant, { venueId: id, modules }, undefined, async () => {
+          owed += 1
+        })
+      await save({ reservations: true })
+      expect(owed).toBe(1)
+      await save({ reservations: false })
+      expect(owed).toBe(2)
+      await expect(save({ song_requests: true })).rejects.toBeInstanceOf(ModulesError)
+      expect(owed).toBe(2)
     })
 
     it("refuses an unknown venue, a deleted one, and another tenant's", async () => {
