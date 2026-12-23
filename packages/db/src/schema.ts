@@ -1913,6 +1913,8 @@ export const sittings = restro.table(
       .on(t.tenantId, t.tableId)
       .where(sql`${t.endedAt} is null`),
     index('sittings_venue_id_service_date_idx').on(t.venueId, t.serviceDate),
+    // The staff screens' small question (#1296): the sittings changed in the last day.
+    index('sittings_venue_id_updated_at_idx').on(t.venueId, t.updatedAt),
     index('sittings_retain_until_idx').on(t.retainUntil),
     // A table's ended sittings, newest first: the moved-party read of a closed table (P22, #427)
     // wants the last one that ended inside a window. `table_id` alone is selective (a table
@@ -2075,6 +2077,12 @@ export const sentOrders = restro.table(
     index('sent_orders_open_idx')
       .on(t.venueId, t.serviceDate)
       .where(sql`${t.state} in ('unconfirmed', 'waiting', 'sending', 'checking')`),
+    // The staff screens' small question (#1296): the open sent orders the index above leaves out,
+    // and those changed in the last day.
+    index('sent_orders_awaiting_approval_idx')
+      .on(t.venueId)
+      .where(sql`${t.state} = 'awaiting_approval'`),
+    index('sent_orders_venue_id_updated_at_idx').on(t.venueId, t.updatedAt),
     index('sent_orders_retain_until_idx').on(t.retainUntil),
     check('sent_orders_id_format', sql`${t.id} ~ '^so_[0-9A-Za-z]+$'`),
     check('sent_orders_kind', sql`${t.kind} in ('on_bill', 'pay_first')`),
@@ -2275,6 +2283,10 @@ export const logEntries = restro.table(
     index('log_entries_song_request_id_idx')
       .on(t.songRequestId, t.seq)
       .where(sql`${t.songRequestId} is not null`),
+    // One payment's own entries, newest first (#1296): where the end of night's storno was marked.
+    index('log_entries_payment_id_idx')
+      .on(t.paymentId, t.seq)
+      .where(sql`${t.paymentId} is not null`),
     check('log_entries_kind', sql`${t.kind} ~ ${NAME_PATTERN}`),
     check(
       'log_entries_ids',
@@ -3214,6 +3226,10 @@ export const payments = restro.table(
     // The recovery job, and "Being paid" on the table's state: payments that are not final.
     index('payments_open_idx').on(t.venueId, t.state).where(sql`${t.settledAt} is null`),
     index('payments_table_id_created_at_idx').on(t.tableId, t.createdAt.desc()),
+    // One night's payments, and the staff screens' small question (#1296): the night's and those
+    // changed in the last day. Both are arms of one `or`: without either, every payment is read.
+    index('payments_venue_id_service_date_idx').on(t.venueId, t.serviceDate),
+    index('payments_venue_id_updated_at_idx').on(t.venueId, t.updatedAt),
     // A reservation's prepayments (#582): the booking's sheet and its Confirm and Decline.
     index('payments_reservation_id_idx')
       .on(t.reservationId)
@@ -3518,6 +3534,8 @@ export const paymentLines = restro.table(
       .where(sql`${t.posLineRef} is not null`),
     // "Being paid" and the open payments per table, for a payment that covers several tables.
     index('payment_lines_open_table_idx').on(t.tenantId, t.tableId).where(sql`${t.open}`),
+    // The staff screens' small question (#1296): the lines changed in the last day.
+    index('payment_lines_venue_id_updated_at_idx').on(t.venueId, t.updatedAt),
     uniqueIndex('payment_lines_open_line_unique')
       .on(t.tenantId, t.venueId, t.posLineRef)
       .where(sql`${t.open} and ${t.posLineRef} is not null`),
