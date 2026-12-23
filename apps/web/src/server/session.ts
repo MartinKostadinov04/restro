@@ -33,7 +33,7 @@ export interface Organization {
 }
 
 /** A signed-in person and the organisation they are working in. */
-export interface Access {
+export interface SignedIn {
   readonly user: { readonly id: string; readonly name: string; readonly email: string }
   /**
    * The session's id (not its token): what the service write path names as the actor's sign-in
@@ -73,7 +73,7 @@ export interface Access {
  * other, a membership of their own included. Their grant is read here on every request, and a
  * sign-in older than 12 hours, or than the grant, is ended.
  */
-export const getAccess = cache(async (): Promise<Access | null> => {
+export const getAccess = cache(async (): Promise<SignedIn | null> => {
   await assertAuthRoleIsSafe()
   const session = await getAuth().api.getSession({ headers: await headers() })
   if (!session) return null
@@ -152,14 +152,14 @@ export const LOGIN_PATH = '/login'
 export const TEAM_PATH = '/organizations'
 
 /** The signed-in person, or a redirect to the sign-in page. */
-export async function requireAccess(): Promise<Access> {
+export async function requireAccess(): Promise<SignedIn> {
   const access = await getAccess()
   if (!access) redirect(LOGIN_PATH)
   return access
 }
 
 /** Like `requireAccess`, for pages that need a tenant: returns the organisation too. */
-export async function requireTenant(): Promise<Access & { organization: Organization }> {
+export async function requireTenant(): Promise<SignedIn & { organization: Organization }> {
   const access = await requireAccess()
   if (!access.organization) redirect(access.restroTeam ? TEAM_PATH : '/no-organization')
   return { ...access, organization: access.organization }
