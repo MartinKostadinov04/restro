@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 
 import { describe, expect, it } from 'vitest'
 
+import { saysOf } from '../action/declared'
 import {
   type Door,
   exportsOf,
@@ -13,9 +14,9 @@ import {
   pages,
   routes,
   serverActions,
+  textOf,
 } from './doors'
 
-const WEB = fileURLToPath(new URL('../../../', import.meta.url))
 const ANSWERS = fileURLToPath(new URL('./answers/', import.meta.url))
 
 /** Every heading of the record: the door's name, and what it was asked where that is said. */
@@ -47,15 +48,15 @@ describe('the record of who gets what today', () => {
     expect(missing(pages())).toEqual([])
   })
 
-  it('asks a route that reads who is signed in a real question', () => {
+  it('asks a route that reads who is signed in, itself or by a permission, a real question', () => {
     const unasked = headings
       .filter(({ file, how }) => file === 'routes.txt' && how === 'with nothing in it')
       .map(({ name }) => routes().find((door) => door.name === name))
       .filter((door) => door !== undefined)
-      .filter(({ file }) =>
-        /\b(?:getAccess|requireAccess|requireTenant|getSession)\b/.test(
-          readFileSync(`${WEB}${file}`, 'utf8'),
-        ),
+      .filter(
+        (door) =>
+          /\b(?:getAccess|requireAccess|requireTenant|getSession)\b/.test(textOf(door)) ||
+          'permission' in (saysOf(door) ?? {}),
       )
     expect(unasked).toEqual([])
   })

@@ -22,6 +22,9 @@ function sources(folder: 'src' | 'app'): { file: string; text: string }[] {
     .map((file) => ({ file, text: readFileSync(`${WEB}${file}`, 'utf8') }))
 }
 
+/** A door's file, as it stands. */
+export const textOf = ({ file }: Door): string => readFileSync(`${WEB}${file}`, 'utf8')
+
 const USE_SERVER = /['"]use server['"]/
 
 const parsed = (file: string, text: string) =>

@@ -1,0 +1,6 @@
+enterOrganization | anybody: It asks for Restro’s team itself, before they are in any organisation. | src/server/actions.ts
+leaveOrganization | anybody: It asks for Restro’s team itself, and only ends what they entered. | src/server/actions.ts
+returnToOrganization | anybody: It asks who belongs to the other organisation, where no permission is held yet. | src/server/actions.ts
+setAdminLocale | anybody: The language is one browser’s own choice, and the sign-in screen offers it too. | src/i18n/actions.ts
+switchOrganization | anybody: It asks who belongs to the other organisation, where no permission is held yet. | src/server/actions.ts
+updateOrganizationAction | owner.rename | src/server/organization-actions.ts

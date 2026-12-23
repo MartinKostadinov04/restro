@@ -17,7 +17,7 @@ import { browser, openPrepayments, useRecordEnvironment } from './fakes'
 import { keepOutside, OneTransaction } from './one-transaction'
 import { type Area, commandLines, type Question, questions } from './questions'
 import { recordFetch } from './worker'
-import { type RecordWorld, removeRecordWorld, seedRecordWorld } from './world'
+import { type Person, type RecordWorld, removeRecordWorld, seedRecordWorld } from './world'
 
 const LEGEND = `# Who gets what today. Made by the access record's tests from the running code: see runner.ts.
 # Each line is: how they got in | who | what they were answered.
@@ -63,42 +63,53 @@ async function ask(
   }
 }
 
+/** The record's world for the tests of one `describe`, and the way to ask somebody in it. */
+export function openRecordWorld(): {
+  readonly world: () => RecordWorld
+  readonly ask: (question: Question, person: Person) => Promise<Outcome>
+} {
+  let owner: pg.Pool
+  let world: RecordWorld
+  let one: OneTransaction
+
+  beforeAll(async () => {
+    useTestServerEnvironment()
+    useRecordEnvironment()
+    vi.stubGlobal('fetch', recordFetch)
+    await waitPastMidnight()
+    owner = keepOutside(openOwnerPool())
+    world = await seedRecordWorld(getPool(), owner)
+    browser.asking = true
+    one = new OneTransaction(process.env.DATABASE_URL ?? '')
+    await one.open()
+  }, 180_000)
+
+  afterAll(async () => {
+    await one?.close()
+    if (world !== undefined) await removeRecordWorld(owner, world)
+    await owner?.end()
+    vi.unstubAllGlobals()
+  })
+
+  return { world: () => world, ask: (question, person) => ask(one, question, person) }
+}
+
 /** The tests of some areas of the record. */
 export function recordOf(...areas: readonly Area[]): void {
   describe.skipIf(!hasDatabase)('the record of who gets what today', () => {
-    let owner: pg.Pool
-    let world: RecordWorld
-    let one: OneTransaction
-
-    beforeAll(async () => {
-      useTestServerEnvironment()
-      useRecordEnvironment()
-      vi.stubGlobal('fetch', recordFetch)
-      await waitPastMidnight()
-      owner = keepOutside(openOwnerPool())
-      world = await seedRecordWorld(getPool(), owner)
-      browser.asking = true
-      one = new OneTransaction(process.env.DATABASE_URL ?? '')
-      await one.open()
-    }, 180_000)
-
-    afterAll(async () => {
-      await one?.close()
-      if (world !== undefined) await removeRecordWorld(owner, world)
-      await owner?.end()
-      vi.unstubAllGlobals()
-    })
+    const { world, ask } = openRecordWorld()
 
     it.each(areas)(
       '%s',
       async (area) => {
-        const [anybody] = world.people
+        const { people } = world()
+        const [anybody] = people
         if (anybody === undefined) throw new Error('nobody to ask')
         const sections: string[] = []
         for (const question of questions(anybody).filter((q) => q.area === area)) {
           const answers = []
-          for (const person of world.people) {
-            answers.push({ person, outcome: await ask(one, question, person) })
+          for (const person of people) {
+            answers.push({ person, outcome: await ask(question, person) })
           }
           const heading = question.how ? `${question.name} (${question.how})` : question.name
           sections.push(sectionOf(heading, answers))
