@@ -331,8 +331,10 @@ test('a plain member is not offered New venue', async ({ browser }) => {
     await target.goto('/venues')
     await expect(target.getByRole('heading', { name: 'Venues', level: 1 })).toBeVisible()
     await expect(target.getByTestId('new-venue')).toHaveCount(0)
-    // The venue the owner made above is not listed: the member holds no role at it (D157).
-    await expect(target.getByTestId('venues-empty')).toBeVisible()
+    // The venue the owner made above is not listed: the member holds no role at it (D157), and the
+    // list says so rather than that there is no venue yet (#1305).
+    await expect(target.getByTestId('venues-no-access')).toBeVisible()
+    await expect(target.getByTestId('venues-empty')).toHaveCount(0)
     await expect(target.getByTestId('venue-card')).toHaveCount(0)
   } finally {
     await context.close()
