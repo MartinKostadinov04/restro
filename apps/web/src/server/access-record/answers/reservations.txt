@@ -17,7 +17,8 @@ one old permission | settings.reservations | ok
 signed in earlier | owner, admin, venue owner, manager | sign_in_again
 tablet, nobody named | marked, paired | pin_required
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | pin_required
-every module off | owner, DJ | module_off
+every module off | owner, DJ, staff, marked | module_off
+ordering off | staff without reservations.tonight | permission_denied
 
 ## addWaitingAction (a party onto the venue waiting list)
 own sign-in | owner, admin, venue owner, manager, staff, staff and log, reservations only, Restro's team, Restro's team as member | ok
@@ -29,7 +30,8 @@ one old permission | reservations.tonight | ok
 tablet, nobody named | marked, paired | ok
 tablet with a PIN | venue owner, manager, staff, staff and log, reservations only, left | ok
 tablet with a PIN | DJ, reservations.manage only, empty role, manager elsewhere | pin_required
-every module off | owner, DJ | module_off
+every module off | owner, DJ, staff, marked | module_off
+ordering off | staff without reservations.tonight | permission_denied
 
 ## addWebsiteAction
 own sign-in | owner, admin, venue owner, manager, reservations only, Restro's team, Restro's team as member | ok
@@ -41,7 +43,8 @@ one old permission | settings.reservations | ok
 signed in earlier | owner, admin, venue owner, manager | sign_in_again
 tablet, nobody named | marked, paired | pin_required
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | pin_required
-every module off | owner, DJ | module_off
+every module off | owner, DJ, staff, marked | module_off
+ordering off | staff without reservations.tonight | permission_denied
 
 ## arrivalChecksAction
 own sign-in | owner, admin, venue owner, manager, staff, staff and log, reservations only, Restro's team, Restro's team as member | ok
@@ -51,7 +54,8 @@ own sign-in | Restro's team before entering | sent to /organizations
 one old permission | reservations.tonight | ok
 tablet, nobody named | marked, paired | ok
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | ok
-every module off | owner, DJ | refused
+every module off | owner, DJ, staff, marked | refused
+ordering off | staff without reservations.tonight | refused
 
 ## arriveAction
 own sign-in | owner, admin, venue owner, manager, staff, staff and log, reservations only, Restro's team, Restro's team as member | ok
@@ -63,7 +67,8 @@ one old permission | reservations.tonight | ok
 tablet, nobody named | marked, paired | ok
 tablet with a PIN | venue owner, manager, staff, staff and log, reservations only, left | ok
 tablet with a PIN | DJ, reservations.manage only, empty role, manager elsewhere | pin_required
-every module off | owner, DJ | module_off
+every module off | owner, DJ, staff, marked | module_off
+ordering off | staff without reservations.tonight | permission_denied
 
 ## blockSpotAction
 own sign-in | owner, admin, venue owner, manager, reservations only, Restro's team, Restro's team as member | ok
@@ -75,7 +80,8 @@ one old permission | reservations.block | ok
 tablet, nobody named | marked, paired | pin_required
 tablet with a PIN | venue owner, manager, reservations only | ok
 tablet with a PIN | staff, staff and log, DJ, reservations.manage only, empty role, manager elsewhere, left | pin_required
-every module off | owner, DJ | module_off
+every module off | owner, DJ, staff, marked | module_off
+ordering off | staff without reservations.tonight | permission_denied
 
 ## bookingChecksAction
 own sign-in | owner, admin, venue owner, manager, staff, staff and log, reservations only, Restro's team, Restro's team as member | ok
@@ -85,7 +91,8 @@ own sign-in | Restro's team before entering | sent to /organizations
 one old permission | reservations.tonight | ok
 tablet, nobody named | marked, paired | ok
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | ok
-every module off | owner, DJ | refused
+every module off | owner, DJ, staff, marked | refused
+ordering off | staff without reservations.tonight | refused
 
 ## cancelBookingAction
 own sign-in | owner, admin, venue owner, manager, staff, staff and log, reservations only, reservations.manage only, Restro's team, Restro's team as member | ok
@@ -97,7 +104,8 @@ one old permission | reservations.tonight, reservations.manage | ok
 tablet, nobody named | marked, paired | pin_required
 tablet with a PIN | venue owner, manager, staff, staff and log, reservations only, reservations.manage only | ok
 tablet with a PIN | DJ, empty role, manager elsewhere, left | pin_required
-every module off | owner, DJ | module_off
+every module off | owner, DJ, staff, marked | module_off
+ordering off | staff without reservations.tonight | permission_denied
 
 ## changeTablesAction
 own sign-in | owner, admin, venue owner, manager, staff, staff and log, reservations only, Restro's team, Restro's team as member | ok
@@ -109,7 +117,8 @@ one old permission | reservations.tonight | ok
 tablet, nobody named | marked, paired | ok
 tablet with a PIN | venue owner, manager, staff, staff and log, reservations only, left | ok
 tablet with a PIN | DJ, reservations.manage only, empty role, manager elsewhere | pin_required
-every module off | owner, DJ | module_off
+every module off | owner, DJ, staff, marked | module_off
+ordering off | staff without reservations.tonight | permission_denied
 
 ## closeUnresolvedPrepaymentAction (the venue prepayment closed as unresolved)
 own sign-in | owner, admin, venue owner, Restro's team, Restro's team as member | prepayment_missing
@@ -122,7 +131,9 @@ signed in earlier | owner, admin, venue owner, manager | sign_in_again
 tablet, nobody named | marked, paired | own_sign_in_required
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | own_sign_in_required
 every module off | owner | prepayment_missing
-every module off | DJ | permission_denied
+every module off | DJ, staff | permission_denied
+every module off | marked | own_sign_in_required
+ordering off | staff without reservations.tonight | permission_denied
 
 ## confirmRequestAction
 own sign-in | owner, admin, venue owner, manager, staff, staff and log, reservations only, Restro's team, Restro's team as member | status_move_not_allowed
@@ -134,7 +145,8 @@ one old permission | reservations.tonight | status_move_not_allowed
 tablet, nobody named | marked, paired | pin_required
 tablet with a PIN | venue owner, manager, staff, staff and log, reservations only | status_move_not_allowed
 tablet with a PIN | DJ, reservations.manage only, empty role, manager elsewhere, left | pin_required
-every module off | owner, DJ | module_off
+every module off | owner, DJ, staff, marked | module_off
+ordering off | staff without reservations.tonight | permission_denied
 
 ## copyBookingAction
 own sign-in | owner, admin, venue owner, manager, staff, staff and log, reservations only, Restro's team, Restro's team as member | ok
@@ -146,7 +158,8 @@ one old permission | reservations.tonight | ok
 tablet, nobody named | marked, paired | pin_required
 tablet with a PIN | venue owner, manager, staff, staff and log, reservations only | ok
 tablet with a PIN | DJ, reservations.manage only, empty role, manager elsewhere, left | pin_required
-every module off | owner, DJ | module_off
+every module off | owner, DJ, staff, marked | module_off
+ordering off | staff without reservations.tonight | permission_denied
 
 ## declineRequestAction
 own sign-in | owner, admin, venue owner, manager, staff, staff and log, reservations only, Restro's team, Restro's team as member | status_move_not_allowed
@@ -158,7 +171,8 @@ one old permission | reservations.tonight | status_move_not_allowed
 tablet, nobody named | marked, paired | pin_required
 tablet with a PIN | venue owner, manager, staff, staff and log, reservations only | status_move_not_allowed
 tablet with a PIN | DJ, reservations.manage only, empty role, manager elsewhere, left | pin_required
-every module off | owner, DJ | module_off
+every module off | owner, DJ, staff, marked | module_off
+ordering off | staff without reservations.tonight | permission_denied
 
 ## deductedAtPosAction (a deduction in the POS logged on the venue party)
 own sign-in | owner, admin, venue owner, manager, staff, staff and log, reservations only, Restro's team, Restro's team as member | party_not_seated
@@ -170,7 +184,8 @@ one old permission | reservations.tonight | party_not_seated
 tablet, nobody named | marked, paired | pin_required
 tablet with a PIN | venue owner, manager, staff, staff and log, reservations only | party_not_seated
 tablet with a PIN | DJ, reservations.manage only, empty role, manager elsewhere, left | pin_required
-every module off | owner, DJ | module_off
+every module off | owner, DJ, staff, marked | module_off
+ordering off | staff without reservations.tonight | permission_denied
 
 ## deleteBookingAction
 own sign-in | owner, admin, venue owner, manager, reservations only, Restro's team, Restro's team as member | ok
@@ -181,7 +196,8 @@ own sign-in | another organisation | venue_missing
 tablet, nobody named | marked, paired | pin_required
 tablet with a PIN | venue owner, manager, reservations only | ok
 tablet with a PIN | staff, staff and log, DJ, reservations.manage only, empty role, manager elsewhere, left | pin_required
-every module off | owner, DJ | module_off
+every module off | owner, DJ, staff, marked | module_off
+ordering off | staff without reservations.tonight | permission_denied
 
 ## eraseGuestAction
 own sign-in | owner, admin, venue owner, manager, reservations only, Restro's team, Restro's team as member | ok
@@ -193,7 +209,8 @@ one old permission | settings.guests | ok
 signed in earlier | owner, admin, venue owner, manager | sign_in_again
 tablet, nobody named | marked, paired | own_sign_in_required
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | own_sign_in_required
-every module off | owner, DJ | module_off
+every module off | owner, DJ, staff, marked | module_off
+ordering off | staff without reservations.tonight | permission_denied
 
 ## floorPlanAction
 own sign-in | owner, admin, venue owner, manager, reservations only, Restro's team, Restro's team as member | ok
@@ -204,7 +221,8 @@ own sign-in | Restro's team before entering | sent to /organizations
 one old permission | reservations.tonight | ok, but frame.can.{block, editPast, endNight, guests, manage, payRule, plan} false
 tablet, nobody named | marked, paired | ok, but frame.can.{block, editPast, endNight, guests, manage, payRule, plan} false; frame.device true
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | ok, but frame.can.{block, editPast, endNight, guests, manage, payRule, plan} false; frame.device true
-every module off | owner, DJ | refused
+every module off | owner, DJ, staff, marked | refused
+ordering off | staff without reservations.tonight | refused
 
 ## freeSpotsAction
 own sign-in | owner, admin, venue owner, manager, staff, staff and log, reservations only, Restro's team, Restro's team as member | ok
@@ -216,7 +234,8 @@ one old permission | reservations.tonight | ok
 tablet, nobody named | marked, paired | ok
 tablet with a PIN | venue owner, manager, staff, staff and log, reservations only, left | ok
 tablet with a PIN | DJ, reservations.manage only, empty role, manager elsewhere | pin_required
-every module off | owner, DJ | module_off
+every module off | owner, DJ, staff, marked | module_off
+ordering off | staff without reservations.tonight | permission_denied
 
 ## guestCardAction
 own sign-in | owner, admin, Restro's team, Restro's team as member | ok
@@ -228,7 +247,8 @@ own sign-in | Restro's team before entering | sent to /organizations
 one old permission | reservations.tonight | ok, but frame.can.{block, editPast, endNight, guests, manage, payRule, plan} false
 tablet, nobody named | marked, paired | ok, but frame.can.{block, editPast, endNight, guests, manage, payRule, plan} false; frame.device true
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | ok, but frame.can.{block, editPast, endNight, guests, manage, payRule, plan} false; frame.device true
-every module off | owner, DJ | refused
+every module off | owner, DJ, staff, marked | refused
+ordering off | staff without reservations.tonight | refused
 
 ## guestListAction
 own sign-in | owner, admin, Restro's team, Restro's team as member | ok
@@ -240,7 +260,8 @@ own sign-in | Restro's team before entering | sent to /organizations
 one old permission | reservations.tonight | ok, but frame.can.{block, editPast, endNight, guests, manage, payRule, plan} false
 tablet, nobody named | marked, paired | ok, but frame.can.{block, editPast, endNight, guests, manage, payRule, plan} false; frame.device true
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | ok, but frame.can.{block, editPast, endNight, guests, manage, payRule, plan} false; frame.device true
-every module off | owner, DJ | refused
+every module off | owner, DJ, staff, marked | refused
+ordering off | staff without reservations.tonight | refused
 
 ## guestSuggestAction
 own sign-in | owner, admin, venue owner, manager, staff, staff and log, reservations only, Restro's team, Restro's team as member | ok
@@ -250,7 +271,8 @@ own sign-in | Restro's team before entering | sent to /organizations
 one old permission | reservations.tonight | ok
 tablet, nobody named | marked, paired | ok
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | ok
-every module off | owner, DJ | refused
+every module off | owner, DJ, staff, marked | refused
+ordering off | staff without reservations.tonight | refused
 
 ## holdSpotsAction
 own sign-in | owner, admin, venue owner, manager, staff, staff and log, reservations only, Restro's team, Restro's team as member | ok
@@ -262,7 +284,8 @@ one old permission | reservations.tonight | ok
 tablet, nobody named | marked, paired | ok
 tablet with a PIN | venue owner, manager, staff, staff and log, reservations only, left | ok
 tablet with a PIN | DJ, reservations.manage only, empty role, manager elsewhere | pin_required
-every module off | owner, DJ | module_off
+every module off | owner, DJ, staff, marked | module_off
+ordering off | staff without reservations.tonight | permission_denied
 
 ## noShowAction
 own sign-in | owner, admin, venue owner, manager, staff, staff and log, reservations only, Restro's team, Restro's team as member | ok
@@ -274,7 +297,8 @@ one old permission | reservations.tonight | ok
 tablet, nobody named | marked, paired | ok
 tablet with a PIN | venue owner, manager, staff, staff and log, reservations only, left | ok
 tablet with a PIN | DJ, reservations.manage only, empty role, manager elsewhere | pin_required
-every module off | owner, DJ | module_off
+every module off | owner, DJ, staff, marked | module_off
+ordering off | staff without reservations.tonight | permission_denied
 
 ## paidInCashAction (the venue prepayment marked paid)
 own sign-in | owner, admin, venue owner, manager, reservations only, reservations.manage only, Restro's team, Restro's team as member | prepayment_not_asked
@@ -286,7 +310,8 @@ one old permission | reservations.manage | prepayment_not_asked
 tablet, nobody named | marked, paired | pin_required
 tablet with a PIN | venue owner, manager, reservations only, reservations.manage only | prepayment_not_asked
 tablet with a PIN | staff, staff and log, DJ, empty role, manager elsewhere, left | pin_required
-every module off | owner, DJ | module_off
+every module off | owner, DJ, staff, marked | module_off
+ordering off | staff without reservations.tonight | permission_denied
 
 ## privateNoteAction
 own sign-in | owner, admin, Restro's team, Restro's team as member | not_a_staff_member
@@ -298,7 +323,8 @@ own sign-in | another organisation | venue_missing
 one old permission | settings.guests | ok
 tablet, nobody named | marked, paired | own_sign_in_required
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | own_sign_in_required
-every module off | owner, DJ | module_off
+every module off | owner, DJ, staff, marked | module_off
+ordering off | staff without reservations.tonight | permission_denied
 
 ## putBackAction
 own sign-in | owner, admin, venue owner, manager, staff, staff and log, reservations only, Restro's team, Restro's team as member | put_back_not_allowed
@@ -310,7 +336,8 @@ one old permission | reservations.tonight | put_back_not_allowed
 tablet, nobody named | marked, paired | pin_required
 tablet with a PIN | venue owner, manager, staff, staff and log, reservations only | put_back_not_allowed
 tablet with a PIN | DJ, reservations.manage only, empty role, manager elsewhere, left | pin_required
-every module off | owner, DJ | module_off
+every module off | owner, DJ, staff, marked | module_off
+ordering off | staff without reservations.tonight | permission_denied
 
 ## recordReservationMoneyAction (the money recorded on the venue booking)
 own sign-in | owner, admin, venue owner, manager, reservations only, Restro's team, Restro's team as member | ok
@@ -322,7 +349,8 @@ one old permission | reservations.pay_rule | ok
 tablet, nobody named | marked, paired | pin_required
 tablet with a PIN | venue owner, manager, reservations only | ok
 tablet with a PIN | staff, staff and log, DJ, reservations.manage only, empty role, manager elsewhere, left | pin_required
-every module off | owner, DJ | module_off
+every module off | owner, DJ, staff, marked | module_off
+ordering off | staff without reservations.tonight | permission_denied
 
 ## removeClosedDateAction
 own sign-in | owner, admin, venue owner, manager, reservations only, Restro's team, Restro's team as member | ok
@@ -334,7 +362,8 @@ one old permission | settings.reservations | ok
 signed in earlier | owner, admin, venue owner, manager | sign_in_again
 tablet, nobody named | marked, paired | pin_required
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | pin_required
-every module off | owner, DJ | module_off
+every module off | owner, DJ, staff, marked | module_off
+ordering off | staff without reservations.tonight | permission_denied
 
 ## removeWebsiteAction
 own sign-in | owner, admin, venue owner, manager, reservations only, Restro's team, Restro's team as member | ok
@@ -346,7 +375,8 @@ one old permission | settings.reservations | ok
 signed in earlier | owner, admin, venue owner, manager | sign_in_again
 tablet, nobody named | marked, paired | pin_required
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | pin_required
-every module off | owner, DJ | module_off
+every module off | owner, DJ, staff, marked | module_off
+ordering off | staff without reservations.tonight | permission_denied
 
 ## reservationDetailAction
 own sign-in | owner, admin, venue owner, manager, reservations only, Restro's team, Restro's team as member | ok
@@ -357,7 +387,8 @@ own sign-in | Restro's team before entering | sent to /organizations
 one old permission | reservations.tonight | ok, but frame.can.{block, editPast, endNight, guests, manage, payRule, plan} false
 tablet, nobody named | marked, paired | ok, but frame.can.{block, editPast, endNight, guests, manage, payRule, plan} false; frame.device true
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | ok, but frame.can.{block, editPast, endNight, guests, manage, payRule, plan} false; frame.device true
-every module off | owner, DJ | refused
+every module off | owner, DJ, staff, marked | refused
+ordering off | staff without reservations.tonight | refused
 
 ## reservationNightAction
 own sign-in | owner, admin, venue owner, manager, reservations only, Restro's team, Restro's team as member | ok
@@ -368,7 +399,8 @@ own sign-in | Restro's team before entering | sent to /organizations
 one old permission | reservations.tonight | ok, but frame.can.{block, editPast, endNight, guests, manage, payRule, plan} false
 tablet, nobody named | marked, paired | ok, but frame.can.{block, editPast, endNight, guests, manage, payRule, plan} false; frame.device true
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | ok, but frame.can.{block, editPast, endNight, guests, manage, payRule, plan} false; frame.device true
-every module off | owner, DJ | refused
+every module off | owner, DJ, staff, marked | refused
+ordering off | staff without reservations.tonight | refused
 
 ## restoreBookingAction
 own sign-in | owner, admin, venue owner, manager, reservations only, reservations.manage only, Restro's team, Restro's team as member | reservation_not_deleted
@@ -380,7 +412,8 @@ one old permission | reservations.manage | reservation_not_deleted
 tablet, nobody named | marked, paired | pin_required
 tablet with a PIN | venue owner, manager, reservations only, reservations.manage only | reservation_not_deleted
 tablet with a PIN | staff, staff and log, DJ, empty role, manager elsewhere, left | pin_required
-every module off | owner, DJ | module_off
+every module off | owner, DJ, staff, marked | module_off
+ordering off | staff without reservations.tonight | permission_denied
 
 ## saveBookingAction (a new booking at the venue’s venue)
 own sign-in | owner, admin, venue owner, manager, staff, staff and log, reservations only, Restro's team, Restro's team as member | ok
@@ -392,7 +425,8 @@ one old permission | reservations.tonight | ok
 tablet, nobody named | marked, paired | pin_required
 tablet with a PIN | venue owner, manager, staff, staff and log, reservations only | ok
 tablet with a PIN | DJ, reservations.manage only, empty role, manager elsewhere, left | pin_required
-every module off | owner, DJ | module_off
+every module off | owner, DJ, staff, marked | module_off
+ordering off | staff without reservations.tonight | permission_denied
 
 ## saveGuestAction
 own sign-in | owner, admin, venue owner, manager, staff, staff and log, reservations only, Restro's team, Restro's team as member | ok
@@ -404,7 +438,8 @@ one old permission | reservations.tonight | ok
 tablet, nobody named | marked, paired | pin_required
 tablet with a PIN | venue owner, manager, staff, staff and log, reservations only | ok
 tablet with a PIN | DJ, reservations.manage only, empty role, manager elsewhere, left | pin_required
-every module off | owner, DJ | module_off
+every module off | owner, DJ, staff, marked | module_off
+ordering off | staff without reservations.tonight | permission_denied
 
 ## saveGuestAction (a new guest at the venue venue)
 own sign-in | owner, admin, venue owner, manager, staff, staff and log, reservations only, Restro's team, Restro's team as member | ok
@@ -416,7 +451,8 @@ one old permission | reservations.tonight | ok
 tablet, nobody named | marked, paired | pin_required
 tablet with a PIN | venue owner, manager, staff, staff and log, reservations only | ok
 tablet with a PIN | DJ, reservations.manage only, empty role, manager elsewhere, left | pin_required
-every module off | owner, DJ | module_off
+every module off | owner, DJ, staff, marked | module_off
+ordering off | staff without reservations.tonight | permission_denied
 
 ## saveOnlineBookingAction
 own sign-in | owner, admin, venue owner, manager, reservations only, Restro's team, Restro's team as member | ok
@@ -428,7 +464,8 @@ one old permission | settings.reservations | ok
 signed in earlier | owner, admin, venue owner, manager | sign_in_again
 tablet, nobody named | marked, paired | pin_required
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | pin_required
-every module off | owner, DJ | module_off
+every module off | owner, DJ, staff, marked | module_off
+ordering off | staff without reservations.tonight | permission_denied
 
 ## saveOnlineGuestsAction
 own sign-in | owner, admin, venue owner, manager, reservations only, Restro's team, Restro's team as member | ok
@@ -440,7 +477,8 @@ one old permission | settings.reservations | ok
 signed in earlier | owner, admin, venue owner, manager | sign_in_again
 tablet, nobody named | marked, paired | pin_required
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | pin_required
-every module off | owner, DJ | module_off
+every module off | owner, DJ, staff, marked | module_off
+ordering off | staff without reservations.tonight | permission_denied
 
 ## saveOnlinePrepaymentAction
 own sign-in | owner, admin, venue owner, manager, reservations only, Restro's team, Restro's team as member | paying_not_set_up
@@ -452,7 +490,8 @@ one old permission | settings.reservations | paying_not_set_up
 signed in earlier | owner, admin, venue owner, manager | sign_in_again
 tablet, nobody named | marked, paired | pin_required
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | pin_required
-every module off | owner, DJ | module_off
+every module off | owner, DJ, staff, marked | module_off
+ordering off | staff without reservations.tonight | permission_denied
 
 ## savePrepaymentOffBillAction
 own sign-in | owner, admin, venue owner, manager, reservations only, Restro's team, Restro's team as member | prepayment_not_on
@@ -464,7 +503,8 @@ one old permission | settings.reservations | prepayment_not_on
 signed in earlier | owner, admin, venue owner, manager | sign_in_again
 tablet, nobody named | marked, paired | pin_required
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | pin_required
-every module off | owner, DJ | module_off
+every module off | owner, DJ, staff, marked | module_off
+ordering off | staff without reservations.tonight | permission_denied
 
 ## saveReservationRulesAction
 own sign-in | owner, admin, venue owner, manager, reservations only, Restro's team, Restro's team as member | ok
@@ -476,7 +516,8 @@ one old permission | settings.reservations | ok
 signed in earlier | owner, admin, venue owner, manager | sign_in_again
 tablet, nobody named | marked, paired | pin_required
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | pin_required
-every module off | owner, DJ | module_off
+every module off | owner, DJ, staff, marked | module_off
+ordering off | staff without reservations.tonight | permission_denied
 
 ## seatWalkInAction (a walk-in onto the venue spot)
 own sign-in | owner, admin, venue owner, manager, staff, staff and log, reservations only, Restro's team, Restro's team as member | not_tonight
@@ -488,7 +529,8 @@ one old permission | reservations.tonight | not_tonight
 tablet, nobody named | marked, paired | not_tonight
 tablet with a PIN | venue owner, manager, staff, staff and log, reservations only, left | not_tonight
 tablet with a PIN | DJ, reservations.manage only, empty role, manager elsewhere | pin_required
-every module off | owner, DJ | module_off
+every module off | owner, DJ, staff, marked | module_off
+ordering off | staff without reservations.tonight | permission_denied
 
 ## sendPaymentLinkAction (a payment link to the venue guest)
 own sign-in | owner, admin, venue owner, manager, reservations only, reservations.manage only, Restro's team, Restro's team as member | prepayment_off
@@ -500,7 +542,8 @@ one old permission | reservations.manage | prepayment_off
 tablet, nobody named | marked, paired | pin_required
 tablet with a PIN | venue owner, manager, reservations only, reservations.manage only | prepayment_off
 tablet with a PIN | staff, staff and log, DJ, empty role, manager elsewhere, left | pin_required
-every module off | owner, DJ | venue_missing
+every module off | owner, DJ, staff, marked | venue_missing
+ordering off | staff without reservations.tonight | permission_denied
 
 ## setGuestsAction
 own sign-in | owner, admin, venue owner, manager, staff, staff and log, reservations only, Restro's team, Restro's team as member | ok
@@ -512,7 +555,8 @@ one old permission | reservations.tonight | ok
 tablet, nobody named | marked, paired | ok
 tablet with a PIN | venue owner, manager, staff, staff and log, reservations only, left | ok
 tablet with a PIN | DJ, reservations.manage only, empty role, manager elsewhere | pin_required
-every module off | owner, DJ | module_off
+every module off | owner, DJ, staff, marked | module_off
+ordering off | staff without reservations.tonight | permission_denied
 
 ## setPayRuleAction (how the venue party pays)
 own sign-in | owner, admin, venue owner, manager, reservations only, Restro's team, Restro's team as member | ok
@@ -524,7 +568,8 @@ one old permission | reservations.pay_rule | ok
 tablet, nobody named | marked, paired | pin_required
 tablet with a PIN | venue owner, manager, reservations only | ok
 tablet with a PIN | staff, staff and log, DJ, reservations.manage only, empty role, manager elsewhere, left | pin_required
-every module off | owner, DJ | module_off
+every module off | owner, DJ, staff, marked | module_off
+ordering off | staff without reservations.tonight | permission_denied
 
 ## setPrepaymentAmountAction (what the venue booking pays in advance)
 own sign-in | owner, admin, venue owner, manager, reservations only, Restro's team, Restro's team as member | prepayment_missing
@@ -536,7 +581,8 @@ one old permission | reservations.pay_rule | prepayment_missing
 tablet, nobody named | marked, paired | pin_required
 tablet with a PIN | venue owner, manager, reservations only | prepayment_missing
 tablet with a PIN | staff, staff and log, DJ, reservations.manage only, empty role, manager elsewhere, left | pin_required
-every module off | owner, DJ | venue_missing
+every module off | owner, DJ, staff, marked | venue_missing
+ordering off | staff without reservations.tonight | permission_denied
 
 ## spotHistoryAction
 own sign-in | owner, admin, venue owner, manager, reservations only, Restro's team, Restro's team as member | ok
@@ -547,7 +593,8 @@ own sign-in | Restro's team before entering | sent to /organizations
 one old permission | reservations.tonight | ok, but frame.can.{block, editPast, endNight, guests, manage, payRule, plan} false
 tablet, nobody named | marked, paired | ok, but frame.can.{block, editPast, endNight, guests, manage, payRule, plan} false; frame.device true
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | ok, but frame.can.{block, editPast, endNight, guests, manage, payRule, plan} false; frame.device true
-every module off | owner, DJ | refused
+every module off | owner, DJ, staff, marked | refused
+ordering off | staff without reservations.tonight | refused
 
 ## unblockSpotAction
 own sign-in | owner, admin, venue owner, manager, reservations only, Restro's team, Restro's team as member | ok
@@ -559,7 +606,8 @@ one old permission | reservations.block | ok
 tablet, nobody named | marked, paired | pin_required
 tablet with a PIN | venue owner, manager, reservations only | ok
 tablet with a PIN | staff, staff and log, DJ, reservations.manage only, empty role, manager elsewhere, left | pin_required
-every module off | owner, DJ | module_off
+every module off | owner, DJ, staff, marked | module_off
+ordering off | staff without reservations.tonight | permission_denied
 
 ## undoArrivalAction
 own sign-in | owner, admin, venue owner, manager, staff, staff and log, reservations only, Restro's team, Restro's team as member | undo_arrival_not_allowed
@@ -571,7 +619,8 @@ one old permission | reservations.tonight | undo_arrival_not_allowed
 tablet, nobody named | marked, paired | undo_arrival_not_allowed
 tablet with a PIN | venue owner, manager, staff, staff and log, reservations only, left | undo_arrival_not_allowed
 tablet with a PIN | DJ, reservations.manage only, empty role, manager elsewhere | pin_required
-every module off | owner, DJ | module_off
+every module off | owner, DJ, staff, marked | module_off
+ordering off | staff without reservations.tonight | permission_denied
 
 ## undoPutBackAction
 own sign-in | owner, admin, venue owner, manager, reservations only, reservations.manage only, Restro's team, Restro's team as member | undo_put_back_not_allowed
@@ -583,4 +632,5 @@ one old permission | reservations.manage | undo_put_back_not_allowed
 tablet, nobody named | marked, paired | pin_required
 tablet with a PIN | venue owner, manager, reservations only, reservations.manage only | undo_put_back_not_allowed
 tablet with a PIN | staff, staff and log, DJ, empty role, manager elsewhere, left | pin_required
-every module off | owner, DJ | module_off
+every module off | owner, DJ, staff, marked | module_off
+ordering off | staff without reservations.tonight | permission_denied

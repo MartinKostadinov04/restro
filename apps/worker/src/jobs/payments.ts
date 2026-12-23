@@ -44,7 +44,9 @@
 //   again with a new key (`not_landed`); a read that tells nothing, again with the same key; a
 //   hold the read shows gone, or a refusal, takes nothing: before the close an on-bill payment's
 //   lines go back (`capture_refused`), a pay-first one is `capture_failed`; after a D127 close it is
-//   `capture_failed` and the owners are told.
+//   `capture_failed` and the owners are told. A refusal says so only of its own call: where an
+//   earlier attempt may have taken the money (`mayHaveCaptured`), the payment is read back first,
+//   and a read that tells nothing records no refusal and is tried again (#1290).
 // - Pay-first (#113): a `pay_first` payment's lines are not on the POS. It is priced from what the
 //   guest saw at Send, and once queued its sent order is entered on the free payment table
 //   (`addLines`, a note naming the guest's table where notes reach the ticket). An entry whose
@@ -588,6 +590,37 @@ async function latestStep(
       .limit(1),
   )
   return row ?? null
+}
+
+/** Every recorded row of the payment's own capture. */
+async function captureSteps(
+  env: PaymentEnvironment,
+  target: PaymentJob,
+): Promise<{ readonly outcome: string; readonly answer: string | null }[]> {
+  return withTenant(env.pool, target.tenantId, (tx) =>
+    tx
+      .select({ outcome: paymentSteps.outcome, answer: paymentSteps.answer })
+      .from(paymentSteps)
+      .where(and(eq(paymentSteps.paymentId, target.paymentId), eq(paymentSteps.step, 'capture'))),
+  )
+}
+
+/**
+ * True where one of a capture's attempts may have taken the money, so its latest refusal alone does
+ * not say the guest was not charged (#1290). `steps` is every row of that capture, the refusal
+ * among them. Each attempt is one `attempting` row, then at most one row with how it ended, so with
+ * more attempts than refusals some attempt never got a no: the worker died in it, or it was
+ * `unknown` (whatever a read said then: `not_landed` can still land late), or it was answered and the
+ * payment not moved on. `already_captured` is no such refusal: it says the money was taken.
+ */
+function mayHaveCaptured(
+  steps: readonly { readonly outcome: string; readonly answer: string | null }[],
+): boolean {
+  const attempts = steps.filter((row) => row.outcome === 'attempting').length
+  const refusals = steps.filter(
+    (row) => row.outcome === 'refused' && row.answer !== 'already_captured',
+  ).length
+  return attempts > refusals
 }
 
 /** True once the last check could not read this payment's hold (`payment.hold_unread`). */
@@ -2523,7 +2556,9 @@ async function sendReceipt(
  * payment's key. An unknown capture is read back from the provider: captured is done; still held,
  * it runs again with a new key (`providerKey`, after `not_landed`); a read that tells nothing, again
  * with the same key; gone, the capture failed. A capture refused before the close stops the
- * payment with nothing charged and no receipt (`payment.captured`).
+ * payment with nothing charged and no receipt (`payment.captured`). Refused after an attempt that may
+ * have taken the money (`mayHaveCaptured`), it is read back first: captured is done; still held or
+ * gone, the refusal stands; a read that tells nothing records nothing in core, and it runs again.
  */
 const captureStep: RouteStep = async (env, target, payment, deps) => {
   if (payment.sharedMinor !== null) return captureShare(env, target, payment, deps)
@@ -2571,6 +2606,22 @@ const captureStep: RouteStep = async (env, target, payment, deps) => {
       'the provider refused a capture',
     )
     await step('refused', outcome.refusal.code)
+    if (mayHaveCaptured(await captureSteps(env, target))) {
+      const reading = await provider.readPayment(accountRef, paymentRef)
+      if (reading.complete && reading.value.status === 'captured') {
+        await route(env, target, {
+          type: 'payment.captured',
+          outcome: 'captured',
+          capturedMinor: reading.value.capturedMinor,
+          code: null,
+          electronicReceipt,
+        })
+        return 'next'
+      }
+      if (captureAnswer(reading) === 'unknown') {
+        throw new PaymentStepRetry('a capture was refused and an earlier one may have landed')
+      }
+    }
     await route(env, target, {
       type: 'payment.captured',
       outcome: 'refused',
@@ -3573,7 +3624,12 @@ async function heldOfShare(
 /**
  * A group payment's captures: each held hold is captured on its own, for its amount, with its own
  * key. A refused capture is tried again with a new key, up to `SHARE_CAPTURE_TRIES`. An unknown
- * capture is read back from the provider, as the single one is.
+ * capture is read back from the provider, as the single one is, and so is a refused one where an
+ * earlier attempt may have taken the money (`mayHaveCaptured`): while no read can tell, that hold
+ * stays `held` and is tried again, past `SHARE_CAPTURE_TRIES` too, and the other holds go on.
+ * No hold is refused for good (after its tries, or gone at the provider) while another one's capture
+ * may have landed and no read can tell: it stays `held` and is tried again too. A read that says the
+ * other was captured records that first, so its money is given back if the share ends short (#1290).
  * - `checked` (D202, #1068: after the last check, before the close): a capture refused for good
  *   lets that hold go, the captured cards stay captured, and the payment waits `share_short` for
  *   that guest's new card: no other hold is captured meanwhile. Every card taken, the close follows.
@@ -3605,14 +3661,40 @@ async function captureShare(
       capturedMinor: minor,
       code,
     })
-  // Refused for good: true where the payment now waits for that guest's new card (D202).
-  const refusedForGood = async (hold: HoldRow, code: string) =>
-    (await captured(hold, 'refused', null, code)).details.reason === SHARE_SHORT
+  // The holds recorded captured while another was given up: the loop's own rows still say `held`.
+  const taken = new Set<string>()
+  // Reads back every other held hold whose capture may have landed: false while one can't be read.
+  // The holds are read afresh: this run may have ended some since the loop read them.
+  const othersRead = async (hold: HoldRow) => {
+    let read = true
+    for (const other of await holdsOf(env, target)) {
+      if (other.id === hold.id || other.state !== 'held' || other.providerPaymentRef === null)
+        continue
+      if (!mayHaveCaptured(await holdSteps(env, target, other.id, 'capture'))) continue
+      const reading = await provider.readPayment(accountRef, providerRef(other.providerPaymentRef))
+      if (reading.complete && reading.value.status === 'captured') {
+        await captured(other, 'captured', reading.value.capturedMinor, null)
+        taken.add(other.id)
+      } else if (captureAnswer(reading) === 'unknown') {
+        read = false
+      }
+    }
+    return read
+  }
+  // Refused for good: true where the payment now waits for that guest's new card (D202). Meanwhile
+  // no hold is read as captured, so while another one can't be read this one is tried again.
+  const refusedForGood = async (hold: HoldRow, code: string) => {
+    if (!(await othersRead(hold))) {
+      again = true
+      return false
+    }
+    return (await captured(hold, 'refused', null, code)).details.reason === SHARE_SHORT
+  }
   // A hold let go before the cover is released first: the share never reads as done while a
   // guest's card is still held for nothing (core's `finishCaptures` waits for it too).
   let again = await releaseLetGo(env, target, payment, deps)
   for (const hold of await holdsOf(env, target)) {
-    if (hold.state !== 'held') continue
+    if (hold.state !== 'held' || taken.has(hold.id)) continue
     if (hold.providerPaymentRef === null)
       throw new PaymentStepRetry('a held hold has no provider payment')
     const paymentRef = providerRef(hold.providerPaymentRef)
@@ -3642,9 +3724,19 @@ async function captureShare(
         'the provider refused a hold’s capture',
       )
       await step('refused', outcome.refusal.code)
-      const refusals = (await holdSteps(env, target, hold.id, 'capture')).filter(
-        (row) => row.outcome === 'refused',
-      ).length
+      const steps = await holdSteps(env, target, hold.id, 'capture')
+      if (mayHaveCaptured(steps)) {
+        const reading = await provider.readPayment(accountRef, paymentRef)
+        if (reading.complete && reading.value.status === 'captured') {
+          await captured(hold, 'captured', reading.value.capturedMinor, null)
+          continue
+        }
+        if (captureAnswer(reading) === 'unknown') {
+          again = true
+          continue
+        }
+      }
+      const refusals = steps.filter((row) => row.outcome === 'refused').length
       if (refusals >= SHARE_CAPTURE_TRIES) {
         if (await refusedForGood(hold, outcome.refusal.code)) return 'next'
       } else {

@@ -18,6 +18,7 @@ import {
   type IntegrationId,
   newId,
   type PaymentJob,
+  type PaymentProvider,
   posRef,
   providerRef,
   SERVICE_TIMINGS,
@@ -76,6 +77,7 @@ import {
   withOwnerClient,
 } from './database'
 import { simBudgets, TEST_WRITE_TIMEOUT_MS } from './sim-pace'
+import { watchedProvider } from './watched-provider'
 
 allowSlowSetup()
 
@@ -141,9 +143,9 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
       },
     }) as ServiceConnector
   }
-  const deps = (): PaymentJobDeps => ({
+  const deps = (paidWith: PaymentProvider = provider): PaymentJobDeps => ({
     sim: policy,
-    providers: new Map([[SIM_PAY_KIND, provider]]),
+    providers: new Map([[SIM_PAY_KIND, paidWith]]),
     budgets: simBudgets(simClock),
     connectorFor,
     timings: TIMINGS,
@@ -415,11 +417,11 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
    * Runs the prepare job as pg-boss would, a retry after each step that concluded nothing, until
    * the payment is settled with its table free, or waits for a person (unconfirmed).
    */
-  async function drive(id: string, runs = 40) {
+  async function drive(id: string, runs = 40, paidWith: PaymentProvider = provider) {
     for (let run = 0; run < runs; run += 1) {
       if (run > 0) await pass(id, BETWEEN_RUNS_MS)
       try {
-        await preparePayment(env(), target(id), deps())
+        await preparePayment(env(), target(id), deps(paidWith))
       } catch (error) {
         if (!(error instanceof PaymentStepRetry)) throw error
       }
@@ -607,6 +609,93 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
     await drive(id, 3)
     expect(await stored(id)).toMatchObject({ state: 'unconfirmed' })
     expect(holdOf(id)).toEqual([expect.objectContaining({ status: 'held' })])
+  })
+
+  // The same refusal for a pay-first order (#1290): called `capture_failed`, a guest who paid would be
+  // told they did not, with their order on the till.
+  describe('a capture refused after one that went unanswered (#1290)', () => {
+    const own = () => providerRef(accountRef)
+    const closedOff = () => providerRef(`${accountRef}_other`)
+    const venueAccountIs = (ref: string) =>
+      query('update restro.payment_accounts set account_ref = $1 where venue_id = $2', [
+        ref,
+        demo.venueId,
+      ])
+
+    /** A pay-first order whose capture landed and got no answer, the read after it lost too. */
+    async function unanswered() {
+      const id = await held()
+      engine.fault('capture', { kind: 'land_then_timeout' })
+      await drive(id, 1, watchedProvider(provider, { before: () => engine.failReads() }).provider)
+      expect((await steps(id)).slice(-2)).toEqual(['capture:attempting', 'capture:unknown'])
+      expect(await stored(id)).toMatchObject({ state: 'checked', captured_minor: null })
+      engine.clearFaults()
+      return id
+    }
+    async function endsPaidOnce(id: string, movedBefore: number) {
+      expect(await stored(id)).toMatchObject({
+        state: 'captured',
+        captured_minor: '2200',
+        payment_table_id: null,
+      })
+      expect(engine.movedMinor(own()) - movedBefore).toBe(2_200)
+      expect(calls('addRows')).toBe(1)
+      expect(calls('closeBill')).toBe(1)
+      expect(await alertsOf(id)).toEqual([])
+    }
+
+    it.each([
+      ['access_lost', () => closedOff()],
+      [
+        'not_found',
+        () => {
+          const next = engine.addAccount()
+          engine.finishConnecting(next)
+          return next
+        },
+      ],
+    ] as const)(
+      'landed, then refused %s with no reading: not `capture_failed`, then paid once it reads',
+      async (_, account) => {
+        const moved = engine.movedMinor(own())
+        const id = await unanswered()
+        await venueAccountIs(account().provider)
+        try {
+          const row = await drive(id, 3)
+          expect(row).toMatchObject({ state: 'checked', captured_minor: null })
+          expect(row?.payment_table_id).not.toBeNull()
+          expect((await steps(id)).filter((step) => step === 'capture:refused')).toHaveLength(3)
+          expect(await alertsOf(id)).toEqual([])
+          // The order is on the till, waiting on the payment table for its close.
+          expect(paymentBills().map((bill) => bill.state)).toEqual(['open'])
+        } finally {
+          await venueAccountIs(accountRef)
+        }
+        await drive(id)
+        await endsPaidOnce(id, moved)
+      },
+    )
+
+    it('the reading after the refusal says captured: paid, with what the provider took', async () => {
+      const moved = engine.movedMinor(own())
+      const id = await unanswered()
+      const { provider: watched, calls: asked } = watchedProvider(provider, { at: closedOff() })
+      await drive(id, 1, watched)
+      expect(asked.slice(0, 2)).toEqual(['capture', 'readPayment'])
+      await drive(id)
+      await endsPaidOnce(id, moved)
+    })
+
+    it('a refusal with nothing unanswered before it: `capture_failed` as before, with no reading', async () => {
+      const moved = engine.movedMinor(own())
+      const id = await held()
+      engine.fault('capture', { kind: 'refuse' })
+      const { provider: watched, calls: asked } = watchedProvider(provider)
+      const row = await drive(id, 3, watched)
+      expect(row).toMatchObject({ state: 'capture_failed', captured_minor: null })
+      expect(asked.slice(0, 2)).not.toContain('readPayment')
+      expect(engine.movedMinor(own())).toBe(moved)
+    })
   })
 
   // RR-18: the provider won't show the hold. A bounded number of tries, then what any failed check

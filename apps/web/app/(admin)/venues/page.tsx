@@ -6,6 +6,7 @@ import { getTranslations } from 'next-intl/server'
 import { AdminHeader } from '@/components/admin/admin-header'
 import { NewVenueButton } from '@/components/admin/new-venue-dialog'
 import { VenueCard } from '@/components/admin/venue-card'
+import { Button } from '@/components/ui/button'
 import {
   Empty,
   EmptyContent,
@@ -14,7 +15,7 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from '@/components/ui/empty'
-import { openableVenueCards } from '@/server/opening-venue'
+import { venueListFor } from '@/server/opening-venue'
 import { canManageIntegration } from '@/server/roles'
 import { requireTenant } from '@/server/session'
 import { sharedDeviceOf } from '@/server/staff/shared-device'
@@ -44,10 +45,20 @@ export default async function VenuesPage() {
   if (landing !== null) {
     redirect(venuePath(landing.venueId, landing.tab ?? 'studio'))
   }
-  const venues = await openableVenueCards(venuePersonOf({ organization, user, sessionId }))
+  const { cards: venues, empty } = await venueListFor(
+    venuePersonOf({ organization, user, sessionId }),
+  )
   const t = await getTranslations('venues')
   // Owners and admins add and unpublish venues (the actions check the role again).
   const canCreate = canManageIntegration(organization.role)
+  // Whoever opens no venue of an organisation that has some is told why (#1305): their roles open
+  // nothing, or they have none.
+  const nothing =
+    empty === 'nothing-opens' || empty === 'no-access'
+      ? await getTranslations(
+          empty === 'nothing-opens' ? 'venues.nothingAtVenues' : 'venues.noAccess',
+        )
+      : null
 
   return (
     <>
@@ -62,7 +73,23 @@ export default async function VenuesPage() {
           </div>
           {canCreate ? <NewVenueButton testId="new-venue" /> : null}
         </div>
-        {venues.length === 0 ? (
+        {nothing !== null ? (
+          <Empty data-testid={`venues-${empty}`}>
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <Building2Icon aria-hidden />
+              </EmptyMedia>
+              <EmptyTitle>{nothing('title')}</EmptyTitle>
+              <EmptyDescription>{nothing('description')}</EmptyDescription>
+            </EmptyHeader>
+            <EmptyContent>
+              <Button asChild>
+                {/* A plain link: the whole page loads anew, sidebar and all. */}
+                <a href="/venues">{nothing('checkAgain')}</a>
+              </Button>
+            </EmptyContent>
+          </Empty>
+        ) : empty === 'no-venue' ? (
           <Empty data-testid="venues-empty">
             <EmptyHeader>
               <EmptyMedia variant="icon">

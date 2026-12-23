@@ -84,6 +84,11 @@ async function venueRoleOf(
   }
 }
 
+/** Whether the person has a role at this venue (`VenueViewer.venueRole`), as a person of their own. */
+export async function holdsRoleAt(person: VenuePerson, venueId: string): Promise<boolean> {
+  return (await venueRoleOf(person, venueId, await reachesEveryVenue(person))).venueRole
+}
+
 /**
  * Whether the person holds the song queue at this venue (D171, #526). Read only where the module
  * is on: a venue without song requests has no booth, so its screen is nobody's.

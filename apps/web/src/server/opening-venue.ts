@@ -14,21 +14,38 @@ import { getVenue, listVenueCards } from './venues'
 import type { VenueCard } from './venues-result'
 
 /**
- * The organisation's venue cards this person opens a screen of (D157): every one for an owner, an
- * admin or Restro's team, else the venues where they hold a role. A card for any other would open
- * the 404 of no venue, or tell a DJ that song requests are off there (#1265).
+ * Why the venues list is empty (#1305): the organisation has no venue; the person has a role at
+ * one or more but opens a screen of none; or they have a role at none.
  */
-export async function openableVenueCards(person: VenuePerson): Promise<VenueCard[]> {
-  const cards = await listVenueCards(getPool(), person.tenantId)
-  if (await reachesEveryVenue(person)) return cards
-  const opens = await Promise.all(
-    cards.map(async (card) => {
+export type EmptyVenueList = 'no-venue' | 'nothing-opens' | 'no-access'
+
+/**
+ * The organisation's venue cards this person opens a screen of (D157): every one for an owner, an
+ * admin or Restro's team, else the venues where they hold a role that opens one. A card for any
+ * other would open the 404 of no venue, or say there is nothing to open there (#1265, #1305).
+ * `empty` says why there is none, and is null where there is a card.
+ */
+export async function venueListFor(
+  person: VenuePerson,
+): Promise<{ cards: VenueCard[]; empty: EmptyVenueList | null }> {
+  const all = await listVenueCards(getPool(), person.tenantId)
+  if (await reachesEveryVenue(person)) {
+    return { cards: all, empty: all.length === 0 ? 'no-venue' : null }
+  }
+  const viewers = await Promise.all(
+    all.map(async (card) => {
       const venue = await getVenue(person.tenantId, card.id)
-      if (venue === null) return false
-      return venueScreensOf(await venueViewerOf(person, venue, null, false)).length > 0
+      return venue === null ? null : venueViewerOf(person, venue, null, false)
     }),
   )
-  return cards.filter((_, index) => opens[index])
+  const cards = all.filter((_, index) => {
+    const viewer = viewers[index]
+    return viewer != null && venueScreensOf(viewer).length > 0
+  })
+  if (cards.length > 0) return { cards, empty: null }
+  if (all.length === 0) return { cards, empty: 'no-venue' }
+  const role = viewers.some((viewer) => viewer?.venueRole === true)
+  return { cards, empty: role ? 'nothing-opens' : 'no-access' }
 }
 
 /** The venue id `/` opens for this person, or null for the venues list (which keeps D141's landing). */
@@ -41,7 +58,7 @@ export async function openingVenueFor(person: VenuePerson): Promise<string | nul
     sessionId: person.sessionId,
   })
   if (staff !== null) return null
-  const cards = await openableVenueCards(person)
+  const { cards } = await venueListFor(person)
   return chooseOpeningVenue(
     cards.map((card) => card.id),
     (await cookies()).get(LAST_VENUE_COOKIE)?.value,
