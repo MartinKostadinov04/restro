@@ -532,7 +532,9 @@ export async function checkPrepayment(kit: PrepaymentKit): Promise<PrepaymentRun
   const state = checked.state ?? payment.state
   if (state === 'cancelling' || (state === 'held' && checked.details.next !== 'wait')) {
     await kit.queuePrepare()
-  } else if (state === 'awaiting_guest' && payment.sessionEndsAt !== null) {
+  } else if (checked.state === 'awaiting_guest' && payment.sessionEndsAt !== null) {
+    // Never after a refusal: past the form's end it would ask the provider again every second. The
+    // recovery comes back to it.
     await kit.queueCheck(payment.sessionEndsAt.getTime() - kit.now().getTime())
   }
   return { kind: 'at', state }
