@@ -29,7 +29,8 @@ import { getPool } from '../db'
 import { enqueueJobIn, enqueuePaymentStepsIn } from '../jobs'
 import { logError } from '../log'
 import { requireTenant } from '../session'
-import { identifyAtSharedDevice, ownActor, personAtSharedDevice } from '../staff/service'
+import { signedInActor } from '../staff/acting'
+import { identifyAtSharedDevice, personAtSharedDevice } from '../staff/service'
 import { getVenue } from '../venues'
 
 /** A command the reservations screens send; the venue is the scope's. */
@@ -340,7 +341,11 @@ export async function performReservationWrite(
     const { organization, user, sessionId, signedInAt } = await requireTenant()
     const venue = await getVenue(organization.id, input.venueId)
     if (!venue) return NOT_FOUND
-    let actor: ServiceActor = await ownActor(user, sessionId)
+    let actor: ServiceActor = await signedInActor({
+      tenantId: organization.id,
+      userId: user.id,
+      sessionId,
+    })
     let named: string | null = null
     /** True when the person acting is the one the device remembers, not a PIN typed just now. */
     let fromSession = false

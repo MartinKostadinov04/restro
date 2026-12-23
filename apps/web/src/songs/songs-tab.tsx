@@ -6,7 +6,7 @@ import { getTranslations } from 'next-intl/server'
 
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { loadDjView } from '@/server/songs/load'
-
+import { signedInActor } from '@/server/staff/acting'
 import { DjScreen } from './dj-screen'
 
 export async function SongsTab({
@@ -24,7 +24,7 @@ export async function SongsTab({
   const read = await loadDjView({
     tenantId,
     venueId: venue.id,
-    actor: { kind: 'user', userId, sessionId },
+    actor: await signedInActor({ tenantId, userId, sessionId }),
   })
   if (!read.ok) {
     return (

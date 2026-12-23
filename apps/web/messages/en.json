@@ -2258,6 +2258,7 @@
     "pause": "Pause ordering",
     "p_all": "All bars",
     "b_staff": "Ordering at {scope} was paused by {who} at {time}. Guests can't order from their phones.",
+    "b_who_restro_team": "Restro's team",
     "lift": "Resume ordering",
     "lift_b": "Guests can order from their phones again.",
     "oa_b": "{k} tables open for phone orders.",

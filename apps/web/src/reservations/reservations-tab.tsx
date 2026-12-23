@@ -16,7 +16,7 @@ import {
   loadReservationNight,
   type RvScope,
 } from '@/server/reservations/load'
-
+import { signedInActor } from '@/server/staff/acting'
 import { FloorPlan } from './floor-plan'
 import { GuestsView } from './guests-view'
 import { NightList } from './night-list'
@@ -54,7 +54,7 @@ export async function ReservationsTab({
   const scope: RvScope = {
     tenantId,
     venue,
-    actor: { kind: 'user', userId, sessionId },
+    actor: await signedInActor({ tenantId, userId, sessionId }),
   }
   const noAccess = (
     <Empty>

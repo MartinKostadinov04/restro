@@ -155,16 +155,12 @@ export async function addDevice(scope: SettingsScope, name: string): Promise<Add
       await dropPointer(selector, place)
       continue
     }
-    const result: SettingsResult = await runSettingsCommand(
-      scope,
-      {
-        type: 'device.code_issue',
-        name,
-        selector,
-        codeHash: deviceCodeHash(key, code),
-      },
-      { own: true },
-    )
+    const result: SettingsResult = await runSettingsCommand(scope, {
+      type: 'device.code_issue',
+      name,
+      selector,
+      codeHash: deviceCodeHash(key, code),
+    })
     if (!result.ok) {
       await dropPointer(selector, place)
       if (result.error === 'code_taken') continue

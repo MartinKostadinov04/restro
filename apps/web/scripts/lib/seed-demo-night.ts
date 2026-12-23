@@ -79,7 +79,7 @@ export async function seedDemoPeople(
   // second Весела. The owner is no staff record — they own the organisation.
   const already = await readSeededStaff(
     { pool: scope.pool, tenantId: scope.tenantId, venueId: scope.venueId },
-    actorOf(scope, true),
+    actorOf(scope),
   )
   for (const person of DEMO_PEOPLE) {
     if (person.defaultRole === null || already.has(person.name)) {
@@ -92,7 +92,7 @@ export async function seedDemoPeople(
     const added = await runSettingsCommand(
       scope,
       { type: 'staff.add', displayName: person.name, roleId: person.defaultRole },
-      { own: true, service: staffServiceOptions() },
+      { service: staffServiceOptions() },
     )
     if (!added.ok) {
       // A repeat run finds the person already there, which is not a failure of the seed.
@@ -104,7 +104,7 @@ export async function seedDemoPeople(
       const linked = await runSettingsCommand(
         scope,
         { type: 'staff.link_account', staffMemberId, userId },
-        { own: true, service: staffServiceOptions() },
+        { service: staffServiceOptions() },
       )
       if (!linked.ok) skipped.push(`${person.name}'s account was not linked: ${linked.error}`)
     }
@@ -139,7 +139,7 @@ export async function seedDemoNight(
   // that is taken (`spot_taken`), and the cancelled booking would be written afresh every run.
   const standing = await countSeededNight(
     { pool, tenantId, venueId: club.venueId },
-    actorOf(scope, true),
+    actorOf(scope),
     day,
   )
   const set = standing > 0

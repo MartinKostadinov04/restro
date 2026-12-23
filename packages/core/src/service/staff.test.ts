@@ -2,7 +2,7 @@
 // venue's Staff and Manager roles are ticked in place and reset while the Owner's stays fixed
 // (#366), nobody grants what they don't hold, a new person gets a PIN kept
 // only as its HMAC and a sealed copy, a reset draws another, a reveal is a `record` Log entry, a
-// settings change needs a sign-in of the last 15 minutes, Restro's admin team acts at any venue,
+// settings change needs a sign-in of the last 15 minutes, Restro's team holds everything at any venue,
 // a shared device asks for a PIN and the fifth wrong one in five minutes trips the guard.
 // Skipped without a database.
 import { generateKeyPairSync, randomUUID } from 'node:crypto'
@@ -330,10 +330,56 @@ describe.skipIf(!hasDatabase)('the people commands (as the restro_app role)', ()
     })
   })
 
-  it("lets Restro's admin team act at any venue, until its grant is revoked", async () => {
+  it('gives Restro’s team everything on the list at any venue, a later permission too (D211)', async () => {
     const operatorId = await world.addUser()
     await world.addOperator(operatorId)
-    const operator: ServiceActor = { kind: 'operator', userId: operatorId }
+    const held = await readVenueAccess(world.app, {
+      tenantId: world.tenantId,
+      venueId: world.venueId,
+      actor: { kind: 'operator', userId: operatorId, sessionId: 'sess-operator' },
+    })
+    if (!held.ok) throw new Error(held.code)
+    expect([...held.permissions].sort()).toEqual([...PERMISSIONS].sort())
+  })
+
+  it('never lets Restro’s team in through a shared device, whoever’s account it is (D211)', async () => {
+    const operatorId = await world.addUser()
+    await world.addOperator(operatorId)
+    const sessionId = `sess-${randomUUID()}`
+    const add = { type: 'staff.add', displayName: 'Rosa', roleId: 'staff' } as const
+    const operator: ServiceActor = { kind: 'operator', userId: operatorId, sessionId }
+    await accepted(add, operator)
+    await world.owner.query(
+      `insert into restro.shared_devices
+         (id, tenant_id, venue_id, name, session_id, source, actor, job_id)
+       values ($1, $2, $3, 'Bar tablet', $4, 'restro', 'system', 'test-seed')`,
+      [`dv_${randomUUID().replaceAll('-', '')}`, world.tenantId, world.venueId, sessionId],
+    )
+    expect(await run(add, operator)).toMatchObject({ status: 'refused', code: 'actor_unknown' })
+  })
+
+  it('lets Restro’s team make a tablet’s code (D211)', async () => {
+    const operatorId = await world.addUser()
+    await world.addOperator(operatorId)
+    const operator: ServiceActor = {
+      kind: 'operator',
+      userId: operatorId,
+      sessionId: 'sess-operator',
+    }
+    const code = { type: 'device.code_issue', name: 'Terrace', selector: 'QZX' } as const
+    expect(await run({ ...code, codeHash: 'c'.repeat(64) }, operator)).toMatchObject({
+      status: 'accepted',
+    })
+  })
+
+  it("lets Restro's team act at any venue, until its grant is revoked", async () => {
+    const operatorId = await world.addUser()
+    await world.addOperator(operatorId)
+    const operator: ServiceActor = {
+      kind: 'operator',
+      userId: operatorId,
+      sessionId: 'sess-operator',
+    }
     const { staffMemberId } = await accepted(
       { type: 'staff.add', displayName: 'Dora', roleId: 'owner' },
       operator,
@@ -345,7 +391,7 @@ describe.skipIf(!hasDatabase)('the people commands (as the restro_app role)', ()
     await world.addOperator(revokedId, true)
     const refused = await run(
       { type: 'staff.add', displayName: 'Eli', roleId: 'staff' },
-      { kind: 'operator', userId: revokedId },
+      { kind: 'operator', userId: revokedId, sessionId: 'sess-operator' },
     )
     expect(refused.status).toBe('refused')
   })
@@ -398,14 +444,16 @@ describe.skipIf(!hasDatabase)('the people commands (as the restro_app role)', ()
         code: 'staff_account_required',
       })
     }
-    // A plain member holds nothing here; Restro's admin team never marks a venue's device.
+    // A plain member holds nothing here; Restro's team never marks a venue's device.
     expect(await run(mark, await person('member', null))).toMatchObject({
       status: 'refused',
       code: 'permission_denied',
     })
     const operatorId = await world.addUser()
     await world.addOperator(operatorId)
-    expect((await run(mark, { kind: 'operator', userId: operatorId })).status).toBe('refused')
+    expect(
+      await run(mark, { kind: 'operator', userId: operatorId, sessionId: 'sess-operator' }),
+    ).toMatchObject({ status: 'refused', code: 'own_session_required' })
     expect(await devices()).toBe(before)
 
     // The staff account: only with the password of the last 15 minutes.

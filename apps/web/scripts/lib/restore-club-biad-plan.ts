@@ -1,6 +1,6 @@
 // A reviewable update for the existing club, not a demo reseed. No I/O, sign-in or writes here.
 // The host reads the venue's current editor view, reviews these commands, then runs them through
-// runSettingsCommand(scope, command, { own: true }) as a person with settings.reservations.
+// runSettingsCommand(scope, command) as a person with settings.reservations.
 // Do not run while another person edits the drawing: spot.save carries the complete read row.
 //
 // A one-club script helper, so it lives beside the seeds and never in the app: the app does not load

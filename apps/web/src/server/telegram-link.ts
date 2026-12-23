@@ -7,6 +7,7 @@ import { z } from 'zod'
 
 import { logError } from './log'
 import type { RevealActor, RevealConfig } from './reveal'
+import { actorOfSignIn } from './staff/acting'
 
 /** The endpoint's path on the worker. */
 const TELEGRAM_PATH = '/internal/telegram'
@@ -51,10 +52,7 @@ export async function askTelegram(
       body: JSON.stringify({
         tenantId: target.tenantId,
         venueId: target.venueId,
-        actor:
-          actor.operator === true
-            ? { kind: 'operator', userId: actor.userId }
-            : { kind: 'user', userId: actor.userId, sessionId: actor.sessionId },
+        actor: actorOfSignIn(actor, actor.operator === true),
         ...(actor.signedInAt === undefined ? {} : { signedInAt: actor.signedInAt.toISOString() }),
         ...ask,
       }),

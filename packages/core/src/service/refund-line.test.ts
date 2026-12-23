@@ -522,7 +522,7 @@ describe.skipIf(!hasDatabase)('"Not served" (as the restro_app role)', () => {
       await run({ type: 'payment_account.refund_route_on' }, context(user(ownerId))),
     ).toMatchObject({ status: 'refused', code: 'restro_only' })
     expect((await routeOff())?.off).toBe(true)
-    const operator = context({ kind: 'operator', userId: operatorId })
+    const operator = context({ kind: 'operator', userId: operatorId, sessionId: 'sess-operator' })
     expect(await run({ type: 'payment_account.refund_route_on' }, operator)).toMatchObject({
       status: 'accepted',
       details: { changed: true },

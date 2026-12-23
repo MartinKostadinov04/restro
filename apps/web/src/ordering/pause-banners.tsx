@@ -24,6 +24,7 @@ function StaffBanner({ banner, view }: { banner: PauseBanner; view: TonightView 
   const t = useTranslations('tonight')
   const { run, busy } = useTonightRun()
   const scope = banner.barName ?? t('p_all')
+  const who = banner.restroTeam ? t('b_who_restro_team') : (banner.who ?? t('who_t'))
   // On a shared device the manager's PIN decides; on a personal session the role does.
   const mayLift = view.device || view.can.lift
   return (
@@ -35,7 +36,7 @@ function StaffBanner({ banner, view }: { banner: PauseBanner; view: TonightView 
     >
       <CirclePauseIcon aria-hidden className="size-5 shrink-0 text-info" />
       <p className="min-w-0 flex-1 text-base [overflow-wrap:anywhere]">
-        {t('b_staff', { scope, who: banner.who ?? t('who_t'), time: banner.at })}
+        {t('b_staff', { scope, who, time: banner.at })}
       </p>
       {mayLift ? (
         <Button

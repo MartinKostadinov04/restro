@@ -100,7 +100,7 @@ import { accepted, refused } from './results'
 export const REFUND_LINE_PERMISSION = 'alerts.answer' as const
 
 /**
- * The permission the route's switch is checked against: Restro's admin team holds it
+ * The permission the route's switch is checked against: Restro's team holds it
  * (`OPERATOR_PERMISSIONS`), and the command refuses every actor but an operator besides (#503).
  */
 const ROUTE_PERMISSION = 'settings.connect_payments' as const
