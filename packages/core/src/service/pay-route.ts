@@ -1644,9 +1644,9 @@ export function paymentExpired() {
  * trying it). Any state a run can be left in counts; a final one, or one that waits for the guest or
  * for a free payment table, does not.
  *
- * `unreadForm` (#1294) is the check's: it could not read the guest's card form. Then that alone is
- * judged, never the states above, which are the recovery's to time: the form is over by the stuck
- * bound, and the payment is not a group's, which ends with its gathering.
+ * `unreadForm` (#1294) is the check's: it could not read the guest's card form, or record what it
+ * read. Then that alone is judged, never the states above, which are the recovery's to time: the
+ * form is over by the stuck bound, and the payment is not a group's, which ends with its gathering.
  */
 export function paymentStuck() {
   return defineCommand({

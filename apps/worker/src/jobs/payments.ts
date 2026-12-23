@@ -3926,9 +3926,10 @@ export function stuckCommand(kind: string): string {
  * Reads the provider's payment while the guest is at the card form and records it
  * (`payment.check`); queues the cancel when a deadline passed, or the next check at the deadline.
  *
- * A check that failed while the payment was at the card form asks the payment's stuck command, of
- * any kind, whether Restro's team is to be told (#1294): Restro may have lost the provider's account
- * with a guest's card held, and no other step would say so. The check fails as it did either way.
+ * A check that leaves the payment at a card form that is over asks the payment's stuck command, of any
+ * kind, whether Restro's team is to be told (#1294): a card may be held, and no other step would say
+ * so. Either the check failed (Restro lost the provider's account, say), or the provider answered and
+ * Restro refused to record it. The check ends as it did either way.
  */
 export async function checkPayment(
   env: PaymentEnvironment,
@@ -3936,15 +3937,23 @@ export async function checkPayment(
   deps: PaymentJobDeps,
 ): Promise<PaymentRunOutcome> {
   const stored = await storedPayment(env, target)
+  let outcome: PaymentRunOutcome
   try {
-    return await checkStored(env, target, deps, stored)
+    outcome = await checkStored(env, target, deps, stored)
   } catch (error) {
     if (stored?.state === 'awaiting_guest') await tellOfUnreadForm(env, target, stored.kind)
     throw error
   }
+  // Only past the form's end: a guest still at the form is no question, and the command locks.
+  const formOver =
+    stored !== null && stored.sessionEndsAt !== null && env.now() >= stored.sessionEndsAt
+  if (formOver && outcome.kind === 'at' && outcome.state === 'awaiting_guest') {
+    await tellOfUnreadForm(env, target, stored.kind)
+  }
+  return outcome
 }
 
-/** Never throws: the check's own error is the one its job must fail with. */
+/** Never throws: the check's own end is the one its job must have. */
 async function tellOfUnreadForm(
   env: PaymentEnvironment,
   target: PaymentJob,

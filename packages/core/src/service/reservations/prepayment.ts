@@ -1155,7 +1155,8 @@ export const PREPAYMENT_OPEN_STATES: readonly string[] = OPEN_STATES
  * cancel whose hold is still not let go, or a hold whose capture is overdue (it was to be taken, or
  * its deadline passed, and it is still held). Restro's team is told once, naming the booking; the
  * prepayment itself is not changed (the recovery keeps trying it). With `unreadForm` (#1294) the
- * check could not read its card form, and that alone is judged, as for a table's payment.
+ * check could not read its card form, or record what it read, and that alone is judged, as for a
+ * table's payment.
  */
 export const PrepaymentStuckSchema = z.strictObject({
   type: z.literal('prepayment.stuck'),

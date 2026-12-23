@@ -10,8 +10,8 @@
 //   minute (a crashed run, a lost job), and tells Restro's team once when one stays in any state a
 //   run can be left in for 10 minutes all the same (not one that waits for a table);
 // - queues `payment-check` for a payment at the card form nobody looked at for a minute (the check
-//   itself tells Restro's team when the form is over and cannot be read, #1294), and for a hold
-//   past its capture deadline while it waits for a table or a manager's answer (it settles
+//   itself tells Restro's team when the form is over and no reading was recorded, #1294), and
+//   for a hold past its capture deadline while it waits for a table or a manager's answer (it settles
 //   `released`, reason `expired`, when the provider shows the hold gone); never for a payment
 //   whose money was taken before its close (D202): it holds nothing that runs out;
 // - reads the payment table of a final payment whose lines are still on it 5 minutes later, not at

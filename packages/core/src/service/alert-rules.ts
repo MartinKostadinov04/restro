@@ -92,21 +92,23 @@ export const PAYING_UNSTABLE_KIND = 'paying_unstable'
 /**
  * A payment stayed `requested`, `priced` or `cancelling` past the recovery's bound although it was
  * tried again (#112), or a song request's hold that was to be let go still is not (#1233), or its
- * money was due and still is not taken (#1261), or any payment's card form is over and cannot be read
- * (#1294): Restro's team looks. Audience `restro`, so its rule is the team's digest.
+ * money was due and still is not taken (#1261), or its card form is over and no reading
+ * of it could be recorded (#1294; never a group payment's, which ends with its gathering): Restro's
+ * team looks. Audience `restro`, so its rule is the team's digest.
  */
 export const PAYMENT_STUCK_KIND = 'payment_stuck'
 /**
  * How long a payment may stay where it should not before that alert. The recovery reads it to find
  * the payment, and `songs.hold_stuck` judges a song's money again by it, under its locks (#1261), as
- * the three stuck commands judge a card form that cannot be read (#1294).
+ * the three stuck commands judge a card form that is over (#1294).
  */
 export const PAYMENT_STUCK_MS = 10 * 60_000
 
 /**
- * Has this payment stayed at its card form `PAYMENT_STUCK_MS` past the form's own end (#1294)? A form
- * that can be read is settled at that end, so only one nobody can read stays. One rule for the three
- * stuck commands, each asking it under its locks with the database's clock.
+ * Has this payment stayed at its card form `PAYMENT_STUCK_MS` past the form's own end (#1294)? A
+ * reading Restro records settles the form at that end, so one stays only when it cannot be read, or
+ * when Restro refuses what was read. One rule for the three stuck commands, each asking it under its
+ * locks with the database's clock.
  */
 export function cardFormOverdue(
   payment: { readonly state: string; readonly sessionEndsAt: Date | null },

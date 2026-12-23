@@ -745,7 +745,7 @@ export const RESERVATION_COMMANDS = {
     handle: prepaymentCaptured,
   }),
   // A prepayment that has not moved past the recovery's bound (#661), or whose card form is over and
-  // cannot be read (#1294): Restro's team is told once.
+  // no reading of it could be recorded (#1294): Restro's team is told once.
   'prepayment.stuck': defineCommand({
     schema: PrepaymentStuckSchema,
     origins: ['worker'],

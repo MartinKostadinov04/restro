@@ -37,6 +37,7 @@ import {
   JOB_NAMES,
   newId,
   type PaymentJob,
+  type ProviderPayment,
   providerRef,
   SERVICE_TIMINGS,
   type ServiceConnector,
@@ -175,6 +176,8 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
   const provider = createSimPayProvider({ env: 'test', engine })
   const tenantId = newId('tn')
   let log: Awaited<ReturnType<typeof createLogger>>
+  /** Every line the worker logged, as written. */
+  const logged: string[] = []
   let clock = new Date()
   let demo: { venueId: VenueId; integrationId: IntegrationId }
   let tableId: `tb_${string}`
@@ -243,7 +246,11 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       `insert into restro.auth_organization (id, name, slug) values ($1, 'Route club', $2)`,
       [tenantId, `route-${newId('tn').slice(3, 11)}`],
     )
-    log = await createLogger({ level: 'debug', pretty: false, destination: { write: () => {} } })
+    log = await createLogger({
+      level: 'debug',
+      pretty: false,
+      destination: { write: (line: string) => void logged.push(line) },
+    })
     sim = createSimServer({ scenario: 'demo-bar', print: () => {}, clock: simClock })
     const host = `127.0.0.1:${await sim.listen(0)}`
 
@@ -2307,6 +2314,43 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         state: 'released',
       })
       expect(await alertsOf(id)).toEqual([])
+    })
+
+    // The provider answers, and Restro refuses the answer: the payment stays where it was all the same.
+    it('tells the team of a reading Restro refuses to record, once and not before the bound', async () => {
+      const { id, ref } = await atTheForm()
+      engine.guest.pay(ref)
+      const other = new Proxy(provider, {
+        get(target, name) {
+          const value = Reflect.get(target, name, target)
+          if (name === 'readPayment') {
+            return async (...args: Parameters<typeof provider.readPayment>) => {
+              const read = await target.readPayment(...args)
+              if (!read.complete) throw new Error('the double could not read the payment')
+              const value: ProviderPayment = { ...read.value, ref: providerRef('another_payment') }
+              return { ...read, value }
+            }
+          }
+          return typeof value === 'function' ? value.bind(target) : value
+        },
+      })
+      const refused = deps({ providers: new Map([[SIM_PAY_KIND, other]]) })
+      logged.length = 0
+      for (const ms of [-60_000, 1_000, PAYMENT_STUCK_MS - 30_000]) {
+        await formOverFor(id, ms)
+        expect(await checkPayment(env(), target(id), refused)).toEqual({
+          kind: 'at',
+          state: 'awaiting_guest',
+        })
+        expect(await alertsOf(id)).toEqual([])
+      }
+      await formOverFor(id, PAYMENT_STUCK_MS)
+      for (let time = 0; time < 2; time += 1) await checkPayment(env(), target(id), refused)
+      expect(await alertsOf(id)).toEqual(['payment_stuck:null'])
+      const refusals = logged.filter((line) => line.includes('a payment step was refused'))
+      expect(refusals).toHaveLength(5)
+      expect(refusals.every((line) => line.includes('"code":"payment_mismatch"'))).toBe(true)
+      expect(await stored(id)).toMatchObject({ state: 'awaiting_guest' })
     })
 
     it('fails as it did when the alert cannot be raised', async () => {

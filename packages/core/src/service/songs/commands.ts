@@ -463,8 +463,8 @@ export const SONG_COMMANDS = {
   }),
   // The recovery's alarm on a hold that was to be let go and still is not (#1233), or whose money is
   // due and is not taken (#1261), as `prepayment.stuck` is a booking's; and the check's on a card form
-  // that is over and cannot be read (`unreadForm`, #1294). Restro's team is told once of each code,
-  // and the payment is not changed.
+  // that is over and of which no reading could be recorded (`unreadForm`, #1294). Restro's team is
+  // told once of each code, and the payment is not changed.
   'songs.hold_stuck': defineCommand({
     schema: z.strictObject({
       type: z.literal('songs.hold_stuck'),

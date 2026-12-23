@@ -12,6 +12,8 @@ import {
   DEFAULT_ORDERING_SETTINGS,
   newId,
   type PaymentJob,
+  type PaymentProvider,
+  type ProviderPayment,
   providerRef,
   serviceDate,
   type VenueId,
@@ -74,7 +76,15 @@ describe.skipIf(!hasDatabase)("a booking's prepayment that goes wrong (#657, #66
   let night: string
   let accountRef: string
   let log: Awaited<ReturnType<typeof createLogger>>
-  const queue: JobQueue = { send: async () => randomUUID() }
+  /** Every line the worker logged, as written. */
+  const logged: string[] = []
+  const sent: string[] = []
+  const queue: JobQueue = {
+    async send(name) {
+      sent.push(name)
+      return randomUUID()
+    },
+  }
 
   const query = <Row extends object = Record<string, unknown>>(
     sql: string,
@@ -225,7 +235,11 @@ describe.skipIf(!hasDatabase)("a booking's prepayment that goes wrong (#657, #66
       'insert into restro.auth_member (id, organization_id, user_id, role) values ($1, $2, $3, $4)',
       [`mb-${ownerId}`, tenantId, ownerId, 'owner'],
     )
-    log = await createLogger({ level: 'debug', pretty: false, destination: { write: () => {} } })
+    log = await createLogger({
+      level: 'debug',
+      pretty: false,
+      destination: { write: (line: string) => void logged.push(line) },
+    })
     const venue = await provisionVenue(pool, tenantId, {
       name: 'Club Нощ',
       slug: testSlug('pp-alerts'),
@@ -435,6 +449,52 @@ describe.skipIf(!hasDatabase)("a booking's prepayment that goes wrong (#657, #66
       engine.clearFaults()
       expect(await run(paymentId)).toEqual({ kind: 'at', state: 'released' })
     })
+
+    // The provider answers, and Restro refuses the answer: the payment stays where it was all the same.
+    it.each<[string, (read: ProviderPayment) => ProviderPayment]>([
+      ['another payment', (read) => ({ ...read, ref: providerRef('another_payment') })],
+      [
+        'more taken than was asked',
+        (read) => ({ ...read, status: 'captured', capturedMinor: (read.amountMinor ?? 0) + 1 }),
+      ],
+    ])(
+      'tells the team of a reading Restro refuses to record, and queues no check at once: %s',
+      async (_, changed) => {
+        const { paymentId, ref } = await bookingAtTheForm()
+        engine.guest.pay(ref)
+        const other: PaymentProvider = {
+          ...provider,
+          readPayment: async (...args) => {
+            const read = await provider.readPayment(...args)
+            if (!read.complete) throw new Error('the double could not read the payment')
+            return { ...read, value: changed(read.value) }
+          },
+        }
+        const refused = { ...deps(), providers: new Map([[SIM_PAY_KIND, other]]) }
+        const checkRefused = () => checkPayment(env(), target(paymentId), refused)
+        sent.length = 0
+        logged.length = 0
+        for (const ms of [-60_000, 1_000, PAYMENT_STUCK_MS - 30_000]) {
+          await formOverFor(paymentId, ms)
+          expect(await checkRefused()).toEqual({ kind: 'at', state: 'awaiting_guest' })
+          expect(await alertsOf(paymentId, 'payment_stuck')).toEqual([])
+        }
+        await formOverFor(paymentId, PAYMENT_STUCK_MS)
+        await checkRefused()
+        await checkRefused()
+        expect(await alertsOf(paymentId, 'payment_stuck')).toHaveLength(1)
+        expect(await stored(paymentId)).toMatchObject({ state: 'awaiting_guest' })
+        expect(sent).toEqual([])
+        const refusals = logged.filter((line) => line.includes('a payment step was refused'))
+        expect(refusals).toHaveLength(5)
+        expect(refusals.every((line) => line.includes('"code":"payment_mismatch"'))).toBe(true)
+
+        // A reading Restro takes moves it on. Then let go, so the later cases start with none open.
+        expect(await check(paymentId)).toEqual({ kind: 'at', state: 'held' })
+        await backdate(`update restro.payments set state = 'cancelling' where id = $1`, [paymentId])
+        expect(await run(paymentId)).toEqual({ kind: 'at', state: 'released' })
+      },
+    )
 
     it('says nothing of a form that reads as not completed, however late', async () => {
       const { paymentId } = await bookingAtTheForm()

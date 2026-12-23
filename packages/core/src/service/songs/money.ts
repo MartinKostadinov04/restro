@@ -816,7 +816,7 @@ export async function songHoldEmailRefused(
 /** Which hold was to be let go and still is not, or was to be taken and still is not. */
 export interface SongHoldStuckRequest {
   readonly paymentId: string
-  /** The check could not read the guest's card form (#1294): that alone is judged. */
+  /** The check could not read the guest's card form, or record what it read (#1294): only that is judged. */
   readonly unreadForm?: true | undefined
 }
 
@@ -826,8 +826,8 @@ export interface SongHoldStuckRequest {
  *
  * - `not_released` (#1233): it was to be let go, so a guest's money may be frozen for a song that is
  *   not being played to them. The check's own call (`unreadForm`, #1294) says it too, of a card form
- *   that is over and cannot be read: a hold may stand behind it, and the team is told once, not again
- *   when the payment is to be let go;
+ *   that is over and of which no reading could be recorded: a hold may stand behind it, and
+ *   the team is told once, not again when the payment is to be let go;
  * - `not_taken` (#1261): the song was played, its money is due, and Restro has not recorded it taken.
  *   A capture may have landed all the same, where no read-back could say so. Not said where the team
  *   was already told that more was taken than was due (`captured_above_due`).

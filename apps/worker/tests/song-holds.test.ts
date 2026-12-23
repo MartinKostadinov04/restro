@@ -2456,6 +2456,35 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
         )
       })
 
+      // The provider answers, and Restro refuses the answer: the payment stays where it was all the same.
+      it('tells the team of a reading Restro refuses to record, and queues no check at once', async () => {
+        const { paymentId, ref } = await atTheForm('Taken while the form stood open')
+        engine.guest.pay(ref)
+        const taken: PaymentProvider = {
+          ...provider,
+          readPayment: async (...args) => {
+            const read = await provider.readPayment(...args)
+            if (!read.complete) throw new Error('the double could not read the payment')
+            const capturedMinor = read.value.amountMinor
+            return { ...read, value: { ...read.value, status: 'captured', capturedMinor } }
+          },
+        }
+        const refused = { ...deps(), providers: new Map([[SIM_PAY_KIND, taken]]) }
+        const checkRefused = () => checkPayment(env(), target(paymentId), refused)
+        sent.length = 0
+        for (const ms of [-60_000, 1_000, PAYMENT_STUCK_MS - SLACK_MS]) {
+          await formOverFor(paymentId, ms)
+          expect(await checkRefused()).toEqual({ kind: 'at', state: 'awaiting_guest' })
+          expect(await alertsOf(paymentId)).toEqual([])
+        }
+        await formOverFor(paymentId, PAYMENT_STUCK_MS)
+        await checkRefused()
+        await checkRefused()
+        expect(await codesOf(paymentId)).toEqual(['not_released'])
+        expect(await stored(paymentId)).toMatchObject({ state: 'awaiting_guest' })
+        expect(sent.filter((job) => job.name === 'payment-check')).toEqual([])
+      })
+
       it('says nothing of a form that reads as not completed, however late', async () => {
         const { requestId, paymentId } = await atTheForm('Never completed, read late')
         await formOverFor(paymentId, PAYMENT_STUCK_MS + 60 * 60_000)
