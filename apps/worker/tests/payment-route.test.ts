@@ -1484,6 +1484,22 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       await endsPaidOnce(id, moved)
     })
 
+    it('the worker died with the money taken and only its step recorded, then refused: not refused', async () => {
+      const moved = engine.movedMinor(own())
+      const id = await held(1)
+      await killAfter(id, 'capture', 'done')
+      expect(await stored(id)).toMatchObject({ state: 'checked', captured_minor: null })
+      await venueAccountIs(closedOff().provider)
+      try {
+        await drive(id, 2)
+        await notCalledRefused(id)
+      } finally {
+        await venueAccountIs(accountRef)
+      }
+      await drive(id)
+      await endsPaidOnce(id, moved)
+    })
+
     it('a refusal with every attempt before it answered: as before, with no reading', async () => {
       const moved = engine.movedMinor(own())
       const id = await held(1)
