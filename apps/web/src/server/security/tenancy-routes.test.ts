@@ -15,6 +15,14 @@ import { GET as publisherState } from '../../../app/api/venues/[venueId]/publish
 import { GET as cdnFile } from '../../../app/cdn/[...path]/route'
 import { getPool } from '../db'
 import { drawnMark } from '../screen-mark'
+import {
+  archiveRoleAction,
+  copyRoleAction,
+  linkAccountAction,
+  removeForGoodAction,
+  removeFromVenueAction,
+  updateRoleAction,
+} from '../settings/staff-actions'
 import { hasDatabase, openOwnerPool, useTestServerEnvironment } from '../test-database'
 import { paymentEvidenceAction } from '../tonight/payment-actions'
 import { venueViewerFor } from '../venue-viewer'
@@ -452,6 +460,152 @@ describe.skipIf(!hasDatabase)('the route handlers, attacked (as restro_app)', ()
         await setModules(true)
       }
     }, 30_000)
+  })
+
+  // Access is read at every ask: nothing remembers that this person opened the screen a moment ago.
+  describe("a screen's mark, with access lost between two asks (#1203)", () => {
+    const screens = ['of=tonight', `of=reservations&day=${DAY}`]
+    const hired: { userId: string; staffMemberId: string; roleId: string }[] = []
+
+    const statuses = async (queries: readonly string[] = screens) => {
+      const id = victim.venues[0].id
+      const answers: number[] = []
+      for (const query of queries) {
+        const url = `http://localhost/api/venues/${id}/changes?${query}`
+        answers.push((await screenChanges(new Request(url), venueParams(id))).status)
+      }
+      return answers
+    }
+    const done = <T extends { ok: boolean }>(result: T) => {
+      expect(result).toMatchObject({ ok: true })
+      return result as T & { ok: true }
+    }
+
+    /** A new account of the organisation at the venue, on a copy of Staff's role of its own. */
+    async function hire(label: string) {
+      const userId = newId('us')
+      await owner.query('insert into restro.auth_user (id, name, email) values ($1, $2, $3)', [
+        userId,
+        'A made-up person',
+        `${userId}@example.test`,
+      ])
+      await owner.query(
+        'insert into restro.auth_member (id, organization_id, user_id, role) values ($1, $2, $3, $4)',
+        [`mb-${userId}`, victim.tenantId, userId, 'member'],
+      )
+      asOwnerOf(victim)
+      const venue = victim.venues[0].id
+      const role = done(
+        await copyRoleAction({ venueId: venue, fromRoleId: 'staff', name: label }),
+      ).details
+      const roleId = role.roleId as string
+      // By SQL: adding through the screen also asks the worker to show a PIN.
+      const staffMemberId = newId('sm')
+      await owner.query(
+        `insert into restro.staff_members (id, tenant_id, display_name, source, actor, job_id)
+         values ($1, $2, $3, 'restro', 'system', 'test')`,
+        [staffMemberId, victim.tenantId, label],
+      )
+      await owner.query(
+        `insert into restro.staff_assignments
+           (tenant_id, staff_member_id, venue_id, role_id, source, actor, job_id)
+         values ($1, $2, $3, $4, 'restro', 'system', 'test')`,
+        [victim.tenantId, staffMemberId, venue, roleId],
+      )
+      done(await linkAccountAction({ venueId: venue, staffMemberId, userId }))
+      const person = { userId, staffMemberId, roleId }
+      hired.push(person)
+      return person
+    }
+    const as = (person: { userId: string }) => {
+      asked.person = {
+        userId: person.userId,
+        tenantId: victim.tenantId,
+        role: 'member',
+        sessionId: `s-${person.userId}`,
+      }
+    }
+
+    beforeAll(async () => {
+      await owner.query(
+        `update restro.venues
+            set settings = jsonb_set(coalesce(settings, '{}'::jsonb), '{modules}',
+              '{"ordering": true, "reservations": true, "song_requests": false}'::jsonb)
+          where id = $1`,
+        [victim.venues[0].id],
+      )
+    })
+
+    // The other tests share this organisation: the people, their accounts and their roles go.
+    afterAll(async () => {
+      asOwnerOf(victim)
+      const venueId = victim.venues[0].id
+      for (const { userId, staffMemberId, roleId } of hired) {
+        done(await removeForGoodAction({ venueId, staffMemberId }))
+        done(await archiveRoleAction({ venueId, roleId }))
+        // The removed person's line keeps the account it was linked to.
+        await owner.query('update restro.staff_members set user_id = null where id = $1', [
+          staffMemberId,
+        ])
+        await owner.query('delete from restro.auth_member where user_id = $1', [userId])
+        await owner.query('delete from restro.auth_user where id = $1', [userId])
+      }
+      asked.person = null
+    })
+
+    it('answers 404 at the very next ask once the person is taken off the venue', async () => {
+      const person = await hire('Taken off')
+      as(person)
+      expect(await statuses()).toEqual([200, 200])
+
+      asOwnerOf(victim)
+      done(
+        await removeFromVenueAction({
+          venueId: victim.venues[0].id,
+          staffMemberId: person.staffMemberId,
+        }),
+      )
+      as(person)
+      expect(await statuses()).toEqual([404, 404])
+      asOwnerOf(victim)
+      expect(await statuses()).toEqual([200, 200])
+    }, 60_000)
+
+    it("answers 404 at the very next ask once the role loses the screen's permission", async () => {
+      const person = await hire('Role changed')
+      as(person)
+      expect(await statuses()).toEqual([200, 200])
+
+      const change = async (permissions: readonly string[]) => {
+        asOwnerOf(victim)
+        done(
+          await updateRoleAction({
+            venueId: victim.venues[0].id,
+            roleId: person.roleId,
+            permissions,
+          }),
+        )
+      }
+      const { rows } = await owner.query<{ permissions: string[] }>(
+        'select permissions from restro.venue_roles where id = $1',
+        [person.roleId],
+      )
+      const held = rows[0]?.permissions ?? []
+      expect(held).toContain('reservations.tonight')
+
+      // Reservations is opened by one right; Tonight by any right at the venue.
+      await change(held.filter((permission) => permission !== 'reservations.tonight'))
+      as(person)
+      expect(await statuses()).toEqual([200, 404])
+
+      await change([])
+      as(person)
+      expect(await statuses()).toEqual([404, 404])
+
+      // A change of somebody else's role locks no owner out.
+      asOwnerOf(victim)
+      expect(await statuses()).toEqual([200, 200])
+    }, 60_000)
   })
 
   describe('the file routes', () => {
