@@ -216,7 +216,8 @@ export async function readStanding(pool: DbPool, input: StandingInput): Promise<
   return withTenant(pool, input.tenantId, (tx) => standingIn(tx, input))
 }
 
-async function standingIn(tx: ReadOnly, input: StandingInput): Promise<Standing> {
+/** The same inside a transaction the caller holds: what is true once its locks are taken. */
+export async function standingIn(tx: ReadOnly, input: StandingInput): Promise<Standing> {
   const { tenantId, actor } = input
   const places = await liveVenues(tx)
   const fresh = isFreshSignIn(input.signedInAt, input.now ?? new Date())

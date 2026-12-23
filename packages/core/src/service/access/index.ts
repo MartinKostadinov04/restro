@@ -4,5 +4,6 @@ export {
   readStanding,
   type Standing,
   type StandingInput,
+  standingIn,
   type WhyNot,
 } from './standing'

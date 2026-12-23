@@ -15,9 +15,14 @@
 
 /**
  * The kinds of row, in locking order. The venue row comes before all of them (`lockLiveVenue`,
- * taken by the engine at the start of every command).
+ * taken by the engine at the start of every command); a command that needs every venue of the
+ * organisation locks them in id order, and only then the organisation's own row.
  */
 export const LOCK_RANKS = [
+  // The organisation's row in `tenants` (D212): whoever may end an owner takes it, so two of them
+  // queue and the second one counts the owners the first one left (`owners.ts`). After the venues
+  // and before the staff rows; `lockOrganizationRow` takes it.
+  'organization',
   'sitting',
   'table_order',
   'sent_order',

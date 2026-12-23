@@ -64,8 +64,8 @@ async function lineInVenues(
 /**
  * The trace of one action by an account of Restro's team. A change of one venue is a line in that
  * venue's Log, a deleted venue's included (it reads it again once restored). A change of the
- * organisation is one line in the Log of every venue that is not deleted: an organisation has no
- * Log of its own, so one with no venue yet keeps no line.
+ * organisation is one line in the Log of every venue that is not deleted, so one with no venue yet
+ * keeps no line.
  */
 export function restroTrace(by: TeamAction): ChangeTrace {
   return async (tx, change) => {

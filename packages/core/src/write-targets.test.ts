@@ -34,6 +34,8 @@ const SERVICE_TABLES: Readonly<Record<string, string>> = {
   staffMembers: 'staff_members',
   venueRoles: 'venue_roles',
   staffAssignments: 'staff_assignments',
+  roles: 'roles',
+  roleAssignments: 'role_assignments',
   sharedDevices: 'shared_devices',
   devicePairingCodes: 'device_pairing_codes',
   pushSubscriptions: 'push_subscriptions',
@@ -154,6 +156,8 @@ const SERVICE_WRITE_TARGETS: readonly string[] = [
   'staffMembers',
   'venueRoles',
   'staffAssignments',
+  'roles',
+  'roleAssignments',
   'sharedDevices',
   // #311: a bar tablet's one-time pairing codes (issued, tried, used, cancelled, locked).
   'devicePairingCodes',

@@ -46,6 +46,15 @@ export const REFUSAL_CODES = [
   'table_open',
   /** A payment holds this payment table: it cannot stop being one until the payment is done. */
   'payment_table_busy',
+  /**
+   * It would leave the organisation without an owner who can sign in (D212): make another owner
+   * first.
+   */
+  'last_owner',
+  /** The organisation already has an owner: only an owner or Restro's team adds another. */
+  'owner_exists',
+  /** The person holds no Owner role, so there is none to end. */
+  'owner_missing',
   /** A row it needs is locked by another write longer than `lock_timeout`; try again. */
   'busy',
   /** The command exists but its ticket has not built it yet. */

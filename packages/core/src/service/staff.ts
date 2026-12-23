@@ -31,6 +31,7 @@ import {
   authMember,
   authUser,
   logEntries,
+  roleAssignments,
   sharedDevices,
   staffAssignments,
   staffMembers,
@@ -60,7 +61,8 @@ import {
   runsOrganisation,
   type StaffAccount,
 } from './leaving'
-import { appendLogEntry, type LogEntryInput, recordRetainUntil } from './log'
+import { appendLogEntry, type LogEntryInput, listDetails, recordRetainUntil } from './log'
+import { holdOwners } from './owners'
 import {
   DEFAULT_ROLE_KINDS,
   DEFAULT_ROLE_NAMES,
@@ -310,28 +312,6 @@ async function logAt(stx: ServiceTx, venueId: string, entry: LogEntryInput): Pro
     },
     entry,
   )
-}
-
-/**
- * A permission list as Log details: comma-joined under `key`, spilling into `key2` when it is
- * longer than one detail may be.
- */
-function listDetails(key: string, list: readonly string[]): Record<string, string> {
-  const details: Record<string, string> = {}
-  let part = 1
-  let current = ''
-  for (const item of list) {
-    const next = current === '' ? item : `${current},${item}`
-    if (next.length > 200) {
-      details[part === 1 ? key : `${key}${part}`] = current
-      part += 1
-      current = item
-    } else {
-      current = next
-    }
-  }
-  if (current !== '') details[part === 1 ? key : `${key}${part}`] = current
-  return details
 }
 
 /** The keys needed to write a PIN: the pepper and the worker's public seal key. */
@@ -844,6 +824,7 @@ export async function archiveStaff(
 ): Promise<ServiceResult> {
   const venueIds = await lockAllVenues(stx)
   if (venueIds === null) return refused(null, 'busy')
+  const owners = await holdOwners(stx, command.staffMemberId)
   const account = await accountOfStaff(stx, command.staffMemberId)
   const devices = account?.endable === true ? await markedDevicesOf(stx, account.userId, false) : []
   const found = await manageableMember(stx, command.staffMemberId, devices, true)
@@ -868,6 +849,11 @@ export async function archiveStaff(
       ...stx.provenance,
     })
     .where(eq(staffMembers.id, member.id))
+  await stx.tx
+    .update(roleAssignments)
+    .set({ endedAt: stx.now, updatedAt: stx.now, ...stx.provenance })
+    .where(and(eq(roleAssignments.staffMemberId, member.id), isNull(roleAssignments.endedAt)))
+  if (await owners.lastOneGone()) return refused(null, 'last_owner')
   for (const [venueId, assignment] of [...assignments].sort(([a], [b]) => (a < b ? -1 : 1))) {
     await logAt(stx, venueId, {
       kind: 'assignment.changed',
@@ -903,6 +889,7 @@ export async function linkStaffAccount(
   const replaced = account !== null && account.userId !== command.userId
   const venueIds = replaced && account.endable ? await lockAllVenues(stx) : []
   if (venueIds === null) return refused(null, 'busy')
+  const owners = replaced ? await holdOwners(stx, command.staffMemberId) : null
   const devices =
     replaced && account.endable ? await markedDevicesOf(stx, account.userId, false) : []
   const found = await manageableMember(stx, command.staffMemberId, devices)
@@ -947,6 +934,7 @@ export async function linkStaffAccount(
     .update(staffMembers)
     .set({ userId: command.userId, ...stx.provenance })
     .where(eq(staffMembers.id, member.id))
+  if ((await owners?.lastOneGone()) === true) return refused(null, 'last_owner')
   if (replaced && account.endable) {
     await keepAccountEnded(stx, {
       userId: account.userId,
