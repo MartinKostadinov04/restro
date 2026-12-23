@@ -36,6 +36,9 @@ import {
 import {
   applyService,
   DEFAULT_ROLE_PERMISSIONS,
+  GUEST_LIMITS,
+  GuestLimiter,
+  guestState,
   HOLD_READ_TRIES,
   type SendMenu,
   type ServiceContext,
@@ -576,6 +579,35 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
       expect.objectContaining({ status: 'captured', capturedMinor: 2_200 }),
     ])
   })
+
+  it.each([
+    ['not_charged', true],
+    ['outcome_unknown', undefined],
+  ] as const)(
+    'an entered sent order whose payment ended %s: the phone says "Ordered, not paid" only where that is known (D213)',
+    async (ending, unpaid) => {
+      const id = await held()
+      await drive(id)
+      expect(await sentOrderOf(id)).toMatchObject({ state: 'added' })
+      await query(
+        `update restro.payments set state = $2, captured_minor = null, receipt_to_bring_at = null
+          where id = $1`,
+        [id, ending],
+      )
+      const [table] = await query<{ qr_token: string }>(
+        'select t.qr_token from restro.tables t join restro.payments p on p.table_id = t.id where p.id = $1',
+        [id],
+      )
+      const seen = await guestState(pool, {
+        code: table?.qr_token ?? '',
+        view: 'order',
+        limiter: new GuestLimiter(GUEST_LIMITS),
+      })
+      if (!seen.ok || seen.answer.unchanged) throw new Error('no state')
+      expect(seen.answer.sentOrders).toEqual([expect.objectContaining({ state: 'added' })])
+      expect(seen.answer.sentOrders[0]?.unpaid).toBe(unpaid)
+    },
+  )
 
   it("enters the sent order without the table's name where the guest's note leaves no room, and says so", async () => {
     const note = 'x'.repeat(200)

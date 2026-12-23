@@ -426,6 +426,15 @@ async function releaseShareHolds(stx: ServiceTx, id: string, reason: string): Pr
   }
 }
 
+/**
+ * True for a card of a group payment whose account Restro lost access to (D213): it was not let go,
+ * or nobody knows if it was charged. Its payment is then never `released` or `captured` by the
+ * other cards: the payment's own ending says what is known.
+ */
+export function isAccessLostHold(state: string): boolean {
+  return state === 'not_charged' || state === 'outcome_unknown'
+}
+
 /** True for a group payment's hold in a final state (`PAYMENT_HOLD_FINAL_STATES`). */
 export function isFinalHold(state: string): boolean {
   return (PAYMENT_HOLD_FINAL_STATES as readonly string[]).includes(state)
@@ -1456,13 +1465,18 @@ export async function enterAttempted(stx: ServiceTx, id: string): Promise<boolea
   )
 }
 
-/** True while a hold of the group payment may still stand at the provider (#543). */
+/**
+ * True while a hold of the group payment may still stand at the provider (#543): one not final, or
+ * one Restro lost access to before it was let go (`isAccessLostHold`).
+ */
 export async function shareHoldsPending(stx: ServiceTx, id: string): Promise<boolean> {
   const holds = await stx.tx
     .select({ state: paymentHolds.state })
     .from(paymentHolds)
     .where(eq(paymentHolds.paymentId, id))
-  return holds.some((hold) => !isFinalHold(hold.state) && hold.state !== 'requested')
+  return holds.some(
+    ({ state }) => (!isFinalHold(state) && state !== 'requested') || isAccessLostHold(state),
+  )
 }
 
 /** True once a close of the payment's bill was attempted: from then on it is never undone (#111). */
