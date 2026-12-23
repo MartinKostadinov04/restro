@@ -40,7 +40,7 @@ import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { idSchema, newId } from '../../ids'
 import type { GuestEmailKind } from '../../jobs'
-import { PAYMENT_CAPTURE_FAILED_KIND, PAYMENT_STUCK_KIND } from '../alert-rules'
+import { cardFormOverdue, PAYMENT_CAPTURE_FAILED_KIND, PAYMENT_STUCK_KIND } from '../alert-rules'
 import type { ServiceTx } from '../definition'
 import { recordRetainUntil } from '../log'
 import { accepted, refused, type ServiceResult } from '../results'
@@ -1154,11 +1154,14 @@ export const PREPAYMENT_OPEN_STATES: readonly string[] = OPEN_STATES
  * its bound, as `payment.stuck` is for a table's payment (whose route refuses a prepayment): a
  * cancel whose hold is still not let go, or a hold whose capture is overdue (it was to be taken, or
  * its deadline passed, and it is still held). Restro's team is told once, naming the booking; the
- * prepayment itself is not changed (the recovery keeps trying it).
+ * prepayment itself is not changed (the recovery keeps trying it). With `unreadForm` (#1294) the
+ * check could not read its card form, or record what it read, and that alone is judged, as for a
+ * table's payment.
  */
 export const PrepaymentStuckSchema = z.strictObject({
   type: z.literal('prepayment.stuck'),
   paymentId,
+  unreadForm: z.literal(true).optional(),
 })
 
 export async function prepaymentStuck(
@@ -1168,11 +1171,15 @@ export async function prepaymentStuck(
   const locked = await lockBoth(stx, command.paymentId, [PAYMENT_STUCK_KIND])
   if ('refusal' in locked) return locked.refusal
   const { payment, reservation, captureDue, alerts: raised } = locked
-  const now = (await stx.dbNow()).getTime()
-  const overdue =
+  const now = await stx.dbNow()
+  const captureOverdue =
     payment.state === 'held' &&
-    (captureDue || (payment.captureBefore !== null && now >= payment.captureBefore.getTime()))
-  if ((payment.state !== 'cancelling' && !overdue) || raised.has(PAYMENT_STUCK_KIND)) {
+    (captureDue ||
+      (payment.captureBefore !== null && now.getTime() >= payment.captureBefore.getTime()))
+  const stuck = command.unreadForm
+    ? cardFormOverdue(payment, now)
+    : payment.state === 'cancelling' || captureOverdue
+  if (!stuck || raised.has(PAYMENT_STUCK_KIND)) {
     return at(payment, payment.state, false, reservation)
   }
   const id = newId('al')

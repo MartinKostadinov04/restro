@@ -36,6 +36,8 @@
 // 11. **A hold is asked about at the account it was made at** (#1287), after the venue has connected
 //    another one too: never written `released` on another account's word, and never taken there. A
 //    payment that keeps no account is not settled on a "not found".
+// 12. **A card form that is over and cannot be read is told to Restro's team** (#1294): once, by the
+//    check, not before its bound, and the check goes on trying. One that reads is told to nobody.
 import { randomUUID } from 'node:crypto'
 
 import {
@@ -67,7 +69,12 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 
 import { PaymentBreakers } from '../src/jobs/payment-breaker'
 import { RELEASE_READ_BACK_SECONDS, recoverPayments } from '../src/jobs/payment-recovery'
-import { checkPayment, type PaymentJobDeps, preparePayment } from '../src/jobs/payments'
+import {
+  checkPayment,
+  type PaymentJobDeps,
+  PaymentStepRetry,
+  preparePayment,
+} from '../src/jobs/payments'
 import { releaseExpiredSongs, unsweptSongNights } from '../src/jobs/song-nights'
 import type { JobQueue } from '../src/jobs/types'
 import { createLogger } from '../src/logger'
@@ -2385,6 +2392,147 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
         )
       },
     )
+
+    describe('a card form that is over and cannot be read (#1294)', () => {
+      const SLACK_MS = 30_000
+      /** The form's time ended this long ago, on the database's own clock. */
+      const formOverFor = (paymentId: string, ms: number) =>
+        query(
+          `update restro.payments
+              set session_ends_at = clock_timestamp() - make_interval(secs => $2::float8 / 1000)
+            where id = $1`,
+          [paymentId, ms],
+        )
+      const check = (paymentId: string) => checkPayment(env(), target(paymentId), deps())
+      /** The payment is to be let go, as a step of its own would have written it. */
+      const letGo = (paymentId: string) =>
+        query(`update restro.payments set state = 'cancelling', form_values = null where id = $1`, [
+          paymentId,
+        ])
+      const isStuck = async (paymentId: string) =>
+        (await apply(
+          { type: 'songs.hold_stuck', paymentId, unreadForm: true } as ServiceCommand,
+          worker(),
+        )) as { details: Record<string, unknown> }
+
+      it('tells Restro’s team once, not before the bound, and goes on trying', async () => {
+        await movedOn(
+          () => atTheForm('Card entered, then access lost'),
+          async ({ requestId, paymentId, ref }, first) => {
+            engine.guest.pay(ref)
+            engine.revokeAccess(first)
+            for (const ms of [-60_000, 1_000, PAYMENT_STUCK_MS - SLACK_MS]) {
+              await formOverFor(paymentId, ms)
+              await expect(check(paymentId)).rejects.toThrow(PaymentStepRetry)
+              expect(await alertsOf(paymentId)).toEqual([])
+            }
+
+            await formOverFor(paymentId, PAYMENT_STUCK_MS)
+            await expect(check(paymentId)).rejects.toThrow(PaymentStepRetry)
+            await expect(check(paymentId)).rejects.toThrow(PaymentStepRetry)
+            expect(await alertsOf(paymentId)).toEqual([
+              {
+                kind: 'payment_stuck',
+                audience: 'restro',
+                done_at: null,
+                details: {
+                  paymentId,
+                  songRequestId: requestId,
+                  state: 'awaiting_guest',
+                  code: 'not_released',
+                },
+              },
+            ])
+            expect(await stored(paymentId)).toMatchObject({ state: 'awaiting_guest' })
+
+            // Closed by a person, then cancelled and never let go: the team was told already.
+            await closeAlerts(paymentId)
+            await expect(check(paymentId)).rejects.toThrow(PaymentStepRetry)
+            await letGo(paymentId)
+            await untouchedFor(paymentId, 11)
+            await recover()
+            expect(await codesOf(paymentId)).toEqual(['not_released'])
+          },
+        )
+      })
+
+      // The provider answers, and Restro refuses the answer: the payment stays where it was all the same.
+      it('tells the team of a reading Restro refuses to record, and queues no check at once', async () => {
+        const { paymentId, ref } = await atTheForm('Taken while the form stood open')
+        engine.guest.pay(ref)
+        const taken: PaymentProvider = {
+          ...provider,
+          readPayment: async (...args) => {
+            const read = await provider.readPayment(...args)
+            if (!read.complete) throw new Error('the double could not read the payment')
+            const capturedMinor = read.value.amountMinor
+            return { ...read, value: { ...read.value, status: 'captured', capturedMinor } }
+          },
+        }
+        const refused = { ...deps(), providers: new Map([[SIM_PAY_KIND, taken]]) }
+        const checkRefused = () => checkPayment(env(), target(paymentId), refused)
+        sent.length = 0
+        const before = logged.length
+        for (const ms of [-60_000, 1_000, PAYMENT_STUCK_MS - SLACK_MS]) {
+          await formOverFor(paymentId, ms)
+          expect(await checkRefused()).toEqual({ kind: 'at', state: 'awaiting_guest' })
+          expect(await alertsOf(paymentId)).toEqual([])
+        }
+        await formOverFor(paymentId, PAYMENT_STUCK_MS)
+        await checkRefused()
+        await checkRefused()
+        expect(await codesOf(paymentId)).toEqual(['not_released'])
+        expect(await stored(paymentId)).toMatchObject({ state: 'awaiting_guest' })
+        expect(sent.filter((job) => job.name === 'payment-check')).toEqual([])
+        const refusals = logged
+          .slice(before)
+          .filter((line) => line.includes('a payment step was refused'))
+        expect(refusals).toHaveLength(5)
+        expect(refusals.every((line) => line.includes('"code":"hold_settled"'))).toBe(true)
+      })
+
+      it('says nothing of a form that reads as not completed, however late', async () => {
+        const { requestId, paymentId } = await atTheForm('Never completed, read late')
+        await formOverFor(paymentId, PAYMENT_STUCK_MS + 60 * 60_000)
+        await owedACancel(requestId, paymentId)
+        expect(await preparePayment(env(), target(paymentId), deps())).toEqual({
+          kind: 'at',
+          state: 'released',
+        })
+        expect(await alertsOf(paymentId)).toEqual([])
+      })
+
+      it('says nothing of a payment that moved on while the form was read', async () => {
+        const { paymentId } = await atTheForm('Let go during the read')
+        await formOverFor(paymentId, PAYMENT_STUCK_MS)
+        const lost: PaymentProvider = {
+          ...provider,
+          readPayment: async () => {
+            await letGo(paymentId)
+            return { complete: false, reason: 'no access to this account' }
+          },
+        }
+        const during = { ...deps(), providers: new Map([[SIM_PAY_KIND, lost]]) }
+        await expect(checkPayment(env(), target(paymentId), during)).rejects.toThrow(
+          PaymentStepRetry,
+        )
+        expect(await alertsOf(paymentId)).toEqual([])
+      })
+
+      it('decides under the locks: early, or moved on, it raises nothing', async () => {
+        const early = await atTheForm('Asked early')
+        await formOverFor(early.paymentId, PAYMENT_STUCK_MS - SLACK_MS)
+        expect(await isStuck(early.paymentId)).toMatchObject({ details: { changed: false } })
+        await letGo(early.paymentId)
+        await formOverFor(early.paymentId, PAYMENT_STUCK_MS)
+        expect(await isStuck(early.paymentId)).toMatchObject({ details: { changed: false } })
+        const { paymentId } = await held('Held, asked about its form')
+        await formOverFor(paymentId, PAYMENT_STUCK_MS)
+        expect(await isStuck(paymentId)).toMatchObject({ details: { changed: false } })
+        expect(await alertsOf(early.paymentId)).toEqual([])
+        expect(await alertsOf(paymentId)).toEqual([])
+      })
+    })
 
     // From before the account was kept: nobody can say at which account the hold was asked.
     describe('a payment that keeps no account', () => {
