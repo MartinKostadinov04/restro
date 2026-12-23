@@ -185,10 +185,10 @@ interface RouteContext<Params> {
 }
 
 /** Makes a route handler. Who asks is found first, so a stranger learns nothing of the address. */
-export function route<Args extends unknown[]>(
+export function route<Args extends unknown[], Answer extends Response | Promise<Response>>(
   spec: Public,
-  work: (...args: Args) => Response | Promise<Response>,
-): (...args: Args) => Response | Promise<Response>
+  work: (...args: Args) => Answer,
+): (...args: Args) => Answer
 export function route<
   K extends PermissionKey,
   Schema extends z.ZodType,

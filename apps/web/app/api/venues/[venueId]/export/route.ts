@@ -6,20 +6,26 @@
 // organisation, never the request's; a venue of another organisation, a made-up id and a venue
 // with Ordering off (D155) answer 404 alike. Only a role holding `log.view` and `night.view_full`
 // gets a file (403 otherwise). A range wider than what the venue still holds downloads what is held.
-import { CURRENCIES, type Currency, idSchema, readModules } from '@restro/core'
+import { CURRENCIES, type Currency, idSchema } from '@restro/core'
 import { nightCsv, readExportDays } from '@restro/core/service'
 import { getLocale, getTranslations } from 'next-intl/server'
+import { z } from 'zod'
 
 import { toDataLocale } from '@/i18n/locales'
+import { type Refusal, route } from '@/server/action'
 import { getPool } from '@/server/db'
-import { logError } from '@/server/log'
-import { getAccess } from '@/server/session'
-import { signedInActor } from '@/server/staff/acting'
 import { logExportRows, sentExportRows } from '@/server/tonight/export-csv'
 import { loadLog, loadSentOrders, type NightScope } from '@/server/tonight/night-load'
 import { getVenue } from '@/server/venues'
 
-const DAY = /^\d{4}-\d{2}-\d{2}$/
+const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
+
+const Export = z.object({
+  venueId: idSchema('vn'),
+  kind: z.enum(['sent', 'log']),
+  from: day,
+  to: day,
+})
 
 /** The file's name: `restro-{venue}-{sent-orders|log}-{from}_{to}.csv`. */
 function fileName(slug: string, kind: 'sent' | 'log', from: string, to: string): string {
@@ -27,34 +33,31 @@ function fileName(slug: string, kind: 'sent' | 'log', from: string, to: string):
   return `restro-${slug.replace(/[^A-Za-z0-9_-]/g, '-')}-${what}-${from}_${to}.csv`
 }
 
-export async function GET(
-  request: Request,
-  { params }: { params: Promise<{ venueId: string }> },
-): Promise<Response> {
-  const access = await getAccess()
-  const organization = access?.organization
-  if (access === null || organization == null) return new Response('Not signed in', { status: 401 })
-  const parsedId = idSchema('vn').safeParse((await params).venueId)
-  if (!parsedId.success) return new Response('Not found', { status: 404 })
-  const query = new URL(request.url).searchParams
-  const kind = query.get('kind')
-  const from = query.get('from') ?? ''
-  const to = query.get('to') ?? ''
-  if ((kind !== 'sent' && kind !== 'log') || !DAY.test(from) || !DAY.test(to)) {
+function refused(why: readonly Refusal[]): Response {
+  if (why.includes('failed')) return new Response('Could not make the file', { status: 500 })
+  if (why.includes('not_signed_in')) return new Response('Not signed in', { status: 401 })
+  // An off Ordering (D155, #461) is refused like a missing venue: Tonight and its files are gone.
+  if (why.some((reason) => ['invalid', 'venue_missing', 'module_off'].includes(reason))) {
     return new Response('Not found', { status: 404 })
   }
+  return new Response('Forbidden', { status: 403 })
+}
 
-  try {
-    const venue = await getVenue(organization.id, parsedId.data)
-    // An off Ordering (D155, #461) is refused like a missing venue: Tonight and its files are gone.
-    if (!venue || !readModules(venue.settings).ordering) {
-      return new Response('Not found', { status: 404 })
-    }
-    const actor = await signedInActor({
-      tenantId: organization.id,
-      userId: access.user.id,
-      sessionId: access.sessionId,
-    })
+export const GET = route(
+  {
+    permission: 'records.export',
+    read: (request, { venueId }: { venueId: string }) => {
+      const query = new URL(request.url).searchParams
+      return { venueId, kind: query.get('kind'), from: query.get('from'), to: query.get('to') }
+    },
+    input: Export,
+    venue: (input) => input.venueId,
+    refused,
+    event: 'tonight_export_csv_failed',
+  },
+  async ({ input: { venueId, kind, from, to }, person: { organization }, actor }) => {
+    const venue = await getVenue(organization.id, venueId)
+    if (!venue) return refused(['venue_missing'])
     const read = await readExportDays(getPool(), {
       tenantId: organization.id,
       venueId: venue.id,
@@ -116,8 +119,5 @@ export async function GET(
         'X-Content-Type-Options': 'nosniff',
       },
     })
-  } catch (error) {
-    logError('tonight_export_csv_failed', error)
-    return new Response('Could not make the file', { status: 500 })
-  }
-}
+  },
+)
