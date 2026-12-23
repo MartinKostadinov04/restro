@@ -342,16 +342,16 @@ async function prepaymentOfRow(
     : lost !== null
       ? lost
       : payment !== undefined && prepaymentNotTaken(payment)
-      ? 'not_taken'
-      : payment !== undefined && prepaymentUnresolved(payment)
-        ? 'unresolved'
-        : life === 'lapsed'
-          ? 'lapsed'
-          : row.prepayState === 'held' ||
-              row.prepayState === 'taken' ||
-              row.prepayState === 'released'
-            ? row.prepayState
-            : 'asked'
+        ? 'not_taken'
+        : payment !== undefined && prepaymentUnresolved(payment)
+          ? 'unresolved'
+          : life === 'lapsed'
+            ? 'lapsed'
+            : row.prepayState === 'held' ||
+                row.prepayState === 'taken' ||
+                row.prepayState === 'released'
+              ? row.prepayState
+              : 'asked'
   return {
     state,
     life,

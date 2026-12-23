@@ -420,7 +420,12 @@ describe('a prepayment that ended because Restro lost access to the account (#12
         booking={{
           ...BOOKING,
           locale,
-          prepayment: { amount: '20,00 €', wording: null, refundWording: null, receiptEmail: false },
+          prepayment: {
+            amount: '20,00 €',
+            wording: null,
+            refundWording: null,
+            receiptEmail: false,
+          },
         }}
         binding={bindingOf({ stage, prepayment: state })}
       />,

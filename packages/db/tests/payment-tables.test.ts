@@ -746,37 +746,37 @@ describe.skipIf(!hasDatabase)('paying tables (migration 0030)', () => {
         back,
       })),
     ),
-  )('frees the lines of a payment written $state, its items $back, only by the rule (migration 0094)', async ({
-    state,
-    back,
-  }) => {
-    const ref = `matrix-${state}-${back.replaceAll(' ', '-')}`
-    const payment = await claimed(ref)
-    const now = { linesBackAt: sql`now()` }
-    const final = (PAYMENT_FINAL_STATES as readonly string[]).includes(state)
-    if (back === 'back first') {
-      await setPayment(payment.id, now)
-      expect(await payment.open()).toEqual([true])
-    }
-    await setPayment(payment.id, {
-      state,
-      ...(final ? SETTLED : {}),
-      ...(back === 'back with it' ? now : {}),
-    })
-    if (back === 'back last') {
-      // Proven back only later: until then a payment that was not charged keeps its items.
-      if (state === 'not_charged') expect(await payment.open()).toEqual([true])
-      await setPayment(payment.id, now)
-    }
-    const free =
-      ['captured', 'released', 'stranded', 'capture_failed'].includes(state) ||
-      (state === 'not_charged' && back !== 'never back')
-    expect(await payment.open()).toEqual([!free])
-    if (free) await payment.claim()
-    else {
-      expect(await databaseError(payment.claim())).toMatch(/payment_lines_open_line_unique/)
-    }
-  })
+  )(
+    'frees the lines of a payment written $state, its items $back, only by the rule (migration 0094)',
+    async ({ state, back }) => {
+      const ref = `matrix-${state}-${back.replaceAll(' ', '-')}`
+      const payment = await claimed(ref)
+      const now = { linesBackAt: sql`now()` }
+      const final = (PAYMENT_FINAL_STATES as readonly string[]).includes(state)
+      if (back === 'back first') {
+        await setPayment(payment.id, now)
+        expect(await payment.open()).toEqual([true])
+      }
+      await setPayment(payment.id, {
+        state,
+        ...(final ? SETTLED : {}),
+        ...(back === 'back with it' ? now : {}),
+      })
+      if (back === 'back last') {
+        // Proven back only later: until then a payment that was not charged keeps its items.
+        if (state === 'not_charged') expect(await payment.open()).toEqual([true])
+        await setPayment(payment.id, now)
+      }
+      const free =
+        ['captured', 'released', 'stranded', 'capture_failed'].includes(state) ||
+        (state === 'not_charged' && back !== 'never back')
+      expect(await payment.open()).toEqual([!free])
+      if (free) await payment.claim()
+      else {
+        expect(await databaseError(payment.claim())).toMatch(/payment_lines_open_line_unique/)
+      }
+    },
+  )
 
   it('signs a line freed by the items coming back with the write that proved it (migration 0094)', async () => {
     const payment = await claimed('back-signed')

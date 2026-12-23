@@ -1275,8 +1275,8 @@ export const PrepaymentCloseUnresolvedSchema = z.strictObject({
  * (`hasOpenPrepayment`) nor the provider's disconnect (`payment_in_flight`), and the recovery
  * leaves it alone. A card held reads let go on the booking (with no email: nobody knows it was).
  * Logged under the owner's name. Before the 7 days it refuses `prepayment_not_overdue`; once
- * settled, `prepayment_settled`, or how Restro lost access to it (`lostAccessRefusal`); where the booking points to another payment once both are locked,
- * `prepayment_busy`.
+ * settled, `prepayment_settled`, or how Restro lost access to it (`lostAccessRefusal`); where the
+ * booking points to another payment once both are locked, `prepayment_busy`.
  */
 export async function closePrepaymentUnresolved(
   stx: ServiceTx,

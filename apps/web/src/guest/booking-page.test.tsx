@@ -8,7 +8,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { settled, useGuestLinkBinding } from './booking-page'
 
-
 const LOADED = {
   organizationId: 'tn_01J0000000000000000000000A',
   venueId: 'vn_01J0000000000000000000000A',

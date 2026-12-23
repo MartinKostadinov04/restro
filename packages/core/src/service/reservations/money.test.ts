@@ -626,6 +626,154 @@ describe.skipIf(!hasDatabase)('the money on a reservation (as the restro_app rol
       }
     })
 
+    describe('once Restro lost access to the payment account (D213)', () => {
+      /** A booking in `prepayState` whose prepayment ended `ending`, its hold due `due`. */
+      const ended = async (
+        ending: 'not_charged' | 'outcome_unknown',
+        prepayState = 'held',
+        due: 'ahead' | 'past' = 'ahead',
+      ) => {
+        const id = await pending('requested', prepayState)
+        const paymentId = `py_${randomUUID().replaceAll('-', '').slice(0, 22)}`
+        const tokenHash = randomUUID().replaceAll('-', '').padEnd(64, '0')
+        await world.owner.query(
+          `insert into restro.payments
+             (id, tenant_id, venue_id, reservation_id, service_date, kind, state, handle_hash,
+              currency, amount_minor, provider_kind, capture_before, settled_at, retain_until,
+              source, actor, job_id)
+           values ($1, $2, $3, $4, $5, 'prepayment', $6, $7, 'EUR', $8, 'sim-pay', $9, $10, $10,
+                   'restro', 'system', 'test-seed')`,
+          [
+            paymentId,
+            world.tenantId,
+            world.venueId,
+            id,
+            NIGHT,
+            ending,
+            randomUUID().replaceAll('-', '').padEnd(64, '0'),
+            AMOUNT,
+            new Date(NOW.getTime() + (due === 'ahead' ? 1 : -1) * 3_600_000),
+            NOW,
+          ],
+        )
+        await world.owner.query(
+          'update restro.reservations set prepay_payment_id = $2, guest_token_hash = $3 where id = $1',
+          [id, paymentId, tokenHash],
+        )
+        return { id, paymentId, tokenHash }
+      }
+      const amount = (id: string) =>
+        ({
+          type: 'reservation.prepayment_amount',
+          reservationId: id,
+          amountMinor: 1500,
+          providerMinimumMinor: 50,
+        }) as ServiceCommand
+      const close = (id: string) =>
+        ({ type: 'reservation.prepayment_close_unresolved', reservationId: id }) as ServiceCommand
+      const guestPay = (tokenHash: string) =>
+        run(
+          {
+            type: 'reservation.guest_pay',
+            actionId: randomUUID(),
+            tokenHash,
+            handleHash: randomUUID().replaceAll('-', '').padEnd(64, '0'),
+          } as ServiceCommand,
+          {
+            tenantId: world.tenantId,
+            venueId: world.venueId,
+            origin: 'guest',
+            actor: { kind: 'guest' },
+            jobId: `guest-${randomUUID()}`,
+            via: 'guest_page',
+            now: NOW,
+          },
+        )
+      const stateOf = async (paymentId: string) =>
+        (
+          await world.owner.query<{ state: string }>(
+            'select state from restro.payments where id = $1',
+            [paymentId],
+          )
+        ).rows[0]?.state
+      const read = async (id: string) => {
+        const answer = await readReservationDetail(world.app, {
+          tenantId: world.tenantId,
+          venueId: world.venueId,
+          actor: staff(ownerId).actor,
+          reservationId: id,
+          now: NOW,
+        })
+        if (!answer.ok || answer.detail === null) throw new Error('detail not read')
+        return answer.detail.prepayment
+      }
+
+      it('refuses all four staff commands and the guest’s own pay step on an unknown outcome', async () => {
+        const { id, paymentId, tokenHash } = await ended('outcome_unknown')
+        const refusal = { status: 'refused', code: 'prepayment_unknown' }
+        for (const command of [link(id), cash(id), amount(id), close(id)]) {
+          expect(await run(command), command.type).toMatchObject(refusal)
+        }
+        expect(await guestPay(tokenHash)).toMatchObject(refusal)
+        expect(await prepay(id)).toEqual({
+          prepay_state: 'held',
+          prepay_method: null,
+          prepay_minor: String(AMOUNT),
+        })
+        expect(await stateOf(paymentId)).toBe('outcome_unknown')
+      })
+
+      it('changes and closes nothing on a payment never charged, and may ask again', async () => {
+        const { id, paymentId, tokenHash } = await ended('not_charged')
+        const refusal = { status: 'refused', code: 'prepayment_not_charged' }
+        for (const command of [amount(id), close(id)]) {
+          expect(await run(command), command.type).toMatchObject(refusal)
+        }
+        // Nobody asked again yet: there is nothing for the guest to pay.
+        expect(await guestPay(tokenHash)).toMatchObject({
+          status: 'refused',
+          code: 'prepayment_not_asked',
+        })
+        expect(await prepay(id)).toMatchObject({ prepay_state: 'held', prepay_minor: '2000' })
+        await accept(link(id))
+        expect(await prepay(id)).toMatchObject({ prepay_state: 'asked' })
+        // Pending again: the amount changes as it does after one that was not taken.
+        await accept(amount(id))
+        expect(await prepay(id)).toMatchObject({ prepay_minor: '1500' })
+        expect(await run(close(id))).toMatchObject(refusal)
+        expect(await stateOf(paymentId)).toBe('not_charged')
+
+        const other = await ended('not_charged')
+        await accept(cash(other.id))
+        expect(await prepay(other.id)).toMatchObject({
+          prepay_state: 'none',
+          prepay_method: 'cash',
+        })
+      })
+
+      it('takes what a person found in the old account by hand, the sheet still naming the ending', async () => {
+        const { id } = await ended('outcome_unknown')
+        await accept(record(id, { method: 'card' }))
+        expect(await prepay(id)).toMatchObject({ prepay_method: 'card', prepay_minor: '2000' })
+        expect(await read(id)).toMatchObject({ state: 'outcome_unknown', life: 'taken' })
+      })
+
+      it('names each ending on the sheet, before and after the hold’s deadline', async () => {
+        for (const due of ['ahead', 'past'] as const) {
+          expect(await read((await ended('not_charged', 'held', due)).id), due).toMatchObject({
+            state: 'not_charged',
+            life: 'released',
+            closableAt: null,
+          })
+          expect(await read((await ended('outcome_unknown', 'held', due)).id), due).toMatchObject({
+            state: 'outcome_unknown',
+            life: 'unknown',
+            closableAt: null,
+          })
+        }
+      })
+    })
+
     it('re-rolls the closed night it was booked for (D144)', async () => {
       const id = await pending('no_show', 'asked', true)
       const totals = async () =>

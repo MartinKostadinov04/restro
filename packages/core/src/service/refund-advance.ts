@@ -118,12 +118,7 @@ export async function advanceLineRefunds(
       paymentRefunds,
       and(eq(paymentRefunds.paymentId, prepayment.id), eq(paymentRefunds.origin, 'line')),
     )
-    .where(
-      and(
-        inArray(advanceBill.id, [...billIds]),
-        advanceHeld(advanceBill),
-      ),
-    )
+    .where(and(inArray(advanceBill.id, [...billIds]), advanceHeld(advanceBill)))
     .orderBy(asc(paymentRefunds.seenAt), asc(paymentRefunds.id))
   return rows.flatMap((row) =>
     row.position === null ? [] : [{ ...row, position: row.position, holdId: null }],

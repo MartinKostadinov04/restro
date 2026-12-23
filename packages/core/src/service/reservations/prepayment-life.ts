@@ -29,7 +29,14 @@ import type { PAYMENT_STATES } from '@restro/db'
 import { END_STATUSES } from './status'
 
 /** Where a booking's prepayment stands, for staff. */
-export type PrepaymentLife = 'none' | 'pending' | 'held' | 'taken' | 'released' | 'lapsed' | 'unknown'
+export type PrepaymentLife =
+  | 'none'
+  | 'pending'
+  | 'held'
+  | 'taken'
+  | 'released'
+  | 'lapsed'
+  | 'unknown'
 
 /** Every life, in the order a booking goes through them. */
 export const PREPAYMENT_LIVES = [

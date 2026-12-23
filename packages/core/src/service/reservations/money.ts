@@ -252,12 +252,7 @@ export async function deductedMinorOf(
   const rows = await tx
     .select({ advanceMinor: payments.advanceMinor })
     .from(payments)
-    .where(
-      and(
-        eq(payments.advanceReservationId, reservationId),
-        advanceHeld(payments),
-      ),
-    )
+    .where(and(eq(payments.advanceReservationId, reservationId), advanceHeld(payments)))
   const advanceMinor = rows.reduce(
     (sum, row) => addMinor(sum, row.advanceMinor),
     NOTHING_DEDUCTED_MINOR,
