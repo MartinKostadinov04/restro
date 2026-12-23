@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 
-import { VENUE_SCREEN_PATHS, VENUE_SCREENS, venuePath, venueScreenOfPath } from './venue-path'
+import {
+  songsOffPath,
+  VENUE_SCREEN_PATHS,
+  VENUE_SCREENS,
+  venuePath,
+  venueScreenOfPath,
+} from './venue-path'
 
 const VENUE = 'vn_0123456789ABCDEFGHIJKL'
 
@@ -46,6 +52,17 @@ describe('venuePath', () => {
 
   it('escapes an id that is not one of ours rather than leave the venue', () => {
     expect(venuePath('../settings', 'studio')).toBe('/venues/..%2Fsettings/studio')
+  })
+})
+
+describe('songsOffPath', () => {
+  it('is a page of its own under the DJ’s screen, and no screen (#1265)', () => {
+    expect(songsOffPath(VENUE)).toBe(`/venues/${VENUE}/songs/off`)
+    expect(venueScreenOfPath(songsOffPath(VENUE))).toBeNull()
+  })
+
+  it('escapes the id as venuePath does', () => {
+    expect(songsOffPath('../settings')).toBe('/venues/..%2Fsettings/songs/off')
   })
 })
 

@@ -16,7 +16,7 @@ import type { VenueCard } from './venues-result'
 /**
  * The organisation's venue cards this person opens a screen of (D157): every one for an owner, an
  * admin or Restro's team, else the venues where they hold a role. A card for any other would open
- * the 404 of no venue.
+ * the 404 of no venue, or tell a DJ that song requests are off there (#1265).
  */
 export async function openableVenueCards(person: VenuePerson): Promise<VenueCard[]> {
   const cards = await listVenueCards(getPool(), person.tenantId)

@@ -17,7 +17,7 @@ one old permission | settings.songs | ok
 signed in earlier | owner, admin, venue owner, manager | sign_in_again
 tablet, nobody named | marked, paired | pin_required
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | pin_required
-every module off | owner | module_off
+every module off | owner, DJ | module_off
 
 ## markNotPlayedAction
 own sign-in | owner, admin, venue owner, manager, DJ, Restro's team, Restro's team as member | request_missing
@@ -29,7 +29,7 @@ one old permission | songs.queue | request_missing
 tablet, nobody named | marked, paired | permission_denied
 tablet with a PIN | venue owner, manager, DJ | request_missing
 tablet with a PIN | staff, staff and log, reservations only, reservations.manage only, empty role, manager elsewhere, left | permission_denied
-every module off | owner | venue_missing
+every module off | owner, DJ | venue_missing
 
 ## markPlayedAction
 own sign-in | owner, admin, venue owner, manager, DJ, Restro's team, Restro's team as member | request_missing
@@ -41,7 +41,7 @@ one old permission | songs.queue | request_missing
 tablet, nobody named | marked, paired | permission_denied
 tablet with a PIN | venue owner, manager, DJ | request_missing
 tablet with a PIN | staff, staff and log, reservations only, reservations.manage only, empty role, manager elsewhere, left | permission_denied
-every module off | owner | venue_missing
+every module off | owner, DJ | venue_missing
 
 ## saveSongPricesAction
 own sign-in | owner, admin, venue owner, Restro's team, Restro's team as member | ok
@@ -53,7 +53,7 @@ one old permission | settings.songs | ok
 signed in earlier | owner, admin, venue owner, manager | sign_in_again
 tablet, nobody named | marked, paired | pin_required
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | pin_required
-every module off | owner | module_off
+every module off | owner, DJ | module_off
 
 ## saveSongSetSizeAction
 own sign-in | owner, admin, venue owner, manager, DJ, Restro's team, Restro's team as member | ok
@@ -64,7 +64,7 @@ own sign-in | another organisation | venue_missing
 one old permission | songs.queue | ok
 tablet, nobody named | marked, paired | permission_denied
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | permission_denied
-every module off | owner | module_off
+every module off | owner, DJ | module_off
 
 ## saveSongSettingsAction
 own sign-in | owner, admin, venue owner, Restro's team, Restro's team as member | ok
@@ -76,7 +76,7 @@ one old permission | settings.songs | ok
 signed in earlier | owner, admin, venue owner, manager | sign_in_again
 tablet, nobody named | marked, paired | pin_required
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | pin_required
-every module off | owner | module_off
+every module off | owner, DJ | module_off
 
 ## searchSongsAction
 everybody | refused
@@ -91,7 +91,7 @@ one old permission | ordering.pause | door_unchanged
 tablet, nobody named | marked, paired | door_unchanged
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, left | door_unchanged
 tablet with a PIN | reservations only, reservations.manage only, empty role, manager elsewhere | permission_denied
-every module off | owner | venue_missing
+every module off | owner, DJ | venue_missing
 
 ## songQueueAction
 own sign-in | owner, admin, venue owner, Restro's team, Restro's team as member | ok
@@ -102,7 +102,7 @@ own sign-in | Restro's team before entering | sent to /organizations
 one old permission | songs.queue | ok, but view.{mayChangeSetting, mayDoor} false
 tablet, nobody named | marked, paired | refused
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | refused
-every module off | owner | refused
+every module off | owner, DJ | refused
 
 ## undoMarkAction
 own sign-in | owner, admin, venue owner, manager, DJ, Restro's team, Restro's team as member | request_missing
@@ -114,4 +114,4 @@ one old permission | songs.queue | request_missing
 tablet, nobody named | marked, paired | permission_denied
 tablet with a PIN | venue owner, manager, DJ | request_missing
 tablet with a PIN | staff, staff and log, reservations only, reservations.manage only, empty role, manager elsewhere, left | permission_denied
-every module off | owner | venue_missing
+every module off | owner, DJ | venue_missing

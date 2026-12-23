@@ -3,8 +3,9 @@
 // down. The sidebar hides what this refuses, but hiding is a convenience: a typed address gets this
 // answer (D157 "refused, not only hidden").
 //
-// - An off module refuses its screens with the same 404 as no venue (D155, #461): the venue's
-//   switch is `venues.settings.modules`, read by core's `readModules`.
+// - An off module refuses its screens with the same 404 as no venue (D155, #461), but for the
+//   DJ-only sign-in below (#1265): the venue's switch is `venues.settings.modules`, read by core's
+//   `readModules`.
 // - Reservations is for a role holding `reservations.tonight` (D141), on a device too.
 // - A shared device works the night (D122 §7, RR-83 to RR-85): Tonight, and Reservations where its
 //   account works them (D141, #326), at its own venue only; any other venue is the 404 of no venue.
@@ -18,12 +19,14 @@
 //   sign-in (what it holds is the song queue and the ordering pause its door reuses, and nothing
 //   more: `holdsSongRightsOnly`) opens that screen and no other, so it never reads a bill — its
 //   Settings included, which holds the prices and is settings-class on purpose (#885). With song
-//   requests off it opens no screen (#1243).
+//   requests off it opens no screen (#1243), and every screen of the venue sends it to the one page
+//   that says so (`songsOffFor`, #1265).
 // - Everyone else opens every screen; what they may change on it is each screen's rights (the
 //   Studio's writes are an owner's or admin's, RR-70; a Settings section read-only without its key).
 //
-// A refused screen sends the person to their first screen (`firstVenueScreen`) when that one opens,
-// and answers the 404 when it does not either, so a person left with no screen never loops.
+// Any other refused screen sends the person to their first screen (`firstVenueScreen`) when that one
+// opens, and answers the 404 when it does not either, so a person left with no screen never loops. The
+// DJ's page never loops with the venue's address: `songsOffFor` alone decides which of the two answers.
 import type { VenueModule, VenueModules, VenueScreen } from '@restro/core'
 
 /** The module a screen belongs to, or null for the menu's screens and the venue's own. */
@@ -64,22 +67,27 @@ export interface VenueViewer {
   /**
    * A DJ-only sign-in at this venue (`holdsSongRightsOnly`): the song queue and the pause its door
    * reuses, and nothing beyond. It opens the DJ's screen and no other, and none at all where the
-   * venue's song requests are off: this says what the role holds, not what is switched on. Never an
-   * owner, an admin or Restro's team.
+   * venue's song requests are off (`songsOffFor`): this says what the role holds, not what is
+   * switched on. Never an owner, an admin or Restro's team.
    */
   readonly songsOnly: boolean
   /** The venue's modules (D155): `readModules(venue.settings)`. */
   readonly modules: VenueModules
 }
 
-/** What a request for a screen gets: the screen, another screen, or the same 404 as no venue. */
+/**
+ * What a request for a screen gets: the screen, another screen, the page that says the venue's song
+ * requests are off (#1265), or the same 404 as no venue.
+ */
 export type VenueScreenAnswer =
   | { readonly kind: 'open' }
   | { readonly kind: 'redirect'; readonly to: VenueScreen }
+  | { readonly kind: 'songs-off' }
   | { readonly kind: 'not-found' }
 
 const OPEN: VenueScreenAnswer = { kind: 'open' }
 const NOT_FOUND: VenueScreenAnswer = { kind: 'not-found' }
+const SONGS_OFF: VenueScreenAnswer = { kind: 'songs-off' }
 
 /** The service screens: all a shared device opens (D122 §7), all a staff-only sign-in does (D157). */
 const SERVICE_SCREENS: ReadonlySet<VenueScreen> = new Set(['tonight', 'reservations', 'songs'])
@@ -157,7 +165,7 @@ export function venueScreensOf(viewer: VenueViewer): VenueScreen[] {
  * shared device's is Tonight, or Reservations where Ordering is off and its account works them; a
  * staff-only sign-in's follows D141's landing order, Reservations where they work them, else
  * Tonight; anyone else's the Studio. It may itself be refused (a module off, no role here): then
- * `venueScreenAnswer` gives the 404.
+ * `venueScreenAnswer` gives the 404, or the page that says song requests are off (#1265).
  */
 export function firstVenueScreen(viewer: VenueViewer): VenueScreen {
   if (viewer.songsOnly) return 'songs'
@@ -172,9 +180,25 @@ export function firstVenueScreen(viewer: VenueViewer): VenueScreen {
   return 'studio'
 }
 
+/**
+ * Whether this is a DJ-only sign-in whose venue has song requests off (#1265): their one screen is
+ * off, so they get the page that says so. Off is all it asks, with access to the module (D210) or
+ * without. The one test both guards use, the screens' (`venueScreenAnswer`) and the page's
+ * (`songsOffGuard`): where it is true the venue leads to the page, where it is false the page leads
+ * to the venue. Never a shared device, whose answers are its own (D122 §7), and never a person
+ * without a role here.
+ */
+export function songsOffFor(viewer: VenueViewer): boolean {
+  return (
+    viewer.songsOnly && viewer.venueRole && !viewer.sharedDevice && !viewer.modules.song_requests
+  )
+}
+
 /** The answer to one request for one screen of a venue the person's organisation has. */
 export function venueScreenAnswer(screen: VenueScreen, viewer: VenueViewer): VenueScreenAnswer {
-  // An off module's screen is not there at all, for anyone (D155).
+  // Every screen of the venue, and before the 404 of its off modules: a DJ learns why (#1265).
+  if (songsOffFor(viewer)) return SONGS_OFF
+  // An off module's screen is not there at all, for anyone else (D155).
   const module = SCREEN_MODULE[screen]
   if (module !== null && !viewer.modules[module]) return NOT_FOUND
   if (opensVenueScreen(screen, viewer)) return OPEN

@@ -24,12 +24,14 @@ function venuePages(): Map<string, string> {
   return pages
 }
 
-/** Pages under a venue that are no screen, and why each needs no guard of its own. */
+/** Pages under a venue that are no screen, and what answers for each instead of its screen's guard. */
 const NOT_SCREENS: Readonly<Record<string, RegExp>> = {
   // The venue's own address sends on to a screen, through that screen's guard.
   '': /venuePageGuard\(\(await params\)\.venueId, target\.screen\)/,
   // A frame of the Design page reads no data; what it draws comes from the page around it.
   'design/frame': /reads no data/,
+  // What a DJ is told where song requests are off (#1265): a guard of its own, the first thing asked.
+  'songs/off': /await songsOffGuard\(\(await params\)\.venueId\)/,
 }
 
 describe('every venue page calls the guard with its screen (#460)', () => {

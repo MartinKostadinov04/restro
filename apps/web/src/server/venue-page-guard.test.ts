@@ -1,7 +1,13 @@
 // The one table of who opens which venue address (#460, plan K1; #463, D157): every screen × every
 // kind of visitor, through the guard every venue page calls. `venue-pages.test.ts` checks that
 // each page calls it with its screen; this checks what the guard answers.
-import { MODULES_BEFORE_THE_SWITCH, VENUE_SCREENS, type VenueScreen, venuePath } from '@restro/core'
+import {
+  MODULES_BEFORE_THE_SWITCH,
+  songsOffPath,
+  VENUE_SCREENS,
+  type VenueScreen,
+  venuePath,
+} from '@restro/core'
 import {
   DEFAULT_ROLE_PERMISSIONS,
   type Permission,
@@ -17,7 +23,7 @@ import { sharedDeviceOf } from '@/server/staff/shared-device'
 import { staffLandingVenue } from '@/server/tonight/landing'
 import { getVenue, listVenues } from '@/server/venues'
 
-import { organizationSettingsGuard, venuePageGuard } from './venue-page-guard'
+import { organizationSettingsGuard, songsOffGuard, venuePageGuard } from './venue-page-guard'
 import {
   firstVenueScreen,
   mayWatchPublisher,
@@ -25,6 +31,7 @@ import {
   opensOrganizationSettings,
   opensVenueScreen,
   screenFactsOf,
+  songsOffFor,
   type VenueViewer,
   venueScreenAnswer,
   venueScreensOf,
@@ -142,7 +149,8 @@ const VISITORS = {
   },
 } as const satisfies Record<string, Visitor>
 
-type Expected = 'open' | '404' | `redirect ${VenueScreen}`
+/** `songs off`: the page that says the venue's song requests are off (`songsOffPath`, #1265). */
+type Expected = 'open' | '404' | 'songs off' | `redirect ${VenueScreen}`
 
 const EVERY_SCREEN_OPEN: Readonly<Record<VenueScreen, Expected>> = {
   studio: 'open',
@@ -174,6 +182,22 @@ const EVERY_SCREEN_404: Readonly<Record<VenueScreen, Expected>> = {
   songs: '404',
   'songs-settings': '404',
   settings: '404',
+}
+
+/** Every address sends the visitor to the page that says song requests are off (#1265). */
+const EVERY_SCREEN_SONGS_OFF: Readonly<Record<VenueScreen, Expected>> = {
+  studio: 'songs off',
+  'studio-fill': 'songs off',
+  design: 'songs off',
+  tables: 'songs off',
+  'tables-print': 'songs off',
+  tonight: 'songs off',
+  'ordering-settings': 'songs off',
+  reservations: 'songs off',
+  'reservations-settings': 'songs off',
+  songs: 'songs off',
+  'songs-settings': 'songs off',
+  settings: 'songs off',
 }
 
 /** Only the service screens open; every other sends the visitor to `to` (D122 §7, D157). */
@@ -214,8 +238,9 @@ const TABLE: Readonly<Record<keyof typeof VISITORS, Readonly<Record<VenueScreen,
   // D157, S4: no screen without a role at the venue, the 404 of no venue.
   'no role at the venue': EVERY_SCREEN_404,
   // Their one screen is off with its module, and no other opens in its place: never a bill (#1243).
-  'DJ (the song queue alone), song requests off': EVERY_SCREEN_404,
-  'DJ (the song queue and the pause), song requests off': EVERY_SCREEN_404,
+  // Every address says so on one small page (#1265).
+  'DJ (the song queue alone), song requests off': EVERY_SCREEN_SONGS_OFF,
+  'DJ (the song queue and the pause), song requests off': EVERY_SCREEN_SONGS_OFF,
   'Restro team': EVERY_SCREEN_OPEN,
   // A shared device works the night: the rest needs the person's own sign-in (D122 §7).
   'shared device': serviceOnly('tonight'),
@@ -277,9 +302,11 @@ describe('venuePageGuard: every venue address × every visitor', () => {
           visit(visitor)
           const answer = await answerOf(screen)
           expect(answer).toBe(
-            expected.startsWith('redirect ')
-              ? `redirect ${venuePath(VENUE, expected.slice('redirect '.length) as VenueScreen)}`
-              : expected,
+            expected === 'songs off'
+              ? `redirect ${songsOffPath(VENUE)}`
+              : expected.startsWith('redirect ')
+                ? `redirect ${venuePath(VENUE, expected.slice('redirect '.length) as VenueScreen)}`
+                : expected,
           )
         })
       }
@@ -501,10 +528,27 @@ describe('venueScreenAnswer: the DJ’s screen (D171, #526)', () => {
     expect(venueScreensOf({ ...device, venueRole: false })).toEqual([])
   })
 
-  it('gets the 404, never a loop, when the module goes off under a DJ', () => {
+  it('gets the page that says so, on every screen, when the module goes off under a DJ (#1265)', () => {
     const off = { ...dj, modules: MODULES_BEFORE_THE_SWITCH }
+    expect(songsOffFor(off)).toBe(true)
     for (const screen of VENUE_SCREENS)
-      expect(venueScreenAnswer(screen, off), screen).toEqual({ kind: 'not-found' })
+      expect(venueScreenAnswer(screen, off), screen).toEqual({ kind: 'songs-off' })
+  })
+
+  it('gives that page to nobody else (#1265)', () => {
+    const off = { ...dj, modules: MODULES_BEFORE_THE_SWITCH }
+    const others: Readonly<Record<string, VenueViewer>> = {
+      'the DJ with the module on': dj,
+      'a DJ with no role at this venue': { ...off, venueRole: false },
+      'a role that holds more than the DJ’s own rights': { ...off, songsOnly: false },
+      'a staff-only sign-in': { ...off, songsOnly: false, staffOnly: true },
+      'a shared device': { ...off, sharedDevice: true },
+    }
+    for (const [name, viewer] of Object.entries(others)) {
+      expect(songsOffFor(viewer), name).toBe(false)
+      for (const screen of VENUE_SCREENS)
+        expect(venueScreenAnswer(screen, viewer).kind, `${name}: ${screen}`).not.toBe('songs-off')
+    }
   })
 
   it('reads the DJ’s rights from the role, as the member', async () => {
@@ -604,6 +648,125 @@ describe('venueScreensOf: what the sidebar lists is what the guard opens', () =>
   })
 })
 
+describe('songsOffGuard: the page that says song requests are off (#1265)', () => {
+  const DJ = 'DJ (the song queue alone), song requests off'
+  const DJ_WITH_THE_PAUSE = 'DJ (the song queue and the pause), song requests off'
+  const DJS = [DJ, DJ_WITH_THE_PAUSE] as const
+
+  /** The venue with these settings; a DJ then reads their queue's right where the module is on. */
+  function venueWith(settings: unknown, held: readonly Permission[] = ['songs.queue']) {
+    vi.mocked(getVenue).mockResolvedValue({
+      id: VENUE,
+      name: 'Club',
+      slug: 'club',
+      settings,
+    } as unknown as Awaited<ReturnType<typeof getVenue>>)
+    vi.mocked(readSongAccess).mockResolvedValue({
+      ok: true,
+      access: { permissions: held },
+    } as unknown as Awaited<ReturnType<typeof readSongAccess>>)
+  }
+
+  async function answerOfPage(): Promise<string> {
+    try {
+      const { venueId } = await songsOffGuard(VENUE)
+      return `open ${venueId}`
+    } catch (error) {
+      return (error as Error).message
+    }
+  }
+
+  const OFF = { ordering: true, reservations: true, song_requests: false }
+  const ON = { ...OFF, song_requests: true }
+
+  for (const [name, visitor] of Object.entries(VISITORS)) {
+    const expected = (DJS as readonly string[]).includes(name)
+      ? `open ${VENUE}`
+      : name === 'other tenant'
+        ? '404'
+        : // Everyone else goes to the venue's own address, which answers them as it always does.
+          `redirect ${venuePath(VENUE)}`
+    it(`${name}: ${expected}`, async () => {
+      visit(visitor)
+      expect(await answerOfPage()).toBe(expected)
+    })
+  }
+
+  it.each(DJS)('says so with access to song requests and without: %s', async (name) => {
+    for (const song_requests of [true, false]) {
+      visit(VISITORS[name])
+      venueWith({ modules: OFF, modules_opened: { ...OFF, song_requests } })
+      expect(await answerOfPage()).toBe(`open ${VENUE}`)
+      expect(await answerOf('songs')).toBe(`redirect ${songsOffPath(VENUE)}`)
+    }
+  })
+
+  it.each(DJS)('leads back to the queue once the owner switches them on: %s', async (name) => {
+    visit(VISITORS[name])
+    venueWith({ modules: ON })
+    expect(await answerOfPage()).toBe(`redirect ${venuePath(VENUE)}`)
+    expect(await answerOf('studio')).toBe(`redirect ${venuePath(VENUE, 'songs')}`)
+    expect(await answerOf('songs')).toBe('open')
+  })
+
+  it('is the 404 of no venue for another organisation, and reads nothing of the venue', async () => {
+    visit({ ...VISITORS[DJ], otherTenant: true })
+    expect(await answerOfPage()).toBe('404')
+    expect(readVenueAccess).not.toHaveBeenCalled()
+    expect(sharedDeviceOf).not.toHaveBeenCalled()
+  })
+
+  it('never loops: every way in ends on a page, a screen or the 404, for every visitor', async () => {
+    /** The address `to` answers with: null where it draws, '404', or where it sends the person. */
+    async function next(address: string): Promise<string | null> {
+      const answer = await (async () => {
+        if (address === '/settings') {
+          try {
+            await organizationSettingsGuard()
+            return 'open'
+          } catch (error) {
+            return (error as Error).message
+          }
+        }
+        if (address === songsOffPath(VENUE)) return answerOfPage()
+        // The venue's own address asks the Studio's guard, which is where it sends a plain link;
+        // `/venues` sends a sign-in with one venue to that address.
+        const screen = VENUE_SCREENS.find((one) => venuePath(VENUE, one) === address) ?? 'studio'
+        return answerOf(screen)
+      })()
+      if (answer === '404') return null
+      return answer.startsWith('redirect ') ? answer.slice('redirect '.length) : null
+    }
+
+    const starts = [
+      venuePath(VENUE),
+      songsOffPath(VENUE),
+      '/settings',
+      ...VENUE_SCREENS.map((screen) => venuePath(VENUE, screen)),
+    ]
+    for (const [name, visitor] of Object.entries(VISITORS)) {
+      for (const modules of [OFF, ON, MODULES_BEFORE_THE_SWITCH]) {
+        visit(visitor)
+        venueWith({ modules }, (visitor as Visitor).held ?? [])
+        if ((visitor as Visitor).otherTenant) vi.mocked(getVenue).mockResolvedValue(null)
+        vi.mocked(listVenues).mockResolvedValue([{ id: VENUE }] as unknown as Awaited<
+          ReturnType<typeof listVenues>
+        >)
+        vi.mocked(staffLandingVenue).mockResolvedValue(VENUE)
+        for (const start of starts) {
+          const seen: string[] = []
+          for (let at: string | null = start; at !== null; at = await next(at)) {
+            expect(seen, `${name} from ${start}`).not.toContain(at)
+            seen.push(at)
+          }
+          if (name === DJ && !modules.song_requests)
+            expect(seen.at(-1), start).toBe(songsOffPath(VENUE))
+        }
+      }
+    }
+  })
+})
+
 describe('mayOpenVenueScreen: the guard’s rule for the actions behind a screen (D157)', () => {
   const person = { tenantId: 'org_ours', userId: 'us_1', sessionId: 'se_1' }
 
@@ -630,6 +793,20 @@ describe('mayOpenVenueScreen: the guard’s rule for the actions behind a screen
     expect(await mayOpenVenueScreen(staff, VENUE, 'reservations')).toBe(true)
     expect(await mayOpenVenueScreen(staff, VENUE, 'settings')).toBe(false)
   })
+
+  it.each([
+    'DJ (the song queue alone), song requests off',
+    'DJ (the song queue and the pause), song requests off',
+  ] as const)(
+    'refuses the actions behind every screen, the page or not: %s (#1265)',
+    async (name) => {
+      visit(VISITORS[name])
+      for (const screen of VENUE_SCREENS)
+        expect(await mayOpenVenueScreen({ ...person, role: 'member' }, VENUE, screen), screen).toBe(
+          false,
+        )
+    },
+  )
 })
 
 describe('opensScreenAt: one screen’s answer reads only that screen’s facts (#1203, #1243)', () => {

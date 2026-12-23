@@ -12,7 +12,7 @@ own sign-in | owner, admin, member, venue owner, manager, staff, staff and log, 
 own sign-in | left, Restro's team before entering, nobody | 401
 tablet, nobody named | marked, paired | 404
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | 404
-every module off | owner | 404
+every module off | owner, DJ | 404
 
 ## GET /api/booking/link/[token] (with nothing in it)
 everybody | 404
@@ -48,6 +48,7 @@ own sign-in | left, Restro's team before entering, nobody | 401
 tablet, nobody named | marked, paired | 404
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | 404
 every module off | owner | ok
+every module off | DJ | 404
 
 ## GET /api/venues/[venueId]/changes (Alerts in Settings)
 own sign-in | owner, admin, venue owner, Restro's team, Restro's team as member | ok
@@ -56,7 +57,7 @@ own sign-in | left, Restro's team before entering, nobody | 401
 one old permission | settings.alerts | ok
 tablet, nobody named | marked, paired | 404
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | 404
-every module off | owner | 404
+every module off | owner, DJ | 404
 
 ## GET /api/venues/[venueId]/changes (Reservations)
 own sign-in | owner, admin, venue owner, manager, staff, staff and log, reservations only, Restro's team, Restro's team as member | ok
@@ -65,7 +66,7 @@ own sign-in | left, Restro's team before entering, nobody | 401
 one old permission | reservations.tonight | ok
 tablet, nobody named | marked, paired | ok
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | ok
-every module off | owner | 404
+every module off | owner, DJ | 404
 
 ## GET /api/venues/[venueId]/changes (Tonight)
 own sign-in | owner, admin, venue owner, manager, staff, staff and log, reservations only, reservations.manage only, Restro's team, Restro's team as member | ok
@@ -74,7 +75,7 @@ own sign-in | left, Restro's team before entering, nobody | 401
 one old permission | tables.open_close, tables.resume, ordering.pause, ordering.lift, alerts.answer, sold_out, log.view, night.view, night.view_full, money.follow_up, reservations.tonight, reservations.manage, reservations.pay_rule, reservations.block, reservations.edit_past, reservations.end_night, settings.guards, settings.codes, settings.payment_tables, settings.alerts, settings.connect_payments, settings.roles, settings.reservations, settings.guests, settings.songs | ok
 tablet, nobody named | marked, paired | ok
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | ok
-every module off | owner | 404
+every module off | owner, DJ | 404
 
 ## GET /api/venues/[venueId]/export (the Log)
 own sign-in | owner, admin, venue owner, manager, Restro's team, Restro's team as member | ok
@@ -83,7 +84,7 @@ own sign-in | left, Restro's team before entering, nobody | 401
 own sign-in | another organisation | 404
 tablet, nobody named | marked, paired | 403
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | 403
-every module off | owner | 404
+every module off | owner, DJ | 404
 
 ## GET /api/venues/[venueId]/export (the sent orders)
 own sign-in | owner, admin, venue owner, manager, Restro's team, Restro's team as member | ok
@@ -92,7 +93,7 @@ own sign-in | left, Restro's team before entering, nobody | 401
 own sign-in | another organisation | 404
 tablet, nobody named | marked, paired | 403
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | 403
-every module off | owner | 404
+every module off | owner, DJ | 404
 
 ## GET /api/venues/[venueId]/night
 own sign-in | owner, admin, venue owner, manager, Restro's team, Restro's team as member | ok
@@ -102,7 +103,7 @@ own sign-in | another organisation | 404
 one old permission | night.view_full | ok
 tablet, nobody named | marked, paired | 403
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | 403
-every module off | owner | 404
+every module off | owner, DJ | 404
 
 ## GET /api/venues/[venueId]/publisher
 own sign-in | owner, admin, venue owner, manager, staff, staff and log, reservations only, reservations.manage only, Restro's team, Restro's team as member | ok
@@ -112,6 +113,7 @@ one old permission | ordering.lift, log.view, night.view_full, money.follow_up, 
 tablet, nobody named | marked, paired | 404
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | 404
 every module off | owner | ok
+every module off | DJ | 404
 
 ## GET /cdn/[...path] (with nothing in it)
 everybody | 404
@@ -128,6 +130,7 @@ tablet, nobody named | paired | 403 not_allowed
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | 403 own_sign_in
 paired tablet with a PIN | reservations.manage only | 403 not_allowed
 every module off | owner | 415 unsupported_type
+every module off | DJ | 403 not_allowed
 
 ## POST /api/booking (with nothing in it)
 everybody | 400
@@ -153,7 +156,7 @@ own sign-in | left, Restro's team before entering, nobody | 401 unauthorized
 own sign-in | Restro's team, Restro's team as member | 403 not_offered
 tablet, nobody named | marked, paired | 403 own_sign_in
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | 403 own_sign_in
-every module off | owner | 403 not_allowed
+every module off | owner, DJ | 403 not_allowed
 
 ## POST /api/payments/notices/[kind] (with nothing in it)
 everybody | 503
