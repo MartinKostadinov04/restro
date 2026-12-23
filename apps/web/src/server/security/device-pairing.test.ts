@@ -259,6 +259,11 @@ describe.skipIf(!hasDatabase)('pairing a bar tablet with a code (as restro_app; 
     expect(found?.user.id).toBe(row?.account_user_id)
     expect(found?.session.id).toBe(row?.session_id)
     expect(isDeviceAccountEmail(found?.user.email ?? '')).toBe(true)
+    // Its row says a tablet's pairing made it (D212).
+    const made = await owner.query('select made_by from restro.auth_session where id = $1', [
+      row?.session_id,
+    ])
+    expect(made.rows).toEqual([{ made_by: 'tablet' }])
     // The account carries no venue data: the tablet's name is on the device row only.
     expect(found?.user.name).toBe('Restro device')
     expect(found?.session.expiresAt.getTime()).toBeGreaterThan(Date.now() + 50 * 365 * 86_400_000)
