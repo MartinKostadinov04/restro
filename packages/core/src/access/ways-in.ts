@@ -9,7 +9,7 @@ import type { PermissionKey } from './list'
 type Reach =
   /** What the person's roles hold, up to `signIn`. */
   | 'roles'
-  /** The tablet's own fixed list, whoever is near it. */
+  /** The tablet's own list, whoever is near it. */
   | 'tablet_list'
   /** The person's roles but Owner and Admin, and the tablet's list at a tap. */
   | 'roles_and_tablet_list'
@@ -57,8 +57,9 @@ export type PersonWayIn =
   | { readonly way: 'telegram' | 'set_for_later' }
 
 /**
- * What the shared tablet may do with nobody named, at its own venue. A fixed list, on purpose: it
- * is not the venue's Staff role, so editing that role changes nothing here.
+ * What the shared tablet may do with nobody named, at its own venue. It is not the venue's Staff
+ * role, so editing that role changes nothing here. The shipped "Shared tablet" role holds exactly
+ * this (`shippedRole`); until a tablet's own role is what's read (D212), this list is.
  */
 export const TABLET_PERMISSIONS = [
   'tonight.see',
