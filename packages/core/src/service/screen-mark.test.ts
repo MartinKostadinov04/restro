@@ -15,7 +15,8 @@ import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import { applyService } from './apply-service'
 import type { ServiceActor, ServiceContext } from './context'
 import type { ServiceCommand } from './index'
-import { readLog, readSentOrders } from './night-read'
+import { readNightPayments } from './night-payments'
+import { readLog, readNight, readSentOrders } from './night-read'
 import { readTonight } from './read'
 import { readFloorPlan } from './reservations/plan-read'
 import { readReservationNight } from './reservations/read'
@@ -425,13 +426,15 @@ describe.skipIf(!hasDatabase)("the mark of a staff screen's rows", () => {
       expect(missing.sort()).toEqual([])
     }
 
-    it('covers Tonight, Sent orders and the Log', async () => {
+    it('covers Tonight, Sent orders, the Log and the end of the night', async () => {
       const read = await tablesRead(async () => {
         for (const actor of [asOwner(), reader({ kind: 'operator', userId: operatorId })]) {
           expect((await readTonight(world.app, actor)).ok).toBe(true)
           expect((await readSentOrders(world.app, actor)).ok).toBe(true)
           expect((await readLog(world.app, actor)).ok).toBe(true)
         }
+        expect((await readNight(world.app, asOwner())).ok).toBe(true)
+        expect((await readNightPayments(world.app, asOwner())).ok).toBe(true)
       })
       expect(read).toContain('sent_orders')
       expect(read).toContain('payments')

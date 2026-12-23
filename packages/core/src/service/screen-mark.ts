@@ -154,6 +154,13 @@ const reservationNights: MarkTable = {
   without: [...PROVENANCE_RUN],
 }
 
+/** The closed day's totals, which the end of the night shows. */
+const serviceDays: MarkTable = {
+  table: 'service_days',
+  rows: ({ venueId, day }) => sql`t.venue_id = ${venueId} and t.service_date = ${day}`,
+  without: [...PROVENANCE_RUN],
+}
+
 const reservationSettings: MarkTable = { table: 'reservation_settings', rows: inVenue }
 
 const spots: MarkTable = { table: 'spots', rows: inVenue }
@@ -173,6 +180,7 @@ const SCREEN_TABLES: Record<MarkScreen, readonly MarkTable[]> = {
     venueTables,
     areas,
     { table: 'bars', rows: inVenue },
+    serviceDays,
     { table: 'menu_routes', rows: inVenue },
     sittings,
     sentOrders,
@@ -290,6 +298,7 @@ export const SCREEN_MARK_LEFT_COLUMNS = MARK_SCREENS.flatMap((screen) =>
  * tick.
  */
 export const SCREEN_MARK_SLOW_TABLES: Readonly<Record<string, string>> = {
+  guest_events: "the guest phones' counts at the end of the night; every tap adds one",
   auth_user: 'account names; a person renames themselves rarely',
   auth_session: 'whether a shared device is signed in; renewed all the time',
   auth_member: 'who may see what',

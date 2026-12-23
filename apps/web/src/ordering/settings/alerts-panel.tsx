@@ -28,7 +28,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Switch } from '@/components/ui/switch'
-import { useTimedRefresh } from '@/hooks/use-timed-refresh'
+import { changesUrl, type RefreshQuestion, useTimedRefresh } from '@/hooks/use-timed-refresh'
 import { WRAPS_FORM } from '@/lib/wrapping'
 import {
   type LinkResult,
@@ -47,9 +47,15 @@ import { QrPicture } from '@/tables/qr-picture'
 const WATCH_MS = 3_000
 
 /** Looks at the page again until `until` is true (or `endsAt` passes), while a link is waiting. */
-function useWatch(active: boolean, until: boolean, endsAt: number | null, onEnd: () => void) {
+function useWatch(
+  changes: RefreshQuestion,
+  active: boolean,
+  until: boolean,
+  endsAt: number | null,
+  onEnd: () => void,
+) {
   // Offline it does not ask (RR-88): the page would be replaced by the browser's own.
-  useTimedRefresh({ every: WATCH_MS, enabled: active && !until })
+  useTimedRefresh({ every: WATCH_MS, enabled: active && !until, ask: changes })
   useEffect(() => {
     if (!active) return
     if (until) {
@@ -62,7 +68,9 @@ function useWatch(active: boolean, until: boolean, endsAt: number | null, onEnd:
   }, [active, until, endsAt, onEnd])
 }
 
-export function AlertsPanel({ view }: { view: AlertsView }) {
+export function AlertsPanel({ view, mark }: { view: AlertsView; mark: string | null }) {
+  // What a waiting link asks before it reads the section again (#1203).
+  const changes = { url: changesUrl(view.venueId, 'alerts'), drawn: mark }
   const t = useTranslations('ownerSettings')
   const runner = useSettingsRun(view.email)
   const { pending, run } = runner
@@ -131,9 +139,9 @@ export function AlertsPanel({ view }: { view: AlertsView }) {
         </p>
       </section>
 
-      <TelegramGroup view={view} runner={runner} />
+      <TelegramGroup view={view} runner={runner} changes={changes} />
       {view.telegram.state === 'linked' ? (
-        <DoneFromTelegram view={view} people={withAccount} runner={runner} />
+        <DoneFromTelegram view={view} people={withAccount} runner={runner} changes={changes} />
       ) : null}
       {runner.dialog}
     </div>
@@ -142,7 +150,15 @@ export function AlertsPanel({ view }: { view: AlertsView }) {
 
 type Runner = ReturnType<typeof useSettingsRun>
 
-function TelegramGroup({ view, runner }: { view: AlertsView; runner: Runner }) {
+function TelegramGroup({
+  view,
+  runner,
+  changes,
+}: {
+  view: AlertsView
+  runner: Runner
+  changes: RefreshQuestion
+}) {
   const t = useTranslations('ownerSettings')
   const { pending, run } = runner
   const [waiting, setWaiting] = useState<{ url: string; endsAt: number } | null>(null)
@@ -150,7 +166,7 @@ function TelegramGroup({ view, runner }: { view: AlertsView; runner: Runner }) {
   const [unlinking, setUnlinking] = useState(false)
   const linked = view.telegram.state === 'linked'
 
-  useWatch(waiting !== null, linked, waiting?.endsAt ?? null, () => {
+  useWatch(changes, waiting !== null, linked, waiting?.endsAt ?? null, () => {
     if (!linked) setRanOut(true)
     setWaiting(null)
   })
@@ -267,10 +283,12 @@ function DoneFromTelegram({
   view,
   people,
   runner,
+  changes,
 }: {
   view: AlertsView
   people: readonly AlertPersonView[]
   runner: Runner
+  changes: RefreshQuestion
 }) {
   const t = useTranslations('ownerSettings')
   const { pending, run } = runner
@@ -279,6 +297,7 @@ function DoneFromTelegram({
   const [link, setLink] = useState<{ url: string; svg: string; endsAt: number } | null>(null)
 
   useWatch(
+    changes,
     person !== null && link !== null,
     person?.telegramLinked === true,
     link?.endsAt ?? null,

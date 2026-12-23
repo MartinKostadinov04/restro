@@ -43,6 +43,7 @@ const tile = (id: string, label: string, numbered: boolean): TableTile => ({
 function open() {
   renderWithIntl(
     <TonightPanel
+      mark={null}
       view={
         {
           venueId: 'vn_0123456789ABCDEFGHIJKL',

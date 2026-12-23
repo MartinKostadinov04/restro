@@ -23,9 +23,9 @@ import { CircleAlertIcon, LockIcon, MaximizeIcon, MinusIcon, PlusIcon } from 'lu
 import { useTranslations } from 'next-intl'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
-
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+import { changesUrl, useChangeCheck } from '@/hooks/use-timed-refresh'
 import { WRAPS } from '@/lib/wrapping'
 import { blockSpotAction, floorPlanAction, unblockSpotAction } from '@/server/reservations/actions'
 import type { RvFrame, RvPlanView, RvSpotView } from '@/server/reservations/view'
@@ -138,7 +138,16 @@ function Legend() {
 }
 
 /** The plan, as the server read it for this venue's own tonight. */
-export function FloorPlan({ initial, frame }: { initial: RvPlanView; frame: RvFrame }) {
+export function FloorPlan({
+  initial,
+  frame,
+  mark,
+}: {
+  initial: RvPlanView
+  frame: RvFrame
+  /** The mark made before `initial` was read (#1203). */
+  mark: string | null
+}) {
   const t = useTranslations('reservations')
   const stateWord = useSpotStateWord()
   const spotLine = useSpotLine()
@@ -177,8 +186,13 @@ export function FloorPlan({ initial, frame }: { initial: RvPlanView; frame: RvFr
 
   /** Only the newest read is believed: a slow answer for last night never replaces tonight. */
   const generation = useRef(0)
+  const changes = useChangeCheck({
+    url: changesUrl(frame.venueId, 'reservations', day),
+    drawn: mark,
+  })
+
   const read = useCallback(
-    (quiet: boolean) => {
+    (quiet: boolean, done?: () => void) => {
       const mine = ++generation.current
       if (!quiet) setLoading(true)
       void floorPlanAction({
@@ -193,6 +207,7 @@ export function FloorPlan({ initial, frame }: { initial: RvPlanView; frame: RvFr
             setFailed(true)
             return
           }
+          done?.()
           setFailed(false)
           setPlan(result.plan)
         })
@@ -212,18 +227,32 @@ export function FloorPlan({ initial, frame }: { initial: RvPlanView; frame: RvFr
       first.current = false
       return
     }
+    changes.forget()
     read(false)
-  }, [read])
+  }, [read, changes])
 
   // Tonight moves, so it is kept current; a night that is over, and one still to come, stand still.
   const live = plan.day === frame.today
   useEffect(() => {
     if (!live) return
+    let current = true
+    async function tick() {
+      const next = await changes.check()
+      // Another night or plan meanwhile: its own read is on the way.
+      if (!current || next.state === 'same') return
+      if (next.state === 'offline') {
+        changes.forget()
+        setFailed(true)
+      } else read(true, next.done)
+    }
     const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') read(true)
+      if (document.visibilityState === 'visible') void tick()
     }, FEED_POLL_MS)
-    return () => window.clearInterval(timer)
-  }, [live, read])
+    return () => {
+      current = false
+      window.clearInterval(timer)
+    }
+  }, [live, read, changes])
 
   // A failed read keeps the plan and says so in a notice that stays until a read gets through.
   const failedWithPlan = failed && plan.spots.length > 0

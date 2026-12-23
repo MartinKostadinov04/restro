@@ -11,6 +11,7 @@ import { getLocale, getTranslations } from 'next-intl/server'
 
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { webPushPublicKey } from '@/server/env'
+import { drawnMark, type MarkViewer } from '@/server/screen-mark'
 import { rememberedAtSharedDevice } from '@/server/staff/service'
 import { loadTonightView } from '@/server/tonight/load'
 import {
@@ -37,7 +38,10 @@ export async function TonightTab({
   sessionId,
   view,
   day,
+  viewer,
 }: {
+  /** The page guard's facts about the person, for the screen's mark (#1203). */
+  viewer: MarkViewer
   tenantId: string
   venue: Venue
   userId: string
@@ -83,12 +87,17 @@ export async function TonightTab({
   )
   const open: TonightViewName = isTonightView(view) && views.includes(view) ? view : 'actions'
 
+  // The mark of what the views below read, made before they read it (#1203): a change that lands
+  // between the two costs one more refresh and is never missed.
+  const mark = await drawnMark({ tenantId, venue, screen: 'tonight', viewer })
+
   let content: React.ReactNode
   if (open === 'actions') {
     const result = await loadTonightView({ tenantId, venue, userId, sessionId, remembered })
     content = result.ok ? (
       <TonightPanel
         view={result.view}
+        mark={mark}
         pushKey={result.view.can.answer ? webPushPublicKey() : undefined}
         tablet={result.view.barTablet ? { email } : undefined}
       />
@@ -103,7 +112,7 @@ export async function TonightTab({
   } else if (open === 'sent') {
     const result = await loadSentOrders(scope, {})
     content = result.ok ? (
-      <SentOrdersTab initial={result.list} frame={result.frame} />
+      <SentOrdersTab initial={result.list} frame={result.frame} mark={mark} />
     ) : (
       <FailedBlock text={t('so_fail')} />
     )
@@ -113,7 +122,7 @@ export async function TonightTab({
       ...(day === undefined ? {} : { day }),
     })
     content = result.ok ? (
-      <LogTab key={result.log.day} initial={result.log} frame={result.frame} />
+      <LogTab key={result.log.day} initial={result.log} frame={result.frame} mark={mark} />
     ) : (
       <FailedBlock text={t('lg_fail')} />
     )
@@ -124,6 +133,7 @@ export async function TonightTab({
         key={result.night.day}
         view={result.night}
         frame={result.frame}
+        mark={mark}
         slots={await nightSlots(scope, result.night, result.frame)}
       />
     ) : (

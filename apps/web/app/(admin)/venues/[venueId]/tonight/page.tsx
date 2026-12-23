@@ -17,7 +17,7 @@ export default async function TonightPage({
   const context = await venuePageGuard((await params).venueId, 'tonight')
   const query = await searchParams
   keepScreenAddress(context, 'tonight', query)
-  const { organization, venue, user, sessionId } = context
+  const { organization, venue, user, sessionId, viewer } = context
   return (
     <VenueScreenFrame context={context} screen="tonight">
       <Suspense fallback={<TonightSkeleton />}>
@@ -27,6 +27,7 @@ export default async function TonightPage({
           userId={user.id}
           email={user.email}
           sessionId={sessionId}
+          viewer={viewer}
           view={typeof query.view === 'string' ? query.view : undefined}
           day={typeof query.day === 'string' ? query.day : undefined}
         />

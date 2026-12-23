@@ -9,8 +9,8 @@ import { CheckIcon } from 'lucide-react'
 import { usePathname, useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { useState } from 'react'
-
 import { Button } from '@/components/ui/button'
+import { changesUrl } from '@/hooks/use-timed-refresh'
 import { sentOrdersAction } from '@/server/tonight/night-actions'
 import type { Frame, SentListView } from '@/server/tonight/night-view'
 
@@ -31,7 +31,15 @@ import { SentOrderSheet } from './sent-sheet'
 
 type Filter = 'all' | 'notAdded'
 
-function Content({ initial, frame }: { initial: SentListView; frame: Frame }) {
+function Content({
+  initial,
+  frame,
+  mark,
+}: {
+  initial: SentListView
+  frame: Frame
+  mark: string | null
+}) {
   const t = useTranslations('tonight')
   const router = useRouter()
   const pathname = usePathname()
@@ -43,6 +51,7 @@ function Content({ initial, frame }: { initial: SentListView; frame: Frame }) {
 
   const feed = useLiveFeed<SentListView>({
     initial,
+    ask: { url: changesUrl(frame.venueId, 'tonight'), drawn: mark },
     query: [search, filter, limit],
     live: true,
     keysOf: (view) => view.rows.map((row) => row.id),
@@ -163,10 +172,19 @@ function Content({ initial, frame }: { initial: SentListView; frame: Frame }) {
 }
 
 /** Tonight's sent orders for one venue. */
-export function SentOrdersTab({ initial, frame }: { initial: SentListView; frame: Frame }) {
+export function SentOrdersTab({
+  initial,
+  frame,
+  mark,
+}: {
+  initial: SentListView
+  frame: Frame
+  /** The mark made before `initial` was read (#1203). */
+  mark: string | null
+}) {
   return (
     <RunProvider asks={frame.asks} source={frame.source}>
-      <Content initial={initial} frame={frame} />
+      <Content initial={initial} frame={frame} mark={mark} />
     </RunProvider>
   )
 }

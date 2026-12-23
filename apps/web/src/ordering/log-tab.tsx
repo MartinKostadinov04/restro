@@ -17,7 +17,6 @@ import {
 } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 import { useState } from 'react'
-
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -25,6 +24,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { changesUrl } from '@/hooks/use-timed-refresh'
 import { logAction } from '@/server/tonight/night-actions'
 import type { Frame, LogLineView, LogView } from '@/server/tonight/night-view'
 import { teamCodes } from '@/service/connection-reason'
@@ -60,7 +60,15 @@ const GROUPS = [
   ['settings', 'lg_k_settings'],
 ] as const
 
-function Content({ initial, frame }: { initial: LogView; frame: Frame }) {
+function Content({
+  initial,
+  frame,
+  mark,
+}: {
+  initial: LogView
+  frame: Frame
+  mark: string | null
+}) {
   const t = useTranslations('tonight')
   const say: Say = (key, values) => t(key as never, values as never)
   const money = useMoney()
@@ -78,6 +86,7 @@ function Content({ initial, frame }: { initial: LogView; frame: Frame }) {
 
   const feed = useLiveFeed<LogView>({
     initial,
+    ask: { url: changesUrl(frame.venueId, 'tonight'), drawn: mark },
     query: [search, group, limit],
     // A night that is over has nothing new to come.
     live: initial.today,
@@ -326,10 +335,19 @@ function Content({ initial, frame }: { initial: LogView; frame: Frame }) {
 }
 
 /** The Log of one night, for a venue. Keyed by the day at the call site, so a new day starts clean. */
-export function LogTab({ initial, frame }: { initial: LogView; frame: Frame }) {
+export function LogTab({
+  initial,
+  frame,
+  mark,
+}: {
+  initial: LogView
+  frame: Frame
+  /** The mark made before `initial` was read (#1203). */
+  mark: string | null
+}) {
   return (
     <RunProvider asks={frame.asks} source={frame.source}>
-      <Content initial={initial} frame={frame} />
+      <Content initial={initial} frame={frame} mark={mark} />
     </RunProvider>
   )
 }
