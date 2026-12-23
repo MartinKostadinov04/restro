@@ -1061,6 +1061,29 @@ describe.skipIf(!hasDatabase)("a booking's prepayment at the provider (#582)", (
       },
     )
 
+    it('with no account kept, takes “not found” as no answer for money that is due', async () => {
+      await movedOn(toTake, async ({ reservationId, paymentId }, first, second) => {
+        await query('update restro.payments set provider_account_ref = null where id = $1', [
+          paymentId,
+        ])
+        const { calls, deps: watched } = watching()
+        for (let pass = 0; pass < 3; pass += 1) await tries(paymentId, watched)
+        expect(await stored(paymentId)).toMatchObject({ state: 'held', captured_minor: null })
+        expect(standingAt(first, paymentId)).toEqual(['held'])
+        expect(calls.map((call) => call.call)).toContain('capture')
+        expect(new Set(calls.map((call) => call.account))).toEqual(new Set([second.provider]))
+
+        await untouched(paymentId)
+        for (let pass = 0; pass < 2; pass += 1) await recover()
+        expect(await alertsOf(paymentId)).toEqual([
+          expect.objectContaining({
+            kind: 'payment_stuck',
+            details: expect.objectContaining({ paymentId, reservationId, state: 'held' }),
+          }),
+        ])
+      })
+    })
+
     it('with no account kept and no hold ever asked for, settles without a call', async () => {
       const { paymentId } = await requested()
       const { calls, deps: watched } = watching()

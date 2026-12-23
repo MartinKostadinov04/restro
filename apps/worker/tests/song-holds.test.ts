@@ -2422,6 +2422,34 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
         },
       )
 
+      it('takes “not found” at the venue’s account as no answer for money that is due', async () => {
+        await movedOn(
+          () => due('No account kept, due'),
+          async ({ requestId, paymentId }, first, second) => {
+            await forgets(paymentId)
+            const { calls, deps: watched } = watching()
+            for (let pass = 0; pass < 3; pass += 1) await run(paymentId, watched)
+            expect(await stored(paymentId)).toMatchObject({ state: 'held', captured_minor: null })
+            expect(standingAt(first, paymentId)).toEqual(['held'])
+            expect(calls.map((call) => call.call)).toContain('capture')
+            expect(new Set(calls.map((call) => call.account))).toEqual(new Set([second.provider]))
+
+            await untouchedFor(paymentId, 11)
+            for (let pass = 0; pass < 2; pass += 1) await recover()
+            expect(await alertsOf(paymentId)).toEqual([
+              expect.objectContaining({
+                kind: 'payment_stuck',
+                details: expect.objectContaining({
+                  paymentId,
+                  songRequestId: requestId,
+                  state: 'held',
+                }),
+              }),
+            ])
+          },
+        )
+      })
+
       it('acts on one found at the venue’s account', async () => {
         const { paymentId, ref } = await toLetGo('No account kept, found')
         await forgets(paymentId)
