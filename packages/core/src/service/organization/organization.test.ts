@@ -77,8 +77,8 @@ describe.skipIf(!hasDatabase)('the organisation form (as the restro_app role)', 
     return String(result.details?.staffMemberId)
   }
   /** Two owners who can both sign in. */
-  const twoOwners = async () => {
-    const [ana, boris] = [await member(), await member()]
+  const twoOwners = async (borisIs = 'owner') => {
+    const [ana, boris] = [await member(), await member(borisIs)]
     const anaId = await made(await first(ana))
     const borisId = await made(await add(boris, user(ana)))
     return { ana, anaId, boris, borisId }
@@ -286,17 +286,20 @@ describe.skipIf(!hasDatabase)('the organisation form (as the restro_app role)', 
   })
 
   /**
-   * Runs both until neither can go on, with the Log closed to writers: a command that has ended
-   * its owner stands still before it commits. Without the organisation's lock both would get that
-   * far, each still counting the other one's owner.
+   * Starts the commands while another transaction has run `statement`, and lets it commit only
+   * when every command waits for a lock. The deadline only stops a test that would hang: a command
+   * gives up its lock and answers `busy` after 2 seconds, which no test here takes for an answer.
    */
-  const bothBeforeEitherCommits = async <T>(starts: readonly (() => Promise<T>)[]) => {
+  const startedDuring = async <T>(
+    [statement, values]: readonly [string, unknown[]],
+    starts: readonly (() => Promise<T>)[],
+  ) => {
     const holder = await world.owner.connect()
     try {
       await holder.query('begin')
-      await holder.query('lock table restro.log_entries in share mode')
+      await holder.query(statement, values)
       const running = starts.map((start) => start())
-      const deadline = Date.now() + 1500
+      const deadline = Date.now() + 10_000
       for (;;) {
         const { rows: stuck } = await world.owner.query(
           `select 1 from pg_stat_activity
@@ -313,6 +316,13 @@ describe.skipIf(!hasDatabase)('the organisation form (as the restro_app role)', 
       holder.release()
     }
   }
+  /**
+   * Runs both until neither can go on, with the Log closed to writers: a command that has ended
+   * its owner stands still before it commits. Without a lock they share, both would get that far,
+   * each still counting the other one's owner.
+   */
+  const bothBeforeEitherCommits = <T>(starts: readonly (() => Promise<T>)[]) =>
+    startedDuring(['lock table restro.log_entries in share mode', []], starts)
 
   it('refuses one of two owners ended at the same moment', async () => {
     const { ana, anaId, boris, borisId } = await twoOwners()
@@ -340,10 +350,10 @@ describe.skipIf(!hasDatabase)('the organisation form (as the restro_app role)', 
     expect(await liveOwners()).toContain(anaId)
   })
 
-  const atVenue = (actor: ServiceActor) =>
+  const atVenue = (actor: ServiceActor, venueId = world.venueId) =>
     ({
       tenantId: world.tenantId,
-      venueId: world.venueId,
+      venueId,
       origin: 'staff',
       actor,
       jobId: `req-${randomUUID()}`,
@@ -355,6 +365,172 @@ describe.skipIf(!hasDatabase)('the organisation form (as the restro_app role)', 
       { type: 'staff.archive', staffMemberId: staffMemberId as `sm_${string}` },
       atVenue(actor),
     ).then(({ result }) => result)
+  const link = (
+    staffMemberId: string,
+    userId: string | null,
+    actor: ServiceActor,
+    venueId = world.venueId,
+  ) =>
+    applyService(
+      world.app,
+      { type: 'staff.link_account', staffMemberId: staffMemberId as `sm_${string}`, userId },
+      atVenue(actor, venueId),
+    ).then(({ result }) => result)
+  const restroTeam = async (): Promise<Person> => {
+    const userId = await world.addUser()
+    await world.addOperator(userId)
+    return { kind: 'operator', userId, sessionId: 'sess-team' }
+  }
+  /** Gives people a role of a venue, without permissions: the venue form reaches only its staff. */
+  const workAt = async (venueId: string, ...staffMemberIds: string[]) => {
+    const venueRoleId = newId('rl')
+    await rows(
+      `insert into restro.venue_roles (id, tenant_id, venue_id, name, source, actor, job_id)
+       values ($2, $1, $3, 'Waiter', 'restro', 'system', 'test-seed')`,
+      [venueRoleId, venueId],
+    )
+    await rows(
+      `insert into restro.staff_assignments
+         (tenant_id, staff_member_id, venue_id, role_id, source, actor, job_id)
+       select $1, id, $2, $3, 'restro', 'system', 'test-seed'
+         from restro.staff_members where id = any($4)`,
+      [venueId, venueRoleId, staffMemberIds],
+    )
+    return venueRoleId
+  }
+  const GIVE_ROLE = `insert into restro.role_assignments
+       (id, tenant_id, staff_member_id, role_id, role_holder, venue_id, source, actor, job_id)
+     select $2, $1, $3, id, holder, $5, 'restro', 'system', 'test-seed'
+       from restro.roles where id = $4`
+  /** The organisation's role of this kind, made if it has none. */
+  const roleOf = async (kind: string) => {
+    const find = () =>
+      rows<{ id: string }>('select id from restro.roles where tenant_id = $1 and kind = $2', [kind])
+    if ((await find()).length === 0) {
+      await rows(
+        `insert into restro.roles
+           (id, tenant_id, name, kind, permissions, catalogue_seen, source, actor, job_id)
+         values ($2, $1, $3, $3, '{}', 1, 'restro', 'system', 'test-seed')`,
+        [newId('rl'), kind],
+      )
+    }
+    return (await find())[0]?.id ?? ''
+  }
+  const giveRole = async (staffMemberId: string, kind: string, venueId: string | null) => {
+    const roleId = await roleOf(kind)
+    await rows(GIVE_ROLE, [newId('ra'), staffMemberId, roleId, venueId])
+    return roleId
+  }
+  /** Somebody who manages the venue's staff and holds nothing of the organisation. */
+  const manager = async () => {
+    const userId = await member('member')
+    await world.addStaff(['settings.roles'], userId)
+    return user(userId)
+  }
+  const DENIED = { status: 'refused', code: 'permission_denied' }
+
+  it.each([
+    ['the Owner role', 'owner', 'everywhere'],
+    ['the Admin role', 'admin', 'everywhere'],
+    ['the Admin role at one venue', 'admin', 'here'],
+    ['any role for the whole organisation', 'manager', 'everywhere'],
+  ])('leaves a person with %s to an owner', async (_what, kind, where) => {
+    const ana = await member()
+    await made(await first(ana))
+    const [maria, admin] = [await manager(), user(await member('admin'))]
+    const personId = await world.addStaff([], await member('member'))
+    await giveRole(personId, kind, where === 'here' ? world.venueId : null)
+
+    const other = await member('member')
+    for (const actor of [maria, admin]) {
+      expect(await archive(personId, actor)).toMatchObject(DENIED)
+      expect(await link(personId, null, actor)).toMatchObject(DENIED)
+      expect(await link(personId, other, actor)).toMatchObject(DENIED)
+    }
+    // The same person with no role at any venue: whoever removed them from it could finish it.
+    await rows(
+      'update restro.staff_assignments set ended_at = now() where tenant_id = $1 and staff_member_id = $2',
+      [personId],
+    )
+    for (const actor of [maria, admin]) {
+      expect(await archive(personId, actor)).toMatchObject(DENIED)
+      expect(await link(personId, null, actor)).toMatchObject({ code: 'staff_missing' })
+    }
+    expect((await archive(personId, user(ana))).status).toBe('accepted')
+  })
+
+  it('gives an owner who has no sign-in one only when an owner asks', async () => {
+    const ana = await member()
+    await made(await first(ana))
+    const personId = await world.addStaff([])
+    await giveRole(personId, 'owner', null)
+    const account = await member('member')
+    expect(await link(personId, account, await manager())).toMatchObject(DENIED)
+    expect((await link(personId, account, user(ana))).status).toBe('accepted')
+  })
+
+  it('leaves everybody else to the manager, as before', async () => {
+    const maria = await manager()
+    const [with_, without] = [await world.addStaff([]), await world.addStaff([])]
+    await giveRole(with_, 'manager', world.venueId)
+    for (const personId of [with_, without]) {
+      expect((await link(personId, await member('member'), maria)).status).toBe('accepted')
+      expect((await archive(personId, maria)).status).toBe('accepted')
+    }
+  })
+
+  it('counts a role given while the command waited for the person', async () => {
+    const maria = await manager()
+    const personId = await world.addStaff([])
+    const roleId = await roleOf('owner')
+    const [result] = await startedDuring(
+      [
+        `with person as (select id from restro.staff_members where id = $3 for update) ${GIVE_ROLE}
+            and exists (select 1 from person)`,
+        [world.tenantId, newId('ra'), personId, roleId, null],
+      ],
+      [() => archive(personId, maria)],
+    )
+    expect(result).toMatchObject(DENIED)
+    expect(await liveOwners()).toEqual([personId])
+  })
+
+  it('writes every role that ends with the person in the Logs it reaches', async () => {
+    const { ana, borisId } = await twoOwners()
+    const second = await provisionVenue(world.app, world.tenantId, {
+      name: 'Bar',
+      slug: testSlug('bar'),
+    })
+    const owner = await roleOf('owner')
+    const managing = await giveRole(borisId, 'manager', second.id)
+    expect((await archive(borisId, user(ana))).status).toBe('accepted')
+
+    const entries = await rows<{ venue_id: string | null; service_date: unknown }>(
+      `select venue_id, service_date, details, via, actor from restro.log_entries
+        where tenant_id = $1 and kind = 'assignment.changed' and to_state = 'ended'
+        order by seq`,
+    )
+    const there = `${managing}:${second.id}`
+    const of = (venueId: string | null) => entries.filter((entry) => entry.venue_id === venueId)
+    const said = (roleId: string, rolesBefore: string[]) => ({
+      details: { staffMemberId: borisId, roleId, rolesBefore: rolesBefore.join(',') },
+      via: 'tonight',
+      actor: `user:${ana}`,
+    })
+    const both = expect.stringMatching(new RegExp(`^(${owner},${there}|${there},${owner})$`))
+    const inBoth = (roleId: string) => {
+      const one = said(roleId, [])
+      return { ...one, details: { ...one.details, rolesBefore: both } }
+    }
+    const byRole = (roleId: string) => expect.objectContaining(inBoth(roleId))
+    expect(of(null)).toHaveLength(2)
+    expect(of(null)).toEqual(expect.arrayContaining([byRole(owner), byRole(managing)]))
+    expect(of(null).every((entry) => entry.service_date === null)).toBe(true)
+    expect(of(world.venueId)).toMatchObject([said(owner, [owner])])
+    expect(of(second.id)).toHaveLength(2)
+    expect(of(second.id)).toEqual(expect.arrayContaining([byRole(owner), byRole(managing)]))
+    for (const entry of entries) expect(entry).not.toHaveProperty('details.rolesAfter')
+  })
 
   it('keeps the last owner when the person is removed from the team', async () => {
     const { ana, anaId, borisId } = await twoOwners()
@@ -362,36 +538,16 @@ describe.skipIf(!hasDatabase)('the organisation form (as the restro_app role)', 
     expect(await liveOwners()).toEqual([anaId])
     expect(await archive(anaId, user(ana))).toMatchObject({ status: 'refused' })
     // The rule holds whoever asks, and Restro's team may ask for more than the owner may.
-    const operatorId = await world.addUser()
-    await world.addOperator(operatorId)
-    expect(
-      await archive(anaId, { kind: 'operator', userId: operatorId, sessionId: 'sess-team' }),
-    ).toMatchObject({ status: 'refused', code: 'last_owner' })
+    expect(await archive(anaId, await restroTeam())).toMatchObject({
+      status: 'refused',
+      code: 'last_owner',
+    })
     expect(await liveOwners()).toEqual([anaId])
   })
 
   it('keeps the last owner’s sign-in linked to them', async () => {
     const { ana, anaId, boris, borisId } = await twoOwners()
-    // Today's command reaches only a person with a role at the venue it is given at.
-    const venueRoleId = `rl_${randomUUID().replaceAll('-', '')}`
-    await world.owner.query(
-      `insert into restro.venue_roles (id, tenant_id, venue_id, name, source, actor, job_id)
-       values ($1, $2, $3, 'Waiter', 'restro', 'system', 'test-seed')`,
-      [venueRoleId, world.tenantId, world.venueId],
-    )
-    await world.owner.query(
-      `insert into restro.staff_assignments
-         (tenant_id, staff_member_id, venue_id, role_id, source, actor, job_id)
-       select $1, id, $2, $3, 'restro', 'system', 'test-seed'
-         from restro.staff_members where id = any($4)`,
-      [world.tenantId, world.venueId, venueRoleId, [anaId, borisId]],
-    )
-    const link = (staffMemberId: string, userId: string | null) =>
-      applyService(
-        world.app,
-        { type: 'staff.link_account', staffMemberId: staffMemberId as `sm_${string}`, userId },
-        atVenue(user(ana)),
-      ).then(({ result }) => result)
+    await workAt(world.venueId, anaId, borisId)
     const accountOf = async (staffMemberId: string) =>
       (
         await rows<{ user_id: string | null }>(
@@ -400,23 +556,60 @@ describe.skipIf(!hasDatabase)('the organisation form (as the restro_app role)', 
         )
       )[0]?.user_id
     expect(await accountOf(borisId)).toBe(boris)
-    expect((await link(borisId, null)).status).toBe('accepted')
+    expect((await link(borisId, null, user(ana))).status).toBe('accepted')
     // Another account that can sign in is no loss; none at all is.
     const next = await member('admin')
-    expect((await link(borisId, next)).status).toBe('accepted')
+    expect((await link(borisId, next, user(ana))).status).toBe('accepted')
     expect((await remove(borisId, user(ana))).status).toBe('accepted')
-    const operatorId = await world.addUser()
-    await world.addOperator(operatorId)
-    const { result } = await applyService(
-      world.app,
-      { type: 'staff.link_account', staffMemberId: anaId as `sm_${string}`, userId: null },
-      atVenue({ kind: 'operator', userId: operatorId, sessionId: 'sess-team' }),
-    )
-    expect(result).toMatchObject({ status: 'refused', code: 'last_owner' })
+    expect(await link(anaId, null, await restroTeam())).toMatchObject({
+      status: 'refused',
+      code: 'last_owner',
+    })
     expect(await accountOf(anaId)).toBe(ana)
   })
 
-  it('refuses one of two when a role is ended and the other person removed together', async () => {
+  // An owner's or admin's account keeps its membership, so this command locks its own venue and
+  // the organisation, and not every venue as for an account whose sign-in ends with the link.
+  // Ending a role waits for that one venue too, so this proves the answer of the second command; the
+  // test below is the one that needs the organisation's lock.
+  it.each(['owner', 'admin'])(
+    'refuses one of two when a role is ended and the sign-in of the other, an account that is %s, is taken together',
+    async (membership) => {
+      const { anaId, borisId } = await twoOwners(membership)
+      await workAt(world.venueId, borisId)
+      const team = await restroTeam()
+      const results = await bothBeforeEitherCommits([
+        () => remove(anaId, team),
+        () => link(borisId, null, team),
+      ])
+      expect(results.map(({ status }) => status).sort()).toEqual(['accepted', 'refused'])
+      expect(results.find(({ status }) => status === 'refused')).toMatchObject({
+        code: 'last_owner',
+      })
+    },
+  )
+
+  // Nothing but the organisation's row is common to these two: each locks only its own venue.
+  it('refuses one of two owners whose sign-ins are taken together at two venues', async () => {
+    const { anaId, borisId } = await twoOwners()
+    const second = await provisionVenue(world.app, world.tenantId, {
+      name: 'Bar',
+      slug: testSlug('bar'),
+    })
+    await workAt(world.venueId, anaId)
+    await workAt(second.id, borisId)
+    const team = await restroTeam()
+    const results = await bothBeforeEitherCommits([
+      () => link(anaId, null, team),
+      () => link(borisId, null, team, second.id),
+    ])
+    expect(results.map(({ status }) => status).sort()).toEqual(['accepted', 'refused'])
+    expect(results.find(({ status }) => status === 'refused')).toMatchObject({ code: 'last_owner' })
+  })
+
+  // Removing a person locks every live venue, and so does ending a role, so these two already
+  // queue at the venues: this proves the answer of the second one, not the organisation's lock.
+  it('refuses the second of two when a role is ended and the other person is removed', async () => {
     const { ana, anaId, boris, borisId } = await twoOwners()
     const results = await world.saveTogether([
       () => remove(borisId, user(ana)),

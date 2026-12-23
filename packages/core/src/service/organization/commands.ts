@@ -7,6 +7,7 @@ import { AccountIdSchema } from '../context'
 import { DisplayNameSchema } from '../staff'
 import { organizationCommand } from './definition'
 import { addOwner, makeFirstOwner, removeOwner } from './owner'
+import { OWNERS_PERMISSION } from './sender'
 
 const account = { userId: AccountIdSchema, displayName: DisplayNameSchema }
 
@@ -20,13 +21,13 @@ export const ORGANIZATION_COMMANDS = {
   /** Another owner, by an owner or by Restro's team. */
   'owner.add': organizationCommand({
     schema: z.strictObject({ type: z.literal('owner.add'), ...account }),
-    sender: { origin: 'staff', permission: 'owner.owners' },
+    sender: { origin: 'staff', permission: OWNERS_PERMISSION },
     handle: addOwner,
   }),
   /** The person is no owner any more; whatever else they hold stays. */
   'owner.remove': organizationCommand({
     schema: z.strictObject({ type: z.literal('owner.remove'), staffMemberId: idSchema('sm') }),
-    sender: { origin: 'staff', permission: 'owner.owners' },
+    sender: { origin: 'staff', permission: OWNERS_PERMISSION },
     handle: removeOwner,
   }),
 } as const

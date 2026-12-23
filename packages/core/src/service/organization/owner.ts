@@ -17,9 +17,9 @@ import { PERMISSION_LIST_VERSION, shippedRole } from '../../access'
 import { newId } from '../../ids'
 import { isDeviceAccountEmail } from '../device-pairing'
 import { endedAccounts, holdsOperatorGrant } from '../grants'
-import { listDetails } from '../log'
 import { hasOwnerWhoCanSignIn, ownersOf } from '../owners'
 import { accepted, refused, type ServiceResult } from '../results'
+import { logRole, rolesHeld } from '../roles-held'
 import type { OrganizationTx } from './definition'
 
 interface NewOwner {
@@ -47,7 +47,7 @@ export async function addOwner(otx: OrganizationTx, command: NewOwner): Promise<
   if (!(await mayBeAPerson(otx, command.userId))) return refused(null, 'account_unknown')
   const staffMemberId = await personOf(otx, command)
   const roleId = await ownerRoleOf(otx)
-  const before = await rolesHeld(otx, staffMemberId)
+  const before = await rolesHeld(otx.tx, staffMemberId)
   if (!before.some((held) => held.roleId === roleId)) {
     await otx.tx.insert(roleAssignments).values({
       id: newId('ra'),
@@ -58,7 +58,9 @@ export async function addOwner(otx: OrganizationTx, command: NewOwner): Promise<
       venueId: null,
       ...otx.provenance,
     })
-    await logRoles(otx, 'assigned', { staffMemberId, roleId, before })
+    const after = await rolesHeld(otx.tx, staffMemberId)
+    const role = { roleId, venueId: null }
+    await logRole(otx, 'assigned', { staffMemberId, role, before, after })
   }
   return accepted(null, { details: { staffMemberId, roleId } })
 }
@@ -75,7 +77,7 @@ export async function removeOwner(
     .where(and(eq(staffMembers.id, staffMemberId), isNull(staffMembers.archivedAt)))
     .for('update')
   if (person === undefined) return refused(null, 'staff_missing')
-  const before = await rolesHeld(otx, staffMemberId)
+  const before = await rolesHeld(otx.tx, staffMemberId)
   const owner = before.find(({ kind }) => kind === 'owner')
   if (owner === undefined) return refused(null, 'owner_missing')
   await otx.tx
@@ -83,7 +85,8 @@ export async function removeOwner(
     .set({ endedAt: otx.now, updatedAt: otx.now, ...otx.provenance })
     .where(eq(roleAssignments.id, owner.id))
   if (!(await hasOwnerWhoCanSignIn(otx.tx, otx.tenantId))) return refused(null, 'last_owner')
-  await logRoles(otx, 'ended', { staffMemberId, roleId: owner.roleId, before })
+  const after = await rolesHeld(otx.tx, staffMemberId)
+  await logRole(otx, 'ended', { staffMemberId, role: owner, before, after })
   return accepted(null, { details: { staffMemberId, roleId: owner.roleId } })
 }
 
@@ -148,60 +151,4 @@ async function ownerRoleOf(otx: OrganizationTx): Promise<string> {
   })
   await otx.log({ kind: 'role.changed', toState: 'created', details: { roleId: id } })
   return id
-}
-
-interface HeldAssignment {
-  readonly id: string
-  readonly roleId: string
-  readonly kind: string | null
-  readonly venueId: string | null
-}
-
-async function rolesHeld(otx: OrganizationTx, staffMemberId: string): Promise<HeldAssignment[]> {
-  return otx.tx
-    .select({
-      id: roleAssignments.id,
-      roleId: roleAssignments.roleId,
-      kind: roles.kind,
-      venueId: roleAssignments.venueId,
-    })
-    .from(roleAssignments)
-    .innerJoin(roles, eq(roles.id, roleAssignments.roleId))
-    .where(and(eq(roleAssignments.staffMemberId, staffMemberId), isNull(roleAssignments.endedAt)))
-    .orderBy(asc(roleAssignments.id))
-}
-
-/**
- * A role held for the whole organisation began or ended: once in the organisation's Log with every
- * role the person holds, and once in the Log of each venue it reaches with those that reach it.
- */
-async function logRoles(
-  otx: OrganizationTx,
-  toState: 'assigned' | 'ended',
-  change: {
-    readonly staffMemberId: string
-    readonly roleId: string
-    readonly before: readonly HeldAssignment[]
-  },
-): Promise<void> {
-  const { staffMemberId, roleId, before } = change
-  const after = await rolesHeld(otx, staffMemberId)
-  const entry = (venueId: string | null) => {
-    const named = (held: readonly HeldAssignment[]) =>
-      held
-        .filter((one) => venueId === null || one.venueId === null || one.venueId === venueId)
-        .map((one) => (one.venueId === null ? one.roleId : `${one.roleId}:${one.venueId}`))
-    return {
-      kind: 'assignment.changed',
-      toState,
-      details: {
-        staffMemberId,
-        roleId,
-        ...listDetails('rolesBefore', named(before)),
-        ...listDetails('rolesAfter', named(after)),
-      },
-    } as const
-  }
-  await otx.log(entry(null))
-  for (const venue of otx.venues) await otx.logAt(venue, entry(venue.id))
 }

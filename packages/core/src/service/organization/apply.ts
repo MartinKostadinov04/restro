@@ -9,7 +9,6 @@ import { type WriteTx, withTenantWrite } from '@restro/db/write'
 import { asc, isNull, sql } from 'drizzle-orm'
 
 import { serviceDate } from '../../service-day'
-import { standingIn, type WhyNot } from '../access'
 import { provenanceOf, type Via } from '../context'
 import { postgresCode, SERVICE_LOCK_TIMEOUT, SERVICE_STATEMENT_TIMEOUT } from '../engine'
 import { appendLogEntry, appendOrganizationLogEntry } from '../log'
@@ -23,6 +22,7 @@ import type {
   OrganizationTx,
   OrganizationVenue,
 } from './definition'
+import { refusalOf } from './sender'
 
 /** A lock held too long, a statement cut off, and two writers that waited for each other. */
 const BUSY_CODES = new Set(['55P03', '57014', '40P01'])
@@ -57,7 +57,7 @@ export async function applyOrganization(
       await tx.execute(sql.raw(`set local statement_timeout = '${SERVICE_STATEMENT_TIMEOUT}'`))
       const live = await lockOrganization(tx, tenantId)
       // Asked once the locks are held: somebody whose role ended while this waited is refused.
-      const refusal = await refusalOf(tx, definition.sender, context, now)
+      const refusal = await senderRefusal(tx, definition.sender, context, now)
       if (refusal !== null) return refused(null, refusal)
 
       const otx: OrganizationTx = {
@@ -126,33 +126,13 @@ async function lockOrganization(tx: WriteTx, tenantId: string): Promise<Organiza
   return live
 }
 
-const REFUSED_AS: Record<WhyNot, RefusalCode> = {
-  venue_missing: 'venue_missing',
-  module_off: 'module_off',
-  actor_unknown: 'actor_unknown',
-  pin_required: 'pin_required',
-  own_sign_in_required: 'own_sign_in_required',
-  sign_in_again: 'sign_in_again',
-  not_allowed: 'permission_denied',
-}
-
-async function refusalOf(
+/** Asked of a person; only the worker's own commands have no permission, and only it sends them. */
+async function senderRefusal(
   tx: WriteTx,
   sender: OrganizationSender,
   context: OrganizationContext,
   now: Date,
 ): Promise<RefusalCode | null> {
-  // Only the worker's own commands have no permission, and only the worker sends them.
   if (sender.origin === 'worker' || context.origin === 'worker') return null
-  const { tenantId, actor, signedInAt } = context
-  const standing = await standingIn(tx, {
-    tenantId,
-    actor,
-    now,
-    ...(signedInAt === undefined ? {} : { signedInAt }),
-  })
-  const reasons = standing.whyNot(sender.permission, { venueId: null })
-  // No role of theirs has it: said before "sign in again", which would not help them.
-  const [reason] = reasons.includes('not_allowed') ? (['not_allowed'] as const) : reasons
-  return reason === undefined ? null : REFUSED_AS[reason]
+  return refusalOf(tx, { ...context, now }, sender.permission)
 }
