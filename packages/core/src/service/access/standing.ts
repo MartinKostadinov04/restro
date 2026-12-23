@@ -179,7 +179,7 @@ const standing = (about: About, places: readonly AccessVenue[]): Standing => ({
 /** A person of the organisation, from the roles they have and how they reached us. */
 export function standingOfPerson(input: AccessInput, fresh: boolean): Standing {
   const { tenantId, venues: places, roles, wayIn } = input
-  const knownAt = wayIn.way === 'session' ? 'everywhere' : { venueId: wayIn.venueId }
+  const knownAt = 'venueId' in wayIn ? { venueId: wayIn.venueId } : 'everywhere'
   const about = { access: makeAccess(input), fresh, knownAt } as const
   // The tablet's own account is nobody: it has no role to look at.
   if (wayIn.way === 'tablet') return standing({ ...about, level: 'tap', held: null }, places)
