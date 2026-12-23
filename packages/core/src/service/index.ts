@@ -15,6 +15,7 @@ export {
   PinGuard,
   type PinGuardCheck,
 } from '../pin-guard'
+export * from './access'
 export { ACTION_RING_SIZE } from './action-ring'
 export {
   CLEARED_AT_DAY_CLOSE,
@@ -241,7 +242,6 @@ export {
 } from './engine'
 export { GONE_ARCHIVE_REASONS, MAX_GONE_TABLES, TABLE_LINKED_REASON } from './gone-tables'
 export { endedAccounts, holdsOperatorGrant, LEFT_ROLE } from './grants'
-export * from './access'
 export {
   type HoldRow,
   partOf,
