@@ -1,8 +1,9 @@
 // GET /api/venues/[venueId]/changes?of=tonight|reservations|alerts (&day= with reservations)
 // (#1203): the mark of what a staff screen reads, asked at the screen's pace instead of reading the
 // whole page. It answers `{ mark }` and nothing of the venue's rows. Who may ask: a signed-in
-// person who opens that screen of the venue (alerts is in the venue's Settings). Another
-// organisation's venue, a made-up id and a screen the person does not open all answer 404.
+// person who opens that screen of the venue; alerts is a section of its Settings, listed only for
+// who may change the alerts. Another organisation's venue, a made-up id and a screen the person
+// does not open all answer 404.
 import { idSchema, type VenueScreen } from '@restro/core'
 import type { MarkScreen } from '@restro/core/service'
 import { z } from 'zod'
@@ -10,6 +11,7 @@ import { z } from 'zod'
 import { logError } from '@/server/log'
 import { screenMark } from '@/server/screen-mark'
 import { getAccess } from '@/server/session'
+import { loadSettingsAccess } from '@/server/settings/access'
 import { screenViewerAt, venuePersonOf } from '@/server/venue-viewer'
 import { getVenue } from '@/server/venues'
 
@@ -46,6 +48,12 @@ export async function GET(request: Request, { params }: { params: Promise<{ venu
     const viewer = venue === null ? null : await screenViewerAt(person, venue, screen)
     if (venue === null || viewer === null) {
       return new Response('Not found', { status: 404, headers: NO_STORE })
+    }
+    if (query.data.of === 'alerts') {
+      const { held } = await loadSettingsAccess({ ...person, venueId: venue.id })
+      if (!held.includes('settings.alerts')) {
+        return new Response('Not found', { status: 404, headers: NO_STORE })
+      }
     }
     const mark = await screenMark({
       tenantId: person.tenantId,
