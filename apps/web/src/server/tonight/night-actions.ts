@@ -5,7 +5,8 @@
 // with Zod, finds who is asking (`requireTenant`: the tenant is the person's organisation, never
 // the request's) and that the venue is theirs, then reads as that signed-in account; the service
 // read side checks the permission again. The answers to a sent order are `answerSentOrderAction`
-// (actions.ts), not here.
+// (actions.ts), not here. The Log is made by the wrapper (`@/server/action`), which does all of that
+// before the read and asks for `records.log`.
 import { idSchema } from '@restro/core'
 import { getLocale } from 'next-intl/server'
 import { z } from 'zod'

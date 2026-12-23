@@ -7,9 +7,9 @@ import { z } from 'zod'
 
 import { getPool } from '../db'
 import { asked, seen } from '../security/attack-session'
+import { removeOrgs, type SeededOrg, seedOrg } from '../security/tests/attack-world'
 import { saveSongSettingsAction } from '../settings/songs-actions'
 import { markNotPlayedAction, markPlayedAction, undoMarkAction } from '../songs/actions'
-import { removeOrgs, type SeededOrg, seedOrg } from '../security/tests/attack-world'
 import { hasDatabase, openOwnerPool, useTestServerEnvironment } from '../test-database'
 import { action, declarationOf, type Refusal, route } from '.'
 
@@ -182,9 +182,7 @@ describe.skipIf(!hasDatabase)('the wrapper (as the restro_app role)', () => {
       ...unknown,
       details: {},
     })
-    expect(await features({ venueId })).toEqual(
-      refused(['actor_unknown', 'own_sign_in_required']),
-    )
+    expect(await features({ venueId })).toEqual(refused(['actor_unknown', 'own_sign_in_required']))
     // At its own venue it is known, and a PIN or a sign-in is what is missing.
     expect(await features({ venueId: here })).toEqual(refused(['own_sign_in_required']))
   })

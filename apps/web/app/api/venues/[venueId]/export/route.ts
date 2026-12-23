@@ -4,8 +4,9 @@
 // CSV's format (UTF-8 with a byte-order mark so Excel opens Cyrillic; amounts through the money
 // module; our ids only, no POS id and no guest data). The tenant is the signed-in person's
 // organisation, never the request's; a venue of another organisation, a made-up id and a venue
-// with Ordering off (D155) answer 404 alike. Only a role holding `log.view` and `night.view_full`
-// gets a file (403 otherwise). A range wider than what the venue still holds downloads what is held.
+// with Ordering off (D155) answer 404 alike. Only somebody with `records.export` gets a file
+// (403 otherwise): today, a role holding `log.view` and `night.view_full`. A range wider than what
+// the venue still holds downloads what is held.
 import { CURRENCIES, type Currency, idSchema } from '@restro/core'
 import { nightCsv, readExportDays } from '@restro/core/service'
 import { getLocale, getTranslations } from 'next-intl/server'

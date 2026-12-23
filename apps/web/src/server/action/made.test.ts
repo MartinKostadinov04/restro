@@ -79,6 +79,22 @@ describe('what a door says of itself', () => {
       "export const save = action({ permission: 'x' }, work)",
     ],
     ['a permission that is not written there', 'export const save = action({ permission }, work)'],
+    [
+      'something mixed in that may change it',
+      "export const save = action({ permission: 'songs.play', ...more }, work)",
+    ],
+    [
+      'both a permission and a reason',
+      "export const save = action({ permission: 'songs.play', public: 'A' }, work)",
+    ],
+    [
+      'a reason that is not written there',
+      "export const save = action({ permission: 'songs.play', public: why }, work)",
+    ],
+    [
+      'a name worked out when it runs',
+      "export const save = action({ permission: 'songs.play', ['public']: 'A' }, work)",
+    ],
     ['a plain function', 'export async function save() {}'],
     ['another function round the wrapper', "export const save = f(action({ public: 'A' }, work))"],
   ])('is nothing with %s', (_, code) => {

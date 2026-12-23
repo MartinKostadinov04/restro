@@ -6,6 +6,10 @@
 // - its own and what that one needs, nothing else: the same answer the owner gets;
 // - its own at another venue, somebody of another organisation, a weaker sign-in: refused.
 //
+// Restro's own permissions are not given out one by one: their team holds them all, and nobody else
+// any. So a door of theirs is refused to an owner who holds everything an organisation can, and the
+// second line only shows that the team gets in.
+//
 // A door that moves is asked from then on with no line here. Whoever writes a door for a new
 // permission adds its question to the record first, which `doors.test.ts` asks for.
 import '../access-record/fakes'
@@ -24,13 +28,20 @@ import { hasDatabase } from '../test-database'
 import { exportOf, saysOf } from './declared'
 import { declarationOf, type Refusal } from './index'
 
-const chosen = vi.hoisted(() => ({ standing: null as Standing | null }))
+const chosen = vi.hoisted(() => ({
+  standing: null as Standing | null,
+  /** Whose standing the doors asked for since it was chosen. */
+  readFor: [] as { tenantId: string; actor: object }[],
+}))
 vi.mock('@restro/core/service', async (original) => {
   const real = await original<typeof import('@restro/core/service')>()
   return {
     ...real,
-    readStanding: async (...args: Parameters<typeof real.readStanding>) =>
-      chosen.standing ?? real.readStanding(...args),
+    readStanding: async (...args: Parameters<typeof real.readStanding>) => {
+      if (chosen.standing === null) return real.readStanding(...args)
+      chosen.readFor.push(args[1])
+      return chosen.standing
+    },
   }
 })
 
@@ -41,7 +52,8 @@ const doors = [...serverActions(), ...routes()].flatMap((door) => {
     : []
 })
 
-const CLUB = PERMISSION_KEYS.filter((key) => PERMISSION_LIST[key].place !== 'restro')
+/** What an organisation can give its people: everything but Restro's own. */
+const GIVEN = PERMISSION_KEYS.filter((key) => PERMISSION_LIST[key].place !== 'restro')
 
 /** A permission with everything it needs, and what those need. */
 function withNeeds(key: PermissionKey, into = new Set<PermissionKey>()): Set<PermissionKey> {
@@ -89,8 +101,8 @@ describe.skipIf(!hasDatabase)('an action asks for its own permission and nothing
       return { tenantId, venues: venues.map(({ id }) => ({ venueId: id, modules })) }
     }
 
-    /** Somebody of the club with these permissions: everywhere, or at one venue. */
-    const club = (
+    /** Somebody of the organisation with these permissions: everywhere, or at one venue. */
+    const member = (
       keys: readonly PermissionKey[],
       { at = null, wayIn = FRESH }: { at?: string | null; wayIn?: PersonInput['wayIn'] } = {},
     ) =>
@@ -115,11 +127,18 @@ describe.skipIf(!hasDatabase)('an action asks for its own permission and nothing
     /** Asks every question of the door with these permissions, or the person's own. */
     async function answers(standing: Standing | null, person = insider()): Promise<Outcome[]> {
       const said: Outcome[] = []
+      chosen.readFor = []
       for (const question of asked()) {
         chosen.standing = standing
         said.push(await ask(question, person))
       }
       chosen.standing = null
+      if (standing !== null) {
+        // The standing is chosen here, so the door has to have asked for the right person's.
+        const { userId, world: theirs } = person
+        const right = { tenantId: theirs.tenantId, actor: expect.objectContaining({ userId }) }
+        expect(chosen.readFor).toEqual(asked().map(() => expect.objectContaining(right)))
+      }
       return said
     }
 
@@ -130,8 +149,8 @@ describe.skipIf(!hasDatabase)('an action asks for its own permission and nothing
     }
 
     it('refuses somebody with every permission but its own', async () => {
-      const others = CLUB.filter((key) => key !== permission)
-      await allRefused(await answers(club(others)), 'not_allowed')
+      const others = GIVEN.filter((key) => key !== permission)
+      await allRefused(await answers(member(others)), 'not_allowed')
     })
 
     it('gives somebody with only its own what the owner gets', async () => {
@@ -142,7 +161,7 @@ describe.skipIf(!hasDatabase)('an action asks for its own permission and nothing
               fresh: signIn === 'fresh',
               userId: insider().userId,
             })
-          : club([...withNeeds(permission)])
+          : member([...withNeeds(permission)])
       const owners = (await answers(null)).map(({ said }) => said)
       expect(owners).not.toContain((await refusal('not_allowed')).said)
       expect((await answers(only)).map(({ said }) => said)).toEqual(owners)
@@ -150,14 +169,14 @@ describe.skipIf(!hasDatabase)('an action asks for its own permission and nothing
 
     it.skipIf(place !== 'venue')('refuses somebody who has it at another venue', async () => {
       const [, other] = insider().world.venues
-      const elsewhere = club([...withNeeds(permission)], { at: other.id })
+      const elsewhere = member([...withNeeds(permission)], { at: other.id })
       await allRefused(await answers(elsewhere), 'not_allowed')
     })
 
     it('refuses the owner of another organisation', async () => {
       const { world: theirs, drawnIn } = insider()
       const stranger = { ...somebody('another organisation'), world: theirs, drawnIn }
-      // An owner holds every permission a club can, only not here; Restro's own they never do.
+      // An owner holds every permission an organisation can, only not here; Restro's own they never do.
       const why: Record<typeof place, Refusal[]> = {
         org: ['other_organization'],
         venue: ['venue_missing'],
@@ -170,14 +189,14 @@ describe.skipIf(!hasDatabase)('an action asks for its own permission and nothing
       const [{ id: venueId }] = insider().world.venues
       const keys = [...withNeeds(permission)]
       if (signIn === 'fresh') {
-        const earlier = club(keys, { wayIn: { way: 'session', fresh: false } })
+        const earlier = member(keys, { wayIn: { way: 'session', fresh: false } })
         await allRefused(await answers(earlier), 'sign_in_again')
       }
-      const tablet = club(keys, { wayIn: { way: 'tablet', venueId } })
+      const tablet = member(keys, { wayIn: { way: 'tablet', venueId } })
       if (signIn === 'pin') return allRefused(await answers(tablet), 'pin_required')
       await allRefused(await answers(tablet), 'own_sign_in_required')
       if (place === 'restro') return
-      const byPin = club(keys, { wayIn: { way: 'tablet_pin', venueId } })
+      const byPin = member(keys, { wayIn: { way: 'tablet_pin', venueId } })
       await allRefused(await answers(byPin), 'own_sign_in_required')
     })
   })

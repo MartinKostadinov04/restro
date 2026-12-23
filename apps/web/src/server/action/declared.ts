@@ -37,17 +37,26 @@ function makersIn(source: ts.SourceFile, file: string): Set<string> {
   return names
 }
 
-/** What the wrapper's first argument says. Only words written there count: anything else is null. */
+/**
+ * What the wrapper's first argument says. Only words written there count: anything else is null,
+ * and so is an argument that something not written there could change.
+ */
 function saysIn(spec: ts.Expression | undefined): Says | null {
   if (spec === undefined || !ts.isObjectLiteralExpression(spec)) return null
+  const said = new Map<string, string | null>()
   for (const part of spec.properties) {
-    if (!ts.isPropertyAssignment(part) || !ts.isStringLiteralLike(part.initializer)) continue
-    const said = part.initializer.text
-    const name = part.name.getText()
-    if (name === 'permission' && isPermissionKey(said)) return { permission: said }
-    if (name === 'public' && said.trim() !== '') return { public: said }
+    if (part.name === undefined || ts.isComputedPropertyName(part.name)) return null
+    const written = ts.isPropertyAssignment(part) && ts.isStringLiteralLike(part.initializer)
+    said.set(
+      ts.isPrivateIdentifier(part.name) ? '' : part.name.text,
+      written ? part.initializer.text : null,
+    )
   }
-  return null
+  if (said.has('permission') === said.has('public')) return null
+  const permission = said.get('permission')
+  if (permission && isPermissionKey(permission)) return { permission }
+  const reason = said.get('public')
+  return reason?.trim() ? { public: reason } : null
 }
 
 /** What every export of a file made by the wrapper says, by name. */
