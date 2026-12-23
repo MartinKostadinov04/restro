@@ -11,6 +11,7 @@ import {
   staffAssignments,
   staffMembers,
   type Venue,
+  venues,
   withTenant,
 } from '@restro/db'
 import { and, desc, eq, inArray, isNull } from 'drizzle-orm'
@@ -52,57 +53,72 @@ export interface AlertsView {
 
 const TELEGRAM_REASONS = ['telegram_linked', 'telegram_left', 'telegram_unlinked'] as const
 
-/** The venue's alerts view. */
+/**
+ * The venue's alerts view. Who is ticked and the Telegram link are read here, not taken from
+ * `venue`: the page read that before the section made its mark, so a change landing between the two
+ * would show only at the next full refresh (#1296).
+ */
 export async function loadAlertsView(input: {
   readonly tenantId: string
   readonly venue: Venue
   readonly email: string
   readonly canUnlinkPerson: boolean
 }): Promise<AlertsView> {
-  const settings = readOrderingSettings(input.venue.settings)
-  const { people, devices, entry } = await withTenant(getPool(), input.tenantId, async (tx) => {
-    const people = await tx
-      .select({
-        id: staffMembers.id,
-        name: staffMembers.displayName,
-        userId: staffMembers.userId,
-        telegramUserId: staffMembers.telegramUserId,
-      })
-      .from(staffMembers)
-      .innerJoin(
-        staffAssignments,
-        and(
-          eq(staffAssignments.staffMemberId, staffMembers.id),
-          eq(staffAssignments.venueId, input.venue.id),
-          isNull(staffAssignments.endedAt),
-        ),
-      )
-      .where(isNull(staffMembers.archivedAt))
-      .orderBy(staffMembers.displayName, staffMembers.id)
-    const userIds = people.flatMap((person) => (person.userId === null ? [] : [person.userId]))
-    const devices =
-      userIds.length === 0
-        ? []
-        : await tx
-            .select({ userId: pushSubscriptions.userId })
-            .from(pushSubscriptions)
-            .where(
-              and(inArray(pushSubscriptions.userId, userIds), isNull(pushSubscriptions.revokedAt)),
-            )
-    const [entry] = await tx
-      .select({ reason: logEntries.reason, details: logEntries.details })
-      .from(logEntries)
-      .where(
-        and(
-          eq(logEntries.venueId, input.venue.id),
-          eq(logEntries.kind, 'settings.changed'),
-          inArray(logEntries.reason, [...TELEGRAM_REASONS]),
-        ),
-      )
-      .orderBy(desc(logEntries.at), desc(logEntries.seq))
-      .limit(1)
-    return { people, devices, entry }
-  })
+  const { settings, people, devices, entry } = await withTenant(
+    getPool(),
+    input.tenantId,
+    async (tx) => {
+      const [stored] = await tx
+        .select({ settings: venues.settings })
+        .from(venues)
+        .where(eq(venues.id, input.venue.id))
+      if (stored === undefined) throw new Error('alerts view: the venue is gone')
+      const people = await tx
+        .select({
+          id: staffMembers.id,
+          name: staffMembers.displayName,
+          userId: staffMembers.userId,
+          telegramUserId: staffMembers.telegramUserId,
+        })
+        .from(staffMembers)
+        .innerJoin(
+          staffAssignments,
+          and(
+            eq(staffAssignments.staffMemberId, staffMembers.id),
+            eq(staffAssignments.venueId, input.venue.id),
+            isNull(staffAssignments.endedAt),
+          ),
+        )
+        .where(isNull(staffMembers.archivedAt))
+        .orderBy(staffMembers.displayName, staffMembers.id)
+      const userIds = people.flatMap((person) => (person.userId === null ? [] : [person.userId]))
+      const devices =
+        userIds.length === 0
+          ? []
+          : await tx
+              .select({ userId: pushSubscriptions.userId })
+              .from(pushSubscriptions)
+              .where(
+                and(
+                  inArray(pushSubscriptions.userId, userIds),
+                  isNull(pushSubscriptions.revokedAt),
+                ),
+              )
+      const [entry] = await tx
+        .select({ reason: logEntries.reason, details: logEntries.details })
+        .from(logEntries)
+        .where(
+          and(
+            eq(logEntries.venueId, input.venue.id),
+            eq(logEntries.kind, 'settings.changed'),
+            inArray(logEntries.reason, [...TELEGRAM_REASONS]),
+          ),
+        )
+        .orderBy(desc(logEntries.at), desc(logEntries.seq))
+        .limit(1)
+      return { settings: readOrderingSettings(stored.settings), people, devices, entry }
+    },
+  )
   const count = new Map<string, number>()
   for (const device of devices) count.set(device.userId, (count.get(device.userId) ?? 0) + 1)
   const ticked = new Set(settings.alertRecipientUserIds)
