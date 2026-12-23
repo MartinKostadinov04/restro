@@ -367,7 +367,6 @@ function Content({ view, frame, slots, mark }: NightPageProps) {
   )
 }
 
-/** The end of one night for a venue. */
 interface NightPageProps {
   view: NightView
   frame: Frame
@@ -376,6 +375,7 @@ interface NightPageProps {
   mark: string | null
 }
 
+/** The end of one night for a venue. */
 export function NightPage(props: NightPageProps) {
   return (
     <RunProvider asks={props.frame.asks} source={props.frame.source}>
