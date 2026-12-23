@@ -173,8 +173,20 @@ export async function opensScreenAt(
   venue: { readonly id: string; readonly settings?: unknown },
   screen: VenueScreen,
 ): Promise<boolean> {
+  return (await screenViewerAt(person, venue, screen)) !== null
+}
+
+/**
+ * `opensScreenAt` with what it read: the viewer's facts for that screen, or null where the person
+ * does not open it.
+ */
+export async function screenViewerAt(
+  person: VenuePerson,
+  venue: { readonly id: string; readonly settings?: unknown },
+  screen: VenueScreen,
+): Promise<VenueViewer | null> {
   const module = SCREEN_MODULE[screen]
-  if (module !== null && !readModules(venue.settings)[module]) return false
+  if (module !== null && !readModules(venue.settings)[module]) return null
   const facts = screenFactsOf(screen)
   const [device, everyVenue] = await Promise.all([
     sharedDeviceOf(person.tenantId, person.sessionId),
@@ -184,7 +196,7 @@ export async function opensScreenAt(
     reservations: () => facts.reservations && reservationsOffered({ ...person, venueId: venue.id }),
     songs: facts.songs,
   })
-  return opensVenueScreen(screen, viewer)
+  return opensVenueScreen(screen, viewer) ? viewer : null
 }
 
 /**

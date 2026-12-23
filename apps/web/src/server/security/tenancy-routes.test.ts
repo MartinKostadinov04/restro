@@ -8,13 +8,17 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { GET as assetFile } from '../../../app/api/assets/file/[...key]/route'
 import { POST as upload } from '../../../app/api/assets/route'
 import { GET as qrFile } from '../../../app/api/tables/[tableId]/qr/route'
+import { GET as screenChanges } from '../../../app/api/venues/[venueId]/changes/route'
 import { GET as exportFile } from '../../../app/api/venues/[venueId]/export/route'
 import { GET as nightFile } from '../../../app/api/venues/[venueId]/night/route'
 import { GET as publisherState } from '../../../app/api/venues/[venueId]/publisher/route'
 import { GET as cdnFile } from '../../../app/cdn/[...path]/route'
 import { getPool } from '../db'
+import { drawnMark } from '../screen-mark'
 import { hasDatabase, openOwnerPool, useTestServerEnvironment } from '../test-database'
 import { paymentEvidenceAction } from '../tonight/payment-actions'
+import { venueViewerFor } from '../venue-viewer'
+import { getVenue } from '../venues'
 import { asked, refusingFetch } from './attack-session'
 import { removeOrgs, type SeededOrg, seedOrg } from './tests/attack-world'
 
@@ -318,6 +322,103 @@ describe.skipIf(!hasDatabase)('the route handlers, attacked (as restro_app)', ()
         ])
       }
       expect((await publisherState(stateUrl(id), venueParams(id))).status).toBe(200)
+    }, 30_000)
+  })
+
+  describe("a screen's mark (#1203)", () => {
+    const ask = async (id: string, query: string) => {
+      const url = `http://localhost/api/venues/${id}/changes?${query}`
+      return screenChanges(new Request(url), venueParams(id))
+    }
+    const queries = ['of=tonight', `of=reservations&day=${DAY}`, 'of=alerts']
+
+    const setModules = (ordering: boolean) =>
+      owner.query(
+        `update restro.venues
+            set settings = jsonb_set(coalesce(settings, '{}'::jsonb), '{modules}', $2::jsonb)
+          where id = $1`,
+        [
+          victim.venues[0].id,
+          JSON.stringify({ ordering, reservations: true, song_requests: false }),
+        ],
+      )
+
+    beforeAll(() => setModules(true))
+
+    it('answers the owner a mark and nothing else, never cached, the same while nothing moves', async () => {
+      asOwnerOf(victim)
+      const id = victim.venues[0].id
+      for (const query of queries) {
+        const answer = await ask(id, query)
+        expect(answer.status, query).toBe(200)
+        expect(answer.headers.get('cache-control')).toBe('private, no-store')
+        const body = (await answer.json()) as Record<string, unknown>
+        expect(Object.keys(body)).toEqual(['mark'])
+        expect(body.mark).toMatch(/^[A-Za-z0-9_-]{22}$/)
+        expect(await (await ask(id, query)).json()).toEqual(body)
+      }
+    }, 30_000)
+
+    it('is the mark the page makes, from what the page guard reads', async () => {
+      asOwnerOf(victim)
+      const venue = await getVenue(victim.tenantId, victim.venues[0].id)
+      if (venue === null) throw new Error('no venue')
+      const person = {
+        tenantId: victim.tenantId,
+        userId: victim.ownerId,
+        sessionId: `s-${victim.ownerId}`,
+        role: 'owner',
+      }
+      const page = await drawnMark({
+        tenantId: victim.tenantId,
+        venue,
+        screen: 'tonight',
+        viewer: await venueViewerFor(person, venue),
+      })
+      expect(await (await ask(venue.id, 'of=tonight')).json()).toEqual({ mark: page })
+    }, 30_000)
+
+    it("answers 404 for another organisation's venue", async () => {
+      asOwnerOf(attacker)
+      for (const query of queries) {
+        const answer = await ask(victim.venues[0].id, query)
+        expect(answer.status, query).toBe(404)
+        expect(answer.headers.get('cache-control')).toBe('private, no-store')
+      }
+    }, 30_000)
+
+    it('answers 404 for a made-up id, an id that is not one and a question it does not know', async () => {
+      asOwnerOf(victim)
+      for (const id of [newId('vn'), 'nd_notAVenue', '../night']) {
+        expect((await ask(id, 'of=tonight')).status).toBe(404)
+      }
+      const id = victim.venues[0].id
+      for (const query of ['', 'of=everything', 'of=reservations', 'of=reservations&day=today']) {
+        expect((await ask(id, query)).status, query).toBe(404)
+      }
+    }, 30_000)
+
+    it('answers 401 when nobody is signed in', async () => {
+      asked.person = null
+      for (const query of queries) {
+        const answer = await ask(victim.venues[0].id, query)
+        expect(answer.status, query).toBe(401)
+        expect(answer.headers.get('cache-control')).toBe('private, no-store')
+      }
+    }, 30_000)
+
+    it('answers 404 to a member with no role at the venue, and for a screen switched off', async () => {
+      asMemberOf(victim)
+      for (const query of queries) {
+        expect((await ask(victim.venues[0].id, query)).status, query).toBe(404)
+      }
+      asOwnerOf(victim)
+      await setModules(false)
+      try {
+        expect((await ask(victim.venues[0].id, 'of=tonight')).status).toBe(404)
+      } finally {
+        await setModules(true)
+      }
     }, 30_000)
   })
 
