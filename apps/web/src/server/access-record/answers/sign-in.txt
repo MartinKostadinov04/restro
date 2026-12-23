@@ -1,0 +1,178 @@
+# Who gets what today. Made by the access record's tests from the running code: see runner.ts.
+# Each line is: how they got in | who | what they were answered.
+# "everybody" is every person in the record, nobody signed in included. "signed in earlier" and
+# "one old permission" have a line only where the answer differs from the plain sign-in, or from
+# a role with nothing in it. "ok, but" is held against what the organisation's owner is shown.
+# "tablet with a PIN" is a tablet marked from an owner's sign-in. Whoever is asked on a paired one
+# too has a line for it only where the answer differs from the marked one's.
+
+
+## GET /api/auth/account-info
+everybody | 404
+
+## GET /api/auth/callback/:id
+everybody | 404
+
+## GET /api/auth/delete-user/callback
+everybody | 404
+
+## GET /api/auth/error
+everybody | 404
+
+## GET /api/auth/get-session
+own sign-in | owner, admin, member, venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left, Restro's team, Restro's team as member, another organisation | ok
+own sign-in | Restro's team before entering | ok, but no session.activeOrganizationId
+own sign-in | nobody | nothing
+tablet, nobody named | marked, paired | ok
+tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | ok
+every module off | owner | ok
+
+## GET /api/auth/list-accounts
+everybody | 404
+
+## GET /api/auth/list-sessions
+everybody | 404
+
+## GET /api/auth/ok
+everybody | 404
+
+## GET /api/auth/organization/get-active-member
+everybody | 404
+
+## GET /api/auth/organization/get-active-member-role
+everybody | 404
+
+## GET /api/auth/organization/get-full-organization
+everybody | 404
+
+## GET /api/auth/organization/get-invitation
+everybody | 404
+
+## GET /api/auth/organization/get-organization
+everybody | 404
+
+## GET /api/auth/organization/list
+everybody | 404
+
+## GET /api/auth/organization/list-invitations
+everybody | 404
+
+## GET /api/auth/organization/list-members
+everybody | 404
+
+## GET /api/auth/organization/list-user-invitations
+everybody | 404
+
+## GET /api/auth/reset-password/:token
+everybody | 404
+
+## GET /api/auth/verify-email
+everybody | 404
+
+## POST /api/auth/callback/:id
+everybody | 404
+
+## POST /api/auth/change-email
+everybody | 404
+
+## POST /api/auth/change-password
+everybody | 404
+
+## POST /api/auth/delete-user
+everybody | 404
+
+## POST /api/auth/device/pair
+everybody | 400
+
+## POST /api/auth/get-access-token
+everybody | 404
+
+## POST /api/auth/get-session
+everybody | 405
+
+## POST /api/auth/link-social
+everybody | 404
+
+## POST /api/auth/organization/accept-invitation
+everybody | 404
+
+## POST /api/auth/organization/cancel-invitation
+everybody | 404
+
+## POST /api/auth/organization/check-slug
+everybody | 404
+
+## POST /api/auth/organization/create
+everybody | 404
+
+## POST /api/auth/organization/delete
+everybody | 404
+
+## POST /api/auth/organization/has-permission
+everybody | 404
+
+## POST /api/auth/organization/invite-member
+everybody | 404
+
+## POST /api/auth/organization/leave
+everybody | 404
+
+## POST /api/auth/organization/reject-invitation
+everybody | 404
+
+## POST /api/auth/organization/remove-member
+everybody | 404
+
+## POST /api/auth/organization/set-active
+everybody | 404
+
+## POST /api/auth/organization/update
+everybody | 404
+
+## POST /api/auth/organization/update-member-role
+everybody | 404
+
+## POST /api/auth/refresh-token
+everybody | 404
+
+## POST /api/auth/request-password-reset
+everybody | 404
+
+## POST /api/auth/reset-password
+everybody | 404
+
+## POST /api/auth/revoke-other-sessions
+everybody | 404
+
+## POST /api/auth/revoke-session
+everybody | 404
+
+## POST /api/auth/revoke-sessions
+everybody | 404
+
+## POST /api/auth/send-verification-email
+everybody | 404
+
+## POST /api/auth/sign-in/email
+everybody | 400
+
+## POST /api/auth/sign-in/social
+everybody | 404
+
+## POST /api/auth/sign-out
+everybody | ok
+
+## POST /api/auth/sign-up/email
+everybody | 404
+
+## POST /api/auth/unlink-account
+everybody | 404
+
+## POST /api/auth/update-session
+everybody | 404
+
+## POST /api/auth/update-user
+everybody | 404
+
+## POST /api/auth/verify-password
+everybody | 404

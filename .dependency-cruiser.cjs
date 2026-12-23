@@ -218,6 +218,27 @@ module.exports = {
       to: { path: ['^packages/core/src/events/', '^@restro/core/events(/|$)'] },
     },
 
+    // The permission list (packages/core/src/access, the permissions plan §3). The pages, the menu
+    // side and the worker all read it, so it stays data: no database, no network, nothing that has
+    // one. And only the check that reads a person's roles may make what they hold: everybody else
+    // asks a finished `Held`, `Access` or `Can`.
+    {
+      name: 'core-access-reads-nothing',
+      severity: 'error',
+      comment:
+        'packages/core/src/access/ imports its own files and the list of modules (packages/core/src/modules.ts), and nothing else.',
+      from: { path: ['^packages/core/src/access/'], pathNot: ['\\.test\\.ts$'] },
+      to: { pathNot: ['^packages/core/src/access/', '^packages/core/src/modules\\.ts$'] },
+    },
+    {
+      name: 'access-makers-only-from-access',
+      severity: 'error',
+      comment:
+        'Only packages/core/src/access/ and packages/core/src/service/access/ may import the makers of Held, Access and Can (packages/core/src/access/closed.ts).',
+      from: { pathNot: ['^packages/core/src/access/', '^packages/core/src/service/access/'] },
+      to: { path: ['^packages/core/src/access/closed'] },
+    },
+
     // 3 and 4. Connectors are called by the worker only (CLAUDE.md "Never": the web never calls a
     //    POS). These replace barsy-only-from-worker and web-no-barsy and cover every connector
     //    package (D67: a guard only tightens).
