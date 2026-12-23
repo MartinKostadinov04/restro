@@ -38,6 +38,8 @@ const DISABLED_HTTP_PATHS = [
   '/change-email',
   // A rename would change the name on past Log entries (names are read at display time, D122 §7).
   '/update-user',
+  // Restro's code writes what it needs of a session itself; the browser changes nothing in one.
+  '/update-session',
   '/organization/create',
   '/organization/update',
   '/organization/delete',

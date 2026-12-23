@@ -49,8 +49,9 @@ export default async function PrintTablesPage({
   const { restroTeam } = await requireTenant()
 
   const t = await getTranslations('tables')
-  // The sheet prints the codes the worker reveals for the signed-in owner or admin (#70).
-  const actor = { userId: user.id, sessionId }
+  // The sheet prints the codes the worker reveals for the signed-in owner or admin (#70),
+  // or for Restro's team, and writes in the Log who asked (D211).
+  const actor = { userId: user.id, sessionId, operator: restroTeam }
   const view = await loadTablesView(
     {
       pool: getPool(),

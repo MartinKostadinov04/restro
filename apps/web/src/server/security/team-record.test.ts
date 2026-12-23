@@ -112,7 +112,9 @@ const WRITES_NOTHING = [
  * organisation's state, and a few because they are a person's own, which Restro's team does not
  * have (D211): phone alerts on this device, their private notes on a guest (D140) and making their
  * browser a shared device. `applyService` writes no row without an actor, and the web app takes the
- * actor of a signed-in account from one place (`staff/acting.ts`, guarded by its test).
+ * actor of a signed-in account from one place (`staff/acting.ts`, guarded by its test). Only an
+ * action whose every write is such a command belongs here: one that also writes the menu or hides
+ * something needs a case of its own.
  */
 const REFUSED_COMMANDS = [
   'subscribePushAction',
@@ -138,7 +140,6 @@ const REFUSED_COMMANDS = [
   'markSharedDeviceAction',
   'cancelDeviceCodeAction',
   'markPaymentTableAction',
-  'setTableTagAction',
   'linkTableAction',
   'removeGoneTablesAction',
   'undoWaiterCallAction',
@@ -196,6 +197,7 @@ const MADE_ELSEWHERE = [
   'saveVenueSourceAction',
   'saveAutomationAction',
   "createVenueAction (the victim's POS venue)",
+  'setTableTagAction',
 ]
 
 /**

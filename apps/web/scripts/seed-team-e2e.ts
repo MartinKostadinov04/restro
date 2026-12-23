@@ -84,7 +84,7 @@ async function seed(): Promise<void> {
     )
     await owner.query(
       `insert into restro.operators (user_id, granted_by) values ($1, 'seed-team-e2e')
-       on conflict (user_id) do update set revoked_at = null`,
+       on conflict (user_id) do update set granted_at = now(), revoked_at = null`,
       [teamId],
     )
   } finally {

@@ -64,7 +64,7 @@ export async function askConnection(
       body: JSON.stringify({
         tenantId: target.tenantId,
         venueId: target.venueId,
-        actor: actorOfSignIn(actor, actor.operator === true),
+        actor: actorOfSignIn(actor, actor.operator),
         ...(actor.signedInAt === undefined ? {} : { signedInAt: actor.signedInAt.toISOString() }),
         ...ask,
       }),
