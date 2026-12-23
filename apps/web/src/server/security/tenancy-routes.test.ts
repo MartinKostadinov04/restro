@@ -416,6 +416,8 @@ describe.skipIf(!hasDatabase)('the route handlers, attacked (as restro_app)', ()
       await setModules(false)
       try {
         expect((await ask(victim.venues[0].id, 'of=tonight')).status).toBe(404)
+        // The alerts' settings are Ordering's Settings screen, which goes with the module.
+        expect((await ask(victim.venues[0].id, 'of=alerts')).status).toBe(404)
       } finally {
         await setModules(true)
       }

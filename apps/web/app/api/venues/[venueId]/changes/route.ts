@@ -17,7 +17,7 @@ import { getVenue } from '@/server/venues'
 const SCREEN_OF: Readonly<Record<MarkScreen, VenueScreen>> = {
   tonight: 'tonight',
   reservations: 'reservations',
-  alerts: 'settings',
+  alerts: 'ordering-settings',
 }
 
 const QuerySchema = z.discriminatedUnion('of', [
