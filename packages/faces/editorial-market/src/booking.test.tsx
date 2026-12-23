@@ -278,7 +278,9 @@ describe('the booking page of the Editorial Market (#577)', () => {
     expect(screen.getByText(SERVER_TERMS.refundWording)).toBeTruthy()
   })
 
-  it("names the server's amount over an older file's, and does not repeat words already read", () => {
+  it("names the server's amount over an older file's, with the club's words though the file has them", () => {
+    // The file loaded now may be newer than the request form the guest read: a refresh at the pay
+    // step, or a guest's own link, which never showed the words.
     render(
       <EditorialMarketBooking
         view={view}
@@ -288,7 +290,8 @@ describe('the booking page of the Editorial Market (#577)', () => {
     )
     expect(screen.getByText(/€50\.00/)).toBeTruthy()
     expect(screen.queryByText(/€20\.00/)).toBeNull()
-    expect(screen.queryByText(SERVER_TERMS.wording)).toBeNull()
+    expect(screen.getByText(SERVER_TERMS.wording)).toBeTruthy()
+    expect(screen.getByText(SERVER_TERMS.refundWording)).toBeTruthy()
   })
 
   it('keeps the pay step and the answer on screen when the club switches booking off', () => {

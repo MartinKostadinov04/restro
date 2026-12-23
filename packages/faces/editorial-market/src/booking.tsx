@@ -184,12 +184,6 @@ export function EditorialMarketBooking(props: EditorialMarketBookingProps) {
 
   // What the request's prepayment asks for: the server's word on it, over the file's.
   const prepayment = binding?.prepaymentTerms ?? booking.prepayment
-  // The club's words where the request form did not show them: the guest reads them before paying.
-  const unread =
-    prepayment?.wording === booking.prepayment?.wording &&
-    prepayment?.refundWording === booking.prepayment?.refundWording
-      ? null
-      : prepayment
 
   let body: ReactNode
   if (props.guestLink !== undefined) {
@@ -205,8 +199,9 @@ export function EditorialMarketBooking(props: EditorialMarketBookingProps) {
           {words.prepayment.title}
         </h2>
         {prepayment === null ? null : <p>{words.prepayment.amount(prepayment.amount)}</p>}
-        {unread?.wording == null ? null : <p>{unread.wording}</p>}
-        {unread?.refundWording == null ? null : <p>{unread.refundWording}</p>}
+        {/* Always here too (D136): the request form the guest read may have been older, or none. */}
+        {prepayment?.wording == null ? null : <p>{prepayment.wording}</p>}
+        {prepayment?.refundWording == null ? null : <p>{prepayment.refundWording}</p>}
         <p>{atForm ? words.prepayment.formText : words.prepayment.preparing}</p>
         {atForm && prepayment !== null && binding.payForm !== undefined ? (
           <FormSlot

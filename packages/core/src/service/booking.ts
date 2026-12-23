@@ -699,7 +699,10 @@ export type BookingPrepaymentStanding =
 /** The booking page's prepayment, by its handle: how it stands, and the card form's values. */
 export interface BookingPrepaymentRead {
   readonly state: BookingPrepaymentStanding
-  /** This payment's own amount, with the club's wording as it stands now; null for no amount. */
+  /**
+   * This payment's own amount (once taken, what was taken), with the club's wording as it stands
+   * now; null for no amount.
+   */
   readonly terms: Pick<
     NonNullable<BookingFile['prepayment']>,
     'amount_minor' | 'currency' | 'wording' | 'refund_wording'
@@ -750,6 +753,7 @@ export async function readBookingPrepayment(
         sessionEndsAt: payments.sessionEndsAt,
         reason: payments.reason,
         amountMinor: payments.amountMinor,
+        capturedMinor: payments.capturedMinor,
         currency: payments.currency,
       })
       .from(payments)
@@ -786,13 +790,16 @@ export async function readBookingPrepayment(
     if (typeof value === 'string') values[key] = value
   }
   const atForm = row.state === 'awaiting_guest' && Object.keys(values).length > 0
+  // Once taken, the amount is what was taken: the club may have taken less than the card held.
+  const amountMinor =
+    row.state === 'captured' ? (row.capturedMinor ?? row.amountMinor) : row.amountMinor
   return {
     state: standingOf(row, atForm),
     terms:
-      row.amountMinor === null
+      amountMinor === null
         ? null
         : {
-            amount_minor: Number(row.amountMinor),
+            amount_minor: Number(amountMinor),
             currency: row.currency,
             wording: { ...online.prepaymentWording },
             refund_wording: { ...online.refundWording },

@@ -721,6 +721,32 @@ describe.skipIf(!hasDatabase)("a booking's prepayment at the provider (#582)", (
     expect(read?.terms).toMatchObject({ amount_minor: AMOUNT_MINOR, currency: 'EUR' })
   })
 
+  it('tells the page the amount taken, where the club took less than it held', async () => {
+    const asked = await ask()
+    if (asked.status !== 'accepted' || asked.prepaymentHandle === undefined) throw new Error('none')
+    const handle = asked.prepaymentHandle
+    const reservationId = asked.details.reservationId as string
+    const paymentId = asked.details.prepaymentId as string
+    const read = () => readBookingPrepayment(pool, { tenantId, venueId, handle })
+    await run(paymentId)
+    engine.guest.pay(providerRef((await stored(paymentId))?.provider_payment_ref ?? ''))
+    await checkPayment(env(), target(paymentId), deps())
+
+    await apply({
+      type: 'reservation.prepayment_amount',
+      reservationId,
+      amountMinor: 1500,
+      providerMinimumMinor: 50,
+    } as ServiceCommand)
+    // The card still holds what was asked.
+    expect(await read()).toMatchObject({ state: 'held', terms: { amount_minor: AMOUNT_MINOR } })
+
+    await confirm(reservationId)
+    expect(await run(paymentId)).toEqual({ kind: 'at', state: 'captured' })
+    expect(await stored(paymentId)).toMatchObject({ captured_minor: '1500' })
+    expect(await read()).toMatchObject({ state: 'taken', terms: { amount_minor: 1500 } })
+  })
+
   // Last: without the refusal it deletes the venue every other case uses.
   it('refuses to delete a venue while a prepayment is held', async () => {
     await heldBooking()
