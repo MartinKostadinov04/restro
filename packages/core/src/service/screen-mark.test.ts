@@ -292,6 +292,39 @@ describe.skipIf(!hasDatabase)("the mark of a staff screen's rows", () => {
     )
   })
 
+  it('holds a sent order of an earlier service day that waits for approval, however old', async () => {
+    const sentOrderId = await world.addSentOrder({
+      tableId: tableId(0),
+      sittingId,
+      actionId: randomUUID(),
+      reference: 'AC4',
+      serviceDate: '2020-01-02',
+    })
+    // Neither the night nor the last day holds it: its state alone does. The table's trigger would
+    // write now into `updated_at`, so this one writes with the triggers off.
+    const write = async (state: string, totalMinor: number) => {
+      const client = await world.owner.connect()
+      try {
+        await client.query('begin')
+        await client.query('set local session_replication_role = replica')
+        await client.query(
+          `update restro.sent_orders
+              set state = $2, total_minor = $3, updated_at = '2020-01-03T00:00:00Z'
+            where id = $1`,
+          [sentOrderId, state, totalMinor],
+        )
+        await client.query('commit')
+      } finally {
+        client.release()
+      }
+    }
+    await write('added', 500)
+    await stays(() => write('added', 600))
+    await moves(() => write('awaiting_approval', 600))
+    await moves(() => write('awaiting_approval', 700))
+    await moves(() => write('added', 700))
+  })
+
   it('moves when a waiter is called, and when the call is answered', async () => {
     const id = newId('wc')
     await moves(() =>

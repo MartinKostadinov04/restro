@@ -54,7 +54,15 @@ const lately = sql.raw(`now() - interval '1 day'`)
 
 const inVenue = ({ venueId }: MarkScope): SQL => sql`t.venue_id = ${venueId}`
 
-const openSentStates = sql.raw(OPEN_SENT_ORDER_STATES.map((state) => `'${state}'`).join(', '))
+/**
+ * The open states `sent_orders_open_idx` holds. A sent order that waits for approval is open too,
+ * but not in that index, so it is an arm of its own below: one list of all five could use no index.
+ */
+const indexedOpenStates = sql.raw(
+  OPEN_SENT_ORDER_STATES.filter((state) => state !== 'awaiting_approval')
+    .map((state) => `'${state}'`)
+    .join(', '),
+)
 
 /** `job_id` is the run or request that wrote the row last: it moves when a write changes nothing. */
 const PROVENANCE_RUN = ['job_id'] as const
@@ -75,18 +83,21 @@ const sentOrders: MarkTable = {
   table: 'sent_orders',
   rows: ({ venueId, day }) =>
     sql`t.venue_id = ${venueId}
-      and (t.service_date = ${day} or t.state in (${openSentStates}) or t.updated_at > ${lately})`,
+      and (t.service_date = ${day} or t.state in (${indexedOpenStates})
+        or t.state = 'awaiting_approval' or t.updated_at > ${lately})`,
   without: [...PROVENANCE_RUN],
 }
 
 const payments: MarkTable = {
   table: 'payments',
+  // The refunds whose storno is open are read first, as an array: `in (select …)` inside an `or`
+  // makes Postgres test every payment of the venue.
   rows: ({ venueId, day }) =>
     sql`t.venue_id = ${venueId}
       and (t.settled_at is null or t.service_date = ${day} or t.updated_at > ${lately}
         or (t.receipt_to_bring_at is not null and t.receipt_brought_at is null)
-        or t.id in (select r.payment_id from restro.payment_refunds r
-          where r.venue_id = ${venueId} and r.storno_at is null))`,
+        or t.id = any(array(select r.payment_id from restro.payment_refunds r
+          where r.venue_id = ${venueId} and r.storno_at is null)))`,
   // The worker rewrites both at every check of a payment that is still open.
   without: [...PROVENANCE_RUN, 'updated_at'],
 }
@@ -251,7 +262,8 @@ const SCREEN_TABLES: Record<MarkScreen, readonly MarkTable[]> = {
             and coalesce(t.details -> ${COVERED_VENUES_KEY}::text, '[]'::jsonb) ? ${venueId}::text))
           and (t.lifted_at is null or t.service_date = ${day} or t.updated_at > ${lately})`,
       // A paused connection is probed every few seconds: the count, the next probe, `details`
-      // (the breaker's state and the diagnosis; no screen read takes it) and who wrote the probe.
+      // (the breaker's state and the diagnosis: the integration status card reads it, and has no
+      // mark; no screen with a mark does) and who wrote the probe.
       without: [
         'details',
         'probe_count',
