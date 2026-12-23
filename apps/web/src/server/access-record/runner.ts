@@ -24,6 +24,8 @@ const LEGEND = `# Who gets what today. Made by the access record's tests from th
 # "everybody" is every person in the record, nobody signed in included. "signed in earlier" and
 # "one old permission" have a line only where the answer differs from the plain sign-in, or from
 # a role with nothing in it. "ok, but" is held against what the organisation's owner is shown.
+# "tablet with a PIN" is a tablet marked from an owner's sign-in. Whoever is asked on a paired one
+# too has a line for it only where the answer differs from the marked one's.
 `
 
 /** The two minutes before midnight in UTC: the world's night would end while it is being asked. */

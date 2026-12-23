@@ -3,6 +3,8 @@
 # "everybody" is every person in the record, nobody signed in included. "signed in earlier" and
 # "one old permission" have a line only where the answer differs from the plain sign-in, or from
 # a role with nothing in it. "ok, but" is held against what the organisation's owner is shown.
+# "tablet with a PIN" is a tablet marked from an owner's sign-in. Whoever is asked on a paired one
+# too has a line for it only where the answer differs from the marked one's.
 
 
 ## Commands of the service engine
@@ -238,11 +240,12 @@ waiting.reorder | from staff | reservations.tonight; no PIN on a tablet
 
 ## Done on an alert, pressed in Telegram
 own sign-in | owner, admin, venue owner, manager, staff, staff and log | ok
-own sign-in | member, DJ, reservations only, empty role, manager elsewhere, Restro's team as member | permission_denied
+own sign-in | member, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, Restro's team as member | permission_denied
 own sign-in | left, Restro's team, another organisation | actor_unknown
 own sign-in | nobody | no account
 one old permission | alerts.answer | ok
 tablet, nobody named | marked | ok
 tablet, nobody named | paired | permission_denied
-tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, left | ok
+tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | ok
+paired tablet with a PIN | reservations.manage only | permission_denied
 every module off | owner | ok

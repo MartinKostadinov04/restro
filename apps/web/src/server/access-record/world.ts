@@ -31,6 +31,7 @@ export const WAYS = [
   'signed in earlier',
   'tablet, nobody named',
   'tablet with a PIN',
+  'paired tablet with a PIN',
   'every module off',
 ] as const
 export type Way = (typeof WAYS)[number]
@@ -62,6 +63,8 @@ const ROLES: readonly {
   readonly name: string
   readonly kind?: 'owner' | 'manager' | 'staff'
   readonly holds?: readonly Permission[]
+  /** Named on a paired tablet too, beside the marked one everybody here is named on. */
+  readonly onPaired?: true
 }[] = [
   { name: 'venue owner', kind: 'owner' },
   { name: 'manager', kind: 'manager' },
@@ -81,6 +84,9 @@ const ROLES: readonly {
       'settings.guests',
     ],
   },
+  // A tablet's screens offer what its own fixed list allows, and the PIN's person decides: this one
+  // may restore a deleted booking there, and never opens Reservations on their own sign-in.
+  { name: 'reservations.manage only', holds: ['reservations.manage'], onPaired: true },
   { name: 'empty role', holds: [] },
 ]
 
@@ -239,6 +245,18 @@ export async function seedRecordWorld(app: DbPool, owner: pg.Pool): Promise<Reco
     add(name, 'tablet with a PIN', session, person.pin)
   }
 
+  /** A tablet paired with a code: an account of its own, and the key its browser keeps. */
+  const pairedTablet = async (staffMemberId: string | null) => {
+    const userId = await account(
+      `device-${randomBytes(12).toString('hex')}@${DEVICE_ACCOUNT_EMAIL_DOMAIN}`,
+    )
+    await membership(userId)
+    const key = randomBytes(32).toString('base64url')
+    const session = await signIn(userId, org.tenantId)
+    await tablet(session.id, staffMemberId, { userId, key })
+    return { userId, cookie: `${session.cookie}; ${DEVICE_KEY_COOKIE}=${key}` }
+  }
+
   // The organisation's own people.
   for (const [name, userId] of [
     ['owner', org.ownerId],
@@ -251,7 +269,7 @@ export async function seedRecordWorld(app: DbPool, owner: pg.Pool): Promise<Reco
   }
 
   // Everybody with a role at the venue.
-  for (const { name, kind, holds } of ROLES) {
+  for (const { name, kind, holds, onPaired } of ROLES) {
     const roleId = await role(name, here.id, holds ?? [], kind ?? null)
     const person = await staffMember(roleId, here.id)
     add(name, 'own sign-in', await signIn(person.userId, org.tenantId), person.pin)
@@ -259,6 +277,9 @@ export async function seedRecordWorld(app: DbPool, owner: pg.Pool): Promise<Reco
       add(name, 'signed in earlier', await signIn(person.userId, org.tenantId, true), person.pin)
     }
     await onTablet(name, person)
+    if (onPaired) {
+      add(name, 'paired tablet with a PIN', await pairedTablet(person.id), person.pin)
+    }
   }
 
   // A manager of the other venue, and somebody who left.
@@ -299,17 +320,7 @@ export async function seedRecordWorld(app: DbPool, owner: pg.Pool): Promise<Reco
   const marked = await signIn(org.ownerId, org.tenantId)
   await tablet(marked.id, null)
   add('marked', 'tablet, nobody named', marked)
-  const userId = await account(
-    `device-${randomBytes(12).toString('hex')}@${DEVICE_ACCOUNT_EMAIL_DOMAIN}`,
-  )
-  await membership(userId)
-  const key = randomBytes(32).toString('base64url')
-  const paired = await signIn(userId, org.tenantId)
-  await tablet(paired.id, null, { userId, key })
-  add('paired', 'tablet, nobody named', {
-    userId,
-    cookie: `${paired.cookie}; ${DEVICE_KEY_COOKIE}=${key}`,
-  })
+  add('paired', 'tablet, nobody named', await pairedTablet(null))
 
   // The same question to a venue with every module off.
   add('owner', 'every module off', await signIn(quiet.ownerId, quiet.tenantId), NO_PIN, quiet)

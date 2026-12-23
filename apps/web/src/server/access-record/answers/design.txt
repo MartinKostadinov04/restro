@@ -3,33 +3,35 @@
 # "everybody" is every person in the record, nobody signed in included. "signed in earlier" and
 # "one old permission" have a line only where the answer differs from the plain sign-in, or from
 # a role with nothing in it. "ok, but" is held against what the organisation's owner is shown.
+# "tablet with a PIN" is a tablet marked from an owner's sign-in. Whoever is asked on a paired one
+# too has a line for it only where the answer differs from the marked one's.
 
 
 ## saveDesignAction
 own sign-in | owner, admin | ok
-own sign-in | member, venue owner, manager, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, Restro's team as member | forbidden
+own sign-in | member, venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, Restro's team as member | forbidden
 own sign-in | left, nobody | sent to /login
 own sign-in | Restro's team | sent to /no-organization
 own sign-in | another organisation | not_found
 tablet, nobody named | marked, paired | forbidden
-tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, left | forbidden
+tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | forbidden
 every module off | owner | ok
 
 ## saveStyleAction
 own sign-in | owner, admin, another organisation | ok
-own sign-in | member, venue owner, manager, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, Restro's team as member | forbidden
+own sign-in | member, venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, Restro's team as member | forbidden
 own sign-in | left, nobody | sent to /login
 own sign-in | Restro's team | sent to /no-organization
 tablet, nobody named | marked, paired | forbidden
-tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, left | forbidden
+tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | forbidden
 every module off | owner | ok
 
 ## setStyleStatusAction
 own sign-in | owner, admin | ok
-own sign-in | member, venue owner, manager, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, Restro's team as member | forbidden
+own sign-in | member, venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, Restro's team as member | forbidden
 own sign-in | left, nobody | sent to /login
 own sign-in | Restro's team | sent to /no-organization
 own sign-in | another organisation | not_found
 tablet, nobody named | marked, paired | forbidden
-tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, empty role, manager elsewhere, left | forbidden
+tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | forbidden
 every module off | owner | ok

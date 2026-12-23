@@ -5,7 +5,7 @@
 // A refusal is its own code. A read that says yes is held against the organisation owner's answer
 // to the same question: what is missing from it, or differs, is named (`ok, but no tips`), since
 // a screen that opens for two people doesn't always show them the same.
-import { type Person, WAYS } from './world'
+import { type Person, WAYS, type Way } from './world'
 
 /** What one call came to: the phrase, and the data behind a yes. */
 export interface Outcome {
@@ -140,16 +140,20 @@ export function sectionOf(
   if (first !== undefined && said.every(({ text }) => text === first.text)) {
     return `## ${question}\neverybody | ${first.text}`
   }
-  const own = (name: string) =>
-    said.find((a) => a.person.name === name && a.person.way === 'own sign-in')?.text
+  const told = (name: string, way: Way) =>
+    said.find((a) => a.person.name === name && a.person.way === way)?.text
   const lines = [`## ${question}`]
   for (const way of WAYS) {
     const groups = new Map<string, string[]>()
     for (const { person, text } of said) {
       if (person.way !== way) continue
-      // Only what differs from the plain sign-in, and only what one permission adds to a role.
-      if (way === 'signed in earlier' && text === own(person.name)) continue
-      if (way === 'one old permission' && text === own('empty role')) continue
+      // Only what differs from the plain sign-in or the marked tablet, and only what one
+      // permission adds to a role.
+      if (way === 'signed in earlier' && text === told(person.name, 'own sign-in')) continue
+      if (way === 'paired tablet with a PIN' && text === told(person.name, 'tablet with a PIN')) {
+        continue
+      }
+      if (way === 'one old permission' && text === told('empty role', 'own sign-in')) continue
       groups.set(text, [...(groups.get(text) ?? []), person.name])
     }
     for (const [text, names] of groups) lines.push(`${way} | ${names.join(', ')} | ${text}`)
