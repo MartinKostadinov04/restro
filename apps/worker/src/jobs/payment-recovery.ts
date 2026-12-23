@@ -9,8 +9,9 @@
 // - queues `payment-prepare` for a payment the worker has a step for and nobody touched for a
 //   minute (a crashed run, a lost job), and tells Restro's team once when one stays in any state a
 //   run can be left in for 10 minutes all the same (not one that waits for a table);
-// - queues `payment-check` for a payment at the card form nobody looked at for a minute, and for a
-//   hold past its capture deadline while it waits for a table or a manager's answer (it settles
+// - queues `payment-check` for a payment at the card form nobody looked at for a minute (the check
+//   itself tells Restro's team when the form is over and cannot be read, #1294), and for a hold
+//   past its capture deadline while it waits for a table or a manager's answer (it settles
 //   `released`, reason `expired`, when the provider shows the hold gone); never for a payment
 //   whose money was taken before its close (D202): it holds nothing that runs out;
 // - reads the payment table of a final payment whose lines are still on it 5 minutes later, not at
@@ -85,7 +86,7 @@ import { and, eq, inArray, isNotNull, isNull, like, or, sql } from 'drizzle-orm'
 import { describeError, type SafeError } from '../errors'
 import type { Logger } from '../logger'
 import { SHARED_PAYMENT_BREAKERS } from './payment-breaker'
-import { hasNextStep, type PaymentJobDeps } from './payments'
+import { hasNextStep, type PaymentJobDeps, stuckCommand } from './payments'
 import { defineJob, type JobDefinition, type JobQueue } from './types'
 
 /** A payment nobody touched for this long is taken on again. */
@@ -405,12 +406,6 @@ interface PaymentRead {
 /** The worker's own provenance for a write about one payment. */
 const workerContext = (tenantId: string, venueId: string, jobId: string) =>
   ({ tenantId, venueId, origin: 'worker', actor: { kind: 'system' }, jobId }) as const
-
-/** A prepayment and a song's hold have no table: the bill's route refuses them (#661, #1233). */
-function stuckCommand(kind: string): string {
-  if (kind === 'prepayment') return 'prepayment.stuck'
-  return kind === 'song_request' ? 'songs.hold_stuck' : 'payment.stuck'
-}
 
 /** What a pass does about one payment it read. A payment that fails is logged and skipped. */
 async function recoverOne(input: PhaseInput, row: PaymentRead): Promise<void> {

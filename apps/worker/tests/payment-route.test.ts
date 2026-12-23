@@ -64,6 +64,7 @@ import {
   guestState,
   HOLD_READ_TRIES,
   LEASE_MARGIN_MS,
+  PAYMENT_STUCK_MS,
 } from '@restro/core/service'
 import { recordProviderNotice } from '@restro/core/service/notices'
 import { createPool, type DbPool } from '@restro/db'
@@ -2237,6 +2238,103 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
     expect(engine.paymentsOf(providerRef(accountRef), id as never)).toEqual([
       expect.objectContaining({ status: 'held' }),
     ])
+  })
+
+  // The guest finished with the card form and Restro cannot read it any more: a card may be held, and
+  // nobody at the table or the venue can see it. Restro's team is told, by the check itself.
+  describe('a card form that is over and cannot be read (#1294)', () => {
+    /** The form's time ended this long ago, on the database's own clock. */
+    const formOverFor = (id: string, ms: number) =>
+      query(
+        `update restro.payments
+            set session_ends_at = clock_timestamp() - make_interval(secs => $2::float8 / 1000)
+          where id = $1`,
+        [id, ms],
+      )
+    /** A guest's Pay with its card form open at the provider. */
+    async function atTheForm() {
+      const answer = await payStart(1)
+      if (!answer.ok || answer.result.status !== 'accepted') throw new Error('the Pay was refused')
+      const id = answer.result.subjectId as string
+      expect(await preparePayment(env(), target(id), deps())).toEqual({
+        kind: 'at',
+        state: 'awaiting_guest',
+      })
+      return { id, ref: providerRef((await stored(id))?.provider_payment_ref ?? '') }
+    }
+    const check = (id: string) => checkPayment(env(), target(id), deps())
+    const setAccount = (ref: string | null) =>
+      query('update restro.payment_accounts set account_ref = $1, state = $3 where venue_id = $2', [
+        ref,
+        demo.venueId,
+        ref === null ? 'connecting' : 'connected',
+      ])
+
+    it.each(['the reads fail', 'the venue has no account'])(
+      "tells Restro's team once, not before the bound, and goes on trying: %s",
+      async (what) => {
+        const { id, ref } = await atTheForm()
+        engine.guest.pay(ref)
+        if (what === 'the reads fail') engine.failReads()
+        else await setAccount(null)
+        try {
+          for (const ms of [-60_000, 1_000, PAYMENT_STUCK_MS - 30_000]) {
+            await formOverFor(id, ms)
+            await expect(check(id)).rejects.toThrow(PaymentStepRetry)
+            expect(await alertsOf(id)).toEqual([])
+          }
+          await formOverFor(id, PAYMENT_STUCK_MS)
+          await expect(check(id)).rejects.toThrow(PaymentStepRetry)
+          await expect(check(id)).rejects.toThrow(PaymentStepRetry)
+          expect(await alertsOf(id)).toEqual(['payment_stuck:null'])
+          // Closed by a person: still told once.
+          await query('update restro.alerts set done_at = now() where subject_id = $1', [id])
+          await expect(check(id)).rejects.toThrow(PaymentStepRetry)
+          expect(await alertsOf(id)).toEqual(['payment_stuck:null'])
+          expect(await stored(id)).toMatchObject({ state: 'awaiting_guest' })
+        } finally {
+          await setAccount(accountRef)
+        }
+      },
+    )
+
+    it('says nothing of a form that reads as not completed, however late', async () => {
+      const { id } = await atTheForm()
+      await formOverFor(id, PAYMENT_STUCK_MS + 60 * 60_000)
+      expect(await check(id)).toEqual({ kind: 'at', state: 'cancelling' })
+      expect(await preparePayment(env(), target(id), deps())).toEqual({
+        kind: 'at',
+        state: 'released',
+      })
+      expect(await alertsOf(id)).toEqual([])
+    })
+
+    it('fails as it did when the alert cannot be raised', async () => {
+      const { id } = await atTheForm()
+      await formOverFor(id, PAYMENT_STUCK_MS)
+      // The database goes away between the provider's answer and the alert.
+      const gone = createPool(db.appUrl, { applicationName: 'restro-worker-gone', max: 1 })
+      const lost = new Proxy(provider, {
+        get(target, name) {
+          const value = Reflect.get(target, name, target)
+          if (name === 'readPayment') {
+            return async () => {
+              await gone.end()
+              return { complete: false as const, reason: 'access to the account was lost' }
+            }
+          }
+          return typeof value === 'function' ? value.bind(target) : value
+        },
+      })
+      await expect(
+        checkPayment(
+          { ...env(), pool: gone },
+          target(id),
+          deps({ providers: new Map([[SIM_PAY_KIND, lost]]) }),
+        ),
+      ).rejects.toThrow(PaymentStepRetry)
+      expect(await alertsOf(id)).toEqual([])
+    })
   })
 
   // The double's own refusal: the hold is not on the account the venue has now. Once a read shows

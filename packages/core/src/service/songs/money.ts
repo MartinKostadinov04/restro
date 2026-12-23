@@ -61,7 +61,12 @@ import {
 import { and, desc, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm'
 
 import { newId } from '../../ids'
-import { PAYMENT_STUCK_KIND, PAYMENT_STUCK_MS, SONG_HOLD_EMAIL_REFUSED_KIND } from '../alert-rules'
+import {
+  cardFormOverdue,
+  PAYMENT_STUCK_KIND,
+  PAYMENT_STUCK_MS,
+  SONG_HOLD_EMAIL_REFUSED_KIND,
+} from '../alert-rules'
 import type { ServiceTx } from '../definition'
 import { recordRetainUntil } from '../log'
 import { accepted, refused, type ServiceResult } from '../results'
@@ -811,6 +816,8 @@ export async function songHoldEmailRefused(
 /** Which hold was to be let go and still is not, or was to be taken and still is not. */
 export interface SongHoldStuckRequest {
   readonly paymentId: string
+  /** The check could not read the guest's card form (#1294): that alone is judged. */
+  readonly unreadForm?: true | undefined
 }
 
 /**
@@ -818,7 +825,9 @@ export interface SongHoldStuckRequest {
  * `prepayment.stuck` is for a booking's. Restro's team is told which of the two it is:
  *
  * - `not_released` (#1233): it was to be let go, so a guest's money may be frozen for a song that is
- *   not being played to them;
+ *   not being played to them. The check's own call (`unreadForm`, #1294) says it too, of a card form
+ *   that is over and cannot be read: a hold may stand behind it, and the team is told once, not again
+ *   when the payment is to be let go;
  * - `not_taken` (#1261): the song was played, its money is due, and Restro has not recorded it taken.
  *   A capture may have landed all the same, where no read-back could say so. Not said where the team
  *   was already told that more was taken than was due (`captured_above_due`).
@@ -836,11 +845,14 @@ export async function songHoldStuck(
   if ('refusal' in locked) return refuse(locked.refusal)
   const { payment, request, support } = locked
   const nothing = accepted(null, { details: { state: payment.state, changed: false } })
-  const toBeLetGo =
-    payment.state === 'cancelling' ||
-    (payment.state === 'held' &&
-      (support === null || songPaymentStep(request, support, await stx.dbNow()) === 'release'))
-  const code = toBeLetGo ? 'not_released' : (await isTakeOverdue(stx, locked)) ? 'not_taken' : null
+  const now = await stx.dbNow()
+  const notReleased = command.unreadForm
+    ? cardFormOverdue(payment, now)
+    : payment.state === 'cancelling' ||
+      (payment.state === 'held' &&
+        (support === null || songPaymentStep(request, support, now) === 'release'))
+  const notTaken = !notReleased && !command.unreadForm && (await isTakeOverdue(stx, locked))
+  const code = notReleased ? 'not_released' : notTaken ? 'not_taken' : null
   if (code === null || (await alertsAbout(stx, payment.id, code)).length > 0) return nothing
   // More was taken than was due, and the team knows: "not taken" would send them the wrong way.
   if (

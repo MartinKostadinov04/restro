@@ -73,6 +73,7 @@ import { addMinor, subtractMinor, sumSignedMinor } from '../money'
 import { DecimalQuantitySchema } from '../quantity'
 import { SERVICE_TIMINGS, type ServiceTimings } from '../timings'
 import {
+  cardFormOverdue,
   PAYMENT_CAPTURE_FAILED_KIND,
   PAYMENT_CHECK_FAILED_KIND,
   PAYMENT_HOLD_EXPIRED_KIND,
@@ -1642,10 +1643,18 @@ export function paymentExpired() {
  * bound (#112). Restro's team is told once; the payment itself is not changed (the recovery keeps
  * trying it). Any state a run can be left in counts; a final one, or one that waits for the guest or
  * for a free payment table, does not.
+ *
+ * `unreadForm` (#1294) is the check's: it could not read the guest's card form. Then that alone is
+ * judged, never the states above, which are the recovery's to time: the form is over by the stuck
+ * bound, and the payment is not a group's, which ends with its gathering.
  */
 export function paymentStuck() {
   return defineCommand({
-    schema: z.strictObject({ type: z.literal('payment.stuck'), paymentId }),
+    schema: z.strictObject({
+      type: z.literal('payment.stuck'),
+      paymentId,
+      unreadForm: z.literal(true).optional(),
+    }),
     origins: ['worker'],
     permission: null,
     idempotency: 'by_state',
@@ -1653,13 +1662,14 @@ export function paymentStuck() {
       const locked = await lockRoute(stx, command.paymentId, { alertKinds: [PAYMENT_STUCK_KIND] })
       if (refusedLock(locked)) return locked
       const { payment } = locked
-      const waits =
-        isFinalPaymentState(payment.state) ||
-        payment.state === 'awaiting_guest' ||
-        // A group payment waiting for one guest's new card (D202, `share_short`).
-        (payment.sharedMinor !== null && payment.reason === 'share_short') ||
-        ((payment.state === 'held' || payment.state === 'queued') &&
-          payment.paymentTableId === null)
+      const waits = command.unreadForm
+        ? payment.sharedMinor !== null || !cardFormOverdue(payment, await stx.dbNow())
+        : isFinalPaymentState(payment.state) ||
+          payment.state === 'awaiting_guest' ||
+          // A group payment waiting for one guest's new card (D202, `share_short`).
+          (payment.sharedMinor !== null && payment.reason === 'share_short') ||
+          ((payment.state === 'held' || payment.state === 'queued') &&
+            payment.paymentTableId === null)
       if (waits || locked.alerts.has(PAYMENT_STUCK_KIND)) {
         return at(payment, payment.state, false)
       }

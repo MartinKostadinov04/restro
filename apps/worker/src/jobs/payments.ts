@@ -3916,9 +3916,19 @@ export async function preparePayment(
   return payment === null ? { kind: 'missing' } : { kind: 'at', state: payment.state }
 }
 
+/** A prepayment and a song's hold have no table: the bill's route refuses them (#661, #1233). */
+export function stuckCommand(kind: string): string {
+  if (kind === 'prepayment') return 'prepayment.stuck'
+  return kind === 'song_request' ? 'songs.hold_stuck' : 'payment.stuck'
+}
+
 /**
  * Reads the provider's payment while the guest is at the card form and records it
  * (`payment.check`); queues the cancel when a deadline passed, or the next check at the deadline.
+ *
+ * A check that failed while the payment was at the card form asks the payment's stuck command, of
+ * any kind, whether Restro's team is to be told (#1294): Restro may have lost the provider's account
+ * with a guest's card held, and no other step would say so. The check fails as it did either way.
  */
 export async function checkPayment(
   env: PaymentEnvironment,
@@ -3926,6 +3936,41 @@ export async function checkPayment(
   deps: PaymentJobDeps,
 ): Promise<PaymentRunOutcome> {
   const stored = await storedPayment(env, target)
+  try {
+    return await checkStored(env, target, deps, stored)
+  } catch (error) {
+    if (stored?.state === 'awaiting_guest') await tellOfUnreadForm(env, target, stored.kind)
+    throw error
+  }
+}
+
+/** Never throws: the check's own error is the one its job must fail with. */
+async function tellOfUnreadForm(
+  env: PaymentEnvironment,
+  target: PaymentJob,
+  kind: string,
+): Promise<void> {
+  try {
+    await apply(env, target, {
+      type: stuckCommand(kind),
+      paymentId: target.paymentId,
+      unreadForm: true,
+    })
+  } catch (error) {
+    env.log.warn(
+      { paymentId: target.paymentId, error: error instanceof Error ? error.name : 'error' },
+      'an unread card form could not be judged',
+    )
+  }
+}
+
+/** One check of the payment as it was read, by its kind. */
+async function checkStored(
+  env: PaymentEnvironment,
+  target: PaymentJob,
+  deps: PaymentJobDeps,
+  stored: StoredPayment | null,
+): Promise<PaymentRunOutcome> {
   // A booking's prepayment: its own check (#582).
   if (stored?.kind === 'prepayment') return checkPrepayment(prepaymentKit(env, target, deps))
   // A song request's hold: its own check (#523), which also reads a standing hold back before the
