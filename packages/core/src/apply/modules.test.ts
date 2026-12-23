@@ -1,5 +1,5 @@
-// A venue's modules (D155, #461): the reader `readModules` and the writer `setModules` with its
-// three refusals. The engine's `module_off` is `service/modules.test.ts`'s. Postgres as
+// A venue's modules (D155, #461; D210, #1026): the readers `readModules` and `readOpenedModules`,
+// and the writers `setModules` and `setOpenedModules` with their refusals. The engine's `module_off` is `service/modules.test.ts`'s. Postgres as
 // restro_app; skipped without a database.
 import { createPool, type DbPool, venues, withTenant } from '@restro/db'
 import { eq } from 'drizzle-orm'
@@ -12,12 +12,14 @@ import {
   MODULES_BEFORE_THE_SWITCH,
   NEW_VENUE_MODULES,
   readModules,
+  readOpenedModules,
   type VenueModules,
 } from '../modules'
 import { DEFAULT_GUEST_FEATURES, type GuestFeatures } from '../theme'
 import { apply } from './apply'
+import type { ChangeTrace } from './change-trace'
 import { setGuestFeatures } from './guest-features'
-import { ModulesError, readModulesView, setModules } from './modules'
+import { ModulesError, readModulesView, setModules, setOpenedModules } from './modules'
 import { type ProvisionedMenu, provisionMenu, provisionTenant, provisionVenue } from './provision'
 import { publishMenu } from './publish'
 import { appDatabaseUrl, cleanUp, hasDatabase, openOwnerPool, testSlug } from './test-database'
@@ -43,6 +45,41 @@ describe('readModules (no database needed)', () => {
       reservations: false,
       song_requests: false,
     })
+  })
+
+  it('gives a venue with no stored access the modules it has on now', () => {
+    expect(readOpenedModules({})).toEqual(ALL_ON)
+    expect(readOpenedModules(null)).toEqual(ALL_ON)
+    const songsOnly = { ordering: false, reservations: false, song_requests: true }
+    expect(readOpenedModules({ modules: songsOnly })).toEqual(songsOnly)
+    expect(readOpenedModules({ modules: songsOnly, modules_opened: { ordering: 'yes' } })).toEqual(
+      songsOnly,
+    )
+  })
+
+  it('answers access per module: what is stored, or on now', () => {
+    const settings = {
+      modules: { ordering: true, reservations: false, song_requests: false },
+      modules_opened: { ordering: false, reservations: true, song_requests: false },
+    }
+    expect(readOpenedModules(settings)).toEqual({
+      ordering: true,
+      reservations: true,
+      song_requests: false,
+    })
+  })
+
+  it('refuses malformed access before reaching the database', async () => {
+    for (const input of [
+      { venueId: 'vn_nope', opened: ALL_ON },
+      { venueId: newId('vn'), opened: { ordering: 'yes' } },
+      { venueId: newId('vn'), opened: { menu: true } },
+      { venueId: newId('vn'), opened: ALL_ON, extra: 1 },
+    ]) {
+      await expect(
+        setOpenedModules({} as DbPool, newId('tn'), input as never),
+      ).rejects.toMatchObject({ name: 'ModulesError', code: 'invalid_input' })
+    }
   })
 
   it('refuses malformed input before reaching the database', async () => {
@@ -158,6 +195,7 @@ describe.skipIf(!hasDatabase)('setModules against Postgres', () => {
     })
     expect(await readModulesView(app, tenant, fresh.id)).toEqual({
       modules: NEW_VENUE_MODULES,
+      opened: NEW_VENUE_MODULES,
       takesOrders: false,
     })
     expect(await readModulesView(app, otherTenant, fresh.id)).toBeNull()
@@ -270,6 +308,7 @@ describe.skipIf(!hasDatabase)('setModules against Postgres', () => {
       ...ALL_ON,
       reservations: false,
     })
+    await setOpenedModules(app, tenant, { venueId, opened: { song_requests: true } })
     expect(await setModules(app, tenant, { venueId, modules: { song_requests: true } })).toEqual({
       ...ALL_ON,
       reservations: false,
@@ -285,5 +324,186 @@ describe.skipIf(!hasDatabase)('setModules against Postgres', () => {
     await expect(setModules(app, otherTenant, { venueId, modules: ALL_ON })).rejects.toBeInstanceOf(
       ModulesError,
     )
+  })
+
+  describe('access to a module (D210)', () => {
+    const MODULES = ['ordering', 'reservations', 'song_requests'] as const
+    const NOTHING = NEW_VENUE_MODULES
+    let tills = 0
+
+    /** A venue of its own, with a till, so Ordering has only its access left to be refused for. */
+    const venueWith = async (modules?: VenueModules) => {
+      const id = (
+        await provisionVenue(app, tenant, {
+          name: 'Access',
+          slug: testSlug('modules-access'),
+          ...(modules === undefined ? {} : { modules }),
+        })
+      ).id as `vn_${string}`
+      const integration = newId('in')
+      tills += 1
+      await owner.query(
+        "insert into restro.integrations (id, tenant_id, kind, host) values ($1, $2, 'barsy', $3)",
+        [integration, tenant, `access-${tills}.example.test`],
+      )
+      await owner.query(
+        'insert into restro.barsy_venues (tenant_id, integration_id, bid, name, venue_id) values ($1, $2, 1, $3, $4)',
+        [tenant, integration, 'Till', id],
+      )
+      return id
+    }
+    const stored = async (id: string) =>
+      (await withTenant(app, tenant, (tx) => tx.select().from(venues).where(eq(venues.id, id))))[0]
+        ?.settings as Record<string, unknown>
+    /** What the trace was called with while `change` ran. */
+    const recorded = async (change: (trace: ChangeTrace) => Promise<unknown>) => {
+      const told: unknown[] = []
+      await change(async (_tx, what) => {
+        told.push(what)
+      })
+      return told
+    }
+
+    it('gives a new venue access to nothing, stored beside its switches', async () => {
+      const id = await venueWith(NOTHING)
+      expect(await stored(id)).toEqual({ modules: NOTHING, modules_opened: NOTHING })
+    })
+
+    it.each(MODULES)('refuses %s on without access, and allows it with', async (module) => {
+      const id = await venueWith(NOTHING)
+      const on = { venueId: id, modules: { [module]: true } }
+      await expect(setModules(app, tenant, on)).rejects.toMatchObject({
+        name: 'ModulesError',
+        code: 'module_not_opened',
+      })
+      expect(readModules(await stored(id))).toEqual(NOTHING)
+
+      expect(
+        await setOpenedModules(app, tenant, { venueId: id, opened: { [module]: true } }),
+      ).toEqual({ ...NOTHING, [module]: true })
+      // Access switches nothing on.
+      expect(readModules(await stored(id))).toEqual(NOTHING)
+      expect(await setModules(app, tenant, on)).toEqual({ ...NOTHING, [module]: true })
+    })
+
+    it('names the missing bill, not the access, for Ordering at a hand-made venue', async () => {
+      const { id } = await provisionVenue(app, tenant, {
+        name: 'By hand',
+        slug: testSlug('modules-hand'),
+        modules: NOTHING,
+      })
+      await expect(
+        setModules(app, tenant, { venueId: id, modules: { ordering: true } }),
+      ).rejects.toMatchObject({ code: 'no_bill' })
+    })
+
+    it.each(MODULES)('refuses to remove access to %s while it is on', async (module) => {
+      const id = await venueWith(NOTHING)
+      await setOpenedModules(app, tenant, { venueId: id, opened: { [module]: true } })
+      await setModules(app, tenant, { venueId: id, modules: { [module]: true } })
+      const close = { venueId: id, opened: { [module]: false } }
+      await expect(setOpenedModules(app, tenant, close)).rejects.toMatchObject({
+        name: 'ModulesError',
+        code: 'module_on',
+      })
+      expect(readOpenedModules(await stored(id))).toEqual({ ...NOTHING, [module]: true })
+
+      await setModules(app, tenant, { venueId: id, modules: { [module]: false } })
+      expect(await setOpenedModules(app, tenant, close)).toEqual(NOTHING)
+    })
+
+    it('lets a venue with no stored key switch a module off and on again', async () => {
+      const id = await venueWith()
+      expect(await stored(id)).toEqual({})
+      for (const module of ['ordering', 'reservations'] as const) {
+        expect(
+          await setModules(app, tenant, { venueId: id, modules: { [module]: false } }),
+        ).toMatchObject({ [module]: false })
+        expect(await stored(id)).toMatchObject({ modules_opened: ALL_ON })
+        expect(
+          await setModules(app, tenant, { venueId: id, modules: { [module]: true } }),
+        ).toMatchObject({ [module]: true })
+      }
+      await expect(
+        setModules(app, tenant, { venueId: id, modules: { song_requests: true } }),
+      ).rejects.toMatchObject({ code: 'module_not_opened' })
+    })
+
+    it('refuses to remove access from a venue with no stored key whose module is on', async () => {
+      const id = await venueWith()
+      await expect(
+        setOpenedModules(app, tenant, { venueId: id, opened: { reservations: false } }),
+      ).rejects.toMatchObject({ code: 'module_on' })
+    })
+
+    it('never refuses a module off for its access', async () => {
+      const id = await venueWith(NOTHING)
+      await owner.query(
+        `update restro.venues set settings =
+           '{"modules": {"ordering": false, "reservations": true, "song_requests": true},
+             "modules_opened": {"ordering": false, "reservations": false, "song_requests": false}}'
+         where id = $1`,
+        [id],
+      )
+      expect(
+        await setModules(app, tenant, {
+          venueId: id,
+          modules: { reservations: false, song_requests: false },
+        }),
+      ).toEqual(NOTHING)
+    })
+
+    it('keeps the other settings of the venue', async () => {
+      const id = await venueWith(NOTHING)
+      await setGuestFeatures(app, tenant, { venueId: id, features: DEFAULT_GUEST_FEATURES })
+      await setOpenedModules(app, tenant, { venueId: id, opened: { reservations: true } })
+      expect(await stored(id)).toMatchObject({ guest_features: DEFAULT_GUEST_FEATURES })
+    })
+
+    it('records a change of access or of a switch, and nothing where the same is saved again', async () => {
+      const id = await venueWith()
+      const line = [{ venueId: id, what: 'modules' }]
+      // The first switches this venue stores.
+      expect(
+        await recorded((t) =>
+          setModules(app, tenant, { venueId: id, modules: { reservations: true } }, t),
+        ),
+      ).toEqual(line)
+      expect(await stored(id)).toMatchObject({ modules: ALL_ON, modules_opened: ALL_ON })
+
+      const give = (t: ChangeTrace) =>
+        setOpenedModules(app, tenant, { venueId: id, opened: { song_requests: true } }, t)
+      expect(await recorded(give)).toEqual(line)
+      expect(await recorded(give)).toEqual([])
+      const off = (t: ChangeTrace) =>
+        setModules(app, tenant, { venueId: id, modules: { reservations: false } }, t)
+      expect(await recorded(off)).toEqual(line)
+      expect(await recorded(off)).toEqual([])
+    })
+
+    it('records nothing when access is stored for the first time as it already applied', async () => {
+      const id = await venueWith()
+      expect(
+        await recorded((t) =>
+          setOpenedModules(app, tenant, { venueId: id, opened: { ordering: true } }, t),
+        ),
+      ).toEqual([])
+    })
+
+    it("refuses an unknown venue, a deleted one, and another tenant's", async () => {
+      const opened = { song_requests: true }
+      await expect(
+        setOpenedModules(app, tenant, { venueId: newId('vn'), opened }),
+      ).rejects.toMatchObject({ code: 'venue_not_found' })
+      const id = await venueWith(NOTHING)
+      await expect(
+        setOpenedModules(app, otherTenant, { venueId: id, opened }),
+      ).rejects.toMatchObject({ code: 'venue_not_found' })
+      await owner.query('update restro.venues set archived_at = now() where id = $1', [id])
+      await expect(setOpenedModules(app, tenant, { venueId: id, opened })).rejects.toMatchObject({
+        code: 'venue_archived',
+      })
+      expect(readOpenedModules(await stored(id))).toEqual(NOTHING)
+    })
   })
 })

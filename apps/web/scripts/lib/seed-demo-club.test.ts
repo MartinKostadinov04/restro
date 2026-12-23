@@ -1,6 +1,7 @@
 // The demo club's song switch (#1225), set up whole twice on a real Postgres as staging sets it
 // up: the first run turns on "Take song requests" and sets no price, and a later run leaves what
-// somebody has changed since. Runs when DATABASE_URL_OWNER is set, like the other database tests.
+// somebody has changed since. Both leave the club with access to every module, and every module on
+// (#1026). Runs when DATABASE_URL_OWNER is set, like the other database tests.
 import { generateKeyPairSync, randomBytes } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -22,7 +23,7 @@ import {
 } from '../../src/server/test-database'
 import { type SeededDemoClub, seedDemoClub } from './seed-demo-club'
 
-describe.skipIf(!hasDatabase)('the demo club’s song requests (as restro_app)', () => {
+describe.skipIf(!hasDatabase)('the demo club set up whole (as restro_app)', () => {
   const tenant = newId('tn')
   const userId = `demo-${newId('us').slice(3)}`
   const slug = tenant.toLowerCase().replaceAll('_', '-')
@@ -53,6 +54,17 @@ describe.skipIf(!hasDatabase)('the demo club’s song requests (as restro_app)',
     )
     return rows
   }
+
+  /** The venue's modules, as stored: what it has access to, and what is on. */
+  const modules = async () => {
+    const { rows } = await owner.query(
+      `select settings->'modules_opened' as access, settings->'modules' as on_now
+         from restro.venues where id = $1`,
+      [first.venueId],
+    )
+    return rows
+  }
+  const EVERY_MODULE = { ordering: true, reservations: true, song_requests: true }
 
   beforeAll(async () => {
     useTestServerEnvironment()
@@ -95,6 +107,13 @@ describe.skipIf(!hasDatabase)('the demo club’s song requests (as restro_app)',
   it('turns the switch on and sets no price', async () => {
     expect(await stored()).toEqual([{ requests_on: true, prices: 0 }])
   })
+
+  it('has access to every module, and every module on, the same after another run', async () => {
+    const whole = [{ access: EVERY_MODULE, on_now: EVERY_MODULE }]
+    expect(await modules()).toEqual(whole)
+    await seed()
+    expect(await modules()).toEqual(whole)
+  }, 180_000)
 
   it('leaves a switch somebody turned off as it is on the next run', async () => {
     const off = await runSettingsCommand(

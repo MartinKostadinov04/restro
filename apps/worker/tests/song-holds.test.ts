@@ -42,7 +42,7 @@ import {
   providerRef,
   type VenueId,
 } from '@restro/core'
-import { provisionTenant, provisionVenue, setModules } from '@restro/core/apply'
+import { provisionTenant, provisionVenue, setModules, setOpenedModules } from '@restro/core/apply'
 import {
   applyService,
   PAYMENT_STUCK_MS,
@@ -300,7 +300,8 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
                'restro', 'system', 'test-seed')`,
       [tenantId, venueId, SIM_PAY_KIND, accountRef],
     )
-    // A venue starts with song requests off (D155, #461): its one writer switches them on.
+    // A venue starts with no access to song requests (D155, D210): it is given, then switched on.
+    await setOpenedModules(pool, tenantId, { venueId, opened: { song_requests: true } })
     await setModules(pool, tenantId, { venueId, modules: { song_requests: true } })
     await apply({
       type: 'song_prices.set',
@@ -2403,5 +2404,37 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
       reason: 'night_ended',
     })
     expect((await steps(paymentId)).some((step) => step.startsWith('refund'))).toBe(false)
+  })
+
+  it("lets a hold go at the night's end though the venue switched song requests off (#523, D210)", async () => {
+    // A venue of its own: the first venue's night is already over here.
+    const home = { venueId, accountRef }
+    const other = await provisionVenue(pool, tenantId, {
+      name: 'Клуб с изключен модул',
+      slug: testSlug('songs-off'),
+    })
+    venueId = other.id as VenueId
+    try {
+      await openEvening()
+      const { requestId, paymentId } = await held('Switched off mid-night')
+      await setModules(pool, tenantId, { venueId, modules: { song_requests: false } })
+
+      const tomorrow = new Date(Date.now() + 2 * 24 * 3_600_000)
+      expect(await unsweptSongNights(pool, tomorrow, log)).toContainEqual({
+        tenantId,
+        venueId,
+        serviceDate: night,
+      })
+      await apply({ type: 'song_night.sweep', serviceDate: night } as ServiceCommand, worker())
+      expect(await request(requestId)).toMatchObject({ status: 'swept', reason: 'night_ended' })
+      expect(await preparePayment(env(), target(paymentId), deps())).toEqual({
+        kind: 'at',
+        state: 'released',
+      })
+      expect(await stored(paymentId)).toMatchObject({ state: 'released', captured_minor: null })
+    } finally {
+      venueId = home.venueId
+      accountRef = home.accountRef
+    }
   })
 })

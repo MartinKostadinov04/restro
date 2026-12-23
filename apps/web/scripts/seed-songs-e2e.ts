@@ -12,7 +12,7 @@
 //
 // Like `db:seed:dev` this refuses to run unless NODE_ENV is development and the database is on
 // this machine.
-import { provisionVenue, setModules } from '@restro/core/apply'
+import { provisionVenue, setModules, setOpenedModules } from '@restro/core/apply'
 import { authMember, authOrganization, venues, withTenant } from '@restro/db'
 import { and, eq } from 'drizzle-orm'
 
@@ -120,6 +120,10 @@ async function seed(): Promise<void> {
   if (!venue) throw new Error('the venue was not made')
   const venueId = venue.id
   // Song requests on, and Ordering so the waiter has Tonight to be sent to; no reservations.
+  await setOpenedModules(pool, tenantId, {
+    venueId,
+    opened: { ordering: true, song_requests: true },
+  })
   await setModules(pool, tenantId, {
     venueId,
     modules: { ordering: true, reservations: false, song_requests: true },

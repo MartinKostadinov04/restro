@@ -10,7 +10,7 @@
 import { randomUUID } from 'node:crypto'
 
 import { DEFAULT_ORDERING_SETTINGS, newId, type VenueId } from '@restro/core'
-import { provisionTenant, provisionVenue, setModules } from '@restro/core/apply'
+import { provisionTenant, provisionVenue, setModules, setOpenedModules } from '@restro/core/apply'
 import { applyService, type ServiceCommand, type ServiceContext } from '@restro/core/service'
 import { createPool, type DbPool } from '@restro/db'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -87,6 +87,10 @@ describe.skipIf(!hasDatabase)('the song door’s automatic stop (#709)', () => {
         ],
       )
     }
+    await setOpenedModules(pool, tenantId, {
+      venueId: venueId as VenueId,
+      opened: { song_requests: true },
+    })
     await setModules(pool, tenantId, {
       venueId: venueId as VenueId,
       modules: { song_requests: true },

@@ -26,8 +26,8 @@ A venue with no POS, whose menus Restro's users build and fully control. "By han
 _Avoid_: by-hand venue, Restro venue, manual venue
 
 **Module**:
-A part of what a venue does that it can have or not: Ordering, Reservations, later Song requests (D155). Each has its own group in the venue's sidebar, its screens, its own Settings and its rights (D161, D156). The menu is not a module: every venue has it. Switched on per venue in Venue › Settings › Модули (`venues.settings.modules`, written by `setModules`); off means not shown and refused, and deletes nothing. A venue from before the switch reads with Ordering and Reservations on; a new venue starts with none. Interface: "Модул / Module"; code: `module`.
-_Avoid_: feature base, add-on, feature (clashes with Guest feature)
+A part of what a venue does that it can have or not: Ordering, Reservations, Song requests (D155). Each has its own group in the venue's sidebar, its screens, its own Settings and its rights (D161, D156). The menu is not a module: every venue has it. A venue has **access** to a module (Restro's team gives it), and a module it has access to is **on** or **off** (the organisation's owner switches it), both in Venue › Settings › Модули (D210; `venues.settings.modules_opened`, written by `setOpenedModules`, and `venues.settings.modules`, written by `setModules`). Off means not shown and refused, and deletes nothing. A venue from before the switch reads with Ordering and Reservations on; a new venue starts with access to none. Interface: "Модул / Module"; code: `module`.
+_Avoid_: feature base, add-on, feature (clashes with Guest feature); for access: open, unlocked, enabled
 
 **Screen**:
 One destination of the admin, opened from the sidebar: the Studio, the Table manager, Tonight, Reservations, a module's Settings (D161). A screen may have one row of views (Tonight › Log) or sections (Settings › Hours).

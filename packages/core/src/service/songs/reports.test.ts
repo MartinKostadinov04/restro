@@ -16,7 +16,6 @@ import { createHash, randomUUID } from 'node:crypto'
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-import { setModules } from '../../apply/modules'
 import { hasDatabase, openOwnerPool } from '../../apply/test-database'
 import { newId } from '../../ids'
 import { SONG_REPORT_REASONS } from '../../song-report'
@@ -128,10 +127,7 @@ describe.skipIf(!hasDatabase)('a guest’s report on his own song request', () =
   beforeAll(async () => {
     world = await openServiceWorld('song-reports')
     ownerId = await world.addUser('owner')
-    await setModules(world.app, world.tenantId, {
-      venueId: world.venueId,
-      modules: { song_requests: true },
-    })
+    await world.switchSongRequestsOn()
     djId = await world.addUser('staff')
     await world.addStaff(['songs.queue'], djId)
     // A person who may not work the request queue: a waiter's own key only.

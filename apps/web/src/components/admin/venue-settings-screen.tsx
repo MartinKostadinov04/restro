@@ -102,7 +102,7 @@ export function VenueSettingsScreen({
   settings: SettingsScreen
   query: VenueQuery
 }) {
-  const { organization, venue, user, sessionId } = context
+  const { organization, venue, user, sessionId, restroTeam } = context
   const { module, section, hasTill, held, rights } = settings
   const open = (one: SettingsSectionValue) => section === one
   const skeleton = <SettingsSectionSkeleton />
@@ -122,6 +122,7 @@ export function VenueSettingsScreen({
                 email={user.email}
                 venue={venue}
                 hasTill={hasTill}
+                restroTeam={restroTeam}
               />
             </Suspense>
           ) : (

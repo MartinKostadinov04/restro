@@ -133,8 +133,11 @@ describe.skipIf(!hasDatabase)('createVenueAction (as the restro_app role)', () =
       currency: 'EUR',
       default_locale: 'bg_BG',
       enabled_locales: ['bg_BG', 'en_US'],
-      // A new venue starts with the menu only (D155, #461): its owner switches modules on.
-      settings: { modules: { ordering: false, reservations: false, song_requests: false } },
+      // A new venue starts with the menu only (D155, #461), and with access to no module (D210).
+      settings: {
+        modules: { ordering: false, reservations: false, song_requests: false },
+        modules_opened: { ordering: false, reservations: false, song_requests: false },
+      },
     })
     expect(await menuCount(result.venueId)).toBe('1')
     expect(revalidated).toEqual(['/venues'])

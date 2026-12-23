@@ -15,7 +15,6 @@ import { createHash, randomUUID } from 'node:crypto'
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-import { setModules } from '../../apply/modules'
 import { hasDatabase, openOwnerPool } from '../../apply/test-database'
 import { newId } from '../../ids'
 import { openServiceWorld, type ServiceWorld } from '../../testing/service-world'
@@ -117,10 +116,7 @@ describe.skipIf(!hasDatabase)('the DJ’s read (as the restro_app role)', () => 
   beforeAll(async () => {
     world = await openServiceWorld('songs-read')
     ownerId = await world.addUser('owner')
-    await setModules(world.app, world.tenantId, {
-      venueId: world.venueId,
-      modules: { song_requests: true },
-    })
+    await world.switchSongRequestsOn()
     // The DJ holds the song queue and the pause his door reuses; the second DJ lacks the pause.
     djId = await world.addUser('staff')
     await world.addStaff(['songs.queue', 'ordering.pause'], djId)

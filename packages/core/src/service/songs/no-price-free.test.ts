@@ -25,7 +25,6 @@ import { createHash, randomUUID } from 'node:crypto'
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-import { setModules } from '../../apply/modules'
 import { hasDatabase, openOwnerPool } from '../../apply/test-database'
 import { newId } from '../../ids'
 import { openServiceWorld, type ServiceWorld } from '../../testing/service-world'
@@ -177,10 +176,7 @@ describe.skipIf(!hasDatabase)('a venue with no price (as the restro_app role)', 
   beforeAll(async () => {
     world = await openServiceWorld('songs-no-price')
     ownerId = await world.addUser('owner')
-    await setModules(world.app, world.tenantId, {
-      venueId: world.venueId,
-      modules: { song_requests: true },
-    })
+    await world.switchSongRequestsOn()
     // No payment account and no `song_prices.set`: this venue can take no money and never set a
     // price. That is the venue D196 describes.
     for (const title of TITLES) {

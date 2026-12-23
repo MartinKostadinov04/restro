@@ -50,6 +50,7 @@ import {
   setFloorSource,
   setGuestFeatures,
   setModules,
+  setOpenedModules,
   startJobRun,
   updateIntegration,
   upsertBarsyVenues,
@@ -616,21 +617,21 @@ async function seedSongRequests(scope: Scope): Promise<void> {
 }
 
 /**
- * The club set up whole, as a real one runs (staging, #700): its modules switched on by name
- * rather than read from the venue's age, and the booking page open, guests asking for a night and
- * an Area, each request confirmed by the staff. Song requests are on here too (#911, Martin on
- * 2026-12-04: the demo club only), so guests can ask for a song and the DJ sees their screen. This
- * seed is the only thing that turns the module on: the owner's own switch in Settings › Modules
- * stays locked, on every venue, until the abuse limits are settled (#879). "Take song requests" is
- * turned on only where the venue has stored no song setting, and no price is set (#1225). The
- * booking page needs the turn time (`seedSettings`) and the plan's Areas (`seedPlan`) first. A
+ * The club set up whole, as a real one runs (staging, #700): access to every module (D210), each
+ * switched on by name rather than read from the venue's age, and the booking page open, guests
+ * asking for a night and an Area, each request confirmed by the staff. Song requests are on here
+ * too (#911, Martin on 2026-12-04), so guests can ask for a song and the DJ sees their screen.
+ * "Take song requests" is turned on only where the venue has stored no song setting, and no price
+ * is set (#1225). The booking page needs the turn time (`seedSettings`) and the plan's Areas (`seedPlan`) first. A
  * repeat run changes nothing.
  */
 async function seedWholeClub(scope: Scope): Promise<void> {
-  await setModules(scope.pool, scope.tenantId, {
+  const everything = { ordering: true, reservations: true, song_requests: true }
+  await setOpenedModules(scope.pool, scope.tenantId, {
     venueId: scope.venueId,
-    modules: { ordering: true, reservations: true, song_requests: true },
+    opened: everything,
   })
+  await setModules(scope.pool, scope.tenantId, { venueId: scope.venueId, modules: everything })
   await seedSongRequests(scope)
   const page = await runSettingsCommand(scope, {
     type: 'reservation_online.set',
