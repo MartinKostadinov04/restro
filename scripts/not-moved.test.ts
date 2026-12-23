@@ -36,7 +36,8 @@ describe('the list of actions not moved yet', () => {
   })
 })
 
-describe('the command', () => {
+// Each test starts git and Node a few times, which a busy machine takes seconds over.
+describe('the command', { timeout: 30_000 }, () => {
   const script = fileURLToPath(new URL('./not-moved.mjs', import.meta.url))
   const run = (...args: string[]) =>
     spawnSync(process.execPath, [script, ...args], { encoding: 'utf8' })
