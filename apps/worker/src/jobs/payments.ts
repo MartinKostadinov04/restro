@@ -3941,24 +3941,25 @@ export async function checkPayment(
   try {
     outcome = await checkStored(env, target, deps, stored)
   } catch (error) {
-    if (stored?.state === 'awaiting_guest') await tellOfUnreadForm(env, target, stored.kind)
+    if (stored?.state === 'awaiting_guest') await tellOfUnreadForm(env, target, stored)
     throw error
   }
-  // Only past the form's end: a guest still at the form is no question, and the command locks.
-  const formOver =
-    stored !== null && stored.sessionEndsAt !== null && env.now() >= stored.sessionEndsAt
-  if (formOver && outcome.kind === 'at' && outcome.state === 'awaiting_guest') {
-    await tellOfUnreadForm(env, target, stored.kind)
+  if (stored !== null && outcome.kind === 'at' && outcome.state === 'awaiting_guest') {
+    await tellOfUnreadForm(env, target, stored)
   }
   return outcome
 }
 
-/** Never throws: the check's own end is the one its job must have. */
+/**
+ * Asks only past the form's end: a guest still at the form is no question, and the command locks.
+ * Never throws: the check's own end is the one its job must have.
+ */
 async function tellOfUnreadForm(
   env: PaymentEnvironment,
   target: PaymentJob,
-  kind: string,
+  { kind, sessionEndsAt }: Pick<StoredPayment, 'kind' | 'sessionEndsAt'>,
 ): Promise<void> {
+  if (sessionEndsAt === null || env.now() < sessionEndsAt) return
   try {
     await apply(env, target, {
       type: stuckCommand(kind),

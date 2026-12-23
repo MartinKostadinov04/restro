@@ -2472,6 +2472,7 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
         const refused = { ...deps(), providers: new Map([[SIM_PAY_KIND, taken]]) }
         const checkRefused = () => checkPayment(env(), target(paymentId), refused)
         sent.length = 0
+        const before = logged.length
         for (const ms of [-60_000, 1_000, PAYMENT_STUCK_MS - SLACK_MS]) {
           await formOverFor(paymentId, ms)
           expect(await checkRefused()).toEqual({ kind: 'at', state: 'awaiting_guest' })
@@ -2483,6 +2484,11 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
         expect(await codesOf(paymentId)).toEqual(['not_released'])
         expect(await stored(paymentId)).toMatchObject({ state: 'awaiting_guest' })
         expect(sent.filter((job) => job.name === 'payment-check')).toEqual([])
+        const refusals = logged
+          .slice(before)
+          .filter((line) => line.includes('a payment step was refused'))
+        expect(refusals).toHaveLength(5)
+        expect(refusals.every((line) => line.includes('"code":"hold_settled"'))).toBe(true)
       })
 
       it('says nothing of a form that reads as not completed, however late', async () => {
