@@ -279,6 +279,8 @@ export function FillPage(props: FillPageProps) {
 
   /** Pictures join those in hand; of several lists, the first is taken. */
   async function takeFiles(taken: File[]) {
+    // A dropped folder may hold none that can be used.
+    if (taken.length === 0) return setFileError('emptyFolder')
     setFileError(null)
     const { pictures: added, refused, tooMany } = takePictures(files, taken.filter(isPicture))
     setNotes({ refused, tooMany })
@@ -630,6 +632,7 @@ export function FillPage(props: FillPageProps) {
         <div className="max-w-2xl space-y-6">
           <FilesStep
             fileName={draft?.fileName}
+            pictures={files.length}
             reading={reading}
             error={fileError}
             downloadFailed={downloadFailed}

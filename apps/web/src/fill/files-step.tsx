@@ -10,14 +10,17 @@ import { Button } from '@/components/ui/button'
 import { IMAGE_ACCEPT } from '@/composer/item-sheet-upload'
 import { cn } from '@/lib/utils'
 
+import { droppedFiles } from './dropped'
+
 const LISTS = '.xlsx,.xlsm,.csv,.json'
 const ACCEPT = `${LISTS},${IMAGE_ACCEPT}`
 
 /** What the page says instead of going on with a file. */
-export type FillFileError = 'noHeadings' | 'tooBig' | 'unreadable' | 'checkFailed'
+export type FillFileError = 'noHeadings' | 'tooBig' | 'unreadable' | 'checkFailed' | 'emptyFolder'
 
 export function FilesStep({
   fileName,
+  pictures,
   reading,
   error,
   downloadFailed,
@@ -27,6 +30,8 @@ export function FilesStep({
 }: {
   /** The list in hand; undefined = none yet. */
   fileName: string | undefined
+  /** How many pictures are in hand. */
+  pictures: number
   reading: boolean
   error: FillFileError | null
   downloadFailed: boolean
@@ -44,8 +49,8 @@ export function FilesStep({
     input.current.click()
   }
   // A second drop waits until the first is read.
-  const take = (files: FileList | null) => {
-    if (files && files.length > 0 && !reading) onFiles([...files])
+  const take = (files: File[]) => {
+    if (!reading) onFiles(files)
   }
 
   return (
@@ -62,7 +67,8 @@ export function FilesStep({
         onDrop={(event) => {
           event.preventDefault()
           setOver(false)
-          take(event.dataTransfer.files)
+          const { files, items } = event.dataTransfer
+          if (files.length > 0) droppedFiles({ files, items }).then(take)
         }}
         className={cn(
           'flex flex-col items-center gap-3 rounded-lg border border-dashed p-6 text-center [overflow-wrap:anywhere]',
@@ -78,13 +84,14 @@ export function FilesStep({
           className="hidden"
           data-testid="fill-input"
           onChange={(event) => {
-            take(event.target.files)
+            const files = [...(event.target.files ?? [])]
+            if (files.length > 0) take(files)
             // The same file chosen again is a change too.
             event.target.value = ''
           }}
         />
         <UploadIcon aria-hidden className="size-6 text-muted-foreground" />
-        {fileName === undefined ? (
+        {fileName === undefined && pictures === 0 ? (
           <>
             <h2 className="text-base font-semibold">{t('drop')}</h2>
             <p className="text-sm text-muted-foreground">{t('dropHint')}</p>
@@ -94,19 +101,26 @@ export function FilesStep({
           </>
         ) : (
           <>
-            <p className="text-base font-semibold">{fileName}</p>
+            <div>
+              {fileName === undefined ? null : (
+                <p className="text-base font-semibold">{fileName}</p>
+              )}
+              {pictures === 0 ? null : <p>{t('picturesInHand', { count: pictures })}</p>}
+            </div>
             <div className="flex flex-wrap justify-center gap-2">
               <Button type="button" variant="outline" onClick={() => choose()} disabled={reading}>
                 {t('chooseFiles')}
               </Button>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => choose(LISTS)}
-                disabled={reading}
-              >
-                {t('otherList')}
-              </Button>
+              {fileName === undefined ? null : (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => choose(LISTS)}
+                  disabled={reading}
+                >
+                  {t('otherList')}
+                </Button>
+              )}
             </div>
           </>
         )}

@@ -135,7 +135,7 @@ function Entry({
                   ) : picture?.now === undefined ? (
                     <span aria-hidden className="block size-13 rounded-md bg-muted" />
                   ) : (
-                    // biome-ignore lint/performance/noImgElement: plain <img> by decision U7; a signed, expiring link
+                    // biome-ignore lint/performance/noImgElement: plain <img> by decision U7
                     <img
                       src={picture.now}
                       alt=""

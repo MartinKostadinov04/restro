@@ -201,7 +201,7 @@ async function pickItem(user: ReturnType<typeof userEvent.setup>, row: RegExp, n
 async function toStep3(user: ReturnType<typeof userEvent.setup>) {
   await user.click(button('Choose the items'))
   await screen.findByTestId('fill-choose')
-  await waitFor(() => expect(screen.queryByText('Checking the list…')).toBeNull())
+  await waitFor(() => expect(screen.queryByText('Checking what changes…')).toBeNull())
 }
 
 describe('step 1', () => {
@@ -219,7 +219,7 @@ describe('step 1', () => {
     const user = userEvent.setup()
     renderWithIntl(<FillPage {...PROPS} />)
     await user.upload(screen.getByTestId('fill-input'), csv(STANDARD))
-    expect(await screen.findByText('Reading the list…')).toBeTruthy()
+    expect(await screen.findByText('Reading the files…')).toBeTruthy()
     answer({ ok: true, list: current })
     expect(await screen.findByTestId('unsaved')).toBeTruthy()
     expect(document.activeElement?.textContent).toBe('2. What is what')
@@ -245,7 +245,7 @@ describe('step 1', () => {
     fireEvent.drop(screen.getByTestId('fill-drop'), {
       dataTransfer: { files: [csv(STANDARD)] },
     })
-    expect((await screen.findByRole('alert')).textContent).toMatch(/couldn't be checked/)
+    expect((await screen.findByRole('alert')).textContent).toMatch(/couldn't check the files/)
     await user.click(button('Try again'))
     expect(await screen.findByTestId('fill-rows')).toBeTruthy()
   })
@@ -389,7 +389,7 @@ describe('step 3', () => {
     actions.previewFillAction.mockRejectedValueOnce(new Error('offline'))
     const user = await open(described)
     await user.click(button('Choose the items'))
-    expect(await screen.findByText(/couldn't be checked/)).toBeTruthy()
+    expect(await screen.findByText(/couldn't check the files/)).toBeTruthy()
     expect(button('Save')).toHaveProperty('disabled', true)
     await user.click(button('Try again'))
     expect(await screen.findByRole('checkbox', { name: 'Cake' })).toBeTruthy()
@@ -428,7 +428,7 @@ describe('step 3', () => {
     use([item('nd_cake', 'Cake', { portion: '1 l' })])
     const user = await open(['Name,Portion', 'Cake,1 l'])
     await toStep3(user)
-    expect(screen.getByText(/This list changes nothing/)).toBeTruthy()
+    expect(screen.getByText(/Nothing on the menu would change/)).toBeTruthy()
     expect(button('Save')).toHaveProperty('disabled', true)
   })
 
@@ -628,6 +628,47 @@ describe('pictures', () => {
     ])
     await user.click(button('Undo'))
     expect(await screen.findByText('1 item is back as it was.')).toBeTruthy()
+  })
+
+  it('are counted in step 1, where more can join them', async () => {
+    const user = await openPictures([picture('soup.png')])
+    await user.click(button('1. Files'))
+    expect(screen.getByText('Pictures: 1')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Use another list' })).toBeNull()
+    await give(user, [picture('cake.png')])
+    await screen.findByTestId('fill-pictures')
+    await user.click(button('1. Files'))
+    expect(screen.getByText('Pictures: 2')).toBeTruthy()
+  })
+
+  it('come out of a dropped folder, and a folder without any says so', async () => {
+    renderWithIntl(<FillPage {...PROPS} />)
+    const drop = (held: File[]) => {
+      const parts = [
+        held.map((one) => ({ name: one.name, file: (done: (one: File) => void) => done(one) })),
+        [],
+      ]
+      const folder = {
+        name: 'pictures',
+        isDirectory: true,
+        createReader: () => ({
+          readEntries: (done: (part: unknown) => void) => done(parts.shift() ?? []),
+        }),
+      }
+      fireEvent.drop(screen.getByTestId('fill-drop'), {
+        dataTransfer: {
+          files: [new File([''], 'pictures')],
+          items: [{ kind: 'file', webkitGetAsEntry: () => folder }],
+        },
+      })
+    }
+    drop([new File(['x'], 'Thumbs.db')])
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'This folder has no pictures and no list.',
+    )
+    drop([picture('soup.png')])
+    await screen.findByTestId('fill-pictures')
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('send only those with an item, and the same files a second time send nothing', async () => {
