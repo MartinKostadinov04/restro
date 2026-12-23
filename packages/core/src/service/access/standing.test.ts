@@ -11,6 +11,7 @@ import {
   PERMISSION_LIST,
   type PermissionKey,
   type ShippedRole,
+  shippedRole,
   type Where,
 } from '../../access'
 import { provisionVenue } from '../../apply/provision'
@@ -178,6 +179,55 @@ describe.skipIf(!hasDatabase)('what somebody may do (as the restro_app role)', (
     const ended = await world.addUser()
     await world.addOperator(ended, true)
     expect(held(await standing({ ...operator(), userId: ended } as ServiceActor))).toEqual([])
+  })
+
+  it('compares what somebody’s roles contain, place by place, however they signed in', async () => {
+    const venueId = world.venueId
+    const second = await provisionVenue(world.app, world.tenantId, {
+      name: 'Bar',
+      slug: testSlug('bar'),
+    })
+    const keys = roleKeys(['night.view_full', 'log.view'])
+    const member = await world.addUser('member')
+    await world.addStaff(['night.view_full', 'log.view'], member)
+    for (const signedInAt of [new Date(), new Date(0)]) {
+      const staff = await standing(user(member), signedInAt)
+      expect(staff.holdsAllOf([])).toBe(true)
+      expect(staff.holdsAllOf([{ venueId, keys }])).toBe(true)
+      expect(staff.holdsAllOf([{ venueId, keys: [...keys, 'people.edit'] }])).toBe(false)
+      expect(staff.holdsAllOf([{ venueId: second.id, keys }])).toBe(false)
+      expect(
+        staff.holdsAllOf([
+          { venueId, keys },
+          { venueId: null, keys },
+        ]),
+      ).toBe(false)
+
+      const admin = await standing(user(await world.addUser('admin')), signedInAt)
+      const all = shippedRole('admin').permissions
+      expect(admin.holdsAllOf([{ venueId: null, keys: all }])).toBe(true)
+      expect(admin.holdsAllOf([{ venueId: second.id, keys }])).toBe(true)
+      expect(admin.holdsAllOf([{ venueId: null, keys: [...all, 'owner.owners'] }])).toBe(false)
+    }
+    const stranger = await standing(user(await world.addUser()))
+    expect(stranger.holdsAllOf([{ venueId, keys }])).toBe(false)
+    // The tablet's own account has no role to compare.
+    const tablet = await standing(user(await world.addUser('owner'), tabletSession))
+    expect(tablet.holdsAllOf([{ venueId, keys }])).toBe(false)
+  })
+
+  it('counts at a deleted venue only what is held for the whole organisation', async () => {
+    const gone = await provisionVenue(world.app, world.tenantId, {
+      name: 'Gone',
+      slug: testSlug('gone'),
+    })
+    const keys = roleKeys(['log.view'])
+    const member = await world.addUser('member')
+    await world.addStaff(['log.view'], member)
+    const there = [{ venueId: gone.id, keys }]
+    await world.owner.query('update restro.venues set archived_at = now() where id = $1', [gone.id])
+    expect((await standing(user(member))).holdsAllOf(there)).toBe(false)
+    expect((await standing(user(await world.addUser('admin')))).holdsAllOf(there)).toBe(true)
   })
 
   it('says no right of theirs opens it too, where the venue is missing or its module is off', async () => {

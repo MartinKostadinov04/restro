@@ -64,6 +64,13 @@ export type WhyNot =
   /** No role of theirs has it there. */
   | 'not_allowed'
 
+/** A role somebody has: where, and what it contains. */
+export interface RoleThere {
+  /** Null: for the whole organisation. */
+  readonly venueId: string | null
+  readonly keys: readonly string[]
+}
+
 /** Somebody in one organisation, now. */
 export interface Standing {
   readonly access: Access
@@ -72,6 +79,14 @@ export interface Standing {
    * the same one first. Empty exactly when the check passes.
    */
   whyNot<K extends PermissionKey>(key: K, where: Where<K>): readonly WhyNot[]
+  /**
+   * Whether their own roles contain everything these roles do, each at its own place: what is held
+   * for the whole organisation has to be held for the whole organisation. It compares what is held,
+   * for the rules about power over other people (the permissions plan, §5): how they signed in and
+   * which modules are on make no difference. At a venue that was deleted only what they hold for
+   * the whole organisation counts.
+   */
+  holdsAllOf(roles: readonly RoleThere[]): boolean
 }
 
 export interface StandingInput {
@@ -125,6 +140,7 @@ async function liveVenues(tx: ReadOnly): Promise<AccessVenue[]> {
 type Level = SignInLevel | null
 
 interface About {
+  readonly tenantId: string
   readonly access: Access
   readonly level: Level
   /** Whether they entered their password lately, on whatever screen this is. */
@@ -171,16 +187,25 @@ function whyNot(
   return reasons
 }
 
+function holdsAllOf({ tenantId, held }: About, roles: readonly RoleThere[]): boolean {
+  if (held === null) return false
+  const venueIds = roles.flatMap(({ venueId }) => venueId ?? [])
+  return held.covers(
+    makeHeld({ tenantId, venueIds, roles: roles.map((role) => ({ kind: null, ...role })) }),
+  )
+}
+
 const standing = (about: About, places: readonly AccessVenue[]): Standing => ({
   access: about.access,
   whyNot: (key, where) => whyNot(about, places, key, where),
+  holdsAllOf: (roles) => holdsAllOf(about, roles),
 })
 
 /** A person of the organisation, from the roles they have and how they reached us. */
 export function standingOfPerson(input: AccessInput, fresh: boolean): Standing {
   const { tenantId, venues: places, roles, wayIn } = input
   const knownAt = 'venueId' in wayIn ? { venueId: wayIn.venueId } : 'everywhere'
-  const about = { access: makeAccess(input), fresh, knownAt } as const
+  const about = { tenantId, access: makeAccess(input), fresh, knownAt } as const
   // The tablet's own account is nobody: it has no role to look at.
   if (wayIn.way === 'tablet') return standing({ ...about, level: 'tap', held: null }, places)
   const own = fresh ? 'fresh' : 'own'
@@ -201,6 +226,7 @@ export function standingOfRestro(input: RestroAccessInput): Standing {
   const venueIds = places.map(({ venueId }) => venueId)
   return standing(
     {
+      tenantId,
       access: makeRestroAccess(input),
       level: fresh ? 'fresh' : 'own',
       fresh,
@@ -224,6 +250,7 @@ export async function standingIn(tx: ReadOnly, input: StandingInput): Promise<St
   const nothing = (knownAt: About['knownAt']) =>
     standing(
       {
+        tenantId,
         access: makeNoAccess(tenantId),
         level: null,
         fresh,

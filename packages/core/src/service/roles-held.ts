@@ -14,6 +14,8 @@ export interface HeldAssignment {
   readonly kind: string | null
   /** Null: for the whole organisation. */
   readonly venueId: string | null
+  /** What the role contains. */
+  readonly permissions: readonly string[]
 }
 
 export async function rolesHeld(tx: ReadOnly, staffMemberId: string): Promise<HeldAssignment[]> {
@@ -23,6 +25,7 @@ export async function rolesHeld(tx: ReadOnly, staffMemberId: string): Promise<He
       roleId: roleAssignments.roleId,
       kind: roles.kind,
       venueId: roleAssignments.venueId,
+      permissions: roles.permissions,
     })
     .from(roleAssignments)
     .innerJoin(roles, eq(roles.id, roleAssignments.roleId))

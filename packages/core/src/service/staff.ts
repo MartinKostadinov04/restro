@@ -17,9 +17,10 @@
 // - **Who may manage whom.** Nobody hands out more than they hold: a role, an assignment or a
 //   copy may carry only permissions the actor holds at the venue, and a person can be renamed,
 //   moved, given a new PIN or have their PIN shown only by someone holding `settings.roles` and
-//   every permission that person holds, at every venue the person works at. Only an owner removes
-//   an owner or an admin, or changes the account they sign in with (`mayEndRolesOf`, D212).
-//   Restro's team holds every permission everywhere (D211), so none of this stops it.
+//   every permission that person holds, at every venue the person works at. Removing them or changing
+//   the account they sign in with also asks for everything their roles in the organisation hold
+//   (D212), and of an owner only an owner may do it (`mayEndRolesOf`). Restro's team holds every
+//   permission everywhere (D211), so none of this stops it.
 // - **Leaving (#1252).** Ending somebody's work ends what their own account has with it, in the same
 //   transaction (`leaving.ts`); the web app then signs them out.
 // - **Shared devices.** A signed-in person marks their own browser session as a shared device of
@@ -46,6 +47,7 @@ import { dropAlertRecipientIn } from '../apply/ordering-settings'
 import { idSchema, newId } from '../ids'
 import { sealStaffPin } from '../seal/staff-pin'
 import { serviceDate } from '../service-day'
+import { standingIn } from './access'
 import type { ServiceTx } from './definition'
 import { isDeviceAccountEmail } from './device-pairing'
 import { postgresCode } from './engine'
@@ -297,17 +299,22 @@ async function manageableMember(
 }
 
 /**
- * Only an owner removes an owner (the permissions plan, §5), and the same for an admin and for a
- * role held for the whole organisation: whoever takes such a person's roles or sign-in away must
- * be somebody `owner.remove` would take. Read once the person's row is locked, so a role given
- * while this waited counts.
+ * Whether the actor may take away the organisation's roles this person has, or their sign-in (the
+ * permissions plan, §5): an owner's only if `owner.remove` would take them, anybody else's if they
+ * hold everything those roles do, place by place. Read once the person's row is locked, so a role
+ * given while this waited counts.
  */
 async function mayEndRolesOf(stx: ServiceTx, staffMemberId: string): Promise<boolean> {
   const held = await rolesHeld(stx.tx, staffMemberId)
-  const ofOrganization = held.some(
-    ({ kind, venueId }) => kind === 'owner' || kind === 'admin' || venueId === null,
+  if (held.length === 0) return true
+  if (held.some(({ kind }) => kind === 'owner')) {
+    return (await refusalOf(stx.tx, stx, OWNERS_PERMISSION)) === null
+  }
+  const { tenantId, actor, signedInAt, now } = stx
+  const standing = await standingIn(stx.tx, { tenantId, actor, signedInAt, now })
+  return standing.holdsAllOf(
+    held.map(({ venueId, permissions }) => ({ venueId, keys: permissions })),
   )
-  return !ofOrganization || (await refusalOf(stx.tx, stx, OWNERS_PERMISSION)) === null
 }
 
 /**
