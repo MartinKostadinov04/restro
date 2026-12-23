@@ -7,6 +7,10 @@
 // An action may move to another file, so one that is new to a file counts as moved when the same name
 // has left the list and its old file. One that is new or renamed has to be made with action() or
 // route() from @/server/action instead.
+//
+// What this can't see: it knows an action by its name only. Delete an action on the list and add an
+// unrelated one of the same name in another file, and that counts as a move: the new one is on the
+// list, without a permission, and CI stays green. Only somebody who reads the change can tell.
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
