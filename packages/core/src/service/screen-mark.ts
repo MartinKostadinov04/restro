@@ -125,8 +125,11 @@ const logEntries: MarkTable = {
   table: 'log_entries',
   // The Log only grows, so the numbers of the newest entries say all. An entry that commits after
   // one with a higher number is still a number the mark did not have.
+  // `nulls last` changes no result (`at` is never null) and is how the venue's index is sorted:
+  // without it every poll reads and sorts the venue's whole Log.
   rows: ({ venueId }) =>
-    sql`t.venue_id = ${venueId} order by t.at desc, t.seq desc limit ${sql.raw(String(TONIGHT_LOG_LIMIT))}`,
+    sql`t.venue_id = ${venueId}
+      order by t.at desc nulls last, t.seq desc limit ${sql.raw(String(TONIGHT_LOG_LIMIT))}`,
   take: sql`t.seq`,
 }
 
@@ -285,9 +288,10 @@ const SCREEN_TABLES: Record<MarkScreen, readonly MarkTable[]> = {
     },
     {
       table: 'log_entries',
+      // The Telegram group's news is a new entry, so the last day's say it, and the venue's index
+      // reaches them without reading the whole Log for a kind it holds few of.
       rows: ({ venueId }) =>
-        sql`t.venue_id = ${venueId} and t.kind = 'settings.changed'
-          order by t.at desc, t.seq desc limit 20`,
+        sql`t.venue_id = ${venueId} and t.at > ${lately} and t.kind = 'settings.changed'`,
       take: sql`t.seq`,
     },
   ],

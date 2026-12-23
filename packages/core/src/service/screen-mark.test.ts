@@ -378,6 +378,20 @@ describe.skipIf(!hasDatabase)("the mark of a staff screen's rows", () => {
     await stays(() => work(reading(true), empty), 'tonight', empty)
   })
 
+  it('moves the Alerts screen on news of the Telegram group, not on the rest of the Log', async () => {
+    await stays(() => logEntry(world.owner), 'alerts')
+    await moves(
+      () =>
+        run(
+          `insert into restro.log_entries
+             (tenant_id, venue_id, service_date, kind, reason, via, retention, source, actor, job_id)
+           values ($1, $2, $3, 'settings.changed', 'telegram_left', 'telegram', 'record', $4, $5, $6)`,
+          [world.tenantId, world.venueId, day, ...SEED],
+        ),
+      'alerts',
+    )
+  })
+
   it('moves when a payment is made and when it moves on, a week old one too', async () => {
     let id = ''
     await moves(async () => {
