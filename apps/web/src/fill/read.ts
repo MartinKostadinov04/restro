@@ -20,11 +20,27 @@ const refused = (reason: FillRefusal): FillRead => ({ ok: false, reason })
 /** Async, so that a reader loaded only when its kind of file is chosen fits behind it. */
 export async function readFillList(bytes: Uint8Array): Promise<FillRead> {
   if (bytes.length > FILL_LIMITS.listBytes) return refused('too_big')
+  if (isZip(bytes)) return readWorkbook(bytes)
   const text = decode(bytes)
-  // A NUL is in no text file: a workbook, a picture, UTF-16 without its mark.
+  // A NUL is in no text file: an old .xls workbook, a picture, UTF-16 without its mark.
   if (text === null || text.includes('\0')) return refused('unreadable')
   const grid = text.trimStart().startsWith('{') ? jsonGrid(text) : csvGrid(text)
   return grid === null ? refused('unreadable') : tableOf(grid)
+}
+
+/** How a ZIP begins, and so an .xlsx workbook. */
+const isZip = (bytes: Uint8Array) =>
+  bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 3 && bytes[3] === 4
+
+async function readWorkbook(bytes: Uint8Array): Promise<FillRead> {
+  // Loaded only now, so the library is in no page until a workbook is chosen. A load that fails
+  // (offline, a new deploy) says nothing about the file: it is left to reject.
+  const { excelGrid } = await import('./excel')
+  try {
+    return tableOf(await excelGrid(bytes))
+  } catch {
+    return refused('unreadable')
+  }
 }
 
 /** UTF-8 with or without the mark, UTF-16 with one, else what Bulgarian Excel writes. */

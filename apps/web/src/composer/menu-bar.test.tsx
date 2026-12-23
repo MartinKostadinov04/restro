@@ -45,6 +45,23 @@ describe('MenuBar', () => {
     expect(trigger).toContain('shrink-0')
   })
 
+  it('leads to filling in from a file only where it is given the way (D208)', () => {
+    expect(html('mn_a')).not.toContain('Fill in from a file')
+    const withWay = renderToString(
+      <NextIntlClientProvider locale="en" messages={en}>
+        <MenuBar
+          venueId="vn_1"
+          venueName="Club Sofia"
+          currentId="mn_a"
+          menus={[{ id: 'mn_a', name: null, live: true }]}
+          fillHref="/venues/vn_1/studio/fill?menu=mn_a"
+        />
+      </NextIntlClientProvider>,
+    )
+    expect(withWay).toContain('Fill in from a file')
+    expect(withWay).toContain('href="/venues/vn_1/studio/fill?menu=mn_a"')
+  })
+
   it('names another menu without the live mark', () => {
     const trigger = /<button[^>]*data-testid="menu-switcher".*?<\/button>/s.exec(html('mn_b'))?.[0]
     expect(trigger).toContain('Brunch')

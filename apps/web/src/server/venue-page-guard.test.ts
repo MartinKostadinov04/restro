@@ -139,6 +139,7 @@ type Expected = 'open' | '404' | `redirect ${VenueScreen}`
 
 const EVERY_SCREEN_OPEN: Readonly<Record<VenueScreen, Expected>> = {
   studio: 'open',
+  'studio-fill': 'open',
   design: 'open',
   tables: 'open',
   'tables-print': 'open',
@@ -155,6 +156,7 @@ const EVERY_SCREEN_OPEN: Readonly<Record<VenueScreen, Expected>> = {
 
 const EVERY_SCREEN_404: Readonly<Record<VenueScreen, Expected>> = {
   studio: '404',
+  'studio-fill': '404',
   design: '404',
   tables: '404',
   'tables-print': '404',
@@ -173,6 +175,7 @@ const serviceOnly = (
   reservations: Expected = 'open',
 ): Readonly<Record<VenueScreen, Expected>> => ({
   studio: `redirect ${to}`,
+  'studio-fill': `redirect ${to}`,
   design: `redirect ${to}`,
   tables: `redirect ${to}`,
   'tables-print': `redirect ${to}`,

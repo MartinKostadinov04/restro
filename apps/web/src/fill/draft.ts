@@ -1,0 +1,334 @@
+// What the page "Fill in from a file" holds before Save, and its rules (D208; spec "Step 2", "Step
+// 3"). Pure: no React, no I/O. The draft lives in the browser; nothing is written until Save.
+//
+// Only what a person chose is stored. What Restro suggests is worked out again from it after every
+// choice (`rowViews`), so a choice never leaves a stale suggestion behind. One item takes one row
+// and one field one column, over the whole list: choosing something taken swaps the two.
+import type { Locale } from '@restro/core'
+
+import type { FillAnswer } from '@/server/fill/plan'
+import { parsePortion, portionText } from '@/server/fill/portion'
+
+import { type FillColumnSuggestion, rowsOfTable, suggestColumns } from './columns'
+import { type FillCandidate, matchRow, rowsOnOneItem } from './match'
+import type { FillTable } from './read'
+import {
+  FILL_LIMITS,
+  type FillCell,
+  type FillKey,
+  type FillList,
+  type FillListItem,
+  type FillRow,
+} from './rows'
+
+/** Pictures arrive with ticket 5 (#1224): until then no list has them and no column means one. */
+export const PICTURES = { pictures: false } as const
+
+export interface FillColumnState {
+  /** null = not used; `ask` = it waits for a choice. */
+  readonly meaning: FillColumnSuggestion
+  readonly chosen: boolean
+}
+
+/** A person's word on a row: an item, `null` = not used, `ask` = its item went to another row. */
+export type FillRowChoice = string | null
+
+/** A tick the person set, and what the item would have got when they did. */
+export interface FillTick {
+  readonly on: boolean
+  readonly about: string
+}
+
+export interface FillDraft {
+  readonly fileName: string
+  readonly table: FillTable
+  /** The menu as it was when the list was read. */
+  readonly list: FillList
+  /** The same array for the life of the draft: the matching keeps its index with it. */
+  readonly candidates: readonly FillCandidate[]
+  readonly columns: readonly FillColumnState[]
+  readonly choices: ReadonlyMap<number, FillRowChoice>
+  readonly ticks: ReadonlyMap<string, FillTick>
+  /** The item the example shows, when the person or their last choice named one. */
+  readonly shown: string | undefined
+  readonly menuLanguage: Locale
+}
+
+const textLanguage = (meaning: FillColumnSuggestion): Locale | undefined =>
+  meaning?.startsWith('description.') ? (meaning.slice('description.'.length) as Locale) : undefined
+
+export function draftOf(fileName: string, table: FillTable, list: FillList): FillDraft {
+  const meanings = suggestColumns(table.headings, list.languages, PICTURES)
+  const described = meanings.map(textLanguage).filter((language) => language !== undefined)
+  const [main = 'bg_BG'] = list.languages
+  return {
+    fileName,
+    table,
+    list,
+    candidates: list.items.map(({ code, names, sections, price }) => ({
+      id: code,
+      names,
+      sections,
+      price,
+    })),
+    columns: meanings.map((meaning) => ({ meaning, chosen: false })),
+    choices: new Map(),
+    ticks: new Map(),
+    shown: undefined,
+    // The venue's main language, unless the list describes in others only.
+    menuLanguage: described.includes(main) ? main : (described[0] ?? main),
+  }
+}
+
+/** Each row of the table with the columns as they stand; undefined = it fills in nothing. */
+export function filledRows({ table, columns }: Pick<FillDraft, 'table' | 'columns'>) {
+  const meanings = columns.map((column) => column.meaning)
+  return table.rows.map((row): FillRow | undefined => {
+    const [filled] = rowsOfTable({ headings: table.headings, rows: [row] }, meanings)
+    return filled
+  })
+}
+
+export type FillRowTag = 'suggested' | 'chosen' | 'unsure' | 'unknown'
+
+export interface FillRowView {
+  /** Its place in the table. */
+  readonly index: number
+  readonly cells: FillRow
+  /** The item it is about as things stand; null = none, and nothing of it is saved. */
+  readonly itemId: string | null
+  readonly tag: FillRowTag
+  /** Suggested by a similar name only. */
+  readonly similar: boolean
+}
+
+/** A row without an item that the person has not said "not used" about. */
+export const rowWaits = (row: FillRowView): boolean => row.tag === 'unsure' || row.tag === 'unknown'
+
+/**
+ * The rows that fill something in, with the item of each: the person's choice, else what the
+ * matching is sure enough of. Two rows that would take one item both wait.
+ */
+export function rowViews(
+  rows: readonly (FillRow | undefined)[],
+  candidates: readonly FillCandidate[],
+  choices: ReadonlyMap<number, FillRowChoice>,
+): FillRowView[] {
+  const onMenu = new Set(candidates.map((candidate) => candidate.id))
+  const taken = new Set([...choices.values()].filter((choice) => choice !== null))
+  const views = rows.flatMap((cells, index): FillRowView[] => {
+    if (cells === undefined) return []
+    const row = { index, cells, similar: false }
+    const choice = choices.get(index)
+    if (choice === 'ask') return [{ ...row, itemId: null, tag: 'unsure' }]
+    if (choice !== undefined) return [{ ...row, itemId: choice, tag: 'chosen' }]
+    const match = matchRow(cells, candidates)
+    if (match.kind === 'left_out') {
+      const tag = match.reason === 'several_matches' ? 'unsure' : 'unknown'
+      return [{ ...row, itemId: null, tag }]
+    }
+    // The code and the name disagree, or two items share the name: the person decides.
+    const open =
+      match.kind === 'suggested' && (match.reason === 'name_differs' || match.reason === 'namesake')
+    // An item a person gave to a row is that row's.
+    if (open || taken.has(match.itemId) || !onMenu.has(match.itemId)) {
+      return [{ ...row, itemId: null, tag: 'unsure' }]
+    }
+    const similar = match.kind === 'suggested' && match.reason === 'similar_name'
+    return [{ ...row, itemId: match.itemId, tag: 'suggested', similar }]
+  })
+  const twice = new Set(rowsOnOneItem(views.map((view) => view.itemId)).flat())
+  return views.map((view, place) =>
+    twice.has(place) ? { ...view, itemId: null, tag: 'unsure', similar: false } : view,
+  )
+}
+
+/** What waits for a choice first, then what a similar name suggested, then the file's order. */
+export function orderedRows(views: readonly FillRowView[]): FillRowView[] {
+  const rank = (view: FillRowView) => (rowWaits(view) ? 0 : view.similar ? 1 : 2)
+  return [...views].sort((a, b) => rank(a) - rank(b) || a.index - b.index)
+}
+
+/** The columns that wait for a choice first, then the rest in the file's order. */
+export function orderedColumns(columns: readonly FillColumnState[]): number[] {
+  const rank = (at: number) => (columns[at]?.meaning === 'ask' ? 0 : 1)
+  return columns.map((_, at) => at).sort((a, b) => rank(a) - rank(b) || a - b)
+}
+
+export interface FillChosen {
+  readonly draft: FillDraft
+  /** Another row or column held it, and now holds what this one had. */
+  readonly swapped: boolean
+}
+
+/** The person says what a column means; null = not used. */
+export function chooseColumn(draft: FillDraft, at: number, meaning: FillKey | null): FillChosen {
+  const before = draft.columns[at]?.meaning ?? null
+  const other =
+    meaning === null
+      ? -1
+      : draft.columns.findIndex((column, one) => one !== at && column.meaning === meaning)
+  const columns = draft.columns.map((column, one): FillColumnState => {
+    if (one === at) return { meaning, chosen: true }
+    if (one !== other) return column
+    return before === null || before === 'ask'
+      ? { meaning: 'ask', chosen: false }
+      : { meaning: before, chosen: true }
+  })
+  const menuLanguage = textLanguage(meaning) ?? draft.menuLanguage
+  return { draft: { ...draft, columns, menuLanguage }, swapped: other >= 0 }
+}
+
+/** The person says which item a row is about; null = not used. `views` are the rows as shown. */
+export function chooseRow(
+  draft: FillDraft,
+  views: readonly FillRowView[],
+  index: number,
+  itemId: string | null,
+): FillChosen {
+  const before = views.find((view) => view.index === index)?.itemId ?? null
+  const other =
+    itemId === null
+      ? undefined
+      : views.find((view) => view.index !== index && view.itemId === itemId)
+  const choices = new Map(draft.choices)
+  choices.set(index, itemId)
+  if (other !== undefined) choices.set(other.index, before ?? 'ask')
+  // A row that fills nothing as the columns stand, and was given the item earlier, lets it go.
+  const shownRows = new Set(views.map((view) => view.index))
+  for (const [row, choice] of choices) {
+    if (row !== index && choice === itemId && itemId !== null && !shownRows.has(row)) {
+      choices.delete(row)
+    }
+  }
+  return {
+    draft: { ...draft, choices, shown: itemId ?? draft.shown },
+    swapped: other !== undefined,
+  }
+}
+
+// --- step 3 --------------------------------------------------------------------------------------
+
+/** What is sent about one item: its id and the cells that fill it in. */
+export interface FillSentRow {
+  readonly itemId: string
+  readonly cells: FillRow
+  /** "Also replace what is already there": the preview says what would be, the tick decides. */
+  readonly replace: true
+}
+
+const FILLS = /^(description\.|portion$)/
+
+/**
+ * A cell over its limit is cut to one character over: its answer stays "cannot be used", and a
+ * very long one does not make a batch too big to send.
+ */
+function cut(key: string, text: string): string {
+  const max = key === 'portion' ? 100 : FILL_LIMITS.descriptionLength
+  const tidy = text.trim()
+  return tidy.length > max ? `${tidy.slice(0, max)}…` : text
+}
+
+/**
+ * One row per item over the whole list, so an item is never sent twice in one run, whichever
+ * batches its rows would fall in. Rows that share an item are all left out.
+ */
+export function sentRows(views: readonly FillRowView[]): FillSentRow[] {
+  const twice = new Set(rowsOnOneItem(views.map((view) => view.itemId)).flat())
+  return views.flatMap((view, place) => {
+    if (view.itemId === null || twice.has(place)) return []
+    const cells = Object.fromEntries(
+      Object.entries(view.cells).flatMap(([key, text]) =>
+        FILLS.test(key) && text !== undefined ? [[key, cut(key, text)]] : [],
+      ),
+    )
+    return Object.keys(cells).length === 0
+      ? []
+      : [{ itemId: view.itemId, cells, replace: true as const }]
+  })
+}
+
+/** A cell that changes the item, and one that cannot be used. */
+export type FillChange = Extract<FillAnswer, { answer: 'new' | 'replaces' | 'kept' | 'same' }>
+export type FillUnusable = Extract<FillAnswer, { answer: 'unusable' }>
+
+export const changesOf = (cells: readonly FillAnswer[]): FillChange[] =>
+  cells.filter((cell) => cell.answer === 'new' || cell.answer === 'replaces') as FillChange[]
+
+export const unusableOf = (cells: readonly FillAnswer[]): FillUnusable[] =>
+  cells.filter((cell) => cell.answer === 'unusable') as FillUnusable[]
+
+/** What an item would get, as one string: a tick holds while this stays the same. */
+export const aboutOf = (cells: readonly FillAnswer[]): string => JSON.stringify(changesOf(cells))
+
+/**
+ * Whether the item is filled in: the person's tick while the item would still get the same, else
+ * ticked when nothing of it would be replaced.
+ */
+export function isTicked(
+  ticks: ReadonlyMap<string, FillTick>,
+  itemId: string,
+  cells: readonly FillAnswer[],
+): boolean {
+  const changes = changesOf(cells)
+  if (changes.length === 0) return false
+  const own = ticks.get(itemId)
+  if (own !== undefined && own.about === aboutOf(cells)) return own.on
+  return changes.every((change) => change.answer !== 'replaces')
+}
+
+export function withTicks(
+  draft: FillDraft,
+  items: readonly { readonly itemId: string; readonly cells: readonly FillAnswer[] }[],
+  on: boolean,
+): FillDraft {
+  const ticks = new Map(draft.ticks)
+  for (const { itemId, cells } of items) ticks.set(itemId, { on, about: aboutOf(cells) })
+  return { ...draft, ticks }
+}
+
+// --- the example ---------------------------------------------------------------------------------
+
+export interface FillExample {
+  readonly name: string
+  readonly price: string | undefined
+  readonly picture: string | undefined
+  readonly portion: { readonly text: string | undefined; readonly fromFile: boolean }
+  readonly description: { readonly text: string | undefined; readonly fromFile: boolean }
+}
+
+const tidy = (text: string | undefined) => text?.replace(/\r\n?/g, '\n').trim() || undefined
+
+/** An item's names by language, as the page reads them: the list has them without their language. */
+export type FillNames = Readonly<Record<string, Partial<Record<Locale, string>>>>
+
+/**
+ * The item as a guest sees it, with what its row brings. `blocked`: cells the preview says cannot
+ * be used.
+ */
+export function exampleOf(
+  item: FillListItem,
+  cells: FillRow | undefined,
+  language: Locale,
+  names: FillNames,
+  blocked: ReadonlySet<FillCell> = new Set(),
+): FillExample {
+  const shown = (cell: FillCell, now: string | undefined, file: string | undefined) => {
+    const used = file !== undefined && file !== now && !blocked.has(cell)
+    return { text: used ? file : now, fromFile: used }
+  }
+  const description = `description.${language}` as const
+  const written = tidy(cells?.[description])
+  const portion = parsePortion(cells?.portion ?? '')
+  return {
+    name: names[item.code]?.[language]?.trim() || item.name || '',
+    price: item.price,
+    picture: item.picture_url,
+    portion: shown('portion', item.portion, portion === null ? undefined : portionText(portion)),
+    description: shown(
+      description,
+      tidy(item[description]),
+      written !== undefined && written.length > FILL_LIMITS.descriptionLength ? undefined : written,
+    ),
+  }
+}
