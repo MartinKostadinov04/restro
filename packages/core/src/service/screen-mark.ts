@@ -179,6 +179,45 @@ const reservationSpots: MarkTable = {
   without: [...PROVENANCE_RUN],
 }
 
+// The reservations list and floor plan take far less of three tables than Tonight does.
+
+const openSittingsOf = (venueId: string, column: 'id' | 'service_date'): SQL =>
+  sql`select s.${sql.raw(column)} from restro.sittings s
+    where s.venue_id = ${venueId} and s.ended_at is null`
+
+/** The plan reads which tables are open: a sitting that ends drops out, which moves the mark. */
+const openSittings: MarkTable = {
+  table: 'sittings',
+  rows: ({ venueId }) => sql`t.venue_id = ${venueId} and t.ended_at is null`,
+  without: [...PROVENANCE_RUN],
+}
+
+/**
+ * The plan reads only which open sittings have a sent order. The date bound narrows nothing the
+ * plan shows: it lets the (venue_id, service_date) index serve this, with a day to spare for a
+ * changed day end.
+ */
+const openSittingsWithAnOrder: MarkTable = {
+  table: 'sent_orders',
+  rows: ({ venueId }) =>
+    sql`t.venue_id = ${venueId}
+      and t.sitting_id in (${openSittingsOf(venueId, 'id')})
+      and t.service_date >= (select min(o.service_date) - 1
+        from (${openSittingsOf(venueId, 'service_date')}) as o)
+      group by t.sitting_id`,
+  take: sql`to_jsonb(t.sitting_id)`,
+}
+
+/** The list reads each booking's own prepayment, the bin's too; the plan reads no payment. */
+const nightPrepayments: MarkTable = {
+  table: 'payments',
+  rows: ({ venueId, day }) =>
+    sql`t.venue_id = ${venueId}
+      and t.id in (select r.prepay_payment_id from restro.reservations r
+        where r.venue_id = ${venueId} and r.service_date = ${day})`,
+  without: payments.without,
+}
+
 const SCREEN_TABLES: Record<MarkScreen, readonly MarkTable[]> = {
   tonight: [
     venue,
@@ -247,8 +286,8 @@ const SCREEN_TABLES: Record<MarkScreen, readonly MarkTable[]> = {
     venue,
     venueTables,
     areas,
-    sittings,
-    sentOrders,
+    openSittings,
+    openSittingsWithAnOrder,
     {
       table: 'table_orders',
       rows: ({ venueId }) =>
@@ -265,8 +304,7 @@ const SCREEN_TABLES: Record<MarkScreen, readonly MarkTable[]> = {
     { table: 'venue_spot_kinds', rows: inVenue },
     reservationSettings,
     reservationNights,
-    payments,
-    paymentRefunds,
+    nightPrepayments,
   ],
   alerts: [
     venue,

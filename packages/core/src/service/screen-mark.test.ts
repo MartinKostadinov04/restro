@@ -19,6 +19,7 @@ import { readNightPayments } from './night-payments'
 import { readLog, readNight, readSentOrders } from './night-read'
 import { readTonight } from './read'
 import { readFloorPlan } from './reservations/plan-read'
+import { HOLD_LAPSED_REASON } from './reservations/prepayment-life'
 import { readReservationNight } from './reservations/read'
 import {
   MARK_SCREENS,
@@ -121,6 +122,48 @@ describe.skipIf(!hasDatabase)("the mark of a staff screen's rows", () => {
     )
     return id
   }
+
+  /**
+   * A booking of one night whose prepayment was made and settled long ago. The list draws it
+   * released, or lapsed once the payment says the hold ran out: the booking's row says neither.
+   */
+  async function addPrepaid(serviceDate = day) {
+    const reservationId = newId('rv')
+    const paymentId = newId('py')
+    await run(
+      `insert into restro.reservations
+         (id, tenant_id, venue_id, service_date, starts_at, kind, status, party_size, party_label,
+          prepay_state, prepay_minor, prepay_currency, prepay_payment_id, source, actor, job_id)
+       values ($1, $2, $3, $4, now(), 'booking', 'reserved', 2, 'Made up', 'released', 1000, 'EUR',
+               $5, $6, $7, $8)`,
+      [reservationId, world.tenantId, world.venueId, serviceDate, paymentId, ...SEED],
+    )
+    await run(
+      `insert into restro.payments
+         (id, tenant_id, venue_id, reservation_id, service_date, kind, state, handle_hash,
+          action_id, amount_minor, currency, provider_kind, settled_at, source, actor, job_id,
+          updated_at)
+       values ($1, $2, $3, $4, '2020-01-01', 'prepayment', 'released', $5, $6, 1000, 'EUR', 'sim',
+               now() - interval '7 days', 'guest', 'guest', 'test-seed',
+               now() - interval '7 days')`,
+      [
+        paymentId,
+        world.tenantId,
+        world.venueId,
+        reservationId,
+        createHash('sha256').update(randomUUID()).digest('hex'),
+        randomUUID(),
+      ],
+    )
+    return { reservationId, paymentId }
+  }
+
+  /** The provider's word on a prepayment changes; the booking's own row does not. */
+  const lapse = (paymentId: string) =>
+    run(`update restro.payments set reason = $2, updated_at = now() where id = $1`, [
+      paymentId,
+      HOLD_LAPSED_REASON,
+    ])
 
   const logEntry = (client: Pick<pg.Pool, 'query'>) =>
     client.query(
@@ -486,6 +529,173 @@ describe.skipIf(!hasDatabase)("the mark of a staff screen's rows", () => {
     expect(await asElsewhere()).toBe(before)
   })
 
+  describe('the reservations check', () => {
+    let spotId = ''
+
+    const order = (table: number, sitting: string, reference: string, serviceDate = day) =>
+      world.addSentOrder({
+        tableId: tableId(table),
+        sittingId: sitting,
+        actionId: randomUUID(),
+        reference,
+        serviceDate,
+      })
+
+    const end = (sitting: string) =>
+      run(
+        `update restro.sittings set ended_at = now(), end_reason = 'staff_closed', updated_at = now()
+          where id = $1`,
+        [sitting],
+      )
+
+    const billLines = (sitting: string) =>
+      run(`update restro.sittings set had_bill_lines = true, updated_at = now() where id = $1`, [
+        sitting,
+      ])
+
+    /** What the list and the floor plan draw of tonight, read by the screen's own reads. */
+    async function drawn(now: Date) {
+      const input = {
+        tenantId: world.tenantId,
+        venueId: world.venueId,
+        actor: { kind: 'user', userId: ownerId, sessionId: 'sess-drawn' } as const,
+        now,
+      }
+      const list = await readReservationNight(world.app, input)
+      const plan = await readFloorPlan(world.app, input)
+      if (!list.ok || !plan.ok) throw new Error('the screen was refused')
+      return { list: list.night, plan: plan.plan }
+    }
+
+    /** `change` alters what the screen draws, and moves its mark. */
+    async function redraws(change: () => Promise<unknown>) {
+      const now = new Date()
+      const before = await drawn(now)
+      expect(await drawn(now)).toEqual(before)
+      await moves(change, 'reservations')
+      expect(await drawn(now)).not.toEqual(before)
+    }
+
+    /** `change` alters nothing the screen draws, and leaves its mark. */
+    async function unseen(change: () => Promise<unknown>) {
+      const now = new Date()
+      const before = await drawn(now)
+      await stays(change, 'reservations')
+      expect(await drawn(now)).toEqual(before)
+    }
+
+    beforeAll(async () => {
+      await accept({ type: 'reservation_settings.set', turnMinutes: 90 } as ServiceCommand)
+      const planId = (await accept({ type: 'plan.save', name: 'Terrace', makeCurrent: true }))
+        .planId as string
+      await accept({ type: 'spot_kind.save', key: 'table', label: 'Table', defaultSeats: 4 })
+      const save = async (name: string, table: number | null, x: number) =>
+        (
+          await accept({
+            type: 'spot.save',
+            planId,
+            name,
+            kind: 'table',
+            shape: 'rect',
+            x,
+            y: 0,
+            width: 80,
+            height: 80,
+            ...(table === null ? {} : { tableId: tableId(table) as Id<'tb'> }),
+          } as ServiceCommand)
+        ).spotId as string
+      await save('B2', 2, 0)
+      await save('B3', 3, 100)
+      spotId = await save('B1', null, 200)
+    }, 60_000)
+
+    it('moves when a table is opened, gets its first sent order or a bill, and is freed', async () => {
+      let sitting = ''
+      await redraws(async () => {
+        sitting = await world.openSitting(tableId(2), day)
+      })
+      let first = ''
+      await redraws(async () => {
+        first = await order(2, sitting, 'RA1')
+      })
+      // The plan says only that the table has a sent order.
+      await unseen(() => order(2, sitting, 'RA2'))
+      await unseen(() =>
+        run(
+          `update restro.sent_orders set state = 'unconfirmed', updated_at = now() where id = $1`,
+          [first],
+        ),
+      )
+      // Neither read draws this today; the sitting's row is in the mark all the same.
+      await moves(() => billLines(sitting), 'reservations')
+      await redraws(() => end(sitting))
+    })
+
+    it('moves for a table left open from an earlier service day', async () => {
+      let sitting = ''
+      await redraws(async () => {
+        sitting = await world.openSitting(tableId(3), '2020-01-02')
+      })
+      // Dated a day before its sitting, as after a changed day end: inside the date bound's margin.
+      await redraws(() => order(3, sitting, 'RB1', '2020-01-01'))
+      await moves(() => billLines(sitting), 'reservations')
+      await redraws(() => end(sitting))
+    })
+
+    it("moves when a prepayment of tonight's booking changes, made long ago", async () => {
+      const { paymentId } = await addPrepaid()
+      await redraws(() => lapse(paymentId))
+    })
+
+    it('moves when the prepayment of a booking in the bin changes', async () => {
+      const { reservationId, paymentId } = await addPrepaid()
+      await run(`update restro.reservations set deleted_at = now() where id = $1`, [reservationId])
+      await redraws(() => lapse(paymentId))
+    })
+
+    it('stays for a payment that is no prepayment of a booking of tonight', async () => {
+      // Another night's booking: its own new row is in the mark already, its payment never is.
+      const other = await addPrepaid('2020-01-02')
+      let id = ''
+      await unseen(async () => {
+        id = await addPayment({ state: 'held' })
+      })
+      await unseen(() =>
+        run(
+          `update restro.payments set state = 'captured', captured_minor = 1200,
+                  settled_at = now(), updated_at = now() where id = $1`,
+          [id],
+        ),
+      )
+      await unseen(() => lapse(other.paymentId))
+    })
+
+    it('moves when a block kept on from an earlier night is lifted', async () => {
+      const block = (
+        await accept({
+          type: 'block.save',
+          serviceDate: day,
+          startsAt: new Date().toISOString(),
+          spotIds: [spotId],
+          reason: 'broken',
+        } as ServiceCommand)
+      ).reservationId as string
+      await run(
+        `update restro.reservations set service_date = '2020-01-01',
+                starts_at = now() - interval '7 days', updated_at = now() - interval '7 days'
+          where id = $1`,
+        [block],
+      )
+      await run(
+        `update restro.reservation_spots set held_from = now() - interval '7 days',
+                updated_at = now() - interval '7 days'
+          where reservation_id = $1`,
+        [block],
+      )
+      await redraws(() => accept({ type: 'block.remove', reservationId: block } as ServiceCommand))
+    })
+  })
+
   it('leaves out only columns that exist', async () => {
     const { rows } = await world.owner.query<{ table_name: string; column_name: string }>(
       `select table_name, column_name from information_schema.columns where table_schema = 'restro'`,
@@ -534,6 +744,7 @@ describe.skipIf(!hasDatabase)("the mark of a staff screen's rows", () => {
       await addAlert(world.venueId, { reservationId: booked.reservationId })
       await addPayment({ state: 'awaiting_guest', shared: true })
       await addPayment({ state: 'captured', settled: true, receipt: true, disputed: true })
+      await addPrepaid()
     }, 60_000)
 
     /** The tables the statements of `reads` name, as Postgres was sent them. */
@@ -600,6 +811,9 @@ describe.skipIf(!hasDatabase)("the mark of a staff screen's rows", () => {
       expect(read).toContain('spots')
       // A spot's table is open with an order on it, so the plan asks what is on it.
       expect(read).toContain('table_orders')
+      // The list joins each booking's prepayment; refunds are only a single booking's own sheet's.
+      expect(read).toContain('payments')
+      expect(read).not.toContain('payment_refunds')
       await expectCovered('reservations', read)
     })
   })
