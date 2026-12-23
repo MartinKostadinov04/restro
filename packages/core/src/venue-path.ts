@@ -2,7 +2,8 @@
 // the screen keeps in its query (a view, a day, a Settings section) after it. `venuePath` is the one
 // place that builds them: the sidebar, every in-app link, the server actions' refresh, the worker's
 // push link and the payment provider's return address all call it, so no code assembles a venue's
-// address by hand. Pure: no I/O, and nothing in it but our own ids (rule 3).
+// address by hand. `songsOffPath` builds on it for a page that is no screen (#1265). Pure: no I/O,
+// and nothing in it but our own ids (rule 3).
 
 /**
  * A venue's screens, each at its own path. The menu's (Studio, Table manager, with the Design page,
@@ -52,6 +53,14 @@ export function venuePath(
   }
   const search = params.toString()
   return `${path}${search === '' ? '' : `?${search}`}${fragment === undefined ? '' : `#${fragment}`}`
+}
+
+/**
+ * The address of the page that tells a DJ their venue's song requests are off (#1265):
+ * `/venues/<id>/songs/off`. It is no screen, so no menu lists it and `venueScreenOfPath` reads null.
+ */
+export function songsOffPath(venueId: string): string {
+  return `${venuePath(venueId, 'songs')}/off`
 }
 
 const SCREEN_OF_PATH: ReadonlyMap<string, VenueScreen> = new Map(

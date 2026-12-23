@@ -25,7 +25,7 @@ own sign-in | Restro's team before entering | ok, but no session.activeOrganizat
 own sign-in | nobody | nothing
 tablet, nobody named | marked, paired | ok
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | ok
-every module off | owner | ok
+every module off | owner, DJ | ok
 
 ## GET /api/auth/list-accounts
 everybody | 404

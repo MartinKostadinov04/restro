@@ -17,8 +17,9 @@ import { signInAs } from './sign-in'
 //
 // Also here: a DJ account opens this screen and no other (no Tonight, so no bill), the door's button
 // is not shown to a role without the ordering pause (never a disabled one), a waiter is sent to
-// Tonight, a hundred and twenty requests fit a phone, and the Bulgarian screen does not scroll
-// sideways. The admin is read in English unless a test says otherwise.
+// Tonight, a DJ whose venue has the module off is told so (#1265), a hundred and twenty requests fit
+// a phone, and the Bulgarian screen does not scroll sideways. The admin is read in English unless a
+// test says otherwise.
 test.describe.configure({ mode: 'serial' })
 test.setTimeout(240_000)
 
@@ -101,7 +102,7 @@ async function open(
   })
   const page = await context.newPage()
   await signInAs(page, email, {
-    lands: /\/venues(\/vn_[^/?]+\/(studio|tonight|songs))?(\?.*)?$/,
+    lands: /\/venues(\/vn_[^/?]+\/(studio|tonight|songs(\/off)?))?(\?.*)?$/,
   })
   await context.addCookies([
     { name: 'NEXT_LOCALE', value: locale, url: new URL(page.url()).origin },
@@ -352,6 +353,53 @@ test.describe('who opens it, and what they are shown', () => {
     await expect(page.getByTestId('dj-screen')).toHaveCount(0)
     await expect(page.getByTestId('tonight-songs-link')).toHaveCount(0)
     await context.close()
+  })
+
+  test('a DJ is told song requests are off, and reads the queue once they are on (#1265)', async ({
+    browser,
+  }) => {
+    night()
+    const owner = await open(browser, OWNER)
+    await owner.page.goto(`/venues/${venueId}/settings?section=general`)
+    const songRequests = owner.page
+      .getByTestId('modules-card')
+      .locator('[data-module="song_requests"]')
+      .getByRole('switch')
+    await expect(songRequests).toBeChecked()
+    await songRequests.click()
+    await expect(toast(owner.page, 'Song requests is off.')).toBeVisible()
+
+    // Signed in, the DJ lands on the page that says so, whichever screen they ask for.
+    const dj = await open(browser, DJ, PHONE)
+    const offPage = new RegExp(`/venues/${venueId}/songs/off$`)
+    for (const address of ['', '/songs', '/tonight']) {
+      await dj.page.goto(`/venues/${venueId}${address}`)
+      await expect(dj.page, address).toHaveURL(offPage)
+    }
+    const says = dj.page.getByTestId('songs-off')
+    await expect(says.getByRole('heading', { level: 1 })).toHaveText(
+      'Song requests are off at this venue',
+    )
+    await expect(says).toContainText(
+      "Ask the organisation's owner. If the venue has access to song requests, the owner can switch them on.",
+    )
+    const checkAgain = says.getByRole('link', { name: 'Check again' })
+    await expect(checkAgain).toBeInViewport()
+    await noSidewaysScroll(dj.page)
+    // Still off: the button leads back to the same page.
+    const loaded = dj.page.waitForEvent('load')
+    await checkAgain.click()
+    await loaded
+    await expect(dj.page).toHaveURL(offPage)
+    await expect(says).toBeVisible()
+
+    await songRequests.click()
+    await expect(toast(owner.page, 'Song requests is on.')).toBeVisible()
+    await checkAgain.click()
+    await expect(dj.page).toHaveURL(new RegExp(`/venues/${venueId}/songs$`))
+    await expect(dj.page.getByTestId('dj-screen')).toBeVisible()
+    await dj.context.close()
+    await owner.context.close()
   })
 })
 

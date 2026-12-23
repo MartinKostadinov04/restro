@@ -249,3 +249,4 @@ tablet, nobody named | paired | permission_denied
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | ok
 paired tablet with a PIN | reservations.manage only | permission_denied
 every module off | owner | ok
+every module off | DJ | permission_denied

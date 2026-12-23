@@ -5,7 +5,7 @@
 // staff-only sign-in, a member with no role at the venue and the bar tablet are refused, and the
 // manager is refused at the venue where they hold no role (step 0's S4). The page guard's own table,
 // every screen × every visitor, is `venue-page-guard.test.ts`.
-import type { VenueScreen } from '@restro/core'
+import { songsOffPath, VENUE_SCREENS, type VenueScreen, venuePath } from '@restro/core'
 import { DEFAULT_ROLE_PERMISSIONS, type Permission } from '@restro/core/service'
 import type { DbPool } from '@restro/db'
 import type pg from 'pg'
@@ -13,6 +13,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { getPool } from '../db'
 import { hasDatabase, openOwnerPool, useTestServerEnvironment } from '../test-database'
+import { songsOffGuard, venuePageGuard } from '../venue-page-guard'
 import { opensOrganizationSettings } from '../venue-screen-rules'
 import { mayOpenVenueScreen, organizationViewerFor } from '../venue-viewer'
 import { asked, refusingFetch } from './attack-session'
@@ -20,6 +21,14 @@ import { ATTACKS } from './attack-table'
 import { removeOrgs, type SeededOrg, seedOrg } from './tests/attack-world'
 
 vi.mock('@/server/session', async () => (await import('./attack-session')).sessionModule)
+vi.mock('next/navigation', () => ({
+  notFound: () => {
+    throw new Error('404')
+  },
+  redirect: (to: string) => {
+    throw new Error(`redirect ${to}`)
+  },
+}))
 vi.mock('next/cache', async () => (await import('./attack-session')).cacheModule)
 vi.mock('next/headers', async () => (await import('./attack-session')).headersModule)
 vi.mock('next-intl/server', async () => (await import('./attack-session')).intlModule)
@@ -206,11 +215,75 @@ describe.skipIf(!hasDatabase)('who opens what at a venue (as restro_app; D157)',
     expect(await settingsOpen(plain, 'member')).toBe(false)
   }, 120_000)
 
+  /** What the DJ of a venue holds: the queue, with or without the pause its door reuses (D171). */
+  const DJS: readonly (readonly Permission[])[] = [
+    ['songs.queue'],
+    ['songs.queue', 'ordering.pause'],
+  ]
+
+  /** What a guard answers: 'open', '404' or the redirect it makes. */
+  const answerOf = async (guard: () => Promise<unknown>): Promise<string> => {
+    try {
+      await guard()
+      return 'open'
+    } catch (error) {
+      return (error as Error).message
+    }
+  }
+
+  const switchModules = (org: SeededOrg, settings: Record<string, unknown>) =>
+    owner.query(
+      `update restro.venues set settings = coalesce(settings, '{}'::jsonb) || $2::jsonb
+        where tenant_id = $1`,
+      [org.tenantId, JSON.stringify(settings)],
+    )
+
+  it('tells the DJ of a venue with song requests off so, and opens them nothing (#1265)', async () => {
+    const on = { ordering: true, reservations: true, song_requests: true }
+    const off = { ...on, song_requests: false }
+    for (const held of DJS) {
+      const dj = await orgWith(held)
+      const [here, elsewhere] = dj.venues
+      const guard = (screen: VenueScreen, venueId: string = here.id) =>
+        answerOf(() => venuePageGuard(venueId, screen))
+      const page = (venueId: string = here.id) => answerOf(() => songsOffGuard(venueId))
+
+      // With access to the module and without: off is all it takes.
+      for (const modules_opened of [on, off]) {
+        await switchModules(dj, { modules: off, modules_opened })
+        as(dj, 'member')
+        expect(await page()).toBe('open')
+        for (const screen of VENUE_SCREENS) {
+          expect(await guard(screen), screen).toBe(`redirect ${songsOffPath(here.id)}`)
+          // The server actions behind the screen stay refused.
+          expect(await opens(dj, 'member', 0, screen), screen).toBe(false)
+        }
+        // No role at the other venue: the same 404 as no venue, and the page leads nowhere else.
+        expect(await guard('songs', elsewhere.id)).toBe('404')
+        expect(await page(elsewhere.id)).toBe(`redirect ${venuePath(elsewhere.id)}`)
+        // Nobody else is told: the owner's Studio opens, and the page sends them to the venue.
+        for (const who of ['owner', 'admin', 'tablet'] as const) {
+          as(dj, who)
+          expect(await page(), who).toBe(`redirect ${venuePath(here.id)}`)
+          expect(await guard('songs'), who).toBe('404')
+        }
+      }
+
+      await switchModules(dj, { modules: on, modules_opened: on })
+      as(dj, 'member')
+      expect(await page()).toBe(`redirect ${venuePath(here.id)}`)
+      expect(await guard('songs')).toBe('open')
+      expect(await guard('studio')).toBe(`redirect ${venuePath(here.id, 'songs')}`)
+
+      // Another organisation's DJ, and an id that is nobody's.
+      const other = await orgWith(held)
+      as(other, 'member')
+      expect(await page()).toBe('404')
+      expect(await page('vn_0000000000000000000000')).toBe('404')
+    }
+  }, 120_000)
+
   it('the organisation’s Settings are refused to a DJ-only account (D171, #1254)', async () => {
-    const DJS: readonly (readonly Permission[])[] = [
-      ['songs.queue'],
-      ['songs.queue', 'ordering.pause'],
-    ]
     for (const held of DJS) {
       const dj = await orgWith(held)
       expect(
