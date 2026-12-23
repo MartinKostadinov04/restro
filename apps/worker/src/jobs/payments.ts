@@ -3627,6 +3627,9 @@ async function heldOfShare(
  * capture is read back from the provider, as the single one is, and so is a refused one where an
  * earlier attempt may have taken the money (`mayHaveCaptured`): while no read can tell, that hold
  * stays `held` and is tried again, past `SHARE_CAPTURE_TRIES` too, and the other holds go on.
+ * No hold is refused for good (after its tries, or gone at the provider) while another one's capture
+ * may have landed and no read can tell: it stays `held` and is tried again too. A read that says the
+ * other was captured records that first, so its money is given back if the share ends short (#1290).
  * - `checked` (D202, #1068: after the last check, before the close): a capture refused for good
  *   lets that hold go, the captured cards stay captured, and the payment waits `share_short` for
  *   that guest's new card: no other hold is captured meanwhile. Every card taken, the close follows.
@@ -3658,14 +3661,40 @@ async function captureShare(
       capturedMinor: minor,
       code,
     })
-  // Refused for good: true where the payment now waits for that guest's new card (D202).
-  const refusedForGood = async (hold: HoldRow, code: string) =>
-    (await captured(hold, 'refused', null, code)).details.reason === SHARE_SHORT
+  // The holds recorded captured while another was given up: the loop's own rows still say `held`.
+  const taken = new Set<string>()
+  // Reads back every other held hold whose capture may have landed: false while one can't be read.
+  // The holds are read afresh: this run may have ended some since the loop read them.
+  const othersRead = async (hold: HoldRow) => {
+    let read = true
+    for (const other of await holdsOf(env, target)) {
+      if (other.id === hold.id || other.state !== 'held' || other.providerPaymentRef === null)
+        continue
+      if (!mayHaveCaptured(await holdSteps(env, target, other.id, 'capture'))) continue
+      const reading = await provider.readPayment(accountRef, providerRef(other.providerPaymentRef))
+      if (reading.complete && reading.value.status === 'captured') {
+        await captured(other, 'captured', reading.value.capturedMinor, null)
+        taken.add(other.id)
+      } else if (captureAnswer(reading) === 'unknown') {
+        read = false
+      }
+    }
+    return read
+  }
+  // Refused for good: true where the payment now waits for that guest's new card (D202). Meanwhile
+  // no hold is read as captured, so while another one can't be read this one is tried again.
+  const refusedForGood = async (hold: HoldRow, code: string) => {
+    if (!(await othersRead(hold))) {
+      again = true
+      return false
+    }
+    return (await captured(hold, 'refused', null, code)).details.reason === SHARE_SHORT
+  }
   // A hold let go before the cover is released first: the share never reads as done while a
   // guest's card is still held for nothing (core's `finishCaptures` waits for it too).
   let again = await releaseLetGo(env, target, payment, deps)
   for (const hold of await holdsOf(env, target)) {
-    if (hold.state !== 'held') continue
+    if (hold.state !== 'held' || taken.has(hold.id)) continue
     if (hold.providerPaymentRef === null)
       throw new PaymentStepRetry('a held hold has no provider payment')
     const paymentRef = providerRef(hold.providerPaymentRef)
