@@ -9,6 +9,7 @@
 import { idSchema, readModules } from '@restro/core'
 import { z } from 'zod'
 
+import { action, type Refusal } from '../action'
 import { logError } from '../log'
 import { requireTenant } from '../session'
 import { signedInActor } from '../staff/acting'
@@ -50,6 +51,20 @@ export async function songQueueAction(input: unknown): Promise<DjAnswer> {
   }
 }
 
+/** The event a broken write is logged under. */
+const WRITE_FAILED = 'song_write_failed'
+
+/** What a mark answers when it may not run. */
+function refused(why: readonly Refusal[]): SongWriteResult {
+  if (why.includes('failed')) return { ok: false, error: 'failed' }
+  if (why.includes('invalid')) return invalidSongWrite()
+  // A module that is off has no screen and takes no write (D155), whatever the saved link says.
+  if (why.includes('venue_missing') || why.includes('module_off')) {
+    return { ok: false, error: 'venue_missing' }
+  }
+  return { ok: false, error: 'permission_denied' }
+}
+
 /** Runs one write, for a venue that has song requests on. */
 async function write(venue: string, command: SongCommand): Promise<SongWriteResult> {
   try {
@@ -61,42 +76,53 @@ async function write(venue: string, command: SongCommand): Promise<SongWriteResu
     }
   } catch (error) {
     if (error instanceof Error && 'digest' in error) throw error
-    logError('song_write_failed', error)
+    logError(WRITE_FAILED, error)
     return { ok: false, error: 'failed' }
   }
   return performSongWrite(venue, command)
 }
 
 /** Marks a request played: one tap, from the set or from anywhere in the queue. */
-export async function markPlayedAction(input: unknown): Promise<SongWriteResult> {
-  const parsed = OnRequest.safeParse(input)
-  if (!parsed.success) return invalidSongWrite()
-  return write(parsed.data.venueId, {
-    type: 'songs.mark_played',
-    songRequestId: parsed.data.songRequestId,
-  })
-}
+export const markPlayedAction = action(
+  {
+    permission: 'songs.play',
+    input: OnRequest,
+    venue: (input) => input.venueId,
+    pinPerson: true,
+    refused,
+    event: WRITE_FAILED,
+  },
+  ({ input: { venueId: venue, songRequestId } }) =>
+    performSongWrite(venue, { type: 'songs.mark_played', songRequestId }),
+)
 
 /** Marks a request not played, with one reason of the short list. */
-export async function markNotPlayedAction(input: unknown): Promise<SongWriteResult> {
-  const parsed = NotPlayed.safeParse(input)
-  if (!parsed.success) return invalidSongWrite()
-  return write(parsed.data.venueId, {
-    type: 'songs.mark_not_played',
-    songRequestId: parsed.data.songRequestId,
-    reason: parsed.data.reason,
-  })
-}
+export const markNotPlayedAction = action(
+  {
+    permission: 'songs.refuse',
+    input: NotPlayed,
+    venue: (input) => input.venueId,
+    pinPerson: true,
+    refused,
+    event: WRITE_FAILED,
+  },
+  ({ input: { venueId: venue, songRequestId, reason } }) =>
+    performSongWrite(venue, { type: 'songs.mark_not_played', songRequestId, reason }),
+)
 
 /** Undoes a play-mark inside its sixty seconds. */
-export async function undoMarkAction(input: unknown): Promise<SongWriteResult> {
-  const parsed = OnRequest.safeParse(input)
-  if (!parsed.success) return invalidSongWrite()
-  return write(parsed.data.venueId, {
-    type: 'songs.undo_mark',
-    songRequestId: parsed.data.songRequestId,
-  })
-}
+export const undoMarkAction = action(
+  {
+    permission: 'songs.play',
+    input: OnRequest,
+    venue: (input) => input.venueId,
+    pinPerson: true,
+    refused,
+    event: WRITE_FAILED,
+  },
+  ({ input: { venueId: venue, songRequestId } }) =>
+    performSongWrite(venue, { type: 'songs.undo_mark', songRequestId }),
+)
 
 /** Opens or closes the door to new requests. */
 export async function setDoorAction(input: unknown): Promise<SongWriteResult> {

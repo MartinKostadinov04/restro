@@ -124,10 +124,13 @@ function whyNot(
   {
     access,
     level,
+    fresh,
     held,
   }: {
     readonly access: Access
     readonly level: Level
+    /** Whether they entered their password lately, on whatever screen this is. */
+    readonly fresh: boolean
     /** What their roles contain, or null where nobody is named and there is no role to look at. */
     readonly held: Held | null
   },
@@ -148,8 +151,9 @@ function whyNot(
     } else if (module !== null && !venue.modules[module]) reasons.push('module_off')
   }
   if (level !== null && !signInReaches(level, signIn)) {
-    if (level === 'own') reasons.push('sign_in_again')
-    else reasons.push(signIn === 'pin' ? 'pin_required' : 'own_sign_in_required')
+    if (signIn === 'pin') reasons.push('pin_required')
+    else if (level !== 'own') reasons.push('own_sign_in_required')
+    if (signIn === 'fresh' && !fresh) reasons.push('sign_in_again')
   }
   if (reasons.length === 0 || (held !== null && !inRoles)) reasons.push('not_allowed')
   return reasons
@@ -170,7 +174,7 @@ export async function standingIn(tx: ReadOnly, input: StandingInput): Promise<St
   const answer = (access: Access, level: Level, held: Held | null) => ({
     access,
     whyNot: <K extends PermissionKey>(key: K, where: Where<K>) =>
-      whyNot({ access, level, held }, places, key, where),
+      whyNot({ access, level, fresh, held }, places, key, where),
   })
   const nothing = answer(
     makeNoAccess(tenantId),

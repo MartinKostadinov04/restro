@@ -7,6 +7,7 @@
 // queue file in its own transaction (`songs-file.ts`): names and the switch decide its contents.
 import { idSchema } from '@restro/core'
 import { z } from 'zod'
+import { action, type Refusal } from '@/server/action'
 import { revalidateVenueScreens } from '@/server/revalidate-venue'
 
 import { INVALID, inSettingsScope, runSettingsCommand, type SettingsResult } from './scope'
@@ -50,13 +51,29 @@ async function runAt(venue: string, command: Record<string, unknown>): Promise<S
   })
 }
 
-/** Sets one or more of the venue's song settings. */
-export async function saveSongSettingsAction(input: unknown): Promise<SettingsResult> {
-  const parsed = Settings.safeParse(input)
-  if (!parsed.success) return INVALID
-  const { venueId: venue, ...settings } = parsed.data
-  return runAt(venue, { type: 'song_settings.set', ...settings })
+/** What a change answers when it may not run: the first of these, as the service path says it. */
+function refused(why: readonly Refusal[]): SettingsResult {
+  if (why.includes('failed')) return { ok: false, error: 'failed' }
+  if (why.includes('invalid')) return INVALID
+  if (why.includes('venue_missing')) return { ok: false, error: 'venue_missing' }
+  if (why.includes('sign_in_again')) return { ok: false, error: 'sign_in_again' }
+  if (why.includes('module_off')) return { ok: false, error: 'module_off' }
+  if (why.includes('own_sign_in_required')) return { ok: false, error: 'pin_required' }
+  return { ok: false, error: 'permission_denied' }
 }
+
+/** Sets one or more of the venue's song settings. */
+export const saveSongSettingsAction = action(
+  {
+    permission: 'songs.settings',
+    input: Settings,
+    venue: (input) => input.venueId,
+    refused,
+    event: 'owner_settings_action_failed',
+  },
+  ({ input: { venueId: venue, ...settings } }) =>
+    runAt(venue, { type: 'song_settings.set', ...settings }),
+)
 
 /** Sets the venue's prices; a request already waiting keeps the price it was taken at. */
 export async function saveSongPricesAction(input: unknown): Promise<SettingsResult> {

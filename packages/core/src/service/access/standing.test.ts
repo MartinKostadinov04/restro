@@ -135,6 +135,13 @@ describe.skipIf(!hasDatabase)('what somebody may do (as the restro_app role)', (
     expect(tablet.whyNot('publish.now', { venueId: world.venueId })).toEqual([
       'own_sign_in_required',
     ])
+    // An old sign-in stands in the way too: today some screens ask for the password first.
+    const old = await standing(user(owner, tabletSession), new Date(Date.now() - 16 * 60_000))
+    expect(old.whyNot('songs.settings', { venueId: world.venueId })).toEqual([
+      'own_sign_in_required',
+      'sign_in_again',
+    ])
+    expect(old.whyNot('publish.now', { venueId: world.venueId })).toEqual(['own_sign_in_required'])
     const manager = await world.addStaff(DEFAULT_ROLE_PERMISSIONS.manager)
     const pin = (staffMemberId: string, sessionId: string): ServiceActor => ({
       kind: 'staff',
