@@ -144,11 +144,11 @@ function ClosedBanner({ venueId, view }: { venueId: string; view: DjView }) {
   return (
     <div
       role="status"
-      className="flex items-center gap-3 rounded-lg border bg-info/10 p-4"
+      className="flex flex-wrap items-center gap-3 rounded-lg border bg-info/10 p-4"
       data-testid="closed-banner"
     >
       <BanIcon aria-hidden className="size-5 shrink-0 text-info" />
-      <p className="min-w-0 flex-1 text-base [overflow-wrap:anywhere]">
+      <p className="min-w-0 flex-1 basis-48 text-base [overflow-wrap:anywhere]">
         {!view.requestsOn
           ? t(view.mayChangeSetting ? 'door.off' : 'door.offAsk')
           : view.autoStopped
