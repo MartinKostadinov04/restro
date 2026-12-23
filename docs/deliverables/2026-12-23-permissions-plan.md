@@ -191,8 +191,8 @@ Each step is a pull request (two or more where it says so) that leaves staging w
 | 4 | Menu, design and publishing move to their own permissions | Sonnet |
 | 5 | Tables, codes, Tonight, payments, the Log and their alerts. From here on, a screen opens on a shared tablet by what the tablet's role holds | Opus: refunds and money |
 | 6 | Reservations, guests and songs | Sonnet |
-| 7 | Venue settings, payment account, POS and organisation | Sonnet |
-| 8 | Several roles for a person and the rules of §5, together with the new roles page and "what this person can do, and through which role" (two pull requests, released together). Choosing a tablet's role, when it is added and later | Opus for the rules, Sonnet for the page |
+| 7 | Venue settings, payment account, POS and organisation. The role of a shared tablet is chosen here, when it is added and later | Sonnet |
+| 8 | Several roles for a person and the rules of §5, together with the new roles page and "what this person can do, and through which role" (two pull requests, released together) | Opus for the rules, Sonnet for the page |
 | 9 | Phones with passkeys | Opus: sign-in |
 | 10 | Remove the old parts; an automatic check refuses their return | Sonnet |
 | 11 | A security review of the whole, by somebody who built none of it | Opus |
