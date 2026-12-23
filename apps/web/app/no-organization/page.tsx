@@ -5,7 +5,7 @@ import { SignOutButton } from '@/components/auth/sign-out-button'
 import { LocaleToggle } from '@/components/locale-toggle'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { serverEnv } from '@/server/env'
-import { requireAccess } from '@/server/session'
+import { requireAccess, TEAM_PATH } from '@/server/session'
 
 export async function generateMetadata() {
   const t = await getTranslations('noOrganization')
@@ -16,6 +16,7 @@ export async function generateMetadata() {
 export default async function NoOrganizationPage() {
   const access = await requireAccess()
   if (access.organization) redirect('/venues')
+  if (access.restroTeam) redirect(TEAM_PATH)
 
   const t = await getTranslations('noOrganization')
   return (

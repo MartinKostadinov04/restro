@@ -15,9 +15,9 @@ import { getPool } from '../db'
 import { serverEnv } from '../env'
 import { enqueueJob, enqueueJobIn } from '../jobs'
 import { logError } from '../log'
+import { personRecord } from '../restro-record'
 import { canManageIntegration } from '../roles'
 import { requireTenant } from '../session'
-import { isRestroTeam } from '../staff/acting'
 import { onSharedDevice } from '../staff/shared-device'
 import { getVenue } from '../venues'
 import type { TablesServices } from './service'
@@ -59,6 +59,7 @@ async function perform(
     // Another tenant's venue and a made-up id both come back as null (row-level security).
     const found = await getVenue(organization.id, venue)
     if (!found) return NOT_FOUND
+    const { trace } = await personRecord({ tenantId: organization.id, userId: user.id, sessionId })
     const result = await work({
       scope: {
         pool: getPool(),
@@ -67,9 +68,10 @@ async function perform(
         userId: user.id,
         sessionId,
         signedInAt,
-        operator: await isRestroTeam({ tenantId: organization.id, userId: user.id, sessionId }),
+        operator: trace !== undefined,
       },
       canManage: canManageIntegration(organization.role),
+      trace,
     })
     if (result.ok) revalidateVenueScreens(found.id)
     return result

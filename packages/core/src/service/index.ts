@@ -855,7 +855,7 @@ export {
   waitedMinutes,
   waitingParties,
 } from './reservations/waiting-read'
-export { restroTrace } from './restro-trace'
+export { recordTeamEntry, restroTrace } from './restro-trace'
 export {
   REFUSAL_CODES,
   type RefusalCode,

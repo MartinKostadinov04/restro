@@ -8,6 +8,7 @@ import { ArrowLeftIcon } from 'lucide-react'
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { getTranslations } from 'next-intl/server'
+import { TeamBar } from '@/components/admin/team-bar'
 import { getAssetStore } from '@/server/assets'
 import { getPool } from '@/server/db'
 import { loadVenueLogo } from '@/server/design/service'
@@ -45,10 +46,12 @@ export default async function PrintTablesPage({
     (await params).venueId,
     'tables-print',
   )
+  const { restroTeam } = await requireTenant()
 
   const t = await getTranslations('tables')
-  // The sheet prints the codes the worker reveals for the signed-in owner or admin (#70).
-  const actor = { userId: user.id, sessionId }
+  // The sheet prints the codes the worker reveals for the signed-in owner or admin (#70),
+  // or for Restro's team, and writes in the Log who asked (D211).
+  const actor = { userId: user.id, sessionId, operator: restroTeam }
   const view = await loadTablesView(
     {
       pool: getPool(),
@@ -87,6 +90,7 @@ export default async function PrintTablesPage({
   return (
     <div className="pc-root" data-testid="print-page">
       <style>{PRINT_CSS}</style>
+      {restroTeam ? <TeamBar organization={organization.name} /> : null}
       <header className="pc-toolbar">
         <div style={{ maxWidth: '110mm' }}>
           <h1 style={{ margin: 0, fontSize: '1.125rem', fontWeight: 600 }}>

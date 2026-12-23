@@ -9,7 +9,7 @@ const CONFIG = { url: 'http://worker.test:8081/', token: 'x'.repeat(40) }
 const TARGET = {
   tenantId: 'tn_test',
   venueId: 'vn_test',
-  actor: { userId: 'us_owner', sessionId: 'session-1' },
+  actor: { userId: 'us_owner', sessionId: 'session-1', operator: false },
 }
 const code = (id: string) => `code${id}`
 

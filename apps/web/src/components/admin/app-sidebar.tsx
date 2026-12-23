@@ -6,7 +6,7 @@
 // layout leaves it out, D122 §7). Ported from the Platform's SidebarLayout.jsx
 // (134-224 menu, 226-332 footer). The Platform left a "Lookup" collapsible hidden in the menu and
 // logged to the console; neither is ported.
-import { SettingsIcon } from 'lucide-react'
+import { Building2Icon, SettingsIcon } from 'lucide-react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { useTranslations } from 'next-intl'
@@ -36,6 +36,8 @@ interface AppSidebarProps {
   venues: readonly VenueOption[]
   organizations: readonly OrganizationOption[]
   activeOrganizationId: string
+  /** Restro's team, which has a way back to the list of every organisation (D211). */
+  restroTeam?: boolean
   /** Owners and admins may add venues; the "New venue" item is only drawn for them. */
   canCreateVenue: boolean
   /** Not an owner or admin, and working at one venue (D141): no venues list to go back to (C4). */
@@ -49,12 +51,14 @@ export function AppSidebar({
   venues,
   organizations,
   activeOrganizationId,
+  restroTeam = false,
   canCreateVenue,
   staffOnly,
   organizationSettings,
   user,
 }: AppSidebarProps) {
   const t = useTranslations('nav')
+  const team = useTranslations('restroTeam')
   const pathname = usePathname()
   const { setOpenMobile } = useSidebar()
   const inSettings = pathname === SETTINGS_PATH || pathname.startsWith(`${SETTINGS_PATH}/`)
@@ -133,6 +137,22 @@ export function AppSidebar({
           organizations={organizations}
           activeOrganizationId={activeOrganizationId}
         />
+        {restroTeam && (
+          <SidebarMenu>
+            <SidebarMenuItem>
+              <SidebarMenuButton asChild tooltip={team('switch')}>
+                <Link
+                  href="/organizations"
+                  data-testid="nav-all-organizations"
+                  onClick={closeSheet}
+                >
+                  <Building2Icon aria-hidden />
+                  <span>{team('switch')}</span>
+                </Link>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          </SidebarMenu>
+        )}
         <SidebarSeparator />
         <UserMenu name={user.name} email={user.email} />
       </SidebarFooter>

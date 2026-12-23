@@ -9,6 +9,7 @@ import { useId, useState, useTransition } from 'react'
 import { toast } from 'sonner'
 
 import { UnsavedBadge } from '@/components/admin/unsaved-badge'
+import { useDrawnOrganization } from '@/components/admin/use-drawn-organization'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { FormSection } from '@/components/ui/form-section'
@@ -34,6 +35,7 @@ export function SystemsPicker({
   // the choice: when the page catches up with a save the edits simply agree with `chosen`, and the
   // picker (with its "saved" notice) is never rebuilt.
   const [edits, setEdits] = useState<Readonly<Record<string, boolean>>>({})
+  const drawn = useDrawnOrganization()
   const refuse = useErrorToast()
   const again = useSignInAgain()
   const [pending, startTransition] = useTransition()
@@ -63,8 +65,10 @@ export function SystemsPicker({
     startTransition(async () => {
       // In the picker's own order, whatever the order of the clicks.
       const result = await saveSystemsAction({
+        organizationId: drawn.id,
         systems: systems.filter((system) => isSelected(system.kind)).map((system) => system.kind),
       })
+      if (drawn.refused(result)) return
       if (result.ok) toast.success(t('saved'))
       else if (result.error === 'sign_in_again') again.ask(submit)
       else refuse(result.error, blocking !== '' ? blocking : kept)

@@ -486,6 +486,22 @@
     "label": "Organisation",
     "switchTo": "Switch organisation"
   },
+  "restroTeam": {
+    "title": "Organisations",
+    "line": "Enter one to work in it as Restro's team. The Log of its venues shows it.",
+    "search": "Search by name",
+    "none": "No organisation matches “{text}”. Try a shorter part of the name.",
+    "empty": "There are no organisations yet.",
+    "enter": "Enter",
+    "enterLabel": "Enter {organization}",
+    "enterFailed": "You didn't enter {organization}. Check the connection and try again.",
+    "switch": "All organisations",
+    "barLabel": "Working as Restro's team",
+    "bar": "You are in {organization} as Restro's team.",
+    "leave": "Leave organisation",
+    "leaveFailed": "You are still in {organization}. Check the connection and try again.",
+    "otherOrganization": "Nothing was saved: this page belongs to another organisation, not the one you are in now. Go back to that organisation and make the change again."
+  },
   "settings": {
     "title": "Settings",
     "description": "What is set once for the whole organisation, not for a single venue.",
@@ -3022,6 +3038,7 @@
     "lg_w_tables_removed": "gone tables removed",
     "lg_w_tables_archived": "gone tables removed automatically",
     "lg_rt_changed": "Restro's team changed: {what}",
+    "lg_rt_entered": "Restro's team entered the organisation",
     "lg_rt_venue_created": "Restro's team created the venue",
     "lg_rt_venue_deleted": "Restro's team deleted the venue",
     "lg_rt_venue_restored": "Restro's team restored the venue",

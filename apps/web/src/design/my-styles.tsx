@@ -31,6 +31,7 @@ import { useTranslations } from 'next-intl'
 import { useDeferredValue, useId, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 
+import { useDrawnOrganization } from '@/components/admin/use-drawn-organization'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -140,6 +141,7 @@ export function MyStyles({
   onChanged: () => void
 }) {
   const t = useTranslations('design.myStyles')
+  const drawn = useDrawnOrganization()
   const nameId = useId()
   const [naming, setNaming] = useState(false)
   const [name, setName] = useState('')
@@ -174,6 +176,7 @@ export function MyStyles({
           onChanged()
           return
         }
+        if (drawn.refused(result)) return
         toast.error(t(`errors.${result.error ?? 'failed'}`))
       })
       .finally(() => setBusy(false))
@@ -183,7 +186,13 @@ export function MyStyles({
     const trimmed = name.trim()
     if (trimmed.length === 0) return
     run(
-      saveStyleAction({ styleId: null, name: trimmed, style, values: draftStyleValues() }),
+      saveStyleAction({
+        organizationId: drawn.id,
+        styleId: null,
+        name: trimmed,
+        style,
+        values: draftStyleValues(),
+      }),
       () => {
         setNaming(false)
         setName('')
@@ -195,6 +204,7 @@ export function MyStyles({
   function onUpdate(saved: SavedStyle) {
     run(
       saveStyleAction({
+        organizationId: drawn.id,
         styleId: saved.id,
         name: saved.name,
         style,

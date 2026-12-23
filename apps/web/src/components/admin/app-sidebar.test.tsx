@@ -59,6 +59,7 @@ interface Options {
   staffOnly?: boolean
   organizationSettings?: boolean
   organizations?: typeof ONE_ORGANIZATION
+  restroTeam?: boolean
   locale?: 'bg' | 'en'
 }
 
@@ -70,6 +71,7 @@ function renderSidebar({
   staffOnly = false,
   organizationSettings = true,
   organizations = ONE_ORGANIZATION,
+  restroTeam,
   locale = 'en',
 }: Options = {}) {
   navigation.pathname = pathname
@@ -83,6 +85,7 @@ function renderSidebar({
         canCreateVenue={canCreateVenue}
         staffOnly={staffOnly}
         organizationSettings={organizationSettings}
+        restroTeam={restroTeam}
         user={{ name: 'Maria Petrova', email: 'maria@example.com' }}
       />
     </SidebarProvider>,
@@ -468,6 +471,16 @@ describe('the footer', () => {
     await userEvent.click(screen.getByTestId('organization-switcher'))
     await userEvent.click(await screen.findByRole('menuitem', { name: /Other Group/ }))
     expect(switchOrganization).toHaveBeenCalledWith('tn_two')
+  })
+
+  it('gives Restro’s team, and nobody else, the way back to every organisation (D211)', () => {
+    const { unmount } = renderSidebar()
+    expect(screen.queryByTestId('nav-all-organizations')).toBeNull()
+    unmount()
+    renderSidebar({ restroTeam: true })
+    const link = screen.getByTestId('nav-all-organizations')
+    expect(link.textContent).toBe('All organisations')
+    expect(link.getAttribute('href')).toBe('/organizations')
   })
 
   it('keeps the user menu', () => {

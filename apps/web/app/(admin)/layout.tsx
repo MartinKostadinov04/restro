@@ -4,6 +4,8 @@ import { type ReactNode, Suspense } from 'react'
 
 import { AdminFrameProvider } from '@/components/admin/admin-frame'
 import { AppSidebar } from '@/components/admin/app-sidebar'
+import { DrawnOrganization } from '@/components/admin/drawn-organization'
+import { TeamBar } from '@/components/admin/team-bar'
 import { VenueBottomBar } from '@/components/admin/venue-bottom-bar'
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar'
 import { reservationsOfferedAt } from '@/server/reservations/load'
@@ -33,7 +35,7 @@ export const metadata: Metadata = {
 // D157) is a convenience the page asks again. The venue's sidebar is drawn here, not by a venue
 // layout, because this is where the sidebar is; a change of rights shows after a reload.
 export default async function AdminLayout({ children }: { children: ReactNode }) {
-  const { user, organization, organizations, sessionId } = await requireTenant()
+  const { user, organization, organizations, sessionId, restroTeam } = await requireTenant()
   const device = await sharedDeviceOf(organization.id, sessionId)
   // The sidebar keeps its open/collapsed state in a cookie (see components/ui/sidebar.tsx). The
   // page's frame is min-w-0: a wide row inside (a long label) scrolls in its own box instead of
@@ -46,9 +48,11 @@ export default async function AdminLayout({ children }: { children: ReactNode })
   if (device !== null) {
     return (
       <AdminFrameProvider value={{ device: { name: device.name }, staffOnly: true }}>
-        <SidebarProvider defaultOpen={false}>
-          <SidebarInset className="min-w-0">{children}</SidebarInset>
-        </SidebarProvider>
+        <DrawnOrganization key={organization.id} id={organization.id}>
+          <SidebarProvider defaultOpen={false}>
+            <SidebarInset className="min-w-0">{children}</SidebarInset>
+          </SidebarProvider>
+        </DrawnOrganization>
       </AdminFrameProvider>
     )
   }
@@ -87,28 +91,32 @@ export default async function AdminLayout({ children }: { children: ReactNode })
 
   return (
     <AdminFrameProvider value={{ device: null, staffOnly }}>
-      <SidebarProvider defaultOpen={defaultOpen}>
-        <AppSidebar
-          // A venue where the person opens no screen (no role there, D157) is not listed: its
-          // address would answer the 404 of no venue.
-          venues={venues.filter((venue) => venue.screens.length > 0)}
-          organizations={organizations.map(({ id, name }) => ({ id, name }))}
-          activeOrganizationId={organization.id}
-          // Owners and admins add venues (the action checks the role again).
-          canCreateVenue={canManageIntegration(organization.role)}
-          staffOnly={staffOnly}
-          organizationSettings={organizationSettings}
-          user={{ name: user.name, email: user.email }}
-        />
-        <SidebarInset className="min-w-0">
-          {children}
-          {/* Below 768 px, the venue's places at the foot of the page (#464); a shared device keeps
+      <DrawnOrganization key={organization.id} id={organization.id}>
+        <SidebarProvider defaultOpen={defaultOpen}>
+          <AppSidebar
+            // A venue where the person opens no screen (no role there, D157) is not listed: its
+            // address would answer the 404 of no venue.
+            venues={venues.filter((venue) => venue.screens.length > 0)}
+            organizations={organizations.map(({ id, name }) => ({ id, name }))}
+            activeOrganizationId={organization.id}
+            restroTeam={restroTeam}
+            // Owners and admins add venues (the action checks the role again).
+            canCreateVenue={canManageIntegration(organization.role)}
+            staffOnly={staffOnly}
+            organizationSettings={organizationSettings}
+            user={{ name: user.name, email: user.email }}
+          />
+          <SidebarInset className="min-w-0">
+            {restroTeam ? <TeamBar organization={organization.name} /> : null}
+            {children}
+            {/* Below 768 px, the venue's places at the foot of the page (#464); a shared device keeps
               its own row of screens instead. */}
-          <Suspense fallback={null}>
-            <VenueBottomBar venues={venues.map(({ id, screens }) => ({ id, screens }))} />
-          </Suspense>
-        </SidebarInset>
-      </SidebarProvider>
+            <Suspense fallback={null}>
+              <VenueBottomBar venues={venues.map(({ id, screens }) => ({ id, screens }))} />
+            </Suspense>
+          </SidebarInset>
+        </SidebarProvider>
+      </DrawnOrganization>
     </AdminFrameProvider>
   )
 }

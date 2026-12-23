@@ -126,7 +126,7 @@ async function perform(
       tenantId: organization.id,
       venue: found,
       canManage: canManageIntegration(organization.role),
-      actor: { userId: user.id, sessionId },
+      actor: { userId: user.id, sessionId, operator: trace !== undefined },
       trace,
     })
     if (result.ok) {

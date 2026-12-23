@@ -78,7 +78,7 @@ import { eq } from 'drizzle-orm'
 import { tillVenueLinks } from '../../connectors/till-venues'
 import { logError } from '../log'
 import { type RevealActor, type RevealCodes, revealNothing } from '../reveal'
-import { signedInActor } from '../staff/acting'
+import { actorOfSignIn } from '../staff/acting'
 import { tillLabelOfKind } from '../till-label'
 import { codeAddress, codeBaseUrl } from './address'
 import { type ManagerFacts, readManagerFacts } from './manager-read'
@@ -112,9 +112,15 @@ export interface TablesScope {
    * not on a shared device, the page decides) and their email for the password again.
    */
   readonly person?: { readonly canMarkPaymentTables: boolean; readonly email: string }
-  /** Records in the Log what a change stores no actor for, for Restro's team only (`personRecord`). */
-  readonly trace?: ChangeTrace | undefined
+  /**
+   * Records in the Log what a change stores no actor for, for Restro's team only (`personRecord`).
+   * Undefined for everybody else, and always said.
+   */
+  readonly trace: ChangeTrace | undefined
 }
+
+/** Who is reading: a read changes nothing, so it carries no `trace`. */
+export type TablesReadScope = Omit<TablesScope, 'trace'>
 
 /**
  * What the actions need besides the database: the queue (`enqueueJob`; a fake in tests) and the
@@ -301,7 +307,7 @@ function payFirstOfArea(settings: PayFirstSettings, areaId: string): PayFirstSho
  * `revealCodes` once the page is up, so its refresh after each action waits on no worker.
  */
 export async function loadTablesView(
-  scope: TablesScope,
+  scope: TablesReadScope,
   defaultBaseUrl: string | null,
   render: (text: string) => Promise<string> = qrSvg,
   reveal: RevealCodes = revealNothing,
@@ -450,7 +456,7 @@ export async function loadTablesView(
  * reveal's Log entry) and refreshes nothing.
  */
 export async function revealCodes(
-  scope: TablesScope,
+  scope: TablesReadScope,
   defaultBaseUrl: string | null,
   tableIds: readonly string[],
   reveal: RevealCodes,
@@ -647,7 +653,7 @@ export async function issueCode(
       tenantId: scope.tenantId,
       venueId: scope.venue.id,
       origin: 'staff',
-      actor: await signedInActor({ ...scope.actor, tenantId: scope.tenantId }),
+      actor: actorOfSignIn(scope.actor, scope.actor.operator),
       jobId: newId('jb'),
     },
     { sealPublicKey },

@@ -111,6 +111,7 @@ describe.skipIf(!hasDatabase)('B4: the design writes, attacked (as restro_app)',
     it("saveStyleAction naming A's Style id: refused by the action as not found, not by the database", async () => {
       const result = await attack(() =>
         design.saveStyleAction({
+          organizationId: attacker.tenantId,
           styleId: victim.styleId,
           name: 'Attack replaces it',
           style: 'club',
@@ -129,6 +130,7 @@ describe.skipIf(!hasDatabase)('B4: the design writes, attacked (as restro_app)',
       const madeUp = newId('ds')
       const result = await attack(() =>
         design.saveStyleAction({
+          organizationId: attacker.tenantId,
           styleId: madeUp,
           name: 'Made-up id',
           style: 'basic',
@@ -235,8 +237,9 @@ describe.skipIf(!hasDatabase)('B4: the design writes, attacked (as restro_app)',
       ],
       [
         'saveStyleAction (new)',
-        () =>
+        (org) =>
           design.saveStyleAction({
+            organizationId: org.tenantId,
             styleId: null,
             name: 'Manager style',
             style: 'basic',
@@ -247,6 +250,7 @@ describe.skipIf(!hasDatabase)('B4: the design writes, attacked (as restro_app)',
         'saveStyleAction (replace)',
         (org) =>
           design.saveStyleAction({
+            organizationId: org.tenantId,
             styleId: org.styleId,
             name: 'Manager renamed it',
             style: 'basic',
@@ -283,6 +287,7 @@ describe.skipIf(!hasDatabase)('B4: the design writes, attacked (as restro_app)',
       ]
       for (const bad of tries) {
         const answer = await design.saveStyleAction({
+          organizationId: attacker.tenantId,
           styleId: null,
           name: 'Carrier',
           style: 'basic',

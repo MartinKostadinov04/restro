@@ -102,7 +102,8 @@ export const LOG_KIND_GROUP = {
   'songs.door': 'pauses',
   'songs.night_end': 'orders',
   'song_settings.changed': 'settings',
-  // What Restro's team changed (D211): every one of these is a change of the venue's set-up.
+  // Restro's team entering, and what it changed (D211): both under the venue's set-up.
+  'restro.entered': 'settings',
   'restro.changed': 'settings',
   'restro.venue_created': 'settings',
   'restro.venue_deleted': 'settings',

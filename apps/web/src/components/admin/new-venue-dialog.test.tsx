@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { createVenueAction, loadNewVenueSourcesAction } from '@/server/venues-actions'
 import type { NewVenueSources } from '@/server/venues-result'
-import { renderWithIntl } from '@/test-utils'
+import { DRAWN_IN, renderWithIntl } from '@/test-utils'
 
 import { NewVenueDialog } from './new-venue-dialog'
 
@@ -176,6 +176,7 @@ describe('step 2, from a POS: nothing is typed', () => {
     await user.click(submit())
     await waitFor(() =>
       expect(createVenueAction).toHaveBeenCalledWith({
+        organizationId: DRAWN_IN,
         source: { kind: 'instance', integrationId: SOFIA, bid: 13 },
       }),
     )
@@ -451,6 +452,7 @@ describe('creating by hand', () => {
     await fill(user)
     await waitFor(() =>
       expect(createVenueAction).toHaveBeenCalledWith({
+        organizationId: DRAWN_IN,
         source: { kind: 'hand' },
         name: 'Sea Bar',
         slug: 'sea-bar',

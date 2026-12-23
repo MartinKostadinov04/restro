@@ -539,7 +539,8 @@ export const SENTENCES = {
     c.say(
       (l.songStatus === null ? undefined : SONG_SETTINGS_SENTENCES[l.songStatus]) ?? 'lg_sq_other',
     ),
-  // What Restro's team changed where the change itself names nobody (D211).
+  // Restro's team entered, and what it changed where the change itself names nobody (D211).
+  'restro.entered': (_l, c) => c.say('lg_rt_entered'),
   'restro.changed': (l, c) =>
     c.say('lg_rt_changed', { what: c.say(l.changed ? `lg_rw_${l.changed}` : 'lg_w_setting') }),
   'restro.venue_created': (_l, c) => c.say('lg_rt_venue_created'),
