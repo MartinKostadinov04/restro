@@ -33,6 +33,7 @@ const asked = vi.hoisted(() => ({
   headers: new Headers(),
   signedInAt: undefined as Date | undefined,
   restroTeam: false,
+  userId: '',
 }))
 const revalidated = vi.hoisted(() => [] as { path: string; type: string | undefined }[])
 const queue = vi.hoisted(() => ({
@@ -45,7 +46,7 @@ vi.mock('@/server/session', () => ({
   requireTenant: async () => ({
     sessionId: 'session-personal',
     signedInAt: asked.signedInAt ?? new Date(),
-    user: { id: 'us_s3tester', name: 'Tester', email: 'tester@example.test' },
+    user: { id: asked.userId, name: 'Tester', email: 'tester@example.test' },
     organizations: [],
     organization: { id: asked.tenantId, name: 'S3 club', slug: 's3-club', role: asked.role },
     restroTeam: asked.restroTeam,
@@ -75,7 +76,7 @@ const save = (input: { name?: string; slug?: string }) =>
   updateOrganizationAction({ organizationId: asked.tenantId, ...input })
 
 const PASSWORD = 'a-test-password-1'
-/** Who the session says is asking. */
+/** The person of Restro's team, who is no member. */
 const TESTER = 'us_s3tester'
 
 describe.skipIf(!hasDatabase)('updateOrganizationAction (as the restro_app role)', () => {
@@ -86,6 +87,8 @@ describe.skipIf(!hasDatabase)('updateOrganizationAction (as the restro_app role)
   let orgB = ''
   let slugA = ''
   let slugB = ''
+  let ownerId = ''
+  let memberId = ''
   let ownerCookie = ''
   let memberCookie = ''
   let liveVenueId = ''
@@ -120,6 +123,7 @@ describe.skipIf(!hasDatabase)('updateOrganizationAction (as the restro_app role)
   const asOwner = () => {
     asked.tenantId = orgA
     asked.role = 'owner'
+    asked.userId = ownerId
     asked.headers = new Headers({ cookie: ownerCookie })
   }
 
@@ -159,6 +163,8 @@ describe.skipIf(!hasDatabase)('updateOrganizationAction (as the restro_app role)
     created.organizationIds.push(orgA, orgB)
     // A member of A in Better Auth's eyes: it refuses what a member asks, whatever the app says.
     await auth.api.addMember({ body: { userId: member.id, role: 'member', organizationId: orgA } })
+    ownerId = ownerA.id
+    memberId = member.id
     ownerCookie = await cookieOf(ownerA.email)
     memberCookie = await cookieOf(member.email)
 
@@ -246,6 +252,7 @@ describe.skipIf(!hasDatabase)('updateOrganizationAction (as the restro_app role)
     ])
     // No membership and no cookie of a member: what is saved is saved on the team's right alone.
     asked.restroTeam = true
+    asked.userId = TESTER
     asked.headers = new Headers()
     try {
       expect(await save({ slug: slugB }), 'an address name another organisation has').toEqual({
@@ -438,12 +445,21 @@ describe.skipIf(!hasDatabase)('updateOrganizationAction (as the restro_app role)
 
   it('is for owners only: an admin and a member are refused, and nothing changes', async () => {
     const before = await row(orgA)
-    for (const role of ['admin', 'member', 'member,admin', '']) {
-      asked.role = role
-      expect(await save({ name: 'Mine now', slug: `s3-mine-${suffix}` }), role).toEqual({
-        ok: false,
-        error: 'not_allowed',
-      })
+    // Their role is read from the database, so the member is really given each one.
+    const become = (role: string) =>
+      owner.query('update restro.auth_member set role = $2 where user_id = $1', [memberId, role])
+    asked.userId = memberId
+    try {
+      for (const role of ['admin', 'member', 'member,admin', '']) {
+        asked.role = role
+        await become(role)
+        expect(await save({ name: 'Mine now', slug: `s3-mine-${suffix}` }), role).toEqual({
+          ok: false,
+          error: 'not_allowed',
+        })
+      }
+    } finally {
+      await become('member')
     }
     expect(await row(orgA)).toEqual(before)
     expect(await history(orgA)).not.toContain(before?.slug)
