@@ -48,17 +48,25 @@ describe.skipIf(!hasDatabase)("the mark of a staff screen's rows", () => {
     readScreenMark(world.app, { tenantId: world.tenantId, venueId, screen, day })
 
   /** Says that `change` moves the mark, and that nothing else does between the two reads. */
-  async function moves(change: () => Promise<unknown>, screen: MarkScreen = 'tonight') {
-    const before = await markOf(screen)
-    expect(await markOf(screen)).toBe(before)
+  async function moves(
+    change: () => Promise<unknown>,
+    screen: MarkScreen = 'tonight',
+    venueId = world.venueId,
+  ) {
+    const before = await markOf(screen, venueId)
+    expect(await markOf(screen, venueId)).toBe(before)
     await change()
-    expect(await markOf(screen)).not.toBe(before)
+    expect(await markOf(screen, venueId)).not.toBe(before)
   }
 
-  async function stays(change: () => Promise<unknown>, screen: MarkScreen = 'tonight') {
-    const before = await markOf(screen)
+  async function stays(
+    change: () => Promise<unknown>,
+    screen: MarkScreen = 'tonight',
+    venueId = world.venueId,
+  ) {
+    const before = await markOf(screen, venueId)
     await change()
-    expect(await markOf(screen)).toBe(before)
+    expect(await markOf(screen, venueId)).toBe(before)
   }
 
   const run = (sql: string, values: readonly unknown[] = []) => world.owner.query(sql, [...values])
@@ -132,12 +140,62 @@ describe.skipIf(!hasDatabase)("the mark of a staff screen's rows", () => {
     signedInAt: new Date(),
   })
 
-  async function accept(command: ServiceCommand) {
-    const { result } = await applyService(world.app, command, staff())
+  async function accept(command: ServiceCommand, venueId = world.venueId) {
+    const { result } = await applyService(world.app, command, { ...staff(), venueId })
     if (result.status !== 'accepted') {
       throw new Error(`${command.type} refused: ${result.code} ${JSON.stringify(result.details)}`)
     }
     return result.details
+  }
+
+  /** A command of the worker's, at one venue. */
+  async function work(command: ServiceCommand, venueId = world.venueId) {
+    const { result } = await applyService(world.app, command, {
+      tenantId: world.tenantId,
+      venueId,
+      origin: 'worker',
+      actor: { kind: 'system' },
+      jobId: `jb-${randomUUID()}`,
+    })
+    if (result.status !== 'accepted') {
+      throw new Error(`${command.type} refused: ${result.code} ${JSON.stringify(result.details)}`)
+    }
+    return result.details
+  }
+
+  const provisionNeighbour = async (name: string) =>
+    (
+      await provisionVenue(world.app, world.tenantId, {
+        name,
+        slug: testSlug('mark-next'),
+      })
+    ).id
+
+  const pauseConnection = (integrationId: string) =>
+    ({
+      type: 'connection.pause',
+      integrationId,
+      cause: 'pos_unreachable',
+      unstable: false,
+      nextProbeAt: new Date(Date.now() + 15_000).toISOString(),
+      breaker: { open: { since: 1 } },
+    }) as ServiceCommand
+
+  const probe = (pauseId: string, lift: boolean) => {
+    const at = new Date().toISOString()
+    return {
+      type: 'pause.transition',
+      pauseId,
+      probeCount: 1,
+      nextProbeAt: lift ? null : new Date(Date.now() + 30_000).toISOString(),
+      breaker: { open: { since: 1, attempt: Math.random() } },
+      lift,
+      diagnosis: {
+        lastGood: { at, ms: 120 },
+        lastFailure: { at, source: 'probe', class: 'timeout', ms: 3000 },
+        recent: [{ at, outcome: 'bad', class: 'timeout', ms: 3000 }],
+      },
+    } as ServiceCommand
   }
 
   beforeAll(async () => {
@@ -250,6 +308,74 @@ describe.skipIf(!hasDatabase)("the mark of a staff screen's rows", () => {
         [id],
       ),
     )
+  })
+
+  it('moves at a venue that a connection pause of another venue covers, and only there', async () => {
+    const covered = await provisionNeighbour('Covered')
+    const outside = await provisionNeighbour('Outside')
+    const paused = await work(pauseConnection(newId('in')))
+    const pauseId = paused.pauseId as string
+    const beforeOutside = await markOf('tonight', outside)
+
+    // The venue added to the list, by the row alone: it enters what that venue reads.
+    await moves(
+      () =>
+        run(
+          `update restro.pauses
+              set details = jsonb_set(details, '{venueIds}', details -> 'venueIds' || to_jsonb($2::text)),
+                  updated_at = now()
+            where id = $1`,
+          [pauseId, covered],
+        ),
+      'tonight',
+      covered,
+    )
+    // Lifted by the venue it is stored under: nothing is written at the covered one.
+    await moves(() => work(probe(pauseId, true)), 'tonight', covered)
+
+    expect(await markOf('tonight', outside)).toBe(beforeOutside)
+  })
+
+  it('stays while a paused connection is probed, the diagnosis and all', async () => {
+    const paused = await work(pauseConnection(newId('in')))
+    const pauseId = paused.pauseId as string
+    await stays(() => work(probe(pauseId, false)))
+    await stays(() => work(probe(pauseId, false)))
+    await work(probe(pauseId, true))
+  })
+
+  it('moves when the provider says something new of the payment account, and only then', async () => {
+    // A venue with nobody sitting: no table is touched for the phones, so the row alone says it.
+    const empty = await provisionNeighbour('Not open yet')
+    await accept(
+      { type: 'payment_account.connect', providerKind: 'sim-pay' } as ServiceCommand,
+      empty,
+    )
+    await work(
+      {
+        type: 'payment_account.started',
+        accountRef: 'acct_mark_1',
+        guestHost: null,
+      } as ServiceCommand,
+      empty,
+    )
+    const reading = (canTakePayments: boolean) =>
+      ({
+        type: 'payment_account.observed',
+        accountRef: 'acct_mark_1',
+        canTakePayments,
+        missing: canTakePayments ? [] : ['bank account'],
+        afterReturn: true,
+        guestHost: null,
+        displayName: null,
+      }) as ServiceCommand
+    await work(reading(false), empty)
+    // A second change first: the first one rewrites `connected_at` at a lower precision, which
+    // would move the mark whatever else it said.
+    await work({ ...reading(false), missing: ['business details'] } as ServiceCommand, empty)
+    // Connected already: the state stands, only what the account can do changes.
+    await moves(() => work(reading(true), empty), 'tonight', empty)
+    await stays(() => work(reading(true), empty), 'tonight', empty)
   })
 
   it('moves when a payment is made and when it moves on, a week old one too', async () => {

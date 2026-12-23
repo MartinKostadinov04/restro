@@ -12,6 +12,7 @@
 import { type DbPool, withTenant } from '@restro/db'
 import { type SQL, sql } from 'drizzle-orm'
 
+import { COVERED_VENUES_KEY } from './pause-scope'
 import { OPEN_SENT_ORDER_STATES, TONIGHT_LOG_LIMIT } from './read'
 
 /** The screens with a mark. 'tonight' is Tonight's four views: actions, sent, Log and night. */
@@ -115,8 +116,9 @@ const paymentHolds: MarkTable = {
 const paymentAccounts: MarkTable = {
   table: 'payment_accounts',
   rows: inVenue,
-  // The connection's health checks and their breaker state: written at every check.
-  without: ['checked_at', 'checks', 'breaker', 'updated_at', 'source', 'actor', ...PROVENANCE_RUN],
+  // The breaker's state is written on the worker's schedule, and no screen reads it. `checks` stays
+  // in: it is written only on a change, and Tonight says from it what paying still needs.
+  without: ['checked_at', 'breaker', 'updated_at', 'source', 'actor', ...PROVENANCE_RUN],
 }
 
 const logEntries: MarkTable = {
@@ -200,12 +202,23 @@ const SCREEN_TABLES: Record<MarkScreen, readonly MarkTable[]> = {
     },
     {
       table: 'pauses',
+      // The rows `pausesOfVenue` takes: the venue's own, and a connection pause stored under
+      // another venue that lists this one as covered.
       rows: ({ venueId, day }) =>
-        sql`t.venue_id = ${venueId}
+        sql`(t.venue_id = ${venueId} or (t.scope = 'connection'
+            and coalesce(t.details -> ${COVERED_VENUES_KEY}::text, '[]'::jsonb) ? ${venueId}::text))
           and (t.lifted_at is null or t.service_date = ${day} or t.updated_at > ${lately})`,
-      // A paused connection is probed every few seconds: the count, the next probe, the breaker's
-      // state (taken out of `details` below) and who wrote the probe.
-      without: ['probe_count', 'next_probe_at', 'updated_at', 'source', 'actor', ...PROVENANCE_RUN],
+      // A paused connection is probed every few seconds: the count, the next probe, `details`
+      // (the breaker's state and the diagnosis; no screen read takes it) and who wrote the probe.
+      without: [
+        'details',
+        'probe_count',
+        'next_probe_at',
+        'updated_at',
+        'source',
+        'actor',
+        ...PROVENANCE_RUN,
+      ],
     },
     payments,
     paymentRefunds,
@@ -325,9 +338,7 @@ function rowsOf(entry: MarkTable, scope: MarkScope): SQL {
   const whole =
     left === ''
       ? sql`to_jsonb(t)`
-      : sql`(to_jsonb(t) - array[${sql.raw(left)}]::text[])${
-          entry.table === 'pauses' ? sql.raw(` #- '{details,breaker}'`) : sql``
-        }`
+      : sql`(to_jsonb(t) - array[${sql.raw(left)}]::text[])`
   const taken = entry.take ?? whole
   // Sorted by the value itself, so the order never depends on how the rows were found. JSON keeps
   // null, "" and a missing value apart.
