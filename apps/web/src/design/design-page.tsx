@@ -728,7 +728,10 @@ export function DesignPage({
   }
 
   const page = (
-    <div className="flex min-h-svh flex-col md:h-svh" data-testid="design-page">
+    <div
+      className="flex min-h-svh flex-col md:h-[calc(100svh-var(--team-bar,0px))] md:min-h-0"
+      data-testid="design-page"
+    >
       <header className="flex min-w-0 flex-wrap items-center gap-3 border-b px-2 py-2 sm:px-4">
         <Button asChild variant="ghost" size="sm">
           <Link

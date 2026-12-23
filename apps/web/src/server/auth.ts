@@ -102,7 +102,7 @@ export function createAuth({ scripts = false }: { scripts?: boolean } = {}) {
       session: {
         create: {
           // A new session starts in the person's first organisation (the one they joined first),
-          // of those they have not left (#1252).
+          // of those they have not left (#1252); a sign-in of Restro's team starts in none (D211).
           before: async (session) => ({
             data: { ...session, activeOrganizationId: await firstOrganizationOf(session.userId) },
           }),

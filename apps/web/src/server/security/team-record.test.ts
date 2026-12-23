@@ -70,6 +70,9 @@ const WRITES_NOTHING = [
   'setAdminLocale',
   'switchOrganization (to the victim)',
   'returnToOrganization (to the victim)',
+  // The entry of a real sign-in, and its line in the Log: team-entry.test.ts.
+  'enterOrganization (to the victim)',
+  'leaveOrganization',
   'checkConnectionAction',
   'syncAllAction',
   'syncNowAction',
@@ -193,8 +196,6 @@ const MADE_ELSEWHERE = [
   'saveVenueSourceAction',
   'saveAutomationAction',
   "createVenueAction (the victim's POS venue)",
-  // apps/web/src/server/organization-actions.test.ts
-  "updateOrganizationAction (the victim's name)",
 ]
 
 /**
@@ -232,6 +233,7 @@ const personOf = (org: SeededOrg): AskedPerson => ({
   tenantId: org.tenantId,
   role: 'owner',
   sessionId: `s-${org.ownerId}`,
+  restroTeam: true,
 })
 
 describe.skipIf(!hasDatabase)('what a person of Restro’s team changes', () => {
@@ -397,6 +399,7 @@ describe.skipIf(!hasDatabase)('what a person of Restro’s team changes', () => 
     it('a venue made by hand, deleted and brought back', async () => {
       asTeam()
       const made = await venues.createVenueAction({
+        organizationId: org.tenantId,
         source: { kind: 'hand' },
         name: 'Made by the team',
         slug: `team-${randomBytes(5).toString('hex')}`,

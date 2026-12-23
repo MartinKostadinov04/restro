@@ -138,7 +138,9 @@ export const LOG_KINDS = {
   'song_settings.changed': 'record',
   // What Restro's team changed at the venue where the change itself stores nobody (D211, #1226;
   // `restro-trace.ts`): the part it touched as the reason (`CHANGED_PARTS`), and the venue made,
-  // deleted or brought back. Written for the team only, never for the venue's own people.
+  // deleted or brought back. Written for the team only, never for the venue's own people. Each time
+  // the team enters the organisation is a line too, in every one of its venues.
+  'restro.entered': 'record',
   'restro.changed': 'record',
   'restro.venue_created': 'record',
   'restro.venue_deleted': 'record',

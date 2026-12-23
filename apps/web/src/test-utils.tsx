@@ -5,12 +5,16 @@ import type { ReactElement, ReactNode } from 'react'
 
 import bg from '../messages/bg.json'
 import en from '../messages/en.json'
+import { DrawnOrganization } from './components/admin/drawn-organization'
 import { SAMPLE_TILL_LABEL } from './fields/samples'
 import { TillLabelProvider } from './fields/till-label'
 import type { AdminLocale } from './i18n/locales'
 import { auditDescriptions } from './test-descriptions'
 
 export const MESSAGES = { bg, en } as const
+
+/** The organisation every component test's screens are drawn in. */
+export const DRAWN_IN = 'tn_drawn'
 
 /**
  * Renders with the real messages of one interface language, English unless told otherwise, and a
@@ -27,7 +31,9 @@ export function renderWithIntl(
   function Wrapper({ children }: { children: ReactNode }) {
     return (
       <NextIntlClientProvider locale={locale} messages={MESSAGES[locale]}>
-        <TillLabelProvider label={tillLabel}>{children}</TillLabelProvider>
+        <DrawnOrganization id={DRAWN_IN}>
+          <TillLabelProvider label={tillLabel}>{children}</TillLabelProvider>
+        </DrawnOrganization>
       </NextIntlClientProvider>
     )
   }

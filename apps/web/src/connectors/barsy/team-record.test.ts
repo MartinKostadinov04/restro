@@ -123,13 +123,20 @@ describe.skipIf(!hasDatabase)('what Restro’s team changes on a barsy organisat
 
   it('the systems, a connection and its settings, a venue made from it and what it reads', async () => {
     const system = [{ venue: otherVenue, line: 'restro.changed:system' }]
-    expect(await added(() => saveSystemsAction({ systems: ['barsy'] }))).toEqual(system)
+    expect(
+      await added(() => saveSystemsAction({ organizationId: tenant, systems: ['barsy'] })),
+    ).toEqual(system)
 
     const host = `${testSlug('team')}.barsyonline.com`
     let integrationId = ''
     expect(
       await added(async () => {
-        const made = await addInstanceAction({ kind: 'barsy', host, ...CREDENTIALS })
+        const made = await addInstanceAction({
+          organizationId: tenant,
+          kind: 'barsy',
+          host,
+          ...CREDENTIALS,
+        })
         if (made.ok) integrationId = made.integrationId ?? ''
         return made
       }),
@@ -153,7 +160,10 @@ describe.skipIf(!hasDatabase)('what Restro’s team changes on a barsy organisat
     await upsertBarsyVenues(getPool(), tenant, integrationId, [{ bid: 5, name: 'Till bar' }])
     let venueId = ''
     const lines = await added(async () => {
-      const made = await createVenueAction({ source: { kind: 'instance', integrationId, bid: 5 } })
+      const made = await createVenueAction({
+        organizationId: tenant,
+        source: { kind: 'instance', integrationId, bid: 5 },
+      })
       if (made.ok) venueId = made.venueId
       return made
     })

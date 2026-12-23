@@ -57,7 +57,7 @@ describe('proxy (the optimistic sign-in gate)', () => {
 
   it('matches the admin pages but not sign-in, the API, assets or the dev preview', () => {
     const matcher = new RegExp(`^${config.matcher[0]}$`)
-    for (const path of ['/', '/venues', '/venues/vn_x', '/no-organization']) {
+    for (const path of ['/', '/venues', '/venues/vn_x', '/no-organization', '/organizations']) {
       expect(matcher.test(path), path).toBe(true)
     }
     for (const path of [

@@ -3,7 +3,7 @@ import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { renderWithIntl } from '@/test-utils'
+import { DRAWN_IN, renderWithIntl } from '@/test-utils'
 
 import { AddInstanceCard } from './add-instance-card'
 
@@ -46,6 +46,7 @@ describe('"Add barsy"', () => {
     await user.click(screen.getByRole('button', { name: 'Save and check' }))
     expect(actions.addInstanceAction).toHaveBeenCalledTimes(1)
     expect(actions.addInstanceAction).toHaveBeenCalledWith({
+      organizationId: DRAWN_IN,
       kind: 'barsy',
       name: 'barsy – Sofia',
       host: 'https://club.barsyonline.com',

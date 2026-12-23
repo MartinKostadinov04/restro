@@ -62,7 +62,7 @@ import { newId } from '../ids'
 import { serviceDate } from '../service-day'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import { LOG_KIND_GROUP } from './log-view'
-import { restroTrace } from './restro-trace'
+import { recordTeamEntry, restroTrace } from './restro-trace'
 
 const { publicKey } = generateKeyPairSync('x25519')
 const FAILS: ChangeTrace = async () => {
@@ -412,6 +412,67 @@ describe.skipIf(!hasDatabase)('what Restro’s team changed (as the restro_app r
       }
     })
 
+    describe('for the team entering the organisation', () => {
+      const enter = async (userId: string, sessionId = 'sess-team') => {
+        const jobId = newId('jb')
+        const { app, tenantId } = world
+        return {
+          entered: await recordTeamEntry(app, { tenantId, userId, sessionId, jobId }),
+          jobId,
+        }
+      }
+      const granted = async (revoked: boolean) => {
+        const userId = await world.addUser('waiter')
+        await owner.query(
+          `insert into restro.operators (user_id, granted_by, revoked_at)
+           values ($1, 'test', case when $2 then now() else null end)`,
+          [userId, revoked],
+        )
+        return userId
+      }
+
+      it('one in every live venue’s Log', async () => {
+        const userId = await granted(false)
+        const { entered, jobId } = await enter(userId)
+        expect(entered).toBe(true)
+        const { rows } = await owner.query<{ id: string }>(
+          'select id from restro.venues where tenant_id = $1 and archived_at is null',
+          [world.tenantId],
+        )
+        const written = await lines(jobId)
+        expect(written.map((line) => line.venue_id).sort()).toEqual(
+          rows.map((row) => row.id).sort(),
+        )
+        expect(written.length).toBeGreaterThan(1)
+        for (const line of written) {
+          expect(line).toMatchObject({
+            kind: 'restro.entered',
+            reason: null,
+            retention: 'record',
+            actor: `operator:${userId}`,
+            via: null,
+          })
+        }
+      })
+
+      it('none, and no entry, without a live grant or on a shared device', async () => {
+        const nobody = await enter(await world.addUser('owner'))
+        const revoked = await enter(await granted(true))
+        const userId = await granted(false)
+        await owner.query(
+          `insert into restro.shared_devices
+             (id, tenant_id, venue_id, name, session_id, source, actor, job_id)
+           values ($1, $2, $3, 'Bar tablet', 'sess-entry-bar', 'restro', 'system', 'test-seed')`,
+          [newId('dv'), world.tenantId, world.venueId],
+        )
+        const shared = await enter(userId, 'sess-entry-bar')
+        for (const refused of [nobody, revoked, shared]) {
+          expect(refused.entered).toBe(false)
+          expect(await lines(refused.jobId)).toEqual([])
+        }
+      })
+    })
+
     it('a venue made, deleted and brought back, in its own Log', async () => {
       const { app, tenantId } = world
       const checks = { openPrepayments: async () => false }
@@ -470,11 +531,12 @@ describe.skipIf(!hasDatabase)('what Restro’s team changed (as the restro_app r
 describe('the team’s kinds in the Log', () => {
   it('are under Settings and staff', () => {
     expect([
+      LOG_KIND_GROUP['restro.entered'],
       LOG_KIND_GROUP['restro.changed'],
       LOG_KIND_GROUP['restro.venue_created'],
       LOG_KIND_GROUP['restro.venue_deleted'],
       LOG_KIND_GROUP['restro.venue_restored'],
-    ]).toEqual(['settings', 'settings', 'settings', 'settings'])
+    ]).toEqual(['settings', 'settings', 'settings', 'settings', 'settings'])
   })
 
   it('have a word for every part a writer names', () => {

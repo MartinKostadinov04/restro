@@ -41,6 +41,7 @@ import * as night from '@/server/tonight/night-actions'
 import * as paymentsRead from '@/server/tonight/payment-actions'
 import * as venues from '@/server/venues-actions'
 
+import { asked } from './attack-session'
 import type { SeededOrg } from './tests/attack-world'
 
 export interface Attack {
@@ -62,6 +63,9 @@ export interface Attack {
   /** The one refusal the action must answer with (`{ ok: false, error }`), where it is known. */
   readonly refusal?: string
 }
+
+/** The organisation the caller's page was drawn in: their own (`server/drawn-organization.ts`). */
+const attackersOwn = () => asked.person?.tenantId ?? ''
 
 const KEYS = (id: string) => [{ id, key: 'a1' }]
 
@@ -325,6 +329,13 @@ export const ATTACKS: readonly Attack[] = [
     how: 'to the victim',
     call: (v) => switching.returnToOrganization(v.tenantId),
   },
+  // Restro's team's own way in and out (D211): nobody else has it.
+  {
+    action: 'enterOrganization',
+    how: 'to the victim',
+    call: (v) => switching.enterOrganization(v.tenantId),
+  },
+  { action: 'leaveOrganization', call: () => switching.leaveOrganization() },
 
   // Guest features and design.
   {
@@ -358,6 +369,7 @@ export const ATTACKS: readonly Attack[] = [
     ownOrganisation: true,
     call: () =>
       design.saveStyleAction({
+        organizationId: attackersOwn(),
         styleId: null,
         name: 'Attack',
         style: 'basic',
@@ -373,13 +385,19 @@ export const ATTACKS: readonly Attack[] = [
   {
     action: 'saveSystemsAction',
     ownOrganisation: true,
-    call: () => integration.saveSystemsAction({ systems: [] }),
+    call: () => integration.saveSystemsAction({ organizationId: attackersOwn(), systems: [] }),
   },
   {
     action: 'addInstanceAction',
     ownOrganisation: true,
     call: () =>
-      integration.addInstanceAction({ kind: 'sim', host: 'attack.test', user: 'u', password: 'p' }),
+      integration.addInstanceAction({
+        organizationId: attackersOwn(),
+        kind: 'sim',
+        host: 'attack.test',
+        user: 'u',
+        password: 'p',
+      }),
   },
   {
     action: 'saveConnectionAction',
@@ -619,7 +637,8 @@ export const ATTACKS: readonly Attack[] = [
     action: 'updateOrganizationAction',
     how: "the victim's name",
     ownOrganisation: true,
-    call: () => organization.updateOrganizationAction({ name: 'attack' }),
+    call: () =>
+      organization.updateOrganizationAction({ organizationId: attackersOwn(), name: 'attack' }),
   },
 
   // Publishing.
@@ -1828,6 +1847,7 @@ export const ATTACKS: readonly Attack[] = [
     ownOrganisation: true,
     call: (v) =>
       venues.createVenueAction({
+        organizationId: attackersOwn(),
         source: { kind: 'instance', integrationId: v.integration, bid: 1 },
       }),
   },

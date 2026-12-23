@@ -44,6 +44,11 @@ import { suggestSlug } from '@/lib/slug'
 import { revalidateVenueScreens } from '@/server/revalidate-venue'
 
 import { getPool } from './db'
+import {
+  DrawnOrganizationId,
+  OTHER_ORGANIZATION,
+  type OtherOrganization,
+} from './drawn-organization'
 import { signInTooOld } from './fresh-sign-in'
 import { enqueueJob } from './jobs'
 import { logError, logInfo } from './log'
@@ -89,6 +94,7 @@ const CreateVenueLanguages = z
 
 const CreateVenueInput = z
   .strictObject({
+    organizationId: DrawnOrganizationId,
     source: CreateVenueSource,
     name: z.string().trim().min(1).max(MAX_VENUE_NAME_LENGTH).optional(),
     slug: z.string().refine(isVenueSlug).optional(),
@@ -198,11 +204,14 @@ async function createFromTillVenue(
  * it. Only owners and admins. A venue made from a POS takes no name, address name or languages:
  * sending them is refused.
  */
-export async function createVenueAction(input: unknown): Promise<CreateVenueResult> {
+export async function createVenueAction(
+  input: unknown,
+): Promise<CreateVenueResult | OtherOrganization> {
   const parsed = CreateVenueInput.safeParse(input)
   if (!parsed.success) return { ok: false, error: 'invalid' }
   try {
     const { organization, user, sessionId } = await requireTenant()
+    if (parsed.data.organizationId !== organization.id) return OTHER_ORGANIZATION
     if (!canManageIntegration(organization.role)) return { ok: false, error: 'not_allowed' }
     if (await onSharedDevice({ tenantId: organization.id, sessionId })) {
       return { ok: false, error: 'not_allowed' }
