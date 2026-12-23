@@ -708,6 +708,35 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
     await nothingCharged(id, 'expired', before)
   })
 
+  // Its end is its gathering's, which needs no account: the check of an unread form is not its.
+  it('raises no alert about a card form that cannot be read (#1294)', async () => {
+    const before = rowsOn(POS_TABLE)
+    const id = await shared()
+    await carded(id, 4_000)
+    engine.failReads()
+    await query(
+      `update restro.payments set session_ends_at = now() - interval '11 minutes' where id = $1`,
+      [id],
+    )
+    await expect(checkPayment(env(), target(id), deps())).rejects.toThrow(PaymentStepRetry)
+    const raised = () =>
+      query('select kind from restro.alerts where subject_id = $1 and kind = $2', [
+        id,
+        'payment_stuck',
+      ])
+    expect(await stored(id)).toMatchObject({ state: 'awaiting_guest' })
+    expect(await raised()).toEqual([])
+
+    // The gathering's end ends it with the provider still unread.
+    await overdue(id)
+    await checkPayment(env(), target(id), deps())
+    expect(await stored(id)).toMatchObject({ state: 'cancelling' })
+    expect(await raised()).toEqual([])
+    engine.clearFaults()
+    await drive(id)
+    await nothingCharged(id, 'expired', before)
+  })
+
   it("lets every hold go on staff's Cancel sharing", async () => {
     const before = rowsOn(POS_TABLE)
     const id = await shared()

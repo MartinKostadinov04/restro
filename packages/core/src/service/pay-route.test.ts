@@ -23,7 +23,7 @@ import { hasDatabase } from '../apply/test-database'
 import { newId } from '../ids'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import { SERVICE_TIMINGS } from '../timings'
-import { PAYING_PAUSED_KIND, PAYMENT_STUCK_KIND } from './alert-rules'
+import { PAYING_PAUSED_KIND, PAYMENT_STUCK_KIND, PAYMENT_STUCK_MS } from './alert-rules'
 import { closedBreaker } from './breaker'
 import { applyService, PaymentStepLinesSchema, type ServiceContext } from './index'
 import {
@@ -900,6 +900,54 @@ describe.skipIf(!hasDatabase)('answering an unconfirmed close (as the restro_app
         details: { changed: false },
       })
     }
+  })
+
+  // The check could not read the card form (#1294): the command judges that alone, by the database's
+  // clock, so a payment that moved on meanwhile is never told of on the check's word.
+  it("tells Restro's team of a card form over for the stuck bound that cannot be read", async () => {
+    const unread = async (id: string) =>
+      (
+        await applyService(
+          world.app,
+          { type: 'payment.stuck', paymentId: id, unreadForm: true },
+          worker(),
+        )
+      ).result
+    const overFor = (id: string, ms: number | null) =>
+      world.owner.query(
+        `update restro.payments
+            set session_ends_at = clock_timestamp() - make_interval(secs => $2::float8 / 1000)
+          where id = $1`,
+        [id, ms],
+      )
+    const nothing = { status: 'accepted', details: { changed: false } }
+
+    const id = await payment('awaiting_guest')
+    expect(await unread(id)).toMatchObject(nothing)
+    await overFor(id, PAYMENT_STUCK_MS - 9_000)
+    expect(await unread(id)).toMatchObject(nothing)
+    await overFor(id, PAYMENT_STUCK_MS)
+    // The recovery's own call leaves the card form to the check.
+    expect(
+      (await applyService(world.app, { type: 'payment.stuck', paymentId: id }, worker())).result,
+    ).toMatchObject(nothing)
+    expect(await unread(id)).toMatchObject({
+      status: 'accepted',
+      details: { changed: true, state: 'awaiting_guest' },
+    })
+    await world.owner.query('update restro.alerts set done_at = now() where subject_id = $1', [id])
+    expect(await unread(id)).toMatchObject(nothing)
+
+    for (const state of ['priced', 'cancelling', 'held']) {
+      const moved = await payment(state)
+      await overFor(moved, PAYMENT_STUCK_MS)
+      expect(await unread(moved), state).toMatchObject(nothing)
+    }
+    // A group payment ends with its gathering, not with one card form.
+    const group = await payment('awaiting_guest')
+    await world.owner.query('update restro.payments set shared_minor = 1450 where id = $1', [group])
+    await overFor(group, PAYMENT_STUCK_MS)
+    expect(await unread(group)).toMatchObject(nothing)
   })
 
   it('pauses paying in the app at the venue and lifts it, with its alert; ordering is not paused', async () => {
