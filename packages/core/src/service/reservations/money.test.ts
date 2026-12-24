@@ -997,6 +997,25 @@ describe.skipIf(!hasDatabase)('the money on a reservation (as the restro_app rol
           expect(await run(record(id))).toMatchObject({ code: 'prepayment_open' })
         })
 
+        // What the sheet says and what a refused link or cash says are one answer (#1290).
+        it('reads a refused capture past its deadline as being checked, until the hold is let go', async () => {
+          const { id, paymentId } = await open({ captured: false })
+          await world.owner.query(
+            `update restro.payments set state = 'cancelling', reason = 'not_taken_access_lost'
+              where id = $1`,
+            [paymentId],
+          )
+          expect(await run(link(id))).toMatchObject({ code: 'prepayment_checking' })
+          expect(await read(id)).toMatchObject({ state: 'checking', life: 'checking' })
+          await asWorker({
+            type: 'prepayment.settle',
+            paymentId,
+            from: 'cancelling',
+            reason: 'not_taken_access_lost',
+          } as ServiceCommand)
+          expect(await read(id)).toMatchObject({ state: 'not_taken' })
+        })
+
         it('offers the link again for a hold let go with the provider’s answer', async () => {
           const { id, paymentId } = await open({ captured: false })
           await world.owner.query(

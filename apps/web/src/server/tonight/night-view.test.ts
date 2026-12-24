@@ -687,6 +687,15 @@ describe('the screen review Log lines (S15, S20)', () => {
     expect(step('release_refused')).toBe('release_refused')
     expect(step(null)).toBeNull()
   })
+
+  // The cause is written only with "capture stopped" recorded, so the words may say "not charged".
+  it('marks the line where a payment ended because the provider refused Restro’s access (#1290)', () => {
+    const step = (kind: LogLine['kind'], cause: string | null) =>
+      logLineView(line({ kind, toState: 'isolated', cause }), input)
+    expect(step('payment.state', 'access_refused')).toMatchObject({ accessRefused: true })
+    expect(step('payment.state', 'expired')).toMatchObject({ accessRefused: false })
+    expect(step('sent_order.state', 'access_refused')).toMatchObject({ accessRefused: false })
+  })
 })
 
 describe('a sent order detail (#1043)', () => {

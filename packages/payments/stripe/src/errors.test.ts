@@ -63,6 +63,18 @@ describe('classify', () => {
     }
   })
 
+  // https://docs.stripe.com/error-low-level.md: "424 External Dependency Failed: The request
+  // couldn't be completed due to a failure in a dependency external to Stripe." It does not say
+  // that nothing happened, so no write reads it as a refusal (#1290).
+  it('reads a 424, a failure outside Stripe, as unknown on every write', () => {
+    for (const step of ['createHold', 'capture', 'release', 'refundLine'] as const) {
+      expect(classify(step, apiError(424))).toMatchObject({ kind: 'unknown' })
+      expect(classify(step, apiError(424, 'payment_intent_unexpected_state'))).toMatchObject({
+        kind: 'unknown',
+      })
+    }
+  })
+
   it('says when Stripe answered a server error it stored for the key (D127 3.15)', () => {
     const replayed = apiError(500, undefined, {
       type: 'StripeAPIError',

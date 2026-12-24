@@ -749,6 +749,14 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
       const row = await drive(id, 3, watched)
       expect(row).toMatchObject({ state: 'capture_failed', captured_minor: null })
       expect(asked.slice(0, 2)).not.toContain('readPayment')
+      // The order stands on the till with its bill open: the alert never says that bill is closed.
+      expect(
+        await query(
+          `select details->'billClosed' as closed from restro.alerts
+            where subject_id = $1 and kind = 'payment_capture_failed'`,
+          [id],
+        ),
+      ).toEqual([{ closed: false }])
       expect(engine.movedMinor(own())).toBe(moved)
     })
   })
@@ -767,13 +775,13 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
      * The order was typed on the till already: the hold is let go, the order stands there unpaid,
      * and staff are told. Never `capture_failed` with the guest's money still held.
      */
-    async function letGoOnTheTill(id: string) {
+    async function letGoOnTheTill(id: string, asked: readonly string[] = []) {
       expect(await stored(id)).toMatchObject({
         state: 'released',
         reason: 'no_receipt',
         captured_minor: null,
       })
-      expect(await captures(id)).toEqual([])
+      expect(await captures(id)).toEqual(asked)
       expect(holdOf(id)).toEqual([expect.objectContaining({ status: 'released' })])
       expect(await sentOrderOf(id)).toMatchObject({ state: 'added' })
       expect(paymentBills()).toEqual([expect.objectContaining({ state: 'open' })])
@@ -846,6 +854,22 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
       expect(await records(id)).toBe(1)
       expect(captured).toEqual([])
       await letGoOnTheTill(id)
+    })
+
+    it('the provider refuses Restro’s access at the capture: stopped, and it ends the same', async () => {
+      const id = await held()
+      engine.fault('capture', { kind: 'refuse', code: 'access_lost' })
+      const { provider: watched, captured } = watchedProvider(provider)
+      await drive(id, 8, watched)
+      expect(await records(id)).toBe(1)
+      expect(captured).toHaveLength(1)
+      await letGoOnTheTill(id, ['capture:attempting', 'capture:refused'])
+      const [log] = await query<{ cause: string | null }>(
+        `select details->>'cause' as cause from restro.log_entries
+          where payment_id = $1 and kind = 'payment.state' and to_state = 'cancelling'`,
+        [id],
+      )
+      expect(log?.cause).toBe('access_refused')
     })
   })
 

@@ -811,6 +811,14 @@ describe.skipIf(!hasDatabase)('the payment jobs', () => {
       ['createHold', 'attempting', null, `${id}:hold`],
       ['createHold', 'refused', 'account_restricted', `${id}:hold`],
     ])
+    // Paying paused and an account refused for good end the same: the Log keeps which one (#1290).
+    expect(
+      await query(
+        `select details->>'code' as code from restro.log_entries
+          where payment_id = $1 and kind = 'payment.state' and to_state = 'released'`,
+        [id],
+      ),
+    ).toEqual([{ code: 'account_restricted' }])
     expect((await lines()).every((line) => !line.beingPaid)).toBe(true)
   })
 

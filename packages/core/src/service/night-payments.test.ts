@@ -400,6 +400,27 @@ describe.skipIf(!hasDatabase)('the payment reads of Tonight (as the restro_app r
     expect(night.night.money).toMatchObject({ paymentsUnconfirmed: 1, unconfirmedMinor: 3800 })
   })
 
+  // A group payment charged in part whose bill is still open (#1290): that money is taken, not held.
+  it('never counts money already charged as held on an unconfirmed payment', async () => {
+    const held = await readNight(world.app, input(user(managerUser)))
+    if (!held.ok) throw new Error(held.code)
+    await addPayment('chargedInPart', {
+      tableIndex: 3,
+      state: 'unconfirmed',
+      reason: 'close_refused',
+      amountMinor: 2500,
+      capturedMinor: 2500,
+    })
+    const read = await readNight(world.app, input(user(managerUser)))
+    if (!read.ok) throw new Error(read.code)
+    expect(read.night.money).toMatchObject({
+      // It is still a payment to answer for; only its money is not a hold.
+      paymentsUnconfirmed: (held.night.money?.paymentsUnconfirmed ?? 0) + 1,
+      unconfirmedMinor: held.night.money?.unconfirmedMinor,
+      capturedMinor: (held.night.money?.capturedMinor ?? 0) + 2500,
+    })
+  })
+
   it('reads one payment for its sheet, with its steps', async () => {
     const read = await readPaymentDetail(world.app, {
       ...input(user(managerUser)),

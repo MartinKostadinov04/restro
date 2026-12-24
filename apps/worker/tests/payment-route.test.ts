@@ -1339,11 +1339,14 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       expect(calls('closeBill')).toBe(1)
       expect(await alertsOf(id)).toEqual([])
     }
-    /** The refusal stands, as one with nothing before it does: nothing charged, the lines back. */
+    /**
+     * The refusal stands: nothing charged, the lines back. The provider refused Restro's access, not
+     * the card, and that is what the payment says.
+     */
     async function endsRefused(id: string, movedBefore: number) {
       expect(await stored(id)).toMatchObject({
         state: 'released',
-        reason: 'capture_refused',
+        reason: 'access_refused',
         captured_minor: null,
         payment_table_id: null,
       })
@@ -3344,6 +3347,95 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       expect(await records(id)).toBe(0)
     })
 
+    // The provider refuses Restro's access, not the card (D214, number 2): another card can't help.
+    describe('a capture refused because the provider refuses Restro’s access', () => {
+      /** What a refused access leaves behind: the refusal, then the record, then the items back. */
+      async function endedByAccess(id: string, code: string) {
+        expect(await stored(id)).toMatchObject({
+          state: 'released',
+          reason: 'access_refused',
+          captured_minor: null,
+          payment_table_id: null,
+          settled: true,
+        })
+        expect(await captureSteps(id)).toEqual(['capture:attempting', `capture:refused:${code}`])
+        expect(await records(id)).toBe(1)
+        const all = await steps(id)
+        const recorded = all.findIndex((step) => step.startsWith('stopCapture:'))
+        expect(recorded).toBeGreaterThan(all.indexOf(`capture:refused:${code}`))
+        expect(recorded).toBeLessThan(all.indexOf('undoIsolate:attempting'))
+        expect(all.slice(-2)).toEqual(['release:attempting', 'release:done'])
+        expect(engine.paymentsOf(own(), id as never)).toEqual([
+          expect.objectContaining({ status: 'released' }),
+        ])
+        expect(rowsOn(POS_TABLE)).toEqual(['2001', '2002'])
+        expect(paymentTablesEmpty()).toBe(true)
+        expect(calls('closeBill')).toBe(0)
+        expect(await alertsOf(id)).toEqual(['payment_check_failed:alerts.answer'])
+        expect(await alertReasons(id)).toEqual(['access_refused'])
+      }
+      const alertReasons = async (id: string) =>
+        (
+          await query<{ reason: string | null }>(
+            `select details->>'reason' as reason from restro.alerts
+              where subject_id = $1 order by kind`,
+            [id],
+          )
+        ).map((row) => row.reason)
+
+      it.each(['access_lost', 'account_restricted'] as const)(
+        '%s: it says so, the capture is stopped before the items go back, and one attempt was made',
+        async (code) => {
+          const id = await held(1)
+          engine.fault('capture', { kind: 'refuse', code })
+          const { overrides, captured } = watching()
+          const { retries } = await drive(id, 40, overrides)
+          await endedByAccess(id, code)
+          expect(captured).toHaveLength(1)
+          expect(retries).toEqual([])
+        },
+      )
+
+      it('the access back and every job run again: never captured', async () => {
+        const id = await held(1)
+        engine.fault('capture', { kind: 'refuse', code: 'access_lost' })
+        const { overrides, captured } = watching()
+        // The items are on their way back when the access returns.
+        await runUntil(id, 'capture:refused', async () => engine.clearFaults())
+        for (let run = 0; run < 3; run += 1) {
+          await drive(id, 40, overrides)
+          await pass(id, 120_000)
+          await untouched(id)
+          await recoverPayments({ pool, log, now: () => clock, queue }, deps())
+        }
+        await endedByAccess(id, 'access_lost')
+        expect(captured).toEqual([])
+        expect(await attempt(id)).toMatchObject({ status: 'refused' })
+      })
+
+      it('the worker dies right after the record: it still ends by the refused access', async () => {
+        const id = await held(1)
+        engine.fault('capture', { kind: 'refuse', code: 'access_lost' })
+        await killAfter(id, 'capture', 'refused')
+        expect(await stop(id)).toMatchObject(stopped)
+        engine.clearFaults()
+        const { overrides, captured } = watching()
+        await drive(id, 40, overrides)
+        await endedByAccess(id, 'access_lost')
+        expect(captured).toEqual([])
+      })
+
+      it('the card itself refused: ends as before, with nothing stopped', async () => {
+        const id = await held(1)
+        engine.fault('capture', { kind: 'refuse', code: 'capture_refused' })
+        await drive(id)
+        expect(await stored(id)).toMatchObject({ state: 'released', reason: 'capture_refused' })
+        expect(await records(id)).toBe(0)
+        expect(await alertsOf(id)).toEqual(['payment_check_failed:alerts.answer'])
+        expect(await alertReasons(id)).toEqual([null])
+      })
+    })
+
     // The bill is closed on the till: this payment is never stopped, it waits.
     it.each([
       ['paused', () => payingIs('connected', true)],
@@ -3439,30 +3531,51 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         },
       )
 
-      // Nobody knows whether the earlier attempt landed: it is never called "not charged".
+      // Nobody knows whether the earlier attempt landed, and nobody can ask any more: it is never
+      // called "not charged", and it is not asked again for ever.
       it.each(bills)(
-        '%s, with an earlier attempt nobody knows the outcome of: asked again, and never ended',
+        '%s, with an earlier attempt nobody knows the outcome of: not known if charged, a person told',
         async (_, bill) => {
           const id = await bill()
           engine.failReads()
           engine.fault('capture', { kind: 'timeout_before' })
           await drive(id, 1)
           expect(await captureSteps(id)).toEqual(['capture:attempting', 'capture:unknown:unknown'])
-          const before = await stored(id)
           const told = await alertsOf(id)
 
           await access.remove(accountRef)
-          const { row, retries } = await drive(id, 4)
-          expect(await captureSteps(id)).toContain('capture:refused:access_lost')
-          expect(retries.length).toBeGreaterThan(0)
+          const { overrides, captured } = watching()
+          const { row, retries } = await drive(id, 4, overrides)
           expect(row).toMatchObject({
-            state: before?.state,
-            reason: before?.reason,
+            state: 'outcome_unknown',
             captured_minor: null,
+            settled: true,
           })
-          expect(await alertsOf(id)).toEqual(told)
+          expect(captured).toEqual([])
+          expect(retries).toEqual([])
+          const added = (await alertsOf(id)).filter((alert) => !told.includes(alert))
+          expect(added).toContain('payment_outcome_unknown:null')
+          expect(added).toContain('payment_capture_failed:money.follow_up')
+          const [owners] = await query<{ outcome: string | null }>(
+            `select details->>'outcome' as outcome from restro.alerts
+              where subject_id = $1 and kind = 'payment_capture_failed'`,
+            [id],
+          )
+          // Never told as "the card was not charged".
+          expect(owners?.outcome).toBe('unknown')
         },
       )
+
+      it('still on Restro’s account, however long the answer takes: not ended', async () => {
+        const id = await receiptPrinted()
+        engine.failReads()
+        engine.fault('capture', { kind: 'timeout_before' })
+        await drive(id, 1)
+        engine.revokeAccess(own())
+        const { row } = await drive(id, 3)
+        expect(row).toMatchObject({ state: 'unconfirmed', reason: 'receipt_printed' })
+        expect(await alertsOf(id)).not.toContain('payment_outcome_unknown:null')
+      })
     })
   })
 
