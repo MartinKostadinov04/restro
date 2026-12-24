@@ -11,6 +11,9 @@ only a team owner or administrator can open it). Paste one block at a time and r
 before the next one. GitHub runs these same blocks on every pull request that touches the staging
 deploy (`scripts/staging-rehearsal.sh`), so change them only together with that check.
 
+The first two lines of every block find Restro's own containers, by the one service no other project
+on the server has (`sim-pos`), so nothing else on the server is touched.
+
 Backups must be on: `BACKUP_STORE` and the `R2_…` settings (`staging-coolify.md` §5).
 
 ## 1. The rehearsal: restore beside the real database
@@ -19,8 +22,10 @@ Nothing here touches the real database, and staging keeps running. Do it once af
 switched on, and again now and then.
 
 ```sh
-database=$(docker ps -q --filter label=com.docker.compose.service=database)
-worker=$(docker ps -q --filter label=com.docker.compose.service=worker)
+restro=$(docker ps --filter label=com.docker.compose.service=sim-pos --format '{{.Label "com.docker.compose.project"}}')
+container() { docker ps -q --filter "label=com.docker.compose.project=$restro" --filter "label=com.docker.compose.service=$1"; }
+database=$(container database)
+worker=$(container worker)
 docker exec "$database" dropdb -U postgres --if-exists --force restro_restore
 docker exec "$database" createdb -U postgres -O restro_owner restro_restore
 docker exec "$worker" node dist/latest-backup.js | docker exec -i "$database" pg_restore -U postgres --role=restro_owner --no-owner --no-privileges --exit-on-error --single-transaction -d restro_restore
@@ -37,7 +42,9 @@ or a line starting `pg_restore: error`. Stop there and tell the lead. The real d
 Afterwards, take the copy away:
 
 ```sh
-docker exec "$(docker ps -q --filter label=com.docker.compose.service=database)" dropdb -U postgres --force restro_restore
+restro=$(docker ps --filter label=com.docker.compose.service=sim-pos --format '{{.Label "com.docker.compose.project"}}')
+container() { docker ps -q --filter "label=com.docker.compose.project=$restro" --filter "label=com.docker.compose.service=$1"; }
+docker exec "$(container database)" dropdb -U postgres --force restro_restore
 ```
 
 ## 2. The real thing: put the restored database in place
@@ -52,8 +59,10 @@ and put it after `latest-backup.js` in the block above, for example
    restored database the real one's name. The damaged one is kept as `restro_damaged`.
 
 ```sh
-database=$(docker ps -q --filter label=com.docker.compose.service=database)
-docker stop $(docker ps -q --filter label=com.docker.compose.service=web) $(docker ps -q --filter label=com.docker.compose.service=worker)
+restro=$(docker ps --filter label=com.docker.compose.service=sim-pos --format '{{.Label "com.docker.compose.project"}}')
+container() { docker ps -q --filter "label=com.docker.compose.project=$restro" --filter "label=com.docker.compose.service=$1"; }
+database=$(container database)
+docker stop $(container web) $(container worker)
 docker exec -i "$database" psql -U postgres -v ON_ERROR_STOP=1 --single-transaction <<'SQL'
 alter database restro rename to restro_damaged;
 alter database restro_restore rename to restro;
@@ -63,8 +72,8 @@ SQL
 3. Coolify → the application → **Deploy**. The deploy runs any newer database updates and sets who
    may read and write what; the worker builds its queue again. **Good:** the database step's log ends
    with `THE DATABASE IS READY.`
-4. Sign in and check. Once everything is right, and not before, remove the damaged one:
-   `docker exec "$(docker ps -q --filter label=com.docker.compose.service=database)" dropdb -U postgres restro_damaged`.
+4. Sign in and check. Once everything is right, and not before, remove the damaged one with the
+   last block of §1, with `restro_damaged` in place of `restro_restore`.
 
 ## 3. When the database's disk itself is lost
 
