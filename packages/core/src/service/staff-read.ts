@@ -91,6 +91,13 @@ export interface StaffSettings {
    * here again (#1252): whoever was removed from their only venue is on no venue's list.
    */
   readonly withoutRole: readonly Omit<StaffView, 'roleId'>[]
+  /** How many live people hold the Owner role of the organisation. */
+  readonly owners: number
+  /**
+   * The people here who also hold a role for the whole organisation: taking them off this venue
+   * leaves their alerts and shared browsers here as they are.
+   */
+  readonly everywhere: ReadonlySet<string>
   /** True when the venue has a Telegram group linked for its alerts. */
   readonly telegramGroup: boolean
   readonly devices: readonly DeviceView[]
@@ -255,6 +262,19 @@ export async function readStaffSettings(
       if (answer === 'yes') withoutRole.push(shown)
     }
 
+    const whole = await tx
+      .select({ id: roleAssignments.staffMemberId, kind: roles.kind })
+      .from(roleAssignments)
+      .innerJoin(roles, eq(roles.id, roleAssignments.roleId))
+      .innerJoin(staffMembers, eq(staffMembers.id, roleAssignments.staffMemberId))
+      .where(
+        and(
+          isNull(roleAssignments.venueId),
+          isNull(roleAssignments.endedAt),
+          isNull(staffMembers.archivedAt),
+        ),
+      )
+
     const sessionId = 'sessionId' in input.actor ? input.actor.sessionId : null
     const devices = await tx
       .select({
@@ -273,6 +293,8 @@ export async function readStaffSettings(
         roles: [...defaults, ...own],
         staff,
         withoutRole,
+        owners: new Set(whole.flatMap((held) => (held.kind === 'owner' ? [held.id] : []))).size,
+        everywhere: new Set(whole.map((held) => held.id)),
         telegramGroup: groups.includes(venue.id),
         devices: devices.map((device) => ({
           id: device.id,

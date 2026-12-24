@@ -148,14 +148,15 @@ export function StaffPeople({ view, runner }: { view: StaffView; runner: Runner 
   function removeHere(person: StaffPersonView) {
     const previous = person.roleRef
     // Undo gives back the role alone: what their own account had here has to be set up again
-    // (#1252). An owner's or admin's account loses nothing, and stays in the Telegram group.
-    const { name, accountKept } = person
+    // (#1252). Somebody with a role for the whole organisation loses nothing of it, and stays in the
+    // Telegram group.
+    const { name, everywhere } = person
     run(() => removeFromVenueAction({ venueId: view.venueId, staffMemberId: person.id }), {
       done:
-        person.accountId === null || accountKept
+        person.accountId === null || everywhere
           ? t('st_saved')
           : t('sf_removed_here', { name, venue: view.venueName }),
-      ...(view.telegramGroup && !accountKept ? { note: t('sf_remove_telegram', { name }) } : {}),
+      ...(view.telegramGroup && !everywhere ? { note: t('sf_remove_telegram', { name }) } : {}),
       undo: () =>
         assignRoleAction({ venueId: view.venueId, staffMemberId: person.id, roleId: previous }),
       words: (error) => deniedWords(error, person.name),
@@ -164,6 +165,12 @@ export function StaffPeople({ view, runner }: { view: StaffView; runner: Runner 
 
   function deniedWords(error: string, name: string): string | undefined {
     return error === 'permission_denied' ? t('sf_e_denied', { name }) : undefined
+  }
+
+  function accountWords(error: string, name: string): string | undefined {
+    return error === 'last_owner'
+      ? t('sf_e_last_owner_account', { name })
+      : deniedWords(error, name)
   }
 
   return (
@@ -290,11 +297,11 @@ export function StaffPeople({ view, runner }: { view: StaffView; runner: Runner 
                                       userId: null,
                                     }),
                                   {
-                                    // Only an account whose access ended: an owner's stays.
                                     done: (answer) =>
                                       answer.ok && answer.details.signIn === 'ended'
                                         ? t('sf_unlinked', { name: person.name })
                                         : t('st_saved'),
+                                    words: (error) => accountWords(error, person.name),
                                   },
                                 )
                               }
@@ -396,7 +403,7 @@ export function StaffPeople({ view, runner }: { view: StaffView; runner: Runner 
                 <DialogDescription>
                   {t(removalWords(ask.person), { name: ask.person.name })}
                 </DialogDescription>
-                {ask.person.telegramGroup && !ask.person.accountKept ? (
+                {ask.person.telegramGroup ? (
                   <p className="text-sm text-muted-foreground">
                     {t('sf_remove_telegram', { name: ask.person.name })}
                   </p>
@@ -417,7 +424,10 @@ export function StaffPeople({ view, runner }: { view: StaffView; runner: Runner 
                         removeForGoodAction({ venueId: view.venueId, staffMemberId: person.id }),
                       {
                         done: t('st_saved'),
-                        words: (error) => deniedWords(error, person.name),
+                        words: (error) =>
+                          error === 'last_owner'
+                            ? t('sf_e_last_owner', { name: person.name })
+                            : deniedWords(error, person.name),
                       },
                     )
                   }}
@@ -435,8 +445,7 @@ export function StaffPeople({ view, runner }: { view: StaffView; runner: Runner 
 
 /** What removing somebody for good ends depends on the account they sign in with (#1252). */
 function removalWords(person: StaffLeavingView) {
-  if (person.accountId === null) return 'sf_remove_all_body'
-  return person.accountKept ? 'sf_remove_all_owner' : 'sf_remove_all_account'
+  return person.accountId === null ? 'sf_remove_all_body' : 'sf_remove_all_account'
 }
 
 function AddPersonDialog({
@@ -653,14 +662,17 @@ function LinkDialog({
                 }),
               {
                 done: t('st_saved'),
-                words: (error) =>
-                  error === 'account_taken'
-                    ? t('sf_e_account', {
-                        other:
-                          view.accounts.find((account) => account.userId === userId)?.linkedTo ??
-                          '',
-                      })
-                    : undefined,
+                words: (error) => {
+                  if (error === 'account_taken') {
+                    return t('sf_e_account', {
+                      other:
+                        view.accounts.find((account) => account.userId === userId)?.linkedTo ?? '',
+                    })
+                  }
+                  return error === 'last_owner'
+                    ? t('sf_e_last_owner_account', { name: person.name })
+                    : undefined
+                },
               },
             )
           }}
