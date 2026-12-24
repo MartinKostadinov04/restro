@@ -8,9 +8,9 @@
 //
 // The reason codes are read as plain text, not as a type: the shell never imports the service layer
 // (dependency-cruiser's `pure-layers-no-io`), so the vocabulary is restated here and an unknown code
-// falls back to "not played · nothing was taken" — the safest thing to say about money nobody took.
-// A card that will never be charged (`not_charged`) is the one exception, at the end of
-// `songMoneyOutcome`: its request may be over though nobody turned it down.
+// falls back on the request itself, and last on "not played · nothing was taken" — the safest thing
+// to say about money nobody took. A card that will never be charged (`not_charged`) gets that last
+// line only where the DJ ended the request: otherwise nobody turned it down.
 // SR-4 (#524) owns the song screen and places these lines; this file owns which line is true.
 
 import type { SongMoneyStrings } from './strings'
