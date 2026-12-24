@@ -6,7 +6,8 @@
 #
 # docker-compose.staging.yml builds them for staging; nothing here names a host or a platform, so
 # production may build and run the same targets anywhere. Health checks belong to whoever runs
-# the images (the Compose file), so there is no HEALTHCHECK here. No migration runs in any image.
+# the images (the Compose file), so there is no HEALTHCHECK here. Only `database-update` runs
+# migrations; web and worker never do.
 #
 # Stages: `base` (Node + pnpm) -> `fetched` (the lockfile's packages) -> `source` (the repository)
 # -> `deps` (every dependency, for building) and `prod-deps` (runtime dependencies only). The
@@ -121,6 +122,20 @@ WORKDIR /app/apps/worker
 USER node
 EXPOSE 8081
 CMD ["node", "dist/index.js"]
+
+# --- Target: the database step of a deploy --------------------------------------------------------
+# Runs once before the web app and the worker start (docker-compose.staging.yml, D216): the
+# migrations and the roles' rights. It is the worker's image, which has the package, its migrations
+# and the PostgreSQL client programs, with another command.
+FROM worker AS database-update
+WORKDIR /app/packages/db
+CMD ["node", "scripts/update-database.ts"]
+
+# --- Target: staging's database ------------------------------------------------------------------
+# The official image, CI's version, with who may log in and what a new volume starts with.
+FROM postgres:17.10 AS database
+COPY docker/database/pg_hba.conf /etc/restro/pg_hba.conf
+COPY --chmod=755 docker/database/init.sh /docker-entrypoint-initdb.d/restro.sh
 
 # --- Target: the web app -----------------------------------------------------------------------
 FROM runtime AS web

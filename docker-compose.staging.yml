@@ -2,11 +2,15 @@
 # Dockerfile (one target each). Staging only; the root docker-compose.yml is the optional local
 # Postgres and has nothing to do with this file.
 #
-# - The database is the hosted staging database, reached through DATABASE_URL; there is no
-#   database service here. Migrations are NOT run by this file or by any image: the "DB migrate
-#   (staging)" GitHub workflow (.github/workflows/db-migrate-staging.yml) stays the only way.
+# - The database is our own Postgres, the `database` service (D216). Only `web`, `worker` and
+#   `database-update` reach it, over the `database` network, as `restro-db`.
+# - `database-update` runs once in every deploy, before `web` and `worker`: the migrations, then
+#   the roles' rights. They start only after it succeeds.
 # - No service publishes a port. The platform's proxy reaches `web` by its domain (container port
-#   3000); `worker` and `sim-pos` are on this deployment's private network only, by service name.
+#   3000); every other service is reached by the services beside it only.
+# - The platform may hand every service the whole list of settings. So a service that must not hold
+#   a database setting says so here, with a value that is no secret: `not-for-this-service`
+#   (scripts/staging-compose.test.ts keeps it that way).
 # - `web` and `worker` share one named volume at /data: the worker writes photos and published
 #   menus there and the web app serves them (/cdn), so a published menu survives a redeploy.
 # - Fixed, non-secret values are written below. Every secret or per-deployment value is a
@@ -50,9 +54,17 @@ services:
       # the one the platform's proxy adds; headers a visitor can send (CF-Connecting-IP, X-Real-IP)
       # are ignored by the wrong-code limiter.
       CLIENT_ADDRESS_FROM: proxy
+      # The database, as restro_app.
+      DATABASE_URL: postgres://restro_app:${DATABASE_APP_PASSWORD:?}@restro-db:5432/restro
+      DATABASE_SUPERUSER_PASSWORD: not-for-this-service
+      DATABASE_OWNER_PASSWORD: not-for-this-service
+      DATABASE_PURGE_PASSWORD: not-for-this-service
+      DATABASE_BACKUP_PASSWORD: not-for-this-service
+      DATABASE_URL_OWNER: not-for-this-service
+      DATABASE_URL_PURGE: not-for-this-service
+      DATABASE_URL_BACKUP: not-for-this-service
+      DATABASE_COPY_FROM: not-for-this-service
       # Required on staging.
-      DATABASE_URL: ${DATABASE_URL:?}
-      SUPABASE_CA_CERT: ${SUPABASE_CA_CERT:?}
       BETTER_AUTH_URL: ${BETTER_AUTH_URL:?}
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?}
       SEAL_PUBLIC_KEY: ${SEAL_PUBLIC_KEY:?}
@@ -83,7 +95,14 @@ services:
       MUSIC_SEARCH_API_KEY: ${MUSIC_SEARCH_API_KEY:-}
     volumes:
       - restro-data:/data
+    networks:
+      - default
+      - database
     depends_on:
+      database:
+        condition: service_healthy
+      database-update:
+        condition: service_completed_successfully
       worker:
         condition: service_started
     healthcheck:
@@ -121,10 +140,14 @@ services:
       WORKER_PRIVATE_HOSTS: worker
       SIM_POS_ALLOWED_HOSTS: sim-pos
       LOG_LEVEL: info
+      # The database, as restro_app, and for the purge job alone as restro_purge.
+      DATABASE_URL: postgres://restro_app:${DATABASE_APP_PASSWORD:?}@restro-db:5432/restro
+      DATABASE_URL_PURGE: postgres://restro_purge:${DATABASE_PURGE_PASSWORD:?}@restro-db:5432/restro
+      DATABASE_SUPERUSER_PASSWORD: not-for-this-service
+      DATABASE_OWNER_PASSWORD: not-for-this-service
+      DATABASE_URL_OWNER: not-for-this-service
+      DATABASE_COPY_FROM: not-for-this-service
       # Required on staging.
-      DATABASE_URL: ${DATABASE_URL:?}
-      DATABASE_URL_PURGE: ${DATABASE_URL_PURGE:?}
-      SUPABASE_CA_CERT: ${SUPABASE_CA_CERT:?}
       SEAL_PUBLIC_KEY: ${SEAL_PUBLIC_KEY:?}
       SEAL_PRIVATE_KEY: ${SEAL_PRIVATE_KEY:?}
       REVEAL_SERVICE_TOKEN: ${REVEAL_SERVICE_TOKEN:?}
@@ -151,11 +174,10 @@ services:
       # purpose, for the same reason: Martin pastes it into Coolify after this merges. Blank means
       # the nightly `song-refresh` job is not registered and the worker says so once at start-up.
       MUSIC_SEARCH_API_KEY: ${MUSIC_SEARCH_API_KEY:-}
-      # The database backup (#339, D143). Blank DATABASE_URL_BACKUP means no backup job. The URL is
-      # the backup role's, ending in the same sslmode/sslrootcert suffix as DATABASE_URL; the
-      # others name the dumps' own R2 bucket and key (BACKUP_STORE is `r2`; the endpoint may stay
-      # blank for the EU default).
-      DATABASE_URL_BACKUP: ${DATABASE_URL_BACKUP:-}
+      # The database backup (#339, D143), as restro_backup. Blank BACKUP_STORE means no backup job
+      # (docker/start.sh takes the address away then); `r2` turns it on, and the others name the
+      # dumps' own R2 bucket and key (the endpoint may stay blank for the EU default).
+      DATABASE_URL_BACKUP: postgres://restro_backup:${DATABASE_BACKUP_PASSWORD:?}@restro-db:5432/restro
       BACKUP_STORE: ${BACKUP_STORE:-}
       R2_ACCOUNT_ID: ${R2_ACCOUNT_ID:-}
       R2_BACKUP_BUCKET: ${R2_BACKUP_BUCKET:-}
@@ -172,6 +194,14 @@ services:
       - restro-data:/data
       # Uploaded test catalogues (D190): the worker reads the simulator's scenario by name.
       - sim-scenarios:/sim-scenarios
+    networks:
+      - default
+      - database
+    depends_on:
+      database:
+        condition: service_healthy
+      database-update:
+        condition: service_completed_successfully
     healthcheck:
       test:
         - CMD
@@ -203,6 +233,17 @@ services:
       # simulator writes one record there (`active.json`: the name of the uploaded scenario loaded
       # last, so a restart serves it again), so it is mounted read-write here too.
       SIM_POS_SCENARIO_DIR: /sim-scenarios
+      # The simulator has no database: it is not on the `database` network and holds no login.
+      DATABASE_SUPERUSER_PASSWORD: not-for-this-service
+      DATABASE_OWNER_PASSWORD: not-for-this-service
+      DATABASE_APP_PASSWORD: not-for-this-service
+      DATABASE_PURGE_PASSWORD: not-for-this-service
+      DATABASE_BACKUP_PASSWORD: not-for-this-service
+      DATABASE_URL: not-for-this-service
+      DATABASE_URL_OWNER: not-for-this-service
+      DATABASE_URL_PURGE: not-for-this-service
+      DATABASE_URL_BACKUP: not-for-this-service
+      DATABASE_COPY_FROM: not-for-this-service
     volumes:
       - sim-scenarios:/sim-scenarios
     healthcheck:
@@ -216,6 +257,94 @@ services:
       retries: 3
       start_period: 30s
 
+  # Staging's own Postgres (D216).
+  database:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: database
+    restart: unless-stopped
+    # Queries that use several processes share memory here; Docker's own default is 64 MB.
+    shm_size: 256mb
+    stop_grace_period: 60s
+    environment:
+      POSTGRES_USER: postgres
+      # The superuser. It can log in inside this container only (docker/database/pg_hba.conf).
+      POSTGRES_PASSWORD: ${DATABASE_SUPERUSER_PASSWORD:?}
+      # The migration owner, made by docker/database/init.sh when the volume is empty. Changing
+      # this value later does not change the password; docs/runbooks/staging-coolify.md says how.
+      DATABASE_OWNER_PASSWORD: ${DATABASE_OWNER_PASSWORD:?}
+      # Sorting by code point, as everywhere else in Restro (docker-compose.yml), and Unicode upper
+      # and lower case, so that a search for a Cyrillic name finds it whatever its capitals.
+      POSTGRES_INITDB_ARGS: --encoding=UTF8 --locale=C --locale-provider=builtin --builtin-locale=C.UTF-8
+      DATABASE_COPY_FROM: not-for-this-service
+    command:
+      - postgres
+      - -c
+      - hba_file=/etc/restro/pg_hba.conf
+      # Its address on the `database` network, and no other: a network the platform adds to every
+      # service does not reach it.
+      - -c
+      - listen_addresses=restro-db
+      # An error in the log without the row it was about.
+      - -c
+      - log_error_verbosity=terse
+    volumes:
+      - restro-database:/var/lib/postgresql/data
+    networks:
+      database:
+        aliases:
+          - restro-db
+    healthcheck:
+      # Through the network address, so it is not healthy while the volume is being filled.
+      test: [CMD, pg_isready, -h, restro-db, -U, restro_owner, -d, restro]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+
+  # The first step of every deploy: packages/db/scripts/update-database.ts, once, then it ends.
+  database-update:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: database-update
+    # It runs one time and stops; a finished one counts as neither running nor unhealthy.
+    restart: 'no'
+    init: true
+    environment:
+      DATABASE_URL_OWNER: postgres://restro_owner:${DATABASE_OWNER_PASSWORD:?}@restro-db:5432/restro
+      # The database is not on this machine as far as the container can tell; this step is the
+      # deploy that packages/db/scripts/lib/target.ts asks for.
+      RESTRO_DB_ALLOW_REMOTE: '1'
+      # The passwords the three roles get. Letters and digits only: `openssl rand -hex 32`.
+      DATABASE_APP_PASSWORD: ${DATABASE_APP_PASSWORD:?}
+      DATABASE_PURGE_PASSWORD: ${DATABASE_PURGE_PASSWORD:?}
+      DATABASE_BACKUP_PASSWORD: ${DATABASE_BACKUP_PASSWORD:?}
+      # `1` for one deploy changes that role's password to the value above.
+      DATABASE_APP_PASSWORD_ROTATE: ${DATABASE_APP_PASSWORD_ROTATE:-}
+      DATABASE_PURGE_PASSWORD_ROTATE: ${DATABASE_PURGE_PASSWORD_ROTATE:-}
+      DATABASE_BACKUP_PASSWORD_ROTATE: ${DATABASE_BACKUP_PASSWORD_ROTATE:-}
+      # The one-time copy (docs/runbooks/staging-database-move.md): the old database, and the
+      # certificate that proves it is the right one. Both are taken away after the copy.
+      DATABASE_COPY_FROM: ${DATABASE_COPY_FROM:-}
+      SUPABASE_CA_CERT: ${SUPABASE_CA_CERT:-}
+      # `1` allows an empty database to be filled with tables and no data. Otherwise it is refused.
+      DATABASE_START_EMPTY: ${DATABASE_START_EMPTY:-}
+      DATABASE_SUPERUSER_PASSWORD: not-for-this-service
+    networks:
+      - default
+      - database
+    depends_on:
+      database:
+        condition: service_healthy
+
+networks:
+  # Its own network, with no way out and no name another deployment could join it by.
+  database:
+    internal: true
+
 volumes:
   restro-data:
+  restro-database:
   sim-scenarios:

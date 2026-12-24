@@ -47,7 +47,7 @@ Status: **firm** (agreed), **applied** (done or in force), **pending** (stated o
 | [D40](decisions/D40.md) | Build the doc's document model plus a generic shell/face contract | firm |
 | [D41](decisions/D41.md) | barsy freshness by polling | firm; refined by D110 and D125 (POS webhooks only) |
 | [D42](decisions/D42.md) | Allergens are a plain EU-14 enum_set attribute | firm |
-| [D43](decisions/D43.md) | Supabase Postgres only, free plan, restro-staging and restro-prod, Data API off | refined by D54 and D215; staging refined by D172 |
+| [D43](decisions/D43.md) | Supabase Postgres only, free plan, restro-staging and restro-prod, Data API off | refined by D54 and D215; staging refined by D172 and D216 |
 | [D44](decisions/D44.md) | E:\Restro is the repo | firm |
 | [D45](decisions/D45.md) | Service day ends 07:00 local, per venue | firm |
 | [D46](decisions/D46.md) | Sold out: barsy's for-sale flag is the source | firm |
@@ -58,7 +58,7 @@ Status: **firm** (agreed), **applied** (done or in force), **pending** (stated o
 | [D51](decisions/D51.md) | Platform code and patterns may be reused, ported to TypeScript | firm |
 | [D52](decisions/D52.md) | pnpm 10.34.6 and Node 24.21.0 pinned per repo via use-node-version | applied |
 | [D53](decisions/D53.md) | Local Postgres without Docker | applied |
-| [D54](decisions/D54.md) | restro-staging is in West EU | applied |
+| [D54](decisions/D54.md) | restro-staging is in West EU | applied; refined by D216 |
 | [D55](decisions/D55.md) | Stage 2 plan approved | firm |
 | [D56](decisions/D56.md) | Read public catalogue data only | firm; refined by D88 (a venue's menus are barsy's designated roots) |
 | [D57](decisions/D57.md) | Menu photos in private R2 bucket restro-assets-staging | applied |
@@ -176,7 +176,7 @@ Status: **firm** (agreed), **applied** (done or in force), **pending** (stated o
 | [D169](decisions/D169.md) | Paid greetings come in two kinds, are approved or refused with no revision loop, and settle on their song's marker | firm |
 | [D170](decisions/D170.md) | A song request carries no table, and the way in is the venue's own menu | firm; refines D100; closes D99's and D100's deferral of the entry point (T81) |
 | [D171](decisions/D171.md) | The venue's settings for song requests, and the defaults an owner never has to think about | firm; supersedes D99's venue settings; refined by D209 (a same-song pause of 0 still waits one minute) |
-| [D172](decisions/D172.md) | Staging runs on Coolify on Martin's own server; production's host stays open | firm; refines D43 and D103 for staging only; refined by D179 |
+| [D172](decisions/D172.md) | Staging runs on Coolify on Martin's own server; production's host stays open | firm; refines D43 and D103 for staging only; refined by D179; refined by D216 |
 | [D173](decisions/D173.md) | A cache of an outside system's own objects is written by one narrow writer beside the two write paths | firm; refines rule 1 and D122 §9 by naming the third kind of data; replaces the lead's provisional ruling of 11-25 on #520 |
 | [D174](decisions/D174.md) | A song row is kept only while something refers to it and refreshed by its id before its thirty days are up | firm; settles #522's retention and source, replacing "keeps songs permanently"; the imported catalogue becomes #567 |
 | [D175](decisions/D175.md) | A prepayment's receipt is due when the money is taken: the POS issues it, emailed where it can, and the till to-do is the fallback | firm (Martin 11-28); refines D136; refined by D181 (the one advance discount at an in-app close) |
@@ -222,4 +222,5 @@ Status: **firm** (agreed), **applied** (done or in force), **pending** (stated o
 | [D212](decisions/D212.md) | Fine permissions for the whole product, in roles that belong to the organisation | firm (Martin 12-23, "do it now"); replaces the roles part of D122 §7: one person may have several roles, every permission is visible in groups with search, and the check sits inside the write; refines D141 and D153; needs D211; the passkey on phones and the order of the build are the lead's calls |
 | [D213](decisions/D213.md) | How a payment ends when a club removes Restro at Stripe | firm (Martin 12-23, "stopped by restro not by the people inside"); refines D127 and D181: it closes by itself with a trace in the Log, and by hand only where Stripe's message never came, by Restro's team; the two endings, when the bill's items go free and the account rule are the payments area's calls; refined by D214 (a booking's prepayment with no answer ends at once too) |
 | [D214](decisions/D214.md) | What happens to a payment when the provider can't be reached, or nobody knows how it ended | firm (Martin 12-24, "Yes, start"); refines D213 and D202: a booking's prepayment nobody knows the outcome of is never asked for again, and nine more choices, most not built yet; number 10 of the spec is not approved |
-| [D215](decisions/D215.md) | Prefer free tools until the first production | firm as a preference, not a rule (Martin 12-24, "not strict rule but a preference if only situation allows it"); refines D43 and D103: the free option first, a paid one where the situation does not allow it; Supabase stays on the free plan for now, and Pro before money flows is unchanged |
+| [D215](decisions/D215.md) | Prefer free tools until the first production | firm as a preference, not a rule (Martin 12-24, "not strict rule but a preference if only situation allows it"); refines D43 and D103: the free option first, a paid one where the situation does not allow it; Supabase stays on the free plan for now, and Pro before money flows is unchanged; refined by D216 (staging leaves Supabase) |
+| [D216](decisions/D216.md) | Staging's database is our own Postgres, on staging's server | firm (Martin 12-24, "yes and copy the data"); refines D43, D54, D172 and D215 for staging only: a private database service, its updates run in every deploy, the data copied once; production is not part of it |
