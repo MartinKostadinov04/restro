@@ -67,6 +67,7 @@ describe.skipIf(!hasDatabase)('the events of a night (as the restro_app role)', 
   beforeAll(async () => {
     world = await openServiceWorld('guest-events-service')
     tableId = world.tables[0] as string
+    await world.addItem(item)
     await world.owner.query(
       `update restro.venues set settings = jsonb_set(settings, '{ordering}', $2::jsonb) where id = $1`,
       [world.venueId, JSON.stringify({ ...DEFAULT_ORDERING_SETTINGS, locationCheck: false })],
@@ -202,6 +203,7 @@ describe.skipIf(!hasDatabase)('the events of a night (as the restro_app role)', 
 
   it('records a dish per dish an edit moved, naming each one', async () => {
     const other = newId('nd')
+    await world.addItem(other)
     await act({ type: 'order.add', itemId: item, optionIds: [], qty: 1, note: '' })
     const second = await act({ type: 'order.add', itemId: other, optionIds: [], qty: 1, note: '' })
     await act({ type: 'order.remove', lineId: second.result.subjectId as string })
