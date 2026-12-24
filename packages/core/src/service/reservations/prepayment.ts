@@ -19,8 +19,9 @@
 //   booking confirmed with the card held records that it is to be taken (`markCaptureDue`, a Log
 //   entry), and nothing after it, a cancel or a delete included, lets it go by itself. A booking
 //   cancelled before that is let go.
-// - A reading that says the money was taken is always recorded (`recordCaptured`), whoever took it:
-//   a capture of ours whose answer was lost, or the venue in its provider's dashboard.
+// - A reading that says the money was taken is recorded while the prepayment has not ended
+//   (`recordCaptured`), whoever took it: a capture of ours whose answer was lost, or the venue in its
+//   provider's dashboard. One that comes after the ending changes nothing here (D214, Known limit).
 // - A capture the provider refuses while the hold still stands lets the hold go, and the prepayment
 //   ends `capture_failed`, "not taken" (`NOT_TAKEN`).
 //
@@ -837,7 +838,9 @@ async function letGo(
 /**
  * The money was taken, as the provider reads it, whoever took it: our capture, its answer lost or
  * not, or the venue in its provider's dashboard. Recorded wherever our hold may still have stood,
- * whatever the booking became since: the reservation reads taken and the guest is told.
+ * whatever the booking became since: the reservation reads taken and the guest is told. A prepayment
+ * that has ended stays as it ended: an answer to our capture that comes later is kept only in the
+ * payment's steps (D214, Known limit).
  */
 async function recordCaptured(
   stx: ServiceTx,
@@ -1131,11 +1134,12 @@ export async function prepaymentSettle(
  * `prepayment.account_gone` (D213): the venue removed Restro from the account this prepayment was
  * asked at, so nothing can be asked there any more. It ends `not_charged`, or at once
  * `outcome_unknown` where a capture has no definite answer: nobody can say whether it was taken, and
- * no answer can come any more (D214). That one the booking never reads let go, Restro's team is told
- * once, and what a person found is recorded with "Record money…". Until the removal is recorded an
- * unanswered capture stays open (`capture_unanswered`), up to the 7-day rule
- * (`closePrepaymentUnresolved`). The guest gets no email: nobody can see that the card was let go. A
- * capture the provider had refused still tells the venue.
+ * Restro can ask nothing more there (D214). An answer already on its way changes nothing after this
+ * ending (`recordCaptured`). The booking never reads let go, Restro's team is told once, and what a
+ * person found is recorded with "Record money…". Until the removal is recorded an unanswered capture
+ * stays open (`capture_unanswered`), up to the 7-day rule (`closePrepaymentUnresolved`). The guest
+ * gets no email: nobody can see that the card was let go. A capture the provider had refused still
+ * tells the venue.
  */
 export const PrepaymentAccountGoneSchema = z.strictObject({
   type: z.literal('prepayment.account_gone'),
@@ -1340,15 +1344,16 @@ export const PrepaymentCloseUnresolvedSchema = z.strictObject({
 })
 
 /**
- * "Close as unresolved" (#661): an owner ends a prepayment that never settled, 7 days past its
- * capture deadline, in Restro only. Nothing is sent to the provider: the owner checks the payment
- * in the provider's dashboard (the sheet and its confirmation say so). The prepayment settles
+ * "Close as unresolved" (#661): a person with the permission to connect payments
+ * (`settings.connect_payments`) ends a prepayment that never settled, 7 days past its capture
+ * deadline, in Restro only. Nothing is sent to the provider: that person checks the payment in the
+ * provider's dashboard (the sheet and its confirmation say so). The prepayment settles
  * `unconfirmed`, reason `closed_unresolved`, so it no longer holds the venue's archive or delete
  * (`hasOpenPrepayment`) nor the provider's disconnect (`payment_in_flight`), and the recovery
  * leaves it alone. Nobody knows whether it was taken, so the booking never reads let go: its
  * `prepay_state` stays as it was, the guest gets no email, and the money is asked for again neither
  * by link nor in cash (`prepaymentLife` reads `unknown`, D214).
- * Logged under the owner's name. Before the 7 days it refuses `prepayment_not_overdue`; once
+ * Logged under that person's name. Before the 7 days it refuses `prepayment_not_overdue`; once
  * settled, `prepayment_settled`, or how Restro lost access to it (`lostAccessRefusal`); where the
  * booking points to another payment once both are locked, `prepayment_busy`.
  */
