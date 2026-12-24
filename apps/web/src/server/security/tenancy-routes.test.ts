@@ -37,8 +37,6 @@ vi.mock('next-intl/server', async () => (await import('./attack-session')).intlM
 vi.mock('@/server/jobs', async () => (await import('./attack-session')).jobsModule)
 vi.mock('@/server/log', async () => (await import('./attack-session')).logModule)
 
-const DAY = new Date().toISOString().slice(0, 10)
-
 describe.skipIf(!hasDatabase)('the route handlers, attacked (as restro_app)', () => {
   let owner: pg.Pool
   let app: DbPool
@@ -80,9 +78,15 @@ describe.skipIf(!hasDatabase)('the route handlers, attacked (as restro_app)', ()
     await owner?.end()
   }, 120_000)
 
+  /** The night both organisations' rows are dated, so that every read asks about a night with rows. */
+  const night = () => victim.venues[0].night
+
   const exportUrl = (id: string, kind: string) =>
-    new Request(`http://localhost/api/venues/${id}/export?kind=${kind}&from=${DAY}&to=${DAY}`)
-  const nightUrl = (id: string) => new Request(`http://localhost/api/venues/${id}/night?day=${DAY}`)
+    new Request(
+      `http://localhost/api/venues/${id}/export?kind=${kind}&from=${night()}&to=${night()}`,
+    )
+  const nightUrl = (id: string) =>
+    new Request(`http://localhost/api/venues/${id}/night?day=${night()}`)
   const qrUrl = (id: string) => new Request(`http://localhost/api/tables/${id}/qr?format=svg`)
 
   describe('another organisation', () => {
@@ -368,7 +372,7 @@ describe.skipIf(!hasDatabase)('the route handlers, attacked (as restro_app)', ()
       const url = `http://localhost/api/venues/${id}/changes?${query}`
       return screenChanges(new Request(url), venueParams(id))
     }
-    const queries = ['of=tonight', `of=reservations&day=${DAY}`, 'of=alerts']
+    const queries = () => ['of=tonight', `of=reservations&day=${night()}`, 'of=alerts']
 
     const setModules = (ordering: boolean) =>
       owner.query(
@@ -386,7 +390,7 @@ describe.skipIf(!hasDatabase)('the route handlers, attacked (as restro_app)', ()
     it('answers the owner a mark and nothing else, never cached, the same while nothing moves', async () => {
       asOwnerOf(victim)
       const id = victim.venues[0].id
-      for (const query of queries) {
+      for (const query of queries()) {
         const answer = await ask(id, query)
         expect(answer.status, query).toBe(200)
         expect(answer.headers.get('cache-control')).toBe('private, no-store')
@@ -418,7 +422,7 @@ describe.skipIf(!hasDatabase)('the route handlers, attacked (as restro_app)', ()
 
     it("answers 404 for another organisation's venue", async () => {
       asOwnerOf(attacker)
-      for (const query of queries) {
+      for (const query of queries()) {
         const answer = await ask(victim.venues[0].id, query)
         expect(answer.status, query).toBe(404)
         expect(answer.headers.get('cache-control')).toBe('private, no-store')
@@ -438,7 +442,7 @@ describe.skipIf(!hasDatabase)('the route handlers, attacked (as restro_app)', ()
 
     it('answers 401 when nobody is signed in', async () => {
       asked.person = null
-      for (const query of queries) {
+      for (const query of queries()) {
         const answer = await ask(victim.venues[0].id, query)
         expect(answer.status, query).toBe(401)
         expect(answer.headers.get('cache-control')).toBe('private, no-store')
@@ -447,7 +451,7 @@ describe.skipIf(!hasDatabase)('the route handlers, attacked (as restro_app)', ()
 
     it('answers 404 to a member with no role at the venue, and for a screen switched off', async () => {
       asMemberOf(victim)
-      for (const query of queries) {
+      for (const query of queries()) {
         expect((await ask(victim.venues[0].id, query)).status, query).toBe(404)
       }
       asOwnerOf(victim)
@@ -464,10 +468,10 @@ describe.skipIf(!hasDatabase)('the route handlers, attacked (as restro_app)', ()
 
   // Access is read at every ask: nothing remembers that this person opened the screen a moment ago.
   describe("a screen's mark, with access lost between two asks (#1203)", () => {
-    const screens = ['of=tonight', `of=reservations&day=${DAY}`]
+    const screens = () => ['of=tonight', `of=reservations&day=${night()}`]
     const hired: { userId: string; staffMemberId: string; roleId: string }[] = []
 
-    const statuses = async (queries: readonly string[] = screens) => {
+    const statuses = async (queries: readonly string[] = screens()) => {
       const id = victim.venues[0].id
       const answers: number[] = []
       for (const query of queries) {
