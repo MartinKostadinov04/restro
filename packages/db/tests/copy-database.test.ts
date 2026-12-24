@@ -1,6 +1,6 @@
 // The one-time copy of the old database into the new one (D216, ../scripts/copy-database.ts), on
 // scratch databases of its own: what it must bring, and every way it must stop. The whole journey
-// with the staging containers is rehearsed in CI (.github/workflows/ci.yml, "staging-database").
+// with the staging containers is rehearsed in CI (.github/workflows/images.yml, "staging-database").
 // Needs pg_dump and pg_restore 17: on the PATH, or PG_DUMP_PATH with pg_restore beside it.
 import { randomUUID } from 'node:crypto'
 import { dirname, extname, join } from 'node:path'
