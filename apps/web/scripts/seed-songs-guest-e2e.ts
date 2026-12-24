@@ -1,8 +1,9 @@
 // The fixture of the guest's song flow end-to-end test (#524; apps/web/e2e/songs-guest.spec.ts):
 // an organisation "Songs Guest Club" of its own with Demo Bar published in the Editorial Style (the
 // guest page needs a published menu: its address, its language and the card form's look), song
-// requests switched on, on a clock no run can reach the end of (lib/song-club-clock.ts). The song tables themselves are set by `scripts/e2e/songs-guest.ts`, which
-// is where raw SQL on them belongs (the write-target guard skips `e2e/` folders).
+// requests switched on, on a clock no run can reach the end of (lib/song-club-clock.ts). The song
+// tables themselves are set by `scripts/e2e/songs-guest.ts`, which is where raw SQL on them
+// belongs (the write-target guard skips `e2e/` folders).
 //
 //   seed <sim host>   the venue and its published menu. Prints `seed_songs_guest_e2e_done` with the
 //                     guest song page's path, the menu's path, the table's code and the venue's id.

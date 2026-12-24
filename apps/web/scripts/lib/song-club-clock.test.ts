@@ -13,7 +13,11 @@ import { SONG_CLUB_SERVICE_HOURS, songClubDayEndsAt } from './song-club-clock'
 const SOFIA = 'Europe/Sofia'
 const MINUTE = 60_000
 const MINUTES_IN_A_DAY = 24 * 60
-/** Longer than either spec takes with its retries' own seeding left out of it. */
+/**
+ * How long after a seeding the tests that use it may still be running. Set far above what CI needs
+ * (the longest shard ran all its browser tests in under 16 minutes, run 51498211102). The clock
+ * gives 180 minutes.
+ */
 const RUN_MINUTES = 120
 /** The song settings' default, and neither fixture writes another. */
 const AUTO_STOP_MINUTES = 30
