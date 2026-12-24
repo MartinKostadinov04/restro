@@ -84,14 +84,14 @@ import { readerAtVenues } from './lib/seed-venue-role'
 
 const BID = 77
 const PLACES = [
-  { placeId: '9001', placeNum: '1', salonName: 'Главна зала', isPublic: true },
-  { placeId: '9002', placeNum: '2', salonName: 'Главна зала', isPublic: true },
-  { placeId: '9003', placeNum: '3', salonName: 'Главна зала', isPublic: true },
-  { placeId: '9004', placeNum: '4', salonName: 'Главна зала', isPublic: false },
-  { placeId: '9005', placeNum: '5', salonName: 'Тераса', isPublic: true },
-  { placeId: '9006', placeNum: '6', salonName: 'Тераса', isPublic: true },
-  { placeId: '9007', placeNum: 'VIP 1', salonName: 'VIP зона', isPublic: true },
-  { placeId: '9008', placeNum: 'Бар', salonName: null, isPublic: true },
+  { placeId: '90000001', placeNum: '1', salonName: 'Главна зала', isPublic: true },
+  { placeId: '90000002', placeNum: '2', salonName: 'Главна зала', isPublic: true },
+  { placeId: '90000003', placeNum: '3', salonName: 'Главна зала', isPublic: true },
+  { placeId: '90000004', placeNum: '4', salonName: 'Главна зала', isPublic: false },
+  { placeId: '90000005', placeNum: '5', salonName: 'Тераса', isPublic: true },
+  { placeId: '90000006', placeNum: '6', salonName: 'Тераса', isPublic: true },
+  { placeId: '90000007', placeNum: 'VIP 1', salonName: 'VIP зона', isPublic: true },
+  { placeId: '90000008', placeNum: 'Бар', salonName: null, isPublic: true },
 ] as const
 
 async function demo(): Promise<{ tenantId: string; venueId: string }> {
