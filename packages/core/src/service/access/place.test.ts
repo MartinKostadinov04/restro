@@ -65,7 +65,7 @@ describe('what a role opens at a venue', () => {
       expect(opened, old).toEqual({
         venueRole: true,
         // The DJ's queue alone was never Staff's; it opens the booth and nothing else either way.
-        staffOnly: holdsStaffRightsOnly([old]) || old === 'songs.queue',
+        staffOnly: holdsStaffRightsOnly([old]),
         songsOnly: holdsSongRightsOnly([old]),
       })
     }

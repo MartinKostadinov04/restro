@@ -174,7 +174,7 @@ export async function open(tx: ReadTx, input: ReadInput): Promise<Opened> {
   })
   if (!grants.ok) return { ok: false, code: grants.code }
   const held = grants.permissions
-  if (held.size === 0) return { ok: false, code: 'permission_denied' }
+  if (!grants.reads) return { ok: false, code: 'permission_denied' }
   return {
     ok: true,
     reader: {

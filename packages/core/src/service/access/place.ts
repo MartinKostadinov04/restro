@@ -20,7 +20,10 @@ export function organizationRoleIn(facts: ActorFacts): OrganizationRole {
 export interface VenueRole {
   /** They have a role there which allows something. */
   readonly venueRole: boolean
-  /** Nothing beyond Staff and the DJ's queue: neither the Studio nor the settings open. */
+  /**
+   * Nothing beyond Staff and the DJ's queue: neither the Studio nor the settings open. Never true
+   * beside `songsOnly`, which opens less still.
+   */
   readonly staffOnly: boolean
   /** The DJ's own permissions and nothing beyond: Tonight does not open. */
   readonly songsOnly: boolean
@@ -56,9 +59,10 @@ export function venueRoleIn(facts: ActorFacts, venueId: string): VenueRole {
   if (there.some(({ kind }) => kind === 'owner')) return EVERYTHING
   const keys = there.flatMap((role) => (role.kind === 'owner' ? [] : role.keys))
   if (keys.length === 0) return NO_ROLE
+  const songsOnly = !keys.some((key) => OF_TONIGHT.has(key))
   return {
     venueRole: true,
-    staffOnly: !keys.some((key) => OF_THE_OFFICE.has(key)),
-    songsOnly: !keys.some((key) => OF_TONIGHT.has(key)),
+    staffOnly: !songsOnly && !keys.some((key) => OF_THE_OFFICE.has(key)),
+    songsOnly,
   }
 }

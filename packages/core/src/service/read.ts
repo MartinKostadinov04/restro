@@ -1460,7 +1460,7 @@ export async function readTonight(
       facts: input.facts,
     })
     if (!grants.ok) return { ok: false, code: grants.code } as const
-    if (grants.permissions.size === 0) return { ok: false, code: 'permission_denied' } as const
+    if (!grants.reads) return { ok: false, code: 'permission_denied' } as const
     const held = grants.permissions
 
     const day = serviceDate(input.now ?? new Date(), venue.timezone, venue.serviceDayEndsAt)

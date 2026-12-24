@@ -30,12 +30,17 @@ export type Grants =
   | {
       readonly ok: true
       readonly permissions: ReadonlySet<Permission>
+      /**
+       * Whether they may read the night at all: they hold something there, though it be only the
+       * permissions to see a screen, which none of the unmoved checks' own permissions stands for.
+       */
+      readonly reads: boolean
       /** True when a shared device's own account holds them, without a person's PIN. */
       readonly device?: true
     }
   | { readonly ok: false; readonly code: 'pin_required' | 'actor_unknown' }
 
-const NONE: Grants = { ok: true, permissions: new Set() }
+const NONE: Grants = { ok: true, permissions: new Set(), reads: false }
 
 /** True while the person is on Restro's admin team. */
 export async function holdsOperatorGrant(tx: ReadOnly, userId: string): Promise<boolean> {
@@ -136,9 +141,10 @@ function grantsFrom(
   quick: boolean,
 ): Grants {
   const { tablet, person, roles } = facts
-  const held = (permissions: readonly Permission[]): Grants => ({
+  const held = (permissions: readonly Permission[], reads = permissions.length > 0): Grants => ({
     ok: true,
     permissions: new Set(permissions),
+    reads,
   })
   switch (actor.kind) {
     case 'operator':
@@ -162,10 +168,14 @@ function grantsFrom(
         const byTap = oldPermissionsOfTablet(tablet.keys).filter(
           (key) => !isSettingsPermission(key),
         )
-        return { ok: true, permissions: new Set(byTap), device: true }
+        return { ok: true, permissions: new Set(byTap), reads: byTap.length > 0, device: true }
       }
       if (facts.ended) return UNKNOWN
-      return held(oldPermissionsOfRoles(rolesAt(roles, venueId)))
+      const there = rolesAt(roles, venueId)
+      return held(
+        oldPermissionsOfRoles(there),
+        there.some((role) => role.kind === 'owner' || role.keys.length > 0),
+      )
     }
   }
 }
