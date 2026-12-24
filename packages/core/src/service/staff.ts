@@ -135,17 +135,13 @@ function notHeld(stx: ServiceTx, wanted: readonly Permission[]): Permission[] {
 }
 
 /**
- * Creates the venue's missing default roles. Called first in a command, before any row lock: two
- * commands creating them at once meet on the unique index, and the second waits for the first.
+ * The id of the role a command names; a default role is created first if the venue lacks it. Called
+ * before any row lock: two commands creating them at once meet on the unique index, and the second
+ * waits for the first.
  */
-async function ensureDefaultRoles(stx: ServiceTx): Promise<void> {
-  await makeVenueRoles(stx, stx.venue)
-}
-
-/** The id of the role a command names; a default role is created first if the venue lacks it. */
 async function roleIdOf(stx: ServiceTx, ref: string): Promise<string | null> {
   if (!isDefaultRoleKind(ref)) return ref
-  await ensureDefaultRoles(stx)
+  await makeVenueRoles(stx, stx.venue)
   const [role] = await stx.tx
     .select({ id: roles.id })
     .from(roles)
@@ -1171,7 +1167,7 @@ export async function markSharedDevice(
 
 /**
  * `device.revoke`: the browser is no shared device any more, and its sign-in is over (#1252): the
- * web app deletes the session, and refuses it meanwhile (`signInStanding`). Done from another one.
+ * web app deletes the session, and refuses it meanwhile (`signInStandingOf`). Done from another one.
  */
 export async function revokeSharedDevice(
   stx: ServiceTx,

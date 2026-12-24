@@ -2899,8 +2899,8 @@ export const sharedDevices = restro.table(
     credentialHash: text('credential_hash'),
     /**
      * The role of the organisation that says what the tablet may do with nobody named (D212), and
-     * that role's own `holder`, held equal by the foreign key: never the Owner's or Admin's. Both
-     * null until the conversion gives every tablet one (issue 1271); nothing reads them yet.
+     * that role's own `holder`, held equal by the foreign key: never the Owner's or Admin's. With
+     * no role the tablet may do nothing while nobody is named.
      */
     roleId: text('role_id'),
     roleHolder: text('role_holder'),
