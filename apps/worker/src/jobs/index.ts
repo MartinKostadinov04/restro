@@ -175,7 +175,7 @@ export async function buildJobs(config: WorkerConfig, log: Logger): Promise<JobD
   const sendJobs = config.send
     ? [...createSendJobs({ sim: config.sim }), ...createStockJobs({ sim: config.sim })]
     : []
-  // The pre-opening check (#82) and the idle check of a quiet connection during service hours
+  // The pre-opening check (#82) and the idle check of a quiet connection while a venue is in service
   // (D192) probe a POS like the connection probe does, so they run with it.
   const connectionJobs =
     config.send || config.posSync
