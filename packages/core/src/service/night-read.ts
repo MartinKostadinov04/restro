@@ -46,7 +46,7 @@ import { TEAM_ALERT_KINDS } from './alert-rules'
 import { type FailureView, failureOfLogDetails, failureView } from './connection-diagnosis'
 import type { ServiceActor } from './context'
 import { resolveGrants } from './grants'
-import type { LogKind } from './log'
+import { ALERT_SAID, AMOUNT_BEFORE_DETAIL, type LogKind, TIP_BEFORE_DETAIL } from './log'
 import { isLogGroup, type LogGroup, logKindsOf } from './log-view'
 import type { Permission } from './permissions'
 import type { TonightRefusal } from './read'
@@ -642,6 +642,8 @@ export interface LogLine {
    * its words say the count; absent or null for any other entry.
    */
   readonly alertCount?: number | null
+  /** What an `alert.raised` entry of a payment's alert keeps of it, which its words are chosen by. */
+  readonly alertSaid?: Readonly<Record<string, unknown>>
   /** A payment's amount in minor units: with the tip for `night.view_full`, else without it. */
   readonly amountMinor: number | null
   /** The provider a payment's refund or dispute entry names (its kind); null for any other entry. */
@@ -755,6 +757,41 @@ function callKindsOf(kind: string, details: Record<string, unknown>): readonly s
 const detailText = (details: Record<string, unknown>, key: string): string | null => {
   const value = details[key]
   return typeof value === 'string' && value !== '' ? value : null
+}
+
+/**
+ * The amounts payments had before Restro stopped them with some cards charged (#1290), which left the
+ * payment only what was charged, and the entry that says so: every entry before it was about these.
+ */
+async function amountsBeforeStop(
+  tx: ReadTx,
+  venueId: string,
+  paymentIds: readonly string[],
+): Promise<Map<string, { seq: number; amountMinor: number; tipMinor: number }>> {
+  const before = new Map<string, { seq: number; amountMinor: number; tipMinor: number }>()
+  if (paymentIds.length === 0) return before
+  const rows = await tx
+    .select({ seq: logEntries.seq, paymentId: logEntries.paymentId, details: logEntries.details })
+    .from(logEntries)
+    .where(
+      and(
+        eq(logEntries.venueId, venueId),
+        inArray(logEntries.paymentId, [...new Set(paymentIds)]),
+        eq(logEntries.kind, 'payment.state'),
+        eq(logEntries.toState, 'unconfirmed'),
+      ),
+    )
+  for (const { seq, paymentId, details } of rows) {
+    const amountMinor = details[AMOUNT_BEFORE_DETAIL]
+    const tipMinor = details[TIP_BEFORE_DETAIL]
+    if (paymentId === null || typeof amountMinor !== 'number') continue
+    before.set(paymentId, {
+      seq,
+      amountMinor,
+      tipMinor: typeof tipMinor === 'number' ? tipMinor : 0,
+    })
+  }
+  return before
 }
 
 /**
@@ -914,6 +951,11 @@ export async function readLog(
         }
       }
     }
+    const amountsThen = await amountsBeforeStop(
+      tx,
+      reader.venue.id,
+      page.flatMap((row) => row.paymentId ?? []),
+    )
     const names = await whoOf(
       tx,
       page.map((row) => row.actor),
@@ -948,6 +990,9 @@ export async function readLog(
             detailText(row.details, 'roleId') ??
             detailText(row.details, 'deviceId')
           const sentOrdersOfDay = row.details.sentOrders
+          // A line from before a group payment kept only what was charged shows the amount as it was.
+          const stop = amountsThen.get(row.paymentId ?? '')
+          const then = stop !== undefined && row.seq < stop.seq ? stop : row
           return {
             seq: row.seq,
             at: row.at,
@@ -986,14 +1031,23 @@ export async function readLog(
               row.kind === 'alert.raised' && typeof row.details.count === 'number'
                 ? row.details.count
                 : null,
+            ...(row.kind === 'alert.raised'
+              ? {
+                  alertSaid: Object.fromEntries(
+                    ALERT_SAID.flatMap((key) =>
+                      row.details[key] === undefined ? [] : [[key, row.details[key]]],
+                    ),
+                  ),
+                }
+              : {}),
             // A refund line names the refund's own amount, not the payment's (#222).
             amountMinor:
               (REFUND_LOG_KINDS as readonly string[]).includes(row.kind) &&
               typeof row.details.amountMinor === 'number'
                 ? row.details.amountMinor
                 : fullNight
-                  ? (row.amountMinor ?? null)
-                  : withoutTipMinor(row.amountMinor ?? null, row.tipMinor ?? 0),
+                  ? (then.amountMinor ?? null)
+                  : withoutTipMinor(then.amountMinor ?? null, then.tipMinor ?? 0),
             providerKind: detailText(row.details, 'providerKind'),
             sentOrdersOfDay: typeof sentOrdersOfDay === 'number' ? sentOrdersOfDay : null,
             openBills:

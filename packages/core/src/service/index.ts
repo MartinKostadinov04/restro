@@ -444,6 +444,7 @@ export {
   UNCONFIRMED_PAUSE_MS,
 } from './pauses'
 export {
+  billClosedUntaken,
   CAPTURE_STOPPED_STEP,
   holdAmountMinor,
   isFinalPaymentState,

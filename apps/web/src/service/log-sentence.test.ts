@@ -73,6 +73,7 @@ const line = (kind: LogLineView['kind'], fields: Partial<LogLineView> = {}): Log
   amountMinor: null,
   paymentState: null,
   paymentReason: null,
+  accessRefused: false,
   paymentAnswer: null,
   provider: null,
   disputeState: null,

@@ -30,6 +30,7 @@
 
 import {
   type Currency,
+  isAccountRefusal,
   PaymentIdSchema,
   type PaymentJob,
   type PaymentProvider,
@@ -157,7 +158,7 @@ function isOver(payment: ProviderPayment): boolean {
 /** Why a refused hold lets the prepayment go. */
 function holdRefusalReason(code: string | null): string {
   if (code === 'amount_too_small') return 'below_minimum'
-  return code === 'access_lost' || code === 'account_restricted' ? 'paying_paused' : 'hold_refused'
+  return isAccountRefusal(code) ? 'paying_paused' : 'hold_refused'
 }
 
 /** The reading a check records, restated field by field (as `payment.check`). */

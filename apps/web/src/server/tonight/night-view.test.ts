@@ -31,8 +31,69 @@ import {
   stateWord,
   unknownReasons,
 } from './night-view'
+import { paymentsView } from './payment-view'
 
 const repo = (path: string) => fileURLToPath(new URL(`../../../../../${path}`, import.meta.url))
+
+describe('the Payments page’s money rows (#1290)', () => {
+  const view = (fix: object, alert: object) =>
+    paymentsView(
+      {
+        fix: [
+          {
+            problem: 'unconfirmed',
+            question: 'paid',
+            chargeMinor: null,
+            earlier: null,
+            alert: null,
+            payment: {
+              id: 'py_1',
+              table: '12',
+              numbered: true,
+              at: new Date(),
+              captureBefore: null,
+            },
+            ...fix,
+          },
+        ],
+        money: {
+          alerts: [
+            {
+              alertId: 'al_1',
+              kind: 'payment_capture_failed',
+              table: '12',
+              answer: null,
+              ...alert,
+            },
+          ],
+          refunds: [],
+          disputes: { rows: [], openCount: 0 },
+        },
+        notBrought: [],
+        unknown: [],
+        stornoFix: [],
+        rows: [],
+        prepayments: [],
+        songPayments: [],
+        providerKind: null,
+      } as never,
+      'Europe/Sofia',
+    )
+
+  it('keep that the bill is still open, and what the table still owes', () => {
+    const open = view({ problem: 'capture_failed', billOpen: true }, { billOpen: true })
+    expect(open.fix[0]?.money).toMatchObject({ variant: 'capture_failed', billOpen: true })
+    expect(open.money?.alerts[0]).toMatchObject({ billOpen: true })
+    expect(view({ toCollectMinor: 4000 }, {}).fix[0]?.money).toMatchObject({ toCollectMinor: 4000 })
+  })
+
+  it('say neither where core did not', () => {
+    const plain = view({}, {})
+    expect(plain.fix[0]?.money).not.toHaveProperty('billOpen')
+    expect(plain.fix[0]?.money).not.toHaveProperty('toCollectMinor')
+    expect(plain.money?.alerts[0]).not.toHaveProperty('billOpen')
+  })
+})
 
 describe('the reason words of a sent order', () => {
   it('words the codes the plan names', () => {
@@ -240,6 +301,22 @@ describe('a Log line', () => {
     expect(
       logLineView(line({ kind: 'alert.raised', reason: 'ordering_paused' }), input).alertTitle,
     ).toBe('Ordering is paused at Club Nova')
+  })
+
+  it('titles an alert with what it was about when it was raised (#1290)', () => {
+    const titled = (alertSaid?: LogLine['alertSaid']) =>
+      logLineView(
+        line({
+          kind: 'alert.raised',
+          reason: 'payment_capture_failed',
+          table: '7',
+          numbered: true,
+          ...(alertSaid === undefined ? {} : { alertSaid }),
+        }),
+        input,
+      ).alertTitle
+    expect(titled({ outcome: 'unknown' })).toMatch(/not known/i)
+    expect(titled()).not.toMatch(/not known/i)
   })
 
   it('names the alert’s table when it has one', () => {

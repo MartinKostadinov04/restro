@@ -1,11 +1,13 @@
 // What a failed Stripe call means for a write: a definite "no" with its reach, or `unknown`.
 // Only answers Stripe's docs call final are refusals; everything else (a timeout, a lost
-// connection, a 5xx, a 409, a rate limit, a lock timeout) is `unknown`, and the platform reads the
+// connection, a 5xx, a 409, a 424, a rate limit, a lock timeout) is `unknown`, and the platform reads the
 // payment back (D125 3.9).
 //
 // Sources:
 //   https://docs.stripe.com/error-low-level.md (HTTP codes; 5xx and 409 are not final; a 500
 //     stored for an idempotency key is replayed for it, with `Idempotent-Replayed: true`)
+//   https://docs.stripe.com/api/errors.md (424 "External Dependency Failed": a failure outside
+//     Stripe; the docs don't say whether the request took effect, so it is never read as a refusal)
 //   https://docs.stripe.com/api/errors.md (error types; `payment_intent` on a PaymentIntent error)
 //   https://docs.stripe.com/error-codes.md (`payment_intent_unexpected_state`, `amount_too_large`,
 //     `amount_too_small`, `charge_expired_for_capture`, `resource_missing`, `account_invalid`, ...)
@@ -112,7 +114,8 @@ function refused(code: PaymentRefusalCode, error: unknown): Classified {
 /** True when the failure says nothing final: the call may or may not have landed. */
 function isUnknown(e: StripeErrorLike): boolean {
   if (e.statusCode === undefined) return true // no answer: a timeout or a lost connection
-  if (e.statusCode >= 500 || e.statusCode === 409 || e.statusCode === 429) return true
+  if (e.statusCode >= 500) return true
+  if (e.statusCode === 409 || e.statusCode === 424 || e.statusCode === 429) return true
   return e.code === 'lock_timeout' || e.code === 'rate_limit' || e.code === 'idempotency_key_in_use'
 }
 

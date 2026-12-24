@@ -71,6 +71,7 @@ import {
 import { and, count, desc, eq, gt, inArray, isNull, lt, or, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
+import { isAccountRefusal } from '../connectors/payment/schemas'
 import { idSchema, newId } from '../ids'
 import { addMinor, subtractMinor, sumSignedMinor } from '../money'
 import { DecimalQuantitySchema } from '../quantity'
@@ -100,9 +101,10 @@ import {
   takeLease,
   takePaymentTable,
 } from './leases'
-import { recordRetainUntil } from './log'
+import { ALERT_SAID, recordRetainUntil } from './log'
 import { orderingPaused } from './pause-scope'
 import {
+  billClosedUntaken,
   captureAttempted,
   closeAttempted,
   closePaymentAlert,
@@ -181,6 +183,12 @@ export const PAYMENT_QUESTIONS = ['close', 'lines_not_back'] as const
 export const PAID_NOT_CLOSED = 'paid'
 /** The answers to a close question whose money was taken (D202). */
 const CLOSE_ANSWERS_TAKEN: readonly string[] = ['receipt_printed', 'close_on_till']
+
+/**
+ * Why a payment ended when the provider refused Restro's access as the money was asked for, and not
+ * the card (#1290): the guest is never offered another card, which would be refused too.
+ */
+export const ACCESS_REFUSED_REASON = 'access_refused'
 
 /**
  * Why a close is unconfirmed, waiting for an answer: the POS didn't answer, or refused after the
@@ -362,7 +370,7 @@ export async function raise(
   locked: Locked,
   kind: string,
   permission: Permission,
-  more: Readonly<Record<string, string>> = {},
+  more: Readonly<Record<string, string | number | boolean>> = {},
   again = false,
 ): Promise<void> {
   const earlier = locked.alerts.get(kind)
@@ -399,7 +407,34 @@ export async function raise(
     tableId: payment.tableId,
     sittingId: payment.sittingId,
     reason: kind,
+    details: saidOf(more),
   })
+}
+
+/** What changes an alert's words, kept on the Log's line so that its title says the same (#1290). */
+function saidOf(
+  more: Readonly<Record<string, string | number | boolean>>,
+): Record<string, string | number | boolean> {
+  return Object.fromEntries(
+    Object.entries(more).filter(([key]) => (ALERT_SAID as readonly string[]).includes(key)),
+  )
+}
+
+/**
+ * Raises the alert in place of one of its kind that is still open, which is closed: what the open one
+ * says about the payment, its amounts or its words, is no longer so (#1290).
+ */
+export async function raiseInstead(
+  stx: ServiceTx,
+  locked: Locked,
+  kind: string,
+  permission: Permission,
+  more: Readonly<Record<string, string | number | boolean>> = {},
+): Promise<void> {
+  const earlier = locked.alerts.get(kind)
+  if (earlier !== undefined && earlier.doneAt === null) await closePaymentAlert(stx, earlier.id)
+  const others = new Map([...locked.alerts].filter(([other]) => other !== kind))
+  await raise(stx, { ...locked, alerts: others }, kind, permission, more)
 }
 
 /** The reference of a payment's sent order (a pay-first sent order), or null. */
@@ -595,7 +630,8 @@ export function paymentTableFreed() {
  * payment short of one card that ran out of time or was cancelled (D202, #1068): `expired` or
  * `cancelled` where nothing was captured, `share_refunded` once every captured card's refund is
  * sent (`group-payment.ts`). `paying_paused`: Restro will never charge the payment
- * (`payment.end_stopped`, #1290).
+ * (`payment.end_stopped`, #1290). `access_refused`: the provider refused Restro's access when
+ * the money was asked for, and not the card (#1290).
  */
 export const UNDONE_REASONS: readonly string[] = [
   'check_failed',
@@ -604,6 +640,7 @@ export const UNDONE_REASONS: readonly string[] = [
   'cancelled',
   'share_refunded',
   'paying_paused',
+  ACCESS_REFUSED_REASON,
 ]
 
 /**
@@ -1113,7 +1150,8 @@ export function paymentClosed() {
  * - From `checked` (the last check passed, nothing taken yet, no close attempted): captured, the
  *   payment stays `checked` with what was taken, for the close. Refused for good, nothing was
  *   charged and no receipt printed: an on-bill payment's lines go back to the real table, undone as
- *   after a failed check (`isolated`, `capture_refused`, why the provider's code); a pay-first sent order is on
+ *   after a failed check (`isolated`, `capture_refused`, or `access_refused` where the provider refused
+ *   Restro's access and not the card; why, the provider's code); a pay-first sent order is on
  *   the payment table already, so it is `capture_failed` and the owners are told.
  * - From `closed` with the money already taken: the close is proven, and the payment is
  *   `captured`, with the receipt to bring unless the guest's electronic one went out (#200).
@@ -1197,20 +1235,20 @@ export function paymentCaptured() {
           // Nothing charged, no receipt: the lines go back and the hold is let go (`undoStep`). Its
           // own reason: the card was refused, the bill did not change. Staff's alert is the one for
           // every stop before the close (a changed bill, a busy payment table, a refused card).
-          await move(stx, locked, 'isolated', { reason: 'capture_refused' }, { why })
+          const reason = isAccountRefusal(why) ? ACCESS_REFUSED_REASON : 'capture_refused'
+          await move(stx, locked, 'isolated', { reason }, { why })
           await raise(stx, locked, PAYMENT_CHECK_FAILED_KIND, 'alerts.answer')
-          return at(payment, 'isolated', true, { reason: 'capture_refused', why })
+          return at(payment, 'isolated', true, { reason, why })
         }
         await move(stx, locked, 'capture_failed', { reason: why })
-        await raise(stx, locked, PAYMENT_CAPTURE_FAILED_KIND, 'money.follow_up')
+        // The order's bill is still open on the POS, and the alert's own words say it is closed.
+        await raise(stx, locked, PAYMENT_CAPTURE_FAILED_KIND, 'money.follow_up', {
+          billClosed: false,
+        })
         return at(payment, 'capture_failed', true)
       }
       // D127's earlier order: a bill closed before its capture (a payment in flight at the change).
-      const capturable =
-        payment.capturedMinor === null &&
-        (payment.state === 'closed' ||
-          (payment.state === 'unconfirmed' && payment.reason === 'receipt_printed'))
-      if (!capturable) return at(payment, payment.state, false)
+      if (!billClosedUntaken(payment)) return at(payment, payment.state, false)
       if (command.outcome === 'captured') {
         if (captured === null || !fits) {
           return refused(null, 'payment_mismatch', { reason: 'captured_amount' })

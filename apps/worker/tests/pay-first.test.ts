@@ -870,6 +870,13 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
         [id],
       )
       expect(log?.cause).toBe('access_refused')
+      expect(
+        await query(
+          `select details->>'reason' as reason, details->>'providerKind' as provider
+             from restro.alerts where subject_id = $1 and kind = 'payment_stranded'`,
+          [id],
+        ),
+      ).toEqual([{ reason: 'access_refused', provider: SIM_PAY_KIND }])
     })
   })
 

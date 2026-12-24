@@ -1340,13 +1340,13 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       expect(await alertsOf(id)).toEqual([])
     }
     /**
-     * The refusal stands: nothing charged, the lines back. The provider refused Restro's access, not
-     * the card, and that is what the payment says.
+     * The refusal stands: nothing charged, the lines back, and the payment says what was refused:
+     * Restro's access, or the card itself.
      */
-    async function endsRefused(id: string, movedBefore: number) {
+    async function endsRefused(id: string, movedBefore: number, reason = 'access_refused') {
       expect(await stored(id)).toMatchObject({
         state: 'released',
-        reason: 'access_refused',
+        reason,
         captured_minor: null,
         payment_table_id: null,
       })
@@ -1560,7 +1560,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         'capture:refused:capture_refused',
       ])
       expect(asked).toEqual(['capture', 'release'])
-      await endsRefused(id, moved)
+      await endsRefused(id, moved, 'capture_refused')
     })
   })
 
@@ -3373,6 +3373,16 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         expect(calls('closeBill')).toBe(0)
         expect(await alertsOf(id)).toEqual(['payment_check_failed:alerts.answer'])
         expect(await alertReasons(id)).toEqual(['access_refused'])
+        // The alert names the provider, and the Log's line keeps what the alert was about.
+        const [raised] = await query<{ provider: string; reason: string }>(
+          `select a.details->>'providerKind' as provider, l.details->>'reason' as reason
+             from restro.alerts a
+             join restro.log_entries l on l.venue_id = a.venue_id
+              and l.kind = 'alert.raised' and l.reason = a.kind
+            where a.subject_id = $1 order by l.seq desc limit 1`,
+          [id],
+        )
+        expect(raised).toEqual({ provider: SIM_PAY_KIND, reason: 'access_refused' })
       }
       const alertReasons = async (id: string) =>
         (

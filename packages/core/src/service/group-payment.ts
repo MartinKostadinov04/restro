@@ -77,6 +77,7 @@ import { parseStoredBills } from './bill'
 import { defineCommand, type ServiceTx } from './definition'
 import { lockPaymentTables, paymentTablesOf, touchPaymentTables } from './group-pay'
 import {
+  billClosedUntaken,
   closeAttempted,
   isAccessLostHold,
   isFinalHold,
@@ -346,6 +347,8 @@ export async function logHold(
   hold: Pick<HoldRow, 'id' | 'state' | 'amountMinor'>,
   to: string,
   reason: string | null = null,
+  /** The provider's refusal that ended it, where one did. */
+  code: string | null = null,
 ): Promise<void> {
   await stx.log({
     kind: 'payment.hold',
@@ -355,7 +358,11 @@ export async function logHold(
     fromState: hold.state,
     toState: to,
     ...(reason === null ? {} : { reason }),
-    details: { holdId: hold.id, amountMinor: hold.amountMinor },
+    details: {
+      holdId: hold.id,
+      amountMinor: hold.amountMinor,
+      ...(code === null ? {} : { code }),
+    },
   })
 }
 
@@ -488,13 +495,13 @@ export async function anyCardTaken(stx: ServiceTx, id: string): Promise<boolean>
  * it got back (`share_ended`, its own id its idempotency key, the worker's job, D148), once per card
  * (a partial unique index). The payment is `isolated`, its reason `share_refunded` where any card
  * was charged, else the cause, and the worker puts the lines back once each refund is sent.
- * `paying_paused` is for a payment Restro will never charge (#1290), and only with no card charged:
- * one with a card charged ends another way (`payment.end_stopped`).
+ * `paying_paused` and `access_refused` are for a payment Restro will never charge (#1290), and only
+ * with no card charged: one with a card charged ends another way (`payment.end_stopped`).
  */
 export async function endShareBeforeClose(
   stx: ServiceTx,
   locked: Locked,
-  cause: 'expired' | 'cancelled' | 'check_failed' | 'paying_paused',
+  cause: 'expired' | 'cancelled' | 'check_failed' | 'paying_paused' | 'access_refused',
   details: Readonly<Record<string, string>> = {},
 ): Promise<'share_refunded' | typeof cause> {
   const { payment } = locked
@@ -1109,6 +1116,8 @@ export function shareHoldSettle() {
       paymentId,
       holdId,
       reason: CodeSchema,
+      /** The provider's refusal to make the hold, kept in the Log beside the reason. */
+      code: CodeSchema.optional(),
     }),
     origins: ['worker'],
     permission: null,
@@ -1143,7 +1152,7 @@ export function shareHoldSettle() {
       }
       const reason = hold.reason ?? command.reason
       await setHold(stx, hold, 'released', { reason })
-      await logHold(stx, payment, hold, 'released', reason)
+      await logHold(stx, payment, hold, 'released', reason, command.code)
       await touchPaymentTables(stx, payment)
       // The last hold let go after the close ends the share's captures.
       const finished = await finishCaptures(stx, share.locked, payment)
@@ -1165,15 +1174,6 @@ async function capturesFirst(stx: ServiceTx, payment: PaymentRow): Promise<boole
     payment.reason === null &&
     payment.capturedMinor === null &&
     !(await closeAttempted(stx, payment.id))
-  )
-}
-
-/** A share closed before its captures, under D127's order (in flight when D202 shipped). */
-function closedFirst(payment: PaymentRow): boolean {
-  return (
-    payment.capturedMinor === null &&
-    (payment.state === 'closed' ||
-      (payment.state === 'unconfirmed' && payment.reason === 'receipt_printed'))
   )
 }
 
@@ -1206,7 +1206,7 @@ export function shareHoldCaptured() {
       const { share, hold } = found
       const { payment, locked } = share
       const first = await capturesFirst(stx, payment)
-      if ((!first && !closedFirst(payment)) || hold.state !== 'held') {
+      if ((!first && !billClosedUntaken(payment)) || hold.state !== 'held') {
         return at(command, payment, payment.state, false, { holdState: hold.state })
       }
       if (command.outcome === 'captured') {
@@ -1259,7 +1259,7 @@ async function finishCaptures(
   payment: PaymentRow,
 ): Promise<'checked' | 'captured' | 'capture_failed' | null> {
   const first = await capturesFirst(stx, payment)
-  if (!first && !closedFirst(payment)) return null
+  if (!first && !billClosedUntaken(payment)) return null
   const holds = await holdsOf(stx, payment.id)
   // Before the close, a hold let go before the cover is no part of the bill: the close does not
   // wait for its release, though the payment reads as paid only once it is (`payment.captured`).

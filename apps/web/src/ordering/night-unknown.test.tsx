@@ -10,7 +10,7 @@ import type { ActionRow, MoneyRow } from '@/server/tonight/view'
 import { renderWithIntl } from '@/test-utils'
 
 import { ActionRowItem } from './action-rows'
-import { NightPayFixRows } from './night-payments'
+import { NightMoneyAlerts, NightPayFixRows } from './night-payments'
 import { RunProvider } from './run'
 
 vi.mock('next/navigation', () => ({
@@ -160,5 +160,110 @@ describe('items left on a payment table, on Tonight', () => {
     const { text, buttons } = draw(false)
     expect(text).not.toContain('may already have been charged')
     expect(buttons).not.toContain('Table cleared')
+  })
+})
+
+describe('a card payment that failed or was taken in part, on Tonight (#1290)', () => {
+  const draw = (money: Partial<MoneyRow>) => {
+    const row = {
+      id: 'al_1',
+      kind: money.variant === 'question' ? 'pay' : 'failed',
+      tableId: 'tb_1',
+      table: '12',
+      numbered: true,
+      at: '2026-10-27T21:00:00.000Z',
+      money: {
+        variant: 'capture_failed',
+        alertId: 'al_1',
+        paymentId: 'py_1',
+        question: null,
+        amountMinor: 3800,
+        chargeMinor: null,
+        reference: null,
+        holdUntil: null,
+        holdAt: null,
+        earlier: null,
+        charged: false,
+        ...money,
+      } satisfies MoneyRow,
+    } as unknown as ActionRow
+    const drawn = renderWithIntl(
+      <RunProvider>
+        <ul>
+          <ActionRowItem row={row} view={frame as never} primary={false} ago="" />
+        </ul>
+      </RunProvider>,
+      { locale: 'en' },
+    )
+    const text = screen.getByRole('listitem').textContent
+    const buttons = screen.getAllByRole('button').map((button) => button.textContent)
+    drawn.unmount()
+    return { text, buttons }
+  }
+
+  it('never says "not charged" where nobody knows, and says where to check', () => {
+    const { text, buttons } = draw({ outcomeUnknown: true })
+    expect(text).not.toMatch(/wasn't charged|not charged/)
+    expect(text).toContain("it isn't known if the card was charged")
+    expect(text).toContain('before anyone takes the money again')
+    expect(buttons).not.toContain('Table cleared')
+    expect(text).not.toContain('storno')
+  })
+
+  it('never says a bill is closed where it is still open', () => {
+    const { text } = draw({ billOpen: true })
+    expect(text).toContain("the card wasn't charged")
+    expect(text).toContain("the order's bill is still open in Till")
+    expect(text).not.toMatch(/closed/)
+    expect(text).not.toContain('storno')
+  })
+
+  it('keeps the words of a closed bill whose card was not charged', () => {
+    const { text } = draw({})
+    expect(text).toMatch(/closed/)
+    expect(text).toContain('storno')
+    expect(text).not.toContain("isn't known")
+  })
+
+  it('says what is still to collect of a payment charged in part, and nothing where all is paid', () => {
+    const paid = { variant: 'question', question: 'paid' } as const
+    expect(draw({ ...paid, toCollectMinor: 4000 }).text).toContain('€40.00 still to collect')
+    expect(draw({ ...paid, toCollectMinor: 0 }).text).not.toContain('still to collect')
+    expect(draw(paid).text).not.toContain('still to collect')
+  })
+
+  it('titles the same alerts the same way on the Payments page', () => {
+    const titleOf = (facts: Partial<Parameters<typeof NightMoneyAlerts>[0]['alerts'][number]>) => {
+      const drawn = renderWithIntl(
+        <NightMoneyAlerts
+          source="Till"
+          alerts={[
+            {
+              alertId: 'al_1',
+              variant: 'capture_failed',
+              linesNotBack: false,
+              table: '12',
+              numbered: true,
+              answer: null,
+              ...facts,
+            },
+          ]}
+        />,
+        { locale: 'en' },
+      )
+      const text = screen.getByRole('listitem').textContent
+      drawn.unmount()
+      return text
+    }
+    expect(titleOf({ outcomeUnknown: true })).toContain('Not known if the card was charged')
+    expect(titleOf({ billOpen: true })).toContain("the order's bill is still open")
+    expect(titleOf({})).not.toMatch(/Not known|still open/)
+    const by = { who: { kind: 'staff', name: 'Test' }, telegram: false } as never
+    const answered = titleOf({
+      outcomeUnknown: true,
+      answer: { code: 'done', by, time: '23:10' },
+    })
+    expect(answered).toContain('Sorted')
+    expect(answered).not.toContain('Table cleared')
   })
 })

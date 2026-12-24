@@ -48,6 +48,7 @@
 
 import {
   type Currency,
+  isAccountRefusal,
   PaymentIdSchema,
   type PaymentJob,
   type PaymentProvider,
@@ -192,9 +193,7 @@ function isOver(payment: ProviderPayment): boolean {
 
 /** Why a refused hold ends before it began. */
 function holdRefusalReason(code: string | null): SongMoneyReason {
-  return code === 'access_lost' || code === 'account_restricted'
-    ? 'paying_unavailable'
-    : 'hold_refused'
+  return isAccountRefusal(code) ? 'paying_unavailable' : 'hold_refused'
 }
 
 /** The reading a check records, restated field by field (as `payment.check` does). */

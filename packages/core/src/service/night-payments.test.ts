@@ -421,6 +421,38 @@ describe.skipIf(!hasDatabase)('the payment reads of Tonight (as the restro_app r
     })
   })
 
+  // The bill is still open on the POS (#1290): the rows say so, and what is still to collect.
+  it('tells an open bill from a closed one, and what a table still owes after a part was charged', async () => {
+    const open = await addPayment('failedBillOpen', { tableIndex: 1, state: 'capture_failed' })
+    const failed = await addAlert('payment_capture_failed', open.id, open.tableId, {
+      details: { billClosed: false },
+    })
+    const closed = await addPayment('failedBillClosed', { tableIndex: 1, state: 'capture_failed' })
+    const other = await addAlert('payment_capture_failed', closed.id, closed.tableId)
+    const part = await addPayment('partCharged', {
+      tableIndex: 2,
+      state: 'unconfirmed',
+      reason: 'close_refused',
+      amountMinor: 2500,
+      capturedMinor: 2500,
+    })
+    await addAlert('payment_unconfirmed', part.id, part.tableId, {
+      details: { question: 'paid', toCollectMinor: 1500 },
+    })
+    const read = await readNightPayments(world.app, input(user(managerUser)))
+    if (!read.ok) throw new Error(read.code)
+    const fix = (id: string) => read.payments.fix.find((one) => one.payment.id === id)
+    expect(fix(open.id)).toMatchObject({ problem: 'capture_failed', billOpen: true })
+    expect(fix(closed.id)).toMatchObject({ problem: 'capture_failed' })
+    expect(fix(closed.id)).not.toHaveProperty('billOpen')
+    expect(fix(part.id)).toMatchObject({ problem: 'unconfirmed', toCollectMinor: 1500 })
+    expect(fix(part.id)).not.toHaveProperty('billOpen')
+    const alert = (id: string) => read.payments.money?.alerts.find((one) => one.alertId === id)
+    expect(alert(failed)).toMatchObject({ billOpen: true })
+    expect(alert(other)).toBeDefined()
+    expect(alert(other)).not.toHaveProperty('billOpen')
+  })
+
   it('reads one payment for its sheet, with its steps', async () => {
     const read = await readPaymentDetail(world.app, {
       ...input(user(managerUser)),

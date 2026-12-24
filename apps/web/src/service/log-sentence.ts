@@ -362,7 +362,12 @@ export const SENTENCES = {
         table: c.table(l),
       })
     }
-    const word = l.paymentState === null ? undefined : c.paymentStates[l.paymentState]
+    const word = l.accessRefused
+      ? // Written only with "capture stopped" recorded, so it may say "not charged" (#1290).
+        c.say('lg_pay_access_refused', { provider: l.provider ?? c.say('pb_provider_none') })
+      : l.paymentState === null
+        ? undefined
+        : c.paymentStates[l.paymentState]
     return word === undefined || l.amountMinor === null
       ? c.say('lg_pay_plain', { table: c.table(l) })
       : c.say('lg_pay_state', { table: c.table(l), amount: c.money(l.amountMinor), state: word })

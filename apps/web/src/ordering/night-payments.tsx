@@ -361,7 +361,7 @@ function useAnswerWord(source: string) {
   return (alert: MoneyAlertView, code: string) => {
     const key = PAYMENT_ANSWER_WORDS[code]
     if (key !== undefined) return t(key, { source })
-    if (alert.outcomeUnknown) return t('ms_unk_ok')
+    if (alert.variant === 'stuck' && alert.outcomeUnknown) return t('ms_unk_ok')
     return t(alert.variant === 'stuck' ? 'ms_ok' : alert.variant === 'stopped' ? 'mc_ok' : 'mf_ok')
   }
 }
@@ -382,7 +382,7 @@ export function NightMoneyAlerts({
   return (
     <ul className="divide-y rounded-lg border" data-testid="night-malerts-list">
       {alerts.map((alert) => {
-        const title = t(variantTitleKey(alert.variant, alert.linesNotBack))
+        const title = t(variantTitleKey(alert.variant, alert.linesNotBack, alert))
         return (
           <li key={alert.alertId} className="space-y-0.5 p-3 text-sm">
             <span className="block [overflow-wrap:anywhere]">

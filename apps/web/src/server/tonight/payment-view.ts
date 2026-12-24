@@ -112,8 +112,10 @@ export interface MoneyAlertView {
   readonly variant: MoneyVariant
   /** The second question (items not back) has its own title. */
   readonly linesNotBack: boolean
-  /** Items left on a payment table by a payment nobody knows the end of (D213): its own answer. */
+  /** A payment nobody knows the end of (D213): items left on a payment table have their own answer. */
   readonly outcomeUnknown?: true
+  /** A capture that failed with the bill still open on the POS (#1290). */
+  readonly billOpen?: true
   readonly table: string
   readonly numbered: boolean
   readonly answer: {
@@ -264,6 +266,8 @@ function payFixRow(fix: NightPayFix, timezone: string): ActionRow | null {
       holdAt: variant === 'question' ? (payment.captureBefore?.getTime() ?? null) : null,
       earlier: fix.earlier,
       charged: false,
+      ...(fix.billOpen ? { billOpen: true } : {}),
+      ...(fix.toCollectMinor === undefined ? {} : { toCollectMinor: fix.toCollectMinor }),
     },
   }
 }
@@ -337,6 +341,7 @@ export function paymentsView(read: NightPayments, timezone: string): PaymentsVie
                   variant,
                   linesNotBack: alert.kind === 'payment_lines_not_back',
                   ...(alert.outcomeUnknown ? { outcomeUnknown: true } : {}),
+                  ...(alert.billOpen ? { billOpen: true } : {}),
                   table: alert.table,
                   numbered: alert.numbered,
                   answer:

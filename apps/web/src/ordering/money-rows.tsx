@@ -41,11 +41,15 @@ export function moneyTitleKey(money: MoneyRow): string {
   if (money.booking !== undefined && money.variant === 'capture_failed') return 'mf_pp_t'
   // Paid by card, the close not confirmed (D202): its own question.
   if (money.variant === 'question' && money.question === 'paid') return 'm_paid_t'
-  return variantTitleKey(money.variant, money.question === 'lines_not_back')
+  return variantTitleKey(money.variant, money.question === 'lines_not_back', money)
 }
 
 /** The title of a kind of money row; the second question (items not back) has its own. */
-export function variantTitleKey(variant: MoneyRow['variant'], linesNotBack: boolean): string {
+export function variantTitleKey(
+  variant: MoneyRow['variant'],
+  linesNotBack: boolean,
+  facts: Pick<MoneyRow, 'outcomeUnknown' | 'billOpen'> = {},
+): string {
   switch (variant) {
     case 'question':
       return linesNotBack ? 'm_lnb_t' : 'm_t'
@@ -54,7 +58,8 @@ export function variantTitleKey(variant: MoneyRow['variant'], linesNotBack: bool
     case 'stopped':
       return 'mc_t'
     case 'capture_failed':
-      return 'mf_t'
+      // Neither "not charged" nor "closed" where it is not so (#1290).
+      return facts.outcomeUnknown ? 'mf_unk_t' : facts.billOpen ? 'mf_open_t' : 'mf_t'
     case 'hold_expired':
       return 'mh_t'
     case 'release_refused':
@@ -149,6 +154,10 @@ export function useMoneyRowParts(
       name,
       m.question === 'till' && m.reference !== null ? t('m_pf_meta', { ref: m.reference }) : null,
       t(m.question === 'paid' ? 'm_paid_tag' : 'm_tag', { amt }),
+      // A group payment only some of whose cards were charged (#1290): the rest is still owed.
+      (m.toCollectMinor ?? 0) > 0
+        ? t('m_paid_left', { amt: money(m.toCollectMinor ?? 0, view.currency) })
+        : null,
       // Money taken holds nothing on the card any more.
       m.holdUntil === null || m.question === 'paid'
         ? null
@@ -253,7 +262,7 @@ export function useMoneyRowParts(
     }
   }
 
-  const ack = ACK[m.outcomeUnknown ? 'stuck_unknown' : m.variant]
+  const ack = ACK[m.variant === 'stuck' && m.outcomeUnknown ? 'stuck_unknown' : m.variant]
   const booking = m.booking
   const description =
     booking !== undefined && m.variant === 'capture_failed'
@@ -263,7 +272,9 @@ export function useMoneyRowParts(
         : m.variant === 'stopped'
           ? t('mc_d', { table: name })
           : m.variant === 'capture_failed'
-            ? t('mf_d', { table: name, amt, source: view.source })
+            ? m.outcomeUnknown
+              ? t('mf_unk_d', { table: name, provider: view.provider ?? t('pb_provider_none') })
+              : t(m.billOpen ? 'mf_open_d' : 'mf_d', { table: name, amt, source: view.source })
             : m.variant === 'hold_expired'
               ? t('mh_d', { table: name, amt, source: view.source })
               : m.charged
@@ -278,7 +289,8 @@ export function useMoneyRowParts(
       <p className="text-muted-foreground [overflow-wrap:anywhere]">{description}</p>
       {booking !== undefined ? (
         <p className="text-muted-foreground">{dateText(booking.serviceDate)}</p>
-      ) : m.variant === 'capture_failed' ? (
+      ) : // What to do with the receipt of a closed bill whose card is known to be not charged.
+      m.variant === 'capture_failed' && !m.outcomeUnknown && !m.billOpen ? (
         <>
           <p className="[overflow-wrap:anywhere]">{t('mf_storno')}</p>
           <p className="text-muted-foreground [overflow-wrap:anywhere]">{t('mf_gone')}</p>

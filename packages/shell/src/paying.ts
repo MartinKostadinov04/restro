@@ -492,6 +492,8 @@ const ENDS: Readonly<Record<string, { end: PayEnd; again: boolean }>> = {
   check_failed: { end: 'check_failed', again: true },
   // D202: the card was refused before the close; the bill did not change. Another card may pay.
   capture_refused: { end: 'no_receipt', again: true },
+  // The provider refused Restro's access and not the card (#1290): another card would be refused too.
+  access_refused: { end: 'paying_paused', again: false },
   isolate_refused: { end: 'isolate_refused', again: false },
   // The sent order is certainly not on the till, its lines back in the bag (D116): it can go again.
   not_on_till: { end: 'no_receipt', again: true },
