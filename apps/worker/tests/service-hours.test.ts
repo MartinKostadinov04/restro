@@ -25,6 +25,8 @@ import {
 import { createPool, type DbPool } from '@restro/db'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
+import { deliverAlerts } from '../src/alerts/deliver'
+import type { TelegramClient } from '../src/alerts/telegram'
 import { ConnectionBreakers } from '../src/jobs/breaker'
 import { InstanceBudgets } from '../src/jobs/floor'
 import {
@@ -368,6 +370,57 @@ describe.skipIf(!hasDatabase)('the venue night jobs', () => {
         [demo.integrationId],
       )
       expect(team).toEqual([{ audience: 'restro' }])
+    })
+
+    it('tells Restro’s team at once that it can’t read the POS, then that the venue can’t open, then that it is still paused (#1332)', async () => {
+      await query(`update restro.venues set default_locale = 'en_US' where id = $1`, [demo.venueId])
+      const toTeam: string[] = []
+      const telegram = {
+        sendMessage: async (chatId: string, text: string) => {
+          toTeam.push(text)
+          return { chatId, messageId: toTeam.length }
+        },
+      } as unknown as TelegramClient
+      const pass = () =>
+        deliverAlerts({
+          pool,
+          log: { warn: () => undefined, error: () => undefined },
+          now: () => new Date(at),
+          push: null,
+          telegram,
+          teamChatId: '-100999',
+          retryAfter: new Map(),
+        })
+      /** What the team is told at this moment, by a delivery pass after the check. */
+      const toldAt = async (iso: string) => {
+        toTeam.length = 0
+        await check(iso)
+        // The database stamps an alert with its own clock: put it at the check's moment. The first
+        // pass raises the pause's own alert, so it is stamped before the second.
+        for (let n = 0; n < 2; n++) {
+          await query(
+            'update restro.alerts set raised_at = $2 where venue_id = $1 and raised_at > $2',
+            [demo.venueId, iso],
+          )
+          await pass()
+        }
+        return toTeam.map((text) => text.split('\n')[0])
+      }
+      answer = { kind: 'nonsense' } as unknown as ProbeResult
+
+      expect({
+        twoHoursBefore: await toldAt('2026-10-23T17:00:00Z'),
+        tenMinutesLater: await toldAt('2026-10-23T17:10:00Z'),
+        halfAnHourBefore: await toldAt('2026-10-23T18:30:00Z'),
+        atOpening: await toldAt('2026-10-23T19:00:00Z'),
+        afterOpening: await toldAt('2026-10-23T19:10:00Z'),
+      }).toEqual({
+        twoHoursBefore: ['Opening Bar: Restro can’t read the POS’s answers. Check the connector.'],
+        tenMinutesLater: [],
+        halfAnHourBefore: ['Opening Bar can’t open: Restro can’t work with the POS'],
+        atOpening: ['Ordering is still paused at Opening Bar'],
+        afterOpening: [],
+      })
     })
 
     it('raises no alert when the check passes', async () => {

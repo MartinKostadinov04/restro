@@ -17,7 +17,8 @@ export const ORDER_PACE_KIND = 'order_pace'
 export const CONNECTION_UNSTABLE_KIND = 'connection_unstable'
 /**
  * A connection paused because Restro can't read the POS's answers (#919): only Restro's team can
- * fix the connector, so the team is told at once, once per pause. Audience `restro`.
+ * fix the connector, so the team is told at once and at any hour (#1332), once per pause. Audience
+ * `restro`.
  */
 export const CONNECTION_UNREADABLE_KIND = 'connection_unreadable'
 /**
@@ -86,7 +87,8 @@ export const PAYMENT_HOLD_EXPIRED_KIND = 'payment_hold_expired'
 export const PAYING_PAUSED_KIND = 'paying_paused'
 /**
  * Paying in the app paused at a venue for the third time in 30 minutes (#112, D120): Restro's team
- * is told the venue's paying is unstable. Audience `restro`, one open per venue per service day.
+ * is told the venue's paying is unstable, at any hour (#1332). Audience `restro`, one open per venue
+ * per service day.
  */
 export const PAYING_UNSTABLE_KIND = 'paying_unstable'
 /**
@@ -130,7 +132,8 @@ export function cardFormOverdue(
  * The payment provider refused a song request's hold because of the email the guest left for the
  * provider's own confirmation of the payment (#915; D189 point 1a). Audience `restro`, one open per
  * venue per service day: a guest lost a request over a platform defect the venue cannot act on, so
- * its group is never told — telling it would be noise about our bug.
+ * its group is never told — telling it would be noise about our bug. The team is told at any hour
+ * (#1332).
  *
  * It carries no address and no refusal detail (D189 point 8): the provider's own words quote the
  * address back, so the alert's subject is the venue and the payment, never the guest.
@@ -423,18 +426,22 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
     push: { firstDelayMs: 0, minGapMs: 0, reminder: null },
     outsideServiceHours: true,
   },
-  // The Restro team only (D118's trips, the breaker's unstable connection, the code block).
+  // The Restro team only, from here to the code block. D118's trip on a phone that edits too fast.
   // Quiet while closed: the phone was already refused, and the Log keeps the trip.
   [ORDER_RATE_KIND]: { ...NOBODY, team: teamDigest() },
   // Quiet while closed: no phone can send an order then, so it is never raised (`send.ts`).
   [ORDER_PACE_KIND]: { ...NOBODY, team: teamDigest() },
-  [CONNECTION_UNSTABLE_KIND]: { ...NOBODY, team: teamDigest() },
+  // A connection paused for the third time in 30 minutes: at any hour (#1332). It is told once a
+  // service day, so one dropped while the venue is closed would silence the evening's too.
+  [CONNECTION_UNSTABLE_KIND]: { ...NOBODY, team: teamDigest(), outsideServiceHours: true },
   // An answer Restro can't read (#919): the team at once, once per pause, with no reminder. Nobody
   // at the venue can act on it (they get the pause's own alert), and only a fix to the connector
-  // ends it.
+  // ends it. At any hour (#1332): the check before opening can find it up to two hours ahead, and
+  // that is the time there is to fix it.
   [CONNECTION_UNREADABLE_KIND]: {
     ...NOBODY,
     team: { firstDelayMs: 0, minGapMs: 0, reminder: null },
+    outsideServiceHours: true,
   },
   // Venues on one POS paused together (#920): the worker's own grouping decides when one is due (at
   // most one per 10 minutes per POS kind, and only when the count grew: `PAUSE_GROUP`), across the
@@ -445,7 +452,9 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
     team: { firstDelayMs: 0, minGapMs: 0, reminder: null },
     outsideServiceHours: true,
   },
-  [PAYING_UNSTABLE_KIND]: { ...NOBODY, team: teamDigest() },
+  // Unstable paying: at any hour (#1332). Reservation prepayments are paid by day too, and it is
+  // told once a service day, as an unstable connection is.
+  [PAYING_UNSTABLE_KIND]: { ...NOBODY, team: teamDigest(), outsideServiceHours: true },
   // Quiet while closed: nothing raises it yet, so its hours are to be decided when something does.
   [TABLE_CODE_BLOCK_KIND]: { ...NOBODY, team: teamDigest() },
   // A payment that stays where it should not (#112): the team's digest, at any hour (#1328). A
@@ -467,9 +476,11 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
   // look, never a task. The first message waits 5 minutes, so a burst of refusals is one message;
   // one an hour per venue after that is ample to notice a change. No reminder: nobody at a venue
   // can act on it and only a code change ends it, so a reminder would nag about our own defect.
+  // At any hour (#1332): song requests follow the DJ's evening, not the venue's service hours.
   [SONG_HOLD_EMAIL_REFUSED_KIND]: {
     ...NOBODY,
     team: { firstDelayMs: 5 * MINUTE, minGapMs: 60 * MINUTE, reminder: null },
+    outsideServiceHours: true,
   },
   // A recovery phase failing for an organisation (#1050): the worker already waited 3 passes
   // (about 90 seconds) before raising it, so the team is told at once, at any hour (guests' money

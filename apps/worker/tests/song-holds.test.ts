@@ -67,6 +67,8 @@ import {
 import pg from 'pg'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 
+import { deliverAlerts } from '../src/alerts/deliver'
+import type { TelegramClient } from '../src/alerts/telegram'
 import { PaymentBreakers } from '../src/jobs/payment-breaker'
 import { RELEASE_READ_BACK_SECONDS, recoverPayments } from '../src/jobs/payment-recovery'
 import {
@@ -973,6 +975,31 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
       details: { paymentId, songRequestId: requestId },
     })
     expect(Object.keys(raised[0]?.details ?? {}).sort()).toEqual(['paymentId', 'songRequestId'])
+
+    // The venue has no service hours, so it is closed: the team is told all the same, once the
+    // five minutes that make a burst one message are over (#1332).
+    const toTeam: string[] = []
+    const passAfter = (minutes: number) =>
+      deliverAlerts({
+        pool,
+        log: { warn: () => undefined, error: () => undefined },
+        now: () => new Date(Date.now() + minutes * 60_000),
+        push: null,
+        telegram: {
+          sendMessage: async (chatId: string, text: string) => {
+            toTeam.push(text)
+            return { chatId, messageId: toTeam.length }
+          },
+        } as unknown as TelegramClient,
+        teamChatId: '-100999',
+        retryAfter: new Map(),
+      })
+    const lost = /a song request was lost|музикална заявка се загуби/
+    await passAfter(4)
+    expect(toTeam.filter((text) => lost.test(text))).toEqual([])
+    await passAfter(6)
+    await passAfter(70)
+    expect(toTeam.filter((text) => lost.test(text))).toHaveLength(1)
 
     // D189 point 8, absolute: neither the address nor the provider's words about it are anywhere
     // in what was written down - the alert, the whole Log of the venue, the provider's own steps,

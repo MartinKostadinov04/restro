@@ -778,6 +778,108 @@ describe.skipIf(!hasDatabase)('alerts reach people', () => {
     })
   })
 
+  describe('the team’s alerts raised while the venue is closed (#1332)', () => {
+    let integrationId: string
+    const worker = (): ServiceContext => ({
+      tenantId,
+      venueId,
+      origin: 'worker',
+      actor: { kind: 'system' },
+      jobId: `alerts-${randomUUID()}`,
+      now: now(),
+    })
+    const run = async (command: Record<string, unknown>) => {
+      const { result } = await applyService(pool, command, worker())
+      if (result.status !== 'accepted') throw new Error(`refused: ${result.code}`)
+    }
+
+    beforeAll(async () => {
+      integrationId = (
+        await createIntegration(pool, tenantId, { kind: 'sim', host: '127.0.0.1:9432' })
+      ).id
+      await query(
+        `insert into restro.payment_accounts
+           (tenant_id, venue_id, provider_kind, account_ref, state, connected_at, source, actor, job_id)
+         values ($1, $2, 'sim-pay', $3, 'connected', now(), 'restro', 'system', 'test-seed')`,
+        [tenantId, venueId, `acct_${randomUUID().replaceAll('-', '')}`],
+      )
+    })
+    afterEach(async () => {
+      await query(
+        'update restro.payment_accounts set paying_paused_at = null where venue_id = $1',
+        [venueId],
+      )
+      await setOrdering({})
+    })
+
+    it.each([
+      {
+        kind: 'connection_unstable',
+        text: 'Club Nova: the connection to the POS is unstable',
+        happens: () =>
+          run({
+            type: 'connection.pause',
+            integrationId,
+            cause: 'pos_unreachable',
+            unstable: true,
+            nextProbeAt: new Date(now().getTime() + 15_000).toISOString(),
+            breaker: { open: { since: 1 } },
+          }),
+        over: () => query('update restro.pauses set lifted_at = now() where lifted_at is null'),
+      },
+      {
+        kind: 'paying_unstable',
+        text: 'Club Nova: card payments in the app are unstable',
+        happens: () =>
+          run({
+            type: 'paying.breaker',
+            action: 'pause',
+            cause: null,
+            breaker: {},
+            unstable: true,
+          }),
+        over: () =>
+          query('update restro.payment_accounts set paying_paused_at = null where venue_id = $1', [
+            venueId,
+          ]),
+      },
+    ])('tells of $kind while closed, and not again the same evening', async (of) => {
+      const told = () => sent.filter((m) => m.text.startsWith(of.text))
+      await setOrdering({ serviceHours: CLOSED_ALL_WEEK })
+      await of.happens()
+      await pass()
+      const whileClosed = told().map((m) => m.chatId)
+
+      // The venue has opened, on the same service day, and it happens again.
+      await of.over()
+      await setOrdering({})
+      offsetMs = 20 * 60_000 // past the ten minutes that group the team's messages
+      await of.happens()
+      await pass()
+      const raised = await query(
+        'select audience from restro.alerts where venue_id = $1 and kind = $2',
+        [venueId, of.kind],
+      )
+      expect(raised).toEqual([{ audience: 'restro' }])
+      expect({ whileClosed, inAll: told().map((m) => m.chatId) }).toEqual({
+        whileClosed: [TEAM_CHAT],
+        inAll: [TEAM_CHAT],
+      })
+    })
+
+    it('stays quiet for an ordering phone’s trips and for the code block', async () => {
+      await setOrdering({ serviceHours: CLOSED_ALL_WEEK })
+      const ids = []
+      for (const kind of ['order_rate', 'order_pace', 'table_code_block']) {
+        ids.push(await seedAlert(kind, { audience: 'restro' }))
+      }
+      expect(await pass()).toBe(0)
+      for (const id of ids) {
+        expect((await rowOf(id))?.details.delivery).toEqual({ suppressed: true })
+      }
+    })
+  })
+
   describe('a pause', () => {
     const lift = async () => {
       const [row] = (await query(
