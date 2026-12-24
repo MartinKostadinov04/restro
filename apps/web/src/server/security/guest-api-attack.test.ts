@@ -5,7 +5,7 @@
 import { generateKeyPairSync, randomUUID } from 'node:crypto'
 
 import { DEFAULT_GUEST_FEATURES } from '@restro/core'
-import { applyService } from '@restro/core/service'
+import { applyService, type GuestTableState } from '@restro/core/service'
 import type { DbPool } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -31,6 +31,13 @@ const KEY = 'attack-test-key-'.padEnd(48, 'x')
 const POS_BILL = 'POSBILL77'
 const POS_LINE = 'POSLINE88'
 const POS_ITEM = 'POSITEM99'
+
+/**
+ * The seeded bill's total, in minor units. An answer also carries counts of seconds and random ids.
+ * A count of seconds never reaches nine digits (a day holds 86,400), and an id does not hold these
+ * nine by chance.
+ */
+const BILL_TOTAL = 777_000_777
 
 /** Key names that would be an internal field wherever they turn up. */
 const INTERNAL_KEY =
@@ -107,12 +114,14 @@ describe.skipIf(!hasDatabase)('the guest API, attacked (as restro_app)', () => {
     victim = await seedOrg(app, owner, 'GUESTVICTIM')
     other = await seedOrg(app, owner, 'GUESTOTHER')
     venue = victim.venues[0]
+    // No location check, at either venue: with one, a phone without a pass is shown no bill or
+    // order at all, and a leak through the other table's code would be hidden.
     await owner.query(
       `update restro.venues
           set settings = jsonb_set(coalesce(settings, '{}'::jsonb), '{ordering}',
                 coalesce(settings->'ordering', '{}'::jsonb) || '{"locationCheck": false}'::jsonb)
-        where id = $1`,
-      [venue.id],
+        where id = any($1)`,
+      [[venue.id, other.venues[0].id]],
     )
     // Ordering from the phone is on, so an action reaches the checks these tests are about.
     await owner.query(
@@ -130,7 +139,7 @@ describe.skipIf(!hasDatabase)('the guest API, attacked (as restro_app)', () => {
           bills: [
             {
               pos: POS_BILL,
-              totalMinor: 1234,
+              totalMinor: BILL_TOTAL,
               paidMinor: 0,
               openedAt: '2026-10-26T20:00:00.000Z',
               openedByRestro: false,
@@ -141,7 +150,7 @@ describe.skipIf(!hasDatabase)('the guest API, attacked (as restro_app)', () => {
                   itemPos: POS_ITEM,
                   posName: HOSTILE,
                   quantity: '1',
-                  amountMinor: 1234,
+                  amountMinor: BILL_TOTAL,
                   enteredBy: 'staff',
                   enteredAt: null,
                   restroRef: null,
@@ -216,9 +225,19 @@ describe.skipIf(!hasDatabase)('the guest API, attacked (as restro_app)', () => {
 
   describe("another table's code", () => {
     it("the table's bill isn't read through the other table's code", async () => {
+      // The bill is there to be read, through its own table's code.
+      const own = (await (await state(`Table ${venue.tableCode}`)).json()) as GuestTableState
+      expect(own.bill?.totalMinor).toBe(BILL_TOTAL)
       const answer = await state(`Table ${other.venues[0].tableCode}`)
       expect(answer.status).toBe(200)
-      expect(await answer.text()).not.toContain('1234')
+      const text = await answer.text()
+      expect(text).not.toContain(String(BILL_TOTAL))
+      const read = JSON.parse(text) as GuestTableState
+      expect(read.bill).toBeNull()
+      expect(read.group).toBeNull()
+      expect(read.order).toEqual({ lines: [], removed: [], earlier: null })
+      // The other table's own seeded sent order, and nobody else's.
+      expect(read.sentOrders.map((sent) => sent.id)).toEqual([other.venues[0].sentOrder])
     }, 30_000)
 
     it("a code at this venue doesn't take another organisation's item", async () => {

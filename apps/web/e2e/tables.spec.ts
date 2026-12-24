@@ -409,8 +409,9 @@ test('the code in each card encodes <base>/t/<token>, black on white, error corr
   }
   expect(seen.size).toBe(7)
 
-  // A token holds nothing of the barsy place ids (9001 … 9008).
-  for (const token of seen) expect(token).not.toMatch(/900[1-8]/)
+  // A token holds nothing of the barsy place ids (90000001 … 90000008): long enough that a random
+  // token does not hold one by chance.
+  for (const token of seen) expect(token).not.toMatch(/9000000[1-8]/)
 
   await rows().first().getByTestId('qr-thumb').click()
   await expect(page.getByTestId('qr-dialog')).toBeVisible()
