@@ -516,6 +516,13 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
         [id],
       )
     ).map((row) => `${row.kind}:${row.permission}`)
+  /** Whether the "not charged" alert says that the order's bill is closed on the till. */
+  const saysBillClosed = (id: string) =>
+    query<{ closed: boolean | null }>(
+      `select details->'billClosed' as closed from restro.alerts
+        where subject_id = $1 and kind = 'payment_capture_failed'`,
+      [id],
+    )
   /** The guest's order: its live lines' quantities and the payment holding each. */
   const orderLines = async () =>
     (
@@ -766,10 +773,15 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
       expect(await alertsOf(id)).toEqual([])
 
       engine.fault('capture', { kind: 'refuse' })
-      expect(await drive(id, 1)).toMatchObject({ state: 'capture_failed', captured_minor: null })
+      expect(await drive(id, 1)).toMatchObject({
+        state: 'capture_failed',
+        reason: 'capture_refused',
+        captured_minor: null,
+      })
       expect((await steps(id)).slice(-2)).toEqual(['release:attempting', 'release:done'])
       expect(holdOf(id)).toEqual([expect.objectContaining({ status: 'released' })])
       expect(await alertsOf(id)).toEqual(['payment_capture_failed:money.follow_up'])
+      expect(await saysBillClosed(id)).toEqual([{ closed: false }])
       expect(engine.movedMinor(own())).toBe(moved)
     })
 
@@ -779,16 +791,14 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
       engine.fault('capture', { kind: 'refuse' })
       const { provider: watched, calls: asked } = watchedProvider(provider)
       const row = await drive(id, 3, watched)
-      expect(row).toMatchObject({ state: 'capture_failed', captured_minor: null })
+      expect(row).toMatchObject({
+        state: 'capture_failed',
+        reason: 'capture_refused',
+        captured_minor: null,
+      })
       expect(asked.slice(0, 2)).not.toContain('readPayment')
       // The order stands on the till with its bill open: the alert never says that bill is closed.
-      expect(
-        await query(
-          `select details->'billClosed' as closed from restro.alerts
-            where subject_id = $1 and kind = 'payment_capture_failed'`,
-          [id],
-        ),
-      ).toEqual([{ closed: false }])
+      expect(await saysBillClosed(id)).toEqual([{ closed: false }])
       expect(engine.movedMinor(own())).toBe(moved)
     })
   })
