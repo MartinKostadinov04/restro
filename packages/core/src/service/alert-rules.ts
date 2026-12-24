@@ -94,7 +94,7 @@ export const PAYING_UNSTABLE_KIND = 'paying_unstable'
  * tried again (#112), or a song request's hold that was to be let go still is not (#1233), or its
  * money was due and still is not taken (#1261), or its card form is over and no reading
  * of it could be recorded (#1294; never a group payment's, which ends with its gathering): Restro's
- * team looks. Audience `restro`, so its rule is the team's digest.
+ * team looks, told at any hour (#1328). Audience `restro`.
  */
 export const PAYMENT_STUCK_KIND = 'payment_stuck'
 /**
@@ -300,7 +300,10 @@ export interface KindRule {
    * it (#112).
    */
   readonly closesByAnswer: boolean
-  /** Told even outside service hours (D120: the pre-opening check; D122 §7: money alerts). */
+  /**
+   * Told even outside service hours. Where it is false, an alert raised while the venue is closed
+   * is dropped and never sent later (D120), so a kind that can be raised then and matters needs it.
+   */
   readonly outsideServiceHours: boolean
   /**
    * A money alert (D122 §7): told outside service hours too, and repeated every 5 minutes until a
@@ -421,7 +424,9 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
     outsideServiceHours: true,
   },
   // The Restro team only (D118's trips, the breaker's unstable connection, the code block).
+  // Quiet while closed: the phone was already refused, and the Log keeps the trip.
   [ORDER_RATE_KIND]: { ...NOBODY, team: teamDigest() },
+  // Quiet while closed: no phone can send an order then, so it is never raised (`send.ts`).
   [ORDER_PACE_KIND]: { ...NOBODY, team: teamDigest() },
   [CONNECTION_UNSTABLE_KIND]: { ...NOBODY, team: teamDigest() },
   // An answer Restro can't read (#919): the team at once, once per pause, with no reminder. Nobody
@@ -441,7 +446,12 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
     outsideServiceHours: true,
   },
   [PAYING_UNSTABLE_KIND]: { ...NOBODY, team: teamDigest() },
+  // Quiet while closed: nothing raises it yet, so its hours are to be decided when something does.
   [TABLE_CODE_BLOCK_KIND]: { ...NOBODY, team: teamDigest() },
+  // A payment that stays where it should not (#112): the team's digest, at any hour (#1328). A
+  // prepayment can be paid and get stuck by day, while the club is closed, and an alert dropped
+  // then is never sent later.
+  [PAYMENT_STUCK_KIND]: { ...NOBODY, team: teamDigest(), outsideServiceHours: true },
   // A payment Restro can no longer find out about (D213). Told at once and at any hour: a venue
   // may remove Restro at the provider by day, while it is closed. Once, with no reminder: the
   // payment's row on the venue's list is what stays.
