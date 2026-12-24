@@ -39,7 +39,7 @@ export const PAYMENT_RELEASE_REASONS: Readonly<Record<string, string>> = {
   hold_refused: 'pr_hold_refused',
   // D202: the capture refused before the close: the card was not approved.
   capture_refused: 'pr_hold_refused',
-  // The provider refused Restro, not the card (#1290). Placeholder words, awaiting Martin.
+  // The provider refused Restro, not the card (#1290).
   access_refused: 'pr_access_refused',
   below_minimum: 'pr_below_minimum',
   // The lead's words, awaiting Martin 10-30 (paying plan, "Release reasons").

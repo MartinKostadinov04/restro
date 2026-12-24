@@ -3427,7 +3427,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         const id = await held(1)
         engine.fault('capture', { kind: 'refuse', code: 'access_lost' })
         await killAfter(id, 'capture', 'refused')
-        expect(await stop(id)).toMatchObject(stopped)
+        expect(await stop(id, 'access_refused')).toMatchObject(stopped)
         engine.clearFaults()
         const { overrides, captured } = watching()
         await drive(id, 40, overrides)

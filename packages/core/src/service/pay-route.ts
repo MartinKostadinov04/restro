@@ -71,7 +71,7 @@ import {
 import { and, count, desc, eq, gt, inArray, isNull, lt, or, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
-import { isAccountRefusal } from '../connectors/payment/schemas'
+import { isAccountRefusal } from '../account-refusals'
 import { idSchema, newId } from '../ids'
 import { addMinor, subtractMinor, sumSignedMinor } from '../money'
 import { DecimalQuantitySchema } from '../quantity'

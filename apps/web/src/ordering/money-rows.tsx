@@ -35,12 +35,20 @@ export const MONEY_ICONS = {
   stopped: { Icon: TriangleAlertIcon, red: false },
 } as const satisfies Partial<Record<RowKind, unknown>>
 
+/**
+ * A group payment only some of whose cards were charged (#1290). The rest is still owed, so Restro
+ * never tried to close its bill.
+ */
+const paidInPart = (money: MoneyRow) => (money.toCollectMinor ?? 0) > 0
+
 /** The title a money row announces and shows (`m_t`, `ms_t`, …). */
 export function moneyTitleKey(money: MoneyRow): string {
   // A booking's prepayment not taken (#657): no bill, no table, its own words.
   if (money.booking !== undefined && money.variant === 'capture_failed') return 'mf_pp_t'
-  // Paid by card, the close not confirmed (D202): its own question.
-  if (money.variant === 'question' && money.question === 'paid') return 'm_paid_t'
+  // Paid by card, the close not confirmed (D202), or paid in part (#1290): its own question.
+  if (money.variant === 'question' && money.question === 'paid') {
+    return paidInPart(money) ? 'm_part_t' : 'm_paid_t'
+  }
   return variantTitleKey(money.variant, money.question === 'lines_not_back', money)
 }
 
@@ -102,6 +110,17 @@ const QUESTION_WORDS = {
     okToast: 'm_paid_ok_toast',
     noToast: 'm_paid_till_toast',
   },
+  // The same answers for a payment charged in part (#1290), whose rest is taken first.
+  part: {
+    ok: 'receipt_printed',
+    no: 'close_on_till',
+    okLabel: 'm_ok',
+    noLabel: 'm_paid_till',
+    okBody: 'm_part_ok_b',
+    noBody: 'm_part_till_b',
+    okToast: 'm_paid_ok_toast',
+    noToast: 'm_paid_till_toast',
+  },
   till: {
     ok: 'on_till',
     no: 'not_on_till',
@@ -148,16 +167,15 @@ export function useMoneyRowParts(
   const earlier = m.earlier === null ? null : t('m_earlier', { date: dateText(m.earlier) })
 
   if (m.variant === 'question') {
-    const words = QUESTION_WORDS[m.question ?? 'close']
+    const part = m.question === 'paid' && paidInPart(m)
+    const left = money(m.toCollectMinor ?? 0, view.currency)
+    const words = QUESTION_WORDS[part ? 'part' : (m.question ?? 'close')]
     // The table first: a manager must know which one the question is about.
     const meta = [
       name,
       m.question === 'till' && m.reference !== null ? t('m_pf_meta', { ref: m.reference }) : null,
       t(m.question === 'paid' ? 'm_paid_tag' : 'm_tag', { amt }),
-      // A group payment only some of whose cards were charged (#1290): the rest is still owed.
-      (m.toCollectMinor ?? 0) > 0
-        ? t('m_paid_left', { amt: money(m.toCollectMinor ?? 0, view.currency) })
-        : null,
+      part ? t('m_paid_left', { amt: left }) : null,
       // Money taken holds nothing on the card any more.
       m.holdUntil === null || m.question === 'paid'
         ? null
@@ -170,7 +188,7 @@ export function useMoneyRowParts(
         : m.question === 'lines_not_back'
           ? t('m_lnb_q')
           : m.question === 'paid'
-            ? t('m_paid_q', { source: view.source })
+            ? t(part ? 'm_part_q' : 'm_paid_q', { source: view.source })
             : t('m_q')
     const body = (
       <div className="space-y-1 text-sm">
@@ -208,6 +226,7 @@ export function useMoneyRowParts(
                 }),
                 body: t(choice === 'ok' ? words.okBody : words.noBody, {
                   amt: charge,
+                  left,
                   table: name,
                   source: view.source,
                 }),

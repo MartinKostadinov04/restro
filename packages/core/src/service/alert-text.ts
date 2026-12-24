@@ -339,11 +339,10 @@ const EN: Strings = {
     `${venue}: a closed bill’s card payment couldn’t be taken (${table})`,
   paymentCaptureFailedBody: (source) =>
     `The bill is closed in ${source}, but the card was not charged.`,
-  // Placeholder words, awaiting Martin (#1290): the two titles and the open bill's body.
   orderCaptureFailed: (venue, table) =>
     `${venue}: an order’s card payment couldn’t be taken (${table})`,
   orderCaptureFailedBody: (source) =>
-    `The card was not charged, and the order’s bill is still open in ${source}.`,
+    `The card was not charged, and the order’s bill is still open in ${source}. Take the payment there.`,
   paymentCaptureUnknown: (venue, table) =>
     `${venue}: not known if a closed bill’s card payment was charged (${table})`,
   paymentCaptureUnknownBody: (provider) =>
@@ -561,7 +560,7 @@ const BG: Strings = {
   orderCaptureFailed: (venue, table) =>
     `${venue}: плащане с карта по поръчка не можа да бъде взето (${table})`,
   orderCaptureFailedBody: (source) =>
-    `Картата не е таксувана, а сметката на поръчката е още отворена в ${source}.`,
+    `Картата не е таксувана, а сметката на поръчката е още отворена в ${source}. Приемете плащането там.`,
   paymentCaptureUnknown: (venue, table) =>
     `${venue}: не е ясно дали е таксувано плащане с карта по приключена сметка (${table})`,
   paymentCaptureUnknownBody: (provider) =>

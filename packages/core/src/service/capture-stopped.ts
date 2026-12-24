@@ -4,7 +4,7 @@
 // The row and a capture's `attempting` row are both written under the payment's row lock, and the
 // attempt is refused once the row stands (`payment.step`: `capture_stopped`). So whichever comes
 // first wins: money that may have been asked for is never called uncharged, and money called
-// uncharged is never asked for.
+// uncharged is never asked for. The row's answer is why Restro stopped (`StoppedReason`).
 //
 // Two commands: `payment.stop_capture` records it, and `payment.end_stopped` ends such a payment,
 // by the roads that already let a hold go.
@@ -13,8 +13,8 @@ import { paymentSteps, payments } from '@restro/db'
 import { and, eq } from 'drizzle-orm'
 import { z } from 'zod'
 
+import { isAccountRefusal } from '../account-refusals'
 import { captureUnanswered } from '../capture-answers'
-import { isAccountRefusal } from '../connectors/payment/schemas'
 import { idSchema } from '../ids'
 import { subtractMinor, sumSignedMinor } from '../money'
 import {
@@ -48,15 +48,19 @@ import {
 } from './pay-route'
 import { refused } from './results'
 
-/** Why a payment Restro will never charge ends: its guest is told that paying is paused. */
-const STOPPED_REASON = 'paying_paused'
-type StoppedReason = typeof STOPPED_REASON | typeof ACCESS_REFUSED_REASON
+/**
+ * Why Restro will never charge a payment: the provider refuses Restro's access, or paying is paused.
+ * Either way its guest is told that paying is paused.
+ */
+const PAUSED_REASON = 'paying_paused'
+const STOPPED_REASONS = [ACCESS_REFUSED_REASON, PAUSED_REASON] as const
+type StoppedReason = (typeof STOPPED_REASONS)[number]
 
 /** The outcomes of the payment's steps called `name`, oldest first, by card (null: its own). */
 async function stepsNamed(
   stx: ServiceTx,
   id: string,
-  name: (typeof PAYMENT_STEP_NAMES)[number],
+  name: (typeof PAYMENT_STEP_NAMES)[number] | typeof CAPTURE_STOPPED_STEP,
 ): Promise<{ holdId: string | null; outcome: string; answer: string | null }[]> {
   return await stx.tx
     .select({
@@ -69,41 +73,49 @@ async function stepsNamed(
     .orderBy(paymentSteps.seq)
 }
 
-/**
- * Why Restro stopped, from the payment's own steps, so an ending says the same whoever carries it out:
- * the last answer to a capture was that the provider refuses Restro's access, or paying is paused.
- */
+/** Why Restro stopped, as the record says it: every ending says the same, whoever carries it out. */
 async function stoppedReason(stx: ServiceTx, id: string): Promise<StoppedReason> {
-  const captures = await stepsNamed(stx, id, 'capture')
-  const last = captures.filter((row) => row.outcome !== 'attempting').at(-1)
-  return last?.outcome === 'refused' && isAccountRefusal(last.answer)
-    ? ACCESS_REFUSED_REASON
-    : STOPPED_REASON
+  const [record] = await stepsNamed(stx, id, CAPTURE_STOPPED_STEP)
+  return STOPPED_REASONS.find((reason) => reason === record?.answer) ?? PAUSED_REASON
 }
 
-/** True while a capture of the payment, or of a card of it not charged yet, has no answer. */
+/**
+ * True while a capture of the payment, or of a card of it, has no answer. A card is answered once it
+ * is charged, once its hold is let go, or once a read showed that hold gone (the worker's `gone`
+ * row): nothing can be taken from it any more. A read that shows the money still held is no answer:
+ * the capture can still land late (`captureUnanswered`).
+ */
 async function anyCaptureUnanswered(
   stx: ServiceTx,
   payment: Pick<PaymentRow, 'id' | 'sharedMinor'>,
 ): Promise<boolean> {
   const captures = await stepsNamed(stx, payment.id, 'capture')
-  const charged = new Set(
-    payment.sharedMinor === null
-      ? []
-      : (await holdsOf(stx, payment.id))
-          .filter((hold) => hold.state === 'captured')
-          .map((hold) => hold.id),
+  const over = new Set<string | null>(
+    captures
+      .filter((row) => row.outcome === 'unknown' && row.answer === 'gone')
+      .map((row) => row.holdId),
   )
+  if (payment.sharedMinor !== null) {
+    for (const hold of await holdsOf(stx, payment.id)) {
+      if (hold.state === 'captured' || hold.state === 'released') over.add(hold.id)
+    }
+  }
   const asked = new Set(captures.map((row) => row.holdId))
   return [...asked].some(
     (holdId) =>
-      (holdId === null || !charged.has(holdId)) &&
-      captureUnanswered(captures.filter((row) => row.holdId === holdId)),
+      !over.has(holdId) && captureUnanswered(captures.filter((row) => row.holdId === holdId)),
   )
 }
 
+/** True where the provider refused a capture of the payment because it refuses Restro's access. */
+async function accessRefused(stx: ServiceTx, id: string): Promise<boolean> {
+  const captures = await stepsNamed(stx, id, 'capture')
+  return captures.some((row) => row.outcome === 'refused' && isAccountRefusal(row.answer))
+}
+
 /**
- * `payment.stop_capture`: Restro will never charge the payment. Said again, it changes nothing.
+ * `payment.stop_capture`: Restro will never charge the payment, and why. Said again, it changes
+ * nothing: the first reason stays.
  *
  * Refused where that is not so, or can't be known:
  * - `payment_mismatch`: a booking's prepayment, which waits for paying to work again (D214);
@@ -113,11 +125,16 @@ async function anyCaptureUnanswered(
  *   earlier order), so its money is still to be taken;
  * - `payment_final`: the payment is over. One that waits for a manager's answer about its entry
  *   (`enter_unknown`, `entered_check_failed`) is not: that answer may still lead to a charge;
- * - `capture_unanswered`: a capture has no definite answer, so a guest may have been charged.
+ * - `capture_unanswered`: a capture has no definite answer, so a guest may have been charged;
+ * - `payment_mismatch` too, for `access_refused` where no capture was refused for access.
  */
 function paymentStopCapture() {
   return defineCommand({
-    schema: z.strictObject({ type: z.literal('payment.stop_capture'), paymentId: idSchema('py') }),
+    schema: z.strictObject({
+      type: z.literal('payment.stop_capture'),
+      paymentId: idSchema('py'),
+      reason: z.enum(STOPPED_REASONS),
+    }),
     origins: ['worker'],
     permission: null,
     idempotency: 'by_state',
@@ -143,12 +160,16 @@ function paymentStopCapture() {
         return refused(null, 'close_attempted')
       }
       if (await anyCaptureUnanswered(stx, payment)) return refused(null, 'capture_unanswered')
+      if (command.reason === ACCESS_REFUSED_REASON && !(await accessRefused(stx, payment.id))) {
+        return refused(null, 'payment_mismatch', { reason: 'stop_reason' })
+      }
       await stx.tx.insert(paymentSteps).values({
         tenantId: stx.tenantId,
         venueId: stx.venueId,
         paymentId: payment.id,
         step: CAPTURE_STOPPED_STEP,
         outcome: 'done',
+        answer: command.reason,
         ...stx.provenance,
       })
       return at(payment, payment.state, true)

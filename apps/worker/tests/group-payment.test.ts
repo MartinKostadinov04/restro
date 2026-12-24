@@ -1373,7 +1373,7 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
       await endsPaidOnce(id, moved)
     })
 
-    it('the reading says the hold is gone: the refusal stands', async () => {
+    it('the reading says the hold is gone: nothing was taken from it, and no new card is asked for', async () => {
       const moved = engine.movedMinor(own())
       const { id, first } = await unanswered('timeout_before')
       const row = (await holdsOf(id)).find((hold) => hold.id === first.holdId)
@@ -1385,7 +1385,17 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
       const { provider: watched, calls: asked } = watching({ at: closedOff() })
       await drive(id, 4, undefined, watched)
       expect(asked.slice(0, 2)).toEqual(['capture', 'readPayment'])
-      await givenUp(id, moved)
+      // Its guest's new card would meet the same refusal: the payment is stopped (D214, number 3).
+      expect(await stored(id)).toMatchObject({
+        state: 'unconfirmed',
+        reason: 'close_refused',
+        captured_minor: '4000',
+      })
+      expect((await holdsOf(id)).map((h) => [h.state, h.captured_minor])).toEqual([
+        ['released', null],
+        ['captured', '4000'],
+      ])
+      expect(engine.movedMinor(own()) - moved).toBe(4_000)
     })
 
     it('refused for good with every attempt before it answered: as before, with no reading', async () => {

@@ -49,7 +49,8 @@
 //   and a read that tells nothing records no refusal and is tried again (#1290). Where the provider
 //   refuses Restro's access and not the card (`isAccountRefusal`), no new card can work: "never to
 //   be charged" is recorded first, then the lines go back (`access_refused`). A group payment's
-//   refused access is not a try, and core refuses that record while a card's answer is missing.
+//   refused access is not a try, and core refuses that record while a card's answer is missing: a
+//   hold a read shows gone is an answer, and is recorded as one.
 //   A payment Restro recorded it will never charge (`payment.stop_capture`, #1290) is never captured
 //   again: the run reads the record before each step, `payment.step` refuses an attempt the record
 //   beat, and the payment ends by letting its hold go (`payment.end_stopped`). A bill closed before
@@ -2739,9 +2740,9 @@ const closedBefore = (payment: Pick<PaymentRow, 'state'>) =>
 
 /**
  * After a refused capture: true where the provider refused Restro's access and not the card, and it is
- * now recorded that the payment is never to be charged (`payment.stop_capture`, #1290). Core refuses
- * that record while an attempt may still have taken money. Never asked for a bill closed already: its
- * money has to be taken.
+ * now recorded that the payment is never to be charged, and why (`payment.stop_capture`, #1290). Core
+ * refuses that record while an attempt may still have taken money. Never asked for a bill closed
+ * already: its money has to be taken.
  */
 async function stopAtRefusedAccess(
   env: PaymentEnvironment,
@@ -2753,6 +2754,7 @@ async function stopAtRefusedAccess(
   const stopped = await apply(env, target, {
     type: 'payment.stop_capture',
     paymentId: target.paymentId,
+    reason: 'access_refused',
   })
   return stopped.code === null
 }
@@ -3877,7 +3879,9 @@ async function heldOfShare(
  * other was captured records that first, so its money is given back if the share ends short (#1290).
  * A refusal of Restro's access is not the card's: before the close it is not counted as a try, no new
  * card is asked for, and the whole payment is stopped (`stopAtRefusedAccess`) once no card's capture
- * is unanswered. Until then it is tried again. Only a hold the provider says is gone is given up.
+ * is unanswered. Until then it is tried again. A hold a read shows gone is answered, nothing was
+ * taken from it, and that is recorded (`unknown`, `gone`) so that core can see it: its guest is not
+ * asked for a new card either while the provider refuses Restro's access.
  * - `checked` (D202, #1068: after the last check, before the close): a capture refused for good
  *   lets that hold go, the captured cards stay captured, and the payment waits `share_short` for
  *   that guest's new card: no other hold is captured meanwhile. Every card taken, the close follows.
@@ -3998,9 +4002,10 @@ async function captureShare(
         }
         gone = answer === 'gone'
       }
-      const ofTheCard = (code: string | null) =>
-        gone || closedBefore(payment) || !isAccountRefusal(code)
+      const ofTheCard = (code: string | null) => closedBefore(payment) || !isAccountRefusal(code)
       if (!ofTheCard(outcome.refusal.code)) {
+        const known = steps.some((row) => row.outcome === 'unknown' && row.answer === 'gone')
+        if (gone && !known) await step('unknown', 'gone')
         const settled = await othersRead(hold)
         if (settled && (await stopAtRefusedAccess(env, target, payment, outcome.refusal.code))) {
           return letGoStopped(env, target, payment, deps)
@@ -4009,7 +4014,7 @@ async function captureShare(
         continue
       }
       const refusals = steps.filter(
-        (row) => row.outcome === 'refused' && ofTheCard(row.answer),
+        (row) => row.outcome === 'refused' && (gone || ofTheCard(row.answer)),
       ).length
       if (refusals >= SHARE_CAPTURE_TRIES) {
         if (await refusedForGood(hold, outcome.refusal.code)) return 'next'
