@@ -58,9 +58,14 @@ for (const style of ORDER_STYLES) {
     })
 
     /** A phone of its own on the table, standing at `geolocation`, with every guest API request it makes. */
-    async function phone(browser: Browser, geolocation = AT_THE_VENUE) {
+    async function phone(
+      browser: Browser,
+      geolocation = AT_THE_VENUE,
+      viewport = devices['Pixel 7'].viewport,
+    ) {
       const context = await browser.newContext({
         ...devices['Pixel 7'],
+        viewport,
         geolocation,
         permissions: ['geolocation'],
       })
@@ -193,6 +198,54 @@ for (const style of ORDER_STYLES) {
         await expect(prompt(far.page, 'none')).toBeVisible()
       } finally {
         await far.context.close()
+      }
+    })
+
+    test('a tap refused after "Allow location" says why, uncovered at 375 px (#1343)', async ({
+      browser,
+    }) => {
+      const guest = await phone(browser, AT_THE_VENUE, { width: 375, height: 667 })
+      try {
+        // The real server asks for the location; the send that carries the position is refused.
+        await guest.page.route('**/api/guest/actions', async (route) => {
+          const body = route.request().postDataJSON()
+          if (body.check?.location === undefined) return route.fallback()
+          await route.fulfill({
+            json: {
+              result: {
+                actionId: body.command.actionId,
+                status: 'rejected',
+                code: 'ordering_paused',
+                subjectId: null,
+                ref: null,
+                payFirstRefused: null,
+              },
+              state: null,
+              pass: null,
+              handle: null,
+            },
+          })
+        })
+        await guest.page.locator('[data-slot="item.add"]').first().click()
+        await prompt(guest.page, 'consent')
+          .getByRole('button', { name: 'Allow', exact: true })
+          .click()
+        const notice = guest.page.locator('[data-order-notice]')
+        await expect(notice).toContainText('Ordering is paused', SEEN)
+        await expect(prompt(guest.page, 'consent')).toHaveCount(0)
+        // What is on top at the notice's centre is the notice itself, not the closing sheet.
+        await expect
+          .poll(() =>
+            notice.evaluate((element) => {
+              const box = element.getBoundingClientRect()
+              const root = element.getRootNode() as Document | ShadowRoot
+              const top = root.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)
+              return element.contains(top)
+            }),
+          )
+          .toBe(true)
+      } finally {
+        await guest.context.close()
       }
     })
 

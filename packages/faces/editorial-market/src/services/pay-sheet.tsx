@@ -25,6 +25,7 @@ import {
   endText,
   freeLines,
   type GroupTableView,
+  type GuestCommand,
   type Locale,
   legalNoticePath,
   lineNameText,
@@ -391,7 +392,7 @@ export function Confirmation({
 
 export function PaySheet() {
   const o = useServicesRequired()
-  const { words, state, locale, run, binding } = o
+  const { words, state, locale, runAwaiting, binding } = o
   const w = words.paying
   // This table's bill, or every member table's where one payment covers the group (#542).
   const { tableBill, tableGroup } = state
@@ -447,24 +448,28 @@ export function PaySheet() {
   const nameOf = (line: TableBillLineView) => lineNameText(line.name, locale, words.otherItem)
 
   /** Sends a pay command; a refusal is worded by code, a lost answer is not a success. */
-  async function send(command: Parameters<typeof run>[0]) {
+  async function send(command: GuestCommand) {
     setRefusal(null)
-    const outcome = await run(command)
-    if (!alive.current) return null
-    if (!outcome.ok) {
-      setRefusal(words.refusedOther)
-      return null
-    }
-    const { result } = outcome
-    if (result.status === 'rejected') {
-      setRefusal(
-        refusalText(words, result.code, {
-          command: command.kind,
-          minCard: paying === null ? null : money(paying.minCardMinor),
-        }),
-      )
-    }
-    return result
+    return runAwaiting(command, (outcome) => {
+      if (!alive.current) return null
+      if (!outcome.ok) {
+        setRefusal(words.refusedOther)
+        return null
+      }
+      const { result } = outcome
+      // While the host asks for the location, its sheet answers these: no second line behind it.
+      const sheetAnswers =
+        (result.code === 'location_failed' || result.code === 'location_needed') && o.hostAsks()
+      if (result.status === 'rejected' && !sheetAnswers) {
+        setRefusal(
+          refusalText(words, result.code, {
+            command: command.kind,
+            minCard: paying === null ? null : money(paying.minCardMinor),
+          }),
+        )
+      }
+      return result
+    })
   }
 
   async function start() {

@@ -372,6 +372,81 @@ describe('Pay', () => {
   })
 })
 
+describe('the answer after "Allow location" (#1343)', () => {
+  const S = stringsFor('en_US').services
+  const asking = {
+    state: 'held',
+    prompt: 'consent',
+    consent: 'unknown',
+    venueName: 'Club X',
+    privacyUrl: null,
+  } as const
+
+  /** A Pay the host keeps for the location check, answered after Allow with `code`. */
+  async function payThenAllow(code: string | null) {
+    const host = fakeHost(base())
+    const { page, sheet } = openPay(host)
+    fireEvent.click(within(sheet).getByRole('button', { name: 'The whole bill' }))
+    fireEvent.click(payButton(sheet, /^Pay /))
+    await waitFor(() => expect(host.of('pay.start')).toHaveLength(1))
+    page.update({ location: asking })
+    const call = host.of('pay.start')[0]
+    await act(async () => call?.answer({ status: 'rejected', code: 'location_needed' }))
+    expect(within(sheet).queryByRole('alert')).toBeNull()
+    host.allowAnswers({
+      actionId: call?.command.actionId ?? '',
+      status: code === null ? 'accepted' : 'rejected',
+      message: null,
+      ref: null,
+      code,
+    })
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: S.locationAllow }))
+      // The host's screen changes before its answer is back, as the client's does.
+      if (code === 'location_failed') page.update({ location: { ...asking, prompt: 'failed' } })
+    })
+    expect(host.located).toEqual(['allow'])
+    return { sheet }
+  }
+
+  it('keeps the line where the host asks nothing (after "Not now")', async () => {
+    const host = fakeHost({ ...base(), location: { ...asking, prompt: 'none' } })
+    const { sheet } = openPay(host)
+    fireEvent.click(within(sheet).getByRole('button', { name: 'The whole bill' }))
+    fireEvent.click(payButton(sheet, /^Pay /))
+    await waitFor(() => expect(host.of('pay.start')).toHaveLength(1))
+    await act(async () =>
+      host.of('pay.start')[0]?.answer({ status: 'rejected', code: 'location_needed' }),
+    )
+    expect(within(sheet).getByRole('alert')).toBeTruthy()
+  })
+
+  it('words a waiting payment’s refusal in the Pay sheet', async () => {
+    const { sheet } = await payThenAllow('ordering_paused')
+    expect(within(sheet).getByRole('alert').textContent).toBe(S.refusals.ordering_paused)
+  })
+
+  it.each(['location_needed', 'location_failed', null])(
+    'writes no refusal line for %s after Allow',
+    async (code) => {
+      const { sheet } = await payThenAllow(code)
+      expect(within(sheet).queryByRole('alert')).toBeNull()
+    },
+  )
+
+  it('writes no line behind the location sheet for a first answer of location_failed', async () => {
+    const host = fakeHost({ ...base(), location: { ...asking, prompt: 'failed' } })
+    const { sheet } = openPay(host)
+    fireEvent.click(within(sheet).getByRole('button', { name: 'The whole bill' }))
+    fireEvent.click(payButton(sheet, /^Pay /))
+    await waitFor(() => expect(host.of('pay.start')).toHaveLength(1))
+    await act(async () =>
+      host.of('pay.start')[0]?.answer({ status: 'rejected', code: 'location_failed' }),
+    )
+    expect(within(sheet).queryByRole('alert')).toBeNull()
+  })
+})
+
 describe("this phone's payment", () => {
   const screens = (host: FakeHost) => {
     drawFace(host)

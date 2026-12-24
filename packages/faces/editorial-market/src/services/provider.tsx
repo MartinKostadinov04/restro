@@ -172,6 +172,17 @@ export interface Services {
   readonly payOffAtVenue: boolean
   /** Sends a command; never throws. */
   readonly run: (command: GuestCommand) => Promise<Outcome>
+  /**
+   * `run`, and `settle` with what came of it. A command the host keeps for the location check is
+   * settled a second time, with the answer the sheet's Allow brings (#1343).
+   */
+  readonly runAwaiting: <T>(command: GuestCommand, settle: (outcome: Outcome) => T) => Promise<T>
+  /** The location sheet's Allow: the waiting command's answer goes to its `settle`. */
+  readonly allowLocation: () => Promise<void>
+  /** "Not now" or closing the location sheet: no command waits any more. */
+  readonly forgetWaiting: () => void
+  /** The host draws a location screen of its own now, so that screen answers the location codes. */
+  readonly hostAsks: () => boolean
   readonly items: ReadonlyMap<string, ViewItem>
   readonly order: OrderDraw
   /** Notes and options reach the POS's ticket (#78); otherwise the face draws no note field. */
@@ -417,6 +428,38 @@ function ActiveServices({
     [],
   )
 
+  const hostAsks = useCallback(
+    () => (latest.current.services.state.location?.prompt ?? 'none') !== 'none',
+    [],
+  )
+  // The command the host keeps for the location check: only the latest, as the host keeps it.
+  const waiting = useRef<{ actionId: string; settle: (outcome: Outcome) => void } | null>(null)
+  const runAwaiting = useCallback(
+    async <T,>(command: GuestCommand, settle: (outcome: Outcome) => T): Promise<T> => {
+      const outcome = await run(command)
+      if (outcome.ok && outcome.result.code === 'location_needed' && hostAsks()) {
+        waiting.current = { actionId: command.actionId, settle }
+      }
+      return settle(outcome)
+    },
+    [run, hostAsks],
+  )
+  const allowLocation = useCallback(async () => {
+    const controls = latest.current.services.location
+    if (controls === undefined) return
+    const kept = waiting.current
+    waiting.current = null
+    try {
+      const result = await controls.allow()
+      if (result !== null && result.actionId === kept?.actionId) kept.settle({ ok: true, result })
+    } catch {
+      kept?.settle({ ok: false })
+    }
+  }, [])
+  const forgetWaiting = useCallback(() => {
+    waiting.current = null
+  }, [])
+
   const { open: openRoute, close: closeSheet } = route
   const openSheet = useCallback(
     (name: Sheet, opener: HTMLElement | null = null) => openRoute(name, opener),
@@ -581,62 +624,74 @@ function ActiveServices({
   }, [asked])
   const cancelAsk = useCallback(() => setAsked(null), [])
 
-  /** Sends one order command; a refusal is worded here (the location panel answers its own codes). */
+  /**
+   * Sends one order command; a refusal is worded here (the location panel answers its own codes).
+   * `then` is what the caller does with the answer, the one after Allow too.
+   */
   const act = useCallback(
-    async (draft: CommandDraft): Promise<CommandResult | null> => {
+    async (
+      draft: CommandDraft,
+      then?: (result: CommandResult | null) => void,
+    ): Promise<CommandResult | null> => {
       setNotice(null)
       const command = { ...draft, actionId: newActionId() } as GuestCommand
       const isSend = command.kind === 'order.send'
       if (isSend) setAnswerLost(false)
-      const outcome = await run(command)
-      if (!alive.current) return null
-      if (!outcome.ok) {
-        // A Send with no usable answer: the order may already be in the POS, so D120's line speaks
-        // and the guest is never offered "Try again".
-        if (isSend) setAnswerLost(true)
-        else setNotice(words.refusedOther)
-        return null
-      }
-      const { result } = outcome
-      if (result.status === 'pending' && result.code === ANSWER_LOST_CODE) {
-        // A Send may already be in the POS, so D120's line speaks and no re-send is offered. An
-        // edit is taken back by the host, and the weak-connection line says so rather than the
-        // counter sliding back with nothing said (DA-23).
-        if (isSend) setAnswerLost(true)
-        else setNotice(words.offline)
-        return result
-      }
-      if (result.status === 'rejected') {
-        const code = result.code ?? null
-        // The location sheet answers these itself (the consent screen, the failed check), and the
-        // order sheet the duplicate check.
-        if (code === 'location_failed' || code === 'duplicate_order') return result
-        if (code === 'location_needed') {
-          // While the host asks, its sheet answers. After "Not now" or "Stop location check" it
-          // asks no more (D119), so the tap would do nothing: the page says why instead (DA-22).
-          if ((latest.current.services.state.location?.prompt ?? 'none') === 'none') {
-            setLocationBlocked(true)
-          }
+      const word = (outcome: Outcome): CommandResult | null => {
+        if (!alive.current) return null
+        if (!outcome.ok) {
+          // A Send with no usable answer: the order may already be in the POS, so D120's line speaks
+          // and the guest is never offered "Try again".
+          if (isSend) setAnswerLost(true)
+          else setNotice(words.refusedOther)
+          return null
+        }
+        const { result } = outcome
+        if (result.status === 'pending' && result.code === ANSWER_LOST_CODE) {
+          // A Send may already be in the POS, so D120's line speaks and no re-send is offered. An
+          // edit is taken back by the host, and the weak-connection line says so rather than the
+          // counter sliding back with nothing said (DA-23).
+          if (isSend) setAnswerLost(true)
+          else setNotice(words.offline)
           return result
         }
-        const named =
-          code === 'item_unavailable' && result.subjectId != null
-            ? items.get(result.subjectId)?.name.text
-            : undefined
-        setNotice(
-          named !== undefined
-            ? words.itemUnavailableNamed(named)
-            : refusalText(words, code, {
-                command: command.kind,
-                minCard:
-                  minCardMinor === null ? null : payMoney(minCardMinor, view.currency, view.locale),
-              }),
-          code === 'over_phone_limit',
-        )
+        if (result.status === 'rejected') {
+          const code = result.code ?? null
+          // The location sheet answers these itself (the consent screen, the failed check), and the
+          // order sheet the duplicate check.
+          if (code === 'location_failed' || code === 'duplicate_order') return result
+          if (code === 'location_needed') {
+            // While the host asks, its sheet answers. After "Not now" or "Stop location check" it
+            // asks no more (D119), so the tap would do nothing: the page says why instead (DA-22).
+            if (!hostAsks()) setLocationBlocked(true)
+            return result
+          }
+          const named =
+            code === 'item_unavailable' && result.subjectId != null
+              ? items.get(result.subjectId)?.name.text
+              : undefined
+          setNotice(
+            named !== undefined
+              ? words.itemUnavailableNamed(named)
+              : refusalText(words, code, {
+                  command: command.kind,
+                  minCard:
+                    minCardMinor === null
+                      ? null
+                      : payMoney(minCardMinor, view.currency, view.locale),
+                }),
+            code === 'over_phone_limit',
+          )
+        }
+        return result
       }
-      return result
+      return runAwaiting(command, (outcome) => {
+        const result = word(outcome)
+        then?.(result)
+        return result
+      })
     },
-    [run, words, items, minCardMinor, view.currency, view.locale, setNotice],
+    [runAwaiting, hostAsks, words, items, minCardMinor, view.currency, view.locale, setNotice],
   )
 
   const add = useCallback<Services['add']>(
@@ -693,7 +748,7 @@ function ActiveServices({
         ),
       })
       try {
-        const result = await act({
+        const draft: CommandDraft = {
           kind: 'order.send',
           lines: taking.map((entry) => ({
             itemId: entry.line.itemId,
@@ -704,29 +759,31 @@ function ActiveServices({
           ...(confirmDuplicateOf === undefined ? {} : { confirmDuplicateOf }),
           // One tap, one Send: the pay-first lines go with it and open their payment (D113).
           ...(paying === null ? {} : { payFirst: paying.part }),
-        })
-        if (alive.current && result?.status === 'accepted') {
-          // The pay part may have been refused on its own while the bill lines went (DA-1): its
-          // code is drawn in the bag.
-          const refusedPay = paying === null ? null : (result.payFirstRefused ?? null)
-          setPayFirstRefused(refusedPay)
-          // A payment that did start takes the tip with it, so the next one opens with nothing
-          // selected (D127, DA-6).
-          if (paying !== null && refusedPay === null) {
-            setTipChoice(NO_TIP)
-            setTipOther('')
+        }
+        await act(draft, (result) => {
+          if (alive.current && result?.status === 'accepted') {
+            // The pay part may have been refused on its own while the bill lines went (DA-1): its
+            // code is drawn in the bag.
+            const refusedPay = paying === null ? null : (result.payFirstRefused ?? null)
+            setPayFirstRefused(refusedPay)
+            // A payment that did start takes the tip with it, so the next one opens with nothing
+            // selected (D127, DA-6).
+            if (paying !== null && refusedPay === null) {
+              setTipChoice(NO_TIP)
+              setTipOther('')
+            }
           }
-        }
-        if (result?.code === 'duplicate_order' && result.subjectId != null && alive.current) {
-          setAsked({
-            of: result.subjectId,
-            minutes: minutesSinceSent(
-              latest.current.services.state.sentOrders ?? [],
-              result.subjectId,
-              Date.now(),
-            ),
-          })
-        }
+          if (result?.code === 'duplicate_order' && result.subjectId != null && alive.current) {
+            setAsked({
+              of: result.subjectId,
+              minutes: minutesSinceSent(
+                latest.current.services.state.sentOrders ?? [],
+                result.subjectId,
+                Date.now(),
+              ),
+            })
+          }
+        })
       } finally {
         sendingNow.current = false
         if (alive.current) setSending(false)
@@ -793,6 +850,10 @@ function ActiveServices({
       features,
       payOffAtVenue,
       run,
+      runAwaiting,
+      allowLocation,
+      forgetWaiting,
+      hostAsks,
       items,
       order,
       notesAndOptions: state.ordering?.notesAndOptions === true,
@@ -841,6 +902,10 @@ function ActiveServices({
       features,
       payOffAtVenue,
       run,
+      runAwaiting,
+      allowLocation,
+      forgetWaiting,
+      hostAsks,
       items,
       order,
       notice,
