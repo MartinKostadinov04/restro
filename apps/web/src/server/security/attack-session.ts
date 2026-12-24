@@ -5,6 +5,8 @@
 //   vi.mock('@/server/session', async () => (await import('./attack-session')).sessionModule)
 //
 // and so on. The state is one plain object, so a test switches person between calls.
+import type { ActorFacts } from '@restro/core/service'
+
 export interface AskedPerson {
   readonly userId: string
   readonly tenantId: string
@@ -15,6 +17,8 @@ export interface AskedPerson {
   readonly signedInAt?: Date
   /** A sign-in of Restro's team (D211). */
   readonly restroTeam?: boolean
+  /** What `getAccess` read of the sign-in; the code under test reads it itself when left out. */
+  readonly facts?: ActorFacts
 }
 
 export const asked: { person: AskedPerson | null } = { person: null }
@@ -56,6 +60,7 @@ function access() {
       role: person.role,
     },
     restroTeam: person.restroTeam ?? false,
+    facts: person.facts,
   }
 }
 

@@ -3,7 +3,7 @@
 // screen's rows: its statements and the rows they hand back stay a fixed few however much the
 // night holds.
 import { DEFAULT_ORDERING_SETTINGS } from '@restro/core'
-import { SCREEN_MARK_SLOW_TABLES, SCREEN_MARK_TABLES } from '@restro/core/service'
+import { loadFacts, SCREEN_MARK_SLOW_TABLES, SCREEN_MARK_TABLES } from '@restro/core/service'
 import type { DbPool } from '@restro/db'
 import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -43,12 +43,10 @@ describe.skipIf(!hasDatabase)('a Tonight poll when nothing changed (as restro_ap
         where id = $1`,
       [org.venues[0].id, JSON.stringify({ ordering: true, reservations: true })],
     )
-    asked.person = {
-      userId: org.ownerId,
-      tenantId: org.tenantId,
-      role: 'owner',
-      sessionId: `s-${org.ownerId}`,
-    }
+    // `getAccess` reads who is asking and hands it on; the route adds no reading of its own.
+    const signIn = { userId: org.ownerId, sessionId: `s-${org.ownerId}` }
+    const facts = await loadFacts(app, org.tenantId, signIn)
+    asked.person = { ...signIn, tenantId: org.tenantId, role: 'owner', facts }
   }, 120_000)
 
   afterAll(async () => {

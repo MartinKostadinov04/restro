@@ -138,9 +138,10 @@ describe.skipIf(!hasDatabase)('roles (as restro_app)', () => {
     venue: SeededVenue,
     held: readonly Permission[] | null,
   ): Promise<void> {
-    await owner.query('update restro.staff_members set user_id = null where tenant_id = $1', [
-      org.tenantId,
-    ])
+    await owner.query(
+      'update restro.staff_members set user_id = null where tenant_id = $1 and user_id = $2',
+      [org.tenantId, org.memberId],
+    )
     if (held === null) return
     await owner.query('update restro.staff_members set user_id = $2 where id = $1', [
       venue.staff,
