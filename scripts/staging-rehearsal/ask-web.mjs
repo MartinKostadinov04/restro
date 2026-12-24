@@ -3,10 +3,14 @@
 //
 //   sign-in <email> <password>   signs in and prints the session's cookies, as a Cookie header
 //   who <cookies>                prints the session those cookies open: { email, userId, sessionId }
-const [action, first, second] = process.argv.slice(2)
-const origin = process.env.BETTER_AUTH_URL
+const [action, first = '', second = ''] = process.argv.slice(2)
+const origin = process.env.BETTER_AUTH_URL ?? ''
 
-const ask = (path, init = {}) =>
+/**
+ * @param {string} path
+ * @param {RequestInit & { headers: Record<string, string> }} init
+ */
+const ask = (path, init) =>
   fetch(`http://127.0.0.1:3000${path}`, {
     ...init,
     redirect: 'manual',
@@ -26,6 +30,7 @@ if (action === 'sign-in') {
   console.log(cookies.join('; '))
 } else if (action === 'who') {
   const answer = await ask('/api/auth/get-session', { headers: { cookie: first } })
+  /** @type {any} */
   const session = answer.ok ? await answer.json() : null
   if (session === null) throw new Error(`the session is not known (${answer.status})`)
   console.log(

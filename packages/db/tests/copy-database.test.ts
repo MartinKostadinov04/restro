@@ -16,6 +16,7 @@ import {
   type CopyOptions,
   CopyRefused,
   copyDatabase,
+  copyLockName,
   REQUIRED_TABLES,
 } from '../scripts/copy-database.ts'
 import { onDatabase, withClient } from '../scripts/lib/connection.ts'
@@ -179,6 +180,17 @@ describe.skipIf(!hasDatabase)('the one-time copy of the old database', () => {
       client.query('create table public.anything (id int)'),
     )
     expect(await refusal()).toMatch(/not empty/)
+  }, 60_000)
+
+  it('refuses while another copy into the same database is running', async () => {
+    await create(newName)
+    await admin.query('select pg_advisory_lock(hashtext($1))', [copyLockName(newName)])
+    try {
+      expect(await refusal()).toMatch(/Another copy is running/)
+    } finally {
+      await admin.query('select pg_advisory_unlock(hashtext($1))', [copyLockName(newName)])
+    }
+    expect(await databases()).toEqual([''])
   }, 60_000)
 
   it('fails when its login may not see every row, instead of copying part', async () => {

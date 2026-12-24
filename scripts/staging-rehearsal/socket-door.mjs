@@ -5,6 +5,7 @@
 import { connect, createServer } from 'node:net'
 
 const [socketFile, port] = process.argv.slice(2)
+if (socketFile === undefined) throw new Error('usage: socket-door.mjs <socket file> <port>')
 createServer((visitor) => {
   const database = connect(socketFile)
   const close = () => {

@@ -66,7 +66,8 @@ export const REQUIRED_TABLES = [
 
 const APPLICATION = 'restro-db-copy'
 const MARK = 'restro: copied from the old database, compared and finished at '
-const LOCK_NAME = 'restro:db:copy'
+/** Held for one new database, so two copies into the same one cannot run together. */
+export const copyLockName = (database: string): string => `restro:db:copy:${database}`
 /** What a child process may see of our environment: enough to run, and none of the secrets. */
 const CHILD_ENV_ALLOWED = ['PATH', 'Path', 'SystemRoot', 'TEMP', 'TMP', 'TMPDIR', 'LANG', 'LC_ALL']
 
@@ -99,7 +100,7 @@ export async function copyDatabase(options: CopyOptions): Promise<CopyOutcome> {
   return await withClient(onDatabase(to, 'postgres'), APPLICATION, async (server) => {
     const lock = await server.query<{ held: boolean }>(
       'select pg_try_advisory_lock(hashtext($1)) as held',
-      [LOCK_NAME],
+      [copyLockName(name)],
     )
     if (lock.rows[0]?.held !== true) {
       throw new CopyRefused('Another copy is running right now. Nothing was changed.')

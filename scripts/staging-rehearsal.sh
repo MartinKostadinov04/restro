@@ -4,8 +4,8 @@
 # databases and all the data are made up here and gone with the machine. It never reaches staging,
 # Supabase or any account, and it refuses to run anywhere but on GitHub.
 #
-# The staging-database job of .github/workflows/images.yml runs it. What a hosting platform adds to
-# the file (Coolify hands every service all settings and one shared network) is in platform.yml below.
+# The staging-database job of .github/workflows/images.yml runs it. It runs the file under the least
+# favourable conditions a hosting platform may add: see platform.yml below.
 set -euo pipefail
 
 if [ "${GITHUB_ACTIONS:-}" != true ]; then
@@ -167,7 +167,6 @@ NEXT_PUBLIC_CDN_BASE_URL=$ORIGIN/cdn
 NEXT_PUBLIC_TURNSTILE_SITE_KEY=1x00000000000000000000AA
 NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY=pk_test_ci_only_not_a_key
 TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA
-STRIPE_SECRET_KEY=sk_test_ci_only_not_a_key
 BETTER_AUTH_URL=$ORIGIN
 END
 } >> "$SETTINGS"
@@ -176,13 +175,15 @@ for name in DATABASE_SUPERUSER_PASSWORD DATABASE_OWNER_PASSWORD DATABASE_APP_PAS
   STAFF_PIN_PEPPER GUEST_PASS_KEY BILL_ID_KEY SIM_POS_CONTROL_TOKEN; do
   set_setting "$name" "$(secret)"
 done
+# Only the shape of a test-mode restricted key: the worker checks that before it starts (#503).
+set_setting STRIPE_SECRET_KEY "rk_test_$(secret)"
 # What staging's settings hold today and keep until the old project is deleted.
 set_setting DATABASE_URL "$(old_url restro_app "$OLD_APP")"
 set_setting DATABASE_URL_OWNER "$(old_url postgres "$OLD_OWNER")"
 set_setting DATABASE_URL_PURGE "$(old_url restro_purge "$OLD_PURGE")"
 set_setting DATABASE_URL_BACKUP "$(old_url restro_backup "$OLD_BACKUP")"
 
-# What the platform adds: all settings in every container, and one network they are all on. The
+# The least favourable case: all settings offered to every service, and one more shared network. The
 # socket folder is this rehearsal's own, for the database tests at the end.
 cat > "$WORK/platform.yml" << END
 services:
@@ -486,7 +487,7 @@ step 'A backup, and the restore of docs/runbooks/db-restore.md'
 set_setting BACKUP_STORE local
 set_setting LOCAL_BACKUP_DIR /data/backups
 deployed
-docker exec -i "$(container worker)" node --input-type=module - < "$HELPERS/back-up-now.mjs"
+docker exec -i "$(container worker)" node --input-type=module-typescript - < apps/worker/tests/back-up-now.ts
 runbook db-restore.md '1. The rehearsal' 1
 same 'the restored copy holds what the real one does' \
   "$(sed -n 's/^restro: \(.*\), [0-9]* changes, \(.*\)$/\1 \2/p' "$WORK/block.txt")" \
