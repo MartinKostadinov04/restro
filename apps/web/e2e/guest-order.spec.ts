@@ -241,7 +241,15 @@ for (const style of ORDER_STYLES) {
               const box = element.getBoundingClientRect()
               const root = element.getRootNode() as Document | ShadowRoot
               const top = root.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)
-              return element.contains(top)
+              // An empty box, or one off the screen, is no message the guest can read.
+              const onScreen =
+                box.width > 0 &&
+                box.height > 0 &&
+                box.top >= 0 &&
+                box.left >= 0 &&
+                box.bottom <= window.innerHeight &&
+                box.right <= window.innerWidth
+              return onScreen && element.contains(top)
             }),
           )
           .toBe(true)
