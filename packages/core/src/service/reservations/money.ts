@@ -20,8 +20,9 @@
 //   entry and in the cancel's or delete's. Money counts from the moment Confirm made a held
 //   prepayment due to be taken (`taking`), before its capture lands: the capture is taken whatever
 //   the booking becomes, so a cancel in between is asked too. The one exception is a payment that
-//   ended because Restro lost access to the payment account (D213): `readMoney`. A guest calling off from his own link
-//   is not asked: the money stays as it stands, and staff answer it later with "Record money…".
+//   ended because Restro lost access to the payment account (D213): `readMoney`. A guest calling
+//   off from their own link is not asked: the money stays as it stands, and staff answer it later
+//   with "Record money…".
 // - **Unanswered money surfaces** (`moneyToAnswer`): a cancelled or deleted booking with money and no
 //   answer is a row of Tonight's "Needs you", read from the booking itself (no table of its own): a
 //   guest's own cancel, and a capture that landed after a cancel, end there.
