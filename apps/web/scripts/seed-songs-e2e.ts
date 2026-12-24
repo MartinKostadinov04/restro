@@ -5,7 +5,8 @@
 //          an owner (every permission); a DJ whose role holds the song queue and the ordering pause
 //          the door reuses (D171) and nothing else; a second DJ with the song queue alone, who may
 //          read the door but not work it; and a waiter whose role holds no song right. Idempotent.
-//          Prints `{"venueId": …}` as its last line.
+//          The venue has no service hours and a service day that ends hours after the seeding
+//          (lib/song-club-clock.ts). Prints `{"venueId": …}` as its last line.
 //
 // The night's requests are written by `e2e/songs-night.ts` (the song tables are core/service's alone,
 // write-targets.test.ts, and fixtures in an `e2e` folder are the one place a test sets them up).
@@ -21,6 +22,7 @@ import { getAuthDb, getPool } from '../src/server/db'
 import { assertDevEnvironment, readAdminCredentials } from './lib/guard'
 import { type MemberRole, memberAs } from './lib/seed-member'
 import { holdRoleAtVenue, seedOwnerPool } from './lib/seed-venue-role'
+import { songClubDayEndsAt } from './lib/song-club-clock'
 
 const ORGANIZATION = { name: 'Songs Club', slug: 'songs-club' }
 const VENUE = { name: 'Songs Club Sofia', slug: 'songs-club' }
@@ -99,7 +101,11 @@ async function seed(): Promise<void> {
   const pool = getPool()
   const findVenue = () =>
     withTenant(pool, tenantId, (tx) =>
-      tx.select({ id: venues.id }).from(venues).where(eq(venues.slug, VENUE.slug)).limit(1),
+      tx
+        .select({ id: venues.id, timezone: venues.timezone })
+        .from(venues)
+        .where(eq(venues.slug, VENUE.slug))
+        .limit(1),
     )
   let [venue] = await findVenue()
   if (!venue) {
@@ -120,6 +126,11 @@ async function seed(): Promise<void> {
 
   const owner = seedOwnerPool('seed-songs-e2e')
   try {
+    // The night the DJ's fixture writes stays tonight until the run is over (#1324).
+    await owner.query('update restro.venues set service_day_ends_at = $2 where id = $1', [
+      venueId,
+      songClubDayEndsAt(new Date(), venue.timezone),
+    ])
     const roles = [
       [djId, 'Songs DJ', 'DJ', ['songs.queue', 'ordering.pause']],
       [djNoDoorId, 'Songs DJ without the door', 'DJ without the door', ['songs.queue']],
