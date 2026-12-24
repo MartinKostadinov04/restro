@@ -18,8 +18,9 @@ import { signInAs } from './sign-in'
 // Also here: a DJ account opens this screen and no other (no Tonight, so no bill), the door's button
 // is not shown to a role without the ordering pause (never a disabled one), a waiter is sent to
 // Tonight, a DJ whose venue has the module off is told so (#1265), a hundred and twenty requests fit
-// a phone, and the Bulgarian screen does not scroll sideways. The admin is read in English unless a
-// test says otherwise.
+// a phone, the Bulgarian screen does not scroll sideways, and the switched-off banner reads in whole
+// words on a phone and a small tablet (#1311). The admin is read in English unless a test says
+// otherwise.
 test.describe.configure({ mode: 'serial' })
 test.setTimeout(240_000)
 
@@ -43,7 +44,7 @@ const TAPS = {
 
 let venueId = ''
 
-function night(scene: 'night' | 'many' | 'empty' = 'night') {
+function night(scene: 'night' | 'many' | 'empty' | 'off' = 'night') {
   runScript('./scripts/e2e/songs-night.ts', scene)
 }
 
@@ -416,6 +417,38 @@ test.describe('the states of the screen', () => {
     await expect(page.getByTestId('door-toggle')).toHaveText('Open requests')
     await expect(page.getByTestId('door-meta')).toHaveText('0 waiting · 0 played tonight')
     await context.close()
+  })
+
+  test('switched off, the banner’s sentence reads in whole words, its link below or beside it (#1311)', async ({
+    browser,
+  }) => {
+    night('off')
+    for (const locale of ['bg', 'en']) {
+      const { context, page } = await open(browser, OWNER, PHONE, locale)
+      for (const width of [PHONE.width, 768]) {
+        await page.setViewportSize({ width, height: PHONE.height })
+        await openScreen(page)
+        const banner = page.getByTestId('closed-banner')
+        await expect(banner.getByRole('link')).toBeVisible()
+        const sentence = await banner.locator('p').evaluate((p) => {
+          const text = p.firstChild as Text
+          // A word drawn on two lines has a box on each.
+          const broken = [...text.data.matchAll(/\S+/g)].filter(({ 0: word, index }) => {
+            const range = document.createRange()
+            range.setStart(text, index)
+            range.setEnd(text, index + word.length)
+            return new Set([...range.getClientRects()].map((box) => box.top)).size > 1
+          })
+          return { broken: broken.map(([word]) => word), width: p.clientWidth }
+        })
+        const at = `${locale} at ${width} px`
+        expect.soft(sentence.broken, at).toEqual([])
+        expect.soft(sentence.width, at).toBeGreaterThanOrEqual(190)
+        expect.soft((await banner.boundingBox())?.height, at).toBeLessThan(300)
+        await noSidewaysScroll(page)
+      }
+      await context.close()
+    }
   })
 
   test('a hundred and twenty waiting fit a phone: a hundred rows, and the line that says so', async ({

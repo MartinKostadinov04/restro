@@ -19,10 +19,11 @@
 // **The claim** is the payment's own `advance_minor` and `advance_reservation_id` (migration 0069),
 // written with the lines under the same locks, one per reservation
 // (`payments_advance_reservation_unique`). A released or stranded payment never closed and lets it
-// go; every other state keeps it (`deductedMinorOf`).
+// go, a `not_charged` one once its items are proven back (D213); every other keeps it
+// (`advanceHeld`).
 
 import { alerts, payments, type ReadTx, reservationSettings, reservations } from '@restro/db'
-import { and, eq, notInArray, sql } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { newId } from '../../ids'
@@ -35,7 +36,7 @@ import type {
 import type { ServiceTx } from '../definition'
 import { accepted, type ServiceResult } from '../results'
 import { readVenueCapabilities } from '../table-capabilities'
-import { ADVANCE_FREEING_STATES } from './money'
+import { advanceHeld } from './money'
 import { type OnlineSettings, readOnlineSettings } from './online-settings'
 import { prepaymentAccountOf } from './prepayment'
 import { prepaymentReceiptState } from './prepayment-receipt'
@@ -146,7 +147,7 @@ export async function alertWhileDeducted(
       and(
         eq(payments.venueId, stx.venueId),
         eq(payments.advanceReservationId, reservationId),
-        notInArray(payments.state, [...ADVANCE_FREEING_STATES]),
+        advanceHeld(payments),
       ),
     )
   if (holder === undefined) return

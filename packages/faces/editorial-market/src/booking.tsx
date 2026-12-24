@@ -89,6 +89,10 @@ function prepaymentLine(
       return words.prepayment.released
     case 'not_taken':
       return words.prepayment.notTaken
+    case 'not_charged':
+      return words.prepayment.notCharged
+    case 'checking':
+      return words.prepayment.checking
     case 'preparing':
     case 'form':
       return null

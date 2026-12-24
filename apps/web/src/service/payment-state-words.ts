@@ -22,6 +22,8 @@ export const PAYMENT_STATE_WORDS: Readonly<Record<string, string>> = {
   unconfirmed: 'ps_unconfirmed',
   stranded: 'ps_stranded',
   capture_failed: 'ps_capture_failed',
+  not_charged: 'ps_not_charged',
+  outcome_unknown: 'ps_outcome_unknown',
 }
 
 /** Why a payment was released (end of night, section 3), by the reason code: `pr_*`. */

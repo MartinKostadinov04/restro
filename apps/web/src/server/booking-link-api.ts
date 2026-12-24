@@ -148,6 +148,7 @@ function wireOf(booking: CoreGuestLinkBooking): GuestLinkBooking {
     canCancel: booking.canCancel,
     nightStarted: booking.nightStarted,
     prepayment: booking.prepayment,
+    prepaymentEnded: booking.prepaymentEnded,
   } satisfies Record<keyof GuestLinkBooking, unknown>)
 }
 

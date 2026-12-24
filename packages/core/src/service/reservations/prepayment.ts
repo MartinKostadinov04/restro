@@ -46,6 +46,7 @@ import { recordRetainUntil } from '../log'
 import { accepted, refused, type ServiceResult } from '../results'
 import { guestEmailOwed } from './guest-email'
 import { type OnlineSettings, PREPAYMENT_MAX_MINOR, readOnlineSettings } from './online-settings'
+import { accessLostEnding } from './prepayment-life'
 import { RECEIPT_EMAIL_DETAIL } from './prepayment-receipt'
 import { lockReservation, lockSettings, type Reservation, refuse } from './rows'
 
@@ -117,6 +118,18 @@ export function prepaymentNotTaken(payment: {
 }): boolean {
   if (payment.state === 'capture_failed') return true
   return payment.state === 'cancelling' && (payment.reason ?? '').startsWith(NOT_TAKEN)
+}
+
+/**
+ * Why staff can no longer change or close a prepayment whose account Restro lost access to (D213),
+ * or null for any other. Neither ending was taken or let go, so neither is `prepayment_settled`.
+ */
+function lostAccessRefusal(payment: {
+  readonly state: string
+}): 'prepayment_unknown' | 'prepayment_not_charged' | null {
+  const ending = accessLostEnding(payment.state)
+  if (ending === null) return null
+  return ending === 'outcome_unknown' ? 'prepayment_unknown' : 'prepayment_not_charged'
 }
 
 /**
@@ -516,7 +529,9 @@ export type PrepaymentAmountCommand = z.output<typeof PrepaymentAmountSchema>
  * Changes the amount a booking's prepayment takes at Confirm, while it is held or still asked and
  * the request waits for its answer: a hold is never raised, so the amount is at most what was asked
  * (`above_held`), and at least the provider's smallest (`below_minimum`). Once taken or let go it no
- * longer changes (`prepayment_settled`). Nor once the request is answered (`prepayment_answered`):
+ * longer changes (`prepayment_settled`), nor once Restro lost access to the account it was asked at
+ * (`lostAccessRefusal`), whatever the reservation still reads: only a booking asked again after
+ * `not_charged` is pending like any other. Nor once the request is answered (`prepayment_answered`):
  * Confirm asks for that amount, and a capture once sent keeps it.
  */
 export async function setPrepaymentAmount(
@@ -534,6 +549,9 @@ export async function setPrepaymentAmount(
   const payment = await lockPrepayment(stx, found.paymentId)
   const reservation = await lockReservation(stx, command.reservationId)
   if (payment === null || reservation === null) return refuse('prepayment_missing')
+  const lost = lostAccessRefusal(payment)
+  if (lost === 'prepayment_unknown') return refuse(lost)
+  if (lost !== null && reservation.prepayState !== 'asked') return refuse(lost)
   if (reservation.prepayState !== 'asked' && reservation.prepayState !== 'held') {
     return refuse('prepayment_settled')
   }
@@ -1257,8 +1275,8 @@ export const PrepaymentCloseUnresolvedSchema = z.strictObject({
  * (`hasOpenPrepayment`) nor the provider's disconnect (`payment_in_flight`), and the recovery
  * leaves it alone. A card held reads let go on the booking (with no email: nobody knows it was).
  * Logged under the owner's name. Before the 7 days it refuses `prepayment_not_overdue`; once
- * settled, `prepayment_settled`; where the booking points to another payment once both are locked,
- * `prepayment_busy`.
+ * settled, `prepayment_settled`, or how Restro lost access to it (`lostAccessRefusal`); where the
+ * booking points to another payment once both are locked, `prepayment_busy`.
  */
 export async function closePrepaymentUnresolved(
   stx: ServiceTx,
@@ -1277,6 +1295,8 @@ export async function closePrepaymentUnresolved(
   // The booking moved to another payment (or none) between the read and the locks: as the pending
   // prepayment's moves refuse it (`prepayment-pending.ts`), nothing is closed on a stale read.
   if (reservation.prepayPaymentId !== payment.id) return refuse('prepayment_busy')
+  const lost = lostAccessRefusal(payment)
+  if (lost !== null) return refuse(lost)
   if (payment.settledAt !== null) return refuse('prepayment_settled')
   const from = prepaymentUnresolvedFrom(payment)
   if ((await stx.dbNow()).getTime() < from.getTime()) {

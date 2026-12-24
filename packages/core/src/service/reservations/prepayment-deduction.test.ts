@@ -524,28 +524,35 @@ describe.skipIf(!hasDatabase)("a party's prepayment off the bill (as the restro_
     const party = await prepaidOnline(['C1'])
     await record('C1', [30_000, 24_000])
     const code = await codeOn('C1')
-    for (const [state, freed] of [
-      ['released', true],
-      ['stranded', true],
-      ['unconfirmed', false],
-      ['closed', false],
-      ['captured', false],
+    // The last column: the items were proven back on the guests' table (`lines_back_at`, D213).
+    for (const [state, freed, back] of [
+      ['released', true, false],
+      ['stranded', true, false],
+      ['unconfirmed', false, false],
+      ['closed', false, false],
+      ['captured', false, false],
+      ['not_charged', false, false],
+      ['not_charged', true, true],
+      ['outcome_unknown', false, false],
+      ['outcome_unknown', false, true],
     ] as const) {
-      expect(await pay(code, 'whole'), state).toMatchObject({ status: 'accepted' })
+      const named = `${state}, items ${back ? '' : 'not '}back`
+      expect(await pay(code, 'whole'), named).toMatchObject({ status: 'accepted' })
       const claim = await lastPayment('C1')
       expect(claim?.advance_reservation_id).toBe(party)
       // `closed` is not final: no settled time (`payments_settled`).
       await world.owner.query(
         `update restro.payments
-            set state = $2, settled_at = case when $2 = 'closed' then null else now() end
+            set state = $2, settled_at = case when $2 = 'closed' then null else now() end,
+                lines_back_at = case when $3::boolean then now() end
           where id = $1`,
-        [claim?.id, state],
+        [claim?.id, state, back],
       )
       await world.owner.query(
         `update restro.payment_lines set open = false where payment_id = $1`,
         [claim?.id],
       )
-      expect((await phoneState(code)).bill?.prepaidMinor, state).toBe(freed ? 20_000 : undefined)
+      expect((await phoneState(code)).bill?.prepaidMinor, named).toBe(freed ? 20_000 : undefined)
       // Free the claim for the next ending.
       await world.owner.query(
         `update restro.payments set state = 'released', settled_at = now() where id = $1`,

@@ -178,7 +178,11 @@ export type BookingReply = z.output<typeof BookingReplySchema>
 // says `POST` to the same address when the guest is back from it. The card is only held at
 // booking; Confirm takes it, Decline lets it go (D136). The page never decides an outcome (D72).
 
-/** How a booking's prepayment stands, as the page shows it. */
+/**
+ * How a booking's prepayment stands, as the page shows it. Two are Restro losing access to the
+ * club's payment account (D213): `not_charged`, nothing was taken, and `checking`, nobody here
+ * knows. Neither changes any more: the club writes to the guest.
+ */
 export const BOOKING_PREPAYMENT_STATES = [
   'preparing',
   'form',
@@ -186,6 +190,8 @@ export const BOOKING_PREPAYMENT_STATES = [
   'taken',
   'released',
   'not_taken',
+  'not_charged',
+  'checking',
 ] as const
 
 export type BookingPrepaymentState = (typeof BOOKING_PREPAYMENT_STATES)[number]
@@ -498,6 +504,12 @@ export const GuestLinkBookingSchema = z.strictObject({
       receiptEmail: z.boolean(),
     })
     .nullable(),
+  /**
+   * Set only when the prepayment ended because Restro lost access to the venue's payment account
+   * (D213), as `BOOKING_PREPAYMENT_STATES` names the two: the page says so in the club's stead, and
+   * asks for nothing.
+   */
+  prepaymentEnded: z.enum(['not_charged', 'checking']).optional(),
 })
 
 export type GuestLinkBooking = z.output<typeof GuestLinkBookingSchema>
