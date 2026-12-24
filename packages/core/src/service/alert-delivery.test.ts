@@ -23,6 +23,7 @@ import {
   PAYMENT_REFUND_ROUTE_OFF_KIND,
   PAYMENT_RELEASE_REFUSED_KIND,
   PAYMENT_STRANDED_KIND,
+  PAYMENT_STUCK_KIND,
   PAYMENT_UNCONFIRMED_KIND,
 } from './alert-rules'
 
@@ -183,6 +184,36 @@ describe('quiet hours (D120: nothing outside service hours)', () => {
     expect(result.suppress).toEqual([])
     const told = { team: { count: 1, firstAt: iso(7200), lastAt: iso(7200) } }
     expect(plan([alert({ ...lost, raisedAt: at(7200), delivery: told })]).steps).toEqual([])
+  })
+
+  it.each([
+    ['in service', OPEN_WINDOW],
+    ['while the venue is closed', CLOSED_WINDOW],
+  ])('tells Restro’s team of stuck payments %s, grouped (#1328)', (_when, window) => {
+    const stuck = { kind: PAYMENT_STUCK_KIND, audience: 'restro' as const }
+    const both = [alert({ ...stuck, id: 'al_1' }), alert({ ...stuck, id: 'al_2' })]
+    expect(plan(both, { window })).toEqual({
+      steps: [{ receiver: 'team', step: 'new', alertIds: ['al_1', 'al_2'], ownersOnly: false }],
+      suppress: [],
+    })
+    // One message per 10 minutes: a later one waits its turn, and is never dropped meanwhile.
+    const next = (toldAgo: number) => {
+      const told: DeliveryState = {
+        team: { count: 1, firstAt: iso(toldAgo), lastAt: iso(toldAgo) },
+      }
+      return plan(
+        [
+          alert({ ...stuck, id: 'al_1', raisedAt: at(toldAgo), delivery: told }),
+          alert({ ...stuck, id: 'al_2' }),
+        ],
+        { window },
+      )
+    }
+    expect(next(599)).toEqual({ steps: [], suppress: [] })
+    expect(next(600)).toEqual({
+      steps: [{ receiver: 'team', step: 'new', alertIds: ['al_2'], ownersOnly: false }],
+      suppress: [],
+    })
   })
 
   it('lets the pre-opening check through', () => {

@@ -20,6 +20,7 @@ import {
   PAYMENT_REFUND_ROUTE_OFF_KIND,
   PAYMENT_REFUNDED_KIND,
   PAYMENT_RELEASE_REFUSED_KIND,
+  PAYMENT_STUCK_KIND,
   quietReceivers,
   ruleOf,
   SONG_REPORT_KIND,
@@ -68,7 +69,7 @@ describe('the team’s own alerts (D122 §7)', () => {
     const teamOnly = Object.entries(ALERT_RULES)
       .filter(([, rule]) => rule.team !== null && rule.push === null && rule.venueTelegram === null)
       .map(([kind]) => kind)
-    expect([...TEAM_ALERT_KINDS].sort()).toEqual([...teamOnly, 'payment_stuck'].sort())
+    expect([...TEAM_ALERT_KINDS].sort()).toEqual(teamOnly.sort())
   })
 })
 
@@ -123,7 +124,7 @@ describe('ruleOf (D120: who is told, how often)', () => {
     expect(ruleOf(PAUSED_KIND, 'venue').closesByAnswer).toBe(false)
   })
 
-  it('lets only the pre-opening check, the money alerts, the refund warnings, a big menu change, the floor’s tables, a failing recovery and a payment nobody can read outside service hours', () => {
+  it('lets only the pre-opening check, the money alerts, the refund warnings, a big menu change, the floor’s tables, a failing recovery, a payment nobody can read and a stuck one outside service hours', () => {
     const outside = Object.entries(ALERT_RULES)
       .filter(([, rule]) => rule.outsideServiceHours)
       .map(([kind]) => kind)
@@ -145,8 +146,20 @@ describe('ruleOf (D120: who is told, how often)', () => {
         PAYMENT_RECOVERY_FAILING_KIND,
         // D213: a venue may remove Restro at the provider by day, while it is closed.
         PAYMENT_OUTCOME_UNKNOWN_KIND,
+        // #1328: a prepayment is paid, and gets stuck, by day too.
+        PAYMENT_STUCK_KIND,
       ].sort(),
     )
+  })
+})
+
+describe('a payment that stays where it should not (#112, #1328)', () => {
+  it('tells Restro’s team alone at any hour, grouped as the team’s other alerts are', () => {
+    const rule = ruleOf(PAYMENT_STUCK_KIND, 'restro')
+    expect(rule).toEqual({ ...ruleOf('something_new', 'restro'), outsideServiceHours: true })
+    expect(rule.team).toEqual({ firstDelayMs: 0, minGapMs: 10 * 60_000, reminder: null })
+    expect(rule.push).toBeNull()
+    expect(rule.venueTelegram).toBeNull()
   })
 })
 
