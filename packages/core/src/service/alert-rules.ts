@@ -7,6 +7,7 @@
 // from engineering practice (Alertmanager's grouping and repeat settings, PagerDuty's one incident
 // per problem); Martin asked that they may be tuned without a new decision.
 
+import type { VenueModules } from '../modules'
 import { type OrderingSettings, WEEKDAYS } from '../ordering-settings'
 import { localInstant, serviceDate } from '../service-day'
 import { hoursConfigured } from '../service-hours'
@@ -598,12 +599,16 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
  * The receivers one alert is kept from although its kind's rule names them (#503): a refund's push
  * goes to the owners only for a refund outside Restro (`outsideRestro`), and not when another alert
  * already told them of it (`ownersToldBy`: the stray refund's stop, so the owners get one alert, not
- * two). Restro's own refunds stay silent there, as before. Every other alert keeps its kind's rule.
+ * two). Restro's own refunds stay silent there, as before. A pause is kept from the people of a venue
+ * whose Ordering is off now (#1339), "back" included, and never from Restro's team. Every other alert
+ * keeps its kind's rule.
  */
 export function quietReceivers(
   kind: string,
   details: Readonly<Record<string, unknown>>,
+  modules: Pick<VenueModules, 'ordering'>,
 ): readonly ('push' | 'venueTelegram' | 'team')[] {
+  if (kind === PAUSED_KIND) return modules.ordering ? [] : ['push', 'venueTelegram']
   if (kind !== PAYMENT_REFUNDED_KIND) return []
   const pushed = details.outsideRestro === true && details.ownersToldBy === undefined
   return pushed ? [] : ['push']

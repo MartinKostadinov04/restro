@@ -238,16 +238,36 @@ describe('a refund outside Restro (#503)', () => {
   })
 
   it('pushes only a refund outside Restro the stop has not already told the owners of', () => {
-    expect(quietReceivers(PAYMENT_REFUNDED_KIND, { outsideRestro: true })).toEqual([])
+    expect(
+      quietReceivers(PAYMENT_REFUNDED_KIND, { outsideRestro: true }, { ordering: true }),
+    ).toEqual([])
     // Restro's own refund (no mark of outside): the group's storno message only.
-    expect(quietReceivers(PAYMENT_REFUNDED_KIND, {})).toEqual(['push'])
+    expect(quietReceivers(PAYMENT_REFUNDED_KIND, {}, { ordering: true })).toEqual(['push'])
     // A stray refund whose stop pushed already: one push, not two.
     expect(
-      quietReceivers(PAYMENT_REFUNDED_KIND, { outsideRestro: true, ownersToldBy: 'al_stop' }),
+      quietReceivers(
+        PAYMENT_REFUNDED_KIND,
+        { outsideRestro: true, ownersToldBy: 'al_stop' },
+        { ordering: true },
+      ),
     ).toEqual(['push'])
     // Every other kind keeps its receivers.
-    expect(quietReceivers(PAYMENT_REFUND_ROUTE_OFF_KIND, { outsideRestro: true })).toEqual([])
-    expect(quietReceivers(PAUSED_KIND, {})).toEqual([])
+    expect(
+      quietReceivers(PAYMENT_REFUND_ROUTE_OFF_KIND, { outsideRestro: true }, { ordering: true }),
+    ).toEqual([])
+    expect(quietReceivers(PAUSED_KIND, {}, { ordering: true })).toEqual([])
+  })
+})
+
+describe('a pause at a venue with Ordering off (#1339)', () => {
+  it('is kept from its people, never from Restro’s team', () => {
+    expect(quietReceivers(PAUSED_KIND, {}, { ordering: false })).toEqual(['push', 'venueTelegram'])
+    expect(quietReceivers(PAUSED_KIND, {}, { ordering: true })).toEqual([])
+    // Only the pause's alert is about ordering: every other kind keeps its receivers.
+    expect(quietReceivers(PAYMENT_REFUND_ROUTE_OFF_KIND, {}, { ordering: false })).toEqual([])
+    expect(
+      quietReceivers(PAYMENT_REFUNDED_KIND, { outsideRestro: true }, { ordering: false }),
+    ).toEqual([])
   })
 })
 
