@@ -811,6 +811,19 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
       await letGoOnTheTill(id)
     })
 
+    it('while a manager is asked whether the order reached the till: let go once they answer', async () => {
+      const id = await held()
+      fault({ on: 'addRows', fault: { kind: 'hang' } })
+      expect(await drive(id)).toMatchObject({ state: 'unconfirmed', reason: 'enter_unknown' })
+      expect(await stop(id)).toMatchObject(accepted)
+      // The question stays theirs: nothing is decided over their head.
+      expect(await drive(id, 3)).toMatchObject({ state: 'unconfirmed', reason: 'enter_unknown' })
+      sim.host.engine.waiter.addRound(await paymentPlace(id), [{ article: ARTICLE, quantity: '2' }])
+      expect(await answer(id, 'on_till')).toMatchObject({ status: 'accepted' })
+      await drive(id, 8)
+      await letGoOnTheTill(id)
+    })
+
     it('between the last check and the capture: the attempt is refused, and it ends the same', async () => {
       const id = await held()
       const { provider: watched, captured } = watchedProvider(

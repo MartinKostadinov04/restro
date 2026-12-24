@@ -82,7 +82,7 @@ import { ReadingBudgets, readTableOf, TABLE_READ_MIN_GAP_MS } from '../src/jobs/
 import type { JobQueue } from '../src/jobs/types'
 import { createLogger } from '../src/logger'
 import type { serviceConnectorFor } from '../src/service-connectors'
-import { captureStops } from './capture-stopped'
+import { captureStops, duringTheFirstRead } from './capture-stopped'
 import {
   allowSlowSetup,
   createTestDatabase,
@@ -1830,7 +1830,7 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
   })
 
   describe('a group payment Restro will never charge on: its capture stopped (#1290)', () => {
-    const { stop, attempt, records, atTheSameMoment } = captureStops({
+    const { asWorker, stop, attempt, records, atTheSameMoment } = captureStops({
       pool: () => pool,
       venue: () => ({ tenantId, venueId: demo.venueId }),
       ownerUrl: () => db.ownerUrl,
@@ -1926,12 +1926,45 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
       expect(late.ok && late.result.status === 'accepted').toBe(false)
     })
 
+    it('between the last check and the first capture: the attempt is refused in that very run', async () => {
+      const before = rowsOn(POS_TABLE)
+      const id = await shared()
+      await holding(id, 6_000)
+      await holding(id, 'rest')
+      let stops = 0
+      const { provider: watched, captured } = watchedProvider(
+        duringTheFirstRead(provider, async () => {
+          expect(await steps(id)).toContain('isolateLines:done')
+          expect(await stop(id)).toMatchObject(accepted)
+          stops += 1
+        }),
+        {},
+      )
+      // A refused attempt is told apart from a step that was not recorded: this run never fails.
+      for (let run = 0; run < 6 && stops === 0; run += 1)
+        await preparePayment(env(), target(id), deps(watched))
+      expect(stops).toBe(1)
+      await drive(id, 8, undefined, watched)
+      expect(captured).toEqual([])
+      expect(await captures(id)).toEqual([])
+      await nothingCharged(id, 'paying_paused', before)
+    })
+
     it('between two cards’ captures: the second is never sent, and the first stays charged', async () => {
       const id = await shared()
       const first = await holding(id, 6_000)
       await holding(id, 'rest')
       const { provider: watched, captured } = watchedProvider(provider, {})
       await runUntil(id, 'capture:done', async () => {
+        // The answer alone is not the charge yet: the card is recorded charged first, as the run does.
+        expect(await stop(id)).toMatchObject({ status: 'refused', code: 'capture_unanswered' })
+        const charged = { outcome: 'captured', capturedMinor: 6_000, code: null }
+        await asWorker({
+          type: 'share.hold_captured',
+          paymentId: id,
+          holdId: first.holdId,
+          ...charged,
+        })
         expect(await stop(id)).toMatchObject(accepted)
       })
       await drive(id, 8, undefined, watched)

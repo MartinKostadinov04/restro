@@ -70,7 +70,7 @@ import { and, eq, sql } from 'drizzle-orm'
 
 import type { Logger } from '../logger'
 import { refusalFields } from '../payments/refusal-log'
-import { accountToAsk } from './payment-account'
+import { accountToAsk, type StepRecorded } from './payment-account'
 
 /** How many steps one prepare run takes at most (a hold, a check's hand-over, a capture). */
 const PREPARE_STEPS = 6
@@ -109,7 +109,7 @@ export interface SongHoldKit {
     idempotencyKey: string,
     /** The account a hold is asked at, for `createHold` only (#1287). */
     providerAccountRef?: string,
-  ): (outcome: StepOutcome, answer?: string | null) => Promise<void>
+  ): (outcome: StepOutcome, answer?: string | null) => Promise<StepRecorded>
   latestStep(
     step: StepName,
   ): Promise<{ readonly outcome: string; readonly answer: string | null } | null>
@@ -349,6 +349,9 @@ async function hold(kit: SongHoldKit, { payment, support }: NamedRead): Promise<
  * once the provider has let the hold go: its own answer to the release call, or a reading that
  * shows the hold gone. Writing `released` here would say the card is free while it stays frozen
  * for the provider's whole authorisation lifetime, which is the one thing this file must never do.
+ *
+ * A hold Restro will never take (core's `payment.stop_capture`, #1290) is given up the same way,
+ * with no call to take it.
  */
 async function capture(kit: SongHoldKit, found: NamedRead): Promise<void> {
   const { payment, support } = found
@@ -366,7 +369,14 @@ async function capture(kit: SongHoldKit, found: NamedRead): Promise<void> {
   const paymentRef = providerRef(payment.providerPaymentRef)
   const idempotencyKey = await kit.providerKey('capture')
   const step = kit.recordStep('capture', idempotencyKey)
-  await step('attempting')
+  if ((await step('attempting')) === 'stopped') {
+    await kit.apply({
+      type: 'songs.hold_unknown',
+      paymentId: payment.id,
+      reason: 'paying_unavailable' satisfies SongCancellingReason,
+    })
+    return
+  }
   let outcome: Awaited<ReturnType<PaymentProvider['capture']>>
   try {
     outcome = await provider.capture({ accountRef, paymentRef, amountMinor, idempotencyKey })
