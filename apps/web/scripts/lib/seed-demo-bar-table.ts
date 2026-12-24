@@ -36,6 +36,7 @@ import { styleCases } from '@restro/shell/testing'
 import { and, eq, isNull } from 'drizzle-orm'
 import pg from 'pg'
 
+import { openHoursAround } from '../../../../packages/core/src/testing/open-hours'
 import { writeLiveOverlay, writePublishFiles } from '../../../worker/src/publish/files'
 import { writeOrganizationIndex } from '../../../worker/src/publish/organization-index'
 import { getPool } from '../../src/server/db'
@@ -86,9 +87,13 @@ export interface DemoBarTable {
   /** The simulator the instance points at, as 127.0.0.1:<port>. */
   readonly simHost: string
   readonly style: SeedStyle
-  /** The venue's ordering settings, over the defaults. */
+  /**
+   * The venue's ordering settings, over the defaults. Where the phones may order
+   * (`features.ordering`) the venue is open now, whatever the hour: with no hours it is closed and
+   * takes no order (#1338). Hours given here win.
+   */
   readonly ordering: Record<string, unknown>
-  /** The venue's `service_day_ends_at` for a seeding now, where the fixture moves it. */
+  /** The venue's `service_day_ends_at` for a seeding now, where the fixture moves it itself. */
   readonly serviceDayEndsAt?: (now: Date, timeZone: string) => string
   readonly features: Parameters<typeof setGuestFeatures>[2]['features']
 }
@@ -218,26 +223,34 @@ export async function seedDemoBarTable(
       [table.id],
     )
     await owner.query('delete from restro.table_orders where table_id = $1', [table.id])
-    await owner.query(
-      `update restro.venues
-          set settings = jsonb_set(coalesce(settings, '{}'::jsonb), '{ordering}', $2::jsonb)
-        where id = $1`,
-      [demo.venueId, JSON.stringify({ ...DEFAULT_ORDERING_SETTINGS, ...options.ordering })],
-    )
-    const readVenue = () =>
-      withTenant(pool, tenantId, (tx) =>
+    const readVenue = async () => {
+      const [found] = await withTenant(pool, tenantId, (tx) =>
         tx.select().from(venues).where(eq(venues.id, demo.venueId)),
       )
-    let [venue] = await readVenue()
-    if (venue !== undefined && options.serviceDayEndsAt !== undefined) {
-      // Before the sitting and the publish below, which both date by it.
-      await owner.query('update restro.venues set service_day_ends_at = $2 where id = $1', [
-        demo.venueId,
-        options.serviceDayEndsAt(new Date(), venue.timezone),
-      ])
-      ;[venue] = await readVenue()
+      if (found === undefined) throw new Error('Demo Bar went missing')
+      return found
     }
-    if (venue === undefined) throw new Error('Demo Bar went missing')
+    const { timezone, serviceDayEndsAt } = await readVenue()
+    const open = options.features?.ordering ? openHoursAround(new Date(), timezone) : null
+    // Before the sitting and the publish below, which both date by the service day.
+    await owner.query(
+      `update restro.venues
+          set settings = jsonb_set(coalesce(settings, '{}'::jsonb), '{ordering}', $2::jsonb),
+              service_day_ends_at = $3
+        where id = $1`,
+      [
+        demo.venueId,
+        JSON.stringify({
+          ...DEFAULT_ORDERING_SETTINGS,
+          ...(open === null ? {} : { serviceHours: open.serviceHours }),
+          ...options.ordering,
+        }),
+        options.serviceDayEndsAt?.(new Date(), timezone) ??
+          open?.serviceDayEndsAt ??
+          serviceDayEndsAt,
+      ],
+    )
+    const venue = await readVenue()
     await owner.query(
       `insert into restro.sittings
          (id, tenant_id, venue_id, table_id, service_date, opened_how, source, actor, job_id)
