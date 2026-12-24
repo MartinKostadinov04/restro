@@ -368,6 +368,7 @@ describe.skipIf(!hasDatabase)('the pay rule a party carries (as the restro_app r
         }),
       ],
     )
+    await world.openAroundTheClock()
     await world.owner.query(
       `update restro.venues set settings = settings || '{"legalDetails":{"name":"Club EOOD","eik":"123456789","address":"Sofia, 1 Vitosha Blvd","privacyUrl":"https://club.example/privacy"}}'::jsonb where id = $1`,
       [world.venueId],

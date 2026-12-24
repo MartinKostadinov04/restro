@@ -73,6 +73,8 @@ import {
   type CommandResult,
   EMPTY_SERVICE_STATE,
   type GroupBillView,
+  GUEST_NIGHT_HEADER,
+  GUEST_NIGHT_KNOWN,
   GUEST_PASS_HEADER,
   GUEST_PAYMENT_HEADER,
   GUEST_PHONE_HEADER,
@@ -994,6 +996,7 @@ export function createTableServices(deps: TableServicesDeps): TableServices {
   function headers(): Record<string, string> {
     return {
       Authorization: `${TABLE_AUTH_SCHEME} ${deps.code}`,
+      [GUEST_NIGHT_HEADER]: GUEST_NIGHT_KNOWN,
       ...(pass === null ? {} : { [GUEST_PASS_HEADER]: pass }),
     }
   }

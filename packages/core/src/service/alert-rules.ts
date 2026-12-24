@@ -431,9 +431,9 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
   // The Restro team only, from here to the code block. D118's trip on a phone that edits too fast.
   // Quiet while closed: the phone was already refused, and the Log keeps the trip.
   [ORDER_RATE_KIND]: { ...NOBODY, team: teamDigest() },
-  // Quiet while closed: a venue with service hours takes no phone order then, so it is never raised
-  // (`send.ts`). A venue that has opened no weekday takes orders at any hour and is never closed
-  // here, so its alert is told at any hour (#1336).
+  // Quiet while closed: phones can't order then, so it is never raised (`send.ts`). At a table staff
+  // opened by hand outside opening hours they can, and the venue is in service while it is open
+  // (#1338); one that has opened no weekday always is (#1336).
   [ORDER_PACE_KIND]: { ...NOBODY, team: teamDigest() },
   // A connection paused for the third time in 30 minutes: at any hour (#1332). It is told once a
   // service day, so one dropped while the venue is closed would silence the evening's too.
@@ -635,8 +635,9 @@ export interface ServiceHoursWindow {
   readonly opensAt: Date | null
   readonly closesAt: Date | null
   /**
-   * True from opening up to closing, and at every hour for a venue that has opened no weekday: its
-   * phones may order then (`guestNight`), so its alerts are sent then too (#1336).
+   * True from opening up to closing; at every hour for a venue that has opened no weekday, whose
+   * bills are still paid and songs still asked for at any hour (#1336); and while a table staff
+   * opened outside opening hours is open, whose phones may order (#1338).
    */
   readonly inService: boolean
 }
@@ -645,19 +646,23 @@ export interface ServiceHoursWindow {
  * The service hours of the service day `now` falls on (D45: a night belongs to the evening it
  * started), in the venue's time zone and against the end of its service day. A venue that has opened
  * no weekday has nothing outside its service hours: always in service, with no times.
+ *
+ * `openedOutsideHours`: the venue has an open table that staff opened outside opening hours. Its
+ * alerts are then sent as in service hours; the day's times stay the hours' own.
  */
 export function serviceHoursWindow(
   settings: OrderingSettings,
   timeZone: string,
   dayEndsAt: string,
   now: Date,
+  openedOutsideHours = false,
 ): ServiceHoursWindow {
   const date = serviceDate(now, timeZone, dayEndsAt)
   const [year, month, day] = date.split('-').map(Number) as [number, number, number]
   const weekday = WEEKDAYS[(new Date(Date.UTC(year, month - 1, day)).getUTCDay() + 6) % 7]
   const hours = settings.serviceHours[weekday as (typeof WEEKDAYS)[number]]
   if (hours === null) {
-    const inService = !hoursConfigured(settings.serviceHours)
+    const inService = openedOutsideHours || !hoursConfigured(settings.serviceHours)
     return { date, opensAt: null, closesAt: null, inService }
   }
   const opensAt = localInstant(date, hours.opens, timeZone, dayEndsAt)
@@ -666,6 +671,8 @@ export function serviceHoursWindow(
     date,
     opensAt,
     closesAt,
-    inService: opensAt.getTime() <= now.getTime() && now.getTime() < closesAt.getTime(),
+    inService:
+      openedOutsideHours ||
+      (opensAt.getTime() <= now.getTime() && now.getTime() < closesAt.getTime()),
   }
 }

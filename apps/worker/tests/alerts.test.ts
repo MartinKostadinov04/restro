@@ -554,7 +554,41 @@ describe.skipIf(!hasDatabase)('alerts reach people', () => {
       expect(await pass()).toBe(0)
     })
 
-    it('is sent at a venue that has opened no weekday, which takes orders at any hour (#1336)', async () => {
+    it('is sent on a closed day while a table staff opened outside the hours is open (#1338)', async () => {
+      await setOrdering({ serviceHours: CLOSED_TODAY })
+      // An open table without the mark changes nothing: the alert is held as before.
+      const sittingId = newId('st')
+      await query(
+        `insert into restro.sittings (id, tenant_id, venue_id, table_id, service_date, opened_how, source, actor, job_id)
+         values ($1, $2, $3, $4, '2026-10-23', 'one', 'staff', 'user:test', 'jb_marked')`,
+        [sittingId, tenantId, venueId, tableId],
+      )
+      const held = await seedAlert('order_unconfirmed')
+      expect(await pass()).toBe(0)
+      expect((await rowOf(held))?.details.delivery).toEqual({ suppressed: true })
+
+      await query('update restro.sittings set opened_outside_hours = true where id = $1', [
+        sittingId,
+      ])
+      await seedAlert('order_unconfirmed')
+      const told = await pass()
+
+      // Closed again: the next one is held again.
+      await query(
+        `update restro.sittings set ended_at = now(), end_reason = 'staff_closed' where id = $1`,
+        [sittingId],
+      )
+      const after = await seedAlert('order_unconfirmed')
+      const toldAfter = await pass()
+      await setOrdering({})
+      await query('delete from restro.sittings where id = $1', [sittingId])
+
+      expect(told).toBe(3)
+      expect(toldAfter).toBe(0)
+      expect((await rowOf(after))?.details.delivery).toEqual({ suppressed: true })
+    })
+
+    it('is sent at a venue that has opened no weekday (#1336)', async () => {
       await setOrdering({ serviceHours: NO_WEEKDAY })
       const id = await seedAlert('order_unconfirmed')
       const told = await pass()

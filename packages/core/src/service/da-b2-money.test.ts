@@ -152,6 +152,7 @@ describe.skipIf(!hasDatabase)('DA-B2: a Send with pay-first lines (as the restro
         }),
       ],
     )
+    await world.openAroundTheClock()
     await world.declareCapabilities({ notesReachTicket: true, firstItemsOpenBill: true })
     // The venue's legal details are part of what turns paying on (#198).
     await world.owner.query(

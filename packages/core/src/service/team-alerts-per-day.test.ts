@@ -32,11 +32,14 @@ const FRIDAY_LATE = new Date('2026-12-05T01:00:00Z') // 03:00 on Saturday: still
 const SATURDAY_DAYTIME = new Date('2026-12-05T08:00:00Z') // 10:00 on Saturday: Saturday's day
 const FRIDAY = '2026-12-04'
 const SATURDAY = '2026-12-05'
+/** The lowest pace the settings take; one they refuse would read as the defaults, closed all week. */
+const PACE = 3
 
 describe.skipIf(!hasDatabase)("the team's alerts, once per service day (#1333)", () => {
   let world: ServiceWorld
   let tableId: string
   let sittingId: string
+  let sent = 0
   let codeHash: string
   const integrationId = newId('in')
   const beer = newId('nd')
@@ -224,10 +227,12 @@ describe.skipIf(!hasDatabase)("the team's alerts, once per service day (#1333)",
           ...DEFAULT_ORDERING_SETTINGS,
           locationCheck: false,
           capMinor: null,
-          pacePer15Minutes: 1,
+          pacePer15Minutes: PACE,
         }),
       ],
     )
+    // Open at every hour these tests act at; the service day still ends at 07:00.
+    await world.openAroundTheClock(FRIDAY_NIGHT)
     await world.declareCapabilities({ notesReachTicket: false, firstItemsOpenBill: true })
     await world.owner.query(
       `insert into restro.integrations (id, tenant_id, kind, host) values ($1, $2, 'sim', $3)`,
@@ -253,14 +258,17 @@ describe.skipIf(!hasDatabase)("the team's alerts, once per service day (#1333)",
       [tableId, 'staff_closed'],
     )
     sittingId = await world.openSitting(tableId, FRIDAY)
-    // One sent order fills the pace, and one beer waits on the order to be sent past it.
-    await world.addSentOrder({
-      tableId,
-      sittingId,
-      actionId: randomUUID(),
-      reference: randomUUID().slice(0, 4).toUpperCase(),
-      serviceDate: FRIDAY,
-    })
+    // These sent orders fill the pace, and one beer waits on the order to be sent past it.
+    for (let filled = 0; filled < PACE; filled++) {
+      sent += 1
+      await world.addSentOrder({
+        tableId,
+        sittingId,
+        actionId: randomUUID(),
+        reference: `P${String(sent).padStart(3, '0')}`,
+        serviceDate: FRIDAY,
+      })
+    }
     expect((await addBeer(FRIDAY_NIGHT)).status).toBe('accepted')
   })
 

@@ -11,6 +11,7 @@
 import { newId } from '@restro/core'
 import type { DbPool } from '@restro/db'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { z } from 'zod'
 
 const core = vi.hoisted(() => ({ guestState: vi.fn(), guestAct: vi.fn(), guestPayment: vi.fn() }))
 const log = vi.hoisted(() => ({ logError: vi.fn(), logInfo: vi.fn(), logWarn: vi.fn() }))
@@ -136,6 +137,83 @@ describe('the table code header', () => {
     }
     expect(core.guestState).not.toHaveBeenCalled()
     expect(core.guestAct).not.toHaveBeenCalled()
+  })
+})
+
+/** What a page loaded before `not_open` existed accepts as the night (#1338). */
+const OLD_NIGHT = z.enum(['open', 'last_orders', 'opens_later', 'closed'])
+const KNOWS_NOT_OPEN = { 'X-Restro-Night': 'not_open' }
+function notOpen(version = 1) {
+  const answer = state(version)
+  return {
+    ...answer,
+    ordering: { ...answer.ordering, night: { state: 'not_open', at: null } },
+  }
+}
+
+describe('a night that is not open at all, at a page loaded before it had a name (#1338)', () => {
+  it('is told as closed in the state, and as itself to a page that knows it', async () => {
+    core.guestState.mockResolvedValue({ ok: true, answer: notOpen(5) })
+    const old = await (await handleGuestState(get(), deps)).json()
+    expect(OLD_NIGHT.parse(old.ordering.night.state)).toBe('closed')
+    expect(old).toEqual({
+      ...notOpen(5),
+      ordering: { ...notOpen(5).ordering, night: { state: 'closed', at: null } },
+    })
+    const today = await handleGuestState(get('', undefined, KNOWS_NOT_OPEN), deps)
+    expect(await today.json()).toEqual(notOpen(5))
+  })
+
+  it('is told the same way in the unchanged answer', async () => {
+    const unchanged = {
+      unchanged: true,
+      version: 5,
+      next: 2_000,
+      location: 'held',
+      night: 'not_open',
+      groupKey: 0,
+    }
+    core.guestState.mockResolvedValue({ ok: true, answer: unchanged })
+    const old = await (await handleGuestState(get('?since=5'), deps)).json()
+    expect(old).toEqual({ ...unchanged, night: 'closed' })
+    const today = await handleGuestState(get('?since=5', undefined, KNOWS_NOT_OPEN), deps)
+    expect(await today.json()).toEqual(unchanged)
+  })
+
+  it('is told the same way in the state a command answers with', async () => {
+    const request = add()
+    const headers = { 'X-Restro-Phone': PHONE }
+    core.guestAct.mockResolvedValue({
+      ok: true,
+      result: {
+        actionId: request.command.actionId,
+        status: 'rejected',
+        code: 'ordering_closed',
+        subjectId: null,
+        ref: null,
+        payFirstRefused: null,
+      },
+      state: notOpen(2),
+      pass: null,
+      handle: null,
+      retryAfter: null,
+    })
+    const old = await (await handleGuestAction(post(request, undefined, headers), deps)).json()
+    expect(old.state.ordering.night).toEqual({ state: 'closed', at: null })
+    const today = await handleGuestAction(
+      post(request, undefined, { ...headers, ...KNOWS_NOT_OPEN }),
+      deps,
+    )
+    expect((await today.json()).state.ordering.night).toEqual({ state: 'not_open', at: null })
+  })
+
+  it('leaves every other night as it is for both pages', async () => {
+    for (const night of OLD_NIGHT.options) {
+      const answer = state(5)
+      answer.ordering.night.state = night
+      core.guestState.mockResolvedValue({ ok: true, answer })
+      expect(await (await handleGuestState(get(), deps)).json()).toEqual(answer)
+    }
   })
 })
 

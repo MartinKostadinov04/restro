@@ -186,7 +186,7 @@ export interface ServiceStrings {
   readonly orderingClosed: string
   /** The last-orders notice, shown 10 minutes before them (#82): "Last orders at 04:30". */
   readonly lastOrdersAt: (time: string) => string
-  /** After last orders, and all night on a closed weekday (#82). */
+  /** After last orders (#82). A night that never opened says `refusals.ordering_closed` (#1338). */
   readonly orderingClosedTonight: string
   /** The party was moved to another table by staff: the bill stayed at `table` (P22). No amount. */
   readonly billStayed: (table: string) => string

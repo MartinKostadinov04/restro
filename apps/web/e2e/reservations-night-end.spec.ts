@@ -48,7 +48,7 @@ interface NightHours {
   /** The closing hour the fixture chose, `HH:MM`. */
   readonly closes: string
   readonly dayEndsAt: string
-  /** The club's `service_day_ends_at` before the fixture ran, to be put back after. */
+  /** The club's hours and service day before the fixture ran, to be handed back after. */
   readonly was: string
 }
 
@@ -147,7 +147,7 @@ test.beforeAll(async ({ browser }) => {
 
 test.afterAll(async () => {
   await owner?.context.close()
-  // The club as the other specs expect it: no hours, its own service day back, no open table, a
+  // The club as the other specs expect it: its own hours and service day back, no open table, a
   // fresh book.
   runScript('./e2e/night-end-hours.ts', 'clear', hours.was)
   seed('night', 'empty')

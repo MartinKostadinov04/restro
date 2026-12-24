@@ -41,6 +41,8 @@ const viewOf = (over: Partial<TonightView>) =>
     can: { openClose: true, resume: true, pause: true, lift: true },
     nightEnd: null,
     phoneOrders: null,
+    canOrderCount: 0,
+    outsideHours: false,
     banners: [],
     paying: null,
     rows: [],
@@ -73,6 +75,7 @@ const tile = (id: string, label: string, over: Partial<TableTile> = {}): TableTi
   label,
   numbered: false,
   state: 'closed',
+  canOrder: false,
   hidden: false,
   since: null,
   sentOrders: 0,
@@ -313,6 +316,58 @@ describe('before phone ordering starts (S4)', () => {
   it('says there are none on a night phones cannot order', () => {
     draw({ phoneOrders: { state: 'none' } })
     expect(screen.getByTestId('orders-start').textContent).toBe('No phone orders tonight')
+  })
+
+  it('says how many tables can order all the same, never that phones cannot (#1338)', () => {
+    draw({ phoneOrders: { state: 'none' }, canOrderCount: 2 })
+    expect(screen.getByTestId('orders-start').textContent).toBe('Only 2 tables can order now.')
+  })
+
+  it('says it with the hour the others start', () => {
+    draw({ phoneOrders: { state: 'later', at: '22:00' }, canOrderCount: 1 })
+    expect(screen.getByTestId('orders-start').textContent).toBe(
+      'Only 1 table can order now. Phone orders at the others start at 22:00.',
+    )
+  })
+})
+
+describe('outside opening hours (#1338)', () => {
+  const night = (over: Partial<TonightView>, tables: TableTile[]) =>
+    draw({
+      groups: [{ barId: null, name: null, paused: false, tables }],
+      tableCount: tables.length,
+      phoneOrders: { state: 'none' },
+      outsideHours: true,
+      ...over,
+    })
+
+  it('still offers Open and Open all once the night has ended at closing time', async () => {
+    night({ nightEnd: { at: '05:00', early: false } }, [tile('tb_2', 'Table 2')])
+    for (const button of screen.getAllByRole('button', { name: 'Open all' })) {
+      expect((button as HTMLButtonElement).disabled).toBe(false)
+    }
+    await userEvent.click(screen.getByRole('button', { name: 'Table 2, Closed' }))
+    const sheet = await screen.findByTestId('table-sheet')
+    expect(
+      (within(sheet).getByRole('button', { name: 'Open for phones' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(false)
+  })
+
+  it('says nothing about starting on the sheet of a table that can order now', async () => {
+    const open = { state: 'open' as const, since: '14:10', sittingId: 'st_1' }
+    night({ canOrderCount: 1 }, [
+      tile('tb_1', 'Table 1', { ...open, canOrder: true }),
+      tile('tb_2', 'Table 2', open),
+    ])
+    await userEvent.click(screen.getByRole('button', { name: 'Table 2 is open for phones' }))
+    expect((await screen.findByTestId('sh-orders-start')).textContent).toBe(
+      'Only 1 table can order now.',
+    )
+    await userEvent.keyboard('{Escape}')
+    await userEvent.click(await screen.findByRole('button', { name: 'Table 1 is open for phones' }))
+    await screen.findByTestId('table-sheet')
+    expect(screen.queryByTestId('sh-orders-start')).toBeNull()
   })
 })
 

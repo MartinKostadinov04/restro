@@ -28,12 +28,13 @@
 // test servers' (STAFF_PIN_PEPPER).
 import { createHmac } from 'node:crypto'
 
-import { newId, serviceDate } from '@restro/core'
+import { DEFAULT_ORDERING_SETTINGS, newId, serviceDate } from '@restro/core'
 import { createArea, createTable, provisionVenue } from '@restro/core/apply'
 import { authMember, authOrganization, venues, withTenant } from '@restro/db'
 import { and, eq } from 'drizzle-orm'
 import pg from 'pg'
 
+import { openHoursAround } from '../../../packages/core/src/testing/open-hours'
 import { createAuth } from '../src/server/auth'
 import { getAuthDb, getPool } from '../src/server/db'
 import { authModelId } from '../src/server/ids'
@@ -116,7 +117,11 @@ async function target(): Promise<{ tenantId: string; venueId: string }> {
     .limit(1)
   if (!organization) throw new Error('Run the `seed` step first: there is no Tonight Club.')
   const [venue] = await withTenant(getPool(), organization.id, (tx) =>
-    tx.select({ id: venues.id }).from(venues).where(eq(venues.slug, VENUE.slug)).limit(1),
+    tx
+      .select({ id: venues.id, timezone: venues.timezone })
+      .from(venues)
+      .where(eq(venues.slug, VENUE.slug))
+      .limit(1),
   )
   if (!venue) throw new Error('Run the `seed` step first: there is no venue.')
   return { tenantId: organization.id, venueId: venue.id }
@@ -173,16 +178,40 @@ async function seed(): Promise<void> {
 
     const pool = getPool()
     let [venue] = await withTenant(pool, tenantId, (tx) =>
-      tx.select({ id: venues.id }).from(venues).where(eq(venues.slug, VENUE.slug)).limit(1),
+      tx
+        .select({ id: venues.id, timezone: venues.timezone })
+        .from(venues)
+        .where(eq(venues.slug, VENUE.slug))
+        .limit(1),
     )
     if (!venue) {
       await provisionVenue(pool, tenantId, { name: VENUE.name, slug: VENUE.slug })
       ;[venue] = await withTenant(pool, tenantId, (tx) =>
-        tx.select({ id: venues.id }).from(venues).where(eq(venues.slug, VENUE.slug)).limit(1),
+        tx
+          .select({ id: venues.id, timezone: venues.timezone })
+          .from(venues)
+          .where(eq(venues.slug, VENUE.slug))
+          .limit(1),
       )
     }
     if (!venue) throw new Error('the venue was not made')
     const venueId = venue.id
+
+    // Open now, whatever the hour the specs run at (#1338: outside opening hours Restro asks
+    // before it opens a table, and a venue with no hours is always outside them). Written once, here:
+    // the nights and the book are dated by the service day it sets.
+    const open = openHoursAround(new Date(), venue.timezone)
+    await owner.query(
+      `update restro.venues
+          set settings = jsonb_set(coalesce(settings, '{}'::jsonb), '{ordering}', $2::jsonb),
+              service_day_ends_at = $3
+        where id = $1`,
+      [
+        venueId,
+        JSON.stringify({ ...DEFAULT_ORDERING_SETTINGS, serviceHours: open.serviceHours }),
+        open.serviceDayEndsAt,
+      ],
+    )
 
     // Tables: six, in a hall of their own, two bars.
     if (Object.keys(await tableIds(owner, tenantId)).length === 0) {
@@ -296,7 +325,13 @@ async function seed(): Promise<void> {
     }
     await night('empty')
     console.log(
-      JSON.stringify({ level: 'info', event: 'seed_tonight_e2e_done', tenantId, venueId }),
+      JSON.stringify({
+        level: 'info',
+        event: 'seed_tonight_e2e_done',
+        tenantId,
+        venueId,
+        serviceDayEndsAt: open.serviceDayEndsAt,
+      }),
     )
   } finally {
     await owner.end()

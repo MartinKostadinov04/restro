@@ -63,6 +63,7 @@ import {
   pauses,
   places,
   pushSubscriptions,
+  sittings,
   staffAssignments,
   staffMembers,
   venueRoles,
@@ -353,7 +354,21 @@ async function deliverForVenue(
             settings: venue.settings,
             holders: rows.some((row) => row.permission !== null),
           })
-    return { rows, recipients }
+    const [outside] =
+      rows.length === 0
+        ? []
+        : await tx
+            .select({ id: sittings.id })
+            .from(sittings)
+            .where(
+              and(
+                eq(sittings.venueId, venue.id),
+                isNull(sittings.endedAt),
+                eq(sittings.openedOutsideHours, true),
+              ),
+            )
+            .limit(1)
+    return { rows, recipients, openedOutsideHours: outside !== undefined }
   })
 
   const loadedAlerts: LoadedAlert[] = loaded.rows.map((row) => ({
@@ -377,7 +392,13 @@ async function deliverForVenue(
   }))
   if (loadedAlerts.length === 0) return 0
 
-  const window = serviceHoursWindow(settings, venue.timezone, venue.serviceDayEndsAt, now)
+  const window = serviceHoursWindow(
+    settings,
+    venue.timezone,
+    venue.serviceDayEndsAt,
+    now,
+    loaded.openedOutsideHours,
+  )
   const venueChatId = settings.telegramChatId
   const plan = planDelivery({
     now,

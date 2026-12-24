@@ -342,6 +342,17 @@ describe('a venue that has opened no weekday (#1336)', () => {
     }
   })
 
+  it('says “still paused” when the venue opens, not when a table is opened before it (#1338)', () => {
+    const pause = alert({ id: 'al_1', kind: PAUSED_KIND, raisedAt: at(3600) })
+    const early = { ...BEFORE_OPENING, inService: true }
+    expect(plan([pause], { window: early }).steps.map(({ step }) => step)).not.toContain(
+      'still_paused',
+    )
+    expect(plan([pause], { window: early, now: early.opensAt as Date }).steps).toContainEqual(
+      expect.objectContaining({ step: 'still_paused' }),
+    )
+  })
+
   it('reminds of an Unconfirmed order there as in service', () => {
     const told: DeliveryState = { push: { firstAt: iso(900), lastAt: iso(900), count: 1 } }
     const waiting = alert({

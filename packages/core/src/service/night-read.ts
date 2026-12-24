@@ -633,6 +633,8 @@ export interface LogLine {
    * details. Null for every other entry, and for role entries written before this was kept.
    */
   readonly heldCount: number | null
+  /** A `sitting.opened` staff confirmed outside opening hours (#1338). */
+  readonly outsideHours: boolean
   /** How many codes a `table_code.revealed` entry showed at once; null for any other entry. */
   readonly codeCount: number | null
   /**
@@ -975,6 +977,7 @@ export async function readLog(
             cause: row.kind === 'pause.started' ? row.reason : detailText(row.details, 'cause'),
             subject: subjectKey === null ? null : (subjectName.get(subjectKey) ?? null),
             heldCount: typeof row.details.holdsCount === 'number' ? row.details.holdsCount : null,
+            outsideHours: row.kind === 'sitting.opened' && row.details.outsideHours === true,
             codeCount:
               row.kind === 'table_code.revealed' && typeof row.details.count === 'number'
                 ? row.details.count

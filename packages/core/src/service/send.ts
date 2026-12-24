@@ -2,8 +2,9 @@
 // table code, the location pass's sitting, locked the table's order and looked the action id up
 // (a repeat gets the sent order it made). Here, under the order's lock:
 // 1. a table, bar or venue whose ordering is paused refuses the Send (`ordering_paused`, D120), and
-//    so does a night that is not open for phones: before opening, after last orders, a closed
-//    weekday, or a venue whose ordering from the phone is off (`ordering_closed`, #82, #288);
+//    so does a table whose phones may not order now: before opening, after last orders, a closed
+//    weekday or a venue with no opening hours (unless staff opened this table by hand outside
+//    them, #1338), or a venue whose ordering from the phone is off (`ordering_closed`, #82, #288);
 // 2. the lines the Send names must be the order's live lines that no payment holds, as the guest
 //    saw them (`order_changed`), and there must be some (`order_empty`);
 // 3. each line is priced from the table's menu (the snapshot plus tonight's sold-out marks, which
@@ -38,7 +39,7 @@ import { guestEventOutcome } from '../events'
 import { type AreaId, type BarId, newId, type TableId } from '../ids'
 import { readOrderingSettings } from '../ordering-settings'
 import { itemPaymentMode, payFirstRuleApplies, readPayFirstSettings } from '../pay-first-settings'
-import { guestNight, phonesMaySend } from '../service-hours'
+import { phonesMaySend, tableNight } from '../service-hours'
 import { orderFromRow, type SendRequestLine, takeSentLines, tidyOrder } from '../table-order'
 import { readGuestFeatures } from '../theme'
 import type { ServiceTx } from './definition'
@@ -63,6 +64,7 @@ import {
 import { lineAvailable, type PricedLine, priceSentLines } from './send-menu'
 import { type SentOrderLine, SentOrderLineSchema } from './sent-lines'
 import { readTableCapabilities } from './table-capabilities'
+import { venueClock } from './venue-clock'
 
 /**
  * The pay-first refusals that take the pay part alone and leave the Send's bill lines to go (#293,
@@ -161,14 +163,14 @@ async function attemptSend(stx: ServiceTx, command: SendCommand): Promise<Servic
     .where(eq(venueTables.id, tableId))
   const barId = table?.barId ?? null
   if (await orderingPaused(stx, tableId, barId)) return refused(actionId, 'ordering_paused')
-  // The venue's night (#82): not before opening, not after last orders, not on a closed weekday.
-  const hours = guestNight(
-    readOrderingSettings(stx.venue.settings),
-    stx.venue.timezone,
-    stx.venue.serviceDayEndsAt,
-    stx.now,
-  )
-  if (!phonesMaySend(hours)) return refused(actionId, 'ordering_closed')
+  // The table's night (#82, #1338): not before opening, not after last orders, not on a closed
+  // weekday and not at a venue with no opening hours, unless staff opened this table by hand
+  // outside them.
+  const sitting = await stx.rows.openSitting(tableId)
+  if (sitting === null) return refused(actionId, 'table_not_open')
+  if (!phonesMaySend(tableNight(venueClock(stx.venue), stx.now, sitting))) {
+    return refused(actionId, 'ordering_closed')
+  }
   const menu = stx.sendMenu
   if (menu === null) return refused(actionId, 'menu_unavailable')
 

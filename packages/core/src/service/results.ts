@@ -42,6 +42,11 @@ export const REFUSAL_CODES = [
   'table_hidden',
   /** The table left the POS's floor and its pause is active: it opens again once it is back (#71). */
   'table_vanished',
+  /**
+   * It is outside the venue's opening hours: a person confirms that the table is opened all the
+   * same (#1338). The details say why, and how many tables Open all would open.
+   */
+  'outside_hours',
   /** The table is open for phones: close it before it becomes a payment table or leaves Guest. */
   'table_open',
   /** A payment holds this payment table: it cannot stop being one until the payment is done. */

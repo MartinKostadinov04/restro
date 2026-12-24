@@ -282,6 +282,7 @@ describe.skipIf(!hasDatabase)('pay-first items (as the restro_app role)', () => 
         }),
       ],
     )
+    await world.openAroundTheClock()
     await world.declareCapabilities({ notesReachTicket: true, firstItemsOpenBill: true })
     // The venue's legal details are part of what turns paying on (#198).
     await world.owner.query(

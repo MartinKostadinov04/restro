@@ -24,6 +24,7 @@ describe.skipIf(!hasDatabase)('table tags (as the restro_app role)', () => {
 
   beforeAll(async () => {
     world = await openServiceWorld('table-tags')
+    await world.openAroundTheClock()
     ownerId = await world.addUser('owner')
     // A member whose venue role may open tables but not change payment tables or tags.
     managerId = await world.addUser('member')

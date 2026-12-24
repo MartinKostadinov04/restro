@@ -284,7 +284,8 @@ const GUEST_SENTENCES: Readonly<Record<string, string>> = {
 
 /** The sentence of each shown kind; `null` is a kind that never shows. */
 export const SENTENCES = {
-  'sitting.opened': (l, c) => c.say('lg_opened', { table: c.table(l) }),
+  'sitting.opened': (l, c) =>
+    c.say(l.outsideHours ? 'lg_opened_outside' : 'lg_opened', { table: c.table(l) }),
   'sitting.ended': (l, c) => c.say('lg_ended', { table: c.table(l) }),
   'sent_order.state': (l, c) =>
     l.answer !== null

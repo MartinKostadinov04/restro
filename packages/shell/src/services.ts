@@ -1002,12 +1002,13 @@ export interface ServiceState {
      */
     readonly sharing?: boolean
     /**
-     * The venue's night (#82): `last_orders` shows "Last orders at {at}", `closed` "Ordering from
-     * phones has closed for tonight" and `opens_later` the opening time; the last two take the
-     * send control away. Absent where the host does not say.
+     * The venue's night (#82): `last_orders` shows "Last orders at {at}", `closed` (after last
+     * orders) "Ordering from phones has closed for tonight", `opens_later` the opening time and
+     * `not_open` (a closed weekday, or no opening hours; #1338) that ordering is closed right now;
+     * the last three take the send control away. Absent where the host does not say.
      */
     readonly night?: {
-      readonly state: 'open' | 'last_orders' | 'opens_later' | 'closed'
+      readonly state: 'open' | 'last_orders' | 'opens_later' | 'closed' | 'not_open'
       readonly at: string | null
     }
   } | null
