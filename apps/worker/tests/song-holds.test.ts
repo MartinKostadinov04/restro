@@ -81,6 +81,7 @@ import {
 import { releaseExpiredSongs, unsweptSongNights } from '../src/jobs/song-nights'
 import type { JobQueue } from '../src/jobs/types'
 import { createLogger } from '../src/logger'
+import { captureStops } from './capture-stopped'
 import {
   allowSlowSetup,
   createTestDatabase,
@@ -90,6 +91,7 @@ import {
   withOwnerClient,
 } from './database'
 import { removedAccess } from './removed-access'
+import { watchedProvider } from './watched-provider'
 
 allowSlowSetup()
 
@@ -762,6 +764,53 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
     expect(entries.at(-1)).toMatchObject({ to_state: 'released', reason: 'capture_refused' })
     // Nothing anomalous happened: the capture was refused by the provider, not written wrongly.
     expect(await alertsOf(paymentId)).toEqual([])
+  })
+
+  describe('a song’s hold Restro will never charge: its capture stopped (#1290)', () => {
+    const { stop, attempt, records } = captureStops({
+      pool: () => pool,
+      venue: () => ({ tenantId, venueId }),
+      ownerUrl: () => db.ownerUrl,
+    })
+
+    it('played: nothing is captured, and the hold is let go as after a refused capture', async () => {
+      const { requestId, paymentId, ref } = await held('Capture stopped')
+      expect(await stop(paymentId)).toMatchObject({
+        status: 'accepted',
+        details: { changed: true },
+      })
+      await markedPlayed(requestId)
+      const { provider: watched, captured } = watchedProvider(provider, {})
+      expect(
+        await preparePayment(env(), target(paymentId), {
+          ...deps(),
+          providers: new Map([[SIM_PAY_KIND, watched]]),
+        }),
+      ).toEqual({ kind: 'at', state: 'released' })
+      expect(captured).toEqual([])
+      expect(await stored(paymentId)).toMatchObject({
+        state: 'released',
+        reason: 'paying_unavailable',
+        captured_minor: null,
+      })
+      const after = await steps(paymentId)
+      expect(after.filter((step) => step.startsWith('capture:'))).toEqual([])
+      expect(after.slice(-2)).toEqual(['release:attempting', 'release:done'])
+      expect(engine.paymentsOf(providerRef(accountRef), paymentId as never)).toEqual([
+        expect.objectContaining({ ref, status: 'released' }),
+      ])
+      expect(await alertsOf(paymentId)).toEqual([])
+    })
+
+    it('is refused while the capture has no answer', async () => {
+      const { paymentId } = await held('Capture asked')
+      expect(await attempt(paymentId)).toMatchObject({ status: 'accepted' })
+      expect(await stop(paymentId)).toMatchObject({
+        status: 'refused',
+        code: 'capture_unanswered',
+      })
+      expect(await records(paymentId)).toBe(0)
+    })
   })
 
   it("reads a held authorisation back before the provider's deadline, with a stubbed clock", async () => {

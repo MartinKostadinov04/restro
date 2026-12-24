@@ -38,6 +38,7 @@ import {
   pushSubscribe,
   syncPauseAlerts,
 } from './alerts'
+import { CAPTURE_STOPPED_COMMANDS } from './capture-stopped'
 import { closeAtClosingHour } from './closing-hour'
 import {
   type CommandDefinition,
@@ -799,6 +800,7 @@ export const SERVICE_COMMANDS = {
   // capture, the undo, and a manager's answer to an unconfirmed close.
   ...PAY_ROUTE_COMMANDS,
   ...ACCOUNT_GONE_COMMANDS,
+  ...CAPTURE_STOPPED_COMMANDS,
   // #113: a pay-first sent order entered on a payment table, and its check before the close.
   ...PAY_FIRST_COMMANDS,
   // #543: a group payment's holds (the guests' and staff's commands, and the worker's steps).
