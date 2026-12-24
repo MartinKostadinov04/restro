@@ -15,6 +15,9 @@
 // ask's answer only starts the card step. The card step is followed by its handle (the page's
 // secret, kept in this tab, never in an address) until the hold stands or ends.
 //
+// **A refused search is repeated once** when a read says the door is open (#1325). Once, because
+// the search also refuses text it cannot accept while the door is open.
+//
 // The card form is mounted only through `connectors/card-forms` (D127). Nothing here estimates a
 // time: the one clock it keeps is the form's own deadline, which the server states.
 
@@ -45,7 +48,15 @@ import { searchSongsAction } from '@/music/actions'
 import { CDN_BASE } from '../../guest/cdn'
 import { type TabStorage, tabStorage } from '../../guest/context'
 import { type LoadDeps, loadSongQueueFile } from '../../guest/load'
-import { followReads, type ReadLedger, STATE_POLL_MS, spendRead, wantsRead } from './keep-reading'
+import {
+  CLOSED_POLL_MS,
+  followReads,
+  type ReadLedger,
+  STATE_POLL_MS,
+  spendRead,
+  wantsClosedRead,
+  wantsRead,
+} from './keep-reading'
 
 /** How long the page waits after the last keystroke before it searches. */
 const TYPING_PAUSE_MS = 350
@@ -156,6 +167,12 @@ export function useSongs(
   /** What each of their requests has left of its wait, and whether any still has some (#1323). */
   const ledger = useRef<ReadLedger>(new Map())
   const [going, setGoing] = useState(false)
+  const [closedSpent, setClosedSpent] = useState(0)
+  const closedGoing = wantsClosedRead(state?.door, closedSpent)
+  /** The text last refused, and whether its one automatic search is used up (#1325). */
+  const refused = useRef<{ readonly text: string; retried: boolean } | null>(null)
+  const [again, setAgain] = useState(0)
+  const lastReturn = useRef(Number.NEGATIVE_INFINITY)
 
   const refresh = useCallback(() => setReads((n) => n + 1), [])
   const refreshQueue = useCallback(() => setQueueReads((n) => n + 1), [])
@@ -211,6 +228,15 @@ export function useSongs(
           ledger.current = followReads(ledger.current, read.mine)
           setGoing(wantsRead(ledger.current))
           setStage('ready')
+          if (read.door !== 'closed') setClosedSpent(0)
+          const turnedAway = refused.current
+          if (turnedAway !== null) {
+            if (read.door !== 'open') turnedAway.retried = false
+            else if (!turnedAway.retried) {
+              turnedAway.retried = true
+              setAgain((n) => n + 1)
+            }
+          }
           // A row that now reads a report back has had its answer, so a refusal left on it is
           // stale: the row shows the report alone. The face also refuses to draw one beside a
           // report it can see, because a render-time truth cannot race this read (#530).
@@ -241,6 +267,31 @@ export function useSongs(
     }, STATE_POLL_MS)
     return () => clearInterval(timer)
   }, [going, refresh])
+
+  // A closed door, where the reads above are not running already.
+  useEffect(() => {
+    if (!closedGoing || going) return
+    const timer = setInterval(() => {
+      if (document.visibilityState !== 'visible') return
+      setClosedSpent((n) => n + 1)
+      refresh()
+    }, CLOSED_POLL_MS)
+    return () => clearInterval(timer)
+  }, [closedGoing, going, refresh])
+
+  // Coming back to the page reads at once: the door, or the venue's answer to a report.
+  useEffect(() => {
+    if (venue === null) return
+    const back = () => {
+      if (document.visibilityState !== 'visible') return
+      if (Date.now() - lastReturn.current < STATE_POLL_MS) return
+      lastReturn.current = Date.now()
+      setClosedSpent(0)
+      refresh()
+    }
+    document.addEventListener('visibilitychange', back)
+    return () => document.removeEventListener('visibilitychange', back)
+  }, [venue, refresh])
 
   // A card step this tab is following (a reload, or back from the bank's check).
   useEffect(() => {
@@ -297,9 +348,10 @@ export function useSongs(
   }, [kept, organization, venue, nudge, refresh])
 
   // The search: three letters, a short pause, one call; a newer one cancels the older answer.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `wider` re-runs it by hand
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `wider` and `again` re-run it by hand
   useEffect(() => {
     const typed = query.trim()
+    if (refused.current?.text !== typed) refused.current = null
     if (organization === null || venue === null) return
     if (typed.length < SONG_MIN_LETTERS) {
       setSearchStatus('idle')
@@ -323,8 +375,12 @@ export function useSongs(
             if (!answer.ok) {
               setHits([])
               setSearchStatus('closed')
+              refused.current ??= { text: typed, retried: false }
+              // What the page shows of the door may be out of date.
+              refresh()
               return
             }
+            refused.current = null
             setHits(
               answer.answer.songs.map((song) => ({
                 providerRef: song.providerRef,
@@ -354,7 +410,7 @@ export function useSongs(
       alive = false
       clearTimeout(timer)
     }
-  }, [query, organization, venue, wider])
+  }, [query, organization, venue, wider, again, refresh])
 
   const searchWider = useCallback(() => {
     widerNext.current = true

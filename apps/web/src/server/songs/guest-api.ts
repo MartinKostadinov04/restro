@@ -99,7 +99,8 @@ function refusal(code: GuestSongRefusal, status: number, cookie?: string): Respo
  *   - **writes:** 300 guests x 5 actions (the ask, a few second asks, rarely a withdrawal or a
  *     report) = 1,500, doubled for headroom;
  *   - **reads:** 150 live requests x 100 state polls (every 6 s, `STATE_POLL_MS`) = 15,000, plus 20
- *     card steps x 2 minutes x 30 payment polls (every 2 s, `PAYMENT_POLL_MS`) = 1,200, with
+ *     card steps x 2 minutes x 30 payment polls (every 2 s, `PAYMENT_POLL_MS`) = 1,200, plus 600
+ *     guests at a closed door x 20 state reads (every 30 s, `CLOSED_POLL_MS`) = 12,000, with
  *     headroom. The queue poll is not here: it reads the CDN file, not the app.
  *
  * Crossing either blocks the whole room for the block's length, so they are deliberately far above
