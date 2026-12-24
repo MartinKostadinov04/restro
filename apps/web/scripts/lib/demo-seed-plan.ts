@@ -1,5 +1,5 @@
 // What the demo seed does where it runs: on a developer's machine (`pnpm db:seed:demo`, unchanged)
-// or on staging (`pnpm db:seed:demo:staging`, the "Staging demo club" workflow, #700). Both write
+// or on staging (`restro-demo-club` on its server, #700). Both write
 // the same club through the same code (`seed-demo-run.ts`); only these choices differ, and each one
 // is here, with its reason, so the two runs cannot drift apart unnoticed. Pure: no I/O.
 //
@@ -78,7 +78,7 @@ export function stagingDemoSeedPlan(options: { readonly seedNight: boolean }): D
   }
 }
 
-/** The workflow's `seed_night` input, as it passes it on: `true` or `false`, nothing else. */
+/** Whether to set up the night, as `restro-demo-club` passes it on: `true` or `false`, nothing else. */
 export function readSeedNight(env: Record<string, string | undefined>, script: string): boolean {
   const value = env.SEED_NIGHT
   if (value === 'true') return true

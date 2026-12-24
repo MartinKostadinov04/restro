@@ -152,6 +152,8 @@ ENV NODE_ENV=production \
 COPY --from=prod-deps /app /app
 # Next writes its cache under .next at run time, so the build output belongs to `node`.
 COPY --from=web-build --chown=node:node /app/apps/web/.next /app/apps/web/.next
+# Fills staging's demo club, when a person starts it by hand (docs/runbooks/staging-coolify.md §11).
+COPY --chmod=755 docker/demo-club.sh /usr/local/bin/restro-demo-club
 WORKDIR /app/apps/web
 USER node
 EXPOSE 3000
