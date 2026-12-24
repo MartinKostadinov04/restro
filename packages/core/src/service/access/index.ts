@@ -6,6 +6,7 @@ export {
   type SignedIn,
   type TabletFacts,
 } from './facts'
+export { type OrganizationRole, organizationRoleIn, type VenueRole, venueRoleIn } from './place'
 export {
   type RoleThere,
   readStanding,

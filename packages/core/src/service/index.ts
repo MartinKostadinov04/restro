@@ -321,7 +321,7 @@ export {
   type TakeResult,
   takeLease,
 } from './leases'
-export { type SignInStanding, signInStanding } from './leaving'
+export { type SignInStanding, signInStanding, signInStandingOf } from './leaving'
 export {
   checkPassKey,
   type LocationPassClaims,

@@ -6,7 +6,7 @@ import { cookies } from 'next/headers'
 import { chooseOpeningVenue, LAST_VENUE_COOKIE } from '@/lib/last-venue'
 
 import { getPool } from './db'
-import { onSharedDevice } from './staff/shared-device'
+import { tabletOfSignIn } from './staff/facts'
 import { staffLanding } from './tonight/landing'
 import { venueScreensOf } from './venue-screen-rules'
 import { reachesEveryVenue, type VenuePerson, venueViewerOf } from './venue-viewer'
@@ -50,13 +50,8 @@ export async function venueListFor(
 
 /** The venue id `/` opens for this person, or null for the venues list (which keeps D141's landing). */
 export async function openingVenueFor(person: VenuePerson): Promise<string | null> {
-  if (await onSharedDevice({ tenantId: person.tenantId, sessionId: person.sessionId })) return null
-  const staff = await staffLanding({
-    tenantId: person.tenantId,
-    role: person.role,
-    userId: person.userId,
-    sessionId: person.sessionId,
-  })
+  if ((await tabletOfSignIn(person)) !== null) return null
+  const staff = await staffLanding(person)
   if (staff !== null) return null
   const { cards } = await venueListFor(person)
   return chooseOpeningVenue(

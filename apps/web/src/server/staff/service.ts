@@ -21,6 +21,7 @@ import { withTenant } from '@restro/db'
 
 import { getPool } from '../db'
 import { serverEnv } from '../env'
+import { factsOfSignIn } from './facts'
 
 const processGuard = globalThis as typeof globalThis & { __restroPinGuard?: PinGuard }
 
@@ -68,14 +69,15 @@ export async function personAtSharedDevice(input: {
 /**
  * Whether a person's own short session is on the shared device this browser signed in with: the
  * screens then draw no PIN sheet before a write, because that PIN already named them (#324). The
- * device's account still reads the screens, so what a shared device shows does not change.
+ * device's account still reads the screens, so what a shared device shows does not change. For
+ * reading only, from what the request already knows: a write asks `personAtSharedDevice`.
  */
-export async function rememberedAtSharedDevice(input: {
-  readonly tenantId: string
-  readonly venueId: string
-  readonly sessionId: string
-}): Promise<boolean> {
-  return (await personAtSharedDevice(input)) !== null
+export async function rememberedAtSharedDevice(
+  input: Parameters<typeof factsOfSignIn>[0] & { readonly venueId: string },
+): Promise<boolean> {
+  const { tablet } = await factsOfSignIn(input)
+  if (tablet === null || tablet.venueId !== input.venueId || tablet.person === null) return false
+  return tablet.person.at.getTime() > Date.now() - sharedDeviceIdleSeconds() * 1000
 }
 
 /** What the staff commands need from the environment: the seal key and the pepper a new PIN uses. */

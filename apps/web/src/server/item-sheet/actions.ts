@@ -95,14 +95,15 @@ async function session(
   ids: z.infer<typeof Ids>,
   purpose: 'read' | 'write' = 'read',
 ): Promise<Session | 'not_allowed' | 'not_found'> {
-  const { user, organization, sessionId } = await requireTenant()
+  const tenant = await requireTenant()
+  const { user, organization, sessionId } = tenant
   if (purpose === 'write' && !canEditMenu(organization.role)) return 'not_allowed'
   if (await onSharedDevice({ tenantId: organization.id, sessionId })) return 'not_allowed'
   const ours = await itemsOfVenue(getPool(), organization.id, ids.venueId, [ids.itemId])
   if (!ours.has(ids.itemId)) return 'not_found'
   // The sheet is the Studio's: whoever the Studio refuses (D157: a staff-only sign-in, anyone
   // without a role at this venue) reads nothing of it either.
-  const person = venuePersonOf({ organization, user, sessionId })
+  const person = venuePersonOf(tenant)
   if (!(await mayOpenVenueScreen(person, ids.venueId, 'studio'))) return 'not_allowed'
   const { actor } = await personRecord({ tenantId: organization.id, userId: user.id, sessionId })
   return {

@@ -42,7 +42,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ venu
     return new Response('Not found', { status: 404, headers: NO_STORE })
   }
   try {
-    const person = venuePersonOf({ organization, user: access.user, sessionId: access.sessionId })
+    const person = venuePersonOf({ ...access, organization })
     const venue = await getVenue(person.tenantId, parsedId.data)
     const screen = SCREEN_OF[query.data.of]
     const viewer = venue === null ? null : await screenViewerAt(person, venue, screen)

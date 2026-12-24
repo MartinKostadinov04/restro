@@ -1,7 +1,12 @@
 // Reads Tonight for the signed-in actor and shapes it for the screen (#85). Reads only: the
 // service read side filters by what the actor holds and calls no POS (rule 3 and 4 of the plan).
 import { guestNight, readOrderingSettings, sumSignedMinor } from '@restro/core'
-import { readTableState, readTonight, type TonightRefusal } from '@restro/core/service'
+import {
+  type ActorFacts,
+  readTableState,
+  readTonight,
+  type TonightRefusal,
+} from '@restro/core/service'
 import type { Venue } from '@restro/db'
 
 import { providerDisplayName } from '@/connectors/notices'
@@ -22,6 +27,7 @@ export async function loadTonightView(input: {
   readonly venue: Pick<Venue, 'id'>
   readonly userId: string
   readonly sessionId: string
+  readonly facts?: ActorFacts | undefined
   /** A person's own short session is on this shared device: no write asks for a PIN (#324). */
   readonly remembered?: boolean
   readonly now?: Date
@@ -32,7 +38,13 @@ export async function loadTonightView(input: {
   const now = input.now ?? new Date()
   const actor = await signedInActor(input)
   const [read, source] = await Promise.all([
-    readTonight(getPool(), { tenantId: input.tenantId, venueId: input.venue.id, actor, now }),
+    readTonight(getPool(), {
+      tenantId: input.tenantId,
+      venueId: input.venue.id,
+      actor,
+      facts: input.facts,
+      now,
+    }),
     tillLabelOfVenue(getPool(), input.tenantId, input.venue.id),
   ])
   if (!read.ok) return read

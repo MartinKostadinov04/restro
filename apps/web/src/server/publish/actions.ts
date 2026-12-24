@@ -45,7 +45,8 @@ async function withScope<T>(
   const parsed = venueIdSchema.safeParse(venue)
   if (!parsed.success) return onError('invalid')
   try {
-    const { organization, user, sessionId } = await requireTenant()
+    const tenant = await requireTenant()
+    const { organization, user, sessionId } = tenant
     const found = await getVenue(organization.id, parsed.data)
     if (!found) return onError('not_found')
     // A shared tablet neither publishes nor previews drafts (D122 §7, RR-83), whoever's account it
@@ -55,7 +56,7 @@ async function withScope<T>(
     // The Publish bar and the preview are the menu's (the Studio's, Design's, Venue Settings'):
     // whoever the Studio refuses (D157: a staff-only sign-in, anyone without a role at this venue)
     // neither previews a draft nor reaches a publish.
-    const person = venuePersonOf({ organization, user, sessionId })
+    const person = venuePersonOf(tenant)
     if (!(await mayOpenVenueScreen(person, found.id, 'studio'))) return onError('not_allowed')
     const scope: PublishScope = {
       pool: getPool(),

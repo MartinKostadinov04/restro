@@ -14,6 +14,7 @@ import { action, type Refusal } from '../action'
 import { logError } from '../log'
 import { requireTenant } from '../session'
 import { signedInActor } from '../staff/acting'
+import { venuePersonOf } from '../venue-viewer'
 import { getVenue } from '../venues'
 import { type DjView, loadDjView } from './load'
 import { invalidSongWrite, performSongWrite, type SongCommand, type SongWriteResult } from './write'
@@ -35,13 +36,16 @@ export async function songQueueAction(input: unknown): Promise<DjAnswer> {
   const parsed = OnVenue.safeParse(input)
   if (!parsed.success) return { ok: false }
   try {
-    const { organization, user, sessionId } = await requireTenant()
+    const tenant = await requireTenant()
+    const { organization } = tenant
+    const person = venuePersonOf(tenant)
     const venue = await getVenue(organization.id, parsed.data.venueId)
     if (!venue || !readModules(venue.settings).song_requests) return { ok: false }
     const read = await loadDjView({
       tenantId: organization.id,
       venueId: venue.id,
-      actor: await signedInActor({ tenantId: organization.id, userId: user.id, sessionId }),
+      actor: await signedInActor(person),
+      facts: person.facts,
     })
     return read.ok ? read : { ok: false }
   } catch (error) {
