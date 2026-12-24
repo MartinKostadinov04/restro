@@ -189,7 +189,7 @@ song_request.withdraw | from guest | no permission
 song_settings.set | from staff | settings.songs; a fresh sign-in
 songs.auto_stop | from worker | no permission
 songs.capture_hold | from worker | no permission
-songs.close_door | from staff | ordering.pause; no PIN on a tablet
+songs.close_door | from staff | ordering.pause; and songs.queue; no PIN on a tablet
 songs.hold_checked | from worker | no permission
 songs.hold_created | from worker | no permission
 songs.hold_due | from worker | no permission
@@ -198,7 +198,7 @@ songs.hold_stuck | from worker | no permission
 songs.hold_unknown | from worker | no permission
 songs.mark_not_played | from staff | songs.queue; no PIN on a tablet
 songs.mark_played | from staff | songs.queue; no PIN on a tablet
-songs.open_door | from staff | ordering.pause; no PIN on a tablet
+songs.open_door | from staff | ordering.pause; and songs.queue; no PIN on a tablet
 songs.release_expired | from worker | no permission
 songs.release_hold | from worker | no permission
 songs.reply_report | from staff | songs.queue
