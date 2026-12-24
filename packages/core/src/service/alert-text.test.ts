@@ -503,6 +503,70 @@ describe("a pay-first sent order's question (#113, #115)", () => {
   })
 })
 
+const withProvider = (locale: AlertLocale) => ({ ...context(locale), provider: 'Stripe' })
+
+describe('a payment Restro stopped because the provider refused its access (#1290)', () => {
+  // Raised only once it is recorded that the card will never be charged: that is what lets it say so.
+  const refused = { kind: 'payment_check_failed', details: { reason: 'access_refused' } }
+
+  it('says who refused, that the card was not charged, and where to take the money', () => {
+    expect(alertMessage(refused, withProvider('en'), 'new')).toEqual({
+      title: 'Club Nova: a card payment wasn’t taken (Table 7)',
+      body: 'Stripe refused Restro’s access. The card was not charged. Take the payment in barsy.',
+    })
+    expect(alertMessage(refused, withProvider('bg'), 'new')).toEqual({
+      title: 'Club Nova: плащане с карта не е взето (Маса 7)',
+      body: 'Stripe отказа достъп на Restro. Картата не е таксувана. Приемете плащането в barsy.',
+    })
+  })
+
+  it('words the same payment left on its payment table the same way', () => {
+    const stuck = { ...refused, kind: 'payment_stranded' }
+    expect(alertMessage(stuck, withProvider('en'), 'new')).toEqual(
+      alertMessage(refused, withProvider('en'), 'new'),
+    )
+  })
+
+  it('keeps the words of a payment stopped for anything else', () => {
+    const other = { kind: 'payment_check_failed', details: { reason: 'paying_paused' } }
+    expect(alertMessage(other, withProvider('en'), 'new')).toEqual(
+      alertMessage({ kind: 'payment_check_failed', details: {} }, withProvider('en'), 'new'),
+    )
+  })
+})
+
+describe('a card payment that failed where "a closed bill" or "not charged" is not true (#1290)', () => {
+  const message = (details: Record<string, unknown>, locale: AlertLocale) =>
+    alertMessage({ kind: 'payment_capture_failed', details }, withProvider(locale), 'new')
+
+  it('says nothing of a closed bill for an order that is not closed', () => {
+    for (const locale of ['en', 'bg'] as const) {
+      const words = message({ billClosed: false }, locale)
+      expect(`${words.title} ${words.body}`).not.toMatch(/closed|приключен/)
+      expect(words).not.toEqual(message({}, locale))
+    }
+  })
+
+  it('says to take the payment of an order whose bill is open at the till', () => {
+    expect(message({ billClosed: false }, 'en')).toEqual({
+      title: 'Club Nova: an order’s card payment couldn’t be taken (Table 7)',
+      body: 'The card was not charged, and the order’s bill is still open in barsy. Take the payment there.',
+    })
+    expect(message({ billClosed: false }, 'bg').body).toBe(
+      'Картата не е таксувана, а сметката на поръчката е още отворена в barsy. Приемете плащането там.',
+    )
+  })
+
+  it('says it is not known if the card was charged, and where to check', () => {
+    expect(message({ outcome: 'unknown' }, 'en').body).toBe(
+      'It isn’t known if the card was charged. Check it in the Stripe account used then, before anyone takes the money again.',
+    )
+    expect(message({ outcome: 'unknown' }, 'bg').body).toBe(
+      'Не е ясно дали картата е таксувана. Проверете в сметката в Stripe, използвана тогава, преди някой да приеме парите отново.',
+    )
+  })
+})
+
 describe("a booking's prepayment not taken or stuck (#657, #661)", () => {
   const noTable = (locale: AlertLocale) => ({ ...context(locale), tableLabel: null })
   const booking = { paymentId: 'py_1', reservationId: 'rv_1', tableId: null, amountMinor: 2000 }

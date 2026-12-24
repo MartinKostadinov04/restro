@@ -123,6 +123,15 @@ interface Strings {
   readonly paymentStrandedUnknownBody: (source: string) => string
   readonly paymentCaptureFailed: (venue: string, table: string) => string
   readonly paymentCaptureFailedBody: (source: string) => string
+  /** The same where the capture comes before the close (D202): the bill is still open (#1290). */
+  readonly orderCaptureFailed: (venue: string, table: string) => string
+  readonly orderCaptureFailedBody: (source: string) => string
+  /** The same where nobody knows if the card was charged (#1290). */
+  readonly paymentCaptureUnknown: (venue: string, table: string) => string
+  readonly paymentCaptureUnknownBody: (provider: string) => string
+  /** A payment that ended because the provider refused Restro's access (#1290). */
+  readonly paymentAccessRefused: (venue: string, table: string) => string
+  readonly paymentAccessRefusedBody: (provider: string, source: string) => string
   readonly paymentReleaseRefused: (venue: string, table: string) => string
   readonly paymentReleaseRefusedBody: string
   readonly paymentReleaseRefusedCapturedBody: string
@@ -330,6 +339,17 @@ const EN: Strings = {
     `${venue}: a closed bill’s card payment couldn’t be taken (${table})`,
   paymentCaptureFailedBody: (source) =>
     `The bill is closed in ${source}, but the card was not charged.`,
+  orderCaptureFailed: (venue, table) =>
+    `${venue}: an order’s card payment couldn’t be taken (${table})`,
+  orderCaptureFailedBody: (source) =>
+    `The card was not charged, and the order’s bill is still open in ${source}. Take the payment there.`,
+  paymentCaptureUnknown: (venue, table) =>
+    `${venue}: not known if a closed bill’s card payment was charged (${table})`,
+  paymentCaptureUnknownBody: (provider) =>
+    `It isn’t known if the card was charged. Check it in the ${provider} account used then, before anyone takes the money again.`,
+  paymentAccessRefused: (venue, table) => `${venue}: a card payment wasn’t taken (${table})`,
+  paymentAccessRefusedBody: (provider, source) =>
+    `${provider} refused Restro’s access. The card was not charged. Take the payment in ${source}.`,
   paymentReleaseRefused: (venue, table) =>
     `${venue}: a card payment cancelled in Restro wasn’t cancelled at the payment provider (${table})`,
   paymentReleaseRefusedBody:
@@ -537,6 +557,17 @@ const BG: Strings = {
     `${venue}: плащане с карта по приключена сметка не можа да бъде взето (${table})`,
   paymentCaptureFailedBody: (source) =>
     `Сметката е приключена в ${source}, но картата не е таксувана.`,
+  orderCaptureFailed: (venue, table) =>
+    `${venue}: плащане с карта по поръчка не можа да бъде взето (${table})`,
+  orderCaptureFailedBody: (source) =>
+    `Картата не е таксувана, а сметката на поръчката е още отворена в ${source}. Приемете плащането там.`,
+  paymentCaptureUnknown: (venue, table) =>
+    `${venue}: не е ясно дали е таксувано плащане с карта по приключена сметка (${table})`,
+  paymentCaptureUnknownBody: (provider) =>
+    `Не е ясно дали картата е таксувана. Проверете в сметката в ${provider}, използвана тогава, преди някой да приеме парите отново.`,
+  paymentAccessRefused: (venue, table) => `${venue}: плащане с карта не е взето (${table})`,
+  paymentAccessRefusedBody: (provider, source) =>
+    `${provider} отказа достъп на Restro. Картата не е таксувана. Приемете плащането в ${source}.`,
   paymentReleaseRefused: (venue, table) =>
     `${venue}: плащане с карта, отменено в Restro, не е отменено при доставчика на плащания (${table})`,
   paymentReleaseRefusedBody:
@@ -765,6 +796,25 @@ function failureWordsOf(details: Readonly<Record<string, unknown>>): string {
   return codes.length === 0 ? named : `${named} (${codes.join(', ')})`
 }
 
+/** True where the payment ended because its provider refused Restro's access (#1290). */
+function accessRefused(alert: AlertWords): boolean {
+  return alert.details.reason === 'access_refused'
+}
+
+/** Its words: who refused, that the card was not charged, and where to take the money. */
+function refusedAccess(
+  words: Strings,
+  venueName: string,
+  table: string,
+  provider: string,
+  source: string,
+): AlertMessage {
+  return {
+    title: words.paymentAccessRefused(venueName, table),
+    body: words.paymentAccessRefusedBody(provider, source),
+  }
+}
+
 /** True where the alert is about a song request's payment, which has no table (#796). */
 function aboutSong(alert: AlertWords, context: MessageContext): boolean {
   return context.tableLabel === null && typeof alert.details.songRequestId === 'string'
@@ -893,8 +943,10 @@ export function alertMessage(
         body: words.paymentLinesNotBackBody(source),
       }
     case 'payment_check_failed':
+      if (accessRefused(alert)) return refusedAccess(words, venueName, table, provider, source)
       return { title: words.paymentCheckFailed(table), body: words.paymentCheckFailedBody }
     case 'payment_stranded':
+      if (accessRefused(alert)) return refusedAccess(words, venueName, table, provider, source)
       return {
         title: words.paymentStranded(table),
         body:
@@ -908,6 +960,18 @@ export function alertMessage(
         return {
           title: words.prepaymentCaptureFailed(venueName),
           body: words.prepaymentCaptureFailedBody,
+        }
+      }
+      if (alert.details.outcome === 'unknown') {
+        return {
+          title: words.paymentCaptureUnknown(venueName, table),
+          body: words.paymentCaptureUnknownBody(provider),
+        }
+      }
+      if (alert.details.billClosed === false) {
+        return {
+          title: words.orderCaptureFailed(venueName, table),
+          body: words.orderCaptureFailedBody(source),
         }
       }
       return {

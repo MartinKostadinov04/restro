@@ -38,6 +38,7 @@ const CORE_RELEASE_REASONS = [
   'hold_refused',
   // D202: a capture refused before the close.
   'capture_refused',
+  'access_refused',
   'below_minimum',
   // The lead's words, awaiting Martin 10-30.
   'item_unavailable',

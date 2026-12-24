@@ -58,6 +58,7 @@ const logLine = (fields: Partial<LogLineView> = {}): LogLineView => ({
   amountMinor: null,
   paymentState: null,
   paymentReason: null,
+  accessRefused: false,
   paymentAnswer: null,
   provider: null,
   disputeState: null,

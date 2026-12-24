@@ -1057,6 +1057,50 @@ describe('the money rows of "Needs you" (#115)', () => {
     ])
   })
 
+  // A closed bill whose charge nobody knows, at an account Restro was removed from (#1290).
+  it('marks a closed bill’s payment nobody knows the end of, never "the card wasn’t charged"', () => {
+    const v = view(
+      tonight({
+        alerts: [
+          payAlert('al_failed', 'payment_capture_failed'),
+          payAlert('al_unknown', 'payment_capture_failed', { outcome: 'unknown' }),
+        ],
+      }),
+    )
+    expect(v.rows.map((row) => [row.id, row.money?.outcomeUnknown])).toEqual([
+      ['al_failed', undefined],
+      ['al_unknown', true],
+    ])
+  })
+
+  it('marks a failed capture whose bill is not closed, so the row never says it is', () => {
+    const v = view(
+      tonight({
+        alerts: [
+          payAlert('al_closed', 'payment_capture_failed'),
+          payAlert('al_open', 'payment_capture_failed', { billClosed: false }),
+        ],
+      }),
+    )
+    const moneyOf = (id: string) => v.rows.find((row) => row.id === id)?.money
+    expect(moneyOf('al_open')).toMatchObject({ billOpen: true })
+    expect(moneyOf('al_closed')).not.toHaveProperty('billOpen', true)
+  })
+
+  it('carries what the table still owes of a group payment charged in part', () => {
+    const v = view(
+      tonight({
+        alerts: [
+          payAlert('al_part', 'payment_unconfirmed', { question: 'paid', toCollectMinor: 4000 }),
+          payAlert('al_whole', 'payment_unconfirmed', { question: 'paid' }),
+        ],
+      }),
+    )
+    const moneyOf = (id: string) => v.rows.find((row) => row.id === id)?.money
+    expect(moneyOf('al_part')).toMatchObject({ toCollectMinor: 4000 })
+    expect(moneyOf('al_whole')).not.toHaveProperty('toCollectMinor', expect.anything())
+  })
+
   it("puts a payment stopped before closing after part 1's rows, for Later", () => {
     const v = view(
       tonight({

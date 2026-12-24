@@ -366,6 +366,8 @@ export async function release(
   payment: PaymentRow,
   reason: string,
   state: 'released' | 'stranded' = 'released',
+  /** The provider's refusal that ended it, where one did, kept in the Log beside the reason. */
+  code?: string,
 ): Promise<void> {
   if (payment.sharedMinor !== null) await releaseShareHolds(stx, payment.id, reason)
   await stx.tx
@@ -382,7 +384,7 @@ export async function release(
     .where(eq(payments.id, payment.id))
   // Its lines ungrey on every table it covers, its own among them (#542).
   await touchPaymentTables(stx, payment)
-  await logPayment(stx, payment, state, reason)
+  await logPayment(stx, payment, state, reason, code === undefined ? undefined : { code })
   await recordPayFinished(stx, payment, state)
   if (payment.kind === 'pay_first') await endPayFirstBeforePos(stx, payment, reason)
 }
@@ -1359,6 +1361,8 @@ export function paymentSettle() {
       paymentId,
       from: z.enum(['priced', 'cancelling']),
       reason: CodeSchema,
+      /** The provider's refusal to make the hold, kept in the Log beside the reason. */
+      code: CodeSchema.optional(),
     }),
     origins: ['worker'],
     permission: null,
@@ -1386,7 +1390,7 @@ export function paymentSettle() {
         return refused(null, 'holds_pending')
       }
       const state = reason === 'stranded' ? 'stranded' : 'released'
-      await release(stx, payment, reason, state)
+      await release(stx, payment, reason, state, command.code)
       if (openAlertId !== null) await closePaymentAlert(stx, openAlertId)
       return at(command, payment, state, true)
     },
@@ -1487,6 +1491,20 @@ export async function closeAttempted(stx: ServiceTx, id: string): Promise<boolea
     .where(and(eq(paymentSteps.paymentId, id), eq(paymentSteps.step, 'payAndClose')))
     .limit(1)
   return step !== undefined
+}
+
+/**
+ * A bill closed on the till before its money was taken (D127's earlier order, in flight when D202
+ * shipped): seen closed, or a manager answered "Receipt printed".
+ */
+export function billClosedUntaken(
+  payment: Pick<PaymentRow, 'state' | 'reason' | 'capturedMinor'>,
+): boolean {
+  return (
+    payment.capturedMinor === null &&
+    (payment.state === 'closed' ||
+      (payment.state === 'unconfirmed' && payment.reason === 'receipt_printed'))
+  )
 }
 
 /**

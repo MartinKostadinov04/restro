@@ -811,7 +811,34 @@ describe.skipIf(!hasDatabase)('the payment jobs', () => {
       ['createHold', 'attempting', null, `${id}:hold`],
       ['createHold', 'refused', 'account_restricted', `${id}:hold`],
     ])
+    // Paying paused and an account refused for good end the same: the Log keeps which one (#1290).
+    expect(
+      await query(
+        `select details->>'code' as code from restro.log_entries
+          where payment_id = $1 and kind = 'payment.state' and to_state = 'released'`,
+        [id],
+      ),
+    ).toEqual([{ code: 'account_restricted' }])
     expect((await lines()).every((line) => !line.beingPaid)).toBe(true)
+  })
+
+  it('the worker dies right after the refusal of a hold: the next run settles it with the same answer', async () => {
+    const { id } = await pay(0)
+    engine.fault('createHold', { kind: 'refuse', code: 'account_restricted' })
+    await expect(
+      preparePayment(killedAfter('createHold', 'refused'), target(id), deps()),
+    ).rejects.toThrow()
+    expect(await stored(id)).toMatchObject({ state: 'priced' })
+    await preparePayment(env(), target(id), deps())
+    expect(await stored(id)).toMatchObject({ state: 'released', reason: 'paying_paused' })
+    expect(await steps(id)).toHaveLength(2)
+    expect(
+      await query(
+        `select details->>'code' as code from restro.log_entries
+          where payment_id = $1 and kind = 'payment.state' and to_state = 'released'`,
+        [id],
+      ),
+    ).toEqual([{ code: 'account_restricted' }])
   })
 
   it('never asks again for a hold whose outcome was unknown: it finds it and releases it', async () => {

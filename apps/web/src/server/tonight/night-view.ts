@@ -519,6 +519,11 @@ export interface LogLineView {
    * table freed after the charge, or the hold's release refused. Null for every other line.
    */
   readonly paymentReason: 'table_freed' | 'release_refused' | null
+  /**
+   * The step where a payment ended because its provider refused Restro's access (#1290): recorded
+   * only once it is certain the card is never charged. `provider` names who refused.
+   */
+  readonly accessRefused: boolean
   /** The answer a manager gave, by its own words: never a receipt word for a till answer. */
   readonly paymentAnswer: PaymentAnswerCode | null
   /** The payment a line is about, for its sheet. */
@@ -705,7 +710,7 @@ export function logLineView(
                     : // A floor alert's count of tables (#960).
                       typeof line.alertCount === 'number'
                       ? { count: line.alertCount }
-                      : {},
+                      : (line.alertSaid ?? {}),
           },
           {
             locale: input.locale,
@@ -739,6 +744,7 @@ export function logLineView(
       (line.reason === 'table_freed' || line.reason === 'release_refused')
         ? line.reason
         : null,
+    accessRefused: line.kind === 'payment.state' && line.cause === 'access_refused',
     paymentAnswer: line.kind === 'payment.answered' ? answerCodeOf(line.toState) : null,
     paymentId: line.paymentId,
     provider: providerDisplayName(line.providerKind),

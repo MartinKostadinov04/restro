@@ -74,9 +74,11 @@ import {
 import { CARD_FLOOR_MINOR, readPayingSettings, smallestCardMinor } from '../paying-settings'
 import { PAYMENT_CAPTURE_FAILED_KIND } from './alert-rules'
 import { parseStoredBills } from './bill'
+import { accessStillRefused } from './capture-state'
 import { defineCommand, type ServiceTx } from './definition'
 import { lockPaymentTables, paymentTablesOf, touchPaymentTables } from './group-pay'
 import {
+  billClosedUntaken,
   closeAttempted,
   isAccessLostHold,
   isFinalHold,
@@ -346,6 +348,8 @@ export async function logHold(
   hold: Pick<HoldRow, 'id' | 'state' | 'amountMinor'>,
   to: string,
   reason: string | null = null,
+  /** The provider's refusal that ended it, where one did. */
+  code: string | null = null,
 ): Promise<void> {
   await stx.log({
     kind: 'payment.hold',
@@ -355,7 +359,11 @@ export async function logHold(
     fromState: hold.state,
     toState: to,
     ...(reason === null ? {} : { reason }),
-    details: { holdId: hold.id, amountMinor: hold.amountMinor },
+    details: {
+      holdId: hold.id,
+      amountMinor: hold.amountMinor,
+      ...(code === null ? {} : { code }),
+    },
   })
 }
 
@@ -488,13 +496,13 @@ export async function anyCardTaken(stx: ServiceTx, id: string): Promise<boolean>
  * it got back (`share_ended`, its own id its idempotency key, the worker's job, D148), once per card
  * (a partial unique index). The payment is `isolated`, its reason `share_refunded` where any card
  * was charged, else the cause, and the worker puts the lines back once each refund is sent.
- * `paying_paused` is for a payment Restro will never charge (#1290), and only with no card charged:
- * one with a card charged ends another way (`payment.end_stopped`).
+ * `paying_paused` and `access_refused` are for a payment Restro will never charge (#1290), and only
+ * with no card charged: one with a card charged ends another way (`payment.end_stopped`).
  */
 export async function endShareBeforeClose(
   stx: ServiceTx,
   locked: Locked,
-  cause: 'expired' | 'cancelled' | 'check_failed' | 'paying_paused',
+  cause: 'expired' | 'cancelled' | 'check_failed' | 'paying_paused' | 'access_refused',
   details: Readonly<Record<string, string>> = {},
 ): Promise<'share_refunded' | typeof cause> {
   const { payment } = locked
@@ -1109,6 +1117,8 @@ export function shareHoldSettle() {
       paymentId,
       holdId,
       reason: CodeSchema,
+      /** The provider's refusal to make the hold, kept in the Log beside the reason. */
+      code: CodeSchema.optional(),
     }),
     origins: ['worker'],
     permission: null,
@@ -1143,7 +1153,7 @@ export function shareHoldSettle() {
       }
       const reason = hold.reason ?? command.reason
       await setHold(stx, hold, 'released', { reason })
-      await logHold(stx, payment, hold, 'released', reason)
+      await logHold(stx, payment, hold, 'released', reason, command.code)
       await touchPaymentTables(stx, payment)
       // The last hold let go after the close ends the share's captures.
       const finished = await finishCaptures(stx, share.locked, payment)
@@ -1168,21 +1178,14 @@ async function capturesFirst(stx: ServiceTx, payment: PaymentRow): Promise<boole
   )
 }
 
-/** A share closed before its captures, under D127's order (in flight when D202 shipped). */
-function closedFirst(payment: PaymentRow): boolean {
-  return (
-    payment.capturedMinor === null &&
-    (payment.state === 'closed' ||
-      (payment.state === 'unconfirmed' && payment.reason === 'receipt_printed'))
-  )
-}
-
 /**
  * `share.hold_captured`: one hold's capture. Captured, the hold keeps what was taken.
  * - Before the close (D202, #1068): every hold is captured after the last check. A capture refused
  *   after the worker's tries (`SHARE_CAPTURE_TRIES`) is let go at the provider, and the payment
  *   waits `share_short` for that guest's new card; the captured cards stay captured. Once every
  *   hold is taken, the payment records what was taken (`captured_minor`) and the close follows.
+ *   While the last thing known is that the provider refuses Restro's access, no card is given up
+ *   (`access_refused`, #1290): a new one could not work either.
  * - After a close under D127's order (in flight when D202 shipped): refused after the tries, the
  *   hold is `capture_failed` and the owners are alerted with that hold's amount (D127 3.14). The
  *   last hold to end ends the payment: `captured` with what every hold took, or `capture_failed`.
@@ -1206,7 +1209,7 @@ export function shareHoldCaptured() {
       const { share, hold } = found
       const { payment, locked } = share
       const first = await capturesFirst(stx, payment)
-      if ((!first && !closedFirst(payment)) || hold.state !== 'held') {
+      if ((!first && !billClosedUntaken(payment)) || hold.state !== 'held') {
         return at(command, payment, payment.state, false, { holdState: hold.state })
       }
       if (command.outcome === 'captured') {
@@ -1217,6 +1220,8 @@ export function shareHoldCaptured() {
         await setHold(stx, hold, 'captured', { capturedMinor: captured })
         await logHold(stx, payment, hold, 'captured')
       } else if (first) {
+        // No guest is asked for a card that can't work (#1290).
+        if (await accessStillRefused(stx, payment.id)) return refused(null, 'access_refused')
         // Nothing was taken from this card and no receipt printed: its hold is let go, and the
         // guest pays their part with another card while the others' captures stand (D202).
         const reason = command.code ?? 'capture_refused'
@@ -1259,7 +1264,7 @@ async function finishCaptures(
   payment: PaymentRow,
 ): Promise<'checked' | 'captured' | 'capture_failed' | null> {
   const first = await capturesFirst(stx, payment)
-  if (!first && !closedFirst(payment)) return null
+  if (!first && !billClosedUntaken(payment)) return null
   const holds = await holdsOf(stx, payment.id)
   // Before the close, a hold let go before the cover is no part of the bill: the close does not
   // wait for its release, though the payment reads as paid only once it is (`payment.captured`).

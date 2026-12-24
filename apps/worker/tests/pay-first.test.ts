@@ -677,10 +677,10 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
     const closedOff = () => providerRef(`${accountRef}_other`)
     const venueAccountIs = (ref: string) => query(VENUE_ACCOUNT_IS, [ref, demo.venueId])
 
-    /** A pay-first order whose capture landed and got no answer, the read after it lost too. */
-    async function unanswered() {
+    /** A pay-first order whose capture got no answer, the read after it lost too. */
+    async function unanswered(kind: 'land_then_timeout' | 'timeout_before' = 'land_then_timeout') {
       const id = await held()
-      engine.fault('capture', { kind: 'land_then_timeout' })
+      engine.fault('capture', { kind })
       await drive(id, 1, watchedProvider(provider, { before: () => engine.failReads() }).provider)
       expect((await steps(id)).slice(-2)).toEqual(['capture:attempting', 'capture:unknown'])
       expect(await stored(id)).toMatchObject({ state: 'checked', captured_minor: null })
@@ -741,6 +741,38 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
       await endsPaidOnce(id, moved)
     })
 
+    // Told "the card was not charged, take the payment there" while that attempt could still land,
+    // the guest could pay twice.
+    it('refused for access while the hold still stands: it waits, nobody is told "not charged", then it is paid once', async () => {
+      const moved = engine.movedMinor(own())
+      const id = await unanswered('timeout_before')
+      const { provider: watched } = watchedProvider(provider, { at: closedOff() })
+      expect(await drive(id, 3, watched)).toMatchObject({ state: 'checked', captured_minor: null })
+      expect(holdOf(id)).toEqual([expect.objectContaining({ status: 'held' })])
+      expect(await alertsOf(id)).toEqual([])
+      expect(paymentBills().map((bill) => bill.state)).toEqual(['open'])
+      await drive(id)
+      await endsPaidOnce(id, moved)
+    })
+
+    it('the card itself refused while the hold still stands: let go at the provider before anyone is told "not charged"', async () => {
+      const moved = engine.movedMinor(own())
+      const id = await unanswered('timeout_before')
+      engine.fault('capture', { kind: 'refuse' })
+      engine.fault('release', { kind: 'timeout_before' })
+      expect(await drive(id, 1)).toMatchObject({ state: 'checked', captured_minor: null })
+      expect((await steps(id)).slice(-2)).toEqual(['release:attempting', 'release:unknown'])
+      expect(holdOf(id)).toEqual([expect.objectContaining({ status: 'held' })])
+      expect(await alertsOf(id)).toEqual([])
+
+      engine.fault('capture', { kind: 'refuse' })
+      expect(await drive(id, 1)).toMatchObject({ state: 'capture_failed', captured_minor: null })
+      expect((await steps(id)).slice(-2)).toEqual(['release:attempting', 'release:done'])
+      expect(holdOf(id)).toEqual([expect.objectContaining({ status: 'released' })])
+      expect(await alertsOf(id)).toEqual(['payment_capture_failed:money.follow_up'])
+      expect(engine.movedMinor(own())).toBe(moved)
+    })
+
     it('a refusal with nothing unanswered before it: `capture_failed` as before, with no reading', async () => {
       const moved = engine.movedMinor(own())
       const id = await held()
@@ -749,6 +781,14 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
       const row = await drive(id, 3, watched)
       expect(row).toMatchObject({ state: 'capture_failed', captured_minor: null })
       expect(asked.slice(0, 2)).not.toContain('readPayment')
+      // The order stands on the till with its bill open: the alert never says that bill is closed.
+      expect(
+        await query(
+          `select details->'billClosed' as closed from restro.alerts
+            where subject_id = $1 and kind = 'payment_capture_failed'`,
+          [id],
+        ),
+      ).toEqual([{ closed: false }])
       expect(engine.movedMinor(own())).toBe(moved)
     })
   })
@@ -767,13 +807,13 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
      * The order was typed on the till already: the hold is let go, the order stands there unpaid,
      * and staff are told. Never `capture_failed` with the guest's money still held.
      */
-    async function letGoOnTheTill(id: string) {
+    async function letGoOnTheTill(id: string, asked: readonly string[] = []) {
       expect(await stored(id)).toMatchObject({
         state: 'released',
         reason: 'no_receipt',
         captured_minor: null,
       })
-      expect(await captures(id)).toEqual([])
+      expect(await captures(id)).toEqual(asked)
       expect(holdOf(id)).toEqual([expect.objectContaining({ status: 'released' })])
       expect(await sentOrderOf(id)).toMatchObject({ state: 'added' })
       expect(paymentBills()).toEqual([expect.objectContaining({ state: 'open' })])
@@ -846,6 +886,29 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
       expect(await records(id)).toBe(1)
       expect(captured).toEqual([])
       await letGoOnTheTill(id)
+    })
+
+    it('the provider refuses Restro’s access at the capture: stopped, and it ends the same', async () => {
+      const id = await held()
+      engine.fault('capture', { kind: 'refuse', code: 'access_lost' })
+      const { provider: watched, captured } = watchedProvider(provider)
+      await drive(id, 8, watched)
+      expect(await records(id)).toBe(1)
+      expect(captured).toHaveLength(1)
+      await letGoOnTheTill(id, ['capture:attempting', 'capture:refused'])
+      const [log] = await query<{ cause: string | null }>(
+        `select details->>'cause' as cause from restro.log_entries
+          where payment_id = $1 and kind = 'payment.state' and to_state = 'cancelling'`,
+        [id],
+      )
+      expect(log?.cause).toBe('access_refused')
+      expect(
+        await query(
+          `select details->>'reason' as reason, details->>'providerKind' as provider
+             from restro.alerts where subject_id = $1 and kind = 'payment_stranded'`,
+          [id],
+        ),
+      ).toEqual([{ reason: 'access_refused', provider: SIM_PAY_KIND }])
     })
   })
 

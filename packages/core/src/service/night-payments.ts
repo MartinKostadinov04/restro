@@ -180,6 +180,10 @@ export interface NightPayFix {
    * (the shared device): its confirmation tells what the card will bear. Null otherwise.
    */
   readonly chargeMinor: number | null
+  /** A capture that failed with the bill still open on the POS (#1290). */
+  readonly billOpen?: true
+  /** What the table still owes of a group payment only some of whose cards were charged (#1290). */
+  readonly toCollectMinor?: number
   readonly alert: {
     readonly id: string
     readonly kind: string
@@ -197,6 +201,8 @@ export interface NightMoneyAlert {
   readonly raisedAt: Date
   /** Items left on a payment table by a payment nobody knows the end of (D213): its own words. */
   readonly outcomeUnknown: boolean
+  /** A capture that failed with the bill still open on the POS (#1290). */
+  readonly billOpen?: true
   /** Null while open. */
   readonly answer: {
     /** A payment answer's code, `seen` (an acknowledgement) or `expired` (the hold ran out). */
@@ -601,6 +607,7 @@ export async function readNightPayments(
               subjectId: alerts.subjectId,
               raisedAt: alerts.raisedAt,
               doneAt: alerts.doneAt,
+              details: alerts.details,
             })
             .from(alerts)
             .where(
@@ -632,6 +639,10 @@ export async function readNightPayments(
           question: problem === 'unconfirmed' ? questionOf(row.reason) : null,
           earlier,
           chargeMinor: !full && sees ? row.amountMinor : null,
+          ...(alert?.details.billClosed === false ? { billOpen: true } : {}),
+          ...(problem === 'unconfirmed' && typeof alert?.details.toCollectMinor === 'number'
+            ? { toCollectMinor: alert.details.toCollectMinor }
+            : {}),
           alert:
             alert === undefined
               ? null
@@ -905,6 +916,7 @@ async function moneySections(
       numbered: row.tableName === null && row.tableNumber !== null,
       raisedAt: row.raisedAt,
       outcomeUnknown: row.details.outcome === 'unknown',
+      ...(row.details.billClosed === false ? { billOpen: true as const } : {}),
     }
     if (row.doneAt === null) return { ...base, answer: null }
     const question =

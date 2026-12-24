@@ -27,7 +27,9 @@ export function captureStops(deps: CaptureStopsDeps) {
         jobId: `stop-${randomUUID()}`,
       })
     ).result
-  const stop = (paymentId: string) => asWorker({ type: 'payment.stop_capture', paymentId })
+  /** The worker's record that the payment is never charged, with why. */
+  const stop = (paymentId: string, reason: 'access_refused' | 'paying_paused' = 'paying_paused') =>
+    asWorker({ type: 'payment.stop_capture', paymentId, reason })
   /** What a worker writes down right before it asks the provider for a card's money. */
   const attempt = (paymentId: string, holdId?: string) =>
     asWorker({

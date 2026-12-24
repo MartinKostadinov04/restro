@@ -73,6 +73,7 @@ const line = (kind: LogLineView['kind'], fields: Partial<LogLineView> = {}): Log
   amountMinor: null,
   paymentState: null,
   paymentReason: null,
+  accessRefused: false,
   paymentAnswer: null,
   provider: null,
   disputeState: null,
@@ -639,6 +640,30 @@ describe('the screen review lines (S15, S20)', () => {
     expect(logSentence(line('settings.changed', { setting: [] }), en)).toBe(
       'Settings changed: a setting',
     )
+  })
+
+  it('says a payment stopped for access was not charged, and who refused (#1290)', () => {
+    const refused = {
+      paymentState: 'isolated',
+      amountMinor: 3800,
+      accessRefused: true,
+      provider: 'Stripe',
+    }
+    const states = { paymentStates: { isolated: 'being charged' } }
+    expect(
+      logSentence(line('payment.state', refused), { ...context('en', new Set()), ...states }),
+    ).toBe("Payment for Table 7, €38.00: not charged, Stripe refused Restro's access")
+    expect(
+      logSentence(line('payment.state', refused), { ...context('bg', new Set()), ...states }),
+    ).toBe('Плащане за Маса 7, €38.00: не е таксувано, Stripe отказа достъп на Restro')
+    // What it says of any other step of that payment stays.
+    const other = { ...refused, accessRefused: false }
+    expect(
+      logSentence(line('payment.state', other), {
+        ...context('en', new Set()),
+        ...states,
+      }),
+    ).toBe('Payment for Table 7, €38.00: being charged')
   })
 
   it('words a freed payment table and a refused release, never a second charge', () => {

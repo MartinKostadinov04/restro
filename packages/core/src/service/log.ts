@@ -167,6 +167,17 @@ const LogDetailsSchema = z.record(
   z.union([z.string().max(200), z.number(), z.boolean(), z.null()]),
 )
 
+/**
+ * What a payment's amount and tip were before the entry's own move changed them (#1290: a group
+ * payment stopped with some cards charged keeps only what was charged). The Log shows the payment's
+ * earlier entries with these amounts, as they were then.
+ */
+export const AMOUNT_BEFORE_DETAIL = 'amountBeforeMinor'
+export const TIP_BEFORE_DETAIL = 'tipBeforeMinor'
+
+/** The details of a payment's alert that choose its words (`alertMessage`), kept on the Log's line. */
+export const ALERT_SAID = ['reason', 'outcome', 'billClosed'] as const
+
 /** What a writer logs; the appender adds the venue, the day, the time and the provenance. */
 export const LogEntryInputSchema = z.strictObject({
   kind: z.enum(Object.keys(LOG_KINDS) as [LogKind, ...LogKind[]]),
