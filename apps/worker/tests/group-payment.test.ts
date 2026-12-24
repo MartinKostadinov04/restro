@@ -758,6 +758,38 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
     await nothingCharged(id, 'cancelled', before)
   })
 
+  it.each(['not_charged', 'outcome_unknown'])(
+    'never calls a share let go or paid once one of its cards ended %s (D213)',
+    async (ending) => {
+      const id = await shared()
+      const lost = await holding(id, 6_000)
+      const other = await holding(id, 1_000)
+      await query('update restro.payment_holds set state = $2, settled_at = now() where id = $1', [
+        lost.holdId,
+        ending,
+      ])
+      const { result } = await applyService(
+        pool,
+        { type: 'share.cancel', tableId, paymentId: id } as ServiceCommand,
+        staff(),
+      )
+      expect(result.status).toBe('accepted')
+      await drive(id, 5)
+      const holds = await holdsOf(id)
+      // The other card is let go; the lost one is neither asked nor counted as let go.
+      expect(holds.find((hold) => hold.id === other.holdId)).toMatchObject({ state: 'released' })
+      expect(holds.find((hold) => hold.id === lost.holdId)).toMatchObject({ state: ending })
+      expect(
+        atProvider(id)
+          .map((made) => made.status)
+          .sort(),
+      ).toEqual(['held', 'released'])
+      // The payment waits for its own ending, its lines still claimed: never `released`.
+      expect(await stored(id)).toMatchObject({ state: 'cancelling', settled: false })
+      expect((await lines()).every((line) => line.beingPaid)).toBe(true)
+    },
+  )
+
   it('lets everything go when the last hold is withdrawn', async () => {
     const before = rowsOn(POS_TABLE)
     const id = await shared()

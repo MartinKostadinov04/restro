@@ -968,6 +968,10 @@ export interface BookingStrings {
     readonly taken: (amount: string) => string
     readonly released: string
     readonly notTaken: string
+    /** Restro lost access to the club's payment account (D213): nothing was taken. */
+    readonly notCharged: string
+    /** The same, with no answer whether the money was taken. */
+    readonly checking: string
   }
   readonly refusals: {
     readonly booking_off: string
@@ -1555,6 +1559,9 @@ const EN: Strings = {
       taken: (amount) => `The prepayment of ${amount} is taken.`,
       released: 'Nothing was taken from your card.',
       notTaken: 'The prepayment was not taken. The club will write to you.',
+      notCharged:
+        'The prepayment was not taken. If your bank is holding the amount, it will be released. The club will write to you.',
+      checking: 'We couldn’t confirm whether the prepayment was taken. The club will write to you.',
     },
     refusals: {
       booking_off:
@@ -2313,6 +2320,9 @@ const BG: Strings = {
       taken: (amount) => `Предплащането от ${amount} е взето.`,
       released: 'Нищо не е взето от картата ви.',
       notTaken: 'Предплащането не беше взето. Клубът ще ви пише.',
+      notCharged:
+        'Предплащането не беше взето. Ако банката е задържала сумата, тя ще бъде освободена. Клубът ще ви пише.',
+      checking: 'Не успяхме да потвърдим дали предплащането е взето. Клубът ще ви пише.',
     },
     refusals: {
       booking_off:

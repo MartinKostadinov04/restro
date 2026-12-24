@@ -393,6 +393,48 @@ describe('the booking page of the Editorial Market (#577)', () => {
   })
 })
 
+describe('a prepayment that ended because Restro lost access to the account (#1290, D213)', () => {
+  const LINES = {
+    not_charged: {
+      en_US:
+        'The prepayment was not taken. If your bank is holding the amount, it will be released. The club will write to you.',
+      bg_BG:
+        'Предплащането не беше взето. Ако банката е задържала сумата, тя ще бъде освободена. Клубът ще ви пише.',
+    },
+    checking: {
+      en_US: 'We couldn’t confirm whether the prepayment was taken. The club will write to you.',
+      bg_BG: 'Не успяхме да потвърдим дали предплащането е взето. Клубът ще ви пише.',
+    },
+  } as const
+
+  it.each(
+    (['not_charged', 'checking'] as const).flatMap((state) =>
+      (['en_US', 'bg_BG'] as const).flatMap((locale) =>
+        (['sent', 'confirmed'] as const).map((stage) => ({ state, locale, stage })),
+      ),
+    ),
+  )('says $state in $locale once the request is $stage', ({ state, locale, stage }) => {
+    const { container } = render(
+      <EditorialMarketBooking
+        view={view}
+        booking={{
+          ...BOOKING,
+          locale,
+          prepayment: {
+            amount: '20,00 €',
+            wording: null,
+            refundWording: null,
+            receiptEmail: false,
+          },
+        }}
+        binding={bindingOf({ stage, prepayment: state })}
+      />,
+    )
+    const line = container.querySelector('[data-part="booking.prepayment"]')
+    expect(line?.textContent).toBe(LINES[state][locale])
+  })
+})
+
 describe('an Area or a spot on the booking page (#580)', () => {
   it('asks for one of the Areas, and sends the one chosen', () => {
     const binding = bindingOf()

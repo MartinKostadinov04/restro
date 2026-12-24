@@ -138,7 +138,9 @@ export type GuestRefusalCode = (typeof GUEST_REFUSAL_CODES)[number]
 
 /**
  * The states of a payment a paying phone sees (the database's, D127; design §4). `captured` is
- * paid; `released` and the unfinished ones are worded by `payScreen` (paying.ts).
+ * paid; `released` and the unfinished ones are worded by `payScreen` (paying.ts). `not_charged` and
+ * `outcome_unknown` end a payment whose venue removed Restro at the provider (D213): neither is paid,
+ * and neither says the card's hold was let go.
  */
 export const PAYMENT_STATES = [
   'requested',
@@ -156,6 +158,8 @@ export const PAYMENT_STATES = [
   'unconfirmed',
   'stranded',
   'capture_failed',
+  'not_charged',
+  'outcome_unknown',
 ] as const
 
 /** One state of a payment. */
@@ -164,7 +168,8 @@ export type PaymentState = (typeof PAYMENT_STATES)[number]
 /**
  * The states of one guest's own part of a group payment (its hold, D160 §3): `requested` until the
  * provider has it, `awaiting_guest` while this phone confirms the card, `held` once the card is
- * authorised, `releasing` while it is being let go, then the final states. `captured` is paid.
+ * authorised, `releasing` while it is being let go, then the final states. `captured` is paid;
+ * `not_charged` and `outcome_unknown` mean for one card what they mean for a payment (D213).
  */
 export const SHARE_HOLD_STATES = [
   'requested',
@@ -174,6 +179,8 @@ export const SHARE_HOLD_STATES = [
   'released',
   'captured',
   'capture_failed',
+  'not_charged',
+  'outcome_unknown',
 ] as const
 
 /** One state of a hold. */
@@ -183,8 +190,9 @@ export type ShareHoldState = (typeof SHARE_HOLD_STATES)[number]
  * How a group payment, or one guest's part of it, ended before the bill was paid (the words are
  * `strings.services.paying.share`): the time ran out, staff cancelled it, this guest took their
  * part back, or the bill changed under it, each with nothing charged; or (`refunded`, D202, #1068)
- * it ended after some cards were taken, and each is being refunded in full. `other` carries no
- * reason of its own.
+ * it ended after some cards were taken, and each is being refunded in full; or (`not_charged`,
+ * D213) Restro lost access to the venue's payment account before the card was charged. `other`
+ * carries no reason of its own.
  */
 export const SHARE_ENDS = [
   'expired',
@@ -192,6 +200,7 @@ export const SHARE_ENDS = [
   'withdrawn',
   'bill_changed',
   'refunded',
+  'not_charged',
   'other',
 ] as const
 

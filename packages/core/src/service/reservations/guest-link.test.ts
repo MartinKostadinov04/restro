@@ -4,7 +4,7 @@
 // opens nothing; the Cancel calls the booking off with the guest as the Log's actor and owes the
 // cancellation's email, once; and a Cancel once the night has started is refused. Skipped without a
 // database.
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
@@ -13,10 +13,15 @@ import type { Id } from '../../ids'
 import { DEFAULT_ORDERING_SETTINGS, type ServiceHours } from '../../ordering-settings'
 import { openServiceWorld, type ServiceWorld } from '../../testing/service-world'
 import { applyService } from '../apply-service'
-import { cancelGuestBooking, readGuestBooking, requestBooking } from '../booking'
+import {
+  cancelGuestBooking,
+  readBookingPrepayment,
+  readGuestBooking,
+  requestBooking,
+} from '../booking'
 import { GUEST_LINK_HASH_PATTERN, guestLinkToken, guestLinkTokenHash } from '../booking-link'
 import type { ServiceActor, ServiceContext } from '../context'
-import type { HumanCheck } from '../guest'
+import { type HumanCheck, hashPaymentHandle } from '../guest'
 import type { ServiceCommand } from '../index'
 import type { ServiceResult } from '../results'
 import { guestEmailJobOf } from './guest-email'
@@ -217,6 +222,70 @@ describe.skipIf(!hasDatabase)("a guest's own link to his booking (as the restro_
     expect(await open('')).toBeNull()
     expect(await open(guestLinkToken(`another-key-${'y'.repeat(32)}`, first.id))).toBeNull()
     expect(await open(first.token, NOW, 'vn_0123456789ABCDEFGHIJKL')).toBeNull()
+  })
+
+  describe('once Restro lost access to the payment account (D213)', () => {
+    /** A booking whose card was held, its prepayment since ended `ending`; and that page's handle. */
+    const ended = async (ending: string, due: 'ahead' | 'past' = 'ahead') => {
+      const { id, token } = await ask()
+      const paymentId = `py_${randomUUID().replaceAll('-', '').slice(0, 22)}`
+      const handle = randomBytes(16).toString('base64url')
+      await world.owner.query(
+        `insert into restro.payments
+           (id, tenant_id, venue_id, reservation_id, service_date, kind, state, handle_hash,
+            currency, amount_minor, provider_kind, capture_before, settled_at, retain_until,
+            source, actor, job_id)
+         values ($1, $2, $3, $4, $5, 'prepayment', $6, $7, 'EUR', 2000, 'sim-pay', $8, $9, $9,
+                 'restro', 'system', 'test-seed')`,
+        [
+          paymentId,
+          world.tenantId,
+          world.venueId,
+          id,
+          FRIDAY,
+          ending,
+          hashPaymentHandle(handle),
+          new Date(NOW.getTime() + (due === 'ahead' ? 1 : -1) * 3_600_000),
+          NOW,
+        ],
+      )
+      await world.owner.query(
+        `update restro.reservations
+            set prepay_state = 'held', prepay_minor = 2000, prepay_currency = 'EUR',
+                prepay_payment_id = $2
+          where id = $1`,
+        [id, paymentId],
+      )
+      return { id, token, handle }
+    }
+    const NAMED = { not_charged: 'not_charged', outcome_unknown: 'checking' } as const
+
+    it('names each ending on the link and on the booking page, before and after the deadline', async () => {
+      for (const [ending, reads] of Object.entries(NAMED)) {
+        for (const due of ['ahead', 'past'] as const) {
+          const { token, handle } = await ended(ending, due)
+          expect(await open(token), `${ending}, ${due}`).toMatchObject({
+            prepayment: null,
+            prepaymentEnded: reads,
+          })
+          const page = await readBookingPrepayment(world.app, { ...scope(), handle })
+          expect(page, `${ending}, ${due}`).toMatchObject({ state: reads, form: null })
+        }
+      }
+    })
+
+    it('says nothing of it on the link once a person recorded the money', async () => {
+      for (const ending of Object.keys(NAMED)) {
+        const { id, token } = await ended(ending)
+        await accept({
+          type: 'reservation.record_money',
+          reservationId: id,
+          amountMinor: 2000,
+          method: 'card',
+        } as ServiceCommand)
+        expect(await open(token), ending).not.toHaveProperty('prepaymentEnded')
+      }
+    })
   })
 
   it("opens nothing with another organisation's or another venue's address", async () => {

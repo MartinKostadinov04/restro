@@ -13,15 +13,30 @@
 //   released  let go (Decline, a cancel, a capture refused);
 //   lapsed    the hold ran out at its deadline with nobody's answer: "No longer paid". Read from the
 //             payment's own reason (`expired`, set when the check found the hold gone), or from the
-//             deadline itself once it has passed and the check has not run yet.
+//             deadline itself once it has passed and the check has not run yet;
+//   unknown   Restro lost access to the venue's payment account while an ask for the money had no
+//             definite answer (`outcome_unknown`, D213): nobody here knows whether it was taken, so
+//             it is asked for again neither by link nor in cash until a person has looked.
+//
+// The payment's own ending is read before the reservation's `prepay_state`, which may still say
+// `held` or `asked` after Restro lost access.
 //
 // The 48-hour warning stands at `captureBefore − 48 h`: a to-do for whoever answers the request,
 // raised once per hold by the worker (`prepayment.warn`), never repeated.
 
+import type { PAYMENT_STATES } from '@restro/db'
+
 import { END_STATUSES } from './status'
 
 /** Where a booking's prepayment stands, for staff. */
-export type PrepaymentLife = 'none' | 'pending' | 'held' | 'taken' | 'released' | 'lapsed'
+export type PrepaymentLife =
+  | 'none'
+  | 'pending'
+  | 'held'
+  | 'taken'
+  | 'released'
+  | 'lapsed'
+  | 'unknown'
 
 /** Every life, in the order a booking goes through them. */
 export const PREPAYMENT_LIVES = [
@@ -31,6 +46,7 @@ export const PREPAYMENT_LIVES = [
   'taken',
   'released',
   'lapsed',
+  'unknown',
 ] as const satisfies readonly PrepaymentLife[]
 
 /** How long before the hold's own deadline the warning is raised. */
@@ -53,20 +69,57 @@ export interface PrepaymentFacts {
   } | null
 }
 
+/** How a prepayment ended because Restro lost access to the venue's payment account (D213). */
+export type AccessLostEnding = 'not_charged' | 'outcome_unknown'
+
+/**
+ * That ending of the payment, or null for every other state. Every state is named, so a new one
+ * fails the type check here instead of reading as one it is not.
+ */
+export function accessLostEnding(state: string): AccessLostEnding | null {
+  switch (state as (typeof PAYMENT_STATES)[number]) {
+    case 'not_charged':
+      return 'not_charged'
+    case 'outcome_unknown':
+      return 'outcome_unknown'
+    case 'requested':
+    case 'priced':
+    case 'awaiting_guest':
+    case 'held':
+    case 'queued':
+    case 'isolated':
+    case 'entered':
+    case 'checked':
+    case 'closed':
+    case 'cancelling':
+    case 'captured':
+    case 'released':
+    case 'unconfirmed':
+    case 'stranded':
+    case 'capture_failed':
+      return null
+  }
+}
+
 /** Where the prepayment stands at `now`. */
 export function prepaymentLife(facts: PrepaymentFacts, now: Date): PrepaymentLife {
   // Money on the record is money on the reservation, however it came.
   if (facts.prepayMethod !== null) return 'taken'
+  const ending = facts.payment === null ? null : accessLostEnding(facts.payment.state)
+  if (ending === 'outcome_unknown') return 'unknown'
   switch (facts.prepayState) {
     case 'asked':
       return 'pending'
     case 'held': {
+      // Never charged, and Restro can no longer reach the hold: let go, whatever its deadline.
+      if (ending === 'not_charged') return 'released'
       const before = facts.payment?.captureBefore ?? null
       return before !== null && now.getTime() >= before.getTime() ? 'lapsed' : 'held'
     }
     case 'taken':
       return 'taken'
     case 'released':
+      if (ending === 'not_charged') return 'released'
       return facts.payment?.reason === HOLD_LAPSED_REASON ? 'lapsed' : 'released'
     default:
       return 'none'
@@ -109,10 +162,10 @@ export function prepaymentWanted(life: PrepaymentLife): boolean {
 /**
  * True when "Send payment link" may be offered: a booking still ahead whose card is not held and
  * whose money is not on the record. A phone booking (`none`) gets its first link this way; a lapsed
- * or let-go one gets another.
+ * or let-go one gets another. Never one nobody knows the outcome of (D213): it could be paid twice.
  */
 export function paymentLinkOffered(life: PrepaymentLife, status: string): boolean {
-  return AHEAD.includes(status) && life !== 'held' && life !== 'taken'
+  return AHEAD.includes(status) && life !== 'held' && life !== 'taken' && life !== 'unknown'
 }
 
 /** True when "Paid in cash" may be offered: money asked for and not in, the party still to come. */
@@ -126,7 +179,8 @@ export function paidInCashOffered(life: PrepaymentLife, status: string): boolean
  * True when "Record money…" may be offered (#584, #669): never while the guest's card holds the
  * money (the provider settles it), and while the money is still wanted only once the booking is
  * closed (`END_STATUSES`: finished, no-show, cancelled, not seated, declined), where "Paid in cash"
- * is no longer offered. Recording it there ends the pending prepayment.
+ * is no longer offered. Recording it there ends the pending prepayment. With an `unknown` one it is
+ * how a person records what they found in the payment account used then (D213).
  */
 export function recordMoneyOffered(life: PrepaymentLife, status: string): boolean {
   if (life === 'held') return false

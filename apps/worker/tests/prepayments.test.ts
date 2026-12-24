@@ -353,6 +353,32 @@ describe.skipIf(!hasDatabase)("a booking's prepayment at the provider (#582)", (
     ])
   })
 
+  it.each(['not_charged', 'outcome_unknown'])(
+    'never asks for, lets go or reads a prepayment that ended %s, whatever the booking’s answer (D213)',
+    async (ending) => {
+      for (const answered of [null, 'reservation.confirm', 'reservation.decline'] as const) {
+        const { reservationId, paymentId, ref } = await heldBooking()
+        await query(
+          `update restro.payments set state = $2, settled_at = now(), capture_before = now() - interval '1 minute'
+            where id = $1`,
+          [paymentId, ending],
+        )
+        const before = await steps(paymentId)
+        if (answered !== null) {
+          await apply({ type: answered, reservationId } as ServiceCommand)
+        }
+        const at = { kind: 'at', state: ending }
+        expect(await preparePayment(env(), target(paymentId), deps())).toEqual(at)
+        expect(await checkPayment(env(), target(paymentId), deps())).toEqual(at)
+        expect(await steps(paymentId)).toEqual(before)
+        expect(await stored(paymentId)).toMatchObject({ state: ending, captured_minor: null })
+        expect(engine.paymentsOf(providerRef(accountRef), paymentId as never)).toEqual([
+          expect.objectContaining({ ref, status: 'held' }),
+        ])
+      }
+    },
+  )
+
   it('keeps a prepayment off every table and sitting, in the database itself (migration 0064)', async () => {
     const { paymentId } = await heldBooking()
     const [table] = await query<{ id: string }>(

@@ -19,8 +19,10 @@
 //   club, to be given back, or given back. The answer is written by the same command, in its own Log
 //   entry and in the cancel's or delete's. Money counts from the moment Confirm made a held
 //   prepayment due to be taken (`taking`), before its capture lands: the capture is taken whatever
-//   the booking becomes, so a cancel in between is asked too. A guest calling off from his own link
-//   is not asked: the money stays as it stands, and staff answer it later with "Record money…".
+//   the booking becomes, so a cancel in between is asked too. The one exception is a payment that
+//   ended because Restro lost access to the payment account (D213): `readMoney`. A guest calling
+//   off from their own link is not asked: the money stays as it stands, and staff answer it later
+//   with "Record money…".
 // - **Unanswered money surfaces** (`moneyToAnswer`): a cancelled or deleted booking with money and no
 //   answer is a row of Tonight's "Needs you", read from the booking itself (no table of its own): a
 //   guest's own cancel, and a capture that landed after a cancel, end there.
@@ -43,7 +45,8 @@ import {
   type ReadTx,
   reservations,
 } from '@restro/db'
-import { and, asc, eq, isNotNull, isNull, ne, notInArray, or, sql } from 'drizzle-orm'
+import { and, asc, eq, isNotNull, isNull, ne, or, type SQL, sql } from 'drizzle-orm'
+import type { AnyPgColumn } from 'drizzle-orm/pg-core'
 import { z } from 'zod'
 
 import { idSchema } from '../../ids'
@@ -53,6 +56,7 @@ import { accepted, refused, type ServiceResult } from '../results'
 import { PREPAYMENT_MAX_MINOR } from './online-settings'
 import { prepaymentCaptureDue, prepaymentNotTaken } from './prepayment'
 import {
+  accessLostEnding,
   type PrepaymentLife,
   prepaymentLife,
   prepaymentWanted,
@@ -140,8 +144,15 @@ export interface ReservationMoneyDispute {
 /**
  * The money on a reservation, or null where there is none: money recorded by hand or taken online,
  * and a held prepayment Confirm made due to be taken. A prepayment only asked, held and not due, or
- * whose capture the provider refused, is no money the club has. Plain reads: the caller holds the
- * reservation's lock where it writes after, and the payment row is only read.
+ * whose capture the provider refused, is no money the club has.
+ *
+ * Neither is one that ended because Restro lost access to the venue's payment account (D213), due or
+ * not: `not_charged` was never taken, and of `outcome_unknown` nobody knows that the club has it, so
+ * Restro neither credits it nor asks about it. A person who finds the money records it with "Record
+ * money…", and from then on it counts: the recorded method is read first.
+ *
+ * Plain reads: the caller holds the reservation's lock where it writes after, and the payment row is
+ * only read.
  */
 export async function readMoney(
   tx: Pick<ReadTx, 'select'>,
@@ -184,6 +195,7 @@ export async function readMoney(
     row.prepayPaymentId === null ||
     payment === undefined ||
     prepaymentNotTaken(payment) ||
+    accessLostEnding(payment.state) !== null ||
     !(await prepaymentCaptureDue(tx, row.id, row.prepayPaymentId))
   ) {
     return null
@@ -216,17 +228,26 @@ export function moneyHeldMinor(
 export const NOTHING_DEDUCTED_MINOR = 0
 
 /**
- * The payment states that let a claimed advance go (D181, #682): the payment ended without a close,
- * so no discount reached the POS. Every other state keeps it: one on the way to the close, a closed
- * or captured one, and `unconfirmed` (D127 3.10: the close may have landed). The partial unique
- * index `payments_advance_reservation_unique` uses the same list.
+ * Whether a payment still holds the advance it claimed (D181, #682), as SQL over `payments` or an
+ * alias of it. A released or stranded payment ended without a close, so no discount reached the POS
+ * and it lets the advance go; a `not_charged` one lets it go once its items were proven back on the
+ * guests' table (`lines_back_at`, D213). Every other payment keeps it: one on the way to the close, a
+ * closed or captured one, `unconfirmed` (D127 3.10: the close may have landed) and
+ * `outcome_unknown` (its card may have been charged). The partial unique index
+ * `payments_advance_reservation_unique` states the same rule.
  */
-export const ADVANCE_FREEING_STATES = ['released', 'stranded'] as const
+export function advanceHeld(bill: {
+  readonly state: AnyPgColumn
+  readonly linesBackAt: AnyPgColumn
+}): SQL {
+  return sql`(${bill.state} not in ('released', 'stranded') and not (${bill.state} = 'not_charged' and ${bill.linesBackAt} is not null))`
+}
 
 /**
  * What was taken off a bill of a party's prepayment through the app, minor units (D181, #682): the
  * advance of the payment that claimed it, while that payment holds it (claimed with the lines, or
- * closed). A released or stranded payment never closed and lowers nothing. "Deducted in the POS"
+ * closed: {@link advanceHeld}). A released or stranded payment never closed and lowers nothing.
+ * "Deducted in the POS"
  * on Tonight only writes the Log (D180) and lifts nothing, so it is not read here.
  *
  * Less what Restro gave back to the prepayment for that bill's not-served lines (#683), once the
@@ -242,12 +263,7 @@ export async function deductedMinorOf(
   const rows = await tx
     .select({ advanceMinor: payments.advanceMinor })
     .from(payments)
-    .where(
-      and(
-        eq(payments.advanceReservationId, reservationId),
-        notInArray(payments.state, [...ADVANCE_FREEING_STATES]),
-      ),
-    )
+    .where(and(eq(payments.advanceReservationId, reservationId), advanceHeld(payments)))
   const advanceMinor = rows.reduce(
     (sum, row) => addMinor(sum, row.advanceMinor),
     NOTHING_DEDUCTED_MINOR,

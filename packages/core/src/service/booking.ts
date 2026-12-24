@@ -25,6 +25,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import {
   areas,
   type DbPool,
+  type PAYMENT_STATES,
   payments,
   reservationSettings,
   reservationSpots,
@@ -66,7 +67,12 @@ import { guestCanCancel } from './reservations/guest-link'
 import { bookingCalendarOf, bookingPageOn } from './reservations/online'
 import { readOnlineSettings } from './reservations/online-settings'
 import { prepaymentAccountOf, prepaymentNotTaken } from './reservations/prepayment'
-import { paymentLinkOffered, prepaymentLife } from './reservations/prepayment-life'
+import {
+  accessLostEnding,
+  type PrepaymentFacts,
+  paymentLinkOffered,
+  prepaymentLife,
+} from './reservations/prepayment-life'
 import { venueEmailsPrepaymentReceipt } from './reservations/prepayment-receipt'
 import { refused, type ServiceResult } from './results'
 
@@ -431,6 +437,8 @@ export interface GuestLinkBooking {
     readonly canPay: boolean
     readonly receiptEmail: boolean
   } | null
+  /** How the prepayment ended when Restro lost access to the payment account (D213); else absent. */
+  readonly prepaymentEnded?: 'not_charged' | 'checking'
 }
 
 /**
@@ -475,8 +483,20 @@ export async function readGuestBooking(
         prepayMethod: reservations.prepayMethod,
         prepayMinor: reservations.prepayMinor,
         prepayCurrency: reservations.prepayCurrency,
+        payment: {
+          state: payments.state,
+          reason: payments.reason,
+          captureBefore: payments.captureBefore,
+        },
       })
       .from(reservations)
+      .leftJoin(
+        payments,
+        and(
+          eq(payments.id, reservations.prepayPaymentId),
+          eq(payments.venueId, reservations.venueId),
+        ),
+      )
       .where(
         and(
           eq(reservations.venueId, input.venueId),
@@ -500,6 +520,7 @@ export async function readGuestBooking(
       .where(and(eq(reservationSpots.reservationId, found.id), isNull(reservationSpots.releasedAt)))
     const clock = wallClock(found.startsAt, venue.timezone)
     const prepayment = guestLinkPrepaymentOf(found, input.prepaymentsAllowed === true, input.now)
+    const ended = guestLinkEndedOf(found, input.now)
     return {
       venueName: venue.name,
       night: found.serviceDate,
@@ -520,13 +541,28 @@ export async function readGuestBooking(
               receiptEmail:
                 prepayment.canPay && (await venueEmailsPrepaymentReceipt(tx, input.venueId)),
             },
+      ...(ended === null ? {} : { prepaymentEnded: ended }),
     }
   })
 }
 
 /**
+ * The line a guest's link shows of a prepayment that ended because Restro lost access to the venue's
+ * payment account (D213), or null: not once the club put money on the record, nor once it asked
+ * again after a prepayment that was not charged.
+ */
+function guestLinkEndedOf(found: PrepaymentFacts, now: Date): 'not_charged' | 'checking' | null {
+  const ending = found.payment === null ? null : accessLostEnding(found.payment.state)
+  if (ending === null) return null
+  const life = prepaymentLife(found, now)
+  if (ending === 'outcome_unknown') return life === 'unknown' ? 'checking' : null
+  return life === 'released' ? 'not_charged' : null
+}
+
+/**
  * The prepayment a guest's link shows (#583): only one that reads "Prepayment pending" (asked, the
- * card not held, no money on the record). The guest may pay it while the booking is still ahead.
+ * card not held, no money on the record), and never one nobody knows the outcome of (D213). The
+ * guest may pay it while the booking is still ahead.
  */
 function guestLinkPrepaymentOf(
   found: {
@@ -535,12 +571,13 @@ function guestLinkPrepaymentOf(
     readonly prepayMethod: string | null
     readonly prepayMinor: number | null
     readonly prepayCurrency: string | null
+    readonly payment: PrepaymentFacts['payment']
   },
   allowed: boolean,
   now: Date,
 ): Omit<NonNullable<GuestLinkBooking['prepayment']>, 'receiptEmail'> | null {
   if (found.prepayMinor === null || found.prepayCurrency === null) return null
-  const life = prepaymentLife({ ...found, payment: null }, now)
+  const life = prepaymentLife(found, now)
   if (life !== 'pending') return null
   return {
     amountMinor: found.prepayMinor,
@@ -695,6 +732,8 @@ export type BookingPrepaymentStanding =
   | 'taken'
   | 'released'
   | 'not_taken'
+  | 'not_charged'
+  | 'checking'
 
 /** The booking page's prepayment, by its handle: how it stands, and the card form's values. */
 export interface BookingPrepaymentRead {
@@ -710,18 +749,43 @@ export interface BookingPrepaymentRead {
   readonly form: { readonly provider: string; readonly values: Record<string, string> } | null
 }
 
-/** A payment state as the page shows it. */
+/**
+ * A payment state as the page shows it. Every state is named, so a new one fails the type check
+ * here: `preparing` keeps the page asking, and no ended payment may read so by falling through.
+ */
 function standingOf(
   payment: { readonly state: string; readonly reason: string | null },
   hasForm: boolean,
 ): BookingPrepaymentStanding {
-  const { state } = payment
-  if (state === 'awaiting_guest') return hasForm ? 'form' : 'preparing'
-  if (state === 'held') return 'held'
-  if (state === 'captured') return 'taken'
   if (prepaymentNotTaken(payment)) return 'not_taken'
-  if (state === 'released' || state === 'cancelling') return 'released'
-  return 'preparing'
+  switch (payment.state as (typeof PAYMENT_STATES)[number]) {
+    case 'awaiting_guest':
+      return hasForm ? 'form' : 'preparing'
+    case 'held':
+      return 'held'
+    case 'captured':
+      return 'taken'
+    case 'capture_failed':
+      return 'not_taken'
+    case 'released':
+    case 'cancelling':
+      return 'released'
+    // Restro lost access to the venue's payment account (D213): the club writes to the guest.
+    case 'not_charged':
+      return 'not_charged'
+    case 'outcome_unknown':
+      return 'checking'
+    case 'requested':
+    case 'priced':
+    case 'queued':
+    case 'isolated':
+    case 'entered':
+    case 'checked':
+    case 'closed':
+    case 'unconfirmed':
+    case 'stranded':
+      return 'preparing'
+  }
 }
 
 /**

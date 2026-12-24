@@ -544,7 +544,7 @@ export type SongStage =
  * is what tells the two apart. That answer depends on one Log line: `songHoldChecked` writes
  * `song_request.money` with `toState: 'held'` in the same transaction that sets the payment to
  * `held`, and any later path that sets `held` must write it too, or every release of that payment
- * reads as nothing (`service-rows.test.ts` pins the line). The rule holds over every state a payment can be in (fifteen today,
+ * reads as nothing (`service-rows.test.ts` pins the line). The rule holds over every state a payment can be in (seventeen today,
  * `PAYMENT_STATES` in the database schema) and any added later. `unconfirmed`, `stranded` and
  * `capture_failed` are written by no song code today; if a later step writes them, they are final
  * states where we do not know what became of the hold, and saying nothing about a release is the
