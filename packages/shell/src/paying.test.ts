@@ -651,7 +651,7 @@ describe("the payment's screens (#110, D127)", () => {
     })
     expect(end('not_charged', 'bill')).toMatchObject({ end: 'no_receipt' })
     expect(end('outcome_unknown', 'pay_first')).toEqual({ kind: 'checking' })
-    expect(stringsFor('en').services.paying.ended.pay_first_access_lost).toBe(
+    expect(stringsFor('en_US').services.paying.ended.pay_first_access_lost).toBe(
       'Nothing was charged. Your order went through, and your waiter will take the payment. Any amount your bank reserved will be released.',
     )
     expect(stringsFor('bg_BG').services.paying.ended.pay_first_access_lost).toBe(
