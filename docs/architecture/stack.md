@@ -76,6 +76,8 @@ Considered and not adopted, so nobody proposes them again (D109):
 
 ## Cost at pilot scale
 
+Until the first production release, free plans and free tools are strongly preferred where the situation allows it; this is a preference, not a rule (D215).
+
 Production should cost about $10–15 a month before money flows, almost all of it hosting, and about $35–40 once Supabase Pro is on (D43). The hosting rows are Railway's prices, the kickoff's choice; production's host is open again (D172), so they are redone when it is chosen. The usage figure is an estimate; check it against the first month's invoice.
 
 | Item | Per month | Basis |

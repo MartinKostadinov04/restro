@@ -47,7 +47,7 @@ Status: **firm** (agreed), **applied** (done or in force), **pending** (stated o
 | [D40](decisions/D40.md) | Build the doc's document model plus a generic shell/face contract | firm |
 | [D41](decisions/D41.md) | barsy freshness by polling | firm; refined by D110 and D125 (POS webhooks only) |
 | [D42](decisions/D42.md) | Allergens are a plain EU-14 enum_set attribute | firm |
-| [D43](decisions/D43.md) | Supabase Postgres only, free plan, restro-staging and restro-prod, Data API off | refined by D54; staging refined by D172 |
+| [D43](decisions/D43.md) | Supabase Postgres only, free plan, restro-staging and restro-prod, Data API off | refined by D54 and D215; staging refined by D172 |
 | [D44](decisions/D44.md) | E:\Restro is the repo | firm |
 | [D45](decisions/D45.md) | Service day ends 07:00 local, per venue | firm |
 | [D46](decisions/D46.md) | Sold out: barsy's for-sale flag is the source | firm |
@@ -107,7 +107,7 @@ Status: **firm** (agreed), **applied** (done or in force), **pending** (stated o
 | [D100](decisions/D100.md) | A guest feature declares whether it needs a table code | firm; refines D71; refined by D170 (song requests declare no, and the way in is the venue's menu) |
 | [D101](decisions/D101.md) | Reservations become a module of the platform on Areas and Tables, hosted page first | direction; after ordering from the menu (T83) |
 | [D102](decisions/D102.md) | The night promise: the menu never goes down; everything else degrades to paused and alerts | firm; refined by D120 (push alerts, the outside watchdog) |
-| [D103](decisions/D103.md) | Keep the D43 hosting split through 10 clubs; agent time goes into portability, not moves | firm; staging refined by D172 |
+| [D103](decisions/D103.md) | Keep the D43 hosting split through 10 clubs; agent time goes into portability, not moves | firm; staging refined by D172; refined by D215 |
 | [D104](decisions/D104.md) | Fable plans the heavy zone; "I don't know" gets a higher model's proposal | firm; refines D58; refined by D108 and D133 |
 | [D105](decisions/D105.md) | Templates are designed by agents in the repo, from the menu functionality file | firm; supersedes D63; refines D69; refined by D128 (a template is a Style preset; how a Style is made) |
 | [D106](decisions/D106.md) | The design-skill set in force: frontend-design vendored for templates, Vercel rules pinned, UI UX Pro Max rejected | firm; refined by D109, D123, D146 |
@@ -222,3 +222,4 @@ Status: **firm** (agreed), **applied** (done or in force), **pending** (stated o
 | [D212](decisions/D212.md) | Fine permissions for the whole product, in roles that belong to the organisation | firm (Martin 12-23, "do it now"); replaces the roles part of D122 §7: one person may have several roles, every permission is visible in groups with search, and the check sits inside the write; refines D141 and D153; needs D211; the passkey on phones and the order of the build are the lead's calls |
 | [D213](decisions/D213.md) | How a payment ends when a club removes Restro at Stripe | firm (Martin 12-23, "stopped by restro not by the people inside"); refines D127 and D181: it closes by itself with a trace in the Log, and by hand only where Stripe's message never came, by Restro's team; the two endings, when the bill's items go free and the account rule are the payments area's calls; refined by D214 (a booking's prepayment with no answer ends at once too) |
 | [D214](decisions/D214.md) | What happens to a payment when the provider can't be reached, or nobody knows how it ended | firm (Martin 12-24, "Yes, start"); refines D213 and D202: a booking's prepayment nobody knows the outcome of is never asked for again, and nine more choices, most not built yet; number 10 of the spec is not approved |
+| [D215](decisions/D215.md) | Prefer free tools until the first production | firm as a preference, not a rule (Martin 12-24, "not strict rule but a preference if only situation allows it"); refines D43 and D103: the free option first, a paid one where the situation does not allow it; Supabase stays on the free plan for now, and Pro before money flows is unchanged |
