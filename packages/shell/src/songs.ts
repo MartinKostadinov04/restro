@@ -436,7 +436,16 @@ export type SongsState = z.output<typeof SongsStateSchema>
 
 /** `GET /api/songs/payment`: how one request's payment stands, and the card form while it is open. */
 export const SongPaymentReplySchema = z.strictObject({
-  state: z.enum(['preparing', 'form', 'held', 'taken', 'releasing', 'released']),
+  state: z.enum([
+    'preparing',
+    'form',
+    'held',
+    'taken',
+    'releasing',
+    'released',
+    'not_charged',
+    'outcome_unknown',
+  ]),
   reason: z.string().nullable(),
   form: z
     .strictObject({
@@ -512,25 +521,47 @@ export function songQueueViewOf(
 
 // ─── What stage a request is at ───────────────────────────────────────────────────────────────
 
+/**
+ * The second line of a request whose payment Restro lost access to (#1290), decided once here so no
+ * face reads `moneyState`. Absent on every other request.
+ *
+ * - `notCharged`: the request goes on, and the card will not be charged for it. It stands in place
+ *   of the hold's rule, which would say the money is taken when the song plays.
+ * - `bankReleases`: the request is over and its hold did stand. The guest's bank lets it go and
+ *   Restro does not, so this is never a `SongRelease`.
+ * - `askStaff`: nobody can say whether the payment was taken. It never says that the venue is
+ *   checking, because nobody there is told.
+ */
+export type SongMoneyNote = 'notCharged' | 'bankReleases' | 'askStaff'
+
 /** Where one of his requests stands, in the screen's terms. */
 export type SongStage =
   /** The card step is still to do: nothing is held yet, so he has no place yet. */
   | { readonly kind: 'card' }
   /** Held (or free) and waiting: his place where it is a fact, else none. */
-  | { readonly kind: 'waiting'; readonly place: number | null }
+  | { readonly kind: 'waiting'; readonly place: number | null; readonly note?: SongMoneyNote }
   /** In the DJ's awaiting-play set (D164): there is no order inside it, so no place. */
-  | { readonly kind: 'with_dj' }
+  | { readonly kind: 'with_dj'; readonly note?: SongMoneyNote }
   /**
    * The DJ played it (or read the greeting out). `outcome` is which money line is true for a paid
    * request, and null for a free one: a free request has no money, and `songMoneyOutcome` would
    * answer its null payment as `settling` (#762).
    */
-  | { readonly kind: 'played'; readonly outcome: SongMoneyOutcome | null }
+  | {
+      readonly kind: 'played'
+      readonly outcome: SongMoneyOutcome | null
+      readonly note?: SongMoneyNote
+    }
   /**
    * It ended without a play: which money line is true (a release, never a refund), and where the
    * release itself stands (#770). The headline is true throughout; only the release sub-line cares.
    */
-  | { readonly kind: 'ended'; readonly outcome: SongMoneyOutcome; readonly release: SongRelease }
+  | {
+      readonly kind: 'ended'
+      readonly outcome: SongMoneyOutcome
+      readonly release: SongRelease
+      readonly note?: SongMoneyNote
+    }
 
 /**
  * Where the release of an ended request's hold stands, answered once here so no face works it out
@@ -544,8 +575,8 @@ export type SongStage =
  * is what tells the two apart. That answer depends on one Log line: `songHoldChecked` writes
  * `song_request.money` with `toState: 'held'` in the same transaction that sets the payment to
  * `held`, and any later path that sets `held` must write it too, or every release of that payment
- * reads as nothing (`service-rows.test.ts` pins the line). The rule holds over every state a payment can be in (seventeen today,
- * `PAYMENT_STATES` in the database schema) and any added later. `unconfirmed`, `stranded` and
+ * reads as nothing (`service-rows.test.ts` pins the line). The rule holds over every state a payment can be in
+ * (`PAYMENT_STATES` in the database schema) and any added later. `unconfirmed`, `stranded` and
  * `capture_failed` are written by no song code today; if a later step writes them, they are final
  * states where we do not know what became of the hold, and saying nothing about a release is the
  * only true thing to draw. Do not turn this into a list of the states that mean `none`: a list is
@@ -563,6 +594,13 @@ function releaseOf(request: SongGuestRequest): SongRelease {
   if (!request.moneyWasHeld) return 'none'
   if (request.moneyState === 'cancelling') return 'pending'
   return request.moneyState === 'released' ? 'done' : 'none'
+}
+
+/** The second line of a request that is over, where Restro lost access to its payment (#1290). */
+function overNoteOf(request: SongGuestRequest): { readonly note?: SongMoneyNote } {
+  if (request.moneyState === 'outcome_unknown') return { note: 'askStaff' }
+  if (request.moneyState === 'not_charged' && request.moneyWasHeld) return { note: 'bankReleases' }
+  return {}
 }
 
 /** The request statuses that mean it is over without a play. */
@@ -587,10 +625,24 @@ export function songStage(request: SongGuestRequest): SongStage {
     ownFree: request.ownFree,
   }
   if (moneyState === 'captured' || status === 'played') {
-    return { kind: 'played', outcome: request.ownFree ? null : songMoneyOutcome(view) }
+    return {
+      kind: 'played',
+      outcome: request.ownFree ? null : songMoneyOutcome(view),
+      ...overNoteOf(request),
+    }
   }
-  if (request.withdrawn || ENDED.includes(status)) {
-    return { kind: 'ended', outcome: songMoneyOutcome(view), release: releaseOf(request) }
+  // Two payments Restro lost access to end the request for this guest though others may keep it
+  // alive: one nobody can confirm, and one that never stood behind it or was a refused second tap.
+  const lostAndOver =
+    moneyState === 'outcome_unknown' ||
+    (moneyState === 'not_charged' && (!request.moneyWasHeld || reason === 'same_card'))
+  if (request.withdrawn || ENDED.includes(status) || lostAndOver) {
+    return {
+      kind: 'ended',
+      outcome: songMoneyOutcome(view),
+      release: releaseOf(request),
+      ...overNoteOf(request),
+    }
   }
   // A hold being let go: the money line is the release's, not the waiting one.
   if (moneyState === 'released' || moneyState === 'cancelling') {
@@ -600,9 +652,12 @@ export function songStage(request: SongGuestRequest): SongStage {
       release: releaseOf(request),
     }
   }
-  if (!request.ownFree && moneyState !== 'held') return { kind: 'card' }
-  if (status === 'with_dj') return { kind: 'with_dj' }
-  return { kind: 'waiting', place: request.isFree ? null : request.place }
+  // The hold did stand and the request goes on, so it keeps its place (#1290).
+  const neverCharged = moneyState === 'not_charged'
+  if (!request.ownFree && moneyState !== 'held' && !neverCharged) return { kind: 'card' }
+  const note: { readonly note?: SongMoneyNote } = neverCharged ? { note: 'notCharged' } : {}
+  if (status === 'with_dj') return { kind: 'with_dj', ...note }
+  return { kind: 'waiting', place: request.isFree ? null : request.place, ...note }
 }
 
 // ─── What a face's song screen receives from its host (D72, D105, D71) ──────────────────────────

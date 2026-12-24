@@ -351,3 +351,85 @@ describe('a paid request whose hold never stood (#774)', () => {
     }
   })
 })
+
+describe('a payment Restro lost access to (#1290)', () => {
+  const stood = { ownFree: false, moneyWasHeld: true } as const
+  const never = { ownFree: false, moneyWasHeld: false } as const
+  const STATUSES = [
+    'waiting',
+    'with_dj',
+    'released',
+    'swept',
+    'played',
+    'withdrawn',
+    'not_played',
+    'refused',
+  ]
+
+  it('never says nothing was taken of a payment nobody can confirm, whatever the reason (property)', () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom(...STATUSES),
+        fc.oneof(
+          fc.constantFrom(
+            'guest_withdrew',
+            'same_card',
+            'not_played_in_time',
+            'night_ended',
+            'hold_refused',
+            null,
+          ),
+          fc.string({ maxLength: 20 }),
+        ),
+        fc.boolean(),
+        (status, reason, moneyWasHeld) => {
+          expect(
+            songMoneyOutcome({
+              status,
+              moneyState: 'outcome_unknown',
+              reason,
+              ownFree: false,
+              moneyWasHeld,
+            }),
+          ).toBe(status === 'played' ? 'playedUnconfirmed' : 'unconfirmed')
+        },
+      ),
+    )
+  })
+
+  it('makes no claim about the money in the two unconfirmed lines', () => {
+    const { playedUnconfirmed, unconfirmed } = stringsFor('en_US').services.songMoney
+    for (const line of [playedUnconfirmed, unconfirmed])
+      expect(line).not.toMatch(/nothing|paid|released/i)
+    const bg = stringsFor('bg_BG').services.songMoney
+    for (const line of [bg.playedUnconfirmed, bg.unconfirmed])
+      expect(line).not.toMatch(/нищо|платено|освободен/i)
+  })
+
+  it.each([
+    ['played', null, 'playedNotTaken'],
+    ['played', 'not_played_in_time', 'playedNotTaken'],
+    ['released', 'not_played_in_time', 'notInTime'],
+    ['swept', 'night_ended', 'nightEnded'],
+    ['swept', null, 'nightEnded'],
+    ['withdrawn', 'guest_withdrew', 'withdrawn'],
+    ['not_played', 'not_played', 'notPlayed'],
+    ['refused', null, 'notPlayed'],
+    ['waiting', 'same_card', 'sameCard'],
+    // Ended because this was the last money behind it: the DJ refused nothing, so it never reads
+    // as not played, whatever word the payment carries.
+    ['released', null, 'notCompleted'],
+    ['released', 'a_reason_written_later', 'notCompleted'],
+  ] as const)('a hold that will never be charged: %s, %s is %s', (status, reason, outcome) => {
+    expect(songMoneyOutcome({ status, moneyState: 'not_charged', reason, ...stood })).toBe(outcome)
+  })
+
+  it('says the payment was not completed where the hold never stood', () => {
+    for (const status of ['waiting', 'with_dj', 'released', 'swept', 'not_played']) {
+      expect(
+        songMoneyOutcome({ status, moneyState: 'not_charged', reason: null, ...never }),
+        status,
+      ).toBe('notCompleted')
+    }
+  })
+})
