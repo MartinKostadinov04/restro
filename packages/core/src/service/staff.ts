@@ -20,10 +20,10 @@
 //   moved, given a new PIN or have their PIN shown only by someone holding `settings.roles` and
 //   every permission that person holds, at every venue the person works at. Removing them or changing
 //   the account they sign in with also asks for everything their roles in the organisation hold
-//   (D212), and of an owner only an owner may do it (`mayEndRolesOf`); so do the PIN and the
-//   Telegram of somebody with a role for the whole organisation, and taking permissions out of a
-//   role, for everybody who has it. Restro's team holds every
-//   permission everywhere (D211), so none of this stops it.
+//   (D212), and of an owner only an owner may do it (`mayEndRolesOf`); so do the name,
+//   the PIN and the Telegram of somebody with a role for the whole organisation, and taking
+//   permissions out of a role, for everybody who has it. Restro's team holds every permission
+//   everywhere (D211), so none of this stops it.
 // - **Leaving (#1252).** Ending somebody's work ends what their own account has with it, in the same
 //   transaction (`leaving.ts`); the web app then signs them out.
 // - **Shared devices.** A signed-in person marks their own browser session as a shared device of
@@ -261,7 +261,7 @@ async function manageableMember(
     deviceIds = [],
     forGood = false,
     endsAccess = false,
-    reachesSignIn = false,
+    reachesIdentity = false,
   }: {
     /** Shared devices the command will stop: locked with the person, in the fixed order. */
     readonly deviceIds?: readonly string[]
@@ -270,10 +270,11 @@ async function manageableMember(
     /** It takes the person's roles or their sign-in away: `mayEndRolesOf` is asked as well. */
     readonly endsAccess?: boolean
     /**
-     * It shows or changes what says who they are on a tablet or in Telegram: `mayEndRolesOf` is
-     * asked about somebody with a role for the whole organisation, whatever role they have here.
+     * It shows or changes what says who they are (their name, their PIN, their Telegram):
+     * `mayEndRolesOf` is asked about somebody with a role for the whole organisation, whatever role
+     * they have here.
      */
-    readonly reachesSignIn?: boolean
+    readonly reachesIdentity?: boolean
   } = {},
 ): Promise<
   | { ok: true; member: Member; assignments: Map<string, { roleId: string; holds: Permission[] }> }
@@ -295,7 +296,7 @@ async function manageableMember(
   }
   if (
     (endsAccess && !(await mayEndRolesOf(stx, member.id))) ||
-    (reachesSignIn && !(await mayReachSignInOf(stx, member.id)))
+    (reachesIdentity && !(await mayReachIdentityOf(stx, member.id)))
   ) {
     return { ok: false, result: refused(null, 'permission_denied') }
   }
@@ -314,11 +315,11 @@ async function mayEndRolesOf(stx: ServiceTx, staffMemberId: string): Promise<boo
 }
 
 /**
- * Whether the actor may see or change the person's PIN, or cut their Telegram off, as far as the
- * organisation's roles go: somebody with one for the whole organisation is out of the hands of
- * whoever could not end it, also with a small role at this venue.
+ * Whether the actor may rename the person, see or change their PIN, or cut their Telegram off, as
+ * far as the organisation's roles go: somebody with one for the whole organisation is out of the
+ * hands of whoever could not end it, also with a small role at this venue.
  */
-async function mayReachSignInOf(stx: ServiceTx, staffMemberId: string): Promise<boolean> {
+async function mayReachIdentityOf(stx: ServiceTx, staffMemberId: string): Promise<boolean> {
   return !(await worksEverywhere(stx, staffMemberId)) || mayEndRolesOf(stx, staffMemberId)
 }
 
@@ -720,7 +721,7 @@ export async function renameStaff(
   stx: ServiceTx,
   command: { readonly staffMemberId: string; readonly displayName: string },
 ): Promise<ServiceResult> {
-  const found = await manageableMember(stx, command.staffMemberId)
+  const found = await manageableMember(stx, command.staffMemberId, { reachesIdentity: true })
   if (!found.ok) return found.result
   if (found.member.displayName === command.displayName) {
     return accepted(null, { details: { staffMemberId: found.member.id } })
@@ -1086,7 +1087,7 @@ export async function resetPin(
   stx: ServiceTx,
   command: { readonly staffMemberId: string },
 ): Promise<ServiceResult> {
-  const found = await manageableMember(stx, command.staffMemberId, { reachesSignIn: true })
+  const found = await manageableMember(stx, command.staffMemberId, { reachesIdentity: true })
   if (!found.ok) return found.result
   const { member } = found
   const written = await writeNewPin(
@@ -1125,7 +1126,7 @@ export async function revealPins(
   for (const staffMemberId of wanted) {
     const assignments = await assignmentsOf(stx, staffMemberId)
     if (!assignments.has(stx.venueId)) return refused(null, 'staff_missing')
-    if (!(await mayManage(stx, assignments)) || !(await mayReachSignInOf(stx, staffMemberId))) {
+    if (!(await mayManage(stx, assignments)) || !(await mayReachIdentityOf(stx, staffMemberId))) {
       return refused(null, 'permission_denied')
     }
   }
@@ -1242,7 +1243,7 @@ export async function linkStaffTelegram(
   stx: ServiceTx,
   command: { readonly staffMemberId: string; readonly telegramUserId: null },
 ): Promise<ServiceResult> {
-  const found = await manageableMember(stx, command.staffMemberId, { reachesSignIn: true })
+  const found = await manageableMember(stx, command.staffMemberId, { reachesIdentity: true })
   if (!found.ok) return found.result
   return writeTelegramId(stx, found.member, command.telegramUserId)
 }

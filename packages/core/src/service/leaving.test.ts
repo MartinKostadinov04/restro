@@ -24,6 +24,7 @@ import {
   readStaffSettings,
   readTonight,
   readVenueAccess,
+  refusalToLinkTelegram,
   type ServiceCommand,
   signInStandingOf,
 } from './index'
@@ -744,6 +745,13 @@ describe.skipIf(!hasDatabase)('leaving (as the restro_app role)', () => {
       }
       /** A manager who may also give roles here. */
       const manager = () => holder([...DEFAULT_ROLE_PERMISSIONS.manager, 'settings.roles'])
+      const linkRefusal = (actor: ServiceActor, staffMemberId: string) =>
+        refusalToLinkTelegram(world.app, {
+          ...at(world.venueId),
+          actor,
+          signedInAt: new Date(),
+          staffMemberId,
+        })
 
       it.each([
         ['owner', 'Owner'],
@@ -859,19 +867,42 @@ describe.skipIf(!hasDatabase)('leaving (as the restro_app role)', () => {
             { type: 'staff.link_telegram', staffMemberId: staffId, telegramUserId: null },
             { type: 'pin.reset', staffMemberId: staffId },
             { type: 'pin.reveal', staffMemberIds: [staffId] },
+            { type: 'staff.rename', staffMemberId: staffId, displayName: 'Another name' },
           ]
           for (const command of commands) {
             expect(await run(command, giver), command.type).toMatchObject({
               code: 'permission_denied',
             })
           }
+          expect(await linkRefusal(giver, staffId)).toBe('permission_denied')
           // They do these for themselves, and an owner does them for anybody.
           for (const actor of [as(userId), owner()]) {
             for (const command of commands.slice(2)) await accepted(command, actor)
+            expect(await linkRefusal(actor, staffId)).toBeNull()
           }
         },
       )
     })
+  })
+
+  it('compares what both hold at every venue when a Telegram link is made', async () => {
+    const { userId, staffId } = await personAtBoth()
+    const makerId = await world.addUser('member')
+    await world.addStaff([...DEFAULT_ROLE_PERMISSIONS.manager, 'settings.alerts'], makerId)
+    const refusal = (accountId: string, venueId = world.venueId) =>
+      refusalToLinkTelegram(world.app, {
+        ...at(venueId),
+        actor: { kind: 'user', userId: accountId, sessionId: randomUUID() },
+        signedInAt: new Date(),
+        staffMemberId: staffId,
+      })
+    // They have a role at the second venue as well, where the maker has none.
+    expect(await refusal(makerId)).toBe('permission_denied')
+    expect(await refusal(userId)).toBeNull()
+    expect(await refusal(ownerId)).toBeNull()
+    await accepted({ type: 'staff.unassign', staffMemberId: staffId }, owner(), at(secondVenue))
+    expect(await refusal(makerId)).toBeNull()
+    expect(await refusal(ownerId, secondVenue)).toBe('staff_missing')
   })
 
   it('tells which people have a role where a Telegram group is linked', async () => {

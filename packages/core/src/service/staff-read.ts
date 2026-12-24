@@ -37,7 +37,7 @@ import {
   PERMISSIONS,
   type Permission,
 } from './permissions'
-import type { HeldAssignment } from './roles-held'
+import { type HeldAssignment, rolesHeld } from './roles-held'
 import { defaultKindOf, SHIPPED_KIND } from './shipped-roles'
 
 /** One role as the settings show it. */
@@ -420,5 +420,35 @@ export async function readVenueAccess(
       permissions: [...grants.permissions],
       device: grants.device === true,
     } as const
+  })
+}
+
+/**
+ * Why no Telegram link may be made at this venue for this person, or null. They must have a role
+ * here, and whoever makes the link must hold everything the person does, at every venue and for the
+ * whole organisation, as unlinking asks (`mayEndRoles`); anybody makes their own. Whether they may
+ * change the alert settings at all is `settings.alerts`, which the caller has asked already.
+ */
+export async function refusalToLinkTelegram(
+  pool: DbPool,
+  input: {
+    readonly tenantId: string
+    readonly venueId: string
+    readonly actor: ServiceActor
+    readonly signedInAt?: Date | undefined
+    readonly staffMemberId: string
+  },
+): Promise<'staff_missing' | 'permission_denied' | null> {
+  const { tenantId, venueId, actor, signedInAt, staffMemberId } = input
+  return withTenant(pool, tenantId, async (tx) => {
+    const held = await rolesHeld(tx, staffMemberId)
+    if (!held.some((role) => role.venueId === venueId)) return 'staff_missing'
+    const [person] = await tx
+      .select({ userId: staffMembers.userId })
+      .from(staffMembers)
+      .where(eq(staffMembers.id, staffMemberId))
+    if (actor.kind === 'user' && person?.userId === actor.userId) return null
+    const standing = await standingIn(tx, { tenantId, actor, signedInAt })
+    return mayEndRoles(standing, held) ? null : 'permission_denied'
   })
 }

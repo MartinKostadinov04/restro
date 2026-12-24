@@ -988,6 +988,7 @@ export {
   type RoleView,
   readStaffSettings,
   readVenueAccess,
+  refusalToLinkTelegram,
   type StaffSettings,
   type StaffSettingsRefusal,
   type StaffView,

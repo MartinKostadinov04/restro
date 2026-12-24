@@ -332,6 +332,34 @@ describe.skipIf(!hasDatabase)('linking Telegram', () => {
       ).toEqual({ status: 'refused', code: 'staff_missing' })
     })
 
+    it('compares what both hold when a person’s link is made, and lets anybody link themselves', async () => {
+      const asked = (userId: string, staffMemberId: `sm_${string}`) =>
+        api()({
+          ...owner(),
+          actor: { kind: 'user', userId, sessionId: `sess-${userId}` },
+          action: 'link_person',
+          staffMemberId,
+        })
+      const makerId = await addUser('member')
+      const makerStaffId = await addStaff('Maker', ['alerts.answer', 'settings.alerts'], {
+        userId: makerId,
+      })
+      const adminId = await addUser('admin')
+      const adminStaffId = await addStaff('Admin', ['alerts.answer'], { userId: adminId })
+      expect(await asked(makerId, adminStaffId)).toEqual({
+        status: 'refused',
+        code: 'permission_denied',
+      })
+      for (const [userId, staffMemberId] of [
+        [makerId, mariaStaffId],
+        [makerId, makerStaffId],
+        [adminId, adminStaffId],
+        [ownerId, adminStaffId],
+      ] as const) {
+        expect(await asked(userId, staffMemberId)).toMatchObject({ status: 'accepted' })
+      }
+    })
+
     it('sends a test message to the linked group in the venue’s language, or says there is none', async () => {
       expect(await api()({ ...owner(), action: 'test' })).toEqual({
         status: 'refused',
