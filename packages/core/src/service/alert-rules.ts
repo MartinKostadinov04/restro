@@ -429,15 +429,17 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
   // The Restro team only, from here to the code block. D118's trip on a phone that edits too fast.
   // Quiet while closed: the phone was already refused, and the Log keeps the trip.
   [ORDER_RATE_KIND]: { ...NOBODY, team: teamDigest() },
-  // Quiet while closed: no phone can send an order then, so it is never raised (`send.ts`).
+  // Quiet while closed: a venue with service hours takes no phone order then, so it is never raised
+  // (`send.ts`). A venue with no hours set takes orders at any time and still counts as closed
+  // here, so its alert is raised and dropped.
   [ORDER_PACE_KIND]: { ...NOBODY, team: teamDigest() },
   // A connection paused for the third time in 30 minutes: at any hour (#1332). It is told once a
   // service day, so one dropped while the venue is closed would silence the evening's too.
   [CONNECTION_UNSTABLE_KIND]: { ...NOBODY, team: teamDigest(), outsideServiceHours: true },
   // An answer Restro can't read (#919): the team at once, once per pause, with no reminder. Nobody
   // at the venue can act on it (they get the pause's own alert), and only a fix to the connector
-  // ends it. At any hour (#1332): the check before opening can find it up to two hours ahead, and
-  // that is the time there is to fix it.
+  // ends it. At any hour (#1332): the check before opening can find it hours ahead (the venue sets
+  // how long, two hours by default), and that is the time there is to fix it.
   [CONNECTION_UNREADABLE_KIND]: {
     ...NOBODY,
     team: { firstDelayMs: 0, minGapMs: 0, reminder: null },
@@ -476,7 +478,7 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
   // look, never a task. The first message waits 5 minutes, so a burst of refusals is one message;
   // one an hour per venue after that is ample to notice a change. No reminder: nobody at a venue
   // can act on it and only a code change ends it, so a reminder would nag about our own defect.
-  // At any hour (#1332): song requests follow the DJ's evening, not the venue's service hours.
+  // At any hour (#1332): the DJ can open song requests outside the venue's service hours.
   [SONG_HOLD_EMAIL_REFUSED_KIND]: {
     ...NOBODY,
     team: { firstDelayMs: 5 * MINUTE, minGapMs: 60 * MINUTE, reminder: null },
