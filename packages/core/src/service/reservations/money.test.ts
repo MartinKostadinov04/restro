@@ -886,6 +886,176 @@ describe.skipIf(!hasDatabase)('the money on a reservation (as the restro_app rol
           })
         },
       )
+
+      describe('while its capture has no answer (#1290)', () => {
+        const asWorker = (command: ServiceCommand) =>
+          accept(command, {
+            tenantId: world.tenantId,
+            venueId: world.venueId,
+            origin: 'worker',
+            actor: { kind: 'system' },
+            jobId: `account-${randomUUID()}`,
+            now: NOW,
+          })
+        const accountRow = async () =>
+          (
+            await world.owner.query<{ account_ref: string; state: string; checks: unknown }>(
+              'select account_ref, state, checks from restro.payment_accounts where venue_id = $1',
+              [world.venueId],
+            )
+          ).rows[0]
+        /**
+         * A reserved booking whose card is held and still open, its deadline two months before the
+         * database's clock (the 7 days are read from that) or an hour ahead of `NOW`. Its capture
+         * was asked for once with no answer, unless `captured` is false.
+         */
+        const open = async (over: { captured?: boolean; ahead?: boolean } = {}) => {
+          const booking = await ended('outcome_unknown', 'held', over.ahead ? 'ahead' : 'past')
+          await world.owner.query(
+            "update restro.reservations set status = 'reserved' where id = $1",
+            [booking.id],
+          )
+          await world.owner.query(
+            `update restro.payments
+                set state = 'held', settled_at = null, provider_account_ref = $2 where id = $1`,
+            [booking.paymentId, (await accountRow())?.account_ref],
+          )
+          if (over.captured !== false) {
+            await world.owner.query(
+              `insert into restro.payment_steps
+                 (tenant_id, venue_id, payment_id, step, outcome, answer, source, actor, job_id)
+               values ($1, $2, $3, 'capture', 'attempting', null, 'restro', 'system', 'test-seed'),
+                      ($1, $2, $3, 'capture', 'unknown', 'timeout', 'restro', 'system', 'test-seed')`,
+              [world.tenantId, world.venueId, booking.paymentId],
+            )
+          }
+          return booking
+        }
+        const closed = async () => {
+          const booking = await open()
+          await accept(close(booking.id))
+          expect(await paymentRow(booking.paymentId)).toMatchObject({
+            state: 'unconfirmed',
+            reason: 'closed_unresolved',
+          })
+          return booking
+        }
+        const offers = async (id: string) => (await sheet(id)).prepaymentOffers
+        const unknown = { status: 'refused', code: 'prepayment_unknown' }
+
+        it('sends no payment link once it is closed as unresolved', async () => {
+          const { id } = await closed()
+          expect(await run(link(id))).toMatchObject(unknown)
+          expect(await offers(id)).toMatchObject({ link: false, confirmLink: false })
+        })
+
+        it('takes no payment from the guest once it is closed as unresolved', async () => {
+          const { tokenHash } = await closed()
+          expect(await guestPay(tokenHash)).toMatchObject(unknown)
+        })
+
+        it('is not marked paid in cash once it is closed as unresolved', async () => {
+          const { id } = await closed()
+          expect(await run(cash(id))).toMatchObject(unknown)
+          expect(await offers(id)).toMatchObject({ cash: false })
+        })
+
+        it('takes what a person found once it is closed as unresolved, and then reads taken', async () => {
+          const { id } = await closed()
+          expect(await read(id)).toMatchObject({ life: 'unknown' })
+          expect(await offers(id)).toMatchObject({ record: true })
+          await accept(record(id, { method: 'card' }))
+          expect(await read(id)).toMatchObject({ life: 'taken' })
+        })
+
+        it('offers no link and no cash past its deadline while it is not settled', async () => {
+          const { id, tokenHash } = await open({ captured: false })
+          expect(await offers(id)).toMatchObject({ link: false, cash: false, confirmLink: false })
+          for (const command of [link(id), cash(id)]) {
+            expect(await run(command), command.type).toMatchObject({ status: 'refused' })
+          }
+          expect(await guestPay(tokenHash)).toMatchObject({ status: 'refused' })
+          expect(await run(record(id))).toMatchObject({ code: 'prepayment_pending' })
+        })
+
+        it('offers the link again for a hold let go with the provider’s answer', async () => {
+          const { id, paymentId } = await open({ captured: false })
+          await world.owner.query(
+            "update restro.payments set state = 'cancelling', reason = 'declined' where id = $1",
+            [paymentId],
+          )
+          await asWorker({
+            type: 'prepayment.settle',
+            paymentId,
+            from: 'cancelling',
+            reason: 'declined',
+          } as ServiceCommand)
+          expect(await read(id)).toMatchObject({ life: 'released' })
+          expect(await offers(id)).toMatchObject({ link: true, cash: true })
+          await accept(link(id))
+        })
+
+        it('ends unknown at once where the venue removed Restro from its account', async () => {
+          const { id, paymentId, tokenHash } = await open({ ahead: true })
+          const account = await accountRow()
+          let gone: Awaited<ReturnType<typeof asWorker>>
+          try {
+            await asWorker({
+              type: 'payment_account.lost',
+              accountRef: account?.account_ref,
+            } as ServiceCommand)
+            gone = await asWorker({ type: 'prepayment.account_gone', paymentId } as ServiceCommand)
+          } finally {
+            // The venue's account is back as it was: nothing below is refused for its absence.
+            await world.owner.query(
+              'update restro.payment_accounts set state = $2, checks = $3::jsonb where venue_id = $1',
+              [world.venueId, account?.state, JSON.stringify(account?.checks)],
+            )
+          }
+          expect(gone).toMatchObject({ state: 'outcome_unknown', changed: true })
+          expect(await paymentRow(paymentId)).toMatchObject({
+            state: 'outcome_unknown',
+            reason: 'access_removed',
+            settled_at: expect.any(Date),
+          })
+          for (const command of [link(id), cash(id)]) {
+            expect(await run(command), command.type).toMatchObject(unknown)
+          }
+          expect(await guestPay(tokenHash)).toMatchObject(unknown)
+          expect(await read(id)).toMatchObject({ state: 'outcome_unknown', life: 'unknown' })
+          await accept(record(id, { method: 'card' }))
+          expect(await read(id)).toMatchObject({ life: 'taken' })
+        })
+
+        it('stays open for its 7 days where no removal is recorded', async () => {
+          const { id, paymentId } = await open()
+          const context: ServiceContext = {
+            tenantId: world.tenantId,
+            venueId: world.venueId,
+            origin: 'worker',
+            actor: { kind: 'system' },
+            jobId: `account-${randomUUID()}`,
+            now: NOW,
+          }
+          const gone = { type: 'prepayment.account_gone', paymentId } as ServiceCommand
+          expect(await run(gone, context)).toMatchObject({
+            status: 'refused',
+            code: 'capture_unanswered',
+          })
+          expect(await stateOf(paymentId)).toBe('held')
+          // Six days past its deadline it can't be closed; two months past, it can.
+          const past = (days: number) =>
+            world.owner.query(
+              `update restro.payments
+                  set capture_before = now() - make_interval(days => $2::int) where id = $1`,
+              [paymentId, days],
+            )
+          await past(6)
+          expect(await run(close(id))).toMatchObject({ code: 'prepayment_not_overdue' })
+          await past(8)
+          await accept(close(id))
+        })
+      })
     })
 
     it('re-rolls the closed night it was booked for (D144)', async () => {
