@@ -2,7 +2,7 @@
 // no longer, because a phone left open must not ask all night (#1203). The waits are counted in
 // reads and not in minutes: a hidden page does not read, so it must not find its wait used up.
 
-import { type SongGuestRequest, songStage } from '@restro/shell'
+import { type SongGuestRequest, type SongsState, songStage } from '@restro/shell'
 
 /** How often the guest's requests are read while any of them can still change. */
 export const STATE_POLL_MS = 6_000
@@ -10,6 +10,19 @@ export const STATE_POLL_MS = 6_000
 export const FREE_PLAYED_READS = 12
 /** A payment with no ending yet: 12 minutes, past when the venue is told that it is stuck. */
 export const MONEY_READS = 120
+
+/**
+ * While the DJ's door is closed the page reads now and then, to learn that it has reopened (#1325).
+ * Not where the venue takes no requests at all: that is its setting, not the DJ's evening.
+ */
+export const CLOSED_POLL_MS = 30_000
+/** 20 minutes of reading a closed door. */
+export const CLOSED_READS = 40
+
+/** Whether a closed door still deserves a read. */
+export function wantsClosedRead(door: SongsState['door'] | undefined, spent: number): boolean {
+  return door === 'closed' && spent < CLOSED_READS
+}
 
 /** The payment states after which the line of a played song stays as it is. */
 const MONEY_ENDS: readonly string[] = ['captured', 'released', 'not_charged', 'outcome_unknown']
