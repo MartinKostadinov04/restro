@@ -212,7 +212,9 @@ describe.skipIf(!hasDatabase)('refunds and disputes (as the restro_app role)', (
       currency: 'EUR',
     })
     expect(typeof seenAt).toBe('string')
-    expect(JSON.stringify(rest)).not.toMatch(/500|amount/i)
+    // Our ids are random and can hold "500" by chance, so they are blanked before the search.
+    const words = JSON.stringify(rest).replace(/"[a-z]{2}_[0-9A-Za-z]{22}"/g, '""')
+    expect(words).not.toMatch(/500|amount/i)
     expect(
       alertMessage(
         { kind: 'payment_refunded', details: alerts[0]?.details ?? {} },
