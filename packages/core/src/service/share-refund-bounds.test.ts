@@ -120,3 +120,7 @@ describe("a group payment's captures and refunds (rule 8)", () => {
     )
   })
 })
+
+it('deliberate failure to prove that checks goes red (#1318), removed in the next commit', () => {
+  expect(1).toBe(2)
+})

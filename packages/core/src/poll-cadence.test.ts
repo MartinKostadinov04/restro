@@ -16,3 +16,7 @@ describe('idleGap (P25)', () => {
     expect(idleGap(10_000, 10_000)).toBe(15_000)
   })
 })
+
+it('deliberate failure to prove that checks goes red (#1318), removed in the next commit', () => {
+  expect(1).toBe(2)
+})
