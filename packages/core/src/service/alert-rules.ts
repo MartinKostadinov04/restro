@@ -431,9 +431,9 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
   // The Restro team only, from here to the code block. D118's trip on a phone that edits too fast.
   // Quiet while closed: the phone was already refused, and the Log keeps the trip.
   [ORDER_RATE_KIND]: { ...NOBODY, team: teamDigest() },
-  // Quiet while closed: a venue with service hours takes no phone order then, so it is never raised
-  // (`send.ts`). A venue that has opened no weekday takes orders at any hour and is never closed
-  // here, so its alert is told at any hour (#1336).
+  // Quiet while closed: phones can't order then, so it is never raised (`send.ts`). At a table staff
+  // opened by hand outside opening hours they can, and the venue is in service while it is open
+  // (#1338); one that has opened no weekday always is (#1336).
   [ORDER_PACE_KIND]: { ...NOBODY, team: teamDigest() },
   // A connection paused for the third time in 30 minutes: at any hour (#1332). It is told once a
   // service day, so one dropped while the venue is closed would silence the evening's too.

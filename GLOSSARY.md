@@ -218,7 +218,7 @@ The tables one party, booked or walk-in, holds for a stretch of a night, reviewe
 _Avoid_: merged table, table combination
 
 **Open for phones**:
-A table where staff let phones order to the bill, opened and closed by staff in Restro (one table, "Open all", "Close all") or closed at the venue's closing hour. Phones at other tables see the menu only.
+A table where staff let phones order to the bill, opened and closed by staff in Restro (one table, "Open all", "Close all") or closed at the venue's closing hour. Phones at other tables see the menu only. Outside opening hours its phones can order only if staff opened it by hand then and confirmed the question.
 _Avoid_: open table, seated table, active table, occupied table
 
 **Sitting**:

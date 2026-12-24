@@ -1,12 +1,12 @@
 // The closing hour (#82; D122 §4): at the venue's closing time every table closes for phones. The
 // worker's minute tick sends `hours.close_tables`; the command decides again from the venue's own
 // settings and the caller's clock, under the tables' locks, so a late or repeated run closes
-// nothing it should not. A table staff opened by hand outside opening hours after that closing time
-// (#1338) is left open until the next one comes. A table with a payment still in progress is left for a later tick, and
-// that tick may come after the service day ended (a manager's answer the morning after): a table
-// kept for a payment of a service day whose closing has passed closes once its payment ended, not
-// at the next open night (D122). Each table's sitting ends through `endSitting` with the reason
-// `closing_hour`, which writes the table's Log entry.
+// nothing it should not. A table staff opened by hand outside opening hours after that closing
+// time (#1338) is left open until the next one comes. A table with a payment still in progress is
+// left for a later tick, and that tick may come after the service day ended (a manager's answer
+// the morning after): a table kept for a payment of a service day whose closing has passed closes
+// once its payment ended, not at the next open night (D122). Each table's sitting ends through
+// `endSitting` with the reason `closing_hour`, which writes the table's Log entry.
 //
 // The first tick past tonight's closing is **the night's end** (#332, `night-end.ts`): the same
 // keep-paying close, the reservation sweep and the night's stored record, in one write. Every later
