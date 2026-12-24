@@ -13,6 +13,7 @@ import {
   ORDER_RATE_KIND,
   ORDER_UNCONFIRMED_KIND,
   PAUSED_KIND,
+  PAYING_UNSTABLE_KIND,
   PAYMENT_ALERT_KINDS,
   PAYMENT_CAPTURE_FAILED_KIND,
   PAYMENT_OUTCOME_UNKNOWN_KIND,
@@ -23,8 +24,10 @@ import {
   PAYMENT_STUCK_KIND,
   quietReceivers,
   ruleOf,
+  SONG_HOLD_EMAIL_REFUSED_KIND,
   SONG_REPORT_KIND,
   serviceHoursWindow,
+  TABLE_CODE_BLOCK_KIND,
   TEAM_ALERT_KINDS,
 } from './alert-rules'
 import { ORDER_RATE_ALERT } from './order-rate'
@@ -124,7 +127,7 @@ describe('ruleOf (D120: who is told, how often)', () => {
     expect(ruleOf(PAUSED_KIND, 'venue').closesByAnswer).toBe(false)
   })
 
-  it('lets only the pre-opening check, the money alerts, the refund warnings, a big menu change, the floor’s tables, a failing recovery, a payment nobody can read and a stuck one outside service hours', () => {
+  it('lets only the pre-opening check, the money alerts, the refund warnings, a big menu change, the floor’s tables, and the team’s alerts that daytime work can raise outside service hours', () => {
     const outside = Object.entries(ALERT_RULES)
       .filter(([, rule]) => rule.outsideServiceHours)
       .map(([kind]) => kind)
@@ -148,8 +151,20 @@ describe('ruleOf (D120: who is told, how often)', () => {
         PAYMENT_OUTCOME_UNKNOWN_KIND,
         // #1328: a prepayment is paid, and gets stuck, by day too.
         PAYMENT_STUCK_KIND,
+        // #1332: the check before opening, a daytime prepayment and a daytime song request raise these.
+        CONNECTION_UNSTABLE_KIND,
+        CONNECTION_UNREADABLE_KIND,
+        PAYING_UNSTABLE_KIND,
+        SONG_HOLD_EMAIL_REFUSED_KIND,
       ].sort(),
     )
+  })
+
+  it('keeps an ordering phone’s trips and the code block quiet outside service hours (#1332)', () => {
+    for (const kind of [ORDER_RATE_KIND, ORDER_PACE_KIND, TABLE_CODE_BLOCK_KIND]) {
+      expect(ruleOf(kind, 'restro'), kind).toEqual(ruleOf('something_new', 'restro'))
+      expect(ruleOf(kind, 'restro').outsideServiceHours, kind).toBe(false)
+    }
   })
 })
 
@@ -160,6 +175,19 @@ describe('a payment that stays where it should not (#112, #1328)', () => {
     expect(rule.team).toEqual({ firstDelayMs: 0, minGapMs: 10 * 60_000, reminder: null })
     expect(rule.push).toBeNull()
     expect(rule.venueTelegram).toBeNull()
+  })
+})
+
+describe('unstable connections and unstable paying (D120, #1332)', () => {
+  it('tell Restro’s team alone at any hour, grouped as the team’s other alerts are', () => {
+    for (const kind of [CONNECTION_UNSTABLE_KIND, PAYING_UNSTABLE_KIND]) {
+      const rule = ruleOf(kind, 'restro')
+      expect(rule, kind).toEqual({
+        ...ruleOf('something_new', 'restro'),
+        outsideServiceHours: true,
+      })
+      expect(rule.team, kind).toEqual({ firstDelayMs: 0, minGapMs: 10 * 60_000, reminder: null })
+    }
   })
 })
 

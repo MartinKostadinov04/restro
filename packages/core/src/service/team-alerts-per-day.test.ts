@@ -1,10 +1,10 @@
 // The four alerts to Restro's team that never close by themselves (#1333): an unstable connection,
 // unstable paying, a table that edits too fast and a table past the pace. Each is told once per
 // service day of the venue: a repeat the same night adds nothing, and the next service day's event
-// is a new alert although the old one is still open, whether that one was delivered or dropped. No
-// day is ever closed here and the venue has no service hours, so neither is needed for it. Two
-// events at one moment still make one alert. On a real Postgres as the restro_app role; skipped
-// without one.
+// is a new alert although the old one is still open, whether that one was delivered or dropped (since
+// #1332 only the two table kinds are still dropped while the venue is closed). No day is ever
+// closed here and the venue has no service hours, so neither is needed for it. Two events at one
+// moment still make one alert. On a real Postgres as the restro_app role; skipped without one.
 import { randomUUID } from 'node:crypto'
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
