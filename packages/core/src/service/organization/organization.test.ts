@@ -396,11 +396,11 @@ describe.skipIf(!hasDatabase)('the organisation form (as the restro_app role)', 
       jobId: `req-${randomUUID()}`,
       signedInAt: new Date(),
     }) satisfies ServiceContext
-  const archive = (staffMemberId: string, actor: ServiceActor) =>
+  const archive = (staffMemberId: string, actor: ServiceActor, venueId = world.venueId) =>
     applyService(
       world.app,
       { type: 'staff.archive', staffMemberId: staffMemberId as `sm_${string}` },
-      atVenue(actor),
+      atVenue(actor, venueId),
     ).then(({ result }) => result)
   const link = (
     staffMemberId: string,
@@ -702,6 +702,42 @@ describe.skipIf(!hasDatabase)('the organisation form (as the restro_app role)', 
     expect(results.map((result) => ('code' in result ? result.code : null))).not.toContain('busy')
     expect(await liveOwners()).toHaveLength(1)
   }, 60_000)
+
+  // An organisation with no live venue has no venue row to queue at, and adding one waits for
+  // nobody: only the organisation's own row stands between the two, so this proves that lock.
+  it.each([
+    ['is removed', (id: string, team: Person, venueId: string) => archive(id, team, venueId)],
+    [
+      'loses their sign-in',
+      (id: string, team: Person, venueId: string) => link(id, null, team, venueId),
+    ],
+  ])(
+    'refuses the second of two when a role is ended and the other person %s at a venue added meanwhile',
+    async (_what, end) => {
+      const { anaId, borisId } = await twoOwners()
+      const team = await restroTeam()
+      await rows('update restro.venues set archived_at = now() where tenant_id = $1')
+      const organizationIsHeld = async () =>
+        (await rows('select 1 from restro.tenants where id = $1 for no key update skip locked'))
+          .length === 0
+      const [removed, ended] = await bothBeforeEitherCommits([
+        () => remove(anaId, team),
+        async () => {
+          await untilTheyMeet(organizationIsHeld)
+          const added = await provisionVenue(world.app, world.tenantId, {
+            name: 'Bar',
+            slug: testSlug('bar'),
+          })
+          await workAt(added.id, borisId)
+          return end(borisId, team, added.id)
+        },
+      ])
+      expect(removed).toMatchObject({ status: 'accepted' })
+      expect(ended).toMatchObject({ status: 'refused', code: 'last_owner' })
+      expect(await liveOwners()).toEqual([borisId])
+    },
+    60_000,
+  )
 
   it('takes no command of a venue, and the venue form takes none of the organisation', async () => {
     const ana = await member()
