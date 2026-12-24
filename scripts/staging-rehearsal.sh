@@ -17,6 +17,7 @@ cd "$(dirname "$0")/.."
 HELPERS=$PWD/scripts/staging-rehearsal
 WORK=$RUNNER_TEMP/staging-rehearsal
 SETTINGS=$WORK/settings.env
+OFFERED=$WORK/offered.env
 LOGS=$WORK/logs
 PROJECT=restro-staging
 OLD_HOST=old-db.example.test
@@ -206,26 +207,33 @@ for name in DATABASE_SUPERUSER_PASSWORD DATABASE_OWNER_PASSWORD DATABASE_APP_PAS
 done
 # Only the shape of a test-mode restricted key: the worker checks that before it starts (#503).
 set_setting STRIPE_SECRET_KEY "rk_test_$(secret)"
-# What staging's settings hold today and keep until the old project is deleted.
+# The old database's settings, which stay in the list until the old project is deleted.
 set_setting DATABASE_URL "$(old_url restro_app "$OLD_APP")"
 set_setting DATABASE_URL_OWNER "$(old_url postgres "$OLD_OWNER")"
 set_setting DATABASE_URL_PURGE "$(old_url restro_purge "$OLD_PURGE")"
 set_setting DATABASE_URL_BACKUP "$(old_url restro_backup "$OLD_BACKUP")"
+# The optional secrets, offered to every service but set for none: a service that names one still
+# finds it blank, so nothing is switched on, and every other service must hold the mask instead.
+for name in DATABASE_COPY_FROM STRIPE_NOTICE_SECRET GUEST_LINK_KEY MUSIC_SEARCH_API_KEY \
+  STRIPE_REFUND_KEY TELEGRAM_BOT_TOKEN HEALTHCHECKS_PING_URL VAPID_PRIVATE_KEY RESEND_API_KEY \
+  R2_BACKUP_ACCESS_KEY_ID R2_BACKUP_SECRET_ACCESS_KEY; do
+  printf '%s=%s\n' "$name" "$(secret)" >> "$OFFERED"
+done
 
 # The least favourable case: all settings offered to every service, and one more shared network. The
 # socket folder is this rehearsal's own, for the database tests at the end.
 cat > "$WORK/platform.yml" << END
 services:
   web: &platform
-    env_file: ["$SETTINGS"]
+    env_file: ["$SETTINGS", "$OFFERED"]
     networks: { platform: {} }
   worker: *platform
   database-update: *platform
   sim-pos:
-    env_file: ["$SETTINGS"]
+    env_file: ["$SETTINGS", "$OFFERED"]
     networks: { default: {}, platform: {} }
   database:
-    env_file: ["$SETTINGS"]
+    env_file: ["$SETTINGS", "$OFFERED"]
     networks: { platform: {} }
     volumes: ["$WORK/socket:/var/run/postgresql"]
 networks:
@@ -336,13 +344,22 @@ for (const host of process.argv.slice(2)) {
 END
 )
 same 'the simulated POS reaches the database by no name or address' '' "$REACHED"
-for name in web worker sim-pos; do
-  HELD=$(docker exec "$(container "$name")" printenv)
-  for forbidden in DATABASE_SUPERUSER_PASSWORD DATABASE_OWNER_PASSWORD; do
-    ! grep -qF -- "$(setting "$forbidden")" <<< "$HELD" || fail "$name holds the value of $forbidden"
+# Every secret the file masks in a service was offered to its container, under its own name. Values
+# are compared, never printed.
+for name in web worker sim-pos database database-update; do
+  HELD=$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$(container "$name")")
+  MASKED=$(dc config --format json | jq -r --arg name "$name" \
+    '.services[$name].environment | to_entries[] | select(.value == "not-for-this-service") | .key')
+  [ "$(wc -w <<< "$MASKED")" -ge 9 ] || fail "$name masks too little to prove anything"
+  for other in $MASKED; do
+    VALUE=$(sed -n "s/^$other=//p" "$SETTINGS" "$OFFERED")
+    [ -n "$VALUE" ] || fail "$other was not offered to $name, so this proves nothing about it"
+    ! grep -qF -- "$VALUE" <<< "$HELD" || fail "$name holds the value of $other"
   done
-  ! grep -qF -- "$OLD_OWNER" <<< "$HELD" || fail "$name holds the old owner's password"
-  good "$name holds no owner's and no superuser's password"
+  for VALUE in "$OLD_ADMIN" "$OLD_OWNER" "$OLD_APP" "$OLD_PURGE" "$OLD_BACKUP"; do
+    ! grep -qF -- "$VALUE" <<< "$HELD" || fail "$name holds a password of the old database"
+  done
+  good "$name holds none of the $(wc -w <<< "$MASKED") settings that are not its own"
 done
 same 'web talks to the new database' "postgres://restro_app:$(setting DATABASE_APP_PASSWORD)@restro-db:5432/restro" \
   "$(docker exec "$(container web)" printenv DATABASE_URL)"
@@ -529,8 +546,23 @@ same 'the restored copy holds what the real one does' \
   "$(sed -n 's/^restro: \(.*\), [0-9]* changes, \(.*\)$/\1 \2/p' "$WORK/block.txt")" \
   "$(sed -n 's/^restro_restore: \(.*\), [0-9]* changes, \(.*\)$/\1 \2/p' "$WORK/block.txt")"
 grep -Eq '^restro: [1-9][0-9]* venues' "$WORK/block.txt" || fail 'the block compared nothing'
+IN_BACKUP=$(sed -n 's/^restro_restore: \(.*\), [0-9]* changes, \(.*\)$/\1 \2/p' "$WORK/block.txt")
 
 step 'The restored database takes the real one'\''s place'
+runbook db-restore.md '2. The real thing' 1
+deployed
+still_in
+runbook db-restore.md '1. The rehearsal' 2 'sed s/restro_restore/restro_damaged/g'
+same 'the damaged one is gone' 'postgres restro' "$(databases)"
+
+step 'The same restore when the database is so damaged that no worker can start'
+dc stop --timeout 60 web worker > /dev/null 2>&1
+super -d restro -q -c 'drop schema restro cascade' -c 'drop schema drizzle cascade' -c 'drop schema pgboss cascade' > /dev/null 2>&1
+refused 'The database is empty and DATABASE_COPY_FROM is not set'
+runbook db-restore.md '1. The rehearsal' 1
+same 'the backup was read without a running worker' "$IN_BACKUP" \
+  "$(sed -n 's/^restro_restore: \(.*\), [0-9]* changes, \(.*\)$/\1 \2/p' "$WORK/block.txt")"
+stay_down
 runbook db-restore.md '2. The real thing' 1
 deployed
 still_in

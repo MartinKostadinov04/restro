@@ -21,14 +21,18 @@ Backups must be on: `BACKUP_STORE` and the `R2_…` settings (`staging-coolify.m
 Nothing here touches the real database, and staging keeps running. Do it once after the backups are
 switched on, and again now and then.
 
+The block reads the backup in a container of its own, made from the worker's program and its backup
+settings and gone when it ends. So it also works when the worker is stopped, or never started because
+a deploy refused a damaged database. Only `database` and `sim-pos` have to be running.
+
 ```sh
 restro=$(docker ps --filter label=com.docker.compose.service=sim-pos --format '{{.Label "com.docker.compose.project"}}')
 container() { docker ps -q --filter "label=com.docker.compose.project=$restro" --filter "label=com.docker.compose.service=$1"; }
 database=$(container database)
-worker=$(container worker)
+worker=$(docker ps -aq --filter "label=com.docker.compose.project=$restro" --filter "label=com.docker.compose.service=worker" | head -n 1)
 docker exec "$database" dropdb -U postgres --if-exists --force restro_restore
 docker exec "$database" createdb -U postgres -O restro_owner restro_restore
-docker exec "$worker" node dist/latest-backup.js | docker exec -i "$database" pg_restore -U postgres --role=restro_owner --no-owner --no-privileges --exit-on-error --single-transaction -d restro_restore
+docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$worker" | grep -E '^(BACKUP_STORE|LOCAL_BACKUP_DIR|R2_[A-Z_]*)=' | docker run --rm --env-file /dev/stdin --volumes-from "$worker" "$(docker inspect --format '{{.Image}}' "$worker")" node dist/latest-backup.js | docker exec -i "$database" pg_restore -U postgres --role=restro_owner --no-owner --no-privileges --exit-on-error --single-transaction -d restro_restore
 docker exec "$database" psql -U postgres -d restro_restore -c 'create schema pgboss authorization restro_owner'
 for name in restro restro_restore; do docker exec "$database" psql -U postgres -d "$name" -At -c "select '$name: ' || (select count(*) from restro.venues) || ' venues, ' || (select count(*) from restro.auth_user) || ' accounts, ' || (select count(*) from restro.events) || ' changes, ' || (select count(*) from drizzle.__drizzle_migrations) || ' updates'"; done
 ```
@@ -41,7 +45,8 @@ backup.
 again the next day: a new one is made within a day of the last, or within the hour while a venue is
 in service.
 **Bad:** `latest-backup: the backup store holds no dump` (backups are off, or none was taken yet),
-or a line starting `pg_restore: error`. Stop there and tell the lead. The real database is untouched.
+or a line starting `pg_restore: error` or `docker:`. Stop there and tell the lead. The real database is
+untouched.
 
 Afterwards, take the copy away:
 
@@ -58,15 +63,17 @@ go back to an earlier backup than the newest, find its name in Cloudflare (R2 �
 and put it after `latest-backup.js` in the block above, for example
 `node dist/latest-backup.js restro-20261224T020000Z.dump`.
 
-1. Run the block of §1 and check its two lines. Do not take the copy away.
-2. Paste this. It stops the web app and the worker, so nobody writes meanwhile, and gives the
+1. Run the block of §1 and check its two lines. Do not take the copy away. If the real database is
+   damaged, its own line can be an error instead, or show too little: then only the line of
+   `restro_restore` counts.
+2. Paste this. It stops the web app and the worker if they run, so nobody writes meanwhile, and gives the
    restored database the real one's name. The damaged one is kept as `restro_damaged`.
 
 ```sh
 restro=$(docker ps --filter label=com.docker.compose.service=sim-pos --format '{{.Label "com.docker.compose.project"}}')
 container() { docker ps -q --filter "label=com.docker.compose.project=$restro" --filter "label=com.docker.compose.service=$1"; }
 database=$(container database)
-docker stop $(container web) $(container worker)
+for name in web worker; do container "$name" | xargs -r docker stop; done
 docker exec -i "$database" psql -U postgres -v ON_ERROR_STOP=1 --single-transaction <<'SQL'
 alter database restro rename to restro_damaged;
 alter database restro_restore rename to restro;

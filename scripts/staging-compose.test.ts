@@ -4,11 +4,11 @@ import { fileURLToPath } from 'node:url'
 
 import { describe, expect, it } from 'vitest'
 
-// Staging's database is reachable only by the three services that need it, and only the deploy's own
-// step holds the migration owner's password (D216). This test reads docker-compose.staging.yml as it
-// stands and fails when the database publishes a port or joins another network, or when a service is
-// handed a database setting it must not hold. Guardrails only tighten (D67): a new line here means a
-// service gets less, never more.
+// Staging's database publishes no port, and each service is given only its own settings (D216). This
+// test reads docker-compose.staging.yml as it stands and fails when the database publishes a port or
+// joins another network, when a service is handed a setting it must not hold, or when a secret is new
+// and not yet placed in every service. Guardrails only tighten (D67): a new line here means a service
+// gets less, never more.
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url))
 const text = readFileSync(join(repoRoot, 'docker-compose.staging.yml'), 'utf8')
@@ -79,7 +79,7 @@ const compose = map(readYaml(text))
 const services = map(compose['services'])
 const service = (name: string) => map(services[name])
 
-/** What a service holds in place of a database setting it must not have. */
+/** What a service holds in place of a setting it must not have. */
 const NONE = 'not-for-this-service'
 
 const LOGIN = (role: string, password: string) =>
@@ -156,9 +156,96 @@ const DATABASE_SETTINGS: Record<string, Record<string, string>> = {
 
 const ABOUT_THE_DATABASE = /DATABASE|POSTGRES|^PG/
 
+/**
+ * The variables of the file that are no secret: public values, addresses, names and switches. Every
+ * other variable is a secret, so a new one fails the tests below until somebody places it.
+ */
+const NOT_SECRET = [
+  // Carried to every phone, or the public half of a pair.
+  'NEXT_PUBLIC_CDN_BASE_URL',
+  'NEXT_PUBLIC_TURNSTILE_SITE_KEY',
+  'NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY',
+  'SEAL_PUBLIC_KEY',
+  'VAPID_PUBLIC_KEY',
+  // A public certificate. docker/start.sh stops a container that is given anything else under it.
+  'SUPABASE_CA_CERT',
+  // Addresses.
+  'BETTER_AUTH_URL',
+  'PUBLIC_BASE_URL',
+  'BOOKING_FRAME_ANCESTORS',
+  'BARSY_PRODUCTION_HOSTS',
+  'VAPID_SUBJECT',
+  'SUPPORT_EMAIL',
+  'RECEIPT_FROM_ADDRESS',
+  'GUEST_EMAIL_FROM_ADDRESS',
+  'R2_BACKUP_ENDPOINT',
+  // Names that open nothing without the key beside them.
+  'TELEGRAM_TEAM_CHAT_ID',
+  'R2_ACCOUNT_ID',
+  'R2_BACKUP_BUCKET',
+  // Switches.
+  'BACKUP_STORE',
+  'SIM_POS_SCENARIO',
+  'DATABASE_START_EMPTY',
+  'DATABASE_APP_PASSWORD_ROTATE',
+  'DATABASE_PURGE_PASSWORD_ROTATE',
+  'DATABASE_BACKUP_PASSWORD_ROTATE',
+]
+
+/** The secrets each service reads, and so keeps. Every other secret is masked in it. */
+const KEEPS: Record<string, string[]> = {
+  web: [
+    'DATABASE_APP_PASSWORD',
+    'BETTER_AUTH_SECRET',
+    'REVEAL_SERVICE_TOKEN',
+    'STAFF_PIN_PEPPER',
+    'GUEST_PASS_KEY',
+    'TURNSTILE_SECRET_KEY',
+    'STRIPE_NOTICE_SECRET',
+    'GUEST_LINK_KEY',
+    'MUSIC_SEARCH_API_KEY',
+  ],
+  worker: [
+    'DATABASE_APP_PASSWORD',
+    'DATABASE_PURGE_PASSWORD',
+    'DATABASE_BACKUP_PASSWORD',
+    'SEAL_PRIVATE_KEY',
+    'REVEAL_SERVICE_TOKEN',
+    'BILL_ID_KEY',
+    'STRIPE_SECRET_KEY',
+    'STRIPE_REFUND_KEY',
+    'TELEGRAM_BOT_TOKEN',
+    'HEALTHCHECKS_PING_URL',
+    'VAPID_PRIVATE_KEY',
+    'RESEND_API_KEY',
+    'GUEST_LINK_KEY',
+    'MUSIC_SEARCH_API_KEY',
+    'R2_BACKUP_ACCESS_KEY_ID',
+    'R2_BACKUP_SECRET_ACCESS_KEY',
+    'SIM_POS_CONTROL_TOKEN',
+  ],
+  'sim-pos': ['SIM_POS_CONTROL_TOKEN'],
+  // The superuser's password, under the Postgres image's own name for it.
+  database: ['DATABASE_SUPERUSER_PASSWORD', 'DATABASE_OWNER_PASSWORD'],
+  'database-update': [
+    'DATABASE_OWNER_PASSWORD',
+    'DATABASE_APP_PASSWORD',
+    'DATABASE_PURGE_PASSWORD',
+    'DATABASE_BACKUP_PASSWORD',
+    'DATABASE_COPY_FROM',
+  ],
+}
+
+/** The variables a text of the file reads: `${NAME…}`. */
+const variables = (words: string) =>
+  new Set([...words.matchAll(/\$\{?(\w+)/g)].map((match) => match[1] ?? ''))
+const READ = variables(text.replace(/^ *#.*$/gm, ''))
+const SECRETS = [...READ].filter((name) => !NOT_SECRET.includes(name)).sort()
+
 describe('the staging Compose file (D216)', () => {
   it('has the five services this test knows', () => {
     expect(Object.keys(services).sort()).toEqual(Object.keys(DATABASE_SETTINGS).sort())
+    expect(Object.keys(services).sort()).toEqual(Object.keys(KEEPS).sort())
   })
 
   it.each(Object.keys(DATABASE_SETTINGS))(
@@ -178,7 +265,7 @@ describe('the staging Compose file (D216)', () => {
     },
   )
 
-  it('keeps the database on one private network, with the three services that need it', () => {
+  it('gives the database one network of its own, which the simulated POS is not put on', () => {
     expect(map(compose['networks'])).toEqual({ database: { internal: 'true' } })
     expect(service('database')['networks']).toEqual({ database: { aliases: ['restro-db'] } })
     for (const name of ['web', 'worker', 'database-update']) {
@@ -202,6 +289,46 @@ describe('the staging Compose file (D216)', () => {
     },
   )
 
+  it('calls nothing public that is named like a secret, and nothing that is gone', () => {
+    expect(NOT_SECRET.filter((name) => !READ.has(name))).toEqual([])
+    expect(
+      NOT_SECRET.filter((name) =>
+        /SECRET|PRIVATE|TOKEN|PASSWORD$|^(?!.*PUBLI[CS]).*KEY/.test(name),
+      ),
+    ).toEqual([])
+  })
+
+  it.each(Object.entries(KEEPS))(
+    'gives %s its own secrets and masks every other',
+    (name, keeps) => {
+      const environment = map(service(name)['environment'])
+      const reads = variables(Object.values(environment).join('\n'))
+      // A secret is placed when the service reads it, or holds the mask under its name.
+      const placed = SECRETS.map((secret) => [
+        secret,
+        environment[secret] === NONE ? 'masked' : reads.has(secret) ? 'kept' : 'not placed',
+      ])
+      expect(Object.fromEntries(placed)).toEqual(
+        Object.fromEntries(
+          SECRETS.map((secret) => [secret, keeps.includes(secret) ? 'kept' : 'masked']),
+        ),
+      )
+      // Masked under its own name and read under another is still read.
+      expect([...reads].filter((read) => SECRETS.includes(read)).sort()).toEqual([...keeps].sort())
+    },
+  )
+
+  it('reads a secret in a service’s environment only, never in a build', () => {
+    for (const name of Object.keys(services)) {
+      const { environment: _, ...rest } = service(name)
+      const read = variables(JSON.stringify(rest))
+      expect(
+        [...read].filter((variable) => SECRETS.includes(variable)),
+        name,
+      ).toEqual([])
+    }
+  })
+
   it('starts web and worker only after the database step has succeeded', () => {
     for (const name of ['web', 'worker']) {
       expect(map(service(name)['depends_on']), name).toMatchObject({
@@ -223,10 +350,7 @@ describe('the staging Compose file (D216)', () => {
 
   it('has every setting it reads in .env.example, and no value there for a new secret', () => {
     const example = readFileSync(join(repoRoot, '.env.example'), 'utf8')
-    const read = new Set(
-      [...text.replace(/^ *#.*$/gm, '').matchAll(/\$\{(\w+)/g)].map((match) => match[1] ?? ''),
-    )
-    expect([...read].filter((name) => !new RegExp(`^#? ?${name}=`, 'm').test(example))).toEqual([])
+    expect([...READ].filter((name) => !new RegExp(`^#? ?${name}=`, 'm').test(example))).toEqual([])
     for (const name of [
       'DATABASE_SUPERUSER_PASSWORD',
       'DATABASE_OWNER_PASSWORD',

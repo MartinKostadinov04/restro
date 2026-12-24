@@ -2,15 +2,16 @@
 # database's step in every deploy, built from the root Dockerfile (one target each). Staging only; the root docker-compose.yml is the optional local
 # Postgres and has nothing to do with this file.
 #
-# - The database is our own Postgres, the `database` service (D216). Only `web`, `worker` and
-#   `database-update` reach it, over the `database` network, as `restro-db`.
+# - The database is our own Postgres, the `database` service (D216). `web`, `worker` and
+#   `database-update` use it over the `database` network, as `restro-db`. It publishes no port,
+#   and every login over a network needs its password.
 # - `database-update` runs once in every deploy, before `web` and `worker`: the migrations, then
 #   the roles' rights. They start only after it succeeds.
 # - No service publishes a port. The platform's proxy reaches `web` by its domain (container port
-#   3000); every other service is reached by the services beside it only.
-# - The platform may hand every service the whole list of settings. So a service that must not hold
-#   a database setting says so here, with a value that is no secret: `not-for-this-service`
-#   (scripts/staging-compose.test.ts keeps it that way).
+#   3000); no other service has a domain.
+# - Each service is given only its own settings. A secret that belongs to another service is named
+#   there too, as `not-for-this-service`; scripts/staging-compose.test.ts fails until a new secret
+#   is placed in every service.
 # - `web` and `worker` share one named volume at /data: the worker writes photos and published
 #   menus there and the web app serves them (/cdn), so a published menu survives a redeploy.
 # - Fixed, non-secret values are written below. Every secret or per-deployment value is a
@@ -64,6 +65,18 @@ services:
       DATABASE_URL_PURGE: not-for-this-service
       DATABASE_URL_BACKUP: not-for-this-service
       DATABASE_COPY_FROM: not-for-this-service
+      # The secrets of the other services.
+      SEAL_PRIVATE_KEY: not-for-this-service
+      BILL_ID_KEY: not-for-this-service
+      STRIPE_SECRET_KEY: not-for-this-service
+      STRIPE_REFUND_KEY: not-for-this-service
+      TELEGRAM_BOT_TOKEN: not-for-this-service
+      HEALTHCHECKS_PING_URL: not-for-this-service
+      VAPID_PRIVATE_KEY: not-for-this-service
+      RESEND_API_KEY: not-for-this-service
+      R2_BACKUP_ACCESS_KEY_ID: not-for-this-service
+      R2_BACKUP_SECRET_ACCESS_KEY: not-for-this-service
+      SIM_POS_CONTROL_TOKEN: not-for-this-service
       # Required on staging.
       BETTER_AUTH_URL: ${BETTER_AUTH_URL:?}
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?}
@@ -147,6 +160,12 @@ services:
       DATABASE_OWNER_PASSWORD: not-for-this-service
       DATABASE_URL_OWNER: not-for-this-service
       DATABASE_COPY_FROM: not-for-this-service
+      # The web app's secrets.
+      BETTER_AUTH_SECRET: not-for-this-service
+      STAFF_PIN_PEPPER: not-for-this-service
+      GUEST_PASS_KEY: not-for-this-service
+      TURNSTILE_SECRET_KEY: not-for-this-service
+      STRIPE_NOTICE_SECRET: not-for-this-service
       # Required on staging.
       SEAL_PUBLIC_KEY: ${SEAL_PUBLIC_KEY:?}
       SEAL_PRIVATE_KEY: ${SEAL_PRIVATE_KEY:?}
@@ -233,7 +252,7 @@ services:
       # simulator writes one record there (`active.json`: the name of the uploaded scenario loaded
       # last, so a restart serves it again), so it is mounted read-write here too.
       SIM_POS_SCENARIO_DIR: /sim-scenarios
-      # The simulator has no database: it is not on the `database` network and holds no login.
+      # The simulator uses no database, so it holds no login to one.
       DATABASE_SUPERUSER_PASSWORD: not-for-this-service
       DATABASE_OWNER_PASSWORD: not-for-this-service
       DATABASE_APP_PASSWORD: not-for-this-service
@@ -244,6 +263,25 @@ services:
       DATABASE_URL_PURGE: not-for-this-service
       DATABASE_URL_BACKUP: not-for-this-service
       DATABASE_COPY_FROM: not-for-this-service
+      # The secrets of the web app and the worker.
+      BETTER_AUTH_SECRET: not-for-this-service
+      STAFF_PIN_PEPPER: not-for-this-service
+      GUEST_PASS_KEY: not-for-this-service
+      TURNSTILE_SECRET_KEY: not-for-this-service
+      STRIPE_NOTICE_SECRET: not-for-this-service
+      REVEAL_SERVICE_TOKEN: not-for-this-service
+      GUEST_LINK_KEY: not-for-this-service
+      MUSIC_SEARCH_API_KEY: not-for-this-service
+      SEAL_PRIVATE_KEY: not-for-this-service
+      BILL_ID_KEY: not-for-this-service
+      STRIPE_SECRET_KEY: not-for-this-service
+      STRIPE_REFUND_KEY: not-for-this-service
+      TELEGRAM_BOT_TOKEN: not-for-this-service
+      HEALTHCHECKS_PING_URL: not-for-this-service
+      VAPID_PRIVATE_KEY: not-for-this-service
+      RESEND_API_KEY: not-for-this-service
+      R2_BACKUP_ACCESS_KEY_ID: not-for-this-service
+      R2_BACKUP_SECRET_ACCESS_KEY: not-for-this-service
     volumes:
       - sim-scenarios:/sim-scenarios
     healthcheck:
@@ -285,6 +323,26 @@ services:
       DATABASE_URL_PURGE: not-for-this-service
       DATABASE_URL_BACKUP: not-for-this-service
       DATABASE_COPY_FROM: not-for-this-service
+      # The secrets of the web app, the worker and the simulator.
+      BETTER_AUTH_SECRET: not-for-this-service
+      STAFF_PIN_PEPPER: not-for-this-service
+      GUEST_PASS_KEY: not-for-this-service
+      TURNSTILE_SECRET_KEY: not-for-this-service
+      STRIPE_NOTICE_SECRET: not-for-this-service
+      REVEAL_SERVICE_TOKEN: not-for-this-service
+      GUEST_LINK_KEY: not-for-this-service
+      MUSIC_SEARCH_API_KEY: not-for-this-service
+      SEAL_PRIVATE_KEY: not-for-this-service
+      BILL_ID_KEY: not-for-this-service
+      STRIPE_SECRET_KEY: not-for-this-service
+      STRIPE_REFUND_KEY: not-for-this-service
+      TELEGRAM_BOT_TOKEN: not-for-this-service
+      HEALTHCHECKS_PING_URL: not-for-this-service
+      VAPID_PRIVATE_KEY: not-for-this-service
+      RESEND_API_KEY: not-for-this-service
+      R2_BACKUP_ACCESS_KEY_ID: not-for-this-service
+      R2_BACKUP_SECRET_ACCESS_KEY: not-for-this-service
+      SIM_POS_CONTROL_TOKEN: not-for-this-service
     command:
       - postgres
       - -c
@@ -342,6 +400,26 @@ services:
       DATABASE_URL: not-for-this-service
       DATABASE_URL_PURGE: not-for-this-service
       DATABASE_URL_BACKUP: not-for-this-service
+      # The secrets of the web app, the worker and the simulator.
+      BETTER_AUTH_SECRET: not-for-this-service
+      STAFF_PIN_PEPPER: not-for-this-service
+      GUEST_PASS_KEY: not-for-this-service
+      TURNSTILE_SECRET_KEY: not-for-this-service
+      STRIPE_NOTICE_SECRET: not-for-this-service
+      REVEAL_SERVICE_TOKEN: not-for-this-service
+      GUEST_LINK_KEY: not-for-this-service
+      MUSIC_SEARCH_API_KEY: not-for-this-service
+      SEAL_PRIVATE_KEY: not-for-this-service
+      BILL_ID_KEY: not-for-this-service
+      STRIPE_SECRET_KEY: not-for-this-service
+      STRIPE_REFUND_KEY: not-for-this-service
+      TELEGRAM_BOT_TOKEN: not-for-this-service
+      HEALTHCHECKS_PING_URL: not-for-this-service
+      VAPID_PRIVATE_KEY: not-for-this-service
+      RESEND_API_KEY: not-for-this-service
+      R2_BACKUP_ACCESS_KEY_ID: not-for-this-service
+      R2_BACKUP_SECRET_ACCESS_KEY: not-for-this-service
+      SIM_POS_CONTROL_TOKEN: not-for-this-service
     networks:
       - default
       - database

@@ -73,8 +73,8 @@ projects on the same server.
 **Domain.** Open the `web` service → **Domains**. Replace the generated `sslip.io` address
 with `https://restro.leventdev.com:3000` (https, and `:3000` at the end). The `:3000` tells
 Coolify which port inside the container the site answers on; visitors never see it, and the
-`<staging address>` is the same without it. Leave the other four without a domain: they are reached only
-over the project's private networks. Add no port mappings anywhere, and never turn on public access
+`<staging address>` is the same without it. Leave the other four without a domain: they
+have no public address and publish no port. Add no port mappings anywhere, and never turn on public access
 for the database.
 
 **Variables.** The lead fills a git-ignored file on this PC, `E:\Restro\.env.staging.local`,
@@ -92,9 +92,10 @@ came from. The values only you can fetch (the Stripe test keys, the Turnstile ke
    them anyway, but they should not be passed at all.) Tell the lead if the screen looks
    different from this.
 
-What goes where, so you can check the lead's file. You paste one list; the Compose file hands
-each value only to the services that name it, which is how the private seal key reaches the
-worker and never the web app.
+What goes where, so you can check the lead's file. You paste one list, and each service is
+given only its own settings: for a secret that belongs to another service, the Compose file sets the
+words `not-for-this-service` instead. A check (`scripts/staging-compose.test.ts`) fails until a new
+secret is placed in every service.
 
 | Variable | web | worker | sim-pos | Value |
 | --- | --- | --- | --- | --- |
@@ -122,7 +123,7 @@ worker and never the web app.
 | `R2_BACKUP_BUCKET` | | ✓ | | the name of the dumps' own private bucket |
 | `R2_BACKUP_ACCESS_KEY_ID`, `R2_BACKUP_SECRET_ACCESS_KEY` | | ✓ | | the dumps' own key, scoped to that bucket only |
 | `R2_BACKUP_ENDPOINT` | | ✓ | | blank (the default is the EU endpoint) |
-| `SIM_POS_CONTROL_TOKEN` | | | ✓ | a fresh random value |
+| `SIM_POS_CONTROL_TOKEN` | | ✓ | ✓ | one fresh random value, the same in both |
 
 The five database passwords are fresh random values the lead generates on this PC
 (`openssl rand -hex 32`): letters and digits only, 16 characters or more. The Compose file builds each
@@ -193,7 +194,8 @@ it certain.
 
 **Reading `database-update`'s log.** The application → **Logs** → `database-update`. Coolify's docs do
 not say whether a finished service is still listed there; if it is not, use the block in
-`staging-database-move.md` §4. It never prints a password or what is inside a table.
+`staging-database-move.md` §4. It may name a venue or an
+organisation id, never a password, an email or a person.
 
 - **Good:** the last line starts `THE DATABASE IS READY.`
 - **Bad:** a line starts `THE DATABASE STEP FAILED:` and says why. `web` and `worker` stay down. Send

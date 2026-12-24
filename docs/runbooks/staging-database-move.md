@@ -32,6 +32,14 @@ So step 3 waits until the worker has nothing left to do.
 - The lead has told you the change is merged into `staging`. **Do not press Deploy before step 3.**
 - Nobody is testing on staging for the next half hour.
 - Nothing is deleted or changed in Supabase, today or this week.
+- **Coolify is version 4.3.3 or newer.** The number stands in small print by the name Coolify, in the
+  menu on the left. If it is older, stop here and tell the lead: nothing has been touched yet. The new
+  version puts the web app on two networks, and an older Coolify does not tell its proxy which of them to
+  use, so the site can answer **504 Gateway Timeout** although everything runs
+  ([Coolify: Gateway Timeout](https://coolify.io/docs/troubleshoot/applications/gateway-timeout)
+  describes the error; the version comes from
+  [Coolify's release notes](https://github.com/coollabsio/coolify/releases/tag/v4.3.3), "Fixed Traefik
+  network labels for Docker Compose services", and its source).
 
 ## 1. Paste the new settings
 
@@ -95,9 +103,15 @@ THE DATABASE IS READY. The web app and the worker start now.
 `web`, `worker`, `sim-pos` and `database` then become **healthy** within a few minutes. Seeing
 `database-update` as finished or exited is right: it runs once and stops.
 
+Then open the real address, `https://restro.leventdev.com`. **Good:** Restro's page loads.
+**504 Gateway Timeout:** Coolify's proxy does not reach the web app. That says nothing about the data:
+the copy is good if the log said so. Wait two minutes and try again. If it stays, tell the lead "504"
+and which version Coolify is, and leave the settings and both databases alone. To have staging back
+meanwhile, use "The way back".
+
 **Bad.** The last lines start `THE DATABASE STEP FAILED:` and say why, and `web` and `worker` do not
-start. The log holds no passwords and nothing from inside the tables, so you may send those lines to
-the lead. Then:
+start. The log may name a venue or an organisation id, never a password, an email or a person, so you
+may send those lines to the lead. Then:
 
 | The message says | Do this |
 | --- | --- |
@@ -111,11 +125,17 @@ database and thrown away at the next try; it can never be taken for a finished o
 
 ## 5. Check, and take the setting away
 
-1. Delete `DATABASE_COPY_FROM` in Coolify. If you forget, nothing is copied again: the next deploy says
-   the old database was copied before.
+1. Delete `DATABASE_COPY_FROM` in Coolify, then open **Environment Variables** again and check that it
+   is gone from the list. **Do not skip this.** While the new database's disk exists, a deploy with the
+   setting copies nothing again. But if that disk were ever lost, the next deploy would copy the old
+   database in once more and report success, and everything entered since the move would be missing
+   without a warning. Without the setting, the same deploy stops and says the database is empty.
 2. Open staging. You are still signed in. Open a venue, its team and roles, and Tonight.
 3. On a paired tablet, enter a PIN.
-4. Tell the lead "moved".
+4. Tell the lead "moved, and the setting is gone".
+5. At the next deploy, look at `database-update`'s log once: it must say
+   `Step 1 of 3: nothing to copy.` If it says the old database was copied before, the setting is still
+   there: go back to 1.
 
 ## 6. Backups, and then the old project
 
@@ -128,7 +148,7 @@ database and thrown away at the next try; it can never be taken for a finished o
    **Docker Cleanup** → **Delete unused volumes** is **off**
    ([Coolify: Docker cleanup](https://coolify.io/docs/core/infrastructure/servers/automated-docker-cleanup)).
    Coolify's docs do not say a stopped application's disk is spared when it is on.
-4. Only after all three, and after staging has worked for a week, may the old Supabase project be
+4. Only after all three, with `DATABASE_COPY_FROM` gone (step 5), and after staging has worked for a week, may the old Supabase project be
    deleted. The same day, delete `DATABASE_URL`, `DATABASE_URL_PURGE`, `DATABASE_URL_BACKUP` and
    `SUPABASE_CA_CERT` in Coolify, and the `staging` environment's database secrets in GitHub. From then
    on there is no way back to Supabase.
@@ -153,7 +173,8 @@ nothing and start with that old data. When the lead has put the new version back
 1. Coolify → **Stop**, then **Deploy**. Nobody uses staging yet: it shows the first move's data.
 2. Empty the new database with the block below. What was entered there after the first move is lost;
    tell the lead first if any of it matters.
-3. Set `DATABASE_COPY_FROM` again (step 2) and **Deploy**, then go on from step 4.
+3. Set `DATABASE_COPY_FROM` again (step 2) and **Deploy**, then go on from step 4. Step 5 takes the
+   setting away again.
 
 ## The new database already holds something
 
