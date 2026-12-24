@@ -116,8 +116,6 @@ type Handler = (request: Request, context: { params: Promise<unknown> }) => Prom
 
 const SAME_ORIGIN = { origin: 'http://localhost', host: 'localhost' }
 
-const today = () => new Date().toISOString().slice(0, 10)
-
 /** What a door is asked that never reads who is signed in (a guest's, or a provider's). */
 const NOTHING = {
   how: 'with nothing in it',
@@ -140,17 +138,17 @@ const ROUTE_CALLS: Readonly<
   'GET /api/venues/[venueId]/export': (venue) =>
     ['sent', 'log'].map((kind) => ({
       how: kind === 'sent' ? 'the sent orders' : 'the Log',
-      query: `?kind=${kind}&from=${today()}&to=${today()}`,
+      query: `?kind=${kind}&from=${venue.night}&to=${venue.night}`,
       params: { venueId: venue.id },
     })),
   'GET /api/venues/[venueId]/night': (venue) => [
-    { query: `?day=${today()}`, params: { venueId: venue.id } },
+    { query: `?day=${venue.night}`, params: { venueId: venue.id } },
   ],
   // Each screen's "has anything changed" is a question of its own: who opens one may not open another.
   'GET /api/venues/[venueId]/changes': (venue) =>
     [
       ['Tonight', '?of=tonight'],
-      ['Reservations', `?of=reservations&day=${today()}`],
+      ['Reservations', `?of=reservations&day=${venue.night}`],
       ['Alerts in Settings', '?of=alerts'],
     ].map(([how, query]) => ({ how, query, params: { venueId: venue.id } })),
   'GET /api/venues/[venueId]/publisher': (venue) => [{ params: { venueId: venue.id } }],
