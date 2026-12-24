@@ -2845,6 +2845,28 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       }
       await read()
     }
+    const managerActor = () =>
+      ({ kind: 'user', userId: managerId, sessionId: 'session-manager' }) as const
+    /** The one answer of the alert about items left on the payment table, tapped on Tonight. */
+    async function answerStranded(id: string) {
+      const [alert] = await query<{ id: string }>(
+        `select id from restro.alerts where kind = 'payment_stranded' and subject_id = $1`,
+        [id],
+      )
+      const answered = await applyService(
+        pool,
+        { type: 'alert.done', alertId: alert?.id ?? '' },
+        {
+          tenantId,
+          venueId: demo.venueId,
+          origin: 'staff',
+          actor: managerActor(),
+          jobId: `answered-${randomUUID()}`,
+          via: 'tonight',
+        },
+      )
+      return answered.result
+    }
     const refusedAs = async (index: number | 'all') => {
       const again = await payStart(index)
       return again.ok ? again.result : null
@@ -2915,6 +2937,43 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       expect(await stored(next)).toMatchObject({ state: 'captured', captured_minor: '2200' })
     })
 
+    it('a stranded cancel: not charged, staff told, and "Moved back" does not free the items', async () => {
+      const id = await held(1)
+      slipSentOrderOntoPaymentTable()
+      fault({ on: 'moveRows', from: 2, times: 100, fault: { kind: 'refuse', code: 'bill_locked' } })
+      // The till never moves the items back, and the release of the hold never lands.
+      for (let run = 0; run < 40; run += 1) {
+        engine.fault('release', { kind: 'server_error' })
+        await drive(id, 1)
+        if ((await stored(id))?.state === 'cancelling') break
+        await pass(id, BETWEEN_RUNS_MS)
+      }
+      expect(await stored(id)).toMatchObject({ state: 'cancelling', reason: 'stranded' })
+      engine.clearFaults()
+      await removed()
+      await drive(id, 3)
+      expect(await stored(id)).toMatchObject({
+        state: 'not_charged',
+        reason: 'access_removed',
+        captured_minor: null,
+        settled: true,
+      })
+      expect(await ended(id)).toMatchObject({ back: false })
+      expect(await alertsOf(id)).toContain('payment_stranded:alerts.answer')
+      expect(await claims(id)).toEqual([true])
+
+      await movedBackByHand()
+      expect(await answerStranded(id)).toMatchObject({
+        status: 'accepted',
+        details: { state: 'done' },
+      })
+      await reconnected()
+      await drive(id, 2)
+      expect(await ended(id)).toMatchObject({ back: false })
+      expect(await claims(id)).toEqual([true])
+      expect(await refusedAs('all')).toMatchObject({ code: 'being_paid' })
+    })
+
     it('a capture with no answer: outcome unknown, the team and staff told, the items never free', async () => {
       const id = await unanswered()
       await removed()
@@ -2941,24 +3000,10 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       expect(await refusedAs(moved)).toMatchObject({ code: 'being_paid' })
 
       // "Table cleared" on Tonight answers the alert, and nothing else.
-      const manager = { kind: 'user', userId: managerId, sessionId: 'session-manager' } as const
-      const [alert] = await query<{ id: string }>(
-        `select id from restro.alerts where kind = 'payment_stranded' and subject_id = $1`,
-        [id],
-      )
-      const answered = await applyService(
-        pool,
-        { type: 'alert.done', alertId: alert?.id ?? '' },
-        {
-          tenantId,
-          venueId: demo.venueId,
-          origin: 'staff',
-          actor: manager,
-          jobId: `cleared-${randomUUID()}`,
-          via: 'tonight',
-        },
-      )
-      expect(answered.result).toMatchObject({ status: 'accepted', details: { state: 'done' } })
+      expect(await answerStranded(id)).toMatchObject({
+        status: 'accepted',
+        details: { state: 'done' },
+      })
       expect(await stored(id)).toMatchObject({ state: 'outcome_unknown', captured_minor: null })
       expect(await ended(id)).toMatchObject({ back: false })
       expect(await claims(id)).toEqual([true])
@@ -2966,7 +3011,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       const night = await readNightPayments(pool, {
         tenantId,
         venueId: demo.venueId,
-        actor: manager,
+        actor: managerActor(),
       })
       expect(night.ok && night.payments.unknown.map((row) => row.paymentId)).toContain(id)
     })

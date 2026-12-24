@@ -101,9 +101,19 @@ export const AccountChecksSchema = z.looseObject({
   /**
    * The accounts left behind by a new connection, oldest first, each with its own removal: a
    * payment still open at one is judged by that account, never by the venue's account now.
-   * Backend only (rule 3): no view, Log line or answer names one.
+   * Backend only (rule 3): no view, Log line or answer names one. An entry that cannot be read
+   * drops alone: a payment at an account whose mark is lost would never close.
    */
-  earlierAccounts: z.array(EarlierAccountSchema).default([]).catch([]),
+  earlierAccounts: z
+    .array(z.unknown())
+    .default([])
+    .catch([])
+    .transform((entries) =>
+      entries.flatMap((entry) => {
+        const read = EarlierAccountSchema.safeParse(entry)
+        return read.success ? [read.data] : []
+      }),
+    ),
   ticks: z
     .looseObject({
       cardTypeInTill: StoredTick,

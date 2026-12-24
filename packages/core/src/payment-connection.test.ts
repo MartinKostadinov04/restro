@@ -219,6 +219,16 @@ describe('accessRemovedAt (D213)', () => {
     expect(accessRemovedAt(row(EARLIER), at('acct_a', 'other-pay'))).toBe(false)
   })
 
+  it('keeps the accounts it can read when one entry cannot be read', () => {
+    for (const broken of [null, 'acct_x', { accountRef: 'acct_x' }, { ...EARLIER, removedAt: 7 }]) {
+      const checks = { earlierAccounts: [broken, ...EARLIER.earlierAccounts] }
+      expect(readAccountChecks(checks).earlierAccounts).toEqual(EARLIER.earlierAccounts)
+      expect(accessRemovedAt(row(checks), at('acct_a'))).toBe(true)
+      expect(accessRemovedAt(row(checks), at('acct_left'))).toBe(false)
+    }
+    expect(readAccountChecks({ earlierAccounts: 'not a list' }).earlierAccounts).toEqual([])
+  })
+
   it('is false for a restricted account, one left behind with no removal, and an unknown one', () => {
     expect(accessRemovedAt(row({ lostReason: 'account_restricted' }), at('acct_b'))).toBe(false)
     expect(accessRemovedAt(row(EARLIER), at('acct_left'))).toBe(false)

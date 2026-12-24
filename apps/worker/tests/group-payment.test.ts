@@ -1984,6 +1984,14 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
       await drive(id, 3)
       expect(await stored(id)).toMatchObject({ state: 'not_charged', settled: true })
       expect(await cardStates(id)).toEqual(['released', 'captured', 'not_charged'])
+      // What the charged card's phone is answered, from which it draws "checking", never "Paid"
+      // (the shell's `shareScreen`).
+      const own = await guestShare(pool, { code, handle: second.handle, limiter: LOOSE })
+      expect(own.ok && own.answer).toMatchObject({
+        state: 'not_charged',
+        reason: 'access_removed',
+        mine: { state: 'captured' },
+      })
       expect(await ended(id)).toMatchObject({ back: false })
       expect(await claimed(id)).toEqual([true])
 

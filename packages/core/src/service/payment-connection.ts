@@ -251,7 +251,11 @@ export async function readPayingOffer(
 // ---------------------------------------------------------------------------------------------
 // The lost-access alert
 
-/** The open alert about a lost account, locked, or null. */
+/**
+ * The open alert about a lost account, locked, or null. A command that may write it calls this
+ * before it locks the account: alerts come before the account everywhere else (`payment.account_gone`
+ * and the pause hold theirs when they take it), so the other way round can end in a deadlock.
+ */
 async function openLostAlert(stx: ServiceTx): Promise<{ readonly id: string } | null> {
   stx.rows.claim('alert', [`${PAYMENT_ACCOUNT_LOST_KIND}:${stx.venueId}`])
   const [open] = await stx.tx
@@ -482,6 +486,7 @@ export const DisconnectSchema = z.strictObject({ type: z.literal('payment_accoun
  * notice still finds the venue.
  */
 export async function disconnectAccount(stx: ServiceTx): Promise<ServiceResult> {
+  await openLostAlert(stx)
   const row = await lockAccount(stx, 'update')
   if (row === null || row.state === 'disconnected') {
     return accepted(null, { details: { state: 'disconnected', changed: false } })
@@ -624,6 +629,7 @@ export async function accountObserved(
   stx: ServiceTx,
   command: z.infer<typeof ObservedSchema>,
 ): Promise<ServiceResult> {
+  await openLostAlert(stx)
   const row = await lockAccount(stx, 'update')
   if (row === null || row.accountRef !== command.accountRef) {
     return refused(null, 'account_unknown')
@@ -711,6 +717,7 @@ export async function accountLost(
   stx: ServiceTx,
   command: z.infer<typeof LostSchema>,
 ): Promise<ServiceResult> {
+  await openLostAlert(stx)
   const row = await lockAccount(stx, 'update')
   if (row === null) return refused(null, 'account_unknown')
   if (row.accountRef !== command.accountRef) return earlierAccountLost(stx, row, command.accountRef)

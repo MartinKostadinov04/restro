@@ -393,7 +393,7 @@ function paymentViewOf(answer: GuestPaymentAnswer, receiptEmail: string | null):
  * The table's share of the bill as the face draws it (#544, D160 §3). The provider and its form
  * values stay here, as a payment's do: a face sees only that a form is to be filled.
  */
-function shareViewOf(answer: GuestTableShare): ShareView {
+export function shareViewOf(answer: GuestTableShare): ShareView {
   const mine = answer.mine
   return {
     id: answer.id,
