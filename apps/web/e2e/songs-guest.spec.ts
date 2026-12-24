@@ -748,7 +748,7 @@ test('the offer on a song the DJ already has opens the greeting with that song c
 // clears it.
 test('a free ask refused because the song went paid-live shows the paid form in place of the choice', async ({
   page,
-}) => {
+}, testInfo) => {
   const words = stringsFor('en_US').songs
   const price = songAmountText(500, 'EUR', 'en_US')
   runScript('./scripts/e2e/songs-guest.ts', 'free-door')
@@ -795,4 +795,7 @@ test('a free ask refused because the song went paid-live shows the paid form in 
 
   // The refused ask wrote nothing of this story's own.
   expect(read().requests).toHaveLength(0)
+
+  // TEMPORARY (#1324): proves a retry of this serial file starts clean. Removed by the next commit.
+  if (testInfo.retry === 0) throw new Error('temporary: force one retry of the file (#1324)')
 })
