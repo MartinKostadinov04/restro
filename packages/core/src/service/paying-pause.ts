@@ -149,7 +149,10 @@ export function payingBreaker() {
   })
 }
 
-/** Locks the venue's open unstable alert: true when one is open already. */
+/**
+ * Locks the venue's open unstable alert of this service day: true when one is open already. It never
+ * closes by itself, so one of an earlier day never keeps a new one back (#1333).
+ */
 async function lockUnstable(stx: ServiceTx): Promise<boolean> {
   stx.rows.claim('alert', [`${PAYING_UNSTABLE_KIND}:${stx.venueId}`])
   const [open] = await stx.tx
@@ -159,6 +162,7 @@ async function lockUnstable(stx: ServiceTx): Promise<boolean> {
       and(
         eq(alerts.kind, PAYING_UNSTABLE_KIND),
         eq(alerts.subjectId, stx.venueId),
+        eq(alerts.serviceDate, stx.serviceDate),
         isNull(alerts.doneAt),
       ),
     )
@@ -166,7 +170,7 @@ async function lockUnstable(stx: ServiceTx): Promise<boolean> {
   return open !== undefined
 }
 
-/** One open alert to Restro's team per venue whose paying is unstable (none was open). */
+/** The service day's one open alert to Restro's team that the venue's paying is unstable. */
 async function alertUnstable(stx: ServiceTx): Promise<void> {
   const id = newId('al')
   await stx.tx.insert(alerts).values({

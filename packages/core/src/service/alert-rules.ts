@@ -86,7 +86,7 @@ export const PAYMENT_HOLD_EXPIRED_KIND = 'payment_hold_expired'
 export const PAYING_PAUSED_KIND = 'paying_paused'
 /**
  * Paying in the app paused at a venue for the third time in 30 minutes (#112, D120): Restro's team
- * is told the venue's paying is unstable. Audience `restro`, one open per venue.
+ * is told the venue's paying is unstable. Audience `restro`, one open per venue per service day.
  */
 export const PAYING_UNSTABLE_KIND = 'paying_unstable'
 /**
