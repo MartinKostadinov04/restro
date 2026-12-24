@@ -154,6 +154,11 @@ describe.skipIf(!hasDatabase)('the idle order job', () => {
       `update restro.venues set settings = jsonb_set(settings, '{guest_features}', $2::jsonb) where id = $1`,
       [venue.id, JSON.stringify({ ...DEFAULT_GUEST_FEATURES, ordering: true })],
     )
+    const item = newId('nd')
+    await query(`insert into restro.nodes (id, tenant_id, node_type) values ($1, $2, 'item')`, [
+      item,
+      tenantId,
+    ])
     const area = await createArea(pool, tenantId, venue.id, 'Hall')
     if (!area.ok) throw new Error(area.reason)
     for (const number of ['1', '2', '3', '4']) {
@@ -184,7 +189,7 @@ describe.skipIf(!hasDatabase)('the idle order job', () => {
         command: {
           type: 'order.add',
           actionId: randomUUID(),
-          itemId: newId('nd'),
+          itemId: item,
           optionIds: [],
           qty: 1,
           note: '',

@@ -122,6 +122,7 @@ describe.skipIf(!hasDatabase)('the location check and the guest limits (as restr
   beforeAll(async () => {
     world = await openServiceWorld('guest-location')
     tableId = world.tables[0] as string
+    await world.addItem(item)
   })
 
   afterAll(async () => {

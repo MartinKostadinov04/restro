@@ -243,30 +243,24 @@ describe.skipIf(!hasDatabase)('the guest API, attacked (as restro_app)', () => {
       expect(read.sentOrders.map((sent) => sent.id)).toEqual([other.venues[0].sentOrder])
     }, 30_000)
 
-    // This test runs with the location check on: the phone gives no position.
     it("a code at this venue doesn't take another organisation's item", async () => {
-      await setLocationCheck([venue.id], true)
-      try {
-        const before = await owner.query(
-          `select count(*)::int as n from restro.table_orders where tenant_id = $1`,
-          [victim.tenantId],
-        )
-        const answer = await act(`Table ${venue.tableCode}`, orderAdd(other.venues[0].item))
-        expect(answer.status).toBe(200)
-        const text = await answer.text()
-        expect(JSON.parse(text)).toMatchObject({
-          result: { status: 'rejected', code: 'location_needed' },
-        })
-        expect(text).not.toContain('GUESTOTHER')
-        const lines = await owner.query<{ row: unknown }>(
-          `select to_jsonb(t) as row from restro.table_orders t where tenant_id = $1`,
-          [victim.tenantId],
-        )
-        expect(JSON.stringify(lines.rows)).not.toContain(other.venues[0].item)
-        expect(before.rows).toBeDefined()
-      } finally {
-        await setLocationCheck([venue.id], false)
-      }
+      const before = await owner.query(
+        `select count(*)::int as n from restro.table_orders where tenant_id = $1`,
+        [victim.tenantId],
+      )
+      const answer = await act(`Table ${venue.tableCode}`, orderAdd(other.venues[0].item))
+      expect(answer.status).toBe(200)
+      const text = await answer.text()
+      expect(JSON.parse(text)).toMatchObject({
+        result: { status: 'rejected', code: 'invalid_command' },
+      })
+      expect(text).not.toContain('GUESTOTHER')
+      const lines = await owner.query<{ row: unknown }>(
+        `select to_jsonb(t) as row from restro.table_orders t where tenant_id = $1`,
+        [victim.tenantId],
+      )
+      expect(JSON.stringify(lines.rows)).not.toContain(other.venues[0].item)
+      expect(before.rows).toBeDefined()
     }, 30_000)
 
     it('a payment handle of another table answers nothing', async () => {

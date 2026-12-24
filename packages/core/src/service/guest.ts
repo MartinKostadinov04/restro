@@ -17,7 +17,8 @@
 // 5. for a command: the action id's first answer, the tap's age, the code again, the pass's
 //    sitting, the table's rate and the command itself, all inside `applyService`. A Send (#77)
 //    first reads the table's menu (`loadSendMenu`) to price its lines, and an accepted one queues
-//    the worker's `order-send` for the table (the sweep queues it again if that fails);
+//    the worker's `order-send` for the table (the sweep queues it again if that fails). An add is
+//    refused before all that when its item isn't one of the venue's (`itemsOfVenue`);
 // 6. the answer: the server's view projected to what a phone may see (`GuestTableState`), run
 //    through the forbidden-values walk (rule 3) before it leaves. Where the venue checks location,
 //    a phone without a pass that holds sees no order, no sent orders and no bill.
@@ -64,8 +65,10 @@ import {
 import { withTenantWrite } from '@restro/db/write'
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, or } from 'drizzle-orm'
 
+import { itemsOfVenue } from '../apply/unplaced'
 import { type GuestEventInput, recordEvents } from '../events'
 import { TABLE_TOKEN_PATTERN } from '../guest-files'
+import { isId } from '../ids'
 import { type LegalDetails, readLegalDetails } from '../legal-details'
 import { GROUP_LABEL_MAX, GROUP_TABLES_MAX } from '../linked-group-limits'
 import type { Locale, LocalizedText } from '../locales'
@@ -1624,6 +1627,16 @@ async function guardedAct(
       retryAfter: null,
       handle: null,
     }
+  }
+
+  if (type === 'order.add') {
+    // An add is refused when its item isn't one of the venue's; whether it is on the menu or sold
+    // out is not asked here. A line's options are checked at Send.
+    const { itemId } = input.command
+    const ours =
+      isId('nd', itemId) &&
+      (await itemsOfVenue(pool, target.tenantId, target.venueId, [itemId])).has(itemId)
+    if (!ours) return { ...reject('invalid_command'), pass }
   }
 
   // A Send that pays gets a fresh handle, a repeat too: the engine stores its hash (#113).

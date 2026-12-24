@@ -79,6 +79,8 @@ describe.skipIf(!hasDatabase)('the guest API module (as the restro_app role)', (
   beforeAll(async () => {
     world = await openServiceWorld('guest')
     tableId = world.tables[0] as string
+    await world.addItem(item)
+    await world.addItem(other)
     await world.owner.query(
       `update restro.venues set settings = jsonb_set(settings, '{ordering}', $2::jsonb) where id = $1`,
       [world.venueId, JSON.stringify({ ...DEFAULT_ORDERING_SETTINGS, locationCheck: false })],

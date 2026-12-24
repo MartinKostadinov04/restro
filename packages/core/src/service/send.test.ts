@@ -250,6 +250,25 @@ describe.skipIf(!hasDatabase)('Send and the sent order (as the restro_app role)'
     expect(notes.rows).toEqual([{ line_id: lines[1]?.id, note: 'no ice' }])
   })
 
+  it("refuses a line whose options aren't the item's own, and sends nothing (#1341)", async () => {
+    // The lime is the gin's option, not the beer's; the gin with it is a line Send would take.
+    await add(beer, 1, '', [lime])
+    await add(gin, 1, '', [lime])
+    const before = await orderLines()
+    const { result } = await send()
+    expect(result).toMatchObject({
+      status: 'refused',
+      code: 'item_unavailable',
+      details: { itemId: beer, others: 1 },
+    })
+    const { rows } = await world.owner.query(
+      'select id from restro.sent_orders where sitting_id = $1',
+      [sittingId],
+    )
+    expect(rows).toEqual([])
+    expect(await orderLines()).toEqual(before)
+  })
+
   // Repair-review, hot spot 1 (D117: one shared bag, the server locks): many phones Send one bag
   // in the same second, one taps twice, and a friend adds a drink meanwhile. The bag's lines are
   // sent exactly once, and the added line is in the bag or in the sent order, never lost or doubled.

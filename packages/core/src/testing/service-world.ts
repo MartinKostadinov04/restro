@@ -39,6 +39,8 @@ export interface ServiceWorld {
   addOperator(userId: string, revoked?: boolean): Promise<void>
   /** Gives the venue access to song requests and switches them on: a venue starts with neither. */
   switchSongRequestsOn(): Promise<void>
+  /** Adds the item `itemId` to the hand-made venue's items: placed nowhere yet, so on no menu. */
+  addItem(itemId: string): Promise<void>
   /** Opens a sitting on the table (what `table.open` will do) and returns its id. */
   openSitting(tableId: string, serviceDate?: string): Promise<string>
   /**
@@ -222,6 +224,13 @@ export async function openServiceWorld(name: string): Promise<ServiceWorld> {
         ],
       )
       return id
+    },
+
+    async addItem(itemId) {
+      await owner.query(
+        `insert into restro.nodes (id, tenant_id, node_type) values ($1, $2, 'item')`,
+        [itemId, tenantId],
+      )
     },
 
     async switchSongRequestsOn() {
