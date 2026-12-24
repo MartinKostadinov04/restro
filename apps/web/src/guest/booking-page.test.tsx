@@ -29,6 +29,7 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
 })
 
 describe('when the page stops asking about a prepayment', () => {
@@ -45,6 +46,8 @@ describe('when the page stops asking about a prepayment', () => {
 
 describe('a pay step refused on the guest’s own link (D213)', () => {
   it('reads the booking again and shows how the prepayment ended, with no failure line', async () => {
+    // CI builds with a Turnstile key; with one, the pay step waits for a script jsdom never loads.
+    vi.stubEnv('NEXT_PUBLIC_TURNSTILE_SITE_KEY', '')
     const reads = [
       json(BOOKING),
       json({ ...BOOKING, prepayment: null, prepaymentEnded: 'checking' }),
