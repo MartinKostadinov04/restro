@@ -23,6 +23,7 @@ vi.mock('next-intl/server', () => ({
   getLocale: async () => 'bg',
 }))
 vi.mock('@/server/env', () => ({ webPushPublicKey: () => undefined }))
+vi.mock('@/server/staff/facts', () => ({ factsOfSignIn: async () => ({}) }))
 vi.mock('@/server/staff/service', () => ({ rememberedAtSharedDevice: async () => false }))
 vi.mock('@/server/staff/acting', () => ({
   signedInActor: async () => ({ kind: 'user', userId: 'u1', sessionId: 's1' }),

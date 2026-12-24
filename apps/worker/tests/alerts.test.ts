@@ -154,9 +154,10 @@ describe.skipIf(!hasDatabase)('alerts reach people', () => {
   })
   async function addUser(role?: string): Promise<string> {
     const id = `alerts-${newId('us').slice(3)}`
+    const name = role === 'owner' ? 'Olga Owner' : 'A person'
     await query('insert into restro.auth_user (id, name, email) values ($1, $2, $3)', [
       id,
-      role === 'owner' ? 'Olga Owner' : 'A person',
+      name,
       `${id}@example.test`,
     ])
     if (role !== undefined) {
@@ -165,7 +166,7 @@ describe.skipIf(!hasDatabase)('alerts reach people', () => {
         [`mb-${id}`, tenantId, id, 'member'],
       )
       if (role === 'owner' || role === 'admin')
-        await roleRowsBy(query, tenantId).holdEverywhere(id, role)
+        await roleRowsBy(query, tenantId).holdEverywhere(id, role, name)
     }
     return id
   }

@@ -17,7 +17,9 @@ vi.mock('next/headers', () => ({
   }),
 }))
 vi.mock('./db', () => ({ getPool: () => ({}) }))
-vi.mock('./staff/shared-device', () => ({ onSharedDevice: async () => world.shared }))
+vi.mock('./staff/facts', () => ({
+  tabletOfSignIn: async () => (world.shared ? { venueId: 'vn_1', name: 'Bar' } : null),
+}))
 vi.mock('./tonight/landing', () => ({ staffLanding: async () => world.staff }))
 vi.mock('./venues', () => ({ listVenueCards: async () => world.cards, getVenue: async () => null }))
 vi.mock('./venue-viewer', () => ({ reachesEveryVenue: async () => true, venueViewerOf: vi.fn() }))

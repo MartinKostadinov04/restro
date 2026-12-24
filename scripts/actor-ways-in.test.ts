@@ -47,10 +47,11 @@ const SESSION = 'session/tablet'
 const PLACES: Record<string, readonly string[]> = {
   'apps/web/src/music/budget.ts': ['guest'],
   'apps/web/src/server/action/index.ts': ['tablet_pin'],
+  'apps/web/src/server/auth.ts': ['system'],
   'apps/web/src/server/device-pairing-plugin.ts': ['guest', 'guest'],
   'apps/web/src/server/reservations/write.ts': ['tablet_pin', 'tablet_pin'],
   'apps/web/src/server/restro-record.ts': [SESSION, 'restro'],
-  'apps/web/src/server/seed/service.ts': ['guest', 'integration'],
+  'apps/web/src/server/seed/service.ts': ['guest', 'system', 'integration'],
   'apps/web/src/server/songs/catalogue.ts': ['guest'],
   'apps/web/src/server/songs/write.ts': ['tablet_pin'],
   'apps/web/src/server/staff/acting.ts': ['restro', SESSION],
