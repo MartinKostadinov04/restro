@@ -547,6 +547,16 @@ describe('a card payment that failed where "a closed bill" or "not charged" is n
     }
   })
 
+  it('says to take the payment of an order whose bill is open at the till', () => {
+    expect(message({ billClosed: false }, 'en')).toEqual({
+      title: 'Club Nova: an order’s card payment couldn’t be taken (Table 7)',
+      body: 'The card was not charged, and the order’s bill is still open in barsy. Take the payment there.',
+    })
+    expect(message({ billClosed: false }, 'bg').body).toBe(
+      'Картата не е таксувана, а сметката на поръчката е още отворена в barsy. Приемете плащането там.',
+    )
+  })
+
   it('says it is not known if the card was charged, and where to check', () => {
     expect(message({ outcome: 'unknown' }, 'en').body).toBe(
       'It isn’t known if the card was charged. Check it in the Stripe account used then, before anyone takes the money again.',

@@ -3,6 +3,7 @@
 // "To fix" at the end of the night, with no button, for a table, a song request and a group payment;
 // and its row in "Needs you" on Tonight, whose words never say that the items may be paid again.
 import { screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { PaymentsView } from '@/server/tonight/payment-view'
@@ -164,7 +165,7 @@ describe('items left on a payment table, on Tonight', () => {
 })
 
 describe('a card payment that failed or was taken in part, on Tonight (#1290)', () => {
-  const draw = (money: Partial<MoneyRow>) => {
+  const show = (money: Partial<MoneyRow>, device = false, locale: 'en' | 'bg' = 'en') => {
     const row = {
       id: 'al_1',
       kind: money.variant === 'question' ? 'pay' : 'failed',
@@ -187,14 +188,17 @@ describe('a card payment that failed or was taken in part, on Tonight (#1290)', 
         ...money,
       } satisfies MoneyRow,
     } as unknown as ActionRow
-    const drawn = renderWithIntl(
+    return renderWithIntl(
       <RunProvider>
         <ul>
-          <ActionRowItem row={row} view={frame as never} primary={false} ago="" />
+          <ActionRowItem row={row} view={{ ...frame, device } as never} primary={false} ago="" />
         </ul>
       </RunProvider>,
-      { locale: 'en' },
+      { locale },
     )
+  }
+  const draw = (money: Partial<MoneyRow>) => {
+    const drawn = show(money)
     const text = screen.getByRole('listitem').textContent
     const buttons = screen.getAllByRole('button').map((button) => button.textContent)
     drawn.unmount()
@@ -213,7 +217,7 @@ describe('a card payment that failed or was taken in part, on Tonight (#1290)', 
   it('never says a bill is closed where it is still open', () => {
     const { text } = draw({ billOpen: true })
     expect(text).toContain("the card wasn't charged")
-    expect(text).toContain("the order's bill is still open in Till")
+    expect(text).toContain("the order's bill is still open in Till. Take the payment there.")
     expect(text).not.toMatch(/closed/)
     expect(text).not.toContain('storno')
   })
@@ -230,6 +234,66 @@ describe('a card payment that failed or was taken in part, on Tonight (#1290)', 
     expect(draw({ ...paid, toCollectMinor: 4000 }).text).toContain('€40.00 still to collect')
     expect(draw({ ...paid, toCollectMinor: 0 }).text).not.toContain('still to collect')
     expect(draw(paid).text).not.toContain('still to collect')
+  })
+
+  it('never says a close was tried of a payment charged in part, and asks about the rest', () => {
+    const paid = { variant: 'question', question: 'paid' } as const
+    const part = draw({ ...paid, toCollectMinor: 4000 })
+    expect(part.text).toContain('Part paid by card, the rest is still owed')
+    expect(part.text).toContain(
+      'Only some of the cards were charged. Was the rest paid and the receipt printed?',
+    )
+    expect(part.text).not.toMatch(/confirm/)
+    expect(part.buttons).toEqual(['Receipt printed', "I'll close it in Till"])
+    // Nothing left to collect: the close was tried, and its words stay.
+    for (const whole of [draw(paid), draw({ ...paid, toCollectMinor: 0 })]) {
+      expect(whole.text).toContain('Paid by card, close not confirmed')
+      expect(whole.text).toContain('Till did not confirm the close. Was the receipt printed?')
+      expect(whole.text).not.toContain('Only some of the cards')
+    }
+  })
+
+  describe('the sheet that confirms the answer', () => {
+    // What the cards paid has the tip in it; what is left has none.
+    const paid = {
+      variant: 'question',
+      question: 'paid',
+      amountMinor: 6000,
+      chargeMinor: 6500,
+    } as const
+    const sheetOf = async (
+      money: Partial<MoneyRow>,
+      button: RegExp,
+      locale: 'en' | 'bg' = 'en',
+    ) => {
+      const drawn = show({ ...paid, ...money }, true, locale)
+      await userEvent.click(screen.getByRole('button', { name: button }))
+      const text = (await screen.findByTestId('pin-sheet')).textContent
+      drawn.unmount()
+      return text?.replaceAll(/\s/g, ' ')
+    }
+
+    it('says of a payment charged in part what is already paid and what is left', async () => {
+      const left = { toCollectMinor: 4000 }
+      expect(await sheetOf(left, /Receipt printed/)).toContain(
+        'Nothing more is charged: €65.00 is already paid by card, and €40.00 was paid another way.',
+      )
+      expect(await sheetOf(left, /close it in Till/)).toContain(
+        '€65.00 is already paid by card. Take the other €40.00, close the bill on its payment table in Till and give the guests the receipt.',
+      )
+      expect(await sheetOf(left, /Till/, 'bg')).toMatch(
+        /65,00 € вече са платени с карта\. Приемете останалите 40,00 €, затворете сметката на масата ѝ за плащане в Till/,
+      )
+    })
+
+    it('keeps the words of a payment charged whole', async () => {
+      expect(await sheetOf({}, /Receipt printed/)).toContain(
+        'Nothing more is charged: the card already paid €65.00.',
+      )
+      expect(await sheetOf({}, /close it in Till/)).toContain(
+        'The card already paid €65.00. Close the bill on its payment table in Till and give the guest the receipt.',
+      )
+    })
   })
 
   it('titles the same alerts the same way on the Payments page', () => {
@@ -255,7 +319,9 @@ describe('a card payment that failed or was taken in part, on Tonight (#1290)', 
       drawn.unmount()
       return text
     }
-    expect(titleOf({ outcomeUnknown: true })).toContain('Not known if the card was charged')
+    expect(titleOf({ outcomeUnknown: true })).toContain(
+      'Bill closed, not known if the card was charged',
+    )
     expect(titleOf({ billOpen: true })).toContain("the order's bill is still open")
     expect(titleOf({})).not.toMatch(/Not known|still open/)
     const by = { who: { kind: 'staff', name: 'Test' }, telegram: false } as never
