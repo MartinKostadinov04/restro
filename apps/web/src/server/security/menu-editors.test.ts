@@ -2,7 +2,8 @@
 // as restro_app: the owner and an admin of the organisation write; a manager and a staff member of
 // the venue (plain members of the organisation with a role at the venue), a plain member and the
 // bar tablet (an owner's account on a shared device) are refused before anything moves. One write
-// of each door: the composer, its tags, the item sheet and the photo upload.
+// of each door: the composer, its tags, the item sheet and the photo upload. The one thing a manager
+// changes from the Studio is what is sold out tonight, as they can from Tonight (D212).
 import { DEFAULT_ROLE_PERMISSIONS } from '@restro/core/service'
 import { roleRows } from '@restro/core/service/role-rows-testing'
 import type { DbPool } from '@restro/db'
@@ -37,6 +38,9 @@ const WRITES = [
   'setItemTagsAction',
   'saveFillRowsAction',
 ] as const
+
+/** The Studio's two sold-out marks: the composer's, over many items, and the item sheet's. */
+const MARKS = ['setItemsSoldOutAction', 'setItemSoldOutAction'] as const
 
 type Who = 'owner' | 'admin' | 'manager' | 'member' | 'staff' | 'tablet'
 
@@ -83,7 +87,7 @@ describe.skipIf(!hasDatabase)('who edits the menu (as restro_app; RR-70)', () =>
     }
   }
 
-  const call = (org: SeededOrg, action: (typeof WRITES)[number]) => {
+  const call = (org: SeededOrg, action: (typeof WRITES | typeof MARKS)[number]) => {
     const entry = ATTACKS.find((attack) => attack.action === action)
     if (entry === undefined) throw new Error(`no attack for ${action}`)
     return entry.call(org, org)
@@ -146,4 +150,57 @@ describe.skipIf(!hasDatabase)('who edits the menu (as restro_app; RR-70)', () =>
       expect((await upload(photo())).status).toBe(415)
     }, 60_000)
   }
+
+  const marksOf = async (org: SeededOrg) =>
+    (
+      await owner.query<{ node_id: string }>(
+        `select node_id from restro.field_values
+          where tenant_id = $1 and field_key = 'for_sale' and scope = 'master' and value = 'false'::jsonb and node_id = $2`,
+        [org.tenantId, org.venues[0].item],
+      )
+    ).rowCount
+
+  for (const [who, kind] of [
+    ['owner', null],
+    ['admin', null],
+    ['manager', 'manager'],
+  ] as const) {
+    for (const action of MARKS) {
+      it(`${who}: marks sold out from the Studio (${action})`, async () => {
+        const org = await orgWith(kind)
+        as(org, who)
+        expect(await marksOf(org)).toBe(0)
+        expect(await call(org, action)).toMatchObject({ ok: true })
+        expect(await marksOf(org)).toBe(1)
+      }, 60_000)
+    }
+  }
+
+  for (const [who, kind] of REFUSED.filter(([name]) => name !== 'manager')) {
+    it(`${who}: marks nothing sold out from the Studio`, async () => {
+      const org = await orgWith(kind)
+      as(org, who)
+      const before = await fingerprint(owner, org.tenantId)
+      for (const action of MARKS) {
+        const answer = await call(org, action)
+        expect(refused(answer), `${action} answered ${JSON.stringify(answer)}`).toBe(true)
+      }
+      expect(changedTables(before, await fingerprint(owner, org.tenantId))).toEqual([])
+    }, 60_000)
+  }
+
+  it('manager: marks nothing sold out at a venue where they hold no role', async () => {
+    const org = await orgWith('manager')
+    as(org, 'manager')
+    const [, other] = org.venues
+    const before = await fingerprint(owner, org.tenantId)
+    const { setItemsSoldOutAction } = await import('@/composer/sold-out-actions')
+    const answer = await setItemsSoldOutAction({
+      venueId: other.id,
+      itemIds: [other.item],
+      soldOut: true,
+    })
+    expect(answer).toEqual({ ok: false, error: 'not_allowed' })
+    expect(changedTables(before, await fingerprint(owner, org.tenantId))).toEqual([])
+  }, 60_000)
 })

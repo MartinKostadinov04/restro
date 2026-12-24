@@ -3,9 +3,9 @@
 // it has no write of its own here. Every one is the service write path's
 // (`applyService`, rule 1), which checks the permission inside its own transaction (`songs.queue`,
 // and `ordering.pause` beside it for the door, D171) and appends the Log entry; this file only says
-// who is asking and shapes the answer. No POS and no payment provider is called here (rule 7): a play-mark owes the
-// worker a payment step, queued in the command's own transaction (the outbox, #592), and the worker
-// takes it some seconds after the sixty of the undo have run.
+// who is asking and shapes the answer. No POS and no payment provider is called here (rule 7): a
+// play-mark owes the worker a payment step, queued in the command's own transaction (the outbox,
+// #592), and the worker takes it some seconds after the sixty of the undo have run.
 //
 // Who acts: the signed-in account, or on a shared device (the booth's own) the person it remembers.
 // The DJ's taps are `quickOnSharedDevice`, so no PIN is asked for any of them (D141's own test, read
