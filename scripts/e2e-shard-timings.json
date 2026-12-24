@@ -69,6 +69,7 @@
     "tonight-group-payment.spec.ts": 13,
     "tonight-more.spec.ts": 97,
     "tonight-offline.spec.ts": 63,
+    "tonight-outside-hours.spec.ts": 20,
     "tonight-pay.spec.ts": 24,
     "tonight-prepay-receipt.spec.ts": 12,
     "tonight-receipt.spec.ts": 11,
