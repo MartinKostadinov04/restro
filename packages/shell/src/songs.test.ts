@@ -688,3 +688,92 @@ describe('the queue’s words (#528)', () => {
     expect(songStringsFor('bg_BG').queue.wanted(1)).toBe('1 гост я иска.')
   })
 })
+
+describe('the stage of a request whose payment Restro lost access to (#1290)', () => {
+  const lost = (over: Record<string, unknown> = {}) =>
+    songStage(request({ moneyState: 'not_charged', moneyWasHeld: true, ...over }))
+
+  it('keeps its place and says the card will not be charged', () => {
+    expect(lost()).toEqual({ kind: 'waiting', place: 2, note: 'notCharged' })
+    expect(lost({ status: 'with_dj' })).toEqual({ kind: 'with_dj', note: 'notCharged' })
+  })
+
+  it('is never the card step, in any status', () => {
+    for (const moneyState of ['not_charged', 'outcome_unknown']) {
+      for (const moneyWasHeld of [true, false]) {
+        for (const status of ['waiting', 'with_dj', 'played', 'released', 'swept', 'not_played']) {
+          expect(songStage(request({ moneyState, moneyWasHeld, status })).kind).not.toBe('card')
+        }
+      }
+    }
+  })
+
+  it('is over where the hold never stood, with nothing for a bank to let go', () => {
+    expect(lost({ moneyWasHeld: false })).toEqual({
+      kind: 'ended',
+      outcome: 'notCompleted',
+      release: 'none',
+    })
+  })
+
+  it('is over for a refused second tap on the same card, though the song goes on', () => {
+    // The Log never says `held` for this tap: the hold is read at the provider and handed straight to
+    // the release. It did stand, so the bank still has something to let go.
+    expect(lost({ reason: 'same_card', moneyWasHeld: false })).toEqual({
+      kind: 'ended',
+      outcome: 'sameCard',
+      release: 'none',
+      note: 'bankReleases',
+    })
+  })
+
+  it('leaves the bank to let the hold go once it is over, and claims no release of ours', () => {
+    expect(lost({ status: 'played' })).toEqual({
+      kind: 'played',
+      outcome: 'playedNotTaken',
+      note: 'bankReleases',
+    })
+    expect(lost({ status: 'released', reason: 'not_played_in_time' })).toEqual({
+      kind: 'ended',
+      outcome: 'notInTime',
+      release: 'none',
+      note: 'bankReleases',
+    })
+    expect(lost({ status: 'withdrawn', withdrawn: true, reason: 'guest_withdrew' })).toEqual({
+      kind: 'ended',
+      outcome: 'withdrawn',
+      release: 'none',
+      note: 'bankReleases',
+    })
+  })
+
+  it('sends a payment nobody can confirm to the staff, played or not', () => {
+    expect(lost({ status: 'played', moneyState: 'outcome_unknown' })).toEqual({
+      kind: 'played',
+      outcome: 'playedUnconfirmed',
+      note: 'askStaff',
+    })
+    for (const status of ['waiting', 'with_dj', 'released', 'swept', 'not_played', 'withdrawn']) {
+      expect(lost({ status, moneyState: 'outcome_unknown' }), status).toEqual({
+        kind: 'ended',
+        outcome: 'unconfirmed',
+        release: 'none',
+        note: 'askStaff',
+      })
+    }
+  })
+
+  it('says nothing of money to a guest whose own ask was free', () => {
+    const free = { ownFree: true, moneyState: null, moneyWasHeld: false }
+    expect(lost({ ...free, status: 'played' })).toEqual({ kind: 'played', outcome: null })
+    expect(lost(free)).toEqual({ kind: 'waiting', place: 2 })
+  })
+
+  it('reads both endings in the payment reply', () => {
+    for (const state of ['not_charged', 'outcome_unknown']) {
+      expect(SongPaymentReplySchema.safeParse({ state, reason: null, form: null }).success).toBe(
+        true,
+      )
+    }
+  })
+})

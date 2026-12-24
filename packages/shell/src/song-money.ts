@@ -8,7 +8,9 @@
 //
 // The reason codes are read as plain text, not as a type: the shell never imports the service layer
 // (dependency-cruiser's `pure-layers-no-io`), so the vocabulary is restated here and an unknown code
-// falls back to "not played · nothing was taken" — the safest thing to say about money nobody took.
+// falls back on the request itself, and last on "not played · nothing was taken" — the safest thing
+// to say about money nobody took. A card that will never be charged (`not_charged`) gets that last
+// line only where the DJ ended the request: otherwise nobody turned it down.
 // SR-4 (#524) owns the song screen and places these lines; this file owns which line is true.
 
 import type { SongMoneyStrings } from './strings'
@@ -28,6 +30,8 @@ export const SONG_MONEY_OUTCOMES = [
   'nightEnded',
   'notCompleted',
   'sameCard',
+  'playedUnconfirmed',
+  'unconfirmed',
 ] as const satisfies readonly SongMoneyOutcome[]
 
 /**
@@ -68,7 +72,21 @@ const NEVER_STOOD = [
 /** Which line is true for this view. Pure; never throws, so a new code can never blank the screen. */
 export function songMoneyOutcome(view: SongMoneyView): SongMoneyOutcome {
   if (view.moneyState === 'captured') return 'taken'
-  if (view.moneyState === 'released' || view.status === 'released' || view.status === 'swept') {
+  // Restro lost access while an ask had no definite answer (#1290). Read before everything else:
+  // the lines below say that nothing was taken, or that the payment is still going, and here nobody
+  // can know the first and the second is not true.
+  if (view.moneyState === 'outcome_unknown') {
+    return view.status === 'played' ? 'playedUnconfirmed' : 'unconfirmed'
+  }
+  // Restro lost access and the card will never be charged (#1290): over with nothing taken, as a
+  // release is, though the bank and not Restro lets the hold go.
+  const neverCharged = view.moneyState === 'not_charged'
+  if (
+    neverCharged ||
+    view.moneyState === 'released' ||
+    view.status === 'released' ||
+    view.status === 'swept'
+  ) {
     const reason = view.reason ?? ''
     // Their own act is read first, and it is not a defensive branch: a guest may take their ask
     // off a request that other guests keep alive (`core/service/songs/ask.ts` drops the request only
@@ -99,6 +117,11 @@ export function songMoneyOutcome(view: SongMoneyView): SongMoneyOutcome {
     // where it was swept, and otherwise the safest true sentence - nothing was taken.
     if (view.status === 'swept') return 'nightEnded'
     if (view.status === 'withdrawn') return 'withdrawn'
+    // Where neither the DJ nor the night ended it, the request ended because this was the last money
+    // behind it, and "not played" would read as the DJ's refusal.
+    if (neverCharged && view.status !== 'not_played' && view.status !== 'refused') {
+      return 'notCompleted'
+    }
     return 'notPlayed'
   }
   // Marked played with the money still in flight (the hold standing, or a refused capture being let

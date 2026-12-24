@@ -705,7 +705,7 @@ export async function readGuestSongs(
           ahead: waitingNow && row.kind === 'greeting' ? aheadOf(row.id) : null,
           moneyState: row.moneyState,
           moneyWasHeld: row.moneyWasHeld,
-          reason: withdrawn ? 'guest_withdrew' : (row.moneyReason ?? row.requestReason),
+          reason: guestReasonOf({ ...row, withdrawn }),
           amountMinor: shownMinorOf(row),
           currency: row.currency,
           canWithdraw: waitingNow && row.settledAt === null,
@@ -724,7 +724,15 @@ export async function readGuestSongs(
 // The payment, by the page's own handle
 
 /** How one request's payment stands, as the page shows it. */
-export type SongPaymentStanding = 'preparing' | 'form' | 'held' | 'taken' | 'releasing' | 'released'
+export type SongPaymentStanding =
+  | 'preparing'
+  | 'form'
+  | 'held'
+  | 'taken'
+  | 'releasing'
+  | 'released'
+  | 'not_charged'
+  | 'outcome_unknown'
 
 /** The page's payment, by its handle: how it stands, and the card form's values while it is open. */
 export interface SongPaymentRead {
@@ -747,7 +755,31 @@ export function standingOf(state: string, hasForm: boolean): SongPaymentStanding
   // A hold being let go is not yet let go (#770): `cancelling` is its own answer.
   if (state === 'cancelling') return 'releasing'
   if (state === 'released') return 'released'
+  // Restro lost access (#1290): endings of their own, and never `released`, which Restro did not do.
+  if (state === 'not_charged' || state === 'outcome_unknown') return state
   return 'preparing'
+}
+
+/**
+ * The reason a guest's own row carries. Their own act first; then what their payment says, which is
+ * the more exact of the two; then the request's.
+ *
+ * A payment Restro lost access to (#1290) is read the other way round: it can say only why the
+ * access went, so how the request ended is the request's to say. A refused second tap on the same
+ * card (#747) is one guest's and never the request's, so it is read from their payment alone.
+ */
+export function guestReasonOf(row: {
+  readonly withdrawn: boolean
+  readonly moneyState: string | null
+  readonly moneyReason: string | null
+  readonly requestReason: string | null
+}): string | null {
+  if (row.withdrawn) return 'guest_withdrew'
+  if (row.moneyState !== 'not_charged' || row.moneyReason === 'same_card') {
+    return row.moneyReason ?? row.requestReason
+  }
+  const ending = row.requestReason === 'same_card' ? null : row.requestReason
+  return ending ?? row.moneyReason
 }
 
 /**
