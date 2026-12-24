@@ -113,7 +113,7 @@ ALTER TABLE "restro"."shared_devices" FORCE ROW LEVEL SECURITY;--> statement-bre
 DO $$
 BEGIN
   IF to_regclass('drizzle.__drizzle_migrations') IS NOT NULL THEN
-    DELETE FROM drizzle.__drizzle_migrations WHERE created_at = 1798070625438;
+    DELETE FROM drizzle.__drizzle_migrations WHERE created_at = 1798079369217;
   END IF;
 END
 $$;
