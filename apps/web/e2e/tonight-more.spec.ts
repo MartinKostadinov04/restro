@@ -35,6 +35,15 @@ function seed(...args: string[]): string {
   )
 }
 
+/** When the club's service day ends, as the seed set it: 07:00, or noon for a seeding near 07:00. */
+let dayEndsAt = ''
+
+function dayEndFrom(printed: string): string {
+  const end = /"serviceDayEndsAt":"(\d\d:\d\d)"/.exec(printed)?.[1]
+  if (end === undefined) throw new Error(`the seed printed no service day end:\n${printed}`)
+  return end
+}
+
 async function signIn(page: Page, email: string) {
   await signInAs(page, email, { lands: /\/venues\/vn_[^/?]+|\/venues$/ })
   if (/\/venues\/vn_/.test(page.url())) return
@@ -120,7 +129,7 @@ test.beforeAll(async ({ browser }) => {
   // Three sign-ins, which Better Auth's limiter may make wait for each other, so the hook needs
   // more than its own 30 seconds (a file's test.setTimeout does not reach a hook).
   test.setTimeout(240_000)
-  seed('seed')
+  dayEndsAt = dayEndFrom(seed('seed'))
   owner = await person(browser, TONIGHT_OWNER_EMAIL, TABLET)
   waiter = await person(browser, TONIGHT_WAITER_EMAIL, TABLET)
   tablet = await person(browser, TONIGHT_TABLET_EMAIL, TABLET)
@@ -417,7 +426,7 @@ test.describe('the end of the night', () => {
     await taps.tap(page.getByRole('tab', { name: 'End of night' }))
     await expect(page.getByTestId('night-day')).toContainText('Night of')
     await expect(page.getByTestId('night-state')).toHaveText(
-      'So far tonight · the night ends at 07:00',
+      `So far tonight · the night ends at ${dayEndsAt}`,
     )
     const order = await page
       .locator('[data-testid="tonight-night"] section')
@@ -523,7 +532,7 @@ test.describe('the end of the night', () => {
         .nth(1),
     )
     expect(taps.count).toBe(2)
-    await expect(page.getByTestId('night-state')).toHaveText('Closed at 07:00')
+    await expect(page.getByTestId('night-state')).toHaveText(`Closed at ${dayEndsAt}`)
     await expect(page.getByTestId('night-sent-summary')).toHaveText(
       '1 sent · 0 added · 1 not sent · 0 unconfirmed',
     )

@@ -1,4 +1,4 @@
--- The way back from migrations/0095_move_roles.sql (the permissions plan §7, step 4). NOT run by
+-- The way back from migrations/0096_move_roles.sql (the permissions plan §7, step 4). NOT run by
 -- `pnpm db:migrate`. How to go back:
 --
 --   1. Stop the site and the worker, so nobody writes in between.
@@ -108,12 +108,12 @@ ALTER TABLE "restro"."staff_assignments" FORCE ROW LEVEL SECURITY;--> statement-
 ALTER TABLE "restro"."role_assignments" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
 ALTER TABLE "restro"."shared_devices" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
 
--- 5. Forget 0095 in Drizzle's journal (its `created_at` is the journal's `when` of 0095), so a
+-- 5. Forget 0096 in Drizzle's journal (its `created_at` is the journal's `when` of 0096), so a
 --    later `pnpm db:migrate` converts again.
 DO $$
 BEGIN
   IF to_regclass('drizzle.__drizzle_migrations') IS NOT NULL THEN
-    DELETE FROM drizzle.__drizzle_migrations WHERE created_at = 1798079369217;
+    DELETE FROM drizzle.__drizzle_migrations WHERE created_at = 1798115007362;
   END IF;
 END
 $$;

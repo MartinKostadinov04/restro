@@ -72,6 +72,7 @@ const read = (fixes: readonly NightPayFix[]): NightPayments => ({
   full: false,
   counts: { all: 0, captured: 0, released: 0, unconfirmed: 0 },
   fix: fixes,
+  unknown: [],
   notBrought: [],
   stornoFix: [],
   rows: [],

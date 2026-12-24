@@ -14,7 +14,13 @@
 
 import { randomUUID } from 'node:crypto'
 
-import { connectorLabel, isIntegrationKind, readOrderingSettings, venuePath } from '@restro/core'
+import {
+  connectorLabel,
+  isIntegrationKind,
+  readModules,
+  readOrderingSettings,
+  venuePath,
+} from '@restro/core'
 import {
   type AlertLocale,
   type AlertMessage,
@@ -58,6 +64,7 @@ import {
   pushSubscriptions,
   roleAssignments,
   roles,
+  sittings,
   staffMembers,
   venues,
   venueTables,
@@ -312,6 +319,7 @@ async function deliverForVenue(
   // Read after the sync, so an alert it just raised is not "from the future".
   const now = deps.now()
   const settings = readOrderingSettings(venue.settings)
+  const modules = readModules(venue.settings)
   const loaded = await withTenant(deps.pool, tenantId, async (tx) => {
     const since = new Date(now.getTime() - CLOSED_LOOKBACK_MS)
     const rows = await tx
@@ -328,7 +336,21 @@ async function deliverForVenue(
             settings: venue.settings,
             holders: rows.some((row) => row.permission !== null),
           })
-    return { rows, recipients }
+    const [outside] =
+      rows.length === 0
+        ? []
+        : await tx
+            .select({ id: sittings.id })
+            .from(sittings)
+            .where(
+              and(
+                eq(sittings.venueId, venue.id),
+                isNull(sittings.endedAt),
+                eq(sittings.openedOutsideHours, true),
+              ),
+            )
+            .limit(1)
+    return { rows, recipients, openedOutsideHours: outside !== undefined }
   })
 
   const loadedAlerts: LoadedAlert[] = loaded.rows.map((row) => ({
@@ -341,7 +363,7 @@ async function deliverForVenue(
       closedByItself: closedByItself(row),
       delivery: readDelivery(row.details),
       telegramRef: row.telegramMessageRef,
-      quietFor: quietReceivers(row.kind, row.details),
+      quietFor: quietReceivers(row.kind, row.details, modules),
     },
     permission: row.permission,
     details: row.details,
@@ -352,7 +374,13 @@ async function deliverForVenue(
   }))
   if (loadedAlerts.length === 0) return 0
 
-  const window = serviceHoursWindow(settings, venue.timezone, venue.serviceDayEndsAt, now)
+  const window = serviceHoursWindow(
+    settings,
+    venue.timezone,
+    venue.serviceDayEndsAt,
+    now,
+    loaded.openedOutsideHours,
+  )
   const venueChatId = settings.telegramChatId
   const plan = planDelivery({
     now,

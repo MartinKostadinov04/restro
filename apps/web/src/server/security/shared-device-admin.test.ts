@@ -26,6 +26,7 @@ import { ATTACKS } from './attack-table'
 import {
   changedTables,
   fingerprint,
+  openTheVenues,
   removeOrgs,
   type SeededOrg,
   seedOrg,
@@ -210,6 +211,7 @@ describe.skipIf(!hasDatabase)('the shared tablet and the admin writes (RR-84)', 
 
     beforeAll(async () => {
       org = await seedOrg(app, owner, 'ADMKEEP')
+      await openTheVenues(owner, org)
     }, 120_000)
 
     afterAll(async () => {

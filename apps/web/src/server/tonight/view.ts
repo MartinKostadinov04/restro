@@ -4,10 +4,15 @@
 // the browser: our ids and public fields only (rule 3), times as text in the venue's zone.
 import {
   type CallWaiterKind,
+  guestNight,
+  outsideHours,
   type PauseCause,
   type PayFirstLevel,
   type PayingMissing,
   pauseCauseOf,
+  phonesMaySend,
+  type ServiceClock,
+  tableNight,
 } from '@restro/core'
 import {
   holdsStaffRightsOnly,
@@ -235,6 +240,8 @@ export interface MoneyRow {
   readonly earlier: string | null
   /** A refused release of a card that was charged after all. */
   readonly charged: boolean
+  /** Items left on a payment table by a payment nobody knows the end of (D213): its own words. */
+  readonly outcomeUnknown?: true
   /**
    * The booking a prepayment's alert is about (#657): it has no table, so the row names the party
    * (null where it has no name or the reader may not see it) and opens the booking's night.
@@ -295,6 +302,11 @@ export interface TableTile {
   /** Sent orders of its open sitting. */
   readonly sentOrders: number
   readonly sittingId: string | null
+  /**
+   * Open, and the hour lets its phones order: the venue's hours do, or staff opened it outside them
+   * (`tableNight`, the answer Send gives too, #1338). A pause is not counted in.
+   */
+  readonly canOrder: boolean
   /**
    * The pay rule of the open sitting, where it is worth a line (#334): pay first, whichever level
    * set it, or a rule the party itself carries. The ordinary case — everything on the bill, on the
@@ -424,10 +436,20 @@ export interface TonightView {
   readonly nightEnd: { readonly at: string; readonly early: boolean } | null
   /**
    * Phone ordering tonight by the venue's service hours (S4): `later` with the hour it starts
-   * (`HH:mm`) while that is still to come, `none` on a night phones cannot order (a closed night,
-   * after last orders, or an opening with no hour); null while it runs and with no hours set.
+   * (`HH:mm`) while that is still to come, `none` when phones cannot order (a closed night, after
+   * last orders, no opening hours set, or an opening with no hour); null while it runs.
    */
   readonly phoneOrders: PhoneOrders
+  /**
+   * While `phoneOrders` is set: how many open tables can order all the same, because staff opened
+   * them outside opening hours (#1338). A paused table, or one whose bar is paused, is not counted.
+   */
+  readonly canOrderCount: number
+  /**
+   * The venue is outside its opening hours now: a table opened now is asked about first, and may be
+   * opened even once the night has ended (#1338).
+   */
+  readonly outsideHours: boolean
   readonly banners: readonly PauseBanner[]
   /**
    * Why card payments in the app are stopped, for every role; null while they flow and while
@@ -541,6 +563,7 @@ function moneyRowOf(
     holdAt: variant === 'question' && before !== null ? before.getTime() : null,
     earlier: alert.serviceDate === tonight ? null : alert.serviceDate,
     charged: details.code === 'already_captured',
+    ...(variant === 'stuck' && details.outcome === 'unknown' ? { outcomeUnknown: true } : {}),
     ...(alert.booking === undefined
       ? {}
       : {
@@ -572,6 +595,15 @@ function items(value: unknown): NonNullable<ActionRow['check']>['items'] {
   })
 }
 
+/** Phone ordering tonight as a guest's phone is told it, where it is not running (S4). */
+function phoneOrdersOf(clock: ServiceClock, now: Date): PhoneOrders {
+  const night = guestNight({ serviceHours: clock.hours }, clock.timeZone, clock.dayEndsAt, now)
+  if (phonesMaySend(night)) return null
+  return night.state === 'opens_later' && night.at !== null
+    ? { state: 'later', at: night.at }
+    : { state: 'none' }
+}
+
 /** Builds what the screen draws from core's reading of Tonight. */
 export function buildTonightView(input: {
   readonly tonight: Tonight
@@ -583,8 +615,8 @@ export function buildTonightView(input: {
   readonly operator?: boolean
   /** A person's own short session is on this shared device: no write asks for a PIN (#324). */
   readonly remembered?: boolean
-  /** Phone ordering tonight by the service hours, where it is not running (S4). */
-  readonly phoneOrders?: PhoneOrders
+  /** The venue's hours, its zone and when its service day ends. */
+  readonly clock: ServiceClock
   readonly now: Date
 }): TonightView {
   const { tonight, timezone } = input
@@ -992,6 +1024,8 @@ export function buildTonightView(input: {
       since: clock(table.sitting?.openedAt ?? null),
       sentOrders: open ? (sentCount.get(table.id) ?? 0) : 0,
       sittingId: table.sitting?.id ?? null,
+      canOrder:
+        table.sitting !== null && phonesMaySend(tableNight(input.clock, input.now, table.sitting)),
       payRule: payRuleLine(table.payRule),
       parties: open
         ? table.parties.map((party) => ({
@@ -1048,7 +1082,18 @@ export function buildTonightView(input: {
       holdsStaffRightsOnly(held),
     can,
     nightEnd: ended === null ? null : { at: clock(ended.at) ?? '', early: ended.early },
-    phoneOrders: input.phoneOrders ?? null,
+    phoneOrders: phoneOrdersOf(input.clock, input.now),
+    canOrderCount:
+      restro.length > 0
+        ? 0
+        : tiles.filter(
+            (tile) =>
+              tile.canOrder &&
+              !allBars &&
+              !tablePause.has(tile.id) &&
+              (tile.barId === null || !pausedBars.has(tile.barId)),
+          ).length,
+    outsideHours: outsideHours(input.now, input.clock) !== null,
     banners,
     paying:
       restro.length > 0

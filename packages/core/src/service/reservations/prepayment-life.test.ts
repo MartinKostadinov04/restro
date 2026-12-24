@@ -61,9 +61,11 @@ describe('prepaymentLife', () => {
     ).toBe('lapsed')
   })
 
-  it('reads a hold past its deadline as lapsed before the check has recorded it', () => {
-    expect(prepaymentLife(held(at(-0.01)), NOW)).toBe('lapsed')
-    expect(prepaymentLife(held(at(0)), NOW)).toBe('lapsed')
+  // The money may have been taken, or may still be: only the payment's ending says which (D214).
+  it('reads a hold past its deadline as being checked until its payment has ended', () => {
+    expect(prepaymentLife(held(at(-0.01)), NOW)).toBe('checking')
+    expect(prepaymentLife(held(at(-24 * 30)), NOW)).toBe('checking')
+    expect(prepaymentLife(held(at(0)), NOW)).toBe('checking')
     expect(prepaymentLife(held(at(0.01)), NOW)).toBe('held')
     // No deadline known: it is held until the provider says otherwise.
     expect(prepaymentLife(held(null), NOW)).toBe('held')
@@ -119,6 +121,26 @@ describe('prepaymentLife', () => {
           ),
         ).toBe(false)
       }
+    })
+  })
+
+  describe('once a person closed it as unresolved (D214)', () => {
+    const closed = (over: Partial<PrepaymentFacts> = {}) =>
+      facts({
+        prepayState: 'held',
+        payment: { state: 'unconfirmed', reason: 'closed_unresolved', captureBefore: at(-200) },
+        ...over,
+      })
+
+    it('reads as unknown, whatever the booking still says', () => {
+      // `released` is what a booking closed before D214 was left with.
+      for (const prepayState of ['asked', 'held', 'released']) {
+        expect(prepaymentLife(closed({ prepayState }), NOW), prepayState).toBe('unknown')
+      }
+    })
+
+    it('still reads money a person recorded as taken', () => {
+      expect(prepaymentLife(closed({ prepayMethod: 'card' }), NOW)).toBe('taken')
     })
   })
 
@@ -181,8 +203,8 @@ describe('what staff are offered', () => {
   it('counts pending and lapsed as wanting the money', () => {
     expect(prepaymentWanted('pending')).toBe(true)
     expect(prepaymentWanted('lapsed')).toBe(true)
-    for (const life of ['none', 'held', 'taken', 'released'] as const) {
-      expect(prepaymentWanted(life)).toBe(false)
+    for (const life of ['none', 'held', 'checking', 'taken', 'released', 'unknown'] as const) {
+      expect(prepaymentWanted(life), life).toBe(false)
     }
   })
 
@@ -194,6 +216,14 @@ describe('what staff are offered', () => {
     expect(paymentLinkOffered('taken', 'reserved')).toBe(false)
     expect(paymentLinkOffered('pending', 'seated')).toBe(false)
     expect(paymentLinkOffered('pending', 'cancelled')).toBe(false)
+  })
+
+  it('offers neither link nor cash while the payment is being checked (D214)', () => {
+    for (const status of ['requested', 'reserved', 'waiting', 'seated']) {
+      expect(paymentLinkOffered('checking', status), status).toBe(false)
+      expect(paidInCashOffered('checking', status), status).toBe(false)
+    }
+    expect(confirmOffersLink('checking')).toBe(false)
   })
 
   it('offers Paid in cash where money was asked and is not in', () => {
@@ -213,6 +243,11 @@ describe('what staff are offered', () => {
     // A card holding it is the provider's to settle, closed or not.
     expect(recordMoneyOffered('held', 'reserved')).toBe(false)
     expect(recordMoneyOffered('held', 'cancelled')).toBe(false)
+    // Nor is one still being checked; one nobody knows the outcome of is recorded by hand (D214).
+    for (const status of ['requested', 'reserved', 'finished', 'cancelled']) {
+      expect(recordMoneyOffered('checking', status), status).toBe(false)
+      expect(recordMoneyOffered('unknown', status), status).toBe(true)
+    }
     // Money still wanted: "Paid in cash" while the party is to come, Record money once closed.
     for (const status of ['requested', 'reserved', 'waiting', 'seated']) {
       expect(recordMoneyOffered('pending', status), status).toBe(false)
@@ -227,8 +262,13 @@ describe('what staff are offered', () => {
   })
 
   it('has Confirm offer the link again once the hold lapsed', () => {
-    const lapsed = prepaymentLife(held(at(-2)), NOW)
-    expect(confirmOffersLink(lapsed)).toBe(true)
+    const lapsed = facts({
+      prepayState: 'released',
+      payment: { state: 'released', reason: 'expired', captureBefore: at(-2) },
+    })
+    expect(confirmOffersLink(prepaymentLife(lapsed, NOW))).toBe(true)
+    // Past its deadline and not settled: the card may still be charged (D214).
+    expect(confirmOffersLink(prepaymentLife(held(at(-2)), NOW))).toBe(false)
     expect(confirmOffersLink(prepaymentLife(held(at(2)), NOW))).toBe(false)
     expect(confirmOffersLink('pending')).toBe(false)
   })

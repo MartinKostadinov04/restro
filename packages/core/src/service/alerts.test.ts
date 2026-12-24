@@ -3,15 +3,17 @@
 // staff devices for Web Push. Skipped without a database.
 import { randomUUID } from 'node:crypto'
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import { provisionVenue } from '../apply/provision'
+import { createIntegration } from '../apply/sources'
 import { hasDatabase, testSlug } from '../apply/test-database'
 import { newId } from '../ids'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import { readDelivery } from './alert-delivery'
 import { endpointHashOf, PushSubscribeSchema } from './alerts'
 import { applyService, type ServiceContext } from './index'
+import { readTonight } from './read'
 
 describe('the push services a device may name (RR-86)', () => {
   const BACKSLASH = String.fromCharCode(92)
@@ -367,6 +369,155 @@ describe.skipIf(!hasDatabase)('alerts (as the restro_app role)', () => {
       await pause()
       expect((await sync()).result).toMatchObject({ details: { raised: 1, reopened: 0 } })
       expect(await pausedAlerts()).toHaveLength(2)
+    })
+  })
+
+  describe('a paused connection that a venue with Ordering off shares (#1339)', () => {
+    let other: string
+    let integrationId: string
+
+    beforeAll(async () => {
+      other = (
+        await provisionVenue(world.app, world.tenantId, {
+          name: 'No ordering here',
+          slug: testSlug('alerts-off'),
+        })
+      ).id
+      integrationId = (
+        await createIntegration(world.app, world.tenantId, { kind: 'sim', host: '127.0.0.1:9432' })
+      ).id
+    })
+    beforeEach(async () => {
+      await world.owner.query('delete from restro.alerts where tenant_id = $1 and kind = $2', [
+        world.tenantId,
+        'ordering_paused',
+      ])
+      await world.owner.query('delete from restro.pauses where tenant_id = $1', [world.tenantId])
+      await setOrdering(world.venueId, true)
+      await setOrdering(other, false)
+      for (const venueId of [world.venueId, other]) {
+        await run(venueId, {
+          type: 'connection.pause',
+          integrationId,
+          cause: 'pos_unreachable',
+          unstable: false,
+          nextProbeAt: new Date(Date.now() + 15_000).toISOString(),
+          breaker: { open: { since: 1 } },
+        })
+      }
+    })
+
+    const setOrdering = (venueId: string, ordering: boolean) =>
+      world.owner.query(
+        `update restro.venues set settings = settings || jsonb_build_object('modules', $2::jsonb) where id = $1`,
+        [venueId, JSON.stringify({ ordering, reservations: true, song_requests: false })],
+      )
+    const run = async (venueId: string, command: Record<string, unknown>) => {
+      const { result } = await applyService(world.app, command, { ...worker(), venueId })
+      if (result.status !== 'accepted') throw new Error(`refused: ${result.code}`)
+      return result.details
+    }
+    const sync = (venueId: string) => run(venueId, { type: 'alerts.sync_pauses' })
+    const endPause = () =>
+      world.owner.query('update restro.pauses set lifted_at = now() where tenant_id = $1', [
+        world.tenantId,
+      ])
+    const alertsOf = async (venueId: string) =>
+      (
+        await world.owner.query<{ id: string; audience: string; done_at: Date | null }>(
+          `select id, audience, done_at from restro.alerts
+           where venue_id = $1 and kind = 'ordering_paused' order by raised_at`,
+          [venueId],
+        )
+      ).rows
+    /** The Log's lines about these alerts, oldest first. */
+    const logOf = async (venueId: string) => {
+      const ids = (await alertsOf(venueId)).map((row) => row.id)
+      const { rows } = await world.owner.query<{ kind: string; lifted: boolean | null }>(
+        `select kind, (details ->> 'lifted')::boolean as lifted from restro.log_entries
+         where venue_id = $1 and details ->> 'alertId' = any($2) order by seq`,
+        [venueId, ids],
+      )
+      return rows
+    }
+
+    it('is an alert at the venue that takes orders, and Restro’s team’s alone at the other', async () => {
+      await sync(world.venueId)
+      await sync(other)
+      expect(await alertsOf(world.venueId)).toMatchObject([{ audience: 'venue', done_at: null }])
+      expect(await alertsOf(other)).toMatchObject([{ audience: 'restro', done_at: null }])
+      expect(await logOf(world.venueId)).toEqual([{ kind: 'alert.raised', lifted: null }])
+      expect(await logOf(other)).toEqual([])
+      // The connection stays paused for both.
+      const { rows } = await world.owner.query<{ venues: string[] }>(
+        `select details -> 'venueIds' as venues from restro.pauses where target_id = $1`,
+        [integrationId],
+      )
+      expect(rows).toEqual([{ venues: [world.venueId, other] }])
+
+      await endPause()
+      await sync(world.venueId)
+      await sync(other)
+      expect((await alertsOf(other))[0]?.done_at).not.toBeNull()
+      expect(await logOf(world.venueId)).toEqual([
+        { kind: 'alert.raised', lifted: null },
+        { kind: 'alert.done', lifted: true },
+      ])
+      expect(await logOf(other)).toEqual([])
+    })
+
+    it('becomes the venue’s when Ordering is switched on during the pause', async () => {
+      await sync(other)
+      await setOrdering(other, true)
+      expect(await sync(other)).toMatchObject({ raised: 0, reopened: 0, closed: 0, moved: 1 })
+      expect(await alertsOf(other)).toMatchObject([{ audience: 'venue', done_at: null }])
+      expect(await logOf(other)).toEqual([{ kind: 'alert.raised', lifted: null }])
+      // Once only.
+      expect(await sync(other)).toMatchObject({ moved: 0 })
+    })
+
+    it('leaves the venue when Ordering is switched off during the pause, and never says it lifted', async () => {
+      await sync(world.venueId)
+      await setOrdering(world.venueId, false)
+      expect(await sync(world.venueId)).toMatchObject({ closed: 0, moved: 1 })
+      expect(await alertsOf(world.venueId)).toMatchObject([{ audience: 'restro', done_at: null }])
+      expect(await logOf(world.venueId)).toEqual([
+        { kind: 'alert.raised', lifted: null },
+        { kind: 'alert.done', lifted: null },
+      ])
+    })
+
+    it('reopens the same alert for whoever it is for now, when the pause returns within 10 minutes', async () => {
+      await sync(other)
+      const [before] = await alertsOf(other)
+      await endPause()
+      await sync(other)
+      await setOrdering(other, true)
+      await world.owner.query('update restro.pauses set lifted_at = null where tenant_id = $1', [
+        world.tenantId,
+      ])
+      expect(await sync(other)).toMatchObject({ raised: 0, reopened: 1 })
+      expect(await alertsOf(other)).toMatchObject([
+        { id: before?.id, audience: 'venue', done_at: null },
+      ])
+      expect(await logOf(other)).toEqual([{ kind: 'alert.raised', lifted: null }])
+    })
+
+    it('is not on Tonight for the venue’s people, only for Restro’s team', async () => {
+      await sync(other)
+      const seen = async (actor: ServiceContext['actor']) => {
+        const read = await readTonight(world.app, {
+          tenantId: world.tenantId,
+          venueId: other,
+          actor,
+        })
+        if (!read.ok) throw new Error('Tonight was refused')
+        return read.tonight.alerts.map((alert) => alert.kind)
+      }
+      expect(await seen({ kind: 'user', userId: ownerId, sessionId: 'session-1' })).toEqual([])
+      expect(await seen({ kind: 'operator', userId: operatorId, sessionId: 'session-1' })).toEqual([
+        'ordering_paused',
+      ])
     })
   })
 

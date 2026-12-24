@@ -172,6 +172,11 @@ describe('which venues count as in service', () => {
     ).toBe(false)
   })
 
+  it('does not count a venue that has opened no weekday: it has no night to wait for (#1336)', () => {
+    const noHours = { ...venue, settings: DEFAULT_ORDERING_SETTINGS }
+    expect(venueIsActive(noHours, new Date('2026-10-23T20:00:00Z'))).toBe(false)
+  })
+
   it('does not count a weekday the venue is closed', () => {
     expect(venueIsActive(venue, new Date('2026-10-21T20:00:00Z'))).toBe(false)
   })

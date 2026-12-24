@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { DEFAULT_ORDERING_SETTINGS, type OrderingSettings } from '../ordering-settings'
+import { guestNight, phonesMaySend } from '../service-hours'
 import {
   ALERT_RULES,
   CONNECTION_UNREADABLE_KIND,
@@ -13,16 +14,21 @@ import {
   ORDER_RATE_KIND,
   ORDER_UNCONFIRMED_KIND,
   PAUSED_KIND,
+  PAYING_UNSTABLE_KIND,
   PAYMENT_ALERT_KINDS,
   PAYMENT_CAPTURE_FAILED_KIND,
+  PAYMENT_OUTCOME_UNKNOWN_KIND,
   PAYMENT_RECOVERY_FAILING_KIND,
   PAYMENT_REFUND_ROUTE_OFF_KIND,
   PAYMENT_REFUNDED_KIND,
   PAYMENT_RELEASE_REFUSED_KIND,
+  PAYMENT_STUCK_KIND,
   quietReceivers,
   ruleOf,
+  SONG_HOLD_EMAIL_REFUSED_KIND,
   SONG_REPORT_KIND,
   serviceHoursWindow,
+  TABLE_CODE_BLOCK_KIND,
   TEAM_ALERT_KINDS,
 } from './alert-rules'
 import { ORDER_RATE_ALERT } from './order-rate'
@@ -67,7 +73,7 @@ describe('the team’s own alerts (D122 §7)', () => {
     const teamOnly = Object.entries(ALERT_RULES)
       .filter(([, rule]) => rule.team !== null && rule.push === null && rule.venueTelegram === null)
       .map(([kind]) => kind)
-    expect([...TEAM_ALERT_KINDS].sort()).toEqual([...teamOnly, 'payment_stuck'].sort())
+    expect([...TEAM_ALERT_KINDS].sort()).toEqual(teamOnly.sort())
   })
 })
 
@@ -122,7 +128,7 @@ describe('ruleOf (D120: who is told, how often)', () => {
     expect(ruleOf(PAUSED_KIND, 'venue').closesByAnswer).toBe(false)
   })
 
-  it('lets only the pre-opening check, the money alerts, the refund warnings, a big menu change, the floor’s tables and a failing recovery outside service hours', () => {
+  it('lets only the pre-opening check, the money alerts, the refund warnings, a big menu change, the floor’s tables, and the team’s alerts that daytime work can raise outside service hours', () => {
     const outside = Object.entries(ALERT_RULES)
       .filter(([, rule]) => rule.outsideServiceHours)
       .map(([kind]) => kind)
@@ -142,8 +148,47 @@ describe('ruleOf (D120: who is told, how often)', () => {
         FLOOR_TABLES_GONE_KIND,
         // #1050: a recovery that keeps failing may leave guests’ money held at any hour.
         PAYMENT_RECOVERY_FAILING_KIND,
+        // D213: a venue may remove Restro at the provider by day, while it is closed.
+        PAYMENT_OUTCOME_UNKNOWN_KIND,
+        // #1328: a prepayment is paid, and gets stuck, by day too.
+        PAYMENT_STUCK_KIND,
+        // #1332: the check before opening, a daytime prepayment and a daytime song request raise these.
+        CONNECTION_UNSTABLE_KIND,
+        CONNECTION_UNREADABLE_KIND,
+        PAYING_UNSTABLE_KIND,
+        SONG_HOLD_EMAIL_REFUSED_KIND,
       ].sort(),
     )
+  })
+
+  it('keeps an ordering phone’s trips and the code block quiet outside service hours (#1332)', () => {
+    for (const kind of [ORDER_RATE_KIND, ORDER_PACE_KIND, TABLE_CODE_BLOCK_KIND]) {
+      expect(ruleOf(kind, 'restro'), kind).toEqual(ruleOf('something_new', 'restro'))
+      expect(ruleOf(kind, 'restro').outsideServiceHours, kind).toBe(false)
+    }
+  })
+})
+
+describe('a payment that stays where it should not (#112, #1328)', () => {
+  it('tells Restro’s team alone at any hour, grouped as the team’s other alerts are', () => {
+    const rule = ruleOf(PAYMENT_STUCK_KIND, 'restro')
+    expect(rule).toEqual({ ...ruleOf('something_new', 'restro'), outsideServiceHours: true })
+    expect(rule.team).toEqual({ firstDelayMs: 0, minGapMs: 10 * 60_000, reminder: null })
+    expect(rule.push).toBeNull()
+    expect(rule.venueTelegram).toBeNull()
+  })
+})
+
+describe('unstable connections and unstable paying (D120, #1332)', () => {
+  it('tell Restro’s team alone at any hour, grouped as the team’s other alerts are', () => {
+    for (const kind of [CONNECTION_UNSTABLE_KIND, PAYING_UNSTABLE_KIND]) {
+      const rule = ruleOf(kind, 'restro')
+      expect(rule, kind).toEqual({
+        ...ruleOf('something_new', 'restro'),
+        outsideServiceHours: true,
+      })
+      expect(rule.team, kind).toEqual({ firstDelayMs: 0, minGapMs: 10 * 60_000, reminder: null })
+    }
   })
 })
 
@@ -193,16 +238,36 @@ describe('a refund outside Restro (#503)', () => {
   })
 
   it('pushes only a refund outside Restro the stop has not already told the owners of', () => {
-    expect(quietReceivers(PAYMENT_REFUNDED_KIND, { outsideRestro: true })).toEqual([])
+    expect(
+      quietReceivers(PAYMENT_REFUNDED_KIND, { outsideRestro: true }, { ordering: true }),
+    ).toEqual([])
     // Restro's own refund (no mark of outside): the group's storno message only.
-    expect(quietReceivers(PAYMENT_REFUNDED_KIND, {})).toEqual(['push'])
+    expect(quietReceivers(PAYMENT_REFUNDED_KIND, {}, { ordering: true })).toEqual(['push'])
     // A stray refund whose stop pushed already: one push, not two.
     expect(
-      quietReceivers(PAYMENT_REFUNDED_KIND, { outsideRestro: true, ownersToldBy: 'al_stop' }),
+      quietReceivers(
+        PAYMENT_REFUNDED_KIND,
+        { outsideRestro: true, ownersToldBy: 'al_stop' },
+        { ordering: true },
+      ),
     ).toEqual(['push'])
     // Every other kind keeps its receivers.
-    expect(quietReceivers(PAYMENT_REFUND_ROUTE_OFF_KIND, { outsideRestro: true })).toEqual([])
-    expect(quietReceivers(PAUSED_KIND, {})).toEqual([])
+    expect(
+      quietReceivers(PAYMENT_REFUND_ROUTE_OFF_KIND, { outsideRestro: true }, { ordering: true }),
+    ).toEqual([])
+    expect(quietReceivers(PAUSED_KIND, {}, { ordering: true })).toEqual([])
+  })
+})
+
+describe('a pause at a venue with Ordering off (#1339)', () => {
+  it('is kept from its people, never from Restro’s team', () => {
+    expect(quietReceivers(PAUSED_KIND, {}, { ordering: false })).toEqual(['push', 'venueTelegram'])
+    expect(quietReceivers(PAUSED_KIND, {}, { ordering: true })).toEqual([])
+    // Only the pause's alert is about ordering: every other kind keeps its receivers.
+    expect(quietReceivers(PAYMENT_REFUND_ROUTE_OFF_KIND, {}, { ordering: false })).toEqual([])
+    expect(
+      quietReceivers(PAYMENT_REFUNDED_KIND, { outsideRestro: true }, { ordering: false }),
+    ).toEqual([])
   })
 })
 
@@ -235,6 +300,40 @@ describe('serviceHoursWindow', () => {
     const window = serviceHoursWindow(settings, SOFIA, '07:00', new Date('2026-10-21T20:00:00Z'))
     expect(window).toMatchObject({ date: '2026-10-21', opensAt: null, closesAt: null })
     expect(window.inService).toBe(false)
+  })
+
+  it('is in service at every hour where no weekday is opened, though phones may not order (#1336, #1338)', () => {
+    const none = DEFAULT_ORDERING_SETTINGS
+    const start = Date.parse('2026-10-19T00:00:00Z')
+    for (let hour = 0; hour < 7 * 24; hour++) {
+      const now = new Date(start + hour * 3_600_000)
+      const window = serviceHoursWindow(none, SOFIA, '07:00', now)
+      const mayOrder = phonesMaySend(guestNight(none, SOFIA, '07:00', now))
+      expect({ mayOrder, ...window }, now.toISOString()).toEqual({
+        mayOrder: false,
+        inService: true,
+        // No hours, so no opening and no closing is made up.
+        opensAt: null,
+        closesAt: null,
+        date: window.date,
+      })
+    }
+  })
+
+  it('is in service outside the hours while a table staff opened then is open (#1338)', () => {
+    for (const at of [
+      '2026-10-23T15:00:00Z', // before opening
+      '2026-10-24T03:00:00Z', // after closing
+      '2026-10-21T20:00:00Z', // a closed weekday
+    ]) {
+      const now = new Date(at)
+      const unmarked = serviceHoursWindow(settings, SOFIA, '07:00', now)
+      expect(unmarked.inService, at).toBe(false)
+      expect(serviceHoursWindow(settings, SOFIA, '07:00', now, true), at).toEqual({
+        ...unmarked,
+        inService: true,
+      })
+    }
   })
 })
 

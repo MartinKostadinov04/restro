@@ -4,7 +4,7 @@
 -- permission list: change them there, never here. Every pending migration runs in one transaction,
 -- so a case it cannot convert stops it with nothing changed, and so does a table that stays busy
 -- for 2 seconds; then it can be run again. The way back is
--- packages/db/migrations-reverse/0095_move_roles.down.sql.
+-- packages/db/migrations-reverse/0096_move_roles.down.sql.
 SET LOCAL lock_timeout = '2s';--> statement-breakpoint
 ALTER TABLE "restro"."venues" NO FORCE ROW LEVEL SECURITY;--> statement-breakpoint
 ALTER TABLE "restro"."tenants" NO FORCE ROW LEVEL SECURITY;--> statement-breakpoint

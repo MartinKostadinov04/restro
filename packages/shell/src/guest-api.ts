@@ -78,6 +78,14 @@ export const TURNSTILE_BOOKING_CANCEL_ACTION = 'booking_cancel'
  */
 export const GUEST_PAYMENT_HEADER = 'X-Restro-Payment'
 
+/**
+ * The header a page sends once it knows every one of today's `NIGHT_STATES`, with this value
+ * (#1338). A page loaded before `not_open` existed refuses an answer that names it, so without the
+ * header the server says `closed`, which that page already draws.
+ */
+export const GUEST_NIGHT_HEADER = 'X-Restro-Night'
+export const GUEST_NIGHT_KNOWN = 'not_open'
+
 /** A payment handle: 16 random bytes (128 bits), base64url. */
 export const PAYMENT_HANDLE_PATTERN = /^[A-Za-z0-9_-]{22}$/
 
@@ -86,9 +94,11 @@ export const GUEST_LOCATION_STATES = ['off', 'needed', 'held'] as const
 
 /**
  * Where the venue's night stands for a phone (#82, D122 §4): open, in the last-orders notice,
- * not open yet, or closed for tonight.
+ * not open yet, closed after tonight's last orders, or not open at all: a closed weekday, or a venue
+ * with no opening hours (#1338). A public reason only: never the hours, nor that staff opened the
+ * table outside them.
  */
-export const NIGHT_STATES = ['open', 'last_orders', 'opens_later', 'closed'] as const
+export const NIGHT_STATES = ['open', 'last_orders', 'opens_later', 'closed', 'not_open'] as const
 
 /** The oldest tap the API takes, in milliseconds (a day; an order edit is refused past 30 s). */
 const MAX_AGE_MS = 24 * 60 * 60_000

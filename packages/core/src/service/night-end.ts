@@ -40,7 +40,6 @@ import {
 } from '@restro/db'
 import { and, eq, inArray, isNull, ne } from 'drizzle-orm'
 
-import { readOrderingSettings } from '../ordering-settings'
 import { type ServiceClock, serviceHoursOn } from '../service-hours'
 import type { ServiceTx } from './definition'
 import { open, type ReadInput } from './night-read'
@@ -48,20 +47,9 @@ import { sweepDetails, sweepNightLines, writeNightRecord } from './reservations/
 import { lockNight, lockNightReservations } from './reservations/rows'
 import { nightEndStatus, type ReservationKind, type ReservationStatus } from './reservations/status'
 import { accepted, type ServiceResult } from './results'
+import type { Sitting } from './rows'
 import { closeOpenTables, openPaymentSittings } from './sittings'
-
-/** The venue's clock, as the night's end reads it from the venue's own settings. */
-export function venueClock(venue: {
-  readonly timezone: string
-  readonly serviceDayEndsAt: string
-  readonly settings: Readonly<Record<string, unknown>>
-}): ServiceClock {
-  return {
-    timeZone: venue.timezone,
-    dayEndsAt: venue.serviceDayEndsAt,
-    hours: readOrderingSettings(venue.settings).serviceHours,
-  }
-}
+import { venueClock } from './venue-clock'
 
 /**
  * Whether ending the night at `now` is ending it **early**: before the closing hour of that service
@@ -122,6 +110,11 @@ async function endedOn(tx: ReadTx, venueId: string, serviceDate: string): Promis
 export interface NightEndCommand {
   readonly serviceDate: string
   readonly early: boolean
+  /**
+   * The closing hour's own run leaves these open: tables staff opened outside opening hours after
+   * the closing had come (#1338). A person who ends the night closes every table.
+   */
+  readonly spare?: (sitting: Sitting) => boolean
 }
 
 /**
@@ -142,6 +135,7 @@ export async function endTheNight(
   const before = await openSittingBills(stx.tx, stx.venueId)
   const closing = await closeOpenTables(stx, command.early ? 'staff_closed' : 'closing_hour', {
     keepPaying: true,
+    ...(command.spare === undefined ? {} : { spare: command.spare }),
   })
   const closed = Number(closing.details.closed ?? 0)
   const kept = Number(closing.details.kept ?? 0)

@@ -51,6 +51,7 @@ pay.returned | from guest | no permission
 pay.start | from guest | no permission
 pay_first.set | from staff | settings.connect_payments, or another by its content; a fresh sign-in
 paying.breaker | from worker | no permission
+payment.account_gone | from worker | no permission
 payment.answer | from staff | money.follow_up
 payment.captured | from worker | no permission
 payment.check | from worker | no permission
@@ -95,6 +96,7 @@ pin.reset | from staff | settings.roles; a fresh sign-in
 pin.reveal | from staff | settings.roles; a fresh sign-in
 plan.remove | from staff | settings.reservations
 plan.save | from staff | settings.reservations
+prepayment.account_gone | from worker | no permission
 prepayment.cancel | from worker | no permission
 prepayment.captured | from worker | no permission
 prepayment.check | from worker | no permission
@@ -187,6 +189,7 @@ song_request.report | from guest | no permission
 song_request.support | from guest | no permission
 song_request.withdraw | from guest | no permission
 song_settings.set | from staff | settings.songs; a fresh sign-in
+songs.account_gone | from worker | no permission
 songs.auto_stop | from worker | no permission
 songs.capture_hold | from worker | no permission
 songs.close_door | from staff | ordering.pause; and songs.queue; no PIN on a tablet

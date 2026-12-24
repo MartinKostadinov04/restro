@@ -7,10 +7,14 @@ import {
   guestNight,
   hoursConfigured,
   LAST_ORDERS_NOTICE_MINUTES,
+  lastClosingAt,
   nextOpening,
+  outsideHours,
+  outsideOpeningHolds,
   phonesMaySend,
   preOpeningCheckAt,
   serviceNightAt,
+  tableNight,
 } from './service-hours'
 
 const SOFIA = 'Europe/Sofia'
@@ -226,9 +230,9 @@ describe('guestNight', () => {
   const night = (iso: string, hours: ServiceHours = HOURS) =>
     guestNight({ serviceHours: hours }, SOFIA, '07:00', at(iso))
 
-  it('is never gated until the venue has opened a weekday', () => {
+  it('is not open at a venue that has opened no weekday', () => {
     expect(night('2026-10-23T12:00:00Z', CLOSED_DAYS)).toEqual({
-      state: 'open',
+      state: 'not_open',
       at: null,
     })
   })
@@ -249,9 +253,9 @@ describe('guestNight', () => {
     })
   })
 
-  it('is closed on a closed weekday of a venue that has hours', () => {
+  it('is not open on a closed weekday, which is not "closed for tonight"', () => {
     expect(night('2026-10-22T19:30:00Z')).toEqual({
-      state: 'closed',
+      state: 'not_open',
       at: null,
     })
   })
@@ -261,6 +265,70 @@ describe('guestNight', () => {
     expect(phonesMaySend({ state: 'last_orders', at: '04:30' })).toBe(true)
     expect(phonesMaySend({ state: 'opens_later', at: '22:00' })).toBe(false)
     expect(phonesMaySend({ state: 'closed', at: null })).toBe(false)
+    expect(phonesMaySend({ state: 'not_open', at: null })).toBe(false)
+  })
+})
+
+// #1338. In Sofia: Friday night opens at 22:00 (19:00Z), last orders 04:30 (01:30Z), closes at
+// 05:30 (02:30Z); the service day ends at 07:00 (04:00Z).
+describe('outside opening hours', () => {
+  it('says why, and is null from opening to closing, last orders passed or not', () => {
+    const outside = (iso: string, hours?: ServiceHours) => outsideHours(at(iso), config(hours))
+    expect(outside('2026-10-23T18:59:59Z')).toEqual({ reason: 'later', opensAt: '22:00' })
+    expect(outside('2026-10-23T19:00:00Z')).toBeNull()
+    expect(outside('2026-10-24T01:30:00Z')).toBeNull()
+    expect(outside('2026-10-24T02:29:59Z')).toBeNull()
+    expect(outside('2026-10-24T02:30:00Z')).toEqual({ reason: 'closed' })
+    expect(outside('2026-10-24T03:59:59Z')).toEqual({ reason: 'closed' })
+    expect(outside('2026-10-24T04:00:00Z')).toEqual({ reason: 'later', opensAt: '22:00' })
+    expect(outside('2026-10-22T19:30:00Z')).toEqual({ reason: 'closed' })
+    expect(outside('2026-10-23T20:00:00Z', CLOSED_DAYS)).toEqual({ reason: 'none' })
+  })
+
+  it('finds the latest closing, over closed weekdays, and none without hours', () => {
+    const last = (iso: string, hours?: ServiceHours) =>
+      lastClosingAt(at(iso), config(hours))?.toISOString() ?? null
+    expect(last('2026-10-24T02:29:59Z')).toBe('2026-10-18T02:30:00.000Z')
+    expect(last('2026-10-24T02:30:00Z')).toBe('2026-10-24T02:30:00.000Z')
+    expect(last('2026-10-24T20:00:00Z')).toBe('2026-10-24T02:30:00.000Z')
+    // One open weekday: a week back, the hour before it closes again.
+    const friday = { ...CLOSED_DAYS, fri: NIGHT }
+    expect(last('2026-10-24T02:00:00Z', friday)).toBe('2026-10-17T02:30:00.000Z')
+    expect(last('2026-10-24T02:30:00Z', CLOSED_DAYS)).toBeNull()
+  })
+
+  const marked = (iso: string) => ({ openedOutsideHours: true, openedAt: at(iso) })
+  const unmarked = (iso: string) => ({ openedOutsideHours: false, openedAt: at(iso) })
+
+  it('holds a table staff opened by hand until the next closing, and no other table', () => {
+    const holds = (opened: ReturnType<typeof marked>, now: string, hours?: ServiceHours) =>
+      outsideOpeningHolds(opened, at(now), config(hours))
+    expect(holds(marked('2026-10-23T12:00:00Z'), '2026-10-24T02:29:59Z')).toBe(true)
+    expect(holds(marked('2026-10-23T12:00:00Z'), '2026-10-24T02:30:00Z')).toBe(false)
+    expect(holds(marked('2026-10-24T03:00:00Z'), '2026-10-25T03:29:59Z')).toBe(true)
+    expect(holds(marked('2026-10-24T03:00:00Z'), '2026-10-25T03:30:00Z')).toBe(false)
+    expect(holds(marked('2026-01-01T03:00:00Z'), '2026-10-25T03:30:00Z', CLOSED_DAYS)).toBe(true)
+    expect(holds(unmarked('2026-10-24T03:00:00Z'), '2026-10-24T03:01:00Z')).toBe(false)
+    expect(holds(unmarked('2026-10-24T03:00:00Z'), '2026-10-24T03:01:00Z', CLOSED_DAYS)).toBe(false)
+  })
+
+  it('takes orders at that table outside the hours, and by the hours inside them', () => {
+    const night = (opened: ReturnType<typeof marked>, now: string) =>
+      tableNight(config(), at(now), opened)
+    const early = marked('2026-10-23T12:00:00Z')
+    expect(night(early, '2026-10-23T12:01:00Z')).toEqual({ state: 'open', at: null })
+    expect(night(unmarked('2026-10-23T12:00:00Z'), '2026-10-23T12:01:00Z')).toEqual({
+      state: 'opens_later',
+      at: '22:00',
+    })
+    expect(night(early, '2026-10-24T01:20:00Z')).toEqual({ state: 'last_orders', at: '04:30' })
+    expect(night(early, '2026-10-24T01:30:00Z')).toEqual({ state: 'closed', at: null })
+    // Kept open past its closing (a payment): it takes no more orders.
+    expect(night(early, '2026-10-24T02:30:00Z')).toEqual({ state: 'closed', at: null })
+    expect(night(marked('2026-10-24T03:00:00Z'), '2026-10-24T03:01:00Z')).toEqual({
+      state: 'open',
+      at: null,
+    })
   })
 })
 

@@ -944,6 +944,8 @@ describe('Send: no local success (test 3)', () => {
       [{ state: 'last_orders' as const, at: '04:30' }, W.lastOrdersAt('04:30'), true],
       [{ state: 'closed' as const, at: null }, W.orderingClosedTonight, false],
       [{ state: 'opens_later' as const, at: '22:00' }, W.orderingOpensAt('22:00'), false],
+      // A closed weekday, or a venue with no opening hours: never "for tonight" (#1338).
+      [{ state: 'not_open' as const, at: null }, W.refusals.ordering_closed, false],
     ] as const
     for (const [night, words, sends] of cases) {
       const host = orderHost({
@@ -953,6 +955,9 @@ describe('Send: no local success (test 3)', () => {
       const { unmount } = drawFace(host)
       const sheet = openBag()
       expect(sheet.textContent, night.state).toContain(words)
+      expect(sheet.textContent?.includes(W.orderingClosedTonight), night.state).toBe(
+        night.state === 'closed',
+      )
       expect(maybeSendButton(sheet) !== null, night.state).toBe(sends)
       unmount()
       cleanup()

@@ -94,7 +94,7 @@ describe.skipIf(!hasDatabase)('pay-first items (as the restro_app role)', () => 
   const step = async (command: Record<string, unknown>) =>
     (await applyService(world.app, command, worker())).result
 
-  async function add(itemId: string, qty: number) {
+  async function add(itemId: string, qty: number, optionIds: string[] = []) {
     const { result } = await applyService(
       world.app,
       {
@@ -103,7 +103,7 @@ describe.skipIf(!hasDatabase)('pay-first items (as the restro_app role)', () => 
         actionId: randomUUID(),
         ageMs: 50,
         itemId,
-        optionIds: [],
+        optionIds,
         qty,
         note: '',
       },
@@ -112,7 +112,12 @@ describe.skipIf(!hasDatabase)('pay-first items (as the restro_app role)', () => 
     expect(result.status).toBe('accepted')
   }
 
-  const line = (itemId: string, qty: number) => ({ itemId, optionIds: [], qty, note: '' })
+  const line = (itemId: string, qty: number, optionIds: string[] = []) => ({
+    itemId,
+    optionIds,
+    qty,
+    note: '',
+  })
   /** A fresh handle's hash, as the guest API makes one for each Send that pays. */
   const handleHash = () => createHash('sha256').update(randomUUID()).digest('hex')
 
@@ -277,6 +282,7 @@ describe.skipIf(!hasDatabase)('pay-first items (as the restro_app role)', () => 
         }),
       ],
     )
+    await world.openAroundTheClock()
     await world.declareCapabilities({ notesReachTicket: true, firstItemsOpenBill: true })
     // The venue's legal details are part of what turns paying on (#198).
     await world.owner.query(
@@ -377,6 +383,32 @@ describe.skipIf(!hasDatabase)('pay-first items (as the restro_app role)', () => 
     expect(result).toMatchObject({ status: 'accepted' })
     expect(result.details.sentOrderId).toBeUndefined()
     expect(typeof result.details.paymentId).toBe('string')
+  })
+
+  it("refuses a pay-first line whose options aren't the item's own: nothing sent or charged (#1341)", async () => {
+    const option = newId('nd')
+    await add(beer, 1)
+    await add(gin, 1, [option])
+    // Alone, and beside a line for the bill: the whole Send is refused.
+    for (const bill of [[], [line(beer, 1)]]) {
+      expect((await send(bill, [line(gin, 1, [option])])).result).toMatchObject({
+        status: 'refused',
+        code: 'item_unavailable',
+        details: { itemId: gin },
+      })
+    }
+    for (const table of ['payments', 'sent_orders']) {
+      const { rows } = await world.owner.query(
+        `select id from restro.${table} where sitting_id = $1`,
+        [sittingId],
+      )
+      expect(rows).toEqual([])
+    }
+    // Both lines are still on the order, held by no payment.
+    expect(await orderLines()).toEqual([
+      ['beer', 1, null],
+      ['gin', 1, null],
+    ])
   })
 
   it('a "Send and pay" takes every pay-first line the phone has, never some of them', async () => {

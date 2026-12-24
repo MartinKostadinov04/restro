@@ -69,6 +69,17 @@ const StoredTick = TickSchema.nullable().default(null).catch(null)
 /** Nothing ticked. Named once, so a tick added later cannot be forgotten in one of the three places. */
 const NO_TICKS = { cardTypeInTill: null, receiptEmailsOff: null, publicDetails: null } as const
 
+/**
+ * An account the venue used before the one its row names now (D213 §3). `removedAt` is when the
+ * provider said the venue took Restro's access to it away, or null while that was never said.
+ */
+export const EarlierAccountSchema = z.looseObject({
+  providerKind: z.string().min(1).max(32),
+  accountRef: z.string().min(1).max(255),
+  removedAt: z.iso.datetime({ offset: true }).nullable().default(null).catch(null),
+})
+export type EarlierAccount = z.output<typeof EarlierAccountSchema>
+
 /** `payment_accounts.checks` as stored. A key left out is "not done" or "none". */
 export const AccountChecksSchema = z.looseObject({
   /** The provider allowed card payments when it was last read. */
@@ -87,6 +98,22 @@ export const AccountChecksSchema = z.looseObject({
    * timeout, or after the owner's tick) asks for the same account again, not a second one.
    */
   connectAttempt: z.string().min(1).max(64).nullable().default(null).catch(null),
+  /**
+   * The accounts left behind by a new connection, oldest first, each with its own removal: a
+   * payment still open at one is judged by that account, never by the venue's account now.
+   * Backend only (rule 3): no view, Log line or answer names one. An entry that cannot be read
+   * drops alone: a payment at an account whose mark is lost would never close.
+   */
+  earlierAccounts: z
+    .array(z.unknown())
+    .default([])
+    .catch([])
+    .transform((entries) =>
+      entries.flatMap((entry) => {
+        const read = EarlierAccountSchema.safeParse(entry)
+        return read.success ? [read.data] : []
+      }),
+    ),
   ticks: z
     .looseObject({
       cardTypeInTill: StoredTick,
@@ -107,6 +134,7 @@ export const NO_CHECKS: AccountChecks = {
   guestHost: null,
   domainHost: null,
   connectAttempt: null,
+  earlierAccounts: [],
   ticks: { ...NO_TICKS },
 }
 
@@ -114,6 +142,35 @@ export const NO_CHECKS: AccountChecks = {
 export function readAccountChecks(stored: unknown): AccountChecks {
   const parsed = AccountChecksSchema.safeParse(stored ?? {})
   return parsed.success ? parsed.data : NO_CHECKS
+}
+
+/** The venue's account row, as far as "which account" goes. */
+export interface AccountRowRef {
+  readonly providerKind: string
+  readonly accountRef: string | null
+  readonly checks: unknown
+}
+
+/**
+ * True when the provider said the venue removed Restro from this very account (D213 §3): the
+ * account the row names now, or one the venue used before. Anything else (a 401, a 403, an outage,
+ * an account the row never knew) is not a removal.
+ */
+export function accessRemovedAt(
+  row: AccountRowRef | null,
+  account: { readonly providerKind: string; readonly accountRef: string },
+): boolean {
+  if (row === null) return false
+  const checks = readAccountChecks(row.checks)
+  if (row.providerKind === account.providerKind && row.accountRef === account.accountRef) {
+    return checks.lostReason === 'access_removed'
+  }
+  return checks.earlierAccounts.some(
+    (earlier) =>
+      earlier.providerKind === account.providerKind &&
+      earlier.accountRef === account.accountRef &&
+      earlier.removedAt !== null,
+  )
 }
 
 /** The states of `payment_accounts.state` (`PAYMENT_ACCOUNT_STATES` in `@restro/db`). */

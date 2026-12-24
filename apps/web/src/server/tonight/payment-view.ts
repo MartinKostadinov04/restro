@@ -10,6 +10,7 @@ import {
   type NightPayFix,
   type NightPaymentRow,
   type NightPayments,
+  type NightUnknownPayment,
   type PaymentDetail,
   type PaymentSong,
   paymentNumberOf,
@@ -111,6 +112,8 @@ export interface MoneyAlertView {
   readonly variant: MoneyVariant
   /** The second question (items not back) has its own title. */
   readonly linesNotBack: boolean
+  /** Items left on a payment table by a payment nobody knows the end of (D213): its own answer. */
+  readonly outcomeUnknown?: true
   readonly table: string
   readonly numbered: boolean
   readonly answer: {
@@ -197,6 +200,11 @@ export interface PaymentsView {
     readonly table: string
     readonly numbered: boolean
   }[]
+  /**
+   * The payments nobody knows the end of (D213): a line each, no answer here, on their own night
+   * and on today's page until closing by hand exists (#1290, part 3).
+   */
+  readonly unknown?: readonly NightUnknownPayment[]
   /** Refunds still waiting for a storno, from any day: a line each, no answer here (#222). */
   readonly stornoFix: readonly {
     readonly refundId: string
@@ -284,6 +292,7 @@ export function paymentsView(read: NightPayments, timezone: string): PaymentsVie
       table: entry.name ?? entry.number ?? '',
       numbered: entry.name === null && entry.number !== null,
     })),
+    unknown: read.unknown,
     stornoFix: read.stornoFix.map((fix) => ({
       refundId: fix.refundId,
       paymentId: fix.paymentId,
@@ -327,6 +336,7 @@ export function paymentsView(read: NightPayments, timezone: string): PaymentsVie
                   alertId: alert.alertId,
                   variant,
                   linesNotBack: alert.kind === 'payment_lines_not_back',
+                  ...(alert.outcomeUnknown ? { outcomeUnknown: true } : {}),
                   table: alert.table,
                   numbered: alert.numbered,
                   answer:

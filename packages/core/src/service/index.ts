@@ -422,6 +422,7 @@ export {
   type SentOrderStep,
   type Who,
 } from './night-read'
+export type { NightUnknownPayment } from './night-unknown'
 export { ORDER_RATE_ALERT } from './order-rate'
 export * from './organization'
 export {
@@ -744,7 +745,6 @@ export {
   spotStateOfNight,
 } from './reservations/plan-state'
 export {
-  CLOSED_UNRESOLVED,
   hasOpenPrepayment,
   PREPAYMENT_FORM_MS,
   PREPAYMENT_OPEN_STATES,
@@ -756,10 +756,10 @@ export {
   prepaymentCaptureMinor,
   prepaymentNextStep,
   prepaymentNotTaken,
-  prepaymentUnresolved,
   prepaymentUnresolvedFrom,
 } from './reservations/prepayment'
 export {
+  CLOSED_UNRESOLVED,
   confirmOffersLink,
   HOLD_LAPSED_REASON,
   PREPAYMENT_LIVES,
@@ -769,6 +769,7 @@ export {
   paidInCashOffered,
   paymentLinkOffered,
   prepaymentLife,
+  prepaymentUnresolved,
   prepaymentWanted,
   prepaymentWarnAt,
   prepaymentWarnDue,
@@ -998,4 +999,5 @@ export { OUT_OF_STOCK_ALERT, type StockNotice } from './stock'
 export { readVenueServesOrders } from './table-capabilities'
 export { MAX_REVEALED_CODES } from './table-codes'
 export { type TelegramLinkSaying, telegramLinkText } from './telegram-link-text'
+export { venueClock } from './venue-clock'
 export { waiterCallLapsesAt } from './waiter-call'

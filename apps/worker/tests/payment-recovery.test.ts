@@ -30,6 +30,28 @@ const row = (partial: Partial<RecoveryRow>): RecoveryRow => ({
   ...partial,
 })
 
+describe('a payment at an account the venue removed Restro from (D213)', () => {
+  const removed = (partial: Partial<RecoveryRow>) =>
+    recoveryActions(row({ accountRemoved: true, idleMs: PAYMENT_STALE_MS, ...partial }))
+
+  it('is ended whatever it waits for: a table, a DJ, a deadline or a refused release', () => {
+    expect(removed({ state: 'held' })).toContain('prepare')
+    expect(removed({ kind: 'song_request', state: 'held' })).toEqual(['prepare'])
+    expect(removed({ kind: 'prepayment', state: 'held' })).toEqual(['prepare'])
+    expect(removed({ state: 'cancelling', releaseRefused: true })).toEqual(['prepare'])
+    // The same payments wait where the account works.
+    expect(recoveryActions(row({ kind: 'song_request', state: 'held', idleMs: 1e9 }))).toEqual([])
+  })
+
+  it('is left alone while a job may be at it, once its money was taken, and once it has ended', () => {
+    const song = { kind: 'song_request', state: 'held' } as const
+    expect(removed({ ...song, idleMs: PAYMENT_STALE_MS - 1 })).toEqual([])
+    expect(removed({ ...song, capturedMinor: 500 })).toEqual([])
+    expect(removed({ state: 'not_charged' })).toEqual([])
+    expect(removed({ state: 'outcome_unknown' })).toEqual([])
+  })
+})
+
 describe('one pass of the payment recovery', () => {
   it('takes a payment the worker moves on again after a minute untouched, not before', () => {
     for (const state of ['requested', 'priced', 'cancelling', 'isolated', 'checked', 'closed']) {

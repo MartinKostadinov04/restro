@@ -26,6 +26,7 @@ describe.skipIf(!hasDatabase)('tables open for phones (as the restro_app role)',
 
   beforeAll(async () => {
     world = await openServiceWorld('sittings')
+    await world.openAroundTheClock()
     ownerId = await world.addUser('owner')
     // A member who is no owner or admin holds what their venue role holds.
     managerId = await world.addUser('member')

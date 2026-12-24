@@ -1,5 +1,5 @@
 {
-  "id": "2e8aaa98-26b9-4075-9c6f-783704fe5451",
+  "id": "695a82ce-09b3-4fd6-9bf5-a495c1e959a3",
   "prevId": "77f6008d-ea58-46cd-a591-5b1ac485e5f4",
   "version": "7",
   "dialect": "postgresql",
@@ -9561,12 +9561,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "venue_id": {
-          "name": "venue_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "edited_at": {
           "name": "edited_at",
           "type": "timestamp with time zone",
@@ -9663,34 +9657,6 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
-        },
-        "roles_venue_shipped_unique": {
-          "name": "roles_venue_shipped_unique",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "venue_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "kind",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"restro\".\"roles\".\"kind\" in ('venue_owner', 'manager', 'staff') and \"restro\".\"roles\".\"venue_id\" is not null and \"restro\".\"roles\".\"archived_at\" is null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
         }
       },
       "foreignKeys": {
@@ -9702,16 +9668,6 @@
           "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
           "onDelete": "restrict",
-          "onUpdate": "no action"
-        },
-        "roles_venue_fk": {
-          "name": "roles_venue_fk",
-          "tableFrom": "roles",
-          "tableTo": "venues",
-          "schemaTo": "restro",
-          "columnsFrom": ["tenant_id", "venue_id"],
-          "columnsTo": ["tenant_id", "id"],
-          "onDelete": "no action",
           "onUpdate": "no action"
         }
       },
@@ -9725,10 +9681,6 @@
       },
       "policies": {},
       "checkConstraints": {
-        "roles_venue": {
-          "name": "roles_venue",
-          "value": "\"restro\".\"roles\".\"venue_id\" is null or \"restro\".\"roles\".\"kind\" is null or \"restro\".\"roles\".\"kind\" in ('venue_owner', 'manager', 'staff')"
-        },
         "roles_id_format": {
           "name": "roles_id_format",
           "value": "\"restro\".\"roles\".\"id\" ~ '^rl_[0-9A-Za-z]+$'"
@@ -10761,6 +10713,13 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
+        },
+        "opened_outside_hours": {
+          "name": "opened_outside_hours",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         },
         "ended_at": {
           "name": "ended_at",
@@ -13864,28 +13823,6 @@
           ],
           "isUnique": true,
           "where": "\"restro\".\"staff_members\".\"pin_hmac\" is not null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "staff_members_live_account_unique": {
-          "name": "staff_members_live_account_unique",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "user_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"restro\".\"staff_members\".\"user_id\" is not null and \"restro\".\"staff_members\".\"archived_at\" is null",
           "concurrently": false,
           "method": "btree",
           "with": {}

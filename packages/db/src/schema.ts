@@ -1905,6 +1905,12 @@ export const sittings = restro.table(
     openedAt: timestamp('opened_at', { withTimezone: true }).notNull().defaultNow(),
     /** Opened alone, or with "Open all". */
     openedHow: text('opened_how').notNull(),
+    /**
+     * Opened by hand outside the venue's opening hours, after staff confirmed it (#1338): its phones
+     * can order outside those hours, until the next closing hour. Stored, not worked out from the
+     * hours, which an owner can change while the table is open.
+     */
+    openedOutsideHours: boolean('opened_outside_hours').notNull().default(false),
     endedAt: timestamp('ended_at', { withTimezone: true }),
     endReason: text('end_reason'),
     /** Whether the POS bill has held lines, so a table opened before its first item isn't ended. */
@@ -3829,8 +3835,8 @@ export const paymentHolds = restro.table(
     providerPaymentRef: text('provider_payment_ref'),
     /**
      * *Backend*: the provider's id of the venue account this card's hold was asked at, as
-     * `payments.provider_account_ref` (D213, #1290). Nothing writes it yet; null for good on a hold
-     * asked before it is written, whose payment is never closed on a guess.
+     * `payments.provider_account_ref` (D213, #1290). Null for good on a hold asked before this was
+     * recorded, whose payment is never closed on a guess.
      */
     providerAccountRef: text('provider_account_ref'),
     /**

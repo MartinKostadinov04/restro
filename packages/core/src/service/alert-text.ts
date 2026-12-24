@@ -119,6 +119,8 @@ interface Strings {
   readonly paymentCheckFailedBody: string
   readonly paymentStranded: (table: string) => string
   readonly paymentStrandedBody: (source: string) => string
+  /** The same, where nobody knows if the card was charged (D213). */
+  readonly paymentStrandedUnknownBody: (source: string) => string
   readonly paymentCaptureFailed: (venue: string, table: string) => string
   readonly paymentCaptureFailedBody: (source: string) => string
   readonly paymentReleaseRefused: (venue: string, table: string) => string
@@ -134,6 +136,12 @@ interface Strings {
   readonly payingPausedBody: (source: string) => string
   readonly payingUnstable: (venue: string) => string
   readonly paymentStuck: (venue: string, table: string) => string
+  /** A payment nobody knows the end of, for Restro's team (D213): no amount, and no song's name. */
+  readonly paymentOutcomeUnknown: (venue: string, table: string) => string
+  readonly songOutcomeUnknown: (venue: string) => string
+  /** The same of a booking's prepayment (D214), which has no table. */
+  readonly prepaymentOutcomeUnknown: (venue: string) => string
+  readonly paymentOutcomeUnknownBody: string
   readonly prepaymentCaptureFailed: (venue: string) => string
   readonly prepaymentCaptureFailedBody: string
   readonly prepaymentStuck: (venue: string) => string
@@ -316,6 +324,8 @@ const EN: Strings = {
     'The bill changed, its payment table was busy or the card was refused, so it stopped before it closed. The card was not charged.',
   paymentStranded: (table) => `${table}: items are stuck on a payment table`,
   paymentStrandedBody: (source) => `Move them back to the table in ${source}.`,
+  paymentStrandedUnknownBody: (source) =>
+    `The card may already have been charged. Ask a manager before taking payment again. The payment table stays busy until it is cleared in ${source}.`,
   paymentCaptureFailed: (venue, table) =>
     `${venue}: a closed bill’s card payment couldn’t be taken (${table})`,
   paymentCaptureFailedBody: (source) =>
@@ -339,6 +349,12 @@ const EN: Strings = {
     `The payment provider is not answering. Ordering goes on; take payments in ${source}.`,
   payingUnstable: (venue) => `${venue}: card payments in the app are unstable`,
   paymentStuck: (venue, table) => `${venue}: a card payment is not moving on (${table})`,
+  paymentOutcomeUnknown: (venue, table) =>
+    `${venue}: not known if a card payment was charged (${table})`,
+  songOutcomeUnknown: (venue) => `${venue}: not known if a song request’s payment was charged`,
+  prepaymentOutcomeUnknown: (venue) => `${venue}: not known if a booking’s prepayment was charged`,
+  paymentOutcomeUnknownBody:
+    'Restro lost access to the venue’s payment account before an answer came. Only the venue can check the payment, in the payment account used then.',
   prepaymentCaptureFailed: (venue) => `${venue}: a booking’s prepayment couldn’t be taken`,
   prepaymentCaptureFailedBody: 'Nothing was charged, and the card hold was released.',
   prepaymentStuck: (venue) => `${venue}: a booking’s prepayment is not moving on`,
@@ -515,6 +531,8 @@ const BG: Strings = {
     'Сметката се промени, масата ѝ за плащане беше заета или картата беше отказана, затова плащането спря преди приключване. Картата не е таксувана.',
   paymentStranded: (table) => `${table}: артикули останаха на маса за плащане`,
   paymentStrandedBody: (source) => `Върнете ги на масата в ${source}.`,
+  paymentStrandedUnknownBody: (source) =>
+    `Картата може вече да е таксувана. Попитайте мениджър, преди да вземете плащане отново. Масата за плащане остава заета, докато не бъде освободена в ${source}.`,
   paymentCaptureFailed: (venue, table) =>
     `${venue}: плащане с карта по приключена сметка не можа да бъде взето (${table})`,
   paymentCaptureFailedBody: (source) =>
@@ -538,6 +556,13 @@ const BG: Strings = {
     `Доставчикът на плащания не отговаря. Поръчките продължават; приемайте плащания в ${source}.`,
   payingUnstable: (venue) => `${venue}: плащането с карта в приложението е нестабилно`,
   paymentStuck: (venue, table) => `${venue}: плащане с карта не продължава (${table})`,
+  paymentOutcomeUnknown: (venue, table) =>
+    `${venue}: не е ясно дали плащане с карта е таксувано (${table})`,
+  songOutcomeUnknown: (venue) => `${venue}: не е ясно дали плащане за музикална заявка е таксувано`,
+  prepaymentOutcomeUnknown: (venue) =>
+    `${venue}: не е ясно дали предплащане по резервация е таксувано`,
+  paymentOutcomeUnknownBody:
+    'Restro загуби достъп до платежната сметка на обекта, преди да дойде отговор. Само обектът може да провери плащането, в платежната сметка, използвана тогава.',
   prepaymentCaptureFailed: (venue) => `${venue}: предплащане по резервация не можа да бъде взето`,
   prepaymentCaptureFailedBody: 'Нищо не е таксувано, а задържането по картата е освободено.',
   prepaymentStuck: (venue) => `${venue}: предплащане по резервация не продължава`,
@@ -870,7 +895,13 @@ export function alertMessage(
     case 'payment_check_failed':
       return { title: words.paymentCheckFailed(table), body: words.paymentCheckFailedBody }
     case 'payment_stranded':
-      return { title: words.paymentStranded(table), body: words.paymentStrandedBody(source) }
+      return {
+        title: words.paymentStranded(table),
+        body:
+          alert.details.outcome === 'unknown'
+            ? words.paymentStrandedUnknownBody(source)
+            : words.paymentStrandedBody(source),
+      }
     case 'payment_capture_failed':
       // A booking's prepayment has no table and no bill (#657): its words name the booking.
       if (aboutBooking(alert, context)) {
@@ -913,6 +944,19 @@ export function alertMessage(
     case 'payment_stuck':
       if (aboutBooking(alert, context)) return { title: words.prepaymentStuck(venueName), body: '' }
       return { title: words.paymentStuck(venueName, table), body: '' }
+    case 'payment_outcome_unknown':
+      if (aboutBooking(alert, context)) {
+        return {
+          title: words.prepaymentOutcomeUnknown(venueName),
+          body: words.paymentOutcomeUnknownBody,
+        }
+      }
+      return {
+        title: aboutSong(alert, context)
+          ? words.songOutcomeUnknown(venueName)
+          : words.paymentOutcomeUnknown(venueName, table),
+        body: words.paymentOutcomeUnknownBody,
+      }
     case 'paying_unstable':
       return { title: words.payingUnstable(venueName), body: '' }
     case 'payment_refunded': {

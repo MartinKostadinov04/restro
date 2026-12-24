@@ -196,6 +196,16 @@ export function MoneyQuestion({
   )
 }
 
+/** On a shared device the button is drawn and the PIN sheet names the person (D141). */
+function mayRecordMoney(frame: RvFrame): boolean {
+  return frame.can.payRule || frame.device
+}
+
+/** Whether the sheet offers this person "Record money…": the booking allows it, and so may they. */
+export function offersRecordMoney(detail: RvDetailView, frame: RvFrame): boolean {
+  return detail.prepaymentOffers.record && mayRecordMoney(frame)
+}
+
 export function MoneySection({
   detail,
   frame,
@@ -211,8 +221,7 @@ export function MoneySection({
   const t = useTranslations('reservations')
   const [open, setOpen] = useState(false)
   const money = detail.money
-  // On a shared device the button is drawn and the PIN sheet names the person (D141).
-  const may = (frame.can.payRule || frame.device) && onRecord !== undefined
+  const may = mayRecordMoney(frame) && onRecord !== undefined
   // A card still holding the money is the provider's to settle, and money still wanted is recorded
   // through "Paid in cash" while the party is to come; once the booking is closed it is recorded
   // here, which ends the pending prepayment (#669). The booking's read decides (`record`).

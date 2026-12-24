@@ -1,0 +1,252 @@
+// A table's payment ended because the venue removed Restro at the provider (D213, #1290). Nothing
+// can be asked of that account any more: not the money, not that the hold is let go. So the payment
+// ends by what Restro already knows, one of two ways: `not_charged` (the money was never asked for,
+// or every ask was refused) or `outcome_unknown` (an ask had no definite answer).
+//
+// The rule is decided here, under the payment's locks, whatever the worker read before: the account
+// the payment was asked at is recorded and marked removed, or nothing is written. The items go free
+// only for `not_charged`, and only once they are back on the guests' table (`lines_back_at`).
+
+import { paymentSteps } from '@restro/db'
+import { eq } from 'drizzle-orm'
+import { z } from 'zod'
+
+import { captureUnanswered } from '../capture-answers'
+import { idSchema } from '../ids'
+import { ACCESS_REMOVED_REASON, accountRemoved, raiseOutcomeUnknown } from './account-removed'
+import {
+  PAYMENT_CHECK_FAILED_KIND,
+  PAYMENT_OUTCOME_UNKNOWN_KIND,
+  PAYMENT_STRANDED_KIND,
+} from './alert-rules'
+import { defineCommand, type ServiceTx } from './definition'
+import {
+  endShareBeforeClose,
+  type HoldRow,
+  holdsOf,
+  logHold,
+  neverMade,
+  refundTakenCards,
+  SHARE_SHORT,
+  setHold,
+} from './group-payment'
+import {
+  closeAttempted,
+  closePaymentAlert,
+  endPayFirstBeforePos,
+  enterAttempted,
+  isFinalHold,
+  isFinalPaymentState,
+  type PAYMENT_STEP_NAMES,
+  type PaymentRow,
+} from './pay'
+import { at, type Locked, lockRoute, move, raise, refusedLock, UNDONE_REASONS } from './pay-route'
+import { refused } from './results'
+
+/**
+ * The same, where a pay-first order was already on the till: the order stands, and the waiter takes
+ * the payment. The guest's own line reads this (`packages/shell/src/paying.ts`).
+ */
+export const ACCESS_REMOVED_ON_TILL_REASON = 'access_removed_on_till'
+
+/** The states in which a payment's items stand on its payment table, or may. */
+const AWAY_STATES: readonly string[] = ['isolated', 'entered', 'checked']
+
+interface Card {
+  readonly hold: HoldRow
+  /** A capture of this card has no definite answer. */
+  readonly unanswered: boolean
+}
+
+/** What is known of the payment's money, read under its lock. */
+interface Known {
+  readonly cards: readonly Card[]
+  /** One of a group payment's cards was charged. */
+  readonly taken: boolean
+  /** One ask for the money, of the payment or of a card not charged, has no definite answer. */
+  readonly unanswered: boolean
+  readonly isolateAttempted: boolean
+  /** Every ask went to the account the payment records. */
+  readonly recorded: boolean
+}
+
+/** Whether a recorded step is `name`, a name that `payment.step` takes. */
+const isStep = (row: { readonly step: string }, name: (typeof PAYMENT_STEP_NAMES)[number]) =>
+  row.step === name
+
+async function known(stx: ServiceTx, payment: PaymentRow): Promise<Known> {
+  const steps = await stx.tx
+    .select({
+      holdId: paymentSteps.holdId,
+      step: paymentSteps.step,
+      outcome: paymentSteps.outcome,
+      answer: paymentSteps.answer,
+    })
+    .from(paymentSteps)
+    .where(eq(paymentSteps.paymentId, payment.id))
+  const holds = payment.sharedMinor === null ? [] : await holdsOf(stx, payment.id)
+  const capturesOf = (id: string | null) =>
+    steps.filter((row) => isStep(row, 'capture') && row.holdId === id)
+  const cards = holds.map((hold) => ({
+    hold,
+    unanswered: hold.state !== 'captured' && captureUnanswered(capturesOf(hold.id)),
+  }))
+  const asked = new Set(steps.filter((row) => isStep(row, 'createHold')).map((row) => row.holdId))
+  return {
+    cards,
+    taken: holds.some((hold) => hold.state === 'captured'),
+    unanswered: captureUnanswered(capturesOf(null)) || cards.some((card) => card.unanswered),
+    isolateAttempted: steps.some((row) => isStep(row, 'isolateLines')),
+    recorded: holds.every(
+      (hold) => !asked.has(hold.id) || hold.providerAccountRef === payment.providerAccountRef,
+    ),
+  }
+}
+
+/** True where the items are on the guests' table, or free on the guests' order, for certain. */
+async function linesBack(stx: ServiceTx, payment: PaymentRow, facts: Known): Promise<boolean> {
+  if (payment.kind === 'pay_first') {
+    // `not_on_till` is a manager's answer: the order is not on the till after all.
+    return payment.reason === 'not_on_till' || !(await enterAttempted(stx, payment.id))
+  }
+  if (!facts.isolateAttempted) return true
+  // `cancelling` follows only a move that wrote nothing, or a move back that was seen done; one
+  // whose items could not go back says `stranded`.
+  return payment.state === 'cancelling' && payment.reason !== 'stranded'
+}
+
+/** Every card not ended yet gets its own ending, in the payment's transaction. */
+async function endCards(stx: ServiceTx, payment: PaymentRow, facts: Known): Promise<void> {
+  for (const { hold, unanswered } of facts.cards) {
+    if (isFinalHold(hold.state)) continue
+    // A card never asked for holds nothing anywhere: it ends as one always did.
+    const made = !(await neverMade(stx, hold.id))
+    const state = !made ? 'released' : unanswered ? 'outcome_unknown' : 'not_charged'
+    await setHold(stx, hold, state, { reason: ACCESS_REMOVED_REASON })
+    await logHold(stx, payment, hold, state, ACCESS_REMOVED_REASON)
+  }
+}
+
+/**
+ * Staff's alert for items left on the payment table. After `outcome_unknown` its words say that the
+ * card may have been charged, so one raised before, which says only to move them back, is replaced.
+ */
+async function raiseLeft(stx: ServiceTx, locked: Locked, unknown: boolean): Promise<void> {
+  if (!unknown) return raise(stx, locked, PAYMENT_STRANDED_KIND, 'alerts.answer')
+  const earlier = locked.alerts.get(PAYMENT_STRANDED_KIND)
+  if (earlier !== undefined && earlier.doneAt === null) await closePaymentAlert(stx, earlier.id)
+  const others = new Map([...locked.alerts].filter(([kind]) => kind !== PAYMENT_STRANDED_KIND))
+  await raise(stx, { ...locked, alerts: others }, PAYMENT_STRANDED_KIND, 'alerts.answer', {
+    outcome: 'unknown',
+  })
+}
+
+/**
+ * `payment.account_gone` (D213, #1290): the payment's account is one the venue removed Restro from,
+ * so the payment ends, each of its cards with it. Where its items stand on a payment table and
+ * nothing was charged, they go back first: the payment takes the road of a failed check, and ends on
+ * the next run, once the move back is proven or given up.
+ *
+ * Refused, with the payment left as it is: no account recorded (a payment from before it was), the
+ * account not marked removed, money taken (its bill closes), or a move to the payment table still
+ * under way (`lines_moving`).
+ */
+export function paymentAccountGone() {
+  return defineCommand({
+    schema: z.strictObject({
+      type: z.literal('payment.account_gone'),
+      paymentId: idSchema('py'),
+    }),
+    origins: ['worker'],
+    permission: null,
+    idempotency: 'by_state',
+    async handle(stx, command) {
+      const locked = await lockRoute(stx, command.paymentId, {
+        alertKinds: [
+          PAYMENT_CHECK_FAILED_KIND,
+          PAYMENT_OUTCOME_UNKNOWN_KIND,
+          PAYMENT_STRANDED_KIND,
+        ],
+      })
+      if (refusedLock(locked)) return locked
+      const { payment } = locked
+      if (isFinalPaymentState(payment.state)) return at(payment, payment.state, false)
+      if (payment.providerAccountRef === null) return refused(null, 'account_unrecorded')
+      if (payment.capturedMinor !== null) return refused(null, 'payment_captured')
+      const facts = await known(stx, payment)
+      if (!facts.recorded) return refused(null, 'account_unrecorded')
+      const account = {
+        providerKind: payment.providerKind,
+        accountRef: payment.providerAccountRef,
+      }
+      if (!(await accountRemoved(stx, account))) return refused(null, 'account_not_removed')
+
+      const undoing = payment.state === 'isolated' && UNDONE_REASONS.includes(payment.reason ?? '')
+      const away = AWAY_STATES.includes(payment.state)
+      // A bill closed, or that may be, before its money was taken (D127's earlier order).
+      if (payment.state === 'closed' || (away && (await closeAttempted(stx, payment.id)))) {
+        return refused(null, 'close_attempted')
+      }
+      // Every card was charged already: the bill closes as it always does.
+      const left = facts.cards.some(({ hold }) => !isFinalHold(hold.state))
+      if (facts.taken && !left && !facts.unanswered && !undoing && payment.reason !== SHARE_SHORT) {
+        return refused(null, 'payment_captured')
+      }
+      const back = await linesBack(stx, payment, facts)
+      if (!back && !away && payment.state !== 'cancelling') return refused(null, 'lines_moving')
+
+      if (!back && away && payment.kind === 'on_bill' && !facts.taken && !facts.unanswered) {
+        if (undoing) return at(payment, payment.state, false)
+        // The last check can't pass with no hold behind it: the items go back as after any failed one.
+        if (payment.sharedMinor === null) {
+          const details = { cause: ACCESS_REMOVED_REASON }
+          await move(stx, locked, 'isolated', { reason: 'check_failed' }, details)
+        } else {
+          await endShareBeforeClose(stx, locked, 'check_failed', { why: ACCESS_REMOVED_REASON })
+        }
+        await raise(stx, locked, PAYMENT_CHECK_FAILED_KIND, 'alerts.answer')
+        return at(payment, 'isolated', true)
+      }
+
+      await endCards(stx, payment, facts)
+      // A card charged while the others were not is owed back in full (D202). The refund can't be
+      // sent any more, so it fails and stands on Tonight for a manager to follow.
+      if (facts.taken) {
+        await refundTakenCards(
+          stx,
+          payment,
+          facts.cards.map(({ hold }) => hold),
+        )
+      }
+      const state = facts.unanswered ? 'outcome_unknown' : 'not_charged'
+      const free = back && state === 'not_charged' && !facts.taken
+      const onTill = payment.kind === 'pay_first' && !back
+      await move(stx, locked, state, {
+        reason: onTill ? ACCESS_REMOVED_ON_TILL_REASON : ACCESS_REMOVED_REASON,
+        formValues: null,
+        ...(free ? { linesBackAt: await stx.dbNow() } : {}),
+      })
+      if (payment.kind === 'pay_first' && back) {
+        await endPayFirstBeforePos(stx, payment, ACCESS_REMOVED_REASON)
+      }
+      if (state === 'outcome_unknown') {
+        // It says that the card was not charged, which nobody knows now.
+        const checkFailed = locked.alerts.get(PAYMENT_CHECK_FAILED_KIND)
+        if (checkFailed !== undefined && checkFailed.doneAt === null) {
+          await closePaymentAlert(stx, checkFailed.id)
+        }
+        if (!locked.alerts.has(PAYMENT_OUTCOME_UNKNOWN_KIND)) {
+          await raiseOutcomeUnknown(stx, payment)
+        }
+      }
+      if (!back && payment.paymentTableId !== null) {
+        await raiseLeft(stx, locked, state === 'outcome_unknown')
+      }
+      return at(payment, state, true)
+    },
+  })
+}
+
+export const ACCOUNT_GONE_COMMANDS = {
+  'payment.account_gone': paymentAccountGone(),
+} as const

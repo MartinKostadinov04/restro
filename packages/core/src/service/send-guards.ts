@@ -9,7 +9,8 @@
 //   order, and leaves behind, through the engine's `keepOnRefusal`: a table pause for "ask your
 //   waiter" that lifts at a staff Resume or the sitting's end (#79), one `guard.tripped` Log entry
 //   per table, guard and minute, and for the pace an alert to Restro's admin team, one open per
-//   table (D118: a table that hits the pace limit alerts the Restro team).
+//   table per service day (D118: a table that hits the pace limit alerts the Restro team). It
+//   never closes by itself, so one of an earlier day never keeps a new one back (#1333).
 // - what the POS takes (D122 §3, D122 §4), from the capabilities the floor reading recorded
 //   (`integrations.config.service_capabilities`; undeclared is the cautious answer): where notes
 //   and options don't reach the ticket, a line with a note or options, or an item that must have
@@ -237,6 +238,7 @@ export async function tripGuard(
         eq(alerts.venueId, stx.venueId),
         eq(alerts.kind, ORDER_PACE_ALERT),
         eq(alerts.subjectId, tableId),
+        eq(alerts.serviceDate, stx.serviceDate),
         isNull(alerts.doneAt),
       ),
     )

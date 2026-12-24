@@ -130,6 +130,7 @@ describe.skipIf(!hasDatabase)('the Send limits count Sends that go out (RR-26)',
       `update restro.venues set settings = jsonb_set(settings, '{ordering}', $2::jsonb) where id = $1`,
       [world.venueId, JSON.stringify({ ...DEFAULT_ORDERING_SETTINGS, locationCheck, spot: SPOT })],
     )
+    await world.openAroundTheClock()
   }
 
   /** The worker's steps for the table's oldest waiting sent order, up to the POS's "ran out". */

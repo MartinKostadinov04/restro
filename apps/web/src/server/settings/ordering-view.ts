@@ -4,6 +4,7 @@
 // time, and no table is added). Reads only; plain data safe for the browser.
 import {
   hasPrivacyNotice,
+  hoursConfigured,
   type LegalDetails,
   type OrderingSettings,
   readGuestFeatures,
@@ -35,7 +36,10 @@ export interface OrderingView {
   readonly hasPos: boolean
   /** The name of the venue's POS (`{source}` in the hours text); '' for a venue without one. */
   readonly tillLabel: string
-  /** True while a night is open now: a change of hours then applies from now (plan §6). */
+  /**
+   * True while a night is open now: a change of hours then applies from now (plan §6). False for a
+   * venue that has opened no weekday: it has no night to be in, though it is always in service.
+   */
   readonly openNow: boolean
   /** When the spot was last set (ISO), or null. */
   readonly spotSetAt: string | null
@@ -116,12 +120,10 @@ export async function loadOrderingView(input: {
     canChange: input.canChange,
     hasPos: input.hasPos,
     tillLabel,
-    openNow: serviceHoursWindow(
-      settings,
-      input.venue.timezone,
-      input.venue.serviceDayEndsAt,
-      new Date(),
-    ).inService,
+    openNow:
+      hoursConfigured(settings.serviceHours) &&
+      serviceHoursWindow(settings, input.venue.timezone, input.venue.serviceDayEndsAt, new Date())
+        .inService,
     spotSetAt: at === null ? null : at.toISOString(),
     email: input.email,
     privacyNotice: hasPrivacyNotice(input.venue.settings),

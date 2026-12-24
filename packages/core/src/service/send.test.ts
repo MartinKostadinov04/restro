@@ -179,6 +179,7 @@ describe.skipIf(!hasDatabase)('Send and the sent order (as the restro_app role)'
         }),
       ],
     )
+    await world.openAroundTheClock()
     // These tests send notes and options and open the POS bill with the first items; what a POS
     // that takes neither does is #78's (send-guards.test.ts).
     await world.declareCapabilities({ notesReachTicket: true, firstItemsOpenBill: true })
@@ -248,6 +249,25 @@ describe.skipIf(!hasDatabase)('Send and the sent order (as the restro_app role)'
       [id],
     )
     expect(notes.rows).toEqual([{ line_id: lines[1]?.id, note: 'no ice' }])
+  })
+
+  it("refuses a line whose options aren't the item's own, and sends nothing (#1341)", async () => {
+    // The lime is the gin's option, not the beer's; the gin with it is a line Send would take.
+    await add(beer, 1, '', [lime])
+    await add(gin, 1, '', [lime])
+    const before = await orderLines()
+    const { result } = await send()
+    expect(result).toMatchObject({
+      status: 'refused',
+      code: 'item_unavailable',
+      details: { itemId: beer, others: 1 },
+    })
+    const { rows } = await world.owner.query(
+      'select id from restro.sent_orders where sitting_id = $1',
+      [sittingId],
+    )
+    expect(rows).toEqual([])
+    expect(await orderLines()).toEqual(before)
   })
 
   // Repair-review, hot spot 1 (D117: one shared bag, the server locks): many phones Send one bag
@@ -443,10 +463,7 @@ describe.skipIf(!hasDatabase)('Send and the sent order (as the restro_app role)'
         status: 'accepted',
       })
     } finally {
-      await world.owner.query(
-        `update restro.venues set settings = jsonb_set(settings, '{ordering,serviceHours}', $2::jsonb) where id = $1`,
-        [world.venueId, JSON.stringify(DEFAULT_ORDERING_SETTINGS.serviceHours)],
-      )
+      await world.openAroundTheClock()
     }
   })
 

@@ -48,6 +48,7 @@ import { moneyTitleKey } from './money-rows'
 import { NightEndDialog, NightEndedBanner } from './night-end'
 import { OfflineLine } from './offline-line'
 import { PauseBanners } from './pause-banners'
+import { usePhoneOrdersLine } from './phone-orders-line'
 import { usePrepayReceiptTitle } from './prepay-receipt-row'
 import { PushControl } from './push-control'
 import { RunProvider, useTonightRun, wroteSomething } from './run'
@@ -172,6 +173,7 @@ function Content({
   })
   const ago = useAgo(view.now)
   const tableName = useTableName()
+  const phoneOrdersLine = usePhoneOrdersLine()
   const [part, setPart] = useState<'needs' | 'tables'>('needs')
   const [muted, setMuted] = useState(false)
   const [announcement, setAnnouncement] = useState('')
@@ -284,7 +286,8 @@ function Content({
             },
           }
         : {}),
-      act: (pin) => openAllTablesAction({ venueId: view.venueId, pin }),
+      act: (pin, confirmedOutsideHours) =>
+        openAllTablesAction({ venueId: view.venueId, pin, confirmedOutsideHours }),
       // What the command opened, not every tile on the screen (walk P2): a table that was open
       // already, or one phones may not use, is not counted.
       done: (done) => t('oa_toast', { k: countOf(done.details.opened) }),
@@ -323,8 +326,9 @@ function Content({
         type="button"
         variant={emptyNight ? 'default' : 'outline'}
         className="h-11"
-        // A closed night opens no table (S13).
-        disabled={busy || !nightGoing}
+        // A night ended early opens no table until closing time (S13); outside opening hours the
+        // server asks first (#1338).
+        disabled={busy || (!nightGoing && !view.outsideHours)}
         onClick={openAll}
       >
         {t('openall')}
@@ -413,9 +417,7 @@ function Content({
           </p>
           {view.phoneOrders === null ? null : (
             <p className="text-sm text-muted-foreground" data-testid="orders-start">
-              {view.phoneOrders.state === 'later'
-                ? t('orders_start', { time: view.phoneOrders.at })
-                : t('orders_none')}
+              {phoneOrdersLine(view.phoneOrders, view.canOrderCount)}
             </p>
           )}
         </div>

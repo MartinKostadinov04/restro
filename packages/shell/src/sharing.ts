@@ -345,7 +345,8 @@ function shareOnly(share: ShareView): ShareScreen {
 /**
  * The one screen this phone draws for a group payment. A phone with no part of its own follows the
  * share; a phone with one follows its own hold, because that is what its card did. Only `captured`
- * is ever drawn as paid (D72). A part that was let go (the guest took it back, or the card never
+ * is ever drawn as paid (D72), and never once the whole payment ended with the bill unpaid
+ * (refunded, or D213's two endings). A part that was let go (the guest took it back, or the card never
  * held) no longer speaks for this phone: it follows the share like a phone with no part, so the
  * guest sees the share still gathering, the bill paid by the others, or the share's own ending,
  * "The bill changed" with "Start again" included (#987 item 6).
@@ -366,7 +367,13 @@ export function shareScreen(share: ShareView): ShareScreen {
     case 'captured':
       // This card was taken, but the share ended before the bill was paid: it is being refunded
       // in full (D202, #1068), so "Paid" would be untrue (D72).
-      return share.reason === SHARE_REFUNDED ? endedScreen(share.reason) : { kind: 'paid' }
+      if (share.reason === SHARE_REFUNDED) return endedScreen(share.reason)
+      // Restro lost access to the venue's account before the bill was paid (D213): this card's
+      // money paid nothing, and whether it goes back is not Restro's to say any more.
+      if (share.state === 'not_charged' || share.state === 'outcome_unknown') {
+        return { kind: 'checking' }
+      }
+      return { kind: 'paid' }
     case 'capture_failed':
       return { kind: 'checking' }
     // This guest's own card, whatever the others' cards and the whole payment ended as (D213): "Nothing was

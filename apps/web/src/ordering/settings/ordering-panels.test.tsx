@@ -93,7 +93,7 @@ describe('Settings › Hours', () => {
   it('says phones cannot order while no night is open', () => {
     renderWithIntl(<HoursPanel view={view()} />)
     expect(screen.getByTestId('hours-none').textContent).toBe(
-      "Phones can't order until you open at least one night.",
+      "Phones can't order until you open at least one night, except at a table staff open anyway in Tonight.",
     )
     expect(within(screen.getByTestId('hours-days')).getAllByText('Closed')).toHaveLength(7)
   })
@@ -263,7 +263,7 @@ describe('Settings › Hours', () => {
     renderWithIntl(<HoursPanel view={view()} />, { locale: 'bg' })
     expect(screen.getByRole('heading', { name: 'Работно време' })).toBeTruthy()
     expect(screen.getByTestId('hours-none').textContent).toBe(
-      'Телефоните не могат да поръчват, докато не отворите поне една вечер.',
+      'Телефоните не могат да поръчват, докато не отворите поне една вечер, освен на маса, която персоналът все пак отвори в „Тази вечер“.',
     )
   })
 })

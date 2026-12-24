@@ -4,7 +4,10 @@
 // 8-second toast; one that must name a person on a shared device first opens the PIN sheet, which
 // is its confirmation — unless that person is already on the device, their own short session still
 // live (D141 12.11, #324), in which case the write runs and the sheet opens only if the server asks
-// for a PIN after all; only an answer that moves money gets no Undo (part 2's). The Undo sends the
+// for a PIN after all; only an answer that moves money gets no Undo (part 2's). A write, or an Undo,
+// that would open a table outside opening hours is asked about first: only the server knows the
+// hour, so its `outside_hours` answer opens the question, and a yes sends the same write again,
+// confirmed, with the PIN already typed (#1338). The Undo sends the
 // write's token back, and core refuses it after 30 seconds or when the thing changed (#219). A write
 // that fails is the error toast that stays, with a close button, and the row stays where it was. A
 // write that never reached the server (no connection, RR-78) is such a failure too.
@@ -15,6 +18,7 @@ import { toast } from 'sonner'
 
 import type { TonightResult, UndoToken } from '@/server/tonight/tables'
 
+import { ConfirmDialog } from '@/service/confirm-dialog'
 import { useFailureText } from '@/service/failure'
 import { type PinLevel, PinSheet } from '@/service/pin-sheet'
 
@@ -59,7 +63,10 @@ export interface RunSpec {
     readonly body: string
     readonly confirm?: boolean
   }
-  readonly act: (pin?: string) => Promise<TonightResult>
+  /** `confirmed` is set once the person said yes to opening outside opening hours (#1338). */
+  readonly act: (pin?: string, confirmed?: true) => Promise<TonightResult>
+  /** The table the write, or its Undo, may open: named in the question outside opening hours. */
+  readonly table?: string
   /** The toast after it worked: a fixed line, or one read from what the write answered. */
   readonly done: string | ((done: Accepted) => string)
   /** A second line under the toast, read from the answer; none when it returns undefined. */
@@ -73,6 +80,7 @@ export interface RunSpec {
     done: Accepted,
     token: UndoToken | undefined,
     pin: string | undefined,
+    confirmed?: true,
   ) => Promise<TonightResult>
   /**
    * Whether the toast offers its Undo, given what the write answered: a repeat that changed
@@ -82,6 +90,58 @@ export interface RunSpec {
 }
 
 type Run = (spec: RunSpec) => void
+
+/** The question before a table opens outside opening hours, and what a yes sends. */
+interface OutsideAsk {
+  readonly details: Readonly<Record<string, unknown>>
+  /** The table's name; absent for "Open all", whose answer says how many it would open. */
+  readonly table?: string | undefined
+  readonly yes: () => void
+}
+
+/**
+ * The write would open a table outside opening hours: the app asks, in its own dialog (#1338). The
+ * reason comes from the server's answer; a no, or closing the dialog, changes nothing.
+ */
+function OutsideHoursDialog({ ask, onClose }: { ask: OutsideAsk; onClose: () => void }) {
+  const t = useTranslations('tonight')
+  const { reason, opensAt, count } = ask.details
+  const why =
+    reason === 'later'
+      ? t('oh_later', { time: String(opensAt) })
+      : reason === 'none'
+        ? t('oh_none')
+        : t('oh_closed')
+  const words =
+    typeof count === 'number'
+      ? {
+          title: t('oh_all_t', { k: count }),
+          guests: t('oh_all_b', { k: count }),
+          open: t('oh_all_do', { k: count }),
+          keep: t('oh_all_no', { k: count }),
+        }
+      : {
+          title: t('oh_t', { table: ask.table ?? '' }),
+          guests: t('oh_b'),
+          open: t('t_booked_do'),
+          keep: t('t_booked_no'),
+        }
+  return (
+    <ConfirmDialog
+      title={words.title}
+      body={`${why} ${words.guests}`}
+      doLabel={words.open}
+      keepLabel={words.keep}
+      testId="tonight-outside-hours"
+      busy={false}
+      onDo={() => {
+        onClose()
+        ask.yes()
+      }}
+      onKeep={onClose}
+    />
+  )
+}
 
 const RunContext = createContext<{ readonly run: Run; readonly busy: boolean } | null>(null)
 
@@ -118,7 +178,8 @@ export function RunProvider({
 }) {
   const t = useTranslations('tonight')
   const failureText = useFailureText(source)
-  const [asking, setAsking] = useState<RunSpec | null>(null)
+  const [asking, setAsking] = useState<{ spec: RunSpec; confirmed?: true } | null>(null)
+  const [outside, setOutside] = useState<OutsideAsk | null>(null)
   const [busy, setBusy] = useState(false)
 
   const finish = useCallback(
@@ -137,8 +198,21 @@ export function RunProvider({
               action: {
                 label: t('undo'),
                 onClick: () => {
-                  void attempt(() => undo(done, undoTokenOf(done), pin)).then((result) => {
-                    if (!result.ok) {
+                  const send = (confirmed?: true) => {
+                    void attempt(() =>
+                      confirmed === undefined
+                        ? undo(done, undoTokenOf(done), pin)
+                        : undo(done, undoTokenOf(done), pin, confirmed),
+                    ).then((result) => {
+                      if (result.ok) return
+                      if (result.error === 'outside_hours') {
+                        setOutside({
+                          details: result.details ?? {},
+                          table: spec.table,
+                          yes: () => send(true),
+                        })
+                        return
+                      }
                       toast.error(
                         failureText(result.error, result.retryAfterSeconds, result.details),
                         {
@@ -147,8 +221,9 @@ export function RunProvider({
                           closeButton: true,
                         },
                       )
-                    }
-                  })
+                    })
+                  }
+                  send()
                 },
               },
             }),
@@ -158,10 +233,12 @@ export function RunProvider({
   )
 
   const execute = useCallback(
-    async (spec: RunSpec, pin?: string): Promise<TonightResult> => {
+    async (spec: RunSpec, pin?: string, confirmed?: true): Promise<TonightResult> => {
       setBusy(true)
       try {
-        const result = await attempt(() => spec.act(pin))
+        const result = await attempt(() =>
+          confirmed === undefined ? spec.act(pin) : spec.act(pin, confirmed),
+        )
         if (result.ok) finish(spec, result, pin)
         return result
       } finally {
@@ -171,18 +248,23 @@ export function RunProvider({
     [finish],
   )
 
-  const run = useCallback<Run>(
-    (spec) => {
-      if (spec.pin !== undefined && (asks || spec.pin.confirm === true)) {
-        setAsking(spec)
-        return
-      }
-      void execute(spec).then((result) => {
+  /** Sends the write, and says or asks what its answer needs. */
+  const send = useCallback(
+    (spec: RunSpec, pin?: string, confirmed?: true) => {
+      void execute(spec, pin, confirmed).then((result) => {
         if (!result.ok) {
           // The person the device remembered may not do this one, or their session ran out: the
           // sheet opens now, so whoever may types theirs, instead of a dead end (#324).
           if (result.error === 'pin_required' && spec.pin !== undefined) {
-            setAsking(spec)
+            setAsking({ spec, ...(confirmed === undefined ? {} : { confirmed }) })
+            return
+          }
+          if (result.error === 'outside_hours') {
+            setOutside({
+              details: result.details ?? {},
+              table: spec.table,
+              yes: () => send(spec, pin, true),
+            })
             return
           }
           toast.error(failureText(result.error, result.retryAfterSeconds, result.details), {
@@ -193,25 +275,49 @@ export function RunProvider({
         }
       })
     },
-    [asks, execute, failureText],
+    [execute, failureText],
+  )
+
+  const run = useCallback<Run>(
+    (spec) => {
+      if (spec.pin !== undefined && (asks || spec.pin.confirm === true)) {
+        setAsking({ spec })
+        return
+      }
+      send(spec)
+    },
+    [asks, send],
   )
 
   const value = useMemo(() => ({ run, busy }), [run, busy])
   return (
     <RunContext.Provider value={value}>
       {children}
-      {asking?.pin === undefined ? null : (
+      {asking?.spec.pin === undefined ? null : (
         <PinSheet
-          title={asking.pin.title}
-          body={asking.pin.body}
-          level={asking.pin.level}
+          title={asking.spec.pin.title}
+          body={asking.spec.pin.body}
+          level={asking.spec.pin.level}
           onLeave={() => setAsking(null)}
           onSubmit={async (pin) => {
-            const result = await execute(asking, pin)
+            const { spec, confirmed } = asking
+            const result = await execute(spec, pin, confirmed)
             if (result.ok) setAsking(null)
+            // The question takes the sheet's place, and a yes sends the PIN already typed.
+            else if (result.error === 'outside_hours') {
+              setAsking(null)
+              setOutside({
+                details: result.details ?? {},
+                table: spec.table,
+                yes: () => send(spec, pin, true),
+              })
+            }
             return result
           }}
         />
+      )}
+      {outside === null ? null : (
+        <OutsideHoursDialog ask={outside} onClose={() => setOutside(null)} />
       )}
     </RunContext.Provider>
   )

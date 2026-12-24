@@ -73,6 +73,8 @@ import {
   type CommandResult,
   EMPTY_SERVICE_STATE,
   type GroupBillView,
+  GUEST_NIGHT_HEADER,
+  GUEST_NIGHT_KNOWN,
   GUEST_PASS_HEADER,
   GUEST_PAYMENT_HEADER,
   GUEST_PHONE_HEADER,
@@ -393,7 +395,7 @@ function paymentViewOf(answer: GuestPaymentAnswer, receiptEmail: string | null):
  * The table's share of the bill as the face draws it (#544, D160 §3). The provider and its form
  * values stay here, as a payment's do: a face sees only that a form is to be filled.
  */
-function shareViewOf(answer: GuestTableShare): ShareView {
+export function shareViewOf(answer: GuestTableShare): ShareView {
   const mine = answer.mine
   return {
     id: answer.id,
@@ -994,6 +996,7 @@ export function createTableServices(deps: TableServicesDeps): TableServices {
   function headers(): Record<string, string> {
     return {
       Authorization: `${TABLE_AUTH_SCHEME} ${deps.code}`,
+      [GUEST_NIGHT_HEADER]: GUEST_NIGHT_KNOWN,
       ...(pass === null ? {} : { [GUEST_PASS_HEADER]: pass }),
     }
   }

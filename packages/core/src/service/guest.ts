@@ -17,7 +17,8 @@
 // 5. for a command: the action id's first answer, the tap's age, the code again, the pass's
 //    sitting, the table's rate and the command itself, all inside `applyService`. A Send (#77)
 //    first reads the table's menu (`loadSendMenu`) to price its lines, and an accepted one queues
-//    the worker's `order-send` for the table (the sweep queues it again if that fails);
+//    the worker's `order-send` for the table (the sweep queues it again if that fails). An add is
+//    refused before all that when its item isn't one of the venue's (`itemsOfVenue`);
 // 6. the answer: the server's view projected to what a phone may see (`GuestTableState`), run
 //    through the forbidden-values walk (rule 3) before it leaves. Where the venue checks location,
 //    a phone without a pass that holds sees no order, no sent orders and no bill.
@@ -64,8 +65,10 @@ import {
 import { withTenantWrite } from '@restro/db/write'
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, or } from 'drizzle-orm'
 
+import { itemsOfVenue } from '../apply/unplaced'
 import { type GuestEventInput, recordEvents } from '../events'
 import { TABLE_TOKEN_PATTERN } from '../guest-files'
+import { isId } from '../ids'
 import { type LegalDetails, readLegalDetails } from '../legal-details'
 import { GROUP_LABEL_MAX, GROUP_TABLES_MAX } from '../linked-group-limits'
 import type { Locale, LocalizedText } from '../locales'
@@ -82,7 +85,7 @@ import { CARD_FLOOR_MINOR, readPayingSettings, smallestCardMinor } from '../payi
 import { FAST_POLL_MS } from '../poll-cadence'
 import { hashTableCode } from '../qr'
 import { serviceDate, wallClock } from '../service-day'
-import { type GuestNight, guestNight } from '../service-hours'
+import { type GuestNight, guestNight, tableNight } from '../service-hours'
 import { orderFromRow, UNDO_WINDOW_MS } from '../table-order'
 import type { CallWaiterKind } from '../theme'
 import { applyService } from './apply-service'
@@ -212,7 +215,10 @@ export interface GuestTableState {
     readonly sharing: boolean
     /** An email for the venue's electronic receipt can be given when paying here (D127, #186). */
     readonly receiptEmail: boolean
-    /** The venue's night (#82): "Last orders at 04:30", "closed for tonight", opening later. */
+    /**
+     * The table's night (#82, #1338): "Last orders at 04:30", "closed for tonight", opening later,
+     * or not open at all. A table staff opened outside opening hours reads `open`.
+     */
     readonly night: GuestNight
     /** Whether pay-first items can be paid at Send here now (#113, #114); no ids. */
     readonly payFirst: PayFirstState
@@ -503,6 +509,8 @@ interface GuardRead {
   readonly sittingId: string | null
   /** When that sitting opened (ms since the epoch), or null with no sitting. */
   readonly sittingOpenedAt: number | null
+  /** Whether staff opened that sitting outside opening hours, after confirming it (#1338). */
+  readonly sittingOutsideHours: boolean
 }
 
 async function readGuard(pool: DbPool, target: CodeTarget): Promise<GuardRead | null> {
@@ -518,7 +526,11 @@ async function readGuard(pool: DbPool, target: CodeTarget): Promise<GuardRead | 
       .where(eq(venues.id, target.venueId))
     if (venue === undefined) return null
     const [open] = await tx
-      .select({ id: sittings.id, openedAt: sittings.openedAt })
+      .select({
+        id: sittings.id,
+        openedAt: sittings.openedAt,
+        openedOutsideHours: sittings.openedOutsideHours,
+      })
       .from(sittings)
       .where(and(eq(sittings.tableId, target.tableId), isNull(sittings.endedAt)))
     return {
@@ -529,6 +541,7 @@ async function readGuard(pool: DbPool, target: CodeTarget): Promise<GuardRead | 
       dayEndsAt: venue.dayEndsAt,
       sittingId: open?.id ?? null,
       sittingOpenedAt: open?.openedAt.getTime() ?? null,
+      sittingOutsideHours: open?.openedOutsideHours ?? false,
     }
   })
 }
@@ -610,9 +623,24 @@ function clockIn(at: Date, timeZone: string): string {
 /** The location part when the caller gives none (a venue that doesn't check). */
 const NIGHT_OPEN: GuestNight = { state: 'open', at: null }
 
-/** The venue's night as a phone is told it, at `now` (milliseconds). */
+/** The table's night as a phone is told it, at `now` (milliseconds): what Send answers by. */
 function nightOf(guard: GuardRead, now: number): GuestNight {
-  return guestNight(guard.settings, guard.timezone, guard.dayEndsAt, new Date(now))
+  const at = new Date(now)
+  if (guard.sittingOpenedAt === null) {
+    return guestNight(guard.settings, guard.timezone, guard.dayEndsAt, at)
+  }
+  return tableNight(
+    {
+      timeZone: guard.timezone,
+      dayEndsAt: guard.dayEndsAt,
+      hours: guard.settings.serviceHours,
+    },
+    at,
+    {
+      openedOutsideHours: guard.sittingOutsideHours,
+      openedAt: new Date(guard.sittingOpenedAt),
+    },
+  )
 }
 
 const LOCATION_OFF: GuestLocation = {
@@ -1624,6 +1652,16 @@ async function guardedAct(
       retryAfter: null,
       handle: null,
     }
+  }
+
+  if (type === 'order.add') {
+    // An add is refused when its item isn't one of the venue's; whether it is on the menu or sold
+    // out is not asked here. A line's options are checked at Send.
+    const { itemId } = input.command
+    const ours =
+      isId('nd', itemId) &&
+      (await itemsOfVenue(pool, target.tenantId, target.venueId, [itemId])).has(itemId)
+    if (!ours) return { ...reject('invalid_command'), pass }
   }
 
   // A Send that pays gets a fresh handle, a repeat too: the engine stores its hash (#113).

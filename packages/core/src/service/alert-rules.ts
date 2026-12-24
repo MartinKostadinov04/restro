@@ -7,8 +7,10 @@
 // from engineering practice (Alertmanager's grouping and repeat settings, PagerDuty's one incident
 // per problem); Martin asked that they may be tuned without a new decision.
 
+import type { VenueModules } from '../modules'
 import { type OrderingSettings, WEEKDAYS } from '../ordering-settings'
 import { localInstant, serviceDate } from '../service-day'
+import { hoursConfigured } from '../service-hours'
 
 /** The kinds other tickets raise (a test pins that they are the same text as there). */
 export const ORDER_UNCONFIRMED_KIND = 'order_unconfirmed'
@@ -17,7 +19,8 @@ export const ORDER_PACE_KIND = 'order_pace'
 export const CONNECTION_UNSTABLE_KIND = 'connection_unstable'
 /**
  * A connection paused because Restro can't read the POS's answers (#919): only Restro's team can
- * fix the connector, so the team is told at once, once per pause. Audience `restro`.
+ * fix the connector, so the team is told at once and at any hour (#1332), once per pause. Audience
+ * `restro`.
  */
 export const CONNECTION_UNREADABLE_KIND = 'connection_unreadable'
 /**
@@ -86,7 +89,8 @@ export const PAYMENT_HOLD_EXPIRED_KIND = 'payment_hold_expired'
 export const PAYING_PAUSED_KIND = 'paying_paused'
 /**
  * Paying in the app paused at a venue for the third time in 30 minutes (#112, D120): Restro's team
- * is told the venue's paying is unstable. Audience `restro`, one open per venue.
+ * is told the venue's paying is unstable, at any hour (#1332). Audience `restro`, one open per venue
+ * per service day.
  */
 export const PAYING_UNSTABLE_KIND = 'paying_unstable'
 /**
@@ -94,9 +98,15 @@ export const PAYING_UNSTABLE_KIND = 'paying_unstable'
  * tried again (#112), or a song request's hold that was to be let go still is not (#1233), or its
  * money was due and still is not taken (#1261), or its card form is over and no reading
  * of it could be recorded (#1294; never a group payment's, which ends with its gathering): Restro's
- * team looks. Audience `restro`, so its rule is the team's digest.
+ * team looks, told at any hour (#1328). Audience `restro`.
  */
 export const PAYMENT_STUCK_KIND = 'payment_stuck'
+/**
+ * The venue removed Restro at the provider while an ask for a payment's money had no answer (D213,
+ * #1290): nobody knows if the card was charged. Told to Restro's team, once. Nothing about the
+ * payment reads this alert: its row on the venue's list stays when the alert is done.
+ */
+export const PAYMENT_OUTCOME_UNKNOWN_KIND = 'payment_outcome_unknown'
 /**
  * How long a payment may stay where it should not before that alert. The recovery reads it to find
  * the payment, and `songs.hold_stuck` judges a song's money again by it, under its locks (#1261), as
@@ -124,7 +134,8 @@ export function cardFormOverdue(
  * The payment provider refused a song request's hold because of the email the guest left for the
  * provider's own confirmation of the payment (#915; D189 point 1a). Audience `restro`, one open per
  * venue per service day: a guest lost a request over a platform defect the venue cannot act on, so
- * its group is never told — telling it would be noise about our bug.
+ * its group is never told — telling it would be noise about our bug. The team is told at any hour
+ * (#1332).
  *
  * It carries no address and no refusal detail (D189 point 8): the provider's own words quote the
  * address back, so the alert's subject is the venue and the payment, never the guest.
@@ -234,6 +245,7 @@ export const TEAM_ALERT_KINDS = [
   PAYING_UNSTABLE_KIND,
   TABLE_CODE_BLOCK_KIND,
   PAYMENT_STUCK_KIND,
+  PAYMENT_OUTCOME_UNKNOWN_KIND,
   SONG_HOLD_EMAIL_REFUSED_KIND,
   PAYMENT_RECOVERY_FAILING_KIND,
 ] as const
@@ -293,7 +305,10 @@ export interface KindRule {
    * it (#112).
    */
   readonly closesByAnswer: boolean
-  /** Told even outside service hours (D120: the pre-opening check; D122 §7: money alerts). */
+  /**
+   * Told even outside service hours. Where it is false, an alert raised while the venue is closed
+   * is dropped and never sent later (D120), so a kind that can be raised then and matters needs it.
+   */
   readonly outsideServiceHours: boolean
   /**
    * A money alert (D122 §7): told outside service hours too, and repeated every 5 minutes until a
@@ -413,16 +428,24 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
     push: { firstDelayMs: 0, minGapMs: 0, reminder: null },
     outsideServiceHours: true,
   },
-  // The Restro team only (D118's trips, the breaker's unstable connection, the code block).
+  // The Restro team only, from here to the code block. D118's trip on a phone that edits too fast.
+  // Quiet while closed: the phone was already refused, and the Log keeps the trip.
   [ORDER_RATE_KIND]: { ...NOBODY, team: teamDigest() },
+  // Quiet while closed: phones can't order then, so it is never raised (`send.ts`). At a table staff
+  // opened by hand outside opening hours they can, and the venue is in service while it is open
+  // (#1338); one that has opened no weekday always is (#1336).
   [ORDER_PACE_KIND]: { ...NOBODY, team: teamDigest() },
-  [CONNECTION_UNSTABLE_KIND]: { ...NOBODY, team: teamDigest() },
+  // A connection paused for the third time in 30 minutes: at any hour (#1332). It is told once a
+  // service day, so one dropped while the venue is closed would silence the evening's too.
+  [CONNECTION_UNSTABLE_KIND]: { ...NOBODY, team: teamDigest(), outsideServiceHours: true },
   // An answer Restro can't read (#919): the team at once, once per pause, with no reminder. Nobody
   // at the venue can act on it (they get the pause's own alert), and only a fix to the connector
-  // ends it.
+  // ends it. At any hour (#1332): the check before opening can find it hours ahead (the venue sets
+  // how long, two hours by default), and that is the time there is to fix it.
   [CONNECTION_UNREADABLE_KIND]: {
     ...NOBODY,
     team: { firstDelayMs: 0, minGapMs: 0, reminder: null },
+    outsideServiceHours: true,
   },
   // Venues on one POS paused together (#920): the worker's own grouping decides when one is due (at
   // most one per 10 minutes per POS kind, and only when the count grew: `PAUSE_GROUP`), across the
@@ -433,8 +456,23 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
     team: { firstDelayMs: 0, minGapMs: 0, reminder: null },
     outsideServiceHours: true,
   },
-  [PAYING_UNSTABLE_KIND]: { ...NOBODY, team: teamDigest() },
+  // Unstable paying: at any hour (#1332). Reservation prepayments are paid by day too, and it is
+  // told once a service day, as an unstable connection is.
+  [PAYING_UNSTABLE_KIND]: { ...NOBODY, team: teamDigest(), outsideServiceHours: true },
+  // Quiet while closed: nothing raises it yet, so its hours are to be decided when something does.
   [TABLE_CODE_BLOCK_KIND]: { ...NOBODY, team: teamDigest() },
+  // A payment that stays where it should not (#112): the team's digest, at any hour (#1328). A
+  // prepayment can be paid and get stuck by day, while the club is closed, and an alert dropped
+  // then is never sent later.
+  [PAYMENT_STUCK_KIND]: { ...NOBODY, team: teamDigest(), outsideServiceHours: true },
+  // A payment Restro can no longer find out about (D213). Told at once and at any hour: a venue
+  // may remove Restro at the provider by day, while it is closed. Once, with no reminder: the
+  // payment's row on the venue's list is what stays.
+  [PAYMENT_OUTCOME_UNKNOWN_KIND]: {
+    ...NOBODY,
+    team: { firstDelayMs: 0, minGapMs: 0, reminder: null },
+    outsideServiceHours: true,
+  },
   // A hold the provider refused over the guest's email (#915). No address our own boundary accepts
   // was refused when the provider's sandbox was measured with fifteen of them (#898), so this
   // should not happen at all; one occurrence means something changed where nobody would see it,
@@ -442,9 +480,11 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
   // look, never a task. The first message waits 5 minutes, so a burst of refusals is one message;
   // one an hour per venue after that is ample to notice a change. No reminder: nobody at a venue
   // can act on it and only a code change ends it, so a reminder would nag about our own defect.
+  // At any hour (#1332): the DJ can open song requests outside the venue's service hours.
   [SONG_HOLD_EMAIL_REFUSED_KIND]: {
     ...NOBODY,
     team: { firstDelayMs: 5 * MINUTE, minGapMs: 60 * MINUTE, reminder: null },
+    outsideServiceHours: true,
   },
   // A recovery phase failing for an organisation (#1050): the worker already waited 3 passes
   // (about 90 seconds) before raising it, so the team is told at once, at any hour (guests' money
@@ -559,12 +599,16 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
  * The receivers one alert is kept from although its kind's rule names them (#503): a refund's push
  * goes to the owners only for a refund outside Restro (`outsideRestro`), and not when another alert
  * already told them of it (`ownersToldBy`: the stray refund's stop, so the owners get one alert, not
- * two). Restro's own refunds stay silent there, as before. Every other alert keeps its kind's rule.
+ * two). Restro's own refunds stay silent there, as before. A pause is kept from the people of a venue
+ * whose Ordering is off now (#1339), "back" included, and never from Restro's team. Every other alert
+ * keeps its kind's rule.
  */
 export function quietReceivers(
   kind: string,
   details: Readonly<Record<string, unknown>>,
+  modules: Pick<VenueModules, 'ordering'>,
 ): readonly ('push' | 'venueTelegram' | 'team')[] {
+  if (kind === PAUSED_KIND) return modules.ordering ? [] : ['push', 'venueTelegram']
   if (kind !== PAYMENT_REFUNDED_KIND) return []
   const pushed = details.outsideRestro === true && details.ownersToldBy === undefined
   return pushed ? [] : ['push']
@@ -583,34 +627,52 @@ export function ruleOf(kind: string, audience: 'venue' | 'restro'): KindRule {
 export interface ServiceHoursWindow {
   /** The service day (`YYYY-MM-DD`). */
   readonly date: string
-  /** When the day's service opens and closes, or null on a day the venue is closed. */
+  /**
+   * When the day's service opens and closes. Null on a day the venue is closed (`inService` is then
+   * false) and at a venue that has opened no weekday (`inService` is then true): it has no opening
+   * and no closing, and none is made up.
+   */
   readonly opensAt: Date | null
   readonly closesAt: Date | null
-  /** True from opening up to closing. */
+  /**
+   * True from opening up to closing; at every hour for a venue that has opened no weekday, whose
+   * bills are still paid and songs still asked for at any hour (#1336); and while a table staff
+   * opened outside opening hours is open, whose phones may order (#1338).
+   */
   readonly inService: boolean
 }
 
 /**
  * The service hours of the service day `now` falls on (D45: a night belongs to the evening it
- * started), in the venue's time zone and against the end of its service day.
+ * started), in the venue's time zone and against the end of its service day. A venue that has opened
+ * no weekday has nothing outside its service hours: always in service, with no times.
+ *
+ * `openedOutsideHours`: the venue has an open table that staff opened outside opening hours. Its
+ * alerts are then sent as in service hours; the day's times stay the hours' own.
  */
 export function serviceHoursWindow(
   settings: OrderingSettings,
   timeZone: string,
   dayEndsAt: string,
   now: Date,
+  openedOutsideHours = false,
 ): ServiceHoursWindow {
   const date = serviceDate(now, timeZone, dayEndsAt)
   const [year, month, day] = date.split('-').map(Number) as [number, number, number]
   const weekday = WEEKDAYS[(new Date(Date.UTC(year, month - 1, day)).getUTCDay() + 6) % 7]
   const hours = settings.serviceHours[weekday as (typeof WEEKDAYS)[number]]
-  if (hours === null) return { date, opensAt: null, closesAt: null, inService: false }
+  if (hours === null) {
+    const inService = openedOutsideHours || !hoursConfigured(settings.serviceHours)
+    return { date, opensAt: null, closesAt: null, inService }
+  }
   const opensAt = localInstant(date, hours.opens, timeZone, dayEndsAt)
   const closesAt = localInstant(date, hours.closes, timeZone, dayEndsAt)
   return {
     date,
     opensAt,
     closesAt,
-    inService: opensAt.getTime() <= now.getTime() && now.getTime() < closesAt.getTime(),
+    inService:
+      openedOutsideHours ||
+      (opensAt.getTime() <= now.getTime() && now.getTime() < closesAt.getTime()),
   }
 }

@@ -83,6 +83,7 @@ import { createSimServer } from '@restro/sim-pos'
 import { STRIPE_KIND } from '@restro/stripe'
 import pg from 'pg'
 
+import { openHoursAround } from '../../../../packages/core/src/testing/open-hours'
 import { loadConfig } from '../config'
 import { paymentProviders, sharedSimPayEngine } from '../connectors'
 import { InstanceBudgets, readFloorOf } from '../jobs/floor'
@@ -221,10 +222,22 @@ async function main(): Promise<void> {
     [venueId],
   )
   if (table === undefined) throw new Error('the simulated floor has no table 1')
+  // Open now, whatever the hour: a venue with no hours takes no order from a phone (#1338).
+  const [clock] = await query<{ timezone: string }>(
+    'select timezone from restro.venues where id = $1',
+    [venueId],
+  )
+  const { serviceDayEndsAt, serviceHours } = openHoursAround(new Date(), clock?.timezone ?? 'UTC')
   await query(
-    `update restro.venues set settings = jsonb_set(coalesce(settings, '{}'::jsonb), '{ordering}', $2::jsonb)
+    `update restro.venues
+        set settings = jsonb_set(coalesce(settings, '{}'::jsonb), '{ordering}', $2::jsonb),
+            service_day_ends_at = $3
       where id = $1`,
-    [venueId, JSON.stringify({ ...DEFAULT_ORDERING_SETTINGS, locationCheck: false })],
+    [
+      venueId,
+      JSON.stringify({ ...DEFAULT_ORDERING_SETTINGS, locationCheck: false, serviceHours }),
+      serviceDayEndsAt,
+    ],
   )
   const account = engine.addAccount()
   engine.finishConnecting(account)

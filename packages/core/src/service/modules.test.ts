@@ -59,6 +59,7 @@ describe.skipIf(!hasDatabase)('the service engine and an off module', () => {
 
   beforeAll(async () => {
     world = await openServiceWorld('modules')
+    await world.openAroundTheClock()
     ownerId = await world.addUser('owner')
   })
   afterAll(async () => {

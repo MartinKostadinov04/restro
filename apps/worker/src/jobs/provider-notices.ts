@@ -196,10 +196,17 @@ export async function handleProviderNotice(
   const provider = deps.providers.get(stored.providerKind)
   if (provider === undefined) return 'waiting'
 
-  const venue =
+  let venue =
     stored.accountRef === null
       ? undefined
       : (await env.accounts(stored.providerKind)).get(stored.accountRef)
+  if (venue === undefined && stored.accountRef !== null && stored.kind === 'access_lost') {
+    // A removal at an account the venue used before is kept too (D213 §3): a payment may still be
+    // open there. Read only then, as such a notice is rare.
+    venue = (await paymentAccountVenues(pool, stored.providerKind, { earlier: true })).get(
+      stored.accountRef,
+    )
+  }
   if (
     (stored.kind === 'account' || stored.kind === 'access_lost') &&
     stored.accountRef !== null &&

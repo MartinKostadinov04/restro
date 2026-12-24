@@ -209,6 +209,7 @@ describe.skipIf(!hasDatabase)('pauses (as the restro_app role)', () => {
         }),
       ],
     )
+    await world.openAroundTheClock()
     for (const tableId of world.tables) {
       const code = `code${randomUUID().replaceAll('-', '')}`
       const hash = await hashTableCode(code)

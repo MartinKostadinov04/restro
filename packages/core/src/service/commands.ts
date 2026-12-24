@@ -89,6 +89,7 @@ import { payFirstPermissionOf, SetPayFirstSchema, setPayFirst } from './pay-firs
 import { PAY_ROUTE_COMMANDS } from './pay-route'
 import { payingBreaker } from './paying-pause'
 import { SetPayingSchema, setPayingChoices } from './paying-settings'
+import { ACCOUNT_GONE_COMMANDS } from './payment-account-gone'
 import {
   accountLost,
   accountObserved,
@@ -216,6 +217,13 @@ function staffOnTable<T extends string>(
 }
 
 /**
+ * A person confirmed that the table (Open all: the tables) is opened outside the venue's opening
+ * hours (#1338). Without it such an opening is refused `outside_hours`; while the venue is open it
+ * says nothing.
+ */
+const confirmedOutsideHours = z.literal(true).optional()
+
+/**
  * Open and close, each the other's Undo in Tonight (#219): the write answers with an undo token (the
  * Log entry that says the table opened, or its sitting ended), and the inverse takes it back.
  * - The Undo of a close (`table.open` with a token) is refused `undo_stale` when the table's
@@ -228,10 +236,18 @@ function openOrClose(
     readonly type: 'table.open' | 'table.close'
     readonly tableId: string
     readonly undo?: UndoToken | undefined
+    readonly confirmedOutsideHours?: true | undefined
   }>,
 ) {
   return defineCommand({
-    schema: z.strictObject({ type: z.literal(type), tableId, undo: UndoTokenSchema.optional() }),
+    schema: z.strictObject({
+      type: z.literal(type),
+      tableId,
+      undo: UndoTokenSchema.optional(),
+      // Closing asks nothing about the hours, so only an open may say it was confirmed.
+      confirmedOutsideHours:
+        type === 'table.open' ? confirmedOutsideHours : z.undefined().optional(),
+    }),
     origins: ['staff'],
     permission: 'tables.open_close',
     idempotency: 'by_nature',
@@ -391,6 +407,7 @@ export const SERVICE_COMMANDS = {
       type: z.literal('table.new_guests'),
       tableId,
       sittingId: idSchema('st').optional(),
+      confirmedOutsideHours,
     }),
     origins: ['staff'],
     permission: 'tables.open_close',
@@ -400,7 +417,7 @@ export const SERVICE_COMMANDS = {
   }),
   // Open all answers with an undo token too: its Undo is `table.close` per table (#219).
   'tables.open_all': defineCommand({
-    schema: z.strictObject({ type: z.literal('tables.open_all') }),
+    schema: z.strictObject({ type: z.literal('tables.open_all'), confirmedOutsideHours }),
     origins: ['staff'],
     permission: 'tables.open_close',
     idempotency: 'by_nature',
@@ -797,6 +814,7 @@ export const SERVICE_COMMANDS = {
   // #111: the route after the hold: the queue, the turn, the move, the last check, the close, the
   // capture, the undo, and a manager's answer to an unconfirmed close.
   ...PAY_ROUTE_COMMANDS,
+  ...ACCOUNT_GONE_COMMANDS,
   // #113: a pay-first sent order entered on a payment table, and its check before the close.
   ...PAY_FIRST_COMMANDS,
   // #543: a group payment's holds (the guests' and staff's commands, and the worker's steps).

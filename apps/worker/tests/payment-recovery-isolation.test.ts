@@ -129,6 +129,10 @@ const payment = (id: string, venueId: string, more: Record<string, unknown> = {}
   emailKept: false,
   releaseRefused: false,
   holdUnread: false,
+  // The account it was asked at, beside the venue's own (D213): none recorded.
+  providerKind: 'sim-pay',
+  providerAccountRef: null,
+  venueAccount: null,
   ...more,
 })
 /** Last changed 11 minutes ago: past the stuck bound. */

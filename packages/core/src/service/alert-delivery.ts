@@ -6,8 +6,10 @@
 // Per receiver (the ticked accounts' push, the venue's Telegram group, the Restro team's chat):
 // - a new alert goes after the kind's first delay, grouped, with at most one message per minute
 //   (push) or per 10 minutes (team) for the kind at the venue;
-// - nothing goes outside service hours (the pre-opening check and the money alerts excepted): an
-//   alert raised while the venue is closed is dropped, never sent late;
+// - nothing goes outside service hours, except the kinds whose rule says `outsideServiceHours`: any
+//   other alert raised while the venue is closed is dropped, never sent late. A venue that has
+//   opened no weekday is never closed: its alerts go at any hour (#1336). While a table staff opened
+//   outside opening hours is open, alerts go as in service hours (#1338);
 // - reminders follow the kind's rules while nobody has acted; a money alert every 5 minutes until
 //   a person closes it (D122 §7);
 // - a pause that ends is announced ("Ordering is back") to those told it began, once it has been
@@ -225,7 +227,11 @@ export function planDelivery(input: PlanInput): DeliveryPlan {
 
       // Still paused when the venue opens: once a service day, to those who can be told.
       const stillPaused =
-        rule.closesItself && window.inService && window.opensAt !== null
+        rule.closesItself &&
+        window.inService &&
+        window.opensAt !== null &&
+        // A table opened before the doors puts the venue in service, but it has not opened yet.
+        window.opensAt.getTime() <= nowMs
           ? open.filter(
               (alert) =>
                 alert.raisedAt.getTime() < (window.opensAt as Date).getTime() &&

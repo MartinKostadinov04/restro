@@ -173,7 +173,11 @@ export async function seedDemoNight(
   }
 }
 
-/** Opens the night's tables for phones, as a waiter's tap on Tonight does. */
+/**
+ * Opens the night's tables for phones, as a waiter's tap on Tonight does. Seeded outside the club's
+ * hours, it carries the waiter's yes to Tonight's question (#1338), so a walk by day finds phones
+ * that can order.
+ */
 async function openTables(scope: Scope, club: SeededDemoClub, skipped: string[]): Promise<number> {
   let opened = 0
   for (const number of DEMO_OPEN_TABLES) {
@@ -182,7 +186,11 @@ async function openTables(scope: Scope, club: SeededDemoClub, skipped: string[])
       skipped.push(`table ${number} is not on the club's floor`)
       continue
     }
-    const result = await runSettingsCommand(scope, { type: 'table.open', tableId })
+    const result = await runSettingsCommand(scope, {
+      type: 'table.open',
+      tableId,
+      confirmedOutsideHours: true,
+    })
     if (result.ok) opened += 1
     else skipped.push(`table ${number} did not open: ${result.error}`)
   }

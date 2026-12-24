@@ -123,6 +123,7 @@ describe.skipIf(!hasDatabase)('changing tables (as the restro_app role)', () => 
 
   beforeAll(async () => {
     world = await openServiceWorld('change-tables')
+    await world.openAroundTheClock()
     ownerId = await world.addUser('owner')
     const venue = (
       await world.owner.query<{ timezone: string; ends_at: string }>(

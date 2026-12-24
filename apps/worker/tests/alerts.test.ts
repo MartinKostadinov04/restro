@@ -58,9 +58,17 @@ const ALL_DAYS = { opens: '07:00', lastOrders: '06:00', closes: '06:59' }
 const OPEN_ALL_WEEK = Object.fromEntries(
   ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'].map((day) => [day, ALL_DAYS]),
 )
-const CLOSED_ALL_WEEK = Object.fromEntries(
-  ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'].map((day) => [day, null]),
-)
+const NO_WEEKDAY = DEFAULT_ORDERING_SETTINGS.serviceHours
+/**
+ * Closed on the test's day, at a venue that has hours: open only on the weekday three days after
+ * today in UTC, which no time zone is within a day of. A venue with no weekday opened isn't closed
+ * (#1336).
+ */
+const CLOSED_TODAY = {
+  ...NO_WEEKDAY,
+  [['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'][(new Date().getUTCDay() + 3) % 7] as string]:
+    ALL_DAYS,
+}
 const quiet = {
   warn: () => undefined,
   error: (...args: unknown[]) => console.error(...args),
@@ -525,12 +533,65 @@ describe.skipIf(!hasDatabase)('alerts reach people', () => {
     })
 
     it('is never sent when it was raised while the venue was closed', async () => {
-      await setOrdering({ serviceHours: CLOSED_ALL_WEEK })
+      await setOrdering({ serviceHours: CLOSED_TODAY })
       const id = await seedAlert('order_unconfirmed')
       expect(await pass()).toBe(0)
       expect((await rowOf(id))?.details.delivery).toEqual({ suppressed: true })
       await setOrdering({})
       expect(await pass()).toBe(0)
+    })
+
+    it('is sent on a closed day while a table staff opened outside the hours is open (#1338)', async () => {
+      await setOrdering({ serviceHours: CLOSED_TODAY })
+      // An open table without the mark changes nothing: the alert is held as before.
+      const sittingId = newId('st')
+      await query(
+        `insert into restro.sittings (id, tenant_id, venue_id, table_id, service_date, opened_how, source, actor, job_id)
+         values ($1, $2, $3, $4, '2026-10-23', 'one', 'staff', 'user:test', 'jb_marked')`,
+        [sittingId, tenantId, venueId, tableId],
+      )
+      const held = await seedAlert('order_unconfirmed')
+      expect(await pass()).toBe(0)
+      expect((await rowOf(held))?.details.delivery).toEqual({ suppressed: true })
+
+      await query('update restro.sittings set opened_outside_hours = true where id = $1', [
+        sittingId,
+      ])
+      await seedAlert('order_unconfirmed')
+      const told = await pass()
+
+      // Closed again: the next one is held again.
+      await query(
+        `update restro.sittings set ended_at = now(), end_reason = 'staff_closed' where id = $1`,
+        [sittingId],
+      )
+      const after = await seedAlert('order_unconfirmed')
+      const toldAfter = await pass()
+      await setOrdering({})
+      await query('delete from restro.sittings where id = $1', [sittingId])
+
+      expect(told).toBe(3)
+      expect(toldAfter).toBe(0)
+      expect((await rowOf(after))?.details.delivery).toEqual({ suppressed: true })
+    })
+
+    it('is sent at a venue that has opened no weekday (#1336)', async () => {
+      await setOrdering({ serviceHours: NO_WEEKDAY })
+      const id = await seedAlert('order_unconfirmed')
+      const told = await pass()
+      await setOrdering({})
+
+      expect(told).toBe(3)
+      expect(pushed.map((p) => p.payload.title)).toEqual([
+        'Table 7: an order couldn’t be confirmed',
+        'Table 7: an order couldn’t be confirmed',
+      ])
+      expect(sent.map((m) => m.chatId).sort()).toEqual([TEAM_CHAT, VENUE_CHAT].sort())
+      expect(Object.keys((await rowOf(id))?.details.delivery ?? {}).sort()).toEqual([
+        'push',
+        'team',
+        'venueTelegram',
+      ])
     })
 
     it('ends a device the push service no longer knows', async () => {
@@ -653,7 +714,7 @@ describe.skipIf(!hasDatabase)('alerts reach people', () => {
     afterAll(() => setOrdering({}))
 
     it('is told after closing and repeats at 5 minutes, with Done, until Done', async () => {
-      await setOrdering({ serviceHours: CLOSED_ALL_WEEK })
+      await setOrdering({ serviceHours: CLOSED_TODAY })
       const id = await seedAlert('payment_stranded', { permission: 'money.follow_up' })
       await pass()
       const toGroup = () => sent.filter((m) => m.chatId === VENUE_CHAT)
@@ -685,14 +746,14 @@ describe.skipIf(!hasDatabase)('alerts reach people', () => {
     })
 
     it('a non-money alert after closing is still not delivered', async () => {
-      await setOrdering({ serviceHours: CLOSED_ALL_WEEK })
+      await setOrdering({ serviceHours: CLOSED_TODAY })
       const id = await seedAlert('payment_disputed')
       expect(await pass()).toBe(0)
       expect((await rowOf(id))?.details.delivery).toEqual({ suppressed: true })
     })
 
     it('a refund outside Restro reaches the owners after closing, with its amount (#503)', async () => {
-      await setOrdering({ serviceHours: CLOSED_ALL_WEEK })
+      await setOrdering({ serviceHours: CLOSED_TODAY })
       await seedAlert('payment_refunded', {
         permission: 'money.follow_up',
         details: {
@@ -762,6 +823,108 @@ describe.skipIf(!hasDatabase)('alerts reach people', () => {
       expect(pushed).toHaveLength(0)
       expect(sent.map((m) => m.chatId)).toEqual([TEAM_CHAT])
       expect(sent[0]?.text.split('\n\n')).toHaveLength(2)
+    })
+  })
+
+  describe('the team’s alerts raised while the venue is closed (#1332)', () => {
+    let integrationId: string
+    const worker = (): ServiceContext => ({
+      tenantId,
+      venueId,
+      origin: 'worker',
+      actor: { kind: 'system' },
+      jobId: `alerts-${randomUUID()}`,
+      now: now(),
+    })
+    const run = async (command: Record<string, unknown>) => {
+      const { result } = await applyService(pool, command, worker())
+      if (result.status !== 'accepted') throw new Error(`refused: ${result.code}`)
+    }
+
+    beforeAll(async () => {
+      integrationId = (
+        await createIntegration(pool, tenantId, { kind: 'sim', host: '127.0.0.1:9432' })
+      ).id
+      await query(
+        `insert into restro.payment_accounts
+           (tenant_id, venue_id, provider_kind, account_ref, state, connected_at, source, actor, job_id)
+         values ($1, $2, 'sim-pay', $3, 'connected', now(), 'restro', 'system', 'test-seed')`,
+        [tenantId, venueId, `acct_${randomUUID().replaceAll('-', '')}`],
+      )
+    })
+    afterEach(async () => {
+      await query(
+        'update restro.payment_accounts set paying_paused_at = null where venue_id = $1',
+        [venueId],
+      )
+      await setOrdering({})
+    })
+
+    it.each([
+      {
+        kind: 'connection_unstable',
+        text: 'Club Nova: the connection to the POS is unstable',
+        happens: () =>
+          run({
+            type: 'connection.pause',
+            integrationId,
+            cause: 'pos_unreachable',
+            unstable: true,
+            nextProbeAt: new Date(now().getTime() + 15_000).toISOString(),
+            breaker: { open: { since: 1 } },
+          }),
+        over: () => query('update restro.pauses set lifted_at = now() where lifted_at is null'),
+      },
+      {
+        kind: 'paying_unstable',
+        text: 'Club Nova: card payments in the app are unstable',
+        happens: () =>
+          run({
+            type: 'paying.breaker',
+            action: 'pause',
+            cause: null,
+            breaker: {},
+            unstable: true,
+          }),
+        over: () =>
+          query('update restro.payment_accounts set paying_paused_at = null where venue_id = $1', [
+            venueId,
+          ]),
+      },
+    ])('tells of $kind while closed, and not again the same evening', async (of) => {
+      const told = () => sent.filter((m) => m.text.startsWith(of.text))
+      await setOrdering({ serviceHours: CLOSED_TODAY })
+      await of.happens()
+      await pass()
+      const whileClosed = told().map((m) => m.chatId)
+
+      // The venue has opened, on the same service day, and it happens again.
+      await of.over()
+      await setOrdering({})
+      offsetMs = 20 * 60_000 // past the ten minutes that group the team's messages
+      await of.happens()
+      await pass()
+      const raised = await query(
+        'select audience from restro.alerts where venue_id = $1 and kind = $2',
+        [venueId, of.kind],
+      )
+      expect(raised).toEqual([{ audience: 'restro' }])
+      expect({ whileClosed, inAll: told().map((m) => m.chatId) }).toEqual({
+        whileClosed: [TEAM_CHAT],
+        inAll: [TEAM_CHAT],
+      })
+    })
+
+    it('stays quiet for an ordering phone’s trips and for the code block', async () => {
+      await setOrdering({ serviceHours: CLOSED_TODAY })
+      const ids = []
+      for (const kind of ['order_rate', 'order_pace', 'table_code_block']) {
+        ids.push(await seedAlert(kind, { audience: 'restro' }))
+      }
+      expect(await pass()).toBe(0)
+      for (const id of ids) {
+        expect((await rowOf(id))?.details.delivery).toEqual({ suppressed: true })
+      }
     })
   })
 
@@ -837,6 +1000,204 @@ describe.skipIf(!hasDatabase)('alerts reach people', () => {
         [venueId],
       )) as { n: number }[]
       expect(rows[0]?.n).toBe(1)
+    })
+  })
+
+  describe('a paused connection two venues share (#1339)', () => {
+    const OTHER_CHAT = '-100600'
+    const PAUSED_SECOND = 'Ordering is paused at Second Bar'
+    let otherId: string
+    let integrationId: string
+
+    beforeAll(async () => {
+      otherId = (
+        await provisionVenue(pool, tenantId, { name: 'Second Bar', slug: testSlug('alerts-two') })
+      ).id
+      integrationId = (
+        await createIntegration(pool, tenantId, { kind: 'sim', host: '127.0.0.1:9433' })
+      ).id
+      // Hours, group and people like the first venue's, so only Ordering tells them apart.
+      await query(
+        `update restro.venues v
+         set timezone = first.timezone, default_locale = 'en_US',
+             settings = v.settings || jsonb_build_object('ordering',
+               (first.settings -> 'ordering') || jsonb_build_object('telegramChatId', $3::text))
+         from restro.venues first where first.id = $1 and v.id = $2`,
+        [venueId, otherId, OTHER_CHAT],
+      )
+    })
+    const clear = async () => {
+      await query('delete from restro.alerts where venue_id = $1', [otherId])
+      await query('delete from restro.pauses where tenant_id = $1', [tenantId])
+    }
+    beforeEach(async () => {
+      await clear()
+      await ordering(venueId, true)
+      await ordering(otherId, false)
+    })
+    afterAll(async () => {
+      await clear()
+      await query(`update restro.venues set settings = settings - 'modules' where id = $1`, [
+        venueId,
+      ])
+    })
+
+    const ordering = (id: string, on: boolean) =>
+      query(
+        `update restro.venues set settings = settings || jsonb_build_object('modules', $2::jsonb) where id = $1`,
+        [id, JSON.stringify({ ordering: on, reservations: true, song_requests: false })],
+      )
+    /** The breaker pauses the connection: one pause that covers both venues. */
+    const pauseConnection = async () => {
+      for (const id of [venueId, otherId]) {
+        const { result } = await applyService(
+          pool,
+          {
+            type: 'connection.pause',
+            integrationId,
+            cause: 'pos_unreachable',
+            unstable: false,
+            nextProbeAt: new Date(now().getTime() + 15_000).toISOString(),
+            breaker: { open: { since: 1 } },
+          },
+          {
+            tenantId,
+            venueId: id,
+            origin: 'worker',
+            actor: { kind: 'system' },
+            jobId: `breaker-${randomUUID()}`,
+          },
+        )
+        if (result.status !== 'accepted') throw new Error(`refused: ${result.code}`)
+      }
+    }
+    const liftConnection = () =>
+      query('update restro.pauses set lifted_at = now() where target_id = $1', [integrationId])
+    /** What one pass sends: the pushes' titles, and each chat's first lines. */
+    const told = async () => {
+      pushed.length = 0
+      sent.length = 0
+      await pass()
+      const lines = (chatId: string) =>
+        sent.filter((m) => m.chatId === chatId).map((m) => m.text.split('\n')[0])
+      return {
+        push: pushed.map((p) => p.payload.title),
+        first: lines(VENUE_CHAT),
+        other: lines(OTHER_CHAT),
+        team: lines(TEAM_CHAT).toSorted(),
+      }
+    }
+    const NOTHING = { push: [], first: [], other: [], team: [] }
+    const twice = (title: string) => [title, title]
+
+    it('tells the venue that takes orders as before, and the people of the other nothing at all', async () => {
+      await pauseConnection()
+      expect(await told()).toEqual({
+        push: twice('Ordering is paused at Club Nova'),
+        first: ['Ordering is paused at Club Nova'],
+        other: [],
+        team: ['Ordering is paused at Club Nova', PAUSED_SECOND],
+      })
+      const [pause] = (await query(
+        `select details -> 'venueIds' as venues from restro.pauses where target_id = $1 and lifted_at is null`,
+        [integrationId],
+      )) as { venues: string[] }[]
+      expect(pause?.venues).toEqual([venueId, otherId])
+
+      offsetMs = 61 * 60_000
+      expect(await told()).toMatchObject({
+        push: ['Ordering is still paused at Club Nova'],
+        first: [],
+        other: [],
+      })
+
+      offsetMs = 0
+      await liftConnection()
+      expect(await told()).toEqual(NOTHING)
+      offsetMs = 11 * 60_000
+      expect(await told()).toEqual({
+        push: twice('Ordering is back at Club Nova'),
+        first: ['Ordering is back at Club Nova'],
+        other: [],
+        team: ['Ordering is back at Club Nova', 'Ordering is back at Second Bar'],
+      })
+    })
+
+    it('still tells Restro’s team when no venue on the connection takes orders', async () => {
+      await ordering(venueId, false)
+      await pauseConnection()
+      expect(await told()).toEqual({
+        ...NOTHING,
+        team: ['Ordering is paused at Club Nova', PAUSED_SECOND],
+      })
+      offsetMs = 61 * 60_000
+      const hourOn = await told()
+      expect(hourOn).toEqual({ ...NOTHING, team: hourOn.team })
+      expect(hourOn.team).toHaveLength(2)
+      offsetMs = 0
+      await liftConnection()
+      await told()
+      offsetMs = 11 * 60_000
+      expect(await told()).toEqual({
+        ...NOTHING,
+        team: ['Ordering is back at Club Nova', 'Ordering is back at Second Bar'],
+      })
+    })
+
+    it('tells the venue once Ordering is switched on during the pause, and that it is back', async () => {
+      await pauseConnection()
+      await told()
+      await ordering(otherId, true)
+      // The team heard of it already.
+      expect(await told()).toEqual({
+        ...NOTHING,
+        push: twice(PAUSED_SECOND),
+        other: [PAUSED_SECOND],
+      })
+      expect(await told()).toEqual(NOTHING)
+      await liftConnection()
+      await told()
+      offsetMs = 11 * 60_000
+      expect(await told()).toMatchObject({ other: ['Ordering is back at Second Bar'] })
+    })
+
+    it('never says ordering is back when Ordering was switched off during the pause', async () => {
+      await pauseConnection()
+      await told()
+      await ordering(venueId, false)
+      offsetMs = 61 * 60_000
+      expect(await told()).toMatchObject({ push: [], first: [], other: [] })
+      offsetMs = 0
+      await liftConnection()
+      expect(await told()).toEqual(NOTHING)
+      offsetMs = 11 * 60_000
+      expect(await told()).toMatchObject({ push: [], first: [], other: [] })
+    })
+
+    it('nor when it was switched off between the lift and the message that it is back', async () => {
+      await pauseConnection()
+      await told()
+      await liftConnection()
+      expect(await told()).toEqual(NOTHING)
+      await ordering(venueId, false)
+      offsetMs = 11 * 60_000
+      expect(await told()).toMatchObject({ push: [], first: [], other: [] })
+    })
+
+    it('goes on as the same pause when Ordering is off and on again', async () => {
+      await pauseConnection()
+      await told()
+      await ordering(venueId, false)
+      expect(await told()).toEqual(NOTHING)
+      await ordering(venueId, true)
+      expect(await told()).toEqual(NOTHING)
+      await liftConnection()
+      await told()
+      offsetMs = 11 * 60_000
+      expect(await told()).toMatchObject({
+        push: twice('Ordering is back at Club Nova'),
+        first: ['Ordering is back at Club Nova'],
+      })
     })
   })
 

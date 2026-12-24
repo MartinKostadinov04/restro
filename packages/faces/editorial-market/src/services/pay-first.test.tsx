@@ -423,6 +423,26 @@ describe('their payment, in the sheet the guest is in', () => {
     expect(sheet.querySelector('[data-pay-end="pay_first_unpaid"]')).not.toBeNull()
   })
 
+  it('draws r_pay_first_access_lost for an order on the till whose card could not be charged (D213)', () => {
+    const host = payFirstHost({}, held())
+    host.set({
+      payment: paymentOf({
+        mode: 'pay_first',
+        state: 'not_charged',
+        reason: 'access_removed_on_till',
+        form: null,
+      }),
+    })
+    drawFace(host)
+    const sheet = openBag()
+    expect(
+      within(sheet).getByText(
+        'Nothing was charged. Your order went through, and your waiter will take the payment. Any amount your bank reserved will be released.',
+      ),
+    ).toBeTruthy()
+    expect(sheet.querySelector('[data-pay-end="pay_first_access_lost"]')).not.toBeNull()
+  })
+
   it('leaves a bill payment to the pay sheet: the bag keeps showing the order', () => {
     const host = payFirstHost()
     host.set({ payment: paymentOf({ mode: 'bill' }) })

@@ -1307,7 +1307,11 @@ export async function pendingRefunds(pool: DbPool): Promise<readonly PendingRefu
           origin: paymentRefunds.origin,
           holdId: paymentRefunds.holdId,
           providerKind: payments.providerKind,
-          accountRef: paymentAccounts.accountRef,
+          // Where the card was charged: the venue's account may be another by now (D213 §1). Its
+          // account now is only for a payment from before its own was recorded.
+          accountRef: sql<
+            string | null
+          >`coalesce(${paymentHolds.providerAccountRef}, ${payments.providerAccountRef}, ${paymentAccounts.accountRef})`,
           // A card of a group payment (#546): its own provider payment, state and amounts.
           providerPaymentRef: sql<
             string | null

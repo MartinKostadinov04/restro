@@ -463,11 +463,56 @@ describe('a payment that ended when Restro lost access to the payment account (D
     expect(specs).toHaveLength(4)
     for (const spec of specs) {
       expect(spec.refusal?.('prepayment_unknown', undefined), spec.id).toBe(
-        'It is not known if the prepayment was taken. Check it in the payment account used then.',
+        'The guest may already have paid. Check it in the payment account used then. If it was taken, record it with “Record money…”.',
       )
       expect(spec.refusal?.('prepayment_not_charged', undefined), spec.id).toBe(
         'Nothing taken · Restro lost access to your payment account',
       )
+    }
+    // The link and cash past the hold's deadline (D214).
+    for (const spec of specs.slice(1, 3)) {
+      expect(spec.refusal?.('prepayment_checking', undefined), spec.id).toBe(
+        "The card payment is still being checked. Don't send a payment link or take cash yet.",
+      )
+    }
+  })
+})
+
+describe('a payment nobody has an answer for yet, or ever (D214)', () => {
+  const show = (over: Partial<ReservationPrepaymentRead>, offersRecord?: boolean) =>
+    renderWithIntl(
+      <PrepaymentSection
+        detail={pendingDetail({ ...HELD, ...over }, {})}
+        frame={frame(true)}
+        busy={false}
+        onAmount={vi.fn()}
+        onSendLink={vi.fn()}
+        onCash={vi.fn()}
+        {...(offersRecord === undefined ? {} : { offersRecord })}
+      />,
+    )
+
+  it('says it is being checked past its deadline, never that the hold ended', () => {
+    show({ state: 'checking', life: 'checking' }, true)
+    expect(screen.getByTestId('rv-prepay-state').textContent).toBe(
+      "Being checked · don't send a payment link or take cash yet",
+    )
+    expect(screen.queryByTestId('rv-prepay-link')).toBeNull()
+    expect(screen.queryByTestId('rv-prepay-cash')).toBeNull()
+    expect(screen.queryByTestId('rv-prepay-amount')).toBeNull()
+    expect(screen.queryByTestId('rv-prepay-unknown-do')).toBeNull()
+  })
+
+  it('names Record money only to a person who is offered it', () => {
+    for (const state of ['outcome_unknown', 'unresolved'] as const) {
+      const { unmount } = show({ state, life: 'unknown' }, true)
+      expect(screen.getByTestId('rv-prepay-unknown-do').textContent, state).toBe(
+        'If it was taken, record it with “Record money…”.',
+      )
+      unmount()
+      const other = show({ state, life: 'unknown' })
+      expect(screen.queryByTestId('rv-prepay-unknown-do'), state).toBeNull()
+      other.unmount()
     }
   })
 })
@@ -509,23 +554,33 @@ describe("the sheet's Close as unresolved (#661)", () => {
     expect(dialog.textContent).toContain("Close Maria's prepayment as unresolved?")
     expect(dialog.textContent).toContain('sends nothing to the payment provider')
     expect(dialog.textContent).toContain("payment provider's dashboard")
+    expect(dialog.textContent).toContain(
+      "After that, this prepayment can't be paid with a new link or marked “Paid in cash”.",
+    )
     await user.click(screen.getByTestId('rv-prepay-unresolved-dialog-do'))
     expect(onCloseUnresolved).toHaveBeenCalledWith(
       expect.objectContaining({ reservationId: 'rv_one', party: 'Maria' }),
     )
   })
 
-  it("reads the closed prepayment as unresolved, pointing at the provider's dashboard", () => {
+  it('reads the closed prepayment as not known if taken, with no link and no cash (D214)', () => {
     renderWithIntl(
       <PrepaymentSection
-        detail={pendingDetail({ ...STUCK, state: 'unresolved', closableAt: null }, {})}
+        detail={pendingDetail(
+          { ...STUCK, state: 'unresolved', life: 'unknown', closableAt: null },
+          {},
+        )}
         frame={frame(true)}
         busy={false}
         onAmount={vi.fn()}
+        onSendLink={vi.fn()}
+        onCash={vi.fn()}
       />,
     )
     expect(screen.getByTestId('rv-prepay-state').textContent).toBe(
-      "Closed as unresolved · check the payment in your payment provider's dashboard",
+      'Not known if taken · check it in the payment account used then',
     )
+    expect(screen.queryByTestId('rv-prepay-link')).toBeNull()
+    expect(screen.queryByTestId('rv-prepay-cash')).toBeNull()
   })
 })

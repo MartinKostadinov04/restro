@@ -68,6 +68,7 @@ const logLine = (fields: Partial<LogLineView> = {}): LogLineView => ({
   sentOrdersOfDay: null,
   openBills: null,
   endedEarly: false,
+  outsideHours: false,
   reservationStatus: null,
   songStatus: null,
   songGreeting: null,

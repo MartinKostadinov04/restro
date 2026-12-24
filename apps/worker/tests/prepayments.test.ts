@@ -52,6 +52,7 @@ import {
   testSlug,
   withOwnerClient,
 } from './database'
+import { removedAccess } from './removed-access'
 
 allowSlowSetup()
 
@@ -778,6 +779,92 @@ describe.skipIf(!hasDatabase)("a booking's prepayment at the provider (#582)", (
   })
 
   // --- The venue's account changed under a hold (#1287) ------------------------------------------
+
+  describe('the venue removed Restro at the provider (D213, #1290)', () => {
+    const access = removedAccess({
+      pool: () => pool,
+      query,
+      engine,
+      providerKind: SIM_PAY_KIND,
+      venue: () => ({ tenantId, venueId }),
+    })
+    afterEach(async () => {
+      engine.clearFaults()
+      await access.noticeOfRemoval(accountRef)
+      accountRef = await access.reconnect()
+    })
+    const settled = async (paymentId: string) =>
+      (
+        await query<{ settled: boolean; form: boolean }>(
+          `select settled_at is not null as settled, form_values is not null as form
+             from restro.payments where id = $1`,
+          [paymentId],
+        )
+      )[0]
+
+    it('a held prepayment nobody asked for ends not charged, its booking still the club’s to answer', async () => {
+      const { reservationId, paymentId } = await heldBooking()
+      await access.remove(accountRef)
+      await run(paymentId)
+      expect(await stored(paymentId)).toMatchObject({
+        state: 'not_charged',
+        reason: 'access_removed',
+        captured_minor: null,
+      })
+      expect(await settled(paymentId)).toEqual({ settled: true, form: false })
+      expect(await reservation(reservationId)).toMatchObject({
+        status: 'requested',
+        prepay_state: 'released',
+      })
+    })
+
+    it('a capture with no answer ends outcome unknown once the removal is recorded, not before (D214)', async () => {
+      const { reservationId, paymentId } = await heldBooking()
+      await confirm(reservationId)
+      engine.fault('capture', { kind: 'timeout_before' })
+      engine.failReads()
+      await expect(run(paymentId)).rejects.toThrow()
+      engine.clearFaults()
+      const before = [await stored(paymentId), await reservation(reservationId)]
+      // Refused by the provider with no notice of a removal: an answer may still come.
+      engine.revokeAccess(providerRef(accountRef))
+      await run(paymentId).catch(() => undefined)
+      expect(
+        (await access.asWorker({ type: 'prepayment.account_gone', paymentId })).result,
+      ).toMatchObject({ status: 'refused', code: 'capture_unanswered' })
+      expect([await stored(paymentId), await reservation(reservationId)]).toEqual(before)
+      expect(await settled(paymentId)).toMatchObject({ settled: false })
+
+      await access.noticeOfRemoval(accountRef)
+      await run(paymentId)
+      expect(await stored(paymentId)).toMatchObject({
+        state: 'outcome_unknown',
+        reason: 'access_removed',
+        captured_minor: null,
+      })
+      expect(await settled(paymentId)).toEqual({ settled: true, form: false })
+      // The booking never reads let go, and Restro's team is told once however often the job runs.
+      expect(await reservation(reservationId)).toEqual(before[1])
+      await run(paymentId).catch(() => undefined)
+      expect(
+        await query(
+          `select audience, details->>'reservationId' as booking from restro.alerts
+            where subject_id = $1 and kind = 'payment_outcome_unknown'`,
+          [paymentId],
+        ),
+      ).toEqual([{ audience: 'restro', booking: reservationId }])
+    })
+
+    it('refused access without the removal notice leaves it open', async () => {
+      const { paymentId } = await heldBooking()
+      engine.revokeAccess(providerRef(accountRef))
+      await run(paymentId).catch(() => undefined)
+      expect(
+        (await access.asWorker({ type: 'prepayment.account_gone', paymentId })).result,
+      ).toMatchObject({ code: 'account_not_removed' })
+      expect(await settled(paymentId)).toMatchObject({ settled: false })
+    })
+  })
 
   describe('a hold at an account that is not the venue’s any more (#1287)', () => {
     type Account = ReturnType<typeof connected>

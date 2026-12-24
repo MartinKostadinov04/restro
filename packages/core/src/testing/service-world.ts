@@ -14,9 +14,11 @@ import { createIntegration } from '../apply/sources'
 import { createArea, createTable } from '../apply/tables'
 import { appDatabaseUrl, cleanUp, openOwnerPool, testSlug } from '../apply/test-database'
 import { newId } from '../ids'
+import { DEFAULT_ORDERING_SETTINGS } from '../ordering-settings'
 import { storedServiceCapabilities } from '../service-capabilities-config'
 import { serviceDate } from '../service-day'
 import { DEFAULT_GUEST_FEATURES } from '../theme/presentation'
+import { openHoursAround } from './open-hours'
 import { roleRows } from './role-rows'
 
 /** The provenance of seeded rows. */
@@ -47,6 +49,14 @@ export interface ServiceWorld {
   addOperator(userId: string, revoked?: boolean): Promise<void>
   /** Gives the venue access to song requests and switches them on: a venue starts with neither. */
   switchSongRequestsOn(): Promise<void>
+  /** Adds the item `itemId` to the hand-made venue's items: placed nowhere yet, so on no menu. */
+  addItem(itemId: string): Promise<void>
+  /**
+   * Gives the venue hours that hold `now`, on every weekday (`openHoursAround`): its phones can
+   * order. A venue starts with none, which is closed (#1338). A test with a clock of its own names
+   * its instant.
+   */
+  openAroundTheClock(now?: Date): Promise<void>
   /** Opens a sitting on the table (what `table.open` will do) and returns its id. */
   openSitting(tableId: string, serviceDate?: string): Promise<string>
   /**
@@ -103,7 +113,8 @@ export async function openServiceWorld(name: string): Promise<ServiceWorld> {
     tables.push(table.table.id)
   }
 
-  const today = (): string => serviceDate(new Date(), venue.timezone, venue.serviceDayEndsAt)
+  let dayEndsAt = venue.serviceDayEndsAt
+  const today = (): string => serviceDate(new Date(), venue.timezone, dayEndsAt)
   let instanceId: string | null = null
 
   const rows = roleRows(owner, tenantId)
@@ -165,6 +176,23 @@ export async function openServiceWorld(name: string): Promise<ServiceWorld> {
       )
     },
 
+    async openAroundTheClock(now = new Date()) {
+      const { serviceDayEndsAt, serviceHours } = openHoursAround(now, venue.timezone)
+      await owner.query(
+        `update restro.venues
+            set service_day_ends_at = $2, settings = jsonb_set(settings, '{ordering}',
+                  coalesce(settings->'ordering', $3::jsonb) || jsonb_build_object('serviceHours', $4::jsonb))
+          where id = $1`,
+        [
+          venue.id,
+          serviceDayEndsAt,
+          JSON.stringify(DEFAULT_ORDERING_SETTINGS),
+          JSON.stringify(serviceHours),
+        ],
+      )
+      dayEndsAt = serviceDayEndsAt
+    },
+
     async openSitting(tableId, serviceDate = today()) {
       const id = newId('st')
       await owner.query(
@@ -219,6 +247,13 @@ export async function openServiceWorld(name: string): Promise<ServiceWorld> {
         ],
       )
       return id
+    },
+
+    async addItem(itemId) {
+      await owner.query(
+        `insert into restro.nodes (id, tenant_id, node_type) values ($1, $2, 'item')`,
+        [itemId, tenantId],
+      )
     },
 
     async switchSongRequestsOn() {

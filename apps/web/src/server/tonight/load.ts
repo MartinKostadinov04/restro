@@ -1,11 +1,12 @@
 // Reads Tonight for the signed-in actor and shapes it for the screen (#85). Reads only: the
 // service read side filters by what the actor holds and calls no POS (rule 3 and 4 of the plan).
-import { guestNight, readOrderingSettings, sumSignedMinor } from '@restro/core'
+import { sumSignedMinor } from '@restro/core'
 import {
   type ActorFacts,
   readTableState,
   readTonight,
   type TonightRefusal,
+  venueClock,
 } from '@restro/core/service'
 import type { Venue } from '@restro/db'
 
@@ -14,7 +15,7 @@ import { providerDisplayName } from '@/connectors/notices'
 import { getPool } from '../db'
 import { signedInActor } from '../staff/acting'
 import { tillLabelOfVenue } from '../tables/service'
-import { buildTonightView, type PhoneOrders, type TonightView } from './view'
+import { buildTonightView, type TonightView } from './view'
 
 /**
  * Tonight for the venue, or why it can't be shown. The venue's time zone, service day, currency and
@@ -59,30 +60,10 @@ export async function loadTonightView(input: {
       provider: providerDisplayName(read.tonight.payingProvider),
       operator: actor.kind === 'operator',
       remembered: input.remembered === true,
-      phoneOrders: phoneOrdersOf(read.venue, now),
+      clock: venueClock(read.venue),
       now,
     }),
   }
-}
-
-/**
- * Phone ordering tonight by the venue's service hours, as a guest's phone is told it (S4): when it
- * starts (`HH:mm`, the venue's own zone) while that is still to come, or that phones cannot order
- * tonight (a closed night, after last orders, an opening with no hour); null while it runs.
- */
-function phoneOrdersOf(
-  venue: Pick<Venue, 'timezone' | 'serviceDayEndsAt' | 'settings'>,
-  now: Date,
-): PhoneOrders {
-  const night = guestNight(
-    readOrderingSettings(venue.settings),
-    venue.timezone,
-    venue.serviceDayEndsAt,
-    now,
-  )
-  if (night.state === 'opens_later' && night.at !== null) return { state: 'later', at: night.at }
-  if (night.state === 'opens_later' || night.state === 'closed') return { state: 'none' }
-  return null
 }
 
 /** What a table's sheet shows beyond its tile: the bill as last read (plan §3). */

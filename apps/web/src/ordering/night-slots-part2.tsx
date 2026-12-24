@@ -31,6 +31,7 @@ export async function nightSlots(
   const fixCount =
     payments.fix.length +
     payments.noReceipt.length +
+    (payments.unknown?.length ?? 0) +
     payments.notBrought.length +
     payments.stornoFix.length +
     (payments.paying === null ? 0 : 1)

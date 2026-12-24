@@ -188,7 +188,9 @@ export function TablesGrid({ view }: { view: TonightView }) {
       setAsking(null)
       run({
         id: `table:${tile.id}`,
-        act: () => openTableAction({ venueId: view.venueId, tableId: tile.id }),
+        table: name,
+        act: (_, confirmedOutsideHours) =>
+          openTableAction({ venueId: view.venueId, tableId: tile.id, confirmedOutsideHours }),
         done: t('t_open', { table: name }),
         undo: (_, undo) => closeTableAction({ venueId: view.venueId, tableId: tile.id, undo }),
         undoWhen: wroteSomething,

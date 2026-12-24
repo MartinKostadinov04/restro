@@ -60,6 +60,11 @@ function OrderingNotes({ o }: { readonly o: Services }) {
           {words.orderingClosedTonight}
         </p>
       ) : null}
+      {night?.state === 'not_open' ? (
+        <p className="ro-notice" data-ordering-not-open="">
+          {words.refusals.ordering_closed}
+        </p>
+      ) : null}
       {night?.state === 'opens_later' && night.at !== null ? (
         <p className="ro-notice" data-ordering-opens-later="">
           {words.orderingOpensAt(night.at)}

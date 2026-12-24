@@ -205,6 +205,7 @@ const line = (fields: Partial<LogLine> = {}): LogLine => ({
   cause: null,
   subject: null,
   heldCount: null,
+  outsideHours: false,
   codeCount: null,
   amountMinor: null,
   providerKind: null,

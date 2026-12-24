@@ -98,6 +98,7 @@ import {
 import {
   closePrepaymentUnresolved,
   OnlinePrepaymentSchema,
+  PrepaymentAccountGoneSchema,
   PrepaymentAmountSchema,
   PrepaymentCancelSchema,
   PrepaymentCapturedSchema,
@@ -107,6 +108,7 @@ import {
   PrepaymentHoldUnknownSchema,
   PrepaymentSettleSchema,
   PrepaymentStuckSchema,
+  prepaymentAccountGone,
   prepaymentCancel,
   prepaymentCaptured,
   prepaymentCheck,
@@ -737,6 +739,14 @@ export const RESERVATION_COMMANDS = {
     permission: null,
     idempotency: 'by_state',
     handle: prepaymentSettle,
+  }),
+  // The venue removed Restro from the account it was asked at (D213, #1290): it ends not charged.
+  'prepayment.account_gone': defineCommand({
+    schema: PrepaymentAccountGoneSchema,
+    origins: ['worker'],
+    permission: null,
+    idempotency: 'by_state',
+    handle: prepaymentAccountGone,
   }),
   'prepayment.captured': defineCommand({
     schema: PrepaymentCapturedSchema,

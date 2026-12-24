@@ -1,0 +1,1 @@
+ALTER TABLE "restro"."sittings" ADD COLUMN "opened_outside_hours" boolean DEFAULT false NOT NULL;

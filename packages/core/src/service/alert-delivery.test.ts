@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
+import { DEFAULT_ORDERING_SETTINGS } from '../ordering-settings'
 import {
   CLEARED_AT_DAY_CLOSE,
   closedByItself,
@@ -12,17 +13,31 @@ import {
   withDelivery,
 } from './alert-delivery'
 import {
+  ALERT_RULES,
+  CONNECTION_UNREADABLE_KIND,
+  CONNECTION_UNSTABLE_KIND,
   MONEY_REPEAT_MS,
+  ORDER_PACE_KIND,
+  ORDER_RATE_KIND,
+  ORDER_UNCONFIRMED_KIND,
   PAUSED_KIND,
+  PAYING_UNSTABLE_KIND,
   PAYMENT_ACCOUNT_LOST_KIND,
   PAYMENT_ALERT_KINDS,
   PAYMENT_CAPTURE_FAILED_KIND,
   PAYMENT_DISPUTED_KIND,
+  PAYMENT_OUTCOME_UNKNOWN_KIND,
   PAYMENT_RECOVERY_FAILING_KIND,
   PAYMENT_REFUND_ROUTE_OFF_KIND,
   PAYMENT_RELEASE_REFUSED_KIND,
   PAYMENT_STRANDED_KIND,
+  PAYMENT_STUCK_KIND,
   PAYMENT_UNCONFIRMED_KIND,
+  ruleOf,
+  SONG_HOLD_EMAIL_REFUSED_KIND,
+  serviceHoursWindow,
+  TABLE_CODE_BLOCK_KIND,
+  TEAM_ALERT_KINDS,
 } from './alert-rules'
 
 const NOW = new Date('2026-10-23T20:00:00Z')
@@ -169,6 +184,89 @@ describe('quiet hours (D120: nothing outside service hours)', () => {
     expect(result.suppress).toEqual([])
   })
 
+  it.each([
+    CONNECTION_UNREADABLE_KIND,
+    CONNECTION_UNSTABLE_KIND,
+    PAYING_UNSTABLE_KIND,
+    SONG_HOLD_EMAIL_REFUSED_KIND,
+  ])('tells Restro’s team of %s while closed as in service, once (#1332)', (kind) => {
+    // Past the song alert's own five-minute wait; the other three have none.
+    const raised = { id: 'al_t', kind, audience: 'restro' as const, raisedAt: at(5 * 60) }
+    const told = { team: { count: 1, firstAt: iso(3 * 3600), lastAt: iso(3 * 3600) } }
+    for (const window of [OPEN_WINDOW, CLOSED_WINDOW]) {
+      const result = plan([alert(raised)], { window })
+      expect(result.steps).toEqual([
+        { receiver: 'team', step: 'new', alertIds: ['al_t'], ownersOnly: false },
+      ])
+      expect(result.suppress).toEqual([])
+      // Told once: no reminder, and nothing more at opening although it was raised before it.
+      const later = alert({ ...raised, raisedAt: at(12 * 3600), delivery: told })
+      expect(plan([later], { window })).toMatchObject({ steps: [], suppress: [] })
+    }
+  })
+
+  it('keeps the refused song email’s five-minute wait while closed (#1332)', () => {
+    const song = { id: 'al_s', kind: SONG_HOLD_EMAIL_REFUSED_KIND, audience: 'restro' as const }
+    const early = plan([alert({ ...song, raisedAt: at(60) })], { window: CLOSED_WINDOW })
+    expect(early).toMatchObject({ steps: [], suppress: [] })
+  })
+
+  it.each([ORDER_RATE_KIND, ORDER_PACE_KIND, TABLE_CODE_BLOCK_KIND])(
+    'drops %s while the venue is closed, and tells it in service (#1332)',
+    (kind) => {
+      const raised = alert({ id: 'al_q', kind, audience: 'restro' })
+      const closed = plan([raised], { window: CLOSED_WINDOW })
+      expect(closed.steps).toEqual([])
+      expect(closed.suppress).toEqual(['al_q'])
+      expect(plan([raised]).steps).toHaveLength(1)
+    },
+  )
+
+  it('tells Restro’s team of a payment nobody can read while the venue is closed, once (D213)', () => {
+    const lost = {
+      id: 'al_o',
+      kind: PAYMENT_OUTCOME_UNKNOWN_KIND,
+      audience: 'restro' as const,
+    }
+    const result = plan([alert(lost)], { window: CLOSED_WINDOW })
+    expect(result.steps).toEqual([
+      { receiver: 'team', step: 'new', alertIds: ['al_o'], ownersOnly: false },
+    ])
+    expect(result.suppress).toEqual([])
+    const told = { team: { count: 1, firstAt: iso(7200), lastAt: iso(7200) } }
+    expect(plan([alert({ ...lost, raisedAt: at(7200), delivery: told })]).steps).toEqual([])
+  })
+
+  it.each([
+    ['in service', OPEN_WINDOW],
+    ['while the venue is closed', CLOSED_WINDOW],
+  ])('tells Restro’s team of stuck payments %s, grouped (#1328)', (_when, window) => {
+    const stuck = { kind: PAYMENT_STUCK_KIND, audience: 'restro' as const }
+    const both = [alert({ ...stuck, id: 'al_1' }), alert({ ...stuck, id: 'al_2' })]
+    expect(plan(both, { window })).toEqual({
+      steps: [{ receiver: 'team', step: 'new', alertIds: ['al_1', 'al_2'], ownersOnly: false }],
+      suppress: [],
+    })
+    // One message per 10 minutes: a later one waits its turn, and is never dropped meanwhile.
+    const next = (toldAgo: number) => {
+      const told: DeliveryState = {
+        team: { count: 1, firstAt: iso(toldAgo), lastAt: iso(toldAgo) },
+      }
+      return plan(
+        [
+          alert({ ...stuck, id: 'al_1', raisedAt: at(toldAgo), delivery: told }),
+          alert({ ...stuck, id: 'al_2' }),
+        ],
+        { window },
+      )
+    }
+    expect(next(599)).toEqual({ steps: [], suppress: [] })
+    expect(next(600)).toEqual({
+      steps: [{ receiver: 'team', step: 'new', alertIds: ['al_2'], ownersOnly: false }],
+      suppress: [],
+    })
+  })
+
   it('lets the pre-opening check through', () => {
     const result = plan([alert({ id: 'al_1', kind: 'pre_opening_check' })], {
       window: CLOSED_WINDOW,
@@ -182,6 +280,101 @@ describe('quiet hours (D120: nothing outside service hours)', () => {
       window: CLOSED_WINDOW,
     })
     expect(result.steps).toEqual([])
+  })
+})
+
+describe('a venue that has opened no weekday (#1336)', () => {
+  const windowAt = (hours: Partial<typeof DEFAULT_ORDERING_SETTINGS.serviceHours>) =>
+    serviceHoursWindow(
+      {
+        ...DEFAULT_ORDERING_SETTINGS,
+        serviceHours: { ...DEFAULT_ORDERING_SETTINGS.serviceHours, ...hours },
+      },
+      'Europe/Sofia',
+      '07:00',
+      NOW, // 23:00 on Friday in Sofia
+    )
+  const NO_HOURS = windowAt({})
+  const IN_SERVICE = windowAt({ fri: { opens: '20:00', lastOrders: '04:00', closes: '05:00' } })
+  const BEFORE_OPENING = windowAt({
+    fri: { opens: '23:30', lastOrders: '04:00', closes: '05:00' },
+  })
+  const CLOSED_WEEKDAY = windowAt({ sat: { opens: '20:00', lastOrders: '04:00', closes: '05:00' } })
+
+  /** Every kind with a rule, and a kind without one for each audience. */
+  const KINDS = [
+    ...Object.keys(ALERT_RULES).map((kind) => ({
+      kind,
+      audience: TEAM_ALERT_KINDS.some((team) => team === kind)
+        ? ('restro' as const)
+        : ('venue' as const),
+    })),
+    { kind: 'something_new', audience: 'venue' as const },
+    { kind: 'something_new', audience: 'restro' as const },
+  ]
+  /** The receivers a kind's rule names, in the planner's order. */
+  const receiversOf = (kind: string, audience: 'venue' | 'restro') => {
+    const rule = ruleOf(kind, audience)
+    return (['push', 'venueTelegram', 'team'] as const).filter((name) => rule[name] !== null)
+  }
+
+  it.each(KINDS)('tells every receiver of $kind ($audience), as in service', (of) => {
+    // Past every kind's first delay.
+    const raised = [alert({ id: 'al_1', ...of, raisedAt: at(10 * 60) })]
+    const result = plan(raised, { window: NO_HOURS })
+    expect(result.steps.map(({ receiver, step }) => [receiver, step])).toEqual(
+      receiversOf(of.kind, of.audience).map((receiver) => [receiver, 'new']),
+    )
+    expect(result.suppress).toEqual([])
+    expect(result).toEqual(plan(raised, { window: IN_SERVICE }))
+  })
+
+  it.each(KINDS)('leaves $kind ($audience) as it was at a venue with hours', (of) => {
+    const raised = [alert({ id: 'al_1', ...of, raisedAt: at(10 * 60) })]
+    const receivers = receiversOf(of.kind, of.audience)
+    const told = plan(raised, { window: IN_SERVICE })
+    expect(told.steps.map(({ receiver }) => receiver)).toEqual(receivers)
+    const atAnyHour = ruleOf(of.kind, of.audience).outsideServiceHours
+    for (const window of [BEFORE_OPENING, CLOSED_WEEKDAY]) {
+      expect(plan(raised, { window })).toEqual(
+        atAnyHour ? told : { steps: [], suppress: receivers.length > 0 ? ['al_1'] : [] },
+      )
+    }
+  })
+
+  it('says “still paused” when the venue opens, not when a table is opened before it (#1338)', () => {
+    const pause = alert({ id: 'al_1', kind: PAUSED_KIND, raisedAt: at(3600) })
+    const early = { ...BEFORE_OPENING, inService: true }
+    expect(plan([pause], { window: early }).steps.map(({ step }) => step)).not.toContain(
+      'still_paused',
+    )
+    expect(plan([pause], { window: early, now: early.opensAt as Date }).steps).toContainEqual(
+      expect.objectContaining({ step: 'still_paused' }),
+    )
+  })
+
+  it('reminds of an Unconfirmed order there as in service', () => {
+    const told: DeliveryState = { push: { firstAt: iso(900), lastAt: iso(900), count: 1 } }
+    const waiting = alert({
+      id: 'al_1',
+      kind: ORDER_UNCONFIRMED_KIND,
+      raisedAt: at(910),
+      delivery: told,
+    })
+    const reachable = { push: true, venueTelegram: false, team: false }
+    expect(plan([waiting], { window: NO_HOURS, reachable }).steps).toEqual([
+      { receiver: 'push', step: 'reminder', alertIds: ['al_1'], ownersOnly: false },
+    ])
+  })
+
+  it('has no opening: a pause dropped before is not told as "still paused"', () => {
+    const dropped = alert({
+      id: 'al_p',
+      kind: PAUSED_KIND,
+      raisedAt: at(5 * 3600),
+      delivery: { suppressed: true },
+    })
+    expect(plan([dropped], { window: NO_HOURS })).toEqual({ steps: [], suppress: [] })
   })
 })
 

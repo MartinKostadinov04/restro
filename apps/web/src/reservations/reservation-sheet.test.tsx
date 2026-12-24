@@ -420,6 +420,33 @@ describe('the sheet, on a booking with money (#584)', () => {
     expect(screen.getByTestId('rv-money-record').textContent).toBe('Record money…')
   })
 
+  /** A booking whose prepayment nobody knows the outcome of (D214). */
+  const unknown = (base: RvDetailView): RvDetailView => ({
+    ...base,
+    prepayment: {
+      state: 'unresolved',
+      life: 'unknown',
+      withPayment: true,
+      amountMinor: 2000,
+      heldMinor: 2000,
+      currency: 'EUR',
+      closableAt: null,
+    },
+    prepaymentOffers: { ...base.prepaymentOffers, record: true },
+  })
+
+  it('points a person who may record money at Record money, when nobody knows if it was taken', async () => {
+    await openPaid(null, { detail: unknown, ready: 'rv-prepay' })
+    expect(screen.getByTestId('rv-prepay-unknown-do').textContent).toContain('Record money…')
+    expect(screen.getByTestId('rv-money-record')).toBeTruthy()
+  })
+
+  it('names Record money to nobody who is not offered it', async () => {
+    await openPaid(null, { detail: unknown, payRule: false, ready: 'rv-prepay' })
+    expect(screen.queryByTestId('rv-prepay-unknown-do')).toBeNull()
+    expect(screen.queryByTestId('rv-money-record')).toBeNull()
+  })
+
   it('leaves the money still wanted to Paid in cash while the party is to come', async () => {
     await openPaid(null, { detail: lapsed('reserved', false), ready: 'rv-prepay' })
     expect(screen.queryByTestId('rv-money')).toBeNull()

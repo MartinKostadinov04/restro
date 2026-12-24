@@ -28,6 +28,7 @@
 // The logic sits here, apart from the route files, so tests can call it with their own pool.
 
 import {
+  type GuestNight,
   issuePaths,
   JOB_NAMES,
   OrderSendJobSchema,
@@ -53,6 +54,8 @@ import {
 import type { DbPool } from '@restro/db'
 import {
   GUEST_API_MAX_BYTES,
+  GUEST_NIGHT_HEADER,
+  GUEST_NIGHT_KNOWN,
   GUEST_PASS_HEADER,
   GUEST_PAYMENT_HEADER,
   GUEST_PHONE_HEADER,
@@ -66,6 +69,7 @@ import {
   GuestShareAnswerSchema,
   GuestStateAnswerSchema,
   GuestStateQuerySchema,
+  type GuestTableState,
   PAYMENT_HANDLE_PATTERN,
   TABLE_AUTH_SCHEME,
 } from '@restro/shell'
@@ -134,6 +138,24 @@ export function passOf(request: Request): string | undefined {
 export function paymentHandleOf(request: Request): string | undefined {
   const handle = request.headers.get(GUEST_PAYMENT_HEADER)?.trim()
   return handle !== undefined && PAYMENT_HANDLE_PATTERN.test(handle) ? handle : undefined
+}
+
+/**
+ * The night as this page can read it (#1338): one loaded before `not_open` existed refuses an
+ * answer that names it, so it is told `closed`, as it was before.
+ */
+function nightFor(request: Request, state: GuestNight['state']): GuestNight['state'] {
+  return state === 'not_open' && request.headers.get(GUEST_NIGHT_HEADER) !== GUEST_NIGHT_KNOWN
+    ? 'closed'
+    : state
+}
+
+function stateFor(request: Request, state: GuestTableState): GuestTableState {
+  const { night } = state.ordering
+  return {
+    ...state,
+    ordering: { ...state.ordering, night: { ...night, state: nightFor(request, night.state) } },
+  }
 }
 
 /** The queue as core takes it: a job that can't be queued is logged, never a failed command. */
@@ -254,7 +276,12 @@ export async function handleGuestState(request: Request, deps: GuestApiDeps): Pr
       },
     })
     if (!read.ok) return stateless(read, request, deps)
-    return json(GuestStateAnswerSchema.parse(read.answer))
+    const answer = GuestStateAnswerSchema.parse(read.answer)
+    return json(
+      answer.unchanged
+        ? { ...answer, night: nightFor(request, answer.night) }
+        : stateFor(request, answer),
+    )
   } catch (error) {
     return failed('guest_state_failed', error)
   }
@@ -309,14 +336,16 @@ export async function handleGuestAction(request: Request, deps: GuestApiDeps): P
     if (acted.retryAfter !== null) {
       return refuse('rate_limited', 429, { 'Retry-After': String(acted.retryAfter) })
     }
-    return json(
-      GuestActionAnswerSchema.parse({
-        result: acted.result,
-        state: acted.state,
-        pass: acted.pass,
-        handle: acted.handle,
-      }),
-    )
+    const answer = GuestActionAnswerSchema.parse({
+      result: acted.result,
+      state: acted.state,
+      pass: acted.pass,
+      handle: acted.handle,
+    })
+    return json({
+      ...answer,
+      state: answer.state === null ? null : stateFor(request, answer.state),
+    })
   } catch (error) {
     return failed('guest_action_failed', error)
   }

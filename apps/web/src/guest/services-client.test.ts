@@ -166,7 +166,11 @@ describe('the services client', () => {
     await h.tick()
     const first = h.calls[0]
     expect(first?.url).toBe('/api/guest/state?view=menu')
-    expect(first?.init.headers).toEqual({ Authorization: 'Table table-code-123' })
+    expect(first?.init.headers).toEqual({
+      Authorization: 'Table table-code-123',
+      // The page knows a night that is not open at all (#1338).
+      'X-Restro-Night': 'not_open',
+    })
     expect(first?.init.referrerPolicy).toBe('no-referrer')
     expect(h.client.getState().order).toEqual({ lines: [], removed: [], earlier: null })
     expect(h.client.getState().ordering).toEqual({

@@ -52,6 +52,7 @@ import { createHash } from 'node:crypto'
 
 import {
   alerts,
+  paymentSteps,
   payments,
   SONG_STANDING_PAYMENT_STATES,
   songPrices,
@@ -60,7 +61,9 @@ import {
 } from '@restro/db'
 import { and, desc, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm'
 
+import { captureUnanswered } from '../../capture-answers'
 import { newId } from '../../ids'
+import { ACCESS_REMOVED_REASON, accountRemoved, raiseOutcomeUnknown } from '../account-removed'
 import {
   cardFormOverdue,
   PAYMENT_STUCK_KIND,
@@ -249,6 +252,69 @@ export async function releaseSongHold(
   const settings = await readSongSettings(stx)
   if (settings !== null) await restateStandingMoney(stx, request, settings)
   return accepted(null, { details: { state: 'released' } })
+}
+
+/**
+ * `songs.account_gone` (D213, #1290): the venue removed Restro at the account this payment was asked
+ * at, so nothing can be read or let go there any more, and the payment ends by what is known.
+ * `not_charged` where the money was never asked for or every ask was refused, a song still waiting
+ * for the DJ included; `outcome_unknown` where an ask had no answer, and Restro's team is told.
+ *
+ * **`outcome_unknown` is written only on a request that is played.** Any payment ended outside the
+ * standing states counts as over with nothing taken (`moneyIsOver`), so on another request it would
+ * let the guest ask and pay again though their card may have been charged. Refused there
+ * (`request_not_played`), never written as another ending: the payment stays open and visible.
+ */
+export async function songAccountGone(
+  stx: ServiceTx,
+  command: { readonly paymentId: string },
+): Promise<ServiceResult> {
+  const locked = await lockSongPayment(stx, command.paymentId)
+  if ('refusal' in locked) return refuse(locked.refusal)
+  const { payment, request } = locked
+  if (payment.settledAt !== null) {
+    return accepted(null, { details: { state: payment.state, changed: false } })
+  }
+  if (payment.providerAccountRef === null) return refuse('account_unrecorded')
+  if (payment.capturedMinor !== null) return refuse('payment_captured')
+  const account = { providerKind: payment.providerKind, accountRef: payment.providerAccountRef }
+  if (!(await accountRemoved(stx, account))) return refuse('account_not_removed')
+  const captures = await stx.tx
+    .select({ outcome: paymentSteps.outcome, answer: paymentSteps.answer })
+    .from(paymentSteps)
+    .where(and(eq(paymentSteps.paymentId, payment.id), eq(paymentSteps.step, 'capture')))
+  const unknown = captureUnanswered(captures)
+  if (unknown && request.status !== 'played') return refuse('request_not_played')
+
+  const state = unknown ? 'outcome_unknown' : 'not_charged'
+  // The phone tells a guest whose second hold was on the same card by this reason (#747), so it
+  // stays. The Log below still says why the payment ended.
+  const reason = !unknown && payment.reason === SAME_CARD ? SAME_CARD : ACCESS_REMOVED_REASON
+  await settleSongPayment(stx, payment.id, state, { reason })
+  await stx.log({
+    kind: 'song_request.money',
+    songRequestId: request.id,
+    paymentId: payment.id,
+    fromState: payment.state,
+    toState: state,
+    reason: ACCESS_REMOVED_REASON,
+    details: {
+      amountMinor: payment.amountMinor ?? 0,
+      currency: payment.currency ?? request.currency,
+    },
+  })
+  if (unknown) {
+    await raiseOutcomeUnknown(stx, {
+      id: payment.id,
+      tableId: null,
+      sittingId: null,
+      songRequestId: request.id,
+    })
+  }
+  // As a release: this money has left the request, which may end with it or be recounted.
+  const settings = await readSongSettings(stx)
+  if (settings !== null) await restateStandingMoney(stx, request, settings)
+  return accepted(null, { details: { state, changed: true } })
 }
 
 /**
@@ -893,6 +959,9 @@ async function isTakeOverdue(
   return now.getTime() - dueAt >= PAYMENT_STUCK_MS
 }
 
+/** A second hold on a card that already holds one behind the same request (#747). */
+const SAME_CARD: SongMoneyReason = 'same_card'
+
 /** What is wrong with a song payment the team is told about, in the alert's `details`. */
 type StuckCode = 'capture_not_due' | 'captured_above_due' | 'not_released' | 'not_taken'
 
@@ -1063,8 +1132,8 @@ async function lockSongPayment(
  *
  * **The hold's end is the last moment anything of Restro's needs that address**, whichever way the
  * hold ends: the provider has it on its own payment from the `createHold` call onwards, so a copy
- * of ours after this point serves nothing. Both endings come through here — the capture and the
- * release — so a hold that ended hours before the night's sweep does not keep it until morning, and
+ * of ours after this point serves nothing. Every ending comes through here — the capture, the
+ * release and the two of an account the venue removed Restro from (D213) — so a hold that ended hours before the night's sweep does not keep it until morning, and
  * the sweep still clears whatever ended some other way (`door.ts`).
  *
  * Clearing our copy does **not** stop the provider emailing, and is not meant to: the address is on
@@ -1074,7 +1143,7 @@ async function lockSongPayment(
 async function settleSongPayment(
   stx: ServiceTx,
   paymentId: string,
-  state: 'captured' | 'released',
+  state: 'captured' | 'released' | 'not_charged' | 'outcome_unknown',
   set: Partial<typeof payments.$inferInsert>,
 ): Promise<void> {
   await stx.tx

@@ -41,6 +41,7 @@
 import { randomUUID } from 'node:crypto'
 
 import {
+  DEFAULT_ORDERING_SETTINGS,
   newId,
   type PaymentJob,
   type PaymentProvider,
@@ -67,6 +68,8 @@ import {
 import pg from 'pg'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 
+import { deliverAlerts } from '../src/alerts/deliver'
+import type { TelegramClient } from '../src/alerts/telegram'
 import { PaymentBreakers } from '../src/jobs/payment-breaker'
 import { RELEASE_READ_BACK_SECONDS, recoverPayments } from '../src/jobs/payment-recovery'
 import {
@@ -87,6 +90,7 @@ import {
   testSlug,
   withOwnerClient,
 } from './database'
+import { removedAccess } from './removed-access'
 
 allowSlowSetup()
 
@@ -974,6 +978,49 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
       details: { paymentId, songRequestId: requestId },
     })
     expect(Object.keys(raised[0]?.details ?? {}).sort()).toEqual(['paymentId', 'songRequestId'])
+
+    // The venue is closed today: its one open weekday is three days after today in UTC, which no
+    // time zone is within a day of. The team is told all the same, once the five minutes that make
+    // a burst one message are over (#1332).
+    const openDay = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'][
+      (new Date().getUTCDay() + 3) % 7
+    ] as string
+    const setOrdering = (ordering: unknown) =>
+      query(
+        `update restro.venues set settings = settings || jsonb_build_object('ordering', $2::jsonb)
+          where id = $1`,
+        [venueId, JSON.stringify(ordering)],
+      )
+    await setOrdering({
+      ...DEFAULT_ORDERING_SETTINGS,
+      serviceHours: {
+        ...DEFAULT_ORDERING_SETTINGS.serviceHours,
+        [openDay]: { opens: '20:00', lastOrders: '04:00', closes: '05:00' },
+      },
+    })
+    const toTeam: string[] = []
+    const passAfter = (minutes: number) =>
+      deliverAlerts({
+        pool,
+        log: { warn: () => undefined, error: () => undefined },
+        now: () => new Date(Date.now() + minutes * 60_000),
+        push: null,
+        telegram: {
+          sendMessage: async (chatId: string, text: string) => {
+            toTeam.push(text)
+            return { chatId, messageId: toTeam.length }
+          },
+        } as unknown as TelegramClient,
+        teamChatId: '-100999',
+        retryAfter: new Map(),
+      })
+    const lost = /a song request was lost|музикална заявка се загуби/
+    await passAfter(4)
+    expect(toTeam.filter((text) => lost.test(text))).toEqual([])
+    await passAfter(6)
+    await passAfter(70)
+    await setOrdering(DEFAULT_ORDERING_SETTINGS)
+    expect(toTeam.filter((text) => lost.test(text))).toHaveLength(1)
 
     // D189 point 8, absolute: neither the address nor the provider's words about it are anywhere
     // in what was written down - the alert, the whole Log of the venue, the provider's own steps,
@@ -2141,6 +2188,173 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
   })
 
   // --- The venue's account changed under a hold (#1287) ------------------------------------------
+
+  describe('the venue removed Restro at the provider (D213, #1290)', () => {
+    const access = removedAccess({
+      pool: () => pool,
+      query,
+      engine,
+      providerKind: SIM_PAY_KIND,
+      venue: () => ({ tenantId, venueId }),
+    })
+    const removed = () => access.remove(accountRef)
+    // Every test starts at an account that works, as does whatever comes after this block.
+    afterEach(async () => {
+      engine.clearFaults()
+      await access.noticeOfRemoval(accountRef)
+      accountRef = await access.reconnect()
+    })
+    const run = (paymentId: string) =>
+      preparePayment(env(), target(paymentId), deps()).catch(() => undefined)
+    const gone = async (paymentId: string) =>
+      (await access.asWorker({ type: 'songs.account_gone', paymentId })).result
+    const settled = async (paymentId: string) =>
+      (
+        await query<{ settled: boolean; kept: boolean; form: boolean }>(
+          `select settled_at is not null as settled, retain_until is not null as kept,
+                  form_values is not null as form
+             from restro.payments where id = $1`,
+          [paymentId],
+        )
+      )[0]
+    const receiptEmail = async (paymentId: string) =>
+      (
+        await query<{ receipt_email: string | null }>(
+          'select receipt_email from restro.song_supports where payment_id = $1',
+          [paymentId],
+        )
+      )[0]?.receipt_email
+    /** A played song whose capture went out and got no answer. */
+    async function unanswered(title: string) {
+      const hold = await held(title)
+      await query('update restro.song_supports set receipt_email = $2 where payment_id = $1', [
+        hold.paymentId,
+        'guest@example.test',
+      ])
+      await markedPlayed(hold.requestId)
+      engine.fault('capture', { kind: 'timeout_before' })
+      engine.failReads()
+      await run(hold.paymentId)
+      engine.clearFaults()
+      expect(await steps(hold.paymentId)).toContain('capture:attempting')
+      expect(await stored(hold.paymentId)).toMatchObject({ captured_minor: null })
+      return hold
+    }
+
+    it('a card form still open: not charged, and the request ends with it', async () => {
+      const { requestId, paymentId } = await atTheForm('Removed at the form')
+      await removed()
+      await checkPayment(env(), target(paymentId), deps())
+      expect(await stored(paymentId)).toMatchObject({
+        state: 'not_charged',
+        reason: 'access_removed',
+        captured_minor: null,
+      })
+      expect(await settled(paymentId)).toEqual({ settled: true, kept: true, form: false })
+      expect((await request(requestId))?.status).not.toBe('waiting')
+      expect(await alertsOf(paymentId)).toEqual([])
+      expect((await moneyLog(paymentId)).at(-1)).toEqual({
+        kind: 'song_request.money',
+        from_state: 'awaiting_guest',
+        to_state: 'not_charged',
+        reason: 'access_removed',
+      })
+    })
+
+    it('a hold on a song still waiting for the DJ counts as not charged', async () => {
+      await held('Ahead of the removed one')
+      const { requestId, paymentId } = await held('Waiting when removed')
+      await query('update restro.song_supports set receipt_email = $2 where payment_id = $1', [
+        paymentId,
+        'guest@example.test',
+      ])
+      await removed()
+      await run(paymentId)
+      expect(await stored(paymentId)).toMatchObject({ state: 'not_charged' })
+      expect((await request(requestId))?.status).not.toBe('waiting')
+      expect(await receiptEmail(paymentId)).toBeNull()
+      expect(await alertsOf(paymentId)).toEqual([])
+    })
+
+    it('a played song with an unanswered capture: outcome unknown, told once by two jobs at once', async () => {
+      const { requestId, paymentId } = await unanswered('Played, no answer')
+      await removed()
+      const both = await Promise.all([gone(paymentId), gone(paymentId)])
+      expect(both.map((result) => result.details?.changed).sort()).toEqual([false, true])
+      expect(await stored(paymentId)).toMatchObject({
+        state: 'outcome_unknown',
+        reason: 'access_removed',
+        captured_minor: null,
+      })
+      expect(await settled(paymentId)).toEqual({ settled: true, kept: true, form: false })
+      expect(await receiptEmail(paymentId)).toBeNull()
+      expect((await request(requestId))?.status).toBe('played')
+      expect(await alertsOf(paymentId)).toMatchObject([
+        { kind: 'payment_outcome_unknown', audience: 'restro', done_at: null },
+      ])
+    })
+
+    it('the same through the job itself', async () => {
+      const { paymentId } = await unanswered('Played, no answer, by the job')
+      await removed()
+      await run(paymentId)
+      expect(await stored(paymentId)).toMatchObject({ state: 'outcome_unknown' })
+    })
+
+    it('an unanswered capture on a song that is not played is refused, its request left as it was', async () => {
+      const { requestId, paymentId } = await unanswered('Not played after all')
+      // No road leads here (the undo closes before the capture goes out), so the row is written.
+      await query(
+        `update restro.song_requests set status = 'waiting', settled_at = null, reason = null,
+                marked_at = null, marked_by = null where id = $1`,
+        [requestId],
+      )
+      const before = [await stored(paymentId), await request(requestId)]
+      expect(before[1]).toMatchObject({ status: 'waiting' })
+      await removed()
+      expect(await gone(paymentId)).toMatchObject({
+        status: 'refused',
+        code: 'request_not_played',
+      })
+      expect([await stored(paymentId), await request(requestId)]).toEqual(before)
+      expect(await settled(paymentId)).toMatchObject({ settled: false })
+    })
+
+    it('a second hold on the same card keeps its reason; the Log says why it ended', async () => {
+      const { requestId, paymentId } = await held('Same card twice')
+      await apply({
+        type: 'songs.mark_not_played',
+        songRequestId: requestId,
+        reason: 'not_my_set',
+      } as unknown as ServiceCommand)
+      await query(
+        `update restro.payments set state = 'cancelling', reason = 'same_card' where id = $1`,
+        [paymentId],
+      )
+      expect(await stored(paymentId)).toMatchObject({ state: 'cancelling', reason: 'same_card' })
+      await removed()
+      await run(paymentId)
+      expect(await stored(paymentId)).toMatchObject({ state: 'not_charged', reason: 'same_card' })
+      expect((await moneyLog(paymentId)).at(-1)).toMatchObject({
+        to_state: 'not_charged',
+        reason: 'access_removed',
+      })
+    })
+
+    it('refused access with no removal notice, or no recorded account: the payment stays open', async () => {
+      const { paymentId } = await unanswered('Stays open')
+      engine.revokeAccess(providerRef(accountRef))
+      await run(paymentId)
+      expect(await gone(paymentId)).toMatchObject({ code: 'account_not_removed' })
+      await query('update restro.payments set provider_account_ref = null where id = $1', [
+        paymentId,
+      ])
+      await access.noticeOfRemoval(accountRef)
+      await run(paymentId)
+      expect(await gone(paymentId)).toMatchObject({ code: 'account_unrecorded' })
+      expect(await settled(paymentId)).toMatchObject({ settled: false })
+    })
+  })
 
   describe('a hold at an account that is not the venue’s any more (#1287)', () => {
     type Asked = { call: string; account: string }

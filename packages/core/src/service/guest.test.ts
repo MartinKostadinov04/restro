@@ -79,10 +79,13 @@ describe.skipIf(!hasDatabase)('the guest API module (as the restro_app role)', (
   beforeAll(async () => {
     world = await openServiceWorld('guest')
     tableId = world.tables[0] as string
+    await world.addItem(item)
+    await world.addItem(other)
     await world.owner.query(
       `update restro.venues set settings = jsonb_set(settings, '{ordering}', $2::jsonb) where id = $1`,
       [world.venueId, JSON.stringify({ ...DEFAULT_ORDERING_SETTINGS, locationCheck: false })],
     )
+    await world.openAroundTheClock()
   })
 
   afterAll(async () => {
@@ -148,12 +151,13 @@ describe.skipIf(!hasDatabase)('the guest API module (as the restro_app role)', (
     }
     afterEach(async () => {
       vi.useRealTimers()
-      await setHours(DEFAULT_ORDERING_SETTINGS.serviceHours)
+      await world.openAroundTheClock()
     })
     const at = (iso: string) => vi.useFakeTimers({ toFake: ['Date'], now: new Date(iso) })
 
-    it('tells a venue with no hours nothing: open', async () => {
-      expect((await state()).ordering.night).toEqual({ state: 'open', at: null })
+    it('tells the phone of a venue with no hours that ordering is not open (#1338)', async () => {
+      await setHours(DEFAULT_ORDERING_SETTINGS.serviceHours)
+      expect((await state()).ordering.night).toEqual({ state: 'not_open', at: null })
     })
 
     it('tells the phone Last orders at 04:30 ten minutes before, then closed for tonight', async () => {

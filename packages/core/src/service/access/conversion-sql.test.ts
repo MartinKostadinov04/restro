@@ -37,7 +37,7 @@ import { newPermissionsOfRole, oldPermissionsOfRole } from './convert'
 
 const DB = new URL('../../../../db/', import.meta.url)
 const MIGRATIONS = fileURLToPath(new URL('migrations', DB))
-const REVERSE = fileURLToPath(new URL('migrations-reverse/0095_move_roles.down.sql', DB))
+const REVERSE = fileURLToPath(new URL('migrations-reverse/0096_move_roles.down.sql', DB))
 const PROVENANCE = `'staff', 'user:user_x', 'jb_x'`
 
 interface Journal {

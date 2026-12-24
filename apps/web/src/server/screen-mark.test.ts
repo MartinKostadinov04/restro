@@ -178,9 +178,12 @@ describe.skipIf(!hasDatabase)('a Tonight poll when nothing changed (as restro_ap
     // Friday 15 January, 12:00 UTC: 14:00 in Sofia, 07:00 in New York.
     const now = new Date('2027-01-15T12:00:00Z')
     const hours = { opens: '10:00', lastOrders: '13:00', closes: '14:00' }
-    const everyDay = Object.fromEntries(
-      ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'].map((day) => [day, hours]),
-    )
+    const everyDayAt = (of: typeof hours) =>
+      Object.fromEntries(['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'].map((day) => [day, of]))
+    const everyDay = everyDayAt(hours)
+
+    // The venue starts out open at `now`, so each save below changes what is drawn.
+    const openNow = { opens: '10:00', lastOrders: '22:00', closes: '23:00' }
 
     /** The venue as the page holds it, stored with known values first. */
     async function loadedVenue() {
@@ -188,9 +191,9 @@ describe.skipIf(!hasDatabase)('a Tonight poll when nothing changed (as restro_ap
       await owner.query(
         `update restro.venues
             set timezone = 'Europe/Sofia', service_day_ends_at = '07:00', currency = 'EUR',
-                settings = settings - 'ordering'
+                settings = jsonb_set(settings, '{ordering}', $2::jsonb)
           where id = $1`,
-        [id],
+        [id, JSON.stringify({ ...DEFAULT_ORDERING_SETTINGS, serviceHours: everyDayAt(openNow) })],
       )
       const venue = await getVenue(org.tenantId, id)
       if (venue === null) throw new Error('no venue')

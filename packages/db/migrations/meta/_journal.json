@@ -670,8 +670,15 @@
     {
       "idx": 95,
       "version": "7",
-      "when": 1798079369217,
-      "tag": "0095_move_roles",
+      "when": 1798108320547,
+      "tag": "0095_sittings_opened_outside_hours",
+      "breakpoints": true
+    },
+    {
+      "idx": 96,
+      "version": "7",
+      "when": 1798115007362,
+      "tag": "0096_move_roles",
       "breakpoints": true
     }
   ]
