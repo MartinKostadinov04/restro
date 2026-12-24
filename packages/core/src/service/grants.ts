@@ -1,45 +1,30 @@
 // The permission check (D122 §7; design §5; spec #64, 12): what the actor may do at one venue,
 // read in the command's own transaction, on the server only. The interface only hides what this
-// would refuse anyway.
-// - An organisation's owner or admin (`auth_member.role`) holds every permission at every venue,
-//   implicitly, so nobody can lock the organisation out.
-// - Anyone else holds their venue role's permissions, through their one assignment at the venue,
-//   as `roleGrants` reads them — the one authority, which the role editor reads too (#366): a
-//   default role the venue has never edited holds what the code's table says, an edited one holds
-//   its own ticks, and the owner's holds everything whatever its row says.
-// - On a shared device every staff write needs the person's own PIN, and that person's role
-//   decides, never the signed-in account's. A PIN never unlocks a settings permission. The one
-//   exception is a quick answer (`quickOnSharedDevice`) and the Tonight read: the device's own
-//   account holds what the Staff default role holds.
+// would refuse anyway. It answers in the permissions the unmoved checks ask (`permissions.ts`),
+// worked out from the new roles (D212); a check moved to the new list asks `access/standing.ts`,
+// from the same facts.
+// - Everybody holds what their roles hold: those for the whole organisation at every venue, the
+//   others at their own. The Owner role holds everything, so nobody can lock the organisation out.
+// - On a shared device every staff write needs the person's own PIN, and that person's role at the
+//   venue decides, never the signed-in account's. A PIN never unlocks a settings permission and
+//   never carries the Owner or Admin role. The one exception is a quick answer
+//   (`quickOnSharedDevice`) and the Tonight read: there the tablet's own role decides.
 // - A membership that has ended gives nothing (`endedAccounts`, D141, #1252): the account of a
 //   person who left is `actor_unknown` at every venue, as one that was never a member.
 // - Restro's team holds every permission at any venue while its grant is active (D211), and never
 //   through a shared device: whosever account a tablet was paired with, it is a device.
 // The roles, staff and PINs themselves are written by `staff.ts` (#72); this is only the check.
 
-import {
-  authMember,
-  operators,
-  sharedDevices,
-  staffAssignments,
-  staffMembers,
-  venueRoles,
-} from '@restro/db'
-import type { WriteTx } from '@restro/db/write'
+import { authMember, operators, sharedDevices, staffMembers } from '@restro/db'
 import { and, eq, exists, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 
+import type { HeldRole } from '../access/closed'
+import { oldPermissionsOfRoles, oldPermissionsOfTablet } from './access/convert'
+import { type ActorFacts, factsOf, LEFT_ROLE, type ReadOnly } from './access/facts'
 import type { ServiceActor } from './context'
-import {
-  DEFAULT_ROLE_PERMISSIONS,
-  isSettingsPermission,
-  OPERATOR_PERMISSIONS,
-  PERMISSIONS,
-  type Permission,
-  roleGrants,
-} from './permissions'
+import { isSettingsPermission, OPERATOR_PERMISSIONS, type Permission } from './permissions'
 
-/** The read side of a transaction: the check never writes. */
-export type ReadOnly = Pick<WriteTx, 'select'>
+export { LEFT_ROLE, type ReadOnly } from './access/facts'
 
 /** What the actor holds at the venue, or why the actor can't act there at all. */
 export type Grants =
@@ -62,65 +47,14 @@ export async function holdsOperatorGrant(tx: ReadOnly, userId: string): Promise<
   return grant !== undefined
 }
 
-/** The organisation roles that hold every venue permission. */
-const ALL_PERMISSION_ROLES = ['owner', 'admin'] as const
-
-/** Which of those a Better Auth role text names (it may join several with commas). */
-export function rolesOfMembership(role: string): (typeof ALL_PERMISSION_ROLES)[number][] {
-  const named = role.split(',').map((part) => part.trim().toLowerCase())
-  return ALL_PERMISSION_ROLES.filter((part) => named.includes(part))
-}
-
-/** True for a role text naming an owner or admin. */
-export function holdsEverything(role: string): boolean {
-  return rolesOfMembership(role).length > 0
-}
-
-/**
- * What `auth_member.role` says of a membership that has ended (#1252). The app may not delete a
- * membership row (D83), so the web app marks it once the person has left (`finishLeaving`).
- */
-export const LEFT_ROLE = 'left'
-
-/** What decides whether a membership has ended, as columns of one `auth_member` read. */
-export function endedColumns(tx: ReadOnly) {
-  const own = eq(staffMembers.userId, authMember.userId)
-  return {
-    userId: authMember.userId,
-    role: authMember.role,
-    /** A live staff member signs in with it. */
-    staff: sql<boolean>`${exists(
-      tx
-        .select({ id: staffMembers.id })
-        .from(staffMembers)
-        .where(and(own, isNull(staffMembers.archivedAt))),
-    )}`,
-    /** Somebody who signed in with it left, or it was unlinked from them. */
-    left: sql<boolean>`${exists(
-      tx
-        .select({ id: staffMembers.id })
-        .from(staffMembers)
-        .where(and(own, isNotNull(staffMembers.archivedAt))),
-    )}`,
-  }
-}
-
-/** Whether the membership those columns describe has ended (see `endedAccounts`). */
-export function hasEnded(row: {
-  readonly role: string
-  readonly staff: boolean
-  readonly left: boolean
-}): boolean {
-  return !holdsEverything(row.role) && !row.staff && (row.left || row.role === LEFT_ROLE)
-}
-
 /**
  * The accounts whose membership of the tenant has ended (D141, #1252), of `userIds` or of all its
  * members: the person left (`staff.archive`) or the account was unlinked from them, and it is no
  * live staff member's again. It holds from the moment that commits, before the row is marked, and
- * by the mark once the archived row is erased (18 months). Never an owner or admin, whose
- * membership is not a staff member's. An account of Restro's team is no exception: what it holds
- * as the team comes from its grant, not from a membership (D211). One statement.
+ * by the mark once the archived row is erased (18 months). An owner or admin is no exception (D212):
+ * they are a person of the team like anybody else, and what they hold ends with it. Nor is an
+ * account of Restro's team: what it holds as the team comes from its grant, not from a membership
+ * (D211). One statement.
  */
 export async function endedAccounts(
   tx: ReadOnly,
@@ -128,8 +62,18 @@ export async function endedAccounts(
   userIds?: readonly string[],
 ): Promise<Set<string>> {
   if (userIds?.length === 0) return new Set()
+  const own = eq(staffMembers.userId, authMember.userId)
+  const people = tx.select({ id: staffMembers.id }).from(staffMembers)
+  const leavers = tx.select({ id: staffMembers.id }).from(staffMembers)
   const rows = await tx
-    .select(endedColumns(tx))
+    .select({
+      userId: authMember.userId,
+      role: authMember.role,
+      /** A live staff member signs in with it. */
+      staff: sql<boolean>`${exists(people.where(and(own, isNull(staffMembers.archivedAt))))}`,
+      /** Somebody who signed in with it left, or it was unlinked from them. */
+      left: sql<boolean>`${exists(leavers.where(and(own, isNotNull(staffMembers.archivedAt))))}`,
+    })
     .from(authMember)
     .where(
       and(
@@ -137,7 +81,8 @@ export async function endedAccounts(
         ...(userIds === undefined ? [] : [inArray(authMember.userId, [...userIds])]),
       ),
     )
-  return new Set(rows.filter(hasEnded).map((row) => row.userId))
+  const over = rows.filter(({ role, staff, left }) => !staff && (left || role === LEFT_ROLE))
+  return new Set(over.map(({ userId }) => userId))
 }
 
 /**
@@ -172,32 +117,66 @@ export async function operatorMayAct(
   return (await sharedDeviceVenueOf(tx, tenantId, signIn.sessionId)) === null
 }
 
-/** The permissions of a staff member's live assignment at the venue; none without one. */
-async function assignedPermissions(
-  tx: ReadOnly,
+/** The roles that count at the venue: its own, and those for the whole organisation. */
+function rolesAt(roles: readonly HeldRole[], venueId: string): HeldRole[] {
+  return roles.filter((role) => role.venueId === null || role.venueId === venueId)
+}
+
+/** The person's roles that a PIN carries: never the Owner or Admin role (the plan, §3). */
+function rolesByPin(roles: readonly HeldRole[]): HeldRole[] {
+  return roles.filter(({ kind }) => kind !== 'owner' && kind !== 'admin')
+}
+
+const UNKNOWN: Grants = { ok: false, code: 'actor_unknown' }
+
+/** What `actor` holds at the venue, from what was read of them. */
+function grantsFrom(
+  facts: ActorFacts,
   venueId: string,
-  staffMemberId: string,
-): Promise<Permission[]> {
-  const [role] = await tx
-    .select({
-      permissions: venueRoles.permissions,
-      knownPermissions: venueRoles.knownPermissions,
-      defaultKind: venueRoles.defaultKind,
-    })
-    .from(staffAssignments)
-    .innerJoin(venueRoles, eq(venueRoles.id, staffAssignments.roleId))
-    .where(
-      and(
-        eq(staffAssignments.staffMemberId, staffMemberId),
-        eq(staffAssignments.venueId, venueId),
-        isNull(staffAssignments.endedAt),
-        eq(venueRoles.venueId, venueId),
-        isNull(venueRoles.archivedAt),
-      ),
-    )
-  if (role === undefined) return []
-  // `roleGrants` and nothing else: what a person may do here is what the role editor shows (#366).
-  return roleGrants(role)
+  actor: Extract<ServiceActor, { kind: 'user' | 'operator' | 'staff' }>,
+  quick: boolean,
+): Grants {
+  const { tablet, person, roles } = facts
+  const held = (permissions: readonly Permission[]): Grants => ({
+    ok: true,
+    permissions: new Set(permissions),
+  })
+  switch (actor.kind) {
+    case 'operator':
+      return facts.team && tablet === null ? held(OPERATOR_PERMISSIONS) : UNKNOWN
+    case 'staff': {
+      // A PIN is entered only on a shared device of this venue.
+      if (tablet?.venueId !== venueId || person === null) return UNKNOWN
+      const byPin = oldPermissionsOfRoles(rolesByPin(rolesAt(roles, venueId)))
+      return held(byPin.filter((key) => !isSettingsPermission(key)))
+    }
+    case 'user': {
+      // A tablet is a device everywhere in the organisation (RR-84, D122 §7): its account may hold
+      // everything, so at another venue it holds nothing, quick answers included. A PIN isn't good
+      // there either, so this refuses rather than asks for one.
+      if (tablet !== null && tablet.venueId !== venueId) return UNKNOWN
+      if (tablet !== null && !quick) return { ok: false, code: 'pin_required' }
+      if (!facts.member) return UNKNOWN
+      // A quick answer on the shared device: the tablet's own role decides, whoever owns the
+      // account, so a tablet signed in as an owner can't do more than a PIN could.
+      if (tablet !== null) {
+        const byTap = oldPermissionsOfTablet(tablet.keys).filter(
+          (key) => !isSettingsPermission(key),
+        )
+        return { ok: true, permissions: new Set(byTap), device: true }
+      }
+      if (facts.ended) return UNKNOWN
+      return held(oldPermissionsOfRoles(rolesAt(roles, venueId)))
+    }
+  }
+}
+
+/** How a question about somebody's rights is asked. */
+export interface GrantsOptions {
+  /** A quick answer, which a shared device's own role may give without a PIN. */
+  readonly quick?: boolean
+  /** What the same request has already read of the actor. A write never passes it. */
+  readonly facts?: ActorFacts | undefined
 }
 
 /**
@@ -209,7 +188,7 @@ export async function resolveGrants(
   tenantId: string,
   venueId: string,
   actor: ServiceActor,
-  options: { readonly quick?: boolean } = {},
+  options: GrantsOptions = {},
 ): Promise<Grants> {
   switch (actor.kind) {
     case 'guest':
@@ -217,53 +196,10 @@ export async function resolveGrants(
     case 'integration':
       return NONE
     case 'operator':
-      return (await operatorMayAct(tx, tenantId, actor))
-        ? { ok: true, permissions: new Set(OPERATOR_PERMISSIONS) }
-        : { ok: false, code: 'actor_unknown' }
-    case 'staff': {
-      // A PIN is entered only on a shared device of this venue.
-      if ((await sharedDeviceVenueOf(tx, tenantId, actor.sessionId)) !== venueId) {
-        return { ok: false, code: 'actor_unknown' }
-      }
-      const [member] = await tx
-        .select({ id: staffMembers.id })
-        .from(staffMembers)
-        .where(and(eq(staffMembers.id, actor.staffMemberId), isNull(staffMembers.archivedAt)))
-      if (member === undefined) return { ok: false, code: 'actor_unknown' }
-      const held = await assignedPermissions(tx, venueId, member.id)
-      return { ok: true, permissions: new Set(held.filter((p) => !isSettingsPermission(p))) }
-    }
+    case 'staff':
     case 'user': {
-      // A tablet is a device everywhere in the organisation (RR-84, D122 §7): its account may hold
-      // everything, so at another venue it holds nothing, quick answers included. A PIN isn't good
-      // there either, so this refuses rather than asks for one.
-      const deviceVenue = await sharedDeviceVenueOf(tx, tenantId, actor.sessionId)
-      if (deviceVenue !== null && deviceVenue !== venueId) {
-        return { ok: false, code: 'actor_unknown' }
-      }
-      const onDevice = deviceVenue !== null
-      if (onDevice && options.quick !== true) return { ok: false, code: 'pin_required' }
-      const [membership] = await tx
-        .select({ role: authMember.role })
-        .from(authMember)
-        .where(and(eq(authMember.organizationId, tenantId), eq(authMember.userId, actor.userId)))
-      if (membership === undefined) return { ok: false, code: 'actor_unknown' }
-      // A quick answer on the shared device: the device's account holds what Staff hold, whoever
-      // owns the account, so a tablet signed in as an owner can't do more than a PIN could.
-      if (onDevice) {
-        const held = DEFAULT_ROLE_PERMISSIONS.staff.filter((p) => !isSettingsPermission(p))
-        return { ok: true, permissions: new Set(held), device: true }
-      }
-      if (holdsEverything(membership.role)) return { ok: true, permissions: new Set(PERMISSIONS) }
-      const [member] = await tx
-        .select({ id: staffMembers.id })
-        .from(staffMembers)
-        .where(and(eq(staffMembers.userId, actor.userId), isNull(staffMembers.archivedAt)))
-      if (member === undefined) {
-        const ended = await endedAccounts(tx, tenantId, [actor.userId])
-        return ended.size > 0 ? { ok: false, code: 'actor_unknown' } : NONE
-      }
-      return { ok: true, permissions: new Set(await assignedPermissions(tx, venueId, member.id)) }
+      const facts = await factsOf(tx, tenantId, actor, options.facts)
+      return grantsFrom(facts, venueId, actor, options.quick === true)
     }
   }
 }

@@ -4,9 +4,9 @@
 import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 
-import { PERMISSION_LIST } from '../../access'
+import { PERMISSION_LIST, shippedRole, TABLET_PERMISSIONS } from '../../access'
 import { DEFAULT_ROLE_PERMISSIONS, PERMISSIONS, type Permission } from '../permissions'
-import { newPermissionsOfRole, oldPermissionsOfRole } from './convert'
+import { newPermissionsOfRole, oldPermissionsOfRole, oldPermissionsOfTablet } from './convert'
 
 /** The two that do not come back as they went (plan §7), and what they come back as. */
 const NOT_THE_SAME: Partial<Record<Permission, readonly Permission[]>> = {
@@ -62,6 +62,17 @@ describe('today’s permissions as the new list, and back', () => {
         PERMISSION_LIST[key].today,
       )
     }
+  })
+
+  it('answers for a tablet with nobody named as today: Staff’s rights, and never more', () => {
+    expect(oldPermissionsOfTablet(TABLET_PERMISSIONS)).toEqual([...DEFAULT_ROLE_PERMISSIONS.staff])
+    expect(oldPermissionsOfTablet(shippedRole('manager').permissions)).toEqual([
+      ...DEFAULT_ROLE_PERMISSIONS.staff,
+    ])
+    expect(oldPermissionsOfTablet([])).toEqual([])
+    // The screens of the night are the least it needs for any of them.
+    const blind = TABLET_PERMISSIONS.filter((key) => key !== 'tonight.see')
+    expect(oldPermissionsOfTablet(blind)).toEqual([])
   })
 
   it('does not take a part of an old permission for the whole of it', () => {

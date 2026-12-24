@@ -2626,7 +2626,9 @@ export const staffMembers = restro.table(
  * in place (Martin 11-09, #366); only the owner's is fixed. `known_permissions` says which: null
  * while the venue has never edited the role, so it follows core's table and a permission Restro
  * adds reaches it; once the venue edits it, the keys the code knew at that moment, and the row's
- * own `permissions` is what the role holds. Core's `roleGrants` is the one reader of the pair.
+ * own `permissions` is what the role holds.
+ * Neither read nor written since the conversion to `roles` (D212): kept as on that day, for going
+ * back, until the last step of the permissions plan drops it. `staff_assignments` too.
  */
 export const venueRoles = restro.table(
   'venue_roles',
@@ -2723,7 +2725,7 @@ const ROLE_KIND_VALUES = sql.raw(
 /**
  * A role of the organisation (`rl_`; D212): a name and the permissions it holds, which are the
  * truth for a shipped role too. Core's list (`core/access`) says which permissions there are.
- * Nothing reads this table yet: `venue_roles` is asked until the conversion (issue 1271).
+ * It replaces `venue_roles`, whose rows the conversion moved here.
  */
 export const roles = restro.table(
   'roles',

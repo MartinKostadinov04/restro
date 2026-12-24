@@ -34,6 +34,7 @@ import {
   FLOOR_TABLES_NEW_KIND,
   linkedMessage,
   type MessageContext,
+  oldPermissionsOfRoles,
   PAUSED_KIND,
   type PlannedAlert,
   planDelivery,
@@ -41,7 +42,6 @@ import {
   readDelivery,
   reminderMessage,
   restroTeamName,
-  roleGrants,
   ruleOf,
   serviceHoursWindow,
   staffNames,
@@ -49,7 +49,6 @@ import {
 } from '@restro/core/service'
 import {
   alerts,
-  authMember,
   authOrganization,
   authUser,
   type DbPool,
@@ -57,9 +56,9 @@ import {
   pauses,
   places,
   pushSubscriptions,
-  staffAssignments,
+  roleAssignments,
+  roles,
   staffMembers,
-  venueRoles,
   venues,
   venueTables,
   withSystem,
@@ -139,10 +138,8 @@ interface LoadedAlert {
   readonly telegramRef: string | null
 }
 
-/** True for an organisation's owner or admin (Better Auth may join several roles with commas). */
-function isOwnerRole(role: string): boolean {
-  return /\b(owner|admin)\b/i.test(role.replaceAll(',', ' '))
-}
+/** The kinds of role that make somebody an owner here, for the steps only owners are reached by. */
+const OWNER_KINDS: ReadonlySet<string | null> = new Set(['owner', 'admin', 'venue_owner'])
 
 /** Runs one pass; answers how many messages it sent. */
 export async function deliverAlerts(deps: DeliveryDeps): Promise<number> {
@@ -224,48 +221,30 @@ async function recipientsOf(
     readonly holders: boolean
   },
 ): Promise<Recipient[]> {
-  const members = await tx
-    .select({ userId: authMember.userId, role: authMember.role })
-    .from(authMember)
-    .where(eq(authMember.organizationId, input.tenantId))
   const ended = await endedAccounts(tx, input.tenantId)
   const switchedOn = new Set(
     readOrderingSettings(input.settings).alertRecipientUserIds.filter((id) => !ended.has(id)),
   )
-  // What each person's role at this venue holds, and the organisation's owners and admins (who hold
-  // all).
-  const holds = new Map<string, Set<string>>()
-  const owners = new Set(
-    members.flatMap((member) => (isOwnerRole(member.role) ? [member.userId] : [])),
-  )
-  const staff = await tx
-    .select({
-      userId: staffMembers.userId,
-      defaultKind: venueRoles.defaultKind,
-      permissions: venueRoles.permissions,
-      knownPermissions: venueRoles.knownPermissions,
-    })
+  // Everybody with an account and a role here, those for the whole organisation included.
+  const rows = await tx
+    .select({ userId: staffMembers.userId, kind: roles.kind, keys: roles.permissions })
     .from(staffMembers)
-    .innerJoin(staffAssignments, eq(staffAssignments.staffMemberId, staffMembers.id))
-    .innerJoin(venueRoles, eq(venueRoles.id, staffAssignments.roleId))
+    .innerJoin(roleAssignments, eq(roleAssignments.staffMemberId, staffMembers.id))
+    .innerJoin(roles, eq(roles.id, roleAssignments.roleId))
     .where(
       and(
-        eq(staffAssignments.venueId, input.venueId),
-        isNull(staffAssignments.endedAt),
+        or(isNull(roleAssignments.venueId), eq(roleAssignments.venueId, input.venueId)),
+        isNull(roleAssignments.endedAt),
+        isNull(roles.archivedAt),
         isNull(staffMembers.archivedAt),
         isNotNull(staffMembers.userId),
       ),
     )
-  for (const row of staff) {
-    if (row.userId === null) continue
-    // `roleGrants`, the same reader as the permission check and the role editor (#366): an
-    // alert reaches whoever the venue's roles say holds it, edits included.
-    holds.set(row.userId, new Set([...(holds.get(row.userId) ?? []), ...roleGrants(row)]))
-    if (row.defaultKind === 'owner') owners.add(row.userId)
+  const held = new Map<string, typeof rows>()
+  for (const row of rows) {
+    if (row.userId !== null) held.set(row.userId, [...(held.get(row.userId) ?? []), row])
   }
-  const userIds = [
-    ...new Set([...switchedOn, ...(input.holders ? [...holds.keys(), ...owners] : [])]),
-  ]
+  const userIds = [...new Set([...switchedOn, ...(input.holders ? held.keys() : [])])]
   if (userIds.length === 0) return []
   const devices = await tx
     .select({
@@ -280,12 +259,15 @@ async function recipientsOf(
   return userIds.flatMap((userId): Recipient[] => {
     const own = devices.filter((device) => device.userId === userId)
     if (own.length === 0) return []
+    const theirs = held.get(userId) ?? []
     return [
       {
         userId,
-        owner: owners.has(userId),
+        owner: theirs.some(({ kind }) => OWNER_KINDS.has(kind)),
         switchedOn: switchedOn.has(userId),
-        holds: holds.get(userId) ?? new Set<string>(),
+        // The same reader as the permission check and the role editor (#366): an alert reaches whoever
+        // the roles say holds it, edits included.
+        holds: new Set<string>(oldPermissionsOfRoles(theirs)),
         devices: own,
       },
     ]

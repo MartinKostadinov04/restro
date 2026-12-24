@@ -11,34 +11,29 @@ import {
   authMember,
   authSession,
   pushSubscriptions,
+  roleAssignments,
+  roles,
   sharedDevices,
-  staffAssignments,
   staffMembers,
-  venueRoles,
   venues,
 } from '@restro/db'
 import type { WriteTx } from '@restro/db/write'
-import { and, asc, desc, eq, exists, isNotNull, isNull, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm'
 
+import type { ShippedRole } from '../access'
 import { newId } from '../ids'
+import { oldPermissionsOfRoles } from './access/convert'
+import { type ActorFacts, factsOf, readFacts } from './access/facts'
 import type { ServiceActor } from './context'
 import type { ServiceTx } from './definition'
-import {
-  endedAccounts,
-  endedColumns,
-  hasEnded,
-  holdsEverything,
-  holdsOperatorGrant,
-} from './grants'
-import { type Permission, roleGrants } from './permissions'
+import { endedAccounts } from './grants'
+import type { Permission } from './permissions'
 
 /** The account a staff member signs in with, and what it is in the organisation. */
 export interface StaffAccount {
   readonly userId: string
-  /** `auth_member.role`; null when the account is no member of the organisation. */
-  readonly role: string | null
-  /** False for an owner or admin: what the account has here isn't the staff member's to end. */
-  readonly endable: boolean
+  /** Whether the account is a member of the organisation at all. */
+  readonly member: boolean
 }
 
 /** The staff member's own account, or null when they have none (a PIN only). */
@@ -47,7 +42,7 @@ export async function accountOfStaff(
   staffMemberId: string,
 ): Promise<StaffAccount | null> {
   const [row] = await stx.tx
-    .select({ userId: staffMembers.userId, role: authMember.role })
+    .select({ userId: staffMembers.userId, membership: authMember.id })
     .from(staffMembers)
     .leftJoin(
       authMember,
@@ -58,12 +53,12 @@ export async function accountOfStaff(
     )
     .where(eq(staffMembers.id, staffMemberId))
   if (row === undefined || row.userId === null) return null
-  return { userId: row.userId, role: row.role, endable: !holdsEverything(row.role ?? '') }
+  return { userId: row.userId, member: row.membership !== null }
 }
 
 /** True when the account's membership has ended, read in this command's own transaction. */
 export async function membershipIsEnded(stx: ServiceTx, account: StaffAccount): Promise<boolean> {
-  if (account.role === null) return true
+  if (!account.member) return true
   return (await endedAccounts(stx.tx, stx.tenantId, [account.userId])).has(account.userId)
 }
 
@@ -144,12 +139,13 @@ export async function keepAccountEnded(
 
 /** The role a person held last, now that they have none: where, and what it holds. */
 export interface LastRole {
-  readonly venueId: string
+  /** Null: for the whole organisation. */
+  readonly venueId: string | null
   readonly holds: readonly Permission[]
 }
 
 /**
- * The live people with no role at any live venue (of `staffMemberId`, or all), each with the last
+ * The live people with no role for the organisation or at any live venue (of `staffMemberId`, or all), each with the last
  * role they had; null when no trace of one is left (its venue was erased). A role at a deleted
  * venue counts as over since the venue was deleted.
  */
@@ -160,17 +156,16 @@ export async function peopleWithoutRole(
   const rows = await tx
     .select({
       id: staffMembers.id,
-      venueId: staffAssignments.venueId,
-      endedAt: staffAssignments.endedAt,
+      venueId: roleAssignments.venueId,
+      endedAt: roleAssignments.endedAt,
       venueArchivedAt: venues.archivedAt,
-      defaultKind: venueRoles.defaultKind,
-      permissions: venueRoles.permissions,
-      knownPermissions: venueRoles.knownPermissions,
+      kind: roles.kind,
+      permissions: roles.permissions,
     })
     .from(staffMembers)
-    .leftJoin(staffAssignments, eq(staffAssignments.staffMemberId, staffMembers.id))
-    .leftJoin(venueRoles, eq(venueRoles.id, staffAssignments.roleId))
-    .leftJoin(venues, eq(venues.id, staffAssignments.venueId))
+    .leftJoin(roleAssignments, eq(roleAssignments.staffMemberId, staffMembers.id))
+    .leftJoin(roles, eq(roles.id, roleAssignments.roleId))
+    .leftJoin(venues, eq(venues.id, roleAssignments.venueId))
     .where(
       and(
         isNull(staffMembers.archivedAt),
@@ -181,7 +176,7 @@ export async function peopleWithoutRole(
   for (const row of rows) {
     const known = people.get(row.id) ?? null
     if (known === 'working') continue
-    if (row.venueId === null || row.permissions === null) {
+    if (row.permissions === null) {
       people.set(row.id, known)
       continue
     }
@@ -189,11 +184,9 @@ export async function peopleWithoutRole(
     if (over === null) {
       people.set(row.id, 'working')
     } else if (known === null || over.getTime() > known.over) {
-      const holds = roleGrants({
-        defaultKind: row.defaultKind,
-        permissions: row.permissions,
-        knownPermissions: row.knownPermissions,
-      })
+      const holds = oldPermissionsOfRoles([
+        { kind: row.kind as ShippedRole | null, keys: row.permissions },
+      ])
       people.set(row.id, { over: over.getTime(), last: { venueId: row.venueId, holds } })
     } else {
       people.set(row.id, known)
@@ -211,14 +204,13 @@ export async function runsOrganisation(
   tx: Pick<WriteTx, 'select'>,
   tenantId: string,
   actor: ServiceActor,
+  known?: ActorFacts,
 ): Promise<boolean> {
-  if (actor.kind === 'operator') return holdsOperatorGrant(tx, actor.userId)
-  if (actor.kind !== 'user') return false
-  const [member] = await tx
-    .select({ role: authMember.role })
-    .from(authMember)
-    .where(and(eq(authMember.organizationId, tenantId), eq(authMember.userId, actor.userId)))
-  return member !== undefined && holdsEverything(member.role)
+  if (actor.kind !== 'operator' && actor.kind !== 'user') return false
+  const facts = await factsOf(tx, tenantId, actor, known)
+  if (actor.kind === 'operator') return facts.team
+  const { member, ended, roles: held } = facts
+  return member && !ended && held.some(({ kind }) => kind === 'owner' || kind === 'admin')
 }
 
 /**
@@ -254,30 +246,23 @@ export interface SignInStanding {
 }
 
 /**
+ * What the facts of a sign-in say it is worth in their organisation. An account that is no member
+ * there has nothing: ended.
+ */
+export function signInStandingOf(facts: ActorFacts): SignInStanding {
+  if (!facts.member) return { ended: true, deviceStopped: false }
+  const { ended, tablet, tabletStopped } = facts
+  return { ended, deviceStopped: tabletStopped || (ended && tablet !== null) }
+}
+
+/**
  * Reads what this sign-in is worth in the organisation the transaction is scoped to, in one
  * statement: the web app asks it on every request (`getAccess`), so a removal or a stop holds from
- * its commit on. An account that is no member there has nothing: ended.
+ * its commit on.
  */
 export async function signInStanding(
   tx: Pick<WriteTx, 'select'>,
   input: { readonly tenantId: string; readonly userId: string; readonly sessionId: string },
 ): Promise<SignInStanding> {
-  const device = eq(sharedDevices.sessionId, input.sessionId)
-  const devices = tx.select({ id: sharedDevices.id }).from(sharedDevices)
-  const [row] = await tx
-    .select({
-      ...endedColumns(tx),
-      device: sql<boolean>`${exists(devices.where(device))}`,
-      sharing: sql<boolean>`${exists(
-        tx
-          .select({ id: sharedDevices.id })
-          .from(sharedDevices)
-          .where(and(device, isNull(sharedDevices.revokedAt))),
-      )}`,
-    })
-    .from(authMember)
-    .where(and(eq(authMember.organizationId, input.tenantId), eq(authMember.userId, input.userId)))
-  if (row === undefined) return { ended: true, deviceStopped: false }
-  const ended = hasEnded(row)
-  return { ended, deviceStopped: row.device && (ended || !row.sharing) }
+  return signInStandingOf(await readFacts(tx, input.tenantId, input))
 }

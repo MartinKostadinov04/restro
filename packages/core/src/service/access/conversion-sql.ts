@@ -71,7 +71,7 @@ function newPermissions(): string {
   return `ARRAY(\n    SELECT every_key.key FROM (\n${parts.join('\n    UNION ALL\n')}\n    ) AS every_key ORDER BY every_key.at\n  )`
 }
 
-/** What a venue's role holds today (`roleGrants`): the code's own set for one nobody edited. */
+/** What a venue's role held in its old row: the code's own set for one nobody edited. */
 function heldToday(): string {
   const shipped = DEFAULT_ROLE_KINDS.map((kind) => {
     const unedited =

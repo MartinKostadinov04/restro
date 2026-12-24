@@ -154,8 +154,6 @@ const SERVICE_WRITE_TARGETS: readonly string[] = [
   'pauses',
   'venueTables',
   'staffMembers',
-  'venueRoles',
-  'staffAssignments',
   'roles',
   'roleAssignments',
   'sharedDevices',

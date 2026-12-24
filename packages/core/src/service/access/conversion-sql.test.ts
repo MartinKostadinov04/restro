@@ -25,7 +25,13 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 
 import { shippedRole } from '../../access'
 import { appDatabaseUrl, hasDatabase } from '../../apply/test-database'
-import { DEFAULT_ROLE_PERMISSIONS, PERMISSIONS, type Permission, roleGrants } from '../permissions'
+import {
+  DEFAULT_ROLE_PERMISSIONS,
+  type DefaultRoleKind,
+  grantedPermissions,
+  PERMISSIONS,
+  type Permission,
+} from '../permissions'
 import { CONVERSION_CHECK_SQL, CONVERSION_SQL } from './conversion-sql'
 import { newPermissionsOfRole, oldPermissionsOfRole } from './convert'
 
@@ -56,6 +62,14 @@ function migrationsFolder(through: boolean): string {
   writeFileSync(join(folder, 'meta', '_journal.json'), JSON.stringify({ ...journal, entries }))
   for (const { tag } of entries) cpSync(join(MIGRATIONS, `${tag}.sql`), join(folder, `${tag}.sql`))
   return folder
+}
+
+/** What a venue's role held before the conversion: the code's own set for one nobody had edited. */
+function heldBefore(kind: DefaultRoleKind | null, stored: unknown, known: unknown): Permission[] {
+  if (kind === 'owner') return [...PERMISSIONS]
+  return grantedPermissions(
+    kind !== null && !Array.isArray(known) ? DEFAULT_ROLE_PERMISSIONS[kind] : stored,
+  )
 }
 
 function messageOf(error: unknown): string {
@@ -388,11 +402,7 @@ describe.skipIf(!hasDatabase)('the conversion of the roles', () => {
       )
       expect(made.size).toBe(ROLES.length)
       for (const role of ROLES) {
-        const held = roleGrants({
-          defaultKind: role.kind,
-          permissions: role.permissions,
-          knownPermissions: role.known,
-        })
+        const held = heldBefore(role.kind, role.permissions, role.known)
         expect(made.get(role.id), role.id).toEqual(newPermissionsOfRole([...held]))
         // Seeing everything of the night was never possible without seeing the night (§7).
         const back = held.includes('night.view_full') ? [...held, 'night.view'] : held

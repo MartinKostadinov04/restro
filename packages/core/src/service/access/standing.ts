@@ -1,23 +1,14 @@
-// What somebody may do right now, read from the roles that decide today and answered in the new
-// permissions (the permissions plan, §3 and §7). One read for a whole request: every role of the
-// person in the organisation, its venues with their modules, and how they reached us. The actor
-// comes already named (`staff/acting.ts` in the web app names a signed-in account); nothing here
-// believes more of them than the database says, as `resolveGrants` does.
+// What somebody may do right now, answered in the new permissions (the permissions plan, §3 and
+// §7), from the facts of their sign-in (`facts.ts`): every role of the person in the organisation
+// and how they reached us, and the organisation's venues with their modules. The actor comes
+// already named (`staff/acting.ts` in the web app names a signed-in account); nothing here believes
+// more of them than the database says, as `resolveGrants` does from the same facts.
 
-import {
-  authMember,
-  type DbPool,
-  staffAssignments,
-  staffMembers,
-  venueRoles,
-  venues,
-  withTenant,
-} from '@restro/db'
-import { and, eq, isNull } from 'drizzle-orm'
+import { type DbPool, venues, withTenant } from '@restro/db'
+import { isNull } from 'drizzle-orm'
 
 import {
   type Access,
-  PERMISSION_KEYS,
   PERMISSION_LIST,
   type PermissionKey,
   type SignInLevel,
@@ -28,7 +19,6 @@ import {
   type AccessInput,
   type AccessVenue,
   type Held,
-  type HeldRole,
   makeAccess,
   makeHeld,
   makeNoAccess,
@@ -38,15 +28,7 @@ import {
 } from '../../access/closed'
 import { readModules } from '../../modules'
 import { isFreshSignIn, type ServiceActor } from '../context'
-import {
-  endedAccounts,
-  operatorMayAct,
-  type ReadOnly,
-  rolesOfMembership,
-  sharedDeviceVenueOf,
-} from '../grants'
-import { roleGrants } from '../permissions'
-import { newPermissionsOfRole } from './convert'
+import { type ActorFacts, factsOf, type ReadOnly } from './facts'
 
 /** One reason a check says no. */
 export type WhyNot =
@@ -95,37 +77,8 @@ export interface StandingInput {
   /** When the person last entered their password; without it a sign-in counts as old. */
   readonly signedInAt?: Date | undefined
   readonly now?: Date
-}
-
-/** What the shipped Admin role has: every permission of an organisation but the owner's own. */
-const ADMIN_KEYS = PERMISSION_KEYS.filter((key) =>
-  (PERMISSION_LIST[key].roles as readonly string[]).includes('admin'),
-)
-
-/** The roles a person has through the team, at each venue. */
-async function venueRolesOf(tx: ReadOnly, staffMemberId: string): Promise<HeldRole[]> {
-  const rows = await tx
-    .select({
-      venueId: staffAssignments.venueId,
-      permissions: venueRoles.permissions,
-      knownPermissions: venueRoles.knownPermissions,
-      defaultKind: venueRoles.defaultKind,
-    })
-    .from(staffAssignments)
-    .innerJoin(venueRoles, eq(venueRoles.id, staffAssignments.roleId))
-    .where(
-      and(
-        eq(staffAssignments.staffMemberId, staffMemberId),
-        eq(venueRoles.venueId, staffAssignments.venueId),
-        isNull(staffAssignments.endedAt),
-        isNull(venueRoles.archivedAt),
-      ),
-    )
-  return rows.map((role) => ({
-    kind: null,
-    venueId: role.venueId,
-    keys: newPermissionsOfRole(roleGrants(role)),
-  }))
+  /** What the same request has already read of the actor. A write never passes it. */
+  readonly facts?: ActorFacts | undefined
 }
 
 async function liveVenues(tx: ReadOnly): Promise<AccessVenue[]> {
@@ -268,70 +221,49 @@ export async function standingIn(tx: ReadOnly, input: StandingInput): Promise<St
       // They are who they say, and hold no permission.
       return nothing('everywhere')
     case 'operator': {
-      if (!(await operatorMayAct(tx, tenantId, actor))) return unknown
+      const { team, tablet } = await factsOf(tx, tenantId, actor, input.facts)
+      if (!team || tablet !== null) return unknown
       return standingOfRestro({ tenantId, venues: places, fresh, userId: actor.userId })
     }
     case 'staff': {
-      const tabletAt = await sharedDeviceVenueOf(tx, tenantId, actor.sessionId)
-      if (tabletAt === null) return unknown
-      const [member] = await tx
-        .select({ id: staffMembers.id, userId: staffMembers.userId })
-        .from(staffMembers)
-        .where(and(eq(staffMembers.id, actor.staffMemberId), isNull(staffMembers.archivedAt)))
-      if (member === undefined) return unknown
+      const { tablet, person, roles } = await factsOf(tx, tenantId, actor, input.facts)
+      if (tablet === null || person === null) return unknown
       return standingOfPerson(
         {
           tenantId,
           venues: places,
-          roles: await venueRolesOf(tx, member.id),
-          wayIn: { way: 'tablet_pin', venueId: tabletAt },
-          who: { kind: 'person', staffMemberId: member.id, userId: member.userId },
+          roles,
+          wayIn: { way: 'tablet_pin', venueId: tablet.venueId, keys: tablet.keys },
+          who: { kind: 'person', staffMemberId: person.id, userId: person.userId },
         },
         fresh,
       )
     }
     case 'user': {
       const { userId } = actor
-      const [membership] = await tx
-        .select({ role: authMember.role })
-        .from(authMember)
-        .where(and(eq(authMember.organizationId, tenantId), eq(authMember.userId, userId)))
-      if (membership === undefined) return unknown
-      const tabletAt = await sharedDeviceVenueOf(tx, tenantId, actor.sessionId)
-      if (tabletAt !== null) {
+      const facts = await factsOf(tx, tenantId, actor, input.facts)
+      const { tablet, person, roles } = facts
+      if (!facts.member) return unknown
+      if (tablet !== null) {
         return standingOfPerson(
           {
             tenantId,
             venues: places,
             roles: [],
-            wayIn: { way: 'tablet', venueId: tabletAt },
+            wayIn: { way: 'tablet', venueId: tablet.venueId, keys: tablet.keys },
             who: { kind: 'person', staffMemberId: null, userId },
           },
           fresh,
         )
       }
-      const [member] = await tx
-        .select({ id: staffMembers.id })
-        .from(staffMembers)
-        .where(and(eq(staffMembers.userId, userId), isNull(staffMembers.archivedAt)))
-      const whole = rolesOfMembership(membership.role)
-      if (whole.length === 0 && member === undefined) {
-        if ((await endedAccounts(tx, tenantId, [userId])).size > 0) return unknown
-      }
-      const roles: HeldRole[] = [
-        ...whole.map(
-          (kind): HeldRole =>
-            kind === 'owner' ? { kind, venueId: null } : { kind, venueId: null, keys: ADMIN_KEYS },
-        ),
-        ...(member === undefined ? [] : await venueRolesOf(tx, member.id)),
-      ]
+      if (facts.ended) return unknown
       return standingOfPerson(
         {
           tenantId,
           venues: places,
           roles,
           wayIn: { way: 'session', fresh },
-          who: { kind: 'person', staffMemberId: member?.id ?? null, userId },
+          who: { kind: 'person', staffMemberId: person?.id ?? null, userId },
         },
         fresh,
       )

@@ -3,21 +3,27 @@
 // role the venue hasn't created yet is listed from the code, with no id: a command names it by
 // its kind. No PIN or HMAC is ever read here; whether a person has a PIN is all that shows.
 //
-// What each role holds comes from `roleGrants`, the same function `grants.ts` answers with (#366),
-// so the ticks the editor draws are the rights the role actually grants.
+// The settings still speak of the old permissions, worked out from what each role holds by the same
+// functions `grants.ts` answers with (#366), so the ticks the editor draws are the rights the role
+// actually grants. A role for the whole organisation (Owner, Admin) is edited by no venue and is
+// not listed here, nor is somebody who has no other role.
 
 import {
   type DbPool,
+  roleAssignments,
+  roles,
   sharedDevices,
-  staffAssignments,
   staffMembers,
-  venueRoles,
   venues,
   withTenant,
 } from '@restro/db'
 import { and, asc, eq, inArray, isNull } from 'drizzle-orm'
 
+import { PERMISSION_LIST, type PermissionKey, type ShippedRole, shippedRole } from '../access'
 import { readOrderingSettings } from '../ordering-settings'
+import { newPermissionsOfRole } from './access'
+import { oldPermissionsOfRoles } from './access/convert'
+import type { ActorFacts } from './access/facts'
 import type { ServiceActor } from './context'
 import { resolveGrants } from './grants'
 import { mayRemoveWithoutRole, peopleWithoutRole, runsOrganisation } from './leaving'
@@ -25,12 +31,10 @@ import {
   DEFAULT_ROLE_KINDS,
   DEFAULT_ROLE_NAMES,
   type DefaultRoleKind,
-  isDefaultRoleKind,
-  newPermissionsOf,
+  PERMISSIONS,
   type Permission,
-  roleGrants,
-  roleIsEdited,
 } from './permissions'
+import { defaultKindOf, SHIPPED_KIND } from './shipped-roles'
 
 /** One role as the settings show it. */
 export interface RoleView {
@@ -100,6 +104,32 @@ export type StaffSettingsRefusal =
   | 'actor_unknown'
   | 'permission_denied'
 
+type StoredRole = Pick<
+  typeof roles.$inferSelect,
+  'id' | 'name' | 'kind' | 'permissions' | 'editedAt' | 'catalogueSeen'
+>
+
+const roleHolds = ({ kind, permissions }: Pick<StoredRole, 'kind' | 'permissions'>) =>
+  oldPermissionsOfRoles([{ kind, keys: permissions }])
+
+/**
+ * The permissions Restro added after the club last edited this role: on the list now and not held.
+ * None on a role as Restro ships it, which got them with everything else. `since` says from which
+ * version of the list a permission is there.
+ */
+export function addedSince(
+  role: Pick<StoredRole, 'kind' | 'permissions' | 'editedAt' | 'catalogueSeen'>,
+  since = (key: PermissionKey): number => PERMISSION_LIST[key].since,
+): Permission[] {
+  if (role.editedAt === null) return []
+  const held = new Set(roleHolds(role))
+  return PERMISSIONS.filter(
+    (permission) =>
+      !held.has(permission) &&
+      newPermissionsOfRole([permission]).some((key) => since(key) > role.catalogueSeen),
+  )
+}
+
 /** The venue's roles, staff and shared devices, for an actor holding `settings.roles` there. */
 export async function readStaffSettings(
   pool: DbPool,
@@ -121,39 +151,41 @@ export async function readStaffSettings(
       return { ok: false, code: 'permission_denied' } as const
     }
 
-    const stored = await tx
+    const stored: StoredRole[] = await tx
       .select()
-      .from(venueRoles)
-      .where(and(eq(venueRoles.venueId, venue.id), isNull(venueRoles.archivedAt)))
-      .orderBy(asc(venueRoles.createdAt), asc(venueRoles.id))
-    const defaults: RoleView[] = DEFAULT_ROLE_KINDS.map((kind) => {
-      // A venue whose row for this kind doesn't exist yet reads exactly what it would hold once a
-      // command creates it: an unedited default role, straight from the code's table.
-      const row = stored.find((role) => role.defaultKind === kind) ?? {
-        id: null,
-        name: DEFAULT_ROLE_NAMES[kind],
-        defaultKind: kind,
-        permissions: [],
-        knownPermissions: null,
+      .from(roles)
+      .where(and(eq(roles.venueId, venue.id), isNull(roles.archivedAt)))
+      .orderBy(asc(roles.createdAt), asc(roles.id))
+    const defaults: RoleView[] = DEFAULT_ROLE_KINDS.map((defaultKind) => {
+      const kind = SHIPPED_KIND[defaultKind]
+      // A default role keeps the name Restro gives it. One the venue doesn't have yet reads as what
+      // it would hold once a command creates it.
+      const common = {
+        name: DEFAULT_ROLE_NAMES[defaultKind],
+        defaultKind,
+        readOnly: defaultKind === 'owner',
+      }
+      const row = stored.find((role) => role.kind === kind)
+      if (row === undefined) {
+        const permissions = roleHolds({ kind, permissions: [...shippedRole(kind).permissions] })
+        return { id: null, ...common, permissions, edited: false, newPermissions: [] }
       }
       return {
         id: row.id,
-        name: row.name,
-        defaultKind: kind,
-        readOnly: kind === 'owner',
-        permissions: roleGrants(row),
-        edited: roleIsEdited(row),
-        newPermissions: newPermissionsOf(row),
+        ...common,
+        permissions: roleHolds(row),
+        edited: defaultKind !== 'owner' && row.editedAt !== null,
+        newPermissions: defaultKind === 'owner' ? [] : addedSince(row),
       }
     })
     const own: RoleView[] = stored
-      .filter((role) => !isDefaultRoleKind(role.defaultKind))
+      .filter((role) => defaultKindOf(role.kind) === null)
       .map((role) => ({
         id: role.id,
         name: role.name,
         defaultKind: null,
         readOnly: false,
-        permissions: roleGrants(role),
+        permissions: roleHolds(role),
         edited: false,
         newPermissions: [],
       }))
@@ -164,15 +196,15 @@ export async function readStaffSettings(
         displayName: staffMembers.displayName,
         pinSetAt: staffMembers.pinSetAt,
         userId: staffMembers.userId,
-        roleId: staffAssignments.roleId,
+        roleId: roleAssignments.roleId,
       })
       .from(staffMembers)
       .leftJoin(
-        staffAssignments,
+        roleAssignments,
         and(
-          eq(staffAssignments.staffMemberId, staffMembers.id),
-          eq(staffAssignments.venueId, venue.id),
-          isNull(staffAssignments.endedAt),
+          eq(roleAssignments.staffMemberId, staffMembers.id),
+          eq(roleAssignments.venueId, venue.id),
+          isNull(roleAssignments.endedAt),
         ),
       )
       .where(isNull(staffMembers.archivedAt))
@@ -190,9 +222,9 @@ export async function readStaffSettings(
         ? []
         : (
             await tx
-              .select({ id: staffAssignments.staffMemberId })
-              .from(staffAssignments)
-              .where(inArray(staffAssignments.venueId, groups))
+              .select({ id: roleAssignments.staffMemberId })
+              .from(roleAssignments)
+              .where(inArray(roleAssignments.venueId, groups))
           ).map((row) => row.id),
     )
     const without = await peopleWithoutRole(tx)
@@ -270,7 +302,13 @@ export type VenueAccess =
  */
 export async function readVenueAccess(
   pool: DbPool,
-  input: { readonly tenantId: string; readonly venueId: string; readonly actor: ServiceActor },
+  input: {
+    readonly tenantId: string
+    readonly venueId: string
+    readonly actor: ServiceActor
+    /** What the same request has already read of the actor. */
+    readonly facts?: ActorFacts | undefined
+  },
 ): Promise<VenueAccess> {
   return withTenant(pool, input.tenantId, async (tx) => {
     const [venue] = await tx
@@ -279,7 +317,10 @@ export async function readVenueAccess(
       .where(eq(venues.id, input.venueId))
     if (venue === undefined) return { ok: false, code: 'venue_missing' } as const
     if (venue.archivedAt !== null) return { ok: false, code: 'venue_archived' } as const
-    const grants = await resolveGrants(tx, input.tenantId, venue.id, input.actor, { quick: true })
+    const grants = await resolveGrants(tx, input.tenantId, venue.id, input.actor, {
+      quick: true,
+      facts: input.facts,
+    })
     if (!grants.ok) return { ok: false, code: grants.code } as const
     return {
       ok: true,
