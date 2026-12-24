@@ -30,6 +30,17 @@ describe('the newest dump, for a restore', () => {
     expect(Array.from(bytes)).toEqual([1])
   })
 
+  it('is an older one when it is named, and fails for a name the store does not hold', async () => {
+    const older = backupKey(new Date('2026-12-09T02:00:00Z'))
+    await store.put(older, new Uint8Array([7]))
+    await store.put(backupKey(new Date('2026-12-10T02:00:00Z')), new Uint8Array([8]))
+    const name = older.slice(older.lastIndexOf('/') + 1)
+    expect(Array.from((await latestBackup(store, name)).bytes)).toEqual([7])
+    await expect(latestBackup(store, 'other.dump')).rejects.toThrow(
+      'holds no dump called other.dump',
+    )
+  })
+
   it('fails when there is none, instead of answering an empty file', async () => {
     await expect(latestBackup(store)).rejects.toThrow('the backup store holds no dump')
   })
