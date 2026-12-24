@@ -23,14 +23,14 @@ function Button({ spec }: { spec: RunSpec }) {
   )
 }
 
-const refused = (details: Record<string, unknown>): TonightResult => ({
+const refused = (details: TonightResult['details']): TonightResult => ({
   ok: false,
   error: 'outside_hours',
   details,
 })
 
 /** Refuses until the write says it was confirmed, as the server does. */
-const asksFirst = (details: Record<string, unknown>) =>
+const asksFirst = (details: TonightResult['details']) =>
   vi.fn(
     async (_pin?: string, confirmed?: true): Promise<TonightResult> =>
       confirmed === true ? { ok: true, details: { undo: 'un_1' } } : refused(details),
@@ -151,7 +151,7 @@ describe('Undo of a close', () => {
           : refused({ reason: 'closed' })) as TonightResult,
     )
     await tap({
-      act: async () => ({ ok: true, details: { undo: { eventId: 'ev_1' } } }) as TonightResult,
+      act: async () => ({ ok: true, details: { undo: 'un_1' } }) as TonightResult,
       undo,
     })
     await waitFor(() => expect(toast).toHaveBeenCalledTimes(1))
