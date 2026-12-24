@@ -57,9 +57,17 @@ const ALL_DAYS = { opens: '07:00', lastOrders: '06:00', closes: '06:59' }
 const OPEN_ALL_WEEK = Object.fromEntries(
   ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'].map((day) => [day, ALL_DAYS]),
 )
-const CLOSED_ALL_WEEK = Object.fromEntries(
-  ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'].map((day) => [day, null]),
-)
+const NO_WEEKDAY = DEFAULT_ORDERING_SETTINGS.serviceHours
+/**
+ * Closed on the test's day, at a venue that has hours: open only on the weekday three days after
+ * today in UTC, which no time zone is within a day of. A venue with no weekday opened isn't closed
+ * (#1336).
+ */
+const CLOSED_TODAY = {
+  ...NO_WEEKDAY,
+  [['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'][(new Date().getUTCDay() + 3) % 7] as string]:
+    ALL_DAYS,
+}
 const quiet = {
   warn: () => undefined,
   error: (...args: unknown[]) => console.error(...args),
@@ -538,12 +546,31 @@ describe.skipIf(!hasDatabase)('alerts reach people', () => {
     })
 
     it('is never sent when it was raised while the venue was closed', async () => {
-      await setOrdering({ serviceHours: CLOSED_ALL_WEEK })
+      await setOrdering({ serviceHours: CLOSED_TODAY })
       const id = await seedAlert('order_unconfirmed')
       expect(await pass()).toBe(0)
       expect((await rowOf(id))?.details.delivery).toEqual({ suppressed: true })
       await setOrdering({})
       expect(await pass()).toBe(0)
+    })
+
+    it('is sent at a venue that has opened no weekday, which takes orders at any hour (#1336)', async () => {
+      await setOrdering({ serviceHours: NO_WEEKDAY })
+      const id = await seedAlert('order_unconfirmed')
+      const told = await pass()
+      await setOrdering({})
+
+      expect(told).toBe(3)
+      expect(pushed.map((p) => p.payload.title)).toEqual([
+        'Table 7: an order couldn’t be confirmed',
+        'Table 7: an order couldn’t be confirmed',
+      ])
+      expect(sent.map((m) => m.chatId).sort()).toEqual([TEAM_CHAT, VENUE_CHAT].sort())
+      expect(Object.keys((await rowOf(id))?.details.delivery ?? {}).sort()).toEqual([
+        'push',
+        'team',
+        'venueTelegram',
+      ])
     })
 
     it('ends a device the push service no longer knows', async () => {
@@ -666,7 +693,7 @@ describe.skipIf(!hasDatabase)('alerts reach people', () => {
     afterAll(() => setOrdering({}))
 
     it('is told after closing and repeats at 5 minutes, with Done, until Done', async () => {
-      await setOrdering({ serviceHours: CLOSED_ALL_WEEK })
+      await setOrdering({ serviceHours: CLOSED_TODAY })
       const id = await seedAlert('payment_stranded', { permission: 'money.follow_up' })
       await pass()
       const toGroup = () => sent.filter((m) => m.chatId === VENUE_CHAT)
@@ -698,14 +725,14 @@ describe.skipIf(!hasDatabase)('alerts reach people', () => {
     })
 
     it('a non-money alert after closing is still not delivered', async () => {
-      await setOrdering({ serviceHours: CLOSED_ALL_WEEK })
+      await setOrdering({ serviceHours: CLOSED_TODAY })
       const id = await seedAlert('payment_disputed')
       expect(await pass()).toBe(0)
       expect((await rowOf(id))?.details.delivery).toEqual({ suppressed: true })
     })
 
     it('a refund outside Restro reaches the owners after closing, with its amount (#503)', async () => {
-      await setOrdering({ serviceHours: CLOSED_ALL_WEEK })
+      await setOrdering({ serviceHours: CLOSED_TODAY })
       await seedAlert('payment_refunded', {
         permission: 'money.follow_up',
         details: {
@@ -845,7 +872,7 @@ describe.skipIf(!hasDatabase)('alerts reach people', () => {
       },
     ])('tells of $kind while closed, and not again the same evening', async (of) => {
       const told = () => sent.filter((m) => m.text.startsWith(of.text))
-      await setOrdering({ serviceHours: CLOSED_ALL_WEEK })
+      await setOrdering({ serviceHours: CLOSED_TODAY })
       await of.happens()
       await pass()
       const whileClosed = told().map((m) => m.chatId)
@@ -868,7 +895,7 @@ describe.skipIf(!hasDatabase)('alerts reach people', () => {
     })
 
     it('stays quiet for an ordering phone’s trips and for the code block', async () => {
-      await setOrdering({ serviceHours: CLOSED_ALL_WEEK })
+      await setOrdering({ serviceHours: CLOSED_TODAY })
       const ids = []
       for (const kind of ['order_rate', 'order_pace', 'table_code_block']) {
         ids.push(await seedAlert(kind, { audience: 'restro' }))

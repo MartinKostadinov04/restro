@@ -9,6 +9,7 @@
 
 import { type OrderingSettings, WEEKDAYS } from '../ordering-settings'
 import { localInstant, serviceDate } from '../service-day'
+import { hoursConfigured } from '../service-hours'
 
 /** The kinds other tickets raise (a test pins that they are the same text as there). */
 export const ORDER_UNCONFIRMED_KIND = 'order_unconfirmed'
@@ -430,8 +431,8 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
   // Quiet while closed: the phone was already refused, and the Log keeps the trip.
   [ORDER_RATE_KIND]: { ...NOBODY, team: teamDigest() },
   // Quiet while closed: a venue with service hours takes no phone order then, so it is never raised
-  // (`send.ts`). A venue with no hours set takes orders at any time and still counts as closed
-  // here, so its alert is raised and dropped.
+  // (`send.ts`). A venue that has opened no weekday takes orders at any hour and is never closed
+  // here, so its alert is told at any hour (#1336).
   [ORDER_PACE_KIND]: { ...NOBODY, team: teamDigest() },
   // A connection paused for the third time in 30 minutes: at any hour (#1332). It is told once a
   // service day, so one dropped while the venue is closed would silence the evening's too.
@@ -621,16 +622,24 @@ export function ruleOf(kind: string, audience: 'venue' | 'restro'): KindRule {
 export interface ServiceHoursWindow {
   /** The service day (`YYYY-MM-DD`). */
   readonly date: string
-  /** When the day's service opens and closes, or null on a day the venue is closed. */
+  /**
+   * When the day's service opens and closes. Null on a day the venue is closed (`inService` is then
+   * false) and at a venue that has opened no weekday (`inService` is then true): it has no opening
+   * and no closing, and none is made up.
+   */
   readonly opensAt: Date | null
   readonly closesAt: Date | null
-  /** True from opening up to closing. */
+  /**
+   * True from opening up to closing, and at every hour for a venue that has opened no weekday: its
+   * phones may order then (`guestNight`), so its alerts are sent then too (#1336).
+   */
   readonly inService: boolean
 }
 
 /**
  * The service hours of the service day `now` falls on (D45: a night belongs to the evening it
- * started), in the venue's time zone and against the end of its service day.
+ * started), in the venue's time zone and against the end of its service day. A venue that has opened
+ * no weekday has nothing outside its service hours: always in service, with no times.
  */
 export function serviceHoursWindow(
   settings: OrderingSettings,
@@ -642,7 +651,10 @@ export function serviceHoursWindow(
   const [year, month, day] = date.split('-').map(Number) as [number, number, number]
   const weekday = WEEKDAYS[(new Date(Date.UTC(year, month - 1, day)).getUTCDay() + 6) % 7]
   const hours = settings.serviceHours[weekday as (typeof WEEKDAYS)[number]]
-  if (hours === null) return { date, opensAt: null, closesAt: null, inService: false }
+  if (hours === null) {
+    const inService = !hoursConfigured(settings.serviceHours)
+    return { date, opensAt: null, closesAt: null, inService }
+  }
   const opensAt = localInstant(date, hours.opens, timeZone, dayEndsAt)
   const closesAt = localInstant(date, hours.closes, timeZone, dayEndsAt)
   return {

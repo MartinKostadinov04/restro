@@ -41,6 +41,7 @@
 import { randomUUID } from 'node:crypto'
 
 import {
+  DEFAULT_ORDERING_SETTINGS,
   newId,
   type PaymentJob,
   type PaymentProvider,
@@ -976,8 +977,25 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
     })
     expect(Object.keys(raised[0]?.details ?? {}).sort()).toEqual(['paymentId', 'songRequestId'])
 
-    // The venue has no service hours, so it is closed: the team is told all the same, once the
-    // five minutes that make a burst one message are over (#1332).
+    // The venue is closed today: its one open weekday is three days after today in UTC, which no
+    // time zone is within a day of. The team is told all the same, once the five minutes that make
+    // a burst one message are over (#1332).
+    const openDay = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'][
+      (new Date().getUTCDay() + 3) % 7
+    ] as string
+    const setOrdering = (ordering: unknown) =>
+      query(
+        `update restro.venues set settings = settings || jsonb_build_object('ordering', $2::jsonb)
+          where id = $1`,
+        [venueId, JSON.stringify(ordering)],
+      )
+    await setOrdering({
+      ...DEFAULT_ORDERING_SETTINGS,
+      serviceHours: {
+        ...DEFAULT_ORDERING_SETTINGS.serviceHours,
+        [openDay]: { opens: '20:00', lastOrders: '04:00', closes: '05:00' },
+      },
+    })
     const toTeam: string[] = []
     const passAfter = (minutes: number) =>
       deliverAlerts({
@@ -999,6 +1017,7 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
     expect(toTeam.filter((text) => lost.test(text))).toEqual([])
     await passAfter(6)
     await passAfter(70)
+    await setOrdering(DEFAULT_ORDERING_SETTINGS)
     expect(toTeam.filter((text) => lost.test(text))).toHaveLength(1)
 
     // D189 point 8, absolute: neither the address nor the provider's words about it are anywhere
