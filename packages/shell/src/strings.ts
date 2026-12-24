@@ -1491,6 +1491,8 @@ const EN: Strings = {
         paying_off: 'Ask your waiter to pay.',
         pay_first_unpaid:
           'Nothing was charged. Your order went through, and your waiter will take the payment.',
+        pay_first_access_lost:
+          'Nothing was charged. Your order went through, and your waiter will take the payment. Any amount your bank reserved will be released.',
         other: 'We couldn’t prepare this payment. Nothing was charged. Ask your waiter.',
       },
       endedBelowMinimum: (min) =>
@@ -2259,6 +2261,8 @@ const BG: Strings = {
         paying_off: 'За да платите, попитайте сервитьора.',
         pay_first_unpaid:
           'Картата ви не е таксувана. Поръчката е приета, сервитьорът ще вземе плащането.',
+        pay_first_access_lost:
+          'Картата ви не е таксувана. Поръчката е приета, сервитьорът ще вземе плащането. Ако банката е запазила сума, тя ще бъде освободена.',
         other:
           'Не успяхме да подготвим плащането. Картата ви не е таксувана. Попитайте сервитьора.',
       },

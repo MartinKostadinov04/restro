@@ -595,6 +595,29 @@ describe.skipIf(!hasDatabase)('connecting a venue’s payment account (simulated
     expect(engine.domainsOf(lastAccount())).toEqual([GUEST_HOST])
   })
 
+  it('a removal at the account used before is kept, and never pauses paying or alerts (D213)', async () => {
+    await connectedTakingCards()
+    const earlier = accountRefNow ?? ''
+    const earlierAccount = lastAccount()
+    await notice(engine.revokeAccess(earlierAccount))
+    expect(await ask('start')).toMatchObject({ status: 'accepted' })
+    await remember()
+    engine.finishConnecting(lastAccount())
+    expect(await ask('return')).toMatchObject({ status: 'accepted', state: 'connected' })
+    expect(accountRefNow).not.toBe(earlier)
+    const alerts = await alertRows()
+    const { readiness } = await paying()
+    const kept = readAccountChecks((await account())?.checks).earlierAccounts
+    expect(kept).toMatchObject([{ accountRef: earlier, removedAt: expect.any(String) }])
+
+    // The provider says it once more, after the new account took over.
+    await notice(engine.revokeAccess(earlierAccount))
+    expect(await account()).toMatchObject({ state: 'connected' })
+    expect(readAccountChecks((await account())?.checks).earlierAccounts).toEqual(kept)
+    expect((await paying()).readiness).toEqual(readiness)
+    expect(await alertRows()).toEqual(alerts)
+  })
+
   it('records nothing when the provider can not be read, and says to try again', async () => {
     await connecting()
     const before = await account()

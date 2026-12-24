@@ -98,6 +98,12 @@ export const PAYING_UNSTABLE_KIND = 'paying_unstable'
  */
 export const PAYMENT_STUCK_KIND = 'payment_stuck'
 /**
+ * The venue removed Restro at the provider while an ask for a payment's money had no answer (D213,
+ * #1290): nobody knows if the card was charged. Told to Restro's team, once. Nothing about the
+ * payment reads this alert: its row on the venue's list stays when the alert is done.
+ */
+export const PAYMENT_OUTCOME_UNKNOWN_KIND = 'payment_outcome_unknown'
+/**
  * How long a payment may stay where it should not before that alert. The recovery reads it to find
  * the payment, and `songs.hold_stuck` judges a song's money again by it, under its locks (#1261), as
  * the three stuck commands judge a card form that is over (#1294).
@@ -234,6 +240,7 @@ export const TEAM_ALERT_KINDS = [
   PAYING_UNSTABLE_KIND,
   TABLE_CODE_BLOCK_KIND,
   PAYMENT_STUCK_KIND,
+  PAYMENT_OUTCOME_UNKNOWN_KIND,
   SONG_HOLD_EMAIL_REFUSED_KIND,
   PAYMENT_RECOVERY_FAILING_KIND,
 ] as const
@@ -435,6 +442,14 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
   },
   [PAYING_UNSTABLE_KIND]: { ...NOBODY, team: teamDigest() },
   [TABLE_CODE_BLOCK_KIND]: { ...NOBODY, team: teamDigest() },
+  // A payment Restro can no longer find out about (D213). Told at once and at any hour: a venue
+  // may remove Restro at the provider by day, while it is closed. Once, with no reminder: the
+  // payment's row on the venue's list is what stays.
+  [PAYMENT_OUTCOME_UNKNOWN_KIND]: {
+    ...NOBODY,
+    team: { firstDelayMs: 0, minGapMs: 0, reminder: null },
+    outsideServiceHours: true,
+  },
   // A hold the provider refused over the guest's email (#915). No address our own boundary accepts
   // was refused when the provider's sandbox was measured with fifteen of them (#898), so this
   // should not happen at all; one occurrence means something changed where nobody would see it,

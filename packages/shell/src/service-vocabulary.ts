@@ -223,6 +223,8 @@ export const PAY_ENDS = [
   'below_minimum',
   /** Pay-first: the sent order reached the till and the manager ended it "No receipt" (Martin 10-29). */
   'pay_first_unpaid',
+  /** Pay-first: the same, where Restro lost access to the venue's payment account first (D213). */
+  'pay_first_access_lost',
   /** Paying was switched off at the venue while the payment waited. */
   'paying_off',
   'other',

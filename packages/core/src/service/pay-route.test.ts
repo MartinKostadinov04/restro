@@ -721,7 +721,6 @@ describe.skipIf(!hasDatabase)('answering an unconfirmed close (as the restro_app
     it.each<[string, Record<string, unknown>]>([
       ['another outcome', { outcome: 'done' }],
       ['another step', { step: 'release' }],
-      ['one hold of a group payment', { holdId: newId('ph') }],
       ['a text no provider account has', { providerAccountRef: 'acct a' }],
     ])('is refused on %s, with nothing written', async (_what, fields) => {
       const id = await payment('priced')
@@ -730,6 +729,74 @@ describe.skipIf(!hasDatabase)('answering an unconfirmed close (as the restro_app
         code: 'invalid_command',
       })
       expect(await kept(id)).toEqual({ account: null, steps: [] })
+    })
+
+    // One account per payment: every card of a group payment is asked at the first card's (D213).
+    describe('a card of a group payment', () => {
+      const hold = async (paymentId: string) => {
+        const id = newId('ph')
+        await world.owner.query(
+          `insert into restro.payment_holds
+             (id, tenant_id, venue_id, payment_id, state, handle_hash, amount_minor, currency,
+              provider_kind, source, actor, job_id)
+           values ($1, $2, $3, $4, 'requested', $5, 500, 'EUR', 'sim-pay', 'restro', 'system', 'test-seed')`,
+          [
+            id,
+            world.tenantId,
+            world.venueId,
+            paymentId,
+            createHash('sha256').update(id).digest('hex'),
+          ],
+        )
+        return id
+      }
+      const accountOfHold = async (id: string) =>
+        (
+          await world.owner.query<{ provider_account_ref: string | null }>(
+            'select provider_account_ref from restro.payment_holds where id = $1',
+            [id],
+          )
+        ).rows[0]?.provider_account_ref
+
+      it("keeps its own account and gives the payment the first card's", async () => {
+        const id = await payment('awaiting_guest')
+        const [first, second] = [await hold(id), await hold(id)]
+        const ask = async (holdId: string, providerAccountRef: string) =>
+          (await step(id, { holdId, providerAccountRef, idempotencyKey: `${holdId}:hold` })).result
+        expect(await ask(first, 'acct_a')).toMatchObject({ status: 'accepted' })
+        expect(await accountOfHold(first)).toBe('acct_a')
+        expect((await kept(id)).account).toBe('acct_a')
+
+        // A new guest's card is never asked for at another account while others stand at the first.
+        expect(await ask(second, 'acct_b')).toMatchObject({
+          status: 'refused',
+          code: 'provider_account_differs',
+        })
+        expect(await accountOfHold(second)).toBeNull()
+        expect(await ask(second, 'acct_a')).toMatchObject({ status: 'accepted' })
+        expect(await accountOfHold(second)).toBe('acct_a')
+      })
+
+      it('leaves a payment whose earlier card was asked for with no account without one', async () => {
+        const id = await payment('awaiting_guest')
+        const [first, second] = [await hold(id), await hold(id)]
+        await step(id, { holdId: first, idempotencyKey: `${first}:hold` })
+        await step(id, {
+          holdId: second,
+          providerAccountRef: 'acct_b',
+          idempotencyKey: `${second}:hold`,
+        })
+        expect((await kept(id)).account).toBeNull()
+        expect(await accountOfHold(second)).toBe('acct_b')
+      })
+
+      it("refuses a card that is not the payment's, with nothing written", async () => {
+        const id = await payment('priced')
+        expect(
+          (await step(id, { holdId: newId('ph'), providerAccountRef: 'acct_a' })).result,
+        ).toMatchObject({ status: 'refused', code: 'payment_missing' })
+        expect(await kept(id)).toEqual({ account: null, steps: [] })
+      })
     })
   })
 

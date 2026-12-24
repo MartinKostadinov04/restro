@@ -58,7 +58,7 @@ import {
   ManualClock as SimPosClock,
   type SimServer,
 } from '@restro/sim-pos'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import { readFloorOf } from '../src/jobs/floor'
 import {
@@ -79,12 +79,22 @@ import {
   testSlug,
   withOwnerClient,
 } from './database'
+import { removedAccess } from './removed-access'
 import { simBudgets, TEST_WRITE_TIMEOUT_MS } from './sim-pace'
 import { watchedProvider } from './watched-provider'
 
 allowSlowSetup()
 
 /** Demo Bar's two payment tables in the main hall, on the simulator. */
+/**
+ * Points the venue's account row at another account, as a payment from before its own account was
+ * recorded meets it (#1290): one with an account recorded goes on being asked there.
+ */
+const VENUE_ACCOUNT_IS = `with cards as (update restro.payment_holds set provider_account_ref = null
+    where venue_id = $2), asked as (update restro.payments set provider_account_ref = null
+    where venue_id = $2)
+  update restro.payment_accounts set account_ref = $1 where venue_id = $2`
+
 const PAYMENT_TABLES = ['39001', 'pay main 2']
 /** The article the pay-first item is linked to: an Aperol Spritz at 11.00 on the POS. */
 const ARTICLE = '2002'
@@ -96,7 +106,14 @@ const TIMINGS = { ...SERVICE_TIMINGS, readTimeoutMs: 2_000, writeTimeoutMs: TEST
 /** How much time passes between two runs of a job: its read-back, on both clocks. */
 const BETWEEN_RUNS_MS = 5_000
 /** The states a run ends in when nobody needs to act. */
-const SETTLED = ['captured', 'released', 'stranded', 'capture_failed']
+const SETTLED = [
+  'captured',
+  'released',
+  'stranded',
+  'capture_failed',
+  'not_charged',
+  'outcome_unknown',
+]
 
 describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
   let db: TestDatabase
@@ -648,11 +665,7 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
   describe('a capture refused after one that went unanswered (#1290)', () => {
     const own = () => providerRef(accountRef)
     const closedOff = () => providerRef(`${accountRef}_other`)
-    const venueAccountIs = (ref: string) =>
-      query('update restro.payment_accounts set account_ref = $1 where venue_id = $2', [
-        ref,
-        demo.venueId,
-      ])
+    const venueAccountIs = (ref: string) => query(VENUE_ACCOUNT_IS, [ref, demo.venueId])
 
     /** A pay-first order whose capture landed and got no answer, the read after it lost too. */
     async function unanswered() {
@@ -730,20 +743,67 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
     })
   })
 
+  describe('the venue removed Restro at the provider (D213, #1290)', () => {
+    const access = removedAccess({
+      pool: () => pool,
+      query,
+      engine,
+      providerKind: SIM_PAY_KIND,
+      venue: () => ({ tenantId, venueId: demo.venueId }),
+    })
+    afterEach(async () => {
+      engine.clearFaults()
+      await access.noticeOfRemoval(accountRef)
+      accountRef = await access.reconnect()
+    })
+
+    it('before the order reached the till: not charged, not sent, its lines the guest’s again', async () => {
+      const id = await held()
+      await access.remove(accountRef)
+      expect(await drive(id, 3)).toMatchObject({ state: 'not_charged', reason: 'access_removed' })
+      expect(await sentOrderOf(id)).toMatchObject({ state: 'not_sent' })
+      expect(await orderLines()).toEqual([[2, null]])
+      expect(await alertsOf(id)).toEqual([])
+      expect(calls('addRows')).toBe(0)
+    })
+
+    it('with the order on the till: not charged, the order stands there and staff are told', async () => {
+      const id = await held()
+      engine.failReads()
+      expect(await drive(id, 1)).toMatchObject({ state: 'entered', captured_minor: null })
+      engine.clearFaults()
+      await access.remove(accountRef)
+      expect(await drive(id, 3)).toMatchObject({
+        state: 'not_charged',
+        reason: 'access_removed_on_till',
+        captured_minor: null,
+      })
+      expect(await sentOrderOf(id)).toMatchObject({ state: 'added' })
+      expect(await alertsOf(id)).toEqual(['payment_stranded:alerts.answer'])
+      expect(paymentBills().map((bill) => bill.state)).toEqual(['open'])
+    })
+
+    it('with a capture that got no answer: outcome unknown, for staff and for Restro’s team', async () => {
+      const id = await held()
+      engine.fault('capture', { kind: 'timeout_before' })
+      await drive(id, 1, watchedProvider(provider, { before: () => engine.failReads() }).provider)
+      engine.clearFaults()
+      expect(await stored(id)).toMatchObject({ state: 'checked', captured_minor: null })
+      await access.remove(accountRef)
+      expect(await drive(id, 3)).toMatchObject({ state: 'outcome_unknown', captured_minor: null })
+      expect((await alertsOf(id)).sort()).toEqual([
+        'payment_outcome_unknown:null',
+        'payment_stranded:alerts.answer',
+      ])
+    })
+  })
+
   // RR-18: the provider won't show the hold. A bounded number of tries, then what any failed check
   // of an entered sent order does: a manager is asked, the hold neither charged nor released.
   it('a hold the provider stops showing: unconfirmed for a manager, never charged or released', async () => {
     const id = await held()
-    await query(`update restro.payment_accounts set account_ref = $1 where venue_id = $2`, [
-      `${accountRef}_other`,
-      demo.venueId,
-    ])
-    const row = await drive(id).finally(() =>
-      query(`update restro.payment_accounts set account_ref = $1 where venue_id = $2`, [
-        accountRef,
-        demo.venueId,
-      ]),
-    )
+    await query(VENUE_ACCOUNT_IS, [`${accountRef}_other`, demo.venueId])
+    const row = await drive(id).finally(() => query(VENUE_ACCOUNT_IS, [accountRef, demo.venueId]))
     expect(row).toMatchObject({ state: 'unconfirmed', reason: 'entered_check_failed' })
     expect(await alertsOf(id)).toEqual(['payment_unconfirmed:money.follow_up'])
     expect(calls('closeBill')).toBe(0)

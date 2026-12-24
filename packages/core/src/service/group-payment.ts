@@ -221,7 +221,7 @@ async function lockShare(
 }
 
 /** A payment's holds, oldest first. */
-async function holdsOf(stx: ServiceTx, id: string): Promise<HoldRow[]> {
+export async function holdsOf(stx: ServiceTx, id: string): Promise<HoldRow[]> {
   return stx.tx
     .select()
     .from(paymentHolds)
@@ -273,7 +273,7 @@ async function holdTouched(stx: ServiceTx, hold: string): Promise<boolean> {
  * True when no provider payment can stand for a `requested` hold: no provider step touched it, or
  * its only provider steps are its `createHold`, the last of them refused.
  */
-async function neverMade(stx: ServiceTx, hold: string): Promise<boolean> {
+export async function neverMade(stx: ServiceTx, hold: string): Promise<boolean> {
   const steps = await stx.tx
     .select({ step: paymentSteps.step, outcome: paymentSteps.outcome })
     .from(paymentSteps)
@@ -313,7 +313,7 @@ function at(
 // Writes
 
 /** Moves one hold (with more columns), settling it where the state is final. */
-async function setHold(
+export async function setHold(
   stx: ServiceTx,
   hold: Pick<HoldRow, 'id'>,
   state: string,
@@ -334,7 +334,7 @@ async function setHold(
 }
 
 /** The Log's line of a hold's step: a money record, under its payment. */
-async function logHold(
+export async function logHold(
   stx: ServiceTx,
   payment: PaymentRow,
   hold: Pick<HoldRow, 'id' | 'state' | 'amountMinor'>,
@@ -492,6 +492,21 @@ export async function endShareBeforeClose(
   const { payment } = locked
   const holds = await holdsOf(stx, payment.id)
   for (const hold of holds) await letGo(stx, payment, hold, cause)
+  const taken = await refundTakenCards(stx, payment, holds)
+  const reason = taken ? SHARE_REFUNDED : cause
+  await move(stx, locked, 'isolated', { reason }, { cause, ...details })
+  return reason
+}
+
+/**
+ * Asks for the whole refund of every card of a group payment that was charged and not yet given
+ * back, once per card. The caller locked the payment. True where a card had been charged.
+ */
+export async function refundTakenCards(
+  stx: ServiceTx,
+  payment: PaymentRow,
+  holds: readonly HoldRow[],
+): Promise<boolean> {
   const standing = await stx.tx
     .select({ holdId: paymentRefunds.holdId })
     .from(paymentRefunds)
@@ -534,9 +549,7 @@ export async function endShareBeforeClose(
       details: { refundId: id, amountMinor, holdId: hold.id, providerKind: payment.providerKind },
     })
   }
-  const reason = taken ? SHARE_REFUNDED : cause
-  await move(stx, locked, 'isolated', { reason }, { cause, ...details })
-  return reason
+  return taken
 }
 
 // ---------------------------------------------------------------------------------------------

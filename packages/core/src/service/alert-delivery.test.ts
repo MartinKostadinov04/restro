@@ -18,6 +18,7 @@ import {
   PAYMENT_ALERT_KINDS,
   PAYMENT_CAPTURE_FAILED_KIND,
   PAYMENT_DISPUTED_KIND,
+  PAYMENT_OUTCOME_UNKNOWN_KIND,
   PAYMENT_RECOVERY_FAILING_KIND,
   PAYMENT_REFUND_ROUTE_OFF_KIND,
   PAYMENT_RELEASE_REFUSED_KIND,
@@ -167,6 +168,21 @@ describe('quiet hours (D120: nothing outside service hours)', () => {
     const result = plan([alert({ id: 'al_1', delivery: { suppressed: true } })])
     expect(result.steps).toEqual([])
     expect(result.suppress).toEqual([])
+  })
+
+  it('tells Restro’s team of a payment nobody can read while the venue is closed, once (D213)', () => {
+    const lost = {
+      id: 'al_o',
+      kind: PAYMENT_OUTCOME_UNKNOWN_KIND,
+      audience: 'restro' as const,
+    }
+    const result = plan([alert(lost)], { window: CLOSED_WINDOW })
+    expect(result.steps).toEqual([
+      { receiver: 'team', step: 'new', alertIds: ['al_o'], ownersOnly: false },
+    ])
+    expect(result.suppress).toEqual([])
+    const told = { team: { count: 1, firstAt: iso(7200), lastAt: iso(7200) } }
+    expect(plan([alert({ ...lost, raisedAt: at(7200), delivery: told })]).steps).toEqual([])
   })
 
   it('lets the pre-opening check through', () => {

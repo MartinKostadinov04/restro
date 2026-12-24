@@ -242,9 +242,11 @@ describe('the screens', () => {
       // A card taken and then refunded whole, the share ended before the bill was paid, is not
       // paid either (D202, #1068).
       const refunded = scenario.share.reason === 'share_refunded'
+      // Nor is one taken in a payment that ended with Restro's access removed (D213).
+      const accessGone = ['not_charged', 'outcome_unknown'].includes(scenario.share.state)
       const captured =
         scenario.share.mine?.state === 'captured' || scenario.share.state === 'captured'
-      expect(paid, scenario.name).toBe(captured && !refunded)
+      expect(paid, scenario.name).toBe(captured && !refunded && !accessGone)
     }
   })
 
@@ -289,6 +291,19 @@ describe('the screens', () => {
       expect(on('not_charged'), state).toEqual(never)
       // "Nothing was charged" must never reach the guest whose own card may have been.
       expect(on('outcome_unknown'), state).toEqual({ kind: 'checking' })
+    }
+    // A card that was taken paid nothing: never "Paid", never "Nothing was charged".
+    const taken = shareHold({ state: 'captured', form: null })
+    for (const state of endings) {
+      expect(
+        shareScreen(shareView({ state, reason: 'access_removed', mine: taken })),
+        state,
+      ).toEqual({ kind: 'checking' })
+      // Where the payment still says the card is being refunded, the refund words stay.
+      expect(
+        shareScreen(shareView({ state, reason: 'share_refunded', mine: taken })),
+        state,
+      ).toEqual({ kind: 'ended', end: 'refunded', again: false })
     }
     // A phone with no part of its own, or with a part it took back, follows the whole payment.
     const back = shareHold({ state: 'released', reason: 'withdrawn', form: null })

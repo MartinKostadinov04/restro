@@ -357,6 +357,15 @@ export function shareScenarios(): readonly ShareScenario[] {
       name: 'outcome_unknown:others-not-charged',
       share: { state: 'not_charged' },
     }),
+    // This card was taken, then Restro lost access before the bill was paid: never drawn as paid.
+    mine('captured', 'checking', {
+      name: 'captured:others-not-charged',
+      share: { state: 'not_charged', reason: 'access_removed' },
+    }),
+    mine('captured', 'checking', {
+      name: 'captured:others-unknown',
+      share: { state: 'outcome_unknown', reason: 'access_removed' },
+    }),
     // This card was taken, then the share ended before the bill was paid: it is being refunded in
     // full, so it is never drawn as paid (D202, #1068).
     {

@@ -251,7 +251,11 @@ export async function readPayingOffer(
 // ---------------------------------------------------------------------------------------------
 // The lost-access alert
 
-/** The open alert about a lost account, locked, or null. */
+/**
+ * The open alert about a lost account, locked, or null. A command that may write it calls this
+ * before it locks the account: alerts come before the account everywhere else (`payment.account_gone`
+ * and the pause hold theirs when they take it), so the other way round can end in a deadlock.
+ */
 async function openLostAlert(stx: ServiceTx): Promise<{ readonly id: string } | null> {
   stx.rows.claim('alert', [`${PAYMENT_ACCOUNT_LOST_KIND}:${stx.venueId}`])
   const [open] = await stx.tx
@@ -412,6 +416,22 @@ export async function connectAccount(
         connectAttempt: randomUUID(),
         guestHost: checks.guestHost,
         domainHost: keepRef ? checks.domainHost : null,
+        // The account left behind keeps its own mark (D213 §3): a payment may still be open there.
+        earlierAccounts:
+          keepRef || row.accountRef === null
+            ? checks.earlierAccounts
+            : [
+                ...checks.earlierAccounts.filter(
+                  (earlier) =>
+                    earlier.providerKind !== row.providerKind ||
+                    earlier.accountRef !== row.accountRef,
+                ),
+                {
+                  providerKind: row.providerKind,
+                  accountRef: row.accountRef,
+                  removedAt: abandoned ? (await stx.dbNow()).toISOString() : null,
+                },
+              ],
         // The provider's own settings start again with the account: the emails tick and the public
         // details tick (#883) are both about what stands in the provider's account, not the venue's
         // till, so both are asked again.
@@ -466,6 +486,7 @@ export const DisconnectSchema = z.strictObject({ type: z.literal('payment_accoun
  * notice still finds the venue.
  */
 export async function disconnectAccount(stx: ServiceTx): Promise<ServiceResult> {
+  await openLostAlert(stx)
   const row = await lockAccount(stx, 'update')
   if (row === null || row.state === 'disconnected') {
     return accepted(null, { details: { state: 'disconnected', changed: false } })
@@ -608,6 +629,7 @@ export async function accountObserved(
   stx: ServiceTx,
   command: z.infer<typeof ObservedSchema>,
 ): Promise<ServiceResult> {
+  await openLostAlert(stx)
   const row = await lockAccount(stx, 'update')
   if (row === null || row.accountRef !== command.accountRef) {
     return refused(null, 'account_unknown')
@@ -687,16 +709,18 @@ export const LostSchema = z.strictObject({
 /**
  * `payment_account.lost`: the venue took Restro's access away at the provider (D125 2.4). Paying
  * pauses at once and owners and managers are alerted, offering "Reconnect". It is not undone by a
- * later reading: only a new connection brings it back.
+ * later reading: only a new connection brings it back. A removal at an account the venue used
+ * before the one it has now is marked on that account alone (D213 §3): paying at the account now
+ * goes on, and nobody is alerted.
  */
 export async function accountLost(
   stx: ServiceTx,
   command: z.infer<typeof LostSchema>,
 ): Promise<ServiceResult> {
+  await openLostAlert(stx)
   const row = await lockAccount(stx, 'update')
-  if (row === null || row.accountRef !== command.accountRef) {
-    return refused(null, 'account_unknown')
-  }
+  if (row === null) return refused(null, 'account_unknown')
+  if (row.accountRef !== command.accountRef) return earlierAccountLost(stx, row, command.accountRef)
   const checks = readAccountChecks(row.checks)
   // Already marked: nothing more to record, pause or tell.
   if (checks.lostReason === 'access_removed') {
@@ -742,6 +766,36 @@ export async function accountLost(
     await updateLostAlertReason(stx, 'access_removed')
   }
   return accepted(null, { details: { state: 'lost_access', changed: true } })
+}
+
+/** The removal at an account the venue used before (`accountLost`): its own mark, nothing else. */
+async function earlierAccountLost(
+  stx: ServiceTx,
+  row: AccountRow,
+  accountRef: string,
+): Promise<ServiceResult> {
+  const checks = readAccountChecks(row.checks)
+  if (!checks.earlierAccounts.some((earlier) => earlier.accountRef === accountRef)) {
+    return refused(null, 'account_unknown')
+  }
+  const at = (await stx.dbNow()).toISOString()
+  const marked = checks.earlierAccounts.map((earlier) =>
+    earlier.accountRef === accountRef && earlier.removedAt === null
+      ? { ...earlier, removedAt: at }
+      : earlier,
+  )
+  const changed = marked.some((earlier, index) => earlier !== checks.earlierAccounts[index])
+  if (changed) {
+    await stx.tx
+      .update(paymentAccounts)
+      .set({
+        checks: { ...checks, earlierAccounts: marked },
+        ...stx.provenance,
+        updatedAt: sql`now()`,
+      })
+      .where(eq(paymentAccounts.venueId, stx.venueId))
+  }
+  return accepted(null, { details: { state: row.state, changed, earlier: true } })
 }
 
 /** `payment_account.domain`'s payload: the guest page's host was registered for wallets. */

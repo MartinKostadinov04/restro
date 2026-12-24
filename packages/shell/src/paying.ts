@@ -531,9 +531,17 @@ export function payScreen(payment: PaymentView): PayScreen {
     case 'outcome_unknown':
       return { kind: 'checking' }
     // Restro lost access to the venue's payment account before any money was taken (D213). Not "Pay
-    // again": the bill's items are not back on the guests' table yet.
+    // again": the bill's items are not back on the guests' table yet. A pay-first sent order that
+    // reached the till is ordered and unpaid, with its own words.
     case 'not_charged':
-      return { kind: 'ended', end: 'no_receipt', again: false }
+      return {
+        kind: 'ended',
+        end:
+          payment.mode === 'pay_first' && payment.reason === 'access_removed_on_till'
+            ? 'pay_first_access_lost'
+            : 'no_receipt',
+        again: false,
+      }
     case 'released': {
       // A pay-first sent order that reached the till and was ended "No receipt" is ordered and unpaid:
       // its own words, never "The payment wasn't completed" (Martin 10-29).

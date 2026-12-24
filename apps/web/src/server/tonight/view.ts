@@ -235,6 +235,8 @@ export interface MoneyRow {
   readonly earlier: string | null
   /** A refused release of a card that was charged after all. */
   readonly charged: boolean
+  /** Items left on a payment table by a payment nobody knows the end of (D213): its own words. */
+  readonly outcomeUnknown?: true
   /**
    * The booking a prepayment's alert is about (#657): it has no table, so the row names the party
    * (null where it has no name or the reader may not see it) and opens the booking's night.
@@ -541,6 +543,7 @@ function moneyRowOf(
     holdAt: variant === 'question' && before !== null ? before.getTime() : null,
     earlier: alert.serviceDate === tonight ? null : alert.serviceDate,
     charged: details.code === 'already_captured',
+    ...(variant === 'stuck' && details.outcome === 'unknown' ? { outcomeUnknown: true } : {}),
     ...(alert.booking === undefined
       ? {}
       : {

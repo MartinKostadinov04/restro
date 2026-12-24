@@ -10,7 +10,7 @@ import { randomUUID } from 'node:crypto'
 import { withTenant } from '@restro/db'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { hasDatabase } from '../apply/test-database'
-import { readAccountChecks } from '../payment-connection'
+import { accessRemovedAt, readAccountChecks } from '../payment-connection'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import { PAYMENT_ACCOUNT_LOST_KIND, ruleOf } from './alert-rules'
 import type { ServiceActor, ServiceContext } from './context'
@@ -474,10 +474,72 @@ describe.skipIf(!hasDatabase)('connecting a payment account (as the restro_app r
       expect((await account())?.state).toBe('connected')
       const alerts = await openAlerts()
       expect(alerts.at(-1)?.done_at).not.toBeNull()
-      // A reading for the old account is no longer this venue's.
+      // The old account's removal is on record already: a repeat of its notice changes nothing.
       expect(await worker({ type: 'payment_account.lost', accountRef: ACCOUNT })).toMatchObject({
-        status: 'refused',
-        code: 'account_unknown',
+        status: 'accepted',
+        details: { state: 'connected', changed: false, earlier: true },
+      })
+      expect((await account())?.state).toBe('connected')
+    })
+
+    describe('a removal is kept for the account it is about (D213)', () => {
+      const EARLIER = { providerKind: 'sim-pay', accountRef: ACCOUNT }
+      const CURRENT = { providerKind: 'sim-pay', accountRef: NEW_ACCOUNT }
+      const removed = async (which: { providerKind: string; accountRef: string }) => {
+        const row = await account()
+        if (row === null || row === undefined) throw new Error('the venue has no account')
+        return accessRemovedAt(
+          { providerKind: 'sim-pay', accountRef: row.account_ref, checks: row.checks },
+          which,
+        )
+      }
+      const observed = (accountRef: string) =>
+        worker({
+          type: 'payment_account.observed',
+          accountRef,
+          canTakePayments: true,
+          missing: [],
+          afterReturn: true,
+          guestHost: null,
+          displayName: null,
+        })
+      /** Connected again at `NEW_ACCOUNT` after the venue left `ACCOUNT`. */
+      const reconnected = async () => {
+        await run({ type: 'payment_account.connect', providerKind: 'sim-pay' })
+        await worker({ type: 'payment_account.started', accountRef: NEW_ACCOUNT, guestHost: null })
+        await observed(NEW_ACCOUNT)
+        expect(await account()).toMatchObject({ state: 'connected', account_ref: NEW_ACCOUNT })
+      }
+
+      it('the removal stays with the earlier account once the venue uses another', async () => {
+        await lostAccess()
+        expect(await removed(EARLIER)).toBe(true)
+        await reconnected()
+        expect(await removed(EARLIER)).toBe(true)
+        expect(await removed(CURRENT)).toBe(false)
+        // A later reading of the account in use keeps it.
+        await observed(NEW_ACCOUNT)
+        expect(await removed(EARLIER)).toBe(true)
+      })
+
+      it('a late notice about the earlier account neither pauses paying nor alerts', async () => {
+        await lostAccess()
+        await reconnected()
+        const before = await openAlerts()
+
+        await worker({ type: 'payment_account.lost', accountRef: ACCOUNT })
+        expect(await account()).toMatchObject({ state: 'connected', account_ref: NEW_ACCOUNT })
+
+        expect(await openAlerts()).toEqual(before)
+        expect(await removed(CURRENT)).toBe(false)
+      })
+
+      it('an account this venue never had is refused', async () => {
+        await lostAccess()
+        await reconnected()
+        expect(
+          await worker({ type: 'payment_account.lost', accountRef: 'acct_someone_else' }),
+        ).toMatchObject({ status: 'refused', code: 'account_unknown' })
       })
     })
 

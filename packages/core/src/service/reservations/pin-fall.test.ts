@@ -82,6 +82,8 @@ const ACTION_OF: Readonly<Record<string, PinFallAction | null>> = {
   'prepayment.hold_unknown': null,
   'prepayment.settle': null,
   'prepayment.captured': null,
+  // D213: the worker ends one whose account Restro was removed from.
+  'prepayment.account_gone': null,
   // #583: the payment link and cash are money on a reservation; the guest's pay step and the
   // worker's warning nobody on staff taps.
   'reservation.send_payment_link': 'payment_link',

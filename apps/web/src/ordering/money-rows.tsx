@@ -112,6 +112,9 @@ const QUESTION_WORDS = {
 /** The acknowledgement each single-button money row has. */
 const ACK = {
   stuck: { label: 'ms_ok', toast: 'ms_toast', pin: 'own' },
+  // Items left by a payment nobody knows the end of (D213): the answer says only that the payment
+  // table is cleared, never that the items may be paid again.
+  stuck_unknown: { label: 'ms_unk_ok', toast: 'ms_unk_toast', pin: 'own' },
   stopped: { label: 'mc_ok', toast: 'mc_toast', pin: 'own' },
   capture_failed: { label: 'mf_ok', toast: 'mf_toast', pin: 'manager' },
   hold_expired: { label: 'mf_ok', toast: 'mf_toast', pin: 'manager' },
@@ -250,13 +253,13 @@ export function useMoneyRowParts(
     }
   }
 
-  const ack = ACK[m.variant]
+  const ack = ACK[m.outcomeUnknown ? 'stuck_unknown' : m.variant]
   const booking = m.booking
   const description =
     booking !== undefined && m.variant === 'capture_failed'
       ? t('mf_pp_d', { amt, name: booking.name ?? t('pw_no_name') })
       : m.variant === 'stuck'
-        ? t('ms_d', { table: name, source: view.source })
+        ? t(m.outcomeUnknown ? 'ms_unk_d' : 'ms_d', { table: name, source: view.source })
         : m.variant === 'stopped'
           ? t('mc_d', { table: name })
           : m.variant === 'capture_failed'
