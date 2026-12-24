@@ -72,6 +72,7 @@ import {
 } from '../alert-rules'
 import type { ServiceTx } from '../definition'
 import { recordRetainUntil } from '../log'
+import { captureStopped } from '../pay'
 import { accepted, refused, type ServiceResult } from '../results'
 import {
   clockNow,
@@ -471,6 +472,11 @@ const CANCELLING_FROM = {
   hold_unknown: ['priced', 'awaiting_guest'],
   capture_refused: ['held'],
   /**
+   * Restro will never charge this payment (`payment.stop_capture`, #1290), so its hold is let go
+   * instead of captured. Only with that record: without it the song's money is still to be taken.
+   */
+  paying_unavailable: ['held'],
+  /**
    * The same card already stands behind this request (#747): the hold is read as held at the
    * provider, but it does not count, so it is only *asked* to end here and the release settles it.
    */
@@ -505,6 +511,7 @@ export const SONG_CANCELLING_REASONS = Object.keys(CANCELLING_FROM) as [
  * (#1213): it is decided in the same place, against the form's own clock, and asked for from outside
  * it would cancel a form the guest still has time on. `guest_withdrew` may be asked for, because the
  * command itself makes sure of it: it changes nothing while a guest's row names the payment (#1233).
+ * So may `paying_unavailable`: it changes nothing unless the payment's capture is stopped (#1290).
  * `satisfies` keeps the two lists honest.
  *
  * `songs.release_hold` keeps the full `SONG_MONEY_REASONS` on purpose, and that is not a gap: the
@@ -516,6 +523,7 @@ export const SONG_CANCELLING_ASKS = [
   'hold_unknown',
   'capture_refused',
   'guest_withdrew',
+  'paying_unavailable',
 ] as const satisfies readonly SongCancellingReason[]
 
 /** A hold that may still stand at the provider: it is found and let go. */
@@ -778,7 +786,9 @@ export async function songHoldUnknown(
   if ('refusal' in locked) return refuse(locked.refusal)
   const { payment, request, support } = locked
   const reason: SongCancellingReason = command.reason ?? 'hold_unknown'
-  const wanted = reason === 'guest_withdrew' && support !== null
+  const wanted =
+    (reason === 'guest_withdrew' && support !== null) ||
+    (reason === 'paying_unavailable' && !(await captureStopped(stx, payment.id)))
   if (wanted || !(CANCELLING_FROM[reason] as readonly string[]).includes(payment.state)) {
     return accepted(null, { details: { state: payment.state, changed: false } })
   }

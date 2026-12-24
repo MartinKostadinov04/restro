@@ -438,8 +438,8 @@ export const SONG_COMMANDS = {
     handle: songHoldChecked,
   }),
   // A hold that may still stand at the provider, handed to the release: the hold's own call had no
-  // answer, a capture was refused with the hold still standing (#523), or its guest asked again over
-  // it (#1233). The reasons decided inside `songs.hold_checked` are not askable here
+  // answer, a capture was refused with the hold still standing (#523), its guest asked again over
+  // it (#1233), or Restro will never charge it (#1290). The reasons decided inside `songs.hold_checked` are not askable here
   // (`SONG_CANCELLING_ASKS`). Either way the payment is only marked `cancelling`; the release settles it
   // on a reading.
   'songs.hold_unknown': defineCommand({

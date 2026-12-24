@@ -58,6 +58,7 @@ payment.check | from worker | no permission
 payment.checked | from worker | no permission
 payment.claim_table | from worker | no permission
 payment.closed | from worker | no permission
+payment.end_stopped | from worker | no permission
 payment.entered | from worker | no permission
 payment.erase_receipt_email | from worker | no permission
 payment.expired | from worker | no permission
@@ -75,6 +76,7 @@ payment.refund_sent | from worker | no permission
 payment.release_refused | from worker | no permission
 payment.settle | from worker | no permission
 payment.step | from worker | no permission
+payment.stop_capture | from worker | no permission
 payment.storno_done | from staff | money.follow_up
 payment.storno_undo | from staff | money.follow_up
 payment.stuck | from worker | no permission

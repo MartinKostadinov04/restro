@@ -1521,6 +1521,27 @@ export async function captureAttempted(stx: ServiceTx, id: string): Promise<bool
 }
 
 /**
+ * The step that says Restro will never charge a payment (#1290). `payment.stop_capture`
+ * (`capture-stopped.ts`) alone writes it: it is no name `payment.step` takes
+ * (`PAYMENT_STEP_NAMES`), and no call to the provider stands behind it.
+ */
+export const CAPTURE_STOPPED_STEP = 'stopCapture'
+
+/**
+ * True once Restro recorded that it will never charge the payment (#1290): no capture is tried from
+ * then on, of the payment or of any card of a group payment, whether or not paying works again.
+ * Read under the payment's lock wherever something is decided on it.
+ */
+export async function captureStopped(stx: ServiceTx, id: string): Promise<boolean> {
+  const [step] = await stx.tx
+    .select({ seq: paymentSteps.seq })
+    .from(paymentSteps)
+    .where(and(eq(paymentSteps.paymentId, id), eq(paymentSteps.step, CAPTURE_STOPPED_STEP)))
+    .limit(1)
+  return step !== undefined
+}
+
+/**
  * `payment.step`: one POS or provider write, recorded `attempting` before the call and with its outcome
  * after (append-only, D127 3.9). The answer is a short code, never the provider's response; the
  * form's values never go here. A move back's `attempting` row carries the lines it moves (#153); a
@@ -1577,6 +1598,15 @@ export function paymentStep() {
         .where(and(eq(payments.id, command.paymentId), eq(payments.venueId, stx.venueId)))
         .for('update')
       if (payment === undefined) return refused(null, 'payment_missing')
+      // The attempt and the record that forbids it (`payment.stop_capture`) are written under this
+      // one lock, so exactly one of them comes first (#1290).
+      if (
+        command.step === 'capture' &&
+        command.outcome === 'attempting' &&
+        (await captureStopped(stx, payment.id))
+      ) {
+        return refused(null, 'capture_stopped')
+      }
       // One payment keeps to one account: a hold asked at another would leave the first out of sight.
       if (
         command.providerAccountRef !== null &&

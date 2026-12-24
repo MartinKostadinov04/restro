@@ -24,6 +24,9 @@
 // before a hold is asked for: closed, a prepayment with no hold asked for yet is let go, never held;
 // one whose hold may have been made is looked for at the provider first. This module must not import
 // `./payments.ts` (it imports this one): what it needs from there comes in as a `PrepaymentKit`.
+//
+// While paying is stopped, a confirmed prepayment is not captured: its hold is kept and it is taken
+// once paying works again (D214 number 11, `captureWaits`).
 
 import {
   type Currency,
@@ -46,7 +49,7 @@ import { and, eq } from 'drizzle-orm'
 
 import type { Logger } from '../logger'
 import { refusalFields } from '../payments/refusal-log'
-import { accountToAsk } from './payment-account'
+import { accountToAsk, captureWaits, type StepRecorded } from './payment-account'
 import { type PrepaymentReceiptKit, prepaymentReceiptStep } from './prepayment-receipt'
 
 /** How many steps one prepare run takes at most (a hold, a check's hand-over, a capture). */
@@ -88,7 +91,7 @@ export interface PrepaymentKit {
     idempotencyKey: string,
     /** The account a hold is asked at, for `createHold` only (#1287). */
     providerAccountRef?: string,
-  ): (outcome: StepOutcome, answer?: string | null) => Promise<void>
+  ): (outcome: StepOutcome, answer?: string | null) => Promise<StepRecorded>
   latestStep(
     step: StepName,
   ): Promise<{ readonly outcome: string; readonly answer: string | null } | null>
@@ -407,8 +410,13 @@ async function release(kit: PrepaymentKit, { payment }: Read): Promise<void> {
  */
 const NOT_A_NO: readonly string[] = ['key_reused', 'already_captured']
 
-/** `held`, to be taken: take the amount (never above what the card holds). */
+/**
+ * `held`, to be taken: take the amount (never above what the card holds). While paying is stopped at
+ * the venue nothing is asked and nothing is recorded: the booking keeps its hold, and the recovery's
+ * tick comes back to it (D214 number 11).
+ */
 async function capture(kit: PrepaymentKit, { payment, reservation }: Read): Promise<void> {
+  if (await captureWaits(kit, payment)) return
   const asked = await accountToAsk(kit, payment)
   if (asked.kind !== 'ask') {
     throw kit.retry('there is no account to take a prepayment hold at')
@@ -421,7 +429,10 @@ async function capture(kit: PrepaymentKit, { payment, reservation }: Read): Prom
   const paymentRef = providerRef(payment.providerPaymentRef)
   const idempotencyKey = await kit.providerKey('capture')
   const step = kit.recordStep('capture', idempotencyKey)
-  await step('attempting')
+  // Core never stops a prepayment's capture; were it to, no call may follow.
+  if ((await step('attempting')) === 'stopped') {
+    throw kit.retry('the prepayment is never to be taken')
+  }
   let outcome: Awaited<ReturnType<PaymentProvider['capture']>>
   try {
     outcome = await provider.capture({ accountRef, paymentRef, amountMinor, idempotencyKey })

@@ -72,6 +72,7 @@ import {
 import type { JobQueue } from '../src/jobs/types'
 import { createLogger } from '../src/logger'
 import { SIM_SCENARIO_KEY, serviceConnectorFor } from '../src/service-connectors'
+import { captureStops, duringTheFirstRead } from './capture-stopped'
 import {
   allowSlowSetup,
   createTestDatabase,
@@ -749,6 +750,102 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
       expect(row).toMatchObject({ state: 'capture_failed', captured_minor: null })
       expect(asked.slice(0, 2)).not.toContain('readPayment')
       expect(engine.movedMinor(own())).toBe(moved)
+    })
+  })
+
+  describe('a pay-first order Restro will never charge: its capture stopped (#1290)', () => {
+    const { stop, records } = captureStops({
+      pool: () => pool,
+      venue: () => ({ tenantId, venueId: demo.venueId }),
+      ownerUrl: () => db.ownerUrl,
+    })
+    afterEach(() => engine.clearFaults())
+    const accepted = { status: 'accepted', details: { changed: true } }
+    const captures = async (id: string) =>
+      (await steps(id)).filter((step) => step.startsWith('capture:'))
+    /**
+     * The order was typed on the till already: the hold is let go, the order stands there unpaid,
+     * and staff are told. Never `capture_failed` with the guest's money still held.
+     */
+    async function letGoOnTheTill(id: string) {
+      expect(await stored(id)).toMatchObject({
+        state: 'released',
+        reason: 'no_receipt',
+        captured_minor: null,
+      })
+      expect(await captures(id)).toEqual([])
+      expect(holdOf(id)).toEqual([expect.objectContaining({ status: 'released' })])
+      expect(await sentOrderOf(id)).toMatchObject({ state: 'added' })
+      expect(paymentBills()).toEqual([expect.objectContaining({ state: 'open' })])
+      expect(calls('closeBill')).toBe(0)
+      expect(await alertsOf(id)).toEqual(['payment_stranded:alerts.answer'])
+
+      // Staff clear the payment table on the till: it is free for the next payment.
+      expect((await stored(id))?.payment_table_id).not.toBeNull()
+      for (const bill of sim.host.engine.state.bills.filter((one) => one.state === 'open')) {
+        sim.host.engine.waiter.closeBill(bill.id)
+      }
+      simClock.advance(1_100)
+      await drive(id, 6)
+      expect(await stored(id)).toMatchObject({ state: 'released', payment_table_id: null })
+    }
+
+    it('before anything reached the till: nothing is sent there, and the hold is let go', async () => {
+      const id = await held()
+      expect(await stop(id)).toMatchObject(accepted)
+      await drive(id)
+      expect(await stored(id)).toMatchObject({
+        state: 'released',
+        reason: 'paying_paused',
+        captured_minor: null,
+        payment_table_id: null,
+      })
+      expect(await captures(id)).toEqual([])
+      expect(calls('addRows')).toBe(0)
+      expect(paymentBills()).toEqual([])
+      expect(holdOf(id)).toEqual([expect.objectContaining({ status: 'released' })])
+      expect(await sentOrderOf(id)).toMatchObject({ state: 'not_sent', pos_bill_ref: null })
+      expect(await alertsOf(id)).toEqual([])
+    })
+
+    it('with the order on the till: the hold is let go, not left held in `capture_failed`', async () => {
+      const id = await held()
+      // Entered, and the last check can't read the hold: the order waits on the till.
+      engine.failReads()
+      await drive(id, 1)
+      engine.clearFaults()
+      expect(await stored(id)).toMatchObject({ state: 'entered', captured_minor: null })
+      expect(await stop(id)).toMatchObject(accepted)
+      await drive(id, 8)
+      await letGoOnTheTill(id)
+    })
+
+    it('while a manager is asked whether the order reached the till: let go once they answer', async () => {
+      const id = await held()
+      fault({ on: 'addRows', fault: { kind: 'hang' } })
+      expect(await drive(id)).toMatchObject({ state: 'unconfirmed', reason: 'enter_unknown' })
+      expect(await stop(id)).toMatchObject(accepted)
+      // The question stays theirs: nothing is decided over their head.
+      expect(await drive(id, 3)).toMatchObject({ state: 'unconfirmed', reason: 'enter_unknown' })
+      sim.host.engine.waiter.addRound(await paymentPlace(id), [{ article: ARTICLE, quantity: '2' }])
+      expect(await answer(id, 'on_till')).toMatchObject({ status: 'accepted' })
+      await drive(id, 8)
+      await letGoOnTheTill(id)
+    })
+
+    it('between the last check and the capture: the attempt is refused, and it ends the same', async () => {
+      const id = await held()
+      const { provider: watched, captured } = watchedProvider(
+        duringTheFirstRead(provider, async () => {
+          expect(await steps(id)).toContain('addLines:done')
+          expect(await stop(id)).toMatchObject(accepted)
+        }),
+        {},
+      )
+      await drive(id, 8, watched)
+      expect(await records(id)).toBe(1)
+      expect(captured).toEqual([])
+      await letGoOnTheTill(id)
     })
   })
 

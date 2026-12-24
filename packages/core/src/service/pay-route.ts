@@ -34,6 +34,9 @@
 //   `checked` with what was taken (`captured_minor`). Refused for good, nothing was charged: an
 //   on-bill payment's lines go back (`capture_refused`: the guest told nothing was charged); a
 //   pay-first sent order, already on the till, is `capture_failed` for the owners.
+// - A payment Restro recorded it will never charge (`payment.stop_capture`, #1290) is never
+//   captured: every capture's attempt reads the record under the payment's lock, and the payment
+//   ends by letting its hold go (`payment.end_stopped`, `capture-stopped.ts`).
 // - Once the money is taken it is never released, undone or refunded on its own: only a manager's
 //   refund (D148) gives it back. The close is sent once and read back; proven, the payment is
 //   `closed`, then `captured`. Unknown or refused, it is `unconfirmed` and a manager is asked
@@ -591,7 +594,8 @@ export function paymentTableFreed() {
  * close (D202: the card was refused, the bill did not change, and the guest is told so). A group
  * payment short of one card that ran out of time or was cancelled (D202, #1068): `expired` or
  * `cancelled` where nothing was captured, `share_refunded` once every captured card's refund is
- * sent (`group-payment.ts`).
+ * sent (`group-payment.ts`). `paying_paused`: Restro will never charge the payment
+ * (`payment.end_stopped`, #1290).
  */
 export const UNDONE_REASONS: readonly string[] = [
   'check_failed',
@@ -599,6 +603,7 @@ export const UNDONE_REASONS: readonly string[] = [
   'expired',
   'cancelled',
   'share_refunded',
+  'paying_paused',
 ]
 
 /**

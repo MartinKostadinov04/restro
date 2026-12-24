@@ -47,6 +47,11 @@
 //   `capture_failed` and the owners are told. A refusal says so only of its own call: where an
 //   earlier attempt may have taken the money (`captureUnanswered`), the payment is read back first,
 //   and a read that tells nothing records no refusal and is tried again (#1290).
+//   A payment Restro recorded it will never charge (`payment.stop_capture`, #1290) is never captured
+//   again: the run reads the record before each step, `payment.step` refuses an attempt the record
+//   beat, and the payment ends by letting its hold go (`payment.end_stopped`). A bill closed before
+//   its capture has no such record: while paying is stopped (`captureWaits`) nothing is asked, and it
+//   is captured once paying works again.
 // - Pay-first (#113): a `pay_first` payment's lines are not on the POS. It is priced from what the
 //   guest saw at Send, and once queued its sent order is entered on the free payment table
 //   (`addLines`, a note naming the guest's table where notes reach the ticket). An entry whose
@@ -111,6 +116,7 @@ import {
   applyService,
   BUDGET_WAIT_MS,
   billIsSentOrder,
+  CAPTURE_STOPPED_STEP,
   HOLD_READ_TRIES,
   isFinalPaymentState,
   LEASE_MARGIN_MS,
@@ -178,7 +184,14 @@ import { type Bounded, bounded } from './connection'
 import { connectionPaused, type InstanceBudgets, PosTurn, SHARED_BUDGETS } from './floor'
 import { queueOwedJobs } from './guest-email'
 import { toOrderLine } from './order-send'
-import { type AccountToAsk, accountToAsk } from './payment-account'
+import {
+  type AccountToAsk,
+  accountToAsk,
+  type CaptureWaitKit,
+  captureWaits,
+  payingStopped,
+  type StepRecorded,
+} from './payment-account'
 import { type PaymentBreakers, SHARED_PAYMENT_BREAKERS, watchedProvider } from './payment-breaker'
 import type { PrepaymentReceiptKit } from './prepayment-receipt'
 import { checkPrepayment, type PrepaymentKit, preparePrepayment } from './prepayments'
@@ -643,6 +656,82 @@ async function apply(
   return { state: typeof state === 'string' ? state : null, code: null, details: result.details }
 }
 
+/** True once Restro will never charge the payment (core's `payment.stop_capture`, #1290). */
+async function captureIsStopped(env: PaymentEnvironment, target: PaymentJob): Promise<boolean> {
+  const rows = await withTenant(env.pool, target.tenantId, (tx) =>
+    tx
+      .select({ seq: paymentSteps.seq })
+      .from(paymentSteps)
+      .where(
+        and(
+          eq(paymentSteps.paymentId, target.paymentId),
+          eq(paymentSteps.step, CAPTURE_STOPPED_STEP),
+        ),
+      )
+      .limit(1),
+  )
+  return rows.length > 0
+}
+
+/** The states a table's payment that will never be charged is let go from, before its close. */
+const STOPPABLE_STATES: readonly string[] = [
+  'awaiting_guest',
+  'held',
+  'queued',
+  'isolated',
+  'entered',
+  'checked',
+]
+
+/**
+ * Ends a table's payment that will never be charged (core's `payment.end_stopped`), or takes it one
+ * step on where its items have to go back first. A group payment with a card charged ends here, so
+ * its other cards are let go at once. False where nothing was written: the payment goes on as it did.
+ */
+async function endStopped(
+  env: PaymentEnvironment,
+  target: PaymentJob,
+  payment: PaymentRow,
+  deps: PaymentJobDeps,
+): Promise<boolean> {
+  const ended = await apply(env, target, {
+    type: 'payment.end_stopped',
+    paymentId: target.paymentId,
+  })
+  if (ended.code !== null || ended.details.changed !== true) return false
+  if (ended.state === 'unconfirmed') await releaseAfterEnd(env, target, payment, deps)
+  return true
+}
+
+/** A capture that was not recorded because the payment is never to be charged: it is let go. */
+async function letGoStopped(
+  env: PaymentEnvironment,
+  target: PaymentJob,
+  payment: PaymentRow,
+  deps: PaymentJobDeps,
+): Promise<StepDone> {
+  if (await endStopped(env, target, payment, deps)) return 'next'
+  throw new PaymentStepRetry('a payment that is never to be charged was not let go')
+}
+
+/** How soon a card let go is tried again there: as often as the recovery looks at a payment. */
+const LET_GO_AGAIN_SECONDS = 60
+
+/**
+ * The cards let go of a group payment that waits for a manager: released now, and again later while
+ * one is left, since the recovery has no step for such a payment.
+ */
+async function releaseAfterEnd(
+  env: PaymentEnvironment,
+  target: PaymentJob,
+  payment: PaymentRow,
+  deps: PaymentJobDeps,
+): Promise<void> {
+  if (await releaseLetGo(env, target, payment, deps)) {
+    await queuePrepare(env, target, LET_GO_AGAIN_SECONDS)
+  }
+}
+
 /** Records one provider step (D127 3.9): `attempting` before the call, the outcome after. */
 function recordStep(
   env: PaymentEnvironment,
@@ -657,7 +746,7 @@ function recordStep(
   return async (
     outcome: 'attempting' | 'done' | 'refused' | 'unknown',
     answer: string | null = null,
-  ) => {
+  ): Promise<StepRecorded> => {
     const recorded = await apply(env, target, {
       type: 'payment.step',
       paymentId: target.paymentId,
@@ -668,8 +757,11 @@ function recordStep(
       lines: outcome === 'attempting' ? lines : null,
       providerAccountRef: outcome === 'attempting' ? providerAccountRef : null,
     })
+    // A capture that must never be made: the call is not made (core's `payment.step`, #1290).
+    if (recorded.code === 'capture_stopped') return 'stopped'
     if (recorded.code !== null) throw new PaymentStepRetry(`the ${step} step was not recorded`)
     await env.onStep?.({ step, outcome })
+    return 'recorded'
   }
 }
 
@@ -924,7 +1016,7 @@ async function hold(
     return
   }
   // Lost access, or the provider's breaker (#112): paying pauses at the venue, ordering goes on.
-  if (account.state === 'lost_access' || account.payingPausedAt !== null) {
+  if (payingStopped(account)) {
     await settle('paying_paused')
     return
   }
@@ -2637,6 +2729,16 @@ async function sendReceipt(
   }
 }
 
+/** A bill closed on the POS before its money was taken (D127's earlier order): it has to be. */
+const closedBefore = (payment: Pick<PaymentRow, 'state'>) =>
+  payment.state === 'closed' || payment.state === 'unconfirmed'
+
+/** What `captureWaits` asks, bound to the job's payment. */
+const waitKit = (env: PaymentEnvironment, target: PaymentJob): CaptureWaitKit => ({
+  account: () => accountOf(env, target),
+  accountGone: (payment) => accountGone(env, target, payment),
+})
+
 /**
  * `checked` (D202: after the last check, before the close), or, for a bill closed under D127's
  * earlier order, `closed` or `unconfirmed` with "Receipt printed": capture the amount with the
@@ -2646,17 +2748,21 @@ async function sendReceipt(
  * payment with nothing charged and no receipt (`payment.captured`). Refused after an attempt that may
  * have taken the money (`captureUnanswered`), it is read back first: captured is done; still held or
  * gone, the refusal stands; a read that tells nothing records nothing in core, and it runs again.
+ * A payment that is never to be charged is let go instead (`letGoStopped`). With the bill closed
+ * already its money has to be taken: while paying is stopped it waits (`captureWaits`). At an account
+ * Restro was removed from it does not: the provider refuses, and the owners are alerted.
  */
 const captureStep: RouteStep = async (env, target, payment, deps) => {
   if (payment.sharedMinor !== null) return captureShare(env, target, payment, deps)
   if (payment.providerPaymentRef === null || payment.amountMinor === null) {
     throw new PaymentStepRetry('the payment has no hold to capture')
   }
+  if (closedBefore(payment) && (await captureWaits(waitKit(env, target), payment))) return 'wait'
   const { provider, accountRef } = await holdAccount(env, target, payment, deps)
   const paymentRef = providerRef(payment.providerPaymentRef)
   const idempotencyKey = await providerKey(env, target, 'capture')
   const step = recordStep(env, target, 'capture', idempotencyKey)
-  await step('attempting')
+  if ((await step('attempting')) === 'stopped') return letGoStopped(env, target, payment, deps)
   let outcome: Awaited<ReturnType<PaymentProvider['capture']>>
   try {
     outcome = await provider.capture({
@@ -3189,7 +3295,7 @@ function recordHoldStep(
   return async (
     outcome: 'attempting' | 'done' | 'refused' | 'unknown',
     answer: string | null = null,
-  ): Promise<'recorded' | 'not_requested'> => {
+  ): Promise<StepRecorded | 'not_requested'> => {
     const recorded = await apply(env, target, {
       type: 'payment.step',
       paymentId: target.paymentId,
@@ -3203,6 +3309,7 @@ function recordHoldStep(
     })
     // A hold let go before its call: the call is never made (core's `payment.step`).
     if (recorded.code === 'hold_not_requested') return 'not_requested'
+    if (recorded.code === 'capture_stopped') return 'stopped'
     if (recorded.code !== null) throw new PaymentStepRetry(`the ${step} step was not recorded`)
     await env.onStep?.({ step, outcome })
     return 'recorded'
@@ -3734,7 +3841,12 @@ async function heldOfShare(
  *   lets that hold go, the captured cards stay captured, and the payment waits `share_short` for
  *   that guest's new card: no other hold is captured meanwhile. Every card taken, the close follows.
  * - `closed` (or "Receipt printed") under D127's order (in flight when D202 shipped): refused for
- *   good, the hold is `capture_failed` and the owners are alerted with its amount (D127 3.14).
+ *   good, the hold is `capture_failed` and the owners are alerted with its amount (D127 3.14). While
+ *   paying is stopped at a card's account, that card waits (`captureWaits`), unless Restro was removed
+ *   from it. The other cards go on, and one of them that is to be tried again still is.
+ *
+ * Once the payment is never to be charged, no further card is: the attempt of each is refused in
+ * core, and the payment is let go (`letGoStopped`).
  */
 async function captureShare(
   env: PaymentEnvironment,
@@ -3791,15 +3903,22 @@ async function captureShare(
   // A hold let go before the cover is released first: the share never reads as done while a
   // guest's card is still held for nothing (core's `finishCaptures` waits for it too).
   let again = await releaseLetGo(env, target, payment, deps)
+  let waits = false
   for (const hold of await holdsOf(env, target)) {
     if (hold.state !== 'held' || taken.has(hold.id)) continue
     if (hold.providerPaymentRef === null)
       throw new PaymentStepRetry('a held hold has no provider payment')
+    const kept = hold.providerAccountRef ?? payment.providerAccountRef
+    const at = { providerKind: payment.providerKind, providerAccountRef: kept }
+    if (closedBefore(payment) && (await captureWaits(waitKit(env, target), at))) {
+      waits = true
+      continue
+    }
     const { provider, accountRef } = await holdAccount(env, target, payment, deps, hold)
     const paymentRef = providerRef(hold.providerPaymentRef)
     const idempotencyKey = await holdKey(env, target, hold.id, 'capture')
     const step = recordHoldStep(env, target, hold.id, 'capture', idempotencyKey)
-    await step('attempting')
+    if ((await step('attempting')) === 'stopped') return letGoStopped(env, target, payment, deps)
     let outcome: Awaited<ReturnType<PaymentProvider['capture']>>
     try {
       outcome = await provider.capture({
@@ -3860,7 +3979,9 @@ async function captureShare(
     }
     again = true
   }
+  // Before the wait: a card that waits never hides another one's retry.
   if (again) throw new PaymentStepRetry("a hold's capture is to be tried again")
+  if (waits) return 'wait'
   return 'next'
 }
 
@@ -4073,7 +4194,8 @@ export async function preparePayment(
     first.state !== 'requested' &&
     !(await accountGone(env, target, first))
   ) {
-    await releaseLetGo(env, target, first, deps)
+    if (first.state === 'unconfirmed') await releaseAfterEnd(env, target, first, deps)
+    else await releaseLetGo(env, target, first, deps)
   }
   for (let steps = 0; steps < PREPARE_STEPS; steps += 1) {
     // Past the run's deadline: the next run goes on from here.
@@ -4090,6 +4212,14 @@ export async function preparePayment(
     last = where
     // Before any step: nothing can be asked at an account Restro was removed from (D213).
     if (await endAtRemovedAccount(env, target, payment)) continue
+    // Nor is anything checked, gathered or captured for a payment never to be charged (#1290).
+    if (
+      STOPPABLE_STATES.includes(payment.state) &&
+      (await captureIsStopped(env, target)) &&
+      (await endStopped(env, target, payment, deps))
+    ) {
+      continue
+    }
     const step = routeStep(payment)
     if (step === null) return { kind: 'at', state: payment.state }
     const posTurn = new PosTurn(deps.budgets ?? SHARED_BUDGETS)

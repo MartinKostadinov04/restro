@@ -24,6 +24,12 @@
 // (`share_ended` refund rows, one per card, each its own key), and only once each refund is sent
 // do the lines go back (`share_refunded`).
 //
+// A group payment Restro will never charge again (`payment.stop_capture`, #1290) asks nobody for a
+// new card. With no card charged, every hold is let go and the lines go back. With one charged, that
+// money stays taken and is never given back by itself: the payment is `unconfirmed` with what was
+// taken, "Paid by card, not closed on the till" for a manager, and the other holds are let go
+// (D214 number 3; `payment.end_stopped`, `capture-stopped.ts`).
+//
 // - Every command locks the payment's tables, then the payment (`lockShare`, the paying route's
 //   lock order). The holds are only ever written under the payment's row lock, so the payment's
 //   lock is theirs too: two phones covering at once, a cover against the expiry, a withdrawal or a
@@ -357,7 +363,7 @@ export async function logHold(
  * Lets one hold go: a hold no provider step touched is released at once; any other is `releasing`
  * for the worker, which releases its provider payment and settles it (`share.hold_settle`).
  */
-async function letGo(
+export async function letGo(
   stx: ServiceTx,
   payment: PaymentRow,
   hold: HoldRow,
@@ -482,11 +488,13 @@ export async function anyCardTaken(stx: ServiceTx, id: string): Promise<boolean>
  * it got back (`share_ended`, its own id its idempotency key, the worker's job, D148), once per card
  * (a partial unique index). The payment is `isolated`, its reason `share_refunded` where any card
  * was charged, else the cause, and the worker puts the lines back once each refund is sent.
+ * `paying_paused` is for a payment Restro will never charge (#1290), and only with no card charged:
+ * one with a card charged ends another way (`payment.end_stopped`).
  */
 export async function endShareBeforeClose(
   stx: ServiceTx,
   locked: Locked,
-  cause: 'expired' | 'cancelled' | 'check_failed',
+  cause: 'expired' | 'cancelled' | 'check_failed' | 'paying_paused',
   details: Readonly<Record<string, string>> = {},
 ): Promise<'share_refunded' | typeof cause> {
   const { payment } = locked
