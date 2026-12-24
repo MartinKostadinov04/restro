@@ -1,7 +1,8 @@
 import { defineConfig } from 'tsup'
 
 export default defineConfig({
-  entry: ['src/index.ts'],
+  // The worker, and the command that hands out the newest dump (docs/runbooks/db-restore.md).
+  entry: ['src/index.ts', 'src/latest-backup.ts'],
   format: ['esm'],
   platform: 'node',
   target: 'node24',
