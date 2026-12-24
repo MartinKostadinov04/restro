@@ -54,21 +54,6 @@ const EMAILS = {
   tablet: 'tonight-tablet@demo-club.test',
 } as const
 const SEED = ['restro', 'system', 'e2e-seed'] as const
-const STAFF_PERMISSIONS = [
-  'tables.open_close',
-  'tables.resume',
-  'ordering.pause',
-  'alerts.answer',
-  'night.view',
-]
-const MANAGER_PERMISSIONS = [
-  ...STAFF_PERMISSIONS,
-  'ordering.lift',
-  'sold_out',
-  'log.view',
-  'night.view_full',
-  'money.follow_up',
-]
 
 async function ensureUser(
   auth: ReturnType<typeof createAuth>,
@@ -221,10 +206,7 @@ async function seed(): Promise<void> {
     // Roles and people.
     const rows = roleRows(owner, tenantId, 'e2e-seed')
     const roles: Record<'staff' | 'manager', string> = { staff: '', manager: '' }
-    for (const [kind, permissions] of [
-      ['staff', STAFF_PERMISSIONS],
-      ['manager', MANAGER_PERMISSIONS],
-    ] as const) {
+    for (const kind of ['staff', 'manager'] as const) {
       const [existing] = (
         await owner.query<{ id: string }>(
           'select id from restro.roles where venue_id = $1 and kind = $2 and archived_at is null',
@@ -236,7 +218,6 @@ async function seed(): Promise<void> {
         (await rows.venueRole({
           venueId,
           name: kind === 'staff' ? 'Staff' : 'Manager',
-          permissions,
           kind,
         }))
     }

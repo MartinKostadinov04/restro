@@ -20,14 +20,21 @@ export interface OwnerConnection {
 
 export type EverywhereRole = 'owner' | 'admin'
 
-export interface VenueRoleRow {
+export type VenueRoleRow = {
   readonly venueId: string
   readonly name: string
-  /** Today's permissions, as the settings page names them. */
-  readonly permissions: readonly string[]
   readonly id?: string
-  readonly kind?: Extract<ShippedRole, 'venue_owner' | 'manager' | 'staff'>
-}
+} & (
+  | {
+      /** Today's permissions, as the settings page names them. */
+      readonly permissions: readonly string[]
+      readonly kind?: VenueRoleKind
+    }
+  /** A default role nobody has edited: what Restro ships it with. */
+  | { readonly permissions?: undefined; readonly kind: VenueRoleKind }
+)
+
+type VenueRoleKind = Extract<ShippedRole, 'venue_owner' | 'manager' | 'staff'>
 
 export function roleRows(owner: OwnerConnection, tenantId: string, job = 'test-seed') {
   const seed = ['restro', 'system', job]
@@ -108,7 +115,9 @@ export function roleRows(owner: OwnerConnection, tenantId: string, job = 'test-s
         tenantId,
         role.venueId,
         role.name,
-        heldBy(role.permissions),
+        role.permissions === undefined
+          ? [...shippedRole(role.kind).permissions]
+          : heldBy(role.permissions),
         role.kind ?? null,
         PERMISSION_LIST_VERSION,
         ...seed,
