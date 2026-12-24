@@ -1,13 +1,13 @@
 // How the worker connects to Postgres. Two pools share one DATABASE_URL (the app role
-// `restro_app`): the @restro/db pool for our own tables, and pg-boss's pool for the queue. On
-// Supabase's session pooler every client connection counts against a small per-project limit
-// (docs/runbooks/supabase-setup.md, section 4), so the two together, with the one connection pg-boss
-// keeps to listen for new jobs, stay at five connections.
+// `restro_app`): the @restro/db pool for our own tables, and pg-boss's pool for the queue. The
+// two together, with the one connection pg-boss keeps to listen for new jobs, stay at five
+// connections: staging's own Postgres (D216) would allow more, but a hosted database behind a
+// session pooler, production's plan (D43), has a small limit per project.
 //
 // Session timeouts are not set here. `pnpm db:roles` gives the role `restro_app` a 30 s
 // `statement_timeout` and a 60 s `idle_in_transaction_session_timeout` (ALTER ROLE ... SET), so
 // every connection of both pools, and of the web app, starts with them. They are not repeated as
-// startup parameters in the URL: Supabase's session pooler ignores those, and where a server
+// startup parameters in the URL: a session pooler such as Supabase's ignores those, and where a server
 // honours them they would override the role's values, leaving two places that must agree.
 
 /** Connections in the @restro/db pool (heartbeat and, later, job work on our tables). */

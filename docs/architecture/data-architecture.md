@@ -1170,7 +1170,7 @@ The menu is what every venue has (the Studio, Tables & QR, Publish). Ordering, r
 
 Build the internal model and one face first, with no Barsy at all. Barsy then becomes one more source feeding a model that already works.
 
-Stack (decided 2026-10-08): TypeScript end to end: a Next.js web app and a pg-boss worker, Postgres on Supabase (EU) for data and jobs, Cloudflare R2 for files; staging runs on Coolify on Martin's own server and production's host is open (D172). AI coding agents write the code; Martin manages and makes the decisions. The build order was decided at kickoff (2026-10-08, D39): a staged proof of concept on one venue; the list below is the original engine order, kept as history (steps 3 and 4 were dropped with webhooks, D41, and the QR-only channel, D38).
+Stack (decided 2026-10-08): TypeScript end to end: a Next.js web app and a pg-boss worker, Postgres for data and jobs (staging's own on its server, D216; production's on Supabase, EU, D43), Cloudflare R2 for files; staging runs on Coolify on Martin's own server and production's host is open (D172). AI coding agents write the code; Martin manages and makes the decisions. The build order was decided at kickoff (2026-10-08, D39): a staged proof of concept on one venue; the list below is the original engine order, kept as history (steps 3 and 4 were dropped with webhooks, D41, and the QR-only channel, D38).
 
 The full stack design, costs, environments and how CI enforces the nine rules are in `stack.md`.
 

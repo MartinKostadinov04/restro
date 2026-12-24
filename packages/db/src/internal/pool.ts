@@ -46,7 +46,7 @@ export class UnsafeDatabaseRoleError extends Error {
 
 /** Options for {@link createPool}. */
 export interface PoolOptions {
-  /** Most connections the pool opens. Keep the sum of all pools under the pooler's limit. */
+  /** Most connections the pool opens. Keep the sum of all pools under the database's limit. */
   readonly max?: number
   /** Shown in pg_stat_activity, e.g. 'restro-web' or 'restro-worker'. */
   readonly applicationName?: string
@@ -156,8 +156,8 @@ export interface SessionLock {
  * Postgres drops the lock.
  *
  * Session locks live on a connection, so the connection must stay the same one for as long as the
- * lock is wanted: this works through a direct connection or a session-mode pooler (Supabase port
- * 5432), not a transaction-mode pooler. Takes no tenant and reads no table; for coordination
+ * lock is wanted: this works through a direct connection (staging's, D216) or a session-mode
+ * pooler, not a transaction-mode pooler. Takes no tenant and reads no table; for coordination
  * between workers only. `onError` hears of a connection that drops while the lock is held (the
  * lock is then gone with it).
  */

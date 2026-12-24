@@ -1,5 +1,5 @@
 // The demo seed's one run, shared by `pnpm db:seed:demo` (this machine) and
-// `pnpm db:seed:demo:staging` (the "Staging demo club" workflow, #700): the accounts, the
+// staging's `restro-demo-club` (docker/demo-club.sh, #700, D216): the accounts, the
 // organisation, its members, the club, its staff and, when the plan asks, the night. Each entry
 // point checks where it is first (its own guard) and prints its own summary; what differs between
 // the two is the plan (`demo-seed-plan.ts`), never this code.

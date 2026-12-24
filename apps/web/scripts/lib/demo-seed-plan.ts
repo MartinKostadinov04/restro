@@ -1,17 +1,17 @@
 // What the demo seed does where it runs: on a developer's machine (`pnpm db:seed:demo`, unchanged)
-// or on staging (`pnpm db:seed:demo:staging`, the "Staging demo club" workflow, #700). Both write
-// the same club through the same code (`seed-demo-run.ts`); only these choices differ, and each one
-// is here, with its reason, so the two runs cannot drift apart unnoticed. Pure: no I/O.
+// or on staging (`restro-demo-club` on its server, #700). Both write the same club through the
+// same code (`seed-demo-run.ts`); only these choices differ, and each one is here, with its reason,
+// so the two runs cannot drift apart unnoticed. Pure: no I/O.
 //
 // What staging does differently, and why:
 // - the simulated POS instance points at the `sim-pos` service by its name, not at localhost;
 // - no simulated payment account: staging's worker pays through the real provider in test mode,
 //   which only the owner can connect (its hosted onboarding), so the seed fakes none;
-// - the published files are the worker's to write: they live on the volume web, worker and the
-//   simulator share, which a GitHub runner cannot reach, so the seed queues the publish job;
+// - the published files are the worker's to write, as after every publish on staging, so the seed
+//   queues the publish job;
 // - the club is set up whole, as a real one would be: access to every module, each switched on by
 //   name, the booking page open, and song requests switched on with no price set;
-// - the night is only seeded when the run asks for it (`seed_night`), and the POS's bills are
+// - the night is only seeded when the run asks for it (`SEED_NIGHT`), and the POS's bills are
 //   never written as readings: the worker reads them from the simulator itself.
 //
 // The output rules for the public log are here too (`stagingSummary`): counts and made-up sign-in
@@ -78,7 +78,7 @@ export function stagingDemoSeedPlan(options: { readonly seedNight: boolean }): D
   }
 }
 
-/** The workflow's `seed_night` input, as it passes it on: `true` or `false`, nothing else. */
+/** Whether to set up the night, as `restro-demo-club` passes it on: `true` or `false`, nothing else. */
 export function readSeedNight(env: Record<string, string | undefined>, script: string): boolean {
   const value = env.SEED_NIGHT
   if (value === 'true') return true

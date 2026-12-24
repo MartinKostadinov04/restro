@@ -1,21 +1,24 @@
-# Runbook: the staging deploy — the GitHub secrets, the migration, Railway
+# Runbook: the staging deploy — the branch, Turnstile, Stripe, Railway
 
 Martin's steps, click by click, for the staging environment that sandbox checks 4 and 5 need
 (`docs/deliverables/2026-11-09-staging-chain-for-stripe-checks.md` has the order and the reasons;
-`#117`, T25). The database itself is `docs/runbooks/supabase-setup.md`; this file starts where that
-one left off, at its section 6.
+`#117`, T25).
 
 > **Staging moved to Coolify on 2026-11-25 (D172).** Railway is not used for staging: §5 is
 > replaced by `docs/runbooks/staging-coolify.md`, and so are the private address in §6 and the
-> domain in §8. §1–§4, the variable list in §6 and §7 still hold, with
+> domain in §8. §1, §4, the variable list in §6 and §7 still hold, with
 > the staging address (`staging-coolify.md` §2) wherever this file says the Railway address.
+>
+> **Staging's database is its own Postgres, on the same server (D216).** GitHub no longer holds any
+> password of staging's database and no longer updates it: §2 and §3 are gone, and each deploy
+> updates the database itself (`staging-coolify.md` §7).
 
 ## 0. Ground rules
 
 - **No secret in chat, in the repo, or in a log.** Passwords and keys go from their source straight
   into a GitHub environment secret or a Railway variable, or into a git-ignored file on this PC.
   Tell the lead "it's set", never the value.
-- **The deploy is yours.** Agents never deploy and never run a migration against staging from this
+- **The deploy is yours.** Agents never deploy and never reach staging's database from this
   PC; both are forbidden in `CLAUDE.md`. Every step below that changes staging is a click of yours.
 - **Staging is test mode throughout.** Stripe keys start `pk_test_` / `rk_test_` / `sk_test_`, and
   the app refuses a live key outside production. If a value you are about to paste does not start
@@ -28,14 +31,9 @@ one left off, at its section 6.
 | | Why |
 | --- | --- |
 | The paying code on `staging` | staging deploys from the `staging` branch (D179); the ordering and paying work reached it with #554 |
-| PR #199 merged | it is the migration runner, and it only runs from the `staging` branch |
 
-Section 5 (Railway) does not wait for any of those and can be done first.
-
-**The `staging` branch.** Everything that reaches staging — this migration runner and Coolify —
-comes from the branch called `staging`, never from `main` directly. The repository's `staging`
-environment allows no other branch, so a run started from anywhere else is refused before it can
-touch the database, and the approval bar below is a second lock, not the only one.
+**The `staging` branch.** Everything that reaches staging comes from the branch called `staging`,
+never from `main` directly.
 
 `staging` is where every reviewed change lands first (D179, Martin 11-28). A ticket's pull
 request goes into `staging` once it is reviewed and its CI is green, and the lead merges it.
@@ -43,50 +41,15 @@ request goes into `staging` once it is reviewed and its CI is green, and the lea
 into `main`, after your walk on staging. Nothing is committed to `main` any other way, so `main`
 never holds a change that `staging` lacks.
 
-Merging into `staging` deploys nothing. Both things that read the branch still wait for you: the
-migration runner below needs your approval, and Coolify is wired to the public repository with no
-webhook, so it builds only when you press deploy (`staging-coolify.md` §4.1). If you want staging
+Merging into `staging` deploys nothing. Coolify is wired to the public repository with no
+webhook, so it builds, and updates the database, only when you press deploy (`staging-coolify.md` §4.1). If you want staging
 held on an older commit, don't press deploy: what runs is what you last deployed.
 
-## 2. The five GitHub environment secrets (about 20 minutes)
+## 2 and 3. Gone: the GitHub secrets and the migration run
 
-GitHub → the repository → **Settings** → **Environments**. If there is no `staging` environment,
-**New environment** → name it exactly `staging`.
-
-In that environment, first set **Deployment protection rules** → tick **Required reviewers** → add
-yourself. That is what makes every migration run wait for your approval. Then **Add environment
-secret**, five times (a sixth, `STAGING_DATABASE_BACKUP_PASSWORD`, switches on the backup role, #339):
-
-| Secret | Where the value comes from |
-| --- | --- |
-| `SUPABASE_CA_CERT` | the **text inside** `prod-ca-2021.crt`, downloaded in the Supabase runbook §3. Open it in Notepad and paste the whole thing, `-----BEGIN CERTIFICATE-----` line included. Not a secret, but the run fails without it |
-| `STAGING_DATABASE_URL` | the session-pooler connection string for the **app** role (Supabase runbook §4) |
-| `STAGING_DATABASE_URL_OWNER` | the same string for the **owner** role. Only the migration itself uses it |
-| `STAGING_DATABASE_APP_PASSWORD` | a fresh 32-character password you generate (Supabase runbook §5) and keep in your password manager as "Restro staging app role" |
-| `STAGING_DATABASE_PURGE_PASSWORD` | a second one, the same way, for the purge role (D83). Save it as "Restro staging purge role" |
-| `STAGING_DATABASE_BACKUP_PASSWORD` | optional, a third one the same way, for the backup role (D143). While it is unset, the migrate run creates no `restro_backup`. Save it as "Restro staging backup role" |
-
-Both connection strings must end with `sslrootcert=/home/runner/work/_temp/supabase-ca.crt` — the
-runbook's §6 explains why; the certificate is written to that path on the runner.
-
-A sixth, `STAGING_DATABASE_URL_PURGE`, is the worker's and belongs in Railway (§6), not here.
-
-## 3. Run the migration
-
-1. GitHub → **Actions** → in the left list, **DB migrate (staging)** → **Run workflow**.
-2. Branch: **`staging`**. Leave `rotate_app_password` and `rotate_purge_password` **unticked** — they are
-   only for after you have changed a password in §2.
-3. **Run workflow**, then wait for the yellow "waiting for approval" bar and **Review deployments**
-   → tick `staging` → **Approve and deploy**.
-4. It applies the migrations, then creates the roles, then checks the app role can log in. The first
-   run applies every migration at once (0001 through 0045 at today's `main`), so give it a few
-   minutes.
-
-Tell the lead the run number. Nothing else — no passwords, ever.
-
-**If it fails:** send the lead the run number and the name of the step that went red. Do not re-run
-it until the lead has read the log; a half-applied migration is worth looking at before it is
-touched again.
+Until D216 the database updates ran from GitHub, with staging's database passwords as secrets there.
+Nothing reads those secrets any more. They are deleted at the end of the move
+(`staging-database-move.md`), not before: they belong to the old database, which is the way back.
 
 ## 4. Cloudflare Turnstile (about 5 minutes)
 
@@ -156,7 +119,7 @@ What goes where, so you can check the lead's work:
 
 | Variable | Value |
 | --- | --- |
-| `DATABASE_URL` | the app role's pooler string — never the owner's |
+| `DATABASE_URL` | the app role's string, never the owner's. On Coolify the Compose file builds it from `DATABASE_APP_PASSWORD` (`staging-coolify.md` §5) |
 | `BETTER_AUTH_URL` | the `https://…up.railway.app` address |
 | `BETTER_AUTH_SECRET`, `GUEST_PASS_KEY`, `STAFF_PIN_PEPPER`, `REVEAL_SERVICE_TOKEN` | fresh random values, generated locally |
 | `SEAL_PUBLIC_KEY` | the public half of a new pair (`pnpm keys:seal`) |
@@ -175,7 +138,7 @@ What goes where, so you can check the lead's work:
 | Variable | Value |
 | --- | --- |
 | `DATABASE_URL` | the same app-role string |
-| `DATABASE_URL_PURGE` | the purge role's string, built from the password in §2 |
+| `DATABASE_URL_PURGE` | the purge role's string; on Coolify built from `DATABASE_PURGE_PASSWORD` |
 | `SEAL_PUBLIC_KEY`, `SEAL_PRIVATE_KEY` | both halves of the pair — the private half goes **only** here |
 | `REVEAL_SERVICE_TOKEN` | the same value as the web service's |
 | `WORKER_HEALTH_PORT` | `8081` |
