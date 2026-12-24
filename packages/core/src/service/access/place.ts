@@ -2,8 +2,8 @@
 // organisation, and what their roles at one venue open there. The web app's frame, its page guard
 // and the checks that still ask by role answer from these, with no question of their own.
 
-import { PERMISSION_KEYS, PERMISSION_LIST } from '../../access'
-import type { ActorFacts } from './facts'
+import { PERMISSION_KEYS, PERMISSION_LIST, type PermissionKey } from '../../access'
+import type { ActorFacts, HeldRole } from './facts'
 
 /** The kind of role held for the whole organisation, `member` for somebody who has none. */
 export type OrganizationRole = 'owner' | 'admin' | 'member'
@@ -36,13 +36,23 @@ const seenBeyond = (rule: 'beyond_staff' | 'not_only_dj'): ReadonlySet<string> =
 const OF_THE_OFFICE = seenBeyond('beyond_staff')
 const OF_TONIGHT = seenBeyond('not_only_dj')
 
+/** The roles the person's own sign-in has at a venue; none on a shared tablet, which is no person's. */
+function rolesAt(facts: ActorFacts, venueId: string): readonly HeldRole[] {
+  if (!facts.member || facts.ended || facts.tablet !== null) return []
+  return facts.roles.filter((role) => role.venueId === null || role.venueId === venueId)
+}
+
+/** Whether one of the person's own roles at a live venue of the organisation holds `key`. */
+export function holdsAtVenue(facts: ActorFacts, venueId: string, key: PermissionKey): boolean {
+  return rolesAt(facts, venueId).some((role) => role.kind === 'owner' || role.keys.includes(key))
+}
+
 /**
  * What the person's own sign-in opens at a live venue of the organisation. A shared tablet is not a
  * person's sign-in, so it has no role by this: its venue and its own role say what it opens.
  */
 export function venueRoleIn(facts: ActorFacts, venueId: string): VenueRole {
-  if (!facts.member || facts.ended || facts.tablet !== null) return NO_ROLE
-  const there = facts.roles.filter((role) => role.venueId === null || role.venueId === venueId)
+  const there = rolesAt(facts, venueId)
   if (there.some(({ kind }) => kind === 'owner')) return EVERYTHING
   const keys = there.flatMap((role) => (role.kind === 'owner' ? [] : role.keys))
   if (keys.length === 0) return NO_ROLE

@@ -7,11 +7,11 @@
 // Restro's team (D211). Anyone else opens what their roles at the venue hold (`venueRoleIn`), and
 // nothing without one. A write is checked again by its own command.
 import { readModules, type VenueScreen } from '@restro/core'
-import { type ActorFacts, readSongAccess, venueRoleIn } from '@restro/core/service'
+import { type ActorFacts, holdsAtVenue, readSongAccess, venueRoleIn } from '@restro/core/service'
 
 import { getPool } from './db'
 import { reservationsOffered } from './reservations/load'
-import { canManageIntegration } from './roles'
+import { canManageIntegration, canMarkSoldOut } from './roles'
 import { isRestroTeam, signedInActor } from './staff/acting'
 import { factsOfSignIn, tabletOfSignIn } from './staff/facts'
 import {
@@ -204,6 +204,20 @@ export async function mayOpenVenueScreen(
   const venue = await getVenue(person.tenantId, venueId)
   if (venue === null) return false
   return opensScreenAt(person, venue, screen)
+}
+
+/**
+ * True when the signed-in person marks items sold out from the Studio of `venue`: an owner or admin,
+ * and since the roles moved (D212) whoever opens the Studio there and may mark from Tonight, a
+ * manager say. The command checks the permission again.
+ */
+export async function marksSoldOutInStudio(
+  person: VenuePerson,
+  venue: { readonly id: string; readonly settings?: unknown },
+): Promise<boolean> {
+  if (canMarkSoldOut(person.role)) return true
+  if (!holdsAtVenue(await factsOfSignIn(person), venue.id, 'menu.item_sold_out')) return false
+  return opensScreenAt(person, venue, 'studio')
 }
 
 /**

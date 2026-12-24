@@ -10,7 +10,7 @@ import {
 } from '../permissions'
 import { newPermissionsOfRole } from './convert'
 import type { ActorFacts } from './facts'
-import { organizationRoleIn, venueRoleIn } from './place'
+import { holdsAtVenue, organizationRoleIn, venueRoleIn } from './place'
 
 const factsOf = (roles: readonly HeldRole[], over: Partial<ActorFacts> = {}): ActorFacts => ({
   tenantId: 'tn_1',
@@ -87,5 +87,25 @@ describe('what a role opens at a venue', () => {
     expect(venueRoleIn(factsOf(manager, { ended: true }), 'vn_1').venueRole).toBe(false)
     expect(venueRoleIn(factsOf(manager, { member: false }), 'vn_1').venueRole).toBe(false)
     expect(venueRoleIn(factsOf(manager, { tablet }), 'vn_1').venueRole).toBe(false)
+  })
+})
+
+describe('one permission at a venue', () => {
+  const marks = [roleAt('vn_1', ['sold_out'])]
+
+  it('is held through a role at that venue, or one for every venue', () => {
+    expect(holdsAtVenue(factsOf(marks), 'vn_1', 'menu.item_sold_out')).toBe(true)
+    expect(holdsAtVenue(factsOf(marks), 'vn_2', 'menu.item_sold_out')).toBe(false)
+    const owner = factsOf([{ kind: 'owner', venueId: null }])
+    expect(holdsAtVenue(owner, 'vn_2', 'menu.item_sold_out')).toBe(true)
+    expect(
+      holdsAtVenue(factsOf([roleAt('vn_1', ['night.view'])]), 'vn_1', 'menu.item_sold_out'),
+    ).toBe(false)
+  })
+
+  it('is nobody’s who has left, nor a shared tablet’s', () => {
+    expect(holdsAtVenue(factsOf(marks, { ended: true }), 'vn_1', 'menu.item_sold_out')).toBe(false)
+    const tablet = { id: 'sd_1', venueId: 'vn_1', name: 'Bar', keys: [], person: null }
+    expect(holdsAtVenue(factsOf(marks, { tablet }), 'vn_1', 'menu.item_sold_out')).toBe(false)
   })
 })
