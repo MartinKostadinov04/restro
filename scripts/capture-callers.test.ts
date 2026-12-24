@@ -99,6 +99,10 @@ describe('the capture guard', () => {
     'const take = kit.provider.capture',
     'const take = provider.capture.bind(provider)',
     "await provider['capture']({ paymentRef })",
+    "await provider?.['capture']?.({ paymentRef })",
+    "const take = provider['capture']",
+    "const take = kit.providers[0]['capture'].bind(kit)",
+    "const take = providerOf(kit)?.['capture']",
     'const { capture } = provider',
     'const { release, capture: take } = provider',
     'await stripe.paymentIntents.capture(ref, { amount_to_capture: 1 })',
@@ -107,6 +111,13 @@ describe('the capture guard', () => {
     const added = { path: 'apps/worker/src/jobs/new-place.ts', text: `${line}\n` }
     expect(callersIn([added])).toEqual({ [added.path]: 1 })
     expect(callersIn([...repoFiles(), added])).not.toEqual(CAPTURE_CALLERS)
+  })
+
+  it('looks at every folder of the repository, the scripts and the root files too', () => {
+    const paths = new Set(repoFiles().map((file) => file.path))
+    for (const top of ['apps/', 'packages/', 'scripts/', 'docs/'])
+      expect([...paths].filter((path) => path.startsWith(top)).length).toBeGreaterThan(0)
+    expect(paths).toContain('vitest.config.ts')
   })
 
   it('a second call in a known file fails it', () => {

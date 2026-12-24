@@ -3378,9 +3378,9 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       },
     )
 
-    // An account Restro was removed from never comes back: nothing is asked there, and the payment
-    // stays open for a person.
-    it('the bill closed already and Restro removed from its account: no attempt there', async () => {
+    // An account Restro was removed from never comes back, so nothing is waited for there: the
+    // provider refuses the capture, and an owner is told the bill is closed and the card not charged.
+    describe('the bill closed already and Restro removed from its account', () => {
       const access = removedAccess({
         pool: () => pool,
         query,
@@ -3388,21 +3388,80 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         providerKind: SIM_PAY_KIND,
         venue: () => ({ tenantId, venueId: demo.venueId }),
       })
-      const id = await closedBeforeD202()
-      expect(await answer(id, 'receipt_printed')).toMatchObject({ status: 'accepted' })
-      const told = await alertsOf(id)
-      try {
-        await access.remove(accountRef)
-        const { overrides, captured } = watching()
-        const { row, retries } = await drive(id, 3, overrides)
-        expect(captured).toEqual([])
-        expect(await captureSteps(id)).toEqual([])
-        expect(row).toMatchObject({ state: 'unconfirmed', reason: 'receipt_printed' })
-        expect(retries).toEqual([])
-        expect(await alertsOf(id)).toEqual(told)
-      } finally {
+      afterEach(async () => {
+        engine.clearFaults()
+        await access.noticeOfRemoval(accountRef)
         accountRef = await access.reconnect()
+      })
+      const REFUSED = ['capture:attempting', 'capture:refused:access_lost']
+      const bills: readonly (readonly [string, () => Promise<string>])[] = [
+        ['closed', closedNotCharged],
+        ['answered "Receipt printed"', receiptPrinted],
+      ]
+      async function receiptPrinted(): Promise<string> {
+        const id = await closedBeforeD202()
+        expect(await answer(id, 'receipt_printed')).toMatchObject({ status: 'accepted' })
+        return id
       }
+      /** `closed`, as D127's worker left it when it died between the close and the capture. */
+      async function closedNotCharged(): Promise<string> {
+        const id = await closedBeforeD202()
+        await withOwnerClient(db.ownerUrl, async (client) => {
+          await client.query('begin')
+          await client.query('set local session_replication_role = replica')
+          await client.query(
+            `update restro.payments set state = 'closed', reason = null, settled_at = null
+              where id = $1`,
+            [id],
+          )
+          await client.query('commit')
+        })
+        return id
+      }
+
+      it.each(bills)(
+        '%s: the refusal ends it, and an owner is told, the pause of the removal or not',
+        async (_, bill) => {
+          const moved = engine.movedMinor(own())
+          const id = await bill()
+          await access.remove(accountRef)
+          await payingIs('lost_access', true)
+          const { row } = await drive(id)
+          expect(await captureSteps(id)).toEqual(REFUSED)
+          expect(row).toMatchObject({
+            state: 'capture_failed',
+            captured_minor: null,
+            settled: true,
+          })
+          expect(await alertsOf(id)).toContain('payment_capture_failed:money.follow_up')
+          expect(engine.movedMinor(own())).toBe(moved)
+        },
+      )
+
+      // Nobody knows whether the earlier attempt landed: it is never called "not charged".
+      it.each(bills)(
+        '%s, with an earlier attempt nobody knows the outcome of: asked again, and never ended',
+        async (_, bill) => {
+          const id = await bill()
+          engine.failReads()
+          engine.fault('capture', { kind: 'timeout_before' })
+          await drive(id, 1)
+          expect(await captureSteps(id)).toEqual(['capture:attempting', 'capture:unknown:unknown'])
+          const before = await stored(id)
+          const told = await alertsOf(id)
+
+          await access.remove(accountRef)
+          const { row, retries } = await drive(id, 4)
+          expect(await captureSteps(id)).toContain('capture:refused:access_lost')
+          expect(retries.length).toBeGreaterThan(0)
+          expect(row).toMatchObject({
+            state: before?.state,
+            reason: before?.reason,
+            captured_minor: null,
+          })
+          expect(await alertsOf(id)).toEqual(told)
+        },
+      )
     })
   })
 
