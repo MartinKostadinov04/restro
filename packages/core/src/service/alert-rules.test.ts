@@ -302,7 +302,7 @@ describe('serviceHoursWindow', () => {
     expect(window.inService).toBe(false)
   })
 
-  it('is in service at every hour where no weekday is opened, as phones may order (#1336)', () => {
+  it('is in service at every hour where no weekday is opened, though phones may not order (#1336, #1338)', () => {
     const none = DEFAULT_ORDERING_SETTINGS
     const start = Date.parse('2026-10-19T00:00:00Z')
     for (let hour = 0; hour < 7 * 24; hour++) {
@@ -310,12 +310,28 @@ describe('serviceHoursWindow', () => {
       const window = serviceHoursWindow(none, SOFIA, '07:00', now)
       const mayOrder = phonesMaySend(guestNight(none, SOFIA, '07:00', now))
       expect({ mayOrder, ...window }, now.toISOString()).toEqual({
-        mayOrder: true,
+        mayOrder: false,
         inService: true,
         // No hours, so no opening and no closing is made up.
         opensAt: null,
         closesAt: null,
         date: window.date,
+      })
+    }
+  })
+
+  it('is in service outside the hours while a table staff opened then is open (#1338)', () => {
+    for (const at of [
+      '2026-10-23T15:00:00Z', // before opening
+      '2026-10-24T03:00:00Z', // after closing
+      '2026-10-21T20:00:00Z', // a closed weekday
+    ]) {
+      const now = new Date(at)
+      const unmarked = serviceHoursWindow(settings, SOFIA, '07:00', now)
+      expect(unmarked.inService, at).toBe(false)
+      expect(serviceHoursWindow(settings, SOFIA, '07:00', now, true), at).toEqual({
+        ...unmarked,
+        inService: true,
       })
     }
   })

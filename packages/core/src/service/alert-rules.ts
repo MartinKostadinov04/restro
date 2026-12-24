@@ -635,8 +635,9 @@ export interface ServiceHoursWindow {
   readonly opensAt: Date | null
   readonly closesAt: Date | null
   /**
-   * True from opening up to closing, and at every hour for a venue that has opened no weekday: its
-   * phones may order then (`guestNight`), so its alerts are sent then too (#1336).
+   * True from opening up to closing; at every hour for a venue that has opened no weekday, whose
+   * bills are still paid and songs still asked for at any hour (#1336); and while a table staff
+   * opened outside opening hours is open, whose phones may order (#1338).
    */
   readonly inService: boolean
 }
@@ -645,19 +646,23 @@ export interface ServiceHoursWindow {
  * The service hours of the service day `now` falls on (D45: a night belongs to the evening it
  * started), in the venue's time zone and against the end of its service day. A venue that has opened
  * no weekday has nothing outside its service hours: always in service, with no times.
+ *
+ * `openedOutsideHours`: the venue has an open table that staff opened outside opening hours. Its
+ * alerts are then sent as in service hours; the day's times stay the hours' own.
  */
 export function serviceHoursWindow(
   settings: OrderingSettings,
   timeZone: string,
   dayEndsAt: string,
   now: Date,
+  openedOutsideHours = false,
 ): ServiceHoursWindow {
   const date = serviceDate(now, timeZone, dayEndsAt)
   const [year, month, day] = date.split('-').map(Number) as [number, number, number]
   const weekday = WEEKDAYS[(new Date(Date.UTC(year, month - 1, day)).getUTCDay() + 6) % 7]
   const hours = settings.serviceHours[weekday as (typeof WEEKDAYS)[number]]
   if (hours === null) {
-    const inService = !hoursConfigured(settings.serviceHours)
+    const inService = openedOutsideHours || !hoursConfigured(settings.serviceHours)
     return { date, opensAt: null, closesAt: null, inService }
   }
   const opensAt = localInstant(date, hours.opens, timeZone, dayEndsAt)
@@ -666,6 +671,8 @@ export function serviceHoursWindow(
     date,
     opensAt,
     closesAt,
-    inService: opensAt.getTime() <= now.getTime() && now.getTime() < closesAt.getTime(),
+    inService:
+      openedOutsideHours ||
+      (opensAt.getTime() <= now.getTime() && now.getTime() < closesAt.getTime()),
   }
 }
