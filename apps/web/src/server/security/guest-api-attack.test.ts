@@ -4,7 +4,7 @@
 // text in the bill. The per-phone limits and the Turnstile answers are in their own files.
 import { generateKeyPairSync, randomUUID } from 'node:crypto'
 
-import { DEFAULT_GUEST_FEATURES } from '@restro/core'
+import { DEFAULT_GUEST_FEATURES, DEFAULT_ORDERING_SETTINGS } from '@restro/core'
 import { applyService, type GuestTableState } from '@restro/core/service'
 import type { DbPool } from '@restro/db'
 import type pg from 'pg'
@@ -115,13 +115,15 @@ describe.skipIf(!hasDatabase)('the guest API, attacked (as restro_app)', () => {
     other = await seedOrg(app, owner, 'GUESTOTHER')
     venue = victim.venues[0]
     // No location check, at either venue: with one, a phone without a pass is shown no bill or
-    // order at all, and a leak through the other table's code would be hidden.
+    // order at all, and a leak through the other table's code would be hidden. The settings are
+    // saved whole: a part of them reads as the defaults, which check the location.
     await owner.query(
-      `update restro.venues
-          set settings = jsonb_set(coalesce(settings, '{}'::jsonb), '{ordering}',
-                coalesce(settings->'ordering', '{}'::jsonb) || '{"locationCheck": false}'::jsonb)
+      `update restro.venues set settings = jsonb_set(settings, '{ordering}', $2::jsonb)
         where id = any($1)`,
-      [[venue.id, other.venues[0].id]],
+      [
+        [venue.id, other.venues[0].id],
+        JSON.stringify({ ...DEFAULT_ORDERING_SETTINGS, locationCheck: false }),
+      ],
     )
     // Ordering from the phone is on, so an action reaches the checks these tests are about.
     await owner.query(
