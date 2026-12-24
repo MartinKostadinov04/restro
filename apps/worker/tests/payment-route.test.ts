@@ -1573,7 +1573,9 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         const id = await unanswered('timeout_before')
         engine.fault('capture', { kind: 'refuse' })
         engine.fault('release', { kind: 'land_then_timeout' })
-        await drive(id)
+        const { retries } = await drive(id)
+        // The reading is enough: core takes it, and no other run is needed.
+        expect(retries).toEqual([])
         expect(await steps(id)).toContain('release:unknown:landed')
         await endsRefused(id, moved, 'capture_refused')
       })
@@ -1641,6 +1643,8 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
           }),
         )
         expect(await steps(id)).toContain('release:refused:already_captured')
+        // Recorded from the reading after the release, by the same run.
+        expect(await stored(id)).toMatchObject({ captured_minor: '2200' })
         expect(await states(id)).not.toContain('released')
         await drive(id)
         await endsPaidOnce(id, moved)
@@ -1690,6 +1694,57 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       await notCalledRefused(id)
       await drive(id)
       expect(await stored(id)).toMatchObject({ state: 'captured', captured_minor: '2200' })
+    })
+
+    it('core counts a release of the hold as an answer only once it landed', async () => {
+      const moved = engine.movedMinor(own())
+      const id = await unanswered('timeout_before')
+      const say = (outcome: string, answer: string) =>
+        asWorker({
+          type: 'payment.step',
+          paymentId: id,
+          holdId: null,
+          step: 'release',
+          outcome,
+          answer,
+          idempotencyKey: `${id}-said`,
+        } as Parameters<typeof asWorker>[0])
+      const refuse = () =>
+        asWorker({
+          type: 'payment.captured',
+          paymentId: id,
+          outcome: 'refused',
+          capturedMinor: null,
+          code: 'capture_refused',
+        } as const)
+      for (const [outcome, answer] of [
+        ['unknown', 'not_landed'],
+        ['unknown', 'unknown'],
+        ['refused', 'capture_refused'],
+      ] as const) {
+        await say(outcome, answer)
+        expect(await refuse()).toMatchObject({ status: 'refused', code: 'capture_unanswered' })
+      }
+      await notCalledRefused(id)
+      await say('unknown', 'landed')
+      expect(await refuse()).toMatchObject({ status: 'accepted' })
+      await drive(id)
+      await endsRefused(id, moved, 'capture_refused')
+    })
+
+    it('the worker dies once the hold is recorded as gone: the next run records it no second time', async () => {
+      const moved = engine.movedMinor(own())
+      const id = await unanswered('timeout_before')
+      await holdGoes(id)
+      engine.fault('capture', { kind: 'refuse' })
+      await killAfter(id, 'capture', 'unknown')
+      expect(await stored(id)).toMatchObject({ state: 'checked' })
+      engine.fault('capture', { kind: 'refuse' })
+      await drive(id)
+      const said = await captureSteps(id)
+      expect(said.filter((step) => step === 'capture:refused:capture_refused')).toHaveLength(2)
+      expect(said.filter((step) => step === 'capture:unknown:gone')).toHaveLength(1)
+      await endsRefused(id, moved, 'capture_refused')
     })
 
     it('two refusals in a row after it: the second is read back too', async () => {

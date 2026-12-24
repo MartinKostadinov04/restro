@@ -2470,6 +2470,50 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
         })
       })
 
+      it('the last card with no answer is read as gone after another’s refusal for access: stopped by that same run', async () => {
+        const before = rowsOn(POS_TABLE)
+        const { id, first, second } = await twoCards()
+        const lost = (ref?: string) => (asked: string) => {
+          if (ref === undefined || asked === ref)
+            engine.fault('capture', { kind: 'timeout_before' })
+        }
+        await drive(id, 1, undefined, watchedProvider(provider, { before: lost() }).provider)
+        await gone(`${id}-first`, first)
+        await gone(`${id}-second`, second)
+        expect(await records(id)).toBe(0)
+        await drive(
+          id,
+          1,
+          undefined,
+          watchedProvider(provider, {
+            before: lost(second),
+            at: (ref) => (ref === first ? closedOff() : undefined),
+          }).provider,
+        )
+        expect(await records(id)).toBe(1)
+        expect(await askedForACard(id)).toEqual([])
+        await drive(id, 12)
+        await nothingCharged(id, 'access_refused', before)
+      })
+
+      it('answered "captured already" while its hold is gone: that is on the record too', async () => {
+        const { id, second } = await twoCards()
+        const { provider: watched } = watchedProvider(provider, {
+          before: (ref) => {
+            if (ref !== second) return
+            void gone(id, second)
+            engine.fault('capture', { kind: 'refuse', code: 'already_captured' })
+          },
+        })
+        await drive(id, 1, undefined, watched)
+        const holdId = (await holdsOf(id))[1]?.id ?? ''
+        expect((await captureSteps(holdId)).slice(-2)).toEqual([
+          ['refused', 'already_captured'],
+          ['unknown', 'gone'],
+        ])
+        expect(await stored(id)).toMatchObject({ state: 'checked', reason: 'share_short' })
+      })
+
       it('core gives no card up while the last thing known of a capture is a refusal for access', async () => {
         const { id } = await twoCards()
         await runUntil(id, 'capture:attempting', async () => {
