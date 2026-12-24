@@ -3,8 +3,8 @@
 //
 // CLAUDE.md: never run migrations against staging or production from a local machine. The
 // scripts therefore accept only a local Postgres (localhost, 127.0.0.1, ::1 or a unix socket)
-// unless RESTRO_DB_ALLOW_REMOTE=1 is set, which only the deploy pipeline and the runner named in
-// docs/runbooks/supabase-setup.md may do. They never read .env files themselves.
+// unless RESTRO_DB_ALLOW_REMOTE=1 is set, which only the deploy itself may do: staging's
+// `database-update` service (docs/runbooks/staging-coolify.md, section 7, D216). They never read .env files themselves.
 
 /** Hosts that count as "this machine". */
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]'])
@@ -45,8 +45,8 @@ export function assertSafeTarget(url: string, command: string): void {
   }
   throw new Error(
     `${command} refuses to run against ${target}: it is not a local database. Migrations and ` +
-      'roles reach staging and production only through the deploy pipeline or the runner in ' +
-      `docs/runbooks/supabase-setup.md, which sets ${ALLOW_REMOTE_ENV}=1.`,
+      'roles reach staging and production only through the deploy (section 7 of ' +
+      `docs/runbooks/staging-coolify.md), which sets ${ALLOW_REMOTE_ENV}=1.`,
   )
 }
 

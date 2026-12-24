@@ -1,6 +1,8 @@
 # Runbook: staging on Coolify
 
-Martin's steps, click by click, for staging on his own server (D172). It replaces §5 of
+Martin's steps, click by click, for staging on his own server (D172), its database included (D216).
+The one-time move of the data from Supabase has its own runbook, `staging-database-move.md`, and
+bringing a backup back is `db-restore.md`. This one replaces §5 of
 `docs/runbooks/staging-deploy.md` (Railway) and its private address; the rest of that file still
 holds, and this one points back to it where it does. The order and the reasons behind it are in
 `docs/deliverables/2026-11-09-staging-chain-for-stripe-checks.md` (#117, checks 4 and 5).
@@ -10,8 +12,8 @@ holds, and this one points back to it where it does. The order and the reasons b
 - **No secret in chat, in the repo, or in a log.** Values go from their source straight into
   Coolify, a GitHub environment secret, or a git-ignored file on this PC. Tell the lead "it's set",
   never the value.
-- **The deploy is yours.** Agents never deploy and never run a migration against staging from
-  this PC. Every step below that changes staging is a click of yours.
+- **The deploy is yours.** Agents never deploy and never reach staging's database. A deploy
+  itself runs the database updates, on the server (§7). Every step below that changes staging is a click of yours.
 - **Staging is test mode throughout.** Stripe keys start `pk_test_` / `rk_test_` / `sk_test_`; the
   web build refuses any other publishable key. If a value does not start with one of those, stop
   and tell the lead.
@@ -24,10 +26,9 @@ holds, and this one points back to it where it does. The order and the reasons b
 | --- | --- |
 | #375 merged into `main` | it puts the Dockerfile and `docker-compose.staging.yml` into the repository; Coolify builds from them |
 | #554 merged (the ordering and paying work) | staging deploys from the `staging` branch, where every reviewed change lands first (D179, `staging-deploy.md` §1) |
-| PR #199 merged, the five secrets set, the migration run | `docs/runbooks/staging-deploy.md` §2 and §3, unchanged: the database must have its tables before the app starts |
 | A Turnstile widget for the staging address (§2) | `staging-deploy.md` §4, with that host name as the widget's domain |
 
-Sections 2 to 5 below can be done before the merges; the first deploy (§6) waits for all four.
+Sections 2 to 5 below can be done before the merges; the first deploy (§6) waits for all three.
 
 ## 2. The address
 
@@ -63,30 +64,28 @@ projects on the same server.
 3. **Build Pack:** `Docker Compose`.
 4. **Base Directory:** `/` (the repository root; the build needs the whole workspace).
    **Docker Compose Location:** `/docker-compose.staging.yml`. Then **Continue**.
-5. Coolify reads the file and shows three services: **`web`**, **`worker`** and **`sim-pos`**.
-   If it shows anything else, stop and tell the lead.
+5. Coolify reads the file and shows five services: **`web`**, **`worker`**, **`sim-pos`**,
+   **`database`** (staging's own Postgres) and **`database-update`** (it prepares the database at
+   every deploy, then ends). If it shows anything else, stop and tell the lead.
 
 ## 5. The domain and the variables (15 minutes)
 
 **Domain.** Open the `web` service → **Domains**. Replace the generated `sslip.io` address
 with `https://restro.leventdev.com:3000` (https, and `:3000` at the end). The `:3000` tells
 Coolify which port inside the container the site answers on; visitors never see it, and the
-`<staging address>` is the same without it. Leave **`worker`** and **`sim-pos`** without a domain: they are reached only by the web app,
-over the project's private network. Add no port mappings anywhere.
+`<staging address>` is the same without it. Leave the other four without a domain: they are reached only
+over the project's private networks. Add no port mappings anywhere, and never turn on public access
+for the database.
 
 **Variables.** The lead fills a git-ignored file on this PC, `E:\Restro\.env.staging.local`,
 generating every random key locally, with a comment above each line saying where the value
-came from. The values only you can fetch (the database strings, the Stripe test keys, the
-Turnstile keys) are left as named blanks for you to fill from their source. Then:
+came from. The values only you can fetch (the Stripe test keys, the Turnstile keys) are left as named blanks for you to fill from their source. Then:
 
 1. Coolify → the application → **Environment Variables** → **Developer view**.
 2. Paste the file's lines, **Save**.
 3. Switch back to the normal view. Every variable the Compose file marks as required is
    highlighted while empty, and Coolify will not deploy until each one is set.
-4. `SUPABASE_CA_CERT` is several lines long: if the paste flattened it, open that variable,
-   tick **Is Multiline**, and paste the certificate text again (the same text as the GitHub
-   secret of the same name).
-5. **Build time:** only the variables starting `NEXT_PUBLIC_` are needed while the image is
+4. **Build time:** only the variables starting `NEXT_PUBLIC_` are needed while the image is
    built (they are public values the web app carries to phones). Coolify makes every new
    variable available at build time by default; on every other variable switch that to
    **Not available during build**, so no secret is handed to a build. (The images would ignore
@@ -99,9 +98,11 @@ worker and never the web app.
 
 | Variable | web | worker | sim-pos | Value |
 | --- | --- | --- | --- | --- |
-| `DATABASE_URL` | ✓ | ✓ | | the app role's pooler string (`supabase-setup.md` §4), ending `sslmode=verify-full&sslrootcert=/tmp/supabase-ca.crt` (the container writes the certificate to that file at start); never the owner's |
-| `DATABASE_URL_PURGE` | | ✓ | | the purge role's string, the same way |
-| `SUPABASE_CA_CERT` | ✓ | ✓ | | the certificate text, as in the GitHub secret |
+| `DATABASE_APP_PASSWORD` | ✓ | ✓ | | the password of the app's own database login (`restro_app`) |
+| `DATABASE_PURGE_PASSWORD` | | ✓ | | the password of the login that erases a deleted venue's data (`restro_purge`) |
+| `DATABASE_BACKUP_PASSWORD` | | ✓ | | the password of the backups' login (`restro_backup`, #339, D143) |
+| `DATABASE_OWNER_PASSWORD` | | | | the login that makes and changes tables. Only `database` and `database-update` get it |
+| `DATABASE_SUPERUSER_PASSWORD` | | | | the database's own administrator. Only `database` gets it, and nothing in Restro uses it |
 | `BETTER_AUTH_URL` | ✓ | | | `<staging address>` |
 | `BETTER_AUTH_SECRET`, `GUEST_PASS_KEY`, `STAFF_PIN_PEPPER` | ✓ | | | fresh random values, generated locally |
 | `REVEAL_SERVICE_TOKEN` | ✓ | ✓ | | one fresh random value, the same in both |
@@ -116,13 +117,23 @@ worker and never the web app.
 | `STRIPE_NOTICE_SECRET` | ✓ | | | the signing secret of the test-mode endpoint (§8); can be blank at the first deploy |
 | `STRIPE_SECRET_KEY` | | ✓ | | the `rk_test_…` key |
 | `MUSIC_SEARCH_API_KEY` | ✓ | ✓ | | the music service's key, one value for the whole platform, the same in both (#911, D182). Blank means a guest's song search answers that the service is unavailable, while every song already in our own table stays searchable, and the worker registers no nightly song refresh |
-| `DATABASE_URL_BACKUP` | | ✓ | | the backup role's (`restro_backup`) string, built like `DATABASE_URL` and ending the same `sslmode=verify-full&sslrootcert=/tmp/supabase-ca.crt`; blank means no backup job (#339, D143) |
-| `BACKUP_STORE` | | ✓ | | `r2` |
+| `BACKUP_STORE` | | ✓ | | `r2`; blank means no backup job |
 | `R2_ACCOUNT_ID` | | ✓ | | the Cloudflare account id (names the account, grants nothing) |
 | `R2_BACKUP_BUCKET` | | ✓ | | the name of the dumps' own private bucket |
 | `R2_BACKUP_ACCESS_KEY_ID`, `R2_BACKUP_SECRET_ACCESS_KEY` | | ✓ | | the dumps' own key, scoped to that bucket only |
 | `R2_BACKUP_ENDPOINT` | | ✓ | | blank (the default is the EU endpoint) |
 | `SIM_POS_CONTROL_TOKEN` | | | ✓ | a fresh random value |
+
+The five database passwords are fresh random values the lead generates on this PC
+(`openssl rand -hex 32`): letters and digits only, 16 characters or more. The Compose file builds each
+service's database address from them, so no address is pasted. How to change one is in §7.
+
+Not set in day-to-day use: `DATABASE_COPY_FROM` and `SUPABASE_CA_CERT` (the one-time move only,
+`staging-database-move.md`), `DATABASE_START_EMPTY` (below) and the `_ROTATE` settings (§7).
+
+**A server without a database yet.** The deploy refuses to start on an empty database, because an
+empty one usually means the disk was lost. For a brand-new staging with nothing to copy, set
+`DATABASE_START_EMPTY` to `1`, **Deploy**, and take the setting away.
 
 Optional, and left blank on staging unless the lead says otherwise: `VAPID_PUBLIC_KEY` and `BOOKING_FRAME_ANCESTORS` (the sites that may frame the booking page, #581;
 `docs/runbooks/staging-deploy.md` §6) and `SUPPORT_EMAIL` (the one shared company support address the "No organisation yet" page names for asking an invite, #474; the line stays hidden while it is blank; Martin sets the value) (web); `STRIPE_REFUND_KEY`, `BARSY_PRODUCTION_HOSTS`, the Telegram,
@@ -146,7 +157,11 @@ corrects this table in the same pull request that changes the file.
 
 1. Coolify → the application → **Deploy**. The first build takes a while (it installs and
    builds the whole workspace); later ones reuse what has not changed.
-2. When it finishes, each of the three services should show **healthy**.
+2. When it finishes, `web`, `worker`, `sim-pos` and `database` should show **healthy**.
+   `database-update` shows as finished: it runs once and stops, and Coolify leaves it out of the
+   application's health because the file says `restart: "no"`
+   ([Coolify: Docker Compose](https://coolify.io/docs/knowledge-base/docker/compose)). If `web` and
+   `worker` have not started, read `database-update`'s log first (§7).
 3. Open `<staging address>`: the sign-in page loads, with a padlock.
 4. Open `<staging address>/api/health`: it answers `{"status":"ok"}`.
 5. Tell the lead "deployed" and nothing else.
@@ -159,10 +174,48 @@ repository.
 
 ## 7. Redeploys
 
-- **Code without a new migration:** Coolify → **Deploy**. Photos and published menus are on a
-  volume both services share, so they survive the redeploy.
-- **Code with a new migration:** run **DB migrate (staging)** first (`staging-deploy.md` §3),
-  then deploy. A container never migrates the database.
+Photos, published menus and the database are on volumes of their own, so they survive every deploy.
+
+**What a deploy does, in order.** It builds the new version, takes the running one down, starts the
+database, and runs `database-update`: the database updates first (all of them or none), then who may
+read and write what. Only when that ends well do `web` and `worker` start. So staging is away for a
+few minutes at each deploy.
+
+**A normal deploy:** Coolify → **Deploy**. You never have to know whether a change brings a database
+update.
+
+**Stop, then Deploy:** only when the lead asks for it, for an update that must not have anybody using
+the database. Coolify → **Stop**, wait until the application shows as stopped, then **Deploy**.
+Why the two differ: Coolify's docs say there is no rolling update for an application like this one
+([Coolify: Rolling updates](https://coolify.io/docs/knowledge-base/rolling-updates)), but not whether
+the old version is always down before the new one's first step runs. Coolify's code (4.7) does take
+it down first; that is not a promise, and we have not checked which version the server runs.
+**Stop** settles it.
+
+**Reading `database-update`'s log.** The application → **Logs** → `database-update`. Coolify's docs do
+not say whether a finished service is still listed there; if it is not, use the block in
+`staging-database-move.md` §4. It never prints a password or what is inside a table.
+
+- **Good:** the last line starts `THE DATABASE IS READY.`
+- **Bad:** a line starts `THE DATABASE STEP FAILED:` and says why. `web` and `worker` stay down. Send
+  the lead those lines.
+  - After `A database update failed, and all of this deploy’s updates were taken back` the database is
+    as it was before the deploy. To have staging back, the lead puts the previous version on the
+    `staging` branch and you **Deploy** again.
+  - After `The updates are in, but the rights could not be set` the updates stay, and the next
+    **Deploy** carries on from there.
+
+**Changing a database password.**
+
+- `DATABASE_APP_PASSWORD`, `DATABASE_PURGE_PASSWORD`, `DATABASE_BACKUP_PASSWORD`: put the new value in
+  Coolify and add the setting of the same name ending `_ROTATE` (for example
+  `DATABASE_APP_PASSWORD_ROTATE`) with the value `1`. **Deploy**, then delete the `_ROTATE` setting.
+  Without it the deploy refuses a password that differs, so a slip cannot lock the app out.
+- `DATABASE_OWNER_PASSWORD`: first tell the database, then Coolify. Coolify → **Terminal** → the
+  `database` container ([Coolify: Terminal](https://coolify.io/docs/core/infrastructure/servers/web-terminal)),
+  type `psql -U postgres`, then `\password restro_owner`, and type the new value twice (it is not
+  shown). `\q` leaves. Put the same value in Coolify and **Deploy**.
+- `DATABASE_SUPERUSER_PASSWORD`: the same with `\password postgres`. Nothing signs in with it.
 
 ## 8. Checks 4 and 5
 
@@ -235,44 +288,33 @@ Only Restro's team switches refunds from Restro back on after a stop, never an o
 ## 10. Not in this runbook
 
 Production (its host is open, D172), Sentry, Resend, the Telegram bot, the public R2 bucket, the
-CDN domain. The database backups are switched on with the `DATABASE_URL_BACKUP` rows of the §5 table (#339); while that one is blank the worker runs no backup job.
+CDN domain. The database backups are switched on with the `BACKUP_STORE` and `R2_…` rows of the §5 table (#339); while `BACKUP_STORE` is blank the worker runs no backup job.
 
 ## 11. The demo club on staging (#700)
 
-The "Staging demo club" workflow sets up Club Biad (the club of `pnpm db:seed:demo`) on the
-staging database, set up as a real restaurant would run it. You asked for this on 11-30. It is the
-one case where the demo seed writes beyond this PC. It does that through a staging-only guard of
-its own: the staging pooler, as the app role, from that workflow. The local seed's guard is
-unchanged (D67). The run is safe to repeat: a second run brings the club back to the same state.
+One command on the server sets up Club Biad (the club of `pnpm db:seed:demo`) in staging's database,
+set up as a real restaurant would run it. You asked for this on 11-30. It is the one case where the
+demo seed writes beyond a developer's PC, through a staging-only guard of its own: only staging's own
+database, only as the app's login, only inside the private network, and only when a person starts it in
+a terminal and types the word (D216). A deploy never starts it. The local seed's guard is unchanged
+(D67). The run is safe to repeat: a second run brings the club back to the same state.
 
-**Once, before the first run:**
-
-1. This change is merged into `staging`, and Coolify has redeployed (§7), so the `sim-pos` service
-   runs the club's scenario. If you ever set `SIM_POS_SCENARIO` in Coolify, clear it (or set it
-   to `club-biad`) and redeploy. With another scenario the worker's next floor read takes the
-   club's tables away.
-2. Any pending migration has run (`staging-deploy.md` §3).
-3. GitHub → Settings → Environments → `staging` → **Add environment secret**, three times:
-
-| Secret | Where the value comes from |
-| --- | --- |
-| `STAGING_DEMO_PASSWORD` | a fresh password, 8 characters or more, that you keep in your password manager as "Restro staging demo club". Every demo account signs in with it |
-| `STAGING_SEAL_PUBLIC_KEY` | the same value as `SEAL_PUBLIC_KEY` in Coolify (§5). The tables' QR codes are sealed with it |
-| `STAGING_STAFF_PIN_PEPPER` | the same value as `STAFF_PIN_PEPPER` in Coolify (§5). Every staff member gets a PIN with it |
-
-The run also uses three secrets that are already there: `SUPABASE_CA_CERT`,
-`STAGING_DATABASE_URL` and `STAGING_DATABASE_URL_OWNER`. Only their host and project ref are
-read; the run never logs in as the owner.
+**Once, before the first run:** if you ever set `SIM_POS_SCENARIO` in Coolify, clear it (or set it to
+`club-biad`) and **Deploy**. With another scenario the worker's next floor read takes the club's
+tables away.
 
 **Each run:**
 
-1. GitHub → **Actions** → **Staging demo club** → **Run workflow**, branch **`staging`**. Tick
-   `seed_night` only if you want a night already in progress: open tables, orders in the bag,
-   waiter calls and tonight's book, keyed by the venue's service day.
-2. **Review deployments** → tick `staging` → **Approve and deploy**.
-3. The run's last line lists counts (venues, menu items, tables, spots, staff) and the sign-in
-   addresses, all `@club-biad.test`. It never prints the guest address: its code is random on
-   purpose (D68). Tell the lead the run number.
+1. Coolify → **Terminal** → choose the **`web`** container of Restro's staging
+   ([Coolify: Terminal](https://coolify.io/docs/core/infrastructure/servers/web-terminal)).
+2. Type `restro-demo-club` and press Enter. It asks three things:
+   - the word `staging`;
+   - one password for all demo accounts, 8 characters or more. It is not shown while you type. Keep
+     it in your password manager as "Restro staging demo club";
+   - `yes` or `no` for a night already in progress: open tables, orders in the bag, waiter calls and
+     tonight's book, keyed by the venue's service day.
+3. The last line lists counts (venues, menu items, tables, spots, staff) and the sign-in addresses,
+   all `@club-biad.test`. It never prints the guest address: its code is random on purpose (D68).
 
 **Sign in:** `<staging address>`, as `owner@club-biad.test` (or `manager@`, `host@`,
 `waiter1@`, `waiter2@`, `bar@`), with `<from your password manager>`. The guest page and the QR
@@ -284,7 +326,7 @@ sheet are reached from the venue inside the app.
   **Completed** within about six minutes of the run. The seed's own read is the first line; the
   worker reads the floor again every five minutes. A **Failed** run means the worker could not
   reach `sim-pos`: send the lead its line, not Coolify's logs.
-- With `seed_night` ticked: Tonight shows the simulator's bills on tables 9, 22 and 45 within a
+- With a night in progress: Tonight shows the simulator's bills on tables 9, 22 and 45 within a
   minute or two. The worker reads the bill of every table open for phones.
 
 **What the run sets up, and what waits for you:**
@@ -299,5 +341,4 @@ sheet are reached from the venue inside the app.
 | The Ordering, Reservations and Song requests modules on | Song requests: the guest's search and the nightly refresh need `MUSIC_SEARCH_API_KEY` (web and worker), in Coolify (§5). Until you paste it a search answers that the service is unavailable, and songs already in our own table stay searchable. The run switches the module on for this demo club only; the owner's own switch in Settings → Modules stays locked, on every venue, until the abuse limits are decided |
 | The published menu, booking file and QR files, written by the worker's publish job | Receipts by email: `RECEIPT_FROM_ADDRESS` with `RESEND_API_KEY` (worker). Staff push alerts: `VAPID_PUBLIC_KEY` (web and worker), `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` (worker). Telegram: `TELEGRAM_BOT_TOKEN` and `TELEGRAM_TEAM_CHAT_ID` (worker) |
 
-**If it fails:** send the lead the run number and the name of the red step. Its messages name
-settings, never values. Running it again is safe.
+**If it fails:** send the lead the last lines. They name settings, never values. Running it again is safe.

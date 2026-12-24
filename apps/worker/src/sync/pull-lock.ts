@@ -10,7 +10,7 @@
 // overlaps the old one) is kept out too.
 //
 // Session locks need the same connection for as long as they are held: this works through a direct
-// connection or the Supabase SESSION pooler (port 5432), NOT the transaction pooler (port 6543).
+// connection (staging's, D216) or a pooler in SESSION mode, NOT one in transaction mode.
 // restro_app needs no extra privilege for advisory locks.
 //
 // The lock is per integration: another integration's pull is never blocked by it in Postgres. But

@@ -56,7 +56,7 @@ The worker's `dev` script loads the root `.env.local` and then `.env.worker.loca
 
 | Variable | Meaning | Default |
 |---|---|---|
-| `DATABASE_URL` | `restro_app` connection string. The role carries a 30 s `statement_timeout` and a 60 s `idle_in_transaction_session_timeout` (set by `pnpm db:roles`, so they also hold behind Supabase's session pooler); the worker keeps five connections at most | required |
+| `DATABASE_URL` | `restro_app` connection string. The role carries a 30 s `statement_timeout` and a 60 s `idle_in_transaction_session_timeout` (set by `pnpm db:roles`, so they hold for every connection, a pooled one too); the worker keeps five connections at most | required |
 | `DATABASE_URL_PURGE` | `restro_purge` connection string (D83): the only role with DELETE on venue data, used by the purge job alone; `pnpm db:roles` creates it with `DATABASE_PURGE_PASSWORD`. Without it the worker registers no purge job | unset |
 | `WORKER_ID` | Name of this process in `worker_heartbeats` | the host name |
 | `WORKER_HEALTH_PORT` | Port of `GET /health` | `8081` |
