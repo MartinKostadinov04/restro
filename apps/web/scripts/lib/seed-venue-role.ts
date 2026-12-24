@@ -1,14 +1,11 @@
 // A role at a venue for an end-to-end test's person (D157: a member of the organisation without a
 // role at a venue opens none of its screens). A staff member for the account, a role at the venue
-// holding `permissions`, and the assignment that joins them, written as the database owner the way
-// the other e2e seeds write staff. Idempotent: a rerun keeps the rows and sets the role's rights
-// again. Refuses unless NODE_ENV is development and the database is on this machine.
-import { newId } from '@restro/core'
+// holding `permissions`, and the assignment that joins them, written as the database owner.
+// Idempotent: a rerun keeps the rows and sets the role's rights again. Refuses unless NODE_ENV is development and the database is on this machine.
+import { roleRows } from '@restro/core/service/role-rows-testing'
 import pg from 'pg'
 
 import { assertDevEnvironment } from './guard'
-
-const SEED = ['restro', 'system', 'e2e-seed'] as const
 
 /**
  * The rights of a role that reads a venue's screens and changes nothing on them: more than Staff's
@@ -59,49 +56,37 @@ export async function readerAtVenues(
   }
 }
 
+/**
+ * Removes every role that belongs to one venue, and who holds it, before a seed deletes the venues
+ * themselves. The organisation's own owner and admin stay.
+ */
+export async function clearVenueRoles(owner: pg.Pool, tenantId: string): Promise<void> {
+  for (const table of ['role_assignments', 'roles']) {
+    await owner.query(`delete from restro.${table} where tenant_id = $1 and venue_id is not null`, [
+      tenantId,
+    ])
+  }
+}
+
 /** Gives the person `roleName` at the venue, holding `permissions`. */
 export async function holdRoleAtVenue(owner: pg.Pool, person: VenueRoleOfPerson): Promise<void> {
-  const { tenantId, venueId, userId } = person
-  const found = await owner.query<{ id: string }>(
-    'select id from restro.staff_members where tenant_id = $1 and user_id = $2',
-    [tenantId, userId],
-  )
-  let staffId = found.rows[0]?.id
-  if (staffId === undefined) {
-    staffId = newId('sm')
-    await owner.query(
-      `insert into restro.staff_members (id, tenant_id, display_name, user_id, source, actor, job_id)
-       values ($1, $2, $3, $4, $5, $6, $7)`,
-      [staffId, tenantId, person.displayName, userId, ...SEED],
-    )
-  }
-  const assigned = await owner.query<{ role_id: string }>(
-    `select role_id from restro.staff_assignments
-      where tenant_id = $1 and staff_member_id = $2 and venue_id = $3`,
+  const { tenantId, venueId, permissions } = person
+  const rows = roleRows(owner, tenantId, 'e2e-seed')
+  const staffId = await rows.personOf(person.userId, person.displayName)
+  const held = await owner.query<{ id: string; role_id: string }>(
+    `select id, role_id from restro.role_assignments
+      where tenant_id = $1 and staff_member_id = $2 and venue_id = $3
+      order by created_at desc limit 1`,
     [tenantId, staffId, venueId],
   )
-  const roleId = assigned.rows[0]?.role_id
-  if (roleId !== undefined) {
-    await owner.query(
-      'update restro.venue_roles set permissions = $3::jsonb where tenant_id = $1 and id = $2',
-      [tenantId, roleId, JSON.stringify(person.permissions)],
-    )
-    await owner.query(
-      `update restro.staff_assignments set ended_at = null
-        where tenant_id = $1 and staff_member_id = $2 and venue_id = $3`,
-      [tenantId, staffId, venueId],
-    )
+  const [assignment] = held.rows
+  if (assignment === undefined) {
+    const roleId = await rows.venueRole({ venueId, name: person.roleName, permissions })
+    await rows.holdAtVenue(staffId, venueId, roleId)
     return
   }
-  const newRole = newId('rl')
-  await owner.query(
-    `insert into restro.venue_roles (id, tenant_id, venue_id, name, permissions, source, actor, job_id)
-     values ($1, $2, $3, $4, $5::jsonb, $6, $7, $8)`,
-    [newRole, tenantId, venueId, person.roleName, JSON.stringify(person.permissions), ...SEED],
-  )
-  await owner.query(
-    `insert into restro.staff_assignments (tenant_id, staff_member_id, venue_id, role_id, source, actor, job_id)
-     values ($1, $2, $3, $4, $5, $6, $7)`,
-    [tenantId, staffId, venueId, newRole, ...SEED],
-  )
+  await rows.setPermissions(assignment.role_id, permissions)
+  await owner.query('update restro.role_assignments set ended_at = null where id = $1', [
+    assignment.id,
+  ])
 }

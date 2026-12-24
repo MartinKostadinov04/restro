@@ -12,6 +12,7 @@
 // goes through `applyService`, with the same checks, provenance and Log entries as the real thing.
 import { newId } from '@restro/core'
 import {
+  applyOrganization,
   applyService,
   type ReservationSettingsView,
   readReservationNight,
@@ -65,6 +66,23 @@ export async function runGuestCommand(
     ...(at.sittingId === undefined ? {} : { sittingId: at.sittingId }),
   })
   return answer(result)
+}
+
+/**
+ * The organisation's first owner, as the sign-up makes one: the person, the Owner role and who has
+ * it, together. Safe to repeat for the same account.
+ */
+export async function makeSeededOwner(
+  pool: DbPool,
+  tenantId: string,
+  owner: { readonly userId: string; readonly displayName: string },
+): Promise<void> {
+  const made = await applyOrganization(
+    pool,
+    { type: 'owner.first', ...owner },
+    { tenantId, origin: 'worker', actor: { kind: 'system' }, jobId: newId('jb') },
+  )
+  if (made.status === 'refused') throw new Error(`the owner was not made: ${made.code}`)
 }
 
 /**

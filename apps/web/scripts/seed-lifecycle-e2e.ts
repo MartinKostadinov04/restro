@@ -26,16 +26,16 @@ import {
   upsertBarsyVenues,
   upsertPlaces,
 } from '@restro/core/apply'
-import { authMember, authOrganization } from '@restro/db'
-import { and, eq } from 'drizzle-orm'
+import { authOrganization } from '@restro/db'
+import { eq } from 'drizzle-orm'
 import pg from 'pg'
 import { writeLiveOverlay, writePublishFiles } from '../../worker/src/publish/files'
 import { writeOrganizationIndex } from '../../worker/src/publish/organization-index'
 import { createAuth } from '../src/server/auth'
 import { getAuthDb, getPool } from '../src/server/db'
-import { authModelId } from '../src/server/ids'
 import { assertDevEnvironment, readAdminCredentials } from './lib/guard'
-import { readerAtVenues } from './lib/seed-venue-role'
+import { memberAs } from './lib/seed-member'
+import { clearVenueRoles, readerAtVenues } from './lib/seed-venue-role'
 
 const ORGANIZATION = { name: 'Lifecycle Club', slug: 'lifecycle-club' }
 const PEOPLE = [
@@ -73,9 +73,6 @@ async function ensureUser(
 
 /** Every table that holds an organisation's menus, children before parents. */
 const TENANT_TABLES = [
-  // The member's role at a venue, before the venues it belongs to.
-  'staff_assignments',
-  'venue_roles',
   'publish_pointers',
   'item_first_published',
   'snapshots',
@@ -103,6 +100,7 @@ async function clearOrganization(organizationId: string): Promise<void> {
   if (!ownerUrl) throw new Error('seed-lifecycle-e2e needs DATABASE_URL_OWNER (see .env.example).')
   const owner = new pg.Pool({ connectionString: ownerUrl, max: 1 })
   try {
+    await clearVenueRoles(owner, organizationId)
     for (const table of TENANT_TABLES) {
       await owner.query(`delete from restro.${table} where tenant_id = $1`, [organizationId])
     }
@@ -160,18 +158,7 @@ async function seed(): Promise<void> {
     ).id
   for (const person of PEOPLE) {
     const userId = userIds.get(person.email) ?? ''
-    const [membership] = await db
-      .select({ id: authMember.id, role: authMember.role })
-      .from(authMember)
-      .where(and(eq(authMember.organizationId, organizationId), eq(authMember.userId, userId)))
-      .limit(1)
-    if (!membership) {
-      await db
-        .insert(authMember)
-        .values({ id: authModelId('member'), organizationId, userId, role: person.role })
-    } else if (membership.role !== person.role) {
-      await db.update(authMember).set({ role: person.role }).where(eq(authMember.id, membership.id))
-    }
+    await memberAs(organizationId, userId, person.role)
   }
 
   await clearOrganization(organizationId)

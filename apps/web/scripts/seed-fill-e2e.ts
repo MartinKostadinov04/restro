@@ -9,14 +9,14 @@
 // this machine.
 import { type ChangeSet, type NodeId, newId } from '@restro/core'
 import { apply, provisionMenu, provisionVenue } from '@restro/core/apply'
-import { authMember, authOrganization, nodes, venues, withTenant } from '@restro/db'
-import { and, eq, inArray } from 'drizzle-orm'
+import { authOrganization, nodes, venues, withTenant } from '@restro/db'
+import { eq, inArray } from 'drizzle-orm'
 import pg from 'pg'
 
 import { createAuth } from '../src/server/auth'
 import { getAuthDb, getPool } from '../src/server/db'
-import { authModelId } from '../src/server/ids'
 import { assertDevEnvironment, readAdminCredentials } from './lib/guard'
+import { memberAs } from './lib/seed-member'
 
 const ORGANIZATION = { name: 'Fill Club', slug: 'fill-club' }
 const VENUE = { name: 'Fill Club Sofia', slug: 'fill-club' }
@@ -87,16 +87,7 @@ async function seed(): Promise<void> {
         body: { name: ORGANIZATION.name, slug: ORGANIZATION.slug, userId: ownerId },
       })
     ).id
-  const [membership] = await db
-    .select({ id: authMember.id })
-    .from(authMember)
-    .where(and(eq(authMember.organizationId, organizationId), eq(authMember.userId, ownerId)))
-    .limit(1)
-  if (!membership) {
-    await db
-      .insert(authMember)
-      .values({ id: authModelId('member'), organizationId, userId: ownerId, role: 'owner' })
-  }
+  await memberAs(organizationId, ownerId, 'owner')
 
   const pool = getPool()
   const [existing] = await withTenant(pool, organizationId, (tx) =>

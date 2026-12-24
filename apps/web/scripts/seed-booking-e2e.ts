@@ -41,7 +41,7 @@
 // be booked (two from today) and the closed one.
 import { createPublishStore, publishStoreConfig } from '@restro/assets'
 import { addDaysToDay, guestBookingPath, serviceDate, type TenantId, WEEKDAYS } from '@restro/core'
-import { authMember, integrations, venues, withTenant } from '@restro/db'
+import { integrations, venues, withTenant } from '@restro/db'
 import { and, eq, isNull } from 'drizzle-orm'
 import pg from 'pg'
 
@@ -49,8 +49,7 @@ import { guestLinkOf } from '../../worker/src/guest-email/link'
 import { writeBookingFile } from '../../worker/src/publish/booking'
 import { e2eVenueWebsite } from '../e2e/support'
 import { createAuth } from '../src/server/auth'
-import { getAuthDb, getPool } from '../src/server/db'
-import { authModelId } from '../src/server/ids'
+import { getPool } from '../src/server/db'
 import { runWorkerCommand } from '../src/server/seed/service'
 import { runSettingsCommand } from '../src/server/settings/command'
 import { drawBookingPlan } from './e2e/booking-plan'
@@ -58,6 +57,7 @@ import { seedBookingSettings } from './e2e/booking-settings'
 import { DEMO_BAR_VENUE } from './lib/demo-bar'
 import { readAdminCredentials } from './lib/guard'
 import { seedDemoBarTable, seedStyleFromEnv } from './lib/seed-demo-bar-table'
+import { memberAs } from './lib/seed-member'
 
 const TENANT_ID = `tn_${'E2eBookingClub'.padEnd(22, '0')}` as TenantId
 const ORGANIZATION_SLUG = 'booking-club'
@@ -313,19 +313,7 @@ async function connectAndAskPrepayment(
 
 /** That account as an owner of Booking Club. */
 async function ownerMembership(userId: string): Promise<void> {
-  const db = getAuthDb()
-  const [membership] = await db
-    .select({ id: authMember.id })
-    .from(authMember)
-    .where(and(eq(authMember.organizationId, TENANT_ID), eq(authMember.userId, userId)))
-    .limit(1)
-  if (membership === undefined) {
-    await db
-      .insert(authMember)
-      .values({ id: authModelId('member'), organizationId: TENANT_ID, userId, role: 'owner' })
-  } else {
-    await db.update(authMember).set({ role: 'owner' }).where(eq(authMember.id, membership.id))
-  }
+  await memberAs(TENANT_ID, userId, 'owner')
 }
 
 /** Booking Club asks for a prepayment through that provider's test account (#582). */

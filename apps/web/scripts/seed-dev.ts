@@ -13,12 +13,11 @@
 // (#71, lib/demo-bar.ts) and Demo Lounge on the made-up barsy instance (#26, lib/demo-till.ts).
 import { CALL_WAITER_KINDS, menuPath, type VenueId } from '@restro/core'
 import { provisionTenant, provisionVenue, setGuestFeatures } from '@restro/core/apply'
-import { authMember, authOrganization, venues, withTenant } from '@restro/db'
-import { and, eq } from 'drizzle-orm'
+import { authOrganization, venues, withTenant } from '@restro/db'
+import { eq } from 'drizzle-orm'
 
 import { createAuth } from '../src/server/auth'
 import { getAuthDb, getPool } from '../src/server/db'
-import { authModelId } from '../src/server/ids'
 import { runSettingsCommand } from '../src/server/settings/command'
 import {
   assertDevEnvironment,
@@ -30,6 +29,7 @@ import {
 import { seedDemoBar } from './lib/seed-demo-bar'
 import { seedDemoMenu } from './lib/seed-demo-menu'
 import { seedDemoTill } from './lib/seed-demo-till'
+import { memberAs } from './lib/seed-member'
 
 const ORGANIZATION = { name: 'Demo Club', slug: 'demo-club' }
 const VENUE = { name: 'Demo Club Sofia', slug: 'demo-club' }
@@ -83,16 +83,7 @@ async function main(): Promise<void> {
   }
 
   // 3. The owner is a member (createOrganization adds the creator; a re-run may need it).
-  const [membership] = await db
-    .select({ id: authMember.id })
-    .from(authMember)
-    .where(and(eq(authMember.organizationId, organizationId), eq(authMember.userId, userId)))
-    .limit(1)
-  if (!membership) {
-    await db
-      .insert(authMember)
-      .values({ id: authModelId('member'), organizationId, userId, role: 'owner' })
-  }
+  await memberAs(organizationId, userId, 'owner')
 
   // 4. The venue.
   const [venueRow] = await withTenant(pool, organizationId, (tx) =>
