@@ -60,6 +60,7 @@ import {
 } from '@restro/sim-pos'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
+import { openHoursAround } from '../../../packages/core/src/testing/open-hours'
 import { readFloorOf } from '../src/jobs/floor'
 import {
   checkPayment,
@@ -239,9 +240,17 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
     await query(`update restro.tables set tag = 'payment' where venue_id = $1 and number = 'PU1'`, [
       demo.venueId,
     ])
+    // Open whatever the hour: phones order only while the venue is open (#1338).
+    const { serviceDayEndsAt, serviceHours } = openHoursAround(new Date(), venue.timezone)
     await query(
-      `update restro.venues set settings = jsonb_set(settings, '{ordering}', $2::jsonb) where id = $1`,
-      [demo.venueId, JSON.stringify({ ...DEFAULT_ORDERING_SETTINGS, locationCheck: false })],
+      `update restro.venues
+          set service_day_ends_at = $3, settings = jsonb_set(settings, '{ordering}', $2::jsonb)
+        where id = $1`,
+      [
+        demo.venueId,
+        JSON.stringify({ ...DEFAULT_ORDERING_SETTINGS, locationCheck: false, serviceHours }),
+        serviceDayEndsAt,
+      ],
     )
     // Ordering from the phone is on: guests order here.
     await query(

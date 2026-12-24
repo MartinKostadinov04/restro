@@ -23,6 +23,7 @@ describe.skipIf(!hasDatabase)('the Undo window of Tonight (as the restro_app rol
 
   beforeAll(async () => {
     world = await openServiceWorld('undo-window')
+    await world.openAroundTheClock()
     ownerId = await world.addUser('owner')
     const { rows } = await world.owner.query<{ timezone: string; ends: string }>(
       'select timezone, service_day_ends_at::text as ends from restro.venues where id = $1',

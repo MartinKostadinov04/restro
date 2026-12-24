@@ -22,6 +22,7 @@ import type pg from 'pg'
 
 import { DEVICE_KEY_COOKIE } from '../cookie-prefix'
 import {
+  openTheVenues,
   removeOrgs,
   type SeededOrg,
   seedOrg,
@@ -116,11 +117,30 @@ const pinHmacOf = (tenantId: string, pin: string) =>
  */
 const CALENDAR_DAY: VenueClock = { timezone: 'UTC', serviceDayEndsAt: '00:00' }
 
+/**
+ * Open all that day: the record asks who may open a table, not when (outside the hours Tonight
+ * asks first, #1338).
+ */
+const ALL_DAY = { opens: '00:00', lastOrders: '23:45', closes: '23:59' } as const
+const OPEN_ALL_DAY = {
+  serviceDayEndsAt: '00:00',
+  serviceHours: {
+    mon: ALL_DAY,
+    tue: ALL_DAY,
+    wed: ALL_DAY,
+    thu: ALL_DAY,
+    fri: ALL_DAY,
+    sat: ALL_DAY,
+    sun: ALL_DAY,
+  },
+}
+
 /** Writes the world and everybody in it. */
 export async function seedRecordWorld(app: DbPool, owner: pg.Pool): Promise<RecordWorld> {
   const org = await seedOrg(app, owner, 'RECORD', CALENDAR_DAY)
   const quiet = await seedOrg(app, owner, 'QUIET', CALENDAR_DAY)
   const half = await seedOrg(app, owner, 'HALF', CALENDAR_DAY)
+  for (const world of [org, quiet, half]) await openTheVenues(owner, world, OPEN_ALL_DAY)
   const accounts: string[] = []
   const people: Person[] = []
   const [here, elsewhere] = org.venues

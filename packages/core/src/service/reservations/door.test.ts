@@ -168,6 +168,7 @@ describe.skipIf(!hasDatabase)('the door (as the restro_app role)', () => {
 
   beforeAll(async () => {
     world = await openServiceWorld('door')
+    await world.openAroundTheClock()
     ownerId = await world.addUser('owner')
     floorOnlyId = await world.addUser('member')
     await world.addStaff(['reservations.tonight'], floorOnlyId)

@@ -57,6 +57,7 @@ describe.skipIf(!hasDatabase)('the location check and the guest limits (as restr
         JSON.stringify({ ...DEFAULT_ORDERING_SETTINGS, locationCheck: true, spot: SPOT, ...over }),
       ],
     )
+    await world.openAroundTheClock()
   }
 
   /** Re-issues the table's code as `table.reissue` does: a new code, the generation raised. */

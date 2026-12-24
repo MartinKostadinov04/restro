@@ -5,7 +5,15 @@
 // leak in an answer shows; `fingerprint` hashes every tenant-bound row, so a write shows.
 import { randomUUID } from 'node:crypto'
 
-import { BASIC_DESIGN_VALUES, hashTableCode, newId, serviceDate, styleValuesOf } from '@restro/core'
+import {
+  BASIC_DESIGN_VALUES,
+  DEFAULT_ORDERING_SETTINGS,
+  hashTableCode,
+  newId,
+  type ServiceHours,
+  serviceDate,
+  styleValuesOf,
+} from '@restro/core'
 import {
   createArea,
   createIntegration,
@@ -21,6 +29,7 @@ import type pg from 'pg'
 import { createItemAction, createSectionAction } from '@/composer/actions'
 import { createTagAction } from '@/composer/tag-actions'
 
+import { openHoursAround } from '../../../../../../packages/core/src/testing/open-hours'
 import { asked } from '../attack-session'
 
 const SEED = ['restro', 'system', 'attack-seed'] as const
@@ -443,6 +452,35 @@ async function seedVenue(
     heldSnapshot,
     publishedSnapshot,
     fillRun: fill.runId,
+  }
+}
+
+/**
+ * Opens both venues' hours. A new venue has none, so it is closed and Tonight asks before it opens
+ * a table (#1338): a test about anything else than that question calls this. The hours hold any
+ * moment, unless the caller gives its own.
+ */
+export async function openTheVenues(
+  owner: pg.Pool,
+  org: SeededOrg,
+  hours?: { readonly serviceDayEndsAt: string; readonly serviceHours: ServiceHours },
+): Promise<void> {
+  for (const venue of org.venues) {
+    const { rows } = await owner.query<{ timezone: string }>(
+      'select timezone from restro.venues where id = $1',
+      [venue.id],
+    )
+    const open = hours ?? openHoursAround(new Date(), rows[0]?.timezone as string)
+    await owner.query(
+      `update restro.venues
+          set service_day_ends_at = $2, settings = jsonb_set(coalesce(settings, '{}'::jsonb), '{ordering}', $3::jsonb)
+        where id = $1`,
+      [
+        venue.id,
+        open.serviceDayEndsAt,
+        JSON.stringify({ ...DEFAULT_ORDERING_SETTINGS, serviceHours: open.serviceHours }),
+      ],
+    )
   }
 }
 

@@ -127,6 +127,7 @@ describe.skipIf(!hasDatabase)("Send's guards (as the restro_app role)", () => {
         JSON.stringify({ ...DEFAULT_ORDERING_SETTINGS, locationCheck: false, ...change }),
       ],
     )
+    await world.openAroundTheClock()
   }
 
   async function add(itemId: string, qty: number, note = '', optionIds: string[] = []) {

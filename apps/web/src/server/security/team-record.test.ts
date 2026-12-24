@@ -32,6 +32,7 @@ import { ATTACKS, type Attack } from './attack-table'
 import {
   changedTables,
   fingerprint,
+  openTheVenues,
   removeOrgs,
   rowsActedBy,
   rowsMentioning,
@@ -253,6 +254,7 @@ describe.skipIf(!hasDatabase)('what a person of Restro’s team changes', () => 
 
   const seed = async () => {
     org = await seedOrg(app, owner, 'TEAM')
+    await openTheVenues(owner, org)
     orgs.push(org)
     // After the seed, which acts as the owner: nothing stored names the team yet.
     await owner.query('insert into restro.operators (user_id, granted_by) values ($1, $2)', [

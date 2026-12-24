@@ -179,6 +179,7 @@ describe.skipIf(!hasDatabase)('Send and the sent order (as the restro_app role)'
         }),
       ],
     )
+    await world.openAroundTheClock()
     // These tests send notes and options and open the POS bill with the first items; what a POS
     // that takes neither does is #78's (send-guards.test.ts).
     await world.declareCapabilities({ notesReachTicket: true, firstItemsOpenBill: true })
@@ -462,10 +463,7 @@ describe.skipIf(!hasDatabase)('Send and the sent order (as the restro_app role)'
         status: 'accepted',
       })
     } finally {
-      await world.owner.query(
-        `update restro.venues set settings = jsonb_set(settings, '{ordering,serviceHours}', $2::jsonb) where id = $1`,
-        [world.venueId, JSON.stringify(DEFAULT_ORDERING_SETTINGS.serviceHours)],
-      )
+      await world.openAroundTheClock()
     }
   })
 
