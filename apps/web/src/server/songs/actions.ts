@@ -6,7 +6,7 @@
 // never the request's) and that the venue is theirs and has song requests on (D155), then reads or
 // writes as that signed-in account. The marks are made by the wrapper (`server/action`), which does
 // all of that and checks their permission first. The service side checks the right again:
-// `songs.queue` to read and to mark, `ordering.pause` for the door (D171).
+// `songs.queue` to read and to mark, both `ordering.pause` and that for the door (D171).
 import { idSchema, readModules } from '@restro/core'
 import { z } from 'zod'
 

@@ -13,9 +13,10 @@
 //   device never reaches the price of a request and a stale sign-in asks for the password again
 //   (D122 §7).
 //
-// **The door is deliberately neither of them.** D171: "who may open and close requests is not a
-// setting: it reuses the roles that already hold the ordering pause" — so the door's commands carry
-// `ordering.pause`, and no third key stands for something a venue has already decided.
+// **The door has no key of its own.** D171: "who may open and close requests is not a setting: it
+// reuses the roles that already hold the ordering pause" — so the door's commands ask for
+// `ordering.pause`. They ask for `songs.queue` beside it (D212): the door stands on the DJ's
+// screen, which only that key opens.
 //
 // **Where the PIN falls.** The DJ's taps are quick on a shared device, which is D141's own test read
 // honestly: a play-mark is one tap of his night, and on a shared device the Log names the device's
@@ -317,11 +318,12 @@ export const SONG_COMMANDS = {
 
   // --- The door to new requests (D168, D171) -------------------------------------------------
   // `ordering.pause`, because D171 says the door is not a setting of its own: it reuses the roles
-  // that already hold the pause. Opening a night writes its record; a guest's ask never does.
+  // that already hold the pause; and `songs.queue`, which opens the screen it is on. Opening a night writes its record; a guest's ask never does.
   'songs.open_door': defineCommand({
     schema: z.strictObject({ type: z.literal('songs.open_door') }),
     origins: ['staff'],
     permission: 'ordering.pause',
+    alsoNeeds: ['songs.queue'],
     quickOnSharedDevice: true,
     idempotency: 'by_nature',
     handle: (stx) => setSongDoor(stx, { open: true }),
@@ -330,6 +332,7 @@ export const SONG_COMMANDS = {
     schema: z.strictObject({ type: z.literal('songs.close_door') }),
     origins: ['staff'],
     permission: 'ordering.pause',
+    alsoNeeds: ['songs.queue'],
     quickOnSharedDevice: true,
     idempotency: 'by_nature',
     handle: (stx) => setSongDoor(stx, { open: false }),

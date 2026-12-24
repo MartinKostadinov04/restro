@@ -46,6 +46,20 @@ describe('the service commands', () => {
     }
   })
 
+  it('asks the DJ’s queue beside the pause for the door, and a second key nowhere else (D212)', () => {
+    const narrowed = Object.entries(SERVICE_COMMANDS)
+      .filter(([, definition]) => 'alsoNeeds' in definition)
+      .map(([type, definition]) => [
+        type,
+        definition.permission,
+        (definition as { alsoNeeds: readonly Permission[] }).alsoNeeds,
+      ])
+    expect(narrowed).toEqual([
+      ['songs.open_door', 'ordering.pause', ['songs.queue']],
+      ['songs.close_door', 'ordering.pause', ['songs.queue']],
+    ])
+  })
+
   it('lets a shared device run only the quick answers, never a settings change (#85)', () => {
     // A shared device's own account holds what Staff hold for exactly these commands; every other
     // staff command asks the person's PIN (`pin_required`), and a PIN never unlocks settings.

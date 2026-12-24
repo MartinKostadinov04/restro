@@ -319,6 +319,17 @@ describe.skipIf(!hasDatabase)('the DJ’s read (as the restro_app role)', () => 
   })
 
   it('reads the closed door, and the night’s own count, after the door is shut', async () => {
+    // The pause alone never moves it (D212): a waiter's, or a shared tablet with nobody named.
+    const tablet = 'sess-read-tablet'
+    await world.addSharedDevice(tablet)
+    const refused = { status: 'refused', code: 'permission_denied' }
+    expect(await run({ type: 'songs.close_door' }, person(waiterId))).toMatchObject(refused)
+    expect(await run({ type: 'songs.close_door' }, person(djNoDoorId))).toMatchObject(refused)
+    const bare = { kind: 'user' as const, userId: ownerId, sessionId: tablet }
+    expect(
+      await run({ type: 'songs.close_door' }, { ...person(ownerId), actor: bare }),
+    ).toMatchObject(refused)
+    expect((await readAs(djId)).requestsOpen).toBe(true)
     await accepted({ type: 'songs.close_door' }, person(djId))
     const read = await readAs(djId)
     expect(read.requestsOpen).toBe(false)

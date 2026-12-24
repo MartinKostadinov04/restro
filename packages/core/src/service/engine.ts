@@ -278,9 +278,10 @@ export async function executeCommand(
       const grants = await resolveGrants(tx, context.tenantId, venue.id, context.actor, { quick })
       if (!grants.ok) throw new Refusal(refused(actionId, grants.code))
       const permitted =
-        needed === null ||
-        grants.permissions.has(needed) ||
-        (definition.alsoPermittedBy ?? []).some((wider) => grants.permissions.has(wider))
+        (needed === null ||
+          grants.permissions.has(needed) ||
+          (definition.alsoPermittedBy ?? []).some((wider) => grants.permissions.has(wider))) &&
+        (definition.alsoNeeds ?? []).every((other) => grants.permissions.has(other))
       if (!permitted) {
         // A reservation action the venue put on one tap, from a device with nobody on it: the
         // device's own account holds only what Staff hold, and two of D141's taps (seating a
