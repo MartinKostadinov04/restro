@@ -700,13 +700,8 @@ describe.skipIf(!hasDatabase)('the money on a reservation (as the restro_app rol
             [paymentId],
           )
         ).rows[0]?.state
-      /** The usual way there: Reserved, its capture made due by Confirm, then the access lost. */
-      const endedAfterConfirm = async (ending: 'not_charged' | 'outcome_unknown') => {
-        const booking = await ended(ending)
-        await world.owner.query(
-          "update restro.reservations set status = 'reserved' where id = $1",
-          [booking.id],
-        )
+      /** Records that the booking's capture is to be taken, as Confirm does. */
+      const makeDue = async (booking: { readonly id: string; readonly paymentId: string }) => {
         await world.owner.query(
           `insert into restro.log_entries
              (tenant_id, venue_id, at, service_date, kind, reservation_id, payment_id, to_state,
@@ -715,6 +710,15 @@ describe.skipIf(!hasDatabase)('the money on a reservation (as the restro_app rol
                    'restro', 'system', 'test-seed')`,
           [world.tenantId, world.venueId, NOW, NIGHT, booking.id, booking.paymentId],
         )
+      }
+      /** The usual way there: Reserved, its capture made due by Confirm, then the access lost. */
+      const endedAfterConfirm = async (ending: 'not_charged' | 'outcome_unknown') => {
+        const booking = await ended(ending)
+        await world.owner.query(
+          "update restro.reservations set status = 'reserved' where id = $1",
+          [booking.id],
+        )
+        await makeDue(booking)
         return booking
       }
       /** The payment's whole row: what no act on the booking may touch. */
@@ -968,14 +972,29 @@ describe.skipIf(!hasDatabase)('the money on a reservation (as the restro_app rol
           expect(await read(id)).toMatchObject({ life: 'taken' })
         })
 
+        it('is no money once it is closed as unresolved, and a cancel asks nothing about it', async () => {
+          const booking = await open()
+          await makeDue(booking)
+          // The premise: until it is closed, a capture that is due counts as money being taken.
+          expect((await sheet(booking.id)).money).toMatchObject({ taking: true })
+          await accept(close(booking.id))
+          expect((await sheet(booking.id)).money).toBeNull()
+          await accept({ type: 'reservation.cancel', reservationId: booking.id } as ServiceCommand)
+          expect(await lines(booking.id, 'reservation.money')).toEqual([])
+        })
+
         it('offers no link and no cash past its deadline while it is not settled', async () => {
           const { id, tokenHash } = await open({ captured: false })
           expect(await offers(id)).toMatchObject({ link: false, cash: false, confirmLink: false })
           for (const command of [link(id), cash(id)]) {
-            expect(await run(command), command.type).toMatchObject({ status: 'refused' })
+            expect(await run(command), command.type).toMatchObject({
+              status: 'refused',
+              code: 'prepayment_checking',
+            })
           }
           expect(await guestPay(tokenHash)).toMatchObject({ status: 'refused' })
-          expect(await run(record(id))).toMatchObject({ code: 'prepayment_pending' })
+          expect(await read(id)).toMatchObject({ life: 'checking' })
+          expect(await run(record(id))).toMatchObject({ code: 'prepayment_open' })
         })
 
         it('offers the link again for a hold let go with the provider’s answer', async () => {

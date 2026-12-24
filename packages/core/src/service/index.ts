@@ -750,7 +750,6 @@ export {
   spotStateOfNight,
 } from './reservations/plan-state'
 export {
-  CLOSED_UNRESOLVED,
   hasOpenPrepayment,
   PREPAYMENT_FORM_MS,
   PREPAYMENT_OPEN_STATES,
@@ -762,10 +761,10 @@ export {
   prepaymentCaptureMinor,
   prepaymentNextStep,
   prepaymentNotTaken,
-  prepaymentUnresolved,
   prepaymentUnresolvedFrom,
 } from './reservations/prepayment'
 export {
+  CLOSED_UNRESOLVED,
   confirmOffersLink,
   HOLD_LAPSED_REASON,
   PREPAYMENT_LIVES,
@@ -775,6 +774,7 @@ export {
   paidInCashOffered,
   paymentLinkOffered,
   prepaymentLife,
+  prepaymentUnresolved,
   prepaymentWanted,
   prepaymentWarnAt,
   prepaymentWarnDue,

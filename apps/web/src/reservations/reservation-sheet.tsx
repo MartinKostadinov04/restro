@@ -88,6 +88,7 @@ import {
   MoneyQuestion,
   type MoneyRecordChange,
   MoneySection,
+  offersRecordMoney,
 } from './reservation-money'
 import {
   type CashPayment,
@@ -335,6 +336,7 @@ function Body({
           onSendLink={onSendLink}
           onCash={onCash}
           onCloseUnresolved={onCloseUnresolved}
+          offersRecord={onRecordMoney !== undefined && offersRecordMoney(detail, frame)}
         />
       )}
       {row.kind === 'block' ? null : (

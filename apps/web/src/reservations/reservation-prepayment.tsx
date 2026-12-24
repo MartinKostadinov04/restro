@@ -19,8 +19,9 @@
 //
 // A prepayment whose payment never settled, 7 days past its capture deadline (#661), offers an
 // owner **Close as unresolved**: it closes the prepayment in Restro only, nothing is sent to the
-// payment provider, and both the confirmation and the closed line say to check the payment in the
-// provider's dashboard. Only on the owner's own sign-in, never on a shared device.
+// payment provider, and the closed line says that it is not known if the money was taken (D214): no
+// link and no cash after that, and money found taken goes through "Record money…". Only on
+// a personal sign-in, never on a shared device.
 import { decimalToMinor, MoneyError, minorToDecimal } from '@restro/core'
 import { useTranslations } from 'next-intl'
 import { useCallback, useEffect, useState } from 'react'
@@ -168,6 +169,7 @@ function usePendingRefusal() {
         if (error === 'paying_not_set_up') return t('pp_paying_off')
         if (error === 'prepayment_held') return t('pp_already_held')
         if (error === 'prepayment_busy') return t('pp_busy')
+        if (error === 'prepayment_checking') return t('pp_checking_no')
         if (error === 'prepayment_settled') return t('pp_settled')
         if (error === 'prepayment_unknown') return t('pp_unknown')
         if (error === 'prepayment_not_charged') return t('pp_not_charged')
@@ -258,8 +260,11 @@ const STATE_WORDS = {
   released: 'pp_released',
   not_taken: 'pp_not_taken',
   lapsed: 'pp_lapsed',
+  // Past its deadline and never settled: the hold may be gone, or the money taken (D214).
+  checking: 'pp_checking',
   cash: 'pp_cash',
-  unresolved: 'pp_unresolved',
+  // Closed by a person with no answer: as unknown as `outcome_unknown` (D214).
+  unresolved: 'pp_outcome_unknown',
   // Restro lost access to the venue's payment account (D213).
   not_charged: 'pp_not_charged',
   outcome_unknown: 'pp_outcome_unknown',
@@ -401,6 +406,7 @@ export function PrepaymentSection({
   onSendLink,
   onCash,
   onCloseUnresolved,
+  offersRecord = false,
 }: {
   detail: RvDetailView
   frame: RvFrame
@@ -413,6 +419,8 @@ export function PrepaymentSection({
   onCash?: ((payment: CashPayment) => void) | undefined
   /** "Close as unresolved" (#661); absent where the screen offers it not. */
   onCloseUnresolved?: ((close: UnresolvedClose) => void) | undefined
+  /** Whether this person is offered "Record money…" on this sheet (`offersRecordMoney`). */
+  offersRecord?: boolean
 }) {
   const t = useTranslations('reservations')
   const money = useMoney()
@@ -503,6 +511,11 @@ export function PrepaymentSection({
           {t(words, { amount })}
         </p>
       )}
+      {prepayment?.life === 'unknown' && offersRecord ? (
+        <p className="[overflow-wrap:anywhere]" data-testid="rv-prepay-unknown-do">
+          {t('pp_unknown_do')}
+        </p>
+      ) : null}
       {pending && mayPending ? (
         <div className="flex min-w-0 flex-wrap gap-2">
           {offersLink ? (

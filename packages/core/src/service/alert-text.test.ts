@@ -543,6 +543,16 @@ describe("a booking's prepayment not taken or stuck (#657, #661)", () => {
     }
   })
 
+  it('words one nobody knows the outcome of by the booking, never a table (D214)', () => {
+    const lost = { kind: 'payment_outcome_unknown', details: booking }
+    expect(alertMessage(lost, noTable('en'), 'new').title).toBe(
+      'Club Nova: not known if a booking’s prepayment was charged',
+    )
+    expect(alertMessage(lost, noTable('bg'), 'new').title).toBe(
+      'Club Nova: не е ясно дали предплащане по резервация е таксувано',
+    )
+  })
+
   it('reads the Log’s own marker the same way, which keeps no details', () => {
     const logged = { kind: 'payment_stuck', details: { booking: true } }
     expect(alertMessage(logged, noTable('en'), 'new').title).toBe(

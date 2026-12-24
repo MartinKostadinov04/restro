@@ -3,7 +3,8 @@
 // from the payment's state alone. No alert, no answer to one and no day's close takes a payment off
 // this list: it is the only place a person finds it, until closing by hand exists (#1290, part 3).
 //
-// A booking's prepayment never ends so (`prepayment.account_gone`): it stays open on its booking.
+// A booking's prepayment can end so too (`prepayment.account_gone`, D214) and is not listed here: its
+// booking says it, and there the money found is recorded.
 
 import {
   paymentHolds,

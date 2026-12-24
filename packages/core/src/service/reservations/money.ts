@@ -59,6 +59,7 @@ import {
   accessLostEnding,
   type PrepaymentLife,
   prepaymentLife,
+  prepaymentUnresolved,
   prepaymentWanted,
   recordMoneyOffered,
 } from './prepayment-life'
@@ -149,7 +150,8 @@ export interface ReservationMoneyDispute {
  * Neither is one that ended because Restro lost access to the venue's payment account (D213), due or
  * not: `not_charged` was never taken, and of `outcome_unknown` nobody knows that the club has it, so
  * Restro neither credits it nor asks about it. A person who finds the money records it with "Record
- * money…", and from then on it counts: the recorded method is read first.
+ * money…", and from then on it counts: the recorded method is read first. One closed as unresolved is
+ * read the same way (D214).
  *
  * Plain reads: the caller holds the reservation's lock where it writes after, and the payment row is
  * only read.
@@ -196,6 +198,7 @@ export async function readMoney(
     payment === undefined ||
     prepaymentNotTaken(payment) ||
     accessLostEnding(payment.state) !== null ||
+    prepaymentUnresolved(payment) ||
     !(await prepaymentCaptureDue(tx, row.id, row.prepayPaymentId))
   ) {
     return null
@@ -414,9 +417,9 @@ async function prepaymentLifeNow(
  * the money. An amount comes with how it came. Refused `kind_not_allowed` on a block,
  * `prepayment_pending` while the prepayment is pending (asked, or its hold lapsed) and the party is
  * still to come (cash is then recorded through "Paid in cash", #583), `prepayment_open` while the
- * guest's card holds it (its amount is the provider's to settle), `prepayment_busy` on a closed
- * booking whose pending prepayment the worker has not let go yet (a lapsed hold the check has not
- * read, a card form still open, a release under way), `money_online` for an amount or method typed
+ * guest's card holds it or its hold is still being checked (its amount is the provider's to settle),
+ * `prepayment_busy` on a closed booking whose pending prepayment the worker has not let go yet (a
+ * card form still open, a release under way), `money_online` for an amount or method typed
  * over money that came online, `money_missing` for an answer about money nobody recorded, and
  * `money_refunded` for an answer other than given back on online money the provider gave back
  * whole. On a booking taken out of the book only the answer may change (a sum to be given back is
@@ -443,7 +446,7 @@ export async function recordMoney(
   // Money asked and not in goes through "Paid in cash" (#583) while the party is still to come; on
   // a closed booking, where that is no longer offered, it is recorded here (#669).
   if (!recordMoneyOffered(life, reservation.status)) {
-    return refuse(life === 'held' ? 'prepayment_open' : 'prepayment_pending')
+    return refuse(life === 'held' || life === 'checking' ? 'prepayment_open' : 'prepayment_pending')
   }
   // Recording it ends the pending prepayment. Never beside a payment the worker may still move:
   // money on the record lets a hold go (`paidAnotherWay`), and the next tap finds it settled.

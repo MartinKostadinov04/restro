@@ -8,9 +8,11 @@
 //   record where it had none (never over one), and the guest is emailed his own link
 //   (`prepayment_link`), queued in the same transaction. Sent again, it is another email: each
 //   send is its own Log entry.
+// - Staff's moves are refused `prepayment_checking` once a hold's deadline has passed and the payment
+//   has not ended (D214): the money may have been taken, or may still be.
 // - Every move waits (`prepayment_busy`) while the booking's prepayment is with the provider and not
-//   at its card form (a hold past its deadline the check has not let go yet, a release under way),
-//   and when another command gave the booking a new prepayment while this one waited for its lock.
+//   at its card form (a release under way), and when another command gave the booking a new
+//   prepayment while this one waited for its lock.
 // - `reservation.guest_pay` (guest, by the link's token hash): the pay step of the guest's own link,
 //   behind Turnstile in its caller. A booking still pending gets a prepayment the worker makes a
 //   hold for, exactly as the booking page's (`askPrepayment`); a card form still open is handed to
@@ -82,10 +84,9 @@ async function lockPending(
 }
 
 /**
- * True while the booking's prepayment is in the provider's hands and not at its card form: a hold
- * (its deadline passed or not, until the check finds it gone) or a release under way. Staff moves
- * wait for it to settle, so cash is never recorded beside a card the worker may still charge, and a
- * lapsed hold is let go (and the guest told) before the booking is asked for again.
+ * True while the booking's prepayment is in the provider's hands and not at its card form: a hold,
+ * or a release under way. Staff moves wait for it to settle, so cash is never recorded beside a card
+ * the worker may still charge.
  */
 function paymentBusy(payment: PrepaymentRow | null): boolean {
   return payment !== null && payment.settledAt === null && !AT_FORM.includes(payment.state)
@@ -110,6 +111,7 @@ async function lifeOf(
 /** The refusal for a booking whose prepayment cannot take this move, by why. */
 function refusalOf(life: PrepaymentLife, status: string): ServiceResult {
   if (life === 'held') return refuse('prepayment_held')
+  if (life === 'checking') return refuse('prepayment_checking')
   if (life === 'taken') return refuse('prepayment_settled')
   if (life === 'unknown') return refuse('prepayment_unknown')
   if (status !== 'requested' && status !== 'reserved') return refuse('reservation_closed')
@@ -177,8 +179,7 @@ export async function sendPaymentLink(
   }
   const life = await lifeOf(stx, reservation, payment)
   if (!paymentLinkOffered(life, reservation.status)) return refusalOf(life, reservation.status)
-  // A hold past its deadline the check has not let go yet: asked again now, the booking would
-  // never read "no longer held" and its guest never be told.
+  // A release under way: the booking is asked again once it has settled.
   if (paymentBusy(payment)) return refuse('prepayment_busy')
   if (reservation.guestId === null) return refuse('guest_missing')
   const online = readOnlineSettings((await readSettings(stx))?.online)
@@ -400,7 +401,7 @@ export async function paidInCash(
   }
   const life = await lifeOf(stx, reservation, payment)
   if (!paidInCashOffered(life, reservation.status)) {
-    return life === 'held' || life === 'taken' || life === 'unknown'
+    return life === 'held' || life === 'checking' || life === 'taken' || life === 'unknown'
       ? refusalOf(life, reservation.status)
       : ['requested', 'reserved', 'waiting', 'seated'].includes(reservation.status)
         ? refuse('prepayment_not_asked')
@@ -412,8 +413,7 @@ export async function paidInCash(
   if (reservation.prepayMinor !== command.amountMinor) {
     return refused(null, 'prepayment_amount_changed', { amountMinor: reservation.prepayMinor })
   }
-  // A hold past its deadline the check has not let go yet, or a release under way: cash now would
-  // stand beside a card the worker may still charge.
+  // A release under way: cash now would stand beside a card the worker may still charge.
   if (paymentBusy(payment)) return refuse('prepayment_busy')
   if (payment !== null && AT_FORM.includes(payment.state)) {
     await stx.tx

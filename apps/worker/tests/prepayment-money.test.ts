@@ -7,7 +7,8 @@
 // calling off from his own link leaves the money as it stands for staff to answer. A prepayment
 // Confirm made due counts as money before its capture lands (Cancel and Delete ask, the answer
 // stands), a late capture on a booking the guest called off shows on Tonight, a part refund names
-// what is still held, and "Record money…" is refused while the prepayment is pending or lapsed.
+// what is still held, and "Record money…" is refused while the prepayment is pending, being checked
+// or lapsed.
 // Nothing real is reached: the provider is the simulator.
 import { randomUUID } from 'node:crypto'
 
@@ -628,7 +629,7 @@ describe.skipIf(!hasDatabase)('the money record of a booking paid online (#584)'
     ])
   })
 
-  it('refuses "Record money…" while the prepayment is pending or lapsed, pointing to Paid in cash', async () => {
+  it('refuses "Record money…" while the prepayment is pending, being checked or lapsed', async () => {
     const typed = (reservationId: string) =>
       run({
         type: 'reservation.record_money',
@@ -653,14 +654,14 @@ describe.skipIf(!hasDatabase)('the money record of a booking paid online (#584)'
       status: 'refused',
       code: 'prepayment_open',
     })
-    // The hold's deadline passed before the check ran: lapsed.
+    // The hold's deadline passed before the check ran: being checked, its amount not known (D214).
     await query(
       `update restro.payments set capture_before = now() - interval '1 minute' where id = $1`,
       [held.paymentId],
     )
     expect(await typed(held.reservationId)).toMatchObject({
       status: 'refused',
-      code: 'prepayment_pending',
+      code: 'prepayment_open',
     })
     // Let go at its deadline: still lapsed.
     const gone = await heldBooking()

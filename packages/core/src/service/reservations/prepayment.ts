@@ -42,14 +42,19 @@ import { z } from 'zod'
 import { captureUnanswered } from '../../capture-answers'
 import { idSchema, newId } from '../../ids'
 import type { GuestEmailKind } from '../../jobs'
-import { ACCESS_REMOVED_REASON, accountRemoved } from '../account-removed'
-import { cardFormOverdue, PAYMENT_CAPTURE_FAILED_KIND, PAYMENT_STUCK_KIND } from '../alert-rules'
+import { ACCESS_REMOVED_REASON, accountRemoved, raiseOutcomeUnknown } from '../account-removed'
+import {
+  cardFormOverdue,
+  PAYMENT_CAPTURE_FAILED_KIND,
+  PAYMENT_OUTCOME_UNKNOWN_KIND,
+  PAYMENT_STUCK_KIND,
+} from '../alert-rules'
 import type { ServiceTx } from '../definition'
 import { recordRetainUntil } from '../log'
 import { accepted, refused, type ServiceResult } from '../results'
 import { guestEmailOwed } from './guest-email'
 import { type OnlineSettings, PREPAYMENT_MAX_MINOR, readOnlineSettings } from './online-settings'
-import { accessLostEnding } from './prepayment-life'
+import { accessLostEnding, CLOSED_UNRESOLVED, prepaymentUnresolved } from './prepayment-life'
 import { RECEIPT_EMAIL_DETAIL } from './prepayment-receipt'
 import { lockReservation, lockSettings, type Reservation, refuse } from './rows'
 
@@ -553,7 +558,9 @@ export async function setPrepaymentAmount(
   const reservation = await lockReservation(stx, command.reservationId)
   if (payment === null || reservation === null) return refuse('prepayment_missing')
   const lost = lostAccessRefusal(payment)
-  if (lost === 'prepayment_unknown') return refuse(lost)
+  if (lost === 'prepayment_unknown' || prepaymentUnresolved(payment)) {
+    return refuse('prepayment_unknown')
+  }
   if (lost !== null && reservation.prepayState !== 'asked') return refuse(lost)
   if (reservation.prepayState !== 'asked' && reservation.prepayState !== 'held') {
     return refuse('prepayment_settled')
@@ -678,6 +685,9 @@ async function lockBoth(
 /** The alert kinds a command that may let a prepayment go claims: the failed capture's. */
 const LET_GO_ALERTS = [PAYMENT_CAPTURE_FAILED_KIND] as const
 
+/** The kinds an ending at a removed account claims: not taken, or nobody knows (D213, D214). */
+const ACCOUNT_GONE_ALERTS = [PAYMENT_CAPTURE_FAILED_KIND, PAYMENT_OUTCOME_UNKNOWN_KIND] as const
+
 /**
  * Tells the venue a booking's prepayment could not be taken (#657), once per prepayment: the same
  * alert as a closed bill's failed capture (`payment_capture_failed`, the owners' money), naming
@@ -742,7 +752,13 @@ function at(
 async function settle(
   stx: ServiceTx,
   payment: PrepaymentRow,
-  state: 'captured' | 'released' | 'capture_failed' | 'unconfirmed' | 'not_charged',
+  state:
+    | 'captured'
+    | 'released'
+    | 'capture_failed'
+    | 'unconfirmed'
+    | 'not_charged'
+    | 'outcome_unknown',
   set: Partial<typeof payments.$inferInsert> = {},
 ): Promise<void> {
   await stx.tx
@@ -1113,11 +1129,13 @@ export async function prepaymentSettle(
 
 /**
  * `prepayment.account_gone` (D213): the venue removed Restro from the account this prepayment was
- * asked at, so nothing can be asked there any more, and the prepayment ends `not_charged`. Never
- * where a capture has no definite answer (`capture_unanswered`): a person can't record yet what
- * they found of a booking's prepayment, so it stays open, on the reservation and with Restro's team
- * (`prepayment.stuck`), until the 7-day rule (`closePrepaymentUnresolved`). The guest gets no email:
- * nobody can see that the card was let go. A capture the provider had refused still tells the venue.
+ * asked at, so nothing can be asked there any more. It ends `not_charged`, or at once
+ * `outcome_unknown` where a capture has no definite answer: nobody can say whether it was taken, and
+ * no answer can come any more (D214). That one the booking never reads let go, Restro's team is told
+ * once, and what a person found is recorded with "Record money…". Until the removal is recorded an
+ * unanswered capture stays open (`capture_unanswered`), up to the 7-day rule
+ * (`closePrepaymentUnresolved`). The guest gets no email: nobody can see that the card was let go. A
+ * capture the provider had refused still tells the venue.
  */
 export const PrepaymentAccountGoneSchema = z.strictObject({
   type: z.literal('prepayment.account_gone'),
@@ -1128,7 +1146,7 @@ export async function prepaymentAccountGone(
   stx: ServiceTx,
   command: z.output<typeof PrepaymentAccountGoneSchema>,
 ): Promise<ServiceResult> {
-  const locked = await lockBoth(stx, command.paymentId, LET_GO_ALERTS)
+  const locked = await lockBoth(stx, command.paymentId, ACCOUNT_GONE_ALERTS)
   if ('refusal' in locked) return locked.refusal
   const { payment, reservation, alerts: raised } = locked
   if (payment.settledAt !== null) return at(payment, payment.state, false, reservation)
@@ -1137,25 +1155,40 @@ export async function prepaymentAccountGone(
     .select({ outcome: paymentSteps.outcome, answer: paymentSteps.answer })
     .from(paymentSteps)
     .where(and(eq(paymentSteps.paymentId, payment.id), eq(paymentSteps.step, 'capture')))
-  if (captureUnanswered(captures)) return refused(null, 'capture_unanswered')
+  const unanswered = captureUnanswered(captures)
   const account = { providerKind: payment.providerKind, accountRef: payment.providerAccountRef }
-  if (!(await accountRemoved(stx, account))) return refused(null, 'account_not_removed')
-  await settle(stx, payment, 'not_charged', { reason: ACCESS_REMOVED_REASON })
-  if (prepaymentNotTaken(payment)) await raiseNotTaken(stx, payment, reservation, raised)
-  // A card never held leaves "Prepayment pending", as `letGo` does: the link and cash stay offered.
-  if (reservation.prepayState === 'held') {
-    await markReservation(stx, reservation, payment, 'released')
+  if (!(await accountRemoved(stx, account))) {
+    return refused(null, unanswered ? 'capture_unanswered' : 'account_not_removed')
+  }
+  const ending = unanswered ? 'outcome_unknown' : 'not_charged'
+  await settle(stx, payment, ending, { reason: ACCESS_REMOVED_REASON })
+  if (unanswered) {
+    // Neither "not taken" nor let go: nobody knows, so `prepay_state` stays as it was.
+    if (!raised.has(PAYMENT_OUTCOME_UNKNOWN_KIND)) {
+      await raiseOutcomeUnknown(stx, {
+        id: payment.id,
+        tableId: null,
+        sittingId: null,
+        reservationId: reservation.id,
+      })
+    }
+  } else {
+    if (prepaymentNotTaken(payment)) await raiseNotTaken(stx, payment, reservation, raised)
+    // A card never held leaves "Prepayment pending", as `letGo` does: link and cash stay offered.
+    if (reservation.prepayState === 'held') {
+      await markReservation(stx, reservation, payment, 'released')
+    }
   }
   stx.touchNight(reservation.serviceDate)
   await logPrepayment(
     stx,
     reservation,
     payment.id,
-    'not_charged',
+    ending,
     { amountMinor: payment.amountMinor, currency: payment.currency, fromState: payment.state },
     ACCESS_REMOVED_REASON,
   )
-  return at(payment, 'not_charged', true, reservation)
+  return at(payment, ending, true, reservation)
 }
 
 /**
@@ -1286,17 +1319,6 @@ export async function prepaymentStuck(
 /** How long after its capture deadline an unsettled prepayment may be closed as unresolved. */
 export const PREPAYMENT_UNRESOLVED_AFTER_MS = 7 * 24 * 60 * 60_000
 
-/** The reason a prepayment closed as unresolved carries (its state is `unconfirmed`). */
-export const CLOSED_UNRESOLVED = 'closed_unresolved'
-
-/** True where an owner closed the prepayment as unresolved: Restro never learnt how it ended. */
-export function prepaymentUnresolved(payment: {
-  readonly state: string
-  readonly reason: string | null
-}): boolean {
-  return payment.state === 'unconfirmed' && payment.reason === CLOSED_UNRESOLVED
-}
-
 /**
  * From when an unsettled prepayment may be closed as unresolved: 7 days after its capture deadline
  * (the provider's own, `captureBefore`). One whose card was never held has none: the end of its
@@ -1323,7 +1345,9 @@ export const PrepaymentCloseUnresolvedSchema = z.strictObject({
  * in the provider's dashboard (the sheet and its confirmation say so). The prepayment settles
  * `unconfirmed`, reason `closed_unresolved`, so it no longer holds the venue's archive or delete
  * (`hasOpenPrepayment`) nor the provider's disconnect (`payment_in_flight`), and the recovery
- * leaves it alone. A card held reads let go on the booking (with no email: nobody knows it was).
+ * leaves it alone. Nobody knows whether it was taken, so the booking never reads let go: its
+ * `prepay_state` stays as it was, the guest gets no email, and the money is asked for again neither
+ * by link nor in cash (`prepaymentLife` reads `unknown`, D214).
  * Logged under the owner's name. Before the 7 days it refuses `prepayment_not_overdue`; once
  * settled, `prepayment_settled`, or how Restro lost access to it (`lostAccessRefusal`); where the
  * booking points to another payment once both are locked, `prepayment_busy`.
@@ -1353,9 +1377,6 @@ export async function closePrepaymentUnresolved(
     return refused(null, 'prepayment_not_overdue', { closableAt: from.toISOString() })
   }
   await settle(stx, payment, 'unconfirmed', { reason: CLOSED_UNRESOLVED })
-  if (reservation.prepayState === 'held') {
-    await markReservation(stx, reservation, payment, 'released')
-  }
   // The prepayment is counted by its night (#360, D144).
   stx.touchNight(reservation.serviceDate)
   await logPrepayment(

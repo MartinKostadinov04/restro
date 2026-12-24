@@ -816,7 +816,7 @@ describe.skipIf(!hasDatabase)("a booking's prepayment at the provider (#582)", (
       })
     })
 
-    it('a capture with no answer leaves the booking’s payment open, never outcome unknown', async () => {
+    it('a capture with no answer ends outcome unknown once the removal is recorded, not before (D214)', async () => {
       const { reservationId, paymentId } = await heldBooking()
       await confirm(reservationId)
       engine.fault('capture', { kind: 'timeout_before' })
@@ -824,13 +824,33 @@ describe.skipIf(!hasDatabase)("a booking's prepayment at the provider (#582)", (
       await expect(run(paymentId)).rejects.toThrow()
       engine.clearFaults()
       const before = [await stored(paymentId), await reservation(reservationId)]
-      await access.remove(accountRef)
+      // Refused by the provider with no notice of a removal: an answer may still come.
+      engine.revokeAccess(providerRef(accountRef))
       await run(paymentId).catch(() => undefined)
       expect(
         (await access.asWorker({ type: 'prepayment.account_gone', paymentId })).result,
       ).toMatchObject({ status: 'refused', code: 'capture_unanswered' })
       expect([await stored(paymentId), await reservation(reservationId)]).toEqual(before)
       expect(await settled(paymentId)).toMatchObject({ settled: false })
+
+      await access.noticeOfRemoval(accountRef)
+      await run(paymentId)
+      expect(await stored(paymentId)).toMatchObject({
+        state: 'outcome_unknown',
+        reason: 'access_removed',
+        captured_minor: null,
+      })
+      expect(await settled(paymentId)).toEqual({ settled: true, form: false })
+      // The booking never reads let go, and Restro's team is told once however often the job runs.
+      expect(await reservation(reservationId)).toEqual(before[1])
+      await run(paymentId).catch(() => undefined)
+      expect(
+        await query(
+          `select audience, details->>'reservationId' as booking from restro.alerts
+            where subject_id = $1 and kind = 'payment_outcome_unknown'`,
+          [paymentId],
+        ),
+      ).toEqual([{ audience: 'restro', booking: reservationId }])
     })
 
     it('refused access without the removal notice leaves it open', async () => {

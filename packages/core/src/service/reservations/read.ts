@@ -42,7 +42,7 @@ import { type ReservationMoneyRead, readMoney } from './money'
 import { readOnlineSettings } from './online-settings'
 import { type PayRuleBeaten, payRuleBeatenAt, storedPayRule } from './pay-rule'
 import { compareSpotNames, LATE_AFTER_MINUTES } from './plan-state'
-import { prepaymentNotTaken, prepaymentUnresolved, prepaymentUnresolvedFrom } from './prepayment'
+import { prepaymentNotTaken, prepaymentUnresolvedFrom } from './prepayment'
 import {
   type AccessLostEnding,
   accessLostEnding,
@@ -51,6 +51,7 @@ import {
   paidInCashOffered,
   paymentLinkOffered,
   prepaymentLife,
+  prepaymentUnresolved,
   prepaymentWanted,
   recordMoneyOffered,
 } from './prepayment-life'
@@ -249,14 +250,16 @@ export interface ReservationPrepaymentOffers {
 /** How a booking's prepayment stands, for the sheet's Prepayment line (#582). */
 export interface ReservationPrepaymentRead {
   /**
-   * Asked (the card not held yet), held, taken, let go, not taken (the capture failed), lapsed (the
-   * hold ran out at its deadline, #583), paid in cash (#583), or closed by an owner as unresolved
-   * (#661: Restro never learnt how it ended; the provider's dashboard says), or ended because
+   * Asked (the card not held yet), held, being checked (the hold's deadline has passed and the
+   * payment has not ended, D214), taken, let go, not taken (the capture failed), lapsed (the hold
+   * ran out at its deadline, #583), paid in cash (#583), or closed by a person as unresolved (#661:
+   * Restro never learnt how it ended; the payment account used then says), or ended because
    * Restro lost access to the payment account: never charged, or not known if charged (D213).
    */
   readonly state:
     | 'asked'
     | 'held'
+    | 'checking'
     | 'taken'
     | 'released'
     | 'not_taken'
@@ -345,8 +348,8 @@ async function prepaymentOfRow(
         ? 'not_taken'
         : payment !== undefined && prepaymentUnresolved(payment)
           ? 'unresolved'
-          : life === 'lapsed'
-            ? 'lapsed'
+          : life === 'lapsed' || life === 'checking'
+            ? life
             : row.prepayState === 'held' ||
                 row.prepayState === 'taken' ||
                 row.prepayState === 'released'

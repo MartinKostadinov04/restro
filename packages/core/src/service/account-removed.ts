@@ -1,6 +1,6 @@
 // What a payment's ending needs to know about an account the venue removed Restro from (D213,
-// #1290), shared by a table's payment (`payment-account-gone.ts`) and a song request's
-// (`songs/money.ts`).
+// #1290), shared by a table's payment (`payment-account-gone.ts`), a song request's
+// (`songs/money.ts`) and a booking's prepayment (`reservations/prepayment.ts`, D214).
 
 import { alerts, paymentAccounts } from '@restro/db'
 import { eq, sql } from 'drizzle-orm'
@@ -33,7 +33,7 @@ export async function accountRemoved(
 
 /**
  * Tells Restro's team that nobody knows if a payment was charged (D213): once per payment, with no
- * amount and no song. The caller locked the alert's place in the lock order.
+ * amount, no song and no guest. The caller locked the alert's place in the lock order.
  */
 export async function raiseOutcomeUnknown(
   stx: ServiceTx,
@@ -42,10 +42,12 @@ export async function raiseOutcomeUnknown(
     readonly tableId: string | null
     readonly sittingId: string | null
     readonly songRequestId?: string | null
+    readonly reservationId?: string | null
   },
 ): Promise<void> {
   const id = newId('al')
   const song = payment.songRequestId ?? null
+  const booking = payment.reservationId ?? null
   await stx.tx.insert(alerts).values({
     id,
     tenantId: stx.tenantId,
@@ -58,6 +60,7 @@ export async function raiseOutcomeUnknown(
     details: {
       paymentId: payment.id,
       ...(song === null ? { tableId: payment.tableId } : { songRequestId: song }),
+      ...(booking === null ? {} : { reservationId: booking }),
     },
     ...stx.provenance,
     updatedAt: sql`now()`,
@@ -66,6 +69,7 @@ export async function raiseOutcomeUnknown(
     kind: 'alert.raised',
     paymentId: payment.id,
     ...(song === null ? {} : { songRequestId: song }),
+    ...(booking === null ? {} : { reservationId: booking }),
     ...(payment.tableId === null ? {} : { tableId: payment.tableId }),
     ...(payment.sittingId === null ? {} : { sittingId: payment.sittingId }),
     reason: PAYMENT_OUTCOME_UNKNOWN_KIND,
