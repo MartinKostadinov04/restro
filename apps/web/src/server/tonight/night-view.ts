@@ -507,6 +507,8 @@ export interface LogLineView {
   readonly subject: string | null
   /** What a role holds now, as a count (#366): the Log line says it in words. */
   readonly heldCount: number | null
+  /** A table opened for phones outside opening hours, which staff confirmed (#1338). */
+  readonly outsideHours: boolean
   /** How many codes one `table_code.revealed` entry showed (several tables at once). */
   readonly codeCount: number | null
   readonly amountMinor: number | null
@@ -728,6 +730,7 @@ export function logLineView(
     ...(line.kind === 'restro.changed' ? { changed: changedPartOf(line.reason) } : {}),
     subject: line.subject,
     heldCount: line.heldCount,
+    outsideHours: line.outsideHours,
     codeCount: line.codeCount,
     amountMinor: line.amountMinor,
     paymentState: line.kind === 'payment.state' ? line.toState : null,

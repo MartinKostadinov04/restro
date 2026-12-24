@@ -1202,6 +1202,8 @@ export interface TonightTable {
     readonly id: string
     readonly openedAt: Date
     readonly openedHow: string
+    /** Staff opened it outside opening hours and confirmed it (#1338). */
+    readonly openedOutsideHours: boolean
   } | null
   /**
    * The pay rule that holds at this table while its sitting is open, and the level that decided it
@@ -1475,6 +1477,7 @@ export async function readTonight(
         sittingId: sittings.id,
         openedAt: sittings.openedAt,
         openedHow: sittings.openedHow,
+        openedOutsideHours: sittings.openedOutsideHours,
       })
       .from(venueTables)
       .innerJoin(areas, eq(areas.id, venueTables.areaId))
@@ -1809,7 +1812,12 @@ export async function readTonight(
         sitting:
           row.sittingId === null || row.openedAt === null || row.openedHow === null
             ? null
-            : { id: row.sittingId, openedAt: row.openedAt, openedHow: row.openedHow },
+            : {
+                id: row.sittingId,
+                openedAt: row.openedAt,
+                openedHow: row.openedHow,
+                openedOutsideHours: row.openedOutsideHours === true,
+              },
         payRule:
           row.sittingId === null
             ? null

@@ -1,5 +1,6 @@
 // The Tonight view builder (#85): the order of "Needs you" (plan §4), a table's tile (plan §5), the
 // pause banners (plan §3, §12 B) and the out-of-stock notice (plan §12 A), from a reading of Tonight.
+import type { ServiceClock, ServiceHours } from '@restro/core'
 import type { PrepaymentReceiptTodo, Tonight } from '@restro/core/service'
 import { describe, expect, it } from 'vitest'
 
@@ -9,6 +10,23 @@ const NOW = new Date('2026-10-27T21:30:00Z')
 const BAR1 = 'br_000000000000000000001'
 const BAR2 = 'br_000000000000000000002'
 const VENUE = 'vn_0123456789ABCDEFGHIJKL'
+
+/** Open every night from 20:00 to 06:00, so NOW (23:30 in Sofia) is inside the hours. */
+const NIGHT = { opens: '20:00', lastOrders: '05:30', closes: '06:00' }
+const EVERY_NIGHT: ServiceHours = {
+  mon: NIGHT,
+  tue: NIGHT,
+  wed: NIGHT,
+  thu: NIGHT,
+  fri: NIGHT,
+  sat: NIGHT,
+  sun: NIGHT,
+}
+const clockOf = (hours: ServiceHours = EVERY_NIGHT, timeZone = 'Europe/Sofia'): ServiceClock => ({
+  timeZone,
+  dayEndsAt: '07:00',
+  hours,
+})
 
 const table = (n: number, barId: string | null, open: boolean) => ({
   id: `tb_00000000000000000000${n}`,
@@ -22,6 +40,7 @@ const table = (n: number, barId: string | null, open: boolean) => ({
         id: `st_0000000000000000000${n}`,
         openedAt: new Date('2026-10-27T20:00:00Z'),
         openedHow: 'one',
+        openedOutsideHours: false,
       }
     : null,
   // An open table on the house's ordinary rule: everything on the bill, so its tile keeps no line.
@@ -57,14 +76,19 @@ function tonight(overrides: Partial<Tonight> = {}): Tonight {
   }
 }
 
-const view = (t: Tonight, timezone = 'Europe/Sofia') =>
+const view = (
+  t: Tonight,
+  timezone = 'Europe/Sofia',
+  over: { clock?: ServiceClock; now?: Date } = {},
+) =>
   buildTonightView({
     tonight: t,
     venueId: VENUE,
     timezone,
     source: 'Mistral',
     currency: 'EUR',
-    now: NOW,
+    clock: over.clock ?? clockOf(EVERY_NIGHT, timezone),
+    now: over.now ?? NOW,
   })
 
 const pause = (over: Record<string, unknown>) => ({
@@ -1229,9 +1253,78 @@ describe('"Make this the bar tablet" (RR-O35)', () => {
       timezone: 'Europe/Sofia',
       source: 'The till',
       currency: 'EUR',
+      clock: clockOf(),
       now: NOW,
       operator: true,
     })
     expect(operator.barTablet).toBe(false)
+  })
+})
+
+describe('phone ordering by the hours, and a table opened outside them (#1338)', () => {
+  const CLOSED: ServiceHours = {
+    mon: null,
+    tue: null,
+    wed: null,
+    thu: null,
+    fri: null,
+    sat: null,
+    sun: null,
+  }
+  const marked = (n: number, barId: string | null = null, openedAt = '2026-10-27T21:00:00Z') => {
+    const plain = table(n, barId, true)
+    return {
+      ...plain,
+      sitting: {
+        id: `st_0000000000000000000${n}`,
+        openedAt: new Date(openedAt),
+        openedHow: 'one',
+        openedOutsideHours: true,
+      },
+    }
+  }
+  const tables = [marked(1), table(2, null, true), table(3, null, false)]
+  const canOrder = (built: ReturnType<typeof view>) =>
+    built.groups.flatMap((group) => group.tables).map((tile) => tile.canOrder)
+
+  it('counts only the tables that can order at a venue with no opening hours', () => {
+    const built = view(tonight({ tables }), undefined, { clock: clockOf(CLOSED) })
+    expect(built.phoneOrders).toEqual({ state: 'none' })
+    expect(built.outsideHours).toBe(true)
+    expect(built.canOrderCount).toBe(1)
+    expect(canOrder(built)).toEqual([true, false, false])
+  })
+
+  it('says when ordering starts for the others before tonight’s opening', () => {
+    const built = view(tonight({ tables: [marked(1, null, '2026-10-27T15:00:00Z')] }), undefined, {
+      now: new Date('2026-10-27T16:00:00Z'),
+    })
+    expect(built.phoneOrders).toEqual({ state: 'later', at: '20:00' })
+    expect(built.outsideHours).toBe(true)
+    expect(built.canOrderCount).toBe(1)
+  })
+
+  it('holds every open table to the hours while the venue is open, last orders included', () => {
+    const during = view(tonight({ tables }))
+    expect(during.phoneOrders).toBeNull()
+    expect(during.outsideHours).toBe(false)
+    expect(canOrder(during)).toEqual([true, true, false])
+    // 05:45 in Sofia: after last orders, before closing.
+    const late = view(tonight({ tables }), undefined, { now: new Date('2026-10-28T03:45:00Z') })
+    expect(late.phoneOrders).toEqual({ state: 'none' })
+    expect(late.outsideHours).toBe(false)
+    expect(late.canOrderCount).toBe(0)
+  })
+
+  it('does not count a table a pause stops', () => {
+    const count = (pauses: unknown[]) =>
+      view(
+        tonight({ tables: [marked(1), marked(2, BAR1)], pauses: pauses as Tonight['pauses'] }),
+        undefined,
+        { clock: clockOf(CLOSED) },
+      ).canOrderCount
+    expect(count([])).toBe(2)
+    expect(count([pause({ scope: 'bar', targetId: BAR1 })])).toBe(1)
+    expect(count([pause({ scope: 'table', cause: 'cap', targetId: tables[0]?.id })])).toBe(1)
   })
 })

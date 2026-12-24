@@ -52,10 +52,18 @@ const pin = z
 /** The token a write answered with, sent back by its Undo (#219). */
 const undo = z.strictObject({ entry: z.int().positive() }).optional()
 
+/** Said by whoever answered yes to opening outside opening hours (#1338). */
+const confirmedOutsideHours = z.literal(true).optional()
+
 const OnTable = z.strictObject({ venueId, tableId, pin })
 const OnTableUndo = OnTable.extend({ undo })
-const NewGuests = z.strictObject({ venueId, tableId, sittingId: idSchema('st').optional(), pin })
+const OpenTable = OnTableUndo.extend({ confirmedOutsideHours })
+const NewGuests = OnTable.extend({
+  sittingId: idSchema('st').optional(),
+  confirmedOutsideHours,
+})
 const OnVenue = z.strictObject({ venueId, pin })
+const OpenAll = OnVenue.extend({ confirmedOutsideHours })
 const MarkPayment = z.strictObject({ venueId, tableId, isPaymentTable: z.boolean() })
 
 const PushDevice = PushSubscribeSchema.omit({ type: true }).extend({ venueId })
@@ -155,16 +163,20 @@ function command(scope: TonightScope, value: TableCommand): Promise<TonightResul
   return runTableCommand(scope, value)
 }
 
-/** Opens a table for phones; on an open table, says who opened it. */
+/**
+ * Opens a table for phones; on an open table, says who opened it. Outside opening hours it answers
+ * `outside_hours` and opens nothing until the person confirms (#1338).
+ */
 export async function openTableAction(input: unknown): Promise<TonightResult> {
-  const parsed = OnTableUndo.safeParse(input)
+  const parsed = OpenTable.safeParse(input)
   if (!parsed.success) return INVALID
-  const { tableId: table, undo: token } = parsed.data
+  const { tableId: table, undo: token, confirmedOutsideHours } = parsed.data
   return perform(parsed.data, (scope) =>
     command(scope, {
       type: 'table.open',
       tableId: table,
       ...(token === undefined ? {} : { undo: token }),
+      ...(confirmedOutsideHours === undefined ? {} : { confirmedOutsideHours }),
     }),
   )
 }
@@ -187,21 +199,28 @@ export async function closeTableAction(input: unknown): Promise<TonightResult> {
 export async function newGuestsAction(input: unknown): Promise<TonightResult> {
   const parsed = NewGuests.safeParse(input)
   if (!parsed.success) return INVALID
-  const { tableId: table, sittingId } = parsed.data
+  const { tableId: table, sittingId, confirmedOutsideHours } = parsed.data
   return perform(parsed.data, (scope) =>
     command(scope, {
       type: 'table.new_guests',
       tableId: table,
       ...(sittingId === undefined ? {} : { sittingId }),
+      ...(confirmedOutsideHours === undefined ? {} : { confirmedOutsideHours }),
     }),
   )
 }
 
-/** Opens every table phones may use. */
+/** Opens every table phones may use; outside opening hours, once the person confirms. */
 export async function openAllTablesAction(input: unknown): Promise<TonightResult> {
-  const parsed = OnVenue.safeParse(input)
+  const parsed = OpenAll.safeParse(input)
   if (!parsed.success) return INVALID
-  return perform(parsed.data, (scope) => command(scope, { type: 'tables.open_all' }))
+  const { confirmedOutsideHours } = parsed.data
+  return perform(parsed.data, (scope) =>
+    command(scope, {
+      type: 'tables.open_all',
+      ...(confirmedOutsideHours === undefined ? {} : { confirmedOutsideHours }),
+    }),
+  )
 }
 
 /** Closes every table open for phones. */

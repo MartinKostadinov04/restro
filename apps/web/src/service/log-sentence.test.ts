@@ -83,6 +83,7 @@ const line = (kind: LogLineView['kind'], fields: Partial<LogLineView> = {}): Log
   sentOrdersOfDay: null,
   openBills: null,
   endedEarly: false,
+  outsideHours: false,
   reservationStatus: null,
   songStatus: null,
   songGreeting: null,
@@ -209,6 +210,9 @@ describe("the Log's sentences", () => {
     const en = context('en', new Set())
     const so = { reference: 'K7Q', sentOrderId: 'so_A1' }
     expect(logSentence(line('sitting.opened'), en)).toBe('Table 7 opened for phones')
+    expect(logSentence(line('sitting.opened', { outsideHours: true }), en)).toBe(
+      'Table 7 opened for phones outside opening hours',
+    )
     expect(logSentence(line('sitting.ended'), en)).toBe('Table 7 closed for phones')
     expect(logSentence(line('sent_order.state', { ...so, state: 'added' }), en)).toBe(
       'Sent order K7Q: Added',

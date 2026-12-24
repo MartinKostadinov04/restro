@@ -61,6 +61,7 @@ import type { TableTile, TonightView } from '@/server/tonight/view'
 import { useMoney } from '@/service/money'
 import { readAttempt } from '@/service/read-attempt'
 import { CLOSE_44 } from '@/service/tab-parts'
+import { usePhoneOrdersLine } from './phone-orders-line'
 import { useTonightRun, wroteSomething } from './run'
 import { useTableName } from './table-name'
 
@@ -102,6 +103,7 @@ export function TableSheet({
   const [group, setGroup] = useState<TableSheetGroup | null>(null)
   const money = useMoney()
   const tableName = useTableName()
+  const phoneOrdersLine = usePhoneOrdersLine()
   const name = tableName(tile.label, tile.numbered)
 
   useEffect(() => {
@@ -282,12 +284,10 @@ export function TableSheet({
           </dt>
         </div>
       )}
-      {view.phoneOrders === null ? null : (
+      {view.phoneOrders === null || tile.canOrder ? null : (
         <div className="flex justify-between gap-3">
           <dt className="text-muted-foreground" data-testid="sh-orders-start">
-            {view.phoneOrders.state === 'later'
-              ? t('orders_start', { time: view.phoneOrders.at })
-              : t('orders_none')}
+            {phoneOrdersLine(view.phoneOrders, view.canOrderCount)}
           </dt>
         </div>
       )}
@@ -297,8 +297,9 @@ export function TableSheet({
     <Button
       type="button"
       className={WRAPS}
-      // A closed night opens nothing: the page says so (S13).
-      disabled={busy || view.nightEnd !== null}
+      // A night ended early opens nothing until closing time: the page says so (S13). Outside
+      // opening hours the table can be opened all the same, and the server asks first (#1338).
+      disabled={busy || (view.nightEnd !== null && !view.outsideHours)}
       data-testid="sh-open"
       onClick={() => {
         onClose()
@@ -330,9 +331,17 @@ export function TableSheet({
           onClose()
           run({
             id: `table:${tile.id}`,
+            table: name,
             act: () => closeTableAction({ venueId: view.venueId, tableId: tile.id }),
             done: t('t_closed', { table: name }),
-            undo: (_, undo) => openTableAction({ venueId: view.venueId, tableId: tile.id, undo }),
+            // Reopening it is an opening too: outside opening hours the runner asks (#1338).
+            undo: (_, undo, __, confirmedOutsideHours) =>
+              openTableAction({
+                venueId: view.venueId,
+                tableId: tile.id,
+                undo,
+                confirmedOutsideHours,
+              }),
             undoWhen: wroteSomething,
           })
         }}
@@ -448,11 +457,13 @@ export function TableSheet({
                 onClose()
                 run({
                   id: `table:${tile.id}`,
-                  act: () =>
+                  table: name,
+                  act: (_, confirmedOutsideHours) =>
                     newGuestsAction({
                       venueId: view.venueId,
                       tableId: tile.id,
                       ...(tile.sittingId === null ? {} : { sittingId: tile.sittingId }),
+                      confirmedOutsideHours,
                     }),
                   done: t('ng_toast', { table: name }),
                 })

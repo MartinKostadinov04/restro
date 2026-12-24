@@ -575,8 +575,7 @@ export async function newGuests(
     return askOutsideHours(outside)
   }
   const marked =
-    outside !== null &&
-    (open === null || outsideOpeningHolds(open, stx.now, venueClock(stx.venue)))
+    outside !== null && (open === null || outsideOpeningHolds(open, stx.now, venueClock(stx.venue)))
   if (open !== null) await endSitting(stx, open, 'new_guests')
   const { sitting } = await startSitting(stx, command.tableId, 'one', marked)
   return accepted(null, {

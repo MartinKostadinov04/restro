@@ -43,10 +43,20 @@ export interface UndoToken {
 
 /** A table command Tonight sends; the venue is the scope's. */
 export type TableCommand =
-  | { readonly type: 'table.open'; readonly tableId: string; readonly undo?: UndoToken }
+  | {
+      readonly type: 'table.open'
+      readonly tableId: string
+      readonly undo?: UndoToken
+      readonly confirmedOutsideHours?: true
+    }
   | { readonly type: 'table.close'; readonly tableId: string; readonly undo?: UndoToken }
-  | { readonly type: 'table.new_guests'; readonly tableId: string; readonly sittingId?: string }
-  | { readonly type: 'tables.open_all' }
+  | {
+      readonly type: 'table.new_guests'
+      readonly tableId: string
+      readonly sittingId?: string
+      readonly confirmedOutsideHours?: true
+    }
+  | { readonly type: 'tables.open_all'; readonly confirmedOutsideHours?: true }
   | { readonly type: 'tables.undo_open_all'; readonly undo: UndoToken }
   | { readonly type: 'tables.close_all' }
   /** Ends the night (#332): an admin before the closing hour; the hour's own tick is the worker's. */
