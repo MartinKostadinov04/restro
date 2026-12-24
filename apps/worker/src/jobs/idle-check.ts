@@ -23,9 +23,10 @@
 //   asked in the same serialised step that would record it (`recordUnless`).
 // - Never while the connection is paused or its breaker probes it itself (a pause, the watch after
 //   a lift, the hold after a timed-out write), never outside the venue's service hours (unless a
-//   table staff opened by hand outside them is open, #1346) or where Ordering is off, never on the simulated POS in production. A connection whose connector cannot
-//   be set up is skipped with a fixed code; the others are checked. It sends no alert of its own: a pause it leads to is alerted
-//   as any pause.
+//   table staff opened by hand outside them is open, #1346) or where Ordering is off, never on the
+//   simulated POS in production. A connection whose connector cannot be set up is skipped with a
+//   fixed code; the others are checked. It sends no alert of its own: a pause it leads to is
+//   alerted as any pause.
 // - One waiting and one running check per instance (pg-boss's `short` policy with the instance's
 //   singleton key and group, as `connection-probe`), so a restart never doubles one.
 // - Read-only on the POS (rule 7): the probe is the connector's read-only probe.
@@ -373,8 +374,8 @@ async function queueIdleCheck(
 
 /**
  * The instances to check now, in every organisation: live, serving a venue with Ordering on that
- * is between its opening and closing or has a table staff opened by hand outside them, not paused, and with a connector to check (never the
- * simulated POS in production).
+ * is between its opening and closing or has a table staff opened by hand outside them, not paused,
+ * and with a connector to check (never the simulated POS in production).
  */
 export async function idleCheckTargets(
   env: Pick<BreakerEnvironment, 'pool' | 'log'>,

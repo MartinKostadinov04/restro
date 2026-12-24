@@ -6,8 +6,8 @@
 //
 // A dump is due when any venue is inside its service hours (or closed within the last hour, so the
 // end of a night is covered) or has a table staff opened by hand outside them (#1346), and otherwise
-// about once a day: when the newest dump is nearly 24
-// hours old, or there is none. That is D103's "hourly during service hours, nightly otherwise".
+// about once a day: when the newest dump is nearly 24 hours old, or there is none. That is D103's
+// "hourly during service hours, nightly otherwise".
 // Retention runs only after the dump step went well or found nothing due (a dump less than a day
 // old exists then), so a run of failing dumps never lets retention empty the store.
 //
