@@ -442,6 +442,14 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
   },
   [PAYING_UNSTABLE_KIND]: { ...NOBODY, team: teamDigest() },
   [TABLE_CODE_BLOCK_KIND]: { ...NOBODY, team: teamDigest() },
+  // A payment Restro can no longer find out about (D213). Told at once and at any hour: a venue
+  // may remove Restro at the provider by day, while it is closed. Once, with no reminder: the
+  // payment's row on the venue's list is what stays.
+  [PAYMENT_OUTCOME_UNKNOWN_KIND]: {
+    ...NOBODY,
+    team: { firstDelayMs: 0, minGapMs: 0, reminder: null },
+    outsideServiceHours: true,
+  },
   // A hold the provider refused over the guest's email (#915). No address our own boundary accepts
   // was refused when the provider's sandbox was measured with fifteen of them (#898), so this
   // should not happen at all; one occurrence means something changed where nobody would see it,

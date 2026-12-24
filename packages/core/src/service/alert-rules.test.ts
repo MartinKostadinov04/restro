@@ -15,6 +15,7 @@ import {
   PAUSED_KIND,
   PAYMENT_ALERT_KINDS,
   PAYMENT_CAPTURE_FAILED_KIND,
+  PAYMENT_OUTCOME_UNKNOWN_KIND,
   PAYMENT_RECOVERY_FAILING_KIND,
   PAYMENT_REFUND_ROUTE_OFF_KIND,
   PAYMENT_REFUNDED_KIND,
@@ -122,7 +123,7 @@ describe('ruleOf (D120: who is told, how often)', () => {
     expect(ruleOf(PAUSED_KIND, 'venue').closesByAnswer).toBe(false)
   })
 
-  it('lets only the pre-opening check, the money alerts, the refund warnings, a big menu change, the floor’s tables and a failing recovery outside service hours', () => {
+  it('lets only the pre-opening check, the money alerts, the refund warnings, a big menu change, the floor’s tables, a failing recovery and a payment nobody can read outside service hours', () => {
     const outside = Object.entries(ALERT_RULES)
       .filter(([, rule]) => rule.outsideServiceHours)
       .map(([kind]) => kind)
@@ -142,6 +143,8 @@ describe('ruleOf (D120: who is told, how often)', () => {
         FLOOR_TABLES_GONE_KIND,
         // #1050: a recovery that keeps failing may leave guests’ money held at any hour.
         PAYMENT_RECOVERY_FAILING_KIND,
+        // D213: a venue may remove Restro at the provider by day, while it is closed.
+        PAYMENT_OUTCOME_UNKNOWN_KIND,
       ].sort(),
     )
   })
