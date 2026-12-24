@@ -1623,14 +1623,19 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
         await paidWithAnother(id, moved)
       })
 
-      it('the hold is gone by itself: the refusal stands, with no release before it', async () => {
+      it('the hold is gone by itself: the refusal stands, with no release needed first', async () => {
         const { id, first, moved } = await beforeTheLastTry()
         await holdGoes(id, first.holdId)
         refuse()
-        await run(id)
+        let releasedFirst = false
+        await run(id, async (step) => {
+          if (step.startsWith('release:') && (await stored(id))?.reason !== 'share_short') {
+            releasedFirst = true
+          }
+        })
+        expect(releasedFirst).toBe(false)
         await givenUpAsRefused(id, moved)
         expect((await cardSteps(first.holdId, 'capture')).at(-1)).toEqual(['unknown', 'gone'])
-        expect(await cardSteps(first.holdId, 'release')).toEqual([])
       })
 
       it.each([
@@ -1660,13 +1665,40 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
         },
       )
 
+      it('one card not let go: the next one is still let go by itself, and only its guest is asked', async () => {
+        const moved = engine.movedMinor(own())
+        const id = await shared()
+        const first = await holding(id, 6_000)
+        const second = await holding(id, 'rest')
+        /** One run in which every card's capture ends so. */
+        const each = (kind: 'timeout_before' | 'refuse') =>
+          run(id, async (step) => {
+            if (step === 'capture:attempting') engine.fault('capture', { kind })
+          })
+        await each('timeout_before')
+        for (let tries = 1; tries < TRIES; tries += 1) await each('refuse')
+        expect((await holdsOf(id)).map((h) => h.state)).toEqual(['held', 'held'])
+        engine.fault('release', { kind: 'refuse' })
+        await each('refuse')
+        engine.clearFaults()
+        expect((await cardSteps(first.holdId, 'release')).at(-1)?.[0]).toBe('refused')
+        expect((await cardSteps(second.holdId, 'release')).at(-1)?.[0]).toBe('done')
+        expect((await holdsOf(id)).map((h) => h.state)).toEqual(['held', 'released'])
+        expect(await stored(id)).toMatchObject({ state: 'checked', reason: 'share_short' })
+        await holding(id, 'rest')
+        await drive(id)
+        expect(await stored(id)).toMatchObject({ state: 'captured', captured_minor: '10000' })
+        expect(engine.movedMinor(own()) - moved).toBe(10_000)
+      })
+
       it('two runs at once: given up once, and the new card is the only other charge', async () => {
         const { id, first, moved } = await beforeTheLastTry()
         refuse()
         let other: Promise<boolean> | undefined
         await run(id, async (step) => {
-          // The other run starts while this one is asking for the release.
+          // The other run starts while this one is asking for the release, its card refused too.
           if (step === 'release:attempting' && other === undefined) {
+            refuse()
             other = run(id)
             await other
           }
@@ -3214,6 +3246,42 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
         expect.objectContaining({ amountMinor: 6_000, holdId: first?.id }),
       ])
       expect(calls('closeBill')).toBe(0)
+    })
+
+    // The bill is closed, so no new card is asked for, and nothing is let go before an owner is told.
+    it('the bill closed already, a card refused by itself after an attempt with no answer: its refusals end it', async () => {
+      const id = await closedOnTheTill()
+      const [first] = await holdsOf(id)
+      engine.fault('capture', { kind: 'timeout_before' })
+      await drive(id, 1)
+      expect(await cardStates(id)).toEqual(['held', 'captured'])
+      await drive(id, 3, () => engine.fault('capture', { kind: 'refuse' }))
+      expect(await stored(id)).toMatchObject({ state: 'capture_failed', captured_minor: '4000' })
+      expect(await cardStates(id)).toEqual(['capture_failed', 'captured'])
+      expect(await failedCards(id)).toEqual([
+        expect.objectContaining({ amountMinor: 6_000, holdId: first?.id }),
+      ])
+      expect((await steps(id)).filter((step) => step.startsWith('release'))).toEqual([])
+    })
+
+    it('the bill closed already, a card’s hold gone after an attempt with no answer: the reading is not recorded', async () => {
+      const id = await closedOnTheTill()
+      const [first] = await holdsOf(id)
+      engine.fault('capture', { kind: 'timeout_before' })
+      await drive(id, 1)
+      await engine.release({
+        accountRef: providerRef(accountRef),
+        paymentRef: providerRef(first?.provider_payment_ref ?? ''),
+        idempotencyKey: `gone-${first?.id}`,
+      })
+      await drive(id, 3)
+      expect(await cardStates(id)).toEqual(['capture_failed', 'captured'])
+      const rows = await query<{ outcome: string; answer: string | null }>(
+        `select outcome, answer from restro.payment_steps
+          where hold_id = $1 and step = 'capture' and answer = 'gone'`,
+        [first?.id],
+      )
+      expect(rows).toEqual([])
     })
 
     it('the bill closed already and a card’s attempt nobody knows the outcome of: not known if charged, a person told', async () => {

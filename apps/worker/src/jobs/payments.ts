@@ -2775,24 +2775,47 @@ async function recordAccessRefused(env: PaymentEnvironment, target: PaymentJob):
   return stopped.code === null
 }
 
+/** One card's capture and release steps: a payment's own (`holdId` null), or a group's card's. */
+function cardSteps(env: PaymentEnvironment, target: PaymentJob, holdId: string | null) {
+  return {
+    captures: () =>
+      holdId === null ? captureSteps(env, target) : holdSteps(env, target, holdId, 'capture'),
+    latestRelease: async () =>
+      holdId === null
+        ? await latestStep(env, target, 'release')
+        : ((await holdSteps(env, target, holdId, 'release'))[0] ?? null),
+    /** The next release's key, and what records its steps under it. */
+    nextRelease: async () => {
+      if (holdId === null) {
+        const idempotencyKey = await providerKey(env, target, 'release')
+        return { idempotencyKey, record: recordStep(env, target, 'release', idempotencyKey) }
+      }
+      const idempotencyKey = await holdKey(env, target, holdId, 'release')
+      return {
+        idempotencyKey,
+        record: recordHoldStep(env, target, holdId, 'release', idempotencyKey),
+      }
+    },
+  }
+}
+
 /**
  * The card itself was refused while an earlier capture has no answer and the hold still stands, so
  * that capture could still take the money. The hold is let go first (#1290): once the provider
  * confirms it, nothing can be taken any more and the refusal stands ('released'). The reading comes
- * back where it shows the money taken. Otherwise it runs again. A refused release is never sent
- * again (#112, R3): the hold is read back by each run until it is gone.
+ * back where it shows the money taken. Null: not confirmed, so it is to run again. A refused release
+ * is never sent again (#112, R3): the hold is read back by each run until it is gone.
  */
 async function letGoAfterRefusal(
   env: PaymentEnvironment,
   target: PaymentJob,
   asked: Pick<Extract<AccountToAsk, { kind: 'ask' }>, 'provider' | 'accountRef'>,
   paymentRef: ProviderRef,
-): Promise<'released' | ProviderPayment> {
-  if ((await latestStep(env, target, 'release'))?.outcome === 'refused') {
-    throw new PaymentStepRetry('a hold with an unanswered capture was not let go')
-  }
-  const idempotencyKey = await providerKey(env, target, 'release')
-  const step = recordStep(env, target, 'release', idempotencyKey)
+  holdId: string | null,
+): Promise<'released' | ProviderPayment | null> {
+  const card = cardSteps(env, target, holdId)
+  if ((await card.latestRelease())?.outcome === 'refused') return null
+  const { idempotencyKey, record: step } = await card.nextRelease()
   await step('attempting')
   const outcome = await askRelease(env, target, asked, paymentRef, idempotencyKey)
   if (outcome.kind === 'done') {
@@ -2805,8 +2828,7 @@ async function letGoAfterRefusal(
   const answer = releaseAnswer(reading)
   if (refusal === null || answer === 'landed') await step('unknown', answer)
   if (answer === 'landed') return 'released'
-  if (reading.complete && reading.value.status === 'captured') return reading.value
-  throw new PaymentStepRetry('a hold with an unanswered capture was not let go')
+  return reading.complete && reading.value.status === 'captured' ? reading.value : null
 }
 
 /**
@@ -2817,17 +2839,19 @@ async function letGoAfterRefusal(
 async function recordGone(
   env: PaymentEnvironment,
   target: PaymentJob,
-  capture: ReturnType<typeof recordStep>,
+  /** Records the capture that was answered. */
+  capture: (outcome: 'unknown', answer: 'gone') => Promise<unknown>,
   reading: Awaited<ReturnType<PaymentProvider['readPayment']>>,
+  holdId: string | null,
 ): Promise<void> {
-  const known = (await captureSteps(env, target)).some(
+  const card = cardSteps(env, target, holdId)
+  const known = (await card.captures()).some(
     (row) => row.outcome === 'unknown' && row.answer === 'gone',
   )
   if (!known) await capture('unknown', 'gone')
   const released = reading.complete && reading.value.status === 'released'
-  if (released && (await latestStep(env, target, 'release'))?.outcome === 'refused') {
-    const idempotencyKey = await providerKey(env, target, 'release')
-    await recordStep(env, target, 'release', idempotencyKey)('unknown', 'landed')
+  if (released && (await card.latestRelease())?.outcome === 'refused') {
+    await (await card.nextRelease()).record('unknown', 'landed')
   }
 }
 
@@ -2916,9 +2940,12 @@ const captureStep: RouteStep = async (env, target, payment, deps) => {
         throw new PaymentStepRetry('a capture was refused and an earlier one may have landed')
       }
       if (!closedBefore(payment)) {
-        if (answer === 'gone') await recordGone(env, target, step, reading)
+        if (answer === 'gone') await recordGone(env, target, step, reading, null)
         else {
-          const ended = await letGoAfterRefusal(env, target, at, paymentRef)
+          const ended = await letGoAfterRefusal(env, target, at, paymentRef, null)
+          if (ended === null) {
+            throw new PaymentStepRetry('a hold with an unanswered capture was not let go')
+          }
           if (ended !== 'released') return taken(ended.capturedMinor)
         }
       }
@@ -2949,7 +2976,7 @@ const captureStep: RouteStep = async (env, target, payment, deps) => {
   // forever; the capture failed, and the owners are told, with the code a provider's refusal of
   // that capture gives: `hold_expired` once its capture deadline passed, `not_held` otherwise.
   if (answer === 'gone' && reading.complete) {
-    if (!closedBefore(payment)) await recordGone(env, target, step, reading)
+    if (!closedBefore(payment)) await recordGone(env, target, step, reading, null)
     await route(env, target, {
       type: 'payment.captured',
       outcome: 'refused',
@@ -3956,6 +3983,9 @@ async function heldOfShare(
  * No hold is refused for good (after its tries, or gone at the provider) while another one's capture
  * may have landed and no read can tell: it stays `held` and is tried again too. A read that says the
  * other was captured records that first, so its money is given back if the share ends short (#1290).
+ * Nor, before the close, while this one's own earlier attempt has no answer and its hold still
+ * stands: that attempt could land late, once its guest was asked for another card. The hold is let go
+ * at the provider first (`letGoAfterRefusal`), and while that is not confirmed it is tried again.
  * A refusal of Restro's access is not the card's: before the close it is not counted as a try, no new
  * card is asked for, and the whole payment is stopped (`stopAtRefusedAccess`) once no card's capture
  * is unanswered. Until then it is tried again. A hold a read shows gone is answered, nothing was
@@ -4019,11 +4049,22 @@ async function captureShare(
   // Refused for good: 'next' where the payment now waits for that guest's new card (D202). Meanwhile
   // no hold is read as captured, so while another one can't be read this one is tried again. Core
   // gives no card up while the provider refuses Restro's access (#1290): the payment is stopped
-  // instead, or tried again where another card's capture has no answer yet. Null: to the next card.
-  const refusedForGood = async (hold: HoldRow, code: string): Promise<StepDone | null> => {
+  // instead, or tried again where another card's capture has no answer yet. A hold that still stands
+  // with a capture unanswered is let go first (`standing`, #1290). Null: to the next card.
+  const refusedForGood = async (
+    hold: HoldRow,
+    code: string | null,
+    standing: (Parameters<typeof letGoAfterRefusal>[2] & { paymentRef: ProviderRef }) | null = null,
+  ): Promise<StepDone | null> => {
     if (!(await othersRead(hold))) {
       again = true
       return null
+    }
+    if (standing !== null) {
+      const ended = await letGoAfterRefusal(env, target, standing, standing.paymentRef, hold.id)
+      if (ended === null) again = true
+      else if (ended !== 'released') await captured(hold, 'captured', ended.capturedMinor, null)
+      if (ended !== 'released') return null
     }
     const given = await apply(env, target, {
       type: 'share.hold_captured',
@@ -4057,6 +4098,16 @@ async function captureShare(
       waits = true
       continue
     }
+    // Let go at the provider by a run that ended before core knew: nothing is left to capture.
+    const [release] = await holdSteps(env, target, hold.id, 'release')
+    if (release?.outcome === 'done' || release?.answer === 'landed') {
+      const refusal = (await holdSteps(env, target, hold.id, 'capture')).find(
+        (row) => row.outcome === 'refused',
+      )
+      const over = await refusedForGood(hold, refusal?.answer ?? null)
+      if (over !== null) return over
+      continue
+    }
     const { provider, accountRef } = await holdAccount(env, target, payment, deps, hold)
     const paymentRef = providerRef(hold.providerPaymentRef)
     const idempotencyKey = await holdKey(env, target, hold.id, 'capture')
@@ -4087,6 +4138,7 @@ async function captureShare(
       await step('refused', outcome.refusal.code)
       const steps = await holdSteps(env, target, hold.id, 'capture')
       let gone = false
+      let standing = false
       if (captureUnanswered(steps)) {
         const reading = await provider.readPayment(accountRef, paymentRef)
         if (reading.complete && reading.value.status === 'captured') {
@@ -4099,11 +4151,12 @@ async function captureShare(
           continue
         }
         gone = answer === 'gone'
+        // The bill closed already: held or gone, the refusal stands as it is, as for one card.
+        if (gone && !closedBefore(payment)) await recordGone(env, target, step, reading, hold.id)
+        standing = !gone && !closedBefore(payment)
       }
       const ofTheCard = (code: string | null) => closedBefore(payment) || !isAccountRefusal(code)
       if (!ofTheCard(outcome.refusal.code)) {
-        const known = steps.some((row) => row.outcome === 'unknown' && row.answer === 'gone')
-        if (gone && !known) await step('unknown', 'gone')
         const settled = await othersRead(hold)
         if (settled && (await stopAtRefusedAccess(env, target, payment, outcome.refusal.code))) {
           return letGoStopped(env, target, payment, deps)
@@ -4115,7 +4168,8 @@ async function captureShare(
         (row) => row.outcome === 'refused' && (gone || ofTheCard(row.answer)),
       ).length
       if (refusals >= SHARE_CAPTURE_TRIES) {
-        const over = await refusedForGood(hold, outcome.refusal.code)
+        const at = standing ? { provider, accountRef, paymentRef } : null
+        const over = await refusedForGood(hold, outcome.refusal.code, at)
         if (over !== null) return over
       } else {
         again = true

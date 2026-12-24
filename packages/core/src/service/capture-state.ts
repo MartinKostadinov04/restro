@@ -29,24 +29,29 @@ export async function stepsNamed(
 }
 
 /**
- * True while a capture of the payment, or of a card of it, has no answer. A card is answered once it
- * is charged, once its hold is let go (its own state, or a release the provider confirmed or a read
- * showed landed), or once a read showed that hold gone (the worker's `gone` row): nothing can be
- * taken from it any more. A read that shows the money still held is no answer: the capture can still
- * land late (`captureUnanswered`).
+ * The cards of the payment (null: the one card of a payment that is not shared) with a capture that
+ * has no answer (`unanswered`), and those whose hold the provider let go (`released`: a release it
+ * confirmed, or one a read showed landed). A card is answered once it is charged, once its hold is
+ * let go (its own state, or `released`), or once a read showed that hold gone (the worker's `gone`
+ * row): nothing can be taken from it any more. A read that shows the money still held is no answer:
+ * the capture can still land late (`captureUnanswered`).
  */
-export async function anyCaptureUnanswered(
+export async function captureAnswers(
   stx: ServiceTx,
   payment: Pick<PaymentRow, 'id' | 'sharedMinor'>,
-): Promise<boolean> {
+): Promise<{
+  readonly unanswered: ReadonlySet<string | null>
+  readonly released: ReadonlySet<string | null>
+}> {
   const captures = await stepsNamed(stx, payment.id, 'capture')
-  const over = new Set<string | null>()
-  for (const row of captures) {
-    if (row.outcome === 'unknown' && row.answer === 'gone') over.add(row.holdId)
-  }
+  const released = new Set<string | null>()
   for (const row of await stepsNamed(stx, payment.id, 'release')) {
     const landed = row.outcome === 'unknown' && row.answer === 'landed'
-    if (row.outcome === 'done' || landed) over.add(row.holdId)
+    if (row.outcome === 'done' || landed) released.add(row.holdId)
+  }
+  const over = new Set(released)
+  for (const row of captures) {
+    if (row.outcome === 'unknown' && row.answer === 'gone') over.add(row.holdId)
   }
   if (payment.sharedMinor !== null) {
     const holds = await stx.tx
@@ -57,11 +62,20 @@ export async function anyCaptureUnanswered(
       if (hold.state === 'captured' || hold.state === 'released') over.add(hold.id)
     }
   }
-  const asked = new Set(captures.map((row) => row.holdId))
-  return [...asked].some(
+  const asked = [...new Set(captures.map((row) => row.holdId))]
+  const unanswered = asked.filter(
     (holdId) =>
       !over.has(holdId) && captureUnanswered(captures.filter((row) => row.holdId === holdId)),
   )
+  return { unanswered: new Set(unanswered), released }
+}
+
+/** True while a capture of the payment, or of a card of it, has no answer (`captureAnswers`). */
+export async function anyCaptureUnanswered(
+  stx: ServiceTx,
+  payment: Pick<PaymentRow, 'id' | 'sharedMinor'>,
+): Promise<boolean> {
+  return (await captureAnswers(stx, payment)).unanswered.size > 0
 }
 
 /** True where the provider refused a capture of the payment because it refuses Restro's access. */

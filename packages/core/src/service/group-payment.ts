@@ -74,7 +74,7 @@ import {
 import { CARD_FLOOR_MINOR, readPayingSettings, smallestCardMinor } from '../paying-settings'
 import { PAYMENT_CAPTURE_FAILED_KIND } from './alert-rules'
 import { parseStoredBills } from './bill'
-import { accessStillRefused } from './capture-state'
+import { accessStillRefused, captureAnswers } from './capture-state'
 import { defineCommand, type ServiceTx } from './definition'
 import { lockPaymentTables, paymentTablesOf, touchPaymentTables } from './group-pay'
 import {
@@ -1185,7 +1185,9 @@ async function capturesFirst(stx: ServiceTx, payment: PaymentRow): Promise<boole
  *   waits `share_short` for that guest's new card; the captured cards stay captured. Once every
  *   hold is taken, the payment records what was taken (`captured_minor`) and the close follows.
  *   While the last thing known is that the provider refuses Restro's access, no card is given up
- *   (`access_refused`, #1290): a new one could not work either.
+ *   (`access_refused`, #1290): a new one could not work either. Nor while a capture of this card has
+ *   no answer (`capture_unanswered`): it could still take the money, and the guest would pay twice.
+ *   The worker lets the hold go at the provider first, and the hold is then `released` at once.
  * - After a close under D127's order (in flight when D202 shipped): refused after the tries, the
  *   hold is `capture_failed` and the owners are alerted with that hold's amount (D127 3.14). The
  *   last hold to end ends the payment: `captured` with what every hold took, or `capture_failed`.
@@ -1222,16 +1224,18 @@ export function shareHoldCaptured() {
       } else if (first) {
         // No guest is asked for a card that can't work (#1290).
         if (await accessStillRefused(stx, payment.id)) return refused(null, 'access_refused')
+        // Nor for another one while this card can still be charged.
+        const { unanswered, released } = await captureAnswers(stx, payment)
+        if (unanswered.has(hold.id)) return refused(null, 'capture_unanswered')
         // Nothing was taken from this card and no receipt printed: its hold is let go, and the
-        // guest pays their part with another card while the others' captures stand (D202).
+        // guest pays their part with another card while the others' captures stand (D202). A hold
+        // the provider let go already is not asked about again.
         const reason = command.code ?? 'capture_refused'
-        await setHold(stx, hold, 'releasing', { reason })
-        await logHold(stx, payment, hold, 'releasing', reason)
+        const to = released.has(hold.id) ? 'released' : 'releasing'
+        await setHold(stx, hold, to, { reason })
+        await logHold(stx, payment, hold, to, reason)
         await waitShort(stx, locked, reason)
-        return at(command, payment, payment.state, true, {
-          holdState: 'releasing',
-          reason: SHARE_SHORT,
-        })
+        return at(command, payment, payment.state, true, { holdState: to, reason: SHARE_SHORT })
       } else {
         const reason = command.code ?? 'capture_refused'
         await setHold(stx, hold, 'capture_failed', { reason })

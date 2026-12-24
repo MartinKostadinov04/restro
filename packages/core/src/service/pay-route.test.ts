@@ -931,13 +931,14 @@ describe.skipIf(!hasDatabase)('answering an unconfirmed close (as the restro_app
       },
     )
 
-    it.each<[string, readonly Row[]]>([
+    it.each<[string, readonly Row[], string]>([
       [
         'its release confirmed',
         [
           ['release', 'attempting', null],
           ['release', 'done', null],
         ],
+        'released',
       ],
       [
         'its release read back as landed',
@@ -945,34 +946,31 @@ describe.skipIf(!hasDatabase)('answering an unconfirmed close (as the restro_app
           ['release', 'attempting', null],
           ['release', 'unknown', 'landed'],
         ],
+        'released',
       ],
-      ['its hold read as gone', [['capture', 'unknown', 'gone']]],
-    ])(
-      'an attempt of it unanswered, and %s: the refusal stands, and nothing is left to let go',
-      async (_what, own) => {
-        const { id, cards } = await twoCards()
-        await record(id, cards[0], [...UNANSWERED, ...own])
-        expect(await refuse(id, cards[0])).toMatchObject({
-          status: 'accepted',
-          details: { holdState: 'released', reason: 'share_short' },
-        })
-        expect(await at(id, cards[0])).toEqual({
-          state: 'checked',
-          reason: 'share_short',
-          hold: 'released',
-          why: 'capture_refused',
-        })
-        const { rows } = await world.owner.query(
-          `select from_state, to_state, reason from restro.log_entries
+      // Gone covers a payment whose card form still takes a card (#1215): it is cancelled as ever.
+      ['its hold read as gone', [['capture', 'unknown', 'gone']], 'releasing'],
+    ])('an attempt of it unanswered, and %s: the refusal stands', async (_what, own, to) => {
+      const { id, cards } = await twoCards()
+      await record(id, cards[0], [...UNANSWERED, ...own])
+      expect(await refuse(id, cards[0])).toMatchObject({
+        status: 'accepted',
+        details: { holdState: to, reason: 'share_short' },
+      })
+      expect(await at(id, cards[0])).toEqual({
+        state: 'checked',
+        reason: 'share_short',
+        hold: to,
+        why: 'capture_refused',
+      })
+      const { rows } = await world.owner.query(
+        `select from_state, to_state, reason from restro.log_entries
             where payment_id = $1 and kind = 'payment.hold' order by seq`,
-          [id],
-        )
-        // The Log says what is true: released already, never still to be released.
-        expect(rows).toEqual([
-          { from_state: 'held', to_state: 'released', reason: 'capture_refused' },
-        ])
-      },
-    )
+        [id],
+      )
+      // The Log says what is true: never "still to be let go" of a hold already let go.
+      expect(rows).toEqual([{ from_state: 'held', to_state: to, reason: 'capture_refused' }])
+    })
 
     it('every attempt of it answered: the refusal stands, its hold still to be let go, whatever another card waits for', async () => {
       const { id, cards } = await twoCards()
