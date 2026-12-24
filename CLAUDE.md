@@ -53,7 +53,7 @@ What is open and what comes next is on the board: https://github.com/users/Marti
 - Enable or use the Supabase Data API / anon keys.
 - Commit secrets or `.env*` files (only `.env.example`).
 - Push, commit or merge anything into `main`, merge your own pull request, or deploy anywhere. `main` is production; only Martin moves it, by merging the promotion from `staging` (D179).
-- Run migrations against staging or production from a local machine.
+- Run migrations against staging or production from a local machine (staging's run in its own deploy, D216).
 - Invent a POS method, parameter or behaviour its official docs don't state.
 - Add a dependency your ticket doesn't name.
 
