@@ -3,7 +3,8 @@
 // order lock so two trips at once can't both write it:
 // - a `guard.tripped` Log entry (reason `order_rate`), at most one a minute per table;
 // - an alert to Restro's admin team (audience `restro`, kind `order_rate`, the table as its
-//   subject), one open alert per table until it is answered (#83 delivers it).
+//   subject), one open alert per table per service day (#83 delivers it). It never closes by itself, so
+//   one of an earlier day never keeps a new one back (#1333).
 // Nothing about the phone is kept: the count is the table's.
 
 import { alerts, logEntries } from '@restro/db'
@@ -56,6 +57,7 @@ export async function tripOrderRate(
         eq(alerts.venueId, stx.venueId),
         eq(alerts.kind, ORDER_RATE_ALERT),
         eq(alerts.subjectId, tableId),
+        eq(alerts.serviceDate, stx.serviceDate),
         isNull(alerts.doneAt),
       ),
     )

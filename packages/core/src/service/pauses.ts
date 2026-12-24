@@ -487,7 +487,10 @@ function startedBecause(
   return failure === null ? {} : failureLogDetails(failure)
 }
 
-/** One open alert to Restro's admin team per unstable connection. */
+/**
+ * One open alert to Restro's admin team per unstable connection per service day. It never closes
+ * by itself, so one of an earlier day never keeps a new one back (#1333).
+ */
 async function alertUnstable(stx: ServiceTx, integrationId: string, pauseId: string) {
   stx.rows.claim('alert', [`${CONNECTION_UNSTABLE_ALERT}:${integrationId}`])
   const [open] = await stx.tx
@@ -497,6 +500,7 @@ async function alertUnstable(stx: ServiceTx, integrationId: string, pauseId: str
       and(
         eq(alerts.kind, CONNECTION_UNSTABLE_ALERT),
         eq(alerts.subjectId, integrationId),
+        eq(alerts.serviceDate, stx.serviceDate),
         isNull(alerts.doneAt),
       ),
     )
