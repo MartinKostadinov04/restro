@@ -4,7 +4,15 @@
 // afterwards comes from `newPermissionsOfRole`, over random sets of ticks. Skipped without a
 // database. It goes with `convert.ts` in step 8.
 import { randomUUID } from 'node:crypto'
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -95,8 +103,22 @@ const SETS: readonly (readonly Permission[])[] = [
 ]
 
 const ROLES: readonly OldRole[] = [
-  { id: 'rl_owner', venue: 'vn_x', kind: 'owner', permissions: ['night.view'], known: null, archived: false },
-  { id: 'rl_manager', venue: 'vn_x', kind: 'manager', permissions: [], known: null, archived: false },
+  {
+    id: 'rl_owner',
+    venue: 'vn_x',
+    kind: 'owner',
+    permissions: ['night.view'],
+    known: null,
+    archived: false,
+  },
+  {
+    id: 'rl_manager',
+    venue: 'vn_x',
+    kind: 'manager',
+    permissions: [],
+    known: null,
+    archived: false,
+  },
   { id: 'rl_staff', venue: 'vn_x', kind: 'staff', permissions: [], known: null, archived: false },
   // Edited shipped roles, one of them with a tick the code no longer knows.
   {
@@ -107,7 +129,14 @@ const ROLES: readonly OldRole[] = [
     known: [...PERMISSIONS],
     archived: false,
   },
-  { id: 'rl_staff2', venue: 'vn_y', kind: 'staff', permissions: [], known: [...PERMISSIONS], archived: false },
+  {
+    id: 'rl_staff2',
+    venue: 'vn_y',
+    kind: 'staff',
+    permissions: [],
+    known: [...PERMISSIONS],
+    archived: false,
+  },
   ...SETS.map((permissions, at) => ({
     id: `rl_set${String(at)}`,
     venue: 'vn_x',
@@ -298,7 +327,9 @@ describe.skipIf(!hasDatabase)('the conversion of the roles', () => {
             values ('sm_twice', 'tn_x', 'The same one', 'user_manager', ${PROVENANCE})`,
           `delete from restro.staff_members where id = 'sm_twice'`,
         ),
-      ).toMatch(/^The roles were not moved.* tn_x \(Club X, Y+\): two people of the organisation have the same account$/)
+      ).toMatch(
+        /^The roles were not moved.* tn_x \(Club X, Y+\): two people of the organisation have the same account$/,
+      )
     })
 
     it("for an account of Restro's team that is a member, by its sign-in or as a person", async () => {
@@ -306,7 +337,9 @@ describe.skipIf(!hasDatabase)('the conversion of the roles', () => {
         `insert into restro.operators (user_id, granted_by) values ('user_admin', 'test')`,
         `delete from restro.operators`,
       )
-      expect(asMember).toMatch(/tn_x .*: an account of Restro's team is a member of the organisation$/)
+      expect(asMember).toMatch(
+        /tn_x .*: an account of Restro's team is a member of the organisation$/,
+      )
       const asPerson = await stoppedBy(
         `insert into restro.operators (user_id, granted_by) values ('user_team', 'test');
          insert into restro.staff_members (id, tenant_id, display_name, user_id, source, actor, job_id)
@@ -379,9 +412,27 @@ describe.skipIf(!hasDatabase)('the conversion of the roles', () => {
         ),
       ).toEqual(
         [
-          { id: 'rl_manager', venue_id: 'vn_x', name: 'rl_manager', kind: 'manager', edited: false },
-          { id: 'rl_manager2', venue_id: 'vn_y', name: 'rl_manager2', kind: 'manager', edited: true },
-          { id: 'rl_owner', venue_id: 'vn_x', name: 'Owner (Club X)', kind: 'venue_owner', edited: false },
+          {
+            id: 'rl_manager',
+            venue_id: 'vn_x',
+            name: 'rl_manager',
+            kind: 'manager',
+            edited: false,
+          },
+          {
+            id: 'rl_manager2',
+            venue_id: 'vn_y',
+            name: 'rl_manager2',
+            kind: 'manager',
+            edited: true,
+          },
+          {
+            id: 'rl_owner',
+            venue_id: 'vn_x',
+            name: 'Owner (Club X)',
+            kind: 'venue_owner',
+            edited: false,
+          },
           { id: 'rl_set0', venue_id: 'vn_x', name: 'rl_set0', kind: null, edited: false },
         ].map((row) => ({
           ...row,
@@ -426,7 +477,14 @@ describe.skipIf(!hasDatabase)('the conversion of the roles', () => {
            join restro.roles r on r.id = ra.role_id
           order by sm.tenant_id, sm.user_id nulls last, ra.venue_id nulls first`,
       )
-      const line = (tenant: string, user: string | null, name: string, role: string, venue: string | null, ended = false) => ({
+      const line = (
+        tenant: string,
+        user: string | null,
+        name: string,
+        role: string,
+        venue: string | null,
+        ended = false,
+      ) => ({
         tenant_id: tenant,
         user_id: user === null ? null : `user_${user}`,
         display_name: name,
@@ -447,7 +505,9 @@ describe.skipIf(!hasDatabase)('the conversion of the roles', () => {
         line('tn_y', 'blank', 'Owner', 'admin', null),
         line('tn_y', 'other', 'other', 'owner', null),
       ])
-      expect(await rows(`select id from restro.staff_members where user_id = 'user_tablet'`)).toEqual([])
+      expect(
+        await rows(`select id from restro.staff_members where user_id = 'user_tablet'`),
+      ).toEqual([])
     })
 
     it('gives a live shared tablet its role, and none to one that was stopped', async () => {
@@ -485,7 +545,9 @@ describe.skipIf(!hasDatabase)('the conversion of the roles', () => {
       await goBack()
       expect(await everything()).toEqual(was)
       await migrateTo(through)
-      expect(await rows(`select count(*)::int as n from restro.roles`)).toEqual([{ n: ROLES.length + 6 }])
+      expect(await rows(`select count(*)::int as n from restro.roles`)).toEqual([
+        { n: ROLES.length + 6 },
+      ])
     }, 60_000)
 
     it('gives nobody back what they lost in the meantime', async () => {
@@ -502,7 +564,9 @@ describe.skipIf(!hasDatabase)('the conversion of the roles', () => {
         ),
       ).toEqual([{ staff_member_id: 'sm_pin' }])
       expect(
-        await rows(`select id, role from restro.auth_member where organization_id = 'tn_x' order by id`),
+        await rows(
+          `select id, role from restro.auth_member where organization_id = 'tn_x' order by id`,
+        ),
       ).toEqual([
         { id: 'am_1', role: 'owner' },
         { id: 'am_2', role: 'member' },

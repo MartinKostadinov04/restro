@@ -214,9 +214,7 @@ const statements = (...all: readonly string[]): string => all.join(`${BREAKPOINT
  */
 export const CONVERSION_CHECK_SQL = statements(
   `SET LOCAL lock_timeout = '2s';`,
-  ...TENANT_TABLES.map(
-    (table) => `ALTER TABLE "restro"."${table}" NO FORCE ROW LEVEL SECURITY;`,
-  ),
+  ...TENANT_TABLES.map((table) => `ALTER TABLE "restro"."${table}" NO FORCE ROW LEVEL SECURITY;`),
   `LOCK TABLE "restro"."auth_member", "restro"."operators" IN SHARE MODE;`,
   SELF_CHECK,
 )
