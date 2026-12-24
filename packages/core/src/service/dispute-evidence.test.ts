@@ -199,6 +199,29 @@ describe('the dispute evidence text', () => {
     expect(disputeEvidenceText(by, 'bg')).toContain('(Екип Restro)')
   })
 
+  it('words a payment whose account Restro lost access to, in both languages (D213)', () => {
+    const at = (toState: string) =>
+      evidence({
+        steps: [
+          {
+            at: new Date('2026-10-28T21:03:00Z'),
+            kind: 'payment.state',
+            toState,
+            reason: null,
+            who: { kind: 'restro' },
+          },
+        ],
+      })
+    expect(disputeEvidenceText(at('not_charged'), 'en')).toContain(
+      'not charged, Restro lost access',
+    )
+    expect(disputeEvidenceText(at('not_charged'), 'bg')).toContain(
+      'не е таксувано, Restro загуби достъп',
+    )
+    expect(disputeEvidenceText(at('outcome_unknown'), 'en')).toContain('not known if charged')
+    expect(disputeEvidenceText(at('outcome_unknown'), 'bg')).toContain('не е ясно дали е таксувано')
+  })
+
   it('words an unanswered refund and a closed dispute', () => {
     const text = disputeEvidenceText(
       evidence({

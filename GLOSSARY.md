@@ -471,6 +471,14 @@ _Avoid_: charged, collected, settled
 Letting a hold go without taking the money. A release is not a refund: nothing was taken, so there is nothing to give back.
 _Avoid_: cancel, void, refund, reverse
 
+**Not charged**:
+How a payment, or one guest's card in a group payment, ends when the club removed Restro at its payment provider and the money is known not to be taken: it was never asked for, or every ask was refused. Restro could not let the hold go, so the guest's bank drops it (D213). In code `not_charged`.
+_Avoid_: released (the provider confirmed that one), failed, declined, cancelled
+
+**Outcome unknown**:
+How a payment, or one guest's card in a group payment, ends when the club removed Restro at its payment provider while an ask for the money had no definite answer. It may have been charged; only the club can see it, in the payment account used then (D213). It is said of a payment only, never of a sent order, whose word is Unconfirmed. In code `outcome_unknown`.
+_Avoid_: unconfirmed (a payment's bill with no proven close in the POS), failed, not charged
+
 **Refund**:
 Returning money that was captured. A song request's hold is never refunded; it is released.
 

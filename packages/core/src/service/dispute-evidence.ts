@@ -13,9 +13,13 @@
 //
 // Pure: no I/O.
 
+import type { PAYMENT_STATES } from '@restro/db'
+
 import { CURRENCY_SCALE, type Currency, minorToDecimal } from '../money'
 import { wallClock } from '../service-day'
 import type { AlertLocale } from './alert-text'
+
+type PaymentState = (typeof PAYMENT_STATES)[number]
 
 /** Who did something, as the evidence names them. */
 export type EvidenceWho =
@@ -109,7 +113,8 @@ interface Words {
   readonly restro_team: string
   readonly guest: string
   readonly none: string
-  readonly states: Readonly<Record<string, string>>
+  /** Every payment state, so a new one fails the type check instead of reading "-". */
+  readonly states: Readonly<Record<PaymentState, string>>
   readonly answerWords: Readonly<Record<string, string>>
   readonly threeDsWords: Readonly<Record<string, string>>
   readonly disputeWords: Readonly<Record<string, string>>
@@ -162,6 +167,9 @@ const BG: Words = {
     unconfirmed: 'без потвърждение',
     stranded: 'артикулите останаха на маса за плащане',
     capture_failed: 'картата не е таксувана',
+    // As Tonight words them (D213).
+    not_charged: 'не е таксувано, Restro загуби достъп',
+    outcome_unknown: 'не е ясно дали е таксувано',
   },
   answerWords: {
     receipt_printed: 'бележката е отпечатана',
@@ -227,6 +235,8 @@ const EN: Words = {
     unconfirmed: 'not confirmed',
     stranded: 'items stuck on a payment table',
     capture_failed: 'card not charged',
+    not_charged: 'not charged, Restro lost access',
+    outcome_unknown: 'not known if charged',
   },
   answerWords: {
     receipt_printed: 'receipt printed',
@@ -246,6 +256,11 @@ const EN: Words = {
 }
 
 const TABLES: Readonly<Record<AlertLocale, Words>> = { bg: BG, en: EN }
+
+/** What a payment's step came to; undefined for a state this Restro does not know. */
+function stateWord(words: Words, state: string): string | undefined {
+  return (words.states as Readonly<Record<string, string>>)[state]
+}
 
 const pad = (value: number) => String(value).padStart(2, '0')
 
@@ -298,7 +313,7 @@ export function disputeEvidenceText(input: DisputeEvidenceInput, locale: AlertLo
     sections.push([
       `${w.steps}:`,
       ...states.map((step) => {
-        const word = step.toState === null ? undefined : w.states[step.toState]
+        const word = step.toState === null ? undefined : stateWord(w, step.toState)
         return `- ${at(step.at)} ${word ?? w.none}`
       }),
     ])

@@ -4,7 +4,13 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
-import { PAYMENT_STATES } from '@restro/db'
+import {
+  PAYMENT_FINAL_STATES,
+  PAYMENT_HOLD_FINAL_STATES,
+  PAYMENT_HOLD_STATES,
+  PAYMENT_STATES,
+} from '@restro/db'
+import * as shell from '@restro/shell'
 import { describe, expect, it } from 'vitest'
 
 import {
@@ -56,6 +62,24 @@ describe('the payment state words', () => {
     expect(messages('en').ps_held).toBe('on hold')
     expect(messages('bg').ps_captured).toBe('таксувано')
     expect(messages('en').ps_capture_failed).toBe('card not charged')
+  })
+})
+
+// The guest's phone keeps its own copy of the states (`packages/shell` cannot read the database).
+describe("the guest's phone and the database", () => {
+  it('know the same states of a payment and of one card in a group payment', () => {
+    expect([...shell.PAYMENT_STATES]).toEqual([...PAYMENT_STATES])
+    expect([...shell.SHARE_HOLD_STATES]).toEqual([...PAYMENT_HOLD_STATES])
+  })
+
+  it('agree on what is over, an unconfirmed payment aside, which the phone reads on', () => {
+    const over = PAYMENT_STATES.filter((state) =>
+      shell.paymentIsFinal({ state } as Parameters<typeof shell.paymentIsFinal>[0]),
+    )
+    expect(over).toEqual(PAYMENT_FINAL_STATES.filter((state) => state !== 'unconfirmed'))
+    expect(PAYMENT_HOLD_FINAL_STATES).toEqual(
+      expect.arrayContaining(['not_charged', 'outcome_unknown']),
+    )
   })
 })
 

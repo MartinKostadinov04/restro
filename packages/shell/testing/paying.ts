@@ -174,6 +174,8 @@ export function payScenarios(): readonly PayScenario[] {
     unconfirmed: [of('unconfirmed', 'checking')],
     stranded: [of('stranded', 'checking')],
     capture_failed: [of('capture_failed', 'checking')],
+    not_charged: [of('not_charged', 'ended')],
+    outcome_unknown: [of('outcome_unknown', 'checking')],
   }
   return PAYMENT_STATES.flatMap((state) => byState[state])
 }
@@ -310,6 +312,8 @@ export function shareScenarios(): readonly ShareScenario[] {
     only('unconfirmed', 'checking'),
     only('stranded', 'checking'),
     only('capture_failed', 'checking'),
+    { ...only('not_charged', 'ended'), end: 'not_charged' },
+    only('outcome_unknown', 'checking'),
     { ...only('released', 'ended', { reason: 'expired' }), end: 'expired' },
     { ...only('released', 'ended', { reason: 'cancelled' }), end: 'cancelled' },
     { ...only('released', 'ended', { reason: 'withdrawn' }), end: 'withdrawn' },
@@ -338,6 +342,21 @@ export function shareScenarios(): readonly ShareScenario[] {
       hold: { tipMinor: 250 },
     }),
     mine('capture_failed', 'checking', { share: { state: 'unconfirmed' } }),
+    // Restro lost access to the venue's account (D213): each phone reads its own card's ending, also
+    // where the whole payment ended the other way.
+    { ...mine('not_charged', 'ended', { share: { state: 'not_charged' } }), end: 'not_charged' },
+    {
+      ...mine('not_charged', 'ended', {
+        name: 'not_charged:others-unknown',
+        share: { state: 'outcome_unknown' },
+      }),
+      end: 'not_charged',
+    },
+    mine('outcome_unknown', 'checking', { share: { state: 'outcome_unknown' } }),
+    mine('outcome_unknown', 'checking', {
+      name: 'outcome_unknown:others-not-charged',
+      share: { state: 'not_charged' },
+    }),
     // This card was taken, then the share ended before the bill was paid: it is being refunded in
     // full, so it is never drawn as paid (D202, #1068).
     {

@@ -225,8 +225,9 @@ export interface TableStateRead {
     readonly createdAt: Date
     readonly settledAt: Date | null
     /**
-     * A pay-first sent order on the POS whose payment a manager ended "No receipt" (#113, #114): the
-     * sent order is ordered and the card was not charged, so the phone says "Ordered, not paid".
+     * A pay-first sent order on the POS whose payment a manager ended "No receipt" (#113, #114), or
+     * whose card Restro could not charge as it lost access to the account (D213): the sent order is
+     * ordered and the card was not charged, so the phone says "Ordered, not paid".
      */
     readonly unpaid: boolean
     /** What was sent: our item and option ids and the quantity, never the stored names. */
@@ -997,8 +998,10 @@ export async function readTableState(
               .where(
                 and(
                   inArray(payments.sentOrderId, payFirstIds),
-                  eq(payments.state, 'released'),
-                  eq(payments.reason, 'no_receipt'),
+                  or(
+                    and(eq(payments.state, 'released'), eq(payments.reason, 'no_receipt')),
+                    eq(payments.state, 'not_charged'),
+                  ),
                 ),
               )
           ).flatMap((row) => (row.sentOrderId === null ? [] : [row.sentOrderId])),

@@ -701,6 +701,28 @@ describe('the sold-out lines', () => {
   })
 })
 
+describe('a prepayment that ended when Restro lost access to the payment account (D213)', () => {
+  it('names each ending, and nobody at the venue', () => {
+    const said = (status: string, locale: 'en' | 'bg') =>
+      logSentence(
+        line('reservation.prepayment', { reservationStatus: status }),
+        context(locale, new Set()),
+      )
+    expect(said('not_charged', 'en')).toBe(
+      'Prepayment not taken: Restro lost access to the payment account',
+    )
+    expect(said('outcome_unknown', 'en')).toBe(
+      'Not known if the prepayment was taken: Restro lost access to the payment account',
+    )
+    expect(said('not_charged', 'bg')).toBe(
+      'Предплащането не е взето: Restro загуби достъп до платежната сметка',
+    )
+    expect(said('outcome_unknown', 'bg')).toBe(
+      'Не е ясно дали предплащането е взето: Restro загуби достъп до платежната сметка',
+    )
+  })
+})
+
 describe("a prepaid party's deduction in the POS (D180)", () => {
   it('names who said the prepayment came off the bill, and the POS, in both languages', () => {
     const deducted = line('reservation.money', { reservationStatus: 'deducted_at_pos' })

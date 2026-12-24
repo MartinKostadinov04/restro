@@ -69,6 +69,59 @@ describe('prepaymentLife', () => {
     expect(prepaymentLife(held(null), NOW)).toBe('held')
   })
 
+  describe('once Restro lost access to the payment account (D213)', () => {
+    const lost = (state: string, over: Partial<PrepaymentFacts> = {}, captureBefore = at(100)) =>
+      facts({
+        prepayState: 'held',
+        payment: { state, reason: null, captureBefore },
+        ...over,
+      })
+
+    it('reads a payment never charged as let go, before and after its deadline', () => {
+      for (const before of [at(100), at(-1)]) {
+        expect(prepaymentLife(lost('not_charged', {}, before), NOW)).toBe('released')
+      }
+      expect(prepaymentLife(lost('not_charged', { prepayState: 'released' }), NOW)).toBe('released')
+      // Asked again after it: pending, as after a payment that was not taken.
+      expect(prepaymentLife(lost('not_charged', { prepayState: 'asked' }), NOW)).toBe('pending')
+    })
+
+    it('reads an unknown outcome as unknown, whatever the booking still says', () => {
+      for (const prepayState of ['asked', 'held', 'taken', 'released']) {
+        for (const before of [at(100), at(-1)]) {
+          expect(prepaymentLife(lost('outcome_unknown', { prepayState }, before), NOW)).toBe(
+            'unknown',
+          )
+        }
+      }
+    })
+
+    it('still reads money a person recorded as taken', () => {
+      for (const state of ['not_charged', 'outcome_unknown']) {
+        expect(prepaymentLife(lost(state, { prepayMethod: 'card' }), NOW)).toBe('taken')
+      }
+    })
+
+    it('offers neither link nor cash for an unknown outcome, only recording by hand', () => {
+      expect(prepaymentWanted('unknown')).toBe(false)
+      for (const status of ['requested', 'reserved', 'seated']) {
+        expect(paymentLinkOffered('unknown', status), status).toBe(false)
+        expect(paidInCashOffered('unknown', status), status).toBe(false)
+      }
+    })
+
+    it('warns of no deadline for either ending', () => {
+      for (const state of ['not_charged', 'outcome_unknown']) {
+        expect(
+          prepaymentWarnDue(
+            { ...lost(state, {}, at(10)), status: 'requested', warned: false },
+            NOW,
+          ),
+        ).toBe(false)
+      }
+    })
+  })
+
   it('reads money on the record as taken, whatever the online prepayment did', () => {
     expect(prepaymentLife(facts({ prepayState: 'asked', prepayMethod: 'cash' }), NOW)).toBe('taken')
     expect(prepaymentLife(facts({ prepayMethod: 'cash' }), NOW)).toBe('taken')

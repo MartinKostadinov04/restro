@@ -383,6 +383,23 @@ describe.skipIf(!hasDatabase)('the payment reads of Tonight (as the restro_app r
     expect(night.ok).toBe(false)
   })
 
+  it('lists a payment whose account Restro lost access to by its own state: no problem to fix, and in no other count (D213)', async () => {
+    const lost = [
+      await addPayment('notCharged', { tableIndex: 3, state: 'not_charged' }),
+      await addPayment('outcomeUnknown', { tableIndex: 3, state: 'outcome_unknown' }),
+    ]
+    const read = await readNightPayments(world.app, input(user(managerUser)))
+    if (!read.ok) throw new Error(read.code)
+    const rows = read.payments.rows.filter((row) => lost.some(({ id }) => id === row.id))
+    expect(rows.map((row) => row.state).sort()).toEqual(['not_charged', 'outcome_unknown'])
+    expect(read.payments.fix).toHaveLength(3)
+    // In "all" only: neither charged, nor let go, nor a question a manager answers.
+    expect(read.payments.counts).toEqual({ all: 8, captured: 3, released: 1, unconfirmed: 1 })
+    const night = await readNight(world.app, input(user(managerUser)))
+    if (!night.ok) throw new Error(night.code)
+    expect(night.night.money).toMatchObject({ paymentsUnconfirmed: 1, unconfirmedMinor: 3800 })
+  })
+
   it('reads one payment for its sheet, with its steps', async () => {
     const read = await readPaymentDetail(world.app, {
       ...input(user(managerUser)),

@@ -9,6 +9,7 @@
 //           free one (a fixture holds no money; the money's own rules are core's tests).
 //   many    the same with a hundred and twenty requests in the queue.
 //   empty   no request yet, and the door closed.
+//   off     no request yet, and 'Take song requests' switched off.
 //   read    prints one line of JSON per request of the night: title, status, reason, kind, the
 //           greeting's words and the song it names.
 //
@@ -24,8 +25,8 @@ const SEED = ['restro', 'system', 'e2e-songs-night'] as const
 const PROVIDER = 'e2e-music'
 
 const [state] = process.argv.slice(2)
-if (state !== 'night' && state !== 'many' && state !== 'empty' && state !== 'read') {
-  console.error('songs-night <night|many|empty|read>')
+if (!['night', 'many', 'empty', 'off', 'read'].includes(state ?? '')) {
+  console.error('songs-night <night|many|empty|off|read>')
   process.exit(1)
 }
 
@@ -59,7 +60,7 @@ try {
     console.log(JSON.stringify(read.rows))
   } else {
     await clear(venue.id)
-    await write(venue.tenant_id, venue.id, night, state)
+    await write(venue.tenant_id, venue.id, night, state ?? '')
   }
 } finally {
   await owner.end()
@@ -84,8 +85,8 @@ async function write(tenantId: string, venueId: string, night: string, scene: st
   await owner.query(
     `insert into restro.song_settings
        (tenant_id, venue_id, requests_on, free_requests_on, awaiting_set_size, source, actor, job_id)
-     values ($1, $2, true, true, 3, $3, $4, $5)`,
-    [tenantId, venueId, ...SEED],
+     values ($1, $2, $3, true, 3, $4, $5, $6)`,
+    [tenantId, venueId, scene !== 'off', ...SEED],
   )
   const open = scene !== 'empty'
   await owner.query(
@@ -94,7 +95,7 @@ async function write(tenantId: string, venueId: string, night: string, scene: st
      values ($1, $2, $3, $4, now(), case when $4 then null else now() end, $5, $6, $7)`,
     [tenantId, venueId, night, open, ...SEED],
   )
-  if (scene === 'empty') return
+  if (scene === 'empty' || scene === 'off') return
 
   let entered = 0
   // How long ago each request was asked, oldest first. **Every one is inside the venue's release

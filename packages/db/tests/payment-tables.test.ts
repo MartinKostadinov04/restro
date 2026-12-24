@@ -16,6 +16,8 @@ import {
   createPool,
   type DbPool,
   locks,
+  PAYMENT_FINAL_STATES,
+  PAYMENT_STATES,
   paymentAccounts,
   paymentHolds,
   paymentLines,
@@ -693,6 +695,182 @@ describe.skipIf(!hasDatabase)('paying tables (migration 0030)', () => {
       expect(await open(payment.id), end).toEqual([false])
       await claim()
     }
+  })
+
+  // Restro lost access to the venue's payment account (migration 0094; D213, #1290).
+  const SETTLED = { settledAt: sql`now()`, retainUntil: sql`now() + interval '18 months'` }
+  const setPayment = (id: string, fields: PgUpdateSetSource<typeof payments>) =>
+    withTenantWrite(app, a.tenantId, (tx) =>
+      tx.update(payments).set(fields).where(eq(payments.id, id)),
+    )
+  const billLine = (paymentId: string, posLineRef: string) => ({
+    tenantId: a.tenantId,
+    venueId: a.venueId,
+    paymentId,
+    tableId: a.tableId,
+    position: 1,
+    posLineRef,
+    quantity: '1',
+    posAmountMinor: 500,
+    displayName: 'Beer',
+    ...PROVENANCE,
+  })
+  /** A payment in `entered` with one line, and another payment that wants the same line. */
+  const claimed = async (ref: string) => {
+    const payment = paymentRow(a, { state: 'entered' })
+    const other = paymentRow(a)
+    await withTenantWrite(app, a.tenantId, async (tx) => {
+      await tx.insert(payments).values([payment, other])
+      await tx.insert(paymentLines).values(billLine(payment.id, ref))
+    })
+    return {
+      id: payment.id,
+      open: async () => {
+        const { rows } = await owner.query(
+          'select open from restro.payment_lines where payment_id = $1',
+          [payment.id],
+        )
+        return rows.map((row) => (row as { open: boolean }).open)
+      },
+      claim: () =>
+        withTenantWrite(app, a.tenantId, (tx) =>
+          tx.insert(paymentLines).values(billLine(other.id, ref)),
+        ),
+    }
+  }
+
+  it.each(
+    PAYMENT_STATES.flatMap((state) =>
+      (['never back', 'back first', 'back last', 'back with it'] as const).map((back) => ({
+        state,
+        back,
+      })),
+    ),
+  )(
+    'frees the lines of a payment written $state, its items $back, only by the rule (migration 0094)',
+    async ({ state, back }) => {
+      const ref = `matrix-${state}-${back.replaceAll(' ', '-')}`
+      const payment = await claimed(ref)
+      const now = { linesBackAt: sql`now()` }
+      const final = (PAYMENT_FINAL_STATES as readonly string[]).includes(state)
+      if (back === 'back first') {
+        await setPayment(payment.id, now)
+        expect(await payment.open()).toEqual([true])
+      }
+      await setPayment(payment.id, {
+        state,
+        ...(final ? SETTLED : {}),
+        ...(back === 'back with it' ? now : {}),
+      })
+      if (back === 'back last') {
+        // Proven back only later: until then a payment that was not charged keeps its items.
+        if (state === 'not_charged') expect(await payment.open()).toEqual([true])
+        await setPayment(payment.id, now)
+      }
+      const free =
+        ['captured', 'released', 'stranded', 'capture_failed'].includes(state) ||
+        (state === 'not_charged' && back !== 'never back')
+      expect(await payment.open()).toEqual([!free])
+      if (free) await payment.claim()
+      else {
+        expect(await databaseError(payment.claim())).toMatch(/payment_lines_open_line_unique/)
+      }
+    },
+  )
+
+  it('signs a line freed by the items coming back with the write that proved it (migration 0094)', async () => {
+    const payment = await claimed('back-signed')
+    await setPayment(payment.id, { state: 'not_charged', ...SETTLED, jobId: 'jb_ended' })
+    await setPayment(payment.id, { linesBackAt: sql`now()`, jobId: 'jb_back' })
+    const signed = async () =>
+      (
+        await owner.query('select open, job_id from restro.payment_lines where payment_id = $1', [
+          payment.id,
+        ])
+      ).rows
+    expect(await signed()).toEqual([{ open: false, job_id: 'jb_back' }])
+    // Written again, it frees nothing twice: the line keeps who freed it.
+    await setPayment(payment.id, { linesBackAt: sql`now()`, jobId: 'jb_again' })
+    expect(await signed()).toEqual([{ open: false, job_id: 'jb_back' }])
+  })
+
+  it('frees a party’s advance by the lines’ rule, never for an unknown outcome (migration 0094)', async () => {
+    const reservationId = testId('rv')
+    await owner.query(
+      `insert into restro.reservations
+         (id, tenant_id, venue_id, service_date, starts_at, kind, status, party_size, party_label,
+          source, actor, job_id)
+       values ($1, $2, $3, $4, now(), 'booking', 'reserved', 4, 'Party', 'restro', 'system', 'jb_test')`,
+      [reservationId, a.tenantId, a.venueId, DAY],
+    )
+    const advance = { advanceMinor: 500, advanceReservationId: reservationId }
+    for (const [state, back, free] of [
+      ['not_charged', false, false],
+      ['not_charged', true, true],
+      ['outcome_unknown', false, false],
+      ['outcome_unknown', true, false],
+      ['capture_failed', true, false],
+      ['unconfirmed', true, false],
+      ['released', false, true],
+      ['stranded', false, true],
+    ] as const) {
+      const first = paymentRow(a, {
+        ...advance,
+        state,
+        settledAt: new Date(),
+        retainUntil: new Date(),
+        linesBackAt: back ? new Date() : null,
+      })
+      const second = paymentRow(a, advance)
+      await withTenantWrite(app, a.tenantId, (tx) => tx.insert(payments).values(first))
+      const again = withTenantWrite(app, a.tenantId, (tx) => tx.insert(payments).values(second))
+      const label = `${state}, ${back ? 'back' : 'not back'}`
+      if (free) await again
+      else {
+        expect(await databaseError(again), label).toMatch(/payments_advance_reservation_unique/)
+      }
+      await owner.query('delete from restro.payments where id = any($1)', [[first.id, second.id]])
+    }
+    await owner.query('delete from restro.reservations where id = $1', [reservationId])
+  })
+
+  it('knows both endings as final, on a payment and on one guest’s hold (migration 0094)', async () => {
+    for (const state of ['not_charged', 'outcome_unknown'] as const) {
+      const payment = (patch: Partial<typeof payments.$inferInsert>) =>
+        withTenantWrite(app, a.tenantId, (tx) =>
+          tx.insert(payments).values(paymentRow(a, { state, ...patch })),
+        )
+      const hold = (patch: Partial<typeof paymentHolds.$inferInsert>) =>
+        withTenantWrite(app, a.tenantId, (tx) =>
+          tx.insert(paymentHolds).values(holdRow(a, { state, ...patch })),
+        )
+      expect(await databaseError(payment({})), state).toMatch(/payments_settled/)
+      expect(await databaseError(hold({})), state).toMatch(/payment_holds_settled/)
+      await payment({ settledAt: new Date(), retainUntil: new Date() })
+      await hold({ settledAt: new Date() })
+    }
+  })
+
+  it('keeps when the items came back to a payment of a table’s bill (migration 0094)', async () => {
+    const linesBackAt = new Date()
+    const insert = (patch: Partial<typeof payments.$inferInsert>) =>
+      withTenantWrite(app, a.tenantId, (tx) =>
+        tx.insert(payments).values(paymentRow(a, { linesBackAt, ...patch })),
+      )
+    expect(await databaseError(insert({ kind: 'prepayment' }))).toMatch(/payments_lines_back/)
+    await insert({})
+  })
+
+  it('keeps a hold’s provider account in the form of a provider’s reference (migration 0094)', async () => {
+    const at = (providerAccountRef: string | null) =>
+      withTenantWrite(app, a.tenantId, (tx) =>
+        tx.insert(paymentHolds).values(holdRow(a, { providerAccountRef })),
+      )
+    for (const wrong of ['', ' acct_1', 'acct 1', 'a'.repeat(256)]) {
+      expect(await databaseError(at(wrong)), wrong).toMatch(/payment_holds_provider_account_ref/)
+    }
+    await at('acct_1')
+    await at(null)
   })
 
   it('keeps a refund row to a rise, its storno to a person and a dispute time to an opened dispute (migration 0042)', async () => {

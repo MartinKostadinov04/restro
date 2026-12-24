@@ -72,6 +72,7 @@ import { defineCommand, type ServiceTx } from './definition'
 import { lockPaymentTables, paymentTablesOf, touchPaymentTables } from './group-pay'
 import {
   closeAttempted,
+  isAccessLostHold,
   isFinalHold,
   logPayment,
   PAYMENT_CONFIRM_MS,
@@ -371,12 +372,13 @@ async function letGo(
 
 /**
  * Releases the payment once every hold is final (`cancelling` → `released`): its lines come back
- * on every phone. Never once a close was attempted (D127 3.10).
+ * on every phone. Never once a close was attempted (D127 3.10), nor with a card Restro lost access
+ * to (`isAccessLostHold`).
  */
 async function settleIfLetGo(stx: ServiceTx, payment: PaymentRow): Promise<boolean> {
   if (payment.state !== 'cancelling') return false
   const holds = await holdsOf(stx, payment.id)
-  if (holds.some((hold) => !isFinalHold(hold.state))) return false
+  if (holds.some((hold) => !isFinalHold(hold.state) || isAccessLostHold(hold.state))) return false
   if (!answered(payment) && (await closeAttempted(stx, payment.id))) return false
   const stranded = payment.reason === 'stranded'
   await release(stx, payment, payment.reason ?? 'cancelled', stranded ? 'stranded' : 'released')
@@ -1249,6 +1251,8 @@ async function finishCaptures(
     await move(stx, locked, 'checked', { capturedMinor }, { capturedMinor, cards: taken.length })
     return 'checked'
   }
+  // The bill is closed, and one card's money is lost or unknown: never `captured` by the others.
+  if (holds.some((row) => isAccessLostHold(row.state))) return null
   if (holds.some((row) => row.state === 'capture_failed')) {
     await move(stx, locked, 'capture_failed', { reason: 'capture_refused', capturedMinor })
     return 'capture_failed'

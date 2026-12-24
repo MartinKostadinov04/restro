@@ -15,16 +15,19 @@
 // reads: nothing here locks or writes.
 
 import { paymentRefunds, payments, type ReadTx, reservations } from '@restro/db'
-import { and, asc, eq, inArray, notInArray, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 
-import { ADVANCE_FREEING_STATES } from './reservations/money'
+import { advanceHeld } from './reservations/money'
 
 /** The read side of a transaction. */
 type Readable = Pick<ReadTx, 'select'>
 
 /** The bill a booking's prepayment was taken off: the payment that holds its advance (D181). */
 export const advanceBill = alias(payments, 'advance_bill')
+
+/** The same bill inside {@link refundBillIdSql}, under a name of its own. */
+const refundedBill = alias(payments, 'b')
 
 /**
  * The join from a booking's prepayment (`prepayment`, a `payments` row) to the bill that holds its
@@ -35,7 +38,7 @@ export function advanceBillOn(prepayment: typeof payments) {
     eq(prepayment.kind, 'prepayment'),
     eq(advanceBill.venueId, prepayment.venueId),
     eq(advanceBill.advanceReservationId, prepayment.reservationId),
-    notInArray(advanceBill.state, [...ADVANCE_FREEING_STATES]),
+    advanceHeld(advanceBill),
   )
 }
 
@@ -115,12 +118,7 @@ export async function advanceLineRefunds(
       paymentRefunds,
       and(eq(paymentRefunds.paymentId, prepayment.id), eq(paymentRefunds.origin, 'line')),
     )
-    .where(
-      and(
-        inArray(advanceBill.id, [...billIds]),
-        notInArray(advanceBill.state, [...ADVANCE_FREEING_STATES]),
-      ),
-    )
+    .where(and(inArray(advanceBill.id, [...billIds]), advanceHeld(advanceBill)))
     .orderBy(asc(paymentRefunds.seenAt), asc(paymentRefunds.id))
   return rows.flatMap((row) =>
     row.position === null ? [] : [{ ...row, position: row.position, holdId: null }],
@@ -134,6 +132,6 @@ export async function advanceLineRefunds(
  */
 export const refundBillIdSql = sql<string>`coalesce((select b.id from ${payments} p
     join ${payments} b on b.venue_id = p.venue_id and b.advance_reservation_id = p.reservation_id
-      and b.state not in ('released', 'stranded')
+      and ${advanceHeld(refundedBill)}
     where p.id = ${paymentRefunds.paymentId} and p.kind = 'prepayment'
       and ${paymentRefunds.origin} = 'line' limit 1), ${paymentRefunds.paymentId})`

@@ -226,6 +226,32 @@ describe("a guest's own link to his booking (#579)", () => {
     expect(screen.queryByLabelText('Email me the receipt')).toBeNull()
   })
 
+  it('says how a prepayment ended when Restro lost access, and asks for nothing (D213)', () => {
+    const lines = {
+      not_charged: [
+        'The prepayment was not taken. If your bank is holding the amount, it will be released. The club will write to you.',
+        'Предплащането не беше взето. Ако банката е задържала сумата, тя ще бъде освободена. Клубът ще ви пише.',
+      ],
+      checking: [
+        'We couldn’t confirm whether the prepayment was taken. The club will write to you.',
+        'Не успяхме да потвърдим дали предплащането е взето. Клубът ще ви пише.',
+      ],
+    } as const
+    for (const prepaymentEnded of ['not_charged', 'checking'] as const) {
+      for (const [index, locale] of (['en_US', 'bg_BG'] as const).entries()) {
+        const { container } = draw(
+          linkOf({ booking: { ...CONFIRMED, prepaymentEnded }, pay: vi.fn() }),
+          { ...BOOKING, locale },
+        )
+        const part = container.querySelectorAll('[data-part="booking.prepayment"]')
+        expect(part).toHaveLength(1)
+        expect(part[0]?.textContent).toBe(lines[prepaymentEnded][index])
+        expect(screen.queryByRole('button', { name: /pay|плат/i })).toBeNull()
+        cleanup()
+      }
+    }
+  })
+
   it('asks for the receipt by email on the pay step where the venue can send one (#668)', () => {
     const asked = {
       ...CONFIRMED,

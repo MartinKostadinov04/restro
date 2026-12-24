@@ -189,11 +189,37 @@ describe('one pass of the payment recovery', () => {
   it('reads the payment table of a final payment later, never on every pass (#166)', () => {
     expect(FINAL_TABLE_READ_SECONDS).toBeGreaterThanOrEqual(5 * 60)
     expect(FINAL_TABLE_READ_SECONDS).toBeLessThanOrEqual(10 * 60)
-    for (const state of ['captured', 'released', 'stranded', 'capture_failed']) {
+    for (const state of [
+      'captured',
+      'released',
+      'stranded',
+      'capture_failed',
+      // Restro lost access to the account (D213): only the POS table is read, never the provider.
+      'not_charged',
+      'outcome_unknown',
+    ]) {
       const left = row({ state, paymentTableId: 'tb_payment', idleMs: PAYMENT_STALE_MS })
       expect(recoveryActions(left)).toEqual(['free_later'])
       // Not touched for a minute yet: nothing is queued.
       expect(recoveryActions({ ...left, idleMs: PAYMENT_STALE_MS - 1 })).toEqual([])
+    }
+  })
+
+  it('leaves a payment alone whose account Restro lost access to, whatever it was for (D213)', () => {
+    for (const state of ['not_charged', 'outcome_unknown']) {
+      for (const kind of ['on_bill', 'pay_first', 'prepayment', 'song_request']) {
+        const ended = row({
+          kind,
+          state,
+          idleMs: 86_400_000,
+          changedMs: 86_400_000,
+          overdueMs: 86_400_000,
+          captureDue: true,
+          prepaymentAnswered: true,
+        })
+        expect(recoveryActions(ended), `${kind} ${state}`).toEqual([])
+        expect(recoveryActions({ ...ended, shared: true }), `${kind} ${state}`).toEqual([])
+      }
     }
   })
 
