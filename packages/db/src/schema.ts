@@ -2594,6 +2594,10 @@ export const staffMembers = restro.table(
     uniqueIndex('staff_members_pin_hmac_unique')
       .on(t.tenantId, t.pinHmac)
       .where(sql`${t.pinHmac} is not null`),
+    // One person for each account: what somebody may do is read from one row (D212).
+    uniqueIndex('staff_members_live_account_unique')
+      .on(t.tenantId, t.userId)
+      .where(sql`${t.userId} is not null and ${t.archivedAt} is null`),
     check('staff_members_id_format', sql`${t.id} ~ '^sm_[0-9A-Za-z]+$'`),
     check(
       'staff_members_display_name_length',
@@ -2733,6 +2737,13 @@ export const roles = restro.table(
     permissions: text('permissions').array().notNull(),
     /** Which role Restro ships this is; null for a role the club made. */
     kind: text('kind'),
+    /**
+     * The venue whose settings page edits it, while that page edits one venue at a time; null for
+     * the organisation's own (Owner, Admin, Shared tablet). It decides nothing about who may do
+     * what: that is the assignment's venue. Goes when the roles page comes (the permissions plan,
+     * step 8).
+     */
+    venueId: text('venue_id'),
     /** When the club last changed it; null = as Restro ships it. */
     editedAt: timestamp('edited_at', { withTimezone: true }),
     /** The version of the permission list the club last saw: a later permission shows as new. */
@@ -2762,6 +2773,20 @@ export const roles = restro.table(
     uniqueIndex('roles_shipped_unique')
       .on(t.tenantId, t.kind)
       .where(sql`${t.kind} in ('owner', 'admin', 'shared_tablet') and ${t.archivedAt} is null`),
+    uniqueIndex('roles_venue_shipped_unique')
+      .on(t.tenantId, t.venueId, t.kind)
+      .where(
+        sql`${t.kind} in ('venue_owner', 'manager', 'staff') and ${t.venueId} is not null and ${t.archivedAt} is null`,
+      ),
+    foreignKey({
+      name: 'roles_venue_fk',
+      columns: [t.tenantId, t.venueId],
+      foreignColumns: [venues.tenantId, venues.id],
+    }),
+    check(
+      'roles_venue',
+      sql`${t.venueId} is null or ${t.kind} is null or ${t.kind} in ('venue_owner', 'manager', 'staff')`,
+    ),
     check('roles_id_format', sql`${t.id} ~ '^rl_[0-9A-Za-z]+$'`),
     // Room for "Owner" with a venue's name, which the conversion gives one venue's owner.
     check(
