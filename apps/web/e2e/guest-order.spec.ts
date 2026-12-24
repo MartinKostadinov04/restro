@@ -233,10 +233,11 @@ for (const style of ORDER_STYLES) {
         const notice = guest.page.locator('[data-order-notice]')
         await expect(notice).toContainText('Ordering is paused', SEEN)
         await expect(prompt(guest.page, 'consent')).toHaveCount(0)
-        // What is on top at the notice's centre is the notice itself, not the closing sheet.
+        // What is on top at the message's centre is the message itself, not the closing sheet. The
+        // box is the button's: it is fixed over the page, and its wrapper has no size.
         await expect
           .poll(() =>
-            notice.evaluate((element) => {
+            notice.getByRole('button').evaluate((element) => {
               const box = element.getBoundingClientRect()
               const root = element.getRootNode() as Document | ShadowRoot
               const top = root.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)
