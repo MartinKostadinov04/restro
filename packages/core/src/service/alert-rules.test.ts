@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { DEFAULT_ORDERING_SETTINGS, type OrderingSettings } from '../ordering-settings'
+import { guestNight, phonesMaySend } from '../service-hours'
 import {
   ALERT_RULES,
   CONNECTION_UNREADABLE_KIND,
@@ -279,6 +280,24 @@ describe('serviceHoursWindow', () => {
     const window = serviceHoursWindow(settings, SOFIA, '07:00', new Date('2026-10-21T20:00:00Z'))
     expect(window).toMatchObject({ date: '2026-10-21', opensAt: null, closesAt: null })
     expect(window.inService).toBe(false)
+  })
+
+  it('is in service at every hour where no weekday is opened, as phones may order (#1336)', () => {
+    const none = DEFAULT_ORDERING_SETTINGS
+    const start = Date.parse('2026-10-19T00:00:00Z')
+    for (let hour = 0; hour < 7 * 24; hour++) {
+      const now = new Date(start + hour * 3_600_000)
+      const window = serviceHoursWindow(none, SOFIA, '07:00', now)
+      const mayOrder = phonesMaySend(guestNight(none, SOFIA, '07:00', now))
+      expect({ mayOrder, ...window }, now.toISOString()).toEqual({
+        mayOrder: true,
+        inService: true,
+        // No hours, so no opening and no closing is made up.
+        opensAt: null,
+        closesAt: null,
+        date: window.date,
+      })
+    }
   })
 })
 

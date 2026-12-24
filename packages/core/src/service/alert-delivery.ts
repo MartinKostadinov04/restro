@@ -7,7 +7,8 @@
 // - a new alert goes after the kind's first delay, grouped, with at most one message per minute
 //   (push) or per 10 minutes (team) for the kind at the venue;
 // - nothing goes outside service hours, except the kinds whose rule says `outsideServiceHours`: any
-//   other alert raised while the venue is closed is dropped, never sent late;
+//   other alert raised while the venue is closed is dropped, never sent late. A venue that has
+//   opened no weekday is never closed: its alerts go at any hour (#1336);
 // - reminders follow the kind's rules while nobody has acted; a money alert every 5 minutes until
 //   a person closes it (D122 §7);
 // - a pause that ends is announced ("Ordering is back") to those told it began, once it has been
