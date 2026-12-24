@@ -44,8 +44,12 @@
 //           The rows the story itself wrote, never the ones this fixture planted: a test reads back
 //           what the app did.
 //
+// Every writing mode that starts the night again also removes the venue's published queue file, so
+// the room's list starts as empty as the tables do: a run's retry reads no earlier attempt's songs.
+//
 // Refuses a database that is not on this machine.
-import { newId, serviceDate } from '@restro/core'
+import { createPublishStore, publishStoreConfig, songQueuePath } from '@restro/assets'
+import { newId, serviceDate, type VenueId } from '@restro/core'
 import pg from 'pg'
 
 import { assertDevEnvironment } from '../lib/guard'
@@ -170,6 +174,10 @@ async function answer(venueId: string, night: string, kind: 'song' | 'greeting')
 
 /** Every run starts the night again, so no story inherits another's. */
 async function clear(venueId: string) {
+  // The room's list is read from the published file, never the tables (rule 4). No file is
+  // "nothing is waiting", as on a venue's first night.
+  const store = await createPublishStore(publishStoreConfig(process.env))
+  await store.delete(songQueuePath(venueId as VenueId))
   // A `song_supports` row names its payment, and a payment's own rows name it: they go first.
   await owner.query(`delete from restro.song_supports where venue_id = $1`, [venueId])
   for (const child of ['payment_refunds', 'payment_lines', 'payment_holds', 'payment_steps']) {
