@@ -14,6 +14,7 @@ import {
   withTenant,
 } from '@restro/db'
 import { and, asc, eq, gt, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
+import { readAccountChecks } from '../payment-connection'
 
 /** A notice's kind in the platform's words, which picks the worker's handler. */
 export type StoredNoticeKind = (typeof PROVIDER_NOTICE_KINDS)[number]
@@ -101,12 +102,14 @@ export interface AccountVenue {
  * The venues of a provider's accounts, by account ref. A notice names only the account; the
  * accounts live in tenant tables under row-level security, so each tenant is read in turn, as the
  * floor tick does. A venue that was deleted still maps (its notices are refused there, and logged)
- * unless `liveOnly` leaves archived venues out (a job that acts for the venue).
+ * unless `liveOnly` leaves archived venues out (a job that acts for the venue). `earlier` maps the
+ * accounts the venues used before the ones they have now as well (D213 §3): only a removal of
+ * access is read for those.
  */
 export async function paymentAccountVenues(
   pool: DbPool,
   providerKind: string,
-  options: { readonly liveOnly?: boolean } = {},
+  options: { readonly liveOnly?: boolean; readonly earlier?: boolean } = {},
 ): Promise<Map<string, AccountVenue>> {
   const organisations = await withSystem(pool, (tx) =>
     tx.select({ id: authOrganization.id }).from(authOrganization),
@@ -115,20 +118,37 @@ export async function paymentAccountVenues(
   for (const organisation of organisations) {
     const rows = await withTenant(pool, organisation.id, (tx) =>
       tx
-        .select({ accountRef: paymentAccounts.accountRef, venueId: paymentAccounts.venueId })
+        .select({
+          providerKind: paymentAccounts.providerKind,
+          accountRef: paymentAccounts.accountRef,
+          checks: paymentAccounts.checks,
+          venueId: paymentAccounts.venueId,
+        })
         .from(paymentAccounts)
         .innerJoin(venues, eq(venues.id, paymentAccounts.venueId))
         .where(
           and(
-            eq(paymentAccounts.providerKind, providerKind),
-            isNotNull(paymentAccounts.accountRef),
+            // A venue connecting again, or at another provider now, still has its earlier accounts.
+            options.earlier === true
+              ? undefined
+              : and(
+                  eq(paymentAccounts.providerKind, providerKind),
+                  isNotNull(paymentAccounts.accountRef),
+                ),
             options.liveOnly === true ? isNull(venues.archivedAt) : undefined,
           ),
         ),
     )
     for (const row of rows) {
-      if (row.accountRef !== null) {
-        byAccount.set(row.accountRef, { tenantId: organisation.id, venueId: row.venueId })
+      const venue = { tenantId: organisation.id, venueId: row.venueId }
+      if (row.providerKind === providerKind && row.accountRef !== null) {
+        byAccount.set(row.accountRef, venue)
+      }
+      if (options.earlier !== true) continue
+      for (const earlier of readAccountChecks(row.checks).earlierAccounts) {
+        if (earlier.providerKind === providerKind && !byAccount.has(earlier.accountRef)) {
+          byAccount.set(earlier.accountRef, venue)
+        }
       }
     }
   }

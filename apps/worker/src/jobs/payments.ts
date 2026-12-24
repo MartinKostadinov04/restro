@@ -45,7 +45,7 @@
 //   hold the read shows gone, or a refusal, takes nothing: before the close an on-bill payment's
 //   lines go back (`capture_refused`), a pay-first one is `capture_failed`; after a D127 close it is
 //   `capture_failed` and the owners are told. A refusal says so only of its own call: where an
-//   earlier attempt may have taken the money (`mayHaveCaptured`), the payment is read back first,
+//   earlier attempt may have taken the money (`captureUnanswered`), the payment is read back first,
 //   and a read that tells nothing records no refusal and is tried again (#1290).
 // - Pay-first (#113): a `pay_first` payment's lines are not on the POS. It is priced from what the
 //   guest saw at Send, and once queued its sent order is entered on the free payment table
@@ -71,11 +71,13 @@
 //   the payment's until its lease passes, and a close in flight is waited for, not taken for lost.
 
 import {
+  accessRemovedAt,
   addMinor,
   type ClosedBill,
   ClosedBillSchema,
   CURRENCIES,
   type Currency,
+  captureUnanswered,
   closeProof,
   IsolatedBillSchema,
   type IsolatedHandle,
@@ -176,6 +178,7 @@ import { type Bounded, bounded } from './connection'
 import { connectionPaused, type InstanceBudgets, PosTurn, SHARED_BUDGETS } from './floor'
 import { queueOwedJobs } from './guest-email'
 import { toOrderLine } from './order-send'
+import { type AccountToAsk, accountToAsk } from './payment-account'
 import { type PaymentBreakers, SHARED_PAYMENT_BREAKERS, watchedProvider } from './payment-breaker'
 import type { PrepaymentReceiptKit } from './prepayment-receipt'
 import { checkPrepayment, type PrepaymentKit, preparePrepayment } from './prepayments'
@@ -340,6 +343,8 @@ function prepaymentKit(
     provider: (kind) => providerFor(env, target, deps, kind),
     unwatchedProvider: (kind) => providerOf(deps, kind),
     account: () => accountOf(env, target),
+    accountGone: (payment) => accountGone(env, target, payment),
+    captureUnanswered: async () => captureUnanswered(await captureSteps(env, target)),
     currency: (code) => currencyOf({ currency: code }),
     queuePrepare: (afterSeconds) => queuePrepare(env, target, afterSeconds),
     queueCheck: (afterMs) => queueDeadlineCheck(env, target, afterMs),
@@ -352,7 +357,11 @@ function prepaymentKit(
  * The song commands that can change the queue the room reads (D207): a hold that stands puts its
  * request in it, and one let go may take it out. Each writes the room's queue file with itself.
  */
-const SONG_QUEUE_COMMANDS: readonly string[] = ['songs.hold_checked', 'songs.release_hold']
+const SONG_QUEUE_COMMANDS: readonly string[] = [
+  'songs.hold_checked',
+  'songs.release_hold',
+  'songs.account_gone',
+]
 
 /**
  * One guest's song-request hold (#523): the same helpers as the prepayment's, bound to the
@@ -385,6 +394,8 @@ function songHoldKit(
     provider: (kind) => providerFor(env, target, deps, kind),
     unwatchedProvider: (kind) => providerOf(deps, kind),
     account: () => accountOf(env, target),
+    accountGone: (payment) => accountGone(env, target, payment),
+    captureUnanswered: async () => captureUnanswered(await captureSteps(env, target)),
     currency: (code) => currencyOf({ currency: code }),
     queuePrepare: (afterSeconds) => queuePrepare(env, target, afterSeconds),
     queueCheck: (afterMs) => queueDeadlineCheck(env, target, afterMs),
@@ -486,16 +497,21 @@ async function receiptPosOf(env: PaymentEnvironment, target: PaymentJob, deps: P
   return null
 }
 
-/** The venue's account with its provider, when it can take a payment now. */
-async function accountOf(
-  env: PaymentEnvironment,
-  target: PaymentJob,
-): Promise<{
+/** The venue's account row, as the payment jobs read it. */
+interface VenueAccount {
   readonly providerKind: string
   readonly accountRef: string | null
   readonly state: string
   readonly payingPausedAt: Date | null
-} | null> {
+  /** Whose access was removed, the accounts the venue used earlier among them (`accessRemovedAt`). */
+  readonly checks: unknown
+}
+
+/** The venue's account with its provider, when it can take a payment now. */
+async function accountOf(
+  env: PaymentEnvironment,
+  target: PaymentJob,
+): Promise<VenueAccount | null> {
   const [account] = await withTenant(env.pool, target.tenantId, (tx) =>
     tx
       .select({
@@ -503,11 +519,93 @@ async function accountOf(
         accountRef: paymentAccounts.accountRef,
         state: paymentAccounts.state,
         payingPausedAt: paymentAccounts.payingPausedAt,
+        checks: paymentAccounts.checks,
       })
       .from(paymentAccounts)
       .where(eq(paymentAccounts.venueId, target.venueId)),
   )
   return account ?? null
+}
+
+/**
+ * The account to ask about a table's payment, or about one card of a group payment (D213): the one
+ * its hold was asked at, whatever the venue's row says now (`accountToAsk`).
+ */
+function askAbout(
+  env: PaymentEnvironment,
+  target: PaymentJob,
+  payment: PaymentRow,
+  deps: PaymentJobDeps,
+  hold: HoldRow | null = null,
+): Promise<AccountToAsk> {
+  return accountToAsk(
+    {
+      account: () => accountOf(env, target),
+      latestStep: async (step) =>
+        hold === null
+          ? latestStep(env, target, step)
+          : ((await holdSteps(env, target, hold.id, step))[0] ?? null),
+      provider: (kind) => providerFor(env, target, deps, kind),
+      unwatchedProvider: (kind) => providerOf(deps, kind),
+    },
+    {
+      providerKind: payment.providerKind,
+      providerAccountRef: hold?.providerAccountRef ?? payment.providerAccountRef,
+      providerPaymentRef: (hold ?? payment).providerPaymentRef,
+    },
+  )
+}
+
+/** The account a standing hold is at (`askAbout`), or a retry while there is none to ask. */
+async function holdAccount(
+  env: PaymentEnvironment,
+  target: PaymentJob,
+  payment: PaymentRow,
+  deps: PaymentJobDeps,
+  hold: HoldRow | null = null,
+): Promise<Extract<AccountToAsk, { kind: 'ask' }>> {
+  const asked = await askAbout(env, target, payment, deps, hold)
+  if (asked.kind !== 'ask') {
+    throw new PaymentStepRetry("the venue's account is gone while a hold stands")
+  }
+  return asked
+}
+
+/**
+ * True once Restro's access to the account this payment is held at was removed (D213): nothing can
+ * be asked or taken there any more, so the payment is ended with what is known. Only the provider's
+ * notice about that very account says so, never a refused call. A payment that kept no account is
+ * never ended this way.
+ */
+async function accountGone(
+  env: PaymentEnvironment,
+  target: PaymentJob,
+  payment: Pick<PaymentRow, 'providerKind' | 'providerAccountRef'>,
+): Promise<boolean> {
+  if (payment.providerAccountRef === null) return false
+  return accessRemovedAt(await accountOf(env, target), {
+    providerKind: payment.providerKind,
+    accountRef: payment.providerAccountRef,
+  })
+}
+
+/**
+ * Ends a table's payment whose account is gone (`accountGone`), or takes it one step on where its
+ * lines have to go back first. The command judges it all again under its locks. False where nothing
+ * was written: the payment goes on as it did, and stays open and visible while it can't end.
+ */
+async function endAtRemovedAccount(
+  env: PaymentEnvironment,
+  target: PaymentJob,
+  payment: PaymentRow,
+): Promise<boolean> {
+  if (isFinalPaymentState(payment.state) || payment.capturedMinor !== null) return false
+  if (!(await accountGone(env, target, payment))) return false
+  const ended = await apply(env, target, {
+    type: 'payment.account_gone',
+    paymentId: target.paymentId,
+  })
+  return ended.code === null && ended.details.changed === true
 }
 
 /** Runs one of the worker's payment commands, as the worker. */
@@ -603,24 +701,6 @@ async function captureSteps(
       .from(paymentSteps)
       .where(and(eq(paymentSteps.paymentId, target.paymentId), eq(paymentSteps.step, 'capture'))),
   )
-}
-
-/**
- * True where one of a capture's attempts may have taken the money, so its latest refusal alone does
- * not say the guest was not charged (#1290). `steps` is every row of that capture, the refusal
- * among them. Each attempt is one `attempting` row, then at most one row with how it ended, so with
- * more attempts than refusals some attempt never got a no: the worker died in it, or it was
- * `unknown` (whatever a read said then: `not_landed` can still land late), or it was answered and the
- * payment not moved on. `already_captured` is no such refusal: it says the money was taken.
- */
-function mayHaveCaptured(
-  steps: readonly { readonly outcome: string; readonly answer: string | null }[],
-): boolean {
-  const attempts = steps.filter((row) => row.outcome === 'attempting').length
-  const refusals = steps.filter(
-    (row) => row.outcome === 'refused' && row.answer !== 'already_captured',
-  ).length
-  return attempts > refusals
 }
 
 /** True once the last check could not read this payment's hold (`payment.hold_unread`). */
@@ -820,6 +900,20 @@ async function hold(
       from: 'priced',
       reason,
     })
+  // A hold is asked for once (D127 3.15). A refusal recorded by an earlier run settles as it did;
+  // any other earlier call (no answer, an unknown one, or done without its state) may have made a
+  // hold: the payment is cancelled, and the cancel finds the hold and releases it. Never asked for
+  // again with its key: the description may have changed since, and the provider would refuse it.
+  // Looked at before the venue's account (D213): whatever became of that, a hold may stand.
+  const earlier = await latestStep(env, target, 'createHold')
+  if (earlier !== null) {
+    if (earlier.outcome === 'refused') {
+      await settle(holdRefusalReason(earlier.answer))
+      return
+    }
+    await apply(env, target, { type: 'payment.hold_unknown', paymentId: target.paymentId })
+    return
+  }
   const account = await accountOf(env, target)
   if (
     account === null ||
@@ -845,20 +939,8 @@ async function hold(
     return
   }
   const idempotencyKey = `${payment.id}:hold`
-  const step = recordStep(env, target, 'createHold', idempotencyKey)
-  // A hold is asked for once (D127 3.15). A refusal recorded by an earlier run settles as it did;
-  // any other earlier call (no answer, an unknown one, or done without its state) may have made a
-  // hold: the payment is cancelled, and the cancel finds the hold and releases it. Never asked for
-  // again with its key: the description may have changed since, and the provider would refuse it.
-  const earlier = await latestStep(env, target, 'createHold')
-  if (earlier !== null) {
-    if (earlier.outcome === 'refused') {
-      await settle(holdRefusalReason(earlier.answer))
-      return
-    }
-    await apply(env, target, { type: 'payment.hold_unknown', paymentId: target.paymentId })
-    return
-  }
+  // The account goes on the payment with the row before the call, so it is known whatever follows.
+  const step = recordStep(env, target, 'createHold', idempotencyKey, null, account.accountRef)
   await step('attempting')
   let outcome: Awaited<ReturnType<PaymentProvider['createHold']>>
   try {
@@ -933,17 +1015,20 @@ async function cancel(
     })
     return
   }
-  const account = await accountOf(env, target)
-  // No account, no hold: `createHold` needs the account.
-  if (account === null || account.accountRef === null) {
-    if (payment.providerPaymentRef === null) {
-      await settle()
-      return
-    }
+  const asked = await askAbout(env, target, payment, deps)
+  // No hold was ever asked for: nothing stands anywhere.
+  if (asked.kind === 'never_asked') {
+    await settle()
+    return
+  }
+  if (asked.kind === 'none') {
     throw new PaymentStepRetry("the venue's account is gone while a hold may stand")
   }
-  const provider = providerFor(env, target, deps, payment.providerKind)
-  const accountRef = providerRef(account.accountRef)
+  const { provider, accountRef } = asked
+  // "No such payment" ends it only from the account the hold was asked at, and never after a capture
+  // that got no answer: the card may have been charged (D213).
+  const notFoundEnds = async () =>
+    asked.notFoundIsProof && !captureUnanswered(await captureSteps(env, target))
   let paymentRef = payment.providerPaymentRef
   if (paymentRef === null) {
     // The hold's call may have reached the provider before the guest cancelled: ask (D127 3.9).
@@ -955,6 +1040,9 @@ async function cancel(
       throw new PaymentStepRetry('the provider could not say whether a hold was made')
     }
     await find('done', found.value === null ? 'none' : 'found')
+    if (found.value === null && !(await notFoundEnds())) {
+      throw new PaymentStepRetry('the hold was not found, which does not prove there is none')
+    }
     // Declined (`failed`), it still takes another card: it goes on to the cancel (#1215).
     if (found.value === null || found.value.status === 'released') {
       await settle()
@@ -1028,6 +1116,9 @@ async function cancel(
   if (outcome.kind === 'refused') {
     await step('refused', outcome.refusal.code)
     if (outcome.refusal.code === 'not_found') {
+      if (!(await notFoundEnds())) {
+        throw new PaymentStepRetry('the hold was not found, which does not prove there is none')
+      }
       await settle()
       return
     }
@@ -2249,24 +2340,20 @@ async function lastCheck(
     throw new PaymentStepRetry('a table the payment covers has no POS any more')
   }
   const real = await sourceLines(sources)
-  const provider = providerFor(env, target, deps, payment.providerKind)
   // The hold, read again right before the close: one cancelled or run out at the provider stops
   // the payment here, before a receipt is printed for a card that can't be charged.
-  const account = await accountOf(env, target)
   // A group payment's cards, each held one read (#543): their parts sum to what the share holds,
   // a card captured already (D202: a share covered again after one card was short) counted at
   // what it took.
   const shareHolds = payment.sharedMinor === null ? null : await holdsOf(env, target)
-  const hold =
-    shareHolds !== null ||
-    account === null ||
-    account.accountRef === null ||
-    payment.providerPaymentRef === null
+  const asked =
+    shareHolds !== null || payment.providerPaymentRef === null
       ? null
-      : await provider.readPayment(
-          providerRef(account.accountRef),
-          providerRef(payment.providerPaymentRef),
-        )
+      : await askAbout(env, target, payment, deps)
+  const hold =
+    asked?.kind === 'ask' && payment.providerPaymentRef !== null
+      ? await asked.provider.readPayment(asked.accountRef, providerRef(payment.providerPaymentRef))
+      : null
   // A read that says nothing is tried again, a bounded number of times; then the check goes on with
   // no hold, and fails. It never reads as a hold gone or one still there (D125, D127 3.10).
   let heldMinor: number | null = null
@@ -2315,7 +2402,7 @@ async function lastCheck(
     onBill || isolated === null
       ? null
       : ((await enterLinesOf(env, target, payment, pos))?.items ?? null)
-  const partialCapture = provider.capabilities.partialCapture
+  const { partialCapture } = providerOf(deps, payment.providerKind).capabilities
   const checked = onBill
     ? await route(env, target, {
         type: 'payment.checked',
@@ -2557,20 +2644,15 @@ async function sendReceipt(
  * it runs again with a new key (`providerKey`, after `not_landed`); a read that tells nothing, again
  * with the same key; gone, the capture failed. A capture refused before the close stops the
  * payment with nothing charged and no receipt (`payment.captured`). Refused after an attempt that may
- * have taken the money (`mayHaveCaptured`), it is read back first: captured is done; still held or
+ * have taken the money (`captureUnanswered`), it is read back first: captured is done; still held or
  * gone, the refusal stands; a read that tells nothing records nothing in core, and it runs again.
  */
 const captureStep: RouteStep = async (env, target, payment, deps) => {
   if (payment.sharedMinor !== null) return captureShare(env, target, payment, deps)
-  const account = await accountOf(env, target)
-  if (account === null || account.accountRef === null) {
-    throw new PaymentStepRetry("the venue's account is gone while a hold stands")
-  }
   if (payment.providerPaymentRef === null || payment.amountMinor === null) {
     throw new PaymentStepRetry('the payment has no hold to capture')
   }
-  const provider = providerFor(env, target, deps, payment.providerKind)
-  const accountRef = providerRef(account.accountRef)
+  const { provider, accountRef } = await holdAccount(env, target, payment, deps)
   const paymentRef = providerRef(payment.providerPaymentRef)
   const idempotencyKey = await providerKey(env, target, 'capture')
   const step = recordStep(env, target, 'capture', idempotencyKey)
@@ -2606,7 +2688,7 @@ const captureStep: RouteStep = async (env, target, payment, deps) => {
       'the provider refused a capture',
     )
     await step('refused', outcome.refusal.code)
-    if (mayHaveCaptured(await captureSteps(env, target))) {
+    if (captureUnanswered(await captureSteps(env, target))) {
       const reading = await provider.readPayment(accountRef, paymentRef)
       if (reading.complete && reading.value.status === 'captured') {
         await route(env, target, {
@@ -3101,6 +3183,8 @@ function recordHoldStep(
   holdId: string,
   step: 'createHold' | 'findByPaymentId' | 'release' | 'capture',
   idempotencyKey: string,
+  /** The account the hold is asked at, recorded with its `attempting` row only (D213). */
+  providerAccountRef: string | null = null,
 ) {
   return async (
     outcome: 'attempting' | 'done' | 'refused' | 'unknown',
@@ -3115,6 +3199,7 @@ function recordHoldStep(
       answer,
       idempotencyKey,
       lines: null,
+      providerAccountRef: outcome === 'attempting' ? providerAccountRef : null,
     })
     // A hold let go before its call: the call is never made (core's `payment.step`).
     if (recorded.code === 'hold_not_requested') return 'not_requested'
@@ -3159,7 +3244,11 @@ async function holdKey(
   return missed === 0 ? base : `${base}:${missed + 1}`
 }
 
-/** The venue's account, ready for a hold's call, or null where none can be made. */
+/**
+ * The account a new hold of the group payment is asked at, or null where the venue has none. Every
+ * card of one payment stands at one account, its first hold's (D213): once the venue uses another,
+ * no more holds are asked for (`usable` false).
+ */
 async function shareAccountOf(
   env: PaymentEnvironment,
   target: PaymentJob,
@@ -3170,7 +3259,8 @@ async function shareAccountOf(
   const usable =
     account.providerKind === payment.providerKind &&
     account.state === 'connected' &&
-    account.payingPausedAt === null
+    account.payingPausedAt === null &&
+    (payment.providerAccountRef === null || payment.providerAccountRef === account.accountRef)
   return { accountRef: account.accountRef, usable }
 }
 
@@ -3210,14 +3300,22 @@ async function createShareHold(
     })
     return
   }
-  const account = await shareAccountOf(env, target, payment)
+  // The payment is read again: another guest's hold may have settled which account it stands at.
+  const account = await shareAccountOf(env, target, (await paymentOf(env, target)) ?? payment)
   if (account === null || !account.usable) {
     await settleHold(env, target, hold, account === null ? 'paying_not_offered' : 'paying_paused')
     return
   }
   const provider = providerFor(env, target, deps, payment.providerKind)
   const idempotencyKey = `${hold.id}:hold`
-  const step = recordHoldStep(env, target, hold.id, 'createHold', idempotencyKey)
+  const step = recordHoldStep(
+    env,
+    target,
+    hold.id,
+    'createHold',
+    idempotencyKey,
+    account.accountRef,
+  )
   if ((await step('attempting')) === 'not_requested') return
   let outcome: Awaited<ReturnType<PaymentProvider['createHold']>>
   try {
@@ -3282,11 +3380,14 @@ async function releaseShareHold(
     await settleHold(env, target, hold, reason)
     return
   }
-  const account = await shareAccountOf(env, target, payment)
-  if (account === null)
+  const asked = await askAbout(env, target, payment, deps, hold)
+  if (asked.kind !== 'ask')
     throw new PaymentStepRetry("the venue's account is gone while a hold may stand")
-  const provider = providerFor(env, target, deps, payment.providerKind)
-  const accountRef = providerRef(account.accountRef)
+  const { provider, accountRef } = asked
+  // As `cancel`: "no such payment" ends the hold only from the account it was asked at, and never
+  // after a capture that got no answer (D213).
+  const notFoundEnds = async () =>
+    asked.notFoundIsProof && !captureUnanswered(await holdSteps(env, target, hold.id, 'capture'))
   let paymentRef = hold.providerPaymentRef
   if (paymentRef === null) {
     const find = recordHoldStep(env, target, hold.id, 'findByPaymentId', `${hold.id}:find`)
@@ -3301,6 +3402,9 @@ async function releaseShareHold(
       throw new PaymentStepRetry('the provider could not say whether a hold was made')
     }
     await find('done', found.value === null ? 'none' : 'found')
+    if (found.value === null && !(await notFoundEnds())) {
+      throw new PaymentStepRetry('the hold was not found, which does not prove there is none')
+    }
     if (found.value === null || found.value.status === 'released') {
       await settleHold(env, target, hold, reason)
       return
@@ -3351,6 +3455,9 @@ async function releaseShareHold(
       outcome.refusal.code === 'not_found'
         ? null
         : await provider.readPayment(accountRef, providerRef(paymentRef))
+    if (read === null && !(await notFoundEnds())) {
+      throw new PaymentStepRetry('the hold was not found, which does not prove there is none')
+    }
     if (read === null || (read.complete && read.value.status === 'released')) {
       await settleHold(env, target, hold, reason)
       return
@@ -3373,13 +3480,13 @@ async function checkShareHold(
   target: PaymentJob,
   payment: PaymentRow,
   hold: HoldRow,
-  accountRef: string,
   deps: PaymentJobDeps,
 ) {
   if (hold.providerPaymentRef === null) return null
-  const provider = providerFor(env, target, deps, payment.providerKind)
-  const reading = await provider.readPayment(
-    providerRef(accountRef),
+  const asked = await askAbout(env, target, payment, deps, hold)
+  if (asked.kind !== 'ask') return null
+  const reading = await asked.provider.readPayment(
+    asked.accountRef,
     providerRef(hold.providerPaymentRef),
   )
   if (!reading.complete) throw new PaymentStepRetry("a hold's payment could not be read")
@@ -3446,12 +3553,9 @@ async function gather(
     if (hold.state === 'requested') await createShareHold(env, target, payment, hold, deps)
     else if (hold.state === 'releasing') await releaseShareHold(env, target, payment, hold, deps)
   }
-  const account = await shareAccountOf(env, target, payment)
-  if (account !== null) {
-    for (const hold of await holdsOf(env, target)) {
-      if (hold.state !== 'awaiting_guest') continue
-      await checkShareHold(env, target, payment, hold, account.accountRef, deps)
-    }
+  for (const hold of await holdsOf(env, target)) {
+    if (hold.state !== 'awaiting_guest') continue
+    await checkShareHold(env, target, payment, hold, deps)
   }
   await queueShareDeadline(env, target)
 }
@@ -3480,12 +3584,9 @@ async function gatherShort(
     if (hold.state === 'requested') await createShareHold(env, target, payment, hold, deps)
     else if (hold.state === 'releasing') await releaseShareHold(env, target, payment, hold, deps)
   }
-  const account = await shareAccountOf(env, target, payment)
-  if (account !== null) {
-    for (const hold of await holdsOf(env, target)) {
-      if (hold.state !== 'awaiting_guest') continue
-      await checkShareHold(env, target, payment, hold, account.accountRef, deps)
-    }
+  for (const hold of await holdsOf(env, target)) {
+    if (hold.state !== 'awaiting_guest') continue
+    await checkShareHold(env, target, payment, hold, deps)
   }
   await queueShareDeadline(env, target)
 }
@@ -3594,9 +3695,6 @@ async function heldOfShare(
   holds: readonly HoldRow[],
   deps: PaymentJobDeps,
 ): Promise<number | null | { readonly gone: string; readonly otherMinor: number }> {
-  const account = await accountOf(env, target)
-  if (account === null || account.accountRef === null) return null
-  const provider = providerFor(env, target, deps, payment.providerKind)
   let sum = 0
   let gone: string | null = null
   for (const hold of holds) {
@@ -3606,8 +3704,10 @@ async function heldOfShare(
     }
     if (hold.state !== 'held') continue
     if (hold.providerPaymentRef === null) return 0
-    const read = await provider.readPayment(
-      providerRef(account.accountRef),
+    const asked = await askAbout(env, target, payment, deps, hold)
+    if (asked.kind !== 'ask') return null
+    const read = await asked.provider.readPayment(
+      asked.accountRef,
       providerRef(hold.providerPaymentRef),
     )
     if (!read.complete) return null
@@ -3625,7 +3725,7 @@ async function heldOfShare(
  * A group payment's captures: each held hold is captured on its own, for its amount, with its own
  * key. A refused capture is tried again with a new key, up to `SHARE_CAPTURE_TRIES`. An unknown
  * capture is read back from the provider, as the single one is, and so is a refused one where an
- * earlier attempt may have taken the money (`mayHaveCaptured`): while no read can tell, that hold
+ * earlier attempt may have taken the money (`captureUnanswered`): while no read can tell, that hold
  * stays `held` and is tried again, past `SHARE_CAPTURE_TRIES` too, and the other holds go on.
  * No hold is refused for good (after its tries, or gone at the provider) while another one's capture
  * may have landed and no read can tell: it stays `held` and is tried again too. A read that says the
@@ -3642,12 +3742,6 @@ async function captureShare(
   payment: PaymentRow,
   deps: PaymentJobDeps,
 ): Promise<StepDone> {
-  const account = await accountOf(env, target)
-  if (account === null || account.accountRef === null) {
-    throw new PaymentStepRetry("the venue's account is gone while a hold stands")
-  }
-  const provider = providerFor(env, target, deps, payment.providerKind)
-  const accountRef = providerRef(account.accountRef)
   const captured = (
     hold: HoldRow,
     outcome: 'captured' | 'refused',
@@ -3670,8 +3764,12 @@ async function captureShare(
     for (const other of await holdsOf(env, target)) {
       if (other.id === hold.id || other.state !== 'held' || other.providerPaymentRef === null)
         continue
-      if (!mayHaveCaptured(await holdSteps(env, target, other.id, 'capture'))) continue
-      const reading = await provider.readPayment(accountRef, providerRef(other.providerPaymentRef))
+      if (!captureUnanswered(await holdSteps(env, target, other.id, 'capture'))) continue
+      const at = await holdAccount(env, target, payment, deps, other)
+      const reading = await at.provider.readPayment(
+        at.accountRef,
+        providerRef(other.providerPaymentRef),
+      )
       if (reading.complete && reading.value.status === 'captured') {
         await captured(other, 'captured', reading.value.capturedMinor, null)
         taken.add(other.id)
@@ -3697,6 +3795,7 @@ async function captureShare(
     if (hold.state !== 'held' || taken.has(hold.id)) continue
     if (hold.providerPaymentRef === null)
       throw new PaymentStepRetry('a held hold has no provider payment')
+    const { provider, accountRef } = await holdAccount(env, target, payment, deps, hold)
     const paymentRef = providerRef(hold.providerPaymentRef)
     const idempotencyKey = await holdKey(env, target, hold.id, 'capture')
     const step = recordHoldStep(env, target, hold.id, 'capture', idempotencyKey)
@@ -3725,7 +3824,7 @@ async function captureShare(
       )
       await step('refused', outcome.refusal.code)
       const steps = await holdSteps(env, target, hold.id, 'capture')
-      if (mayHaveCaptured(steps)) {
+      if (captureUnanswered(steps)) {
         const reading = await provider.readPayment(accountRef, paymentRef)
         if (reading.complete && reading.value.status === 'captured') {
           await captured(hold, 'captured', reading.value.capturedMinor, null)
@@ -3776,27 +3875,26 @@ async function checkShare(
   payment: PaymentRow,
   deps: PaymentJobDeps,
 ): Promise<PaymentRunOutcome> {
-  const account = await shareAccountOf(env, target, payment)
   // Gathering, or short of one guest's card after its lines moved (D202, #1068).
   if (payment.state === 'awaiting_guest' || shareShort(payment)) {
     if (payment.gatheringEndsAt !== null && env.now() >= payment.gatheringEndsAt) {
       await apply(env, target, { type: 'share.expire', paymentId: target.paymentId })
-    } else if (account !== null) {
+    } else {
       for (const hold of await holdsOf(env, target)) {
         if (hold.state !== 'awaiting_guest') continue
-        await checkShareHold(env, target, payment, hold, account.accountRef, deps)
+        await checkShareHold(env, target, payment, hold, deps)
       }
     }
   } else if (
     (payment.state === 'held' || payment.state === 'queued') &&
-    payment.paymentTableId === null &&
-    account !== null
+    payment.paymentTableId === null
   ) {
-    const provider = providerFor(env, target, deps, payment.providerKind)
     for (const hold of await holdsOf(env, target)) {
       if (hold.state !== 'held' || hold.providerPaymentRef === null) continue
-      const read = await provider.readPayment(
-        providerRef(account.accountRef),
+      const asked = await askAbout(env, target, payment, deps, hold)
+      if (asked.kind !== 'ask') break
+      const read = await asked.provider.readPayment(
+        asked.accountRef,
         providerRef(hold.providerPaymentRef),
       )
       if (!read.complete) throw new PaymentStepRetry("a hold's payment could not be read")
@@ -3972,7 +4070,8 @@ export async function preparePayment(
     first.sharedMinor !== null &&
     first.state !== 'awaiting_guest' &&
     first.state !== 'cancelling' &&
-    first.state !== 'requested'
+    first.state !== 'requested' &&
+    !(await accountGone(env, target, first))
   ) {
     await releaseLetGo(env, target, first, deps)
   }
@@ -3989,6 +4088,8 @@ export async function preparePayment(
     const where = `${payment.state}:${payment.reason}:${payment.paymentTableId}:${payment.capturedMinor}`
     if (where === last) return { kind: 'at', state: payment.state }
     last = where
+    // Before any step: nothing can be asked at an account Restro was removed from (D213).
+    if (await endAtRemovedAccount(env, target, payment)) continue
     const step = routeStep(payment)
     if (step === null) return { kind: 'at', state: payment.state }
     const posTurn = new PosTurn(deps.budgets ?? SHARED_BUDGETS)
@@ -4080,6 +4181,12 @@ async function checkStored(
   if (stored?.kind === 'song_request') return checkSongHold(songHoldKit(env, target, deps))
   const payment = stored === null ? null : tablePaymentOf(stored)
   if (payment === null) return { kind: 'missing' }
+  if (await endAtRemovedAccount(env, target, payment)) {
+    // The prepare step takes what is left: the lines back, or the payment table freed.
+    await queuePrepare(env, target)
+    const after = await paymentOf(env, target)
+    return after === null ? { kind: 'missing' } : { kind: 'at', state: after.state }
+  }
   if (payment.state === 'cancelling') {
     await queuePrepare(env, target)
     return { kind: 'at', state: payment.state }
@@ -4099,15 +4206,8 @@ async function checkStored(
   if (payment.state !== 'awaiting_guest' || payment.providerPaymentRef === null) {
     return { kind: 'at', state: payment.state }
   }
-  const account = await accountOf(env, target)
-  if (account === null || account.accountRef === null) {
-    throw new PaymentStepRetry("the venue's account is gone while a hold may stand")
-  }
-  const provider = providerFor(env, target, deps, payment.providerKind)
-  const reading = await provider.readPayment(
-    providerRef(account.accountRef),
-    providerRef(payment.providerPaymentRef),
-  )
+  const { provider, accountRef } = await holdAccount(env, target, payment, deps)
+  const reading = await provider.readPayment(accountRef, providerRef(payment.providerPaymentRef))
   if (!reading.complete) throw new PaymentStepRetry("the provider's payment could not be read")
   const read = reading.value
   const checked = await apply(env, target, {
@@ -4152,12 +4252,8 @@ async function expiryCheck(
   deps: PaymentJobDeps,
   paymentRef: string,
 ): Promise<PaymentRunOutcome> {
-  const account = await accountOf(env, target)
-  if (account === null || account.accountRef === null) {
-    throw new PaymentStepRetry("the venue's account is gone while a hold may stand")
-  }
-  const provider = providerFor(env, target, deps, payment.providerKind)
-  const read = await provider.readPayment(providerRef(account.accountRef), providerRef(paymentRef))
+  const { provider, accountRef } = await holdAccount(env, target, payment, deps)
+  const read = await provider.readPayment(accountRef, providerRef(paymentRef))
   if (!read.complete) throw new PaymentStepRetry("the provider's payment could not be read")
   if (!isOver(read.value)) return { kind: 'at', state: payment.state }
   const expired = await expire(env, target, read.value.status)

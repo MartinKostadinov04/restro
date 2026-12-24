@@ -19,6 +19,7 @@ import type { ServiceCommandType } from './commands'
 import { SHARE_COMMANDS } from './group-payment'
 import { PAY_FIRST_COMMANDS } from './pay-first'
 import { PAY_ROUTE_COMMANDS } from './pay-route'
+import { ACCOUNT_GONE_COMMANDS } from './payment-account-gone'
 import { RESERVATION_COMMANDS } from './reservations/commands'
 import { PREPAYMENT_RECEIPT_COMMANDS } from './reservations/prepayment-receipt'
 import { SENT_ORDER_COMMANDS } from './sent-order'
@@ -101,6 +102,7 @@ export const COMMAND_MODULES = {
   'prepayment.cancel': null,
   'prepayment.hold_unknown': null,
   'prepayment.settle': null,
+  'prepayment.account_gone': null,
   'prepayment.captured': null,
   'prepayment.warn': null,
   'prepayment.stuck': null,
@@ -122,6 +124,7 @@ export const COMMAND_MODULES = {
   'songs.hold_unknown': null,
   'songs.capture_hold': null,
   'songs.release_hold': null,
+  'songs.account_gone': null,
   // The last look before the money is taken (#1241), and the team's alarm on a hold that is not let
   // go (#1233): both belong to money already moving.
   'songs.hold_due': null,
@@ -136,6 +139,7 @@ export const COMMAND_MODULES = {
 
   // The money already moving: never refused.
   ...allIn(PAY_ROUTE_COMMANDS, null),
+  ...allIn(ACCOUNT_GONE_COMMANDS, null),
   ...allIn(PAY_FIRST_COMMANDS, null),
   // A captured prepayment's receipt (Tonight's till to-do or the POS's): its money has landed.
   ...allIn(PREPAYMENT_RECEIPT_COMMANDS, null),

@@ -48,6 +48,7 @@ import {
   releaseSongHold,
   SONG_CANCELLING_ASKS,
   SONG_HOLD_READING_STATUSES,
+  songAccountGone,
   songHoldChecked,
   songHoldCreated,
   songHoldDue,
@@ -513,5 +514,12 @@ export const SONG_COMMANDS = {
     permission: null,
     idempotency: 'by_state',
     handle: releaseSongHold,
+  }),
+  'songs.account_gone': defineCommand({
+    schema: z.strictObject({ type: z.literal('songs.account_gone'), paymentId }),
+    origins: ['worker'],
+    permission: null,
+    idempotency: 'by_state',
+    handle: songAccountGone,
   }),
 } as const satisfies Record<string, CommandDefinition>

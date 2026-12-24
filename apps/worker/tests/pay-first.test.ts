@@ -85,6 +85,15 @@ import { watchedProvider } from './watched-provider'
 allowSlowSetup()
 
 /** Demo Bar's two payment tables in the main hall, on the simulator. */
+/**
+ * Points the venue's account row at another account, as a payment from before its own account was
+ * recorded meets it (#1290): one with an account recorded goes on being asked there.
+ */
+const VENUE_ACCOUNT_IS = `with cards as (update restro.payment_holds set provider_account_ref = null
+    where venue_id = $2), asked as (update restro.payments set provider_account_ref = null
+    where venue_id = $2)
+  update restro.payment_accounts set account_ref = $1 where venue_id = $2`
+
 const PAYMENT_TABLES = ['39001', 'pay main 2']
 /** The article the pay-first item is linked to: an Aperol Spritz at 11.00 on the POS. */
 const ARTICLE = '2002'
@@ -648,11 +657,7 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
   describe('a capture refused after one that went unanswered (#1290)', () => {
     const own = () => providerRef(accountRef)
     const closedOff = () => providerRef(`${accountRef}_other`)
-    const venueAccountIs = (ref: string) =>
-      query('update restro.payment_accounts set account_ref = $1 where venue_id = $2', [
-        ref,
-        demo.venueId,
-      ])
+    const venueAccountIs = (ref: string) => query(VENUE_ACCOUNT_IS, [ref, demo.venueId])
 
     /** A pay-first order whose capture landed and got no answer, the read after it lost too. */
     async function unanswered() {
@@ -734,16 +739,8 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
   // of an entered sent order does: a manager is asked, the hold neither charged nor released.
   it('a hold the provider stops showing: unconfirmed for a manager, never charged or released', async () => {
     const id = await held()
-    await query(`update restro.payment_accounts set account_ref = $1 where venue_id = $2`, [
-      `${accountRef}_other`,
-      demo.venueId,
-    ])
-    const row = await drive(id).finally(() =>
-      query(`update restro.payment_accounts set account_ref = $1 where venue_id = $2`, [
-        accountRef,
-        demo.venueId,
-      ]),
-    )
+    await query(VENUE_ACCOUNT_IS, [`${accountRef}_other`, demo.venueId])
+    const row = await drive(id).finally(() => query(VENUE_ACCOUNT_IS, [accountRef, demo.venueId]))
     expect(row).toMatchObject({ state: 'unconfirmed', reason: 'entered_check_failed' })
     expect(await alertsOf(id)).toEqual(['payment_unconfirmed:money.follow_up'])
     expect(calls('closeBill')).toBe(0)

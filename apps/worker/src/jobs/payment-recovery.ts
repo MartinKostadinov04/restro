@@ -54,7 +54,7 @@
 // `attempting` row is checked inside the instance's turn), so a second worker is not started
 // beside it.
 
-import { JOB_NAMES, prepareJob, providerRef } from '@restro/core'
+import { accessRemovedAt, JOB_NAMES, prepareJob, providerRef } from '@restro/core'
 import {
   applyService,
   isFinalPaymentState,
@@ -157,6 +157,11 @@ export interface RecoveryRow {
    * dropped is never left in Restro's record as money still frozen.
    */
   readonly songReconcileDue?: boolean
+  /**
+   * The venue removed Restro from the account this payment was asked at (D213): it ends by what
+   * Restro knows, whatever it is waiting for. Left out where it was not.
+   */
+  readonly accountRemoved?: boolean
 }
 
 /**
@@ -208,6 +213,19 @@ function prepaymentActions(row: RecoveryRow): readonly RecoveryAction[] {
 
 /** What a pass does about one payment (pure: the clock tests drive it). */
 export function recoveryActions(row: RecoveryRow): readonly RecoveryAction[] {
+  const actions = actionsByKind(row)
+  // Nothing more comes from an account Restro was removed from, so a payment there waits for no
+  // guest, DJ, table or deadline: the prepare job ends it (`payment.account_gone` and its like).
+  const ends =
+    row.accountRemoved === true &&
+    !isFinalPaymentState(row.state) &&
+    (row.capturedMinor ?? null) === null &&
+    row.idleMs >= PAYMENT_STALE_MS
+  if (!ends || actions.includes('prepare') || actions.includes('check')) return actions
+  return ['prepare', ...actions.filter((action) => action === 'stuck')]
+}
+
+function actionsByKind(row: RecoveryRow): readonly RecoveryAction[] {
   if (row.kind === 'prepayment') return prepaymentActions(row)
   if (row.kind === 'song_request') return songHoldActions(row)
   if (row.state === 'awaiting_guest') return row.idleMs >= PAYMENT_STALE_MS ? ['check'] : []
@@ -366,6 +384,12 @@ const paymentFields = () => ({
   changedMs: sql<string>`(extract(epoch from now() - ${payments.updatedAt}) * 1000)::text`,
   captureDue: sql<boolean>`coalesce(${payments.captureBefore} <= now(), false)`,
   capturedMinor: payments.capturedMinor,
+  providerKind: payments.providerKind,
+  providerAccountRef: payments.providerAccountRef,
+  // The venue's account now, with the ones it used before (D213).
+  venueAccount: sql<VenueAccount | null>`(select jsonb_build_object('providerKind',
+    a.provider_kind, 'accountRef', a.account_ref, 'checks', a.checks)
+  from restro.payment_accounts a where a.venue_id = restro.payments.venue_id)`,
   shared: sql<boolean>`${payments.sharedMinor} is not null`,
   // The guest's email, kept past any payment's time (#186): erased below.
   emailKept: sql<boolean>`(${payments.receiptEmail} is not null
@@ -381,6 +405,9 @@ const paymentFields = () => ({
     and l.kind = 'payment.hold_unread')`,
 })
 
+/** The venue's payment account as its row stands, read beside a payment. */
+type VenueAccount = NonNullable<Parameters<typeof accessRemovedAt>[0]>
+
 /** One payment as a payment phase read it. */
 interface PaymentRead {
   readonly id: string
@@ -393,6 +420,9 @@ interface PaymentRead {
   readonly changedMs: string
   readonly captureDue: boolean | null
   readonly capturedMinor: number | null
+  readonly providerKind: string
+  readonly providerAccountRef: string | null
+  readonly venueAccount: VenueAccount | null
   readonly emailKept: boolean | null
   readonly releaseRefused: boolean | null
   readonly shared: boolean | null
@@ -444,6 +474,12 @@ async function recoverOne(input: PhaseInput, row: PaymentRead): Promise<void> {
       overdueMs: row.overdueMs == null ? null : ms(row.overdueMs),
       songStepDue: row.songStepDue === true,
       songReconcileDue: row.songReconcileDue === true,
+      accountRemoved:
+        row.providerAccountRef !== null &&
+        accessRemovedAt(row.venueAccount, {
+          providerKind: row.providerKind,
+          accountRef: row.providerAccountRef,
+        }),
     })
     for (const action of actions) {
       if (action === 'check') {

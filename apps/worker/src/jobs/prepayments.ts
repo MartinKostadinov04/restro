@@ -97,6 +97,13 @@ export interface PrepaymentKit {
   /** The provider with no breaker, for an account that is not the venue's any more (#1287). */
   unwatchedProvider(kind: string): PaymentProvider
   account(): Promise<PrepaymentAccount | null>
+  /** Whether Restro was removed from the account this payment was asked at (D213). */
+  accountGone(payment: {
+    readonly providerKind: string
+    readonly providerAccountRef: string | null
+  }): Promise<boolean>
+  /** Whether a capture of this payment has no definite answer: the money may be taken (D213). */
+  captureUnanswered(): Promise<boolean>
   currency(code: string): Currency
   queuePrepare(afterSeconds?: number): Promise<void>
   queueCheck(afterMs: number): Promise<void>
@@ -270,6 +277,16 @@ async function recordTaken(kit: PrepaymentKit, paymentId: string, capturedMinor:
   })
 }
 
+/**
+ * Ends a prepayment whose account the venue removed Restro from (D213). False where nothing was
+ * written, one with an unanswered capture included: it goes on as before, open and visible.
+ */
+async function endAtRemovedAccount(kit: PrepaymentKit, { payment }: Read): Promise<boolean> {
+  if (payment.settledAt !== null || !(await kit.accountGone(payment))) return false
+  const ended = await kit.apply({ type: 'prepayment.account_gone', paymentId: payment.id })
+  return ended.code === null && ended.details.changed === true
+}
+
 /** `cancelling`: release the hold, if there is one, then settle the prepayment. */
 async function release(kit: PrepaymentKit, { payment }: Read): Promise<void> {
   const settle = () =>
@@ -304,6 +321,9 @@ async function release(kit: PrepaymentKit, { payment }: Read): Promise<void> {
   const notFound = async () => {
     if (!asked.notFoundIsProof) {
       throw kit.retry('a prepayment hold may stand at an account that is not known')
+    }
+    if (await kit.captureUnanswered()) {
+      throw kit.retry('a prepayment may have been taken, and the provider shows no hold')
     }
     await settle()
   }
@@ -485,6 +505,7 @@ export async function preparePrepayment(kit: PrepaymentKit): Promise<PrepaymentR
     const where = `${payment.state}:${payment.reason}:${found.reservation?.status}`
     if (where === last) return { kind: 'at', state: payment.state }
     last = where
+    if (await endAtRemovedAccount(kit, found)) continue
     if (payment.state === 'priced') await hold(kit, found)
     else if (payment.state === 'cancelling') await release(kit, found)
     else if (payment.state === 'held') await decide(kit, found)
@@ -507,6 +528,10 @@ export async function checkPrepayment(kit: PrepaymentKit): Promise<PrepaymentRun
   const found = await read(kit)
   if (found === null) return { kind: 'missing' }
   const { payment } = found
+  if (await endAtRemovedAccount(kit, found)) {
+    const after = await read(kit)
+    return after === null ? { kind: 'missing' } : { kind: 'at', state: after.payment.state }
+  }
   if (payment.state === 'priced' || payment.state === 'cancelling') {
     await kit.queuePrepare()
     return { kind: 'at', state: payment.state }

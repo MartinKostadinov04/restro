@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest'
 import type { LegalDetails } from './legal-details'
 import {
   type AccountChecks,
+  accessRemovedAt,
   NO_CHECKS,
   PAYING_CHECKS,
   type PaymentTableFacts,
@@ -191,5 +192,38 @@ describe('readAccountChecks', () => {
     expect(
       readAccountChecks({ lostReason: 'something_new', ticks: { cardTypeInTill: TICK } }),
     ).toMatchObject({ lostReason: null, ticks: { cardTypeInTill: TICK, receiptEmailsOff: null } })
+  })
+})
+
+describe('accessRemovedAt (D213)', () => {
+  const at = (accountRef: string, providerKind = 'sim-pay') => ({ providerKind, accountRef })
+  const row = (checks: unknown, accountRef: string | null = 'acct_b') => ({
+    providerKind: 'sim-pay',
+    accountRef,
+    checks,
+  })
+  const EARLIER = {
+    earlierAccounts: [
+      { providerKind: 'sim-pay', accountRef: 'acct_a', removedAt: '2026-11-01T10:00:00.000Z' },
+      { providerKind: 'sim-pay', accountRef: 'acct_left', removedAt: null },
+    ],
+  }
+
+  it('is true only for the account the removal is about', () => {
+    expect(accessRemovedAt(row({ lostReason: 'access_removed' }), at('acct_b'))).toBe(true)
+    expect(accessRemovedAt(row({ lostReason: 'access_removed' }), at('acct_a'))).toBe(false)
+    expect(accessRemovedAt(row(EARLIER), at('acct_a'))).toBe(true)
+    expect(accessRemovedAt(row(EARLIER), at('acct_b'))).toBe(false)
+    expect(accessRemovedAt(row(EARLIER, null), at('acct_a'))).toBe(true)
+    // The same text at another provider is another account.
+    expect(accessRemovedAt(row(EARLIER), at('acct_a', 'other-pay'))).toBe(false)
+  })
+
+  it('is false for a restricted account, one left behind with no removal, and an unknown one', () => {
+    expect(accessRemovedAt(row({ lostReason: 'account_restricted' }), at('acct_b'))).toBe(false)
+    expect(accessRemovedAt(row(EARLIER), at('acct_left'))).toBe(false)
+    expect(accessRemovedAt(row(EARLIER), at('acct_never'))).toBe(false)
+    expect(accessRemovedAt(null, at('acct_a'))).toBe(false)
+    expect(accessRemovedAt(row('not checks at all'), at('acct_b'))).toBe(false)
   })
 })

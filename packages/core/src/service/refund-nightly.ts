@@ -27,7 +27,7 @@ import {
   withSystem,
   withTenant,
 } from '@restro/db'
-import { and, asc, eq, isNotNull, isNull } from 'drizzle-orm'
+import { and, asc, eq, isNotNull, isNull, sql } from 'drizzle-orm'
 
 import { addDaysToDay, serviceDate, serviceDayStartsAt } from '../service-day'
 import { moneyTakenSql } from './pay'
@@ -92,7 +92,10 @@ export async function nightlyRefundReads(
           .select({
             paymentId: payments.id,
             providerKind: payments.providerKind,
-            accountRef: paymentAccounts.accountRef,
+            // The account that charged the card, which may not be the venue's by now (D213 §1).
+            accountRef: sql<
+              string | null
+            >`coalesce(${payments.providerAccountRef}, ${paymentAccounts.accountRef})`,
             providerPaymentRef: payments.providerPaymentRef,
           })
           .from(payments)
@@ -114,7 +117,9 @@ export async function nightlyRefundReads(
             paymentId: payments.id,
             holdId: paymentHolds.id,
             providerKind: paymentHolds.providerKind,
-            accountRef: paymentAccounts.accountRef,
+            accountRef: sql<
+              string | null
+            >`coalesce(${paymentHolds.providerAccountRef}, ${payments.providerAccountRef}, ${paymentAccounts.accountRef})`,
             providerPaymentRef: paymentHolds.providerPaymentRef,
           })
           .from(paymentHolds)

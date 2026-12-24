@@ -1541,8 +1541,9 @@ export function paymentStep() {
         idempotencyKey: ProviderRefTextSchema,
         lines: PaymentStepLinesSchema.nullable().default(null),
         /**
-         * The provider account the hold is about to be asked at (#1287), kept on the payment. Backend
-         * only (rule 3): no refusal, Log line or answer names it.
+         * The provider account the hold is about to be asked at (#1287), kept on the payment, and on
+         * the guest's own hold in a group payment (#1290). Backend only (rule 3): no refusal, Log
+         * line or answer names it.
          */
         providerAccountRef: ProviderRefTextSchema.nullable().default(null),
       })
@@ -1562,10 +1563,8 @@ export function paymentStep() {
       .refine(
         (command) =>
           command.providerAccountRef === null ||
-          (command.step === 'createHold' &&
-            command.outcome === 'attempting' &&
-            command.holdId === null),
-        { message: 'an account goes only on a payment’s own hold, before the call' },
+          (command.step === 'createHold' && command.outcome === 'attempting'),
+        { message: 'an account goes only on a hold, before the call' },
       ),
     origins: ['worker'],
     permission: null,
@@ -1616,7 +1615,23 @@ export function paymentStep() {
           return refused(null, 'step_attempted', { step: command.step })
         }
       }
-      if (command.providerAccountRef !== null && payment.providerAccountRef === null) {
+      // The first hold's account is the payment's (#1290). A group payment that asked for a card
+      // before its account was kept stays without one: nobody can tell where that card is held.
+      const keeps =
+        command.providerAccountRef !== null &&
+        payment.providerAccountRef === null &&
+        (command.holdId === null || !(await holdAsked(stx, payment.id)))
+      if (command.holdId !== null && command.providerAccountRef !== null) {
+        await stx.tx
+          .update(paymentHolds)
+          .set({
+            providerAccountRef: command.providerAccountRef,
+            ...stx.provenance,
+            updatedAt: sql`now()`,
+          })
+          .where(eq(paymentHolds.id, command.holdId))
+      }
+      if (keeps) {
         await stx.tx
           .update(payments)
           .set({
@@ -1641,6 +1656,16 @@ export function paymentStep() {
       return accepted(null, { details: { paymentId: payment.id } })
     },
   })
+}
+
+/** Whether a hold was ever asked for at the provider for this payment, any guest's included. */
+async function holdAsked(stx: ServiceTx, id: string): Promise<boolean> {
+  const [asked] = await stx.tx
+    .select({ seq: paymentSteps.seq })
+    .from(paymentSteps)
+    .where(and(eq(paymentSteps.paymentId, id), eq(paymentSteps.step, 'createHold')))
+    .limit(1)
+  return asked !== undefined
 }
 
 /** True for a payment in a final state (`PAYMENT_FINAL_STATES`). */
