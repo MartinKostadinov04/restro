@@ -13,6 +13,7 @@ import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { newId } from '../ids'
+import { readModules } from '../modules'
 import { RECEIVERS, readDelivery, recordStep, STEPS, withDelivery } from './alert-delivery'
 import { PAUSED_KIND, ruleOf } from './alert-rules'
 import type { ServiceTx } from './definition'
@@ -273,6 +274,12 @@ async function pauseDetails(
  * (subject: the venue, the bar or the POS connection it pauses) and closes the alert of one that
  * lifted. A pause that returns within 10 minutes of lifting, before anyone was told "back",
  * reopens the same alert: it stays the same pause (D120).
+ *
+ * At a venue with Ordering off the alert is Restro's team's alone (#1339): nothing of the venue's
+ * is paused, but a connection none of whose venues takes orders is still read, so it can still
+ * pause, and the team hears of a pause only through the venues' alerts. The switch may move during
+ * the pause: the open alert then becomes the venue's, or stops being theirs without having lifted.
+ * The venue's Log tells only what was theirs.
  */
 export async function syncPauseAlerts(stx: ServiceTx): Promise<ServiceResult> {
   const active = await stx.tx
@@ -290,6 +297,7 @@ export async function syncPauseAlerts(stx: ServiceTx): Promise<ServiceResult> {
         pausesOfVenue(stx.venueId),
       ),
     )
+  const audience = readModules(stx.venue.settings).ordering ? 'venue' : 'restro'
   const now = await stx.dbNow()
   const recentSince = new Date(now.getTime() - PAUSE_RETURN_MS)
   stx.rows.claim('alert', ['pauses'])
@@ -310,10 +318,33 @@ export async function syncPauseAlerts(stx: ServiceTx): Promise<ServiceResult> {
   let raised = 0
   let reopened = 0
   let closed = 0
+  let moved = 0
 
   for (const pause of active) {
     const same = rows.filter((row) => row.subjectId === pause.targetId)
-    if (same.some((row) => row.doneAt === null)) continue
+    const open = same.filter((row) => row.doneAt === null)
+    for (const row of open) {
+      if (row.audience === audience) continue
+      await stx.tx
+        .update(alerts)
+        .set({ audience, ...stx.provenance, updatedAt: sql`now()` })
+        .where(eq(alerts.id, row.id))
+      await stx.log(
+        audience === 'venue'
+          ? {
+              kind: 'alert.raised',
+              reason: PAUSED_KIND,
+              details: { alertId: row.id, pauseId: pause.id },
+            }
+          : {
+              kind: 'alert.done',
+              reason: PAUSED_KIND,
+              details: { alertId: row.id, orderingOff: true },
+            },
+      )
+      moved += 1
+    }
+    if (open.length > 0) continue
     // Closed a moment ago and nobody has heard "back": the pause has returned, not begun anew.
     const returning = same.find((row) => {
       const delivery = readDelivery(row.details)
@@ -326,16 +357,19 @@ export async function syncPauseAlerts(stx: ServiceTx): Promise<ServiceResult> {
           doneAt: null,
           doneBy: null,
           via: null,
+          audience,
           details: { ...returning.details, ...(await pauseDetails(stx, pause)) },
           ...stx.provenance,
           updatedAt: sql`now()`,
         })
         .where(eq(alerts.id, returning.id))
-      await stx.log({
-        kind: 'alert.raised',
-        reason: PAUSED_KIND,
-        details: { alertId: returning.id, pauseId: pause.id, returned: true },
-      })
+      if (audience === 'venue') {
+        await stx.log({
+          kind: 'alert.raised',
+          reason: PAUSED_KIND,
+          details: { alertId: returning.id, pauseId: pause.id, returned: true },
+        })
+      }
       reopened += 1
       continue
     }
@@ -346,18 +380,20 @@ export async function syncPauseAlerts(stx: ServiceTx): Promise<ServiceResult> {
       venueId: stx.venueId,
       serviceDate: stx.serviceDate,
       kind: PAUSED_KIND,
-      audience: 'venue',
+      audience,
       subjectId: pause.targetId,
       permission: null,
       details: await pauseDetails(stx, pause),
       ...stx.provenance,
       updatedAt: sql`now()`,
     })
-    await stx.log({
-      kind: 'alert.raised',
-      reason: PAUSED_KIND,
-      details: { alertId: id, pauseId: pause.id },
-    })
+    if (audience === 'venue') {
+      await stx.log({
+        kind: 'alert.raised',
+        reason: PAUSED_KIND,
+        details: { alertId: id, pauseId: pause.id },
+      })
+    }
     raised += 1
   }
 
@@ -374,14 +410,16 @@ export async function syncPauseAlerts(stx: ServiceTx): Promise<ServiceResult> {
         updatedAt: sql`now()`,
       })
       .where(eq(alerts.id, row.id))
-    await stx.log({
-      kind: 'alert.done',
-      reason: PAUSED_KIND,
-      details: { alertId: row.id, lifted: true },
-    })
+    if (row.audience === 'venue') {
+      await stx.log({
+        kind: 'alert.done',
+        reason: PAUSED_KIND,
+        details: { alertId: row.id, lifted: true },
+      })
+    }
     closed += 1
   }
-  return accepted(null, { details: { raised, reopened, closed } })
+  return accepted(null, { details: { raised, reopened, closed, moved } })
 }
 
 /**

@@ -14,7 +14,13 @@
 
 import { randomUUID } from 'node:crypto'
 
-import { connectorLabel, isIntegrationKind, readOrderingSettings, venuePath } from '@restro/core'
+import {
+  connectorLabel,
+  isIntegrationKind,
+  readModules,
+  readOrderingSettings,
+  venuePath,
+} from '@restro/core'
 import {
   type AlertLocale,
   type AlertMessage,
@@ -330,6 +336,7 @@ async function deliverForVenue(
   // Read after the sync, so an alert it just raised is not "from the future".
   const now = deps.now()
   const settings = readOrderingSettings(venue.settings)
+  const modules = readModules(venue.settings)
   const loaded = await withTenant(deps.pool, tenantId, async (tx) => {
     const since = new Date(now.getTime() - CLOSED_LOOKBACK_MS)
     const rows = await tx
@@ -359,7 +366,7 @@ async function deliverForVenue(
       closedByItself: closedByItself(row),
       delivery: readDelivery(row.details),
       telegramRef: row.telegramMessageRef,
-      quietFor: quietReceivers(row.kind, row.details),
+      quietFor: quietReceivers(row.kind, row.details, modules),
     },
     permission: row.permission,
     details: row.details,
