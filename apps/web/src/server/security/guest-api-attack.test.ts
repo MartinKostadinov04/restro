@@ -230,16 +230,16 @@ describe.skipIf(!hasDatabase)('the guest API, attacked (as restro_app)', () => {
       // The bill is there to be read, through its own table's code.
       const own = (await (await state(`Table ${venue.tableCode}`)).json()) as GuestTableState
       expect(own.bill?.totalMinor).toBe(BILL_TOTAL)
-      const answer = await state(`Table ${venue.tableCode}`)
+      const answer = await state(`Table ${other.venues[0].tableCode}`)
       expect(answer.status).toBe(200)
       const text = await answer.text()
-      expect.soft(text).not.toContain(String(BILL_TOTAL))
+      expect(text).not.toContain(String(BILL_TOTAL))
       const read = JSON.parse(text) as GuestTableState
-      expect.soft(read.bill).toBeNull()
-      expect.soft(read.group).toBeNull()
-      expect.soft(read.order).toEqual({ lines: [], removed: [], earlier: null })
+      expect(read.bill).toBeNull()
+      expect(read.group).toBeNull()
+      expect(read.order).toEqual({ lines: [], removed: [], earlier: null })
       // The other table's own seeded sent order, and nobody else's.
-      expect.soft(read.sentOrders.map((sent) => sent.id)).toEqual([other.venues[0].sentOrder])
+      expect(read.sentOrders.map((sent) => sent.id)).toEqual([other.venues[0].sentOrder])
     }, 30_000)
 
     it("a code at this venue doesn't take another organisation's item", async () => {
