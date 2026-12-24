@@ -3,8 +3,8 @@
 // team enters any organisation without a membership, and its Log says so first; nobody else enters
 // one that way, whatever they had before; ending the grant, or 12 hours, ends it at the next request.
 
+import { roleRows } from '@restro/core/role-rows-testing'
 import { DEVICE_ACCOUNT_EMAIL_DOMAIN } from '@restro/core/service'
-import { roleRows } from '@restro/core/service/role-rows-testing'
 import type { DbPool } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'

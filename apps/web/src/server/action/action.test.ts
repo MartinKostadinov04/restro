@@ -1,7 +1,7 @@
 // The wrapper every server action and route is made through, against a real Postgres as the
 // restro_app role. The session is the only fake.
 import { newId } from '@restro/core'
-import { roleRows } from '@restro/core/service/role-rows-testing'
+import { roleRows } from '@restro/core/role-rows-testing'
 import type pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'

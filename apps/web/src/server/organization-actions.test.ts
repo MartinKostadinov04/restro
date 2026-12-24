@@ -13,8 +13,8 @@ import {
   provisionVenue,
   recordOrganizationSlug,
 } from '@restro/core/apply'
+import { roleRows } from '@restro/core/role-rows-testing'
 import { hasOpenPrepayment } from '@restro/core/service'
-import { roleRows } from '@restro/core/service/role-rows-testing'
 import type pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 

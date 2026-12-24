@@ -3,8 +3,8 @@
 // what the screen's refresh action answers with.
 import { newId } from '@restro/core'
 import { provisionTenant, provisionVenue, setModules, setOpenedModules } from '@restro/core/apply'
+import { roleRows } from '@restro/core/role-rows-testing'
 import type { Permission } from '@restro/core/service'
-import { roleRows } from '@restro/core/service/role-rows-testing'
 import type { DbPool } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'

@@ -9,6 +9,7 @@
 import { createHmac, randomBytes, randomUUID } from 'node:crypto'
 
 import { newId } from '@restro/core'
+import { roleRows } from '@restro/core/role-rows-testing'
 import {
   DEFAULT_ROLE_PERMISSIONS,
   DEVICE_ACCOUNT_EMAIL_DOMAIN,
@@ -17,7 +18,6 @@ import {
   PERMISSIONS,
   type Permission,
 } from '@restro/core/service'
-import { roleRows } from '@restro/core/service/role-rows-testing'
 import type { DbPool } from '@restro/db'
 import { makeSignature } from 'better-auth/crypto'
 import type pg from 'pg'

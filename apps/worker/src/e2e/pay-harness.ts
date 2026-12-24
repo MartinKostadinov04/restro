@@ -75,8 +75,8 @@ import {
   updateIntegration,
   upsertBarsyVenues,
 } from '@restro/core/apply'
+import { roleRows } from '@restro/core/role-rows-testing'
 import { applyService, type ServiceCommand } from '@restro/core/service'
-import { roleRows } from '@restro/core/service/role-rows-testing'
 import { createPool } from '@restro/db'
 import { createSimPayProvider, SIM_PAY_KIND, SimPayEngine } from '@restro/sim-pay'
 import { createSimServer } from '@restro/sim-pos'

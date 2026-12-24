@@ -4,8 +4,9 @@
 // bar tablet (an owner's account on a shared device) are refused before anything moves. One write
 // of each door: the composer, its tags, the item sheet and the photo upload. The one thing a manager
 // changes from the Studio is what is sold out tonight, as they can from Tonight (D212).
+
+import { roleRows } from '@restro/core/role-rows-testing'
 import { DEFAULT_ROLE_PERMISSIONS } from '@restro/core/service'
-import { roleRows } from '@restro/core/service/role-rows-testing'
 import type { DbPool } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'

@@ -30,7 +30,7 @@ import { createHmac } from 'node:crypto'
 
 import { newId, serviceDate } from '@restro/core'
 import { createArea, createTable, provisionVenue } from '@restro/core/apply'
-import { roleRows } from '@restro/core/service/role-rows-testing'
+import { roleRows } from '@restro/core/role-rows-testing'
 import { authOrganization, venues, withTenant } from '@restro/db'
 import { eq } from 'drizzle-orm'
 import pg from 'pg'

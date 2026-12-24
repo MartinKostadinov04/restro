@@ -22,7 +22,7 @@ import {
   upsertBarsyVenues,
   upsertPlaces,
 } from '@restro/core/apply'
-import { roleRows } from '@restro/core/service/role-rows-testing'
+import { roleRows } from '@restro/core/role-rows-testing'
 import { createPool, type DbPool, type Venue, venues, withTenant } from '@restro/db'
 import { eq } from 'drizzle-orm'
 import type pg from 'pg'

@@ -2,8 +2,8 @@
 // real Postgres as restro_app: the CSV downloads, the QR file, the upload, the two file routes.
 import { newId } from '@restro/core'
 import { finishJobRun, startJobRun } from '@restro/core/apply'
+import { roleRows } from '@restro/core/role-rows-testing'
 import { DEFAULT_ROLE_PERMISSIONS } from '@restro/core/service'
-import { roleRows } from '@restro/core/service/role-rows-testing'
 import type { DbPool } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'

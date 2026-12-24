@@ -11,8 +11,8 @@
 import { randomUUID } from 'node:crypto'
 
 import { BASIC_DESIGN_VALUES, DEFAULT_DESIGN, newId, styleValuesOf } from '@restro/core'
+import { roleRows } from '@restro/core/role-rows-testing'
 import { PERMISSIONS } from '@restro/core/service'
-import { roleRows } from '@restro/core/service/role-rows-testing'
 import type { DbPool } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'

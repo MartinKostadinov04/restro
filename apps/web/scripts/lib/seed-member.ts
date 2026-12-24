@@ -1,7 +1,7 @@
 // An account's place in an organisation, for the seeds (D212): the membership, and for an owner or
 // an admin the person who holds that role for the whole organisation. A plain member holds nothing
 // until `seed-venue-role.ts` gives them a role at a venue. Safe to repeat.
-import { roleRows } from '@restro/core/service/role-rows-testing'
+import { roleRows } from '@restro/core/role-rows-testing'
 import { authMember, authUser } from '@restro/db'
 import { and, eq } from 'drizzle-orm'
 

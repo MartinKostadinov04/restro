@@ -9,7 +9,7 @@ import path from 'node:path'
 
 import { newId } from '@restro/core'
 import { provisionTenant } from '@restro/core/apply'
-import { roleRows } from '@restro/core/service/role-rows-testing'
+import { roleRows } from '@restro/core/role-rows-testing'
 import type { DbPool } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'

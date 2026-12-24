@@ -6,13 +6,13 @@
 import { randomUUID } from 'node:crypto'
 
 import { newId, serviceDate, type VenueModules } from '@restro/core'
+import { roleRows } from '@restro/core/role-rows-testing'
 import {
   applyService,
   DEFAULT_ROLE_PERMISSIONS,
   PERMISSIONS,
   type Permission,
 } from '@restro/core/service'
-import { roleRows } from '@restro/core/service/role-rows-testing'
 import type { DbPool } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'

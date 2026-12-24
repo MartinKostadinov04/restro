@@ -2,7 +2,7 @@
 // role at a venue opens none of its screens). A staff member for the account, a role at the venue
 // holding `permissions`, and the assignment that joins them, written as the database owner.
 // Idempotent: a rerun keeps the rows and sets the role's rights again. Refuses unless NODE_ENV is development and the database is on this machine.
-import { roleRows } from '@restro/core/service/role-rows-testing'
+import { roleRows } from '@restro/core/role-rows-testing'
 import pg from 'pg'
 
 import { assertDevEnvironment } from './guard'

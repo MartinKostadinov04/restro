@@ -3,8 +3,9 @@
 // (a plain member of the organisation with the Staff role there) does; the owner, an admin and a
 // manager are told which account to use; a plain member holds nothing at the venue; the bar
 // tablet itself is a shared device already. No refusal leaves a device behind.
+
+import { roleRows } from '@restro/core/role-rows-testing'
 import { DEFAULT_ROLE_PERMISSIONS } from '@restro/core/service'
-import { roleRows } from '@restro/core/service/role-rows-testing'
 import type { DbPool } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'

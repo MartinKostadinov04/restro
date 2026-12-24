@@ -4,7 +4,7 @@
 // may do is read from the database.
 import { newId } from '@restro/core'
 import { provisionTenant, provisionVenue } from '@restro/core/apply'
-import { roleRows } from '@restro/core/service/role-rows-testing'
+import { roleRows } from '@restro/core/role-rows-testing'
 import type pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 

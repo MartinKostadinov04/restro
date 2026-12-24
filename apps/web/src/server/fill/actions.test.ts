@@ -2,8 +2,8 @@
 // Postgres as restro_app, through the real actions: an owner or admin on their own sign-in. Another
 // organisation's owner and the shared tablet are attacked with every action (`../security`).
 import { JOB_NAMES, newId } from '@restro/core'
+import { roleRows } from '@restro/core/role-rows-testing'
 import { DEFAULT_ROLE_PERMISSIONS } from '@restro/core/service'
-import { roleRows } from '@restro/core/service/role-rows-testing'
 import type pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 

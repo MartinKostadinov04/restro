@@ -5,7 +5,7 @@
 // to sign in again while the person on it stays signed in elsewhere; and when the sign-out itself
 // fails they are out all the same, and the next request or the same removal finishes it.
 import { generateKeyPairSync } from 'node:crypto'
-import { roleRows } from '@restro/core/service/role-rows-testing'
+import { roleRows } from '@restro/core/role-rows-testing'
 import type { DbPool } from '@restro/db'
 import pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'

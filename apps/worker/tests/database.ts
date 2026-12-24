@@ -15,7 +15,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 
-import { type OwnerConnection, roleRows } from '@restro/core/service/role-rows-testing'
+import { type OwnerConnection, roleRows } from '@restro/core/role-rows-testing'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import { migrate } from 'drizzle-orm/node-postgres/migrator'
 import pg from 'pg'
