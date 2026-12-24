@@ -17,7 +17,7 @@
 // calls the host's controls (`binding.location`).
 
 import { legalNoticePath, stringsFor } from '@restro/shell'
-import { useEffect, useRef } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 
 import { Overlay } from '../overlay'
 import { useWaiterCall } from './call-sheet'
@@ -90,7 +90,18 @@ export function LocationSheet() {
   const controls = o?.binding.location
   const location = o?.state.location ?? null
   const prompt = controls === undefined || location === null ? 'none' : location.prompt
-  const dismiss = controls?.dismiss
+  const forget = o?.forgetWaiting
+  const close = controls?.dismiss
+  const dismiss = useMemo(
+    () =>
+      close === undefined
+        ? undefined
+        : () => {
+            forget?.()
+            close()
+          },
+    [forget, close],
+  )
   // Escape goes back, as it does from every sheet.
   useEffect(() => {
     if (prompt === 'none' || dismiss === undefined) return
@@ -111,7 +122,7 @@ export function LocationSheet() {
     }
     wasUp.current = up
   }, [up])
-  if (!up) return null
+  if (!up || dismiss === undefined) return null
   const { words, guest, state, binding } = o
   // The notice the consent text says the details sit behind (the location's own field: it is there
   // whatever paying is).
@@ -127,7 +138,7 @@ export function LocationSheet() {
         ? words.locationChecking
         : words.locationFailed
   return (
-    <Overlay key="location" title={title} closeLabel={guest.close} onClose={controls.dismiss}>
+    <Overlay key="location" title={title} closeLabel={guest.close} onClose={dismiss}>
       <PreviewMarker show={state.preview} words={words} />
       {prompt === 'consent' ? (
         <div className="ro-sheet" data-slot="location.consent" data-location-prompt="consent">
@@ -154,11 +165,18 @@ export function LocationSheet() {
             type="button"
             className="ro-primary is-wide"
             data-design-part="button"
-            onClick={() => void controls.allow()}
+            onClick={() => void o.allowLocation()}
           >
             <span>{words.locationAllow}</span>
           </button>
-          <button type="button" className="ro-ghost" onClick={() => controls.decline()}>
+          <button
+            type="button"
+            className="ro-ghost"
+            onClick={() => {
+              o.forgetWaiting()
+              controls.decline()
+            }}
+          >
             {words.locationNotNow}
           </button>
         </div>
@@ -172,14 +190,14 @@ export function LocationSheet() {
         <div className="ro-sheet" data-slot="location.failed" data-location-prompt="failed">
           <StatePanel tone="bad" title={words.locationFailed} hint={words.locationWhy}>
             {o.features.callWaiter !== null ? (
-              <CallWaiterFromFailed dismiss={controls.dismiss} />
+              <CallWaiterFromFailed dismiss={dismiss} />
             ) : (
               <p className="ro-notice" data-slot="location.still-card" data-location-still-card="">
                 {words.locationOrderFromWaiter}
               </p>
             )}
             <StopLocationCheck />
-            <button type="button" className="ro-ghost" onClick={() => controls.dismiss()}>
+            <button type="button" className="ro-ghost" onClick={() => dismiss()}>
               {words.locationCancel}
             </button>
           </StatePanel>

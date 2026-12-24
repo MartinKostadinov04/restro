@@ -300,6 +300,8 @@ export interface FakeHost {
   readonly shareDismissed: () => number
   /** The location controls the guest used, by name, in order ("allow", "decline", "stop"…). */
   readonly located: string[]
+  /** What the next "Allow location" answers (null by default), or the error it throws. */
+  readonly allowAnswers: (answer: CommandResult | null | Error) => void
   /** The screens the face told the host it had open, in order (RR-52). */
   readonly screens: GuestScreen[]
   /** How many times the guest asked for the state now ("Try again", #542). */
@@ -335,6 +337,7 @@ export function fakeHost(
   let shareDismissed = 0
   let refreshed = 0
   const located: string[] = []
+  let allowed: CommandResult | null | Error = null
   const screens: GuestScreen[] = []
   const payForm: PayFormSlot = {
     mount(target, props) {
@@ -392,7 +395,8 @@ export function fakeHost(
       location: {
         allow: async () => {
           located.push('allow')
-          return null
+          if (allowed instanceof Error) throw allowed
+          return allowed
         },
         decline: () => void located.push('decline'),
         reopen: () => void located.push('reopen'),
@@ -407,6 +411,9 @@ export function fakeHost(
     }),
     refreshed: () => refreshed,
     located,
+    allowAnswers: (answer) => {
+      allowed = answer
+    },
     screens,
     forms,
     dismissed: () => dismissed,

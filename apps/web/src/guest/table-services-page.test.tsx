@@ -6,7 +6,7 @@
 // code in a header and never in an address (rule 4 for the files, D122 §4 for the API).
 import { createHash } from 'node:crypto'
 import type { MenuSnapshot } from '@restro/core'
-import type { GuestTableState } from '@restro/shell'
+import { type GuestTableState, stringsFor } from '@restro/shell'
 import { fixture } from '@restro/shell/testing'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -310,6 +310,42 @@ describe('a tap the page cannot carry out (DA-22, DA-23)', () => {
     // And the guest's own tap brings the consent screen back.
     await userEvent.click(within(note).getByRole('button', { name: 'Allow location' }))
     expect(await screen.findByRole('dialog', { name: 'Allow location' })).toBeTruthy()
+  })
+
+  it('says why an add was refused after "Allow location" (#1343)', async () => {
+    // The real client keeps the refused "+" and sends it again from the sheet's Allow, with the
+    // position; a refusal of that second send has to be said on the page.
+    window.localStorage.clear()
+    Object.defineProperty(window.navigator, 'geolocation', {
+      configurable: true,
+      value: {
+        getCurrentPosition: (found: PositionCallback) =>
+          found({
+            coords: { latitude: 42.7, longitude: 23.3, accuracy: 10 },
+          } as GeolocationPosition),
+      },
+    })
+    try {
+      let sends = 0
+      await page(needsLocation(), () => {
+        sends += 1
+        const code = sends === 1 ? 'location_needed' : 'ordering_paused'
+        return Response.json(answered({ status: 'rejected', code }))
+      })
+      await userEvent.click(screen.getAllByRole('button', { name: /^Add / })[0] as HTMLElement)
+      const consent = await screen.findByRole('dialog', { name: 'Allow location' })
+      await userEvent.click(within(consent).getByRole('button', { name: 'Allow' }))
+      await waitFor(() =>
+        expect(document.querySelector('[data-order-notice]')?.textContent).toContain(
+          stringsFor('en_US').services.refusals.ordering_paused,
+        ),
+      )
+      expect(sends).toBe(2)
+      expect(screen.queryByRole('dialog', { name: 'Allow location' })).toBeNull()
+    } finally {
+      Reflect.deleteProperty(window.navigator, 'geolocation')
+      window.localStorage.clear()
+    }
   })
 
   it('says the weak-connection line on the menu when an add’s answer is lost (DA-23)', async () => {
