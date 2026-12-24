@@ -66,6 +66,7 @@ import {
   HOLD_READ_TRIES,
   LEASE_MARGIN_MS,
   PAYMENT_STUCK_MS,
+  readNightPayments,
 } from '@restro/core/service'
 import { recordProviderNotice } from '@restro/core/service/notices'
 import { createPool, type DbPool } from '@restro/db'
@@ -2938,6 +2939,36 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       await drive(id, 2)
       expect(await claims(id)).toEqual([true])
       expect(await refusedAs(moved)).toMatchObject({ code: 'being_paid' })
+
+      // "Table cleared" on Tonight answers the alert, and nothing else.
+      const manager = { kind: 'user', userId: managerId, sessionId: 'session-manager' } as const
+      const [alert] = await query<{ id: string }>(
+        `select id from restro.alerts where kind = 'payment_stranded' and subject_id = $1`,
+        [id],
+      )
+      const answered = await applyService(
+        pool,
+        { type: 'alert.done', alertId: alert?.id ?? '' },
+        {
+          tenantId,
+          venueId: demo.venueId,
+          origin: 'staff',
+          actor: manager,
+          jobId: `cleared-${randomUUID()}`,
+          via: 'tonight',
+        },
+      )
+      expect(answered.result).toMatchObject({ status: 'accepted', details: { state: 'done' } })
+      expect(await stored(id)).toMatchObject({ state: 'outcome_unknown', captured_minor: null })
+      expect(await ended(id)).toMatchObject({ back: false })
+      expect(await claims(id)).toEqual([true])
+      expect(await refusedAs(moved)).toMatchObject({ code: 'being_paid' })
+      const night = await readNightPayments(pool, {
+        tenantId,
+        venueId: demo.venueId,
+        actor: manager,
+      })
+      expect(night.ok && night.payments.unknown.map((row) => row.paymentId)).toContain(id)
     })
 
     it('unanswered, then read as still held, then refused: still unknown', async () => {

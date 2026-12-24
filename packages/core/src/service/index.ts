@@ -421,6 +421,7 @@ export {
   type SentOrderStep,
   type Who,
 } from './night-read'
+export type { NightUnknownPayment } from './night-unknown'
 export { ORDER_RATE_ALERT } from './order-rate'
 export * from './organization'
 export {

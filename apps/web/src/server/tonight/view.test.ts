@@ -1018,6 +1018,21 @@ describe('the money rows of "Needs you" (#115)', () => {
     expect(v.rows.map((row) => row.kind)).toEqual(['pay', 'pay', 'failed', 'stuck', 'check'])
   })
 
+  it('marks items left by a payment nobody knows the end of (D213), for its own words', () => {
+    const v = view(
+      tonight({
+        alerts: [
+          payAlert('al_stuck', 'payment_stranded'),
+          payAlert('al_unknown', 'payment_stranded', { outcome: 'unknown' }),
+        ],
+      }),
+    )
+    expect(v.rows.map((row) => [row.id, row.money?.outcomeUnknown])).toEqual([
+      ['al_stuck', undefined],
+      ['al_unknown', true],
+    ])
+  })
+
   it("puts a payment stopped before closing after part 1's rows, for Later", () => {
     const v = view(
       tonight({

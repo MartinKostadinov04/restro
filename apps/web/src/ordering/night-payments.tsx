@@ -75,6 +75,22 @@ export function NightPayFixRows({
 }) {
   const t = useTranslations('tonight')
   const tableName = useTableName()
+  const songName = useSongName()
+  const dateText = useDateText()
+  // Not known if charged (D213): a table's payment in the frame of the other lines, a song request's
+  // by its song, since it has no table. A group payment is one line, with how many of its cards.
+  const unknownLine = (entry: NonNullable<PaymentsView['unknown']>[number]) => {
+    const what = [
+      entry.cards === null
+        ? t('ps_outcome_unknown')
+        : t('nt_fix_unk_n', { n: entry.cards.unknown, total: entry.cards.total }),
+      t('nt_fix_unk'),
+      t('py_number', { ref: entry.paymentNumber }),
+    ].join(' · ')
+    return entry.song === null
+      ? t('nt_fix_pay', { table: tableName(entry.table, entry.numbered), what })
+      : `${t('sq_bk', { song: songName(entry.song, entry.paymentNumber) })} · ${what}`
+  }
   return (
     <>
       {payments.fix.map((row) => (
@@ -98,6 +114,20 @@ export function NightPayFixRows({
             // brought" line, in words that already exist.
             what: `${t('nt_fix_norcpt')} · ${t('py_number', { ref: entry.paymentNumber })}`,
           })}
+        </li>
+      ))}
+      {(payments.unknown ?? []).map((entry) => (
+        <li
+          key={entry.paymentId}
+          className="space-y-1 rounded-lg border bg-card p-4 text-sm"
+          data-testid="night-fix-unknown"
+        >
+          <p className="[overflow-wrap:anywhere]">{unknownLine(entry)}</p>
+          {entry.earlier === null ? null : (
+            <p className="text-muted-foreground">
+              {t('m_earlier', { date: dateText(entry.earlier) })}
+            </p>
+          )}
         </li>
       ))}
       {payments.notBrought.map((entry) => (
@@ -331,6 +361,7 @@ function useAnswerWord(source: string) {
   return (alert: MoneyAlertView, code: string) => {
     const key = PAYMENT_ANSWER_WORDS[code]
     if (key !== undefined) return t(key, { source })
+    if (alert.outcomeUnknown) return t('ms_unk_ok')
     return t(alert.variant === 'stuck' ? 'ms_ok' : alert.variant === 'stopped' ? 'mc_ok' : 'mf_ok')
   }
 }

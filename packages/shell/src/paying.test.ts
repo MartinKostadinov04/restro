@@ -640,6 +640,24 @@ describe("the payment's screens (#110, D127)", () => {
       }
     }
   })
+
+  it('says a pay-first order went through where it is on the till and nothing was charged, and nowhere else (D213)', () => {
+    const end = (state: 'not_charged' | 'outcome_unknown', mode: 'bill' | 'pay_first') =>
+      payScreen(payment({ state, reason: 'access_removed_on_till', mode, form: null }))
+    expect(end('not_charged', 'pay_first')).toEqual({
+      kind: 'ended',
+      end: 'pay_first_access_lost',
+      again: false,
+    })
+    expect(end('not_charged', 'bill')).toMatchObject({ end: 'no_receipt' })
+    expect(end('outcome_unknown', 'pay_first')).toEqual({ kind: 'checking' })
+    expect(stringsFor('en').services.paying.ended.pay_first_access_lost).toBe(
+      'Nothing was charged. Your order went through, and your waiter will take the payment. Any amount your bank reserved will be released.',
+    )
+    expect(stringsFor('bg_BG').services.paying.ended.pay_first_access_lost).toBe(
+      'Картата ви не е таксувана. Поръчката е приета, сервитьорът ще вземе плащането. Ако банката е запазила сума, тя ще бъде освободена.',
+    )
+  })
 })
 
 describe('"Same amount as 4 minutes ago. Pay again?"', () => {

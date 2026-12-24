@@ -10,6 +10,8 @@
 // - Tips are read only for `night.view_full` (staff never see them, decision log 3.4). Without it
 //   every amount of a payment is the amount without the tip, so total minus lines gives nothing
 //   away (#220).
+// - A payment nobody knows the end of (`outcome_unknown`, D213) is a list of its own
+//   (`night-unknown.ts`): from its state alone, with no answer, for owners and managers.
 // - On today's page the list of what to fix also holds the earlier nights' payments that still wait
 //   for a person (#220), each with its service day; a past night's page lists its own day only.
 // - Sections 4–6 (money alerts and their answers, refunds, disputes) are `night.view_full` only,
@@ -72,6 +74,7 @@ import {
   type Who,
   whoOf,
 } from './night-read'
+import { type NightUnknownPayment, readUnknownPayments } from './night-unknown'
 import { PAYMENT_ANSWERS, PAYMENT_UNCONFIRMED_REASONS } from './pay-route'
 import { payingPausedAt } from './paying-pause'
 import { loadPayingConnection } from './payment-connection'
@@ -192,6 +195,8 @@ export interface NightMoneyAlert {
   readonly table: string
   readonly numbered: boolean
   readonly raisedAt: Date
+  /** Items left on a payment table by a payment nobody knows the end of (D213): its own words. */
+  readonly outcomeUnknown: boolean
   /** Null while open. */
   readonly answer: {
     /** A payment answer's code, `seen` (an acknowledgement) or `expired` (the hold ran out). */
@@ -297,6 +302,11 @@ export interface NightPayments {
   }
   /** What to fix, from the payments' states. */
   readonly fix: readonly NightPayFix[]
+  /**
+   * The payments nobody knows the end of (D213), from their state alone, with no alert to answer.
+   * For those who see a card not charged after close (owners and managers); empty for the rest.
+   */
+  readonly unknown: readonly NightUnknownPayment[]
   /** Paper receipts of the day never marked Brought (#200): table and payment number, no amount. */
   readonly notBrought: readonly ReceiptNotBrought[]
   /**
@@ -642,6 +652,7 @@ export async function readNightPayments(
     const prepayments = await readPrepayments(tx, venue.id, day)
     const songPayments = await readSongPayments(tx, venue.id, day)
     const notBrought = (await receiptsNotBrought(tx, venue.id, day)).rows
+    const unknown = sees ? await readUnknownPayments(tx, venue.id, day, reader.today) : []
     const stornoFix =
       sees && day === reader.today
         ? (await refundsToDo(tx, venue.id)).map((refund) => ({
@@ -671,6 +682,7 @@ export async function readNightPayments(
           unconfirmed: Number(counts?.unconfirmed ?? 0),
         },
         fix,
+        unknown,
         notBrought,
         stornoFix,
         rows,
@@ -892,6 +904,7 @@ async function moneySections(
       table: row.tableName ?? row.tableNumber ?? '',
       numbered: row.tableName === null && row.tableNumber !== null,
       raisedAt: row.raisedAt,
+      outcomeUnknown: row.details.outcome === 'unknown',
     }
     if (row.doneAt === null) return { ...base, answer: null }
     const question =
