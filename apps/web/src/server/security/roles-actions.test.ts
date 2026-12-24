@@ -12,6 +12,7 @@ import {
   PERMISSIONS,
   type Permission,
 } from '@restro/core/service'
+import { roleRows } from '@restro/core/service/role-rows-testing'
 import type { DbPool } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -128,10 +129,7 @@ describe.skipIf(!hasDatabase)('roles (as restro_app)', () => {
       org.venues[0].staff,
       org.memberId,
     ])
-    await owner.query('update restro.venue_roles set permissions = $2::jsonb where id = $1', [
-      org.venues[0].role,
-      JSON.stringify(PERMISSIONS),
-    ])
+    await roleRows(owner, org.tenantId).setPermissions(org.venues[0].role, PERMISSIONS)
   }
 
   /** The member's account holds exactly `held` at `venue` and nothing elsewhere; null is no role. */
@@ -148,10 +146,7 @@ describe.skipIf(!hasDatabase)('roles (as restro_app)', () => {
       venue.staff,
       org.memberId,
     ])
-    await owner.query('update restro.venue_roles set permissions = $2::jsonb where id = $1', [
-      venue.role,
-      JSON.stringify(held),
-    ])
+    await roleRows(owner, org.tenantId).setPermissions(venue.role, held)
   }
 
   /** A reading on the venue's table, so that its bill is there to read. */

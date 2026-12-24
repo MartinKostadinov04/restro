@@ -4,6 +4,7 @@
 // bar tablet (an owner's account on a shared device) are refused before anything moves. One write
 // of each door: the composer, its tags, the item sheet and the photo upload.
 import { DEFAULT_ROLE_PERMISSIONS } from '@restro/core/service'
+import { roleRows } from '@restro/core/service/role-rows-testing'
 import type { DbPool } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -56,10 +57,10 @@ describe.skipIf(!hasDatabase)('who edits the menu (as restro_app; RR-70)', () =>
         org.venues[0].staff,
         org.memberId,
       ])
-      await owner.query('update restro.venue_roles set permissions = $2::jsonb where id = $1', [
+      await roleRows(owner, org.tenantId).setPermissions(
         org.venues[0].role,
-        JSON.stringify(DEFAULT_ROLE_PERMISSIONS[kind]),
-      ])
+        DEFAULT_ROLE_PERMISSIONS[kind],
+      )
     }
     return org
   }

@@ -4,6 +4,7 @@
 // may do is read from the database.
 import { newId } from '@restro/core'
 import { provisionTenant, provisionVenue } from '@restro/core/apply'
+import { roleRows } from '@restro/core/service/role-rows-testing'
 import type pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -67,7 +68,7 @@ describe.skipIf(!hasDatabase)('the Guest features actions (as the restro_app rol
       'SH-05b club',
       testSlug('sh05b'),
     ])
-    for (const role of ['owner', 'admin', 'member', 'member,owner']) {
+    for (const role of ['owner', 'admin', 'member'] as const) {
       const userId = `sh05b-${newId('us').slice(3)}`
       asked.people.set(role, userId)
       await owner.query('insert into restro.auth_user (id, name, email) values ($1, $2, $3)', [
@@ -76,9 +77,11 @@ describe.skipIf(!hasDatabase)('the Guest features actions (as the restro_app rol
         `${userId}@example.test`,
       ])
       await owner.query(
-        'insert into restro.auth_member (id, organization_id, user_id, role) values ($1, $2, $3, $4)',
-        [`mb-${userId}`, tenant, userId, role],
+        `insert into restro.auth_member (id, organization_id, user_id, role)
+         values ($1, $2, $3, 'member')`,
+        [`mb-${userId}`, tenant, userId],
       )
+      if (role !== 'member') await roleRows(owner, tenant).holdEverywhere(userId, role)
     }
     venueId = (await provisionVenue(pool, tenant, { name: 'Main', slug: testSlug('features') })).id
     foreignVenueId = (
@@ -95,7 +98,14 @@ describe.skipIf(!hasDatabase)('the Guest features actions (as the restro_app rol
   afterAll(async () => {
     if (owner) {
       const tenants = [tenant, otherTenant]
-      for (const table of ['menus', 'nodes', 'venues']) {
+      for (const table of [
+        'role_assignments',
+        'staff_members',
+        'roles',
+        'menus',
+        'nodes',
+        'venues',
+      ]) {
         await owner.query(`delete from restro.${table} where tenant_id = any($1)`, [tenants])
       }
       await owner.query('delete from restro.tenants where id = any($1)', [tenants])
@@ -130,11 +140,9 @@ describe.skipIf(!hasDatabase)('the Guest features actions (as the restro_app rol
     expect(revalidated).toEqual(venueScreenPaths(venueId))
   })
 
-  it('lets an admin, and a person with several roles that include one, change them', async () => {
-    for (const role of ['admin', 'member,owner']) {
-      asked.role = role
-      expect(await saveGuestFeaturesAction({ venueId, features: ALL_OFF })).toEqual({ ok: true })
-    }
+  it('lets an admin change them', async () => {
+    asked.role = 'admin'
+    expect(await saveGuestFeaturesAction({ venueId, features: ALL_OFF })).toEqual({ ok: true })
   })
 
   it('refuses a plain member and writes nothing', async () => {

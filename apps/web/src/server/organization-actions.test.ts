@@ -1,10 +1,9 @@
-// The organisation's name and address name (Settings › General, D84, D91) against a real Postgres
-// and the real Better Auth, as the restro_app role: who may change them (owners only), what is
-// written (Better Auth's organisation row, the tenant row's copy of the name, the memory of the
+// The organisation's name and address name (Settings › General, D84, D91) against a real Postgres,
+// as the restro_app role: who may change them (owners only), what is written (the organisation row, the tenant row's copy of the name, the memory of the
 // old address name), what is refused (an address name another organisation holds now or held
-// before), the guest-file jobs a new address name queues, and that a failed step puts Better Auth
-// back. The session and the job queue are the only fakes: the request carries a real session
-// cookie (Better Auth checks the role once more), and the queue records the jobs.
+// before), the guest-file jobs a new address name queues, and that a failed step puts the row
+// back. The session and the job queue are the only fakes: what the person holds is read from the
+// database whatever the session claims, and the queue records the jobs.
 
 import { JOB_NAMES } from '@restro/core'
 import {
@@ -15,6 +14,7 @@ import {
   recordOrganizationSlug,
 } from '@restro/core/apply'
 import { hasOpenPrepayment } from '@restro/core/service'
+import { roleRows } from '@restro/core/service/role-rows-testing'
 import type pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -30,7 +30,6 @@ const archiveChecks = { openPrepayments: hasOpenPrepayment }
 const asked = vi.hoisted(() => ({
   tenantId: '',
   role: 'owner',
-  headers: new Headers(),
   signedInAt: undefined as Date | undefined,
   restroTeam: false,
   userId: '',
@@ -55,7 +54,6 @@ vi.mock('@/server/session', () => ({
 vi.mock('next/cache', () => ({
   revalidatePath: (path: string, type?: string) => revalidated.push({ path, type }),
 }))
-vi.mock('next/headers', () => ({ headers: async () => asked.headers }))
 vi.mock('./jobs', () => ({
   enqueueJob: async (name: string, data: Record<string, unknown>) => {
     if (queue.failing) throw new Error('the queue is down')
@@ -89,19 +87,10 @@ describe.skipIf(!hasDatabase)('updateOrganizationAction (as the restro_app role)
   let slugB = ''
   let ownerId = ''
   let memberId = ''
-  let ownerCookie = ''
-  let memberCookie = ''
   let liveVenueId = ''
   let liveMenuId = ''
   let bareVenueId = ''
 
-  const cookieOf = async (email: string) => {
-    const signedIn = await getAuth().api.signInEmail({
-      body: { email, password: PASSWORD },
-      returnHeaders: true,
-    })
-    return (signedIn.headers.getSetCookie?.() ?? []).map((line) => line.split(';')[0]).join('; ')
-  }
   const row = async (id: string) =>
     (
       await owner.query<{ name: string; slug: string; tenant_name: string }>(
@@ -124,7 +113,6 @@ describe.skipIf(!hasDatabase)('updateOrganizationAction (as the restro_app role)
     asked.tenantId = orgA
     asked.role = 'owner'
     asked.userId = ownerId
-    asked.headers = new Headers({ cookie: ownerCookie })
   }
 
   beforeAll(async () => {
@@ -161,12 +149,10 @@ describe.skipIf(!hasDatabase)('updateOrganizationAction (as the restro_app role)
     orgA = a.id
     orgB = b.id
     created.organizationIds.push(orgA, orgB)
-    // A member of A in Better Auth's eyes: it refuses what a member asks, whatever the app says.
+    // A member of A with no role: what they ask is refused, whatever the session claims.
     await auth.api.addMember({ body: { userId: member.id, role: 'member', organizationId: orgA } })
     ownerId = ownerA.id
     memberId = member.id
-    ownerCookie = await cookieOf(ownerA.email)
-    memberCookie = await cookieOf(member.email)
 
     // Venue 1 has its live menu, venue 2 has none, venue 3 is deleted.
     const live = await provisionVenue(getPool(), orgA, { name: 'Live bar', slug: testSlug('s3') })
@@ -206,6 +192,11 @@ describe.skipIf(!hasDatabase)('updateOrganizationAction (as the restro_app role)
       await owner.query('delete from restro.auth_session where user_id = any($1)', [
         created.userIds,
       ])
+      for (const table of ['role_assignments', 'staff_members', 'roles', 'log_entries']) {
+        await owner.query(`delete from restro.${table} where tenant_id = any($1)`, [
+          created.organizationIds,
+        ])
+      }
       await owner.query('delete from restro.auth_account where user_id = any($1)', [
         created.userIds,
       ])
@@ -216,7 +207,7 @@ describe.skipIf(!hasDatabase)('updateOrganizationAction (as the restro_app role)
     await getPool().end()
   })
 
-  it('renames the organisation: Better Auth and the tenant row follow, no files are queued', async () => {
+  it('renames the organisation: its row and the tenant row follow, no files are queued', async () => {
     const result = await save({ name: '  Night Group  ' })
     expect(result).toEqual({ ok: true, name: 'Night Group', slug: slugA, filesQueued: true })
     expect(await row(orgA)).toEqual({
@@ -235,7 +226,7 @@ describe.skipIf(!hasDatabase)('updateOrganizationAction (as the restro_app role)
       (
         await owner.query<{ line: string }>(
           `select venue_id || ' ' || kind || ' ' || reason || ' ' || actor as line
-             from restro.log_entries where tenant_id = $1`,
+             from restro.log_entries where tenant_id = $1 and venue_id is not null`,
           [orgA],
         )
       ).rows
@@ -250,10 +241,9 @@ describe.skipIf(!hasDatabase)('updateOrganizationAction (as the restro_app role)
     await owner.query("insert into restro.operators (user_id, granted_by) values ($1, 'test')", [
       TESTER,
     ])
-    // No membership and no cookie of a member: what is saved is saved on the team's right alone.
+    // No membership: what is saved is saved on the team's right alone.
     asked.restroTeam = true
     asked.userId = TESTER
-    asked.headers = new Headers()
     try {
       expect(await save({ slug: slugB }), 'an address name another organisation has').toEqual({
         ok: false,
@@ -446,11 +436,15 @@ describe.skipIf(!hasDatabase)('updateOrganizationAction (as the restro_app role)
   it('is for owners only: an admin and a member are refused, and nothing changes', async () => {
     const before = await row(orgA)
     // Their role is read from the database, so the member is really given each one.
-    const become = (role: string) =>
-      owner.query('update restro.auth_member set role = $2 where user_id = $1', [memberId, role])
+    const become = (role: 'admin' | 'member') => {
+      const roles = roleRows(owner, orgA)
+      return role === 'admin'
+        ? roles.holdEverywhere(memberId, role)
+        : roles.leaveEverywhere(memberId)
+    }
     asked.userId = memberId
     try {
-      for (const role of ['admin', 'member', 'member,admin', '']) {
+      for (const role of ['admin', 'member'] as const) {
         asked.role = role
         await become(role)
         expect(await save({ name: 'Mine now', slug: `s3-mine-${suffix}` }), role).toEqual({
@@ -488,14 +482,11 @@ describe.skipIf(!hasDatabase)('updateOrganizationAction (as the restro_app role)
     expect(await history(orgB)).toContain(`s3-b-before-${suffix}`)
   })
 
-  it('is refused by Better Auth too, when the person is only a member there', async () => {
+  it('is refused to a member without the role, whatever the session says they are (D212)', async () => {
     const before = await row(orgA)
-    asked.headers = new Headers({ cookie: memberCookie })
-    expect(await save({ name: 'Sneaky' })).toEqual({
-      ok: false,
-      error: 'failed',
-    })
-    expect(logged).toEqual(['organization_update_failed'])
+    asked.userId = memberId
+    expect(asked.role).toBe('owner')
+    expect(await save({ name: 'Sneaky' })).toEqual({ ok: false, error: 'not_allowed' })
     expect(await row(orgA)).toEqual(before)
   })
 
@@ -515,7 +506,7 @@ describe.skipIf(!hasDatabase)('updateOrganizationAction (as the restro_app role)
     expect(queue.jobs).toEqual([])
   })
 
-  it('puts Better Auth back when the old address name cannot be remembered', async () => {
+  it('puts the row back when the old address name cannot be remembered', async () => {
     const before = await row(orgA)
     // An inconsistent memory: the organisation's current name is filed as B's earlier one.
     await owner.query(

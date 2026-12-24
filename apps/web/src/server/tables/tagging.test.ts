@@ -13,6 +13,7 @@ import {
   upsertBarsyVenues,
   upsertPlaces,
 } from '@restro/core/apply'
+import { roleRows } from '@restro/core/service/role-rows-testing'
 import { createPool, type DbPool, type Venue } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -114,9 +115,11 @@ describe.skipIf(!hasDatabase)(
         `${userId}@example.test`,
       ])
       await owner.query(
-        'insert into restro.auth_member (id, organization_id, user_id, role) values ($1, $2, $3, $4)',
-        [`mb-${userId}`, tenant, userId, 'owner'],
+        `insert into restro.auth_member (id, organization_id, user_id, role)
+       values ($1, $2, $3, 'member')`,
+        [`mb-${userId}`, tenant, userId],
       )
+      await roleRows(owner, tenant).holdEverywhere(userId, 'owner')
       venue = await provisionVenue(app, tenant, {
         name: 'Tagging venue',
         slug: testSlug('tagging'),
@@ -151,6 +154,9 @@ describe.skipIf(!hasDatabase)(
       if (owner) {
         for (const table of [
           'log_entries',
+          'role_assignments',
+          'staff_members',
+          'roles',
           'job_runs',
           'places',
           'tables',

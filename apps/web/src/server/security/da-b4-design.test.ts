@@ -12,6 +12,7 @@ import { randomUUID } from 'node:crypto'
 
 import { BASIC_DESIGN_VALUES, DEFAULT_DESIGN, newId, styleValuesOf } from '@restro/core'
 import { PERMISSIONS } from '@restro/core/service'
+import { roleRows } from '@restro/core/service/role-rows-testing'
 import type { DbPool } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -219,10 +220,7 @@ describe.skipIf(!hasDatabase)('B4: the design writes, attacked (as restro_app)',
         victim.venues[0].staff,
         victim.memberId,
       ])
-      await owner.query('update restro.venue_roles set permissions = $2::jsonb where id = $1', [
-        victim.venues[0].role,
-        JSON.stringify(PERMISSIONS),
-      ])
+      await roleRows(owner, victim.tenantId).setPermissions(victim.venues[0].role, PERMISSIONS)
     })
 
     const calls: readonly [string, (org: SeededOrg) => Promise<unknown>][] = [

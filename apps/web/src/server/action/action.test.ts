@@ -1,6 +1,7 @@
 // The wrapper every server action and route is made through, against a real Postgres as the
 // restro_app role. The session is the only fake.
 import { newId } from '@restro/core'
+import { roleRows } from '@restro/core/service/role-rows-testing'
 import type pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
@@ -150,11 +151,11 @@ describe.skipIf(!hasDatabase)('the wrapper (as the restro_app role)', () => {
         JSON.stringify({ ordering: true, reservations: true, song_requests: true }),
       ],
     )
-    await owner.query(
-      `update restro.venue_roles set permissions = permissions || '["songs.queue"]'::jsonb
-        where id = $1`,
-      [org.venues[0].role],
-    )
+    await roleRows(owner, org.tenantId).setPermissions(org.venues[0].role, [
+      'night.view',
+      'tables.open_close',
+      'songs.queue',
+    ])
     await name(staff)
     expect(await made(true)(here())).toEqual({
       ok: true,

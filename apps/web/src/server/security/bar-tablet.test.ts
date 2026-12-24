@@ -4,6 +4,7 @@
 // manager are told which account to use; a plain member holds nothing at the venue; the bar
 // tablet itself is a shared device already. No refusal leaves a device behind.
 import { DEFAULT_ROLE_PERMISSIONS } from '@restro/core/service'
+import { roleRows } from '@restro/core/service/role-rows-testing'
 import type { DbPool } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -37,10 +38,10 @@ describe.skipIf(!hasDatabase)('who makes a browser the bar tablet (as restro_app
         org.venues[0].staff,
         org.memberId,
       ])
-      await owner.query('update restro.venue_roles set permissions = $2::jsonb where id = $1', [
+      await roleRows(owner, org.tenantId).setPermissions(
         org.venues[0].role,
-        JSON.stringify(DEFAULT_ROLE_PERMISSIONS[kind]),
-      ])
+        DEFAULT_ROLE_PERMISSIONS[kind],
+      )
     }
     return org
   }

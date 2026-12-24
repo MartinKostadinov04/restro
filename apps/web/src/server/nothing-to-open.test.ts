@@ -3,6 +3,7 @@
 // every screen × every visitor, is `venue-page-guard.test.ts`.
 import { songsOffPath, VENUE_SCREENS, venuePath } from '@restro/core'
 import { DEFAULT_ROLE_PERMISSIONS, type Permission } from '@restro/core/service'
+import { roleRows } from '@restro/core/service/role-rows-testing'
 import type { DbPool } from '@restro/db'
 import type pg from 'pg'
 import type { ReactNode } from 'react'
@@ -105,17 +106,9 @@ describe.skipIf(!hasDatabase)('nothing to open (#1305)', () => {
       org.memberId,
     ])
     for (const venue of org.venues.slice(0, venues)) {
-      await owner.query('update restro.venue_roles set permissions = $2::jsonb where id = $1', [
-        venue.role,
-        JSON.stringify(held),
-      ])
+      await roleRows(owner, org.tenantId).setPermissions(venue.role, held)
       if (venue === here) continue
-      await owner.query(
-        `insert into restro.staff_assignments
-           (tenant_id, staff_member_id, venue_id, role_id, source, actor, job_id)
-         values ($1, $2, $3, $4, 'restro', 'system', 'nothing-to-open')`,
-        [org.tenantId, here.staff, venue.id, venue.role],
-      )
+      await roleRows(owner, org.tenantId).holdAtVenue(here.staff, venue.id, venue.role)
     }
     return org
   }

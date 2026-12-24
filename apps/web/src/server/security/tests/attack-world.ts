@@ -16,6 +16,7 @@ import {
   startEnrichmentRun,
 } from '@restro/core/apply'
 import { endpointHashOf } from '@restro/core/service'
+import { roleRows } from '@restro/core/service/role-rows-testing'
 import type pg from 'pg'
 
 import { createItemAction, createSectionAction } from '@/composer/actions'
@@ -194,22 +195,29 @@ async function seedVenue(
      values ($1, $2, $3, $4, $5, $6)`,
     [staff, tenantId, `${marker} waiter`, ...SEED],
   )
-  await owner.query(
-    `insert into restro.venue_roles (id, tenant_id, venue_id, name, permissions, source, actor, job_id)
-     values ($1, $2, $3, $4, '["night.view","tables.open_close"]'::jsonb, $5, $6, $7)`,
-    [role, tenantId, venue.id, `${marker} role`.slice(0, 40), ...SEED],
-  )
-  await owner.query(
-    `insert into restro.staff_assignments (tenant_id, staff_member_id, venue_id, role_id, source, actor, job_id)
-     values ($1, $2, $3, $4, $5, $6, $7)`,
-    [tenantId, staff, venue.id, role, ...SEED],
-  )
+  const roles = roleRows(owner, tenantId, 'attack-seed')
+  await roles.venueRole({
+    id: role,
+    venueId: venue.id,
+    name: `${marker} role`.slice(0, 40),
+    permissions: ['night.view', 'tables.open_close'],
+  })
+  await roles.holdAtVenue(staff, venue.id, role)
   const device = newId('dv')
   const deviceSession = `device-${randomUUID()}`
   await owner.query(
-    `insert into restro.shared_devices (id, tenant_id, venue_id, name, session_id, source, actor, job_id)
-     values ($1, $2, $3, $4, $5, $6, $7, $8)`,
-    [device, tenantId, venue.id, `${marker} tablet`.slice(0, 40), deviceSession, ...SEED],
+    `insert into restro.shared_devices
+       (id, tenant_id, venue_id, name, session_id, role_id, role_holder, source, actor, job_id)
+     select $1, $2, $3, $4, $5, r.id, r.holder, $7, $8, $9 from restro.roles r where r.id = $6`,
+    [
+      device,
+      tenantId,
+      venue.id,
+      `${marker} tablet`.slice(0, 40),
+      deviceSession,
+      await roles.organizationRole('shared_tablet'),
+      ...SEED,
+    ],
   )
   // The venue's reservation settings, floor plan and one spot with seats (#325): what an attack on
   // Settings › Reservations must find unmoved. The plan and the spot are named after the
@@ -465,7 +473,8 @@ export async function seedOrg(
     tenantId.toLowerCase().replaceAll('_', '-'),
   ])
   const people: Record<string, string> = {}
-  for (const role of ['owner', 'admin', 'member']) {
+  const roles = roleRows(owner, tenantId, 'attack-seed')
+  for (const role of ['owner', 'admin', 'member'] as const) {
     const userId = `atk-${newId('us').slice(3)}`
     people[role] = userId
     await owner.query('insert into restro.auth_user (id, name, email) values ($1, $2, $3)', [
@@ -474,9 +483,11 @@ export async function seedOrg(
       `${userId}@example.test`,
     ])
     await owner.query(
-      'insert into restro.auth_member (id, organization_id, user_id, role) values ($1, $2, $3, $4)',
-      [`mb-${userId}`, tenantId, userId, role],
+      `insert into restro.auth_member (id, organization_id, user_id, role)
+       values ($1, $2, $3, 'member')`,
+      [`mb-${userId}`, tenantId, userId],
     )
+    if (role !== 'member') await roles.holdEverywhere(userId, role, `${marker} ${role}`)
   }
   const ownerId = people.owner as string
   const adminId = people.admin as string
