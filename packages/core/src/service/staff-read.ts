@@ -19,7 +19,7 @@ import {
 } from '@restro/db'
 import { and, asc, eq, inArray, isNull } from 'drizzle-orm'
 
-import { PERMISSION_LIST, type PermissionKey, type ShippedRole, shippedRole } from '../access'
+import { PERMISSION_LIST, type PermissionKey, shippedRole } from '../access'
 import { readOrderingSettings } from '../ordering-settings'
 import { newPermissionsOfRole } from './access'
 import { oldPermissionsOfRoles } from './access/convert'

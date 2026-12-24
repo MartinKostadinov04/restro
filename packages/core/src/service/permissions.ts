@@ -8,6 +8,10 @@
 
 import { z } from 'zod'
 
+import { STAFF_PERMISSIONS } from '../access/today'
+
+export { holdsSongRightsOnly, holdsStaffRightsOnly } from '../access/today'
+
 /** Every permission a command may need or a role may hold. */
 export const PERMISSIONS = [
   /** Open, close, Open all, Close all, New guests. */
@@ -158,24 +162,6 @@ const RESERVATION_PERMISSIONS: readonly Permission[] = [
 export const SONG_PERMISSIONS: readonly Permission[] = ['songs.queue', 'settings.songs']
 
 /**
- * What staff hold: tables, pauses, alerts, sold out, the night's first sections (design §5) and
- * tonight's reservations — the arrivals, walk-ins and waiting list of whoever is on the floor.
- *
- * `sold_out` is staff’s because of D147: whoever reviews orders may mark an item sold out, and
- * at 01:00 that is the bartender holding the empty bottle, not a manager. It reaches a venue
- * that has never edited its Staff role; on an edited one the owner finds it unticked (#366).
- */
-const STAFF_PERMISSIONS: readonly Permission[] = [
-  'tables.open_close',
-  'tables.resume',
-  'ordering.pause',
-  'alerts.answer',
-  'sold_out',
-  'night.view',
-  'reservations.tonight',
-]
-
-/**
  * What a manager holds: everything staff hold, plus lifting a pause, the Log, the whole
  * night, money follow-ups and all eight reservation permissions — the booking book, the pay rule,
  * blocks, past nights, ending the night, and the two reservation settings. Those last two are the
@@ -207,48 +193,6 @@ export const DEFAULT_ROLE_PERMISSIONS: Readonly<Record<DefaultRoleKind, readonly
   staff: STAFF_PERMISSIONS,
   manager: MANAGER_PERMISSIONS,
   owner: PERMISSIONS,
-}
-
-/**
- * True when what a person holds at a venue is the Staff default role's rights or fewer, and not
- * none: the account a bar tablet signs in with (RR-O35, Martin 11-06: "a staff-only account"). An
- * owner or admin of the organisation holds every permission and a manager more than staff (the
- * money alerts and the tips, RR-92), so none of them is one; nor is an account with no role here.
- *
- * The ceiling is what Restro ships as staff, not what the venue's Staff role holds today (#366):
- * a venue that edits Staff to hold less still sets up its tablet, and one that edits it to hold
- * more cannot widen this door by doing so. Only tightens (D67).
- */
-export function holdsStaffRightsOnly(held: Iterable<string>): boolean {
-  const staff = new Set<string>(STAFF_PERMISSIONS)
-  let any = false
-  for (const permission of held) {
-    if (!staff.has(permission)) return false
-    any = true
-  }
-  return any
-}
-
-/**
- * What a DJ's own sign-in may hold (D171, #526): the song queue, and the ordering pause the door
- * to new requests reuses. A venue gives these to the role its DJ signs in with.
- */
-const DJ_PERMISSIONS: readonly Permission[] = ['songs.queue', 'ordering.pause']
-
-/**
- * True when what a person holds at a venue is the song queue and nothing beyond the DJ's own
- * rights (`DJ_PERMISSIONS`): "a DJ account sees the queue and never a bill" (#526). Such a sign-in
- * opens the DJ's screen and no other. A role with any other right, a manager's among them, is not
- * one, so the ceiling only ever tightens (D67).
- */
-export function holdsSongRightsOnly(held: Iterable<string>): boolean {
-  const allowed = new Set<string>(DJ_PERMISSIONS)
-  let queue = false
-  for (const permission of held) {
-    if (!allowed.has(permission)) return false
-    if (permission === 'songs.queue') queue = true
-  }
-  return queue
 }
 
 /**

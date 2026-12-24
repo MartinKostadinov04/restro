@@ -445,6 +445,31 @@ module.exports = {
         ],
       },
     },
+    // Roles and who holds them, written past applyService and applyOrganization (rule 1, D212).
+    {
+      name: 'role-rows-only-from-tests-and-seeds',
+      severity: 'error',
+      comment:
+        'Only tests, their helpers, the end-to-end harnesses and the seed scripts may import @restro/core/service/role-rows-testing (packages/core/src/testing/role-rows.ts): it writes roles as the database owner. The app writes them through applyService and applyOrganization.',
+      from: {
+        pathNot: [
+          '\\.test\\.[jt]sx?$',
+          '(^|/)tests/',
+          '^apps/web/src/server/test-database\\.ts$',
+          '^apps/web/src/server/access-record/',
+          '^apps/web/scripts/',
+          '^apps/web/e2e/',
+          '^apps/worker/src/e2e/',
+          '^packages/core/src/testing/',
+        ],
+      },
+      to: {
+        path: [
+          '^packages/core/src/testing/role-rows\\.ts$',
+          '^@restro/core/service/role-rows-testing(/|$)',
+        ],
+      },
+    },
     {
       name: 'access-made-only-in-its-folder',
       severity: 'error',

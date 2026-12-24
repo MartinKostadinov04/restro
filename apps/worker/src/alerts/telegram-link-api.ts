@@ -15,7 +15,7 @@ import {
   type ServiceContext,
   telegramLinkText,
 } from '@restro/core/service'
-import { type DbPool, staffAssignments, venues, withTenant } from '@restro/db'
+import { type DbPool, roleAssignments, venues, withTenant } from '@restro/db'
 import { and, eq, isNull } from 'drizzle-orm'
 import { z } from 'zod'
 
@@ -112,13 +112,13 @@ export function createTelegramApi(
         if (request.staffMemberId === undefined) return { status: 'refused', code: 'invalid' }
         const [assigned] = await withTenant(deps.pool, request.tenantId, (tx) =>
           tx
-            .select({ id: staffAssignments.staffMemberId })
-            .from(staffAssignments)
+            .select({ id: roleAssignments.staffMemberId })
+            .from(roleAssignments)
             .where(
               and(
-                eq(staffAssignments.staffMemberId, request.staffMemberId as string),
-                eq(staffAssignments.venueId, request.venueId),
-                isNull(staffAssignments.endedAt),
+                eq(roleAssignments.staffMemberId, request.staffMemberId as string),
+                eq(roleAssignments.venueId, request.venueId),
+                isNull(roleAssignments.endedAt),
               ),
             ),
         )

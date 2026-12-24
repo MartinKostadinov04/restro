@@ -18,9 +18,8 @@
 import { authMember, operators, sharedDevices, staffMembers } from '@restro/db'
 import { and, eq, exists, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 
-import type { HeldRole } from '../access/closed'
 import { oldPermissionsOfRoles, oldPermissionsOfTablet } from './access/convert'
-import { type ActorFacts, factsOf, LEFT_ROLE, type ReadOnly } from './access/facts'
+import { type ActorFacts, factsOf, type HeldRole, LEFT_ROLE, type ReadOnly } from './access/facts'
 import type { ServiceActor } from './context'
 import { isSettingsPermission, OPERATOR_PERMISSIONS, type Permission } from './permissions'
 

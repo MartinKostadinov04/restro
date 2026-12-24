@@ -27,6 +27,8 @@ import { eq, type SQL, sql } from 'drizzle-orm'
 import type { HeldRole } from '../../access/closed'
 import type { ServiceActor } from '../context'
 
+export type { HeldRole } from '../../access/closed'
+
 /** The read side of a transaction: the check never writes. */
 export type ReadOnly = Pick<WriteTx, 'select'>
 

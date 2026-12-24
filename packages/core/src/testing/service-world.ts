@@ -7,7 +7,6 @@
 import { createPool, type DbPool } from '@restro/db'
 import type pg from 'pg'
 
-import { shippedRole } from '../access'
 import { upsertBarsyVenues } from '../apply/barsy-venues'
 import { setModules, setOpenedModules } from '../apply/modules'
 import { provisionTenant, provisionVenue } from '../apply/provision'
@@ -15,11 +14,10 @@ import { createIntegration } from '../apply/sources'
 import { createArea, createTable } from '../apply/tables'
 import { appDatabaseUrl, cleanUp, openOwnerPool, testSlug } from '../apply/test-database'
 import { newId } from '../ids'
-import { newPermissionsOfRole } from '../service/access'
-import { isPermission } from '../service/permissions'
 import { storedServiceCapabilities } from '../service-capabilities-config'
 import { serviceDate } from '../service-day'
 import { DEFAULT_GUEST_FEATURES } from '../theme/presentation'
+import { roleRows } from './role-rows'
 
 /** The provenance of seeded rows. */
 const SEED = ['restro', 'system', 'test-seed'] as const
@@ -108,47 +106,7 @@ export async function openServiceWorld(name: string): Promise<ServiceWorld> {
   const today = (): string => serviceDate(new Date(), venue.timezone, venue.serviceDayEndsAt)
   let instanceId: string | null = null
 
-  /** The account's person in the organisation, made if it has none. */
-  async function personOf(userId: string | undefined, name = 'Waiter'): Promise<string> {
-    if (userId !== undefined) {
-      const { rows } = await owner.query<{ id: string }>(
-        `select id from restro.staff_members
-          where tenant_id = $1 and user_id = $2 and archived_at is null`,
-        [tenantId, userId],
-      )
-      if (rows[0] !== undefined) return rows[0].id
-    }
-    const id = newId('sm')
-    await owner.query(
-      `insert into restro.staff_members (id, tenant_id, display_name, user_id, source, actor, job_id)
-       values ($1, $2, $3, $4, $5, $6, $7)`,
-      [id, tenantId, name, userId ?? null, ...SEED],
-    )
-    return id
-  }
-
-  /** Makes the organisation's own Owner, Admin or Shared tablet role if it has none. */
-  async function haveRole(kind: 'owner' | 'admin' | 'shared_tablet'): Promise<void> {
-    const { name, permissions } = shippedRole(kind)
-    await owner.query(
-      `insert into restro.roles
-         (id, tenant_id, name, permissions, kind, catalogue_seen, source, actor, job_id)
-       values ($1, $2, $3, $4, $5, 1, $6, $7, $8) on conflict do nothing`,
-      [newId('rl'), tenantId, name, [...permissions], kind, ...SEED],
-    )
-  }
-
-  /** Gives the person the organisation's own Owner or Admin role. */
-  async function holdForEveryVenue(staffMemberId: string, kind: 'owner' | 'admin'): Promise<void> {
-    await haveRole(kind)
-    await owner.query(
-      `insert into restro.role_assignments
-         (id, tenant_id, staff_member_id, role_id, role_holder, source, actor, job_id)
-       select $1, r.tenant_id, $3, r.id, r.holder, $5, $6, $7 from restro.roles r
-        where r.tenant_id = $2 and r.kind = $4 and r.archived_at is null`,
-      [newId('ra'), tenantId, staffMemberId, kind, ...SEED],
-    )
-  }
+  const rows = roleRows(owner, tenantId)
 
   return {
     app,
@@ -171,34 +129,24 @@ export async function openServiceWorld(name: string): Promise<ServiceWorld> {
           [`mb-${userId}`, tenantId, userId, role === 'left' ? 'left' : 'member'],
         )
         if (role === 'owner' || role === 'admin') {
-          await holdForEveryVenue(await personOf(userId, 'Test person'), role)
+          await rows.holdEverywhere(userId, role)
         }
       }
       return userId
     },
 
     async addStaff(permissions, userId) {
-      const staffMemberId = await personOf(userId)
-      const roleId = newId('rl')
-      const held = newPermissionsOfRole(permissions.filter(isPermission))
-      await owner.query(
-        `insert into restro.roles
-           (id, tenant_id, venue_id, name, permissions, catalogue_seen, source, actor, job_id)
-         values ($1, $2, $3, $4, $5, 1, $6, $7, $8)`,
-        [roleId, tenantId, venue.id, `Role ${roleId.slice(3, 9)}`, held, ...SEED],
-      )
-      await owner.query(
-        `insert into restro.role_assignments
-           (id, tenant_id, staff_member_id, venue_id, role_id, role_holder, source, actor, job_id)
-         values ($1, $2, $3, $4, $5, 'any', $6, $7, $8)`,
-        [newId('ra'), tenantId, staffMemberId, venue.id, roleId, ...SEED],
-      )
+      const staffMemberId = await rows.personOf(userId ?? null, 'Waiter')
+      const id = newId('rl')
+      const name = `Role ${id.slice(3, 9)}`
+      await rows.venueRole({ id, venueId: venue.id, name, permissions })
+      await rows.holdAtVenue(staffMemberId, venue.id, id)
       return staffMemberId
     },
 
     async addSharedDevice(sessionId) {
       const id = newId('dv')
-      await haveRole('shared_tablet')
+      await rows.organizationRole('shared_tablet')
       await owner.query(
         `insert into restro.shared_devices
            (id, tenant_id, venue_id, name, session_id, role_id, role_holder, source, actor, job_id)
