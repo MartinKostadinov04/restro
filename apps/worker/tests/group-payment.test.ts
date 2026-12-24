@@ -44,6 +44,7 @@ import {
   guestShare,
   guestState,
   REFUND_CARD_TRIES,
+  readNightPayments,
   readTonight,
   type ServiceCommand,
   type ServiceContext,
@@ -81,6 +82,7 @@ import { ReadingBudgets, readTableOf, TABLE_READ_MIN_GAP_MS } from '../src/jobs/
 import type { JobQueue } from '../src/jobs/types'
 import { createLogger } from '../src/logger'
 import type { serviceConnectorFor } from '../src/service-connectors'
+import { captureStops, duringTheFirstRead } from './capture-stopped'
 import {
   allowSlowSetup,
   createTestDatabase,
@@ -1827,6 +1829,363 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
     await nothingCharged(id, 'expired', before)
   })
 
+  describe('a group payment Restro will never charge on: its capture stopped (#1290)', () => {
+    const { asWorker, stop, attempt, records, atTheSameMoment } = captureStops({
+      pool: () => pool,
+      venue: () => ({ tenantId, venueId: demo.venueId }),
+      ownerUrl: () => db.ownerUrl,
+    })
+    afterEach(() => engine.clearFaults())
+    const accepted = { status: 'accepted', details: { changed: true } }
+    const captures = async (id: string) =>
+      (await steps(id)).filter((step) => step.startsWith('capture:'))
+    const alertKinds = async (id: string) =>
+      (
+        await query<{ kind: string }>(
+          `select kind from restro.alerts where subject_id = $1 order by kind`,
+          [id],
+        )
+      ).map((alert) => alert.kind)
+    /** One run of the worker, with `then` right after it first records `step`. */
+    async function runUntil(id: string, step: string, then: () => Promise<unknown>) {
+      let done = false
+      const acting = {
+        ...env(),
+        onStep: async (recorded: { readonly step: string; readonly outcome: string }) => {
+          if (done || `${recorded.step}:${recorded.outcome}` !== step) return
+          done = true
+          await then()
+        },
+      }
+      await preparePayment(acting, target(id), deps()).catch((error) => {
+        if (!(error instanceof PaymentStepRetry)) throw error
+      })
+      expect(done).toBe(true)
+    }
+    /**
+     * Some cards were charged when it was stopped: those stay charged, the others are let go,
+     * nothing closes on the till, and a manager closes it there.
+     */
+    async function chargedInPart(
+      id: string,
+      charged: string,
+      cards: readonly (readonly [string, string | null])[],
+      tipMinor = 0,
+    ) {
+      expect(await stored(id)).toMatchObject({
+        state: 'unconfirmed',
+        reason: 'close_refused',
+        captured_minor: charged,
+      })
+      expect((await holdsOf(id)).map((hold) => [hold.state, hold.captured_minor])).toEqual(cards)
+      expect(atProvider(id).map((made) => made.status)).toEqual(cards.map(([state]) => state))
+      expect(calls('closeBill')).toBe(0)
+      await refunds()
+      expect(await refundRows(id)).toEqual([])
+      expect(await alertKinds(id)).toContain('payment_unconfirmed')
+      // Everywhere it says what was paid by card, never what the whole table owed.
+      const amountMinor = Number(charged)
+      const seen = await asked(id, staff().actor)
+      expect(seen.tonight).toMatchObject({ question: 'paid', amountMinor, tipMinor })
+      expect(seen.night.payment).toMatchObject({
+        amountMinor,
+        tipMinor,
+        capturedMinor: amountMinor,
+      })
+      expect(
+        await query('select amount_minor, tip_minor from restro.payments where id = $1', [id]),
+      ).toEqual([{ amount_minor: charged, tip_minor: String(tipMinor) }])
+    }
+    /** What a reader is told of the payment's question: on Tonight, and at the end of the night. */
+    async function asked(id: string, actor: ServiceContext['actor']) {
+      const input = { tenantId, venueId: demo.venueId, actor }
+      const tonight = await readTonight(pool, input)
+      if (!tonight.ok) throw new Error(tonight.code)
+      const alert = tonight.tonight.alerts.find(
+        (one) => one.kind === 'payment_unconfirmed' && one.details.paymentId === id,
+      )
+      const payments = await readNightPayments(pool, input)
+      if (!payments.ok) throw new Error(payments.code)
+      const night = payments.payments.fix.find((one) => one.payment.id === id)
+      if (alert === undefined || night === undefined) throw new Error('the question is not asked')
+      return { tonight: alert.details, night }
+    }
+
+    it('its cards held, none charged: every hold let go, and no card asked for', async () => {
+      const before = rowsOn(POS_TABLE)
+      const id = await shared()
+      await holding(id, 6_000)
+      await holding(id, 'rest')
+      expect(await stop(id)).toMatchObject(accepted)
+      await drive(id)
+      expect(await captures(id)).toEqual([])
+      await nothingCharged(id, 'paying_paused', before)
+    })
+
+    it('its items on the payment table, none charged: they go back, then every hold is let go', async () => {
+      const before = rowsOn(POS_TABLE)
+      const id = await shared()
+      await holding(id, 6_000)
+      await holding(id, 'rest')
+      await runUntil(id, 'isolateLines:done', () => stop(id))
+      expect(await records(id)).toBe(1)
+      await drive(id)
+      expect(await captures(id)).toEqual([])
+      await nothingCharged(id, 'paying_paused', before)
+      expect(await alertKinds(id)).toEqual(['payment_check_failed'])
+    })
+
+    it('still gathering: the card held is let go, and no other guest is asked for one', async () => {
+      const before = rowsOn(POS_TABLE)
+      const id = await shared()
+      await holding(id, 6_000)
+      expect(await stop(id)).toMatchObject(accepted)
+      await drive(id, 8)
+      await nothingCharged(id, 'paying_paused', before)
+      const late = await askHold(id, 'rest')
+      expect(late.ok && late.result.status === 'accepted').toBe(false)
+    })
+
+    it('between the last check and the first capture: the attempt is refused in that very run', async () => {
+      const before = rowsOn(POS_TABLE)
+      const id = await shared()
+      await holding(id, 6_000)
+      await holding(id, 'rest')
+      let stops = 0
+      const { provider: watched, captured } = watchedProvider(
+        duringTheFirstRead(provider, async () => {
+          expect(await steps(id)).toContain('isolateLines:done')
+          expect(await stop(id)).toMatchObject(accepted)
+          stops += 1
+        }),
+        {},
+      )
+      // A refused attempt is told apart from a step that was not recorded: this run never fails.
+      for (let run = 0; run < 6 && stops === 0; run += 1)
+        await preparePayment(env(), target(id), deps(watched))
+      expect(stops).toBe(1)
+      await drive(id, 8, undefined, watched)
+      expect(captured).toEqual([])
+      expect(await captures(id)).toEqual([])
+      await nothingCharged(id, 'paying_paused', before)
+    })
+
+    it('between two cards’ captures: the second is never sent, and the first stays charged', async () => {
+      const id = await shared()
+      const first = await holding(id, 6_000)
+      await holding(id, 'rest')
+      const { provider: watched, captured } = watchedProvider(provider, {})
+      await runUntil(id, 'capture:done', async () => {
+        // The answer alone is not the charge yet: the card is recorded charged first, as the run does.
+        expect(await stop(id)).toMatchObject({ status: 'refused', code: 'capture_unanswered' })
+        const charged = { outcome: 'captured', capturedMinor: 6_000, code: null }
+        await asWorker({
+          type: 'share.hold_captured',
+          paymentId: id,
+          holdId: first.holdId,
+          ...charged,
+        })
+        expect(await stop(id)).toMatchObject(accepted)
+      })
+      await drive(id, 8, undefined, watched)
+      expect(captured).toEqual([])
+      expect(await captures(id)).toEqual(['capture:attempting', 'capture:done'])
+      await chargedInPart(id, '6000', [
+        ['captured', '6000'],
+        ['released', null],
+      ])
+      expect(first.holdId).toBe((await holdsOf(id))[0]?.id)
+
+      // Closed on the till by a manager, it is a payment like any other.
+      expect(await answer(id, 'close_on_till')).toMatchObject({ status: 'accepted' })
+      expect(await stored(id)).toMatchObject({ state: 'captured', captured_minor: '6000' })
+    })
+
+    it('a charged card with a tip: its own amount and tip, and the tip kept from who never sees tips', async () => {
+      const id = await shared()
+      const first = await holding(id, 6_000)
+      // €5 of the first card is its tip, so the rest is €45.
+      await query('update restro.payment_holds set tip_minor = 500 where id = $1', [first.holdId])
+      await holding(id, 'rest')
+      expect(
+        await query('select amount_minor, tip_minor from restro.payments where id = $1', [id]),
+      ).toEqual([{ amount_minor: '10500', tip_minor: '500' }])
+      await runUntil(id, 'capture:done', async () => {
+        await asWorker({
+          type: 'share.hold_captured',
+          paymentId: id,
+          holdId: first.holdId,
+          outcome: 'captured',
+          capturedMinor: 6_000,
+          code: null,
+        })
+        expect(await stop(id)).toMatchObject(accepted)
+      })
+      await drive(id, 8)
+      const cards = [
+        ['captured', '6000'],
+        ['released', null],
+      ] as const
+      await chargedInPart(id, '6000', cards, 500)
+
+      // Who follows money up without reading the whole night: the amount without the tip, and what
+      // the card was charged for the confirmation.
+      const { tonight, night } = await asked(id, await followsMoneyUp())
+      expect(tonight).toMatchObject({ amountMinor: 5_500, chargeMinor: 6_000 })
+      expect(tonight).not.toHaveProperty('tipMinor')
+      expect(night).toMatchObject({ chargeMinor: 6_000, payment: { amountMinor: 5_500 } })
+    })
+    /** A person whose role follows money up but does not read the whole night. */
+    async function followsMoneyUp(): Promise<ServiceContext['actor']> {
+      const userId = `follow-up-${randomUUID()}`
+      const staffMemberId = newId('sm')
+      const roleId = newId('rl')
+      const seed = ['restro', 'system', 'test-seed']
+      const held = ['night.view', 'alerts.answer', 'money.follow_up']
+      await query('insert into restro.auth_user (id, name, email) values ($1, $2, $3)', [
+        userId,
+        'Test person',
+        `${userId}@example.test`,
+      ])
+      await query(
+        'insert into restro.auth_member (id, organization_id, user_id, role) values ($1, $2, $3, $4)',
+        [`mb-${userId}`, tenantId, userId, 'member'],
+      )
+      await query(
+        `insert into restro.staff_members (id, tenant_id, display_name, user_id, source, actor, job_id)
+         values ($1, $2, 'Test person', $3, $4, $5, $6)`,
+        [staffMemberId, tenantId, userId, ...seed],
+      )
+      await query(
+        `insert into restro.venue_roles (id, tenant_id, venue_id, name, permissions, source, actor, job_id)
+         values ($1, $2, $3, $4, $5::jsonb, $6, $7, $8)`,
+        [roleId, tenantId, demo.venueId, `Role ${roleId.slice(3)}`, JSON.stringify(held), ...seed],
+      )
+      await query(
+        `insert into restro.staff_assignments (tenant_id, staff_member_id, venue_id, role_id, source, actor, job_id)
+         values ($1, $2, $3, $4, $5, $6, $7)`,
+        [tenantId, staffMemberId, demo.venueId, roleId, ...seed],
+      )
+      return { kind: 'user', userId, sessionId: `sess-${randomUUID()}` }
+    }
+
+    it('one card refused for good and one charged: no guest is asked for the missing part', async () => {
+      const id = await shared()
+      await holding(id, 6_000)
+      await holding(id, 'rest')
+      expect(await refusedForGood(id)).toMatchObject({ state: 'checked', reason: 'share_short' })
+      const already = await captures(id)
+      expect(await stop(id)).toMatchObject(accepted)
+      await drive(id, 8)
+      expect(await captures(id)).toEqual(already)
+      await chargedInPart(id, '4000', [
+        ['released', null],
+        ['captured', '4000'],
+      ])
+      const late = await askHold(id, 'rest')
+      expect(late.ok && late.result.status === 'accepted').toBe(false)
+    })
+
+    it('is refused while one card’s capture has no answer, though another card was charged', async () => {
+      const id = await shared()
+      await holding(id, 6_000)
+      await holding(id, 'rest')
+      engine.fault('capture', { kind: 'land_then_timeout' })
+      const { provider: watched } = watchedProvider(provider, { before: () => engine.failReads() })
+      await drive(id, 1, undefined, watched)
+      expect((await holdsOf(id)).map((hold) => hold.state)).toEqual(['held', 'captured'])
+      expect(await stop(id)).toMatchObject({ status: 'refused', code: 'capture_unanswered' })
+      expect(await records(id)).toBe(0)
+      engine.clearFaults()
+      expect(await drive(id)).toMatchObject({ state: 'captured', captured_minor: '10000' })
+    })
+
+    it('is refused once every card is charged', async () => {
+      const id = await shared()
+      await holding(id, 6_000)
+      await holding(id, 'rest')
+      await runUntil(id, 'payAndClose:attempting', async () => {
+        expect(await stop(id)).toMatchObject({ status: 'refused', code: 'payment_captured' })
+      })
+      expect(await records(id)).toBe(0)
+      expect(await drive(id)).toMatchObject({ state: 'captured', captured_minor: '10000' })
+    })
+
+    it.each(['the attempt first', 'the record first'])(
+      'one card’s attempt and the record at the same moment, %s: one of them stands',
+      async (order) => {
+        const id = await shared()
+        const card = await holding(id, 6_000)
+        await holding(id, 'rest')
+        const attemptFirst = order === 'the attempt first'
+        const capture = (paymentId: string) => attempt(paymentId, card.holdId)
+        const answers = await atTheSameMoment(
+          id,
+          attemptFirst ? capture : stop,
+          attemptFirst ? stop : capture,
+        )
+        expect(answers.map((one) => one.status)).toEqual(['accepted', 'refused'])
+        expect(answers[1]).toMatchObject({
+          code: attemptFirst ? 'capture_unanswered' : 'capture_stopped',
+        })
+        expect(await records(id)).toBe(attemptFirst ? 0 : 1)
+        expect(await captures(id)).toEqual(attemptFirst ? ['capture:attempting'] : [])
+      },
+    )
+
+    it('is refused once the bill is closed on the till', async () => {
+      const id = await closedShareBeforeD202()
+      expect(await stop(id)).toMatchObject({ status: 'refused', code: 'close_attempted' })
+      expect(await records(id)).toBe(0)
+    })
+
+    const pausedAt = (paused: boolean) =>
+      query(
+        `update restro.payment_accounts set paying_paused_at = case when $2 then now() end
+          where venue_id = $1`,
+        [demo.venueId, paused],
+      )
+
+    it('a group payment with the bill closed already: waits while paying is stopped, then every card once', async () => {
+      const id = await closedShareBeforeD202()
+      expect(await answer(id, 'receipt_printed')).toMatchObject({ status: 'accepted' })
+      await pausedAt(true)
+      await drive(id, 3)
+      expect(await captures(id)).toEqual([])
+      expect(await stored(id)).toMatchObject({ state: 'unconfirmed', reason: 'receipt_printed' })
+      await pausedAt(false)
+      expect(await drive(id)).toMatchObject({ state: 'captured', captured_minor: '10000' })
+      expect((await captures(id)).filter((step) => step === 'capture:done')).toHaveLength(2)
+    })
+
+    it.each([
+      ['first', 0],
+      ['second', 1],
+    ])(
+      'the bill closed already: one card waits, and the %s card, refused, is still tried again',
+      async (_, refused) => {
+        const id = await closedShareBeforeD202()
+        expect(await answer(id, 'receipt_printed')).toMatchObject({ status: 'accepted' })
+        // This card is at another account, which the venue's pause says nothing about.
+        const other = (await holdsOf(id))[refused]?.id
+        await query('update restro.payment_holds set provider_account_ref = $2 where id = $1', [
+          other,
+          `${accountRef}_other`,
+        ])
+        await pausedAt(true)
+        try {
+          await expect(preparePayment(env(), target(id), deps())).rejects.toBeInstanceOf(
+            PaymentStepRetry,
+          )
+          expect(await captures(id)).toEqual(['capture:attempting', 'capture:refused'])
+          expect(await stored(id)).toMatchObject({ state: 'unconfirmed' })
+        } finally {
+          await pausedAt(false)
+        }
+      },
+    )
+  })
+
   // A declined card's payment is still open for another card at the provider, as one no card was
   // tried on is: only the provider's own `released` proves its cancel landed (#1215).
   describe('the venue removed Restro at the provider (D213, #1290)', () => {
@@ -1884,6 +2243,53 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
           [id],
         )
       ).map((row) => row.kind)
+    /** The bill closed before its captures (in flight at D202), and a person said it was. */
+    async function closedOnTheTill() {
+      const id = await closedShareBeforeD202()
+      expect(await answer(id, 'receipt_printed')).toMatchObject({ status: 'accepted' })
+      return id
+    }
+    const failedCards = async (id: string) =>
+      (
+        await query<{ details: Record<string, unknown> }>(
+          `select a.details from restro.alerts a join restro.payment_holds h on h.id = a.subject_id
+            where a.kind = 'payment_capture_failed' and h.payment_id = $1`,
+          [id],
+        )
+      ).map((alert) => alert.details)
+
+    it('the bill closed already, one card charged and one not: the refusals end it, and an owner is told', async () => {
+      const id = await closedOnTheTill()
+      const [first] = await holdsOf(id)
+      engine.fault('capture', { kind: 'refuse' })
+      await drive(id, 1)
+      expect(await cardStates(id)).toEqual(['held', 'captured'])
+      await removed()
+      expect(await drive(id)).toMatchObject({
+        state: 'capture_failed',
+        captured_minor: '4000',
+        settled: true,
+      })
+      expect(await cardStates(id)).toEqual(['capture_failed', 'captured'])
+      expect(await failedCards(id)).toEqual([
+        expect.objectContaining({ amountMinor: 6_000, holdId: first?.id }),
+      ])
+      expect(calls('closeBill')).toBe(0)
+    })
+
+    it('the bill closed already and a card’s attempt nobody knows the outcome of: asked again, and never ended', async () => {
+      const id = await closedOnTheTill()
+      engine.failReads()
+      engine.fault('capture', { kind: 'timeout_before' })
+      await drive(id, 1)
+      expect(await steps(id)).toContain('capture:unknown')
+      await removed()
+      expect(await drive(id, 6)).toMatchObject({ state: 'unconfirmed', reason: 'receipt_printed' })
+      expect(await steps(id)).toContain('capture:refused')
+      expect(await cardStates(id)).toEqual(['held', 'captured'])
+      expect(await failedCards(id)).toEqual([])
+    })
+
     /** Two cards held; the first one's capture went out with no answer, the worker died there. */
     async function oneUnanswered() {
       const id = await shared()

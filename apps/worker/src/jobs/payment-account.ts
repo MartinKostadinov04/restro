@@ -10,6 +10,9 @@
 //   it has of the payment counts; that it has nothing proves nothing, because the hold may have been
 //   asked at another account.
 //
+// It says too whether paying is stopped at the venue, and so whether money that is still to be taken
+// waits (#1290, D214 number 11).
+//
 // The venue's breaker (`./payment-breaker.ts`) judges the venue's own account, so a call to any
 // other account goes to the provider without it.
 
@@ -45,6 +48,47 @@ export type AccountToAsk =
   | { readonly kind: 'never_asked' }
   /** A hold may stand, and there is no account to ask about it. */
   | { readonly kind: 'none' }
+
+/** What a payment's `attempting` row came to: a capture Restro will never make is not recorded. */
+export type StepRecorded = 'recorded' | 'stopped'
+
+/** What the venue's row says of taking payments now. */
+interface PayingNow {
+  readonly state: string
+  readonly payingPausedAt: Date | null
+}
+
+/** Paying is stopped at the venue: Restro lost the account, or the breaker paused it (#112). */
+export const payingStopped = (account: PayingNow) =>
+  account.state === 'lost_access' || account.payingPausedAt !== null
+
+/** What the payment jobs lend to tell whether a capture waits, bound to the job's payment. */
+export interface CaptureWaitKit {
+  account(): Promise<
+    (PayingNow & { readonly providerKind: string; readonly accountRef: string | null }) | null
+  >
+  accountGone(payment: PaymentKept): Promise<boolean>
+}
+
+/** The account a payment keeps, or one card of a group payment. */
+type PaymentKept = Pick<PaymentAtProvider, 'providerKind' | 'providerAccountRef'>
+
+/**
+ * True while paying is stopped at the account that would be asked for the money, and it can work
+ * again. Money that has to be taken in the end (a bill already closed on the POS, a booking's
+ * prepayment) then waits, with no attempt recorded and no call; the recovery's tick looks again.
+ * - Never at an account Restro was removed from: that one never comes back (connecting again makes a
+ *   new one), so waiting would only hide the money. A removal pauses the venue too, so it is asked
+ *   first.
+ * - A payment at an account the venue used earlier is not the venue's pause's concern.
+ */
+export async function captureWaits(kit: CaptureWaitKit, payment: PaymentKept): Promise<boolean> {
+  if (await kit.accountGone(payment)) return false
+  const now = await kit.account()
+  if (now === null || now.providerKind !== payment.providerKind) return false
+  const kept = payment.providerAccountRef
+  return (kept === null || kept === now.accountRef) && payingStopped(now)
+}
 
 /** The account to ask about this payment's hold: to find, read, take or release it. */
 export async function accountToAsk(
