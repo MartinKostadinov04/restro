@@ -283,9 +283,9 @@ async function transfer(options: CopyOptions, incoming: string, snapshot: string
   // The side that failed ends the other one's stream too; the exit codes say which it was.
   const moved = pipeline(dump.output, restore.input).catch(() => undefined)
   const [dumped, restored] = await Promise.all([dump.finished, restore.finished, moved])
-  // One that stops breaks the other. A dump that could not write was cut off by the restore; with
-  // any other words of its own, the dump is the one that failed.
-  if (dumped !== null && (restored === null || !/could not write/i.test(dumped))) {
+  // One that stops breaks the other. A dump that could not write was cut off by the restore: it says
+  // so, or on Linux is ended by SIGPIPE without a word. In any other case the dump is what failed.
+  if (dumped !== null && (restored === null || !/could not write|SIGPIPE/i.test(dumped))) {
     throw new CopyRefused(
       `pg_dump could not read the old database${sentence(reasonOf(dumped))} Nothing was copied.`,
     )
@@ -304,7 +304,7 @@ function sentence(reason: string | null): string {
 interface Running {
   output: Readable
   input: NodeJS.WritableStream
-  /** Null when it ended well, else what it wrote about its failure. Never printed. */
+  /** Null when it ended well, else what it wrote and the signal that ended it. Never printed. */
   finished: Promise<string | null>
 }
 
@@ -332,7 +332,9 @@ function run(program: readonly string[], databaseUrl: string, args: readonly str
       child.stdin.destroy()
       resolve('program not found')
     })
-    child.once('close', (code) => resolve(code === 0 ? null : words || 'no words'))
+    child.once('close', (code, signal) =>
+      resolve(code === 0 ? null : `${words}\n${signal ?? `exit ${code}`}`),
+    )
   })
   return { output: child.stdout, input: child.stdin, finished }
 }

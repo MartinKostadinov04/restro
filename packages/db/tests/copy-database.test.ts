@@ -243,6 +243,21 @@ describe.skipIf(!hasDatabase)('the one-time copy of the old database', () => {
     60_000,
   )
 
+  // On Linux a dump whose reader is gone may end without a word; Windows has no such signal.
+  it.skipIf(process.platform === 'win32')(
+    'names the restore when the dump was ended by the closed pipe',
+    async () => {
+      await create(newName)
+      const words = await refusal({
+        pgDump: ['/bin/sh', '-c', 'kill -PIPE $$', '--'],
+        pgRestore: [process.execPath, '-e', 'process.exit(1)', '--'],
+      })
+      expect(words).toMatch(/pg_restore/)
+      expect(await databases()).toEqual([''])
+    },
+    60_000,
+  )
+
   it('starts over after a copy that was cut off, and never takes it for a finished one', async () => {
     await create(newName)
     // What a killed copy leaves: the second database, filled but not compared.
