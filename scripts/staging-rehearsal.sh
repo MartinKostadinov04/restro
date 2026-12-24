@@ -422,7 +422,7 @@ step 'A copy that is cut off halfway'
 set_setting DATABASE_COPY_FROM "$(old_url restro_backup "$OLD_BACKUP")"
 # pg_dump needs this catalogue table and nothing before it does, so the copy waits there.
 docker exec --detach old-db psql -U supabase_admin -d postgres \
-  -c 'begin; lock table pg_catalog.pg_publication in access exclusive mode; select pg_sleep(900)'
+  -c 'begin; lock table pg_catalog.pg_ts_template in access exclusive mode; select pg_sleep(900)'
 deploy > "$WORK/cut.txt" 2>&1 &
 CUT=$!
 for attempt in $(seq 1 120); do
@@ -433,7 +433,7 @@ for attempt in $(seq 1 120); do
   sleep 1
 done
 sleep 3
-docker kill "$STEP" > /dev/null
+docker kill "$STEP" > /dev/null || { cat "$WORK/cut.txt"; fail 'the copy did not wait halfway'; }
 if wait "$CUT"; then fail 'a deploy whose copy was cut off went on'; fi
 stay_down
 same 'a half copy lies beside the real one' 'postgres restro restro_incoming' "$(databases)"
