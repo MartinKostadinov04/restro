@@ -1,5 +1,5 @@
-# Restro's STAGING deployment: the web app, the worker and the simulated POS, built from the root
-# Dockerfile (one target each). Staging only; the root docker-compose.yml is the optional local
+# Restro's STAGING deployment: the web app, the worker, the simulated POS, the database and the
+# database's step in every deploy, built from the root Dockerfile (one target each). Staging only; the root docker-compose.yml is the optional local
 # Postgres and has nothing to do with this file.
 #
 # - The database is our own Postgres, the `database` service (D216). Only `web`, `worker` and
@@ -277,6 +277,13 @@ services:
       # Sorting by code point, as everywhere else in Restro (docker-compose.yml), and Unicode upper
       # and lower case, so that a search for a Cyrillic name finds it whatever its capitals.
       POSTGRES_INITDB_ARGS: --encoding=UTF8 --locale=C --locale-provider=builtin --builtin-locale=C.UTF-8
+      DATABASE_APP_PASSWORD: not-for-this-service
+      DATABASE_PURGE_PASSWORD: not-for-this-service
+      DATABASE_BACKUP_PASSWORD: not-for-this-service
+      DATABASE_URL: not-for-this-service
+      DATABASE_URL_OWNER: not-for-this-service
+      DATABASE_URL_PURGE: not-for-this-service
+      DATABASE_URL_BACKUP: not-for-this-service
       DATABASE_COPY_FROM: not-for-this-service
     command:
       - postgres
@@ -332,6 +339,9 @@ services:
       # `1` allows an empty database to be filled with tables and no data. Otherwise it is refused.
       DATABASE_START_EMPTY: ${DATABASE_START_EMPTY:-}
       DATABASE_SUPERUSER_PASSWORD: not-for-this-service
+      DATABASE_URL: not-for-this-service
+      DATABASE_URL_PURGE: not-for-this-service
+      DATABASE_URL_BACKUP: not-for-this-service
     networks:
       - default
       - database

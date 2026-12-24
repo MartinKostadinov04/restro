@@ -41,7 +41,10 @@ export const COPIED_SCHEMAS = ['restro', 'drizzle'] as const
  */
 const QUEUE_SCHEMA = 'pgboss'
 
-/** The tables that carry who may do what, and how they sign in: a copy without one is refused. */
+/**
+ * Who may do what, how they sign in, what was recorded about it, and which updates have run: a copy
+ * without one of these tables is refused.
+ */
 export const REQUIRED_TABLES = [
   'drizzle.__drizzle_migrations',
   'restro.auth_account',

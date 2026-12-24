@@ -119,9 +119,38 @@ deployed() {
 }
 
 # Everything in staging's database, as one number: tables, rights, rows and applied updates.
+# Two lines do not count: pg_dump's own random word, and the counter behind the numbers of the
+# applied updates, which Postgres never takes back (a skipped number means nothing).
 fingerprint() {
   docker exec "$(container database)" pg_dump -U postgres restro |
-    grep -v '^\\\(un\)\?restrict ' | sha256sum | cut -d ' ' -f 1
+    grep -v -e '^\\\(un\)\?restrict ' -e "setval('drizzle.__drizzle_migrations_id_seq'" |
+    sha256sum | cut -d ' ' -f 1
+}
+# The next deploys carry these updates too, after the repository's own: name, SQL, name, SQL …
+with_updates() {
+  local folder
+  folder=$(mktemp -d "$WORK/migrations-XXXX")
+  cp -r packages/db/migrations/. "$folder"
+  node --input-type=module - "$folder" "$@" << 'END'
+import { readFileSync, writeFileSync } from 'node:fs'
+const [folder, ...updates] = process.argv.slice(2)
+const journal = JSON.parse(readFileSync(`${folder}/meta/_journal.json`, 'utf8'))
+const last = journal.entries.at(-1)
+for (let at = 0; at < updates.length; at += 2) {
+  const idx = last.idx + 1 + at / 2
+  const tag = `${String(idx).padStart(4, '0')}_${updates[at]}`
+  journal.entries.push({ ...last, idx, when: last.when + 1 + at, tag })
+  writeFileSync(`${folder}/${tag}.sql`, updates[at + 1])
+}
+writeFileSync(`${folder}/meta/_journal.json`, JSON.stringify(journal))
+END
+  chmod -R a+rX "$folder"
+  cat > "$WORK/updates.yml" << END
+services:
+  database-update:
+    volumes: ["$folder:/app/packages/db/migrations:ro"]
+END
+  EXTRA=(--file "$WORK/updates.yml")
 }
 databases() { super -c "select string_agg(datname, ' ' order by datname) from pg_database where not datistemplate"; }
 
@@ -358,29 +387,12 @@ same 'its owner signs in with the typed password' owner@club-biad.test \
 step 'A failing update leaves the database as it was'
 dc stop --timeout 60 web worker > /dev/null 2>&1
 BEFORE=$(fingerprint)
-cp -r packages/db/migrations "$WORK/migrations"
-node --input-type=module - "$WORK/migrations" << 'END'
-import { readFileSync, writeFileSync } from 'node:fs'
-const folder = process.argv[2]
-const journal = JSON.parse(readFileSync(`${folder}/meta/_journal.json`, 'utf8'))
-const last = journal.entries.at(-1)
-const sql = { rehearsal_good: 'create table restro.rehearsal (id integer);', rehearsal_bad: 'select 1 / 0;' }
-Object.entries(sql).forEach(([name, text], at) => {
-  const idx = last.idx + 1 + at
-  const tag = `${String(idx).padStart(4, '0')}_${name}`
-  journal.entries.push({ ...last, idx, when: last.when + 1 + at, tag })
-  writeFileSync(`${folder}/${tag}.sql`, text)
-})
-writeFileSync(`${folder}/meta/_journal.json`, JSON.stringify(journal))
-END
-chmod -R a+rX "$WORK/migrations"
-cat > "$WORK/failing.yml" << END
-services:
-  database-update:
-    volumes: ["$WORK/migrations:/app/packages/db/migrations:ro"]
-END
-EXTRA=(--file "$WORK/failing.yml")
+# Postgres's own words about the second one quote an address out of the table.
+with_updates rehearsal_good 'create table restro.rehearsal (id integer);' \
+  rehearsal_bad 'select email::integer from restro.auth_user;'
 refused 'all of this deploy.s updates were taken back'
+said 'db:migrate failed at: code 22P02'
+! grep -qF '@club-biad' "$STEP_LOG" || fail 'the log quotes a row'
 same 'nothing changed' "$BEFORE" "$(fingerprint)"
 EXTRA=()
 
@@ -440,8 +452,15 @@ counts old > "$WORK/old-counts.txt"
 OLD_WRITES="select md5(string_agg(relname || ' ' || n_tup_ins || ' ' || n_tup_upd || ' ' || n_tup_del, ',' order by relid)) from pg_stat_user_tables"
 sleep 2
 WRITES=$(old -c "$OLD_WRITES")
+# An update the old database does not have yet runs on the copied rows, not on empty tables.
+with_updates rehearsal_pending "do \$\$ begin
+  if not exists (select from restro.role_assignments) then raise exception 'no rows'; end if;
+end \$\$; comment on table restro.venues is 'rehearsed';"
 deployed
+EXTRA=()
 said 'THE COPY IS FINISHED AND EQUAL'
+same 'an update still to come ran after the copy' rehearsed \
+  "$(super -d restro -c "select obj_description('restro.venues'::regclass)")"
 sed -n 's/^copy: \([a-z_]*\.[a-z_0-9]*\): \([0-9]*\) rows, equal on both sides\.$/\1 \2/p' "$STEP_LOG" | sort > "$WORK/said-counts.txt"
 diff "$WORK/old-counts.txt" "$WORK/said-counts.txt" || fail 'the step named other tables or counts than the old database has'
 good "$(wc -l < "$WORK/old-counts.txt") tables, each named with the old database's own count"
@@ -481,6 +500,23 @@ deployed
 said 'Step 1 of 3: nothing to copy'
 still_in
 
+# ------------------------------------------------------------------------------------- rights
+
+step 'Who may read and write what, on the copied database'
+node "$HELPERS/socket-door.mjs" "$WORK/socket/.s.PGSQL.5432" 5544 &
+DOOR=$!
+sleep 2
+(
+  export CI=true
+  export DATABASE_URL_OWNER="postgres://postgres:over-the-socket@localhost:5544/restro"
+  export DATABASE_URL="postgres://restro_app:over-the-socket@localhost:5544/restro"
+  export DATABASE_URL_PURGE="postgres://restro_purge:over-the-socket@localhost:5544/restro"
+  export DATABASE_APP_PASSWORD=over-the-socket DATABASE_PURGE_PASSWORD=over-the-socket DATABASE_BACKUP_PASSWORD=over-the-socket
+  pnpm vitest run --project packages/db packages/db/tests/rls-guard.test.ts packages/db/tests/app-role.test.ts \
+    packages/db/tests/purge-role.test.ts packages/db/tests/backup-role.test.ts
+)
+kill "$DOOR"
+
 # ------------------------------------------------------------------------------------ backups
 
 step 'A backup, and the restore of docs/runbooks/db-restore.md'
@@ -501,22 +537,7 @@ still_in
 runbook db-restore.md '1. The rehearsal' 2 'sed s/restro_restore/restro_damaged/g'
 same 'the damaged one is gone' 'postgres restro' "$(databases)"
 
-# ------------------------------------------------------------------------------ rights, and logs
-
-step 'Who may read and write what, on the copied database'
-node "$HELPERS/socket-door.mjs" "$WORK/socket/.s.PGSQL.5432" 5544 &
-DOOR=$!
-sleep 2
-(
-  export CI=true
-  export DATABASE_URL_OWNER="postgres://postgres:over-the-socket@localhost:5544/restro"
-  export DATABASE_URL="postgres://restro_app:over-the-socket@localhost:5544/restro"
-  export DATABASE_URL_PURGE="postgres://restro_purge:over-the-socket@localhost:5544/restro"
-  export DATABASE_APP_PASSWORD=over-the-socket DATABASE_PURGE_PASSWORD=over-the-socket DATABASE_BACKUP_PASSWORD=over-the-socket
-  pnpm vitest run --project packages/db packages/db/tests/rls-guard.test.ts packages/db/tests/app-role.test.ts \
-    packages/db/tests/purge-role.test.ts packages/db/tests/backup-role.test.ts
-)
-kill "$DOOR"
+# -------------------------------------------------------------------------------------- logs
 
 step 'No secret, no connection string and nobody'\''s data in a log'
 docker logs "$(container database)" > "$LOGS/database-last.log" 2>&1

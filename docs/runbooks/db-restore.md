@@ -36,6 +36,10 @@ for name in restro restro_restore; do docker exec "$database" psql -U postgres -
 **Good:** a line `latest-backup: db/restro-….dump, … bytes` (the name carries the date and time, in
 UTC), then `CREATE SCHEMA`, then two lines that agree, or differ only by what happened since the
 backup.
+**Not yet:** the date and time in the name are before staging moved to this database
+(`staging-database-move.md`). That dump is the old database's and proves nothing about this one. Try
+again the next day: a new one is made within a day of the last, or within the hour while a venue is
+in service.
 **Bad:** `latest-backup: the backup store holds no dump` (backups are off, or none was taken yet),
 or a line starting `pg_restore: error`. Stop there and tell the lead. The real database is untouched.
 

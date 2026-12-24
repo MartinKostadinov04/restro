@@ -121,7 +121,9 @@ database and thrown away at the next try; it can never be taken for a finished o
 
 1. The backups must be on: `BACKUP_STORE` is `r2` and the four `R2_…` settings are filled
    (`staging-coolify.md` §5). If you just added them, **Deploy** once more.
-2. After an hour, do the rehearsal in `db-restore.md` §1. It proves a backup can be brought back.
+2. The next day, do the rehearsal in `db-restore.md` §1. It proves a backup can be brought back. The
+   name of the backup it prints carries a date and time, in UTC: it must be **later than your move**.
+   An earlier one is a backup of the old database and proves nothing; try again a day later.
 3. On the server, check that Coolify never deletes the database's disk: **Servers** → the server →
    **Docker Cleanup** → **Delete unused volumes** is **off**
    ([Coolify: Docker cleanup](https://coolify.io/docs/core/infrastructure/servers/automated-docker-cleanup)).
@@ -140,15 +142,24 @@ The old database is untouched, and its settings are still in Coolify.
 2. Coolify → **Stop**, then **Deploy**.
 
 What was entered on staging after the move stays in the new database and is not in the old one.
+
 Coolify's own **Rollback** page is not the way here: its docs do not say whether it covers an
 application made of several services
 ([Coolify: Rollbacks](https://coolify.io/docs/applications/deployments/rollbacks)).
+
+**Moving again after that.** The new database still holds the first move, so a deploy would copy
+nothing and start with that old data. When the lead has put the new version back on `staging`:
+
+1. Coolify → **Stop**, then **Deploy**. Nobody uses staging yet: it shows the first move's data.
+2. Empty the new database with the block below. What was entered there after the first move is lost;
+   tell the lead first if any of it matters.
+3. Set `DATABASE_COPY_FROM` again (step 2) and **Deploy**, then go on from step 4.
 
 ## The new database already holds something
 
 The copy only goes into an empty database, so that it can never write over anything. This block empties
 the new one. **It deletes everything in staging's new database**, so use it only while the old one is
-still the real one, and never after "moved".
+still the real one: before "moved", or after "back".
 
 Coolify → **Terminal** → choose the server, not a container. Paste:
 

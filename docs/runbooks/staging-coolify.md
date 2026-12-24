@@ -1,6 +1,6 @@
 # Runbook: staging on Coolify
 
-Martin's steps, click by click, for staging on his own server (D172), its database included (D216).
+Martin's steps, click by click, for staging on their own server (D172), its database included (D216).
 The one-time move of the data from Supabase has its own runbook, `staging-database-move.md`, and
 bringing a backup back is `db-restore.md`. This one replaces §5 of
 `docs/runbooks/staging-deploy.md` (Railway) and its private address; the rest of that file still
@@ -186,11 +186,10 @@ update.
 
 **Stop, then Deploy:** only when the lead asks for it, for an update that must not have anybody using
 the database. Coolify → **Stop**, wait until the application shows as stopped, then **Deploy**.
-Why the two differ: Coolify's docs say there is no rolling update for an application like this one
-([Coolify: Rolling updates](https://coolify.io/docs/knowledge-base/rolling-updates)), but not whether
-the old version is always down before the new one's first step runs. Coolify's code (4.7) does take
-it down first; that is not a promise, and we have not checked which version the server runs.
-**Stop** settles it.
+A normal deploy takes the old version down first too, as far as we know, but Coolify does not promise
+it: its docs say only that an application like this one has no rolling update
+([Coolify: Rolling updates](https://coolify.io/docs/knowledge-base/rolling-updates)). **Stop** makes
+it certain.
 
 **Reading `database-update`'s log.** The application → **Logs** → `database-update`. Coolify's docs do
 not say whether a finished service is still listed there; if it is not, use the block in

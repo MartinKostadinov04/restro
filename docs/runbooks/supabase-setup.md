@@ -19,7 +19,7 @@ What the code expects is defined in `packages/db`: migrations in `packages/db/mi
 
 ## 1. Before you start
 
-Martin has created the project in the organisation "Restro", in West EU (Ireland) (D54), the way T37 did for staging (`docs/owner-actions.md`), and sent the **project ref**. The database password (the `postgres` role's) is in his password manager, not in chat.
+Martin has created the project in the organisation "Restro", in West EU (Ireland) (D54), the way T37 did for staging (`docs/owner-actions.md`), and sent the **project ref**. The database password (the `postgres` role's) is in their password manager, not in chat.
 
 ## 2. Switch off the Data API
 

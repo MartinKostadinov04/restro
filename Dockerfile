@@ -1,4 +1,5 @@
-# Container images of Restro's three services, one target each, built from the repository root:
+# Container images of Restro's three services, and of staging's own database and its step in every
+# deploy (`database`, `database-update`), one target each, built from the repository root:
 #
 #   docker build --target web     ...   the web app (Next.js), port 3000, GET /api/health
 #   docker build --target worker  ...   the worker, port 8081 (WORKER_HEALTH_PORT), GET /health
