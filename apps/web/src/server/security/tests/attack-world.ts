@@ -109,17 +109,25 @@ function hex64(): string {
   return `${randomUUID()}${randomUUID()}`.replaceAll('-', '')
 }
 
+/** When a venue's night turns: its time zone and the hour its service day ends. */
+export interface VenueClock {
+  readonly timezone: string
+  readonly serviceDayEndsAt: string
+}
+
 async function seedVenue(
   app: Parameters<typeof provisionVenue>[0],
   owner: pg.Pool,
   org: { tenantId: string; marker: string; ownerId: string },
   index: number,
+  clock?: VenueClock,
 ): Promise<SeededVenue> {
   const { tenantId, marker } = org
   const name = `${marker} club ${index}`
   const venue = await provisionVenue(app, tenantId, {
     name,
     slug: `attack-${randomUUID().replaceAll('-', '').slice(0, 10)}`,
+    ...clock,
   })
   const menu = await provisionMenu(app, tenantId, venue.id)
   const menuId = menu.id
@@ -438,11 +446,16 @@ async function seedVenue(
   }
 }
 
-/** One organisation with its people and two venues. `marker` is in every name it holds. */
+/**
+ * One organisation with its people and two venues. `marker` is in every name it holds. `clock` is
+ * for a world that needs another clock than a new venue's: the rows are dated by it, so it is
+ * given here and never changed afterwards.
+ */
 export async function seedOrg(
   app: Parameters<typeof provisionVenue>[0],
   owner: pg.Pool,
   marker: string,
+  clock?: VenueClock,
 ): Promise<SeededOrg> {
   const tenantId = newId('tn')
   await provisionTenant(app, { tenantId, name: `${marker} organisation` })
@@ -469,8 +482,8 @@ export async function seedOrg(
   const adminId = people.admin as string
   const memberId = people.member as string
   const context = { tenantId, marker, ownerId }
-  const one = await seedVenue(app, owner, context, 1)
-  const two = await seedVenue(app, owner, context, 2)
+  const one = await seedVenue(app, owner, context, 1, clock)
+  const two = await seedVenue(app, owner, context, 2, clock)
   const integration = await createIntegration(app, tenantId, {
     kind: 'sim',
     host: `${tenantId.slice(3, 15).toLowerCase()}.attack.test`,

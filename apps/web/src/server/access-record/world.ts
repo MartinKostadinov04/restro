@@ -21,7 +21,12 @@ import { makeSignature } from 'better-auth/crypto'
 import type pg from 'pg'
 
 import { DEVICE_KEY_COOKIE } from '../cookie-prefix'
-import { removeOrgs, type SeededOrg, seedOrg } from '../security/tests/attack-world'
+import {
+  removeOrgs,
+  type SeededOrg,
+  seedOrg,
+  type VenueClock,
+} from '../security/tests/attack-world'
 import { PIN_PEPPER } from './fakes'
 
 /** The lines of an answer in the record, in order: how somebody got in. */
@@ -105,11 +110,17 @@ const EARLIER = '20 minutes'
 const pinHmacOf = (tenantId: string, pin: string) =>
   createHmac('sha256', PIN_PEPPER).update(`${tenantId}|${pin}`).digest('hex')
 
+/**
+ * The record's venues keep the calendar's day in UTC, so their night ends at midnight UTC, the one
+ * moment the runner keeps clear of.
+ */
+const CALENDAR_DAY: VenueClock = { timezone: 'UTC', serviceDayEndsAt: '00:00' }
+
 /** Writes the world and everybody in it. */
 export async function seedRecordWorld(app: DbPool, owner: pg.Pool): Promise<RecordWorld> {
-  const org = await seedOrg(app, owner, 'RECORD')
-  const quiet = await seedOrg(app, owner, 'QUIET')
-  const half = await seedOrg(app, owner, 'HALF')
+  const org = await seedOrg(app, owner, 'RECORD', CALENDAR_DAY)
+  const quiet = await seedOrg(app, owner, 'QUIET', CALENDAR_DAY)
+  const half = await seedOrg(app, owner, 'HALF', CALENDAR_DAY)
   const accounts: string[] = []
   const people: Person[] = []
   const [here, elsewhere] = org.venues
@@ -124,13 +135,6 @@ export async function seedRecordWorld(app: DbPool, owner: pg.Pool): Promise<Reco
   await setModules(org, true)
   await setModules(quiet, false)
   await setModules(half, true, false)
-  // The venue's service day is the calendar's day in UTC, which is the day the world is written
-  // for: at any hour the record is made, "tonight" is the same night.
-  await owner.query(
-    `update restro.venues set timezone = 'UTC', service_day_ends_at = '00:00'
-      where tenant_id = any($1)`,
-    [[org.tenantId, quiet.tenantId, half.tenantId]],
-  )
 
   /** A signed-in browser of `userId`: the session's id and the cookie that carries it. */
   const signIn = async (userId: string, tenantId: string | null, earlier = false) => {
