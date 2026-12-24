@@ -13,8 +13,6 @@ import { paymentSteps, payments } from '@restro/db'
 import { and, eq } from 'drizzle-orm'
 import { z } from 'zod'
 
-import { isAccountRefusal } from '../account-refusals'
-import { captureUnanswered } from '../capture-answers'
 import { idSchema } from '../ids'
 import { subtractMinor, sumSignedMinor } from '../money'
 import {
@@ -22,6 +20,7 @@ import {
   PAYMENT_STRANDED_KIND,
   PAYMENT_UNCONFIRMED_KIND,
 } from './alert-rules'
+import { accessRefused, anyCaptureUnanswered, stepsNamed } from './capture-state'
 import { defineCommand, type ServiceTx } from './definition'
 import { endShareBeforeClose, holdsOf, letGo } from './group-payment'
 import { AMOUNT_BEFORE_DETAIL, TIP_BEFORE_DETAIL } from './log'
@@ -31,7 +30,6 @@ import {
   closeAttempted,
   enterAttempted,
   isFinalPaymentState,
-  type PAYMENT_STEP_NAMES,
   type PaymentRow,
 } from './pay'
 import {
@@ -56,61 +54,10 @@ const PAUSED_REASON = 'paying_paused'
 const STOPPED_REASONS = [ACCESS_REFUSED_REASON, PAUSED_REASON] as const
 type StoppedReason = (typeof STOPPED_REASONS)[number]
 
-/** The outcomes of the payment's steps called `name`, oldest first, by card (null: its own). */
-async function stepsNamed(
-  stx: ServiceTx,
-  id: string,
-  name: (typeof PAYMENT_STEP_NAMES)[number] | typeof CAPTURE_STOPPED_STEP,
-): Promise<{ holdId: string | null; outcome: string; answer: string | null }[]> {
-  return await stx.tx
-    .select({
-      holdId: paymentSteps.holdId,
-      outcome: paymentSteps.outcome,
-      answer: paymentSteps.answer,
-    })
-    .from(paymentSteps)
-    .where(and(eq(paymentSteps.paymentId, id), eq(paymentSteps.step, name)))
-    .orderBy(paymentSteps.seq)
-}
-
 /** Why Restro stopped, as the record says it: every ending says the same, whoever carries it out. */
 async function stoppedReason(stx: ServiceTx, id: string): Promise<StoppedReason> {
   const [record] = await stepsNamed(stx, id, CAPTURE_STOPPED_STEP)
   return STOPPED_REASONS.find((reason) => reason === record?.answer) ?? PAUSED_REASON
-}
-
-/**
- * True while a capture of the payment, or of a card of it, has no answer. A card is answered once it
- * is charged, once its hold is let go, or once a read showed that hold gone (the worker's `gone`
- * row): nothing can be taken from it any more. A read that shows the money still held is no answer:
- * the capture can still land late (`captureUnanswered`).
- */
-async function anyCaptureUnanswered(
-  stx: ServiceTx,
-  payment: Pick<PaymentRow, 'id' | 'sharedMinor'>,
-): Promise<boolean> {
-  const captures = await stepsNamed(stx, payment.id, 'capture')
-  const over = new Set<string | null>(
-    captures
-      .filter((row) => row.outcome === 'unknown' && row.answer === 'gone')
-      .map((row) => row.holdId),
-  )
-  if (payment.sharedMinor !== null) {
-    for (const hold of await holdsOf(stx, payment.id)) {
-      if (hold.state === 'captured' || hold.state === 'released') over.add(hold.id)
-    }
-  }
-  const asked = new Set(captures.map((row) => row.holdId))
-  return [...asked].some(
-    (holdId) =>
-      !over.has(holdId) && captureUnanswered(captures.filter((row) => row.holdId === holdId)),
-  )
-}
-
-/** True where the provider refused a capture of the payment because it refuses Restro's access. */
-async function accessRefused(stx: ServiceTx, id: string): Promise<boolean> {
-  const captures = await stepsNamed(stx, id, 'capture')
-  return captures.some((row) => row.outcome === 'refused' && isAccountRefusal(row.answer))
 }
 
 /**

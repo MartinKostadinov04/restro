@@ -88,6 +88,7 @@ import {
   PAYMENT_UNCONFIRMED_KIND,
   PREPAYMENT_DEDUCTION_UNPROVEN_KIND,
 } from './alert-rules'
+import { anyCaptureUnanswered } from './capture-state'
 import { defineCommand, type ServiceTx } from './definition'
 import { lockPaymentTables, paymentTablesOf, touchPaymentTables } from './group-pay'
 import { tableIsNotGone } from './guest-tables'
@@ -1152,7 +1153,9 @@ export function paymentClosed() {
  *   charged and no receipt printed: an on-bill payment's lines go back to the real table, undone as
  *   after a failed check (`isolated`, `capture_refused`, or `access_refused` where the provider refused
  *   Restro's access and not the card; why, the provider's code); a pay-first sent order is on
- *   the payment table already, so it is `capture_failed` and the owners are told.
+ *   the payment table already, so it is `capture_failed` and the owners are told. While an earlier
+ *   capture has no answer the refusal is not taken (`capture_unanswered`, #1290): that one could
+ *   still take the money, until a recorded step shows the hold gone or let go.
  * - From `closed` with the money already taken: the close is proven, and the payment is
  *   `captured`, with the receipt to bring unless the guest's electronic one went out (#200).
  * - A payment closed under D127's earlier order (close, then capture), still `closed` or answered
@@ -1230,6 +1233,8 @@ export function paymentCaptured() {
           )
           return at(payment, 'checked', true, { capturedMinor: captured })
         }
+        // Never called uncharged while an attempt may still take the money (#1290).
+        if (await anyCaptureUnanswered(stx, payment)) return refused(null, 'capture_unanswered')
         const why = command.code ?? 'capture_refused'
         if (payment.kind === 'on_bill') {
           // Nothing charged, no receipt: the lines go back and the hold is let go (`undoStep`). Its

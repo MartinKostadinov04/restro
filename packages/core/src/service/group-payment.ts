@@ -74,6 +74,7 @@ import {
 import { CARD_FLOOR_MINOR, readPayingSettings, smallestCardMinor } from '../paying-settings'
 import { PAYMENT_CAPTURE_FAILED_KIND } from './alert-rules'
 import { parseStoredBills } from './bill'
+import { accessStillRefused } from './capture-state'
 import { defineCommand, type ServiceTx } from './definition'
 import { lockPaymentTables, paymentTablesOf, touchPaymentTables } from './group-pay'
 import {
@@ -1183,6 +1184,8 @@ async function capturesFirst(stx: ServiceTx, payment: PaymentRow): Promise<boole
  *   after the worker's tries (`SHARE_CAPTURE_TRIES`) is let go at the provider, and the payment
  *   waits `share_short` for that guest's new card; the captured cards stay captured. Once every
  *   hold is taken, the payment records what was taken (`captured_minor`) and the close follows.
+ *   While the last thing known is that the provider refuses Restro's access, no card is given up
+ *   (`access_refused`, #1290): a new one could not work either.
  * - After a close under D127's order (in flight when D202 shipped): refused after the tries, the
  *   hold is `capture_failed` and the owners are alerted with that hold's amount (D127 3.14). The
  *   last hold to end ends the payment: `captured` with what every hold took, or `capture_failed`.
@@ -1217,6 +1220,8 @@ export function shareHoldCaptured() {
         await setHold(stx, hold, 'captured', { capturedMinor: captured })
         await logHold(stx, payment, hold, 'captured')
       } else if (first) {
+        // No guest is asked for a card that can't work (#1290).
+        if (await accessStillRefused(stx, payment.id)) return refused(null, 'access_refused')
         // Nothing was taken from this card and no receipt printed: its hold is let go, and the
         // guest pays their part with another card while the others' captures stand (D202).
         const reason = command.code ?? 'capture_refused'

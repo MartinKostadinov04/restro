@@ -1501,6 +1501,22 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       await endsPaidOnce(id, moved)
     })
 
+    it('refused for access at its own account: asked again under a new key, so it is paid', async () => {
+      const moved = engine.movedMinor(own())
+      const id = await unanswered('timeout_before')
+      // The provider keeps this answer under the key it was asked with.
+      engine.fault('capture', { kind: 'refuse', code: 'account_restricted' })
+      const { retries } = await drive(id, 1)
+      expect(retries).toHaveLength(1)
+      await notCalledRefused(id)
+      expect((await captureSteps(id)).slice(-2)).toEqual([
+        'capture:refused:account_restricted',
+        'capture:unknown:not_landed',
+      ])
+      await drive(id)
+      await endsPaidOnce(id, moved)
+    })
+
     it('refused for access while it waits, and the first attempt lands late: paid once', async () => {
       const moved = engine.movedMinor(own())
       const id = await unanswered('timeout_before')
@@ -1537,16 +1553,16 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         const id = await unanswered('timeout_before')
         engine.fault('capture', { kind: 'refuse' })
         const { overrides, asked } = watching()
+        // The first of them: the payment's own release, once its lines are back, is another.
         let atRelease: unknown
         await runActing(id, 'release:done', async () => {
-          atRelease = { row: await stored(id), hold: holdStatus(id), alerts: await alertsOf(id) }
+          atRelease ??= { row: await stored(id), hold: holdStatus(id), alerts: await alertsOf(id) }
         })
         expect(atRelease).toMatchObject({
           row: { state: 'checked', captured_minor: null },
           hold: ['released'],
           alerts: [],
         })
-        // The payment's own release, once its lines are back, takes a hold that is let go already.
         await drive(id, 40, overrides)
         expect(asked).not.toContain('capture')
         await endsRefused(id, moved, 'capture_refused')
@@ -1621,7 +1637,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
             accountRef: own(),
             paymentRef: providerRef((await stored(id))?.provider_payment_ref ?? ''),
             amountMinor: 2_200,
-            idempotencyKey: `${id}:capture`,
+            idempotencyKey: `late-${id}`,
           }),
         )
         expect(await steps(id)).toContain('release:refused:already_captured')
@@ -1655,7 +1671,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         'capture:refused:already_captured',
         'capture:unknown:gone',
       ])
-      await endsRefused(id, moved, 'not_held')
+      await endsRefused(id, moved, 'capture_refused')
     })
 
     it('core takes no refusal while an attempt has no answer, whoever says so', async () => {
@@ -1668,7 +1684,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         code: 'capture_refused',
       } as const
       expect(await asWorker(refused)).toMatchObject({
-        status: 'rejected',
+        status: 'refused',
         code: 'capture_unanswered',
       })
       await notCalledRefused(id)

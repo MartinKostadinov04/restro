@@ -1522,7 +1522,7 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
         await endsGivenBack(id, (await holdsOf(id))[0]?.id ?? '', 6_000)
       })
 
-      it('the other card first, its hold read as gone: not given up until the later one reads, which is not captured again', async () => {
+      it('the other card first, its hold read as gone, access refused for the later one: not given up, and the later one, read as captured, is not captured again', async () => {
         const { id, ref } = await beside(B_THEN_A, ['a'])
         await engine.release({
           accountRef: own(),
@@ -1546,13 +1546,15 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
         const { provider: watched, captured } = watching(gone)
         await drive(id, 1, undefined, watched)
         expect(captured).toEqual([ref('b')])
+        // Access is refused, so B's guest is asked for no new card: stopped as charged in part.
         expect(await standing(id)).toEqual([
-          'checked',
-          'share_short',
+          'unconfirmed',
+          'close_refused',
           'released null',
           'captured 6000',
         ])
-        await endsGivenBack(id, (await holdsOf(id))[1]?.id ?? '', 6_000)
+        expect(await refundRows(id)).toEqual([])
+        expect(calls('closeBill')).toBe(0)
       })
 
       it('two unanswered cards after it, one readable: that one recorded and not captured again, the refused one kept for the other', async () => {
@@ -2495,7 +2497,7 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
           } as Parameters<typeof asWorker>[0])
         await say(one, 'refused', 'account_restricted')
         await say(two, 'unknown', 'gone')
-        expect(await giveUp()).toMatchObject({ status: 'rejected', code: 'access_refused' })
+        expect(await giveUp()).toMatchObject({ status: 'refused', code: 'access_refused' })
         expect(await stored(id)).toMatchObject({ state: 'checked', reason: null })
         await say(one, 'done', null)
         expect(await giveUp()).toMatchObject({ status: 'accepted' })
