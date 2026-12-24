@@ -596,10 +596,17 @@ function releaseOf(request: SongGuestRequest): SongRelease {
   return request.moneyState === 'released' ? 'done' : 'none'
 }
 
-/** The second line of a request that is over, where Restro lost access to its payment (#1290). */
+/**
+ * The second line of a request that is over, where Restro lost access to its payment (#1290).
+ *
+ * The bank has something to let go only where a hold stood. The Log says so, except for a refused
+ * second tap on the same card: that hold is read as held at the provider and handed straight to the
+ * release (`songHoldChecked`), so its reason is the only word there is that it stood.
+ */
 function overNoteOf(request: SongGuestRequest): { readonly note?: SongMoneyNote } {
   if (request.moneyState === 'outcome_unknown') return { note: 'askStaff' }
-  if (request.moneyState === 'not_charged' && request.moneyWasHeld) return { note: 'bankReleases' }
+  const stood = request.moneyWasHeld || request.reason === 'same_card'
+  if (request.moneyState === 'not_charged' && stood) return { note: 'bankReleases' }
   return {}
 }
 

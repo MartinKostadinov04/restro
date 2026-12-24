@@ -9,6 +9,8 @@
 // The reason codes are read as plain text, not as a type: the shell never imports the service layer
 // (dependency-cruiser's `pure-layers-no-io`), so the vocabulary is restated here and an unknown code
 // falls back to "not played · nothing was taken" — the safest thing to say about money nobody took.
+// A card that will never be charged (`not_charged`) says "not played" only where the DJ ended the
+// request; anywhere else it says the payment was not completed.
 // SR-4 (#524) owns the song screen and places these lines; this file owns which line is true.
 
 import type { SongMoneyStrings } from './strings'
@@ -71,7 +73,8 @@ const NEVER_STOOD = [
 export function songMoneyOutcome(view: SongMoneyView): SongMoneyOutcome {
   if (view.moneyState === 'captured') return 'taken'
   // Restro lost access while an ask had no definite answer (#1290). Read before everything else:
-  // every line below says that nothing was taken, and here nobody can know that.
+  // the lines below say that nothing was taken, or that the payment is still going, and here nobody
+  // can know the first and the second is not true.
   if (view.moneyState === 'outcome_unknown') {
     return view.status === 'played' ? 'playedUnconfirmed' : 'unconfirmed'
   }

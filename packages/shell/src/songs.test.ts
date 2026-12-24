@@ -717,7 +717,9 @@ describe('the stage of a request whose payment Restro lost access to (#1290)', (
   })
 
   it('is over for a refused second tap on the same card, though the song goes on', () => {
-    expect(lost({ reason: 'same_card' })).toEqual({
+    // The Log never says `held` for this tap: the hold is read at the provider and handed straight to
+    // the release. It did stand, so the bank still has something to let go.
+    expect(lost({ reason: 'same_card', moneyWasHeld: false })).toEqual({
       kind: 'ended',
       outcome: 'sameCard',
       release: 'none',
