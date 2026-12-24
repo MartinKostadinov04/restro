@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 
 // The capture guard (D214 number 3, #1290). A payment can carry the fact "Restro will never charge
 // this" (`payment.stop_capture`), and that is only true while every place that takes a guest's money
-// asks first. This test pins those places: non-test source under `apps/` or `packages/` that calls a
+// asks first. This test pins those places: non-test source anywhere in the repository that calls a
 // provider's `capture`, by any road, anywhere but the files below, fails it. A new place reads the
 // record (or is one the record never stops) and is added here by the ticket that needs it, with its
 // reason; a pattern is never removed (D67).
@@ -23,6 +23,9 @@ const CAPTURE_CALL = new RegExp(
     /\??\.\s*capture\s*(?:\(|\?\.|\.\s*(?:bind|call|apply)\b|[;,)\]}\n]|$)/.source,
     // Called through a string key: `provider['capture'](…)`.
     /\[\s*['"`]capture['"`]\s*\]\s*(?:\?\.\s*)?\(/.source,
+    // Taken through one: `const take = provider['capture']`. After a type's name, which starts with
+    // a capital, it is a type.
+    /(?:\b[a-z_$][\w$]*|[)\]])\s*(?:\?\.\s*)?\[\s*['"`]capture['"`]\s*\]/.source,
     // Taken out of the provider: `const { capture } = provider`.
     /\{[^{}]*\bcapture\b[^{}]*\}\s*=\s*[\w$.]/.source,
     // The provider's HTTP API: `…/payment_intents/<id>/capture`.
@@ -49,13 +52,16 @@ const CAPTURE_CALLERS: Readonly<Record<string, number>> = {
   'apps/worker/src/e2e/refunds-harness.ts': 1,
 }
 
+/** Code, and not a test file. */
+const isSource = (name: string) =>
+  /\.(?:[cm]?[jt]s|tsx|jsx)$/.test(name) && !/\.(?:test|spec)\.[cm]?[jt]sx?$/.test(name)
+
 function sourceFiles(dir: string): string[] {
   if (!existsSync(dir)) return []
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const path = join(dir, entry.name)
     if (entry.isDirectory()) return SKIPPED_DIRS.has(entry.name) ? [] : sourceFiles(path)
-    if (!/\.(?:[cm]?[jt]s|tsx|jsx)$/.test(entry.name)) return []
-    return /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(entry.name) ? [] : [path]
+    return isSource(entry.name) ? [path] : []
   })
 }
 
@@ -80,9 +86,17 @@ function callersIn(files: readonly { readonly path: string; readonly text: strin
   )
 }
 
+/**
+ * Every folder of the repository, and the files at its root. Not a folder with a dot at the root
+ * (`.git`, the local database, `.claude` with other branches' whole copies of the repository).
+ */
 const repoFiles = () =>
-  ['apps', 'packages']
-    .flatMap((top) => sourceFiles(join(repoRoot, top)))
+  readdirSync(repoRoot, { withFileTypes: true })
+    .flatMap((top) => {
+      if (!top.isDirectory()) return isSource(top.name) ? [join(repoRoot, top.name)] : []
+      if (top.name.startsWith('.') || SKIPPED_DIRS.has(top.name)) return []
+      return sourceFiles(join(repoRoot, top.name))
+    })
     .map((file) => ({ path: posix(file), text: readFileSync(file, 'utf8') }))
 
 describe('the capture guard', () => {

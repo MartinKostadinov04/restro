@@ -3422,7 +3422,6 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       it.each(bills)(
         '%s: the refusal ends it, and an owner is told, the pause of the removal or not',
         async (_, bill) => {
-          const moved = engine.movedMinor(own())
           const id = await bill()
           await access.remove(accountRef)
           await payingIs('lost_access', true)
@@ -3434,7 +3433,9 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
             settled: true,
           })
           expect(await alertsOf(id)).toContain('payment_capture_failed:money.follow_up')
-          expect(engine.movedMinor(own())).toBe(moved)
+          expect(engine.paymentsOf(own(), id as never)).toEqual([
+            expect.objectContaining({ status: 'held' }),
+          ])
         },
       )
 

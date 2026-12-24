@@ -74,13 +74,16 @@ export interface CaptureWaitKit {
 type PaymentKept = Pick<PaymentAtProvider, 'providerKind' | 'providerAccountRef'>
 
 /**
- * True while the account that would be asked for the money can't be: Restro was removed from it, or
- * paying is stopped at it. Money that has to be taken in the end (a bill already closed on the POS,
- * a booking's prepayment) then waits, with no attempt recorded and no call; the recovery's tick looks
- * again. A payment at an account the venue used earlier is not the venue's pause's concern.
+ * True while paying is stopped at the account that would be asked for the money, and it can work
+ * again. Money that has to be taken in the end (a bill already closed on the POS, a booking's
+ * prepayment) then waits, with no attempt recorded and no call; the recovery's tick looks again.
+ * - Never at an account Restro was removed from: that one never comes back (connecting again makes a
+ *   new one), so waiting would only hide the money. A removal pauses the venue too, so it is asked
+ *   first.
+ * - A payment at an account the venue used earlier is not the venue's pause's concern.
  */
 export async function captureWaits(kit: CaptureWaitKit, payment: PaymentKept): Promise<boolean> {
-  if (await kit.accountGone(payment)) return true
+  if (await kit.accountGone(payment)) return false
   const now = await kit.account()
   if (now === null || now.providerKind !== payment.providerKind) return false
   const kept = payment.providerAccountRef

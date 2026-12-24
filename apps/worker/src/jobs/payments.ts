@@ -2749,7 +2749,8 @@ const waitKit = (env: PaymentEnvironment, target: PaymentJob): CaptureWaitKit =>
  * have taken the money (`captureUnanswered`), it is read back first: captured is done; still held or
  * gone, the refusal stands; a read that tells nothing records nothing in core, and it runs again.
  * A payment that is never to be charged is let go instead (`letGoStopped`). With the bill closed
- * already its money has to be taken: while paying is stopped it waits (`captureWaits`).
+ * already its money has to be taken: while paying is stopped it waits (`captureWaits`). At an account
+ * Restro was removed from it does not: the provider refuses, and the owners are alerted.
  */
 const captureStep: RouteStep = async (env, target, payment, deps) => {
   if (payment.sharedMinor !== null) return captureShare(env, target, payment, deps)
@@ -3841,7 +3842,8 @@ async function heldOfShare(
  *   that guest's new card: no other hold is captured meanwhile. Every card taken, the close follows.
  * - `closed` (or "Receipt printed") under D127's order (in flight when D202 shipped): refused for
  *   good, the hold is `capture_failed` and the owners are alerted with its amount (D127 3.14). While
- *   paying is stopped at a card's account, that card waits (`captureWaits`).
+ *   paying is stopped at a card's account, that card waits (`captureWaits`), unless Restro was removed
+ *   from it. The other cards go on, and one of them that is to be tried again still is.
  *
  * Once the payment is never to be charged, no further card is: the attempt of each is refused in
  * core, and the payment is let go (`letGoStopped`).
@@ -3977,8 +3979,9 @@ async function captureShare(
     }
     again = true
   }
-  if (waits) return 'wait'
+  // Before the wait: a card that waits never hides another one's retry.
   if (again) throw new PaymentStepRetry("a hold's capture is to be tried again")
+  if (waits) return 'wait'
   return 'next'
 }
 

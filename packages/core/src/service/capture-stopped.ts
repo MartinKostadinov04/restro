@@ -150,18 +150,27 @@ async function untouchedOnPos(stx: ServiceTx, payment: PaymentRow): Promise<bool
  * A group payment with a card charged (D214 number 3): the charged money stays taken and is never
  * given back by itself, so the bill can't be closed by Restro and is a manager's, "Paid by card, not
  * closed on the till". The other holds are let go, and no new card is asked for.
+ *
+ * The payment's amount and tip become the charged cards' own, as a covered share's are its paying
+ * cards' (`coverIfHeld`): what was let go was never paid, so no screen may say it was.
+ * `sharedMinor` stays: with it, what is still to collect is known.
  */
 async function endPartlyCharged(
   stx: ServiceTx,
   locked: Locked,
   capturedMinor: number,
 ): Promise<'unconfirmed'> {
-  const { payment } = locked
-  for (const hold of await holdsOf(stx, payment.id)) await letGo(stx, payment, hold, STOPPED_REASON)
+  const holds = await holdsOf(stx, locked.payment.id)
+  for (const hold of holds) await letGo(stx, locked.payment, hold, STOPPED_REASON)
+  const charged = holds.filter((hold) => hold.state === 'captured')
+  const tips = sumSignedMinor(charged.map((hold) => hold.tipMinor))
+  const paid = { amountMinor: capturedMinor, tipMinor: Math.min(tips, capturedMinor) }
+  const own = { ...locked, payment: { ...locked.payment, ...paid } }
   const details = { code: 'capture_stopped' }
-  await move(stx, locked, 'unconfirmed', { reason: 'close_refused', capturedMinor }, details)
+  const set = { reason: 'close_refused', capturedMinor, ...paid }
+  await move(stx, own, 'unconfirmed', set, details)
   const question = { question: PAID_NOT_CLOSED }
-  await raise(stx, locked, PAYMENT_UNCONFIRMED_KIND, 'money.follow_up', question, true)
+  await raise(stx, own, PAYMENT_UNCONFIRMED_KIND, 'money.follow_up', question, true)
   return 'unconfirmed'
 }
 
