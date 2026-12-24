@@ -106,6 +106,15 @@ describe.skipIf(!hasDatabase)('the guest API, attacked (as restro_app)', () => {
     view: 'order',
   })
 
+  // The ordering settings are saved whole: a part of them reads as the defaults, which check the
+  // location.
+  const setLocationCheck = (venueIds: readonly string[], locationCheck: boolean) =>
+    owner.query(
+      `update restro.venues set settings = jsonb_set(settings, '{ordering}', $2::jsonb)
+        where id = any($1)`,
+      [venueIds, JSON.stringify({ ...DEFAULT_ORDERING_SETTINGS, locationCheck })],
+    )
+
   beforeAll(async () => {
     useTestServerEnvironment()
     vi.stubGlobal('fetch', refusingFetch)
@@ -115,16 +124,8 @@ describe.skipIf(!hasDatabase)('the guest API, attacked (as restro_app)', () => {
     other = await seedOrg(app, owner, 'GUESTOTHER')
     venue = victim.venues[0]
     // No location check, at either venue: with one, a phone without a pass is shown no bill or
-    // order at all, and a leak through the other table's code would be hidden. The settings are
-    // saved whole: a part of them reads as the defaults, which check the location.
-    await owner.query(
-      `update restro.venues set settings = jsonb_set(settings, '{ordering}', $2::jsonb)
-        where id = any($1)`,
-      [
-        [venue.id, other.venues[0].id],
-        JSON.stringify({ ...DEFAULT_ORDERING_SETTINGS, locationCheck: false }),
-      ],
-    )
+    // order at all, and a leak through the other table's code would be hidden.
+    await setLocationCheck([venue.id, other.venues[0].id], false)
     // Ordering from the phone is on, so an action reaches the checks these tests are about.
     await owner.query(
       `update restro.venues set settings = jsonb_set(settings, '{guest_features}', $2::jsonb) where id = $1`,
@@ -242,20 +243,30 @@ describe.skipIf(!hasDatabase)('the guest API, attacked (as restro_app)', () => {
       expect(read.sentOrders.map((sent) => sent.id)).toEqual([other.venues[0].sentOrder])
     }, 30_000)
 
+    // This test runs with the location check on: the phone gives no position.
     it("a code at this venue doesn't take another organisation's item", async () => {
-      const before = await owner.query(
-        `select count(*)::int as n from restro.table_orders where tenant_id = $1`,
-        [victim.tenantId],
-      )
-      const answer = await act(`Table ${venue.tableCode}`, orderAdd(other.venues[0].item))
-      const text = await answer.text()
-      expect(text).not.toContain('GUESTOTHER')
-      const lines = await owner.query<{ row: unknown }>(
-        `select to_jsonb(t) as row from restro.table_orders t where tenant_id = $1`,
-        [victim.tenantId],
-      )
-      expect(JSON.stringify(lines.rows)).not.toContain(other.venues[0].item)
-      expect(before.rows).toBeDefined()
+      await setLocationCheck([venue.id], true)
+      try {
+        const before = await owner.query(
+          `select count(*)::int as n from restro.table_orders where tenant_id = $1`,
+          [victim.tenantId],
+        )
+        const answer = await act(`Table ${venue.tableCode}`, orderAdd(other.venues[0].item))
+        expect(answer.status).toBe(200)
+        const text = await answer.text()
+        expect(JSON.parse(text)).toMatchObject({
+          result: { status: 'rejected', code: 'location_needed' },
+        })
+        expect(text).not.toContain('GUESTOTHER')
+        const lines = await owner.query<{ row: unknown }>(
+          `select to_jsonb(t) as row from restro.table_orders t where tenant_id = $1`,
+          [victim.tenantId],
+        )
+        expect(JSON.stringify(lines.rows)).not.toContain(other.venues[0].item)
+        expect(before.rows).toBeDefined()
+      } finally {
+        await setLocationCheck([venue.id], false)
+      }
     }, 30_000)
 
     it('a payment handle of another table answers nothing', async () => {
