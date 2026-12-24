@@ -15,6 +15,7 @@ import { hasDatabase, testSlug } from '../apply/test-database'
 import { newId } from '../ids'
 import { DEFAULT_ORDERING_SETTINGS, readOrderingSettings } from '../ordering-settings'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
+import { readFacts } from './access/facts'
 import type { ServiceActor } from './context'
 import {
   applyService,
@@ -24,7 +25,7 @@ import {
   readTonight,
   readVenueAccess,
   type ServiceCommand,
-  signInStanding,
+  signInStandingOf,
 } from './index'
 import { whoOf } from './night-read'
 
@@ -157,8 +158,8 @@ describe.skipIf(!hasDatabase)('leaving (as the restro_app role)', () => {
       actor: { kind: 'user', userId, sessionId: randomUUID() },
     })
   const standing = (userId: string, sessionId = 'none') =>
-    withTenant(world.app, world.tenantId, (tx) =>
-      signInStanding(tx, { tenantId: world.tenantId, userId, sessionId }),
+    withTenant(world.app, world.tenantId, async (tx) =>
+      signInStandingOf(await readFacts(tx, world.tenantId, { userId, sessionId })),
     )
   /** A person with their own sign-in and a role at both venues, on both alert lists. */
   async function personAtBoth(orgRole = 'member') {
@@ -646,6 +647,28 @@ describe.skipIf(!hasDatabase)('leaving (as the restro_app role)', () => {
       expect(await listed(owner())).not.toContain(staffId)
       // The same removal again is the same removal.
       await accepted({ type: 'staff.archive', staffMemberId: staffId }, manager)
+    })
+
+    it('is still named as who signs in with their account, like an owner on no list here', async () => {
+      const { userId, staffId } = await roleless()
+      const less = await holder(['settings.roles', 'alerts.answer'])
+      const team = await readStaffSettings(world.app, { ...at(world.venueId), actor: less })
+      if (!team.ok) throw new Error(team.code)
+      const listedAccounts = [...team.settings.staff, ...team.settings.withoutRole].map(
+        (person) => person.accountUserId,
+      )
+      const names = await world.owner.query(
+        'select user_id, display_name from restro.staff_members where user_id = any($1) and archived_at is null',
+        [[userId, ownerId]],
+      )
+      expect(names.rows).toHaveLength(2)
+      for (const { user_id, display_name } of names.rows) {
+        expect(listedAccounts).not.toContain(user_id)
+        expect(team.settings.accountHolders.get(user_id)).toBe(display_name)
+      }
+      await accepted({ type: 'staff.archive', staffMemberId: staffId })
+      const after = await readStaffSettings(world.app, { ...at(world.venueId), actor: less })
+      expect(after.ok && after.settings.accountHolders.has(userId)).toBe(false)
     })
 
     it('needs settings.roles and everything the last role held', async () => {

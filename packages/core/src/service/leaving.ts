@@ -23,7 +23,7 @@ import { and, asc, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm'
 import type { ShippedRole } from '../access'
 import { newId } from '../ids'
 import { oldPermissionsOfRoles } from './access/convert'
-import { type ActorFacts, factsOf, readFacts } from './access/facts'
+import { type ActorFacts, factsOf } from './access/facts'
 import type { ServiceActor } from './context'
 import type { ServiceTx } from './definition'
 import { endedAccounts } from './grants'
@@ -247,22 +247,11 @@ export interface SignInStanding {
 
 /**
  * What the facts of a sign-in say it is worth in their organisation. An account that is no member
- * there has nothing: ended.
+ * there has nothing: ended. The web app asks on every request (`getAccess`), so a removal or a stop
+ * holds from its commit on.
  */
 export function signInStandingOf(facts: ActorFacts): SignInStanding {
   if (!facts.member) return { ended: true, deviceStopped: false }
   const { ended, tablet, tabletStopped } = facts
   return { ended, deviceStopped: tabletStopped || (ended && tablet !== null) }
-}
-
-/**
- * Reads what this sign-in is worth in the organisation the transaction is scoped to, in one
- * statement: the web app asks it on every request (`getAccess`), so a removal or a stop holds from
- * its commit on.
- */
-export async function signInStanding(
-  tx: Pick<WriteTx, 'select'>,
-  input: { readonly tenantId: string; readonly userId: string; readonly sessionId: string },
-): Promise<SignInStanding> {
-  return signInStandingOf(await readFacts(tx, input.tenantId, input))
 }

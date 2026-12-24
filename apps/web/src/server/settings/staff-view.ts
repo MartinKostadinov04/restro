@@ -194,10 +194,6 @@ export async function buildStaffView(input: {
           ? 0
           : (count.get(role.id) ?? 0),
   }))
-  const linkedTo = new Map<string, string>()
-  for (const person of [...settings.staff, ...settings.withoutRole]) {
-    if (person.accountUserId !== null) linkedTo.set(person.accountUserId, person.displayName)
-  }
   const leaving = (person: StaffSettings['withoutRole'][number]): StaffLeavingView => ({
     id: person.id,
     name: person.displayName,
@@ -227,7 +223,7 @@ export async function buildStaffView(input: {
     telegramGroup: settings.telegramGroup,
     accounts: accounts.map((account) => ({
       ...account,
-      linkedTo: linkedTo.get(account.userId) ?? null,
+      linkedTo: settings.accountHolders.get(account.userId) ?? null,
     })),
     devices: settings.devices.map((device) => ({
       id: device.id,

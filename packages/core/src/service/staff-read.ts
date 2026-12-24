@@ -98,6 +98,11 @@ export interface StaffSettings {
    * leaves their alerts and shared browsers here as they are.
    */
   readonly everywhere: ReadonlySet<string>
+  /**
+   * Who already signs in with which account, by account: everybody in the organisation, also who
+   * is on no list here, because an account belongs to one person.
+   */
+  readonly accountHolders: ReadonlyMap<string, string>
   /** True when the venue has a Telegram group linked for its alerts. */
   readonly telegramGroup: boolean
   readonly devices: readonly DeviceView[]
@@ -295,6 +300,11 @@ export async function readStaffSettings(
         withoutRole,
         owners: new Set(whole.flatMap((held) => (held.kind === 'owner' ? [held.id] : []))).size,
         everywhere: new Set(whole.map((held) => held.id)),
+        accountHolders: new Map(
+          people.flatMap(({ userId, displayName }) =>
+            userId === null ? [] : [[userId, displayName]],
+          ),
+        ),
         telegramGroup: groups.includes(venue.id),
         devices: devices.map((device) => ({
           id: device.id,
