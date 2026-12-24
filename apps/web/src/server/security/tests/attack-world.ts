@@ -5,7 +5,7 @@
 // leak in an answer shows; `fingerprint` hashes every tenant-bound row, so a write shows.
 import { randomUUID } from 'node:crypto'
 
-import { BASIC_DESIGN_VALUES, hashTableCode, newId, styleValuesOf } from '@restro/core'
+import { BASIC_DESIGN_VALUES, hashTableCode, newId, serviceDate, styleValuesOf } from '@restro/core'
 import {
   createArea,
   createIntegration,
@@ -28,6 +28,11 @@ const SEED = ['restro', 'system', 'attack-seed'] as const
 export interface SeededVenue {
   readonly id: string
   readonly name: string
+  /**
+   * The service day the venue's rows are dated: tonight by the venue's own clock (D45), as the app
+   * counts it. Between midnight UTC and the end of that day, the UTC date is already the next one.
+   */
+  readonly night: string
   readonly menu: string
   readonly section: string
   readonly item: string
@@ -104,11 +109,6 @@ function hex64(): string {
   return `${randomUUID()}${randomUUID()}`.replaceAll('-', '')
 }
 
-/** Today's service day as the database's clock has it: good enough for a seeded row. */
-function today(): string {
-  return new Date().toISOString().slice(0, 10)
-}
-
 async function seedVenue(
   app: Parameters<typeof provisionVenue>[0],
   owner: pg.Pool,
@@ -178,7 +178,7 @@ async function seedVenue(
     await hashTableCode(tableCode),
   ])
 
-  const day = today()
+  const night = serviceDate(new Date(), venue.timezone, venue.serviceDayEndsAt)
   const role = newId('rl')
   const staff = newId('sm')
   await owner.query(
@@ -234,7 +234,7 @@ async function seedVenue(
   await owner.query(
     `insert into restro.sittings (id, tenant_id, venue_id, table_id, service_date, opened_how, source, actor, job_id)
      values ($1, $2, $3, $4, $5, 'one', $6, $7, $8)`,
-    [sitting, tenantId, venue.id, table, day, ...SEED],
+    [sitting, tenantId, venue.id, table, night, ...SEED],
   )
   const sentOrder = newId('so')
   await owner.query(
@@ -248,7 +248,7 @@ async function seedVenue(
       venue.id,
       table,
       sitting,
-      day,
+      night,
       `REF${index}`,
       JSON.stringify([{ name: `${marker} line`, n: 1 }]),
       randomUUID(),
@@ -260,7 +260,7 @@ async function seedVenue(
        (id, tenant_id, venue_id, table_id, sitting_id, service_date, kind, state, handle_hash,
         currency, provider_kind, source, actor, job_id)
      values ($1, $2, $3, $4, $5, $6, 'on_bill', 'entered', $7, 'EUR', 'sim', 'guest', 'guest', 'attack-seed')`,
-    [payment, tenantId, venue.id, table, sitting, day, hex64()],
+    [payment, tenantId, venue.id, table, sitting, night, hex64()],
   )
   const paidPayment = newId('py')
   await owner.query(
@@ -270,7 +270,7 @@ async function seedVenue(
         receipt_number, fiscal_memory_number, settled_at, source, actor, job_id)
      values ($1, $2, $3, $4, $5, $6, 'on_bill', 'captured', $7, 1200, 0, 1200, 'EUR', 'sim-pay', $8,
              'R-000001', 'FM-1', now(), 'restro', 'system', 'attack-seed')`,
-    [paidPayment, tenantId, venue.id, table, sitting, day, hex64(), `simpay_${paidPayment}`],
+    [paidPayment, tenantId, venue.id, table, sitting, night, hex64(), `simpay_${paidPayment}`],
   )
   await owner.query(
     `insert into restro.payment_lines
@@ -284,25 +284,25 @@ async function seedVenue(
     `insert into restro.payment_refunds
        (id, tenant_id, venue_id, payment_id, amount_minor, service_date, source, actor, job_id)
      values ($1, $2, $3, $4, 100, $5, $6, $7, $8)`,
-    [refund, tenantId, venue.id, payment, day, ...SEED],
+    [refund, tenantId, venue.id, payment, night, ...SEED],
   )
   const alert = newId('al')
   await owner.query(
     `insert into restro.alerts (id, tenant_id, venue_id, service_date, kind, subject_id, source, actor, job_id)
      values ($1, $2, $3, $4, 'till_down', $5, $6, $7, $8)`,
-    [alert, tenantId, venue.id, day, table, ...SEED],
+    [alert, tenantId, venue.id, night, table, ...SEED],
   )
   const waiterCall = newId('wc')
   await owner.query(
     `insert into restro.waiter_calls (id, tenant_id, venue_id, table_id, sitting_id, service_date, source, actor, job_id)
      values ($1, $2, $3, $4, $5, $6, 'guest', 'guest', 'attack-seed')`,
-    [waiterCall, tenantId, venue.id, table, sitting, day],
+    [waiterCall, tenantId, venue.id, table, sitting, night],
   )
   const pause = newId('pa')
   await owner.query(
     `insert into restro.pauses (id, tenant_id, venue_id, service_date, scope, target_id, cause, restro_started, source, actor, job_id)
      values ($1, $2, $3, $4, 'table', $5, 'staff', true, $6, $7, $8)`,
-    [pause, tenantId, venue.id, day, table, ...SEED],
+    [pause, tenantId, venue.id, night, table, ...SEED],
   )
   // What the night's list reads (#326): one booking named after the organisation's marker, so a
   // leak of A's book into B's answer shows. The venue's turn time is seeded above (#325).
@@ -312,7 +312,7 @@ async function seedVenue(
        (id, tenant_id, venue_id, service_date, starts_at, kind, status, party_size, party_label,
         source, actor, job_id)
      values ($1, $2, $3, $4, now(), 'booking', 'reserved', 2, $5, $6, $7, $8)`,
-    [reservation, tenantId, venue.id, day, `${marker} party`.slice(0, 80), ...SEED],
+    [reservation, tenantId, venue.id, night, `${marker} party`.slice(0, 80), ...SEED],
   )
   // The booking's guest (#333): a regular named after the marker, linked to the booking, with a
   // private note kept by the venue's staff member — what the guest reads, edits and the erasure
@@ -349,7 +349,7 @@ async function seedVenue(
         source, actor, job_id)
      values ($1, $2, $3, $4, $5, 'prepayment', 'captured', $6, 2000, 2000, 'EUR', 'sim', now(),
              now(), $7, $8, $9)`,
-    [prepayment, tenantId, venue.id, reservation, day, hex64(), ...SEED],
+    [prepayment, tenantId, venue.id, reservation, night, hex64(), ...SEED],
   )
   await owner.query(
     `insert into restro.guest_private_notes
@@ -372,7 +372,7 @@ async function seedVenue(
        (id, tenant_id, venue_id, service_date, starts_at, kind, status, reason,
         source, actor, job_id)
      values ($1, $2, $3, $4, now(), 'block', 'reserved', 'repair', $5, $6, $7)`,
-    [block, tenantId, venue.id, day, ...SEED],
+    [block, tenantId, venue.id, night, ...SEED],
   )
   await owner.query(
     `insert into restro.reservation_spots
@@ -403,6 +403,7 @@ async function seedVenue(
   return {
     id: venue.id,
     name,
+    night,
     menu: menuId,
     section,
     item,
