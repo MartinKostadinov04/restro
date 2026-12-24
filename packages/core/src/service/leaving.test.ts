@@ -649,23 +649,17 @@ describe.skipIf(!hasDatabase)('leaving (as the restro_app role)', () => {
       await accepted({ type: 'staff.archive', staffMemberId: staffId }, manager)
     })
 
-    it('is still named as who signs in with their account, like an owner on no list here', async () => {
+    it('is still named as who signs in with their account where they are not listed', async () => {
       const { userId, staffId } = await roleless()
       const less = await holder(['settings.roles', 'alerts.answer'])
       const team = await readStaffSettings(world.app, { ...at(world.venueId), actor: less })
       if (!team.ok) throw new Error(team.code)
-      const listedAccounts = [...team.settings.staff, ...team.settings.withoutRole].map(
-        (person) => person.accountUserId,
+      expect(await listed(less)).not.toContain(staffId)
+      const { rows } = await world.owner.query<{ display_name: string }>(
+        'select display_name from restro.staff_members where id = $1',
+        [staffId],
       )
-      const names = await world.owner.query(
-        'select user_id, display_name from restro.staff_members where user_id = any($1) and archived_at is null',
-        [[userId, ownerId]],
-      )
-      expect(names.rows).toHaveLength(2)
-      for (const { user_id, display_name } of names.rows) {
-        expect(listedAccounts).not.toContain(user_id)
-        expect(team.settings.accountHolders.get(user_id)).toBe(display_name)
-      }
+      expect(team.settings.accountHolders.get(userId)).toBe(rows[0]?.display_name)
       await accepted({ type: 'staff.archive', staffMemberId: staffId })
       const after = await readStaffSettings(world.app, { ...at(world.venueId), actor: less })
       expect(after.ok && after.settings.accountHolders.has(userId)).toBe(false)
@@ -726,6 +720,157 @@ describe.skipIf(!hasDatabase)('leaving (as the restro_app role)', () => {
       expect(await run({ type: 'staff.archive', staffMemberId: staffId })).toMatchObject({
         code: 'staff_missing',
       })
+    })
+
+    describe('who has a role for the whole organisation', () => {
+      /** An owner or admin who works at no venue. */
+      const everywhere = async (kind: 'owner' | 'admin') => {
+        const userId = await world.addUser(kind)
+        const { rows } = await world.owner.query<{ id: string }>(
+          'select id from restro.staff_members where user_id = $1',
+          [userId],
+        )
+        return { userId, staffId: sm(rows[0]?.id) }
+      }
+      const as = (userId: string): ServiceActor => ({
+        kind: 'user',
+        userId,
+        sessionId: randomUUID(),
+      })
+      const row = async (actor: ServiceActor, staffId: string, venueId = world.venueId) => {
+        const team = await readStaffSettings(world.app, { ...at(venueId), actor })
+        if (!team.ok) throw new Error(team.code)
+        return team.settings.withoutRole.find((person) => person.id === staffId)
+      }
+      /** A manager who may also give roles here. */
+      const manager = () => holder([...DEFAULT_ROLE_PERMISSIONS.manager, 'settings.roles'])
+
+      it.each([
+        ['owner', 'Owner'],
+        ['admin', 'Admin'],
+      ] as const)(
+        'lists an %s, who gets a role here, keeps the one they have and can link Telegram',
+        async (kind, name) => {
+          const { userId, staffId } = await everywhere(kind)
+          const giver = await manager()
+          expect(await row(giver, staffId)).toMatchObject({ organizationRole: name })
+          const before = await access(userId)
+          const link = () =>
+            applyService(world.app, telegram, {
+              ...at(world.venueId),
+              origin: 'worker',
+              actor: { kind: 'system' },
+              jobId: `tg-${randomUUID()}`,
+            }).then(({ result }) => result)
+          const telegram = {
+            type: 'telegram.link',
+            what: 'person',
+            staffMemberId: staffId,
+            telegramUserId: String(Math.floor(Math.random() * 1e12)),
+          } as const
+          expect(await link()).toMatchObject({ code: 'staff_missing' })
+
+          await accepted({ type: 'staff.assign', staffMemberId: staffId, roleId: 'staff' }, giver)
+
+          expect(await row(giver, staffId)).toBeUndefined()
+          const { rows } = await world.owner.query<{ kind: string; venue_id: string | null }>(
+            `select r.kind, a.venue_id from restro.role_assignments a
+               join restro.roles r on r.id = a.role_id
+              where a.staff_member_id = $1 and a.ended_at is null order by a.venue_id nulls first`,
+            [staffId],
+          )
+          expect(rows).toEqual([
+            { kind, venue_id: null },
+            { kind: 'staff', venue_id: world.venueId },
+          ])
+          expect(await access(userId)).toEqual(before)
+          expect(await link()).toMatchObject({ status: 'accepted' })
+        },
+      )
+
+      it('is given a role only by whoever may give one here', async () => {
+        const { staffId } = await everywhere('admin')
+        const command = { type: 'staff.assign', staffMemberId: staffId, roleId: 'manager' } as const
+        const waiter = await holder(['alerts.answer', 'sold_out'])
+        expect(await run(command, waiter)).toMatchObject({ code: 'permission_denied' })
+        const less = await holder(['settings.roles', 'alerts.answer'])
+        expect(await run(command, less)).toMatchObject({ code: 'permission_not_held' })
+        expect(await row(less, staffId)).toMatchObject({ id: staffId })
+      })
+
+      it('is on no list while they work at another venue, and on it once that is over', async () => {
+        const { staffId } = await everywhere('admin')
+        const assign = { type: 'staff.assign', staffMemberId: staffId, roleId: 'staff' } as const
+        await accepted(assign, owner(), at(secondVenue))
+        expect(await row(owner(), staffId)).toBeUndefined()
+        await accepted({ type: 'staff.unassign', staffMemberId: staffId }, owner(), at(secondVenue))
+        expect(await row(owner(), staffId)).toMatchObject({ removable: true })
+      })
+
+      it('offers the removal to nobody the server would refuse', async () => {
+        await givePassword(ownerId)
+        const people = { owner: await everywhere('owner'), admin: await everywhere('admin') }
+        const otherAdmin = as((await everywhere('admin')).userId)
+        const answers: [ServiceActor, 'owner' | 'admin', boolean][] = [
+          [await manager(), 'owner', false],
+          [await manager(), 'admin', false],
+          [otherAdmin, 'owner', false],
+          [otherAdmin, 'admin', true],
+          [owner(), 'owner', true],
+        ]
+        for (const [actor, kind, removable] of answers) {
+          const { staffId } = people[kind]
+          expect(await row(actor, staffId)).toMatchObject({ removable })
+          const result = await run({ type: 'staff.archive', staffMemberId: staffId }, actor)
+          expect(result).toMatchObject(
+            removable ? { status: 'accepted' } : { code: 'permission_denied' },
+          )
+        }
+      })
+
+      it('keeps the last owner on the list, and in the organisation', async () => {
+        const alone = await openServiceWorld('leaving-listed')
+        try {
+          const userId = await alone.addUser('owner')
+          await givePassword(userId)
+          const actor = as(userId)
+          const team = await readStaffSettings(alone.app, { ...alone, actor })
+          if (!team.ok) throw new Error(team.code)
+          const [self] = team.settings.withoutRole
+          expect(self).toMatchObject({ accountUserId: userId, removable: false })
+          expect(
+            await run({ type: 'staff.archive', staffMemberId: sm(self?.id) }, actor, alone),
+          ).toMatchObject({ code: 'last_owner' })
+        } finally {
+          await alone.close()
+        }
+      })
+
+      it.each(['owner', 'admin'] as const)(
+        'leaves an %s who also works here out of a manager’s hands',
+        async (kind) => {
+          await givePassword(ownerId)
+          const { userId, staffId } = await everywhere(kind)
+          const giver = await manager()
+          await accepted({ type: 'staff.assign', staffMemberId: staffId, roleId: 'staff' }, giver)
+          const commands: readonly ServiceCommand[] = [
+            { type: 'staff.archive', staffMemberId: staffId },
+            { type: 'staff.link_account', staffMemberId: staffId, userId: null },
+            { type: 'staff.link_telegram', staffMemberId: staffId, telegramUserId: null },
+            { type: 'pin.reset', staffMemberId: staffId },
+            { type: 'pin.reveal', staffMemberIds: [staffId] },
+          ]
+          for (const command of commands) {
+            expect(await run(command, giver), command.type).toMatchObject({
+              code: 'permission_denied',
+            })
+          }
+          // They do these for themselves, and an owner does them for anybody.
+          for (const actor of [as(userId), owner()]) {
+            for (const command of commands.slice(2)) await accepted(command, actor)
+          }
+        },
+      )
     })
   })
 

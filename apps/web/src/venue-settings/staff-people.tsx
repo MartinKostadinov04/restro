@@ -342,7 +342,12 @@ export function StaffPeople({ view, runner }: { view: StaffView; runner: Runner 
           <ul className="divide-y rounded-lg border bg-card" data-testid="staff-without-role">
             {view.withoutRole.map((person) => (
               <li key={person.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 p-3">
-                <p className="min-w-0 flex-1 basis-40 break-words font-medium">{person.name}</p>
+                <div className="min-w-0 flex-1 basis-40 break-words">
+                  <p className="font-medium">{person.name}</p>
+                  {person.organizationRole === null ? null : (
+                    <p className="text-xs text-muted-foreground">{person.organizationRole}</p>
+                  )}
+                </div>
                 <Select value="" onValueChange={(ref) => giveRole(person, ref)} disabled={pending}>
                   <SelectTrigger
                     className="w-44 max-w-full"
@@ -358,16 +363,18 @@ export function StaffPeople({ view, runner }: { view: StaffView; runner: Runner 
                     ))}
                   </SelectContent>
                 </Select>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className={WRAPS_FORM}
-                  disabled={pending}
-                  aria-label={`${t('sf_remove_all')}: ${person.name}`}
-                  onClick={() => setAsk({ kind: 'forGood', person })}
-                >
-                  {t('sf_remove_all')}
-                </Button>
+                {person.removable ? (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className={WRAPS_FORM}
+                    disabled={pending}
+                    aria-label={`${t('sf_remove_all')}: ${person.name}`}
+                    onClick={() => setAsk({ kind: 'forGood', person })}
+                  >
+                    {t('sf_remove_all')}
+                  </Button>
+                ) : null}
               </li>
             ))}
           </ul>

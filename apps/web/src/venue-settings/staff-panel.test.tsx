@@ -406,7 +406,16 @@ describe('Settings › Staff and roles', () => {
         <StaffPanel
           view={view({
             people: [],
-            withoutRole: [{ id: MILA, name: 'Mila', accountId: null, telegramGroup: true }],
+            withoutRole: [
+              {
+                id: MILA,
+                name: 'Mila',
+                accountId: null,
+                telegramGroup: true,
+                organizationRole: null,
+                removable: true,
+              },
+            ],
           })}
         />,
       )
@@ -427,6 +436,41 @@ describe('Settings › Staff and roles', () => {
       await waitFor(() =>
         expect(removeForGoodAction).toHaveBeenCalledWith({ venueId: VENUE, staffMemberId: MILA }),
       )
+    })
+
+    it('names the organisation role there, and offers no removal the person may not do', () => {
+      const person = { accountId: null, telegramGroup: false }
+      renderWithIntl(
+        <StaffPanel
+          view={view({
+            people: [],
+            withoutRole: [
+              {
+                ...person,
+                id: 'sm_0000000000000000000003',
+                name: 'Mila',
+                organizationRole: 'Owner',
+                removable: false,
+              },
+              {
+                ...person,
+                id: 'sm_0000000000000000000004',
+                name: 'Petar',
+                organizationRole: 'Admin',
+                removable: true,
+              },
+            ],
+          })}
+        />,
+      )
+      const group = screen.getByRole('region', { name: 'No role at any venue' })
+      const [mila, petar] = within(group).getAllByRole('listitem')
+      if (mila === undefined || petar === undefined) throw new Error('two people are listed')
+      expect(within(mila).getByText('Owner')).toBeTruthy()
+      expect(within(mila).getByRole('combobox', { name: 'Role: Mila' })).toBeTruthy()
+      expect(within(mila).queryByRole('button', { name: /Remove for good/ })).toBeNull()
+      expect(within(petar).getByText('Admin')).toBeTruthy()
+      expect(within(petar).getByRole('button', { name: 'Remove for good: Petar' })).toBeTruthy()
     })
 
     it('shows no such group while everybody has a role', () => {

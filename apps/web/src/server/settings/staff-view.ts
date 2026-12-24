@@ -51,6 +51,14 @@ export interface StaffLeavingView {
   readonly telegramGroup: boolean
 }
 
+/** Somebody who works at no venue. */
+export interface StaffWithoutRoleView extends StaffLeavingView {
+  /** Their role for the whole organisation, by name (Owner, Admin), or null when they have none. */
+  readonly organizationRole: string | null
+  /** False when the actor may not remove them for good: the row only gives a role. */
+  readonly removable: boolean
+}
+
 /** One person working at the venue. */
 export interface StaffPersonView extends StaffLeavingView {
   /** The role's `ref`. */
@@ -89,8 +97,8 @@ export interface StaffView {
   readonly venueName: string
   readonly roles: readonly StaffRoleView[]
   readonly people: readonly StaffPersonView[]
-  /** People with no role at any venue whom the actor may remove for good, or give a role here. */
-  readonly withoutRole: readonly StaffLeavingView[]
+  /** People with no role at any venue, to give one here or remove for good. */
+  readonly withoutRole: readonly StaffWithoutRoleView[]
   /** This venue has a Telegram group linked for its alerts. */
   readonly telegramGroup: boolean
   readonly accounts: readonly StaffAccountView[]
@@ -194,7 +202,9 @@ export async function buildStaffView(input: {
           ? 0
           : (count.get(role.id) ?? 0),
   }))
-  const leaving = (person: StaffSettings['withoutRole'][number]): StaffLeavingView => ({
+  const leaving = (
+    person: StaffSettings['staff'][number] | StaffSettings['withoutRole'][number],
+  ): StaffLeavingView => ({
     id: person.id,
     name: person.displayName,
     accountId: person.accountUserId,
@@ -219,7 +229,11 @@ export async function buildStaffView(input: {
     venueName: input.venueName,
     roles,
     people,
-    withoutRole: settings.withoutRole.map(leaving),
+    withoutRole: settings.withoutRole.map((person) => ({
+      ...leaving(person),
+      organizationRole: person.organizationRole,
+      removable: person.removable,
+    })),
     telegramGroup: settings.telegramGroup,
     accounts: accounts.map((account) => ({
       ...account,

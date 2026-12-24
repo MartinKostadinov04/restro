@@ -6,7 +6,8 @@
 // The settings still speak of the old permissions, worked out from what each role holds by the same
 // functions `grants.ts` answers with (#366), so the ticks the editor draws are the rights the role
 // actually grants. A role for the whole organisation (Owner, Admin) is edited by no venue and is
-// not listed here, nor is somebody who has no other role.
+// not among the roles here; somebody who has no other role is listed as working at no venue, so
+// whoever gives roles here can give them one.
 
 import {
   type DbPool,
@@ -21,12 +22,14 @@ import { and, asc, eq, inArray, isNull } from 'drizzle-orm'
 
 import { PERMISSION_LIST, type PermissionKey, shippedRole } from '../access'
 import { readOrderingSettings } from '../ordering-settings'
-import { newPermissionsOfRole } from './access'
+import { newPermissionsOfRole, standingIn } from './access'
 import { oldPermissionsOfRoles } from './access/convert'
 import type { ActorFacts } from './access/facts'
 import type { ServiceActor } from './context'
-import { resolveGrants } from './grants'
+import { type ReadOnly, resolveGrants } from './grants'
 import { mayRemoveWithoutRole, peopleWithoutRole, runsOrganisation } from './leaving'
+import { mayEndRoles } from './organization/sender'
+import { ownersWhoCanSignIn } from './owners'
 import {
   DEFAULT_ROLE_KINDS,
   DEFAULT_ROLE_NAMES,
@@ -34,6 +37,7 @@ import {
   PERMISSIONS,
   type Permission,
 } from './permissions'
+import type { HeldAssignment } from './roles-held'
 import { defaultKindOf, SHIPPED_KIND } from './shipped-roles'
 
 /** One role as the settings show it. */
@@ -73,6 +77,14 @@ export interface StaffView {
   readonly telegramGroup: boolean
 }
 
+/** Somebody who works at no venue. */
+export interface WithoutRoleView extends Omit<StaffView, 'roleId'> {
+  /** Their role for the whole organisation (Owner, Admin), or null when they have no role at all. */
+  readonly organizationRole: string | null
+  /** Whether the actor may remove them for good; `staff.archive` checks it again. */
+  readonly removable: boolean
+}
+
 /** A live shared device of the venue. */
 export interface DeviceView {
   readonly id: string
@@ -87,10 +99,11 @@ export interface StaffSettings {
   readonly roles: readonly RoleView[]
   readonly staff: readonly StaffView[]
   /**
-   * People with no role at any venue whom the actor may remove for good from here, or give a role
-   * here again (#1252): whoever was removed from their only venue is on no venue's list.
+   * People with no role at any venue, to give one here: those with no role at all whom the actor
+   * may remove for good from here (#1252), because whoever was removed from their only venue is on
+   * no venue's list; and everybody whose only role is for the whole organisation (D212).
    */
-  readonly withoutRole: readonly Omit<StaffView, 'roleId'>[]
+  readonly withoutRole: readonly WithoutRoleView[]
   /** How many live people hold the Owner role of the organisation. */
   readonly owners: number
   /**
@@ -140,6 +153,47 @@ export function addedSince(
       !held.has(permission) &&
       newPermissionsOfRole([permission]).some((key) => since(key) > role.catalogueSeen),
   )
+}
+
+/** Somebody with a role for the whole organisation. */
+interface OrganizationHolder {
+  /** Every role they have now, there and at venues: what `rolesHeld` reads of one person. */
+  readonly held: Pick<HeldAssignment, 'kind' | 'venueId' | 'permissions'>[]
+  /** What their roles for the whole organisation are called. */
+  readonly names: string[]
+  owner: boolean
+  /** Whether they have a role at a live venue as well. */
+  atVenue: boolean
+}
+
+/** The live people with a role for the whole organisation (Owner, Admin). */
+async function organizationHolders(tx: ReadOnly): Promise<Map<string, OrganizationHolder>> {
+  const rows = await tx
+    .select({
+      id: roleAssignments.staffMemberId,
+      venueId: roleAssignments.venueId,
+      venueArchivedAt: venues.archivedAt,
+      kind: roles.kind,
+      name: roles.name,
+      permissions: roles.permissions,
+    })
+    .from(roleAssignments)
+    .innerJoin(roles, eq(roles.id, roleAssignments.roleId))
+    .innerJoin(staffMembers, eq(staffMembers.id, roleAssignments.staffMemberId))
+    .leftJoin(venues, eq(venues.id, roleAssignments.venueId))
+    .where(and(isNull(roleAssignments.endedAt), isNull(staffMembers.archivedAt)))
+    .orderBy(asc(roleAssignments.id))
+  const people = new Map<string, OrganizationHolder>()
+  for (const { id, name, venueArchivedAt, ...role } of rows) {
+    const person = people.get(id) ?? { held: [], names: [], owner: false, atVenue: false }
+    people.set(id, person)
+    person.held.push(role)
+    if (role.venueId === null) {
+      person.names.push(name)
+      person.owner ||= role.kind === 'owner'
+    } else if (venueArchivedAt === null) person.atVenue = true
+  }
+  return new Map([...people].filter(([, { names }]) => names.length > 0))
 }
 
 /** The venue's roles, staff and shared devices, for an actor holding `settings.roles` there. */
@@ -240,9 +294,17 @@ export async function readStaffSettings(
           ).map((row) => row.id),
     )
     const without = await peopleWithoutRole(tx)
-    const runs = without.size > 0 && (await runsOrganisation(tx, input.tenantId, input.actor))
+    const holders = await organizationHolders(tx)
+    const nowhere = [...holders.values()].some(({ atVenue }) => !atVenue)
+    const runs =
+      (without.size > 0 || nowhere) && (await runsOrganisation(tx, input.tenantId, input.actor))
+    // As if they had just signed in: a button asks for that itself when it is pressed.
+    const now = new Date()
+    const standing =
+      runs && nowhere ? await standingIn(tx, { ...input, signedInAt: now, now }) : null
+    const ableOwners = standing === null ? [] : await ownersWhoCanSignIn(tx, input.tenantId)
     const staff: StaffView[] = []
-    const withoutRole: Omit<StaffView, 'roleId'>[] = []
+    const withoutRole: WithoutRoleView[] = []
     for (const person of people) {
       const shown = {
         id: person.id,
@@ -257,6 +319,18 @@ export async function readStaffSettings(
         staff.push({ ...shown, roleId: person.roleId })
         continue
       }
+      const holder = holders.get(person.id)
+      if (holder !== undefined && !holder.atVenue) {
+        withoutRole.push({
+          ...shown,
+          organizationRole: holder.names.join(', '),
+          removable:
+            standing !== null &&
+            mayEndRoles(standing, holder.held) &&
+            (!holder.owner || ableOwners.some((userId) => userId !== person.userId)),
+        })
+        continue
+      }
       const last = without.get(person.id)
       if (last === undefined) continue
       const answer = mayRemoveWithoutRole(last, {
@@ -264,21 +338,8 @@ export async function readStaffSettings(
         permissions: grants.permissions,
         runsOrganisation: runs,
       })
-      if (answer === 'yes') withoutRole.push(shown)
+      if (answer === 'yes') withoutRole.push({ ...shown, organizationRole: null, removable: true })
     }
-
-    const whole = await tx
-      .select({ id: roleAssignments.staffMemberId, kind: roles.kind })
-      .from(roleAssignments)
-      .innerJoin(roles, eq(roles.id, roleAssignments.roleId))
-      .innerJoin(staffMembers, eq(staffMembers.id, roleAssignments.staffMemberId))
-      .where(
-        and(
-          isNull(roleAssignments.venueId),
-          isNull(roleAssignments.endedAt),
-          isNull(staffMembers.archivedAt),
-        ),
-      )
 
     const sessionId = 'sessionId' in input.actor ? input.actor.sessionId : null
     const devices = await tx
@@ -298,8 +359,8 @@ export async function readStaffSettings(
         roles: [...defaults, ...own],
         staff,
         withoutRole,
-        owners: new Set(whole.flatMap((held) => (held.kind === 'owner' ? [held.id] : []))).size,
-        everywhere: new Set(whole.map((held) => held.id)),
+        owners: [...holders.values()].filter(({ owner }) => owner).length,
+        everywhere: new Set(holders.keys()),
         accountHolders: new Map(
           people.flatMap(({ userId, displayName }) =>
             userId === null ? [] : [[userId, displayName]],

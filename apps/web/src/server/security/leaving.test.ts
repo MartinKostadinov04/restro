@@ -654,6 +654,8 @@ describe.skipIf(!hasDatabase)(
         name: 'Waiter',
         accountId: userId,
         telegramGroup: false,
+        organizationRole: null,
+        removable: true,
       })
       expect(await remove(a, staffMemberId)).toMatchObject({ ok: true })
       expect(await sessionsOf(userId)).toEqual([])
