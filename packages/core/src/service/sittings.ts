@@ -41,6 +41,7 @@ import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm
 
 import { setPaymentTableIn, setTableTagIn } from '../apply/tables'
 import { newId } from '../ids'
+import { type OutsideHours, outsideHours, outsideOpeningHolds } from '../service-hours'
 import type { ServiceTx } from './definition'
 import { TABLE_VANISHED_CAUSE } from './floor-pause'
 import { tableIsGone } from './guest-tables'
@@ -50,6 +51,7 @@ import { foundBySitting } from './payment-kind'
 import { accepted, type ResultDetails, refused, type ServiceResult } from './results'
 import type { Sitting } from './rows'
 import { changedSince, tokenEntry, type UndoToken } from './undo'
+import { venueClock } from './venue-clock'
 
 /** Why a sitting ended (the `end_reason` column's list). */
 export const SITTING_END_REASONS = [
@@ -186,11 +188,15 @@ async function openedBy(stx: ServiceTx, sitting: Sitting) {
  * Opens a sitting on the table, which the caller locked `update` and found without one. Another
  * writer may open it between that look and this insert (there was no row to lock): then its
  * sitting stands and is returned with `opened: false`.
+ *
+ * `outsideHours` marks a sitting staff opened by hand outside opening hours (#1338). Only a sitting
+ * inserted here gets the mark; one that was open already never does.
  */
 async function startSitting(
   stx: ServiceTx,
   tableId: string,
   how: OpenedHow,
+  outsideHours = false,
 ): Promise<{ readonly sitting: Sitting; readonly opened: boolean }> {
   const [row] = await stx.tx
     .insert(sittings)
@@ -201,6 +207,7 @@ async function startSitting(
       tableId,
       serviceDate: stx.serviceDate,
       openedHow: how,
+      openedOutsideHours: outsideHours,
       ...stx.provenance,
     })
     .onConflictDoNothing()
@@ -214,7 +221,12 @@ async function startSitting(
     return { sitting: theirs, opened: false }
   }
   await stx.rows.orderOfNewSitting(row)
-  await stx.log({ kind: 'sitting.opened', tableId, sittingId: row.id, details: { how } })
+  await stx.log({
+    kind: 'sitting.opened',
+    tableId,
+    sittingId: row.id,
+    details: { how, ...(outsideHours ? { outsideHours } : {}) },
+  })
   return { sitting: row, opened: true }
 }
 
@@ -334,11 +346,28 @@ export type TableOpening =
     }
   | { readonly ok: false; readonly code: OpenRefusal }
 
+/** What a staff command says of opening outside opening hours: a person answered the question. */
+interface OutsideConfirmation {
+  readonly confirmedOutsideHours?: true | undefined
+}
+
+/** Why the venue is outside its opening hours at the caller's clock, or null while it is open. */
+const outsideNow = (stx: ServiceTx): OutsideHours | null =>
+  outsideHours(stx.now, venueClock(stx.venue))
+
 /**
- * **The one way a table is opened for phones.** `table.open` is this plus its answer, and so is
- * seating a party on the hostess's screen (ticket #329): there is one opener, so a table opened at
- * the door is a table opened by a waiter in every respect — same sitting, same order row, same
- * `sitting.opened` Log entry, same version bump that tells the phones at the table.
+ * The question before a table is opened outside opening hours (#1338), as a refusal: why it is
+ * outside, and for Open all how many tables would open.
+ */
+const askOutsideHours = (outside: OutsideHours, count?: number): ServiceResult =>
+  refused(null, 'outside_hours', { ...outside, ...(count === undefined ? {} : { count }) })
+
+/**
+ * Seating a party on the hostess's screen (ticket #329) opens its table through this. A table
+ * opened at the door is a table opened by a waiter in every respect (same sitting, same order row,
+ * same `sitting.opened` Log entry, same version bump that tells the phones at the table) but one:
+ * outside opening hours nobody is asked and the sitting has no mark, so its phones order only from
+ * the opening on (#1338). `table.open` asks first (`openTable`).
  *
  * A table already open is answered with its sitting and `opened: false`, whatever `openability`
  * says of it: a table that is open stays open, and this is not the place that closes one.
@@ -358,16 +387,25 @@ export async function openTableFor(
   return { ok: true, ...(await startSitting(stx, tableId, how)) }
 }
 
-/** `table.open`: opens the table for phones, or says who already did. */
+/**
+ * `table.open`: opens the table for phones, or says who already did. Outside opening hours a table
+ * that would really be opened is refused `outside_hours` until the command says a person confirmed
+ * it; then its sitting carries the mark (#1338). One already open is answered as it is, unmarked.
+ */
 export async function openTable(
   stx: ServiceTx,
-  command: { readonly tableId: string },
+  command: { readonly tableId: string } & OutsideConfirmation,
 ): Promise<ServiceResult> {
-  const opening = await openTableFor(stx, command.tableId)
-  if (!opening.ok) return refused(null, opening.code)
-  return accepted(null, {
-    details: { opened: opening.opened, ...(await openedBy(stx, opening.sitting)) },
-  })
+  const refusal = (await openability(stx, [command.tableId])).get(command.tableId) ?? null
+  const open = await stx.rows.openSitting(command.tableId, 'update')
+  if (open !== null) {
+    return accepted(null, { details: { opened: false, ...(await openedBy(stx, open)) } })
+  }
+  if (refusal !== null) return refused(null, refusal)
+  const outside = outsideNow(stx)
+  if (outside !== null && command.confirmedOutsideHours !== true) return askOutsideHours(outside)
+  const { sitting, opened } = await startSitting(stx, command.tableId, 'one', outside !== null)
+  return accepted(null, { details: { opened, ...(await openedBy(stx, sitting)) } })
 }
 
 /** `table.close`: ends the table's sitting, or says how its last one ended. */
@@ -512,10 +550,17 @@ export async function undoOpenAll(
  * `table.new_guests`: ends the sitting named (or the open one, when none is named) and opens the
  * next at once; on a closed table it opens one. When the table's open sitting is no longer the one
  * named, the new group has sat down already and nothing changes.
+ *
+ * Outside opening hours (#1338) a closed table is opened as `table.open` opens it: only once a
+ * person confirmed it. A table open with the mark hands it to the new sitting and nobody is asked
+ * again; an open one without it is renewed without it. During opening hours no sitting is marked.
  */
 export async function newGuests(
   stx: ServiceTx,
-  command: { readonly tableId: string; readonly sittingId?: string | undefined },
+  command: {
+    readonly tableId: string
+    readonly sittingId?: string | undefined
+  } & OutsideConfirmation,
 ): Promise<ServiceResult> {
   const refusal = (await openability(stx, [command.tableId])).get(command.tableId) ?? null
   const open = await stx.rows.openSitting(command.tableId, 'update')
@@ -525,8 +570,15 @@ export async function newGuests(
     })
   }
   if (refusal !== null) return refused(null, refusal)
+  const outside = outsideNow(stx)
+  if (outside !== null && open === null && command.confirmedOutsideHours !== true) {
+    return askOutsideHours(outside)
+  }
+  const marked =
+    outside !== null &&
+    (open === null || outsideOpeningHolds(open, stx.now, venueClock(stx.venue)))
   if (open !== null) await endSitting(stx, open, 'new_guests')
-  const { sitting } = await startSitting(stx, command.tableId, 'one')
+  const { sitting } = await startSitting(stx, command.tableId, 'one', marked)
   return accepted(null, {
     details: { renewed: true, endedSittingId: open?.id ?? null, ...(await openedBy(stx, sitting)) },
   })
@@ -534,9 +586,14 @@ export async function newGuests(
 
 /**
  * `tables.open_all`: opens every table of the venue that phones may use and is closed. Payment,
- * Not assigned, hidden, gone and vanished tables are left closed and counted as skipped.
+ * Not assigned, hidden, gone and vanished tables are left closed and counted as skipped. Outside
+ * opening hours it is refused `outside_hours`, with how many it would open, until a person confirmed
+ * it; with nothing to open there is no question (#1338).
  */
-export async function openAllTables(stx: ServiceTx): Promise<ServiceResult> {
+export async function openAllTables(
+  stx: ServiceTx,
+  command: OutsideConfirmation = {},
+): Promise<ServiceResult> {
   const live = await stx.tx
     .select({ id: venueTables.id })
     .from(venueTables)
@@ -547,10 +604,14 @@ export async function openAllTables(stx: ServiceTx): Promise<ServiceResult> {
   )
   const candidates = [...checked].filter(([, refusal]) => refusal === null).map(([id]) => id)
   const open = await stx.rows.openSittings(candidates, 'update')
+  const closed = candidates.filter((tableId) => open.get(tableId) === null)
+  const outside = outsideNow(stx)
+  if (outside !== null && closed.length > 0 && command.confirmedOutsideHours !== true) {
+    return askOutsideHours(outside, closed.length)
+  }
   let opened = 0
-  for (const tableId of candidates) {
-    if (open.get(tableId) !== null) continue
-    if ((await startSitting(stx, tableId, 'all')).opened) opened += 1
+  for (const tableId of closed) {
+    if ((await startSitting(stx, tableId, 'all', outside !== null)).opened) opened += 1
   }
   return accepted(null, {
     details: {
@@ -583,6 +644,8 @@ export async function closeOpenTables(
     readonly keepPaying?: boolean
     /** Only these sittings; left out, every open one. */
     readonly only?: ReadonlySet<string>
+    /** Sittings left open and not counted: opened outside opening hours after the closing (#1338). */
+    readonly spare?: (sitting: Sitting) => boolean
   } = {},
 ): Promise<ServiceResult> {
   const seen = await stx.tx
@@ -594,7 +657,8 @@ export async function closeOpenTables(
   const locked = tableIds.flatMap((tableId) => {
     const sitting = open.get(tableId)
     if (sitting === null || sitting === undefined) return []
-    return options.only === undefined || options.only.has(sitting.id) ? [sitting] : []
+    if (options.only !== undefined && !options.only.has(sitting.id)) return []
+    return options.spare?.(sitting) === true ? [] : [sitting]
   })
   const paying =
     options.keepPaying === true

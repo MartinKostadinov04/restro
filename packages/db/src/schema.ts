@@ -1905,6 +1905,12 @@ export const sittings = restro.table(
     openedAt: timestamp('opened_at', { withTimezone: true }).notNull().defaultNow(),
     /** Opened alone, or with "Open all". */
     openedHow: text('opened_how').notNull(),
+    /**
+     * Opened by hand outside the venue's opening hours, after staff confirmed it (#1338): its phones
+     * can order outside those hours, until the next closing hour. Stored, not worked out from the
+     * hours, which an owner can change while the table is open.
+     */
+    openedOutsideHours: boolean('opened_outside_hours').notNull().default(false),
     endedAt: timestamp('ended_at', { withTimezone: true }),
     endReason: text('end_reason'),
     /** Whether the POS bill has held lines, so a table opened before its first item isn't ended. */

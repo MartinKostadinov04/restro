@@ -666,6 +666,13 @@
       "when": 1798068739677,
       "tag": "0094_payment_access_lost_endings",
       "breakpoints": true
+    },
+    {
+      "idx": 95,
+      "version": "7",
+      "when": 1798108320547,
+      "tag": "0095_sittings_opened_outside_hours",
+      "breakpoints": true
     }
   ]
 }

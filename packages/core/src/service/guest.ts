@@ -85,7 +85,7 @@ import { CARD_FLOOR_MINOR, readPayingSettings, smallestCardMinor } from '../payi
 import { FAST_POLL_MS } from '../poll-cadence'
 import { hashTableCode } from '../qr'
 import { serviceDate, wallClock } from '../service-day'
-import { type GuestNight, guestNight } from '../service-hours'
+import { type GuestNight, guestNight, tableNight } from '../service-hours'
 import { orderFromRow, UNDO_WINDOW_MS } from '../table-order'
 import type { CallWaiterKind } from '../theme'
 import { applyService } from './apply-service'
@@ -215,7 +215,10 @@ export interface GuestTableState {
     readonly sharing: boolean
     /** An email for the venue's electronic receipt can be given when paying here (D127, #186). */
     readonly receiptEmail: boolean
-    /** The venue's night (#82): "Last orders at 04:30", "closed for tonight", opening later. */
+    /**
+     * The table's night (#82, #1338): "Last orders at 04:30", "closed for tonight", opening later,
+     * or not open at all. A table staff opened outside opening hours reads `open`.
+     */
     readonly night: GuestNight
     /** Whether pay-first items can be paid at Send here now (#113, #114); no ids. */
     readonly payFirst: PayFirstState
@@ -506,6 +509,8 @@ interface GuardRead {
   readonly sittingId: string | null
   /** When that sitting opened (ms since the epoch), or null with no sitting. */
   readonly sittingOpenedAt: number | null
+  /** Whether staff opened that sitting outside opening hours, after confirming it (#1338). */
+  readonly sittingOutsideHours: boolean
 }
 
 async function readGuard(pool: DbPool, target: CodeTarget): Promise<GuardRead | null> {
@@ -521,7 +526,11 @@ async function readGuard(pool: DbPool, target: CodeTarget): Promise<GuardRead | 
       .where(eq(venues.id, target.venueId))
     if (venue === undefined) return null
     const [open] = await tx
-      .select({ id: sittings.id, openedAt: sittings.openedAt })
+      .select({
+        id: sittings.id,
+        openedAt: sittings.openedAt,
+        openedOutsideHours: sittings.openedOutsideHours,
+      })
       .from(sittings)
       .where(and(eq(sittings.tableId, target.tableId), isNull(sittings.endedAt)))
     return {
@@ -532,6 +541,7 @@ async function readGuard(pool: DbPool, target: CodeTarget): Promise<GuardRead | 
       dayEndsAt: venue.dayEndsAt,
       sittingId: open?.id ?? null,
       sittingOpenedAt: open?.openedAt.getTime() ?? null,
+      sittingOutsideHours: open?.openedOutsideHours ?? false,
     }
   })
 }
@@ -613,9 +623,24 @@ function clockIn(at: Date, timeZone: string): string {
 /** The location part when the caller gives none (a venue that doesn't check). */
 const NIGHT_OPEN: GuestNight = { state: 'open', at: null }
 
-/** The venue's night as a phone is told it, at `now` (milliseconds). */
+/** The table's night as a phone is told it, at `now` (milliseconds): what Send answers by. */
 function nightOf(guard: GuardRead, now: number): GuestNight {
-  return guestNight(guard.settings, guard.timezone, guard.dayEndsAt, new Date(now))
+  const at = new Date(now)
+  if (guard.sittingOpenedAt === null) {
+    return guestNight(guard.settings, guard.timezone, guard.dayEndsAt, at)
+  }
+  return tableNight(
+    {
+      timeZone: guard.timezone,
+      dayEndsAt: guard.dayEndsAt,
+      hours: guard.settings.serviceHours,
+    },
+    at,
+    {
+      openedOutsideHours: guard.sittingOutsideHours,
+      openedAt: new Date(guard.sittingOpenedAt),
+    },
+  )
 }
 
 const LOCATION_OFF: GuestLocation = {

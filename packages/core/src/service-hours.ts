@@ -80,7 +80,10 @@ function timesOf(date: string, hours: ServiceHoursOfDay, clock: ServiceClock) {
   }
 }
 
-/** True once the venue has opened any weekday: before that the hours gate nothing. */
+/**
+ * True once the venue has opened any weekday. Before that it has no night, so no opening and no
+ * closing, and phones can't order except at a table staff opened by hand (#1338).
+ */
 export function hoursConfigured(hours: OrderingSettings['serviceHours']): boolean {
   return WEEKDAYS.some((day) => hours[day] !== null)
 }
@@ -146,8 +149,7 @@ export function serviceNightAt(now: Date, clock: ServiceClock): ServiceNight {
 
 /**
  * One service day's opening and closing, wherever `now` is (a booking is taken for any night).
- * `null` for a weekday the venue keeps closed, and for a venue that has opened no weekday at all —
- * the hours gate nothing until some weekday is open (`hoursConfigured`).
+ * `null` for a weekday the venue keeps closed, and for a venue that has opened no weekday at all.
  */
 export function serviceHoursOn(
   date: string,
@@ -199,25 +201,82 @@ export function preOpeningCheckAt(
   }
 }
 
+/** The latest closing time at or before `now`, or null when the venue has had none (no hours). */
+export function lastClosingAt(now: Date, clock: ServiceClock): Date | null {
+  const today = serviceDate(now, clock.timeZone, clock.dayEndsAt)
+  for (let back = 0; back <= WEEKDAYS.length; back++) {
+    const date = addDaysToDay(today, -back)
+    const hours = clock.hours[weekdayOf(date)]
+    if (hours === null) continue
+    const { closesAt } = timesOf(date, hours, clock)
+    if (closesAt.getTime() <= now.getTime()) return closesAt
+  }
+  return null
+}
+
+/**
+ * Why `now` is outside the venue's opening hours (#1338): `later` before tonight's opening (with
+ * its wall-clock time), `closed` from tonight's closing on or on a closed weekday, `none` where no
+ * weekday is opened at all.
+ */
+export type OutsideHours =
+  | { readonly reason: 'later'; readonly opensAt: string }
+  | { readonly reason: 'closed' | 'none' }
+
+/**
+ * Whether `now` is outside the venue's opening hours, and why; null from opening to closing. Between
+ * last orders and closing the venue is still open: phones can't order then, but it isn't outside.
+ */
+export function outsideHours(now: Date, clock: ServiceClock): OutsideHours | null {
+  if (!hoursConfigured(clock.hours)) return { reason: 'none' }
+  const night = serviceNightAt(now, clock)
+  if (night.hours === null || night.tablesClosed) return { reason: 'closed' }
+  if (night.phase === 'before_opening') return { reason: 'later', opensAt: night.hours.opens }
+  return null
+}
+
+/** What a sitting says about its opening: whether staff confirmed it outside the hours, and when. */
+export interface OutsideOpening {
+  /** The sitting's stored mark (`sittings.opened_outside_hours`). */
+  readonly openedOutsideHours: boolean
+  readonly openedAt: Date
+}
+
+/**
+ * Whether a table staff opened outside opening hours still holds: no closing time has come since it
+ * was opened (#1338). It closes at the next closing like any other table, and one a payment keeps
+ * open past that closing takes no more orders. The mark is only ever written outside the hours, so
+ * an opening stamped in the minute before a closing is the database's clock running behind the
+ * app's, not an opening before that closing.
+ */
+export function outsideOpeningHolds(
+  sitting: OutsideOpening,
+  now: Date,
+  clock: ServiceClock,
+): boolean {
+  if (!sitting.openedOutsideHours) return false
+  const closed = lastClosingAt(now, clock)
+  return closed === null || sitting.openedAt.getTime() >= minutesBefore(closed, 1).getTime()
+}
+
 /**
  * What a phone is told of the night (D122 §4): `last_orders` from 10 minutes before last orders,
- * `closed` after them (or all night when the weekday is closed), `opens_later` before opening.
- * `at` is the wall-clock time the words name: last orders for `last_orders`, opening for
- * `opens_later`. A venue that has opened no weekday yet is never gated: `open`.
+ * `closed` after them, `opens_later` before opening, `not_open` where there is no night at all: a
+ * closed weekday, or a venue that has opened no weekday (#1338). `at` is the wall-clock time the
+ * words name: last orders for `last_orders`, opening for `opens_later`.
  */
 export interface GuestNight {
-  readonly state: 'open' | 'last_orders' | 'opens_later' | 'closed'
+  readonly state: 'open' | 'last_orders' | 'opens_later' | 'closed' | 'not_open'
   readonly at: string | null
 }
 
-/** The night as a phone is told it. */
+/** The night as the venue's hours alone say it, for a table nobody opened outside them. */
 export function guestNight(
   settings: Pick<OrderingSettings, 'serviceHours'>,
   timeZone: string,
   dayEndsAt: string,
   now: Date,
 ): GuestNight {
-  if (!hoursConfigured(settings.serviceHours)) return { state: 'open', at: null }
   const night = serviceNightAt(now, {
     timeZone,
     dayEndsAt,
@@ -225,6 +284,7 @@ export function guestNight(
   })
   switch (night.phase) {
     case 'closed_night':
+      return { state: 'not_open', at: null }
     case 'ordering_closed':
       return { state: 'closed', at: null }
     case 'before_opening':
@@ -236,7 +296,19 @@ export function guestNight(
   }
 }
 
-/** True when phones may send an order now: not before opening, not after last orders. */
+/**
+ * The night at one open table, from the hours and its sitting's mark (#1338): the one answer to
+ * "may this table's phones send now" (`phonesMaySend`), for Send, pay-first and what the phone and
+ * Tonight show. Outside opening hours a table staff opened by hand is `open`; from opening to
+ * closing the mark counts for nothing and the table follows the hours, last orders included.
+ */
+export function tableNight(clock: ServiceClock, now: Date, sitting: OutsideOpening): GuestNight {
+  return outsideOpeningHolds(sitting, now, clock) && outsideHours(now, clock) !== null
+    ? { state: 'open', at: null }
+    : guestNight({ serviceHours: clock.hours }, clock.timeZone, clock.dayEndsAt, now)
+}
+
+/** True when phones may send an order now: not outside opening hours, not after last orders. */
 export function phonesMaySend(night: GuestNight): boolean {
   return night.state === 'open' || night.state === 'last_orders'
 }
