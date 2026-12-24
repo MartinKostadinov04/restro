@@ -14,8 +14,9 @@ name: CI
 # the docs) runs when `docs` is true. If `changes` cannot tell, both are true: run everything.
 #
 # The gate is several jobs so that no single job can reach its time limit (#285): `static` (lint,
-# types, import rules, secret scan), `unit` (migrations and the unit and integration tests), `e2e`
-# (the build and the Playwright specs, in shards, each on its own runner with its own database) and
+# types, import rules, secret scan), `unit` (migrations and the unit and integration tests, in two
+# halves), `e2e` (the build and the Playwright specs, in shards; a half or a shard is a runner of
+# its own with its own database) and
 # `checks`, which waits for all of them and is the one result to require: it keeps the name the
 # single gate job always had. `e2e-report` only merges the shards' reports for download.
 on:
@@ -239,14 +240,20 @@ jobs:
           GITLEAKS_ENABLE_COMMENTS: 'false'
 
   unit:
-    name: Unit and database tests
+    name: Unit and database tests (half ${{ matrix.half }} of 2)
     needs: changes
     if: ${{ needs.changes.outputs.code == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    strategy:
+      # A red half must not hide the other: both report.
+      fail-fast: false
+      matrix:
+        half: [1, 2]
 
     # Postgres for the packages/db integration tests (required in CI). CI never uses
-    # docker-compose.yml or `pnpm db:local`; this container is the CI database, one per job.
+    # docker-compose.yml or `pnpm db:local`; this container is the CI database, one per job (and
+    # one per half here).
     services:
       postgres:
         image: postgres:17.10
@@ -298,8 +305,10 @@ jobs:
           echo "PG_DUMP_PATH=/usr/lib/postgresql/17/bin/pg_dump" >> "$GITHUB_ENV"
           echo "PG_RESTORE_PATH=/usr/lib/postgresql/17/bin/pg_restore" >> "$GITHUB_ENV"
 
+      # Vitest's own split: it orders the test files by a hash of their path and cuts that list in
+      # two, so a new file is in exactly one half with no list to edit.
       - name: Test
-        run: pnpm test
+        run: pnpm test --shard=${{ matrix.half }}/2
 
   # Migrations under an owner shaped like the hosted one (RR-O9, RR-43). The other jobs migrate as
   # the service container's superuser, so a migration that works only for a superuser would pass
