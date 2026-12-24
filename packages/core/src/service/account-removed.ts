@@ -64,8 +64,10 @@ export async function raiseOutcomeUnknown(
   })
   await stx.log({
     kind: 'alert.raised',
-    tableId: payment.tableId,
-    sittingId: payment.sittingId,
+    paymentId: payment.id,
+    ...(song === null ? {} : { songRequestId: song }),
+    ...(payment.tableId === null ? {} : { tableId: payment.tableId }),
+    ...(payment.sittingId === null ? {} : { sittingId: payment.sittingId }),
     reason: PAYMENT_OUTCOME_UNKNOWN_KIND,
     details: { alertId: id },
   })
