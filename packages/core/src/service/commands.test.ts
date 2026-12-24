@@ -46,7 +46,7 @@ describe('the service commands', () => {
     }
   })
 
-  it('asks the DJ’s queue beside the pause for the door, and a second key nowhere else (D212)', () => {
+  it('asks a second key for the door and for bringing a booking back, and nowhere else (D212)', () => {
     const narrowed = Object.entries(SERVICE_COMMANDS)
       .filter(([, definition]) => 'alsoNeeds' in definition)
       .map(([type, definition]) => [
@@ -55,6 +55,8 @@ describe('the service commands', () => {
         (definition as { alsoNeeds: readonly Permission[] }).alsoNeeds,
       ])
     expect(narrowed).toEqual([
+      ['reservation.restore', 'reservations.manage', ['reservations.tonight']],
+      ['reservation.undo_put_back', 'reservations.manage', ['reservations.tonight']],
       ['songs.open_door', 'ordering.pause', ['songs.queue']],
       ['songs.close_door', 'ordering.pause', ['songs.queue']],
     ])

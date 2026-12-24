@@ -403,15 +403,14 @@ every module off | owner, DJ, staff, marked | refused
 ordering off | staff without reservations.tonight | refused
 
 ## restoreBookingAction
-own sign-in | owner, admin, venue owner, manager, reservations only, reservations.manage only, Restro's team, Restro's team as member | reservation_not_deleted
-own sign-in | member, staff, staff and log, DJ, empty role, manager elsewhere | permission_denied
+own sign-in | owner, admin, venue owner, manager, reservations only, Restro's team, Restro's team as member | reservation_not_deleted
+own sign-in | member, staff, staff and log, DJ, reservations.manage only, empty role, manager elsewhere | permission_denied
 own sign-in | left, nobody | sent to /login
 own sign-in | Restro's team before entering | sent to /organizations
 own sign-in | another organisation | venue_missing
-one old permission | reservations.manage | reservation_not_deleted
 tablet, nobody named | marked, paired | pin_required
-tablet with a PIN | venue owner, manager, reservations only, reservations.manage only | reservation_not_deleted
-tablet with a PIN | staff, staff and log, DJ, empty role, manager elsewhere, left | pin_required
+tablet with a PIN | venue owner, manager, reservations only | reservation_not_deleted
+tablet with a PIN | staff, staff and log, DJ, reservations.manage only, empty role, manager elsewhere, left | pin_required
 every module off | owner, DJ, staff, marked | module_off
 ordering off | staff without reservations.tonight | permission_denied
 
@@ -623,14 +622,13 @@ every module off | owner, DJ, staff, marked | module_off
 ordering off | staff without reservations.tonight | permission_denied
 
 ## undoPutBackAction
-own sign-in | owner, admin, venue owner, manager, reservations only, reservations.manage only, Restro's team, Restro's team as member | undo_put_back_not_allowed
-own sign-in | member, staff, staff and log, DJ, empty role, manager elsewhere | permission_denied
+own sign-in | owner, admin, venue owner, manager, reservations only, Restro's team, Restro's team as member | undo_put_back_not_allowed
+own sign-in | member, staff, staff and log, DJ, reservations.manage only, empty role, manager elsewhere | permission_denied
 own sign-in | left, nobody | sent to /login
 own sign-in | Restro's team before entering | sent to /organizations
 own sign-in | another organisation | venue_missing
-one old permission | reservations.manage | undo_put_back_not_allowed
 tablet, nobody named | marked, paired | pin_required
-tablet with a PIN | venue owner, manager, reservations only, reservations.manage only | undo_put_back_not_allowed
-tablet with a PIN | staff, staff and log, DJ, empty role, manager elsewhere, left | pin_required
+tablet with a PIN | venue owner, manager, reservations only | undo_put_back_not_allowed
+tablet with a PIN | staff, staff and log, DJ, reservations.manage only, empty role, manager elsewhere, left | pin_required
 every module off | owner, DJ, staff, marked | module_off
 ordering off | staff without reservations.tonight | permission_denied
