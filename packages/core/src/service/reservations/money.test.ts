@@ -10,6 +10,8 @@
 // without a database.
 import { randomUUID } from 'node:crypto'
 
+import { reservations, withTenant } from '@restro/db'
+import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { hasDatabase } from '../../apply/test-database'
@@ -20,6 +22,8 @@ import { applyService } from '../apply-service'
 import type { ServiceActor, ServiceContext } from '../context'
 import type { ServiceCommand } from '../index'
 import { readTonight } from '../read'
+import { readMoney } from './money'
+import { prepaymentCaptureDue } from './prepayment'
 import { readReservationDetail, readReservationNight } from './read'
 
 // Friday nights: open 22:00, closes 05:30 (Sofia, service day 07:00), as the night's end test.
@@ -696,7 +700,28 @@ describe.skipIf(!hasDatabase)('the money on a reservation (as the restro_app rol
             [paymentId],
           )
         ).rows[0]?.state
-      const read = async (id: string) => {
+      /** The usual way there: Reserved, its capture made due by Confirm, then the access lost. */
+      const endedAfterConfirm = async (ending: 'not_charged' | 'outcome_unknown') => {
+        const booking = await ended(ending)
+        await world.owner.query(
+          "update restro.reservations set status = 'reserved' where id = $1",
+          [booking.id],
+        )
+        await world.owner.query(
+          `insert into restro.log_entries
+             (tenant_id, venue_id, at, service_date, kind, reservation_id, payment_id, to_state,
+              details, retention, source, actor, job_id)
+           values ($1, $2, $3, $4, 'reservation.prepayment', $5, $6, 'due', '{}'::jsonb, 'night',
+                   'restro', 'system', 'test-seed')`,
+          [world.tenantId, world.venueId, NOW, NIGHT, booking.id, booking.paymentId],
+        )
+        return booking
+      }
+      /** The payment's whole row: what no act on the booking may touch. */
+      const paymentRow = async (paymentId: string) =>
+        (await world.owner.query('select * from restro.payments where id = $1', [paymentId]))
+          .rows[0]
+      const sheet = async (id: string) => {
         const answer = await readReservationDetail(world.app, {
           tenantId: world.tenantId,
           venueId: world.venueId,
@@ -705,8 +730,9 @@ describe.skipIf(!hasDatabase)('the money on a reservation (as the restro_app rol
           now: NOW,
         })
         if (!answer.ok || answer.detail === null) throw new Error('detail not read')
-        return answer.detail.prepayment
+        return answer.detail
       }
+      const read = async (id: string) => (await sheet(id)).prepayment
 
       it('refuses all four staff commands and the guest’s own pay step on an unknown outcome', async () => {
         const { id, paymentId, tokenHash } = await ended('outcome_unknown')
@@ -772,6 +798,94 @@ describe.skipIf(!hasDatabase)('the money on a reservation (as the restro_app rol
           })
         }
       })
+
+      describe.each(['not_charged', 'outcome_unknown'] as const)(
+        'ended %s after Confirm made its capture due',
+        (ending) => {
+          it('is no money: the sheet shows no money line', async () => {
+            const { id } = await endedAfterConfirm(ending)
+            const row = await withTenant(world.app, world.tenantId, async (tx) => {
+              const [found] = await tx.select().from(reservations).where(eq(reservations.id, id))
+              if (found === undefined) throw new Error('no reservation')
+              // The premise: without the ending, this capture is due and the money counts.
+              expect(await prepaymentCaptureDue(tx, id, found.prepayPaymentId ?? '')).toBe(true)
+              return { found, money: await readMoney(tx, found) }
+            })
+            expect(row.found.prepayState).toBe('held')
+            expect(row.money).toBeNull()
+            const detail = await sheet(id)
+            expect(detail.money).toBeNull()
+            expect(detail.prepayment).toMatchObject({ state: ending })
+          })
+
+          it.each([
+            [{ type: 'reservation.cancel' }, { status: 'cancelled' }],
+            [{ type: 'reservation.set_status', status: 'cancelled' }, { status: 'cancelled' }],
+            [{ type: 'reservation.delete' }, { deleted: true }],
+          ])('goes through $type without the money question', async (command, after) => {
+            const { id, paymentId } = await endedAfterConfirm(ending)
+            const before = await paymentRow(paymentId)
+            expect(await run({ ...command, reservationId: id } as ServiceCommand)).toMatchObject({
+              status: 'accepted',
+            })
+            expect(await money(id)).toMatchObject(after)
+            expect(await lines(id, 'reservation.money')).toEqual([])
+            expect(await paymentRow(paymentId)).toEqual(before)
+          })
+
+          it('counts what a person found and recorded, and then a cancel asks about it', async () => {
+            const { id, paymentId } = await endedAfterConfirm(ending)
+            const before = await paymentRow(paymentId)
+            await accept(record(id, { method: 'card' }))
+            expect((await sheet(id)).money).toMatchObject({
+              amountMinor: AMOUNT,
+              method: 'card',
+              returned: 'none',
+              taking: false,
+            })
+            expect(await run({ type: 'reservation.cancel', reservationId: id })).toMatchObject({
+              status: 'refused',
+              code: 'money_unanswered',
+            })
+            expect(await paymentRow(paymentId)).toEqual(before)
+          })
+
+          it('leaves the ended payment as it is at a no-show, a moved hour and a copy to another night', async () => {
+            const noShow = await endedAfterConfirm(ending)
+            const moved = await endedAfterConfirm(ending)
+            const before = {
+              noShow: await paymentRow(noShow.paymentId),
+              moved: await paymentRow(moved.paymentId),
+            }
+            await accept({
+              type: 'reservation.set_status',
+              reservationId: noShow.id,
+              status: 'no_show',
+            })
+            await accept({
+              type: 'reservation.edit',
+              reservationId: moved.id,
+              startsAt: '2026-10-23T21:00:00.000Z',
+            } as ServiceCommand)
+            const { reservationId: copy } = await accept({
+              type: 'reservation.copy',
+              reservationId: moved.id,
+              serviceDate: '2026-10-30',
+              startsAt: '2026-10-30T20:00:00.000Z',
+            } as ServiceCommand)
+
+            expect(await money(noShow.id)).toMatchObject({ status: 'no_show', prepay_method: null })
+            expect(await money(moved.id)).toMatchObject({ status: 'reserved', prepay_method: null })
+            // The new night's booking starts with no prepayment of its own.
+            expect(await prepay(copy as string)).toMatchObject({
+              prepay_state: 'none',
+              prepay_method: null,
+            })
+            expect(await paymentRow(noShow.paymentId)).toEqual(before.noShow)
+            expect(await paymentRow(moved.paymentId)).toEqual(before.moved)
+          })
+        },
+      )
     })
 
     it('re-rolls the closed night it was booked for (D144)', async () => {

@@ -24,6 +24,7 @@ import { forgetGuestCodes, type GuestTableState, guestAct, guestState } from '..
 import { GUEST_LIMITS, type GuestLimit, GuestLimiter, type GuestLimitName } from '../guest-limits'
 import type { ServiceCommand } from '../index'
 import { prepaidNotArrivedAtTables } from './prepaid-credit'
+import { seatedPartiesAtTables } from './seated-parties'
 
 const KEY = 'prepaid-reserve-test-key-'.padEnd(48, 'x')
 const ACCOUNT = `acct_${randomUUID().replaceAll('-', '')}`
@@ -413,6 +414,104 @@ describe.skipIf(!hasDatabase)("a prepaid party's reserve (as the restro_app role
       ])
     }
   })
+
+  describe.each(['not_charged', 'outcome_unknown'] as const)(
+    'a prepayment that ended %s after Confirm made its capture due (D213)',
+    (ending) => {
+      /** Gives the booking a 200.00 prepayment held online, due to be taken, then ended. */
+      const endPrepayment = async (reservationId: string) => {
+        const paymentId = newId('py')
+        await world.owner.query(
+          `insert into restro.payments
+             (id, tenant_id, venue_id, reservation_id, service_date, kind, state, handle_hash,
+              currency, amount_minor, provider_kind, capture_before, settled_at, retain_until,
+              source, actor, job_id)
+           values ($1, $2, $3, $4, $5, 'prepayment', $6, $7, 'EUR', 20000, 'sim-pay',
+                   now() + interval '1 day', now(), now(), 'restro', 'system', 'test-seed')`,
+          [
+            paymentId,
+            world.tenantId,
+            world.venueId,
+            reservationId,
+            today,
+            ending,
+            randomUUID().replaceAll('-', '').padEnd(64, '0'),
+          ],
+        )
+        await world.owner.query(
+          `insert into restro.log_entries
+             (tenant_id, venue_id, at, service_date, kind, reservation_id, payment_id, to_state,
+              details, retention, source, actor, job_id)
+           values ($1, $2, now(), $3, 'reservation.prepayment', $4, $5, 'due', '{}'::jsonb,
+                   'night', 'restro', 'system', 'test-seed')`,
+          [world.tenantId, world.venueId, today, reservationId, paymentId],
+        )
+        await world.owner.query(
+          `update restro.reservations
+              set prepay_state = 'held', prepay_minor = 20000, prepay_currency = 'EUR',
+                  prepay_payment_id = $2
+            where id = $1`,
+          [reservationId, paymentId],
+        )
+      }
+      const partyAt = async (name: string) =>
+        (
+          await withTenant(world.app, world.tenantId, (tx) =>
+            seatedPartiesAtTables(tx, { venueId: world.venueId }),
+          )
+        ).get(tableOf(name))
+
+      it('is no prepaid party on Tonight', async () => {
+        const party = await seated(['C1'], null)
+        await endPrepayment(party)
+        expect(await partyAt('C1')).toEqual([
+          expect.objectContaining({ reservationId: party, prepaid: null }),
+        ])
+      })
+
+      it('holds no credit back from the bill', async () => {
+        await endPrepayment(await seated(['C1'], null))
+        await record('C1', [30_000])
+        await codeOn('C1')
+        expect((await phoneState()).bill?.prepaidMinor).toBeUndefined()
+        expect(await pay('whole')).toMatchObject({ status: 'accepted' })
+      })
+
+      it('is no prepaid booking waiting for Arrived', async () => {
+        await endPrepayment(await booked(['C3'], null))
+        await world.openSitting(tableOf('C3'), today)
+        const flagged = await withTenant(world.app, world.tenantId, (tx) =>
+          prepaidNotArrivedAtTables(tx, { venueId: world.venueId, serviceDate: today }),
+        )
+        expect(flagged.has(tableOf('C3'))).toBe(false)
+      })
+
+      it('becomes credit once a person records the money they found', async () => {
+        const party = await seated(['C1'], null)
+        await endPrepayment(party)
+        await record('C1', [30_000])
+        await codeOn('C1')
+        await accept({
+          type: 'reservation.record_money',
+          reservationId: party,
+          amountMinor: 20_000,
+          method: 'card',
+        } as ServiceCommand)
+
+        expect(await partyAt('C1')).toEqual([
+          expect.objectContaining({
+            reservationId: party,
+            prepaid: { amountMinor: 20_000, currency: 'EUR' },
+          }),
+        ])
+        expect((await phoneState()).bill?.prepaidMinor).toBe(20_000)
+        expect(await pay('whole')).toMatchObject({
+          status: 'rejected',
+          code: 'prepayment_reserved',
+        })
+      })
+    },
+  )
 
   it('flags a prepaid booking whose table is open but nobody tapped Arrived', async () => {
     const party = await booked(['C3'], 20_000)

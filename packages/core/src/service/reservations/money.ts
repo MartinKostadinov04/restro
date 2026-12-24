@@ -19,7 +19,8 @@
 //   club, to be given back, or given back. The answer is written by the same command, in its own Log
 //   entry and in the cancel's or delete's. Money counts from the moment Confirm made a held
 //   prepayment due to be taken (`taking`), before its capture lands: the capture is taken whatever
-//   the booking becomes, so a cancel in between is asked too. A guest calling off from his own link
+//   the booking becomes, so a cancel in between is asked too. The one exception is a payment that
+//   ended because Restro lost access to the payment account (D213): `readMoney`. A guest calling off from his own link
 //   is not asked: the money stays as it stands, and staff answer it later with "Record money…".
 // - **Unanswered money surfaces** (`moneyToAnswer`): a cancelled or deleted booking with money and no
 //   answer is a row of Tonight's "Needs you", read from the booking itself (no table of its own): a
@@ -54,6 +55,7 @@ import { accepted, refused, type ServiceResult } from '../results'
 import { PREPAYMENT_MAX_MINOR } from './online-settings'
 import { prepaymentCaptureDue, prepaymentNotTaken } from './prepayment'
 import {
+  accessLostEnding,
   type PrepaymentLife,
   prepaymentLife,
   prepaymentWanted,
@@ -141,8 +143,15 @@ export interface ReservationMoneyDispute {
 /**
  * The money on a reservation, or null where there is none: money recorded by hand or taken online,
  * and a held prepayment Confirm made due to be taken. A prepayment only asked, held and not due, or
- * whose capture the provider refused, is no money the club has. Plain reads: the caller holds the
- * reservation's lock where it writes after, and the payment row is only read.
+ * whose capture the provider refused, is no money the club has.
+ *
+ * Neither is one that ended because Restro lost access to the venue's payment account (D213), due or
+ * not: `not_charged` was never taken, and of `outcome_unknown` nobody knows that the club has it, so
+ * Restro neither credits it nor asks about it. A person who finds the money records it with "Record
+ * money…", and from then on it counts: the recorded method is read first.
+ *
+ * Plain reads: the caller holds the reservation's lock where it writes after, and the payment row is
+ * only read.
  */
 export async function readMoney(
   tx: Pick<ReadTx, 'select'>,
@@ -185,6 +194,7 @@ export async function readMoney(
     row.prepayPaymentId === null ||
     payment === undefined ||
     prepaymentNotTaken(payment) ||
+    accessLostEnding(payment.state) !== null ||
     !(await prepaymentCaptureDue(tx, row.id, row.prepayPaymentId))
   ) {
     return null
