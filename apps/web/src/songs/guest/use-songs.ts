@@ -45,13 +45,12 @@ import { searchSongsAction } from '@/music/actions'
 import { CDN_BASE } from '../../guest/cdn'
 import { type TabStorage, tabStorage } from '../../guest/context'
 import { type LoadDeps, loadSongQueueFile } from '../../guest/load'
+import { followReads, type ReadLedger, STATE_POLL_MS, spendRead, wantsRead } from './keep-reading'
 
 /** How long the page waits after the last keystroke before it searches. */
 const TYPING_PAUSE_MS = 350
 /** How often it asks how a card step stands while one is open. */
 const PAYMENT_POLL_MS = 2_000
-/** How often it reads his requests while any is still going. */
-const STATE_POLL_MS = 6_000
 /**
  * How often the room's queue file is read (#528). The file's own cache rule is fifteen seconds and
  * the worker writes it at most once every five (`SONG_QUEUE_MERGE_SECONDS`), so reading it faster
@@ -154,6 +153,9 @@ export function useSongs(
   /** The same, per request he reports: the same tap again is the same report (#530). */
   const reportActions = useRef(new Map<string, string>())
   const widerNext = useRef(false)
+  /** What each of their requests has left of its wait, and whether any still has some (#1323). */
+  const ledger = useRef<ReadLedger>(new Map())
+  const [going, setGoing] = useState(false)
 
   const refresh = useCallback(() => setReads((n) => n + 1), [])
   const refreshQueue = useCallback(() => setQueueReads((n) => n + 1), [])
@@ -206,6 +208,8 @@ export function useSongs(
         if (response.ok && parsed.success) {
           const read = parsed.data
           setState(read)
+          ledger.current = followReads(ledger.current, read.mine)
+          setGoing(wantsRead(ledger.current))
           setStage('ready')
           // A row that now reads a report back has had its answer, so a refusal left on it is
           // stale: the row shows the report alone. The face also refuses to draw one beside a
@@ -225,12 +229,15 @@ export function useSongs(
     }
   }, [organization, venue, reads])
 
-  // His requests are read again while any is still going (a place moves, the DJ takes it).
-  const going = state?.mine.some((request) => !request.withdrawn && request.status !== 'played')
+  // Their requests are read again while the line of any can still change (a place moves, the DJ
+  // takes it, the payment ends): how long for each is `keep-reading`'s rule.
   useEffect(() => {
-    if (going !== true) return
+    if (!going) return
     const timer = setInterval(() => {
-      if (document.visibilityState === 'visible') refresh()
+      if (document.visibilityState !== 'visible') return
+      ledger.current = spendRead(ledger.current)
+      setGoing(wantsRead(ledger.current))
+      refresh()
     }, STATE_POLL_MS)
     return () => clearInterval(timer)
   }, [going, refresh])
