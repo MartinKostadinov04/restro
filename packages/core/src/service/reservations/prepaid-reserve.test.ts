@@ -453,6 +453,7 @@ describe.skipIf(!hasDatabase)("a prepaid party's reserve (as the restro_app role
             where id = $1`,
           [reservationId, paymentId],
         )
+        return paymentId
       }
       const partyAt = async (name: string) =>
         (
@@ -484,6 +485,26 @@ describe.skipIf(!hasDatabase)("a prepaid party's reserve (as the restro_app role
           prepaidNotArrivedAtTables(tx, { venueId: world.venueId, serviceDate: today }),
         )
         expect(flagged.has(tableOf('C3'))).toBe(false)
+      })
+
+      it('stays as it ended when the party moves to another table', async () => {
+        const party = await seated(['C1'], null)
+        const paymentId = await endPrepayment(party)
+        const payment = async () =>
+          (await world.owner.query('select * from restro.payments where id = $1', [paymentId]))
+            .rows[0]
+        const before = await payment()
+        await accept({
+          type: 'reservation.change_tables',
+          reservationId: party,
+          from: spotIds('C1'),
+          spotIds: spotIds('C2'),
+        } as ServiceCommand)
+
+        expect(await partyAt('C2')).toEqual([
+          expect.objectContaining({ reservationId: party, prepaid: null }),
+        ])
+        expect(await payment()).toEqual(before)
       })
 
       it('becomes credit once a person records the money they found', async () => {
