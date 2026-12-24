@@ -163,16 +163,17 @@ export const JOB_NAMES = {
    */
   connectionTick: 'connection-tick',
   /**
-   * Check one quiet POS instance's connection during service hours (D192, #925): the connector's
-   * read-only probe, about once a minute while no other call succeeded, its answer fed to the
-   * breaker like any POS call's. Each run sends the next at its time. One waiting and one running
-   * per instance (`ONE_RUN_PER_GROUP_JOBS`).
+   * Check one quiet POS instance's connection during service hours, or while a table staff opened
+   * by hand outside them is open (D192, #925, #1346): the connector's read-only probe, about once a
+   * minute while no other call succeeded, its answer fed to the breaker like any POS call's. Each
+   * run sends the next at its time. One waiting and one running per instance
+   * (`ONE_RUN_PER_GROUP_JOBS`).
    */
   connectionIdleCheck: 'connection-idle-check',
   /**
    * Scheduled, every minute (D192, #925): queues `connection-idle-check` for each connection that
-   * serves a venue with Ordering on between its opening and closing, and is not paused. Not sent by
-   * anyone else.
+   * serves a venue with Ordering on, between its opening and closing or with a table staff opened
+   * by hand outside them (#1346), and is not paused. Not sent by anyone else.
    */
   connectionIdleTick: 'connection-idle-tick',
   /**

@@ -5,8 +5,9 @@
 //               due, then removes the dumps older than 30 days, oldest first.
 //
 // A dump is due when any venue is inside its service hours (or closed within the last hour, so the
-// end of a night is covered), and otherwise about once a day: when the newest dump is nearly 24
-// hours old, or there is none. That is D103's "hourly during service hours, nightly otherwise".
+// end of a night is covered) or has a table staff opened by hand outside them (#1346), and otherwise
+// about once a day: when the newest dump is nearly 24 hours old, or there is none. That is D103's
+// "hourly during service hours, nightly otherwise".
 // Retention runs only after the dump step went well or found nothing due (a dump less than a day
 // old exists then), so a run of failing dumps never lets retention empty the store.
 //
@@ -41,7 +42,12 @@ import type { DbPool } from '@restro/db'
 
 import { summarizeError } from '../errors'
 import type { Logger } from '../logger'
-import { type NightVenue, venuesWithHours } from './service-hours'
+import {
+  type NightVenue,
+  organisationsOf,
+  venuesWithHandOpenedTable,
+  venuesWithHours,
+} from './service-hours'
 import { defineJob, type JobDefinition } from './types'
 
 export const DB_BACKUP_JOB = 'db-backup'
@@ -229,9 +235,16 @@ export function venueIsActive(
   )
 }
 
-/** Whether any venue is active at `now` (see {@link venueIsActive}). */
+/**
+ * Whether any venue is active at `now`: by its hours ({@link venueIsActive}), or, when none is, by a
+ * table staff opened by hand outside them (`venuesWithHandOpenedTable`).
+ */
 export async function anyVenueInService(pool: DbPool, now: Date): Promise<boolean> {
-  return (await venuesWithHours(pool)).some((venue) => venueIsActive(venue, now))
+  if ((await venuesWithHours(pool)).some((venue) => venueIsActive(venue, now))) return true
+  for (const organisation of await organisationsOf(pool)) {
+    if ((await venuesWithHandOpenedTable(pool, organisation.id, now)).size > 0) return true
+  }
+  return false
 }
 
 export interface DbBackupDeps {
