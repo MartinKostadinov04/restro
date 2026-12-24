@@ -330,6 +330,13 @@ export interface SongMoneyStrings {
    * *you*, because a card shared by two people reads as one, and it names the way out.
    */
   readonly sameCard: string
+  /**
+   * The song played and Restro lost access while the payment had no answer (#1290): nobody can say
+   * whether it was taken, so the line says neither.
+   */
+  readonly playedUnconfirmed: string
+  /** The same for a request that did not play, a song's or a greeting's. */
+  readonly unconfirmed: string
 }
 
 /**
@@ -738,14 +745,16 @@ export interface SongStrings {
       readonly settling: string
       readonly taken: string
       readonly playedNotTaken: string
+      /** Read out, and nobody can say whether the payment was taken (#1290). */
+      readonly playedUnconfirmed: string
     }
     /**
      * The money line of a paid greeting on its own that ended without being read out (#765, D105):
      * the ended-stage sibling of `greetingMoney`, standing in place of `services.songMoney`.
      *
      * **Two keys only.** These are the two outcomes whose song words say *played* — wrong verb and
-     * wrong gender for a поздрав. The other three an ended row can reach (`withdrawn`,
-     * `notCompleted`, `nightEnded`) speak of the guest's act, the payment or the night, so they are
+     * wrong gender for a поздрав. The others an ended row can reach (`withdrawn`, `notCompleted`,
+     * `nightEnded`, `unconfirmed`) speak of the guest's act, the payment or the night, so they are
      * already true of both kinds and must not be duplicated here. Row 1.18 binds these as it binds
      * the song's: a release is a release, so neither may say refunded, given back or returned.
      */
@@ -806,6 +815,17 @@ export interface SongStrings {
     readonly releasingNotInTime: (minutes: number) => string
     readonly greetingReleasingNotInTime: (minutes: number) => string
     readonly releasing: string
+    /**
+     * The second line of a request whose payment Restro lost access to (#1290), one per
+     * `SongMoneyNote`, for a song and a greeting alike. The bank lets the hold go and Restro does
+     * not, so none of them says that we release it. Nobody at the venue is told of such a payment,
+     * so none of them says that the venue is checking.
+     */
+    readonly moneyNote: {
+      readonly notCharged: string
+      readonly bankReleases: string
+      readonly askStaff: string
+    }
     /** The note above a request the guest joined (#784). Like `sameSong`, it names no price. */
     readonly joined: string
   }
@@ -1371,6 +1391,8 @@ const EN: Strings = {
       notCompleted: 'The payment wasn’t completed · nothing was taken',
       sameCard:
         'This song was already asked for with this card, so nothing was taken. To ask for it too, pay with another card.',
+      playedUnconfirmed: 'Played · we couldn’t confirm whether the payment was taken',
+      unconfirmed: 'We couldn’t confirm whether the payment was taken',
     },
     paying: {
       billTitle: 'Your table’s bill',
@@ -1721,6 +1743,7 @@ const EN: Strings = {
         settling: 'Read out · the payment is being processed',
         taken: 'Read out · paid',
         playedNotTaken: 'Read out · nothing was taken',
+        playedUnconfirmed: 'Read out · we couldn’t confirm whether the payment was taken',
       },
       greetingEndedMoney: {
         notInTime: 'Not read out in time · nothing was taken',
@@ -1752,6 +1775,12 @@ const EN: Strings = {
       greetingReleasingNotInTime: (minutes) =>
         `It was not read out within ${minutes} minutes, so we are releasing the money. It was only held, never taken.`,
       releasing: 'The money was only held, never taken, and it is being released.',
+      moneyNote: {
+        notCharged:
+          'Your card will not be charged. Any amount your bank reserved will be released.',
+        bankReleases: 'Any amount your bank reserved will be released.',
+        askStaff: 'If you have a question, ask the staff.',
+      },
       joined: 'This song was already asked for, so you joined that request.',
     },
     queue: {
@@ -2127,6 +2156,8 @@ const BG: Strings = {
       notCompleted: 'Плащането не беше завършено · нищо не е взето',
       sameCard:
         'С тази карта тази песен вече е поискана, затова нищо не е взето. За да я поискате и вие, платете с друга карта.',
+      playedUnconfirmed: 'Пусната · не успяхме да потвърдим дали плащането е взето',
+      unconfirmed: 'Не успяхме да потвърдим дали плащането е взето',
     },
     paying: {
       billTitle: 'Сметката на масата',
@@ -2487,6 +2518,7 @@ const BG: Strings = {
         settling: 'Прочетен · плащането се обработва',
         taken: 'Прочетен · платено',
         playedNotTaken: 'Прочетен · нищо не е взето',
+        playedUnconfirmed: 'Прочетен · не успяхме да потвърдим дали плащането е взето',
       },
       greetingEndedMoney: {
         notInTime: 'Не е прочетен навреме · нищо не е взето',
@@ -2518,6 +2550,12 @@ const BG: Strings = {
       greetingReleasingNotInTime: (minutes) =>
         `Не беше прочетен в рамките на ${minutes} минути, затова освобождаваме сумата. Беше само запазена, не е взета.`,
       releasing: 'Сумата беше само запазена, не е взета, и сега се освобождава.',
+      moneyNote: {
+        notCharged:
+          'Картата ви няма да бъде таксувана. Ако банката е запазила сума, тя ще бъде освободена.',
+        bankReleases: 'Ако банката е запазила сума, тя ще бъде освободена.',
+        askStaff: 'Ако имате въпрос, попитайте персонала.',
+      },
       joined: 'Тази песен вече е заявена, затова се присъединихте към тази заявка.',
     },
     queue: {

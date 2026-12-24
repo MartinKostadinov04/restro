@@ -860,7 +860,10 @@ function greetingLine(
   if (stage.kind === 'played') {
     // A paid greeting's money line replaces the headline (#762); a free one keeps it.
     const { outcome } = stage
-    return outcome === 'settling' || outcome === 'taken' || outcome === 'playedNotTaken'
+    return outcome === 'settling' ||
+      outcome === 'taken' ||
+      outcome === 'playedNotTaken' ||
+      outcome === 'playedUnconfirmed'
       ? words.greetingMoney[outcome]
       : words.greetingRead
   }
@@ -870,8 +873,9 @@ function greetingLine(
 /**
  * The headline money word of an ended row. A greeting on its own was never going to be *played*:
  * the two outcomes whose song words say so are given the greeting's own wording (#765, D105), the
- * ended-stage sibling of `greetingMoney`. The other three an ended row reaches — the guest's own
- * act, the payment, the night — are true of either kind and are read from the shared set, because
+ * ended-stage sibling of `greetingMoney`. The others an ended row reaches (the guest's own act,
+ * the payment, the night, a payment nobody can confirm) name no kind and are read from the shared
+ * set, because
  * two strings saying one sentence is a trap and the gender problem is not in them.
  *
  * A free request (#767, D105) has no payment, so its headline drops the money clause and keeps the
@@ -1292,6 +1296,7 @@ function Mine({
   // panel is not drawn, so neither is the button.
   const greetingPanelDrawn = onItsOwn && greetingsOn && songs.picked === null
   const line = greetingLine(request, stage, words.mine)
+  const note = stage.kind === 'card' ? null : (stage.note ?? null)
   // The song a greeting was asked to be read with, where it was one of this guest's own (D203).
   const attachedRow =
     request.attachedToId === null
@@ -1362,7 +1367,8 @@ function Mine({
         </p>
       )}
       {(stage.kind === 'waiting' || stage.kind === 'with_dj' || stage.kind === 'card') &&
-      !request.ownFree ? (
+      !request.ownFree &&
+      note === null ? (
         <HoldRule words={words} minutes={state.releaseMinutes} greeting={onItsOwn} />
       ) : null}
       {stage.kind === 'ended' ? (
@@ -1397,6 +1403,10 @@ function Mine({
           ) : null}
         </div>
       ) : null}
+      {/* A payment Restro lost access to (#1290): the row's second line, under its place or its
+          headline. The hold's rule is not drawn beside it, because it says the money is taken when
+          the song plays. */}
+      {note === null ? null : <p data-testid="money-note">{words.mine.moneyNote[note]}</p>}
       {greetingPanelDrawn && (stage.kind === 'played' || stage.kind === 'ended') ? (
         <button
           type="button"
@@ -1419,7 +1429,7 @@ function Mine({
           {words.mine.another}
         </button>
       ) : null}
-      {request.canWithdraw ? (
+      {request.canWithdraw && stage.kind !== 'ended' ? (
         <button
           type="button"
           className="sg-quiet"

@@ -421,6 +421,7 @@ export {
   type SongChoice,
   type SongGuestRequest,
   SongGuestRequestSchema,
+  type SongMoneyNote,
   type SongOrderGreetingReply,
   SongOrderGreetingReplySchema,
   type SongOrderGreetingRequest,
