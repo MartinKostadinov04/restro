@@ -76,6 +76,7 @@ import {
   upsertBarsyVenues,
 } from '@restro/core/apply'
 import { applyService, type ServiceCommand } from '@restro/core/service'
+import { roleRows } from '@restro/core/service/role-rows-testing'
 import { createPool } from '@restro/db'
 import { createSimPayProvider, SIM_PAY_KIND, SimPayEngine } from '@restro/sim-pay'
 import { createSimServer } from '@restro/sim-pos'
@@ -568,8 +569,13 @@ async function seatGroup(target: {
   ])
   await query(
     'insert into restro.auth_member (id, organization_id, user_id, role) values ($1, $2, $3, $4)',
-    [`mb-${userId}`, tenantId, userId, 'owner'],
+    [`mb-${userId}`, tenantId, userId, 'member'],
   )
+  await roleRows(
+    { query: async (sql, values) => ({ rows: await query(sql, values) }) },
+    tenantId,
+    'e2e-seed',
+  ).holdEverywhere(userId, 'owner', 'Hostess')
   const accept = async (command: Record<string, unknown>) => {
     const { result } = await applyService(pool, command as ServiceCommand, {
       tenantId,

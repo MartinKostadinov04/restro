@@ -45,6 +45,7 @@ import {
   allowSlowSetup,
   createTestDatabase,
   hasDatabase,
+  roleRowsBy,
   type TestDatabase,
   testSlug,
   withOwnerClient,
@@ -137,8 +138,10 @@ describe.skipIf(!hasDatabase)('connecting a venue’s payment account (simulated
     )
     await query(
       'insert into restro.auth_member (id, organization_id, user_id, role) values ($1, $2, $3, $4)',
-      [`mb-${id}`, tenantId, id, role],
+      [`mb-${id}`, tenantId, id, 'member'],
     )
+    if (role === 'owner' || role === 'admin')
+      await roleRowsBy(query, tenantId).holdEverywhere(id, role)
     return id
   }
 

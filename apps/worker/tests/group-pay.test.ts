@@ -80,6 +80,7 @@ import {
   allowSlowSetup,
   createTestDatabase,
   hasDatabase,
+  roleRowsBy,
   type TestDatabase,
   testSlug,
   withOwnerClient,
@@ -232,8 +233,9 @@ describe.skipIf(!hasDatabase)("one payment over a linked group's tables", () => 
     ])
     await query(
       'insert into restro.auth_member (id, organization_id, user_id, role) values ($1, $2, $3, $4)',
-      [`mb-${ownerId}`, tenantId, ownerId, 'owner'],
+      [`mb-${ownerId}`, tenantId, ownerId, 'member'],
     )
+    await roleRowsBy(query, tenantId).holdEverywhere(ownerId, 'owner')
     log = await createLogger({ level: 'debug', pretty: false, destination: { write: () => {} } })
     sim = createSimServer({ scenario: 'demo-bar', print: () => {}, clock: simClock })
     const host = `127.0.0.1:${await sim.listen(0)}`
@@ -299,23 +301,13 @@ describe.skipIf(!hasDatabase)("one payment over a linked group's tables", () => 
       'insert into restro.auth_member (id, organization_id, user_id, role) values ($1, $2, $3, $4)',
       [`mb-${managerId}`, tenantId, managerId, 'member'],
     )
-    const staffMemberId = newId('sm')
-    const roleId = newId('rl')
-    await query(
-      `insert into restro.staff_members (id, tenant_id, display_name, user_id, source, actor, job_id)
-       values ($1, $2, 'Manager', $3, 'restro', 'system', 'test-seed')`,
-      [staffMemberId, tenantId, managerId],
-    )
-    await query(
-      `insert into restro.venue_roles (id, tenant_id, venue_id, name, permissions, source, actor, job_id)
-       values ($1, $2, $3, 'Manager', $4::jsonb, 'restro', 'system', 'test-seed')`,
-      [roleId, tenantId, demo.venueId, JSON.stringify(DEFAULT_ROLE_PERMISSIONS.manager)],
-    )
-    await query(
-      `insert into restro.staff_assignments (tenant_id, staff_member_id, venue_id, role_id, source, actor, job_id)
-       values ($1, $2, $3, $4, 'restro', 'system', 'test-seed')`,
-      [tenantId, staffMemberId, demo.venueId, roleId],
-    )
+    const roles = roleRowsBy(query, tenantId)
+    const roleId = await roles.venueRole({
+      venueId: demo.venueId,
+      name: 'Manager',
+      permissions: DEFAULT_ROLE_PERMISSIONS.manager,
+    })
+    await roles.holdAtVenue(await roles.personOf(managerId, 'Manager'), demo.venueId, roleId)
 
     // A floor plan with a spot on each table, and a party booked on all four and marked present:
     // its tables open, and they are one linked group.
