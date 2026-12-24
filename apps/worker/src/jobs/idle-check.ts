@@ -5,8 +5,9 @@
 //                          the same probe a pause uses) and feed the answer to the instance's
 //                          breaker as any POS call's answer; then queue the next check for its time
 //   connection-idle-tick   every minute: queue a check for each instance that serves a venue with
-//                          Ordering on, between its opening and closing, and is not paused, so a
-//                          restarted worker checks again
+//                          Ordering on, between its opening and closing or with a table staff
+//                          opened by hand outside them, and is not paused, so a restarted worker
+//                          checks again
 //
 // What it keeps to:
 // - It decides nothing of its own. A good answer is a good call, a failed one a failed call, and a
@@ -21,8 +22,8 @@
 // - A pause or the breaker's own probes that began while the probe ran win: the answer is dropped,
 //   asked in the same serialised step that would record it (`recordUnless`).
 // - Never while the connection is paused or its breaker probes it itself (a pause, the watch after
-//   a lift, the hold after a timed-out write), never outside the venue's service hours or where
-//   Ordering is off, never on the simulated POS in production. A connection whose connector cannot
+//   a lift, the hold after a timed-out write), never outside the venue's service hours (unless a
+//   table staff opened by hand outside them is open, #1346) or where Ordering is off, never on the simulated POS in production. A connection whose connector cannot
 //   be set up is skipped with a fixed code; the others are checked. It sends no alert of its own: a pause it leads to is alerted
 //   as any pause.
 // - One waiting and one running check per instance (pg-boss's `short` policy with the instance's
@@ -75,6 +76,7 @@ import {
 import { type BreakerEnvironment, type ConnectionRef, SHARED_BREAKERS } from './breaker'
 import { type ConnectionJobDeps, type ProbeVerdict, probeOnce } from './connection'
 import { connectionPaused, SHARED_BUDGETS } from './floor'
+import { venuesWithHandOpenedTable } from './service-hours'
 import { defineJob, defineQueue, type JobDefinition, type WorkerContext } from './types'
 
 /** When this process checks each connection next, and when it last checked it. */
@@ -124,6 +126,7 @@ export interface IdleCheckDeps extends ConnectionJobDeps {
 
 /** One live venue a POS instance serves, with what the idle check needs of it. */
 interface ServedVenue {
+  readonly venueId: string
   readonly integrationId: string
   readonly integration: Pick<Integration, 'kind' | 'host' | 'config'>
   readonly ordering: boolean
@@ -141,6 +144,7 @@ async function servedVenues(
     tx
       .select({
         integrationId: integrations.id,
+        venueId: venues.id,
         kind: integrations.kind,
         host: integrations.host,
         config: integrations.config,
@@ -159,22 +163,30 @@ async function servedVenues(
         ),
       ),
   )
-  return rows.map((row) => {
+  const served = rows.map((row) => {
     const hours = readOrderingSettings(row.stored).serviceHours
     // A venue that has opened no weekday has no hours, so no service hours to check in.
     const inService =
       hoursConfigured(hours) &&
       inServiceHours(now, { timeZone: row.timeZone, dayEndsAt: row.dayEndsAt, hours })
     return {
+      venueId: row.venueId,
       integrationId: row.integrationId,
       integration: { kind: row.kind, host: row.host, config: row.config },
       ordering: readModules(row.stored).ordering,
       inService,
     }
   })
+  // The tables are read only when the hours alone leave a venue with Ordering on out of service.
+  if (served.every((venue) => !venue.ordering || venue.inService)) return served
+  const handOpened = await venuesWithHandOpenedTable(pool, tenantId, now)
+  return served.map((venue) => ({
+    ...venue,
+    inService: venue.inService || handOpened.has(venue.venueId),
+  }))
 }
 
-/** True when a venue the instance serves takes orders through it now (Ordering on, in hours). */
+/** True when a venue the instance serves takes orders through it now (Ordering on, in service). */
 const inServiceAt = (served: readonly ServedVenue[]) =>
   served.some((venue) => venue.ordering && venue.inService)
 
@@ -188,7 +200,7 @@ const breakerProbes = (state: BreakerState) => state.open !== null || nextProbeA
 export type IdleCheckRun =
   /** No connector to check: the instance is gone, or none can be built (the simulated POS in production). */
   | { readonly kind: 'skipped'; readonly reason: string }
-  /** Nothing until the tick finds the connection quiet and in service hours again. */
+  /** Nothing until the tick finds the connection quiet and in service again. */
   | { readonly kind: 'stopped'; readonly reason: 'ordering_off' | 'outside_hours' | 'probing' }
   /** Not yet: the next look is queued for its time. */
   | { readonly kind: 'waiting'; readonly reason: 'not_due' | 'recent_call'; readonly at: number }
@@ -361,7 +373,7 @@ async function queueIdleCheck(
 
 /**
  * The instances to check now, in every organisation: live, serving a venue with Ordering on that
- * is between its opening and closing, not paused, and with a connector to check (never the
+ * is between its opening and closing or has a table staff opened by hand outside them, not paused, and with a connector to check (never the
  * simulated POS in production).
  */
 export async function idleCheckTargets(
