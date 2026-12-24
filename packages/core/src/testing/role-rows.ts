@@ -137,7 +137,21 @@ export function roleRows(owner: OwnerConnection, tenantId: string, job = 'test-s
     )
   }
 
+  /** The sign-in is a shared tablet of the venue, with the shipped role, as pairing one leaves it. */
+  async function tablet(venueId: string, sessionId: string, name = 'Bar tablet'): Promise<string> {
+    const id = newId('dv')
+    await owner.query(
+      `insert into restro.shared_devices
+         (id, tenant_id, venue_id, name, session_id, role_id, role_holder, source, actor, job_id)
+       select $1, r.tenant_id, $2, $3, $4, r.id, r.holder, $6, $7, $8 from restro.roles r where r.id = $5
+       on conflict do nothing`,
+      [id, venueId, name, sessionId, await organizationRole('shared_tablet'), ...seed],
+    )
+    return id
+  }
+
   return {
+    tablet,
     personOf,
     organizationRole,
     holdEverywhere,

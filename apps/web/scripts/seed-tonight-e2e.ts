@@ -946,12 +946,7 @@ async function device(email: string): Promise<void> {
     )
     const id = session.rows[0]?.id
     if (id === undefined) throw new Error(`${email} has no session: sign in first`)
-    await owner.query(
-      `insert into restro.shared_devices (id, tenant_id, venue_id, name, session_id, source, actor, job_id)
-       values ($1, $2, $3, 'Bar tablet', $4, $5, $6, $7)
-       on conflict do nothing`,
-      [newId('dv'), tenantId, venueId, id, ...SEED],
-    )
+    await roleRows(owner, tenantId, 'e2e-seed').tablet(venueId, id)
   } finally {
     await owner.end()
   }
