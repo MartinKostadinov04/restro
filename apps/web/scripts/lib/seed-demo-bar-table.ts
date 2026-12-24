@@ -88,6 +88,8 @@ export interface DemoBarTable {
   readonly style: SeedStyle
   /** The venue's ordering settings, over the defaults. */
   readonly ordering: Record<string, unknown>
+  /** The venue's `service_day_ends_at` for a seeding now, where the fixture moves it. */
+  readonly serviceDayEndsAt?: (now: Date, timeZone: string) => string
   readonly features: Parameters<typeof setGuestFeatures>[2]['features']
 }
 
@@ -222,9 +224,19 @@ export async function seedDemoBarTable(
         where id = $1`,
       [demo.venueId, JSON.stringify({ ...DEFAULT_ORDERING_SETTINGS, ...options.ordering })],
     )
-    const [venue] = await withTenant(pool, tenantId, (tx) =>
-      tx.select().from(venues).where(eq(venues.id, demo.venueId)),
-    )
+    const readVenue = () =>
+      withTenant(pool, tenantId, (tx) =>
+        tx.select().from(venues).where(eq(venues.id, demo.venueId)),
+      )
+    let [venue] = await readVenue()
+    if (venue !== undefined && options.serviceDayEndsAt !== undefined) {
+      // Before the sitting and the publish below, which both date by it.
+      await owner.query('update restro.venues set service_day_ends_at = $2 where id = $1', [
+        demo.venueId,
+        options.serviceDayEndsAt(new Date(), venue.timezone),
+      ])
+      ;[venue] = await readVenue()
+    }
     if (venue === undefined) throw new Error('Demo Bar went missing')
     await owner.query(
       `insert into restro.sittings
