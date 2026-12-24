@@ -279,7 +279,8 @@ async function recordTaken(kit: PrepaymentKit, paymentId: string, capturedMinor:
 
 /**
  * Ends a prepayment whose account the venue removed Restro from (D213). False where nothing was
- * written, one with an unanswered capture included: it goes on as before, open and visible.
+ * written, one with an unanswered capture and no recorded removal included (D214): it goes on as
+ * before, open and visible.
  */
 async function endAtRemovedAccount(kit: PrepaymentKit, { payment }: Read): Promise<boolean> {
   if (payment.settledAt !== null || !(await kit.accountGone(payment))) return false

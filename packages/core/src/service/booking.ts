@@ -548,15 +548,15 @@ export async function readGuestBooking(
 
 /**
  * The line a guest's link shows of a prepayment that ended because Restro lost access to the venue's
- * payment account (D213), or null: not once the club put money on the record, nor once it asked
- * again after a prepayment that was not charged.
+ * payment account (D213), or that a person closed as unresolved (D214: nobody knows either), or
+ * null: not once the club put money on the record, nor once it asked again after a prepayment that
+ * was not charged.
  */
 function guestLinkEndedOf(found: PrepaymentFacts, now: Date): 'not_charged' | 'checking' | null {
-  const ending = found.payment === null ? null : accessLostEnding(found.payment.state)
-  if (ending === null) return null
   const life = prepaymentLife(found, now)
-  if (ending === 'outcome_unknown') return life === 'unknown' ? 'checking' : null
-  return life === 'released' ? 'not_charged' : null
+  if (life === 'unknown') return 'checking'
+  const ending = found.payment === null ? null : accessLostEnding(found.payment.state)
+  return ending === 'not_charged' && life === 'released' ? 'not_charged' : null
 }
 
 /**

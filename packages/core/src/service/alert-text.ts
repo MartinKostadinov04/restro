@@ -139,6 +139,8 @@ interface Strings {
   /** A payment nobody knows the end of, for Restro's team (D213): no amount, and no song's name. */
   readonly paymentOutcomeUnknown: (venue: string, table: string) => string
   readonly songOutcomeUnknown: (venue: string) => string
+  /** The same of a booking's prepayment (D214), which has no table. */
+  readonly prepaymentOutcomeUnknown: (venue: string) => string
   readonly paymentOutcomeUnknownBody: string
   readonly prepaymentCaptureFailed: (venue: string) => string
   readonly prepaymentCaptureFailedBody: string
@@ -350,6 +352,7 @@ const EN: Strings = {
   paymentOutcomeUnknown: (venue, table) =>
     `${venue}: not known if a card payment was charged (${table})`,
   songOutcomeUnknown: (venue) => `${venue}: not known if a song request’s payment was charged`,
+  prepaymentOutcomeUnknown: (venue) => `${venue}: not known if a booking’s prepayment was charged`,
   paymentOutcomeUnknownBody:
     'Restro lost access to the venue’s payment account before an answer came. Only the venue can check the payment, in the payment account used then.',
   prepaymentCaptureFailed: (venue) => `${venue}: a booking’s prepayment couldn’t be taken`,
@@ -556,6 +559,8 @@ const BG: Strings = {
   paymentOutcomeUnknown: (venue, table) =>
     `${venue}: не е ясно дали плащане с карта е таксувано (${table})`,
   songOutcomeUnknown: (venue) => `${venue}: не е ясно дали плащане за музикална заявка е таксувано`,
+  prepaymentOutcomeUnknown: (venue) =>
+    `${venue}: не е ясно дали предплащане по резервация е таксувано`,
   paymentOutcomeUnknownBody:
     'Restro загуби достъп до платежната сметка на обекта, преди да дойде отговор. Само обектът може да провери плащането, в платежната сметка, използвана тогава.',
   prepaymentCaptureFailed: (venue) => `${venue}: предплащане по резервация не можа да бъде взето`,
@@ -940,6 +945,12 @@ export function alertMessage(
       if (aboutBooking(alert, context)) return { title: words.prepaymentStuck(venueName), body: '' }
       return { title: words.paymentStuck(venueName, table), body: '' }
     case 'payment_outcome_unknown':
+      if (aboutBooking(alert, context)) {
+        return {
+          title: words.prepaymentOutcomeUnknown(venueName),
+          body: words.paymentOutcomeUnknownBody,
+        }
+      }
       return {
         title: aboutSong(alert, context)
           ? words.songOutcomeUnknown(venueName)

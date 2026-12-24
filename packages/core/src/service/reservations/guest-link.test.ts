@@ -274,6 +274,26 @@ describe.skipIf(!hasDatabase)("a guest's own link to his booking (as the restro_
       }
     })
 
+    it('says one closed as unresolved is not confirmed either, never let go (D214)', async () => {
+      const { id, token } = await ended('outcome_unknown')
+      await world.owner.query(
+        `update restro.payments set state = 'unconfirmed', reason = 'closed_unresolved'
+          where reservation_id = $1`,
+        [id],
+      )
+      // `released` is what a booking closed before D214 was left with.
+      for (const prepayState of ['held', 'released']) {
+        await world.owner.query('update restro.reservations set prepay_state = $2 where id = $1', [
+          id,
+          prepayState,
+        ])
+        expect(await open(token), prepayState).toMatchObject({
+          prepayment: null,
+          prepaymentEnded: 'checking',
+        })
+      }
+    })
+
     it('says nothing of it on the link once a person recorded the money', async () => {
       for (const ending of Object.keys(NAMED)) {
         const { id, token } = await ended(ending)
