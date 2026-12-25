@@ -177,6 +177,8 @@ export interface RefundRowView {
   readonly requestedBy?: WhoView | null
   /** Restro sent it and the provider's list does not show it yet. */
   readonly sending?: boolean
+  /** Not sent: the provider refuses Restro's access, and it goes once access is back (#1290). */
+  readonly waitsForAccess?: boolean
   /** A card's whole capture given back before any receipt (D202, #1068): no storno owed. */
   readonly wholeCard?: boolean
 }
@@ -373,6 +375,7 @@ export function paymentsView(read: NightPayments, timezone: string): PaymentsVie
                 failed: refund.failed,
                 requestedBy: refund.requestedBy === null ? null : whoView(refund.requestedBy, null),
                 sending: refund.sending,
+                waitsForAccess: refund.waitsForAccess,
                 wholeCard: refund.wholeCard,
                 storno:
                   refund.storno === null
@@ -446,6 +449,8 @@ export interface PaymentDetailView {
       readonly state: 'sending' | 'refunded' | 'failed'
       readonly amountMinor: number
       readonly refundedMinor?: number
+      /** Not sent: the provider refuses Restro's access, and it goes once access is back (#1290). */
+      readonly waitsForAccess?: boolean
       readonly by: WhoView
     } | null
   }[]
@@ -469,6 +474,8 @@ export interface PaymentDetailView {
     readonly requestedBy?: WhoView | null
     /** Restro sent it and the provider's list does not show it yet. */
     readonly sending?: boolean
+    /** Not sent: the provider refuses Restro's access, and it goes once access is back (#1290). */
+    readonly waitsForAccess?: boolean
     /** A card's whole capture given back before any receipt (D202, #1068): no storno owed. */
     readonly wholeCard?: boolean
     readonly storno: { readonly by: WhoView; readonly time: string } | null
@@ -508,6 +515,7 @@ export function paymentDetailView(detail: PaymentDetail, timezone: string): Paym
               state: line.refund.state,
               amountMinor: line.refund.amountMinor,
               refundedMinor: line.refund.refundedMinor,
+              waitsForAccess: line.refund.waitsForAccess,
               by: whoView(line.refund.by, null),
             },
     })),
@@ -526,6 +534,7 @@ export function paymentDetailView(detail: PaymentDetail, timezone: string): Paym
       failed: refund.failed,
       requestedBy: refund.requestedBy === null ? null : whoView(refund.requestedBy, null),
       sending: refund.origin !== 'provider' && !refund.failed && !refund.confirmed,
+      waitsForAccess: refund.waitsForAccess,
       wholeCard: refund.origin === 'share_ended',
       storno:
         refund.storno === null
