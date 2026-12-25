@@ -44,8 +44,6 @@ import {
   PREPAYMENT_REFUNDED_WHILE_DEDUCTED_KIND,
 } from './alert-rules'
 import { defineCommand, type ServiceTx } from './definition'
-import { SHARE_REFUNDED } from './group-payment'
-import { chargedAfterLetGo } from './pay'
 import { type Locked, refusedLock } from './pay-route'
 import { prepaymentOf, songPaymentOf, tablePaymentOf, tablePaymentOnly } from './payment-kind'
 import {
@@ -60,6 +58,7 @@ import {
   refundTotalMinor,
 } from './payment-refunds'
 import { tripStrayRefund } from './refund-line'
+import { noReceiptFor } from './refund-receipt'
 import { recordPrepaymentRefund } from './reservations/money'
 import { alertWhileDeducted } from './reservations/prepayment-deduction'
 import { accepted, refused } from './results'
@@ -288,12 +287,10 @@ async function observeCard(stx: ServiceTx, locked: Locked, command: ObserveComma
     .update(paymentHolds)
     .set({ refundedMinor, ...stx.provenance, updatedAt: sql`now()` })
     .where(and(eq(paymentHolds.id, hold.id), eq(paymentHolds.paymentId, payment.id)))
-  // A card charged after it was let go is no part of what the payment took, nor is its refund. A
-  // share that ended with refunds took nothing (`captured_minor` stays null), so none of its cards
-  // is: what went back is kept on the card alone (#1290).
-  const tookNothing = payment.capturedMinor === null && payment.reason === SHARE_REFUNDED
+  // A card whose money no receipt covers is no part of what the payment took, nor is its refund:
+  // what went back is kept on the card alone (#1290).
   const paymentRefundedMinor = holds
-    .filter((row) => !tookNothing && !chargedAfterLetGo(row))
+    .filter((row) => !noReceiptFor(payment, row))
     .reduce(
       (total, row) => addMinor(total, row.id === hold.id ? refundedMinor : row.refundedMinor),
       0,

@@ -457,9 +457,9 @@ export function NightRefunds({
                 ? t('py_refund_sending')
                 : refund.storno !== null
                   ? t('py_storno', { who: who(refund.storno.by), time: refund.storno.time })
-                  : // A song payment's refund has no storno to wait for (#869), nor a card's whole
-                    // capture given back before any receipt (D202, #1068): its row says nothing.
-                    refund.song != null || refund.wholeCard === true
+                  : // A song payment's refund has no storno to wait for (#869), nor one of
+                    // a card whose money no receipt covers (D202, #1068, #1290): its row says nothing.
+                    refund.song != null || refund.noReceipt === true
                     ? ''
                     : t('nt_fix_storno')
           // A refund Restro sent for a line marked "Not served" names who asked (148).

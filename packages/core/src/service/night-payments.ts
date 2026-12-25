@@ -47,7 +47,7 @@ import {
   venueTables,
   withTenant,
 } from '@restro/db'
-import { and, asc, desc, eq, inArray, lt, ne, or, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNull, lt, ne, not, or, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 import { serviceDate } from '../service-day'
 import {
@@ -88,6 +88,7 @@ import type { Permission } from './permissions'
 import { type ReceiptNotBrought, receiptsNotBrought } from './receipt-rows'
 import { advanceLineRefunds } from './refund-advance'
 import { refundAskers, UNKNOWN_ASKER } from './refund-asker'
+import { refundHasNoReceipt } from './refund-receipt'
 import { refundWaitsForAccessSql } from './refund-steps'
 import { withoutTipMinor } from './staff-amount'
 
@@ -272,10 +273,10 @@ export interface NightRefund {
   /** Not sent: the provider refuses Restro's access, and it goes once access is back (#1290). */
   readonly waitsForAccess: boolean
   /**
-   * A card's whole capture given back because its group payment ended before the bill was paid
-   * (`share_ended`, D202, #1068): no receipt was printed, so no storno is owed.
+   * No receipt covers the card's money (`noReceiptFor`, D202, #1068, #1290), whoever gave it back: no
+   * storno is owed.
    */
-  readonly wholeCard: boolean
+  readonly noReceipt: boolean
   /** Who said the storno was made, and when; null while it waits. */
   readonly storno: { readonly who: Who; readonly via: string | null; readonly at: Date } | null
   /** Who saw a refund that did not go through ("Got it", #234), and when; null while unseen. */
@@ -966,7 +967,8 @@ async function moneySections(
     }
   })
 
-  // Section 5: the refunds seen on the day, then every earlier one still waiting for a storno.
+  // Section 5: the refunds seen on the day, then every earlier one still waiting for a storno. One
+  // that owes none (`noReceipt`) stays listed only until Restro has sent it.
   const refundRows = await tx
     .select({
       refundId: paymentRefunds.id,
@@ -986,6 +988,7 @@ async function moneySections(
       origin: paymentRefunds.origin,
       confirmedAt: paymentRefunds.confirmedAt,
       waitsForAccess: refundWaitsForAccessSql,
+      noReceipt: refundHasNoReceipt(tx),
       stornoVia: sql<string | null>`(select l.via from ${logEntries} l
         where l.venue_id = ${paymentRefunds.venueId} and l.payment_id = ${paymentRefunds.paymentId}
           and l.kind = 'payment.storno'
@@ -1010,6 +1013,7 @@ async function moneySections(
               and(
                 lt(paymentRefunds.serviceDate, day),
                 sql`${paymentRefunds.stornoAt} is null and ${paymentRefunds.failedAt} is null`,
+                or(isNull(paymentRefunds.providerRefundRef), not(refundHasNoReceipt(tx))),
               ),
             ),
           ),
@@ -1146,7 +1150,7 @@ async function moneySections(
             : null,
         sending: ownRefund(row) && row.failedAt === null && row.confirmedAt === null,
         waitsForAccess: row.waitsForAccess,
-        wholeCard: row.origin === 'share_ended',
+        noReceipt: row.noReceipt,
         storno:
           row.stornoAt === null || row.stornoBy === null
             ? null
@@ -1270,10 +1274,12 @@ export interface PaymentRefundLine {
   readonly failed: boolean
   /**
    * Restro sent it for a line staff marked "Not served" (148), or gave a card's whole capture back
-   * when its group payment ended before the bill was paid (`share_ended`, D202, #1068: no storno
-   * owed); or the venue made it at the provider.
+   * when its group payment ended before the bill was paid (`share_ended`, D202, #1068); or the venue
+   * made it at the provider.
    */
   readonly origin: 'provider' | 'line' | 'share_ended'
+  /** No receipt covers the card's money, as `NightRefund.noReceipt` (#1290): no storno is owed. */
+  readonly noReceipt: boolean
   /**
    * For a refund Restro sent for a line: who asked for it, from its request in the Log, as
    * `NightRefund.requestedBy` (#1211), and whether the provider's list shows it yet.
@@ -1391,6 +1397,7 @@ export async function readPaymentDetail(
             origin: paymentRefunds.origin,
             confirmedAt: paymentRefunds.confirmedAt,
             waitsForAccess: refundWaitsForAccessSql,
+            noReceipt: refundHasNoReceipt(tx),
             serviceDate: paymentRefunds.serviceDate,
           })
           .from(paymentRefunds)
@@ -1463,6 +1470,7 @@ export async function readPaymentDetail(
             : null,
         confirmed: !ownRefund(refund) || refund.confirmedAt !== null,
         waitsForAccess: refund.waitsForAccess,
+        noReceipt: refund.noReceipt,
         storno:
           refund.stornoAt === null || refund.stornoBy === null
             ? null
@@ -1545,6 +1553,7 @@ export async function readPaymentDetail(
               amountMinor: refund.amountMinor,
               seenAt: refund.seenAt,
               failed: refund.failed,
+              noReceipt: refund.noReceipt,
               storno:
                 refund.storno === null
                   ? null

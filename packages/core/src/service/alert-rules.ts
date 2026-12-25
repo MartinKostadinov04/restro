@@ -571,7 +571,8 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
   // is answered or the dispute closes; the day's close may clear one nobody closed, since the to-do
   // itself is read from the payment records (#162). A refund outside Restro is also pushed once to
   // the owners, with its amount, at any hour (#503): a refund nobody at the venue made must not wait
-  // for the next opening. Which alert pushes is the alert's own (`quietReceivers`).
+  // for the next opening. Which alert pushes, and which tells the group, is the alert's own
+  // (`quietReceivers`).
   [PAYMENT_REFUNDED_KIND]: {
     ...NOBODY,
     outsideServiceHours: true,
@@ -621,9 +622,10 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
  * The receivers one alert is kept from although its kind's rule names them (#503): a refund's push
  * goes to the owners only for a refund outside Restro (`outsideRestro`), and not when another alert
  * already told them of it (`ownersToldBy`: the stray refund's stop, so the owners get one alert, not
- * two). Restro's own refunds stay silent there, as before. A pause is kept from the people of a venue
- * whose Ordering is off now (#1339), "back" included, and never from Restro's team. Every other alert
- * keeps its kind's rule.
+ * two). Restro's own refunds stay silent there, as before. The venue's group, whose
+ * words ask for a storno, is not told of a refund that owes none (`noReceipt`, #1290). A pause is
+ * kept from the people of a venue whose Ordering is off now (#1339), "back" included, and never from
+ * Restro's team. Every other alert keeps its kind's rule.
  */
 export function quietReceivers(
   kind: string,
@@ -633,7 +635,10 @@ export function quietReceivers(
   if (kind === PAUSED_KIND) return modules.ordering ? [] : ['push', 'venueTelegram']
   if (kind !== PAYMENT_REFUNDED_KIND) return []
   const pushed = details.outsideRestro === true && details.ownersToldBy === undefined
-  return pushed ? [] : ['push']
+  return [
+    ...(pushed ? [] : (['push'] as const)),
+    ...(details.noReceipt === true ? (['venueTelegram'] as const) : []),
+  ]
 }
 
 /** The rule of a kind; one this ticket does not know follows its audience (venue, or Restro's team). */

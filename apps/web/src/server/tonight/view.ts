@@ -21,6 +21,8 @@ import {
   type Tonight,
 } from '@restro/core/service'
 
+import { providerDisplayName } from '@/connectors/notices'
+
 /**
  * The rows of "Needs you", most costly to leave first (plan §4; paying plan 2026-10-29): a payment
  * question, a card not charged after the bill closed, items stuck on a payment table, then part 1's
@@ -245,6 +247,8 @@ export interface MoneyRow {
    * (#1290). Its own words, which never say "not charged".
    */
   readonly outcomeUnknown?: true
+  /** The payment's own provider, where its row names one: the venue may have moved on since. */
+  readonly provider?: string
   /** A capture that failed before the close (D202): its bill is still open on the POS (#1290). */
   readonly billOpen?: true
   /** What the table still owes of a group payment only some of whose cards were charged (#1290). */
@@ -548,6 +552,11 @@ function moneyRowOf(
   const before = typeof details.captureBefore === 'string' ? new Date(details.captureBefore) : null
   const hold = holdOf(before, timezone)
   const amount = details.amountMinor
+  // Only its own words name a provider; an alert from before the kind was kept names none.
+  const provider =
+    variant === 'capture_failed' && details.outcome === 'unknown'
+      ? providerDisplayName(text(details.providerKind) || null)
+      : null
   return {
     variant,
     alertId: alert.id,
@@ -573,6 +582,7 @@ function moneyRowOf(
     ...((variant === 'stuck' || variant === 'capture_failed') && details.outcome === 'unknown'
       ? { outcomeUnknown: true }
       : {}),
+    ...(provider === null ? {} : { provider }),
     ...(variant === 'capture_failed' && details.billClosed === false ? { billOpen: true } : {}),
     ...(details.question === 'paid' && typeof details.toCollectMinor === 'number'
       ? { toCollectMinor: details.toCollectMinor }

@@ -48,6 +48,7 @@ import {
   REFUND_CARD_TRIES,
   readLog,
   readNightPayments,
+  readPaymentDetail,
   readTonight,
   type ServiceCommand,
   type ServiceContext,
@@ -607,6 +608,12 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
     expect(result).toMatchObject({ status: 'accepted' })
   }
   /** What the staff are told of a refund the venue made of one card, everywhere one is told. */
+  const refundMoved = (refundId: string, days: number) =>
+    query('update restro.payment_refunds set service_date = service_date + $2::int where id = $1', [
+      refundId,
+      days,
+    ])
+
   async function refundTold(id: string, holdId: string) {
     const [row] = await query<{ id: string; origin: string }>(
       `select id, origin from restro.payment_refunds
@@ -643,15 +650,15 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
       }
     }
     // The same refund a night later: on its own night's page, and on the next one's.
-    const moved = (days: number) =>
-      query(
-        'update restro.payment_refunds set service_date = service_date + $2::int where id = $1',
-        [row.id, days],
-      )
     const night = await nightOf()
-    await moved(-1)
+    await refundMoved(row.id, -1)
     const later = await nightOf()
-    await moved(1)
+    await refundMoved(row.id, 1)
+    const sheet = await readPaymentDetail(pool, { ...input, paymentId: id })
+    if (!sheet.ok) throw new Error(sheet.code)
+    // The sheet lists its refunds as the evidence does, in the same order.
+    const at = (sheet.detail?.refunds ?? []).findIndex((one) => one.refundId === row.id)
+    const { noReceipt } = sheet.detail?.refunds[at] ?? {}
     const seenInLog = await query(
       `select 1 from restro.log_entries
         where payment_id = $1 and kind = 'payment.refund_seen' and details ->> 'refundId' = $2`,
@@ -678,6 +685,7 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
       nightToDo: night.fix,
       onItsNight: night.listed === undefined ? null : { noReceipt: night.listed.noReceipt },
       onALaterNight: later.listed !== undefined,
+      onTheSheet: { noReceipt, evidence: sheet.detail?.evidence?.refunds[at]?.noReceipt },
       logged: seenInLog.length,
       card: Number(totals[0]?.card),
       payment: Number(totals[0]?.payment),
@@ -692,6 +700,7 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
     onTonight: false,
     nightToDo: false,
     onItsNight: { noReceipt: true },
+    onTheSheet: { noReceipt: true, evidence: true },
     onALaterNight: false,
     logged: 1,
     storno: 'invalid_command',
@@ -3107,6 +3116,22 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
     await refusedForGood(id)
     await overdue(id)
     expect(await drive(id, 3)).toMatchObject({ state: 'isolated', reason: 'share_refunded' })
+    // Restro's own refund, still to be sent, stays listed on a later night although it owes no storno.
+    const [own] = await query<{ id: string }>(
+      'select id from restro.payment_refunds where payment_id = $1',
+      [id],
+    )
+    await refundMoved(own?.id ?? '', -1)
+    const later = await readNightPayments(pool, {
+      tenantId,
+      venueId: demo.venueId,
+      actor: staff().actor,
+    })
+    if (!later.ok) throw new Error(later.code)
+    expect(later.payments.money?.refunds.filter((one) => one.refundId === own?.id)).toMatchObject([
+      { earlier: true, noReceipt: true, sending: true },
+    ])
+    await refundMoved(own?.id ?? '', 1)
     await venueRefunds(id, second.holdId, 4_000)
     expect(await refundTold(id, second.holdId)).toEqual({
       ...noStornoAsked,
@@ -3150,6 +3175,7 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
       nightToDo: true,
       onItsNight: { noReceipt: false },
       onALaterNight: true,
+      onTheSheet: { noReceipt: false, evidence: false },
       logged: 1,
       card: 6_000,
       payment: 6_000,

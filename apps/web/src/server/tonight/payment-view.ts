@@ -181,8 +181,8 @@ export interface RefundRowView {
   readonly sending?: boolean
   /** Not sent: the provider refuses Restro's access, and it goes once access is back (#1290). */
   readonly waitsForAccess?: boolean
-  /** A card's whole capture given back before any receipt (D202, #1068): no storno owed. */
-  readonly wholeCard?: boolean
+  /** No receipt covers the card's money (D202, #1068, #1290): no storno owed. */
+  readonly noReceipt?: boolean
 }
 
 /** The payments of one night as the page draws them. */
@@ -379,7 +379,7 @@ export function paymentsView(read: NightPayments, timezone: string): PaymentsVie
                 requestedBy: refund.requestedBy === null ? null : whoView(refund.requestedBy, null),
                 sending: refund.sending,
                 waitsForAccess: refund.waitsForAccess,
-                wholeCard: refund.wholeCard,
+                noReceipt: refund.noReceipt,
                 storno:
                   refund.storno === null
                     ? null
@@ -479,8 +479,8 @@ export interface PaymentDetailView {
     readonly sending?: boolean
     /** Not sent: the provider refuses Restro's access, and it goes once access is back (#1290). */
     readonly waitsForAccess?: boolean
-    /** A card's whole capture given back before any receipt (D202, #1068): no storno owed. */
-    readonly wholeCard?: boolean
+    /** No receipt covers the card's money (D202, #1068, #1290): no storno owed. */
+    readonly noReceipt?: boolean
     readonly storno: { readonly by: WhoView; readonly time: string } | null
   }[]
   /** Where a dispute stands (#222); null for none. */
@@ -538,7 +538,7 @@ export function paymentDetailView(detail: PaymentDetail, timezone: string): Paym
       requestedBy: refund.requestedBy === null ? null : whoView(refund.requestedBy, null),
       sending: refund.origin !== 'provider' && !refund.failed && !refund.confirmed,
       waitsForAccess: refund.waitsForAccess,
-      wholeCard: refund.origin === 'share_ended',
+      noReceipt: refund.noReceipt,
       storno:
         refund.storno === null
           ? null

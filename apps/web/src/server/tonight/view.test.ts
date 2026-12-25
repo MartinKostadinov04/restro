@@ -1086,6 +1086,8 @@ describe('the money rows of "Needs you" (#115)', () => {
             outcome: 'unknown',
             providerKind: 'no-such-kind',
           }),
+          // Its words name no provider.
+          payAlert('al_failed', 'payment_capture_failed', { providerKind: 'stripe' }),
         ],
       }),
     )
@@ -1093,7 +1095,12 @@ describe('the money rows of "Needs you" (#115)', () => {
       Object.fromEntries(
         v.rows.map((row) => [row.id, (row.money as { provider?: string }).provider]),
       ),
-    ).toEqual({ al_kept: 'Stripe', al_none: undefined, al_gone: undefined })
+    ).toEqual({
+      al_kept: 'Stripe',
+      al_none: undefined,
+      al_gone: undefined,
+      al_failed: undefined,
+    })
   })
 
   it('marks a failed capture whose bill is not closed, so the row never says it is', () => {

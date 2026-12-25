@@ -276,9 +276,9 @@ function Body({
                     : refund.sending
                       ? t('py_refund_sending')
                       : refund.storno === null
-                        ? // A card's whole capture given back before any receipt owes no storno
-                          // (D202, #1068).
-                          refund.wholeCard === true
+                        ? // A refund of a card whose money no receipt covers owes no storno
+                          // (D202, #1068, #1290).
+                          refund.noReceipt === true
                           ? ''
                           : t('nt_fix_storno')
                         : t('py_storno', { who: who(refund.storno.by), time: refund.storno.time })}
