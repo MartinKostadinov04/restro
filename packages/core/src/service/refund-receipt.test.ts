@@ -2,7 +2,7 @@
 // card of a group payment can stand, and `refundHasNoReceipt`, its twin for the lists of refunds,
 // giving the same answer for each on a real Postgres. Skipped without a database.
 import { createHash, randomUUID } from 'node:crypto'
-import { paymentRefunds, payments, withTenant } from '@restro/db'
+import { PAYMENT_FINAL_STATES, paymentRefunds, payments, withTenant } from '@restro/db'
 import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
@@ -34,6 +34,10 @@ const CASES: readonly Case[] = [
   { state: 'isolated', reason: 'share_short', took: null, noReceipt: false },
   { state: 'checked', reason: null, took: null, noReceipt: false },
   { state: 'checked', reason: null, took: 5_000, noReceipt: false },
+  // The bill was closed, or may have been, before the money: a storno is still asked for.
+  { state: 'closed', reason: null, took: null, noReceipt: false },
+  { state: 'unconfirmed', reason: null, took: null, noReceipt: false },
+  { state: 'capture_failed', reason: null, took: null, noReceipt: false },
   // The bill was closed with what the payment took: the receipt was printed.
   { state: 'closed', reason: null, took: 5_000, noReceipt: false },
   { state: 'captured', reason: null, took: 5_000, noReceipt: false },
@@ -78,8 +82,6 @@ describe.skipIf(!hasDatabase)('refundHasNoReceipt (as the restro_app role)', () 
     await world?.close()
   })
 
-  const FINAL = ['captured', 'released', 'stranded', 'not_charged', 'outcome_unknown']
-
   /** A refund of €5.00 made at the provider: of the case's card, or of the whole payment. */
   async function seed(one: Case, ofCard = true): Promise<string> {
     const id = newId('py')
@@ -97,7 +99,16 @@ describe.skipIf(!hasDatabase)('refundHasNoReceipt (as the restro_app role)', () 
        select $1, $2, $3, s.table_id, s.id, s.service_date, 'on_bill', $5, $6, $7, 5000, 0, $8, 0,
               'EUR', 'sim-pay', 5000, case when $9 then now() end, 'restro', 'system', 'test-seed'
          from restro.sittings s where s.id = $4`,
-      [id, ...own, sitting, one.state, one.reason, hash(id), one.took, FINAL.includes(one.state)],
+      [
+        id,
+        ...own,
+        sitting,
+        one.state,
+        one.reason,
+        hash(id),
+        one.took,
+        (PAYMENT_FINAL_STATES as readonly string[]).includes(one.state),
+      ],
     )
     await world.owner.query(
       `insert into restro.payment_holds

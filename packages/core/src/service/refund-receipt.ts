@@ -37,8 +37,8 @@ export function noReceiptFor(payment: PaymentTaking, hold: CardTaken): boolean {
 }
 
 /**
- * `noReceiptFor` for a list of refunds: a select that joins each refund's payment. A refund of no
- * card is of the whole payment, whose receipt was printed.
+ * `noReceiptFor` for a list of refunds: a select that joins each refund's payment. False for a
+ * refund of no card, which goes on asking for its storno.
  */
 export function refundHasNoReceipt(tx: ReadTx) {
   return sql<boolean>`${exists(
