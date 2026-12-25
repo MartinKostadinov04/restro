@@ -444,10 +444,11 @@ async function capture(kit: PrepaymentKit, { payment, reservation }: Read): Prom
   const paymentRef = providerRef(payment.providerPaymentRef)
   const idempotencyKey = await kit.providerKey('capture')
   const step = kit.recordStep('capture', idempotencyKey)
+  const attempt = await step('attempting')
+  // Paying stopped since the look above: it waits, as it does there.
+  if (attempt === 'paying_stopped') return
   // Core never stops a prepayment's capture; were it to, no call may follow.
-  if ((await step('attempting')) === 'stopped') {
-    throw kit.retry('the prepayment is never to be taken')
-  }
+  if (attempt === 'stopped') throw kit.retry('the prepayment is never to be taken')
   let outcome: Awaited<ReturnType<PaymentProvider['capture']>>
   try {
     outcome = await provider.capture({ accountRef, paymentRef, amountMinor, idempotencyKey })

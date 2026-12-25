@@ -75,6 +75,7 @@ import { CARD_FLOOR_MINOR, readPayingSettings, smallestCardMinor } from '../payi
 import { PAYMENT_CAPTURE_FAILED_KIND } from './alert-rules'
 import { parseStoredBills } from './bill'
 import { accessStillRefused, captureAnswers } from './capture-state'
+import { stopHeldWhilePaused, stoppedWhy } from './capture-stop-rule'
 import { defineCommand, type ServiceTx } from './definition'
 import { lockPaymentTables, paymentTablesOf, touchPaymentTables } from './group-pay'
 import {
@@ -963,7 +964,9 @@ export function shareHoldCreated() {
       ) {
         return refused(null, 'payment_mismatch', { reason: 'another_provider_payment' })
       }
-      if (hold.state === 'requested' && shareTakesParts(payment)) {
+      // A payment never to be charged opens no card form (#1290): this card is let go too.
+      const stopped = await stoppedWhy(stx, payment.id)
+      if (hold.state === 'requested' && shareTakesParts(payment) && stopped === null) {
         const now = (await stx.dbNow()).getTime()
         const ends = payment.gatheringEndsAt?.getTime() ?? now + PAYMENT_CONFIRM_MS
         await setHold(stx, hold, 'awaiting_guest', {
@@ -985,7 +988,9 @@ export function shareHoldCreated() {
           .where(eq(paymentHolds.id, hold.id))
       }
       // A hold asked for in time whose share ended meanwhile is let go with it.
-      if (hold.state === 'requested') await letGo(stx, payment, hold, payment.reason ?? 'cancelled')
+      if (hold.state === 'requested') {
+        await letGo(stx, payment, hold, payment.reason ?? stopped ?? 'cancelled')
+      }
       return at(command, payment, payment.state, true, { holdState: 'releasing' })
     },
   })
@@ -1053,6 +1058,11 @@ export function shareHoldCheck() {
         await logHold(stx, payment, hold, 'held')
         const covered = await coverIfHeld(stx, payment)
         if (!covered) await touchPaymentTables(stx, payment)
+        // Landed while paying is stopped: no card of this payment is charged (#1290, D214).
+        await stopHeldWhilePaused(stx, payment, {
+          providerKind: payment.providerKind,
+          providerAccountRef: hold.providerAccountRef ?? payment.providerAccountRef,
+        })
         return at(command, payment, covered ? 'held' : payment.state, true, { holdState: 'held' })
       }
       if (read.status === 'released') {

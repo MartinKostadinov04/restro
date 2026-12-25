@@ -1,0 +1,183 @@
+// The one rule of the "capture stopped" record (#1290, D214): which payments Restro may promise never
+// to charge, and the row that says so (`CAPTURE_STOPPED_STEP`). `payment.stop_capture` writes it for
+// one payment, a stop of paying for every live payment at the account, and the commands that record
+// a hold for one that lands while paying is stopped. Whoever writes it holds the payment's row lock.
+//
+// A module of its own below `./pay`: a pause (`./paying-pause`) needs the rule too, and `./pay`
+// imports the pause.
+
+import { paymentAccounts, paymentSteps, payments } from '@restro/db'
+import { and, asc, eq, inArray, isNull, ne, or } from 'drizzle-orm'
+
+import { goneReason, payingStopped, readAccountChecks } from '../payment-connection'
+import {
+  anyCaptureUnanswered,
+  CAPTURE_STOPPED_STEP,
+  captureStopped,
+  closeAttempted,
+  isFinalPaymentState,
+  stepsNamed,
+} from './capture-state'
+import type { ServiceTx } from './definition'
+import type { ResultDetails } from './results'
+
+/** Why a payment is recorded when paying is stopped at the venue: its guest is told it is paused. */
+export const PAUSED_REASON = 'paying_paused'
+
+/** What the rule reads of a payment. */
+type Stoppable = Pick<
+  typeof payments.$inferSelect,
+  'id' | 'kind' | 'state' | 'reason' | 'capturedMinor' | 'sharedMinor'
+>
+
+/** Why a payment may not be stopped, as `payment.stop_capture` refuses it. */
+export interface StopRefusal {
+  readonly code: string
+  readonly details?: ResultDetails
+}
+
+/**
+ * Null where Restro may promise never to charge the payment. Otherwise why not:
+ * - `payment_mismatch`: a booking's prepayment, which waits for paying to work again (D214);
+ * - `payment_captured`: the whole payment was charged. A group payment with some cards charged may
+ *   be stopped: the record is about the others;
+ * - `payment_final`: the payment is over. One that waits for a manager's answer about its entry
+ *   (`enter_unknown`, `entered_check_failed`) is not: that answer may still lead to a charge;
+ * - `close_attempted`: the bill is closed on the POS, or may be, before its money was taken (D127's
+ *   earlier order), so its money is still to be taken;
+ * - `capture_unanswered`: a capture has no definite answer, so a guest may have been charged.
+ */
+export async function stopRefusal(stx: ServiceTx, payment: Stoppable): Promise<StopRefusal | null> {
+  if (payment.kind === 'prepayment') {
+    return { code: 'payment_mismatch', details: { reason: 'kind' } }
+  }
+  if (payment.capturedMinor !== null) return { code: 'payment_captured' }
+  if (isFinalPaymentState(payment.state) && payment.state !== 'unconfirmed') {
+    return { code: 'payment_final', details: { state: payment.state } }
+  }
+  const closed = payment.state === 'closed' || payment.reason === 'receipt_printed'
+  if (closed || (await closeAttempted(stx, payment.id))) return { code: 'close_attempted' }
+  if (await anyCaptureUnanswered(stx, payment)) return { code: 'capture_unanswered' }
+  return null
+}
+
+/** What the record says (`access_refused` or `paying_paused`), or null while there is none. */
+export async function stoppedWhy(stx: ServiceTx, id: string): Promise<string | null> {
+  const [record] = await stepsNamed(stx, id, CAPTURE_STOPPED_STEP)
+  return record === undefined ? null : (record.answer ?? PAUSED_REASON)
+}
+
+/** Writes the record. The caller asked `stopRefusal` and `captureStopped` first. */
+export async function recordStopped(stx: ServiceTx, id: string, reason: string): Promise<void> {
+  await stx.tx.insert(paymentSteps).values({
+    tenantId: stx.tenantId,
+    venueId: stx.venueId,
+    paymentId: id,
+    step: CAPTURE_STOPPED_STEP,
+    outcome: 'done',
+    answer: reason,
+    ...stx.provenance,
+  })
+}
+
+/**
+ * True while paying is stopped at the account a payment (or one card of a group payment) is kept
+ * at, and it can work again. Not at an account that ended for Restro, whose payments end as a
+ * removal says (`./payment-account-gone`), and not at one the venue used earlier.
+ *
+ * Read without a lock: a stop locks the account and then its payments, so the opposite order here
+ * could end in a deadlock. Under the payment's lock it is enough: a stop that commits later waits
+ * for this payment, and then sees what was written.
+ */
+export async function payingStoppedAt(
+  stx: ServiceTx,
+  kept: { readonly providerKind: string; readonly providerAccountRef: string | null },
+): Promise<boolean> {
+  const [account] = await stx.tx
+    .select({
+      providerKind: paymentAccounts.providerKind,
+      accountRef: paymentAccounts.accountRef,
+      state: paymentAccounts.state,
+      payingPausedAt: paymentAccounts.payingPausedAt,
+      checks: paymentAccounts.checks,
+    })
+    .from(paymentAccounts)
+    .where(eq(paymentAccounts.venueId, stx.venueId))
+  if (account === undefined || account.providerKind !== kept.providerKind) return false
+  if (kept.providerAccountRef !== null && kept.providerAccountRef !== account.accountRef) {
+    return false
+  }
+  if (goneReason(readAccountChecks(account.checks).lostReason) !== null) return false
+  return payingStopped(account)
+}
+
+/**
+ * A hold that landed while paying is stopped is recorded in the command that records the hold, so
+ * no capture can follow it. `kept` is the account the hold stands at. True when it is recorded now.
+ */
+export async function stopHeldWhilePaused(
+  stx: ServiceTx,
+  payment: Stoppable,
+  kept: { readonly providerKind: string; readonly providerAccountRef: string | null },
+): Promise<boolean> {
+  if (!(await payingStoppedAt(stx, kept))) return false
+  if (await captureStopped(stx, payment.id)) return false
+  if ((await stopRefusal(stx, payment)) !== null) return false
+  await recordStopped(stx, payment.id, PAUSED_REASON)
+  return true
+}
+
+/**
+ * Paying stops at the venue's account: every live payment at it that may be stopped is recorded, in
+ * the stop's own transaction. One that may not be stopped is left alone. The caller holds the
+ * account's row lock, whose place in the lock order comes before every payment (`account:` before
+ * `py_`), and takes no other lock after this.
+ *
+ * Nobody is told by it and nothing is ended here: an ordinary job ends each payment
+ * (`payment.end_stopped`, or the song's own road), which the recovery's tick starts.
+ */
+export async function stopLivePayments(
+  stx: ServiceTx,
+  account: {
+    readonly providerKind: string
+    readonly accountRef: string | null
+    readonly checks: unknown
+  },
+): Promise<void> {
+  // An account that ended for Restro never comes back: its payments end as a removal says.
+  if (goneReason(readAccountChecks(account.checks).lostReason) !== null) return
+  const live = await stx.tx
+    .select({ id: payments.id })
+    .from(payments)
+    .where(
+      and(
+        eq(payments.venueId, stx.venueId),
+        ne(payments.kind, 'prepayment'),
+        or(isNull(payments.settledAt), eq(payments.state, 'unconfirmed')),
+        isNull(payments.capturedMinor),
+        eq(payments.providerKind, account.providerKind),
+        account.accountRef === null
+          ? isNull(payments.providerAccountRef)
+          : or(
+              isNull(payments.providerAccountRef),
+              eq(payments.providerAccountRef, account.accountRef),
+            ),
+      ),
+    )
+  const ids = stx.rows.claim(
+    'payment',
+    live.map((payment) => payment.id),
+  )
+  if (ids.length === 0) return
+  const locked = await stx.tx
+    .select()
+    .from(payments)
+    .where(and(inArray(payments.id, ids), eq(payments.venueId, stx.venueId)))
+    .orderBy(asc(payments.id))
+    .for('update')
+  for (const payment of locked) {
+    if (await captureStopped(stx, payment.id)) continue
+    if ((await stopRefusal(stx, payment)) !== null) continue
+    await recordStopped(stx, payment.id, PAUSED_REASON)
+  }
+}

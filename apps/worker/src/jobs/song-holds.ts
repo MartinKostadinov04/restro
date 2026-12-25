@@ -25,6 +25,10 @@
 // back and asked again, and their row names the new payment. It is let go from whatever state it is
 // in: at the card form it is given up without waiting for the form's end, and it is never taken.
 //
+// **While paying is stopped nothing is captured** (#1290, D214): a payment open then is recorded as
+// never to be charged and let go, whether or not the song was played, and paying's return changes
+// nothing for it.
+//
 // **Whether the DJ's minute is over is read off the database's clock**, never this worker's own, which
 // may run ahead of it (#1241).
 //
@@ -126,6 +130,8 @@ export interface SongHoldKit {
   }): Promise<boolean>
   /** Whether a capture of this payment has no definite answer: the money may be taken (D213). */
   captureUnanswered(): Promise<boolean>
+  /** Whether Restro will never charge this payment (core's `payment.stop_capture`, #1290). */
+  captureStopped(): Promise<boolean>
   currency(code: string): Currency
   queuePrepare(afterSeconds?: number): Promise<void>
   queueCheck(afterMs: number): Promise<void>
@@ -268,7 +274,9 @@ async function hold(kit: SongHoldKit, { payment, support }: NamedRead): Promise<
     account.accountRef === null ||
     account.providerKind !== payment.providerKind ||
     account.state !== 'connected' ||
-    account.payingPausedAt !== null
+    account.payingPausedAt !== null ||
+    // Never to be charged (#1290): no card is asked for either.
+    (await kit.captureStopped())
   ) {
     await letGo('paying_unavailable')
     return
@@ -340,6 +348,15 @@ async function hold(kit: SongHoldKit, { payment, support }: NamedRead): Promise<
   if (made.state === 'awaiting_guest') await kit.queueCheck(SONG_FORM_MS)
 }
 
+/** A hold that will never be taken because paying is stopped: the release lets it go (#1290). */
+async function giveUp(kit: SongHoldKit, paymentId: string): Promise<void> {
+  await kit.apply({
+    type: 'songs.hold_unknown',
+    paymentId,
+    reason: 'paying_unavailable' satisfies SongCancellingReason,
+  })
+}
+
 /**
  * `held`, taken: the amount the play-mark makes due, never above what the card holds. A capture
  * refused with the hold still standing gives the hold up: the song played, the venue lost the sale,
@@ -350,7 +367,9 @@ async function hold(kit: SongHoldKit, { payment, support }: NamedRead): Promise<
  * for the provider's whole authorisation lifetime, which is the one thing this file must never do.
  *
  * A hold Restro will never take (core's `payment.stop_capture`, #1290) is given up the same way,
- * with no call to take it.
+ * with no call to take it. So is one that falls due while paying is stopped: that is recorded first,
+ * except where an earlier call to take it has no answer. The provider is read then, and money that
+ * was taken is recorded; otherwise the release itself settles whether anything can be taken.
  */
 async function capture(kit: SongHoldKit, found: NamedRead): Promise<void> {
   const { payment, support } = found
@@ -368,12 +387,29 @@ async function capture(kit: SongHoldKit, found: NamedRead): Promise<void> {
   const paymentRef = providerRef(payment.providerPaymentRef)
   const idempotencyKey = await kit.providerKey('capture')
   const step = kit.recordStep('capture', idempotencyKey)
-  if ((await step('attempting')) === 'stopped') {
-    await kit.apply({
-      type: 'songs.hold_unknown',
+  const attempt = await step('attempting')
+  if (attempt === 'paying_stopped') {
+    const stopped = await kit.apply({
+      type: 'payment.stop_capture',
       paymentId: payment.id,
-      reason: 'paying_unavailable' satisfies SongCancellingReason,
+      reason: 'paying_paused',
     })
+    if (stopped.code !== null) {
+      if (stopped.code !== 'capture_unanswered') {
+        throw kit.retry('a song request’s hold could not be recorded as never to be taken')
+      }
+      const earlier = await provider.readPayment(accountRef, paymentRef)
+      if (!earlier.complete) {
+        throw kit.retry('a song request may have been paid for, and could not be read')
+      }
+      if (earlier.value.status === 'captured') {
+        await recordTaken(kit, payment.id, earlier.value.capturedMinor)
+        return
+      }
+    }
+  }
+  if (attempt !== 'recorded') {
+    await giveUp(kit, payment.id)
     return
   }
   let outcome: Awaited<ReturnType<PaymentProvider['capture']>>
@@ -620,6 +656,16 @@ async function decide(kit: SongHoldKit, found: Read): Promise<'next' | 'wait'> {
 }
 
 /**
+ * Never to be charged (#1290): its card is let go now, whether or not its song was played. One its
+ * request lets go anyway keeps the reason the request gives.
+ */
+async function isGivenUp(kit: SongHoldKit, found: Read): Promise<boolean> {
+  const { state } = found.payment
+  if (state !== 'awaiting_guest' && (state !== 'held' || stepOf(found) === 'release')) return false
+  return kit.captureStopped()
+}
+
+/**
  * `payment-prepare` for a song request's hold: moves it as far as it goes without the guest. Throws
  * the kit's retry error when a step concluded nothing.
  */
@@ -642,6 +688,7 @@ export async function prepareSongHold(kit: SongHoldKit): Promise<SongHoldRunOutc
         reason: 'guest_withdrew' satisfies SongCancellingReason,
       })
     } else if (payment.state === 'priced' && isNamed(found)) await hold(kit, found)
+    else if (await isGivenUp(kit, found)) await giveUp(kit, payment.id)
     else if (payment.state === 'cancelling') await release(kit, found)
     else if (payment.state === 'held') {
       if ((await decide(kit, found)) === 'wait') return { kind: 'at', state: payment.state }
@@ -705,7 +752,7 @@ export async function checkSongHold(kit: SongHoldKit): Promise<SongHoldRunOutcom
   const state = checked.state ?? payment.state
   if (state === 'cancelling') {
     await kit.queuePrepare()
-  } else if (state === 'held' && stepOf(found) !== 'wait') {
+  } else if (state === 'held' && (stepOf(found) !== 'wait' || (await kit.captureStopped()))) {
     await kit.queuePrepare()
   } else if (checked.state === 'awaiting_guest' && payment.sessionEndsAt !== null) {
     // Never after a refusal: past the form's end it would ask the provider again every second. The

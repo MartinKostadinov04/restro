@@ -70,9 +70,10 @@ import {
   PAYMENT_STUCK_MS,
   SONG_HOLD_EMAIL_REFUSED_KIND,
 } from '../alert-rules'
+import { captureStopped } from '../capture-state'
+import { stopHeldWhilePaused } from '../capture-stop-rule'
 import type { ServiceTx } from '../definition'
 import { recordRetainUntil } from '../log'
-import { captureStopped } from '../pay'
 import { accepted, refused, type ServiceResult } from '../results'
 import {
   clockNow,
@@ -473,9 +474,10 @@ const CANCELLING_FROM = {
   capture_refused: ['held'],
   /**
    * Restro will never charge this payment (`payment.stop_capture`, #1290), so its hold is let go
-   * instead of captured. Only with that record: without it the song's money is still to be taken.
+   * instead of captured, and a card form still on its way or open is given up. Only with that
+   * record: without it the song's money is still to be taken.
    */
-  paying_unavailable: ['held'],
+  paying_unavailable: ['priced', 'awaiting_guest', 'held'],
   /**
    * The same card already stands behind this request (#747): the hold is read as held at the
    * provider, but it does not count, so it is only *asked* to end here and the release settles it.
@@ -583,7 +585,8 @@ export function songReleaseReason(
 /**
  * `songs.hold_created`: the provider's hold is made and the guest's card form may open. A payment
  * already carrying another provider payment is a mismatch rather than an overwrite: two holds on
- * one guest's money is exactly what must never be written down as one.
+ * one guest's money is exactly what must never be written down as one. One whose capture was stopped
+ * meanwhile (#1290) opens no form: it goes to the release with the provider's reference.
  */
 export async function songHoldCreated(
   stx: ServiceTx,
@@ -597,6 +600,13 @@ export async function songHoldCreated(
     payment.providerPaymentRef !== command.providerPaymentRef
   ) {
     return refused(null, 'payment_mismatch', { reason: 'another_provider_payment' })
+  }
+  if (payment.state === 'priced' && (await captureStopped(stx, payment.id))) {
+    await stx.tx
+      .update(payments)
+      .set({ providerPaymentRef: command.providerPaymentRef, ...stx.provenance })
+      .where(eq(payments.id, payment.id))
+    return await songHoldUnknown(stx, { paymentId: payment.id, reason: 'paying_unavailable' })
   }
   if (payment.state === 'priced') {
     const ends = new Date((await stx.dbNow()).getTime() + SONG_FORM_MS)
@@ -658,6 +668,8 @@ export async function songHoldCreated(
  *   "never confuse a pending release with money already back").
  * - **At the card form, with no guest's row naming the payment** (#1233): it is given up whatever the
  *   reading says, a hold included, because a guest who asked again pays with the new one.
+ * - **At the card form, its capture stopped** (#1290, D214): given up the same way, since the card
+ *   would never be charged. A hold that lands while paying is stopped is recorded as such with it.
  */
 export async function songHoldChecked(
   stx: ServiceTx,
@@ -689,6 +701,9 @@ export async function songHoldChecked(
     return read.status === 'released'
       ? await releaseSongHold(stx, { paymentId: payment.id, reason: 'guest_withdrew' })
       : await songHoldUnknown(stx, { paymentId: payment.id, reason: 'guest_withdrew' })
+  }
+  if (read.status !== 'released' && (await captureStopped(stx, payment.id))) {
+    return await songHoldUnknown(stx, { paymentId: payment.id, reason: 'paying_unavailable' })
   }
   if (
     read.status === 'held' &&
@@ -742,6 +757,7 @@ export async function songHoldChecked(
         ...(moved === null ? {} : { moved: true }),
       },
     })
+    await stopHeldWhilePaused(stx, payment, payment)
     // Money now stands behind this song, and a waiting song's release time counts from the newest
     // of it (D199): this guest's own tap, so their money gets the whole window the venue set, even
     // on a song somebody else asked for free hours earlier. Then the set: a song that stands from

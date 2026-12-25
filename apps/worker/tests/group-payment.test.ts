@@ -1652,7 +1652,12 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
         const { id, first } = await unanswered()
         await venueAccountIs(account().provider)
         try {
-          await drive(id, 5, undefined, provider, CAPTURE_AGAIN_MS)
+          for (let time = 0; time < 5; time += 1) {
+            if (time > 0) await pass(id, CAPTURE_AGAIN_MS)
+            await drive(id, 1, undefined, provider, CAPTURE_AGAIN_MS)
+            // A refused access stops paying, and nothing is asked again until that lifts.
+            await watch.fresh()
+          }
           await stillHeld(id)
           expect(
             (await captureSteps(first.holdId)).filter(([outcome]) => outcome === 'refused'),
@@ -4528,6 +4533,25 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
         expect(await forms()).toEqual([])
         await nothingCharged(id, 'paying_paused', before)
         await noNewCard(id)
+      })
+
+      it('recorded while one card’s hold is being made: no other card is asked for', async () => {
+        const before = rowsOn(POS_TABLE)
+        const id = await shared()
+        for (const part of [6_000, 4_000] as const) {
+          expect(await askHold(id, part)).toMatchObject({ result: { status: 'accepted' } })
+        }
+        // An outage as short as the call: paying is open again when the second card's turn comes.
+        const during = duringTheHold(provider, async () => {
+          await pausePaying()
+          await liftPaying()
+        })
+        await preparePayment(env(), target(id), deps(during))
+        expect(await records(id)).toBe(1)
+        expect(atProvider(id)).toHaveLength(1)
+        await drive(id, 8)
+        expect(atProvider(id)).toHaveLength(1)
+        await nothingCharged(id, 'paying_paused', before)
       })
 
       it('recorded before a hold’s form was made: nothing is asked of the provider', async () => {

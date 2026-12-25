@@ -1052,7 +1052,10 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
   // of an entered sent order does: a manager is asked, the hold neither charged nor released.
   it('a hold the provider stops showing: unconfirmed for a manager, never charged or released', async () => {
     const id = await held()
-    await query(VENUE_ACCOUNT_IS, [`${accountRef}_other`, demo.venueId])
+    // An account that answers and has no such payment: one that refuses Restro stops paying.
+    const other = engine.addAccount()
+    engine.finishConnecting(other)
+    await query(VENUE_ACCOUNT_IS, [other.provider, demo.venueId])
     const row = await drive(id).finally(() => query(VENUE_ACCOUNT_IS, [accountRef, demo.venueId]))
     expect(row).toMatchObject({ state: 'unconfirmed', reason: 'entered_check_failed' })
     expect(await alertsOf(id)).toEqual(['payment_unconfirmed:money.follow_up'])

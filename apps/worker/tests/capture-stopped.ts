@@ -172,10 +172,16 @@ export function duringTheFirstRead(
   })
 }
 
-/** `provider`, with `during` run and awaited once the provider made a hold and before it answers. */
+/**
+ * `provider`, with `during` run and awaited once the provider made a hold and before it answers. It
+ * is handed what the worker records of that hold next.
+ */
 export function duringTheHold(
   provider: PaymentProvider,
-  during: () => Promise<unknown>,
+  during: (made: {
+    readonly providerPaymentRef: string
+    readonly formValues: Record<string, string>
+  }) => Promise<unknown>,
 ): PaymentProvider {
   return new Proxy(provider, {
     get(target, name) {
@@ -184,7 +190,11 @@ export function duringTheHold(
       if (name !== 'createHold') return value.bind(target)
       return async (...args: Parameters<PaymentProvider['createHold']>) => {
         const made = await provider.createHold(...args)
-        await during()
+        if (made.kind !== 'done') throw new Error(`the hold was not made: ${made.kind}`)
+        await during({
+          providerPaymentRef: made.result.paymentRef.provider,
+          formValues: { ...made.result.form },
+        })
         return made
       }
     },

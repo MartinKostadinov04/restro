@@ -9,7 +9,7 @@
 // Two commands: `payment.stop_capture` records it, and `payment.end_stopped` ends such a payment,
 // by the roads that already let a hold go.
 
-import { paymentSteps, payments } from '@restro/db'
+import { payments } from '@restro/db'
 import { and, eq } from 'drizzle-orm'
 import { z } from 'zod'
 
@@ -20,19 +20,12 @@ import {
   PAYMENT_STRANDED_KIND,
   PAYMENT_UNCONFIRMED_KIND,
 } from './alert-rules'
-import { accessRefused, anyCaptureUnanswered, stepsNamed } from './capture-state'
+import { accessRefused, captureStopped, stepsNamed } from './capture-state'
+import { PAUSED_REASON, recordStopped, stoppedWhy, stopRefusal } from './capture-stop-rule'
 import { defineCommand, type ServiceTx } from './definition'
 import { endShareBeforeClose, holdsOf, letGo } from './group-payment'
 import { AMOUNT_BEFORE_DETAIL, TIP_BEFORE_DETAIL } from './log'
-import {
-  CAPTURE_STOPPED_STEP,
-  captureStopped,
-  chargedAfterLetGo,
-  closeAttempted,
-  enterAttempted,
-  isFinalPaymentState,
-  type PaymentRow,
-} from './pay'
+import { chargedAfterLetGo, enterAttempted, type PaymentRow } from './pay'
 import {
   ACCESS_REFUSED_REASON,
   at,
@@ -51,30 +44,22 @@ import { refused } from './results'
  * Why Restro will never charge a payment: the provider refuses Restro's access, or paying is paused.
  * Either way its guest is told that paying is paused.
  */
-const PAUSED_REASON = 'paying_paused'
 const STOPPED_REASONS = [ACCESS_REFUSED_REASON, PAUSED_REASON] as const
 type StoppedReason = (typeof STOPPED_REASONS)[number]
 
 /** Why Restro stopped, as the record says it: every ending says the same, whoever carries it out. */
 async function stoppedReason(stx: ServiceTx, id: string): Promise<StoppedReason> {
-  const [record] = await stepsNamed(stx, id, CAPTURE_STOPPED_STEP)
-  return STOPPED_REASONS.find((reason) => reason === record?.answer) ?? PAUSED_REASON
+  const why = await stoppedWhy(stx, id)
+  return STOPPED_REASONS.find((reason) => reason === why) ?? PAUSED_REASON
 }
 
 /**
  * `payment.stop_capture`: Restro will never charge the payment, and why. Said again, it changes
  * nothing: the first reason stays.
  *
- * Refused where that is not so, or can't be known:
- * - `payment_mismatch`: a booking's prepayment, which waits for paying to work again (D214);
- * - `payment_captured`: the whole payment was charged. A group payment with some cards charged is
- *   taken: the record is about the others;
- * - `close_attempted`: the bill is closed on the POS, or may be, before its money was taken (D127's
- *   earlier order), so its money is still to be taken;
- * - `payment_final`: the payment is over. One that waits for a manager's answer about its entry
- *   (`enter_unknown`, `entered_check_failed`) is not: that answer may still lead to a charge;
- * - `capture_unanswered`: a capture has no definite answer, so a guest may have been charged;
- * - `payment_mismatch` too, for `access_refused` where no capture was refused for access.
+ * Refused where that is not so, or can't be known, by the one rule for it (`stopRefusal`), and:
+ * - `payment_missing`: there is no such payment;
+ * - `payment_mismatch`, for `access_refused` where no capture was refused for access.
  */
 function paymentStopCapture() {
   return defineCommand({
@@ -95,31 +80,12 @@ function paymentStopCapture() {
         .for('update')
       if (payment === undefined) return refused(null, 'payment_missing')
       if (await captureStopped(stx, payment.id)) return at(payment, payment.state, false)
-      if (payment.kind === 'prepayment') {
-        return refused(null, 'payment_mismatch', { reason: 'kind' })
-      }
-      if (payment.capturedMinor !== null) return refused(null, 'payment_captured')
-      const waiting = payment.state === 'unconfirmed'
-      if (isFinalPaymentState(payment.state) && !waiting) {
-        return refused(null, 'payment_final', { state: payment.state })
-      }
-      const closed = payment.state === 'closed' || payment.reason === 'receipt_printed'
-      if (closed || (await closeAttempted(stx, payment.id))) {
-        return refused(null, 'close_attempted')
-      }
-      if (await anyCaptureUnanswered(stx, payment)) return refused(null, 'capture_unanswered')
+      const refusal = await stopRefusal(stx, payment)
+      if (refusal !== null) return refused(null, refusal.code, refusal.details)
       if (command.reason === ACCESS_REFUSED_REASON && !(await accessRefused(stx, payment.id))) {
         return refused(null, 'payment_mismatch', { reason: 'stop_reason' })
       }
-      await stx.tx.insert(paymentSteps).values({
-        tenantId: stx.tenantId,
-        venueId: stx.venueId,
-        paymentId: payment.id,
-        step: CAPTURE_STOPPED_STEP,
-        outcome: 'done',
-        answer: command.reason,
-        ...stx.provenance,
-      })
+      await recordStopped(stx, payment.id, command.reason)
       return at(payment, payment.state, true)
     },
   })

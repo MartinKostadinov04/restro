@@ -16,7 +16,7 @@
 // The venue's breaker (`./payment-breaker.ts`) judges the venue's own account, so a call to any
 // other account goes to the provider without it.
 
-import { type PaymentProvider, type ProviderRef, providerRef } from '@restro/core'
+import { type PaymentProvider, type ProviderRef, payingStopped, providerRef } from '@restro/core'
 
 /** What the payment itself says of where it stands. */
 export interface PaymentAtProvider {
@@ -49,18 +49,24 @@ export type AccountToAsk =
   /** A hold may stand, and there is no account to ask about it. */
   | { readonly kind: 'none' }
 
-/** What a payment's `attempting` row came to: a capture Restro will never make is not recorded. */
-export type StepRecorded = 'recorded' | 'stopped'
+/**
+ * What a payment's `attempting` row came to. A capture core refused is not recorded, and the call is
+ * not made: Restro will never charge the payment (`stopped`), or paying is stopped at the venue now
+ * (`paying_stopped`, D214 number 11).
+ */
+export type StepRecorded = 'recorded' | 'stopped' | 'paying_stopped'
+
+/** What a refused `payment.step` says of a capture, or null for a refusal about something else. */
+export function captureRefused(code: string | null): Exclude<StepRecorded, 'recorded'> | null {
+  if (code === 'capture_stopped') return 'stopped'
+  return code === 'paying_stopped' ? code : null
+}
 
 /** What the venue's row says of taking payments now. */
 interface PayingNow {
   readonly state: string
   readonly payingPausedAt: Date | null
 }
-
-/** Paying is stopped at the venue: Restro lost the account, or the breaker paused it (#112). */
-export const payingStopped = (account: PayingNow) =>
-  account.state === 'lost_access' || account.payingPausedAt !== null
 
 /** What the payment jobs lend to tell whether a capture waits, bound to the job's payment. */
 export interface CaptureWaitKit {
@@ -75,8 +81,9 @@ type PaymentKept = Pick<PaymentAtProvider, 'providerKind' | 'providerAccountRef'
 
 /**
  * True while paying is stopped at the account that would be asked for the money, and it can work
- * again. Money that has to be taken in the end (a bill already closed on the POS, a booking's
- * prepayment) then waits, with no attempt recorded and no call; the recovery's tick looks again.
+ * again: no capture is asked for then. Money that has to be taken in the end (a bill already closed on
+ * the POS, a booking's prepayment) waits, with no attempt recorded and no call; the recovery's tick
+ * looks again. Any other payment is let go instead (core's `payment.stop_capture`).
  * - Never at an account Restro was removed from: that one never comes back (connecting again makes a
  *   new one), so waiting would only hide the money. A removal pauses the venue too, so it is asked
  *   first.

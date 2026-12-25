@@ -774,12 +774,20 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
   })
 
   describe('a song’s hold Restro will never charge: its capture stopped (#1290)', () => {
-    const { stop, attempt, records, pausePaying, liftPaying, readAccount, atTheSameMoment } =
-      captureStops({
-        pool: () => pool,
-        venue: () => ({ tenantId, venueId }),
-        ownerUrl: () => db.ownerUrl,
-      })
+    const {
+      asWorker,
+      stop,
+      attempt,
+      records,
+      pausePaying,
+      liftPaying,
+      readAccount,
+      atTheSameMoment,
+    } = captureStops({
+      pool: () => pool,
+      venue: () => ({ tenantId, venueId }),
+      ownerUrl: () => db.ownerUrl,
+    })
 
     it('played: nothing is captured, and the hold is let go as after a refused capture', async () => {
       const { requestId, paymentId, ref } = await held('Capture stopped')
@@ -879,15 +887,26 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
         expect(await alertsOf(paymentId)).toEqual([])
       }
 
-      it.each(STOPS)(
-        '%s, not played yet: recorded, and let go by the recovery with paying still stopped',
-        async (_, stopPaying) => {
-          const { requestId, paymentId } = await held(`Waiting ${_}`)
+      // A song still waiting ends with its money; one the DJ has stays with them (D207).
+      it.each(
+        STOPS.flatMap(([stop, stopPaying]) => [
+          [stop, 'still waiting', 'waiting', 'released', stopPaying] as const,
+          [stop, 'with the DJ', 'with_dj', 'with_dj', stopPaying] as const,
+        ]),
+      )(
+        '%s, %s, not played yet: recorded, and let go by the recovery with paying still stopped',
+        async (stop, _, before, after, stopPaying) => {
+          const { requestId, paymentId } = await held(`${before} ${stop}`)
+          // Which of the two a song is depends on the room in the DJ's set, so it is said here.
+          await query('update restro.song_requests set status = $2 where id = $1', [
+            requestId,
+            before,
+          ])
           expect(await stopPaying()).toMatchObject({ status: 'accepted' })
           expect(await records(paymentId)).toBe(1)
           expect(await everyJob(paymentId)).toEqual([])
           await letGo(paymentId)
-          expect(await request(requestId)).toMatchObject({ status: 'released' })
+          expect(await request(requestId)).toMatchObject({ status: after })
         },
       )
 
@@ -970,14 +989,31 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
         },
       )
 
+      // The ending for a removed account locks the payment, then reads the account; the pause locks
+      // the account, then the payment. (A table's two meet at the table's order before that.)
+      it('the ending for a removed account and the pause at the same moment: neither blocks the other', async () => {
+        const { paymentId } = await held('Ending and pause')
+        const [ending, pause] = await atTheSameMoment(
+          paymentId,
+          (id) => asWorker({ type: 'songs.account_gone', paymentId: id }),
+          pausePaying,
+        )
+        expect(ending).toMatchObject({ status: 'refused', code: 'account_not_removed' })
+        expect(pause).toMatchObject({ status: 'accepted' })
+        expect(await records(paymentId)).toBe(1)
+      })
+
       it('the card held after paying stopped: recorded with the hold, and let go', async () => {
         const { paymentId } = await asked('Held while stopped')
         await preparePayment(env(), target(paymentId), deps())
         engine.guest.pay(providerRef((await stored(paymentId))?.provider_payment_ref ?? ''))
         await accountIs(true)
+        sent.length = 0
         await checkPayment(env(), target(paymentId), deps())
         expect(await stored(paymentId)).toMatchObject({ state: 'held' })
         expect(await records(paymentId)).toBe(1)
+        // Let go now, not at the recovery's pass.
+        expect(sent.map((job) => job.name)).toContain('payment-prepare')
         await accountIs(false)
         expect(await everyJob(paymentId)).toEqual([])
         await letGo(paymentId)
@@ -985,10 +1021,21 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
 
       it('between the hold’s call and its answer: no card form, and the hold is let go', async () => {
         const { paymentId } = await asked('Hold on its way')
+        const answers: unknown[] = []
         await preparePayment(env(), target(paymentId), {
           ...deps(),
-          providers: new Map([[SIM_PAY_KIND, duringTheHold(provider, pausePaying)]]),
+          providers: new Map([
+            [
+              SIM_PAY_KIND,
+              duringTheHold(provider, async (made) => {
+                await pausePaying()
+                // What the worker records next: core opens no form, not even for a moment.
+                answers.push(await asWorker({ type: 'songs.hold_created', paymentId, ...made }))
+              }),
+            ],
+          ]),
         })
+        expect(answers).toMatchObject([{ status: 'accepted', details: { state: 'cancelling' } }])
         expect(await records(paymentId)).toBe(1)
         expect((await stored(paymentId))?.form_values).toBeNull()
         expect(await everyJob(paymentId)).toEqual([])
