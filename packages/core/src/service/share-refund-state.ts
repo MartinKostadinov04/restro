@@ -21,6 +21,8 @@ export interface ShareRefundCard {
   readonly id: string
   readonly state: string
   readonly capturedMinor: number | null
+  /** What the provider's reading says went back to the card, the venue's own refunds included. */
+  readonly refundedMinor: number
 }
 
 /** One `share_ended` refund row, as the rule reads it. */
@@ -32,7 +34,8 @@ export interface ShareRefundTry {
 
 /**
  * True once every captured card's whole refund has ended: one try sent (the provider gave it an id,
- * and it did not fail), or every try failed and they ran out. True where no card was captured.
+ * and it did not fail), or every try failed and they ran out, or nothing is left to give back (the
+ * venue refunded the card itself, #1290). True where no card was captured.
  */
 export function shareRefundsEnded(
   cards: readonly ShareRefundCard[],
@@ -43,6 +46,10 @@ export function shareRefundsEnded(
     .every((card) => {
       const mine = tries.filter((row) => row.holdId === card.id)
       if (mine.some((row) => row.failedAt === null && row.providerRefundRef !== null)) return true
-      return mine.length >= REFUND_CARD_TRIES && mine.every((row) => row.failedAt !== null)
+      const nothingLeft = card.refundedMinor >= (card.capturedMinor ?? 0)
+      return (
+        mine.length >= (nothingLeft ? 1 : REFUND_CARD_TRIES) &&
+        mine.every((row) => row.failedAt !== null)
+      )
     })
 }

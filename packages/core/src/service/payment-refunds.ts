@@ -19,8 +19,15 @@
 // where a reading touches it, comes after (`recordPrepaymentRefund`). A song request's payment has
 // none either (#796) and is locked the same way.
 
-import { alerts, logEntries, paymentRefunds, payments, TABLE_PAYMENT_KINDS } from '@restro/db'
-import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
+import {
+  alerts,
+  logEntries,
+  paymentHolds,
+  paymentRefunds,
+  payments,
+  TABLE_PAYMENT_KINDS,
+} from '@restro/db'
+import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { idSchema, newId } from '../ids'
@@ -310,6 +317,7 @@ export async function reconcileRefunds(
   let confirmed = 0
   let stray = 0
   const strayRows: { refundId: string; amountMinor: number }[] = []
+  const notThrough: RefundRow[] = []
   for (const refund of refunds) {
     const row = byRef.get(refund.ref)
     if (row === undefined) {
@@ -326,7 +334,7 @@ export async function reconcileRefunds(
       rowsMinor = addMinor(rowsMinor, refund.amountMinor)
       added += 1
     } else if (refund.failed && row.failedAt === null) {
-      await markRefundFailed(stx, locked, row)
+      notThrough.push(row)
       rowsMinor = subtractMinor(rowsMinor, row.amountMinor)
       failed += 1
     } else if (
@@ -345,6 +353,9 @@ export async function reconcileRefunds(
       unmatched += 1
     }
   }
+  // Last, once every other row stands as the list says: the next try's amount is worked out from
+  // what this reading leaves of the card (`nextTryMinor`).
+  for (const row of notThrough) await markRefundFailed(stx, locked, row, totalMinor)
   if (rowsMinor > totalMinor) unmatched += 1
   return { added, failed, named, unmatched, confirmed, stray, strayRows }
 }
@@ -378,6 +389,7 @@ async function markRefundFailed(
   stx: ServiceTx,
   locked: RefundLocked,
   row: RefundRow,
+  refundedMinor: number,
 ): Promise<void> {
   const { payment } = locked
   await stx.tx
@@ -396,7 +408,7 @@ async function markRefundFailed(
       ...cardOf(row),
     },
   })
-  await afterRefundFailed(stx, locked, row)
+  await afterRefundFailed(stx, locked, row, refundedMinor)
 }
 
 /**
@@ -446,17 +458,61 @@ export async function advanceLinePayments(
 }
 
 /**
+ * What the next try of a refund that did not go through asks for (#1290): as much as the failed row,
+ * and never above what the card still holds: what was captured, less what went back (the venue's own
+ * refunds in its provider's dashboard included), less Restro's other refunds of it that are not read
+ * back yet. Nothing once nothing is left.
+ */
+async function nextTryMinor(
+  stx: ServiceTx,
+  payment: RefundPayment,
+  row: RefundRow,
+  refundedMinor?: number,
+): Promise<number> {
+  const [hold] =
+    row.holdId === null
+      ? []
+      : await stx.tx
+          .select({
+            capturedMinor: paymentHolds.capturedMinor,
+            refundedMinor: paymentHolds.refundedMinor,
+          })
+          .from(paymentHolds)
+          .where(eq(paymentHolds.id, row.holdId))
+  const card = row.holdId === null ? payment : hold
+  const standing = await stx.tx
+    .select({ amountMinor: paymentRefunds.amountMinor })
+    .from(paymentRefunds)
+    .where(
+      and(
+        eq(paymentRefunds.paymentId, payment.id),
+        row.holdId === null ? isNull(paymentRefunds.holdId) : eq(paymentRefunds.holdId, row.holdId),
+        inArray(paymentRefunds.origin, [...OWN_REFUND_ORIGINS]),
+        isNull(paymentRefunds.failedAt),
+        isNull(paymentRefunds.confirmedAt),
+        ne(paymentRefunds.id, row.id),
+      ),
+    )
+  let left = lessMinor(card?.capturedMinor ?? 0, refundedMinor ?? card?.refundedMinor ?? 0)
+  for (const other of standing) left = lessMinor(left, other.amountMinor)
+  return Math.min(left, row.amountMinor)
+}
+
+/**
  * After a refund row did not go through. One card's refund of a group payment's line, and one part
  * of a line's refund on a bill that used a party's prepayment (D181: the card's or the prepayment's),
- * is tried again, as a new row of the same payment with the same amount and the day the staff
- * tapped, until its tries run out; the line reads "refund being sent" meanwhile (D72). The alert
- * about the refund closes only once no row of the line stands any more; on a payment with one card,
- * at once, as before.
+ * is tried again, as a new row of the same payment with the day the staff tapped, until its tries
+ * run out; the line reads "refund being sent" meanwhile (D72). The new row asks for as much as the
+ * failed one, or for what is left of the card where that is less (`nextTryMinor`); with nothing left
+ * there is no new try. The alert about the refund closes only once no row of the line stands any
+ * more; on a payment with one card, at once, as before.
  */
 export async function afterRefundFailed(
   stx: ServiceTx,
   locked: RefundLocked,
   row: RefundRow,
+  /** What a reading just showed as refunded of the card; left out, what is stored. */
+  refundedMinor?: number,
 ): Promise<void> {
   const { payment } = locked
   // A card's whole refund of a group payment that ended before its close (D202, #1068) is tried
@@ -475,6 +531,9 @@ export async function afterRefundFailed(
         ),
       )
     if (tries.length >= REFUND_CARD_TRIES) return
+    const amountMinor = await nextTryMinor(stx, payment, row, refundedMinor)
+    // The venue gave the rest back itself: nothing is left to try (`shareRefundsEnded`).
+    if (amountMinor === 0) return
     const id = newId('rf')
     await stx.tx.insert(paymentRefunds).values({
       id,
@@ -483,7 +542,7 @@ export async function afterRefundFailed(
       paymentId: payment.id,
       origin: 'share_ended',
       holdId: row.holdId,
-      amountMinor: row.amountMinor,
+      amountMinor,
       seenAt: await stx.dbNow(),
       serviceDate: row.serviceDate,
       ...stx.provenance,
@@ -497,7 +556,7 @@ export async function afterRefundFailed(
       details: {
         refundId: id,
         retryOf: row.id,
-        amountMinor: row.amountMinor,
+        amountMinor,
         ...cardOf(row),
         providerKind: payment.providerKind,
       },
@@ -532,7 +591,9 @@ export async function afterRefundFailed(
   const tries = lineRows.filter(
     (other) => other.paymentId === payment.id && other.holdId === row.holdId,
   ).length
-  if (tries < REFUND_CARD_TRIES) {
+  const amountMinor =
+    tries < REFUND_CARD_TRIES ? await nextTryMinor(stx, payment, row, refundedMinor) : 0
+  if (amountMinor > 0) {
     const id = newId('rf')
     await stx.tx.insert(paymentRefunds).values({
       id,
@@ -542,7 +603,7 @@ export async function afterRefundFailed(
       origin: 'line',
       linePosition: row.linePosition,
       holdId: row.holdId,
-      amountMinor: row.amountMinor,
+      amountMinor,
       seenAt: await stx.dbNow(),
       serviceDate: row.serviceDate,
       ...stx.provenance,
@@ -556,7 +617,7 @@ export async function afterRefundFailed(
       details: {
         refundId: id,
         retryOf: row.id,
-        amountMinor: row.amountMinor,
+        amountMinor,
         line: row.linePosition,
         ...cardOf(row),
         providerKind: payment.providerKind,
@@ -564,7 +625,7 @@ export async function afterRefundFailed(
     })
     return
   }
-  // The part's tries ran out: the Log and the end of the night show it did not go through (148).
+  // The part's tries ran out, or nothing is left to give back: the Log and the end of the night show it did not go through (148).
   if (lineRows.some((other) => other.failedAt === null && other.id !== row.id)) return
   for (const other of lineRows) {
     await closeAlertRows(

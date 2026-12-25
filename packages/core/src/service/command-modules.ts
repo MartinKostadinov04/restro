@@ -15,6 +15,7 @@
 //   what was started before the switch (a sent order's way to the POS, a lapse, a night's end).
 
 import type { VenueModule } from '../modules'
+import { ACCESS_WAIT_COMMANDS } from './access-wait'
 import { CAPTURE_STOPPED_COMMANDS } from './capture-stopped'
 import type { ServiceCommandType } from './commands'
 import { SHARE_COMMANDS } from './group-payment'
@@ -142,6 +143,7 @@ export const COMMAND_MODULES = {
   ...allIn(PAY_ROUTE_COMMANDS, null),
   ...allIn(ACCOUNT_GONE_COMMANDS, null),
   ...allIn(CAPTURE_STOPPED_COMMANDS, null),
+  ...allIn(ACCESS_WAIT_COMMANDS, null),
   ...allIn(PAY_FIRST_COMMANDS, null),
   // A captured prepayment's receipt (Tonight's till to-do or the POS's): its money has landed.
   ...allIn(PREPAYMENT_RECEIPT_COMMANDS, null),

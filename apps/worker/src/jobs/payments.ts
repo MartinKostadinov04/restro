@@ -3907,6 +3907,7 @@ async function shareRefundsSent(env: PaymentEnvironment, target: PaymentJob): Pr
         id: paymentHolds.id,
         state: paymentHolds.state,
         capturedMinor: paymentHolds.capturedMinor,
+        refundedMinor: paymentHolds.refundedMinor,
       })
       .from(paymentHolds)
       .where(eq(paymentHolds.paymentId, target.paymentId))
