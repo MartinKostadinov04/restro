@@ -87,6 +87,7 @@ import type { Permission } from './permissions'
 import { type ReceiptNotBrought, receiptsNotBrought } from './receipt-rows'
 import { advanceLineRefunds } from './refund-advance'
 import { refundAskers, UNKNOWN_ASKER } from './refund-asker'
+import { refundWaitsForAccessSql } from './refund-steps'
 import { withoutTipMinor } from './staff-amount'
 
 export { PAYMENT_ALERT_KINDS }
@@ -265,6 +266,8 @@ export interface NightRefund {
   readonly requestedBy: Who | null
   /** Restro sent it and the provider's list does not show it yet. */
   readonly sending: boolean
+  /** Not sent: the provider refuses Restro's access, and it goes once access is back (#1290). */
+  readonly waitsForAccess: boolean
   /**
    * A card's whole capture given back because its group payment ended before the bill was paid
    * (`share_ended`, D202, #1068): no receipt was printed, so no storno is owed.
@@ -976,6 +979,7 @@ async function moneySections(
       stornoBy: paymentRefunds.stornoBy,
       origin: paymentRefunds.origin,
       confirmedAt: paymentRefunds.confirmedAt,
+      waitsForAccess: refundWaitsForAccessSql,
       stornoVia: sql<string | null>`(select l.via from ${logEntries} l
         where l.venue_id = ${paymentRefunds.venueId} and l.payment_id = ${paymentRefunds.paymentId}
           and l.kind = 'payment.storno'
@@ -1135,6 +1139,7 @@ async function moneySections(
             ? (stornoNames.get(askers.get(row.refundId) ?? UNKNOWN_ASKER) ?? RESTRO)
             : null,
         sending: ownRefund(row) && row.failedAt === null && row.confirmedAt === null,
+        waitsForAccess: row.waitsForAccess,
         wholeCard: row.origin === 'share_ended',
         storno:
           row.stornoAt === null || row.stornoBy === null
@@ -1244,6 +1249,8 @@ export interface PaymentLineDetail {
     readonly state: 'sending' | 'refunded' | 'failed'
     readonly amountMinor: number
     readonly refundedMinor: number
+    /** One card's or more is not sent: the provider refuses Restro's access (#1290). */
+    readonly waitsForAccess: boolean
     /** Who asked for the refund that stands first, from its request in the Log (#1211). */
     readonly by: Who
   } | null
@@ -1267,6 +1274,8 @@ export interface PaymentRefundLine {
    */
   readonly requestedBy: Who | null
   readonly confirmed: boolean
+  /** Not sent: the provider refuses Restro's access, and it goes once access is back (#1290). */
+  readonly waitsForAccess: boolean
   readonly storno: { readonly who: Who; readonly via: string | null; readonly at: Date } | null
 }
 
@@ -1319,10 +1328,12 @@ export async function readPaymentDetail(
           amountMinor: paymentRefunds.amountMinor,
           failedAt: paymentRefunds.failedAt,
           confirmedAt: paymentRefunds.confirmedAt,
+          waitsForAccess: refundWaitsForAccessSql,
           actor: paymentRefunds.actor,
           serviceDate: paymentRefunds.serviceDate,
         })
         .from(paymentRefunds)
+        .innerJoin(payments, eq(payments.id, paymentRefunds.paymentId))
         .where(and(eq(paymentRefunds.paymentId, row.id), eq(paymentRefunds.origin, 'line')))
         .orderBy(asc(paymentRefunds.seenAt), asc(paymentRefunds.id))),
       ...(await advanceLineRefunds(tx, [row.id])),
@@ -1373,9 +1384,11 @@ export async function readPaymentDetail(
             stornoBy: paymentRefunds.stornoBy,
             origin: paymentRefunds.origin,
             confirmedAt: paymentRefunds.confirmedAt,
+            waitsForAccess: refundWaitsForAccessSql,
             serviceDate: paymentRefunds.serviceDate,
           })
           .from(paymentRefunds)
+          .innerJoin(payments, eq(payments.id, paymentRefunds.paymentId))
           .where(eq(paymentRefunds.paymentId, row.id))
           .orderBy(asc(paymentRefunds.seenAt), asc(paymentRefunds.id))
       : []
@@ -1443,6 +1456,7 @@ export async function readPaymentDetail(
             ? (names.get(askers.get(refund.refundId) ?? UNKNOWN_ASKER) ?? RESTRO)
             : null,
         confirmed: !ownRefund(refund) || refund.confirmedAt !== null,
+        waitsForAccess: refund.waitsForAccess,
         storno:
           refund.stornoAt === null || refund.stornoBy === null
             ? null
@@ -1456,9 +1470,8 @@ export async function readPaymentDetail(
     // A group payment's line has one row per card (#546), a line that used the prepayment one per
     // payment (D181): its amount over all of them, and "refunded" once every one is confirmed.
     const lines: PaymentLineDetail[] = lineRows.map((line) => {
-      const refund = lineRefundStanding(
-        lineRefundRows.filter((candidate) => candidate.position === line.position),
-      )
+      const rows = lineRefundRows.filter((candidate) => candidate.position === line.position)
+      const refund = lineRefundStanding(rows)
       return {
         ...line,
         refund:
@@ -1469,6 +1482,7 @@ export async function readPaymentDetail(
                 state: refund.state,
                 amountMinor: refund.amountMinor,
                 refundedMinor: refund.refundedMinor,
+                waitsForAccess: rows.some((one) => one.waitsForAccess),
                 by: names.get(askers.get(refund.first.refundId) ?? UNKNOWN_ASKER) ?? RESTRO,
               },
       }

@@ -497,6 +497,36 @@ describe.skipIf(!hasDatabase)("the mark of a staff screen's rows", () => {
     )
   })
 
+  it('moves when a refund begins to wait for access, and not at every refused call', async () => {
+    const paymentId = await addPayment({ state: 'captured', settled: true })
+    const refundId = newId('rf')
+    await run(
+      `insert into restro.payment_refunds
+         (id, tenant_id, venue_id, payment_id, origin, line_position, amount_minor, service_date,
+          source, actor, job_id)
+       values ($1, $2, $3, $4, 'line', 1, 500, $5, 'staff', 'system', 'test-seed')`,
+      [refundId, world.tenantId, world.venueId, paymentId, day],
+    )
+    const called = (key: string, outcome: string) =>
+      run(
+        `insert into restro.payment_steps
+           (tenant_id, venue_id, payment_id, step, outcome, answer, idempotency_key,
+            source, actor, job_id)
+         values ($1, $2, $3, 'refundLine', $4, $5, $6, 'worker', 'system', 'test-seed')`,
+        [
+          world.tenantId,
+          world.venueId,
+          paymentId,
+          outcome,
+          outcome === 'refused' ? 'access_lost' : null,
+          key,
+        ],
+      )
+    await moves(() => called(refundId, 'refused'))
+    await stays(() => called(`${refundId}:2`, 'refused'))
+    await moves(() => called(`${refundId}:3`, 'unknown'))
+  })
+
   it('moves when a table is renamed', async () => {
     await moves(() => run(`update restro.tables set name = 'Terrace' where id = $1`, [tableId(2)]))
     await moves(

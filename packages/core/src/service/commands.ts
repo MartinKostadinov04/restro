@@ -24,6 +24,7 @@ import { z } from 'zod'
 import { idSchema } from '../ids'
 import { ORDER_EDIT_MAX_AGE_MS, ORDER_LIMITS } from '../table-order'
 import { CALL_WAITER_KINDS } from '../theme'
+import { ACCESS_WAIT_COMMANDS } from './access-wait'
 import {
   AlertDeliveredSchema,
   AlertSuppressedSchema,
@@ -817,6 +818,8 @@ export const SERVICE_COMMANDS = {
   ...PAY_ROUTE_COMMANDS,
   ...ACCOUNT_GONE_COMMANDS,
   ...CAPTURE_STOPPED_COMMANDS,
+  // #1290: what waits for the provider's access, and whom Restro tells after 30 minutes.
+  ...ACCESS_WAIT_COMMANDS,
   // #113: a pay-first sent order entered on a payment table, and its check before the close.
   ...PAY_FIRST_COMMANDS,
   // #543: a group payment's holds (the guests' and staff's commands, and the worker's steps).

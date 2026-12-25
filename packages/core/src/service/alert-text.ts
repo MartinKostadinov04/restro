@@ -72,6 +72,13 @@ export type TelegramAnswer =
   | 'done'
   | 'failed'
 
+/** What of a payment waits for the provider's access (`payment_access_waiting`, #1290). */
+type AccessWaitStep = 'hold' | 'capture' | 'release' | 'refund'
+
+function accessWaitStep(step: unknown): AccessWaitStep {
+  return step === 'hold' || step === 'release' || step === 'refund' ? step : 'capture'
+}
+
 /** The words of one language. */
 interface Strings {
   readonly table: (label: string | null) => string
@@ -151,6 +158,13 @@ interface Strings {
   /** The same of a booking's prepayment (D214), which has no table. */
   readonly prepaymentOutcomeUnknown: (venue: string) => string
   readonly paymentOutcomeUnknownBody: string
+  /** A step that waits for the provider's access, for Restro's team (#1290): no amount. */
+  readonly accessWaiting: (venue: string, step: AccessWaitStep) => string
+  readonly accessWaitingBody: (
+    provider: string,
+    paymentId: string,
+    requestId: string | null,
+  ) => string
   readonly prepaymentCaptureFailed: (venue: string) => string
   readonly prepaymentCaptureFailedBody: string
   readonly prepaymentStuck: (venue: string) => string
@@ -369,6 +383,19 @@ const EN: Strings = {
     `The payment provider is not answering. Ordering goes on; take payments in ${source}.`,
   payingUnstable: (venue) => `${venue}: card payments in the app are unstable`,
   paymentStuck: (venue, table) => `${venue}: a card payment is not moving on (${table})`,
+  accessWaiting: (venue, step) =>
+    `${venue}: ${
+      {
+        hold: 'the hold',
+        capture: 'the capture',
+        release: 'the release',
+        refund: 'the refund',
+      }[step]
+    } has waited 30 minutes`,
+  accessWaitingBody: (provider, paymentId, requestId) =>
+    `Restro’s access is still refused by ${provider}. Payment ${paymentId}${
+      requestId === null ? '' : `, last request ${requestId}`
+    }.`,
   paymentOutcomeUnknown: (venue, table) =>
     `${venue}: not known if a card payment was charged (${table})`,
   songOutcomeUnknown: (venue) => `${venue}: not known if a song request’s payment was charged`,
@@ -587,6 +614,19 @@ const BG: Strings = {
     `Доставчикът на плащания не отговаря. Поръчките продължават; приемайте плащания в ${source}.`,
   payingUnstable: (venue) => `${venue}: плащането с карта в приложението е нестабилно`,
   paymentStuck: (venue, table) => `${venue}: плащане с карта не продължава (${table})`,
+  accessWaiting: (venue, step) =>
+    `${venue}: ${
+      {
+        hold: 'задържането',
+        capture: 'вземането',
+        release: 'освобождаването',
+        refund: 'връщането',
+      }[step]
+    } чака от 30 минути`,
+  accessWaitingBody: (provider, paymentId, requestId) =>
+    `Достъпът на Restro все още е отказан от ${provider}. Плащане ${paymentId}${
+      requestId === null ? '' : `, последна заявка ${requestId}`
+    }.`,
   paymentOutcomeUnknown: (venue, table) =>
     `${venue}: не е ясно дали плащане с карта е таксувано (${table})`,
   songOutcomeUnknown: (venue) => `${venue}: не е ясно дали плащане за музикална заявка е таксувано`,
@@ -1008,6 +1048,15 @@ export function alertMessage(
     case 'payment_stuck':
       if (aboutBooking(alert, context)) return { title: words.prepaymentStuck(venueName), body: '' }
       return { title: words.paymentStuck(venueName, table), body: '' }
+    case 'payment_access_waiting':
+      return {
+        title: words.accessWaiting(venueName, accessWaitStep(alert.details.step)),
+        body: words.accessWaitingBody(
+          provider,
+          asText(alert.details.paymentId) ?? '',
+          asText(alert.details.requestId),
+        ),
+      }
     case 'payment_outcome_unknown':
       if (aboutBooking(alert, context)) {
         return {

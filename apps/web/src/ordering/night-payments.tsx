@@ -446,15 +446,17 @@ export function NightRefunds({
             ? refund.seen === null
               ? failedText
               : `${failedText} · ${t('lg_pay_refund_seen')} · ${who(refund.seen.by)}, ${refund.seen.time}`
-            : refund.sending
-              ? t('py_refund_sending')
-              : refund.storno !== null
-                ? t('py_storno', { who: who(refund.storno.by), time: refund.storno.time })
-                : // A song payment's refund has no storno to wait for (#869), nor a card's whole
-                  // capture given back before any receipt (D202, #1068): its row says nothing.
-                  refund.song != null || refund.wholeCard === true
-                  ? ''
-                  : t('nt_fix_storno')
+            : refund.waitsForAccess === true
+              ? t('py_refund_waiting', { provider: provider ?? t('pb_provider_none') })
+              : refund.sending
+                ? t('py_refund_sending')
+                : refund.storno !== null
+                  ? t('py_storno', { who: who(refund.storno.by), time: refund.storno.time })
+                  : // A song payment's refund has no storno to wait for (#869), nor a card's whole
+                    // capture given back before any receipt (D202, #1068): its row says nothing.
+                    refund.song != null || refund.wholeCard === true
+                    ? ''
+                    : t('nt_fix_storno')
           // A refund Restro sent for a line marked "Not served" names who asked (148).
           const state =
             refund.requestedBy === null || refund.requestedBy === undefined

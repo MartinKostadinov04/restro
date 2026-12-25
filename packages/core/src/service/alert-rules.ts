@@ -108,6 +108,12 @@ export const PAYMENT_STUCK_KIND = 'payment_stuck'
  */
 export const PAYMENT_OUTCOME_UNKNOWN_KIND = 'payment_outcome_unknown'
 /**
+ * A capture, a release or a refund has waited `ACCESS_WAIT_ALERT_MS` because the provider refuses
+ * Restro's access (#1290). Told to Restro's team, once per payment. It only tells: it pauses no
+ * paying, feeds no breaker, and says nothing about the venue's connection.
+ */
+export const PAYMENT_ACCESS_WAITING_KIND = 'payment_access_waiting'
+/**
  * How long a payment may stay where it should not before that alert. The recovery reads it to find
  * the payment, and `songs.hold_stuck` judges a song's money again by it, under its locks (#1261), as
  * the three stuck commands judge a card form that is over (#1294).
@@ -246,6 +252,7 @@ export const TEAM_ALERT_KINDS = [
   TABLE_CODE_BLOCK_KIND,
   PAYMENT_STUCK_KIND,
   PAYMENT_OUTCOME_UNKNOWN_KIND,
+  PAYMENT_ACCESS_WAITING_KIND,
   SONG_HOLD_EMAIL_REFUSED_KIND,
   PAYMENT_RECOVERY_FAILING_KIND,
 ] as const
@@ -469,6 +476,13 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
   // may remove Restro at the provider by day, while it is closed. Once, with no reminder: the
   // payment's row on the venue's list is what stays.
   [PAYMENT_OUTCOME_UNKNOWN_KIND]: {
+    ...NOBODY,
+    team: { firstDelayMs: 0, minGapMs: 0, reminder: null },
+    outsideServiceHours: true,
+  },
+  // Money that waits for the provider to accept Restro's access again (#1290): at once and at any
+  // hour, once per payment, with no reminder. The 30 minutes have passed before it is raised.
+  [PAYMENT_ACCESS_WAITING_KIND]: {
     ...NOBODY,
     team: { firstDelayMs: 0, minGapMs: 0, reminder: null },
     outsideServiceHours: true,

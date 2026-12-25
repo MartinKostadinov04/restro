@@ -625,6 +625,52 @@ describe("a booking's prepayment not taken or stuck (#657, #661)", () => {
   })
 })
 
+describe('a payment that has waited 30 minutes for access (#1290)', () => {
+  const waiting = (step: string, requestId?: string) => ({
+    kind: 'payment_access_waiting',
+    details: {
+      paymentId: 'py_1',
+      providerKind: 'stripe',
+      step,
+      ...(requestId === undefined ? {} : { requestId }),
+    },
+  })
+  const text = (locale: AlertLocale, step: string, requestId?: string, provider?: string) =>
+    alertMessage(
+      waiting(step, requestId),
+      { ...context(locale), provider: provider ?? null },
+      'new',
+    )
+
+  it.each([
+    ['hold', 'the hold', 'задържането'],
+    ['capture', 'the capture', 'вземането'],
+    ['release', 'the release', 'освобождаването'],
+    ['refund', 'the refund', 'връщането'],
+  ])('names the step: %s', (step, en, bg) => {
+    expect(text('en', step).title).toBe(`Club Nova: ${en} has waited 30 minutes`)
+    expect(text('bg', step).title).toBe(`Club Nova: ${bg} чака от 30 минути`)
+  })
+
+  it('names the provider, the payment and the provider’s request', () => {
+    expect(text('en', 'refund', 'req_9', 'Stripe').body).toBe(
+      'Restro’s access is still refused by Stripe. Payment py_1, last request req_9.',
+    )
+    expect(text('bg', 'refund', 'req_9', 'Stripe').body).toBe(
+      'Достъпът на Restro все още е отказан от Stripe. Плащане py_1, последна заявка req_9.',
+    )
+  })
+
+  it('leaves out only what is not there: the request, and the provider’s name', () => {
+    expect(text('en', 'refund').body).toBe(
+      'Restro’s access is still refused by the payment provider. Payment py_1.',
+    )
+    expect(text('bg', 'refund').body).toBe(
+      'Достъпът на Restro все още е отказан от доставчика на плащания. Плащане py_1.',
+    )
+  })
+})
+
 describe('the refund and dispute alerts (#222)', () => {
   const refunded = {
     kind: 'payment_refunded',

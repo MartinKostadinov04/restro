@@ -18,6 +18,7 @@ import { paymentRefunds, payments, type ReadTx, reservations } from '@restro/db'
 import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 
+import { refundWaitsForAccessSql } from './refund-steps'
 import { advanceHeld } from './reservations/money'
 
 /** The read side of a transaction. */
@@ -80,6 +81,8 @@ export interface AdvanceLineRefund {
   readonly amountMinor: number
   readonly failedAt: Date | null
   readonly confirmedAt: Date | null
+  /** Not sent: the provider refuses Restro's access, and it goes once access is back (#1290). */
+  readonly waitsForAccess: boolean
   readonly actor: string
 }
 
@@ -103,6 +106,7 @@ export async function advanceLineRefunds(
       amountMinor: paymentRefunds.amountMinor,
       failedAt: paymentRefunds.failedAt,
       confirmedAt: paymentRefunds.confirmedAt,
+      waitsForAccess: refundWaitsForAccessSql,
       actor: paymentRefunds.actor,
     })
     .from(advanceBill)

@@ -16,6 +16,7 @@ import type { PgTable } from 'drizzle-orm/pg-core'
 
 import { COVERED_VENUES_KEY } from './pause-scope'
 import { OPEN_SENT_ORDER_STATES, TONIGHT_LOG_LIMIT } from './read'
+import { REFUND_LINE_STEP } from './refund-steps'
 
 /** The screens with a mark. 'tonight' is Tonight's four views: actions, sent, Log and night. */
 export const MARK_SCREENS = ['tonight', 'reservations', 'alerts'] as const
@@ -117,6 +118,22 @@ const paymentRefunds: MarkTable = {
       and (t.storno_at is null or t.service_date = ${day} or t.updated_at > ${lately}
         or t.failed_at > now() - interval '4 days')`,
   without: [...PROVENANCE_RUN, 'updated_at'],
+}
+
+/**
+ * The end of the night says that a refund waits for the provider's access (#1290): the last call of
+ * each refund that is neither sent nor failed. A waiting refund is asked again every minute, so only
+ * how that call ended is taken: the mark moves when a wait begins or ends, not at every call.
+ */
+const refundCalls: MarkTable = {
+  table: db.paymentSteps,
+  rows: ({ venueId }) =>
+    sql`t.seq = any(array(select max(s.seq) from restro.payment_steps s
+      where s.payment_id = any(array(select r.payment_id from restro.payment_refunds r
+          where r.venue_id = ${venueId} and r.provider_refund_ref is null and r.failed_at is null))
+        and s.step = ${REFUND_LINE_STEP}
+      group by split_part(s.idempotency_key, ':', 1)))`,
+  take: sql`jsonb_build_array(split_part(t.idempotency_key, ':', 1), t.outcome)`,
 }
 
 const paymentLines: MarkTable = {
@@ -287,6 +304,7 @@ const SCREEN_TABLES: Record<MarkScreen, readonly MarkTable[]> = {
     },
     payments,
     paymentRefunds,
+    refundCalls,
     paymentLines,
     paymentHolds,
     paymentAccounts,

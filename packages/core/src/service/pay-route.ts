@@ -656,6 +656,7 @@ export async function shareRefundsSent(stx: ServiceTx, id: string): Promise<bool
       id: paymentHolds.id,
       state: paymentHolds.state,
       capturedMinor: paymentHolds.capturedMinor,
+      refundedMinor: paymentHolds.refundedMinor,
     })
     .from(paymentHolds)
     .where(eq(paymentHolds.paymentId, id))

@@ -74,8 +74,15 @@ function NotServed({
   const runner = useOptionalTonightRun()
   const [confirming, setConfirming] = useState(false)
   const { refund, position, closedMinor } = line
-  if (refund?.state === 'sending')
-    return <span className="text-muted-foreground">{t('py_refund_sending')}</span>
+  if (refund?.state === 'sending') {
+    return (
+      <span className="text-muted-foreground">
+        {refund.waitsForAccess === true
+          ? t('py_refund_waiting', { provider: detail.provider ?? t('pb_provider_none') })
+          : t('py_refund_sending')}
+      </span>
+    )
+  }
   if (refund?.state === 'refunded') {
     return (
       <span className="text-muted-foreground">
@@ -264,15 +271,17 @@ function Body({
                 {' · '}
                 {refund.failed
                   ? t('py_refund_failed', { provider })
-                  : refund.sending
-                    ? t('py_refund_sending')
-                    : refund.storno === null
-                      ? // A card's whole capture given back before any receipt owes no storno
-                        // (D202, #1068).
-                        refund.wholeCard === true
-                        ? ''
-                        : t('nt_fix_storno')
-                      : t('py_storno', { who: who(refund.storno.by), time: refund.storno.time })}
+                  : refund.waitsForAccess === true
+                    ? t('py_refund_waiting', { provider })
+                    : refund.sending
+                      ? t('py_refund_sending')
+                      : refund.storno === null
+                        ? // A card's whole capture given back before any receipt owes no storno
+                          // (D202, #1068).
+                          refund.wholeCard === true
+                          ? ''
+                          : t('nt_fix_storno')
+                        : t('py_storno', { who: who(refund.storno.by), time: refund.storno.time })}
                 {refund.requestedBy === null || refund.requestedBy === undefined
                   ? null
                   : ` · ${t('py_not_served')}: ${who(refund.requestedBy)}`}

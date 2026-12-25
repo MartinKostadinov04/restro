@@ -707,9 +707,11 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
     }
 
     it.each([
-      ['access_lost', () => closedOff()],
+      // Asked again only a minute later: the provider refuses Restro's access, not this card.
+      ['access_lost', 1, () => closedOff()],
       [
         'not_found',
+        3,
         () => {
           const next = engine.addAccount()
           engine.finishConnecting(next)
@@ -718,7 +720,7 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
       ],
     ] as const)(
       'landed, then refused %s with no reading: not `capture_failed`, then paid once it reads',
-      async (_, account) => {
+      async (_, asked, account) => {
         const moved = engine.movedMinor(own())
         const id = await unanswered()
         await venueAccountIs(account().provider)
@@ -726,7 +728,7 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
           const row = await drive(id, 3)
           expect(row).toMatchObject({ state: 'checked', captured_minor: null })
           expect(row?.payment_table_id).not.toBeNull()
-          expect((await steps(id)).filter((step) => step === 'capture:refused')).toHaveLength(3)
+          expect((await steps(id)).filter((step) => step === 'capture:refused')).toHaveLength(asked)
           expect(await alertsOf(id)).toEqual([])
           // The order is on the till, waiting on the payment table for its close.
           expect(paymentBills().map((bill) => bill.state)).toEqual(['open'])
@@ -813,11 +815,25 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
     const accepted = { status: 'accepted', details: { changed: true } }
     const captures = async (id: string) =>
       (await steps(id)).filter((step) => step.startsWith('capture:'))
+    /** Why staff are told the order stands unpaid, and whose provider the words name, if any. */
+    const strandedBecause = (id: string) =>
+      query<{ reason: string | null; provider: string | null }>(
+        `select details->>'reason' as reason, details->>'providerKind' as provider
+           from restro.alerts where subject_id = $1 and kind = 'payment_stranded'`,
+        [id],
+      )
     /**
      * The order was typed on the till already: the hold is let go, the order stands there unpaid,
      * and staff are told. Never `capture_failed` with the guest's money still held.
      */
-    async function letGoOnTheTill(id: string, asked: readonly string[] = []) {
+    async function letGoOnTheTill(
+      id: string,
+      asked: readonly string[] = [],
+      because: { reason: string | null; provider: string | null } = {
+        reason: null,
+        provider: null,
+      },
+    ) {
       expect(await stored(id)).toMatchObject({
         state: 'released',
         reason: 'no_receipt',
@@ -829,6 +845,7 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
       expect(paymentBills()).toEqual([expect.objectContaining({ state: 'open' })])
       expect(calls('closeBill')).toBe(0)
       expect(await alertsOf(id)).toEqual(['payment_stranded:alerts.answer'])
+      expect(await strandedBecause(id)).toEqual([because])
 
       // Staff clear the payment table on the till: it is free for the next payment.
       expect((await stored(id))?.payment_table_id).not.toBeNull()
@@ -905,20 +922,16 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
       await drive(id, 8, watched)
       expect(await records(id)).toBe(1)
       expect(captured).toHaveLength(1)
-      await letGoOnTheTill(id, ['capture:attempting', 'capture:refused'])
+      await letGoOnTheTill(id, ['capture:attempting', 'capture:refused'], {
+        reason: 'access_refused',
+        provider: SIM_PAY_KIND,
+      })
       const [log] = await query<{ cause: string | null }>(
         `select details->>'cause' as cause from restro.log_entries
           where payment_id = $1 and kind = 'payment.state' and to_state = 'cancelling'`,
         [id],
       )
       expect(log?.cause).toBe('access_refused')
-      expect(
-        await query(
-          `select details->>'reason' as reason, details->>'providerKind' as provider
-             from restro.alerts where subject_id = $1 and kind = 'payment_stranded'`,
-          [id],
-        ),
-      ).toEqual([{ reason: 'access_refused', provider: SIM_PAY_KIND }])
     })
   })
 

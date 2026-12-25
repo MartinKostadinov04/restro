@@ -8,7 +8,8 @@
 // once, a close never sent twice, an unknown write read back). A pass:
 // - queues `payment-prepare` for a payment the worker has a step for and nobody touched for a
 //   minute (a crashed run, a lost job), and tells Restro's team once when one stays in any state a
-//   run can be left in for 10 minutes all the same (not one that waits for a table);
+//   run can be left in for 10 minutes after its last change, however often a step ran meanwhile
+//   (not one that waits for a table);
 // - queues `payment-check` for a payment at the card form nobody looked at for a minute (the check
 //   itself tells Restro's team when the form is over and no reading was recorded, #1294), and
 //   for a hold past its capture deadline while it waits for a table or a manager's answer (it settles
@@ -17,9 +18,9 @@
 // - reads the payment table of a final payment whose lines are still on it 5 minutes later, not at
 //   once (#166), so a table that stays busy spends the POS's call budget only every 5 minutes;
 // - reads a cancelled payment whose release the provider refused back every 10 minutes: a table
-//   payment's standing hold is never released again, a cancel refused while the card form was open
-//   is asked again in that run (#1215). One whose hold the last check could not read is read back
-//   as often (RR-18);
+//   payment's standing hold is never released again, unless what was refused was Restro's access
+//   (#1290); a cancel refused while the card form was open is asked again in that run (#1215). One
+//   whose hold the last check could not read is read back as often (RR-18);
 // - names a payment table held by a payment that no longer owns it (it has no deadline): logged
 //   for Restro's team, never freed by guess;
 // - probes a paused payment provider when its breaker says one is due (./payment-breaker.ts);
@@ -65,6 +66,7 @@ import {
   PREPAYMENT_WARN_BEFORE_MS,
   RECEIPT_EMAIL_KEPT_MS,
   RECOVERY_PHASES,
+  REFUND_LINE_STEP,
   type RecoveryPhase,
   SONG_RECONCILE_BEFORE_MS,
   SONG_TAKE_AFTER_MS,
@@ -108,7 +110,7 @@ export interface RecoveryRow {
   readonly state: string
   readonly reason: string | null
   readonly paymentTableId: string | null
-  /** Since its last change or its last recorded step. */
+  /** Since its last change or its last recorded step, a refund's call aside. */
   readonly idleMs: number
   /** Since its last change. */
   readonly changedMs: number
@@ -121,8 +123,9 @@ export interface RecoveryRow {
   readonly capturedMinor?: number | null
   /**
    * Its latest release was refused (not `not_found`): it is read back. A table payment's hold that
-   * stood when it was refused is never released again; a card form still open then is (#1215), and
-   * a prepayment's hold that still stands (#582).
+   * stood when it was refused is never released again; a card form still open then is (#1215), one
+   * whose release was refused for Restro's access is (#1290), and so is a prepayment's hold that
+   * still stands (#582).
    */
   readonly releaseRefused: boolean
   /**
@@ -246,7 +249,15 @@ function actionsByKind(row: RecoveryRow): readonly RecoveryAction[] {
   const taken = row.capturedMinor !== undefined && row.capturedMinor !== null
   if (asking) return row.captureDue && !taken ? ['check'] : []
   if (waiting && row.captureDue) return ['check']
-  if (!hasNextStep(row) || row.idleMs < PAYMENT_STALE_MS) return []
+  if (!hasNextStep(row)) return []
+  // Every state a run can be left in; a payment waiting for a table has nothing wrong with it. The
+  // bound counts from the payment's last change, never from its last step: a payment asked for again
+  // and again is never idle, and is stuck all the same (#1290).
+  const stuck: readonly RecoveryAction[] =
+    !waiting && !isFinalPaymentState(row.state) && row.changedMs >= PAYMENT_STUCK_MS
+      ? ['stuck']
+      : []
+  if (row.idleMs < PAYMENT_STALE_MS) return stuck
   // A final payment whose lines are still on its payment table: that table is read again
   // minutes later, not on every pass (#166).
   if (
@@ -256,10 +267,7 @@ function actionsByKind(row: RecoveryRow): readonly RecoveryAction[] {
   ) {
     return ['free_later']
   }
-  // Every state a run can be left in; a payment waiting for a table has nothing wrong with it.
-  return !waiting && !isFinalPaymentState(row.state) && row.changedMs >= PAYMENT_STUCK_MS
-    ? ['prepare', 'stuck']
-    : ['prepare']
+  return ['prepare', ...stuck]
 }
 
 /** What a pass needs. */
@@ -379,7 +387,8 @@ const paymentFields = () => ({
   reason: payments.reason,
   paymentTableId: payments.paymentTableId,
   idleMs: sql<string>`(extract(epoch from now() - greatest(${payments.updatedAt},
-  (select max(s.at) from restro.payment_steps s where s.payment_id = restro.payments.id)))
+  (select max(s.at) from restro.payment_steps s where s.payment_id = restro.payments.id
+    and s.step <> ${REFUND_LINE_STEP})))
   * 1000)::text`,
   changedMs: sql<string>`(extract(epoch from now() - ${payments.updatedAt}) * 1000)::text`,
   captureDue: sql<boolean>`coalesce(${payments.captureBefore} <= now(), false)`,

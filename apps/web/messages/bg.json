@@ -2924,6 +2924,7 @@
     "py_not_served_yes": "Върни {amt}",
     "py_not_served_no": "Остави",
     "py_refund_sending": "Връщането се изпраща",
+    "py_refund_waiting": "Връщането чака: достъпът на Restro в момента е отказан от {provider}. Restro ще го изпрати, щом достъпът се върне.",
     "py_refund_done": "Върнато {amt}",
     "py_refund_none": "Връщането не е минало. Моля, идете до бара.",
     "py_refund_off": "Връщанията от Restro са спрени. Таблото на доставчика работи.",

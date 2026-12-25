@@ -221,6 +221,32 @@ describe('the Not served control', () => {
     expect(screen.queryByTestId('not-served')).toBeNull()
   })
 
+  // Row 5 of the final words (#1290).
+  it('says the refund waits while the provider refuses Restro’s access, on the line and in the list', async () => {
+    const by = { who: { kind: 'person', name: 'Ivan' }, telegram: false } as never
+    const waits = { waitsForAccess: true }
+    await open(
+      detail({
+        lines: [line({ refund: { state: 'sending', amountMinor: 1200, by, ...waits } })],
+        refunds: [
+          {
+            amountMinor: 1200,
+            time: '10:00',
+            failed: false,
+            sending: true,
+            storno: null,
+            ...waits,
+          },
+        ],
+      }),
+    )
+    const said =
+      "Refund waiting: Stripe refuses Restro's access right now. Restro sends it when access is back."
+    expect(screen.getByTestId('payment-line-refund').textContent).toBe(said)
+    expect(screen.getByTestId('payment-refunds').textContent).toContain(said)
+    expect(screen.queryByTestId('not-served')).toBeNull()
+  })
+
   it('says Refunded with the amount once confirmed', async () => {
     const by = { who: { kind: 'person', name: 'Ivan' }, telegram: false } as never
     await open(detail({ lines: [line({ refund: { state: 'refunded', amountMinor: 1200, by } })] }))

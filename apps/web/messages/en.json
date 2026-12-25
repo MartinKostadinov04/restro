@@ -2924,6 +2924,7 @@
     "py_not_served_yes": "Refund {amt}",
     "py_not_served_no": "Keep",
     "py_refund_sending": "Refund being sent",
+    "py_refund_waiting": "Refund waiting: {provider} refuses Restro's access right now. Restro sends it when access is back.",
     "py_refund_done": "Refunded {amt}",
     "py_refund_none": "Refund didn't go through. Please see the bar.",
     "py_refund_off": "Refunds from Restro are switched off. The provider's dashboard still works.",

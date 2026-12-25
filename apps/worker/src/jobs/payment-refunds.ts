@@ -7,8 +7,11 @@
 //        a payment Restro captured, at most what the POS closed the line for, once per line), call
 //        `refundLine` with the refund row's id as the idempotency key, and record the answer
 //        (`payment.refund_sent`): the provider's id of the refund, or "did not go through". A
-//        timeout is `unknown`: nothing is recorded and the next run asks again with the same key,
-//        so a retry can never pay twice;
+//        timeout is `unknown`: the next run asks again with the same key, so a retry can never pay
+//        twice. A refusal of Restro's access is no failure either (#1290): the next run asks under a
+//        new key, until access is back or the venue's removal of Restro is recorded. That call made
+//        nothing, but an earlier one may have, even one Restro has no record of, so the provider's
+//        refunds are always read before a new key is used;
 //     2. asked: read the payment and its refunds back from the provider and record them
 //        (`payment.observe`), which is the only thing that makes the refund "refunded" (D72: no
 //        local success).
@@ -69,33 +72,50 @@ const as = (row: PendingRefund, env: Env) => ({
   via: 'worker' as const,
 })
 
-/** Records a refund the provider did not make: the code is a word, never the provider's message. */
-async function recordFailed(env: Env, row: PendingRefund, code: string): Promise<boolean> {
+/**
+ * Records a refund the provider did not make (`failed`: the code is a word, never the provider's
+ * message), or one that stays to be sent. True where it is now recorded as not gone through.
+ */
+async function recordNotSent(
+  env: Env,
+  row: PendingRefund,
+  answer:
+    | { readonly outcome: 'failed'; readonly code: string; readonly requestId?: string | null }
+    | { readonly outcome: 'unanswered' | 'unread' },
+): Promise<boolean> {
   const { result } = await applyService(
     env.pool,
-    { type: 'payment.refund_sent', refundId: row.refundId, outcome: 'failed', code },
+    {
+      type: 'payment.refund_sent',
+      refundId: row.refundId,
+      idempotencyKey: row.idempotencyKey,
+      ...answer,
+    },
     as(row, env),
   )
-  return result.status === 'accepted'
+  return result.status === 'accepted' && result.details?.waiting !== true
 }
 
-/** Reads the payment and its refunds back and records them: the refund is "refunded" only from here. */
+/**
+ * Reads the payment and its refunds back and records them: the refund is "refunded" only from here.
+ * `listed` says whether the provider's list holds this refund, made by a call whose answer was lost.
+ */
 async function readBack(
   env: Env,
   provider: PaymentProvider,
   row: PendingRefund,
-): Promise<'recorded' | 'waiting'> {
+): Promise<{ readonly recorded: boolean; readonly listed: boolean } | null> {
   const account = providerRef(row.accountRef)
   const paymentRef = providerRef(row.providerPaymentRef)
   const payment = await provider.readPayment(account, paymentRef)
   if (!payment.complete) {
     env.log.warn({ refundId: row.refundId }, 'a refund could not be read back: payment unread')
-    return 'waiting'
+    return null
   }
   const refunds = await provider.readRefunds(account, paymentRef)
   if (!refunds.complete) {
     env.log.warn({ refundId: row.refundId }, 'a refund could not be read back: refunds unread')
-    return 'waiting'
+    return null
   }
   const { result } = await applyService(
     env.pool,
@@ -116,7 +136,10 @@ async function readBack(
     },
     as(row, env),
   )
-  return result.status === 'accepted' ? 'recorded' : 'waiting'
+  return {
+    recorded: result.status === 'accepted',
+    listed: refunds.value.some((refund) => refund.restroRefundId === row.refundId),
+  }
 }
 
 /** One run over every refund of ours that is not final. Never throws for what a provider causes. */
@@ -165,7 +188,7 @@ export async function runPaymentRefunds(
               })
         if (problem !== null) {
           env.log.warn({ refundId: row.refundId, problem }, 'a refund is outside its bounds')
-          if (await recordFailed(env, row, problem)) failed += 1
+          if (await recordNotSent(env, row, { outcome: 'failed', code: problem })) failed += 1
           continue
         }
         if (!provider.capabilities.lineRefund) {
@@ -173,8 +196,24 @@ export async function runPaymentRefunds(
             { refundId: row.refundId, code: 'not_supported' },
             'the provider offers no line refund here',
           )
-          if (await recordFailed(env, row, 'not_supported')) failed += 1
+          if (await recordNotSent(env, row, { outcome: 'failed', code: 'not_supported' })) {
+            failed += 1
+          }
           continue
+        }
+        if (row.readFirst) {
+          // An earlier call may have made it: a new key would make it a second time.
+          const read = await readBack(env, provider, row)
+          if (read === null) {
+            if (await recordNotSent(env, row, { outcome: 'unread' })) failed += 1
+            else waiting += 1
+            continue
+          }
+          if (read.listed) {
+            if (read.recorded) readBackCount += 1
+            else waiting += 1
+            continue
+          }
         }
         const answer = await provider.refundLine({
           accountRef: providerRef(row.accountRef),
@@ -182,7 +221,7 @@ export async function runPaymentRefunds(
           paymentId: PaymentIdSchema.parse(row.paymentId),
           refundId: idSchema('rf').parse(row.refundId),
           amountMinor: row.amountMinor,
-          idempotencyKey: row.refundId,
+          idempotencyKey: row.idempotencyKey,
         })
         if (answer.kind === 'unknown') {
           // No answer is not "no": the same key asks again next run, and the provider refunds once.
@@ -190,6 +229,7 @@ export async function runPaymentRefunds(
             { refundId: row.refundId },
             'a refund got no final answer; asked again next run',
           )
+          await recordNotSent(env, row, { outcome: 'unanswered' })
           waiting += 1
           continue
         }
@@ -198,7 +238,26 @@ export async function runPaymentRefunds(
             { refundId: row.refundId, ...refusalFields(answer.refusal) },
             'the provider refused a refund',
           )
-          if (await recordFailed(env, row, answer.refusal.code)) failed += 1
+          if (answer.refusal.code === 'amount_above_remaining') {
+            // Something went back that Restro did not know of: read it first, so that the next try
+            // asks for what is left. The list may also show this very refund.
+            const read = await readBack(env, provider, row)
+            if (read === null) {
+              // What is left is not known yet: the same key asks again, and the wait's clock runs.
+              await recordNotSent(env, row, { outcome: 'unanswered' })
+              waiting += 1
+              continue
+            }
+            if (read.listed) {
+              if (read.recorded) readBackCount += 1
+              else waiting += 1
+              continue
+            }
+          }
+          const { code, trace } = answer.refusal
+          const requestId = trace?.requestId ?? null
+          if (await recordNotSent(env, row, { outcome: 'failed', code, requestId })) failed += 1
+          else waiting += 1
           continue
         }
         const { result } = await applyService(
@@ -218,7 +277,7 @@ export async function runPaymentRefunds(
         sent += 1
         current = { ...row, providerRefundRef: answer.result.ref.provider }
       }
-      if ((await readBack(env, provider, current)) === 'recorded') readBackCount += 1
+      if ((await readBack(env, provider, current))?.recorded === true) readBackCount += 1
       else waiting += 1
     } catch (error) {
       env.log.warn({ refundId: row.refundId, err: describeError(error) }, 'a refund step failed')

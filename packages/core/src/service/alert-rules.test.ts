@@ -15,6 +15,7 @@ import {
   ORDER_UNCONFIRMED_KIND,
   PAUSED_KIND,
   PAYING_UNSTABLE_KIND,
+  PAYMENT_ACCESS_WAITING_KIND,
   PAYMENT_ALERT_KINDS,
   PAYMENT_CAPTURE_FAILED_KIND,
   PAYMENT_OUTCOME_UNKNOWN_KIND,
@@ -150,6 +151,8 @@ describe('ruleOf (D120: who is told, how often)', () => {
         PAYMENT_RECOVERY_FAILING_KIND,
         // D213: a venue may remove Restro at the provider by day, while it is closed.
         PAYMENT_OUTCOME_UNKNOWN_KIND,
+        // #1290: access may be refused by day, and so a release or a refund may wait by day.
+        PAYMENT_ACCESS_WAITING_KIND,
         // #1328: a prepayment is paid, and gets stuck, by day too.
         PAYMENT_STUCK_KIND,
         // #1332: the check before opening, a daytime prepayment and a daytime song request raise these.
@@ -176,6 +179,14 @@ describe('a payment that stays where it should not (#112, #1328)', () => {
     expect(rule.team).toEqual({ firstDelayMs: 0, minGapMs: 10 * 60_000, reminder: null })
     expect(rule.push).toBeNull()
     expect(rule.venueTelegram).toBeNull()
+  })
+})
+
+describe('a payment that waits for access (#1290)', () => {
+  it('tells Restro’s team alone, once, at any hour', () => {
+    const rule = ruleOf(PAYMENT_ACCESS_WAITING_KIND, 'restro')
+    expect(rule).toEqual(ruleOf(PAYMENT_OUTCOME_UNKNOWN_KIND, 'restro'))
+    expect(TEAM_ALERT_KINDS).toContain('payment_access_waiting')
   })
 })
 

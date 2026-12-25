@@ -502,13 +502,24 @@ async function release(kit: SongHoldKit, found: Read): Promise<void> {
     if (await ended(found_.value)) return
     paymentRef = found_.value.ref.provider
   }
+  // Refused for Restro's access, it waits: Restro's team is told once, after 30 minutes (#1290).
+  const tellReleaseWaits = (requestId: string | null) =>
+    kit.apply({
+      type: 'payment.access_waiting',
+      paymentId: payment.id,
+      step: 'release',
+      requestId,
+    })
   // A release the provider refused is read back first (the recovery does it every 10 minutes).
   // Where the payment is still open it is asked again under a new key (`not_landed`), until it lands
   // or the provider drops the payment: a guest's money must not stay held.
   const lastRelease = await kit.latestStep('release')
   if (lastRelease?.outcome === 'refused' && lastRelease.answer !== 'not_found') {
     const reading = await provider.readPayment(accountRef, providerRef(paymentRef))
-    if (!reading.complete) throw kit.retry('the refused song hold could not be read back')
+    if (!reading.complete) {
+      if (isAccountRefusal(lastRelease.answer)) await tellReleaseWaits(null)
+      throw kit.retry('the refused song hold could not be read back')
+    }
     if (await ended(reading.value)) return
     await kit.recordStep('release', await kit.providerKey('release'))('unknown', 'not_landed')
   }
@@ -551,6 +562,9 @@ async function release(kit: SongHoldKit, found: Read): Promise<void> {
       { paymentId: payment.id, ...refusalFields(outcome.refusal) },
       'the provider refused to release a song request’s hold that Restro let go',
     )
+    if (isAccountRefusal(outcome.refusal.code)) {
+      await tellReleaseWaits(outcome.refusal.trace?.requestId ?? null)
+    }
     return
   }
   // Held, declined or never touched, the cancel did not land. The provider keeps a server error under

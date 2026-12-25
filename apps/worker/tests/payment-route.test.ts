@@ -150,6 +150,8 @@ const LATE_LANDING_MS = 20_000
 const PAST_WINDOW_MS = TIMINGS.readBackWindowMs + 20_000
 /** How much time passes between two runs of a job: its read-back, on both clocks. */
 const BETWEEN_RUNS_MS = 5_000
+/** A capture refused for Restro's access is sent again after this long, not every few seconds (#1290). */
+const CAPTURE_AGAIN_MS = 60_000
 
 const LOOSE = new GuestLimiter(
   Object.fromEntries(
@@ -508,10 +510,15 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
    * runs a few seconds pass, on the simulator's clock and on the database's for the payment's
    * steps (their read-back windows).
    */
-  async function drive(id: string, runs = 40, overrides: Partial<PaymentJobDeps> = {}) {
+  async function drive(
+    id: string,
+    runs = 40,
+    overrides: Partial<PaymentJobDeps> = {},
+    betweenMs = BETWEEN_RUNS_MS,
+  ) {
     const retries: string[] = []
     for (let run = 0; run < runs; run += 1) {
-      if (run > 0) await pass(id, BETWEEN_RUNS_MS)
+      if (run > 0) await pass(id, betweenMs)
       try {
         await preparePayment(env(), target(id), deps(overrides))
       } catch (error) {
@@ -1407,7 +1414,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         const id = await unanswered()
         await venueAccountIs(account().provider)
         try {
-          const { retries } = await drive(id, 3)
+          const { retries } = await drive(id, 3, {}, CAPTURE_AGAIN_MS)
           await notCalledRefused(id)
           expect(retries).toHaveLength(3)
           expect((await captureSteps(id)).filter((step) => step.includes('refused'))).toEqual(
@@ -1491,7 +1498,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       const moved = engine.movedMinor(own())
       const id = await unanswered('timeout_before')
       const { overrides, asked } = watching({ at: closedOff() })
-      const { retries } = await drive(id, 3, overrides)
+      const { retries } = await drive(id, 3, overrides, CAPTURE_AGAIN_MS)
       expect(asked).toEqual(Array(3).fill(['capture', 'readPayment']).flat())
       expect(retries).toHaveLength(3)
       await notCalledRefused(id)
@@ -1614,7 +1621,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         const id = await unanswered('timeout_before')
         for (let run = 0; run < 2; run += 1) {
           engine.fault('capture', { kind: 'refuse' })
-          if (run === 0) engine.fault('release', { kind: 'refuse' })
+          if (run === 0) engine.fault('release', { kind: 'refuse', code: 'not_supported' })
           const { retries } = await drive(id, 1)
           expect(retries).toHaveLength(1)
           await notCalledRefused(id)
@@ -1661,6 +1668,147 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         expect(await captureSteps(id)).toContain('capture:unknown:gone')
         await drive(id)
         await endsRefused(id, moved, 'capture_refused')
+      })
+    })
+
+    describe('while the provider refuses Restro’s access', () => {
+      const MINUTE = 60_000
+      const releases = async (id: string) =>
+        (await steps(id)).filter((step) => step.startsWith('release:'))
+      /** The keys the releases went out with, in order. */
+      const releaseKeys = async (id: string) =>
+        (
+          await query<{ key: string }>(
+            `select idempotency_key as key from restro.payment_steps
+              where payment_id = $1 and step = 'release' and outcome = 'attempting' order by seq`,
+            [id],
+          )
+        ).map((row) => row.key)
+      const teamAlerts = (id: string) =>
+        query<{ kind: string; audience: string; details: Record<string, unknown> }>(
+          `select kind, audience, details from restro.alerts where subject_id = $1 order by id`,
+          [id],
+        )
+      /** One run in which the card is refused, and its release answered so. */
+      async function cardRefused(
+        id: string,
+        release: 'access_lost' | 'account_restricted' | 'not_supported' | null,
+      ) {
+        await pass(id, MINUTE)
+        engine.fault('capture', { kind: 'refuse' })
+        if (release !== null) engine.fault('release', { kind: 'refuse', code: release })
+        return drive(id, 1)
+      }
+
+      it('a release refused for access is asked again, each time under a new key, until the hold goes', async () => {
+        const moved = engine.movedMinor(own())
+        const id = await unanswered('timeout_before')
+        for (const [run, code] of (['access_lost', 'account_restricted'] as const).entries()) {
+          expect((await cardRefused(id, code)).retries).toHaveLength(1)
+          await notCalledRefused(id)
+          expect(holdStatus(id)).toEqual(['held'])
+          expect(await releaseKeys(id)).toHaveLength(run + 1)
+        }
+        await cardRefused(id, null)
+        // The third let the hold go. The payment's own release, once its lines are back, repeats
+        // that key: nothing is left to let go.
+        const [first, second, third, ...after] = await releaseKeys(id)
+        expect(new Set([first, second, third]).size).toBe(3)
+        expect(after).toEqual([third])
+        expect(holdStatus(id)).toEqual(['released'])
+        await drive(id)
+        await endsRefused(id, moved, 'capture_refused')
+      })
+
+      it('a release the provider refused for the card is asked again after a refusal of access', async () => {
+        const moved = engine.movedMinor(own())
+        const id = await unanswered('timeout_before')
+        await cardRefused(id, 'not_supported')
+        // Refused for the card alone: not asked again.
+        await cardRefused(id, null)
+        expect(await releases(id)).toEqual(['release:attempting', 'release:refused:not_supported'])
+        await pass(id, MINUTE)
+        await drive(id, 1, watching({ at: closedOff() }).overrides)
+        await notCalledRefused(id)
+        await cardRefused(id, null)
+        await drive(id)
+        await endsRefused(id, moved, 'capture_refused')
+      })
+
+      it('a phone left open sends no capture every few seconds', async () => {
+        const moved = engine.movedMinor(own())
+        const id = await unanswered('timeout_before')
+        const { overrides, asked } = watching({ at: closedOff() })
+        const captures = () => asked.filter((name) => name === 'capture')
+        // A run every five seconds, as the phone's own polls queue them.
+        const { retries } = await drive(id, 6, overrides)
+        expect(captures()).toHaveLength(1)
+        expect(retries).toHaveLength(6)
+        await notCalledRefused(id)
+        await pass(id, MINUTE)
+        await drive(id, 1, overrides)
+        expect(captures()).toHaveLength(2)
+        await pass(id, MINUTE)
+        await drive(id)
+        await endsPaidOnce(id, moved)
+      })
+
+      it('tells Restro’s team once when a card has waited 30 minutes', async () => {
+        const id = await unanswered('timeout_before')
+        const { overrides } = watching({ at: closedOff() })
+        // Unanswered for an hour before the first refusal: the half hour counts from the refusal.
+        await pass(id, 60 * MINUTE)
+        await drive(id, 1, overrides)
+        await pass(id, 29 * MINUTE)
+        await drive(id, 1, overrides)
+        expect(await teamAlerts(id)).toEqual([])
+        for (let run = 0; run < 2; run += 1) {
+          await pass(id, 2 * MINUTE)
+          await drive(id, 1, overrides)
+        }
+        expect(await teamAlerts(id)).toEqual([
+          {
+            kind: 'payment_access_waiting',
+            audience: 'restro',
+            details: expect.objectContaining({
+              paymentId: id,
+              providerKind: SIM_PAY_KIND,
+              step: 'capture',
+            }),
+          },
+        ])
+        expect(await stored(id)).toMatchObject({ state: 'checked', captured_minor: null })
+      })
+
+      it('a wait that ended and starts again counts anew', async () => {
+        const id = await unanswered('timeout_before')
+        const { overrides } = watching({ at: closedOff() })
+        await drive(id, 1, overrides)
+        await pass(id, 20 * MINUTE)
+        // Access is back: this capture is answered, and refused for the card itself.
+        await cardRefused(id, 'not_supported')
+        await pass(id, 20 * MINUTE)
+        await drive(id, 1, overrides)
+        expect(await teamAlerts(id)).toEqual([])
+        await pass(id, 31 * MINUTE)
+        await drive(id, 1, overrides)
+        expect(await teamAlerts(id)).toMatchObject([{ kind: 'payment_access_waiting' }])
+      })
+
+      it('tells Restro’s team once when a release has waited 30 minutes', async () => {
+        const id = await unanswered('timeout_before')
+        await cardRefused(id, 'access_lost')
+        expect(await teamAlerts(id)).toEqual([])
+        await pass(id, 30 * MINUTE)
+        await cardRefused(id, 'access_lost')
+        await cardRefused(id, 'access_lost')
+        expect(await teamAlerts(id)).toMatchObject([
+          {
+            kind: 'payment_access_waiting',
+            audience: 'restro',
+            details: { paymentId: id, providerKind: SIM_PAY_KIND, step: 'release' },
+          },
+        ])
       })
     })
 
@@ -1755,6 +1903,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       await drive(id, 1, overrides)
       await notCalledRefused(id)
       engine.clearFaults()
+      await pass(id, CAPTURE_AGAIN_MS)
       await drive(id, 1, overrides)
       expect((await captureSteps(id)).slice(2)).toEqual([
         'capture:attempting',
@@ -3809,6 +3958,46 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
           expect(await alertsOf(id)).toContain('payment_capture_failed:money.follow_up')
           expect(engine.paymentsOf(own(), id as never)).toEqual([
             expect.objectContaining({ status: 'held' }),
+          ])
+        },
+      )
+
+      it.each(bills)(
+        '%s, an earlier attempt unanswered, then the card refused: the hold goes before it ends',
+        async (_, bill) => {
+          const id = await bill()
+          engine.failReads()
+          engine.fault('capture', { kind: 'timeout_before' })
+          await drive(id, 1)
+          expect(await captureSteps(id)).toEqual(['capture:attempting', 'capture:unknown:unknown'])
+          engine.clearFaults()
+          engine.fault('capture', { kind: 'refuse' })
+          await pass(id, BETWEEN_RUNS_MS)
+          let atRelease: unknown
+          const acting = {
+            ...env(),
+            onStep: async ({
+              step,
+              outcome,
+            }: {
+              readonly step: string
+              readonly outcome: string
+            }) => {
+              if (step === 'release' && outcome === 'done') {
+                atRelease ??= (await stored(id))?.state
+              }
+            },
+          }
+          await preparePayment(acting, target(id), deps()).catch((error) => {
+            if (!(error instanceof PaymentStepRetry)) throw error
+          })
+          expect(['closed', 'unconfirmed']).toContain(atRelease)
+          expect((await drive(id)).row).toMatchObject({
+            state: 'capture_failed',
+            captured_minor: null,
+          })
+          expect(engine.paymentsOf(own(), id as never)).toEqual([
+            expect.objectContaining({ status: 'released' }),
           ])
         },
       )
