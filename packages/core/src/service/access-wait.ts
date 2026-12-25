@@ -45,8 +45,10 @@ export interface WaitStep {
 
 /**
  * When the present wait for access began: the first refusal of access since the step last got another
- * answer; null while it does not wait. An `attempting` row, a call with no answer and a read that
- * shows nothing moved (`not_landed`) are no answer to the question, so they end no wait.
+ * answer; null while it does not wait. An `attempting` row, an `unknown` step and a read that shows
+ * nothing moved (`not_landed`) end no wait. An `unknown` step is a call with no answer, or a refund
+ * the provider called more than is left while its refunds could not be read: an answer, but not one
+ * that settles the refund.
  */
 export function accessWaitSince(steps: readonly WaitStep[]): Date | null {
   let since: Date | null = null

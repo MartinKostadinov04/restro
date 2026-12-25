@@ -56,7 +56,7 @@ import {
   type StripePaymentIntent,
 } from './api'
 import { checkStripePlatformKey, checkStripeRefundKey, withoutSecrets } from './config'
-import { classify, detailOf, failedWrite, isMissing, type WriteStep } from './errors'
+import { accessRefusal, classify, detailOf, failedWrite, isMissing, type WriteStep } from './errors'
 import {
   connectionStatus,
   disputeDueAt,
@@ -143,8 +143,13 @@ export interface StripeProviderOptions {
   readonly now?: () => Date
 }
 
-/** A read that worked, or why not: `missing` when Stripe said there is no such object here. */
-type Got<T> = { ok: true; value: T } | { ok: false; missing: boolean; reason: string }
+/**
+ * A read that worked, or why not: `missing` when Stripe said there is no such object here, `error`
+ * what the call threw, for a step that must tell one failure from another (`refundLine`).
+ */
+type Got<T> =
+  | { ok: true; value: T }
+  | { ok: false; missing: boolean; reason: string; error?: unknown }
 
 /** The Stripe provider. Throws `StripeConfigError` when the key does not fit the environment. */
 export function createStripeProvider(options: StripeProviderOptions): PaymentProvider {
@@ -186,7 +191,7 @@ export function createStripeProvider(options: StripeProviderOptions): PaymentPro
     try {
       answer = await call()
     } catch (error) {
-      return { ok: false, missing: isMissing(error), reason: detailOf(error) }
+      return { ok: false, missing: isMissing(error), reason: detailOf(error), error }
     }
     const parsed = schema.safeParse(answer)
     if (!parsed.success) {
@@ -698,8 +703,14 @@ export function createStripeProvider(options: StripeProviderOptions): PaymentPro
                 on(accountRef),
               ),
             )
-            if (!read.ok)
-              return read.missing ? { complete: true, value: null } : incomplete(read.reason)
+            if (!read.ok) {
+              if (read.missing) return { complete: true, value: null }
+              // Without access this read is refused before the refund is ever asked for.
+              const refusal = accessRefusal('refundLine', read.error)
+              return refusal === null
+                ? incomplete(read.reason)
+                : { ...incomplete(read.reason), accessRefusal: refusal }
+            }
             if (!PaymentIdSchema.safeParse(read.value.metadata?.[PAYMENT_METADATA_KEY]).success) {
               return { complete: true, value: null }
             }

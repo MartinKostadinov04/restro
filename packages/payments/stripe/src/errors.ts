@@ -224,6 +224,14 @@ export function failedWrite<R>(
     : { kind: 'unknown', reason: classified.reason }
 }
 
+/** The refusal of a read `step` makes first, when Stripe refused it for access; null for any other failure. */
+export function accessRefusal(step: WriteStep, error: unknown): PaymentRefusal | null {
+  const classified = classify(step, error)
+  return classified.kind === 'refused' && classified.refusal.scope === 'account'
+    ? classified.refusal
+    : null
+}
+
 /** True for a read that found nothing: the object is not on this account, or does not exist. */
 export function isMissing(error: unknown): boolean {
   const e = asError(error)
