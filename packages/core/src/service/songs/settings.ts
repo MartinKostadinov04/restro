@@ -8,7 +8,7 @@
 //   well, because the person who knows the number is the DJ." So it has a command of its own under
 //   his key (`songs.queue`), while everything else is settings-class under the owner's.
 // - **Who may open and close requests is not a setting** at all: it reuses the roles that already
-//   hold the ordering pause, so no key and no row stands for it.
+//   hold the ordering pause, on the DJ's own screen, so no key and no row stands for it.
 //
 // The price is a **list with one current row**, not a column (D162 point 4: "a price change
 // mid-night does not re-price the requests already waiting"). A change ends the row that is current

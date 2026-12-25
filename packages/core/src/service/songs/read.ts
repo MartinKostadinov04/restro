@@ -79,7 +79,7 @@ export interface SongQueueRead {
   readonly access: SongAccess
   /** The venue runs song requests at all (`song_settings.requests_on`). */
   readonly requestsOn: boolean
-  /** The DJ may open and close the door: the roles holding the ordering pause (D171). */
+  /** The DJ may open and close the door: the ordering pause, beside the queue read here (D171). */
   readonly mayDoor: boolean
   /** Requests are being taken right now (D168). */
   readonly requestsOpen: boolean

@@ -14,7 +14,7 @@ import { authMember, authUser } from '@restro/db'
 import { eq } from 'drizzle-orm'
 
 import { getAuthDb, getPool } from '../db'
-import { canDeleteVenue, canManageIntegration } from '../roles'
+import { canDeleteVenue } from '../roles'
 import { signedInActor } from '../staff/acting'
 import {
   isDeviceAccountEmail,
@@ -47,16 +47,24 @@ export interface StaffLeavingView {
   readonly name: string
   /** The account linked, or null. */
   readonly accountId: string | null
-  /** The account is an owner's or admin's of the organisation: leaving ends nothing of it. */
-  readonly accountKept: boolean
   /** A venue they have or had a role at has a Telegram group, which Restro takes nobody out of. */
   readonly telegramGroup: boolean
+}
+
+/** Somebody who works at no venue. */
+export interface StaffWithoutRoleView extends StaffLeavingView {
+  /** Their role for the whole organisation, by name (Owner, Admin), or null when they have none. */
+  readonly organizationRole: string | null
+  /** False when the actor may not remove them for good: the row only gives a role. */
+  readonly removable: boolean
 }
 
 /** One person working at the venue. */
 export interface StaffPersonView extends StaffLeavingView {
   /** The role's `ref`. */
   readonly roleRef: string
+  /** They hold a role for the whole organisation too: off this venue, their account keeps it all. */
+  readonly everywhere: boolean
   readonly hasPin: boolean
   /** False when the person holds rights the actor doesn't: the row shows no controls. */
   readonly manageable: boolean
@@ -89,8 +97,8 @@ export interface StaffView {
   readonly venueName: string
   readonly roles: readonly StaffRoleView[]
   readonly people: readonly StaffPersonView[]
-  /** People with no role at any venue whom the actor may remove for good, or give a role here. */
-  readonly withoutRole: readonly StaffLeavingView[]
+  /** People with no role at any venue, to give one here or remove for good. */
+  readonly withoutRole: readonly StaffWithoutRoleView[]
   /** This venue has a Telegram group linked for its alerts. */
   readonly telegramGroup: boolean
   readonly accounts: readonly StaffAccountView[]
@@ -117,7 +125,6 @@ interface AccountRow {
   readonly userId: string
   readonly name: string
   readonly email: string
-  readonly role: string
 }
 
 /**
@@ -137,7 +144,6 @@ async function organizationAccounts(tenantId: string): Promise<AccountRow[]> {
       userId: authUser.id,
       name: authUser.name,
       email: authUser.email,
-      role: authMember.role,
     })
     .from(authMember)
     .innerJoin(authUser, eq(authUser.id, authMember.userId))
@@ -179,7 +185,6 @@ export async function buildStaffView(input: {
     count.set(person.roleId, (count.get(person.roleId) ?? 0) + 1)
   }
   const accounts = await organizationAccounts(input.tenantId)
-  const owners = accounts.filter((account) => canDeleteVenue(account.role)).length
   const roles: StaffRoleView[] = settings.roles.map((role) => ({
     ref: role.id ?? role.defaultKind ?? '',
     name: role.name,
@@ -189,23 +194,20 @@ export async function buildStaffView(input: {
     edited: role.edited,
     newPermissions: role.newPermissions,
     shipped: role.defaultKind === null ? [] : [...DEFAULT_ROLE_PERMISSIONS[role.defaultKind]],
-    // The owners are the organisation's own accounts, not staff rows, so the Owner role counts them.
+    // The owners hold their role for the whole organisation, not at this venue.
     people:
-      role.defaultKind === 'owner' ? owners : role.id === null ? 0 : (count.get(role.id) ?? 0),
+      role.defaultKind === 'owner'
+        ? settings.owners
+        : role.id === null
+          ? 0
+          : (count.get(role.id) ?? 0),
   }))
-  const linkedTo = new Map<string, string>()
-  for (const person of [...settings.staff, ...settings.withoutRole]) {
-    if (person.accountUserId !== null) linkedTo.set(person.accountUserId, person.displayName)
-  }
-  // `canManageIntegration` is "an owner or admin", the roles core's leaving leaves alone.
-  const kept = new Set(
-    accounts.flatMap((account) => (canManageIntegration(account.role) ? [account.userId] : [])),
-  )
-  const leaving = (person: StaffSettings['withoutRole'][number]): StaffLeavingView => ({
+  const leaving = (
+    person: StaffSettings['staff'][number] | StaffSettings['withoutRole'][number],
+  ): StaffLeavingView => ({
     id: person.id,
     name: person.displayName,
     accountId: person.accountUserId,
-    accountKept: person.accountUserId !== null && kept.has(person.accountUserId),
     telegramGroup: person.telegramGroup,
   })
   const held = new Set(input.held)
@@ -216,6 +218,7 @@ export async function buildStaffView(input: {
     return {
       ...leaving(person),
       roleRef: person.roleId,
+      everywhere: settings.everywhere.has(person.id),
       hasPin: person.hasPin,
       manageable,
       neededRole: manageable ? null : coveringRole(needs, roles),
@@ -226,11 +229,15 @@ export async function buildStaffView(input: {
     venueName: input.venueName,
     roles,
     people,
-    withoutRole: settings.withoutRole.map(leaving),
+    withoutRole: settings.withoutRole.map((person) => ({
+      ...leaving(person),
+      organizationRole: person.organizationRole,
+      removable: person.removable,
+    })),
     telegramGroup: settings.telegramGroup,
-    accounts: accounts.map(({ role: _role, ...account }) => ({
+    accounts: accounts.map((account) => ({
       ...account,
-      linkedTo: linkedTo.get(account.userId) ?? null,
+      linkedTo: settings.accountHolders.get(account.userId) ?? null,
     })),
     devices: settings.devices.map((device) => ({
       id: device.id,

@@ -2600,6 +2600,10 @@ export const staffMembers = restro.table(
     uniqueIndex('staff_members_pin_hmac_unique')
       .on(t.tenantId, t.pinHmac)
       .where(sql`${t.pinHmac} is not null`),
+    // One person for each account: what somebody may do is read from one row (D212).
+    uniqueIndex('staff_members_live_account_unique')
+      .on(t.tenantId, t.userId)
+      .where(sql`${t.userId} is not null and ${t.archivedAt} is null`),
     check('staff_members_id_format', sql`${t.id} ~ '^sm_[0-9A-Za-z]+$'`),
     check(
       'staff_members_display_name_length',
@@ -2628,7 +2632,9 @@ export const staffMembers = restro.table(
  * in place (Martin 11-09, #366); only the owner's is fixed. `known_permissions` says which: null
  * while the venue has never edited the role, so it follows core's table and a permission Restro
  * adds reaches it; once the venue edits it, the keys the code knew at that moment, and the row's
- * own `permissions` is what the role holds. Core's `roleGrants` is the one reader of the pair.
+ * own `permissions` is what the role holds.
+ * Neither read nor written since the conversion to `roles` (D212): kept as on that day, for going
+ * back, until the last step of the permissions plan drops it. `staff_assignments` too.
  */
 export const venueRoles = restro.table(
   'venue_roles',
@@ -2725,7 +2731,7 @@ const ROLE_KIND_VALUES = sql.raw(
 /**
  * A role of the organisation (`rl_`; D212): a name and the permissions it holds, which are the
  * truth for a shipped role too. Core's list (`core/access`) says which permissions there are.
- * Nothing reads this table yet: `venue_roles` is asked until the conversion (issue 1271).
+ * It replaces `venue_roles`, whose rows the conversion moved here.
  */
 export const roles = restro.table(
   'roles',
@@ -2739,6 +2745,13 @@ export const roles = restro.table(
     permissions: text('permissions').array().notNull(),
     /** Which role Restro ships this is; null for a role the club made. */
     kind: text('kind'),
+    /**
+     * The venue whose settings page edits it, while that page edits one venue at a time; null for
+     * the organisation's own (Owner, Admin, Shared tablet). It decides nothing about who may do
+     * what: that is the assignment's venue. Goes when the roles page comes (the permissions plan,
+     * step 8).
+     */
+    venueId: text('venue_id'),
     /** When the club last changed it; null = as Restro ships it. */
     editedAt: timestamp('edited_at', { withTimezone: true }),
     /** The version of the permission list the club last saw: a later permission shows as new. */
@@ -2768,6 +2781,20 @@ export const roles = restro.table(
     uniqueIndex('roles_shipped_unique')
       .on(t.tenantId, t.kind)
       .where(sql`${t.kind} in ('owner', 'admin', 'shared_tablet') and ${t.archivedAt} is null`),
+    uniqueIndex('roles_venue_shipped_unique')
+      .on(t.tenantId, t.venueId, t.kind)
+      .where(
+        sql`${t.kind} in ('venue_owner', 'manager', 'staff') and ${t.venueId} is not null and ${t.archivedAt} is null`,
+      ),
+    foreignKey({
+      name: 'roles_venue_fk',
+      columns: [t.tenantId, t.venueId],
+      foreignColumns: [venues.tenantId, venues.id],
+    }),
+    check(
+      'roles_venue',
+      sql`${t.venueId} is null or ${t.kind} is null or ${t.kind} in ('venue_owner', 'manager', 'staff')`,
+    ),
     check('roles_id_format', sql`${t.id} ~ '^rl_[0-9A-Za-z]+$'`),
     // Room for "Owner" with a venue's name, which the conversion gives one venue's owner.
     check(
@@ -2878,8 +2905,8 @@ export const sharedDevices = restro.table(
     credentialHash: text('credential_hash'),
     /**
      * The role of the organisation that says what the tablet may do with nobody named (D212), and
-     * that role's own `holder`, held equal by the foreign key: never the Owner's or Admin's. Both
-     * null until the conversion gives every tablet one (issue 1271); nothing reads them yet.
+     * that role's own `holder`, held equal by the foreign key: never the Owner's or Admin's. With
+     * no role the tablet may do nothing while nobody is named.
      */
     roleId: text('role_id'),
     roleHolder: text('role_holder'),

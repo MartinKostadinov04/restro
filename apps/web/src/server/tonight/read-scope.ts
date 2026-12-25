@@ -38,19 +38,21 @@ export const REFUSED = { ok: false } as const
  */
 export async function scopeOf(id: string): Promise<NightScope | null> {
   const tenant = await requireTenant()
-  const { organization, user, sessionId } = tenant
+  const { organization } = tenant
+  const person = venuePersonOf(tenant)
   const venue = await getVenue(organization.id, id)
   if (!venue) return null
   const [opens, remembered, t] = await Promise.all([
-    opensScreenAt(venuePersonOf(tenant), venue, 'tonight'),
-    rememberedAtSharedDevice({ tenantId: organization.id, venueId: venue.id, sessionId }),
+    opensScreenAt(person, venue, 'tonight'),
+    rememberedAtSharedDevice({ ...person, venueId: venue.id }),
     getTranslations('tonight'),
   ])
   if (!opens) return null
   return {
     tenantId: organization.id,
     venue,
-    actor: await signedInActor({ tenantId: organization.id, userId: user.id, sessionId }),
+    actor: await signedInActor(person),
+    facts: person.facts,
     remembered,
     sourceNone: t('source_none'),
   }

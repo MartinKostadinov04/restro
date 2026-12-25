@@ -63,23 +63,16 @@ import {
   upsertBarsyVenues,
   upsertPlaces,
 } from '@restro/core/apply'
-import {
-  authMember,
-  authOrganization,
-  barsyVenues,
-  integrations,
-  venues,
-  withTenant,
-} from '@restro/db'
-import { and, eq } from 'drizzle-orm'
+import { authOrganization, barsyVenues, integrations, venues, withTenant } from '@restro/db'
+import { eq } from 'drizzle-orm'
 import pg from 'pg'
 import { PgBoss } from 'pg-boss'
 
 import { writeTableTokenFiles } from '../../worker/src/publish/table-tokens'
 import { createAuth } from '../src/server/auth'
 import { getAuthDb, getPool } from '../src/server/db'
-import { authModelId } from '../src/server/ids'
 import { assertDevEnvironment, readAdminCredentials } from './lib/guard'
+import { memberAs } from './lib/seed-member'
 import { readerAtVenues } from './lib/seed-venue-role'
 
 const BID = 77
@@ -183,19 +176,7 @@ async function member(): Promise<void> {
     })
     userId = user.id
   }
-  const db = getAuthDb()
-  const [membership] = await db
-    .select({ id: authMember.id, role: authMember.role })
-    .from(authMember)
-    .where(and(eq(authMember.organizationId, tenantId), eq(authMember.userId, userId)))
-    .limit(1)
-  if (!membership) {
-    await db
-      .insert(authMember)
-      .values({ id: authModelId('member'), organizationId: tenantId, userId, role: 'member' })
-  } else if (membership.role !== 'member') {
-    await db.update(authMember).set({ role: 'member' }).where(eq(authMember.id, membership.id))
-  }
+  await memberAs(tenantId, userId, 'member')
   // A role at the venue, which reads and changes nothing: without a role at a venue a member opens
   // none of its screens (D157).
   await readerAtVenues('seed-tables-e2e', { tenantId, userId, displayName: MEMBER.name }, [venueId])

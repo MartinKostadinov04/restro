@@ -5,6 +5,7 @@ import { VenueScreenFrame, venueScreenMetadata } from '@/components/admin/venue-
 import { ComposerSkeleton } from '@/composer/composer-skeleton'
 import { ComposerTab } from '@/composer/composer-tab'
 import { keepScreenAddress, venuePageGuard } from '@/server/venue-page-guard'
+import { marksSoldOutInStudio, venuePersonOf } from '@/server/venue-viewer'
 
 export function generateMetadata({ params }: PageProps<'/venues/[venueId]/studio'>) {
   return venueScreenMetadata(params, 'studio')
@@ -19,12 +20,14 @@ export default async function StudioPage({
   // The old Design subtab (`sub=design`) is sent on to the Design page, on the same menu (D129).
   keepScreenAddress(context, 'studio', query)
   const { organization, venue } = context
+  const canMarkSoldOut = await marksSoldOutInStudio(venuePersonOf(context), venue)
   return (
     <VenueScreenFrame context={context} screen="studio">
       <Suspense fallback={<ComposerSkeleton />}>
         <ComposerTab
           tenantId={organization.id}
           role={organization.role}
+          canMarkSoldOut={canMarkSoldOut}
           venue={venue}
           menu={query.menu}
         />

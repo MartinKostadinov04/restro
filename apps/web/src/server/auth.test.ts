@@ -86,10 +86,13 @@ describe.skipIf(!hasDatabase)('organisation = tenant (Better Auth over the app r
 
   it('makes the creator an owner of the organisation', async () => {
     const { rows } = await owner.query(
-      'select role from restro.auth_member where organization_id = $1 and user_id = $2',
+      `select r.kind, a.venue_id from restro.role_assignments a
+         join restro.roles r on r.id = a.role_id
+         join restro.staff_members sm on sm.id = a.staff_member_id
+        where a.tenant_id = $1 and sm.user_id = $2 and a.ended_at is null`,
       [orgA, userA],
     )
-    expect(rows).toEqual([{ role: 'owner' }])
+    expect(rows).toEqual([{ kind: 'owner', venue_id: null }])
   })
 
   it('shows each organisation only its own venues (listVenues and getVenue)', async () => {

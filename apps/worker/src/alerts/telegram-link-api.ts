@@ -4,6 +4,7 @@
 // checks it holds `settings.alerts` at the venue with a sign-in of the last 15 minutes (an empty
 // `settings.alerts_set`, which changes nothing), and only then does the worker make a link (the
 // bot's username is only known here, and so is the signing key) or send the test message.
+// A link for a person also compares what both hold, as unlinking does (`refusalToLinkTelegram`).
 // Nothing here stores or logs a code or a message.
 
 import { randomUUID } from 'node:crypto'
@@ -12,11 +13,12 @@ import { idSchema } from '@restro/core'
 import {
   alertLocale,
   applyService,
+  refusalToLinkTelegram,
   type ServiceContext,
   telegramLinkText,
 } from '@restro/core/service'
-import { type DbPool, staffAssignments, venues, withTenant } from '@restro/db'
-import { and, eq, isNull } from 'drizzle-orm'
+import { type DbPool, venues, withTenant } from '@restro/db'
+import { eq } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { sessionIsLive } from '../session-check'
@@ -110,19 +112,14 @@ export function createTelegramApi(
       if (request.action === 'test') return await test(request)
       if (request.action === 'link_person') {
         if (request.staffMemberId === undefined) return { status: 'refused', code: 'invalid' }
-        const [assigned] = await withTenant(deps.pool, request.tenantId, (tx) =>
-          tx
-            .select({ id: staffAssignments.staffMemberId })
-            .from(staffAssignments)
-            .where(
-              and(
-                eq(staffAssignments.staffMemberId, request.staffMemberId as string),
-                eq(staffAssignments.venueId, request.venueId),
-                isNull(staffAssignments.endedAt),
-              ),
-            ),
-        )
-        if (assigned === undefined) return { status: 'refused', code: 'staff_missing' }
+        const refusal = await refusalToLinkTelegram(deps.pool, {
+          tenantId: context.tenantId,
+          venueId: context.venueId,
+          actor: request.actor,
+          signedInAt: context.signedInAt,
+          staffMemberId: request.staffMemberId,
+        })
+        if (refusal !== null) return { status: 'refused', code: refusal }
       }
       const now = deps.now()
       const code = makeLinkCode(deps.secret, {

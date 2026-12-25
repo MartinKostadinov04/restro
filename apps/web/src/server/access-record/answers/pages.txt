@@ -335,14 +335,15 @@ ordering off | staff without reservations.tonight | sent to /venues/…/songs/of
 ## /venues/[venueId]/studio
 own sign-in | owner, admin, Restro's team, Restro's team as member | ok
 own sign-in | member, empty role, manager elsewhere, another organisation | not found
-own sign-in | venue owner, manager, staff and log, reservations only | ok, but VenueHeader.canPublish false
+own sign-in | venue owner, manager, staff and log | ok, but VenueHeader.canPublish false
 own sign-in | staff | sent to /venues/…/reservations
 own sign-in | DJ | sent to /venues/…/songs
-own sign-in | reservations.manage only | ok, but VenueHeader.canPublish, VenueScreenFrame.context.viewer.reservations false
+own sign-in | reservations only | ok, but ComposerTab.canMarkSoldOut, VenueHeader.canPublish false
+own sign-in | reservations.manage only | ok, but ComposerTab.canMarkSoldOut, VenueHeader.canPublish, VenueScreenFrame.context.viewer.reservations false
 own sign-in | left, nobody | sent to /login
 own sign-in | Restro's team before entering | sent to /organizations
 one old permission | tables.open_close, tables.resume, ordering.pause, alerts.answer, sold_out, night.view | sent to /venues/…/tonight
-one old permission | ordering.lift, log.view, night.view_full, money.follow_up, reservations.manage, reservations.pay_rule, reservations.block, reservations.edit_past, reservations.end_night, settings.guards, settings.codes, settings.payment_tables, settings.alerts, settings.connect_payments, settings.roles, settings.reservations, settings.guests, settings.songs | ok, but VenueHeader.canPublish, VenueScreenFrame.context.viewer.reservations false
+one old permission | ordering.lift, log.view, night.view_full, money.follow_up, reservations.manage, reservations.pay_rule, reservations.block, reservations.edit_past, reservations.end_night, settings.guards, settings.codes, settings.payment_tables, settings.alerts, settings.connect_payments, settings.roles, settings.reservations, settings.guests, settings.songs | ok, but ComposerTab.canMarkSoldOut, VenueHeader.canPublish, VenueScreenFrame.context.viewer.reservations false
 one old permission | reservations.tonight | sent to /venues/…/reservations
 one old permission | songs.queue | sent to /venues/…/songs
 tablet, nobody named | marked, paired | sent to /venues/…/tonight

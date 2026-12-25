@@ -30,14 +30,14 @@ import { createHmac } from 'node:crypto'
 
 import { DEFAULT_ORDERING_SETTINGS, newId, serviceDate } from '@restro/core'
 import { createArea, createTable, provisionVenue } from '@restro/core/apply'
-import { authMember, authOrganization, venues, withTenant } from '@restro/db'
-import { and, eq } from 'drizzle-orm'
+import { roleRows } from '@restro/core/role-rows-testing'
+import { authOrganization, venues, withTenant } from '@restro/db'
+import { eq } from 'drizzle-orm'
 import pg from 'pg'
 
 import { openHoursAround } from '../../../packages/core/src/testing/open-hours'
 import { createAuth } from '../src/server/auth'
 import { getAuthDb, getPool } from '../src/server/db'
-import { authModelId } from '../src/server/ids'
 import {
   RESERVATION_SCENES,
   type ReservationScene,
@@ -45,6 +45,7 @@ import {
 } from './e2e/reservations-night'
 import { seedPayNight } from './e2e/tonight-pay-night'
 import { assertDevEnvironment, readAdminCredentials } from './lib/guard'
+import { memberAs } from './lib/seed-member'
 
 const ORGANIZATION = { name: 'Tonight Club', slug: 'tonight-club' }
 const VENUE = { name: 'Tonight Club Sofia', slug: 'tonight-club' }
@@ -54,21 +55,6 @@ const EMAILS = {
   tablet: 'tonight-tablet@demo-club.test',
 } as const
 const SEED = ['restro', 'system', 'e2e-seed'] as const
-const STAFF_PERMISSIONS = [
-  'tables.open_close',
-  'tables.resume',
-  'ordering.pause',
-  'alerts.answer',
-  'night.view',
-]
-const MANAGER_PERMISSIONS = [
-  ...STAFF_PERMISSIONS,
-  'ordering.lift',
-  'sold_out',
-  'log.view',
-  'night.view_full',
-  'money.follow_up',
-]
 
 async function ensureUser(
   auth: ReturnType<typeof createAuth>,
@@ -162,18 +148,7 @@ async function seed(): Promise<void> {
       [waiterId, 'member'],
       [tabletId, 'member'],
     ] as const) {
-      const [membership] = await db
-        .select({ id: authMember.id })
-        .from(authMember)
-        .where(and(eq(authMember.organizationId, tenantId), eq(authMember.userId, userId)))
-        .limit(1)
-      if (!membership) {
-        await db
-          .insert(authMember)
-          .values({ id: authModelId('member'), organizationId: tenantId, userId, role })
-      } else {
-        await db.update(authMember).set({ role }).where(eq(authMember.id, membership.id))
-      }
+      await memberAs(tenantId, userId, role)
     }
 
     const pool = getPool()
@@ -258,34 +233,22 @@ async function seed(): Promise<void> {
     }
 
     // Roles and people.
+    const rows = roleRows(owner, tenantId, 'e2e-seed')
     const roles: Record<'staff' | 'manager', string> = { staff: '', manager: '' }
-    for (const [kind, permissions] of [
-      ['staff', STAFF_PERMISSIONS],
-      ['manager', MANAGER_PERMISSIONS],
-    ] as const) {
+    for (const kind of ['staff', 'manager'] as const) {
       const [existing] = (
         await owner.query<{ id: string }>(
-          'select id from restro.venue_roles where venue_id = $1 and default_kind = $2',
+          'select id from restro.roles where venue_id = $1 and kind = $2 and archived_at is null',
           [venueId, kind],
         )
       ).rows
-      roles[kind] = existing?.id ?? newId('rl')
-      if (existing === undefined) {
-        await owner.query(
-          `insert into restro.venue_roles
-             (id, tenant_id, venue_id, name, permissions, default_kind, source, actor, job_id)
-           values ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9)`,
-          [
-            roles[kind],
-            tenantId,
-            venueId,
-            kind === 'staff' ? 'Staff' : 'Manager',
-            JSON.stringify(permissions),
-            kind,
-            ...SEED,
-          ],
-        )
-      }
+      roles[kind] =
+        existing?.id ??
+        (await rows.venueRole({
+          venueId,
+          name: kind === 'staff' ? 'Staff' : 'Manager',
+          kind,
+        }))
     }
     for (const person of [
       { name: 'Maria', role: roles.staff, pin: '1234', userId: null },
@@ -316,12 +279,7 @@ async function seed(): Promise<void> {
           ...SEED,
         ],
       )
-      await owner.query(
-        `insert into restro.staff_assignments
-           (tenant_id, staff_member_id, venue_id, role_id, source, actor, job_id)
-         values ($1, $2, $3, $4, $5, $6, $7)`,
-        [tenantId, id, venueId, person.role, ...SEED],
-      )
+      await rows.holdAtVenue(id, venueId, person.role)
     }
     await night('empty')
     console.log(
@@ -1004,12 +962,7 @@ async function device(email: string): Promise<void> {
     )
     const id = session.rows[0]?.id
     if (id === undefined) throw new Error(`${email} has no session: sign in first`)
-    await owner.query(
-      `insert into restro.shared_devices (id, tenant_id, venue_id, name, session_id, source, actor, job_id)
-       values ($1, $2, $3, 'Bar tablet', $4, $5, $6, $7)
-       on conflict do nothing`,
-      [newId('dv'), tenantId, venueId, id, ...SEED],
-    )
+    await roleRows(owner, tenantId, 'e2e-seed').tablet(venueId, id)
   } finally {
     await owner.end()
   }

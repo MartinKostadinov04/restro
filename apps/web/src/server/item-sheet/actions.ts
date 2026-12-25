@@ -16,11 +16,12 @@ import { getAuthDb, getPool } from '../db'
 import { enqueueJob } from '../jobs'
 import { logError } from '../log'
 import { personRecord } from '../restro-record'
-import { canEditMenu, canMarkSoldOut } from '../roles'
+import { canEditMenu } from '../roles'
 import { requireTenant } from '../session'
 import { markSoldOutInStudio } from '../sold-out/studio'
 import { onSharedDevice } from '../staff/shared-device'
-import { mayOpenVenueScreen, venuePersonOf } from '../venue-viewer'
+import { marksSoldOutInStudio, opensScreenAt, venuePersonOf } from '../venue-viewer'
+import { getVenue } from '../venues'
 import {
   confirmTranslation,
   keepOverride,
@@ -87,23 +88,28 @@ async function userNames(
 
 /**
  * The sheet's session, or why there is none: a shared tablet never edits the menu (D122 §7, RR-83),
- * a save needs a role that edits the menu (owners and admins, RR-70), reading it needs the Studio
- * (`mayOpenVenueScreen`, D157), and an item of another venue is not this venue's sheet (RR-72; the tenant's
+ * a save needs a role that edits the menu (owners and admins, RR-70), the sold-out mark whoever marks
+ * in this Studio (`marksSoldOutInStudio`), reading it needs the Studio
+ * (`opensScreenAt`, D157), and an item of another venue is not this venue's sheet (RR-72; the tenant's
  * rows are all the database hides).
  */
 async function session(
   ids: z.infer<typeof Ids>,
-  purpose: 'read' | 'write' = 'read',
+  purpose: 'read' | 'write' | 'mark' = 'read',
 ): Promise<Session | 'not_allowed' | 'not_found'> {
-  const { user, organization, sessionId } = await requireTenant()
+  const tenant = await requireTenant()
+  const { user, organization, sessionId } = tenant
   if (purpose === 'write' && !canEditMenu(organization.role)) return 'not_allowed'
   if (await onSharedDevice({ tenantId: organization.id, sessionId })) return 'not_allowed'
   const ours = await itemsOfVenue(getPool(), organization.id, ids.venueId, [ids.itemId])
   if (!ours.has(ids.itemId)) return 'not_found'
   // The sheet is the Studio's: whoever the Studio refuses (D157: a staff-only sign-in, anyone
   // without a role at this venue) reads nothing of it either.
-  const person = venuePersonOf({ organization, user, sessionId })
-  if (!(await mayOpenVenueScreen(person, ids.venueId, 'studio'))) return 'not_allowed'
+  const person = venuePersonOf(tenant)
+  const venue = await getVenue(organization.id, ids.venueId)
+  if (venue === null || !(await opensScreenAt(person, venue, 'studio'))) return 'not_allowed'
+  const marks = await marksSoldOutInStudio(person, venue)
+  if (purpose === 'mark' && !marks) return 'not_allowed'
   const { actor } = await personRecord({ tenantId: organization.id, userId: user.id, sessionId })
   return {
     scope: {
@@ -113,7 +119,7 @@ async function session(
       // Every venue marks, a POS venue included (D147, which decided what D124 §6 left open):
       // the mark is the cautious direction, so where the menu comes from does not matter. An
       // item the POS itself has off sale still shows no button at all — that is `offSale`.
-      canMarkSoldOut: canMarkSoldOut(organization.role),
+      canMarkSoldOut: marks,
     },
     services: {
       store: await getAssetStore(),
@@ -128,9 +134,10 @@ async function session(
 async function save(
   ids: z.infer<typeof Ids>,
   run: (session: Session) => Promise<SheetResult>,
+  purpose: 'write' | 'mark' = 'write',
 ): Promise<SheetResult> {
   try {
-    const opened = await session(ids, 'write')
+    const opened = await session(ids, purpose)
     if (typeof opened === 'string') return { ok: false, error: opened }
     const result = await run(opened)
     if (result.ok) revalidateVenueScreens(ids.venueId)
@@ -296,7 +303,7 @@ export async function setItemImageAction(
 }
 
 /**
- * Marks the item sold out tonight (`soldOut`), or takes OUR mark off (owner or admin, D46). There
+ * Marks the item sold out tonight (`soldOut`), or takes OUR mark off (whoever marks in this Studio, D46). There
  * is no way to put an item back on sale that the till has off sale: "back on sale" removes the mark
  * and nothing else (rule 5). The sheet comes back refreshed.
  */
@@ -308,32 +315,36 @@ export async function setItemSoldOutAction(
   const ids = idsOf(target, itemId)
   const flag = z.boolean().safeParse(soldOut)
   if (!ids.success || !flag.success) return BAD_REQUEST
-  return save(ids.data, async ({ scope, services, actor, sessionId }) => {
-    const outcome = await markSoldOutInStudio(
-      {
-        pool: scope.pool,
-        tenantId: scope.tenantId,
-        venueId: scope.venueId as VenueId,
-        userId: actor.userId,
-        account: actor.account,
-        sessionId,
-        canMark: scope.canMarkSoldOut === true,
-      },
-      { enqueue: enqueueJob },
-      { itemIds: [scope.itemId], soldOut: flag.data },
-    )
-    if (!outcome.ok) {
-      const error: SheetErrorCode =
-        outcome.error === 'not_allowed' || outcome.error === 'not_found'
-          ? outcome.error
-          : outcome.error === 'rejected'
-            ? 'refused'
-            : 'failed'
-      return { ok: false, error }
-    }
-    const data = await loadItemSheet(scope, services)
-    return data ? { ok: true, data } : { ok: false, error: 'not_found' }
-  })
+  return save(
+    ids.data,
+    async ({ scope, services, actor, sessionId }) => {
+      const outcome = await markSoldOutInStudio(
+        {
+          pool: scope.pool,
+          tenantId: scope.tenantId,
+          venueId: scope.venueId as VenueId,
+          userId: actor.userId,
+          account: actor.account,
+          sessionId,
+          canMark: scope.canMarkSoldOut === true,
+        },
+        { enqueue: enqueueJob },
+        { itemIds: [scope.itemId], soldOut: flag.data },
+      )
+      if (!outcome.ok) {
+        const error: SheetErrorCode =
+          outcome.error === 'not_allowed' || outcome.error === 'not_found'
+            ? outcome.error
+            : outcome.error === 'rejected'
+              ? 'refused'
+              : 'failed'
+        return { ok: false, error }
+      }
+      const data = await loadItemSheet(scope, services)
+      return data ? { ok: true, data } : { ok: false, error: 'not_found' }
+    },
+    'mark',
+  )
 }
 
 /** Takes our own picture off the item. */

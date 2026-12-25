@@ -183,9 +183,9 @@ every module off | DJ, staff, marked | ok, but no entries
 ordering off | staff without reservations.tonight | ok, but no entries
 
 ## loadItemSheetAction
-own sign-in | owner, admin, Restro's team, Restro's team as member | ok
+own sign-in | owner, admin, venue owner, manager, staff and log, Restro's team, Restro's team as member | ok
 own sign-in | member, staff, DJ, empty role, manager elsewhere, another organisation | nothing
-own sign-in | venue owner, manager, staff and log, reservations only, reservations.manage only | ok, but sale.canMark false
+own sign-in | reservations only, reservations.manage only | ok, but sale.canMark false
 own sign-in | left, nobody | sent to /login
 own sign-in | Restro's team before entering | sent to /organizations
 one old permission | ordering.lift, log.view, night.view_full, money.follow_up, reservations.manage, reservations.pay_rule, reservations.block, reservations.edit_past, reservations.end_night, settings.guards, settings.codes, settings.payment_tables, settings.alerts, settings.connect_payments, settings.roles, settings.reservations, settings.guests, settings.songs | ok, but sale.canMark false
@@ -505,8 +505,8 @@ every module off | DJ, staff, marked | not_allowed
 ordering off | staff without reservations.tonight | not_allowed
 
 ## setItemSoldOutAction
-own sign-in | owner, admin, Restro's team, Restro's team as member | ok
-own sign-in | member, venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere | not_allowed
+own sign-in | owner, admin, venue owner, manager, staff and log, Restro's team, Restro's team as member | ok
+own sign-in | member, staff, DJ, reservations only, reservations.manage only, empty role, manager elsewhere | not_allowed
 own sign-in | left, nobody | sent to /login
 own sign-in | Restro's team before entering | sent to /organizations
 own sign-in | another organisation | not_found
@@ -529,8 +529,8 @@ every module off | DJ, staff, marked | not_allowed
 ordering off | staff without reservations.tonight | not_allowed
 
 ## setItemsSoldOutAction
-own sign-in | owner, admin, Restro's team, Restro's team as member | ok
-own sign-in | member, venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere | not_allowed
+own sign-in | owner, admin, venue owner, manager, staff and log, Restro's team, Restro's team as member | ok
+own sign-in | member, staff, DJ, reservations only, reservations.manage only, empty role, manager elsewhere | not_allowed
 own sign-in | left, nobody | sent to /login
 own sign-in | Restro's team before entering | sent to /organizations
 own sign-in | another organisation | not_found

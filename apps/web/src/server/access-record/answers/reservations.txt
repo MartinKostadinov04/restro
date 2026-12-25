@@ -238,28 +238,28 @@ every module off | owner, DJ, staff, marked | module_off
 ordering off | staff without reservations.tonight | permission_denied
 
 ## guestCardAction
-own sign-in | owner, admin, Restro's team, Restro's team as member | ok
+own sign-in | owner, admin, venue owner, manager, reservations only | ok
 own sign-in | member, DJ, reservations.manage only, empty role, manager elsewhere, another organisation | refused
-own sign-in | venue owner, manager, reservations only | ok, but also card.mine
-own sign-in | staff, staff and log | ok, but frame.can.{block, editPast, endNight, guests, manage, payRule, plan} false
+own sign-in | staff, staff and log | ok, but no card.mine; frame.can.{block, editPast, endNight, guests, manage, payRule, plan} false
 own sign-in | left, nobody | sent to /login
+own sign-in | Restro's team, Restro's team as member | ok, but no card.mine
 own sign-in | Restro's team before entering | sent to /organizations
-one old permission | reservations.tonight | ok, but frame.can.{block, editPast, endNight, guests, manage, payRule, plan} false
-tablet, nobody named | marked, paired | ok, but frame.can.{block, editPast, endNight, guests, manage, payRule, plan} false; frame.device true
-tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | ok, but frame.can.{block, editPast, endNight, guests, manage, payRule, plan} false; frame.device true
+one old permission | reservations.tonight | ok, but no card.mine; frame.can.{block, editPast, endNight, guests, manage, payRule, plan} false
+tablet, nobody named | marked, paired | ok, but no card.mine; frame.can.{block, editPast, endNight, guests, manage, payRule, plan} false; frame.device true
+tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | ok, but no card.mine; frame.can.{block, editPast, endNight, guests, manage, payRule, plan} false; frame.device true
 every module off | owner, DJ, staff, marked | refused
 ordering off | staff without reservations.tonight | refused
 
 ## guestListAction
-own sign-in | owner, admin, Restro's team, Restro's team as member | ok
+own sign-in | owner, admin, venue owner, manager, reservations only | ok
 own sign-in | member, DJ, reservations.manage only, empty role, manager elsewhere, another organisation | refused
-own sign-in | venue owner, manager, reservations only | ok, but guests.privateList true
-own sign-in | staff, staff and log | ok, but frame.can.{block, editPast, endNight, guests, manage, payRule, plan} false
+own sign-in | staff, staff and log | ok, but frame.can.{block, editPast, endNight, guests, manage, payRule, plan}, guests.privateList false
 own sign-in | left, nobody | sent to /login
+own sign-in | Restro's team, Restro's team as member | ok, but guests.privateList false
 own sign-in | Restro's team before entering | sent to /organizations
-one old permission | reservations.tonight | ok, but frame.can.{block, editPast, endNight, guests, manage, payRule, plan} false
-tablet, nobody named | marked, paired | ok, but frame.can.{block, editPast, endNight, guests, manage, payRule, plan} false; frame.device true
-tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | ok, but frame.can.{block, editPast, endNight, guests, manage, payRule, plan} false; frame.device true
+one old permission | reservations.tonight | ok, but frame.can.{block, editPast, endNight, guests, manage, payRule, plan}, guests.privateList false
+tablet, nobody named | marked, paired | ok, but frame.can.{block, editPast, endNight, guests, manage, payRule, plan}, guests.privateList false; frame.device true
+tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | ok, but frame.can.{block, editPast, endNight, guests, manage, payRule, plan}, guests.privateList false; frame.device true
 every module off | owner, DJ, staff, marked | refused
 ordering off | staff without reservations.tonight | refused
 
@@ -314,10 +314,10 @@ every module off | owner, DJ, staff, marked | module_off
 ordering off | staff without reservations.tonight | permission_denied
 
 ## privateNoteAction
-own sign-in | owner, admin, Restro's team, Restro's team as member | not_a_staff_member
+own sign-in | owner, admin, venue owner, manager, reservations only | ok
 own sign-in | member, staff, staff and log, DJ, reservations.manage only, empty role, manager elsewhere | permission_denied
-own sign-in | venue owner, manager, reservations only | ok
 own sign-in | left, nobody | sent to /login
+own sign-in | Restro's team, Restro's team as member | not_a_staff_member
 own sign-in | Restro's team before entering | sent to /organizations
 own sign-in | another organisation | venue_missing
 one old permission | settings.guests | ok
@@ -403,15 +403,14 @@ every module off | owner, DJ, staff, marked | refused
 ordering off | staff without reservations.tonight | refused
 
 ## restoreBookingAction
-own sign-in | owner, admin, venue owner, manager, reservations only, reservations.manage only, Restro's team, Restro's team as member | reservation_not_deleted
-own sign-in | member, staff, staff and log, DJ, empty role, manager elsewhere | permission_denied
+own sign-in | owner, admin, venue owner, manager, reservations only, Restro's team, Restro's team as member | reservation_not_deleted
+own sign-in | member, staff, staff and log, DJ, reservations.manage only, empty role, manager elsewhere | permission_denied
 own sign-in | left, nobody | sent to /login
 own sign-in | Restro's team before entering | sent to /organizations
 own sign-in | another organisation | venue_missing
-one old permission | reservations.manage | reservation_not_deleted
 tablet, nobody named | marked, paired | pin_required
-tablet with a PIN | venue owner, manager, reservations only, reservations.manage only | reservation_not_deleted
-tablet with a PIN | staff, staff and log, DJ, empty role, manager elsewhere, left | pin_required
+tablet with a PIN | venue owner, manager, reservations only | reservation_not_deleted
+tablet with a PIN | staff, staff and log, DJ, reservations.manage only, empty role, manager elsewhere, left | pin_required
 every module off | owner, DJ, staff, marked | module_off
 ordering off | staff without reservations.tonight | permission_denied
 
@@ -623,14 +622,13 @@ every module off | owner, DJ, staff, marked | module_off
 ordering off | staff without reservations.tonight | permission_denied
 
 ## undoPutBackAction
-own sign-in | owner, admin, venue owner, manager, reservations only, reservations.manage only, Restro's team, Restro's team as member | undo_put_back_not_allowed
-own sign-in | member, staff, staff and log, DJ, empty role, manager elsewhere | permission_denied
+own sign-in | owner, admin, venue owner, manager, reservations only, Restro's team, Restro's team as member | undo_put_back_not_allowed
+own sign-in | member, staff, staff and log, DJ, reservations.manage only, empty role, manager elsewhere | permission_denied
 own sign-in | left, nobody | sent to /login
 own sign-in | Restro's team before entering | sent to /organizations
 own sign-in | another organisation | venue_missing
-one old permission | reservations.manage | undo_put_back_not_allowed
 tablet, nobody named | marked, paired | pin_required
-tablet with a PIN | venue owner, manager, reservations only, reservations.manage only | undo_put_back_not_allowed
-tablet with a PIN | staff, staff and log, DJ, empty role, manager elsewhere, left | pin_required
+tablet with a PIN | venue owner, manager, reservations only | undo_put_back_not_allowed
+tablet with a PIN | staff, staff and log, DJ, reservations.manage only, empty role, manager elsewhere, left | pin_required
 every module off | owner, DJ, staff, marked | module_off
 ordering off | staff without reservations.tonight | permission_denied

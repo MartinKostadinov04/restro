@@ -3,9 +3,10 @@
 //
 // D168 settled two things that look like one. **The DJ's door is the control**: "the venue setting
 // is only the automatic stop; the DJ opens and closes requests himself during the night", and D171
-// adds that this is not a permission of its own — whoever already holds the ordering pause holds
-// the door. **There is no intake cap** (row 1.21): a night may take two hundred requests and play
-// forty, and nothing stops intake by itself except the venue's automatic stop and the DJ's hand.
+// adds that this is not a permission of its own — whoever already holds the ordering pause, and
+// the DJ's queue, holds the door. **There is no intake cap** (row 1.21): a night may take two
+// hundred requests and play forty, and nothing stops intake by itself except the venue's automatic
+// stop and the DJ's hand.
 //
 // What keeps that honest is D163's ninety minutes (row 1.22): "nobody waits all night on a request
 // that will not arrive, because the money goes back after ninety minutes whatever the DJ does." So

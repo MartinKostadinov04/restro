@@ -8,9 +8,9 @@
 // never the team's own sign-in, whosever account it was paired with (D122 §7): what is done there
 // stays the account's. The answer opens nothing by itself: the service path and the worker read
 // the grant, the session and the device again.
-import type { ServiceActor } from '@restro/core/service'
+import type { ActorFacts, ServiceActor } from '@restro/core/service'
 
-import { onSharedDevice } from './shared-device'
+import { factsOfSignIn } from './facts'
 import { isTeamSignIn } from './team'
 
 /** One sign-in in one organisation. */
@@ -18,6 +18,8 @@ export interface SignIn {
   readonly tenantId: string
   readonly userId: string
   readonly sessionId: string
+  /** What this request has read of the sign-in there, if the caller has it (`staff/facts.ts`). */
+  readonly facts?: ActorFacts | undefined
 }
 
 /** The actor of a signed-in account. */
@@ -25,8 +27,9 @@ export type SignedInActor = Extract<ServiceActor, { kind: 'user' | 'operator' }>
 
 /** True when this sign-in acts as Restro's team in the organisation. */
 export async function isRestroTeam(signIn: SignIn): Promise<boolean> {
-  if (!(await isTeamSignIn(signIn.userId, signIn.sessionId))) return false
-  return !(await onSharedDevice({ tenantId: signIn.tenantId, sessionId: signIn.sessionId }))
+  const { team, tablet } = await factsOfSignIn(signIn)
+  // Asked again only of the team: a grant that is too old for this sign-in is none (`team.ts`).
+  return team && tablet === null && (await isTeamSignIn(signIn.userId, signIn.sessionId))
 }
 
 /** The actor for an account whose place on Restro's team has already been read. */

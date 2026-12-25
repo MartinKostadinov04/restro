@@ -9,9 +9,11 @@
 import { createHmac, randomBytes, randomUUID } from 'node:crypto'
 
 import { newId } from '@restro/core'
+import { roleRows } from '@restro/core/role-rows-testing'
 import {
   DEFAULT_ROLE_PERMISSIONS,
   DEVICE_ACCOUNT_EMAIL_DOMAIN,
+  type DefaultRoleKind,
   deviceKeyHash,
   PERMISSIONS,
   type Permission,
@@ -72,7 +74,7 @@ export interface RecordWorld {
 /** What the record's roles hold at the venue. No `holds`: the default role of that kind, unedited. */
 const ROLES: readonly {
   readonly name: string
-  readonly kind?: 'owner' | 'manager' | 'staff'
+  readonly kind?: DefaultRoleKind
   readonly holds?: readonly Permission[]
   /** Named on a paired tablet too, beside the marked one everybody here is named on. */
   readonly onPaired?: true
@@ -183,16 +185,18 @@ export async function seedRecordWorld(app: DbPool, owner: pg.Pool): Promise<Reco
     )
     return userId
   }
-  const membership = (userId: string, role = 'member', world = org) =>
+  const membership = (userId: string, world = org) =>
     owner.query(
-      'insert into restro.auth_member (id, organization_id, user_id, role) values ($1, $2, $3, $4)',
-      [`mb-${userId}`, world.tenantId, userId, role],
+      `insert into restro.auth_member (id, organization_id, user_id, role)
+       values ($1, $2, $3, 'member')`,
+      [`mb-${userId}`, world.tenantId, userId],
     )
+  const rolesOf = (world: SeededOrg) => roleRows(owner, world.tenantId, 'access-record')
   let pins = 4100
   /** A staff member of the organisation with an account and a PIN; `role` is what they hold at `venueId`. */
   const staffMember = async (role: string, venueId: string, archived = false, world = org) => {
     const userId = await account()
-    await membership(userId, 'member', world)
+    await membership(userId, world)
     const id = newId('sm')
     // Whoever left has no PIN any more; what they type is nobody's.
     pins += 1
@@ -213,44 +217,45 @@ export async function seedRecordWorld(app: DbPool, owner: pg.Pool): Promise<Reco
         ...SEED,
       ],
     )
-    await owner.query(
-      `insert into restro.staff_assignments
-         (tenant_id, staff_member_id, venue_id, role_id, ended_at, source, actor, job_id)
-       values ($1, $2, $3, $4, $5, $6, $7, $8)`,
-      [world.tenantId, id, venueId, role, archived ? new Date() : null, ...SEED],
-    )
+    await rolesOf(world).holdAtVenue(id, venueId, role)
+    if (archived) {
+      await owner.query(
+        'update restro.role_assignments set ended_at = now() where staff_member_id = $1',
+        [id],
+      )
+    }
     return { id, userId, pin }
   }
-  const role = async (
+  /** A venue's role as the conversion leaves it, from what it held in the old form. */
+  const role = (
     name: string,
     venueId: string,
     holds: readonly Permission[],
-    kind: string | null = null,
+    kind: DefaultRoleKind | null = null,
     world = org,
-  ) => {
-    const id = newId('rl')
-    await owner.query(
-      `insert into restro.venue_roles
-         (id, tenant_id, venue_id, name, permissions, default_kind, source, actor, job_id)
-       values ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9)`,
-      [id, world.tenantId, venueId, name.slice(0, 40), JSON.stringify(holds), kind, ...SEED],
-    )
-    return id
-  }
+  ) =>
+    rolesOf(world).venueRole({
+      venueId,
+      name,
+      permissions: kind === null ? holds : DEFAULT_ROLE_PERMISSIONS[kind],
+      ...(kind !== null && { kind: kind === 'owner' ? 'venue_owner' : kind }),
+    })
   /** Marks `sessionId` as this venue's tablet, with `staffMemberId` on it if somebody is named. */
-  const tablet = (
+  const tablet = async (
     sessionId: string,
     staffMemberId: string | null,
     paired: { userId: string; key: string } | null = null,
     world = org,
-  ) =>
-    owner.query(
+  ) => {
+    const sharedTablet = await rolesOf(world).organizationRole('shared_tablet')
+    await owner.query(
       `insert into restro.shared_devices
          (id, tenant_id, venue_id, name, session_id, person_staff_member_id, person_at,
-          account_user_id, credential_hash, source, actor, job_id)
-       values ($1, $2, $3, 'Record tablet', $4, $5::text,
-               case when $5::text is null then null else now() + interval '1 day' end,
-               $6, $7, $8, $9, $10)`,
+          account_user_id, credential_hash, source, actor, job_id, role_id, role_holder)
+       select $1, $2, $3, 'Record tablet', $4, $5::text,
+              case when $5::text is null then null else now() + interval '1 day' end,
+              $6, $7, $8, $9, $10, r.id, r.holder
+         from restro.roles r where r.id = $11`,
       [
         newId('dv'),
         world.tenantId,
@@ -260,8 +265,10 @@ export async function seedRecordWorld(app: DbPool, owner: pg.Pool): Promise<Reco
         paired?.userId ?? null,
         paired === null ? null : deviceKeyHash(paired.key),
         ...SEED,
+        sharedTablet,
       ],
     )
+  }
   const add = (
     name: string,
     way: Way,

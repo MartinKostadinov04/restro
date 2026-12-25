@@ -174,12 +174,15 @@ export const TABLE_ACCESS = {
   // Never deleted or swept; erased with the venue.
   night_items: { tenancy: 'tenant', app: ['SELECT', 'INSERT', 'UPDATE'], purge: PURGED },
   staff_members: { tenancy: 'tenant', app: ['SELECT', 'INSERT', 'UPDATE'], purge: PURGED },
-  venue_roles: { tenancy: 'tenant', app: ['SELECT', 'INSERT', 'UPDATE'], purge: PURGED },
-  staff_assignments: { tenancy: 'tenant', app: ['SELECT', 'INSERT', 'UPDATE'], purge: PURGED },
+  // The roles before the organisation's (D122 §7), kept as they were on the day of the conversion
+  // until step 10 of the permissions plan. The app neither reads nor writes them.
+  venue_roles: { tenancy: 'tenant', app: [], purge: PURGED },
+  staff_assignments: { tenancy: 'tenant', app: [], purge: PURGED },
   // The organisation's roles and who has them (migration 0093, D212): archived and ended, never
   // deleted by the app. An assignment at a venue is erased with the venue, a person's with the
-  // person; a role belongs to no venue, so nothing erases it.
-  roles: { tenancy: 'tenant', app: ['SELECT', 'INSERT', 'UPDATE'], purge: ['SELECT'] },
+  // person; a role with the venue whose page edits it, as `venue_roles` was. The organisation's
+  // own roles have no venue and are never erased.
+  roles: { tenancy: 'tenant', app: ['SELECT', 'INSERT', 'UPDATE'], purge: PURGED },
   role_assignments: { tenancy: 'tenant', app: ['SELECT', 'INSERT', 'UPDATE'], purge: PURGED },
   shared_devices: { tenancy: 'tenant', app: ['SELECT', 'INSERT', 'UPDATE'], purge: PURGED },
   // A bar tablet's one-time pairing codes (migration 0074, D153): marked when used, expired,

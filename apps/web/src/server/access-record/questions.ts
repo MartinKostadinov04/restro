@@ -332,6 +332,7 @@ export function commandLines(): string[] {
         Array.isArray(d.alsoPermittedBy) || typeof d.alsoPermittedBy === 'string'
           ? `or ${[d.alsoPermittedBy].flat().join(', ')}`
           : null,
+        Array.isArray(d.alsoNeeds) ? `and ${d.alsoNeeds.join(', ')}` : null,
         d.freshSignIn ? 'a fresh sign-in' : null,
         d.quickOnSharedDevice ? 'no PIN on a tablet' : null,
       ].filter((part) => part !== null)

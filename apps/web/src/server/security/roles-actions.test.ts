@@ -6,6 +6,7 @@
 import { randomUUID } from 'node:crypto'
 
 import { newId, serviceDate, type VenueModules } from '@restro/core'
+import { roleRows } from '@restro/core/role-rows-testing'
 import {
   applyService,
   DEFAULT_ROLE_PERMISSIONS,
@@ -128,10 +129,7 @@ describe.skipIf(!hasDatabase)('roles (as restro_app)', () => {
       org.venues[0].staff,
       org.memberId,
     ])
-    await owner.query('update restro.venue_roles set permissions = $2::jsonb where id = $1', [
-      org.venues[0].role,
-      JSON.stringify(PERMISSIONS),
-    ])
+    await roleRows(owner, org.tenantId).setPermissions(org.venues[0].role, PERMISSIONS)
   }
 
   /** The member's account holds exactly `held` at `venue` and nothing elsewhere; null is no role. */
@@ -140,18 +138,16 @@ describe.skipIf(!hasDatabase)('roles (as restro_app)', () => {
     venue: SeededVenue,
     held: readonly Permission[] | null,
   ): Promise<void> {
-    await owner.query('update restro.staff_members set user_id = null where tenant_id = $1', [
-      org.tenantId,
-    ])
+    await owner.query(
+      'update restro.staff_members set user_id = null where tenant_id = $1 and user_id = $2',
+      [org.tenantId, org.memberId],
+    )
     if (held === null) return
     await owner.query('update restro.staff_members set user_id = $2 where id = $1', [
       venue.staff,
       org.memberId,
     ])
-    await owner.query('update restro.venue_roles set permissions = $2::jsonb where id = $1', [
-      venue.role,
-      JSON.stringify(held),
-    ])
+    await roleRows(owner, org.tenantId).setPermissions(venue.role, held)
   }
 
   /** A reading on the venue's table, so that its bill is there to read. */

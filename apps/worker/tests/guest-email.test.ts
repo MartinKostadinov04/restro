@@ -21,6 +21,7 @@ import {
   allowSlowSetup,
   createTestDatabase,
   hasDatabase,
+  roleRowsBy,
   type TestDatabase,
   testSlug,
   withOwnerClient,
@@ -110,8 +111,9 @@ describe.skipIf(!hasDatabase)('the guest email of a cancelled reservation (#576)
     ])
     await query(
       'insert into restro.auth_member (id, organization_id, user_id, role) values ($1, $2, $3, $4)',
-      [`mb-${ownerId}`, tenantId, ownerId, 'owner'],
+      [`mb-${ownerId}`, tenantId, ownerId, 'member'],
     )
+    await roleRowsBy(query, tenantId).holdEverywhere(ownerId, 'owner')
     log = await createLogger({
       level: 'trace',
       pretty: false,

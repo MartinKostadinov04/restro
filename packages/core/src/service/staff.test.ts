@@ -8,6 +8,7 @@
 import { generateKeyPairSync, randomUUID } from 'node:crypto'
 
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { PERMISSION_LIST_VERSION } from '../access'
 import { hasDatabase } from '../apply/test-database'
 import { PinGuard } from '../pin-guard'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
@@ -18,11 +19,13 @@ import {
   applyService,
   DEFAULT_ROLE_PERMISSIONS,
   PERMISSIONS,
+  type Permission,
   readStaffSettings,
   readVenueAccess,
   type ServiceCommand,
 } from './index'
 import { pinHmac } from './pins'
+import { addedSince } from './staff-read'
 
 const { publicKey } = generateKeyPairSync('x25519')
 const PEPPER = 'a-test-pepper-of-at-least-32-characters'
@@ -213,13 +216,14 @@ describe.skipIf(!hasDatabase)('the people commands (as the restro_app role)', ()
     if (!access.ok) throw new Error(access.code)
     return [...access.permissions].sort()
   }
-  /** The `known_permissions` marker of a default role, straight from the row. */
-  const markerOf = async (kind: string) => {
-    const { rows } = await world.owner.query<{ known_permissions: string[] | null }>(
-      'select known_permissions from restro.venue_roles where venue_id = $1 and default_kind = $2',
+  /** Whether the club has edited a default role, straight from the row. */
+  const editedInRow = async (kind: string) => {
+    const { rows } = await world.owner.query<{ edited: boolean }>(
+      `select edited_at is not null as edited from restro.roles
+        where venue_id = $1 and kind = $2 and archived_at is null`,
       [world.venueId, kind],
     )
-    return rows[0]?.known_permissions ?? null
+    return rows[0]?.edited
   }
 
   it('ticks the Staff role in place: the editor and the permission check answer the same (#366)', async () => {
@@ -240,8 +244,8 @@ describe.skipIf(!hasDatabase)('the people commands (as the restro_app role)', ()
     })
     const shipped = [...DEFAULT_ROLE_PERMISSIONS.staff].sort()
 
-    // As Restro ships it: no marker, the code's table, and the same answer on both sides.
-    expect(await markerOf('staff')).toBeNull()
+    // As Restro ships it: not edited, and the same answer on both sides.
+    expect(await editedInRow('staff')).toBe(false)
     expect(await roleView('staff')).toMatchObject({ readOnly: false, edited: false })
     expect([...(await roleView('staff')).permissions].sort()).toEqual(shipped)
     expect(await holdsOf(waiter())).toEqual(shipped)
@@ -255,7 +259,7 @@ describe.skipIf(!hasDatabase)('the people commands (as the restro_app role)', ()
     expect(edited).toMatchObject({ edited: true, readOnly: false, newPermissions: [] })
     expect([...edited.permissions].sort()).toEqual([...without].sort())
     expect(await holdsOf(waiter())).toEqual([...without].sort())
-    expect(await markerOf('staff')).toEqual([...PERMISSIONS])
+    expect(await editedInRow('staff')).toBe(true)
     // The Log names the role and what it holds now, in the entry's own details.
     const entry = (await logOf('role.changed')).at(-1)
     expect(entry).toMatchObject({ retention: 'record' })
@@ -264,7 +268,7 @@ describe.skipIf(!hasDatabase)('the people commands (as the restro_app role)', ()
 
     // Reset puts back exactly what Restro ships, and the role follows the table again.
     await accepted({ type: 'role.reset', roleId: 'staff' })
-    expect(await markerOf('staff')).toBeNull()
+    expect(await editedInRow('staff')).toBe(false)
     expect(await roleView('staff')).toMatchObject({ edited: false })
     expect([...(await roleView('staff')).permissions].sort()).toEqual(shipped)
     expect(await holdsOf(waiter())).toEqual(shipped)
@@ -274,23 +278,31 @@ describe.skipIf(!hasDatabase)('the people commands (as the restro_app role)', ()
   })
 
   it('leaves a permission Restro adds later unticked on an edited role, and marks it new (#366)', async () => {
-    // The venue edited its Manager role before this permission existed: its marker holds the keys
-    // the code knew then. Whatever permission is added next, this is what happens to it.
+    // The venue edited its Manager role before this permission existed: the row says which version
+    // of the list it had seen. Whatever permission is added next, this is what happens to it.
     const added = PERMISSIONS.at(-1) ?? 'settings.guests'
     const knownBefore = PERMISSIONS.filter((permission) => permission !== added)
     await accepted({ type: 'role.update', roleId: 'manager', permissions: knownBefore })
-    await world.owner.query(
-      'update restro.venue_roles set known_permissions = $3::jsonb where venue_id = $1 and default_kind = $2',
-      [world.venueId, 'manager', JSON.stringify(knownBefore)],
-    )
     const view = await roleView('manager')
     expect(view.permissions).not.toContain(added)
-    expect(view.newPermissions).toEqual([added])
-
-    const staff = await roleView('staff')
-    // A role the venue never edited still gets it from the code, with nothing marked new.
-    expect(staff.newPermissions).toEqual([])
-    expect(staff.permissions.includes(added)).toBe(DEFAULT_ROLE_PERMISSIONS.staff.includes(added))
+    // The club unticked it with the list as it is now, so nothing is new to it.
+    expect(view.newPermissions).toEqual([])
+    const { rows } = await world.owner.query<{
+      kind: string
+      permissions: string[]
+      editedAt: Date | null
+      catalogueSeen: number
+    }>(
+      `select kind, permissions, edited_at as "editedAt", catalogue_seen as "catalogueSeen"
+         from restro.roles where venue_id = $1 and kind in ('manager', 'staff') order by kind`,
+      [world.venueId],
+    )
+    const [manager, staff] = rows
+    if (manager === undefined || staff === undefined) throw new Error('a role is missing')
+    const addedNext = (key: string) => (key === 'songs.settings' ? PERMISSION_LIST_VERSION + 1 : 1)
+    expect(addedSince(manager, addedNext)).toEqual([added])
+    // A role the venue never edited has nothing marked new.
+    expect(addedSince(staff, addedNext)).toEqual([])
     await accepted({ type: 'role.reset', roleId: 'manager' })
   })
 
@@ -597,6 +609,53 @@ describe.skipIf(!hasDatabase)('the people commands (as the restro_app role)', ()
     // Revoked from another session, the device is no shared device any more, and no PIN works on it.
     await accepted({ type: 'device.revoke', deviceId: dv(deviceId) })
     expect(await identify(pin)).toEqual({ ok: false, code: 'not_shared_device' })
+  })
+
+  it('takes permissions out of a role only if nobody who has it holds more than the editor', async () => {
+    const own = await openServiceWorld('role-takes')
+    try {
+      const editorId = await own.addUser('member')
+      await own.addStaff([...DEFAULT_ROLE_PERMISSIONS.manager, 'settings.roles'], editorId)
+      const roleId = async (staffMemberId: string) => {
+        const { rows } = await own.owner.query<{ role_id: string }>(
+          'select role_id from restro.role_assignments where staff_member_id = $1 and venue_id = $2',
+          [staffMemberId, own.venueId],
+        )
+        return rl(rows[0]?.role_id)
+      }
+      const update = async (role: `rl_${string}`, permissions: Permission[], userId = editorId) => {
+        const { result } = await applyService(
+          own.app,
+          { type: 'role.update', roleId: role, permissions },
+          {
+            tenantId: own.tenantId,
+            venueId: own.venueId,
+            origin: 'staff',
+            actor: { kind: 'user', userId, sessionId: `sess-${randomUUID()}` },
+            jobId: `req-${randomUUID()}`,
+            signedInAt: new Date(),
+          },
+          OPTIONS,
+        )
+        return result
+      }
+      const waiters = await roleId(await own.addStaff(['night.view', 'sold_out']))
+      expect(await update(waiters, ['night.view'])).toMatchObject({ status: 'accepted' })
+
+      // An admin of the organisation has this role too, and holds more than the manager.
+      const adminId = await own.addUser('admin')
+      const shared = await roleId(await own.addStaff(['night.view', 'sold_out'], adminId))
+      expect(await update(shared, ['night.view'])).toEqual(
+        expect.objectContaining({ status: 'refused', code: 'permission_denied' }),
+      )
+      // Giving is a question of its own: the manager holds what they add.
+      expect(await update(shared, ['night.view', 'sold_out', 'log.view'])).toMatchObject({
+        status: 'accepted',
+      })
+      expect(await update(shared, ['night.view'], adminId)).toMatchObject({ status: 'accepted' })
+    } finally {
+      await own.close()
+    }
   })
 
   it('reads the people settings with no PIN or HMAC in them', async () => {

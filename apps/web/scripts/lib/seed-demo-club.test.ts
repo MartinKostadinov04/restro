@@ -9,6 +9,7 @@ import path from 'node:path'
 
 import { newId } from '@restro/core'
 import { provisionTenant } from '@restro/core/apply'
+import { roleRows } from '@restro/core/role-rows-testing'
 import type { DbPool } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -89,8 +90,9 @@ describe.skipIf(!hasDatabase)('the demo club set up whole (as restro_app)', () =
     ])
     await owner.query(
       'insert into restro.auth_member (id, organization_id, user_id, role) values ($1, $2, $3, $4)',
-      [`mb-${userId}`, tenant, userId, 'owner'],
+      [`mb-${userId}`, tenant, userId, 'member'],
     )
+    await roleRows(owner, tenant).holdEverywhere(userId, 'owner', 'Demo owner')
     first = await seed()
   }, 180_000)
 

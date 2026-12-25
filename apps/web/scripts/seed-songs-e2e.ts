@@ -14,13 +14,13 @@
 // Like `db:seed:dev` this refuses to run unless NODE_ENV is development and the database is on
 // this machine.
 import { provisionVenue, setModules, setOpenedModules } from '@restro/core/apply'
-import { authMember, authOrganization, venues, withTenant } from '@restro/db'
-import { and, eq } from 'drizzle-orm'
+import { authOrganization, venues, withTenant } from '@restro/db'
+import { eq } from 'drizzle-orm'
 
 import { createAuth } from '../src/server/auth'
 import { getAuthDb, getPool } from '../src/server/db'
-import { authModelId } from '../src/server/ids'
 import { assertDevEnvironment, readAdminCredentials } from './lib/guard'
+import { type MemberRole, memberAs } from './lib/seed-member'
 import { holdRoleAtVenue, seedOwnerPool } from './lib/seed-venue-role'
 import { songClubDayEndsAt } from './lib/song-club-clock'
 
@@ -62,7 +62,7 @@ async function ensureUser(
 async function ensureOrganization(
   auth: ReturnType<typeof createAuth>,
   creatorId: string,
-  members: readonly (readonly [string, string])[],
+  members: readonly (readonly [string, MemberRole])[],
 ): Promise<string> {
   const db = getAuthDb()
   const [found] = await db
@@ -78,18 +78,7 @@ async function ensureOrganization(
       })
     ).id
   for (const [userId, role] of members) {
-    const [membership] = await db
-      .select({ id: authMember.id })
-      .from(authMember)
-      .where(and(eq(authMember.organizationId, tenantId), eq(authMember.userId, userId)))
-      .limit(1)
-    if (!membership) {
-      await db
-        .insert(authMember)
-        .values({ id: authModelId('member'), organizationId: tenantId, userId, role })
-    } else {
-      await db.update(authMember).set({ role }).where(eq(authMember.id, membership.id))
-    }
+    await memberAs(tenantId, userId, role)
   }
   return tenantId
 }

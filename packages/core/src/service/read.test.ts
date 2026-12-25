@@ -367,6 +367,14 @@ describe.skipIf(!hasDatabase)('the service read side (as the restro_app role)', 
     expect(landed[0]?.at).toBeInstanceOf(Date)
   })
 
+  it('opens for a role left with only the permissions to see a screen (D212)', async () => {
+    // "Re-issue table codes" is not carried into the new list; that it opened the screens is.
+    const viewer = await world.addUser('member')
+    await world.addStaff(['settings.codes'], viewer)
+    const read = await tonightOf(user(viewer))
+    expect(read.permissions).toEqual([])
+  })
+
   it('refuses a guest, a member with no permission here, and an outsider', async () => {
     const base = { tenantId: world.tenantId, venueId: world.venueId }
     expect(await readTonight(world.app, { ...base, actor: { kind: 'guest' } })).toEqual({

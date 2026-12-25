@@ -6,6 +6,7 @@
 // manager is refused at the venue where they hold no role (step 0's S4). The page guard's own table,
 // every screen × every visitor, is `venue-page-guard.test.ts`.
 import { songsOffPath, VENUE_SCREENS, type VenueScreen, venuePath } from '@restro/core'
+import { roleRows } from '@restro/core/role-rows-testing'
 import { DEFAULT_ROLE_PERMISSIONS, type Permission } from '@restro/core/service'
 import type { DbPool } from '@restro/db'
 import type pg from 'pg'
@@ -77,10 +78,10 @@ describe.skipIf(!hasDatabase)('who opens what at a venue (as restro_app; D157)',
         org.venues[0].staff,
         org.memberId,
       ])
-      await owner.query('update restro.venue_roles set permissions = $2::jsonb where id = $1', [
+      await roleRows(owner, org.tenantId).setPermissions(
         org.venues[0].role,
-        JSON.stringify(typeof kind === 'string' ? DEFAULT_ROLE_PERMISSIONS[kind] : kind),
-      ])
+        typeof kind === 'string' ? DEFAULT_ROLE_PERMISSIONS[kind] : kind,
+      )
     }
     return org
   }

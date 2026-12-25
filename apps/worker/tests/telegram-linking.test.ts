@@ -18,6 +18,7 @@ import {
   allowSlowSetup,
   createTestDatabase,
   hasDatabase,
+  roleRowsBy,
   type TestDatabase,
   testSlug,
   withOwnerClient,
@@ -68,7 +69,6 @@ describe.skipIf(!hasDatabase)('linking Telegram', () => {
 
   const query = (sql: string, values: unknown[] = []) =>
     withOwnerClient(db.ownerUrl, async (client) => (await client.query(sql, values)).rows)
-  const seed = ['restro', 'system', 'test-seed']
 
   async function addUser(role: string): Promise<string> {
     const id = `link-${newId('us').slice(3)}`
@@ -84,8 +84,10 @@ describe.skipIf(!hasDatabase)('linking Telegram', () => {
     )
     await query(
       'insert into restro.auth_member (id, organization_id, user_id, role) values ($1, $2, $3, $4)',
-      [`mb-${id}`, tenantId, id, role],
+      [`mb-${id}`, tenantId, id, 'member'],
     )
+    if (role === 'owner' || role === 'admin')
+      await roleRowsBy(query, tenantId).holdEverywhere(id, role)
     return id
   }
   async function addStaff(
@@ -93,33 +95,17 @@ describe.skipIf(!hasDatabase)('linking Telegram', () => {
     permissions: string[],
     options: { userId?: string; atVenue?: boolean } = {},
   ): Promise<`sm_${string}`> {
-    const staffMemberId = newId('sm')
-    await query(
-      `insert into restro.staff_members (id, tenant_id, display_name, user_id, source, actor, job_id)
-       values ($1, $2, $3, $4, $5, $6, $7)`,
-      [staffMemberId, tenantId, name, options.userId ?? null, ...seed],
-    )
+    const roles = roleRowsBy(query, tenantId)
+    const staffMemberId = await roles.personOf(options.userId ?? null, name)
     if (options.atVenue !== false) {
-      const roleId = newId('rl')
-      await query(
-        `insert into restro.venue_roles (id, tenant_id, venue_id, name, permissions, source, actor, job_id)
-         values ($1, $2, $3, $4, $5::jsonb, $6, $7, $8)`,
-        [
-          roleId,
-          tenantId,
-          venueId,
-          `Role ${roleId.slice(3, 9)}`,
-          JSON.stringify(permissions),
-          ...seed,
-        ],
-      )
-      await query(
-        `insert into restro.staff_assignments (tenant_id, staff_member_id, venue_id, role_id, source, actor, job_id)
-         values ($1, $2, $3, $4, $5, $6, $7)`,
-        [tenantId, staffMemberId, venueId, roleId, ...seed],
-      )
+      const roleId = await roles.venueRole({
+        venueId,
+        name: `Role of ${staffMemberId}`,
+        permissions,
+      })
+      await roles.holdAtVenue(staffMemberId, venueId, roleId)
     }
-    return staffMemberId
+    return staffMemberId as `sm_${string}`
   }
   const chatIdOfVenue = async () =>
     (
@@ -344,6 +330,34 @@ describe.skipIf(!hasDatabase)('linking Telegram', () => {
       expect(
         await api()({ ...owner(), action: 'link_person', staffMemberId: outsideStaffId }),
       ).toEqual({ status: 'refused', code: 'staff_missing' })
+    })
+
+    it('compares what both hold when a person’s link is made, and lets anybody link themselves', async () => {
+      const asked = (userId: string, staffMemberId: `sm_${string}`) =>
+        api()({
+          ...owner(),
+          actor: { kind: 'user', userId, sessionId: `sess-${userId}` },
+          action: 'link_person',
+          staffMemberId,
+        })
+      const makerId = await addUser('member')
+      const makerStaffId = await addStaff('Maker', ['alerts.answer', 'settings.alerts'], {
+        userId: makerId,
+      })
+      const adminId = await addUser('admin')
+      const adminStaffId = await addStaff('Admin', ['alerts.answer'], { userId: adminId })
+      expect(await asked(makerId, adminStaffId)).toEqual({
+        status: 'refused',
+        code: 'permission_denied',
+      })
+      for (const [userId, staffMemberId] of [
+        [makerId, mariaStaffId],
+        [makerId, makerStaffId],
+        [adminId, adminStaffId],
+        [ownerId, adminStaffId],
+      ] as const) {
+        expect(await asked(userId, staffMemberId)).toMatchObject({ status: 'accepted' })
+      }
     })
 
     it('sends a test message to the linked group in the venue’s language, or says there is none', async () => {

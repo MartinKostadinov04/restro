@@ -334,16 +334,19 @@ const SCREEN_TABLES: Record<MarkScreen, readonly MarkTable[]> = {
     {
       table: db.staffMembers,
       rows: ({ venueId }) =>
-        sql`t.id in (select a.staff_member_id from restro.staff_assignments a
-          where a.venue_id = ${venueId})`,
+        sql`t.id in (select a.staff_member_id from restro.role_assignments a
+          where a.venue_id = ${venueId} or a.venue_id is null)`,
     },
-    { table: db.staffAssignments, rows: inVenue },
+    {
+      table: db.roleAssignments,
+      rows: ({ venueId }) => sql`(t.venue_id = ${venueId} or t.venue_id is null)`,
+    },
     {
       table: db.pushSubscriptions,
       rows: ({ venueId }) =>
         sql`t.user_id in (select m.user_id from restro.staff_members m
-          join restro.staff_assignments a on a.staff_member_id = m.id
-          where a.venue_id = ${venueId})`,
+          join restro.role_assignments a on a.staff_member_id = m.id
+          where a.venue_id = ${venueId} or a.venue_id is null)`,
       // Which devices can ring: a use of one changes nothing the list shows.
       take: sql`jsonb_build_array(t.user_id, t.endpoint_hash, t.revoked_at is null)`,
     },
@@ -400,8 +403,8 @@ export const SCREEN_MARK_SLOW_TABLES: Readonly<Record<string, string>> = {
   auth_organization: 'the organisation, who may see what',
   operators: 'who may see what',
   staff_members: 'names of staff beside past actions',
-  staff_assignments: 'who may see what',
-  venue_roles: 'who may see what',
+  role_assignments: 'who may see what',
+  roles: 'who may see what',
   shared_devices: 'device names beside past actions',
   menus: 'the menu, edited by someone else and not from these screens',
   nodes: 'the menu',

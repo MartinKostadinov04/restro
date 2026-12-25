@@ -167,8 +167,11 @@ describe.skipIf(!hasDatabase)('the app role restro_app', () => {
     for (const { relname, privilege } of rows) {
       granted[relname] = [...(granted[relname] ?? []), privilege]
     }
+    // A table the app may not touch at all (the old role tables, D212) has no row in `granted`.
     const expected = Object.fromEntries(
-      Object.entries(TABLE_ACCESS).map(([table, access]) => [table, [...access.app].sort()]),
+      Object.entries(TABLE_ACCESS)
+        .filter(([, access]) => access.app.length > 0)
+        .map(([table, access]) => [table, [...access.app].sort()]),
     )
     expect(granted).toEqual(expected)
   })

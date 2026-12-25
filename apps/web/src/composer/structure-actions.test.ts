@@ -39,6 +39,7 @@ const revalidated = vi.hoisted(() => [] as string[])
 vi.mock('@/server/session', () => ({
   requireTenant: async () => ({
     user: { id: 'us_s6tester', name: 'Tester', email: 'tester@example.test' },
+    sessionId: 'tester-session',
     organizations: [],
     organization: { id: asked.tenantId, name: 'S6 club', slug: 's6-club', role: asked.role },
   }),

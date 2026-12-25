@@ -135,14 +135,14 @@ reservation.put_back | from staff | reservations.tonight
 reservation.record_money | from staff | reservations.pay_rule
 reservation.release_spots | from staff | reservations.tonight; no PIN on a tablet
 reservation.request | from guest | no permission
-reservation.restore | from staff | reservations.manage
+reservation.restore | from staff | reservations.manage; and reservations.tonight
 reservation.seat_walk_in | from staff | reservations.tonight; no PIN on a tablet
 reservation.send_payment_link | from staff | reservations.manage
 reservation.set_guests | from staff | reservations.tonight; no PIN on a tablet
 reservation.set_pay_rule | from staff | reservations.pay_rule
 reservation.set_status | from staff | reservations.tonight; no PIN on a tablet
 reservation.undo_arrival | from staff | reservations.tonight; no PIN on a tablet
-reservation.undo_put_back | from staff | reservations.manage
+reservation.undo_put_back | from staff | reservations.manage; and reservations.tonight
 reservation_closed_date.add | from staff | settings.reservations; a fresh sign-in
 reservation_closed_date.remove | from staff | settings.reservations; a fresh sign-in
 reservation_makers.clear | from worker | no permission
@@ -194,7 +194,7 @@ song_settings.set | from staff | settings.songs; a fresh sign-in
 songs.account_gone | from worker | no permission
 songs.auto_stop | from worker | no permission
 songs.capture_hold | from worker | no permission
-songs.close_door | from staff | ordering.pause; no PIN on a tablet
+songs.close_door | from staff | ordering.pause; and songs.queue; no PIN on a tablet
 songs.hold_checked | from worker | no permission
 songs.hold_created | from worker | no permission
 songs.hold_due | from worker | no permission
@@ -203,7 +203,7 @@ songs.hold_stuck | from worker | no permission
 songs.hold_unknown | from worker | no permission
 songs.mark_not_played | from staff | songs.queue; no PIN on a tablet
 songs.mark_played | from staff | songs.queue; no PIN on a tablet
-songs.open_door | from staff | ordering.pause; no PIN on a tablet
+songs.open_door | from staff | ordering.pause; and songs.queue; no PIN on a tablet
 songs.release_expired | from worker | no permission
 songs.release_hold | from worker | no permission
 songs.reply_report | from staff | songs.queue

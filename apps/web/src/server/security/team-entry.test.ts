@@ -3,6 +3,7 @@
 // team enters any organisation without a membership, and its Log says so first; nobody else enters
 // one that way, whatever they had before; ending the grant, or 12 hours, ends it at the next request.
 
+import { roleRows } from '@restro/core/role-rows-testing'
 import { DEVICE_ACCOUNT_EMAIL_DOMAIN } from '@restro/core/service'
 import type { DbPool } from '@restro/db'
 import type pg from 'pg'
@@ -108,7 +109,10 @@ describe.skipIf(!hasDatabase)('entering an organisation as Restro’s team (as r
   }
 
   /** A new account with a password, in no organisation unless one is named. */
-  async function account(org?: SeededOrg, role = 'member'): Promise<string> {
+  async function account(
+    org?: SeededOrg,
+    role: 'owner' | 'admin' | 'member' = 'member',
+  ): Promise<string> {
     const userId = `te-${crypto.randomUUID()}`
     people.push(userId)
     await owner.query('insert into restro.auth_user (id, name, email) values ($1, $2, $3)', [
@@ -125,9 +129,11 @@ describe.skipIf(!hasDatabase)('entering an organisation as Restro’s team (as r
     })
     if (org !== undefined) {
       await owner.query(
-        'insert into restro.auth_member (id, organization_id, user_id, role) values ($1, $2, $3, $4)',
-        [`mb-${crypto.randomUUID()}`, org.tenantId, userId, role],
+        `insert into restro.auth_member (id, organization_id, user_id, role)
+         values ($1, $2, $3, 'member')`,
+        [`mb-${crypto.randomUUID()}`, org.tenantId, userId],
       )
+      if (role !== 'member') await roleRows(owner, org.tenantId).holdEverywhere(userId, role)
     }
     return userId
   }
@@ -278,7 +284,7 @@ describe.skipIf(!hasDatabase)('entering an organisation as Restro’s team (as r
   })
 
   it('opens nothing to a waiter, a manager or an owner of another organisation', async () => {
-    for (const role of ['member', 'admin', 'owner']) {
+    for (const role of ['member', 'admin', 'owner'] as const) {
       const userId = await account(b, role)
       const cookie = await signIn(userId)
       expect(await enter(cookie, a.tenantId), role).toEqual({ ok: false })

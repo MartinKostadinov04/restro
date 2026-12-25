@@ -36,7 +36,7 @@ import { isAdminLocale, toDataLocale } from '@/i18n/locales'
 import { composerMenusOf } from '@/server/composer/menu'
 import { readItemPayFirstDefault } from '@/server/composer/pay-first'
 import { getPool } from '@/server/db'
-import { canEditMenu, canManageIntegration, canMarkSoldOut } from '@/server/roles'
+import { canEditMenu, canManageIntegration } from '@/server/roles'
 import { tillLabelOfVenue } from '@/server/tables/service'
 import { loadTillLabels, tillLabelOf } from '@/server/till-label'
 import { venueHasTill } from '@/server/venues'
@@ -53,18 +53,26 @@ interface ComposerTabProps {
   readonly tenantId: string
   /** The person's role in the organisation: who may change what. */
   readonly role: string | null | undefined
+  /** They mark items sold out here (`marksSoldOutInStudio`), a manager who edits no menu too. */
+  readonly canMarkSoldOut: boolean
   readonly venue: Venue
   /** `?menu=`: the menu to open (else the live one). */
   readonly menu?: unknown
 }
 
-export function ComposerTab({ tenantId, role, venue, menu }: ComposerTabProps) {
+export function ComposerTab({ tenantId, role, canMarkSoldOut, venue, menu }: ComposerTabProps) {
   return (
     <ComposerSubtabs
       venueId={venue.id}
       structure={
         <Suspense fallback={<ComposerSkeleton />}>
-          <StructureSubtab tenantId={tenantId} role={role} venue={venue} menu={menu} />
+          <StructureSubtab
+            tenantId={tenantId}
+            role={role}
+            canMarkSoldOut={canMarkSoldOut}
+            venue={venue}
+            menu={menu}
+          />
         </Suspense>
       }
     />
@@ -72,7 +80,13 @@ export function ComposerTab({ tenantId, role, venue, menu }: ComposerTabProps) {
 }
 
 /** Structure: the menu switcher, then the section tree and the items, then the Menu filters. */
-async function StructureSubtab({ tenantId, role, venue, menu: requested }: ComposerTabProps) {
+async function StructureSubtab({
+  tenantId,
+  role,
+  canMarkSoldOut,
+  venue,
+  menu: requested,
+}: ComposerTabProps) {
   const { menus, current } = await composerMenusOf(tenantId, venue.id, requested)
   const manager = canManageIntegration(role)
   const menuFilters = (
@@ -171,7 +185,7 @@ async function StructureSubtab({ tenantId, role, venue, menu: requested }: Compo
         // A plain member reads the menu and changes nothing (RR-70): Studio draws no edit control.
         canEdit={canEditMenu(role)}
         // A POS venue marks too (D147): marking sold out only makes the menu more cautious.
-        canMarkSoldOut={canMarkSoldOut(role)}
+        canMarkSoldOut={canMarkSoldOut}
         canCreateItem={manager}
         hasTill={hasTill}
         canDelete={manager}

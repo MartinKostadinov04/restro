@@ -576,7 +576,7 @@ describe.skipIf(!hasDatabase)('pairing a bar tablet (as the restro_app role)', (
         await withTenant(world.app, world.tenantId, (tx) =>
           resolveGrants(tx, world.tenantId, world.venueId, account, { quick }),
         ),
-      ).toEqual({ ok: true, permissions: new Set() })
+      ).toEqual({ ok: true, permissions: new Set(), reads: false })
     }
     // And the code can't pair it again.
     expect(await pair(await tablet(), deviceId, code)).toMatchObject({ status: 'refused' })

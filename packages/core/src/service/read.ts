@@ -68,6 +68,7 @@ import type { RecordedServiceCapabilities } from '../service-capabilities-config
 import { serviceDate, serviceDayStartsAt } from '../service-day'
 import { nextOrderChangeAt, orderFromRow } from '../table-order'
 import type { CallWaiterKind } from '../theme'
+import type { ActorFacts } from './access/facts'
 import { PAYMENT_LINES_NOT_BACK_KIND, PAYMENT_UNCONFIRMED_KIND } from './alert-rules'
 import {
   type BillView,
@@ -1437,6 +1438,8 @@ export async function readTonight(
     readonly venueId: string
     readonly actor: ServiceActor
     readonly now?: Date
+    /** What the same request has already read of the actor. */
+    readonly facts?: ActorFacts | undefined
   },
 ): Promise<
   | {
@@ -1457,9 +1460,12 @@ export async function readTonight(
     if (venue.archivedAt !== null) return { ok: false, code: 'venue_archived' } as const
 
     // Reading is a quick answer: a shared device's own account sees Tonight without a PIN.
-    const grants = await resolveGrants(tx, input.tenantId, venue.id, actor, { quick: true })
+    const grants = await resolveGrants(tx, input.tenantId, venue.id, actor, {
+      quick: true,
+      facts: input.facts,
+    })
     if (!grants.ok) return { ok: false, code: grants.code } as const
-    if (grants.permissions.size === 0) return { ok: false, code: 'permission_denied' } as const
+    if (!grants.reads) return { ok: false, code: 'permission_denied' } as const
     const held = grants.permissions
 
     const day = serviceDate(input.now ?? new Date(), venue.timezone, venue.serviceDayEndsAt)

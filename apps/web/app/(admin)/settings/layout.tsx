@@ -7,7 +7,8 @@ import { SettingsHeader } from '@/components/admin/settings-header'
 import { SettingsNav } from '@/components/admin/settings-nav'
 import { canDeleteVenue } from '@/server/roles'
 import { requireTenant } from '@/server/session'
-import { sharedDeviceOf } from '@/server/staff/shared-device'
+import { tabletOfSignIn } from '@/server/staff/facts'
+import { venuePersonOf } from '@/server/venue-viewer'
 
 // No title of its own: a plain title here would drop the root's "%s · Restro" template for the
 // sections below it, whose browser tabs would then read only "General" (screen review 2026-11-18,
@@ -21,10 +22,10 @@ import { sharedDeviceOf } from '@/server/staff/shared-device'
 // again.
 export default async function SettingsLayout({ children }: { children: ReactNode }) {
   const t = await getTranslations('settings')
-  const { organization, sessionId } = await requireTenant()
+  const tenant = await requireTenant()
   // A shared device has no link here; an old link sends it to its venue (#467), as every page below
   // does through `organizationSettingsGuard`.
-  const device = await sharedDeviceOf(organization.id, sessionId)
+  const device = await tabletOfSignIn(venuePersonOf(tenant))
   if (device !== null) redirect(venuePath(device.venueId))
 
   return (
@@ -35,7 +36,7 @@ export default async function SettingsLayout({ children }: { children: ReactNode
           <h1 className="text-2xl font-semibold tracking-tight">{t('title')}</h1>
           <p className="mt-1 text-sm text-muted-foreground">{t('description')}</p>
         </div>
-        <SettingsNav isOwner={canDeleteVenue(organization.role)} />
+        <SettingsNav isOwner={canDeleteVenue(tenant.organization.role)} />
         <div data-testid="settings-content">{children}</div>
       </div>
     </>

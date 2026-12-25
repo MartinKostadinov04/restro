@@ -30,22 +30,15 @@ import {
   updateIntegration,
   upsertBarsyVenues,
 } from '@restro/core/apply'
-import {
-  authMember,
-  authOrganization,
-  barsyVenues,
-  integrations,
-  venues,
-  withTenant,
-} from '@restro/db'
+import { authOrganization, barsyVenues, integrations, venues, withTenant } from '@restro/db'
 import { and, asc, eq, isNull } from 'drizzle-orm'
 import pg from 'pg'
 import { PgBoss } from 'pg-boss'
 
 import { createAuth } from '../src/server/auth'
 import { getAuthDb, getPool } from '../src/server/db'
-import { authModelId } from '../src/server/ids'
 import { assertDevEnvironment, readAdminCredentials } from './lib/guard'
+import { memberAs } from './lib/seed-member'
 import { readerAtVenues } from './lib/seed-venue-role'
 
 const ORGANIZATION = { name: 'Integration Club', slug: 'integration-club' }
@@ -171,18 +164,7 @@ async function seed(): Promise<void> {
     [ownerId, 'owner'],
     [memberId, 'member'],
   ] as const) {
-    const [membership] = await db
-      .select({ id: authMember.id, role: authMember.role })
-      .from(authMember)
-      .where(and(eq(authMember.organizationId, organizationId), eq(authMember.userId, userId)))
-      .limit(1)
-    if (!membership) {
-      await db
-        .insert(authMember)
-        .values({ id: authModelId('member'), organizationId, userId, role })
-    } else if (membership.role !== role) {
-      await db.update(authMember).set({ role }).where(eq(authMember.id, membership.id))
-    }
+    await memberAs(organizationId, userId, role)
   }
 
   const pool = getPool()

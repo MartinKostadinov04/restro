@@ -4,7 +4,7 @@
 // that a session cookie exists. The tenant is never taken from the URL or the request body: it is
 // an organisation the signed-in person is a member of, read from the database, or for Restro's team
 // the one they entered (D211).
-import { LEFT_ROLE } from '@restro/core/service'
+import { type ActorFacts, LEFT_ROLE, organizationRoleIn } from '@restro/core/service'
 import { cookies, headers } from 'next/headers'
 import { redirect } from 'next/navigation'
 import { cache } from 'react'
@@ -17,6 +17,7 @@ import {
   isDeviceAccountEmail,
   signOutDeviceAccount,
 } from './staff/device-pairing'
+import { factsOfSignIn } from './staff/facts'
 import { accountOf, endSession, finishLeaving, isUnfinished, placeOf } from './staff/leaving'
 import { organizationById, teamSignInOf } from './staff/team'
 
@@ -26,8 +27,9 @@ export interface Organization {
   readonly name: string
   readonly slug: string
   /**
-   * The person's role in it: `owner`, `admin` or `member` (Better Auth may join several with
-   * commas). Restro's team holds everything, in every organisation (D211): `owner`.
+   * The person's role in it, `owner`, `admin` or `member`, from the role they hold for the whole
+   * organisation (D212). Restro's team holds everything, in every organisation (D211): `owner`.
+   * Read only for the organisation they work in; the others of the list say `member`.
    */
   readonly role: string
 }
@@ -53,6 +55,11 @@ export interface SignedIn {
   readonly organization: Organization | null
   /** A sign-in of Restro's team (D211): in an organisation because it entered it, not as a member. */
   readonly restroTeam: boolean
+  /**
+   * What was read of the person in `organization`, once for the whole request: every check of this
+   * request answers from it, and a write asks again in its own transaction. Never sent to a browser.
+   */
+  readonly facts?: ActorFacts
 }
 
 /**
@@ -94,12 +101,19 @@ export const getAccess = cache(async (): Promise<SignedIn | null> => {
     const entered = activeId === null ? null : await organizationById(activeId)
     const organization = entered === null ? null : { ...entered, role: 'owner' }
     const organizations = organization === null ? [] : [organization]
-    return { ...signedIn, organizations, organization, restroTeam: true }
+    if (organization === null) return { ...signedIn, organizations, organization, restroTeam: true }
+    const facts = await factsOfSignIn({
+      tenantId: organization.id,
+      userId: signedIn.user.id,
+      sessionId: signedIn.sessionId,
+    })
+    return { ...signedIn, organizations, organization, restroTeam: true, facts }
   }
   const { memberships } = account
   let organizations: Organization[] = memberships
-  let organization =
+  let organization: Organization | null =
     memberships.find((membership) => membership.id === activeId) ?? memberships[0] ?? null
+  let facts: ActorFacts | null = null
   if (!device) {
     const place = await placeOf(memberships, {
       userId: session.user.id,
@@ -116,15 +130,18 @@ export const getAccess = cache(async (): Promise<SignedIn | null> => {
     }
     // Their sessions are gone, this one with them.
     if (unfinished.length > 0 && place.current === null) return null
-    // Back after leaving, with the mark still on: they are a member as before.
-    organization =
-      place.current?.role === LEFT_ROLE ? { ...place.current, role: 'member' } : place.current
+    facts = place.facts
+    const current: Organization | null =
+      place.current === null || facts === null
+        ? null
+        : { ...place.current, role: organizationRoleIn(facts) }
+    organization = current
     organizations = memberships.flatMap((row) =>
-      row.id === organization?.id
-        ? [organization]
+      row.id === current?.id
+        ? [current]
         : row.role === LEFT_ROLE || place.ended.includes(row)
           ? []
-          : [row],
+          : [{ ...row, role: 'member' }],
     )
   }
   if (device) {
@@ -141,8 +158,24 @@ export const getAccess = cache(async (): Promise<SignedIn | null> => {
       await signOutDeviceAccount(session.user.id)
       return null
     }
+    // A paired tablet's account is no person: it has no role in the organisation, only the tablet's.
+    if (organization !== null) {
+      organization = { ...organization, role: 'member' }
+      organizations = [organization]
+      facts = await factsOfSignIn({
+        tenantId: organization.id,
+        userId: session.user.id,
+        sessionId: session.session.id,
+      })
+    }
   }
-  return { ...signedIn, organizations, organization, restroTeam: false }
+  return {
+    ...signedIn,
+    organizations,
+    organization,
+    restroTeam: false,
+    ...(facts === null ? {} : { facts }),
+  }
 })
 
 /** Where to send someone who is not signed in. */

@@ -9,7 +9,7 @@ import type { PermissionKey } from './list'
 type Reach =
   /** What the person's roles hold, up to `signIn`. */
   | 'roles'
-  /** The tablet's own list, whoever is near it. */
+  /** The tablet's own role, whoever is near it. */
   | 'tablet_list'
   /** The person's roles but Owner and Admin, and the tablet's list at a tap. */
   | 'roles_and_tablet_list'
@@ -53,13 +53,18 @@ export type PersonWayIn =
   /** `fresh`: confirmed in the last 15 minutes. */
   | { readonly way: 'session'; readonly fresh: boolean }
   /** A tablet belongs to one venue and answers only there. */
-  | { readonly way: 'tablet' | 'tablet_pin'; readonly venueId: string }
+  | {
+      readonly way: 'tablet' | 'tablet_pin'
+      readonly venueId: string
+      /** What the tablet's own role contains. A permission this release doesn't know is no right. */
+      readonly keys: readonly string[]
+    }
   | { readonly way: 'telegram' | 'set_for_later' }
 
 /**
  * What the shared tablet may do with nobody named, at its own venue. It is not the venue's Staff
- * role, so editing that role changes nothing here. The shipped "Shared tablet" role holds exactly
- * this (`shippedRole`); until a tablet's own role is what's read (D212), this list is.
+ * role, so editing that role changes nothing here. It is what the shipped "Shared tablet" role is
+ * made with (`shippedRole`); what a tablet may do is what its own role contains (D212).
  */
 export const TABLET_PERMISSIONS = [
   'tonight.see',

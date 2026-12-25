@@ -18,16 +18,16 @@ import {
   operators,
   pauses,
   pushSubscriptions,
+  roleAssignments,
+  roles,
   sentOrderNotes,
   sentOrders,
   serviceDays,
   sharedDevices,
   sittings,
-  staffAssignments,
   staffMembers,
   tableOrders,
   tenants,
-  venueRoles,
   venues,
   venueTables,
   waiterCalls,
@@ -68,8 +68,8 @@ const SERVICE_TABLES = [
   'pauses',
   'service_days',
   'staff_members',
-  'venue_roles',
-  'staff_assignments',
+  'roles',
+  'role_assignments',
   'shared_devices',
   'push_subscriptions',
 ] as const
@@ -218,13 +218,21 @@ describe.skipIf(!hasDatabase)('ordering tables (migration 0028)', () => {
         displayName: 'Maria',
         ...PROVENANCE,
       })
-      await tx
-        .insert(venueRoles)
-        .values({ id: f.roleId, ...base, name: 'Staff', defaultKind: 'staff', ...PROVENANCE })
-      await tx.insert(staffAssignments).values({
+      await tx.insert(roles).values({
+        id: f.roleId,
+        ...base,
+        name: 'Staff',
+        kind: 'staff',
+        permissions: ['tonight.see'],
+        catalogueSeen: 1,
+        ...PROVENANCE,
+      })
+      await tx.insert(roleAssignments).values({
+        id: testId('ra'),
         ...base,
         staffMemberId: f.staffMemberId,
         roleId: f.roleId,
+        roleHolder: 'any',
         ...PROVENANCE,
       })
       await tx.insert(sharedDevices).values({

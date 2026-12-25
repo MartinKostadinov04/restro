@@ -3,6 +3,7 @@
 // what the screen's refresh action answers with.
 import { newId } from '@restro/core'
 import { provisionTenant, provisionVenue, setModules, setOpenedModules } from '@restro/core/apply'
+import { roleRows } from '@restro/core/role-rows-testing'
 import type { Permission } from '@restro/core/service'
 import type { DbPool } from '@restro/db'
 import type pg from 'pg'
@@ -60,14 +61,26 @@ describe.skipIf(!hasDatabase)('the DJ’s view: who may change the switch (as re
         `${userId}@example.test`,
       ])
       await owner.query(
-        'insert into restro.auth_member (id, organization_id, user_id, role) values ($1, $2, $3, $4)',
-        [`mb-${userId}`, tenant, userId, role],
+        `insert into restro.auth_member (id, organization_id, user_id, role)
+         values ($1, $2, $3, 'member')`,
+        [`mb-${userId}`, tenant, userId],
       )
     }
+    const roles = roleRows(owner, tenant)
+    await roles.holdEverywhere(ownerId, 'owner')
     await owner.query(
-      `insert into restro.shared_devices (id, tenant_id, venue_id, name, session_id, source, actor, job_id)
-       values ($1, $2, $3, $4, $5, 'restro', 'system', 'test-seed')`,
-      [newId('dv'), tenant, venueId, 'Booth tablet', deviceSession],
+      `insert into restro.shared_devices
+         (id, tenant_id, venue_id, name, session_id, role_id, role_holder, source, actor, job_id)
+       select $1, $2, $3, $4, $5, r.id, r.holder, 'restro', 'system', 'test-seed'
+         from restro.roles r where r.id = $6`,
+      [
+        newId('dv'),
+        tenant,
+        venueId,
+        'Booth tablet',
+        deviceSession,
+        await roles.organizationRole('shared_tablet'),
+      ],
     )
   }, 60_000)
 

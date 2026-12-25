@@ -20,15 +20,15 @@ import path from 'node:path'
 import { createPublishStore, publishStoreConfig } from '@restro/assets'
 import { type ChangeSet, type ChangeSetOp, type NodeId, newId } from '@restro/core'
 import { apply, provisionMenu, provisionVenue, publishMenu } from '@restro/core/apply'
-import { authMember, authOrganization, nodes, venues, withTenant } from '@restro/db'
-import { and, eq, inArray } from 'drizzle-orm'
+import { authOrganization, nodes, venues, withTenant } from '@restro/db'
+import { eq, inArray } from 'drizzle-orm'
 import pg from 'pg'
 
 import { writeLiveOverlay, writePublishFiles } from '../../worker/src/publish/files'
 import { createAuth } from '../src/server/auth'
 import { getAuthDb, getPool } from '../src/server/db'
-import { authModelId } from '../src/server/ids'
 import { assertDevEnvironment, readAdminCredentials } from './lib/guard'
+import { memberAs } from './lib/seed-member'
 import { readerAtVenues } from './lib/seed-venue-role'
 
 const ORGANIZATION = { name: 'Sold Out Club', slug: 'sold-out-club' }
@@ -121,18 +121,7 @@ async function seed(): Promise<void> {
     [ownerId, 'owner'],
     [memberId, 'member'],
   ] as const) {
-    const [membership] = await db
-      .select({ id: authMember.id, role: authMember.role })
-      .from(authMember)
-      .where(and(eq(authMember.organizationId, organizationId), eq(authMember.userId, userId)))
-      .limit(1)
-    if (!membership) {
-      await db
-        .insert(authMember)
-        .values({ id: authModelId('member'), organizationId, userId, role })
-    } else if (membership.role !== role) {
-      await db.update(authMember).set({ role }).where(eq(authMember.id, membership.id))
-    }
+    await memberAs(organizationId, userId, role)
   }
 
   const pool = getPool()

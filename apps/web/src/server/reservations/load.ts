@@ -3,6 +3,7 @@
 // data, D135). The service read side refuses what the actor does not hold, so a night a role may
 // not work never gets its data.
 import {
+  type ActorFacts,
   type ArrivalChecksInput,
   type BookingChecksInput,
   type ReservationAccess,
@@ -50,6 +51,8 @@ export interface RvScope {
   readonly tenantId: string
   readonly venue: Pick<Venue, 'id' | 'timezone'>
   readonly actor: ServiceActor
+  /** What this request read of the sign-in, so the reads need not ask again. */
+  readonly facts?: ActorFacts | undefined
   readonly now?: Date
 }
 
@@ -62,6 +65,7 @@ const inputOf = (scope: RvScope) => ({
   tenantId: scope.tenantId,
   venueId: scope.venue.id,
   actor: scope.actor,
+  facts: scope.facts,
   ...(scope.now === undefined ? {} : { now: scope.now }),
 })
 
@@ -83,11 +87,13 @@ export async function reservationsOffered(input: {
   readonly venueId: string
   readonly userId: string
   readonly sessionId: string
+  readonly facts?: ActorFacts | undefined
 }): Promise<boolean> {
   const read = await readReservationAccess(getPool(), {
     tenantId: input.tenantId,
     venueId: input.venueId,
     actor: await signedInActor(input),
+    facts: input.facts,
   })
   return read.ok
 }
@@ -98,11 +104,13 @@ export async function reservationsOfferedAt(input: {
   readonly venueIds: readonly string[]
   readonly userId: string
   readonly sessionId: string
+  readonly facts?: ActorFacts | undefined
 }): Promise<ReadonlySet<string>> {
   return readReservationsOfferedAt(getPool(), {
     tenantId: input.tenantId,
     venueIds: input.venueIds,
     actor: await signedInActor(input),
+    facts: input.facts,
   })
 }
 

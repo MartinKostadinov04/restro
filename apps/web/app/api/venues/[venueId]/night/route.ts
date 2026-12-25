@@ -37,14 +37,17 @@ export async function GET(
     if (!venue || !readModules(venue.settings).ordering) {
       return new Response('Not found', { status: 404 })
     }
+    const signIn = {
+      tenantId: organization.id,
+      userId: access.user.id,
+      sessionId: access.sessionId,
+      facts: access.facts,
+    }
     const scope = {
       tenantId: organization.id,
       venue,
-      actor: await signedInActor({
-        tenantId: organization.id,
-        userId: access.user.id,
-        sessionId: access.sessionId,
-      }),
+      actor: await signedInActor(signIn),
+      facts: signIn.facts,
       sourceNone: (await getTranslations('tonight'))('source_none'),
     }
     const night = await loadNight(scope, day === undefined ? {} : { day })

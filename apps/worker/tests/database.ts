@@ -15,6 +15,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 
+import { type OwnerConnection, roleRows } from '@restro/core/role-rows-testing'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import { migrate } from 'drizzle-orm/node-postgres/migrator'
 import pg from 'pg'
@@ -35,6 +36,18 @@ export async function withOwnerClient<T>(
     await client.end()
   }
 }
+
+/** The rows of who may do what in this organisation, through a test's own owner connection. */
+export const roleRowsBy = (
+  query: (sql: string, values?: unknown[]) => Promise<Record<string, unknown>[]>,
+  tenantId: string,
+) =>
+  roleRows(
+    {
+      query: async (sql, values) => ({ rows: await query(sql, values) }),
+    } satisfies OwnerConnection,
+    tenantId,
+  )
 
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]'])
 const DB_SCRIPTS = fileURLToPath(new URL('../../../packages/db/scripts/', import.meta.url))

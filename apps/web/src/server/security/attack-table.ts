@@ -984,7 +984,7 @@ export const ATTACKS: readonly Attack[] = [
     action: 'linkAccountAction',
     call: (v, a) => {
       const x = v.venues[0]
-      return staff.linkAccountAction({ venueId: x.id, staffMemberId: x.staff, userId: a.ownerId })
+      return staff.linkAccountAction({ venueId: x.id, staffMemberId: x.staff, userId: a.memberId })
     },
   },
   {

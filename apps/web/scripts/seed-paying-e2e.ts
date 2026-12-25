@@ -20,14 +20,15 @@ import {
   provisionVenue,
   upsertBarsyVenues,
 } from '@restro/core/apply'
-import { authMember, authOrganization, venues, withTenant } from '@restro/db'
-import { and, eq } from 'drizzle-orm'
+import { authOrganization, venues, withTenant } from '@restro/db'
+import { eq } from 'drizzle-orm'
 import pg from 'pg'
 
 import { createAuth } from '../src/server/auth'
 import { getAuthDb, getPool } from '../src/server/db'
-import { authModelId } from '../src/server/ids'
 import { assertDevEnvironment, readAdminCredentials } from './lib/guard'
+import { memberAs } from './lib/seed-member'
+import { holdRoleAtVenue } from './lib/seed-venue-role'
 
 const ORGANIZATION = { name: 'Paying Club', slug: 'paying-club' }
 const VENUE = { name: 'Paying Club Sofia', slug: 'paying-club' }
@@ -36,7 +37,6 @@ const EMAILS = {
   viewer: 'paying-viewer@demo-club.test',
   venueOwner: 'paying-venue-owner@demo-club.test',
 } as const
-const SEED = ['restro', 'system', 'e2e-seed'] as const
 const HOST = 'paying-club.seed.test'
 
 async function ensureUser(
@@ -98,18 +98,7 @@ async function seed(): Promise<void> {
       [viewerId, 'member'],
       [venueOwnerId, 'member'],
     ] as const) {
-      const [membership] = await db
-        .select({ id: authMember.id })
-        .from(authMember)
-        .where(and(eq(authMember.organizationId, tenantId), eq(authMember.userId, userId)))
-        .limit(1)
-      if (!membership) {
-        await db
-          .insert(authMember)
-          .values({ id: authModelId('member'), organizationId: tenantId, userId, role })
-      } else {
-        await db.update(authMember).set({ role }).where(eq(authMember.id, membership.id))
-      }
+      await memberAs(tenantId, userId, role)
     }
 
     const pool = getPool()
@@ -187,28 +176,14 @@ async function seed(): Promise<void> {
       },
     ]
     for (const person of staffRoles) {
-      const staff = await owner.query<{ id: string }>(
-        'select id from restro.staff_members where tenant_id = $1 and user_id = $2',
-        [tenantId, person.userId],
-      )
-      if (staff.rows.length > 0) continue
-      const staffId = newId('sm')
-      const roleId = newId('rl')
-      await owner.query(
-        `insert into restro.staff_members (id, tenant_id, display_name, user_id, source, actor, job_id)
-         values ($1, $2, $3, $4, $5, $6, $7)`,
-        [staffId, tenantId, person.name, person.userId, ...SEED],
-      )
-      await owner.query(
-        `insert into restro.venue_roles (id, tenant_id, venue_id, name, permissions, source, actor, job_id)
-         values ($1, $2, $3, $4, $5::jsonb, $6, $7, $8)`,
-        [roleId, tenantId, venueId, person.role, JSON.stringify(person.permissions), ...SEED],
-      )
-      await owner.query(
-        `insert into restro.staff_assignments (tenant_id, staff_member_id, venue_id, role_id, source, actor, job_id)
-         values ($1, $2, $3, $4, $5, $6, $7)`,
-        [tenantId, staffId, venueId, roleId, ...SEED],
-      )
+      await holdRoleAtVenue(owner, {
+        tenantId,
+        venueId,
+        userId: person.userId,
+        displayName: person.name,
+        roleName: person.role,
+        permissions: person.permissions,
+      })
     }
     console.log(JSON.stringify({ level: 'info', event: 'seed_paying_e2e_done', tenantId, venueId }))
   } finally {

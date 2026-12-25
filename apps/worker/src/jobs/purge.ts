@@ -383,9 +383,11 @@ const VENUE_SERVICE_TABLES = [
   'service_days',
   'staff_assignments',
   'venue_roles',
-  // Only what was held in this one venue (D212): the organisation's roles stay, and so does
-  // whatever somebody holds in every venue.
+  // Only what was held in this one venue (D212), and the roles its own page edits: the
+  // organisation's roles (they name no venue) stay, and so does whatever somebody holds in every
+  // venue.
   'role_assignments',
+  'roles',
   // `shared_devices` is not here: `eraseVenueDevices` erases the venue's devices after this list,
   // through the routine that takes their own accounts with them (#863).
   // A bar tablet's pairing codes (D153, #311): they name the venue alone.

@@ -86,6 +86,7 @@ import {
   allowSlowSetup,
   createTestDatabase,
   hasDatabase,
+  roleRowsBy,
   type TestDatabase,
   testSlug,
   withOwnerClient,
@@ -357,8 +358,9 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
     ])
     await query(
       'insert into restro.auth_member (id, organization_id, user_id, role) values ($1, $2, $3, $4)',
-      [`mb-${ownerId}`, tenantId, ownerId, 'owner'],
+      [`mb-${ownerId}`, tenantId, ownerId, 'member'],
     )
+    await roleRowsBy(query, tenantId).holdEverywhere(ownerId, 'owner')
     log = await createLogger({
       level: 'debug',
       pretty: false,

@@ -19,6 +19,7 @@ import { storedServiceCapabilities } from '../service-capabilities-config'
 import { serviceDate } from '../service-day'
 import { DEFAULT_GUEST_FEATURES } from '../theme/presentation'
 import { openHoursAround } from './open-hours'
+import { roleRows } from './role-rows'
 
 /** The provenance of seeded rows. */
 const SEED = ['restro', 'system', 'test-seed'] as const
@@ -31,9 +32,16 @@ export interface ServiceWorld {
   readonly venueId: string
   /** Four tables of the venue, in creation order. */
   readonly tables: readonly string[]
-  /** An account (auth_user), a member of the organisation when `role` is given. */
+  /**
+   * An account (auth_user), a member of the organisation when `role` is given: `owner` and `admin`
+   * hold that role for the whole organisation, `left` is the mark of somebody who left, and any
+   * other word is a plain member.
+   */
   addUser(role?: string): Promise<string>
-  /** A person with a role at the venue holding `permissions`; linked to an account if given. */
+  /**
+   * A person with a role at the venue holding what these permissions give, as the staff settings
+   * would save them; linked to an account if given (the account's person, when it has one).
+   */
   addStaff(permissions: readonly string[], userId?: string): Promise<string>
   /** A shared device of the venue signed in with `sessionId`. */
   addSharedDevice(sessionId: string): Promise<string>
@@ -109,6 +117,8 @@ export async function openServiceWorld(name: string): Promise<ServiceWorld> {
   const today = (): string => serviceDate(new Date(), venue.timezone, dayEndsAt)
   let instanceId: string | null = null
 
+  const rows = roleRows(owner, tenantId)
+
   return {
     app,
     owner,
@@ -127,45 +137,32 @@ export async function openServiceWorld(name: string): Promise<ServiceWorld> {
       if (role !== undefined) {
         await owner.query(
           'insert into restro.auth_member (id, organization_id, user_id, role) values ($1, $2, $3, $4)',
-          [`mb-${userId}`, tenantId, userId, role],
+          [`mb-${userId}`, tenantId, userId, role === 'left' ? 'left' : 'member'],
         )
+        if (role === 'owner' || role === 'admin') {
+          await rows.holdEverywhere(userId, role)
+        }
       }
       return userId
     },
 
     async addStaff(permissions, userId) {
-      const staffMemberId = newId('sm')
-      const roleId = newId('rl')
-      await owner.query(
-        `insert into restro.staff_members (id, tenant_id, display_name, user_id, source, actor, job_id)
-         values ($1, $2, 'Waiter', $3, $4, $5, $6)`,
-        [staffMemberId, tenantId, userId ?? null, ...SEED],
-      )
-      await owner.query(
-        `insert into restro.venue_roles (id, tenant_id, venue_id, name, permissions, source, actor, job_id)
-         values ($1, $2, $3, $4, $5::jsonb, $6, $7, $8)`,
-        [
-          roleId,
-          tenantId,
-          venue.id,
-          `Role ${roleId.slice(3, 9)}`,
-          JSON.stringify(permissions),
-          ...SEED,
-        ],
-      )
-      await owner.query(
-        `insert into restro.staff_assignments (tenant_id, staff_member_id, venue_id, role_id, source, actor, job_id)
-         values ($1, $2, $3, $4, $5, $6, $7)`,
-        [tenantId, staffMemberId, venue.id, roleId, ...SEED],
-      )
+      const staffMemberId = await rows.personOf(userId ?? null, 'Waiter')
+      const id = newId('rl')
+      const name = `Role ${id.slice(3, 9)}`
+      await rows.venueRole({ id, venueId: venue.id, name, permissions })
+      await rows.holdAtVenue(staffMemberId, venue.id, id)
       return staffMemberId
     },
 
     async addSharedDevice(sessionId) {
       const id = newId('dv')
+      await rows.organizationRole('shared_tablet')
       await owner.query(
-        `insert into restro.shared_devices (id, tenant_id, venue_id, name, session_id, source, actor, job_id)
-         values ($1, $2, $3, 'Bar tablet', $4, $5, $6, $7)`,
+        `insert into restro.shared_devices
+           (id, tenant_id, venue_id, name, session_id, role_id, role_holder, source, actor, job_id)
+         select $1, $2, $3, 'Bar tablet', $4, r.id, r.holder, $5, $6, $7 from restro.roles r
+          where r.tenant_id = $2 and r.kind = 'shared_tablet' and r.archived_at is null`,
         [id, tenantId, venue.id, sessionId, ...SEED],
       )
       return id

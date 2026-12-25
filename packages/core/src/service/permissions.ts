@@ -1,14 +1,16 @@
-// The venue permissions of the service side (D122 §7; design `2026-10-21-service-data-design.md`
-// §5; spec #64 Implementation Decisions 12). A fixed list in code: a venue role holds some of
-// them; organisation owners and admins hold all of them implicitly, and so does Restro's team
-// (D211). The default roles (Staff, Manager, Owner) carry the design's §5 table, which is what
-// a venue starts from: a preselection it may tick and untick in place, not a fixed set (Martin
-// 11-09, ticket #366; this supersedes the 10-21 clause that a venue copies a default role rather
-// than editing it). `roleGrants` below is the one place that decides what any role holds.
+// The first list of venue permissions (D122 §7; design `2026-10-21-service-data-design.md` §5;
+// spec #64 Implementation Decisions 12). Every check that has not moved to the finer list
+// (`src/access`, D212) still asks for one of these. No row holds them any more: a role holds the
+// new permissions, and `access/convert.ts` is the one place that works out from those what the
+// old question gets for an answer.
 //
 // Pure data: no I/O.
 
 import { z } from 'zod'
+
+import { STAFF_PERMISSIONS } from '../access/today'
+
+export { holdsSongRightsOnly, holdsStaffRightsOnly } from '../access/today'
 
 /** Every permission a command may need or a role may hold. */
 export const PERMISSIONS = [
@@ -160,24 +162,6 @@ const RESERVATION_PERMISSIONS: readonly Permission[] = [
 export const SONG_PERMISSIONS: readonly Permission[] = ['songs.queue', 'settings.songs']
 
 /**
- * What staff hold: tables, pauses, alerts, sold out, the night's first sections (design §5) and
- * tonight's reservations — the arrivals, walk-ins and waiting list of whoever is on the floor.
- *
- * `sold_out` is staff’s because of D147: whoever reviews orders may mark an item sold out, and
- * at 01:00 that is the bartender holding the empty bottle, not a manager. It reaches a venue
- * that has never edited its Staff role; on an edited one the owner finds it unticked (#366).
- */
-const STAFF_PERMISSIONS: readonly Permission[] = [
-  'tables.open_close',
-  'tables.resume',
-  'ordering.pause',
-  'alerts.answer',
-  'sold_out',
-  'night.view',
-  'reservations.tonight',
-]
-
-/**
  * What a manager holds: everything staff hold, plus lifting a pause, the Log, the whole
  * night, money follow-ups and all eight reservation permissions — the booking book, the pay rule,
  * blocks, past nights, ending the night, and the two reservation settings. Those last two are the
@@ -199,63 +183,16 @@ const MANAGER_PERMISSIONS: readonly Permission[] = grantedPermissions([
 ])
 
 /**
- * What each default role holds as Restro ships it (design §5's table; D122 §7; #324 for the
- * reservation keys); the owner holds every permission.
- *
- * **A permission added here does not reach every venue at once any more** (Martin 11-09, #366;
- * decision log 4.5's promise no longer holds as written). It reaches a default role the venue has
- * never edited, because such a role reads this table. On a default role the venue has edited it
- * arrives unticked — the row is the authority there, and nothing is granted behind the venue's
- * back — and the owner finds it in its group, marked as newly added, to tick if they want it. The
- * owner role is the one exception: it holds every permission, edits or none, so a new key reaches
- * it everywhere (`roleGrants`). `role-grants.test.ts` pins all of this.
+ * What each default role holds as Restro ships it, in these permissions (design §5's table; D122 §7;
+ * #324 for the reservation keys); the owner holds every one. A role's row is made with the new
+ * list's own version of it (`shippedRole`, which a test holds to this table). A venue may tick and
+ * untick its Staff and Manager roles in place (Martin 11-09, #366), and what it chose stands: a
+ * permission Restro adds later arrives unticked there and the editor marks it as new.
  */
 export const DEFAULT_ROLE_PERMISSIONS: Readonly<Record<DefaultRoleKind, readonly Permission[]>> = {
   staff: STAFF_PERMISSIONS,
   manager: MANAGER_PERMISSIONS,
   owner: PERMISSIONS,
-}
-
-/**
- * True when what a person holds at a venue is the Staff default role's rights or fewer, and not
- * none: the account a bar tablet signs in with (RR-O35, Martin 11-06: "a staff-only account"). An
- * owner or admin of the organisation holds every permission and a manager more than staff (the
- * money alerts and the tips, RR-92), so none of them is one; nor is an account with no role here.
- *
- * The ceiling is what Restro ships as staff, not what the venue's Staff role holds today (#366):
- * a venue that edits Staff to hold less still sets up its tablet, and one that edits it to hold
- * more cannot widen this door by doing so. Only tightens (D67).
- */
-export function holdsStaffRightsOnly(held: Iterable<string>): boolean {
-  const staff = new Set<string>(STAFF_PERMISSIONS)
-  let any = false
-  for (const permission of held) {
-    if (!staff.has(permission)) return false
-    any = true
-  }
-  return any
-}
-
-/**
- * What a DJ's own sign-in may hold (D171, #526): the song queue, and the ordering pause the door
- * to new requests reuses. A venue gives these to the role its DJ signs in with.
- */
-const DJ_PERMISSIONS: readonly Permission[] = ['songs.queue', 'ordering.pause']
-
-/**
- * True when what a person holds at a venue is the song queue and nothing beyond the DJ's own
- * rights (`DJ_PERMISSIONS`): "a DJ account sees the queue and never a bill" (#526). Such a sign-in
- * opens the DJ's screen and no other. A role with any other right, a manager's among them, is not
- * one, so the ceiling only ever tightens (D67).
- */
-export function holdsSongRightsOnly(held: Iterable<string>): boolean {
-  const allowed = new Set<string>(DJ_PERMISSIONS)
-  let queue = false
-  for (const permission of held) {
-    if (!allowed.has(permission)) return false
-    if (permission === 'songs.queue') queue = true
-  }
-  return queue
 }
 
 /**
@@ -266,66 +203,4 @@ export function grantedPermissions(stored: unknown): Permission[] {
   if (!Array.isArray(stored)) return []
   const held = new Set(stored.filter(isPermission))
   return PERMISSIONS.filter((permission) => held.has(permission))
-}
-
-/**
- * The default roles a venue may tick and untick in place (Martin 11-09, #366). The owner role is
- * not one of them: an owner who could take `settings.roles` off their own role would lock the
- * venue out of the role editor, with no way back in from inside the app.
- */
-export const EDITABLE_DEFAULT_ROLE_KINDS: readonly DefaultRoleKind[] = ['staff', 'manager']
-
-/** True for a default role a venue may edit (every kind but the owner's). */
-export function isEditableDefaultKind(value: unknown): value is DefaultRoleKind {
-  return isDefaultRoleKind(value) && EDITABLE_DEFAULT_ROLE_KINDS.includes(value)
-}
-
-/**
- * A role row as every reader of it sees it: its kind, its stored ticks, and the keys the code knew
- * when the venue last edited it (null while the venue has never edited it).
- */
-export interface RoleRow {
-  readonly defaultKind: string | null
-  readonly permissions: unknown
-  readonly knownPermissions: unknown
-}
-
-/** True once the venue has edited this role, so its own row decides what it holds. */
-export function roleIsEdited(role: RoleRow): boolean {
-  return Array.isArray(role.knownPermissions)
-}
-
-/**
- * **What a role holds — the one authority** (Martin 11-09, #366). Everything that asks what a role
- * may do reads this: `grants.ts` (what a person may actually do), `staff-read.ts` (what the role
- * editor shows) and the worker's alert delivery (who an alert reaches). A role that granted
- * somewhere what the editor does not show would be a security bug, not a display bug, so there is
- * one function and `role-grants.test.ts` holds the three to it.
- *
- * - The **owner** role holds every permission, whatever its row says: it is fixed (#366), and a
- *   row edited by hand in the database cannot lock a venue out of its own role editor.
- * - A **default role the venue has never edited** (`known_permissions` null) holds what
- *   `DEFAULT_ROLE_PERMISSIONS` says, so a permission Restro adds reaches it.
- * - **Anything else** — a default role the venue has edited, or a role the venue made itself —
- *   holds its own stored ticks, and only those. A key the code no longer knows grants nothing.
- */
-export function roleGrants(role: RoleRow): Permission[] {
-  if (role.defaultKind === 'owner') return [...PERMISSIONS]
-  if (isDefaultRoleKind(role.defaultKind) && !roleIsEdited(role)) {
-    return grantedPermissions(DEFAULT_ROLE_PERMISSIONS[role.defaultKind])
-  }
-  return grantedPermissions(role.permissions)
-}
-
-/**
- * The permissions Restro added after the venue last edited this role: on the list now, unticked,
- * and not even offered when the venue made its choice. The role editor marks them, so a new
- * ability is found rather than missed (#366). None on a role the venue has never edited — such a
- * role follows the code table, so nothing is new to it — and none on the owner's, which holds
- * every permission anyway.
- */
-export function newPermissionsOf(role: RoleRow): Permission[] {
-  if (role.defaultKind === 'owner' || !roleIsEdited(role)) return []
-  const known = new Set(grantedPermissions(role.knownPermissions))
-  return PERMISSIONS.filter((permission) => !known.has(permission))
 }

@@ -26,6 +26,7 @@ export async function loadNightPayments(
     tenantId: scope.tenantId,
     venueId: scope.venue.id,
     actor: scope.actor,
+    facts: scope.facts,
     ...(scope.now === undefined ? {} : { now: scope.now }),
     ...query,
   })
@@ -54,6 +55,7 @@ export async function loadPaymentDetail(
     tenantId: scope.tenantId,
     venueId: scope.venue.id,
     actor: scope.actor,
+    facts: scope.facts,
     paymentId,
   })
   if (!read.ok) return read

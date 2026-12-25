@@ -13,6 +13,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/u
 import { webPushPublicKey } from '@/server/env'
 import { drawnMark, type MarkViewer } from '@/server/screen-mark'
 import { signedInActor } from '@/server/staff/acting'
+import { factsOfSignIn } from '@/server/staff/facts'
 import { rememberedAtSharedDevice } from '@/server/staff/service'
 import { loadTonightView } from '@/server/tonight/load'
 import {
@@ -58,11 +59,14 @@ export async function TonightTab({
   // On a shared device, whether the person who typed a PIN a moment ago is still on it: the
   // screens then ask for no PIN before a write, because that PIN started their own short session
   // (D141 12.11, #324). The device's account still reads the screens.
-  const remembered = await rememberedAtSharedDevice({ tenantId, venueId: venue.id, sessionId })
+  const signIn = { tenantId, userId, sessionId }
+  const facts = await factsOfSignIn(signIn)
+  const remembered = await rememberedAtSharedDevice({ ...signIn, facts, venueId: venue.id })
   const scope: NightScope = {
     tenantId,
     venue,
-    actor: await signedInActor({ tenantId, userId, sessionId }),
+    actor: await signedInActor(signIn),
+    facts,
     remembered,
     // A venue with no POS still reads right where a sentence names its system.
     sourceNone: t('source_none'),
@@ -94,7 +98,7 @@ export async function TonightTab({
 
   let content: React.ReactNode
   if (open === 'actions') {
-    const result = await loadTonightView({ tenantId, venue, userId, sessionId, remembered })
+    const result = await loadTonightView({ ...signIn, facts, venue, remembered })
     content = result.ok ? (
       <TonightPanel
         view={result.view}

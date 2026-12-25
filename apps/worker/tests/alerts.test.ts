@@ -32,6 +32,7 @@ import {
   allowSlowSetup,
   createTestDatabase,
   hasDatabase,
+  roleRowsBy,
   type TestDatabase,
   testSlug,
   withOwnerClient,
@@ -161,16 +162,19 @@ describe.skipIf(!hasDatabase)('alerts reach people', () => {
   })
   async function addUser(role?: string): Promise<string> {
     const id = `alerts-${newId('us').slice(3)}`
+    const name = role === 'owner' ? 'Olga Owner' : 'A person'
     await query('insert into restro.auth_user (id, name, email) values ($1, $2, $3)', [
       id,
-      role === 'owner' ? 'Olga Owner' : 'A person',
+      name,
       `${id}@example.test`,
     ])
     if (role !== undefined) {
       await query(
         'insert into restro.auth_member (id, organization_id, user_id, role) values ($1, $2, $3, $4)',
-        [`mb-${id}`, tenantId, id, role],
+        [`mb-${id}`, tenantId, id, 'member'],
       )
+      if (role === 'owner' || role === 'admin')
+        await roleRowsBy(query, tenantId).holdEverywhere(id, role, name)
     }
     return id
   }
@@ -180,31 +184,14 @@ describe.skipIf(!hasDatabase)('alerts reach people', () => {
     userId: string,
     telegramUserId: string | null,
   ): Promise<void> {
-    const staffMemberId = newId('sm')
-    const roleId = newId('rl')
-    const seed = ['restro', 'system', 'test-seed']
-    await query(
-      `insert into restro.staff_members (id, tenant_id, display_name, user_id, telegram_user_id, source, actor, job_id)
-       values ($1, $2, $3, $4, $5, $6, $7, $8)`,
-      [staffMemberId, tenantId, name, userId, telegramUserId, ...seed],
-    )
-    await query(
-      `insert into restro.venue_roles (id, tenant_id, venue_id, name, permissions, source, actor, job_id)
-       values ($1, $2, $3, $4, $5::jsonb, $6, $7, $8)`,
-      [
-        roleId,
-        tenantId,
-        venueId,
-        `Role ${roleId.slice(3, 9)}`,
-        JSON.stringify(permissions),
-        ...seed,
-      ],
-    )
-    await query(
-      `insert into restro.staff_assignments (tenant_id, staff_member_id, venue_id, role_id, source, actor, job_id)
-       values ($1, $2, $3, $4, $5, $6, $7)`,
-      [tenantId, staffMemberId, venueId, roleId, ...seed],
-    )
+    const roles = roleRowsBy(query, tenantId)
+    const staffMemberId = await roles.personOf(userId, name)
+    await query('update restro.staff_members set telegram_user_id = $2 where id = $1', [
+      staffMemberId,
+      telegramUserId,
+    ])
+    const roleId = await roles.venueRole({ venueId, name: `Role of ${name}`, permissions })
+    await roles.holdAtVenue(staffMemberId, venueId, roleId)
   }
   async function seedAlert(
     kind: string,

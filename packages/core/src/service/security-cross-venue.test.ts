@@ -13,6 +13,7 @@ import { hasDatabase, testSlug } from '../apply/test-database'
 import { newId } from '../ids'
 import { hashTableCode } from '../qr'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
+import { newPermissionsOfRole } from './access'
 import { applyService } from './apply-service'
 import { guestAct, guestPayment, hashPaymentHandle } from './guest'
 import { GUEST_LIMITS, type GuestLimit, GuestLimiter, type GuestLimitName } from './guest-limits'
@@ -173,8 +174,8 @@ const PICTURED = [
   'waiter_calls',
   'pauses',
   'sittings',
-  'venue_roles',
-  'staff_assignments',
+  'roles',
+  'role_assignments',
   'shared_devices',
 ] as const
 
@@ -270,9 +271,9 @@ describe.skipIf(!hasDatabase)('a command naming another venue of the organisatio
     )
     const role = newId('rl')
     await owner.query(
-      `insert into restro.venue_roles (id, tenant_id, venue_id, name, permissions, source, actor, job_id)
-       values ($1, $2, $3, 'Barman', '["alerts.answer"]'::jsonb, $4, $5, $6)`,
-      [role, tenantId, venue, ...SEED],
+      `insert into restro.roles (id, tenant_id, venue_id, name, permissions, catalogue_seen, source, actor, job_id)
+       values ($1, $2, $3, 'Barman', $4, 1, $5, $6, $7)`,
+      [role, tenantId, venue, newPermissionsOfRole(['alerts.answer']), ...SEED],
     )
     const staff = newId('sm')
     await owner.query(
@@ -281,9 +282,9 @@ describe.skipIf(!hasDatabase)('a command naming another venue of the organisatio
       [staff, tenantId, ...SEED],
     )
     await owner.query(
-      `insert into restro.staff_assignments (tenant_id, staff_member_id, venue_id, role_id, source, actor, job_id)
-       values ($1, $2, $3, $4, $5, $6, $7)`,
-      [tenantId, staff, venue, role, ...SEED],
+      `insert into restro.role_assignments (id, tenant_id, staff_member_id, venue_id, role_id, role_holder, source, actor, job_id)
+       values ($1, $2, $3, $4, $5, 'any', $6, $7, $8)`,
+      [newId('ra'), tenantId, staff, venue, role, ...SEED],
     )
     const device = newId('dv')
     await owner.query(
