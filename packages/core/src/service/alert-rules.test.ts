@@ -174,6 +174,9 @@ describe('ruleOf (D120: who is told, how often)', () => {
         PAYMENT_ACCESS_REFUSED_TEAM_KIND,
         PAYMENT_KEY_REFUSED_KIND,
         PAYMENT_PERMISSION_MISSING_KIND,
+        // #1290: a call refused three times running and a refused refund key are seen by day too.
+        'payment_call_refused',
+        'payment_refund_key_refused',
         // #1328: a prepayment is paid, and gets stuck, by day too.
         PAYMENT_STUCK_KIND,
         // #1332: the check before opening, a daytime prepayment and a daytime song request raise these.

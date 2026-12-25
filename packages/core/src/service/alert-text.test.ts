@@ -1125,8 +1125,12 @@ describe('the team’s alert about venues on one POS that paused together (#920)
 })
 
 describe("the provider refuses Restro's access (#1290)", () => {
-  const said = (locale: 'en' | 'bg', kind: string, details: Record<string, unknown>) =>
-    alertMessage({ kind, details }, { ...context(locale), provider: 'Payco' }, 'new')
+  const said = (
+    locale: 'en' | 'bg',
+    kind: string,
+    details: Record<string, unknown>,
+    step: 'new' | 'resolved' = 'new',
+  ) => alertMessage({ kind, details }, { ...context(locale), provider: 'Payco' }, step)
   const facts = {
     controlAnswer: '200',
     controlRequestId: 'req_1',
@@ -1167,6 +1171,62 @@ describe("the provider refuses Restro's access (#1290)", () => {
       said('en', 'payment_key_refused', { venueCount: 3, venues: ['A', 'B'], requestId: null })
         .body,
     ).toBe('Card payments are paused at 3 venues: A, B, ….')
+  })
+
+  it('says once that Restro’s key is accepted again, whatever became of the venue that carried it', () => {
+    expect(said('en', 'payment_key_refused', {}, 'resolved')).toEqual({
+      title: 'Restro’s key is accepted by Payco again',
+      body: 'Card payments come back by themselves, venue by venue. A venue with a problem in its own Payco account stays paused.',
+    })
+    expect(said('bg', 'payment_key_refused', {}, 'resolved')).toEqual({
+      title: 'Ключът на Restro отново се приема от Payco',
+      body: 'Плащането с карта се пуска само, заведение по заведение. Заведение с проблем в сметката си в Payco остава спряно.',
+    })
+  })
+
+  it('names the call refused three times running, with its code and request id where there are any', () => {
+    const call = 'GET /v1/payment_intents/:id'
+    const all = { call, code: 'account_invalid', requestId: 'req_4' }
+    expect(said('en', 'payment_call_refused', all)).toEqual({
+      title: 'Club Nova: the same call was refused by Payco three times in a row',
+      body: 'Refused call: GET /v1/payment_intents/:id. Code account_invalid. Request req_4. No venue was paused.',
+    })
+    expect(said('bg', 'payment_call_refused', all)).toEqual({
+      title: 'Club Nova: една и съща заявка е отказана от Payco три пъти поред',
+      body: 'Отказана заявка: GET /v1/payment_intents/:id. Код account_invalid. Номер req_4. Нито едно заведение не е спряно.',
+    })
+    const bare = { call, code: null, requestId: null }
+    expect(said('en', 'payment_call_refused', bare).body).toBe(
+      'Refused call: GET /v1/payment_intents/:id. No venue was paused.',
+    )
+    expect(said('bg', 'payment_call_refused', bare).body).toBe(
+      'Отказана заявка: GET /v1/payment_intents/:id. Нито едно заведение не е спряно.',
+    )
+  })
+
+  it('says that the refund key is refused, that cards still work, and once that it is accepted', () => {
+    expect(said('en', 'payment_refund_key_refused', { requestId: 'req_5' })).toEqual({
+      title: 'Restro’s refund key is refused by Payco',
+      body: 'Refunds from Restro wait until the key is accepted again. Card payments use another key, so this doesn’t stop them. Seen at Club Nova. Request req_5.',
+    })
+    expect(said('bg', 'payment_refund_key_refused', { requestId: 'req_5' })).toEqual({
+      title: 'Ключът на Restro за връщания е отказан от Payco',
+      body: 'Връщанията от Restro чакат, докато ключът бъде приет отново. Плащането с карта ползва друг ключ и не спира заради това. Забелязано в Club Nova. Номер req_5.',
+    })
+    expect(said('en', 'payment_refund_key_refused', { requestId: null }).body).toMatch(
+      /Seen at Club Nova\.$/,
+    )
+    expect(said('bg', 'payment_refund_key_refused', { requestId: null }).body).toMatch(
+      /Забелязано в Club Nova\.$/,
+    )
+    expect(said('en', 'payment_refund_key_refused', {}, 'resolved')).toEqual({
+      title: 'Restro’s refund key is accepted by Payco again',
+      body: 'Refunds that waited for it are tried again by themselves.',
+    })
+    expect(said('bg', 'payment_refund_key_refused', {}, 'resolved')).toEqual({
+      title: 'Ключът на Restro за връщания отново се приема от Payco',
+      body: 'Връщанията, които го чакаха, се опитват отново сами.',
+    })
   })
 
   it('names the call a missing permission refused', () => {
@@ -1308,6 +1368,7 @@ describe('the resolved notice of an alert that closed by itself (#1060)', () => 
       'payment_account_lost',
       'payment_key_refused',
       'payment_recovery_failing',
+      'payment_refund_key_refused',
       'payment_refund_route_off',
       'payment_release_refused',
     ])
@@ -1319,7 +1380,9 @@ describe('the resolved notice of an alert that closed by itself (#1060)', () => 
       const resolved = alertMessage({ kind, details: {} }, context(locale), 'resolved')
       expect(resolved.title).not.toBe(opened.title)
       expect(resolved.title).not.toContain(kind)
-      expect(resolved.body).toBe('')
+      // The two keys' closing lines say what follows by itself (#1290); the others say it all above.
+      const isKey = kind === 'payment_key_refused' || kind === 'payment_refund_key_refused'
+      expect(resolved.body === '').toBe(!isKey)
     }
   })
 })

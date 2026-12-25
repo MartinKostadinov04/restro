@@ -17,6 +17,9 @@ const PAYMENT = providerRef('pi_3Test')
 /** What Stripe's message of a refusal looks like: it names the key's ending. */
 const MESSAGE = "The provided key 'sk_test_fa**********************ke99' does not have access"
 
+const KEY = 'sk_test_fake0'
+const REFUND_KEY = 'rk_test_fake1'
+
 type Answer = { status: number; body: unknown } | 'no answer'
 type Asked = { method: string; path: string; account: string | null }
 
@@ -26,8 +29,13 @@ const refusal = (status: number, code?: string): Answer => ({
   body: { error: { type: 'invalid_request_error', message: MESSAGE, ...(code ? { code } : {}) } },
 })
 
-function stripeAnswering(answer: Answer | ((path: string) => Answer)) {
+function stripeAnswering(
+  answer: Answer | ((path: string) => Answer),
+  options: { refundKey?: string } = {},
+) {
   const asked: Asked[] = []
+  /** Which of the two keys each request was made with, in order. */
+  const keys: ('platform' | 'refund' | 'other')[] = []
   const fetch: typeof globalThis.fetch = async (input, init) => {
     const url = new URL(typeof input === 'string' ? input : (input as Request).url)
     asked.push({
@@ -35,6 +43,14 @@ function stripeAnswering(answer: Answer | ((path: string) => Answer)) {
       path: url.pathname,
       account: new Headers(init?.headers).get('stripe-account'),
     })
+    const bearer = new Headers(init?.headers).get('authorization')
+    keys.push(
+      bearer === `Bearer ${KEY}`
+        ? 'platform'
+        : bearer === `Bearer ${REFUND_KEY}`
+          ? 'refund'
+          : 'other',
+    )
     const now = typeof answer === 'function' ? answer(url.pathname) : answer
     if (now === 'no answer') throw new TypeError('fetch failed')
     return Response.json(now.body, {
@@ -42,7 +58,7 @@ function stripeAnswering(answer: Answer | ((path: string) => Answer)) {
       headers: { 'request-id': 'req_test1' },
     })
   }
-  return { asked, stripe: createStripeProvider({ env: 'test', key: 'sk_test_fake0', fetch }) }
+  return { asked, keys, stripe: createStripeProvider({ env: 'test', key: KEY, fetch, ...options }) }
 }
 
 const facts = { call: 'GET /v1/account', requestId: 'req_test1' }
@@ -204,4 +220,92 @@ describe('a payment read refused for access', () => {
     },
     60_000,
   )
+})
+
+describe('the control read with the refund key', () => {
+  type WithRefundRead = { readRefundAccess?: () => Promise<unknown> }
+
+  it("reads Restro's own account with the refund key, naming no venue", async () => {
+    const { asked, keys, stripe } = stripeAnswering(
+      good({ id: 'acct_1Restro', object: 'account' }),
+      {
+        refundKey: REFUND_KEY,
+      },
+    )
+    expect(await (stripe as WithRefundRead).readRefundAccess?.()).toEqual({
+      answer: 'good',
+      platformRef: providerRef('acct_1Restro'),
+      status: 200,
+      ...facts,
+    })
+    expect(asked).toEqual([{ method: 'GET', path: '/v1/account', account: null }])
+    expect(keys).toEqual(['refund'])
+  }, 60_000)
+
+  it('is refused for a refund key Stripe does not take (401)', async () => {
+    const { stripe } = stripeAnswering(refusal(401, 'api_key_expired'), { refundKey: REFUND_KEY })
+    expect(await (stripe as WithRefundRead).readRefundAccess?.()).toEqual({
+      answer: 'refused',
+      why: 'access',
+      status: 401,
+      code: 'api_key_expired',
+      ...facts,
+    })
+  }, 60_000)
+
+  it('with no refund key asks nothing and concludes nothing', async () => {
+    const { asked, stripe } = stripeAnswering(refusal(401, 'api_key_expired'))
+    expect(await (stripe as WithRefundRead).readRefundAccess?.()).toMatchObject({
+      answer: 'unknown',
+      requestId: null,
+    })
+    expect(asked).toEqual([])
+  }, 60_000)
+})
+
+describe('the paying calls, named for whoever counts their refusals', () => {
+  type Call = {
+    accountRef: unknown
+    call: string
+    outcome: string
+    code: string | null
+    requestId: string | null
+  }
+  type Stripe = ReturnType<typeof createStripeProvider>
+  type Reporting = { reportingTo?: (listener: (call: Call) => void) => Stripe }
+
+  async function heard(answer: Answer, ask: (stripe: Stripe) => Promise<unknown>) {
+    const calls: Call[] = []
+    const { asked, stripe } = stripeAnswering(answer)
+    const told = (stripe as Reporting).reportingTo?.((call) => calls.push(call)) ?? stripe
+    await ask(told).catch(() => undefined)
+    return { calls, asked }
+  }
+
+  it('names a refused call in its general form: no payment stands in it', async () => {
+    const { calls, asked } = await heard(refusal(403, 'account_invalid'), (stripe) =>
+      stripe.readPayment(ACCOUNT, PAYMENT),
+    )
+    expect(asked[0]?.path).toBe(`/v1/payment_intents/${PAYMENT.provider}`)
+    expect(calls).toEqual([
+      {
+        accountRef: ACCOUNT,
+        call: 'GET /v1/payment_intents/:id',
+        outcome: 'refused',
+        code: 'account_invalid',
+        requestId: 'req_test1',
+      },
+    ])
+  }, 60_000)
+
+  it('hears neither a refusal of one payment nor a call nobody answered', async () => {
+    for (const answer of [refusal(402, 'card_declined'), refusal(404, 'resource_missing')]) {
+      expect((await heard(answer, (stripe) => stripe.readPayment(ACCOUNT, PAYMENT))).calls).toEqual(
+        [],
+      )
+    }
+    expect(
+      (await heard('no answer', (stripe) => stripe.readPayment(ACCOUNT, PAYMENT))).calls,
+    ).toEqual([])
+  }, 60_000)
 })

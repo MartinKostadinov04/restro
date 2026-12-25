@@ -29,7 +29,7 @@ export function accessWatch(query: Query, venueId: () => string) {
           where venue_id = $1 and done_at is null and subject_id = $1
             and kind in ('payment_access_refused', 'payment_access_refused_team',
                          'payment_key_refused', 'payment_permission_missing',
-                         'payment_account_lost')`,
+                         'payment_account_lost', 'payment_call_refused')`,
         [venueId()],
       )
     },
