@@ -50,7 +50,7 @@ import {
   SimPayEngine,
 } from '@restro/sim-pay'
 import { createSimServer, ManualClock as SimPosClock, type SimServer } from '@restro/sim-pos'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { readFloorOf } from '../src/jobs/floor'
 import { PaymentBreakers, watchedProvider } from '../src/jobs/payment-breaker'
@@ -1017,6 +1017,30 @@ describe.skipIf(!hasDatabase)('the payment jobs', () => {
         ).toEqual([])
       } finally {
         engine.clearFaults()
+        await query('update restro.payment_accounts set paying_paused_at = null, breaker = null')
+      }
+    })
+
+    it('an access the provider refuses for the account itself pauses it at the first refusal, and Pay says so (#1290)', async () => {
+      const breakers = new PaymentBreakers(() => 0.5)
+      try {
+        const { id } = await pay(0)
+        engine.refuseAccess(providerRef(accountRef))
+        await preparePayment(env(), target(id), deps({ breakers })).catch(() => undefined)
+        await vi.waitFor(async () => expect(await pausedAt(demo.venueId)).toBe(true), {
+          timeout: 8_000,
+          interval: 40,
+        })
+        await expect(pay(1)).rejects.toThrow('paying_paused')
+        expect(
+          await query(
+            `select state, breaker->'open'->>'cause' as cause from restro.payment_accounts
+              where venue_id = $1`,
+            [demo.venueId],
+          ),
+        ).toEqual([{ state: 'connected', cause: 'access_refused' }])
+      } finally {
+        engine.allowAccess(providerRef(accountRef))
         await query('update restro.payment_accounts set paying_paused_at = null, breaker = null')
       }
     })

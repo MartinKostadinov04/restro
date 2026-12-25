@@ -93,9 +93,10 @@ import {
   UndefinedBehaviour,
 } from '@restro/sim-pos'
 import fc from 'fast-check'
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { readFloorOf } from '../src/jobs/floor'
+import { PaymentBreakers } from '../src/jobs/payment-breaker'
 import { recoverPayments } from '../src/jobs/payment-recovery'
 import {
   checkPayment,
@@ -3826,6 +3827,48 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
           expect(retries).toEqual([])
         },
       )
+
+      it('the account itself refuses Restro: staff are told that, once for the venue, not that the card was refused (#1290)', async () => {
+        const id = await held(1)
+        engine.fault('capture', { kind: 'refuse', code: 'access_lost' })
+        const refusing = vi.spyOn(engine, 'readAccess').mockReturnValue({
+          answer: 'refused',
+          why: 'access',
+          code: 'no_access',
+          call: 'read as the account',
+          status: 403,
+          requestId: 'req_sim_acting',
+        })
+        try {
+          await drive(id, 40, { breakers: new PaymentBreakers(() => 0.5) })
+          expect(await stored(id)).toMatchObject({ state: 'released', reason: 'access_refused' })
+          await vi.waitFor(
+            async () =>
+              expect(
+                await query(
+                  `select kind from restro.alerts
+                    where venue_id = $1 and done_at is null and kind like 'payment_access_refused%'
+                    order by kind`,
+                  [demo.venueId],
+                ),
+              ).toEqual([
+                { kind: 'payment_access_refused' },
+                { kind: 'payment_access_refused_team' },
+              ]),
+            { timeout: 8_000, interval: 40 },
+          )
+          expect(await alertsOf(id)).toEqual([])
+        } finally {
+          refusing.mockRestore()
+          engine.clearFaults()
+          await query('update restro.payment_accounts set paying_paused_at = null, breaker = null')
+          await query(
+            `update restro.alerts set done_at = now() where venue_id = $1 and done_at is null
+                and kind like 'payment_access_refused%'`,
+            [demo.venueId],
+          )
+        }
+      })
 
       it('the access back and every job run again: never captured', async () => {
         const id = await held(1)

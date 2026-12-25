@@ -66,7 +66,7 @@ import {
   SimPayEngine,
 } from '@restro/sim-pay'
 import pg from 'pg'
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { deliverAlerts } from '../src/alerts/deliver'
 import type { TelegramClient } from '../src/alerts/telegram'
@@ -2276,6 +2276,32 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
   })
 
   // --- The venue's account changed under a hold (#1287) ------------------------------------------
+
+  it("a paid ask is refused while the provider refuses Restro's access to the account (#1290)", async () => {
+    const breakers = new PaymentBreakers(() => 0.5)
+    const { paymentId } = await asked('Access refused under a song')
+    try {
+      engine.refuseAccess(providerRef(accountRef))
+      await preparePayment(env(), target(paymentId), { ...deps(), breakers }).catch(() => undefined)
+      await vi.waitFor(
+        async () =>
+          expect(
+            await query(
+              `select state, paying_paused_at is not null as paused,
+                      breaker->'open'->>'cause' as cause
+                 from restro.payment_accounts where venue_id = $1`,
+              [venueId],
+            ),
+          ).toEqual([{ state: 'connected', paused: true, cause: 'access_refused' }]),
+        { timeout: 8_000, interval: 40 },
+      )
+      await expect(asked('Asked while paused')).rejects.toThrow('paying_unavailable')
+    } finally {
+      engine.allowAccess(providerRef(accountRef))
+      await query('update restro.payment_accounts set paying_paused_at = null, breaker = null')
+    }
+    await expect(asked('Asked after')).resolves.toMatchObject({ paymentId: expect.any(String) })
+  })
 
   describe('the venue removed Restro at the provider (D213, #1290)', () => {
     const access = removedAccess({

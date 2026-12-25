@@ -303,6 +303,9 @@ export function watchedProvider(
     capabilities: provider.capabilities,
     startConnection: watch(provider.startConnection.bind(provider), wrote),
     readConnection: watch(provider.readConnection.bind(provider), read),
+    // Passed through: the proof after an access refusal asks these, and judges what they answer.
+    readPlatform: provider.readPlatform.bind(provider),
+    readAccess: provider.readAccess.bind(provider),
     prepareDomain: watch(provider.prepareDomain.bind(provider), wrote),
     createHold: watch(provider.createHold.bind(provider), wrote),
     findByPaymentId: watch(provider.findByPaymentId.bind(provider), read),

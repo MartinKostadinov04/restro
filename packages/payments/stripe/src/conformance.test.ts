@@ -46,6 +46,8 @@ const OTHER_ACCOUNT = process.env.STRIPE_HARNESS_OTHER_ACCOUNT ?? 'acct_1UUjixH6
 
 /** Checks not recorded yet, each with why. */
 const PENDING: Readonly<Record<string, string>> = {
+  "Restro's own account and the venue's both answer":
+    '#1290: not recorded yet; access-reads.test.ts pins the reads offline until it is',
   "a payment's refunds list one by one, oldest first":
     "#261: needs both sandbox keys; the list's shape is pinned by refunds-read.test.ts until it's recorded",
   "a group payment's holds are found by their hold and captured or released one by one":

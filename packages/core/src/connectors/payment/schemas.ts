@@ -141,6 +141,87 @@ export const PaymentRefusalSchema = z.strictObject({
 })
 export type PaymentRefusal = z.output<typeof PaymentRefusalSchema>
 
+/**
+ * `readingSchema` for the readings about a venue's account and its payments (#1290): an incomplete
+ * one says when the provider refused it, so the platform can tell a lost access from an outage. The
+ * refusal never carries the provider's words (`detail` is null): its message may name a key.
+ */
+function paymentReadingSchema<T extends z.ZodType>(value: T) {
+  return z.discriminatedUnion('complete', [
+    z.strictObject({
+      complete: z.literal(true),
+      value,
+      requestId: RefusalRequestIdSchema.optional(),
+    }),
+    z.strictObject({
+      complete: z.literal(false),
+      reason: z.string().max(500),
+      busy: z.literal(true).optional(),
+      refusal: PaymentRefusalSchema.extend({ detail: z.null() }).optional(),
+    }),
+  ])
+}
+/** A `Reading` that also says who refused it, when the provider did (`paymentReadingSchema`). */
+export type PaymentReading<T> =
+  | {
+      readonly complete: true
+      readonly value: T
+      /** The provider's id of the answer, for the Restro team's Log only. */
+      readonly requestId?: string
+    }
+  | {
+      readonly complete: false
+      readonly reason: string
+      readonly busy?: true
+      /** The provider's definite "no", when that is why nothing was read. */
+      readonly refusal?: PaymentRefusal
+    }
+
+/**
+ * Why a provider refused a read of Restro's own account or of a venue's (#1290), in our words: only
+ * the provider's package knows which of its codes mean which.
+ *   - `access`: this key may not read this account at all (removed, closed, a key it does not take);
+ *   - `permission`: the key is good, and may not make this one call;
+ *   - `restricted`: the account is there and may not take card payments.
+ */
+export const ACCESS_REFUSAL_REASONS = ['access', 'permission', 'restricted'] as const
+export type AccessRefusalReason = (typeof ACCESS_REFUSAL_REASONS)[number]
+
+const accessTrace = {
+  /** The provider's own name of the call, for the Restro team only. */
+  call: z.string().min(1).max(80),
+  status: z.number().int().min(100).max(599).nullable(),
+  requestId: RefusalRequestIdSchema.nullable(),
+}
+const AccessRefusedSchema = z.strictObject({
+  answer: z.literal('refused'),
+  why: z.enum(ACCESS_REFUSAL_REASONS),
+  code: RefusalTokenSchema.nullable(),
+  ...accessTrace,
+})
+/** No answer, or one that says nothing about access: it concludes nothing. */
+const AccessUnknownSchema = z.strictObject({
+  answer: z.literal('unknown'),
+  code: RefusalTokenSchema.nullable(),
+  ...accessTrace,
+})
+
+/** The acting read's answer (`readAccess`). */
+export const AccountAccessSchema = z.discriminatedUnion('answer', [
+  z.strictObject({ answer: z.literal('good'), ...accessTrace }),
+  AccessRefusedSchema,
+  AccessUnknownSchema,
+])
+export type AccountAccess = z.output<typeof AccountAccessSchema>
+
+/** The control read's answer (`readPlatform`): a good one names Restro's own account. */
+export const PlatformAccessSchema = z.discriminatedUnion('answer', [
+  z.strictObject({ answer: z.literal('good'), platformRef: ProviderRefSchema, ...accessTrace }),
+  AccessRefusedSchema,
+  AccessUnknownSchema,
+])
+export type PlatformAccess = z.output<typeof PlatformAccessSchema>
+
 /** What a provider write answers: the service seam's outcome with the payment refusal. */
 export function paymentWriteOutcomeSchema<R extends z.ZodType>(result: R) {
   return writeOutcomeSchema(result, PaymentRefusalSchema)
@@ -372,6 +453,11 @@ export const ConnectionStatusSchema = z.strictObject({
   displayName: z.string().min(1).max(200).nullable(),
   /** The provider's own names of what is missing, for the settings screen; empty when none. */
   missing: z.array(z.string().min(1).max(200)).max(100),
+  /**
+   * Set only on the provider's own definite answer that the account is closed for good (#1290).
+   * Never read off a refusal, a timeout or an outage.
+   */
+  closed: z.literal(true).optional(),
 })
 export type ConnectionStatus = z.output<typeof ConnectionStatusSchema>
 
@@ -464,11 +550,13 @@ export type RefundLineRequest = z.output<typeof RefundLineRequestSchema>
 
 export const PAYMENT_ANSWER_SCHEMAS = {
   startConnection: paymentWriteOutcomeSchema(StartConnectionResultSchema),
-  readConnection: readingSchema(ConnectionStatusSchema),
+  readConnection: paymentReadingSchema(ConnectionStatusSchema),
+  readPlatform: PlatformAccessSchema,
+  readAccess: AccountAccessSchema,
   prepareDomain: paymentWriteOutcomeSchema(EmptyResultSchema),
   createHold: paymentWriteOutcomeSchema(CreateHoldResultSchema),
-  findByPaymentId: readingSchema(ProviderPaymentSchema.nullable()),
-  readPayment: readingSchema(ProviderPaymentSchema),
+  findByPaymentId: paymentReadingSchema(ProviderPaymentSchema.nullable()),
+  readPayment: paymentReadingSchema(ProviderPaymentSchema),
   readNoticeSubject: readingSchema(ProviderPaymentSchema.nullable()),
   readRefunds: readingSchema(z.array(ProviderRefundSchema)),
   capture: paymentWriteOutcomeSchema(ProviderPaymentSchema),

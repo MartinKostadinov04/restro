@@ -16,11 +16,14 @@ import type { EmptyResult, Reading, WriteOutcome } from '../service/schemas'
 import type { PaymentCapabilities } from './capabilities'
 import type { ProviderRef } from './provider-ref'
 import type {
+  AccountAccess,
   CaptureRequest,
   ConnectionStatus,
   CreateHoldRequest,
   CreateHoldResult,
+  PaymentReading,
   PaymentRefusal,
+  PlatformAccess,
   PrepareDomainRequest,
   ProviderNotice,
   ProviderPayment,
@@ -38,6 +41,8 @@ export type PaymentWriteOutcome<R> = WriteOutcome<R, PaymentRefusal>
 export const PAYMENT_PROVIDER_STEPS = [
   'startConnection',
   'readConnection',
+  'readPlatform',
+  'readAccess',
   'prepareDomain',
   'createHold',
   'findByPaymentId',
@@ -70,8 +75,23 @@ export interface PaymentProvider {
   startConnection(
     request: StartConnectionRequest,
   ): Promise<PaymentWriteOutcome<StartConnectionResult>>
-  /** Whether the account can take card payments, and what is missing (D125 2.3). */
-  readConnection(accountRef: ProviderRef): Promise<Reading<ConnectionStatus>>
+  /**
+   * Whether the account can take card payments, and what is missing (D125 2.3). It may be read as
+   * Restro, not as the account, so a good answer never proves that Restro may still act for the
+   * account (#1290): `readAccess` does.
+   */
+  readConnection(accountRef: ProviderRef): Promise<PaymentReading<ConnectionStatus>>
+  /**
+   * The control read (#1290): Restro's own account at the provider, with the key it takes payments
+   * with, naming no venue. It tells a fault of Restro's from a venue's: when it is refused, no
+   * venue's account is to blame.
+   */
+  readPlatform(): Promise<PlatformAccess>
+  /**
+   * The acting read (#1290): the cheapest read made as the venue's account, with the same key as a
+   * payment. Only this proves that Restro may still act for the account. It changes nothing.
+   */
+  readAccess(accountRef: ProviderRef): Promise<AccountAccess>
   /** Register the guest page's host on the account, for wallets (D125 3.6). */
   prepareDomain(request: PrepareDomainRequest): Promise<PaymentWriteOutcome<EmptyResult>>
 
@@ -90,9 +110,12 @@ export interface PaymentProvider {
     accountRef: ProviderRef,
     paymentId: PaymentId,
     holdId?: PaymentHoldId,
-  ): Promise<Reading<ProviderPayment | null>>
+  ): Promise<PaymentReading<ProviderPayment | null>>
   /** The payment's status, amounts, `captureBefore`, the bank's check and its code. */
-  readPayment(accountRef: ProviderRef, paymentRef: ProviderRef): Promise<Reading<ProviderPayment>>
+  readPayment(
+    accountRef: ProviderRef,
+    paymentRef: ProviderRef,
+  ): Promise<PaymentReading<ProviderPayment>>
   /**
    * The payment a notice is about, read back from the provider as it stands now (#108): the
    * object the notice names (a payment, a refund, a dispute) leads to its payment. Null when the

@@ -236,7 +236,8 @@ const MISSING_CAP = 100
  * Whether a v2 account can take card payments, and what it still needs
  * (https://docs.stripe.com/api/v2/core/accounts/object.md): the merchant configuration's
  * `card_payments` capability is `active`, the requirements' entries name what is missing, and
- * `display_name` (nullable) is the account's name for "Connected" in the settings.
+ * `display_name` (nullable) is the account's name for "Connected" in the settings. `closed` is
+ * passed on only when Stripe answers `true`.
  */
 export function connectionStatus(account: StripeAccount): Mapped<ConnectionStatus> {
   const capability = account.configuration?.merchant?.capabilities?.card_payments ?? null
@@ -247,6 +248,7 @@ export function connectionStatus(account: StripeAccount): Mapped<ConnectionStatu
     canTakePayments: capability?.status === 'active',
     displayName: name === '' ? null : name.slice(0, 200),
     missing: missing.filter((name) => name.length > 0).slice(0, MISSING_CAP),
+    ...(account.closed === true ? { closed: true } : {}),
   })
   if (!parsed.success) return { ok: false, reason: 'the account does not fit the seam' }
   return { ok: true, value: parsed.data }

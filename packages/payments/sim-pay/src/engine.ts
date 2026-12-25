@@ -21,6 +21,8 @@
 //     provider's form does.
 
 import {
+  type AccessRefusalReason,
+  type AccountAccess,
   addMinor,
   type CaptureRequest,
   type ConnectionStatus,
@@ -31,10 +33,12 @@ import {
   type PaymentDisputeState,
   type PaymentHoldId,
   type PaymentId,
+  type PaymentReading,
   type PaymentRefusal,
   type PaymentRefusalCode,
   type PaymentWallet,
   type PaymentWriteOutcome,
+  type PlatformAccess,
   type PrepareDomainRequest,
   type ProviderFormValues,
   ProviderFormValuesSchema,
@@ -180,7 +184,26 @@ interface Stored {
 const RESTRICTED_ALLOWS: ReadonlySet<string> = new Set(['prepareDomain', 'release'])
 
 /** What a payment read answers about an account Restro has no access to (`revokeAccess`). */
-const NO_ACCESS = { complete: false, reason: 'no access to this account' } as const
+const NO_ACCESS = {
+  complete: false,
+  reason: 'no access to this account',
+  refusal: { code: 'access_lost', scope: 'account', detail: null },
+} as const
+
+/** The simulator's own names of the two access reads, and Restro's account at it (#1290). */
+const PLATFORM_CALL = 'read the platform'
+const ACCOUNT_CALL = 'read as the account'
+const PLATFORM_ACCOUNT = 'simplatform_restro'
+
+/** Why the simulator refuses an access read, or `unknown` when it does not answer one (#1290). */
+export type SimAccessAnswer = AccessRefusalReason | 'unknown'
+
+/** The simulator's own code for each refusal: what a provider's package would map from its own. */
+const ACCESS_CODES: Record<AccessRefusalReason, string> = {
+  access: 'no_access',
+  permission: 'missing_permission',
+  restricted: 'charges_disabled',
+}
 
 export class SimPayEngine {
   readonly switches: SimPaySwitches
@@ -198,6 +221,15 @@ export class SimPayEngine {
   /** The notices the provider sent and nobody took yet. */
   #outbox: SimPayEvent[] = []
   #failReads = false
+  /** Accounts that refuse Restro without having told it (`refuseAccess`). */
+  readonly #refusing = new Map<string, { why: SimAccessAnswer; unread: boolean }>()
+  /** Accounts closed for good (`closeAccount`). */
+  readonly #closed = new Set<string>()
+  #platform: { ref: string; refuses: SimAccessAnswer | null } = {
+    ref: PLATFORM_ACCOUNT,
+    refuses: null,
+  }
+  #requests = 0
   #nextHoldNeedsStep = false
   #nextCardDeclined = false
   #counter = 0
@@ -286,6 +318,44 @@ export class SimPayEngine {
   revokeAccess(accountRef: ProviderRef): SimPayEvent {
     this.#accounts.delete(accountRef.provider)
     return this.#send('account.access_revoked', accountRef.provider, accountRef.provider, true)
+  }
+
+  /**
+   * The account refuses Restro and nobody told it (#1290): every payment step is refused
+   * `access_lost`, and the acting read answers `why`. The account's own reading goes on as before,
+   * or, with `unread`, is refused as one the provider does not find (a removed account's).
+   */
+  refuseAccess(
+    accountRef: ProviderRef,
+    why: SimAccessAnswer = 'access',
+    options: { readonly unread?: boolean } = {},
+  ): void {
+    this.#refusing.set(accountRef.provider, { why, unread: options.unread === true })
+  }
+
+  /** The account answers Restro again. */
+  allowAccess(accountRef: ProviderRef): void {
+    this.#refusing.delete(accountRef.provider)
+  }
+
+  /**
+   * The account is closed for good: its reading says so, and every step and the acting read are
+   * refused. The provider also sends the message that the access is gone, which may come late.
+   */
+  closeAccount(accountRef: ProviderRef): SimPayEvent {
+    this.#closed.add(accountRef.provider)
+    this.refuseAccess(accountRef)
+    return this.#send('account.access_revoked', accountRef.provider, accountRef.provider, true)
+  }
+
+  /** Restro's own key is refused, or its read is not answered; null: it answers again. */
+  refusePlatform(why: SimAccessAnswer | null): void {
+    this.#platform.refuses = why
+  }
+
+  /** The key belongs to another of Restro's accounts from now on. */
+  changePlatform(ref: string = `${PLATFORM_ACCOUNT}_other`): void {
+    this.#platform.ref = ref
   }
 
   /** The hosts registered for wallets on the account (`prepareDomain`), oldest first. */
@@ -479,8 +549,23 @@ export class SimPayEngine {
     })
   }
 
-  readConnection(accountRef: ProviderRef): Reading<ConnectionStatus> {
+  readConnection(accountRef: ProviderRef): PaymentReading<ConnectionStatus> {
     if (this.#failReads) return { complete: false, reason: 'the account read failed part-way' }
+    if (this.#refusing.get(accountRef.provider)?.unread === true) {
+      return {
+        complete: false,
+        reason: 'no such account',
+        refusal: {
+          code: 'not_found',
+          scope: 'payment',
+          detail: null,
+          trace: { type: null, status: 404, code: 'not_found', requestId: this.#requestId() },
+        },
+      }
+    }
+    if (this.#closed.has(accountRef.provider)) {
+      return complete({ canTakePayments: false, displayName: null, missing: [], closed: true })
+    }
     const account = this.#account(accountRef)
     if (account === undefined) {
       return complete({ canTakePayments: false, displayName: null, missing: ['account'] })
@@ -490,6 +575,20 @@ export class SimPayEngine {
       displayName: account.displayName,
       missing: [...account.missing],
     })
+  }
+
+  readPlatform(): PlatformAccess {
+    const { ref, refuses } = this.#platform
+    return refuses === null
+      ? { ...this.#goodAccess(PLATFORM_CALL), platformRef: providerRef(ref) }
+      : this.#badAccess(PLATFORM_CALL, refuses)
+  }
+
+  readAccess(accountRef: ProviderRef): AccountAccess {
+    const refusing = this.#refusing.get(accountRef.provider)
+    if (refusing !== undefined) return this.#badAccess(ACCOUNT_CALL, refusing.why)
+    if (this.#account(accountRef) === undefined) return this.#badAccess(ACCOUNT_CALL, 'access')
+    return this.#goodAccess(ACCOUNT_CALL)
   }
 
   prepareDomain(request: PrepareDomainRequest): PaymentWriteOutcome<EmptyResult> {
@@ -551,9 +650,9 @@ export class SimPayEngine {
     accountRef: ProviderRef,
     paymentId: PaymentId,
     holdId?: PaymentHoldId,
-  ): Reading<ProviderPayment | null> {
+  ): PaymentReading<ProviderPayment | null> {
     if (this.#failReads) return { complete: false, reason: 'the search failed part-way' }
-    if (this.#account(accountRef) === undefined) return NO_ACCESS
+    if (!this.#reaches(accountRef)) return NO_ACCESS
     const carrying = [...this.#payments.values()].filter(
       (p) => p.account === accountRef.provider && p.paymentId === paymentId,
     )
@@ -574,9 +673,9 @@ export class SimPayEngine {
     return complete(payment === undefined ? null : this.#view(payment))
   }
 
-  readPayment(accountRef: ProviderRef, paymentRef: ProviderRef): Reading<ProviderPayment> {
+  readPayment(accountRef: ProviderRef, paymentRef: ProviderRef): PaymentReading<ProviderPayment> {
     if (this.#failReads) return { complete: false, reason: 'the payment read failed part-way' }
-    if (this.#account(accountRef) === undefined) return NO_ACCESS
+    if (!this.#reaches(accountRef)) return NO_ACCESS
     const payment = this.#payments.get(paymentRef.provider)
     if (payment === undefined || payment.account !== accountRef.provider) {
       return { complete: false, reason: 'no such payment on this account' }
@@ -700,7 +799,9 @@ export class SimPayEngine {
     run: (account: SimAccount | null) => PaymentWriteOutcome<R>,
   ): PaymentWriteOutcome<R> {
     const account = accountRef === null ? null : this.#account(accountRef)
-    if (account === undefined) return refused('access_lost', 'account')
+    if (account === undefined || (account !== null && !this.#reaches(account.ref))) {
+      return refused('access_lost', 'account')
+    }
     const storeKey = `${accountRef?.provider ?? '-'}|${request.idempotencyKey}`
     const { idempotencyKey: _key, ...rest } = request
     const digest = `${step}:${JSON.stringify(rest)}`
@@ -777,6 +878,34 @@ export class SimPayEngine {
 
   #account(ref: ProviderRef): SimAccount | undefined {
     return this.#accounts.get(ref.provider)
+  }
+
+  /** Whether Restro may act for the account now: it is there, and does not refuse. */
+  #reaches(ref: ProviderRef): boolean {
+    return this.#accounts.has(ref.provider) && !this.#refusing.has(ref.provider)
+  }
+
+  #requestId(): string {
+    this.#requests += 1
+    return `req_sim${this.#requests}`
+  }
+
+  #goodAccess(call: string) {
+    return { answer: 'good', call, status: 200, requestId: this.#requestId() } as const
+  }
+
+  #badAccess(call: string, why: SimAccessAnswer) {
+    if (why === 'unknown') {
+      return { answer: 'unknown', call, status: null, code: null, requestId: null } as const
+    }
+    return {
+      answer: 'refused',
+      why,
+      call,
+      status: 403,
+      code: ACCESS_CODES[why],
+      requestId: this.#requestId(),
+    } as const
   }
 
   #paymentOf(account: SimAccount, ref: ProviderRef): SimPayment | undefined {
