@@ -45,8 +45,10 @@ const CAPTURE_CALLERS: Readonly<Record<string, number>> = {
   'apps/worker/src/jobs/prepayments.ts': 1,
   // The breaker's wrapper: it passes the call on.
   'apps/worker/src/jobs/payment-breaker.ts': 1,
-  // The providers' own calls.
-  'packages/payments/stripe/src/provider.ts': 1,
+  // The providers' own calls. Stripe's file counts two: the one real call, and that call's name as
+  // Restro's team reads it in the alert about a call refused three times (#1290). The test "the
+  // second in Stripe's file is the call's name" pins which is which.
+  'packages/payments/stripe/src/provider.ts': 2,
   'packages/payments/sim-pay/src/provider.ts': 1,
   // Tests only: a browser spec's harness.
   'apps/worker/src/e2e/refunds-harness.ts': 1,
@@ -140,6 +142,16 @@ describe('the capture guard', () => {
       file.path === path ? { path, text: `${file.text}\nawait provider.capture({})\n` } : file,
     )
     expect(callersIn(files)).not.toEqual(CAPTURE_CALLERS)
+  })
+
+  it('the second in Stripe’s file is the call’s name, never a second call', () => {
+    const file = join(repoRoot, 'packages/payments/stripe/src/provider.ts')
+    const text = withoutComments(readFileSync(file, 'utf8'))
+    const label = "'POST /v1/payment_intents/:id/capture'"
+    expect(text.split('stripe.paymentIntents.capture(').length - 1).toBe(1)
+    expect(text.split(label).length - 1).toBe(1)
+    // Without the name, the guard finds the one real call and nothing else.
+    expect(captureCalls(text.replace(label, "''"))).toBe(1)
   })
 
   it('is not set off by a type, a step’s name or a comment', () => {

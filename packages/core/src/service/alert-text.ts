@@ -200,6 +200,17 @@ interface Strings {
   /** The provider refuses Restro's own key (#1290): Restro's team, once for every venue. */
   readonly keyRefused: (provider: string) => string
   readonly keyRefusedBody: (venueCount: number, venues: string, requestId: string | null) => string
+  /** The provider takes Restro's key again: said once, whatever state the alert's venue is in. */
+  readonly keyAccepted: (provider: string) => string
+  readonly keyAcceptedBody: (provider: string) => string
+  /** One call refused three times running (#1290): Restro's team; nothing is paused. */
+  readonly callRefused: (venue: string, provider: string) => string
+  readonly callRefusedBody: (call: string, code: string | null, requestId: string | null) => string
+  /** The provider refuses the key Restro refunds with (#1290): Restro's team, and its end. */
+  readonly refundKeyRefused: (provider: string) => string
+  readonly refundKeyRefusedBody: (venue: string, requestId: string | null) => string
+  readonly refundKeyAccepted: (provider: string) => string
+  readonly refundKeyAcceptedBody: string
   /** Restro's key may not make one call (#1290): Restro's team; nothing is paused. */
   readonly permissionMissing: (provider: string) => string
   readonly permissionMissingBody: (call: string, venue: string, requestId: string | null) => string
@@ -509,6 +520,22 @@ const EN: Strings = {
     `Card payments are paused at ${venueCount} ${venueCount === 1 ? 'venue' : 'venues'}: ${venues}.${
       requestId === null ? '' : ` Request ${requestId}.`
     }`,
+  keyAccepted: (provider) => `Restro’s key is accepted by ${provider} again`,
+  keyAcceptedBody: (provider) =>
+    `Card payments come back by themselves, venue by venue. A venue with a problem in its own ${provider} account stays paused.`,
+  callRefused: (venue, provider) =>
+    `${venue}: the same call was refused by ${provider} three times in a row`,
+  callRefusedBody: (call, code, requestId) =>
+    `Refused call: ${call}.${code === null ? '' : ` Code ${code}.`}${
+      requestId === null ? '' : ` Request ${requestId}.`
+    } No venue was paused.`,
+  refundKeyRefused: (provider) => `Restro’s refund key is refused by ${provider}`,
+  refundKeyRefusedBody: (venue, requestId) =>
+    `Refunds from Restro wait until the key is accepted again. Card payments use another key, so this doesn’t stop them. Seen at ${venue}.${
+      requestId === null ? '' : ` Request ${requestId}.`
+    }`,
+  refundKeyAccepted: (provider) => `Restro’s refund key is accepted by ${provider} again`,
+  refundKeyAcceptedBody: 'Refunds that waited for it are tried again by themselves.',
   permissionMissing: (provider) => `Restro’s key at ${provider} lacks a permission`,
   permissionMissingBody: (call, venue, requestId) =>
     `Refused call: ${call}, at ${venue}.${
@@ -768,6 +795,22 @@ const BG: Strings = {
     `Плащането с карта е спряно в ${venueCount} ${venueCount === 1 ? 'заведение' : 'заведения'}: ${venues}.${
       requestId === null ? '' : ` Номер ${requestId}.`
     }`,
+  keyAccepted: (provider) => `Ключът на Restro отново се приема от ${provider}`,
+  keyAcceptedBody: (provider) =>
+    `Плащането с карта се пуска само, заведение по заведение. Заведение с проблем в сметката си в ${provider} остава спряно.`,
+  callRefused: (venue, provider) =>
+    `${venue}: една и съща заявка е отказана от ${provider} три пъти поред`,
+  callRefusedBody: (call, code, requestId) =>
+    `Отказана заявка: ${call}.${code === null ? '' : ` Код ${code}.`}${
+      requestId === null ? '' : ` Номер ${requestId}.`
+    } Нито едно заведение не е спряно.`,
+  refundKeyRefused: (provider) => `Ключът на Restro за връщания е отказан от ${provider}`,
+  refundKeyRefusedBody: (venue, requestId) =>
+    `Връщанията от Restro чакат, докато ключът бъде приет отново. Плащането с карта ползва друг ключ и не спира заради това. Забелязано в ${venue}.${
+      requestId === null ? '' : ` Номер ${requestId}.`
+    }`,
+  refundKeyAccepted: (provider) => `Ключът на Restro за връщания отново се приема от ${provider}`,
+  refundKeyAcceptedBody: 'Връщанията, които го чакаха, се опитват отново сами.',
   permissionMissing: (provider) => `На ключа на Restro в ${provider} му липсва разрешение`,
   permissionMissingBody: (call, venue, requestId) =>
     `Отказана заявка: ${call}, за ${venue}.${
@@ -1236,8 +1279,10 @@ export function alertMessage(
         ),
       }
     case 'payment_key_refused': {
-      // Each venue's pause lifts by its own reads; this one says that its own venue's has.
-      if (step === 'resolved') return { title: words.paymentAccountBack(venueName), body: '' }
+      // Each venue's pause lifts by its own reads, so this says only that the key is taken again.
+      if (step === 'resolved') {
+        return { title: words.keyAccepted(provider), body: words.keyAcceptedBody(provider) }
+      }
       const names = Array.isArray(alert.details.venues) ? alert.details.venues.map(String) : []
       const venueCount = countIn(alert.details.venueCount)
       return {
@@ -1249,6 +1294,23 @@ export function alertMessage(
         ),
       }
     }
+    case 'payment_call_refused':
+      return {
+        title: words.callRefused(venueName, provider),
+        body: words.callRefusedBody(
+          asText(alert.details.call) ?? '',
+          asText(alert.details.code),
+          asText(alert.details.requestId),
+        ),
+      }
+    case 'payment_refund_key_refused':
+      if (step === 'resolved') {
+        return { title: words.refundKeyAccepted(provider), body: words.refundKeyAcceptedBody }
+      }
+      return {
+        title: words.refundKeyRefused(provider),
+        body: words.refundKeyRefusedBody(venueName, asText(alert.details.requestId)),
+      }
     case 'payment_permission_missing':
       return {
         title: words.permissionMissing(provider),

@@ -229,6 +229,8 @@ export class SimPayEngine {
     ref: PLATFORM_ACCOUNT,
     refuses: null,
   }
+  /** What the refund key's reading answers where it is refused or not answered (`refuseRefundKey`). */
+  #refundKeyRefuses: SimAccessAnswer | null = null
   #requests = 0
   #nextHoldNeedsStep = false
   #nextCardDeclined = false
@@ -351,6 +353,14 @@ export class SimPayEngine {
   /** Restro's own key is refused, or its read is not answered; null: it answers again. */
   refusePlatform(why: SimAccessAnswer | null): void {
     this.#platform.refuses = why
+  }
+
+  /**
+   * The key Restro refunds with is refused, or its read is not answered; null: it answers again.
+   * Refused, no refund is made either. The key payments are taken with is another one.
+   */
+  refuseRefundKey(why: SimAccessAnswer | null): void {
+    this.#refundKeyRefuses = why
   }
 
   /** The key belongs to another of Restro's accounts from now on. */
@@ -584,6 +594,13 @@ export class SimPayEngine {
       : this.#badAccess(PLATFORM_CALL, refuses)
   }
 
+  readRefundAccess(): PlatformAccess {
+    if (!this.switches.lineRefund) return this.#badAccess(PLATFORM_CALL, 'unknown')
+    return this.#refundKeyRefuses === null
+      ? { ...this.#goodAccess(PLATFORM_CALL), platformRef: providerRef(this.#platform.ref) }
+      : this.#badAccess(PLATFORM_CALL, this.#refundKeyRefuses)
+  }
+
   readAccess(accountRef: ProviderRef): AccountAccess {
     const refusing = this.#refusing.get(accountRef.provider)
     if (refusing !== undefined) return this.#badAccess(ACCOUNT_CALL, refusing.why)
@@ -758,6 +775,8 @@ export class SimPayEngine {
    * above what is left of it, never a payment another id names, never one not captured.
    */
   giveBackLine(request: RefundLineRequest): PaymentWriteOutcome<ProviderRefund> {
+    // Refused before anything is kept for the key: the same refund may be asked for again.
+    if (this.#refundKeyRefuses === 'access') return refused('access_lost', 'account')
     return this.#accountWrite(request.accountRef, 'refundLine', request, (account) => {
       const payment = this.#paymentOf(account, request.paymentRef)
       if (payment === undefined) return refused('not_found', 'payment')

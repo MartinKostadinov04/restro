@@ -19,6 +19,7 @@ import {
   PAYMENT_ACCESS_REFUSED_KIND,
   PAYMENT_ACCESS_REFUSED_TEAM_KIND,
   PAYMENT_ACCESS_WAITING_KIND,
+  PAYMENT_ACCOUNT_LOST_KIND,
   PAYMENT_ALERT_KINDS,
   PAYMENT_CAPTURE_FAILED_KIND,
   PAYMENT_KEY_REFUSED_KIND,
@@ -174,6 +175,9 @@ describe('ruleOf (D120: who is told, how often)', () => {
         PAYMENT_ACCESS_REFUSED_TEAM_KIND,
         PAYMENT_KEY_REFUSED_KIND,
         PAYMENT_PERMISSION_MISSING_KIND,
+        // #1290: a call refused three times running and a refused refund key are seen by day too.
+        'payment_call_refused',
+        'payment_refund_key_refused',
         // #1328: a prepayment is paid, and gets stuck, by day too.
         PAYMENT_STUCK_KIND,
         // #1332: the check before opening, a daytime prepayment and a daytime song request raise these.
@@ -312,6 +316,21 @@ describe('a refund outside Restro (#503)', () => {
         'team',
       ])
       expect(quietReceivers(kind, {}, { ordering: true })).toEqual([])
+    }
+  })
+
+  it('sends nothing more to those another alert tells the same (#1290)', () => {
+    for (const kind of [
+      PAYING_PAUSED_KIND,
+      PAYMENT_ACCESS_REFUSED_KIND,
+      PAYMENT_ACCOUNT_LOST_KIND,
+    ]) {
+      expect(quietReceivers(kind, { quietFor: ['team', 'push'] }, { ordering: true })).toEqual([
+        'push',
+        'team',
+      ])
+      expect(quietReceivers(kind, { quietFor: [] }, { ordering: true })).toEqual([])
+      expect(quietReceivers(kind, { quietFor: 'push' }, { ordering: true })).toEqual([])
     }
   })
 })

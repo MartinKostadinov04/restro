@@ -8,6 +8,7 @@ const PROOF_READS: ReadonlySet<string | symbol> = new Set([
   'readPlatform',
   'readAccess',
   'readConnection',
+  'readRefundAccess',
 ])
 
 export interface WatchedCaptures {

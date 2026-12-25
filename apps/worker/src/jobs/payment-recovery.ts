@@ -24,6 +24,7 @@
 // - names a payment table held by a payment that no longer owns it (it has no deadline): logged
 //   for Restro's team, never freed by guess;
 // - probes a paused payment provider when its breaker says one is due (./payment-breaker.ts);
+// - looks once a day at a connected account no payment reached (#1290, `../payments/access-watch.ts`);
 // - takes a booking's prepayment on (#582, `./prepayments.ts`): it has no table, so none of the
 //   table's rules above is its; a held one is prepared once its booking is answered (the answer's
 //   own step was lost), and checked at its hold's deadline. Restro's team is told once
@@ -93,6 +94,8 @@ import { and, eq, inArray, isNotNull, isNull, like, or, sql } from 'drizzle-orm'
 
 import { describeError, type SafeError } from '../errors'
 import type { Logger } from '../logger'
+import { SHARED_ACCESS_PROOFS } from '../payments/access-proof'
+import { watchAccounts } from '../payments/access-watch'
 import { SHARED_PAYMENT_BREAKERS } from './payment-breaker'
 import { hasNextStep, type PaymentJobDeps, stuckCommand } from './payments'
 import { defineJob, type JobDefinition, type JobQueue } from './types'
@@ -293,6 +296,8 @@ export interface RecoverySummary {
   readonly probed: number
   /** Holds whose 48-hour warning this pass raised (#583). */
   readonly warned: number
+  /** Quiet accounts the slow watch read (#1290). */
+  readonly watched: number
   /**
    * The phases that failed this pass, one per organisation and phase (#1050): a run that fails for
    * one organisation shows it in its own numbers, not only in a log line.
@@ -356,6 +361,7 @@ interface Tally {
   orphanTables: number
   probed: number
   warned: number
+  watched: number
 }
 
 /** What every phase of one organisation's pass is given. */
@@ -672,7 +678,10 @@ async function findOrphanTables(input: PhaseInput): Promise<void> {
   }
 }
 
-/** `probes`: the paused payment providers' probes. */
+/** The most quiet accounts one pass looks at: a first look at many venues is spread over passes. */
+const WATCHED_A_PASS = 5
+
+/** `probes`: the paused payment providers' probes, and the slow watch over quiet accounts. */
 async function probeProviders(input: PhaseInput): Promise<void> {
   const { env, deps, tenantId, tally } = input
   const accounts = await withTenant(env.pool, tenantId, (tx) =>
@@ -704,6 +713,12 @@ async function probeProviders(input: PhaseInput): Promise<void> {
       env.log.warn({ venueId: account.venueId, err: error }, 'the paying probe failed')
     }
   }
+  const watch = {
+    providers: deps.providers,
+    breakers: deps.breakers ?? SHARED_PAYMENT_BREAKERS,
+    proofs: deps.accessProofs ?? SHARED_ACCESS_PROOFS,
+  }
+  tally.watched += await watchAccounts(env, watch, tenantId, WATCHED_A_PASS - tally.watched)
 }
 
 /**
@@ -788,7 +803,15 @@ export async function recoverPayments(
   const organisations = await withSystem(env.pool, (tx) =>
     tx.select({ id: authOrganization.id }).from(authOrganization),
   )
-  const tally: Tally = { prepared: 0, checked: 0, stuck: 0, orphanTables: 0, probed: 0, warned: 0 }
+  const tally: Tally = {
+    prepared: 0,
+    checked: 0,
+    stuck: 0,
+    orphanTables: 0,
+    probed: 0,
+    warned: 0,
+    watched: 0,
+  }
   let failed = 0
   for (const { id: tenantId } of organisations) {
     const outcomes = new Map<RecoveryPhase, FailureKind | null>()

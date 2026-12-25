@@ -8,7 +8,9 @@
 // `STRIPE_SECRET_KEY` is the platform's restricted key (`restro-platform-sandbox`): the provider
 // and the guest use it. `STRIPE_HARNESS_KEY` is the harness's own restricted key
 // (`restro-harness-sandbox`) for what the platform's key may not do: read the balance, refund and
-// answer a dispute.
+// answer a dispute. `STRIPE_REFUND_KEY` is optional: Restro's own restricted key for refunds
+// (`rk_test_…`). Without it the provider refunds no line, and the check 'the key Restro refunds
+// with answers for itself' has nothing to record.
 //
 // `STRIPE_HARNESS_ACCOUNT` and `STRIPE_HARNESS_OTHER_ACCOUNT` name the sandbox's connected
 // accounts to record on; a recording keeps the ones it ran on.
@@ -46,8 +48,6 @@ const OTHER_ACCOUNT = process.env.STRIPE_HARNESS_OTHER_ACCOUNT ?? 'acct_1UUjixH6
 
 /** Checks not recorded yet, each with why. */
 const PENDING: Readonly<Record<string, string>> = {
-  "Restro's own account and the venue's both answer":
-    '#1290: not recorded yet; access-reads.test.ts pins the reads offline until it is',
   "a payment's refunds list one by one, oldest first":
     "#261: needs both sandbox keys; the list's shape is pinned by refunds-read.test.ts until it's recorded",
   "a group payment's holds are found by their hold and captured or released one by one":
@@ -55,13 +55,27 @@ const PENDING: Readonly<Record<string, string>> = {
 }
 
 /** A key from the environment, refused unless it is a sandbox key; the error names only the variable. */
-function sandboxKey(name: 'STRIPE_SECRET_KEY' | 'STRIPE_HARNESS_KEY'): string {
+function sandboxKey(
+  name: 'STRIPE_SECRET_KEY' | 'STRIPE_HARNESS_KEY' | 'STRIPE_REFUND_KEY',
+): string {
   const key = process.env[name] ?? ''
   if (stripeKeyMode(key) !== 'test') {
     throw new Error(`recording needs a sandbox key (sk_test_ or rk_test_) in ${name}`)
   }
   return key
 }
+
+/** The refund key while recording, where one is given: a restricted sandbox key, no other. */
+function recordingRefundKey(): string | undefined {
+  if ((process.env.STRIPE_REFUND_KEY ?? '') === '') return undefined
+  const key = sandboxKey('STRIPE_REFUND_KEY')
+  if (!key.startsWith('rk_test_')) {
+    throw new Error('recording needs a restricted sandbox key (rk_test_) in STRIPE_REFUND_KEY')
+  }
+  return key
+}
+
+const refundKey = RECORD ? recordingRefundKey() : 'rk_test_playback2'
 
 const EMPTY: Cassette = { nonce: '', account: ACCOUNT, otherAccount: OTHER_ACCOUNT, entries: [] }
 
@@ -175,6 +189,7 @@ paymentProviderSuite(
     name: 'stripe (sandbox recordings)',
     key: RECORD ? sandboxKey('STRIPE_SECRET_KEY') : 'sk_test_playback0',
     harnessKey: RECORD ? sandboxKey('STRIPE_HARNESS_KEY') : 'sk_test_playback1',
+    ...(refundKey === undefined ? {} : { refundKey }),
     fetch: RECORD ? recordingFetch(() => tape) : (input, init) => globalThis.fetch(input, init),
     tape: () => tape,
     title: () => title,

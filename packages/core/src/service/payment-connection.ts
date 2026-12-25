@@ -60,7 +60,7 @@ import { AccessFactsSchema } from './access-facts'
 import { PAYMENT_ACCOUNT_LOST_KIND } from './alert-rules'
 import type { ServiceTx } from './definition'
 import { tableIsNotGone } from './guest-tables'
-import { endRefusedPause, lockPauseAlerts } from './pause-alerts'
+import { endRefusedPause, lockPauseAlerts, TOLD_AT_LIFT } from './pause-alerts'
 import { accepted, refused, type ServiceResult } from './results'
 import { readVenueCapabilities } from './table-capabilities'
 
@@ -329,8 +329,11 @@ async function raiseLostAlert(
   })
 }
 
-/** Closes the alert once paying is back or the owner disconnected on purpose. */
-async function closeLostAlert(stx: ServiceTx): Promise<void> {
+/**
+ * Closes the alert once the account is back or the owner disconnected on purpose. While a pause of
+ * paying stands it closes with no message, and the pause's lift says that paying is back.
+ */
+async function closeLostAlert(stx: ServiceTx, underPause: boolean): Promise<void> {
   const open = await openLostAlert(stx)
   if (open === null) return
   await stx.tx
@@ -340,6 +343,9 @@ async function closeLostAlert(stx: ServiceTx): Promise<void> {
       doneBy: stx.provenance.actor,
       via: stx.via,
       nextRepeatAt: null,
+      ...(underPause
+        ? { details: sql`${alerts.details} || ${JSON.stringify(TOLD_AT_LIFT)}::jsonb` }
+        : {}),
       ...stx.provenance,
       updatedAt: sql`now()`,
     })
@@ -371,7 +377,7 @@ export async function connectAccount(
   stx: ServiceTx,
   command: z.infer<typeof ConnectSchema>,
 ): Promise<ServiceResult> {
-  const pauseAlerts = await lockPauseAlerts(stx)
+  const pauseAlerts = await lockPauseAlerts(stx, [PAYMENT_ACCOUNT_LOST_KIND])
   let row = await lockAccount(stx, 'update')
   if (row === null) {
     // Two first presses at once both find no row: one inserts, the other waits for it, does
@@ -537,7 +543,7 @@ export async function disconnectAccount(stx: ServiceTx): Promise<ServiceResult> 
       updatedAt: sql`now()`,
     })
     .where(eq(paymentAccounts.venueId, stx.venueId))
-  await closeLostAlert(stx)
+  await closeLostAlert(stx, false)
   await stx.log({
     kind: 'settings.changed',
     reason: 'payments_disconnect',
@@ -722,8 +728,9 @@ export async function accountObserved(
     if (state === 'lost_access') {
       await raiseLostAlert(stx, 'account_restricted', row.providerKind)
     }
-    // Paying is back, whether the account recovered by itself or the owner reconnected.
-    if (state === 'connected') await closeLostAlert(stx)
+    // The account is back, whether it recovered by itself or the owner reconnected; paying is too,
+    // unless a pause for the provider or for Restro's key still stands.
+    if (state === 'connected') await closeLostAlert(stx, row.payingPausedAt !== null)
   }
   return accepted(null, { details: { state, changed, cardPayments: command.canTakePayments } })
 }
@@ -860,6 +867,43 @@ export async function platformRecorded(
     .update(paymentAccounts)
     .set({
       checks: { ...checks, platformRef: command.platformRef },
+      ...stx.provenance,
+      updatedAt: sql`now()`,
+    })
+    .where(eq(paymentAccounts.venueId, stx.venueId))
+  return accepted(null, { details: { changed: true } })
+}
+
+/** `payment_account.watched`'s payload. */
+export const WatchedSchema = z.strictObject({
+  type: z.literal('payment_account.watched'),
+  accountRef: AccountRefSchema,
+  /** The stamp the worker read: another worker that stamped since has the look to itself. */
+  previous: z.iso.datetime({ offset: true }).nullable(),
+  /** When the account was last known to answer, or is being looked at now. */
+  at: z.iso.datetime({ offset: true }),
+})
+
+/**
+ * `payment_account.watched`: the slow watch's stamp (#1290), written before the account is read, so
+ * a worker that starts again, or stops halfway, does not read it again the same day.
+ */
+export async function accountWatched(
+  stx: ServiceTx,
+  command: z.infer<typeof WatchedSchema>,
+): Promise<ServiceResult> {
+  const row = await lockAccount(stx, 'update')
+  if (row === null || row.accountRef !== command.accountRef || row.state !== 'connected') {
+    return refused(null, 'account_unknown')
+  }
+  const checks = readAccountChecks(row.checks)
+  if (checks.accessCheckedAt !== command.previous) {
+    return accepted(null, { details: { changed: false } })
+  }
+  await stx.tx
+    .update(paymentAccounts)
+    .set({
+      checks: { ...checks, accessCheckedAt: command.at },
       ...stx.provenance,
       updatedAt: sql`now()`,
     })

@@ -553,6 +553,7 @@ export const PAYMENT_ANSWER_SCHEMAS = {
   readConnection: paymentReadingSchema(ConnectionStatusSchema),
   readPlatform: PlatformAccessSchema,
   readAccess: AccountAccessSchema,
+  readRefundAccess: PlatformAccessSchema,
   prepareDomain: paymentWriteOutcomeSchema(EmptyResultSchema),
   createHold: paymentWriteOutcomeSchema(CreateHoldResultSchema),
   findByPaymentId: paymentReadingSchema(ProviderPaymentSchema.nullable()),

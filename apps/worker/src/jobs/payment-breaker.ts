@@ -29,10 +29,13 @@
 import { randomUUID } from 'node:crypto'
 
 import type {
+  PaymentHoldId,
+  PaymentId,
   PaymentProvider,
   PaymentReading,
   PaymentRefusal,
   PaymentWriteOutcome,
+  ProviderCallListener,
   ProviderRef,
 } from '@restro/core'
 import {
@@ -414,12 +417,14 @@ async function act(
  *
  * `onAccessRefused` hears a hold, a capture, a release or a payment read that was refused for the
  * whole account (#1290): it starts the proof, and is never awaited, so it can neither delay nor
- * change the step. A refused card is not one, and a refund never is.
+ * change the step. A refused card is not one, and a refund never is. `onCall` hears each call those
+ * steps make, good or refused, for whoever counts one call's refusals.
  */
 export function watchedProvider(
   provider: PaymentProvider,
   feed: (ok: boolean) => Promise<unknown>,
   onAccessRefused?: (accountRef: string) => void,
+  onCall?: ProviderCallListener,
 ): PaymentProvider {
   const heard = (accountRef: ProviderRef, refusal: PaymentRefusal | undefined) => {
     if (refusal?.scope === 'account') onAccessRefused?.(accountRef.provider)
@@ -464,14 +469,27 @@ export function watchedProvider(
     // Passed through: the proof after an access refusal asks these, and judges what they answer.
     readPlatform: provider.readPlatform.bind(provider),
     readAccess: provider.readAccess.bind(provider),
+    readRefundAccess: provider.readRefundAccess.bind(provider),
     prepareDomain: watch(provider.prepareDomain.bind(provider), wrote),
-    createHold: writing(watch(provider.createHold.bind(provider), wrote)),
-    findByPaymentId: reading(watch(provider.findByPaymentId.bind(provider), read)),
-    readPayment: reading(watch(provider.readPayment.bind(provider), read)),
+    createHold: writing(watch((request) => provider.createHold(request, onCall), wrote)),
+    findByPaymentId: reading(
+      watch(
+        (accountRef: ProviderRef, paymentId: PaymentId, holdId?: PaymentHoldId) =>
+          provider.findByPaymentId(accountRef, paymentId, holdId, onCall),
+        read,
+      ),
+    ),
+    readPayment: reading(
+      watch(
+        (accountRef: ProviderRef, paymentRef: ProviderRef) =>
+          provider.readPayment(accountRef, paymentRef, onCall),
+        read,
+      ),
+    ),
     readNoticeSubject: watch(provider.readNoticeSubject.bind(provider), read),
     readRefunds: watch(provider.readRefunds.bind(provider), read),
-    capture: writing(watch(provider.capture.bind(provider), wrote)),
-    release: writing(watch(provider.release.bind(provider), wrote)),
+    capture: writing(watch((request) => provider.capture(request, onCall), wrote)),
+    release: writing(watch((request) => provider.release(request, onCall), wrote)),
     // Passed through, never fed to the breaker: a refund key that fails must not pause paying (148).
     refundLine: provider.refundLine.bind(provider),
   }

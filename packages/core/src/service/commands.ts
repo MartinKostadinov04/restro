@@ -24,6 +24,7 @@ import { z } from 'zod'
 import { idSchema } from '../ids'
 import { ORDER_EDIT_MAX_AGE_MS, ORDER_LIMITS } from '../table-order'
 import { CALL_WAITER_KINDS } from '../theme'
+import { payingCallRefused, payingRefundKey } from './access-alerts'
 import { ACCESS_WAIT_COMMANDS } from './access-wait'
 import {
   AlertDeliveredSchema,
@@ -96,6 +97,7 @@ import {
   accountLost,
   accountObserved,
   accountStarted,
+  accountWatched,
   CONNECT_PERMISSION,
   ConnectSchema,
   connectAccount,
@@ -112,6 +114,7 @@ import {
   StartedSchema,
   TickCheckSchema,
   tickCheck,
+  WatchedSchema,
 } from './payment-connection'
 import { paymentObserve } from './payment-observe'
 import { PAYMENT_RECOVERY_ALERT_COMMANDS } from './payment-recovery-alert'
@@ -815,6 +818,8 @@ export const SERVICE_COMMANDS = {
   // #112: the payment provider's breaker pauses paying in the app at a venue, never ordering.
   'paying.breaker': payingBreaker(),
   'paying.permission_missing': payingPermissionMissing(),
+  'paying.call_refused': payingCallRefused(),
+  'paying.refund_key': payingRefundKey(),
   'payment.step': paymentStep(),
   // #111: the route after the hold: the queue, the turn, the move, the last check, the close, the
   // capture, the undo, and a manager's answer to an unconfirmed close.
@@ -867,6 +872,14 @@ export const SERVICE_COMMANDS = {
     permission: null,
     idempotency: 'by_state',
     handle: platformRecorded,
+  }),
+  // #1290: the daily look at a quiet account, or the last good call that made one needless.
+  'payment_account.watched': defineCommand({
+    schema: WatchedSchema,
+    origins: ['worker'],
+    permission: null,
+    idempotency: 'by_state',
+    handle: accountWatched,
   }),
   // #87: the Telegram poller heard the bot added to a group by the owner's link, removed from it,
   // or a person pressing Start on theirs. The signed link is the authority, checked by the worker.

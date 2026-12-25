@@ -13,6 +13,7 @@ import {
   newId,
   type PaymentProvider,
   type PaymentWriteOutcome,
+  type PlatformAccess,
   type ProviderPayment,
   type ProviderRef,
   type ProviderRefund,
@@ -39,6 +40,29 @@ allowSlowSetup()
 
 const KIND = 'test-pay'
 const ACCOUNT = 'acct_venue_refund'
+/** What the control read made with the refund key answers (#1290). */
+const KEY_TAKEN: PlatformAccess = {
+  answer: 'good',
+  platformRef: providerRef('acct_restro'),
+  call: 'read the platform',
+  status: 200,
+  requestId: 'req_key',
+}
+const KEY_REFUSED: PlatformAccess = {
+  answer: 'refused',
+  why: 'access',
+  code: 'api_key_expired',
+  call: 'read the platform',
+  status: 401,
+  requestId: 'req_key',
+}
+const KEY_UNREAD: PlatformAccess = {
+  answer: 'unknown',
+  code: 'timed_out',
+  call: 'read the platform',
+  status: null,
+  requestId: null,
+}
 
 describe.skipIf(!hasDatabase)('the refund job', () => {
   let db: TestDatabase
@@ -60,6 +84,9 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
   let unread = false
   /** Set while reading the refunds throws. */
   let readThrows = false
+  /** What the reading made with the refund key answers, and how often it was made. */
+  let refundAccess: PlatformAccess
+  let refundAccessReads = 0
   /** What the test looks at when the provider is asked for a refund, before it answers. */
   let onAsk: () => Promise<void> = async () => {}
   /** What happens after the provider listed the refunds, before the worker has the list. */
@@ -95,6 +122,10 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
         const value = listed.get(paymentRef.provider) ?? []
         await onRead()
         return { complete: true, value }
+      },
+      async readRefundAccess() {
+        refundAccessReads += 1
+        return refundAccess
       },
       async refundLine(request: RefundLineRequest) {
         requests.push(request)
@@ -175,6 +206,8 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
     lineRefund = true
     unread = false
     readThrows = false
+    refundAccess = KEY_TAKEN
+    refundAccessReads = 0
     onAsk = async () => {}
     onRead = async () => {}
     onAnswer = () => {}
@@ -1122,6 +1155,270 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
       expect(row?.provider_refund_ref).toBe('re_1')
       expect(row?.confirmed_at).not.toBeNull()
       expect(await rowsOf(target.paymentId)).toHaveLength(1)
+    })
+
+    /** The alerts about Restro's refund key at the venue, oldest first. */
+    const keyAlerts = () =>
+      query<{ open: boolean; audience: string; quietly: boolean; details: object }>(
+        `select done_at is null as open, audience, details,
+                coalesce((details->>'closedQuietly')::boolean, false) as quietly
+           from restro.alerts
+          where venue_id = $1 and kind = 'payment_refund_key_refused' order by raised_at, id`,
+        [venueId],
+      )
+    const forgetKeyAlerts = () =>
+      query(
+        `delete from restro.alerts where venue_id = $1 and kind = 'payment_refund_key_refused'`,
+        [venueId],
+      )
+
+    it('the refund key refused: Restro is told once, no paying is paused, and the refunds go on waiting', async () => {
+      await forgetKeyAlerts()
+      const targets = [await asked(), await askedOfCard()]
+      answers = [noAccess()]
+      refundAccess = KEY_REFUSED
+      expect(await run()).toMatchObject({ sent: 0, failed: 0, waiting: 2 })
+      const told = {
+        open: true,
+        audience: 'restro',
+        quietly: false,
+        details: { providerKind: KIND, requestId: 'req_key' },
+      }
+      expect(await keyAlerts()).toEqual([told])
+      // One reading a run, however many refunds were refused.
+      expect(refundAccessReads).toBe(1)
+      await run()
+      expect(await keyAlerts()).toEqual([told])
+      expect(
+        await query(
+          `select state, paying_paused_at, breaker from restro.payment_accounts where venue_id = $1`,
+          [venueId],
+        ),
+      ).toEqual([{ state: 'connected', paying_paused_at: null, breaker: null }])
+
+      // The key is taken again: every refund that waited is sent, and the alert says so once.
+      answers = [
+        made(targets[0]?.refundId ?? '', 're_a'),
+        made(targets[1]?.refundId ?? '', 're_b', 2_200),
+      ]
+      requests.length = 0
+      refundAccess = KEY_TAKEN
+      expect(await run()).toMatchObject({ sent: 2, failed: 0 })
+      expect(await keyAlerts()).toEqual([{ ...told, open: false }])
+      await run()
+      expect(await keyAlerts()).toHaveLength(1)
+    })
+
+    it('the refund key is refused at a second club while its alert stands at the first: no second alert', async () => {
+      await forgetKeyAlerts()
+      const first = newId('tn')
+      await provisionTenant(pool, { tenantId: first, name: 'First club' })
+      await query(
+        `insert into restro.auth_organization (id, name, slug) values ($1, 'First club', $2)`,
+        [first, `refund-${newId('tn').slice(3, 11)}`],
+      )
+      const { id: firstVenue } = await provisionVenue(pool, first, {
+        name: 'First club',
+        slug: testSlug('refund'),
+      })
+      await applyService(
+        pool,
+        { type: 'paying.refund_key', action: 'raise', providerKind: KIND, requestId: 'req_first' },
+        {
+          tenantId: first,
+          venueId: firstVenue,
+          origin: 'worker',
+          actor: { kind: 'system' },
+          jobId: `refund-test-${randomUUID()}`,
+        },
+      )
+      const open = () =>
+        query<{ venue_id: string }>(
+          `select venue_id from restro.alerts
+            where kind = 'payment_refund_key_refused' and done_at is null`,
+        )
+      const target = await asked()
+      answers = [noAccess()]
+      refundAccess = KEY_REFUSED
+      expect(await run()).toMatchObject({ waiting: 1 })
+      expect(await open()).toEqual([{ venue_id: firstVenue }])
+
+      // Taken again: the alert closes where it stands, though no refund of that club waited.
+      answers = [made(target.refundId)]
+      requests.length = 0
+      refundAccess = KEY_TAKEN
+      expect(await run()).toMatchObject({ sent: 1 })
+      expect(await open()).toEqual([])
+    })
+
+    const KEY_LACKS: PlatformAccess = { ...KEY_REFUSED, why: 'permission' }
+    /** The alert open since an earlier run; the refund that showed it waits, or not. */
+    async function keyAlertOpen() {
+      await forgetKeyAlerts()
+      const target = await asked()
+      answers = [noAccess()]
+      refundAccess = KEY_REFUSED
+      await run()
+      expect(await keyAlerts()).toMatchObject([{ open: true }])
+      requests.length = 0
+      return target
+    }
+    const noLongerWaits = (refundId: string) =>
+      query('update restro.payment_refunds set failed_at = now() where id = $1', [refundId])
+
+    it.each([
+      ['good', KEY_TAKEN],
+      ['a missing permission', KEY_LACKS],
+      ['no answer', KEY_UNREAD],
+    ])(
+      'a refund is still refused while the reading says %s: the alert stays open',
+      async (_, read) => {
+        await keyAlertOpen()
+        refundAccess = read
+        expect(await run()).toMatchObject({ waiting: 1 })
+        expect(requests).toHaveLength(1)
+        expect(await keyAlerts()).toMatchObject([{ open: true }])
+      },
+    )
+
+    it('one refund is accepted and another refused in one run: the key is taken, and the alert closes', async () => {
+      await keyAlertOpen()
+      await askedOfCard()
+      // Whichever is asked first is refused, and the other one accepted.
+      onAsk = async () => {
+        const { refundId, amountMinor } = requests.at(-1) as RefundLineRequest
+        answers = [noAccess(), made(refundId, 're_one', amountMinor)]
+      }
+      expect(await run()).toMatchObject({ sent: 1 })
+      expect(requests).toHaveLength(2)
+      expect(await keyAlerts()).toMatchObject([{ open: false, quietly: false }])
+    })
+
+    it.each([
+      ['good', KEY_TAKEN],
+      ['a missing permission', KEY_LACKS],
+    ])(
+      'no refund waits and the reading says %s: the alert closes, and says so',
+      async (_, read) => {
+        const target = await keyAlertOpen()
+        await noLongerWaits(target.refundId)
+        refundAccess = read
+        await run()
+        expect(await keyAlerts()).toMatchObject([{ open: false, quietly: false }])
+      },
+    )
+
+    it('no refund waits and the reading is not answered: the alert stays open', async () => {
+      const target = await keyAlertOpen()
+      await noLongerWaits(target.refundId)
+      refundAccess = KEY_UNREAD
+      await run()
+      expect(await keyAlerts()).toMatchObject([{ open: true }])
+    })
+
+    it('a new refund key without the refund right: no alert about the key, and Restro hears of the refund after 30 minutes', async () => {
+      await forgetKeyAlerts()
+      const target = await asked()
+      answers = [noAccess()]
+      refundAccess = KEY_LACKS
+      await run()
+      expect(await alertsOf(target.paymentId)).toEqual([])
+      await older(target.paymentId, 31)
+      await run()
+      await run()
+      expect(await keyAlerts()).toEqual([])
+      expect(await alertsOf(target.paymentId)).toMatchObject([
+        { kind: 'payment_access_waiting', audience: 'restro' },
+      ])
+    })
+
+    /** One run, and what it logged. */
+    async function runLogged() {
+      const lines: string[] = []
+      const capture = await createLogger({
+        level: 'debug',
+        pretty: false,
+        destination: { write: (line: string) => void lines.push(line) },
+      })
+      const result = await runPaymentRefunds(
+        { pool, log: capture, jobId: `refund-test-${randomUUID()}` },
+        { providers: new Map([[KIND, provider()]]) },
+      )
+      return { result, lines: lines.map((line) => JSON.parse(line) as Record<string, unknown>) }
+    }
+
+    it('the alert about the key cannot be written: the run finishes all the same', async () => {
+      await forgetKeyAlerts()
+      await asked()
+      answers = [noAccess()]
+      refundAccess = KEY_REFUSED
+      await query(
+        `alter table restro.alerts add constraint no_key_alert
+           check (kind <> 'payment_refund_key_refused') not valid`,
+      )
+      try {
+        const { result, lines } = await runLogged()
+        expect(result).toMatchObject({ sent: 0, failed: 0, waiting: 1 })
+        expect(lines).toContainEqual(
+          expect.objectContaining({ msg: 'the refund key’s alert could not be settled' }),
+        )
+      } finally {
+        await query('alter table restro.alerts drop constraint no_key_alert')
+      }
+      expect(await keyAlerts()).toEqual([])
+    })
+
+    it('the alert about the key is refused: the run finishes, and the log says which command was', async () => {
+      await forgetKeyAlerts()
+      await asked()
+      answers = [noAccess()]
+      refundAccess = { ...KEY_REFUSED, requestId: 'not a request id' }
+      const { result, lines } = await runLogged()
+      expect(result).toMatchObject({ sent: 0, failed: 0, waiting: 1 })
+      expect(await keyAlerts()).toEqual([])
+      expect(lines).toContainEqual(
+        expect.objectContaining({
+          venueId,
+          provider: KIND,
+          command: 'paying.refund_key',
+          action: 'raise',
+          code: expect.any(String),
+        }),
+      )
+    })
+
+    it('the refund key is taken again while no refund waits: the alert closes by its reading', async () => {
+      await forgetKeyAlerts()
+      const target = await asked()
+      answers = [noAccess()]
+      refundAccess = KEY_REFUSED
+      await run()
+      await query('update restro.payment_refunds set failed_at = now() where id = $1', [
+        target.refundId,
+      ])
+      await run()
+      expect(await keyAlerts()).toMatchObject([{ open: true }])
+      refundAccess = KEY_TAKEN
+      await run()
+      expect(await keyAlerts()).toMatchObject([{ open: false, quietly: false }])
+      // Nothing waits and nothing is open: the provider is asked nothing.
+      const before = refundAccessReads
+      await run()
+      expect(refundAccessReads).toBe(before)
+    })
+
+    it.each([
+      ['is taken: the venue refused the refund, not the key', () => KEY_TAKEN],
+      ['may not make that reading', () => ({ ...KEY_REFUSED, why: 'permission' as const })],
+      ['is not answered about', () => KEY_UNREAD],
+    ])('a refund refused while the refund key %s: no alert about the key', async (_, answer) => {
+      await forgetKeyAlerts()
+      await asked()
+      answers = [noAccess()]
+      refundAccess = answer()
+      expect(await run()).toMatchObject({ waiting: 1 })
+      expect(refundAccessReads).toBe(1)
+      expect(await keyAlerts()).toEqual([])
     })
 
     it('asks again under a new key after each refusal of access: that call made nothing', async () => {

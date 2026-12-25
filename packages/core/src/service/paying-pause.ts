@@ -42,6 +42,7 @@ import {
   PAYING_UNSTABLE_KIND,
   PAYMENT_ACCESS_REFUSED_KIND,
   PAYMENT_ACCESS_REFUSED_TEAM_KIND,
+  PAYMENT_ACCOUNT_LOST_KIND,
   PAYMENT_KEY_REFUSED_KIND,
   PAYMENT_PERMISSION_MISSING_KIND,
 } from './alert-rules'
@@ -49,7 +50,7 @@ import { defineCommand, type ServiceTx } from './definition'
 import {
   ACCESS_PAUSE_CAUSES,
   accessPauseCause,
-  closePauseAlerts,
+  closeAtLift,
   lockPauseAlerts,
   type PAUSE_ALERTS,
 } from './pause-alerts'
@@ -111,7 +112,11 @@ export function payingBreaker() {
     idempotency: 'by_state',
     async handle(stx, command) {
       // The team's unstable alert is locked with them, before the account (the lock order).
-      const open = await lockPauseAlerts(stx, command.unstable ? [PAYING_UNSTABLE_KIND] : [])
+      // So is the alert of a lost account: the lift may say what it kept quiet.
+      const open = await lockPauseAlerts(stx, [
+        ...(command.unstable ? [PAYING_UNSTABLE_KIND] : []),
+        ...(command.action === 'lift' ? [PAYMENT_ACCOUNT_LOST_KIND] : []),
+      ])
       // It never closes by itself, so one of an earlier day never keeps a new one back (#1333).
       const unstableOpen = open.some(
         (alert) => alert.kind === PAYING_UNSTABLE_KIND && alert.serviceDate === stx.serviceDate,
@@ -216,13 +221,7 @@ export function payingBreaker() {
       }
       if (!paused || standing !== known) return kept()
       await set({ payingPausedAt: null })
-      const takesCards = account.state === 'connected' && checks.cardPayments
-      const refusedAlert = open.some((alert) => alert.kind === PAYMENT_ACCESS_REFUSED_KIND)
-      await closePauseAlerts(
-        stx,
-        open,
-        (kind) => !takesCards || (kind === PAYING_PAUSED_KIND && refusedAlert),
-      )
+      await closeAtLift(stx, open, account.state === 'connected' && checks.cardPayments)
       return accepted(null, { details: { paused: false, changed: true } })
     },
   })

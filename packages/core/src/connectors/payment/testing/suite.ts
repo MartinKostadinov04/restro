@@ -32,6 +32,7 @@ import {
   type PaymentCheck,
   partialCaptureCheck,
   reconnectCheck,
+  refundAccessCheck,
   refundLineCheck,
   refundListCheck,
   refundReadBackCheck,
@@ -74,6 +75,7 @@ export function paymentProviderSuite(harness: PaymentHarness): void {
     check('declares its kind and every capability', capabilitiesCheck, harness)
     check('connecting and reading the connection move no money', connectionCheck, harness)
     check("Restro's own account and the venue's both answer", accessReadsCheck, harness)
+    check('the key Restro refunds with answers for itself', refundAccessCheck, harness)
     check('an unfinished account gets a fresh link for the same account', reconnectCheck, harness)
     check('a hold is found by our payment id, and holds once the guest pays', holdCheck, harness)
     check('a hold below the minimum is refused and leaves nothing', minimumCheck, harness)

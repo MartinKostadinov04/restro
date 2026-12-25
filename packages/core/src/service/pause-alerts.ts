@@ -7,12 +7,14 @@
 // pause ends with it. `restro_key` and an outage are about every account and stay.
 
 import { alerts } from '@restro/db'
-import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 
+import { RECEIVERS, type Receiver, readDelivery } from './alert-delivery'
 import {
   PAYING_PAUSED_KIND,
   PAYMENT_ACCESS_REFUSED_KIND,
   PAYMENT_ACCESS_REFUSED_TEAM_KIND,
+  PAYMENT_ACCOUNT_LOST_KIND,
   PAYMENT_KEY_REFUSED_KIND,
 } from './alert-rules'
 import type { ServiceTx } from './definition'
@@ -39,6 +41,7 @@ export interface OpenAlert {
   readonly id: string
   readonly kind: string
   readonly serviceDate: string
+  readonly details: Readonly<Record<string, unknown>>
 }
 
 /**
@@ -55,7 +58,12 @@ export async function lockPauseAlerts(
     kinds.map((kind) => `${kind}:${stx.venueId}`),
   )
   return stx.tx
-    .select({ id: alerts.id, kind: alerts.kind, serviceDate: alerts.serviceDate })
+    .select({
+      id: alerts.id,
+      kind: alerts.kind,
+      serviceDate: alerts.serviceDate,
+      details: alerts.details,
+    })
     .from(alerts)
     .where(
       and(inArray(alerts.kind, kinds), eq(alerts.subjectId, stx.venueId), isNull(alerts.doneAt)),
@@ -64,17 +72,22 @@ export async function lockPauseAlerts(
     .for('update')
 }
 
+/** Whom a closing alert says nothing to: some of its receivers, or everyone. */
+type Unsaid = 'everyone' | readonly Receiver[]
+
 /**
- * Closes the pause's alerts among `open`. One closed quietly sends nothing (`quietReceivers`):
- * its message would say that card payments are back.
+ * Closes the pause's alerts among `open`. Whoever `unsaid` names is sent nothing
+ * (`quietReceivers`): the message would say that card payments are back.
  */
-export async function closePauseAlerts(
+async function closePauseAlerts(
   stx: ServiceTx,
   open: readonly OpenAlert[],
-  quiet: (kind: string) => boolean,
+  unsaid: (alert: OpenAlert) => Unsaid,
 ): Promise<void> {
   for (const alert of open) {
     if (!PAUSE_ALERTS.some((kind) => kind === alert.kind)) continue
+    const quiet = unsaid(alert)
+    const mark = quiet === 'everyone' ? { closedQuietly: true } : { quietFor: quiet }
     await stx.tx
       .update(alerts)
       .set({
@@ -82,8 +95,8 @@ export async function closePauseAlerts(
         doneBy: stx.provenance.actor,
         via: stx.via,
         nextRepeatAt: null,
-        ...(quiet(alert.kind)
-          ? { details: sql`${alerts.details} || '{"closedQuietly": true}'::jsonb` }
+        ...(quiet.length > 0
+          ? { details: sql`${alerts.details} || ${JSON.stringify(mark)}::jsonb` }
           : {}),
         ...stx.provenance,
         updatedAt: sql`now()`,
@@ -98,9 +111,89 @@ export async function closePauseAlerts(
 }
 
 /**
+ * What the alert of a lost account carries when the account came back under a pause: it closed with
+ * no message, because paying was not back yet, and the lift says it (`closeAtLift`).
+ */
+export const TOLD_AT_LIFT = { closedQuietly: true, toldAtLift: true } as const
+
+/** The venue's closed alerts of a lost account that wait for the lift, the last closed first. */
+const waitingForLift = (stx: ServiceTx) =>
+  and(
+    eq(alerts.kind, PAYMENT_ACCOUNT_LOST_KIND),
+    eq(alerts.subjectId, stx.venueId),
+    isNotNull(alerts.doneAt),
+    sql`${alerts.details} ->> 'toldAtLift' = 'true'`,
+  )
+
+/** The order in which the alerts of a lifted pause speak: a refused account before an outage. */
+const SPEAKS_AT_LIFT = [
+  PAYMENT_ACCESS_REFUSED_KIND,
+  PAYMENT_ACCESS_REFUSED_TEAM_KIND,
+  PAYING_PAUSED_KIND,
+] as const
+
+/**
+ * The pause lifted: closes its alerts, so that whoever was told that card payments stopped hears
+ * once that they are back, where they are (`takesCards`). An alert speaks only to those it reached
+ * (its delivery), so each receiver hears it from the first alert that did: the one of a lost
+ * account that came back under the pause, else the pause's own. The alert about Restro's key
+ * always speaks: it says that the key is taken again, which is true whatever this venue's account
+ * does. The caller has claimed the lost account's alerts too (`lockPauseAlerts`).
+ */
+export async function closeAtLift(
+  stx: ServiceTx,
+  open: readonly OpenAlert[],
+  takesCards: boolean,
+): Promise<void> {
+  const heard = new Set<Receiver>()
+  /** Those the alert reached who hear it from another one; the rest hear it from this one. */
+  const alreadyHeard = (details: OpenAlert['details']) => {
+    const delivery = readDelivery(details)
+    const reached = RECEIVERS.filter((receiver) => delivery[receiver] !== undefined)
+    const quiet = reached.filter((receiver) => heard.has(receiver))
+    for (const receiver of reached) heard.add(receiver)
+    return { quiet, speaks: quiet.length < reached.length }
+  }
+
+  const lost = await stx.tx
+    .select({ id: alerts.id, details: alerts.details })
+    .from(alerts)
+    .where(waitingForLift(stx))
+    .orderBy(desc(alerts.doneAt))
+    .for('update')
+  for (const { id, details } of lost) {
+    const { quiet, speaks } = takesCards ? alreadyHeard(details) : { quiet: [], speaks: false }
+    const { toldAtLift: _, closedQuietly, ...rest } = details
+    await stx.tx
+      .update(alerts)
+      .set({
+        // Its message goes out as if it closed now: paying works again only from here.
+        ...(speaks ? { doneAt: sql`now()` } : {}),
+        details: speaks ? { ...rest, quietFor: quiet } : { ...rest, closedQuietly },
+        ...stx.provenance,
+        updatedAt: sql`now()`,
+      })
+      .where(eq(alerts.id, id))
+  }
+
+  const quietAt = new Map<string, readonly Receiver[]>()
+  for (const kind of SPEAKS_AT_LIFT) {
+    for (const alert of open) {
+      if (alert.kind === kind) quietAt.set(alert.id, alreadyHeard(alert.details).quiet)
+    }
+  }
+  await closePauseAlerts(stx, open, (alert) => {
+    if (alert.kind === PAYMENT_KEY_REFUSED_KIND) return []
+    return takesCards ? (quietAt.get(alert.id) ?? []) : 'everyone'
+  })
+}
+
+/**
  * Ends a pause for the refused account, when that is what stands, because the account itself is
  * over: its alerts close with no message, and the caller writes what this returns with its own
- * change of the account. Any other pause stays, and nothing is returned.
+ * change of the account. An alert of a lost account that waited for this pause's lift waits no
+ * more: a later pause's lift is not its own. Any other pause stays, and nothing is returned. The
+ * caller has claimed the lost account's alerts too (`lockPauseAlerts`).
  */
 export async function endRefusedPause(
   stx: ServiceTx,
@@ -110,6 +203,14 @@ export async function endRefusedPause(
   if (account.payingPausedAt === null || accessPauseCause(account.breaker) !== 'access_refused') {
     return {}
   }
-  await closePauseAlerts(stx, open, () => true)
+  await closePauseAlerts(stx, open, () => 'everyone')
+  await stx.tx
+    .update(alerts)
+    .set({
+      details: sql`${alerts.details} - 'toldAtLift'::text`,
+      ...stx.provenance,
+      updatedAt: sql`now()`,
+    })
+    .where(waitingForLift(stx))
   return { payingPausedAt: null, breaker: null }
 }
