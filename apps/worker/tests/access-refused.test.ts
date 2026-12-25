@@ -1869,6 +1869,25 @@ describe.skipIf(!hasDatabase)("the provider refuses Restro's access (#1290)", ()
     ])
   })
 
+  it('the pause lifts while the account takes no cards: "back" is said only once it does again', async () => {
+    const at = await club()
+    const people = await listening(at)
+    await pausedBy(at, 'outage')
+    await people.hear()
+    await end(at, 'restricted')
+    expect(await people.hear()).toContainEqual(expect.stringMatching(/^staff: /))
+    await mended(at)
+    expect(back([...(await people.hear()), ...(await people.hear())])).toEqual([])
+    expect(await kindsAt(at)).toEqual(['payment_account_lost'])
+
+    await connectedAnew(at)
+    expect(back([...(await people.hear()), ...(await people.hear())])).toEqual([
+      expect.stringMatching(/^group/),
+      expect.stringMatching(/^staff: .+: card payments are back on$/),
+      expect.stringMatching(/^team: .+: card payments are back on$/),
+    ])
+  })
+
   it('the refused account was disconnected: a later outage tells of its own end, not of the old loss', async () => {
     const at = await club()
     const people = await listening(at)
