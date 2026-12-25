@@ -268,6 +268,30 @@ describe('the screens', () => {
     }
   })
 
+  it('tells the guest whose card is still charged after its refund failed, whatever the share says (#1290)', () => {
+    const screen = { kind: 'ended', end: 'refund_failed', again: false }
+    for (const state of ['releasing', 'captured'] as const) {
+      const mine = shareHold({ state, reason: 'refund_failed', form: null })
+      for (const share of [
+        { state: 'released', reason: 'share_refunded' },
+        { state: 'isolated', reason: 'share_refunded' },
+        { state: 'released', reason: 'no_receipt' },
+        { state: 'captured', reason: null },
+      ] as const) {
+        expect(shareScreen(shareView({ ...share, mine })), `${state} ${share.state}`).toEqual(
+          screen,
+        )
+      }
+    }
+    // The money is back: nothing of the failed refund is left to say.
+    const back = shareHold({ state: 'released', reason: 'refund_failed', form: null })
+    expect(shareScreen(shareView({ state: 'captured', mine: back })).kind).toBe('settled')
+    // Another phone of that share: today's line.
+    expect(
+      shareScreen(shareView({ state: 'released', reason: 'share_refunded', mine: null })),
+    ).toEqual({ kind: 'ended', end: 'refunded', again: false })
+  })
+
   it('tells a guest who took their part back what became of the share (#987 item 6)', () => {
     const gaveBack = shareHold({ state: 'released', reason: 'withdrawn', form: null })
     // The others paid the bill: it is paid, not "Nothing was charged".

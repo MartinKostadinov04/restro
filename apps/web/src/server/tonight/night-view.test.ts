@@ -87,11 +87,17 @@ describe('the Payments page’s money rows (#1290)', () => {
     expect(view({ toCollectMinor: 4000 }, {}).fix[0]?.money).toMatchObject({ toCollectMinor: 4000 })
   })
 
+  it('keep that only a part of the bill was paid by card', () => {
+    const part = view({}, { kind: 'payment_unconfirmed', partPaid: true })
+    expect(part.money?.alerts[0]).toMatchObject({ variant: 'question', partPaid: true })
+  })
+
   it('say neither where core did not', () => {
     const plain = view({}, {})
     expect(plain.fix[0]?.money).not.toHaveProperty('billOpen')
     expect(plain.fix[0]?.money).not.toHaveProperty('toCollectMinor')
     expect(plain.money?.alerts[0]).not.toHaveProperty('billOpen')
+    expect(plain.money?.alerts[0]).not.toHaveProperty('partPaid')
   })
 })
 

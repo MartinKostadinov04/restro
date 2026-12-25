@@ -325,6 +325,13 @@ describe('a card payment that failed or was taken in part, on Tonight (#1290)', 
     expect(titleOf({ billOpen: true })).toContain("the order's bill is still open")
     expect(titleOf({})).not.toMatch(/Not known|still open/)
     const by = { who: { kind: 'staff', name: 'Test' }, telegram: false } as never
+    // Only a part was charged: said while the question is open, and once it is answered.
+    const part = { variant: 'question', partPaid: true } as const
+    expect(titleOf(part)).toContain('Only part was paid by card')
+    expect(titleOf({ ...part, answer: { code: 'done', by, time: '23:10' } })).toContain(
+      'Only part was paid by card',
+    )
+    expect(titleOf({ variant: 'question' })).not.toContain('Only part')
     const answered = titleOf({
       outcomeUnknown: true,
       answer: { code: 'done', by, time: '23:10' },

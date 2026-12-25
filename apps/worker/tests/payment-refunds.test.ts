@@ -60,6 +60,8 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
   let unread = false
   /** Set while reading the refunds throws. */
   let readThrows = false
+  /** The one payment whose refunds can't be read. */
+  let unreadRef: string | null = null
   /** What the test looks at when the provider is asked for a refund, before it answers. */
   let onAsk: () => Promise<void> = async () => {}
   /** What happens after the provider listed the refunds, before the worker has the list. */
@@ -84,7 +86,8 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
       },
       async readPayment(account: ProviderRef, paymentRef: ProviderRef) {
         accounts.push(account.provider)
-        if (unread) return { complete: false, reason: 'the reading told nothing' }
+        if (unread || paymentRef.provider === unreadRef)
+          return { complete: false, reason: 'the reading told nothing' }
         const row = payments.get(paymentRef.provider)
         return { complete: true, value: row as ProviderPayment }
       },
@@ -175,6 +178,7 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
     lineRefund = true
     unread = false
     readThrows = false
+    unreadRef = null
     onAsk = async () => {}
     onRead = async () => {}
     onAnswer = () => {}
@@ -906,7 +910,10 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
         await older(target.paymentId, 2)
         expect(await run()).toMatchObject({ sent: 0, failed: 0, waiting: 1 })
         expect(await toldTeam(target.paymentId)).toMatchObject([
-          { kind: 'payment_stuck', details: { step: 'refund', providerKind: KIND } },
+          {
+            kind: 'payment_stuck',
+            details: { step: 'refund', providerKind: KIND, waitsFor: 'answer' },
+          },
         ])
         // Once: not again after somebody marked it done.
         await markDone(target.paymentId)
@@ -933,7 +940,10 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
       await older(target.paymentId, 31)
       await run()
       expect(await toldTeam(target.paymentId)).toMatchObject([
-        { kind: 'payment_stuck', details: { step: 'refund', providerKind: KIND } },
+        {
+          kind: 'payment_stuck',
+          details: { step: 'refund', providerKind: KIND, waitsFor: 'answer' },
+        },
       ])
       expect(requests).toHaveLength(1)
     })
@@ -968,12 +978,70 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
         await older(target.paymentId, 31)
         expect(await run()).toMatchObject({ sent: 0, failed: 0, waiting: 1 })
         expect(await toldTeam(target.paymentId)).toMatchObject([
-          { kind: 'payment_stuck', details: { step: 'refund' } },
+          {
+            kind: 'payment_stuck',
+            details: { step: 'refund', providerKind: KIND, waitsFor: 'record' },
+          },
         ])
         expect(requests).toHaveLength(1)
         expect((await rowOf(target.refundId))?.failed_at).toBeNull()
+        // "Restro keeps trying": every run reads the list again, and none sends the refund again.
+        calls.length = 0
+        await run()
+        await run()
+        expect(calls).toEqual(['read', 'read'])
+        landed(target)
+        expect(await run()).toMatchObject({ failed: 0, waiting: 0 })
+        expect((await rowOf(target.refundId))?.provider_refund_ref).toBe('re_1')
+        expect(requests).toHaveLength(1)
       },
     )
+
+    it('keeps the open alert on the refund’s latest case, and raises no second one', async () => {
+      const target = await asked()
+      answers = [unanswered]
+      await run()
+      unread = true
+      await older(target.paymentId, 31)
+      const told = async (by: Record<string, unknown>) => {
+        await run()
+        expect(await toldTeam(target.paymentId)).toMatchObject([
+          { kind: 'payment_stuck', details: { step: 'refund', refundId: target.refundId, ...by } },
+        ])
+      }
+      await told({ waitsFor: 'answer' })
+      unread = false
+      landed(target, 1_200, unreadable)
+      await told({ waitsFor: 'record', providerKind: KIND, paymentId: target.paymentId })
+      unread = true
+      await told({ waitsFor: 'answer' })
+      // Done: what it said stays.
+      await markDone(target.paymentId)
+      unread = false
+      await told({ waitsFor: 'answer' })
+      expect(requests).toHaveLength(1)
+    })
+
+    it('leaves the open alert as it is for another refund of the payment', async () => {
+      const first = await askedOfCard()
+      const second = await askedOfCard(1_100, first.paymentId)
+      answers = [unanswered, unanswered]
+      await run()
+      unread = true
+      await older(first.paymentId, 31)
+      await run()
+      const before = await toldTeam(first.paymentId)
+      expect(before).toHaveLength(1)
+      const [told, other] =
+        before[0]?.details.refundId === first.refundId ? [first, second] : [second, first]
+      expect(before[0]?.details).toMatchObject({ refundId: told.refundId, waitsFor: 'answer' })
+      // Only the other card's refund is on its list now, and can't be saved.
+      unread = false
+      unreadRef = told.ref
+      landed(other, 1_100, unreadable)
+      await run()
+      expect(await toldTeam(first.paymentId)).toEqual(before)
+    })
 
     it.each([
       ['done', true],

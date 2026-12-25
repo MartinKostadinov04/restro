@@ -562,6 +562,56 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
     if (!answer.ok) throw new Error(`no share: ${JSON.stringify(answer)}`)
     return answer.answer?.mine?.state
   }
+  /** Why the phone holding this part is told its own card ended as it did. */
+  async function ownReason(handle: string) {
+    const answer = await guestShare(pool, { code, handle, limiter: LOOSE })
+    if (!answer.ok) throw new Error(`no share: ${JSON.stringify(answer)}`)
+    return answer.answer?.mine?.reason
+  }
+  /** The provider refuses the card's whole refund that is waiting: the refund job's answer. */
+  async function refuseRefund(id: string) {
+    const [live] = await query<{ id: string }>(
+      `select id from restro.payment_refunds
+        where payment_id = $1 and origin = 'share_ended' and failed_at is null`,
+      [id],
+    )
+    if (live === undefined) throw new Error('no refund waiting')
+    const { result } = await applyService(
+      pool,
+      { type: 'payment.refund_sent', refundId: live.id, outcome: 'failed', code: 'declined' },
+      worker(),
+    )
+    expect(result).toMatchObject({ status: 'accepted' })
+  }
+  /** The venue gives a card's whole charge back on the provider's own page, and Restro reads it. */
+  async function venueRefunds(id: string, holdId: string, amountMinor: number) {
+    const [hold] = await query<{ kind: string; ref: string }>(
+      'select provider_kind as kind, provider_payment_ref as ref from restro.payment_holds where id = $1',
+      [holdId],
+    )
+    const { result } = await applyService(
+      pool,
+      {
+        type: 'payment.observe',
+        paymentId: id,
+        providerKind: hold?.kind ?? '',
+        providerPaymentRef: hold?.ref ?? '',
+        capturedMinor: amountMinor,
+        refunds: [{ ref: `re_page_${holdId}`, amountMinor, failed: false }],
+        dispute: null,
+      },
+      worker(),
+    )
+    expect(result).toMatchObject({ status: 'accepted' })
+  }
+  const worker = () =>
+    ({
+      tenantId,
+      venueId: demo.venueId,
+      origin: 'worker',
+      actor: { kind: 'system' },
+      jobId: `refund-${randomUUID()}`,
+    }) as const
   /** What a phone of the table is answered by the state, the table's share with it (#596). */
   async function stateOf(
     input: { since?: number; handle?: string; queuePayment?: GuestStateInput['queuePayment'] } = {},
@@ -1196,7 +1246,8 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
     expect(PAYMENT_TABLES.every((table) => rowsOn(table).length === 0)).toBe(true)
   })
 
-  it('"No receipt", then a card charged after all: once its money is back, only its own phone says the venue is checking (#1290)', async () => {
+  /** "No receipt" on a share whose first card is charged after all (#1290). */
+  async function chargedAfterNoReceipt() {
     const cards: Awaited<ReturnType<typeof holding>>[] = []
     const id = await closedShareBeforeD202(cards)
     const [charged, other] = cards
@@ -1213,6 +1264,30 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
     ).toMatchObject({ kind: 'done' })
     await drive(id)
     expect(await ownCard(charged.handle)).toBe('releasing')
+    return { id, charged, other }
+  }
+
+  it('"No receipt", then a card charged after all whose refund fails: said on its own phone alone, until the money is back (#1290)', async () => {
+    const { id, charged, other } = await chargedAfterNoReceipt()
+    for (let tries = 1; tries < REFUND_CARD_TRIES; tries += 1) {
+      await refuseRefund(id)
+      await drive(id, 2)
+      expect(await ownReason(charged.handle)).not.toBe('refund_failed')
+    }
+    await refuseRefund(id)
+    await drive(id)
+    expect(await ownCard(charged.handle)).toBe('releasing')
+    expect(await ownReason(charged.handle)).toBe('refund_failed')
+    expect(await ownReason(other.handle)).not.toBe('refund_failed')
+    expect(await ownCard(other.handle)).toBe('released')
+    await venueRefunds(id, charged.holdId, 6_000)
+    expect(await ownReason(charged.handle)).not.toBe('refund_failed')
+    // As for any card whose money went back here: the venue is checking, never "Nothing was charged".
+    expect(await ownCard(charged.handle)).toBe('outcome_unknown')
+  })
+
+  it('"No receipt", then a card charged after all: once its money is back, only its own phone says the venue is checking (#1290)', async () => {
+    const { id, charged, other } = await chargedAfterNoReceipt()
     await refunds()
     expect(await drive(id)).toMatchObject({ state: 'released', reason: 'no_receipt' })
     expect(await refundRows(id)).toMatchObject([{ hold_id: charged.holdId, sent: true }])
@@ -2896,6 +2971,30 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
     await drive(id, 2)
     expect(await refundRows(id)).toHaveLength(1)
     expect(refundedAt()).toEqual([[4_000, 4_000]])
+  })
+
+  it('a refund that ran out of tries: said only on the phone of the card still charged, until the money is back (#1290)', async () => {
+    const id = await shared()
+    const first = await holding(id, 6_000)
+    const second = await holding(id, 'rest')
+    await refusedForGood(id)
+    await overdue(id)
+    await drive(id, 3)
+    for (let tries = 1; tries < REFUND_CARD_TRIES; tries += 1) {
+      await refuseRefund(id)
+      await drive(id, 2)
+      expect(await ownReason(second.handle)).not.toBe('refund_failed')
+    }
+    await refuseRefund(id)
+    for (const settled of [false, true]) {
+      if (settled) expect(await drive(id)).toMatchObject({ state: 'released', settled: true })
+      expect(await ownCard(second.handle)).toBe('captured')
+      expect(await ownReason(second.handle)).toBe('refund_failed')
+      expect(await ownReason(first.handle)).not.toBe('refund_failed')
+      expect(await seen()).toMatchObject({ reason: 'share_refunded', mine: null })
+    }
+    await venueRefunds(id, second.holdId, 4_000)
+    expect(await ownReason(second.handle)).not.toBe('refund_failed')
   })
 
   it("staff's Cancel sharing on a share short of one card: the captured card refunded whole, then the lines back (D202, #1068)", async () => {
