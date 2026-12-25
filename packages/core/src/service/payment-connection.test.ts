@@ -644,18 +644,26 @@ describe.skipIf(!hasDatabase)('connecting a payment account (as the restro_app r
       await clearAlerts()
       await connected(true)
       await worker({ type: 'payment_account.lost', accountRef: ACCOUNT, reason: 'account_closed' })
-      await worker({
-        type: 'payment_account.observed',
-        accountRef: ACCOUNT,
-        canTakePayments: true,
-        missing: [],
-        afterReturn: false,
-        guestHost: null,
-        displayName: null,
-      })
+      const goodReading = () =>
+        worker({
+          type: 'payment_account.observed',
+          accountRef: ACCOUNT,
+          canTakePayments: true,
+          missing: [],
+          afterReturn: false,
+          guestHost: null,
+          displayName: null,
+        })
+      await goodReading()
       const after = await account()
       expect(after?.state).toBe('lost_access')
       expect(readAccountChecks(after?.checks).lostReason).toBe('account_closed')
+      // The mark outlives a disconnect too, whatever is read after it.
+      expect(await run({ type: 'payment_account.disconnect' })).toMatchObject({
+        status: 'accepted',
+      })
+      await goodReading()
+      expect(readAccountChecks((await account())?.checks).lostReason).toBe('account_closed')
       await run({ type: 'payment_account.connect', providerKind: 'sim-pay' })
       expect((await account())?.account_ref).toBeNull()
     })

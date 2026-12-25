@@ -33,6 +33,7 @@ import { recoverPayments } from '../src/jobs/payment-recovery'
 import { checkPayment, type PaymentJobDeps, preparePayment } from '../src/jobs/payments'
 import type { JobQueue } from '../src/jobs/types'
 import { createLogger } from '../src/logger'
+import { AccessProofs } from '../src/payments/access-proof'
 import {
   allowSlowSetup,
   createTestDatabase,
@@ -552,6 +553,16 @@ describe.skipIf(!hasDatabase)("the provider refuses Restro's access (#1290)", ()
       ])
     }
 
+    // A venue connected since pauses at its own first refusal; Restro is not told a second time.
+    const since = await club()
+    engine.refuseAccess(providerRef(since.accountRef))
+    await refusedHold(since)
+    await pausedFor(since, 'restro_key')
+    await quiet()
+    expect(await kindsAt(since)).toEqual([])
+    expect(await kindsAt(at)).toEqual(['payment_key_refused'])
+    engine.allowAccess(providerRef(since.accountRef))
+
     // The accounts answer again, the key does not: nothing lifts. Then the key works.
     for (const one of [at, other, elsewhere]) engine.allowAccess(providerRef(one.accountRef))
     await passes(6)
@@ -667,6 +678,16 @@ describe.skipIf(!hasDatabase)("the provider refuses Restro's access (#1290)", ()
     })
     expect(result).toMatchObject({ status: 'accepted' })
     expect(await kindsAt(at)).toEqual(['paying_paused'])
+    const times = async () =>
+      (
+        await query(
+          `select breaker->'open'->'since' as since, breaker->'open'->'holdUntil' as hold_until
+             from restro.payment_accounts where venue_id = $1`,
+          [at.venueId],
+        )
+      )[0]
+    const outage = await times()
+    clock = new Date(clock.getTime() + 60_000)
 
     const facts = {
       controlAnswer: '200',
@@ -682,6 +703,8 @@ describe.skipIf(!hasDatabase)("the provider refuses Restro's access (#1290)", ()
       })
     expect(await pauseFor('access_refused')).toBe(true)
     expect(await account(at)).toMatchObject({ paused: true, cause: 'access_refused' })
+    // One pause: it began with the outage, and its shortest length still counts from there.
+    expect(await times()).toEqual(outage)
     // The outage's own alert is not said to be over: paying never came back between the two.
     const both = ['payment_access_refused', 'payment_access_refused_team', 'paying_paused']
     expect((await kindsAt(at)).sort()).toEqual([...both].sort())
@@ -714,6 +737,28 @@ describe.skipIf(!hasDatabase)("the provider refuses Restro's access (#1290)", ()
     clock = new Date(clock.getTime() + 61_000)
     await refusedHold(at)
     await pausedFor(at, 'access_refused')
+  })
+
+  it('proves nothing about an account the venue no longer uses, nor again while its pause stands', async () => {
+    const at = await club()
+    const control = vi.spyOn(engine, 'readPlatform')
+    engine.refuseAccess(providerRef(at.accountRef))
+    // A worker that has proven nothing yet each time: only what is stored can stop it.
+    const prove = async (accountRef: string) => {
+      const proofs = new AccessProofs()
+      const ref = { tenantId: at.tenantId, venueId: at.venueId }
+      proofs.start({ env: env(), ref, provider, accountRef, breakers })
+      await proofs.settled()
+    }
+    await prove(engine.addAccount().provider)
+    expect(control).not.toHaveBeenCalled()
+    expect(await account(at)).toMatchObject({ paused: false })
+
+    await prove(at.accountRef)
+    expect(control).toHaveBeenCalledTimes(1)
+    expect(await account(at)).toMatchObject({ paused: true, cause: 'access_refused' })
+    await prove(at.accountRef)
+    expect(control).toHaveBeenCalledTimes(1)
   })
 
   // --- Bookings' links ----------------------------------------------------------------------------

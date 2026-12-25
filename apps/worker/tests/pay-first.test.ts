@@ -72,6 +72,7 @@ import {
 import type { JobQueue } from '../src/jobs/types'
 import { createLogger } from '../src/logger'
 import { SIM_SCENARIO_KEY, serviceConnectorFor } from '../src/service-connectors'
+import { accessWatch } from './access-watch'
 import { captureStops, duringTheFirstRead } from './capture-stopped'
 import {
   allowSlowSetup,
@@ -165,7 +166,12 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
       },
     }) as ServiceConnector
   }
+  const watch = accessWatch(
+    (sql, values) => query(sql, values),
+    () => demo.venueId,
+  )
   const deps = (paidWith: PaymentProvider = provider): PaymentJobDeps => ({
+    ...watch.deps(),
     sim: policy,
     providers: new Map([[SIM_PAY_KIND, paidWith]]),
     budgets: simBudgets(simClock),
@@ -322,6 +328,7 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
   /** A fresh night: a new till with no bills, nothing in flight, a new sitting on table 1. */
   beforeEach(async () => {
     engine.clearFaults()
+    await watch.fresh()
     sim.host.engine = buildEngine(loadScenarioFile('pay-first'), { clock: simClock })
     await query(
       `update restro.payments set state = 'released', reason = 'test', form_values = null,
