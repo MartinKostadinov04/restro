@@ -15,9 +15,11 @@ import {
   DEFAULT_PAY_FIRST_SETTINGS,
   hashTableCode,
   type IntegrationId,
+  JOB_NAMES,
   newId,
   type PaymentJob,
   type PaymentProvider,
+  prepareJob,
   providerRef,
   SERVICE_TIMINGS,
   type ServiceConnector,
@@ -4426,7 +4428,8 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
         query(
           `update restro.payment_accounts
               set state = 'connected', paying_paused_at = null, breaker = '{}'::jsonb,
-                  checks = jsonb_set(checks - 'lostReason', '{cardPayments}', 'true')
+                  checks = jsonb_set(checks - 'lostReason', '{cardPayments}', 'true'),
+                  refund_route_off_at = null, refund_route_off_reason = null
             where venue_id = $1`,
           [demo.venueId],
         ),
@@ -4481,6 +4484,63 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
           ['captured', '6000'],
           ['released', null],
         ])
+      })
+
+      // Such a refund switches the refund route off on the account's row, under the payment's lock;
+      // the pause locks the account, then the payment. Both hold the table's order first while its
+      // sitting is open, so here the party has left. The refunded card was charged after it was let
+      // go, so its refund is no part of what the bill took.
+      it('a refund nobody made read at the moment paying stops: neither blocks the other', async () => {
+        const id = await shared()
+        const first = await holding(id, 6_000)
+        await holding(id, 'rest')
+        const answers: unknown[] = []
+        await runUntil(id, 'capture:done', async () => {
+          await asWorker({
+            type: 'share.hold_captured',
+            paymentId: id,
+            holdId: first.holdId,
+            outcome: 'captured',
+            capturedMinor: 6_000,
+            code: null,
+          })
+          const [card] = await query<{ ref: string }>(
+            'select provider_payment_ref as ref from restro.payment_holds where id = $1',
+            [first.holdId],
+          )
+          await query(`update restro.payment_holds set reason = 'withdrawn' where id = $1`, [
+            first.holdId,
+          ])
+          await query(
+            `update restro.sittings set ended_at = now(), end_reason = 'staff_closed'
+              where venue_id = $1 and ended_at is null`,
+            [demo.venueId],
+          )
+          const observe = (paymentId: string) =>
+            asWorker({
+              type: 'payment.observe',
+              paymentId,
+              providerKind: SIM_PAY_KIND,
+              providerPaymentRef: card?.ref ?? '',
+              capturedMinor: 6_000,
+              refunds: [
+                { ref: 're_stray', amountMinor: 700, failed: false, restroRefundId: newId('rf') },
+              ],
+              dispute: null,
+            })
+          answers.push(...(await atTheSameMoment(id, observe, pausePaying)))
+        })
+        expect(answers).toEqual([
+          expect.objectContaining({ status: 'accepted' }),
+          expect.objectContaining({ status: 'accepted' }),
+        ])
+        expect(await records(id)).toBe(1)
+        const [account] = await query<{ off: boolean; paused: boolean }>(
+          `select refund_route_off_at is not null as off, paying_paused_at is not null as paused
+             from restro.payment_accounts where venue_id = $1`,
+          [demo.venueId],
+        )
+        expect(account).toEqual({ off: true, paused: true })
       })
 
       it('between two cards’ captures with nothing recorded: the second’s attempt is refused, and recorded instead', async () => {
@@ -4579,7 +4639,8 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
       })
     })
 
-    it('a manager asked, and a card whose release is refused: looked at again as the recovery does, not each minute', async () => {
+    /** One card charged, the other's release refused by the provider, and a manager asked. */
+    async function releaseRefused() {
       const id = await shared()
       const first = await holding(id, 6_000)
       await holding(id, 'rest')
@@ -4607,11 +4668,48 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
       await preparePayment(refusing, target(id), deps())
       expect(await stored(id)).toMatchObject({ state: 'unconfirmed' })
       expect((await holdsOf(id)).map((hold) => hold.state)).toEqual(['captured', 'releasing'])
-      expect(
-        sent
-          .filter((job) => job.name === 'payment-prepare')
-          .map((job) => (job.options as { startAfter?: number } | undefined)?.startAfter ?? 0),
-      ).toEqual([RELEASE_READ_BACK_SECONDS])
+      return id
+    }
+    /** The payment's jobs queued since `sent` was last emptied. */
+    const queued = () =>
+      sent
+        .filter((job) => job.name === 'payment-prepare')
+        .map((job) => job.options as { startAfter?: number; singletonKey: string; group: unknown })
+
+    it('a manager asked, and a card whose release is refused: looked at again as the recovery does, not each minute', async () => {
+      await releaseRefused()
+      expect(queued().map((job) => job.startAfter ?? 0)).toEqual([RELEASE_READ_BACK_SECONDS])
+    })
+
+    // The queue keeps one waiting job per key, and an answer's job goes in under the payment's own.
+    it('a manager’s answer never waits behind the next look at a card whose release is refused', async () => {
+      const id = await releaseRefused()
+      const answers = prepareJob(JOB_NAMES.paymentPrepare, target(id))
+      const [again] = queued()
+      expect(again?.singletonKey).not.toBe(answers.singletonKey)
+      expect(again?.group).toEqual(answers.group)
+    })
+
+    it('a manager answered, and a card’s release is still refused: it is looked at until it is let go', async () => {
+      const id = await releaseRefused()
+      expect(await answer(id, 'receipt_printed')).toMatchObject({ status: 'accepted' })
+      // The hold stands at the provider for days: every run leaves one more look to come.
+      for (let run = 0; run < 3; run += 1) {
+        await pass(id, RELEASE_READ_BACK_SECONDS * 1_000)
+        sent.length = 0
+        await preparePayment(env(), target(id), deps()).catch((error) => {
+          if (!(error instanceof PaymentStepRetry)) throw error
+        })
+        expect((await holdsOf(id)).map((hold) => hold.state)).toEqual(['captured', 'releasing'])
+        expect(queued()).toHaveLength(1)
+      }
+      expect(await stored(id)).toMatchObject({ state: 'captured', captured_minor: '6000' })
+      // The provider lets the hold go by itself in the end, and the next look sees it.
+      payClock.advance(8 * 24 * 60 * 60_000)
+      sent.length = 0
+      await preparePayment(env(), target(id), deps())
+      expect((await holdsOf(id)).map((hold) => hold.state)).toEqual(['captured', 'released'])
+      expect(queued()).toEqual([])
     })
 
     it('is refused once the bill is closed on the till', async () => {

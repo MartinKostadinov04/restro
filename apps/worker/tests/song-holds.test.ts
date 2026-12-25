@@ -952,9 +952,86 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
         expect(await records(paymentId)).toBe(0)
         engine.clearFaults()
         expect(await everyJob(paymentId)).toEqual([])
+        await liftPaying()
+        expect(await everyJob(paymentId)).toEqual([])
         expect(await stored(paymentId)).toMatchObject({ state: 'captured', captured_minor: '500' })
         expect(engine.movedMinor(providerRef(accountRef)) - moved).toBe(500)
+        expect(await request(requestId)).toMatchObject({ status: 'played' })
+        expect(await records(paymentId)).toBe(0)
+        expect(await alertsOf(paymentId)).toEqual([])
       })
+
+      const releaseSteps = async (paymentId: string) =>
+        (await steps(paymentId)).filter((step) => step.startsWith('release:'))
+      /** A played song whose capture never reached the provider, and paying stopped after it. */
+      async function captureLost(title: string) {
+        const { requestId, paymentId } = await held(title)
+        await markedPlayed(requestId)
+        engine.fault('capture', { kind: 'timeout_before' })
+        const { provider: unread } = watchedProvider(provider, { before: () => engine.failReads() })
+        await runOnce(paymentId, unread)
+        await pausePaying()
+        expect(await records(paymentId)).toBe(0)
+        engine.clearFaults()
+        return { requestId, paymentId }
+      }
+      async function runOnce(paymentId: string, paidWith: PaymentProvider = provider) {
+        await preparePayment(env(), target(paymentId), {
+          ...deps(),
+          providers: new Map([[SIM_PAY_KIND, paidWith]]),
+        }).catch((error) => {
+          if (!(error instanceof PaymentStepRetry)) throw error
+        })
+      }
+
+      it('its capture never landed: let go at the provider first, recorded after, never charged', async () => {
+        const moved = engine.movedMinor(providerRef(accountRef))
+        const { requestId, paymentId } = await captureLost('Paused and lost')
+        const before = await request(requestId)
+        expect(await everyJob(paymentId)).toEqual([])
+        expect(await records(paymentId)).toBe(1)
+        expect(await liftPaying()).toMatchObject({ status: 'accepted' })
+        expect(await everyJob(paymentId)).toEqual([])
+        expect(await stored(paymentId)).toMatchObject({
+          state: 'released',
+          reason: 'paying_unavailable',
+          captured_minor: null,
+        })
+        expect(engine.paymentsOf(providerRef(accountRef), paymentId as never)).toEqual([
+          expect.objectContaining({ status: 'released' }),
+        ])
+        expect(engine.movedMinor(providerRef(accountRef)) - moved).toBe(0)
+        // Played already: the request keeps its place, and nobody is told of money that never moved.
+        expect(await request(requestId)).toMatchObject({ status: before?.status })
+        expect(await alertsOf(paymentId)).toEqual([])
+      })
+
+      it.each([
+        ['refused', { kind: 'refuse', code: 'not_supported' }],
+        ['not answered', { kind: 'timeout_before' }],
+      ] as const)(
+        'its capture never landed and the release is %s: nothing is recorded, and it is tried again later',
+        async (_, fault) => {
+          const { paymentId } = await captureLost(`Paused, release ${_}`)
+          engine.fault('release', fault)
+          await runOnce(paymentId)
+          const tried = await releaseSteps(paymentId)
+          expect(tried.filter((step) => step === 'release:attempting')).toHaveLength(1)
+          // Another run right after sends nothing more.
+          await runOnce(paymentId)
+          expect(await releaseSteps(paymentId)).toEqual(tried)
+          expect(await records(paymentId)).toBe(0)
+          expect(await stored(paymentId)).toMatchObject({ state: 'held', captured_minor: null })
+          expect(await alertsOf(paymentId)).toEqual([])
+          expect(await everyJob(paymentId)).toEqual([])
+          expect(await records(paymentId)).toBe(1)
+          expect(await stored(paymentId)).toMatchObject({
+            state: 'released',
+            reason: 'paying_unavailable',
+            captured_minor: null,
+          })
+        },
+      )
 
       it('between the worker’s last look and its attempt: the record instead of a charge', async () => {
         const { requestId, paymentId } = await held('Paused at the attempt')

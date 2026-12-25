@@ -4109,6 +4109,29 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         expect(rowsOn(POS_TABLE)).toEqual(['2001', '2002'])
       })
 
+      it('its capture never landed and the release is not answered: held back between tries', async () => {
+        const id = await held(1)
+        engine.fault('capture', { kind: 'timeout_before' })
+        await drive(id, 1, watching({ before: () => engine.failReads() }).overrides)
+        await pausePaying()
+        engine.clearFaults()
+        const releases = async () =>
+          (await steps(id)).filter((step) => step.startsWith('release:attempting'))
+        engine.fault('release', { kind: 'timeout_before' })
+        await drive(id, 1)
+        expect(await releases()).toHaveLength(1)
+        // The guest's open phone runs it again at once: nothing more is sent.
+        for (let run = 0; run < 3; run += 1) await drive(id, 1)
+        expect(await releases()).toHaveLength(1)
+        expect(await records(id)).toBe(0)
+        expect(await stored(id)).toMatchObject({ state: 'held', captured_minor: null })
+        // A minute later it is tried again, and the payment is let go.
+        await pass(id, 60_000)
+        await drive(id)
+        expect(await records(id)).toBe(1)
+        expect(await stored(id)).toMatchObject({ state: 'released', captured_minor: null })
+      })
+
       it('the attempt is refused in core while paying is stopped, record or no record', async () => {
         const id = await held(1)
         await payingIs('connected', true)
