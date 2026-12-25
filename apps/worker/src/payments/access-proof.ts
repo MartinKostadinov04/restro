@@ -9,6 +9,11 @@
 //   closed or a restricted account, tell Restro's team of a missing permission, or nothing.
 // - One proof at a time per account, none while the pause it caused stands (its own probes watch the
 //   account then), and none within `PROOF_WAIT_MS` of one that paused nothing.
+// - Two things don't wait for that minute: the slow watch, which looks once a day
+//   (`../jobs/payment-recovery.ts`), and the third refusal running of one call
+//   (`./refused-calls.ts`). One that comes while a proof runs is proven right after it.
+// - A closed account the watch saw is proven while a pause stands too: the pause's own probes learn
+//   no closure. That proof only removes the account; anything else leaves the pause as it is.
 // - Its reads go to the provider itself, not through the breaker: only its verdict pauses.
 //
 // Restro's key is every venue's: a key at fault pauses each venue of that provider, one organisation
@@ -27,6 +32,7 @@ import {
   type PaymentProvider,
   type PaymentReading,
   type PlatformAccess,
+  type ProviderCall,
   providerRef,
   readAccountChecks,
 } from '@restro/core'
@@ -51,6 +57,7 @@ import { and, asc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 import type { PayingRef, PaymentBreakers } from '../jobs/payment-breaker'
 import type { Logger } from '../logger'
 import { judgeAccess } from './access-verdict'
+import { type CallRefusal, openRefusedCalls, RefusedCalls } from './refused-calls'
 
 /** How long after a proof that paused nothing the same account may be proven again. */
 export const PROOF_WAIT_MS = 60_000
@@ -67,6 +74,10 @@ export interface AccessProofStart {
   /** The account that was refused, as the provider names it. */
   readonly accountRef: string
   readonly breakers: PaymentBreakers
+  /** Not one more refusal of a payment step: `PROOF_WAIT_MS` does not hold it back. */
+  readonly urgent?: boolean
+  /** The slow watch read the account as closed: proven even while a pause stands. */
+  readonly closedSeen?: boolean
 }
 
 interface AccountRow {
@@ -80,13 +91,24 @@ export class AccessProofs {
   readonly #waitUntil = new Map<string, number>()
   /** One sweep over every venue at a time, per provider. */
   readonly #sweeps = new Map<string, Promise<unknown>>()
+  /** An urgent one that came while a proof ran: made right after it. */
+  readonly #next = new Map<string, AccessProofStart>()
+  readonly #calls = new RefusedCalls()
 
-  /** Starts a proof unless one runs or was just made. Returns at once and never throws. */
+  /**
+   * Starts a proof unless one runs or was just made; an urgent one is only put off until the one
+   * that runs is over. Returns at once and never throws.
+   */
   start(input: AccessProofStart): void {
-    const key = `${input.ref.tenantId}:${input.ref.venueId}:${input.accountRef}`
-    if (this.#running.has(key)) return
+    const key = keyOf(input)
+    if (this.#running.has(key)) {
+      if (input.urgent !== true) return
+      const closedSeen = input.closedSeen === true || this.#next.get(key)?.closedSeen === true
+      this.#next.set(key, { ...input, closedSeen })
+      return
+    }
     const until = this.#waitUntil.get(key)
-    if (until !== undefined) {
+    if (until !== undefined && input.urgent !== true) {
       if (input.env.now().getTime() < until) return
       this.#waitUntil.delete(key)
     }
@@ -101,13 +123,49 @@ export class AccessProofs {
       .then((paused) => {
         if (!paused) this.#waitUntil.set(key, input.env.now().getTime() + PROOF_WAIT_MS)
         this.#running.delete(key)
+        const next = this.#next.get(key)
+        this.#next.delete(key)
+        if (next !== undefined) this.start(next)
       })
     this.#running.set(key, run)
   }
 
-  /** Waits for the proofs that run now (for tests). */
+  /**
+   * One call of a paying step was answered: good closes the call's alert, and the third refusal
+   * running is proven at once. Returns at once and never throws.
+   */
+  heard(input: AccessProofStart, call: ProviderCall): void {
+    const key = keyOf(input)
+    if (this.#calls.heard(key, call)) this.start({ ...input, urgent: true })
+    if (call.outcome !== 'good') return
+    this.#calls
+      .close(
+        key,
+        call.call,
+        () => openRefusedCalls(input.env.pool, input.ref),
+        () => this.#callRefused(input, 'close', { call: call.call, code: null, requestId: null }),
+      )
+      .catch((error: unknown) => {
+        input.env.log.error(
+          { venueId: input.ref.venueId, err: error },
+          'the alert of a refused call could not be closed',
+        )
+      })
+  }
+
+  /** Waits for the proofs that run now, and what they start (for tests). */
   async settled(): Promise<void> {
-    await Promise.all(this.#running.values())
+    while (this.#running.size > 0) await Promise.all(this.#running.values())
+    await this.#calls.settled()
+  }
+
+  #callRefused(
+    input: AccessProofStart,
+    action: 'raise' | 'close',
+    refusal: CallRefusal,
+  ): Promise<void> {
+    const providerKind = input.provider.kind
+    return this.#write(input, { type: 'paying.call_refused', action, providerKind, ...refusal })
   }
 
   /** True when it paused the venue, or found it paused by an earlier proof. */
@@ -118,7 +176,8 @@ export class AccessProofs {
     if (row === null || row.accountRef !== input.accountRef || row.providerKind !== provider.kind) {
       return false
     }
-    if (accessPauseCause(await breakers.state(env, ref)) !== null) return true
+    const standing = accessPauseCause(await breakers.state(env, ref)) !== null
+    if (standing && input.closedSeen !== true) return true
 
     const control = await provider.readPlatform().catch((): PlatformAccess => noAnswer)
     const reads = { control, storedPlatformRef: row.platformRef }
@@ -161,8 +220,16 @@ export class AccessProofs {
       "the provider refused Restro's access: proven",
     )
 
+    if (standing && verdict.kind !== 'closed') return true
+    // A refusal the key or the account explains is no longer one call's own.
+    if (verdict.kind !== 'all_good' && verdict.kind !== 'unproven') this.#calls.forget(keyOf(input))
     const { accountRef, providerKind } = row
     switch (verdict.kind) {
+      case 'all_good':
+        await this.#calls.tell(keyOf(input), (refusal) =>
+          this.#callRefused(input, 'raise', refusal),
+        )
+        return false
       case 'access_refused': {
         const access = { accountRef, providerKind, facts }
         return (await breakers.pauseFor(env, ref, 'access_refused', access)) !== 'refused'
@@ -259,6 +326,9 @@ export class AccessProofs {
     }
   }
 }
+
+const keyOf = ({ ref, accountRef }: AccessProofStart) =>
+  `${ref.tenantId}:${ref.venueId}:${accountRef}`
 
 /** The proofs every payment job of this process shares. */
 export const SHARED_ACCESS_PROOFS = new AccessProofs()

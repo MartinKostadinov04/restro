@@ -680,6 +680,37 @@ describe.skipIf(!hasDatabase)('connecting a payment account (as the restro_app r
       expect(readAccountChecks((await account())?.checks).platformRef).toBe('restro-1')
     })
 
+    it('gives the daily look at a quiet account to one worker, and keeps its day (#1290)', async () => {
+      await reset()
+      await clearAlerts()
+      await connected(true)
+      const stamp = async () => readAccountChecks((await account())?.checks).accessCheckedAt
+      const watched = (previous: string | null, at: string, accountRef = ACCOUNT) =>
+        worker({ type: 'payment_account.watched', accountRef, previous, at })
+      const [first, second] = ['2026-12-24T20:00:00.000Z', '2026-12-25T20:00:00.000Z']
+      expect(await watched(null, first, 'another-account')).toMatchObject({ status: 'refused' })
+      expect(await watched(null, first)).toMatchObject({ details: { changed: true } })
+      // Another worker that read the account before that stamp.
+      expect(await watched(null, second)).toMatchObject({ details: { changed: false } })
+      expect(await stamp()).toBe(first)
+      // Another write of the account's checks keeps it.
+      await worker({ type: 'payment_account.platform', accountRef: ACCOUNT, platformRef: 'r-1' })
+      await worker({
+        type: 'payment_account.observed',
+        accountRef: ACCOUNT,
+        canTakePayments: true,
+        missing: [],
+        afterReturn: false,
+        guestHost: null,
+        displayName: null,
+      })
+      expect(await stamp()).toBe(first)
+      expect(await watched(first, second)).toMatchObject({ details: { changed: true } })
+      // An account that is not connected is not looked at.
+      await worker({ type: 'payment_account.lost', accountRef: ACCOUNT })
+      expect(await watched(second, second)).toMatchObject({ status: 'refused' })
+    })
+
     it('makes an open alert say the real reason when access is lost during a reconnect', async () => {
       await clearAlerts()
       await connected(true)

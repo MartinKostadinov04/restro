@@ -6,7 +6,7 @@ import { z } from 'zod'
 import { RefusalRequestIdSchema } from '../provider-request-id'
 
 /** The provider's code, or an HTTP status; null when it gave no answer. */
-const AnswerSchema = z
+export const RefusalCodeSchema = z
   .string()
   .regex(/^[A-Za-z0-9_]{1,64}$/)
   .nullable()
@@ -14,13 +14,13 @@ const RequestIdSchema = RefusalRequestIdSchema.nullable()
 
 export const AccessFactsSchema = z.strictObject({
   /** The read of Restro's own account. */
-  controlAnswer: AnswerSchema,
+  controlAnswer: RefusalCodeSchema,
   controlRequestId: RequestIdSchema,
   /** The read made as the venue's account; left out when it was not made. */
-  actingAnswer: AnswerSchema.optional(),
+  actingAnswer: RefusalCodeSchema.optional(),
   actingRequestId: RequestIdSchema.optional(),
   /** The read of the venue's account itself; left out when it was not made. */
-  accountAnswer: AnswerSchema.optional(),
+  accountAnswer: RefusalCodeSchema.optional(),
   accountRequestId: RequestIdSchema.optional(),
 })
 export type AccessFacts = z.infer<typeof AccessFactsSchema>

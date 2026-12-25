@@ -113,6 +113,11 @@ export const AccountChecksSchema = z.looseObject({
    */
   platformRef: z.string().min(1).max(255).nullable().default(null).catch(null),
   /**
+   * The slow watch (#1290): when the account last answered a paying call, or was last looked at
+   * because none did for a day. A new connection starts without it.
+   */
+  accessCheckedAt: z.iso.datetime({ offset: true }).nullable().default(null).catch(null),
+  /**
    * The accounts left behind by a new connection, oldest first, each with its own removal: a
    * payment still open at one is judged by that account, never by the venue's account now.
    * Backend only (rule 3): no view, Log line or answer names one. An entry that cannot be read
@@ -149,6 +154,7 @@ export const NO_CHECKS: AccountChecks = {
   domainHost: null,
   connectAttempt: null,
   platformRef: null,
+  accessCheckedAt: null,
   earlierAccounts: [],
   ticks: { ...NO_TICKS },
 }

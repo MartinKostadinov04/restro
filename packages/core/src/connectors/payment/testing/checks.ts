@@ -378,6 +378,18 @@ export const accessReadsCheck = check(async (run) => {
 })
 
 /**
+ * The control read with the refund key (#1290): good where Restro may refund a line; where it has
+ * no refund key, it concludes nothing. Nothing moves.
+ */
+export const refundAccessCheck = check(async (run) => {
+  const before = await run.moved()
+  const read = run.parse('readRefundAccess', await run.h.provider.readRefundAccess())
+  const wanted = run.h.provider.capabilities.lineRefund ? 'good' : 'unknown'
+  run.expect(read.answer === wanted, `readRefundAccess answered ${read.answer}`)
+  await run.expectMoved('reading the refund key', before)
+})
+
+/**
  * An account that has not finished connecting gets a fresh link for the same account: the owner
  * who left the hosted form half-way must be able to come back to it.
  */

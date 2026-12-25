@@ -7,12 +7,13 @@
 // pause ends with it. `restro_key` and an outage are about every account and stay.
 
 import { alerts } from '@restro/db'
-import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 
 import {
   PAYING_PAUSED_KIND,
   PAYMENT_ACCESS_REFUSED_KIND,
   PAYMENT_ACCESS_REFUSED_TEAM_KIND,
+  PAYMENT_ACCOUNT_LOST_KIND,
   PAYMENT_KEY_REFUSED_KIND,
 } from './alert-rules'
 import type { ServiceTx } from './definition'
@@ -95,6 +96,50 @@ export async function closePauseAlerts(
       details: { alertId: alert.id, lifted: true },
     })
   }
+}
+
+/**
+ * What the alert of a lost account carries when the account came back under a pause: it closed with
+ * no message, because paying was not back yet, and the lift says it (`tellLostAccountBack`).
+ */
+export const TOLD_AT_LIFT = { closedQuietly: true, toldAtLift: true } as const
+
+/**
+ * The pause lifted: the last alert of a lost account that closed under it says now that card
+ * payments are back, when they are. True when it does. The caller has claimed that kind's alerts.
+ */
+export async function tellLostAccountBack(stx: ServiceTx, takesCards: boolean): Promise<boolean> {
+  const kept = await stx.tx
+    .select({ id: alerts.id })
+    .from(alerts)
+    .where(
+      and(
+        eq(alerts.kind, PAYMENT_ACCOUNT_LOST_KIND),
+        eq(alerts.subjectId, stx.venueId),
+        isNotNull(alerts.doneAt),
+        sql`${alerts.details} ->> 'toldAtLift' = 'true'`,
+      ),
+    )
+    .orderBy(desc(alerts.doneAt))
+    .for('update')
+  for (const [index, { id }] of kept.entries()) {
+    const tells = takesCards && index === 0
+    await stx.tx
+      .update(alerts)
+      .set({
+        // Its message goes out as if it closed now: paying works again only from here.
+        ...(tells
+          ? {
+              doneAt: sql`now()`,
+              details: sql`${alerts.details} - 'toldAtLift'::text - 'closedQuietly'::text`,
+            }
+          : { details: sql`${alerts.details} - 'toldAtLift'::text` }),
+        ...stx.provenance,
+        updatedAt: sql`now()`,
+      })
+      .where(eq(alerts.id, id))
+  }
+  return takesCards && kept.length > 0
 }
 
 /**

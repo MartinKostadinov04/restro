@@ -15,7 +15,8 @@
 //        is not enough, because a provider may forget it after a day; the list alone is not either,
 //        because a refund just made may not be on it yet. A refusal of Restro's access is no
 //        failure either: the next run asks under a new key, until access is back or the venue's
-//        removal of Restro is recorded;
+//        removal of Restro is recorded. Restro's team hears of a refund key that is refused
+//        (`../payments/refund-key.ts`);
 //     2. named: read the payment and its refunds back from the provider and record them
 //        (`payment.observe`), which is the only thing that makes the refund "refunded" (D72: no
 //        local success).
@@ -47,6 +48,7 @@ import type { DbPool } from '@restro/db'
 
 import { describeError } from '../errors'
 import type { Logger } from '../logger'
+import { RefundKeyAnswers, settleRefundKeys } from '../payments/refund-key'
 import { refusalFields } from '../payments/refusal-log'
 import { defineJob, type JobDefinition } from './types'
 
@@ -220,6 +222,7 @@ export async function runPaymentRefunds(
   let failed = 0
   let readBackCount = 0
   let waiting = 0
+  const keyAnswers = new RefundKeyAnswers()
   for (const row of await pendingRefunds(env.pool)) {
     const provider = deps.providers.get(row.providerKind)
     if (provider === undefined) {
@@ -340,11 +343,13 @@ export async function runPaymentRefunds(
             }
           }
           const { code, trace } = answer.refusal
+          if (code === 'access_lost') keyAnswers.refusedOne(row)
           const requestId = trace?.requestId ?? null
           if (await recordNotSent(env, row, { outcome: 'failed', code, requestId })) failed += 1
           else waiting += 1
           continue
         }
+        keyAnswers.tookOne(row)
         if (!(await recordSent(env, row, answer.result.ref.provider))) {
           waiting += 1
           continue
@@ -358,6 +363,11 @@ export async function runPaymentRefunds(
       env.log.warn({ refundId: row.refundId, err: describeError(error) }, 'a refund step failed')
       waiting += 1
     }
+  }
+  try {
+    await settleRefundKeys(env, deps.providers, keyAnswers)
+  } catch (error) {
+    env.log.error({ err: describeError(error) }, 'the refund key’s alert could not be settled')
   }
   return { sent, failed, readBack: readBackCount, waiting }
 }

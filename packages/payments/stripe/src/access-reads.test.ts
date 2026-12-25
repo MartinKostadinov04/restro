@@ -6,6 +6,7 @@ import {
   PAYMENT_ANSWER_SCHEMAS,
   PaymentIdSchema,
   type PaymentReading,
+  type ProviderCall,
   providerRef,
 } from '@restro/core'
 import { describe, expect, it } from 'vitest'
@@ -223,8 +224,6 @@ describe('a payment read refused for access', () => {
 })
 
 describe('the control read with the refund key', () => {
-  type WithRefundRead = { readRefundAccess?: () => Promise<unknown> }
-
   it("reads Restro's own account with the refund key, naming no venue", async () => {
     const { asked, keys, stripe } = stripeAnswering(
       good({ id: 'acct_1Restro', object: 'account' }),
@@ -232,7 +231,7 @@ describe('the control read with the refund key', () => {
         refundKey: REFUND_KEY,
       },
     )
-    expect(await (stripe as WithRefundRead).readRefundAccess?.()).toEqual({
+    expect(await stripe.readRefundAccess()).toEqual({
       answer: 'good',
       platformRef: providerRef('acct_1Restro'),
       status: 200,
@@ -244,7 +243,7 @@ describe('the control read with the refund key', () => {
 
   it('is refused for a refund key Stripe does not take (401)', async () => {
     const { stripe } = stripeAnswering(refusal(401, 'api_key_expired'), { refundKey: REFUND_KEY })
-    expect(await (stripe as WithRefundRead).readRefundAccess?.()).toEqual({
+    expect(await stripe.readRefundAccess()).toEqual({
       answer: 'refused',
       why: 'access',
       status: 401,
@@ -255,7 +254,7 @@ describe('the control read with the refund key', () => {
 
   it('with no refund key asks nothing and concludes nothing', async () => {
     const { asked, stripe } = stripeAnswering(refusal(401, 'api_key_expired'))
-    expect(await (stripe as WithRefundRead).readRefundAccess?.()).toMatchObject({
+    expect(await stripe.readRefundAccess()).toMatchObject({
       answer: 'unknown',
       requestId: null,
     })
@@ -264,28 +263,15 @@ describe('the control read with the refund key', () => {
 })
 
 describe('the paying calls, named for whoever counts their refusals', () => {
-  type Call = {
-    accountRef: unknown
-    call: string
-    outcome: string
-    code: string | null
-    requestId: string | null
-  }
-  type Stripe = ReturnType<typeof createStripeProvider>
-  type Reporting = { reportingTo?: (listener: (call: Call) => void) => Stripe }
-
-  async function heard(answer: Answer, ask: (stripe: Stripe) => Promise<unknown>) {
-    const calls: Call[] = []
+  async function heard(answer: Answer) {
+    const calls: ProviderCall[] = []
     const { asked, stripe } = stripeAnswering(answer)
-    const told = (stripe as Reporting).reportingTo?.((call) => calls.push(call)) ?? stripe
-    await ask(told).catch(() => undefined)
+    await stripe.readPayment(ACCOUNT, PAYMENT, (call) => calls.push(call))
     return { calls, asked }
   }
 
   it('names a refused call in its general form: no payment stands in it', async () => {
-    const { calls, asked } = await heard(refusal(403, 'account_invalid'), (stripe) =>
-      stripe.readPayment(ACCOUNT, PAYMENT),
-    )
+    const { calls, asked } = await heard(refusal(403, 'account_invalid'))
     expect(asked[0]?.path).toBe(`/v1/payment_intents/${PAYMENT.provider}`)
     expect(calls).toEqual([
       {
@@ -300,12 +286,8 @@ describe('the paying calls, named for whoever counts their refusals', () => {
 
   it('hears neither a refusal of one payment nor a call nobody answered', async () => {
     for (const answer of [refusal(402, 'card_declined'), refusal(404, 'resource_missing')]) {
-      expect((await heard(answer, (stripe) => stripe.readPayment(ACCOUNT, PAYMENT))).calls).toEqual(
-        [],
-      )
+      expect((await heard(answer)).calls).toEqual([])
     }
-    expect(
-      (await heard('no answer', (stripe) => stripe.readPayment(ACCOUNT, PAYMENT))).calls,
-    ).toEqual([])
+    expect((await heard('no answer')).calls).toEqual([])
   }, 60_000)
 })

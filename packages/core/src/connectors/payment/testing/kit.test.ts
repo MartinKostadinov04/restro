@@ -21,6 +21,7 @@ import {
   otherAccountCheck,
   type PaymentCheck,
   partialCaptureCheck,
+  refundAccessCheck,
   refundListCheck,
   refundReadBackCheck,
   releaseCheck,
@@ -105,6 +106,14 @@ function toyHarness(bug?: Bug): PaymentHarness {
       platformRef: providerRef('toy_platform'),
       call: 'read the platform',
       status: 200,
+      requestId: null,
+    }),
+    // The toy refunds no line, so it has no key to ask with.
+    readRefundAccess: async () => ({
+      answer: 'unknown',
+      code: null,
+      call: 'read the platform',
+      status: null,
       requestId: null,
     }),
     readAccess: async () => ({
@@ -292,6 +301,7 @@ const CASES: readonly [Bug | undefined, PaymentCheck][] = [
   [undefined, otherAccountCheck],
   [undefined, groupHoldsCheck],
   [undefined, accessReadsCheck],
+  [undefined, refundAccessCheck],
   ['refundMethod', operationsCheck],
   ['doubleCapture', oneCaptureCheck],
   ['captureAboveHold', partialCaptureCheck],

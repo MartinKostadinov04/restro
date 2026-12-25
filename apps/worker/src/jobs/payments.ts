@@ -990,10 +990,12 @@ function providerFor(
   const ref = { tenantId: target.tenantId, venueId: target.venueId }
   const provider = providerOf(deps, kind)
   const proofs = deps.accessProofs ?? SHARED_ACCESS_PROOFS
+  const proof = (accountRef: string) => ({ env, ref, provider, accountRef, breakers })
   return watchedProvider(
     provider,
     (ok) => breakers.record(env, ref, { kind: 'call', ok }),
-    (accountRef) => proofs.start({ env, ref, provider, accountRef, breakers }),
+    (accountRef) => proofs.start(proof(accountRef)),
+    (call) => proofs.heard(proof(call.accountRef.provider), call),
   )
 }
 

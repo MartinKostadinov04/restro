@@ -211,6 +211,18 @@ export const PAYMENT_KEY_REFUSED_KIND = 'payment_key_refused'
  * which call. Audience `restro`, one open per venue, call and service day.
  */
 export const PAYMENT_PERMISSION_MISSING_KIND = 'payment_permission_missing'
+/**
+ * The provider refused the same call three times running at one account, while Restro's key and the
+ * account both answered (#1290): it pauses nothing. Audience `restro`; closes with no message at
+ * the next good answer to that call.
+ */
+export const PAYMENT_CALL_REFUSED_KIND = 'payment_call_refused'
+/**
+ * The provider refuses the key Restro refunds with (#1290): refunds wait, and paying uses another
+ * key. One alert per provider, on the venue whose refund showed it. Audience `restro`; closes,
+ * saying so, when the key is taken again.
+ */
+export const PAYMENT_REFUND_KEY_REFUSED_KIND = 'payment_refund_key_refused'
 
 /**
  * A refund the provider shows (#222; decision log 5.3, 5.8): the group is told once, with the table
@@ -284,6 +296,8 @@ export const TEAM_ALERT_KINDS = [
   PAYMENT_ACCESS_REFUSED_TEAM_KIND,
   PAYMENT_KEY_REFUSED_KIND,
   PAYMENT_PERMISSION_MISSING_KIND,
+  PAYMENT_CALL_REFUSED_KIND,
+  PAYMENT_REFUND_KEY_REFUSED_KIND,
   SONG_HOLD_EMAIL_REFUSED_KIND,
   PAYMENT_RECOVERY_FAILING_KIND,
 ] as const
@@ -663,6 +677,19 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
   // Nothing is paused and nothing here can see it mended, so the day's close clears it.
   [PAYMENT_PERMISSION_MISSING_KIND]: {
     ...NOBODY,
+    team: { firstDelayMs: 0, minGapMs: 0, reminder: null },
+    outsideServiceHours: true,
+  },
+  // Nothing is paused: a good answer to the call closes it with no message, the day's close too.
+  [PAYMENT_CALL_REFUSED_KIND]: {
+    ...NOBODY,
+    team: { firstDelayMs: 0, minGapMs: 0, reminder: null },
+    outsideServiceHours: true,
+  },
+  // Open until the key is taken again, whatever the day: refunds wait for it.
+  [PAYMENT_REFUND_KEY_REFUSED_KIND]: {
+    ...NOBODY,
+    closesItself: true,
     team: { firstDelayMs: 0, minGapMs: 0, reminder: null },
     outsideServiceHours: true,
   },

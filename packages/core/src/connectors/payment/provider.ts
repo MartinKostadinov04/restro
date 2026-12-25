@@ -34,6 +34,23 @@ import type {
   StartConnectionResult,
 } from './schemas'
 
+/**
+ * One call a paying step made as a venue's account, as whoever counts refusals hears it (#1290).
+ * Only a definite answer is told: the provider took the call, or it refused Restro's access. A
+ * refusal of one payment, a timeout or an outage is not told at all.
+ */
+export interface ProviderCall {
+  readonly accountRef: ProviderRef
+  /** The call in its general form, with no id in it: two payments refused on it are the same call. */
+  readonly call: string
+  readonly outcome: 'good' | 'refused'
+  /** The provider's own code and request id, where it gave them. */
+  readonly code: string | null
+  readonly requestId: string | null
+}
+/** Hears each call a paying step makes, when the caller passes one; it never changes the step. */
+export type ProviderCallListener = (call: ProviderCall) => void
+
 /** What a provider write answers: done, a definite "no", or `unknown` (read back). */
 export type PaymentWriteOutcome<R> = WriteOutcome<R, PaymentRefusal>
 
@@ -43,6 +60,7 @@ export const PAYMENT_PROVIDER_STEPS = [
   'readConnection',
   'readPlatform',
   'readAccess',
+  'readRefundAccess',
   'prepareDomain',
   'createHold',
   'findByPaymentId',
@@ -92,12 +110,21 @@ export interface PaymentProvider {
    * payment. Only this proves that Restro may still act for the account. It changes nothing.
    */
   readAccess(accountRef: ProviderRef): Promise<AccountAccess>
+  /**
+   * The control read made with the key Restro refunds with, naming no venue (#1290): whether a
+   * refused refund is the key's fault. It says nothing about the key payments are taken with. With
+   * no refund key set nothing is asked, and the answer is `unknown`.
+   */
+  readRefundAccess(): Promise<PlatformAccess>
   /** Register the guest page's host on the account, for wallets (D125 3.6). */
   prepareDomain(request: PrepareDomainRequest): Promise<PaymentWriteOutcome<EmptyResult>>
 
   // Paying (D127 3.1)
   /** Create a hold, idempotent by key; nothing moves. */
-  createHold(request: CreateHoldRequest): Promise<PaymentWriteOutcome<CreateHoldResult>>
+  createHold(
+    request: CreateHoldRequest,
+    heard?: ProviderCallListener,
+  ): Promise<PaymentWriteOutcome<CreateHoldResult>>
   /**
    * Our payment's provider payment, or null where none was made: the read-back after a timeout.
    * With `holdId` (a group payment's hold, #543), the one provider payment made for that hold:
@@ -110,11 +137,13 @@ export interface PaymentProvider {
     accountRef: ProviderRef,
     paymentId: PaymentId,
     holdId?: PaymentHoldId,
+    heard?: ProviderCallListener,
   ): Promise<PaymentReading<ProviderPayment | null>>
   /** The payment's status, amounts, `captureBefore`, the bank's check and its code. */
   readPayment(
     accountRef: ProviderRef,
     paymentRef: ProviderRef,
+    heard?: ProviderCallListener,
   ): Promise<PaymentReading<ProviderPayment>>
   /**
    * The payment a notice is about, read back from the provider as it stands now (#108): the
@@ -136,9 +165,15 @@ export interface PaymentProvider {
     paymentRef: ProviderRef,
   ): Promise<Reading<readonly ProviderRefund[]>>
   /** Capture once, at most the hold, idempotent by key: the only step that moves money. */
-  capture(request: CaptureRequest): Promise<PaymentWriteOutcome<ProviderPayment>>
+  capture(
+    request: CaptureRequest,
+    heard?: ProviderCallListener,
+  ): Promise<PaymentWriteOutcome<ProviderPayment>>
   /** Release a payment that is not captured, idempotent by key; nothing moves. */
-  release(request: ReleaseRequest): Promise<PaymentWriteOutcome<ProviderPayment>>
+  release(
+    request: ReleaseRequest,
+    heard?: ProviderCallListener,
+  ): Promise<PaymentWriteOutcome<ProviderPayment>>
   /**
    * Refund part of a payment Restro captured, once, idempotent by key (the refund decision, 148):
    * the second step that moves money, and the only refund Restro makes. It refunds only a payment
