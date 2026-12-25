@@ -625,7 +625,8 @@ export async function afterRefundFailed(
     })
     return
   }
-  // The part's tries ran out, or nothing is left to give back: the Log and the end of the night show it did not go through (148).
+  // The part's tries ran out, or nothing is left to give back: the Log and the end of the night show
+  // it did not go through (148).
   if (lineRows.some((other) => other.failedAt === null && other.id !== row.id)) return
   for (const other of lineRows) {
     await closeAlertRows(

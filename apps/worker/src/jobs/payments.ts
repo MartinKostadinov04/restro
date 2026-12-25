@@ -3736,8 +3736,9 @@ async function createShareHold(
  * never recorded), then `share.hold_settle`. As `cancel`: only the provider's own `released` ends it,
  * a release refused of a standing hold is read back and never sent again, one refused while the
  * card form was open (#1215) or for Restro's access (#1290) is asked again under a new key, and one
- * whose answer was lost is read back before it is sent again (D125 3.9). A hold that any of these reads shows captured was charged
- * all the same: that is recorded, and core gives it back in full (`share.hold_captured`, #1290).
+ * whose answer was lost is read back before it is sent again (D125 3.9). A hold that any of these
+ * reads shows captured was charged all the same: that is recorded, and core gives it back in full
+ * (`share.hold_captured`, #1290).
  */
 async function releaseShareHold(
   env: PaymentEnvironment,
