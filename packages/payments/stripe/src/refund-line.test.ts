@@ -3,7 +3,8 @@
 // refund is made with the refund-only key alone, on the venue's account, by the refund row's id as
 // the idempotency key and stamped with it; a payment Restro did not make, one not captured, an amount
 // above what is left, and a missing refund key all refuse before any refund request; Stripe's own
-// refusals and timeouts read as refused and unknown.
+// refusals and timeouts read as refused and unknown. A payment that cannot be read is never refunded:
+// a read refused for access is that refusal, every other failed read stays unknown.
 import { idSchema, newId, providerRef } from '@restro/core'
 import { describe, expect, it } from 'vitest'
 
@@ -28,6 +29,8 @@ interface Asked {
 }
 
 interface Scenario {
+  /** What GET /v1/payment_intents/:id answers instead of the payment; `timeout` never answers. */
+  readonly read?: { readonly status: number; readonly body: unknown } | 'timeout'
   readonly status?: string
   readonly metadata?: Record<string, string> | null
   readonly amount?: number
@@ -69,6 +72,17 @@ function fakeStripe(scenario: Scenario = {}, options: { refundKey?: string | nul
       )
     }
     if (url.pathname === '/v1/payment_intents/pi_3Test') {
+      if (scenario.read === 'timeout') {
+        return new Promise((_, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(init.signal?.reason))
+        })
+      }
+      if (scenario.read !== undefined) {
+        return Response.json(scenario.read.body, {
+          status: scenario.read.status,
+          headers: { 'request-id': 'req_read1' },
+        })
+      }
       return Response.json({
         id: 'pi_3Test',
         object: 'payment_intent',
@@ -104,6 +118,7 @@ function fakeStripe(scenario: Scenario = {}, options: { refundKey?: string | nul
     key: PLATFORM_KEY,
     ...(refundKey === null ? {} : { refundKey }),
     fetch,
+    ...(scenario.read === 'timeout' ? { timeoutMs: 20 } : {}),
   })
   return { asked, stripe }
 }
@@ -211,6 +226,65 @@ describe('refundLine', () => {
       refund: { status: 500, error: { type: 'api_error', message: 'try again' } },
     })
     expect(await server.stripe.refundLine(request())).toMatchObject({ kind: 'unknown' })
+  })
+
+  // 401 for an invalid key: https://docs.stripe.com/error-low-level.md; `api_key_expired` and
+  // `account_invalid`: https://docs.stripe.com/error-codes.md, which gives the last no status: the 403
+  // is an assumption, and the code alone reads the same.
+  it.each([
+    [403, 'account_invalid', 'The account is invalid'],
+    [400, 'account_invalid', 'The account is invalid'],
+    [401, 'api_key_expired', `Expired API Key provided: ${PLATFORM_KEY}`],
+  ])(
+    'answers a read of the payment refused for access (%i %s) as that refusal, and refunds nothing',
+    async (status, code, message) => {
+      const { asked, stripe } = fakeStripe({
+        read: { status, body: { error: { type: 'invalid_request_error', code, message } } },
+      })
+      const answer = await stripe.refundLine(request())
+      expect(answer).toMatchObject({
+        kind: 'refused',
+        refusal: {
+          code: 'access_lost',
+          scope: 'account',
+          // Restro's team is told the request Stripe refused.
+          trace: { status, code, requestId: 'req_read1' },
+        },
+      })
+      expect(JSON.stringify(answer)).not.toContain(PLATFORM_KEY)
+      expect(refundRequests(asked)).toEqual([])
+    },
+  )
+
+  it.each<[string, Scenario['read']]>([
+    ['a 500', { status: 500, body: { error: { type: 'api_error', message: 'try again' } } }],
+    ['a 409', { status: 409, body: { error: { type: 'invalid_request_error' } } }],
+    ['a 424', { status: 424, body: { error: { type: 'api_error' } } }],
+    [
+      'a 429',
+      { status: 429, body: { error: { type: 'invalid_request_error', code: 'rate_limit' } } },
+    ],
+    ['a 400 of the request', { status: 400, body: { error: { type: 'invalid_request_error' } } }],
+    ['a payment it cannot read', { status: 200, body: { object: 'payment_intent' } }],
+    ['no answer in time', 'timeout'],
+  ])('stays unknown when the read of the payment gets %s, and refunds nothing', async (_, read) => {
+    const { asked, stripe } = fakeStripe({ read })
+    expect(await stripe.refundLine(request())).toMatchObject({ kind: 'unknown' })
+    expect(asked.map((call) => call.path)).toEqual(['/v1/payment_intents/pi_3Test'])
+  })
+
+  it('refuses a payment that is not on the account as not refundable, and refunds nothing', async () => {
+    const { asked, stripe } = fakeStripe({
+      read: {
+        status: 404,
+        body: { error: { type: 'invalid_request_error', code: 'resource_missing' } },
+      },
+    })
+    expect(await stripe.refundLine(request())).toMatchObject({
+      kind: 'refused',
+      refusal: { code: 'not_eligible' },
+    })
+    expect(refundRequests(asked)).toEqual([])
   })
 
   it('answers a refund that is still pending as made, and one Stripe failed as failed', async () => {
