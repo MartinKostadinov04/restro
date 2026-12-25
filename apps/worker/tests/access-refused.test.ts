@@ -299,7 +299,11 @@ describe.skipIf(!hasDatabase)("the provider refuses Restro's access (#1290)", ()
 
   beforeEach(() => {
     clock = new Date()
-    engine = new SimPayEngine({ clock: { now: () => new Date() } })
+    // A run of its own: two simulators must not hand out the same account's id to two clubs.
+    engine = new SimPayEngine({
+      clock: { now: () => new Date() },
+      run: randomUUID().replaceAll('-', ''),
+    })
     provider = createSimPayProvider({ env: 'test', engine })
     breakers = new PaymentBreakers(() => 0.5)
   })
