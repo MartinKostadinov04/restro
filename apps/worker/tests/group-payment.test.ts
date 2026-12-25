@@ -3759,6 +3759,14 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
         expect(all.findIndex((step) => step.startsWith('release:'))).toBeGreaterThan(recorded)
       }
 
+      /** The table's own alert: what was refused, and by whom. */
+      const toldOfAccess = (id: string) =>
+        query(
+          `select kind, details->>'reason' as reason, details->>'providerKind' as provider
+             from restro.alerts where subject_id = $1 order by kind`,
+          [id],
+        )
+
       /** What the Log keeps of the payment's end: why, and who refused. */
       const logOf = (id: string, toState: string) =>
         query(
@@ -3785,8 +3793,9 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
           why: null,
           provider: SIM_PAY_KIND,
         })
-        // A refused access is told once for the venue, by the proof, never per table (#1290).
-        expect(await alertKinds(id)).toEqual([])
+        expect(await toldOfAccess(id)).toEqual([
+          { kind: 'payment_check_failed', reason: 'access_refused', provider: SIM_PAY_KIND },
+        ])
         expect(await askedForACard(id)).toEqual([])
         await noNewCard(id)
       })
@@ -3892,7 +3901,9 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
           expect(await records(id)).toBe(1)
           await recordedFirst(id)
           await nothingCharged(id, 'access_refused', before)
-          expect(await alertKinds(id)).toEqual([])
+          expect(await toldOfAccess(id)).toEqual([
+            { kind: 'payment_check_failed', reason: 'access_refused', provider: SIM_PAY_KIND },
+          ])
           await noNewCard(id)
         },
       )

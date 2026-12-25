@@ -14,6 +14,7 @@ import {
   ORDER_RATE_KIND,
   ORDER_UNCONFIRMED_KIND,
   PAUSED_KIND,
+  PAYING_PAUSED_KIND,
   PAYING_UNSTABLE_KIND,
   PAYMENT_ACCESS_REFUSED_KIND,
   PAYMENT_ACCESS_REFUSED_TEAM_KIND,
@@ -296,6 +297,22 @@ describe('a refund outside Restro (#503)', () => {
       quietReceivers(PAYMENT_REFUND_ROUTE_OFF_KIND, { outsideRestro: true }, { ordering: true }),
     ).toEqual([])
     expect(quietReceivers(PAUSED_KIND, {}, { ordering: true })).toEqual([])
+  })
+
+  it('sends nothing more about an alert that closed without a word (#1290)', () => {
+    for (const kind of [
+      PAYING_PAUSED_KIND,
+      PAYMENT_ACCESS_REFUSED_KIND,
+      PAYMENT_ACCESS_REFUSED_TEAM_KIND,
+      PAYMENT_KEY_REFUSED_KIND,
+    ]) {
+      expect(quietReceivers(kind, { closedQuietly: true }, { ordering: true })).toEqual([
+        'push',
+        'venueTelegram',
+        'team',
+      ])
+      expect(quietReceivers(kind, {}, { ordering: true })).toEqual([])
+    }
   })
 })
 

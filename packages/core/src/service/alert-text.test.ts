@@ -1178,12 +1178,25 @@ describe("the provider refuses Restro's access (#1290)", () => {
     })
   })
 
-  it('says a closed account is closed, and offers no Reconnect', () => {
-    for (const locale of ['en', 'bg'] as const) {
-      const { body } = said(locale, 'payment_account_lost', { reason: 'account_closed' })
-      expect(body).toContain(locale === 'en' ? 'account is closed' : 'е закрита')
-      expect(body).not.toMatch(/Reconnect|Свържи отново/)
-    }
+  it('says a closed account is closed, and how cards are taken again', () => {
+    const body = (locale: AlertLocale) =>
+      said(locale, 'payment_account_lost', { reason: 'account_closed' }).body
+    expect(body('en')).toMatch(
+      /^Card payments in the app are paused: the venue’s Payco account is closed\. Ordering goes on; take payments in .+\. To take cards again, open Settings, Paying, and choose Reconnect\.$/,
+    )
+    expect(body('bg')).toMatch(
+      /^Плащането с карта в приложението е спряно: сметката на заведението в Payco е закрита\. Поръчките продължават; приемайте плащания в .+\. За да приемате отново карти, отворете Настройки, Плащане, и изберете Свържи отново\.$/,
+    )
+  })
+
+  it('tells the venue of a refusal without a word about payments in progress', () => {
+    // Nothing marks them yet, and nobody was told what became of them.
+    expect(said('en', 'payment_access_refused', {}).body).toMatch(
+      /^Restro’s access to the venue’s account is refused by Payco\. Restro’s team is looking into it\. Ordering goes on; take payments in [^.]+\.$/,
+    )
+    expect(said('bg', 'payment_access_refused', {}).body).toMatch(
+      /^Достъпът на Restro до сметката на заведението е отказан от Payco\. Екипът на Restro проверява\. Поръчките продължават; приемайте плащания в [^.]+\.$/,
+    )
   })
 })
 

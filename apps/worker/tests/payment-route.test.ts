@@ -55,6 +55,7 @@ import {
 import {
   applyService,
   BUDGET_WAIT_MS,
+  closedBreaker,
   DEFAULT_ROLE_PERMISSIONS,
   forgetGuestCodes,
   GUEST_LIMITS,
@@ -68,6 +69,7 @@ import {
   LEASE_MARGIN_MS,
   PAYMENT_STUCK_MS,
   readNightPayments,
+  stepBreaker,
 } from '@restro/core/service'
 import { recordProviderNotice } from '@restro/core/service/notices'
 import { createPool, type DbPool } from '@restro/db'
@@ -1393,8 +1395,12 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       expect(engine.movedMinor(own())).toBe(movedBefore)
       expect(rowsOn(POS_TABLE)).toEqual(['2001', '2002'])
       const ofAccess = reason === 'access_refused'
-      // A refused access is told once for the venue, by the proof; only a refused card per table.
-      expect(await alertsOf(id)).toEqual(ofAccess ? [] : ['payment_check_failed:alerts.answer'])
+      expect(await alertsOf(id)).toEqual(['payment_check_failed:alerts.answer'])
+      const [raised] = await query<{ reason: string | null }>(
+        `select details->>'reason' as reason from restro.alerts where subject_id = $1`,
+        [id],
+      )
+      expect(raised?.reason).toBe(ofAccess ? 'access_refused' : null)
       expect(await records(id)).toBe(ofAccess ? 1 : 0)
       expect(holdStatus(id)).toEqual(['released'])
       expect(calls('closeBill')).toBe(0)
@@ -3795,8 +3801,20 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         expect(rowsOn(POS_TABLE)).toEqual(['2001', '2002'])
         expect(paymentTablesEmpty()).toBe(true)
         expect(calls('closeBill')).toBe(0)
-        // Nobody is told that this table's card was refused: the proof tells what stands, once.
-        expect(await alertsOf(id)).toEqual([])
+        // The table's own alert, whatever the proof then finds out about the venue's account.
+        expect(await alertsOf(id)).toEqual(['payment_check_failed:alerts.answer'])
+        expect(await alertReasons(id)).toEqual(['access_refused'])
+        // The alert names the provider, and the Log's line keeps what the alert was about.
+        const [raised] = await query<{ provider: string; reason: string }>(
+          `select a.details->>'providerKind' as provider, l.details->>'reason' as reason
+             from restro.alerts a
+             join restro.log_entries l on l.venue_id = a.venue_id
+              and l.kind = 'alert.raised' and l.reason = a.kind
+              and l.details->>'alertId' = a.id
+            where a.subject_id = $1`,
+          [id],
+        )
+        expect(raised).toEqual({ provider: SIM_PAY_KIND, reason: 'access_refused' })
       }
       const alertReasons = async (id: string) =>
         (
@@ -3820,36 +3838,87 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         },
       )
 
-      it('the account itself refuses Restro: staff are told that, once for the venue, not that the card was refused (#1290)', async () => {
-        const id = await held(1)
-        engine.fault('capture', { kind: 'refuse', code: 'access_lost' })
-        const refusing = vi.spyOn(engine, 'readAccess').mockReturnValue({
-          answer: 'refused',
-          why: 'access',
-          code: 'no_access',
-          call: 'read as the account',
-          status: 403,
-          requestId: 'req_simacting',
-        })
-        try {
-          await drive(id)
-          expect(await stored(id)).toMatchObject({ state: 'released', reason: 'access_refused' })
-          await vi.waitFor(
-            async () =>
-              expect(
-                await query(
-                  `select kind from restro.alerts
-                    where venue_id = $1 and done_at is null and kind like 'payment_access_refused%'
-                    order by kind`,
-                  [demo.venueId],
-                ),
-              ).toEqual([
-                { kind: 'payment_access_refused' },
-                { kind: 'payment_access_refused_team' },
-              ]),
-            { timeout: 8_000, interval: 40 },
+      /** The venue's own open alerts about paying. */
+      const venueAlerts = async () =>
+        (
+          await query<{ kind: string }>(
+            `select kind from restro.alerts
+              where venue_id = $1 and subject_id = $1 and done_at is null and kind like 'pay%'
+              order by kind`,
+            [demo.venueId],
           )
-          expect(await alertsOf(id)).toEqual([])
+        ).map((row) => row.kind)
+      const read = { code: 'no_access', call: 'read as the account', status: 403 } as const
+      const answers = (why: 'access' | 'permission') =>
+        ({ ...read, answer: 'refused', why, requestId: 'req_simacting' }) as const
+      const unread = { ...read, answer: 'unknown', status: null, requestId: null } as const
+
+      // Whoever serves the table and whoever may pause paying are different people: each is told.
+      it.each([
+        ['finds everything in order', () => vi.spyOn(engine, 'readAccess'), []],
+        ['proves nothing', () => vi.spyOn(engine, 'readPlatform').mockReturnValue(unread), []],
+        [
+          'finds a permission missing',
+          () => vi.spyOn(engine, 'readAccess').mockReturnValue(answers('permission')),
+          ['payment_permission_missing'],
+        ],
+        [
+          "finds Restro's own key at fault",
+          () => vi.spyOn(engine, 'readPlatform').mockReturnValue(answers('access')),
+          ['payment_key_refused'],
+        ],
+        [
+          'finds the account refusing Restro',
+          () => vi.spyOn(engine, 'readAccess').mockReturnValue(answers('access')),
+          ['payment_access_refused', 'payment_access_refused_team'],
+        ],
+      ] as const)(
+        'the proof %s: the table is told all the same (#1290)',
+        async (_case, during, told) => {
+          const id = await held(1)
+          engine.fault('capture', { kind: 'refuse', code: 'access_lost' })
+          const watched = during()
+          try {
+            await drive(id)
+            await watch.settled()
+            await endedByAccess(id, 'access_lost')
+            expect(await venueAlerts()).toEqual(told)
+          } finally {
+            watched.mockRestore()
+          }
+        },
+      )
+
+      /** A pause for the account's refusal as the worker stores it. */
+      const refusedPause = () =>
+        stepBreaker(
+          closedBreaker(),
+          { kind: 'refused', cause: 'access_refused' },
+          Date.now(),
+          () => 0.5,
+        ).state
+
+      it('the venue is paused for it already: the next table is told too (#1290)', async () => {
+        const id = await held(1)
+        const refusing = vi.spyOn(engine, 'readAccess').mockReturnValue(answers('access'))
+        try {
+          engine.fault('capture', { kind: 'refuse', code: 'access_lost' })
+          // Another table's refusal pauses the venue while this one is about to be charged.
+          const { overrides } = watching(
+            {},
+            duringTheFirstRead(provider, async () => {
+              await query(
+                `update restro.payment_accounts
+                    set paying_paused_at = now(), breaker = $2::jsonb where venue_id = $1`,
+                [demo.venueId, JSON.stringify(refusedPause())],
+              )
+            }),
+          )
+          await drive(id, 40, overrides)
+          await watch.settled()
+          await endedByAccess(id, 'access_lost')
+          // The pause's own alerts were raised with it: this table adds none about the venue.
+          expect(await venueAlerts()).toEqual([])
         } finally {
           refusing.mockRestore()
         }

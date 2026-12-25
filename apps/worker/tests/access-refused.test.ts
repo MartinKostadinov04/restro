@@ -28,6 +28,9 @@ import { createPool, type DbPool } from '@restro/db'
 import { createSimPayProvider, SIM_PAY_KIND, SimPayEngine } from '@restro/sim-pay'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { deliverAlerts } from '../src/alerts/deliver'
+import type { PushSender } from '../src/alerts/push'
+import type { TelegramClient } from '../src/alerts/telegram'
 import { PaymentBreakers, PROVIDER_UNREACHABLE_CAUSE } from '../src/jobs/payment-breaker'
 import { recoverPayments } from '../src/jobs/payment-recovery'
 import { checkPayment, type PaymentJobDeps, preparePayment } from '../src/jobs/payments'
@@ -48,6 +51,17 @@ allowSlowSetup()
 const DAY_MS = 24 * 3_600_000
 const NIGHT = { opens: '22:00', lastOrders: '04:30', closes: '05:30' }
 const HOURS = { mon: NIGHT, tue: NIGHT, wed: NIGHT, thu: NIGHT, fri: NIGHT, sat: NIGHT, sun: NIGHT }
+const ALL_DAY = { opens: '07:00', lastOrders: '06:00', closes: '06:59' }
+const ALWAYS_OPEN = {
+  mon: ALL_DAY,
+  tue: ALL_DAY,
+  wed: ALL_DAY,
+  thu: ALL_DAY,
+  fri: ALL_DAY,
+  sat: ALL_DAY,
+  sun: ALL_DAY,
+}
+const TEAM_CHAT = '-1009000000001'
 const LINK_KEY = `access-test-key-${'k'.repeat(32)}`
 /** The simulator's name of Restro's own account; the ids of its answers. */
 const PLATFORM = 'simplatform_restro'
@@ -68,6 +82,7 @@ describe.skipIf(!hasDatabase)("the provider refuses Restro's access (#1290)", ()
   let engine: SimPayEngine
   let provider: ReturnType<typeof createSimPayProvider>
   let breakers: PaymentBreakers
+  let proofs: AccessProofs
   let clock: Date
   const userId = `svc-${newId('us').slice(3)}`
   const tenants = [newId('tn'), newId('tn')] as const
@@ -91,6 +106,7 @@ describe.skipIf(!hasDatabase)("the provider refuses Restro's access (#1290)", ()
     providers: new Map([[SIM_PAY_KIND, provider]]),
     prepaymentsAllowed: true,
     breakers,
+    accessProofs: proofs,
   })
   const target = (club: Club, paymentId: string): PaymentJob => ({
     tenantId: club.tenantId as PaymentJob['tenantId'],
@@ -277,6 +293,176 @@ describe.skipIf(!hasDatabase)("the provider refuses Restro's access (#1290)", ()
     }
   }
 
+  const refOf = (at: Club) => ({ tenantId: at.tenantId, venueId: at.venueId })
+  /** A proof by a worker that has proven nothing yet, waited for. */
+  async function prove(at: Club, accountRef: string = at.accountRef) {
+    const own = new AccessProofs()
+    own.start({ env: env(), ref: refOf(at), provider, accountRef, breakers })
+    await own.settled()
+  }
+  /** What stores a pause an outage started: the breaker's own state after it tripped. */
+  async function outageAt(at: Club) {
+    const step = stepBreaker(
+      closedBreaker(),
+      { kind: 'refused', cause: PROVIDER_UNREACHABLE_CAUSE },
+      clock.getTime(),
+      () => 0.5,
+    )
+    const { result } = await asWorker(at, {
+      type: 'paying.breaker',
+      action: 'pause',
+      cause: PROVIDER_UNREACHABLE_CAUSE,
+      breaker: { ...step.state },
+      unstable: false,
+    })
+    expect(result).toMatchObject({ status: 'accepted' })
+    expect(await kindsAt(at)).toEqual(['paying_paused'])
+  }
+
+  /** How the venue's account stops being one Restro works with, each as it is really recorded. */
+  const ENDS = {
+    removed: (at: Club) =>
+      asWorker(at, { type: 'payment_account.lost', accountRef: at.accountRef } as ServiceCommand),
+    closed: (at: Club) =>
+      asWorker(at, {
+        type: 'payment_account.lost',
+        accountRef: at.accountRef,
+        reason: 'account_closed',
+      } as ServiceCommand),
+    disconnected: async (at: Club) => {
+      await query('update restro.payments set settled_at = now() where venue_id = $1', [at.venueId])
+      return applyService(pool, { type: 'payment_account.disconnect' } as ServiceCommand, staff(at))
+    },
+    restricted: (at: Club) => {
+      engine.restrictAccount(providerRef(at.accountRef), ['id_document'])
+      return asWorker(at, {
+        type: 'payment_account.observed',
+        accountRef: at.accountRef,
+        canTakePayments: false,
+        missing: ['id_document'],
+        afterReturn: false,
+        guestHost: null,
+        displayName: null,
+      } as ServiceCommand)
+    },
+  }
+  const end = async (at: Club, how: keyof typeof ENDS) =>
+    expect((await ENDS[how](at)).result).toMatchObject({ status: 'accepted' })
+  const connect = async (at: Club, providerKind: string = SIM_PAY_KIND) =>
+    expect(
+      (
+        await applyService(
+          pool,
+          { type: 'payment_account.connect', providerKind } as ServiceCommand,
+          staff(at),
+        )
+      ).result,
+    ).toMatchObject({ status: 'accepted' })
+  /** The venue connects a new account, which takes cards. */
+  async function connectedAnew(at: Club): Promise<Club> {
+    await connect(at)
+    const next = engine.addAccount()
+    engine.finishConnecting(next)
+    for (const command of [
+      { type: 'payment_account.started', accountRef: next.provider, guestHost: null },
+      {
+        type: 'payment_account.observed',
+        accountRef: next.provider,
+        canTakePayments: true,
+        missing: [],
+        afterReturn: true,
+        guestHost: null,
+        displayName: null,
+      },
+    ]) {
+      const { result } = await asWorker(at, command as ServiceCommand)
+      expect(result).toMatchObject({ status: 'accepted' })
+    }
+    return { ...at, accountRef: next.provider }
+  }
+
+  /**
+   * The people of one venue and Restro's team, listening: `hear` delivers what is due eleven minutes
+   * later than the time before, and answers what each was sent (the first line, edits included).
+   */
+  async function listening(at: Club) {
+    const chat = `-100${Math.floor(1_000_000_000 + Math.random() * 8_999_999_999)}`
+    const endpoint = `https://fcm.googleapis.com/fcm/send/${randomUUID()}`
+    await query(
+      `update restro.venues
+          set default_locale = 'en_US', settings = jsonb_set(settings, '{ordering}', $2::jsonb)
+        where id = $1`,
+      [
+        at.venueId,
+        JSON.stringify({
+          ...DEFAULT_ORDERING_SETTINGS,
+          serviceHours: ALWAYS_OPEN,
+          alertRecipientUserIds: [userId],
+          telegramChatId: chat,
+        }),
+      ],
+    )
+    const { result } = await applyService(
+      pool,
+      {
+        type: 'push.subscribe',
+        endpoint,
+        p256dh: 'B'.repeat(87),
+        auth: 'a'.repeat(22),
+      } as ServiceCommand,
+      staff(at),
+    )
+    expect(result).toMatchObject({ status: 'accepted' })
+    let heard: string[] = []
+    let messageId = 1
+    let later = 0
+    const first = (text: string) => text.split('\n')[0] ?? ''
+    const push: PushSender = {
+      async send(device, payload) {
+        // One person's phone hears every venue they are told about: only this one's count.
+        if (device.endpoint === endpoint && payload.title.includes(at.name))
+          heard.push(`staff: ${payload.title}`)
+        return 'sent'
+      },
+    }
+    const telegram: TelegramClient = {
+      async sendMessage(chatId, text) {
+        if (chatId === chat) heard.push(`group: ${first(text)}`)
+        if (chatId === TEAM_CHAT && text.includes(at.name)) heard.push(`team: ${first(text)}`)
+        messageId += 1
+        return { chatId, messageId }
+      },
+      async editMessage(ref, text) {
+        if (ref.chatId === chat) heard.push(`group, edited: ${first(text)}`)
+      },
+      async answerCallback() {},
+      async getMe() {
+        return { username: 'restro_bot' }
+      },
+      async getUpdates() {
+        return []
+      },
+    }
+    const retryAfter = new Map<string, number>()
+    return {
+      async hear(): Promise<string[]> {
+        heard = []
+        later += 11 * 60_000
+        const at = Date.now() + later
+        await deliverAlerts({
+          pool,
+          log,
+          now: () => new Date(at),
+          push,
+          telegram,
+          teamChatId: TEAM_CHAT,
+          retryAfter,
+        })
+        return heard.sort()
+      },
+    }
+  }
+
   beforeAll(async () => {
     db = await createTestDatabase()
     pool = createPool(db.appUrl, { applicationName: 'restro-worker-access-tests', max: 6 })
@@ -309,10 +495,13 @@ describe.skipIf(!hasDatabase)("the provider refuses Restro's access (#1290)", ()
     })
     provider = createSimPayProvider({ env: 'test', engine })
     breakers = new PaymentBreakers(() => 0.5)
+    proofs = new AccessProofs()
   })
 
   // Each test has its own clubs and simulator: an earlier test's club is no longer connected.
   afterEach(async () => {
+    vi.restoreAllMocks()
+    await proofs.settled()
     await quiet()
     await query(
       `update restro.payment_accounts
@@ -591,20 +780,38 @@ describe.skipIf(!hasDatabase)("the provider refuses Restro's access (#1290)", ()
     expect(await account(at)).toMatchObject({ paused: true, cause: 'restro_key' })
   })
 
-  it("no stored account of Restro's: nothing to compare, so the venue's refusal is what counts", async () => {
-    const at = await club()
-    await query(
+  const forgetPlatform = (at: Club) =>
+    query(
       `update restro.payment_accounts set checks = checks - 'platformRef' where venue_id = $1`,
       [at.venueId],
     )
+  const storedPlatform = async (at: Club) =>
+    (
+      await query<{ ref: string | null }>(
+        `select checks->>'platformRef' as ref from restro.payment_accounts where venue_id = $1`,
+        [at.venueId],
+      )
+    )[0]?.ref
+
+  it("no stored account of Restro's: nothing to compare, so the venue's refusal is what counts", async () => {
+    const at = await club()
+    await forgetPlatform(at)
     engine.refuseAccess(providerRef(at.accountRef))
     await refusedHold(at)
     await pausedFor(at, 'access_refused')
-    const [row] = await query<{ ref: string | null }>(
-      `select checks->>'platformRef' as ref from restro.payment_accounts where venue_id = $1`,
-      [at.venueId],
-    )
-    expect(row?.ref).toBe(PLATFORM)
+    // Restro's own account answered, the venue's refused it: a key of another account of ours would
+    // look the same, and storing that one would make every later proof blame the venue.
+    expect(await storedPlatform(at)).toBeNull()
+  })
+
+  it("Restro's own account is stored once a proof has reached the venue's with it", async () => {
+    const at = await club()
+    await forgetPlatform(at)
+    engine.fault('createHold', { kind: 'refuse', code: 'access_lost' })
+    await refusedHold(at)
+    engine.clearFaults()
+    await eventually(async () => expect(await storedPlatform(at)).toBe(PLATFORM))
+    expect(await account(at)).toMatchObject({ paused: false })
   })
 
   it.each([
@@ -744,21 +951,383 @@ describe.skipIf(!hasDatabase)("the provider refuses Restro's access (#1290)", ()
     const control = vi.spyOn(engine, 'readPlatform')
     engine.refuseAccess(providerRef(at.accountRef))
     // A worker that has proven nothing yet each time: only what is stored can stop it.
-    const prove = async (accountRef: string) => {
-      const proofs = new AccessProofs()
-      const ref = { tenantId: at.tenantId, venueId: at.venueId }
-      proofs.start({ env: env(), ref, provider, accountRef, breakers })
-      await proofs.settled()
-    }
-    await prove(engine.addAccount().provider)
+    await prove(at, engine.addAccount().provider)
     expect(control).not.toHaveBeenCalled()
     expect(await account(at)).toMatchObject({ paused: false })
 
-    await prove(at.accountRef)
+    await prove(at)
     expect(control).toHaveBeenCalledTimes(1)
     expect(await account(at)).toMatchObject({ paused: true, cause: 'access_refused' })
-    await prove(at.accountRef)
+    await prove(at)
     expect(control).toHaveBeenCalledTimes(1)
+  })
+
+  // --- What a pause is about ----------------------------------------------------------------------
+
+  it.each(['removed', 'closed', 'disconnected'] as const)(
+    'the refused account is %s: its pause ends with it, and a new account starts unpaused',
+    async (how) => {
+      const at = await club()
+      const people = await listening(at)
+      engine.refuseAccess(providerRef(at.accountRef))
+      await refusedHold(at)
+      await pausedFor(at, 'access_refused')
+      await eventually(async () => expect(await kindsAt(at)).toHaveLength(2))
+      expect(await people.hear()).toHaveLength(3)
+
+      await end(at, how)
+      expect(await account(at)).toMatchObject({ paused: false, cause: null })
+      expect(await kindsAt(at)).toEqual(how === 'disconnected' ? [] : ['payment_account_lost'])
+      // Paying did not come back: nobody is told that it did.
+      expect((await people.hear()).filter((said) => said.includes('back'))).toEqual([])
+
+      // The worker's memory of the pause ends too: no probe of an account that is over.
+      const probes = vi.spyOn(engine, 'readAccess')
+      const said = vi.spyOn(log, 'info')
+      await passes(4)
+      expect(probes).not.toHaveBeenCalled()
+      const next = await connectedAnew(at)
+      expect(await account(next)).toMatchObject({ state: 'connected', paused: false, cause: null })
+      await passes(4)
+      expect(probes).not.toHaveBeenCalled()
+      expect(said).not.toHaveBeenCalledWith(expect.anything(), 'paying in the app is back')
+
+      // And the new account's own refusal is proven like any other.
+      engine.refuseAccess(providerRef(next.accountRef))
+      await refusedHold(next)
+      await pausedFor(next, 'access_refused')
+      expect(await logged(next, 'paying.stopped')).toHaveLength(2)
+    },
+  )
+
+  it('a restriction and a reconnection of the same account keep the pause; another provider ends it', async () => {
+    const at = await club()
+    engine.refuseAccess(providerRef(at.accountRef))
+    await prove(at)
+    expect(await account(at)).toMatchObject({ paused: true, cause: 'access_refused' })
+    await end(at, 'restricted')
+    expect(await account(at)).toMatchObject({ paused: true, cause: 'access_refused' })
+    await connect(at)
+    expect(await account(at)).toMatchObject({ state: 'connecting', paused: true })
+    await connect(at, 'other-pay')
+    expect(await account(at)).toMatchObject({ state: 'connecting', paused: false, cause: null })
+    const pause = ['payment_access_refused', 'payment_access_refused_team']
+    expect((await kindsAt(at)).filter((kind) => pause.includes(kind))).toEqual([])
+  })
+
+  it.each(['removed', 'closed', 'restricted', 'disconnected'] as const)(
+    "Restro's key works again and the account is %s: the pause ends with no word of cards being back",
+    async (how) => {
+      const at = await club()
+      const people = await listening(at)
+      engine.refusePlatform('access')
+      await prove(at)
+      expect(await account(at)).toMatchObject({ paused: true, cause: 'restro_key' })
+      expect(await kindsAt(at)).toEqual(['payment_key_refused'])
+      expect(await people.hear()).toEqual([expect.stringMatching(/^team: /)])
+
+      // The key is every account's: this one being gone does not mend it.
+      await end(at, how)
+      expect(await account(at)).toMatchObject({ paused: true, cause: 'restro_key' })
+      const own = how === 'disconnected' ? [] : ['payment_account_lost']
+      expect(await kindsAt(at)).toEqual([...own, 'payment_key_refused'])
+      await people.hear()
+
+      engine.refusePlatform(null)
+      await passes(12, at)
+      expect(await account(at)).toMatchObject({ paused: false, cause: null })
+      expect(await kindsAt(at)).toEqual(own)
+      expect(await people.hear()).toEqual([])
+    },
+  )
+
+  it("Restro's key works again at a venue that takes cards: Restro's team is told once", async () => {
+    const at = await club()
+    const people = await listening(at)
+    engine.refusePlatform('access')
+    await prove(at)
+    await people.hear()
+    engine.refusePlatform(null)
+    await passes(12, at)
+    expect(await account(at)).toMatchObject({ paused: false })
+    expect(await people.hear()).toEqual([`team: ${at.name}: card payments are back on`])
+    expect(await people.hear()).toEqual([])
+  })
+
+  it.each([
+    ['connected and able to take cards', 'connected', true, 2],
+    ['connected, its form not finished', 'connected', false, 0],
+    ['still being connected', 'connecting', false, 0],
+  ] as const)(
+    'an outage is over and the account is %s: "back" is said only where it is true',
+    async (_, state, cardPayments, told) => {
+      const at = await club()
+      const people = await listening(at)
+      if (!cardPayments) engine.restrictAccount(providerRef(at.accountRef), ['id_document'])
+      await query(
+        `update restro.payment_accounts
+            set state = $2, checks = checks || jsonb_build_object('cardPayments', $3::boolean)
+          where venue_id = $1`,
+        [at.venueId, state, cardPayments],
+      )
+      await outageAt(at)
+      expect(await people.hear()).toHaveLength(2)
+      await passes(12, at)
+      expect(await account(at)).toMatchObject({ paused: false })
+      expect(await kindsAt(at)).not.toContain('paying_paused')
+      const back = (await people.hear()).filter((said) => said.includes('are back at'))
+      expect(back).toHaveLength(told)
+    },
+  )
+
+  it('a refusal took over an outage’s pause: one message says paying works again', async () => {
+    const at = await club()
+    const people = await listening(at)
+    await outageAt(at)
+    await people.hear()
+    engine.refuseAccess(providerRef(at.accountRef))
+    await prove(at)
+    expect(await account(at)).toMatchObject({ paused: true, cause: 'access_refused' })
+    await people.hear()
+    engine.allowAccess(providerRef(at.accountRef))
+    await passes(12, at)
+    expect(await account(at)).toMatchObject({ paused: false })
+    expect(await kindsAt(at)).toEqual([])
+    const back = [...(await people.hear()), ...(await people.hear())]
+    expect(back.filter((said) => said.startsWith('staff: '))).toEqual([
+      `staff: ${at.name}: card payments are back on`,
+    ])
+    expect(back.filter((said) => said.includes('are back at'))).toEqual([])
+  })
+
+  // --- The sweep over every venue -----------------------------------------------------------------
+
+  it('the sweep stops halfway: the venue that started it is paused and Restro knows of them all', async () => {
+    const at = await club()
+    const other = await club()
+    const elsewhere = await club(tenants[1])
+    engine.refusePlatform('access')
+    const real = breakers.pauseFor.bind(breakers)
+    let calls = 0
+    const pauseFor = vi.spyOn(breakers, 'pauseFor').mockImplementation(async (...args) => {
+      calls += 1
+      if (calls > 1) throw new Error('the worker stopped')
+      return real(...args)
+    })
+    await prove(at)
+    expect(await account(at)).toMatchObject({ paused: true, cause: 'restro_key' })
+    const [alert, ...more] = await alertsAt(at)
+    expect(more).toEqual([])
+    expect(alert).toMatchObject({ kind: 'payment_key_refused', details: { venueCount: 3 } })
+    const { venues } = (alert ?? { details: {} }).details as { venues?: string[] }
+    expect([...(venues ?? [])].sort()).toEqual([at.name, other.name, elsewhere.name].sort())
+    for (const one of [other, elsewhere])
+      expect(await account(one)).toMatchObject({ paused: false })
+
+    // The next refusal, at another venue, finishes it, and Restro is not told twice.
+    pauseFor.mockRestore()
+    await prove(other)
+    for (const one of [other, elsewhere]) {
+      expect(await account(one)).toMatchObject({ paused: true, cause: 'restro_key' })
+      expect(await kindsAt(one)).toEqual([])
+    }
+  })
+
+  it('a venue that disconnects during the sweep is not paused, and the others are', async () => {
+    const at = await club()
+    const gone = await club()
+    const elsewhere = await club(tenants[1])
+    engine.refusePlatform('access')
+    const real = breakers.pauseFor.bind(breakers)
+    vi.spyOn(breakers, 'pauseFor').mockImplementation(async (...args) => {
+      await query(`update restro.payment_accounts set state = 'disconnected' where venue_id = $1`, [
+        gone.venueId,
+      ])
+      return real(...args)
+    })
+    await prove(at)
+    for (const one of [at, elsewhere]) {
+      expect(await account(one)).toMatchObject({ paused: true, cause: 'restro_key' })
+    }
+    expect(await account(gone)).toMatchObject({ state: 'disconnected', paused: false })
+    expect((await breakers.state(env(), refOf(gone))).open).toBeNull()
+  })
+
+  it('the venue whose refusal started the sweep disconnects: the next one carries the alert', async () => {
+    const at = await club()
+    const other = await club()
+    engine.refusePlatform('access')
+    vi.spyOn(provider, 'readPlatform').mockImplementation(async () => {
+      await query(`update restro.payment_accounts set state = 'disconnected' where venue_id = $1`, [
+        at.venueId,
+      ])
+      return engine.readPlatform()
+    })
+    await prove(at)
+    expect(await account(at)).toMatchObject({ paused: false })
+    expect(await account(other)).toMatchObject({ paused: true, cause: 'restro_key' })
+    expect(await alertsAt(other)).toEqual([
+      expect.objectContaining({
+        kind: 'payment_key_refused',
+        details: expect.objectContaining({ venueCount: 1, venues: [other.name] }),
+      }),
+    ])
+  })
+
+  it('a venue paused for its own account already is not counted among those the key pauses', async () => {
+    const at = await club()
+    const refused = await club()
+    engine.refuseAccess(providerRef(refused.accountRef))
+    await prove(refused)
+    engine.refusePlatform('access')
+    await prove(at)
+    expect(await account(refused)).toMatchObject({ paused: true, cause: 'access_refused' })
+    expect((await alertsAt(at))[0]?.details).toMatchObject({ venueCount: 1, venues: [at.name] })
+  })
+
+  it('more venues than the alert can name: it names thirty and says how many there are', async () => {
+    const at = await club()
+    for (let n = 0; n < 31; n += 1) {
+      const venue = await provisionVenue(pool, at.tenantId, {
+        name: `Many ${n}`,
+        slug: testSlug('access'),
+      })
+      await query(
+        `insert into restro.payment_accounts
+           (tenant_id, venue_id, provider_kind, account_ref, state, checks, connected_at, source, actor, job_id)
+         values ($1, $2, $3, $4, 'connected', $5::jsonb, now(), 'restro', 'system', 'test-seed')`,
+        [
+          at.tenantId,
+          venue.id,
+          SIM_PAY_KIND,
+          engine.addAccount().provider,
+          JSON.stringify({ cardPayments: true, platformRef: PLATFORM }),
+        ],
+      )
+    }
+    engine.refusePlatform('access')
+    await prove(at)
+    const details = (await alertsAt(at))[0]?.details as { venueCount: number; venues: string[] }
+    expect(details.venueCount).toBe(32)
+    expect(details.venues).toHaveLength(30)
+    expect(details.venues[0]).toBe(at.name)
+  })
+
+  // --- What was proven, against what is stored now ------------------------------------------------
+
+  it('the venue changes its account while the proof runs: the new one is not paused for the old', async () => {
+    const at = await club()
+    const next = engine.addAccount()
+    engine.finishConnecting(next)
+    const becomes = (accountRef: string) =>
+      query('update restro.payment_accounts set account_ref = $2 where venue_id = $1', [
+        at.venueId,
+        accountRef,
+      ])
+    engine.refuseAccess(providerRef(at.accountRef))
+    const control = vi.spyOn(engine, 'readPlatform')
+    vi.spyOn(provider, 'readAccess').mockImplementationOnce(async (ref) => {
+      await becomes(next.provider)
+      return engine.readAccess(ref)
+    })
+    const own = new AccessProofs()
+    const again = async (accountRef: string) => {
+      own.start({ env: env(), ref: refOf(at), provider, accountRef, breakers })
+      await own.settled()
+    }
+    await again(at.accountRef)
+    expect(await account(at)).toMatchObject({ paused: false, cause: null })
+    expect(await kindsAt(at)).toEqual([])
+    expect(await logged(at, 'paying.stopped')).toEqual([])
+    // Nothing was paused, so nothing is remembered as paused.
+    expect((await breakers.state(env(), refOf(at))).open).toBeNull()
+
+    // The old account is waited for, as after any proof that paused nothing.
+    await becomes(at.accountRef)
+    await again(at.accountRef)
+    expect(control).toHaveBeenCalledTimes(1)
+    await becomes(next.provider)
+    // The new one's own refusal is proven at once.
+    engine.refuseAccess(next)
+    await again(next.provider)
+    expect(control).toHaveBeenCalledTimes(2)
+    expect(await account(at)).toMatchObject({ paused: true, cause: 'access_refused' })
+  })
+
+  it('the account is recorded as closed while the proof runs: no pause on top of it', async () => {
+    const at = await club()
+    engine.refuseAccess(providerRef(at.accountRef))
+    vi.spyOn(provider, 'readAccess').mockImplementationOnce(async (ref) => {
+      await end(at, 'closed')
+      return engine.readAccess(ref)
+    })
+    await prove(at)
+    expect(await account(at)).toMatchObject({ state: 'lost_access', paused: false })
+    expect(await kindsAt(at)).toEqual(['payment_account_lost'])
+  })
+
+  it('another worker that does not know the refusal neither overwrites the pause nor lifts it', async () => {
+    const at = await club()
+    const other = new PaymentBreakers(() => 0.5)
+    await other.state(env(), refOf(at))
+    engine.refuseAccess(providerRef(at.accountRef))
+    await prove(at)
+    const stored = async () =>
+      (
+        await query('select breaker from restro.payment_accounts where venue_id = $1', [at.venueId])
+      )[0]
+    const before = await stored()
+    const kinds = await kindsAt(at)
+
+    // The provider goes down as that worker sees it: it pauses, as for any outage.
+    await other.record(env(), refOf(at), { kind: 'refused', cause: PROVIDER_UNREACHABLE_CAUSE })
+    expect(await account(at)).toMatchObject({ paused: true, cause: 'access_refused' })
+    expect(await stored()).toEqual(before)
+    expect(await kindsAt(at)).toEqual(kinds)
+    expect((await other.state(env(), refOf(at))).open?.cause).toBe('access_refused')
+
+    // What such a worker writes while its own pause goes on, and when it thinks the outage is over.
+    for (const action of ['progress', 'lift'] as const) {
+      const { result } = await asWorker(at, {
+        type: 'paying.breaker',
+        action,
+        cause: null,
+        breaker: { ...closedBreaker() },
+        unstable: false,
+      })
+      expect(result).toMatchObject({ status: 'accepted', details: { paused: true } })
+      expect(await stored()).toEqual(before)
+      expect(await kindsAt(at)).toEqual(kinds)
+    }
+  })
+
+  it('a restriction whose reading did not come back whole records nothing', async () => {
+    const at = await club()
+    engine.refuseAccess(providerRef(at.accountRef), 'restricted', { unread: true })
+    await prove(at)
+    expect(await account(at)).toMatchObject({ state: 'connected', paused: false, lost: null })
+    expect(await kindsAt(at)).toEqual([])
+  })
+
+  it('a proof that fails leaves the payment step alone, and is tried again after a minute', async () => {
+    const at = await club()
+    engine.refuseAccess(providerRef(at.accountRef))
+    const pauseFor = vi
+      .spyOn(breakers, 'pauseFor')
+      .mockRejectedValue(new Error('the database is gone'))
+    const booking = await refusedHold(at)
+    await proofs.settled()
+    expect(pauseFor).toHaveBeenCalledTimes(1)
+    expect(await payment(booking.paymentId)).toMatchObject({ state: 'released' })
+    expect(await account(at)).toMatchObject({ paused: false })
+    pauseFor.mockRestore()
+
+    await refusedHold(at)
+    await proofs.settled()
+    expect(await account(at)).toMatchObject({ paused: false })
+    clock = new Date(clock.getTime() + 61_000)
+    await refusedHold(at)
+    await pausedFor(at, 'access_refused')
   })
 
   // --- Bookings' links ----------------------------------------------------------------------------

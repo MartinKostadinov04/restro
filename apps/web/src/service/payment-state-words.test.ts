@@ -135,6 +135,6 @@ describe('Reconnect (#1290)', () => {
     const helps = (
       ['lost', 'restricted', 'paused', 'refused', 'closed', 'restro_key'] as const
     ).filter(reconnectHelps)
-    expect(helps).toEqual(['lost', 'restricted'])
+    expect(helps).toEqual(['lost', 'restricted', 'closed'])
   })
 })

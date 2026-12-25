@@ -127,12 +127,18 @@ describe('the banner of card payments that stopped (#115, #1290)', () => {
     draw({ banners: [], paying: { state, canReconnect } })
 
   it('offers Reconnect only where connecting again helps', () => {
-    for (const state of ['lost', 'restricted'] as const) {
+    // A closed account too: connecting makes a new one.
+    for (const state of ['lost', 'restricted', 'closed'] as const) {
       const { unmount } = stopped(state)
       expect(screen.getByRole('link', { name: 'Reconnect' })).toBeTruthy()
       unmount()
+      // Only for the person who may connect payments; anyone else reads who does.
+      const { container, unmount: gone } = stopped(state, false)
+      expect(screen.queryByRole('link')).toBeNull()
+      expect(container.textContent).toContain('reconnects it in Settings')
+      gone()
     }
-    for (const state of ['paused', 'refused', 'closed', 'restro_key'] as const) {
+    for (const state of ['paused', 'refused', 'restro_key'] as const) {
       const { unmount } = stopped(state)
       expect(screen.queryByRole('link')).toBeNull()
       unmount()
