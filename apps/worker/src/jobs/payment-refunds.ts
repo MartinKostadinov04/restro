@@ -86,7 +86,7 @@ async function recordNotSent(
   row: PendingRefund,
   answer:
     | { readonly outcome: 'failed'; readonly code: string; readonly requestId?: string | null }
-    | { readonly outcome: 'unanswered' | 'unread' },
+    | { readonly outcome: 'unanswered' | 'listed' | 'unread' },
 ): Promise<boolean> {
   const { result } = await applyService(
     env.pool,
@@ -240,7 +240,7 @@ export async function runPaymentRefunds(
           if (read.listed) {
             if (read.recorded) readBackCount += 1
             else {
-              await recordNotSent(env, row, { outcome: 'unanswered' })
+              await recordNotSent(env, row, { outcome: 'listed' })
               waiting += 1
             }
             continue
@@ -332,9 +332,9 @@ export async function runPaymentRefunds(
               continue
             }
             if (read === null || read.listed) {
-              // What is left is not known yet, or the refund is there and could not be recorded: the
-              // key stays, and the wait's clock runs.
-              await recordNotSent(env, row, { outcome: 'unanswered' })
+              // What is left is not known yet (`unanswered`), or the refund is there and could not be
+              // recorded (`listed`): the key stays, and the wait's clock runs.
+              await recordNotSent(env, row, { outcome: read === null ? 'unanswered' : 'listed' })
               waiting += 1
               continue
             }

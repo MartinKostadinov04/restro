@@ -1097,9 +1097,10 @@ async function refundAdvanceLine(
  * - the provider refuses Restro's access (`failed` with such a code): that call made nothing, and
  *   the refund goes out once access is back. It ends as a failure once the venue's removal of Restro
  *   is recorded, as any other refusal does at once;
- * - nothing is settled (`unanswered`): the call got no answer (a timeout is not one), too little is
- *   left at the provider and its refunds can't be read, or they hold this refund and that could not
- *   be recorded. The key stays the same;
+ * - nothing is settled (`unanswered`): the call got no answer (a timeout is not one), or too little is
+ *   left at the provider and its refunds can't be read. The key stays the same;
+ * - the provider's refunds hold this one, and that could not be recorded (`listed`): it is not sent
+ *   again, and the next run reads and records once more;
  * - after an earlier attempt the provider's refunds can't be read (`unread`): whether it made this one
  *   is not known, so no call is made.
  * The worker may say each of them on every run; the result then carries `waiting`.
@@ -1109,7 +1110,7 @@ export function paymentRefundSent() {
     schema: z.strictObject({
       type: z.literal('payment.refund_sent'),
       refundId,
-      outcome: z.enum(['attempting', 'sent', 'failed', 'unanswered', 'unread']),
+      outcome: z.enum(['attempting', 'sent', 'failed', 'unanswered', 'listed', 'unread']),
       /** *Backend*: the provider's id of the refund, when `sent`. */
       providerRefundRef: z
         .string()
@@ -1225,7 +1226,9 @@ export function paymentRefundSent() {
       const wait = refundWaitOf(command)
       if (
         wait !== null &&
-        (wait.kind === 'unanswered' || !(await refundAccountRemoved(stx, payment, row.holdId)))
+        (wait.kind === 'unanswered' ||
+          wait.kind === 'listed' ||
+          !(await refundAccountRemoved(stx, payment, row.holdId)))
       ) {
         await refundWaits(stx, locked, row.id, command.idempotencyKey ?? row.id, wait)
         return accepted(null, { details: { refundId: row.id, changed: false, waiting: true } })
@@ -1262,6 +1265,7 @@ function refundWaitOf(command: {
   readonly requestId?: string | null | undefined
 }): RefundWait | null {
   if (command.outcome === 'unanswered') return { kind: 'unanswered' }
+  if (command.outcome === 'listed') return { kind: 'listed' }
   if (command.outcome === 'unread') return { kind: 'unread' }
   return command.code !== undefined && isAccountRefusal(command.code)
     ? { kind: 'refused', code: command.code, requestId: command.requestId ?? null }

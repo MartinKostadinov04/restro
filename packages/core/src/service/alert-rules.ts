@@ -61,6 +61,14 @@ export const OUT_OF_STOCK_KIND = 'item_out_of_stock'
 /** A card payment's close could not be confirmed (#111): a manager or owner answers it. */
 export const PAYMENT_UNCONFIRMED_KIND = 'payment_unconfirmed'
 /**
+ * True where such an alert is about a bill that only some of the cards paid, with something still to
+ * be collected (#1290): its details carry how much (`toCollectMinor`).
+ */
+export function somethingToCollect(details: Readonly<Record<string, unknown>>): boolean {
+  const { question, toCollectMinor } = details
+  return question === 'paid' && typeof toCollectMinor === 'number' && toCollectMinor > 0
+}
+/**
  * After "No receipt", a card payment's items are not back on its table (#153): the bill may have
  * closed after all, and a manager or owner checks the till again.
  */

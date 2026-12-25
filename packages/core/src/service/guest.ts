@@ -127,6 +127,7 @@ import {
 } from './read'
 import type { Refused, ServiceResult } from './results'
 import { loadSendMenu } from './send-menu'
+import { cardRefundFailed } from './share-refund-state'
 import { readTableCapabilities } from './table-capabilities'
 
 /** The screens a phone polls from (design §6): the menu polls slower than the order and the bill. */
@@ -2354,6 +2355,10 @@ export interface GuestTableShare {
   /** This phone's own hold, named by its handle; null without one. */
   readonly mine: {
     readonly state: string
+    /**
+     * Why it ended, or `refund_failed` while the card is charged and its refund ran out of tries
+     * (`cardRefundFailed`), until the venue has given the money back.
+     */
     readonly reason: string | null
     /** The part with its tip. */
     readonly amountMinor: number
@@ -2510,22 +2515,28 @@ async function readShare(
       .where(eq(venues.id, target.venueId))
     const mine =
       handleHash === null ? null : (holds.find((hold) => hold.handleHash === handleHash) ?? null)
-    const [refund] =
-      mine === null || !chargedAfterLetGo(mine)
+    // Only a card that is given back in full has such a refund: one charged after it was let go, or
+    // one of a share that ended after some cards were charged.
+    const refunds =
+      mine === null ||
+      !(chargedAfterLetGo(mine) || (mine.state === 'captured' && payment.reason === SHARE_REFUNDED))
         ? []
         : await tx
-            .select({ id: paymentRefunds.id })
+            .select({
+              holdId: paymentRefunds.holdId,
+              failedAt: paymentRefunds.failedAt,
+              providerRefundRef: paymentRefunds.providerRefundRef,
+            })
             .from(paymentRefunds)
             .where(
-              and(
-                eq(paymentRefunds.holdId, mine.id),
-                isNull(paymentRefunds.failedAt),
-                isNotNull(paymentRefunds.providerRefundRef),
-              ),
+              and(eq(paymentRefunds.holdId, mine.id), eq(paymentRefunds.origin, 'share_ended')),
             )
-            .limit(1)
-    const givenBack = refund !== undefined
-    return { payment, holds, mine, givenBack, lines, bills: reading?.bills, venue }
+    const givenBack =
+      mine !== null &&
+      (refunds.some((row) => row.failedAt === null && row.providerRefundRef !== null) ||
+        (mine.capturedMinor !== null && mine.refundedMinor >= mine.capturedMinor))
+    const refundFailed = mine !== null && cardRefundFailed(mine, refunds)
+    return { payment, holds, mine, givenBack, refundFailed, lines, bills: reading?.bills, venue }
   })
   if (found === null) return null
   const { payment, holds, mine, lines } = found
@@ -2587,7 +2598,8 @@ async function readShare(
       mine === null
         ? null
         : {
-            // Charged after it was let go: it is being given back until its refund is sent. A
+            // Charged after it was let go: it is being given back until its refund is sent, or the
+            // venue has refunded it itself. A
             // share whose end says nothing was charged is not this guest's: their own phone says
             // the venue is checking (`outcome_unknown`), as for any card that was charged (#1290).
             state: !chargedAfterLetGo(mine)
@@ -2597,7 +2609,7 @@ async function readShare(
                 : saysUncharged(payment)
                   ? 'outcome_unknown'
                   : 'released',
-            reason: mine.reason,
+            reason: found.refundFailed ? 'refund_failed' : mine.reason,
             amountMinor: mine.amountMinor,
             tipMinor: mine.tipMinor,
             form:

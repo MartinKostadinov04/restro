@@ -58,6 +58,7 @@ import {
   PAYMENT_REFUND_ALARM_KIND,
   PAYMENT_STRANDED_KIND,
   PAYMENT_UNCONFIRMED_KIND,
+  somethingToCollect,
 } from './alert-rules'
 import type { DisputeEvidenceInput, EvidenceWho } from './dispute-evidence'
 import { lineRefundStanding } from './line-refund-state'
@@ -204,6 +205,8 @@ export interface NightMoneyAlert {
   readonly outcomeUnknown: boolean
   /** A capture that failed with the bill still open on the POS (#1290). */
   readonly billOpen?: true
+  /** Only some of the cards were charged, and something was still to be collected (#1290). */
+  readonly partPaid?: true
   /** Null while open. */
   readonly answer: {
     /** A payment answer's code, `seen` (an acknowledgement) or `expired` (the hold ran out). */
@@ -920,6 +923,9 @@ async function moneySections(
       raisedAt: row.raisedAt,
       outcomeUnknown: row.details.outcome === 'unknown',
       ...(row.details.billClosed === false ? { billOpen: true as const } : {}),
+      ...(row.kind === PAYMENT_UNCONFIRMED_KIND && somethingToCollect(row.details)
+        ? { partPaid: true as const }
+        : {}),
     }
     if (row.doneAt === null) return { ...base, answer: null }
     const question =

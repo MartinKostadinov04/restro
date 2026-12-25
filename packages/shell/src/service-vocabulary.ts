@@ -191,7 +191,8 @@ export type ShareHoldState = (typeof SHARE_HOLD_STATES)[number]
  * `strings.services.paying.share`): the time ran out, staff cancelled it, this guest took their
  * part back, or the bill changed under it, each with nothing charged; or (`refunded`, D202, #1068)
  * it ended after some cards were taken, and each is being refunded in full; or (`not_charged`,
- * D213) Restro lost access to the venue's payment account before the card was charged. `other`
+ * D213) Restro lost access to the venue's payment account before the card was charged; or
+ * (`refund_failed`, #1290) this guest's own card was charged and could not be refunded. `other`
  * carries no reason of its own.
  */
 export const SHARE_ENDS = [
@@ -200,6 +201,7 @@ export const SHARE_ENDS = [
   'withdrawn',
   'bill_changed',
   'refunded',
+  'refund_failed',
   'not_charged',
   'other',
 ] as const

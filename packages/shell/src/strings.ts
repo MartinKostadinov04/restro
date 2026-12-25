@@ -406,6 +406,8 @@ export interface ShareStrings {
    * (D202, #1068).
    */
   readonly refunded: string
+  /** This guest's own card was charged, and its refund did not go through (#1290). */
+  readonly refundFailed: string
   /**
    * Above what is left, while the share takes parts again because one card did not go through
    * after the bill was set aside (D202, #1068).
@@ -1524,6 +1526,8 @@ const EN: Strings = {
         billChanged: 'The bill changed. Nothing was charged.',
         refunded:
           'Paying together has ended and the bill is still open. Every card that paid is being refunded in full.',
+        refundFailed:
+          'Your card was charged, and we couldn’t refund it. Please ask the staff to give the money back.',
         shortOfCard:
           'One card didn’t go through; the other cards have paid. Pay what’s left to finish.',
         startAgain: 'Start again',
@@ -2295,6 +2299,8 @@ const BG: Strings = {
         billChanged: 'Сметката се промени. Нищо не е таксувано.',
         refunded:
           'Общото плащане приключи и сметката остава отворена. Всяка карта, която е платила, получава цялата сума обратно.',
+        refundFailed:
+          'Картата ви е таксувана, но не успяхме да върнем сумата. Помолете персонала да ви я върне.',
         shortOfCard:
           'Едно плащане с карта не мина, останалите карти са платили. Платете остатъка, за да приключите.',
         startAgain: 'Започни отначало',

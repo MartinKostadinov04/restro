@@ -116,6 +116,8 @@ export interface MoneyAlertView {
   readonly outcomeUnknown?: true
   /** A capture that failed with the bill still open on the POS (#1290). */
   readonly billOpen?: true
+  /** Only some of the cards were charged, and something was still to be collected (#1290). */
+  readonly partPaid?: true
   readonly table: string
   readonly numbered: boolean
   readonly answer: {
@@ -344,6 +346,7 @@ export function paymentsView(read: NightPayments, timezone: string): PaymentsVie
                   linesNotBack: alert.kind === 'payment_lines_not_back',
                   ...(alert.outcomeUnknown ? { outcomeUnknown: true } : {}),
                   ...(alert.billOpen ? { billOpen: true } : {}),
+                  ...(alert.partPaid ? { partPaid: true } : {}),
                   table: alert.table,
                   numbered: alert.numbered,
                   answer:

@@ -283,6 +283,8 @@ const ENDS: Readonly<Record<string, { end: ShareEnd; again: boolean }>> = {
 
 /** The share's reason once it ended after some cards were taken (core's `SHARE_REFUNDED`). */
 const SHARE_REFUNDED = 'share_refunded'
+/** This phone's own reason while its card is charged and could not be refunded (#1290). */
+const REFUND_FAILED = 'refund_failed'
 /** The share's reason while it waits for one guest's new card (core's `SHARE_SHORT`). */
 const SHARE_SHORT = 'share_short'
 
@@ -349,11 +351,15 @@ function shareOnly(share: ShareView): ShareScreen {
  * (refunded, or D213's two endings). A part that was let go (the guest took it back, or the card never
  * held) no longer speaks for this phone: it follows the share like a phone with no part, so the
  * guest sees the share still gathering, the bill paid by the others, or the share's own ending,
- * "The bill changed" with "Start again" included (#987 item 6).
+ * "The bill changed" with "Start again" included (#987 item 6). A part whose card was charged and
+ * could not be refunded says so before anything else, wherever the share stands (#1290).
  */
 export function shareScreen(share: ShareView): ShareScreen {
   const mine = share.mine
   if (mine === null) return shareOnly(share)
+  if (mine.reason === REFUND_FAILED && (mine.state === 'releasing' || mine.state === 'captured')) {
+    return { kind: 'ended', end: REFUND_FAILED, again: false }
+  }
   switch (mine.state) {
     case 'requested':
       return { kind: 'preparing' }
@@ -403,6 +409,7 @@ export function shareEndText(words: PayingStrings, end: ShareEnd): string {
   if (end === 'bill_changed') return words.share.billChanged
   if (end === 'expired') return words.share.expired
   if (end === 'refunded') return words.share.refunded
+  if (end === REFUND_FAILED) return words.share.refundFailed
   // One line for a bill and for a group payment (D213).
   if (end === 'not_charged') return words.ended.no_receipt
   return words.share.nothingCharged

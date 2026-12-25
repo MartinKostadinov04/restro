@@ -263,11 +263,10 @@ export const ACCESS_WAIT_COMMANDS = {
 /** What left the refund to be sent. */
 export type RefundWait =
   | { readonly kind: 'refused'; readonly code: string; readonly requestId: string | null }
-  /**
-   * No answer; too little is left at the provider, and its refunds can't be read; or its refunds hold
-   * this one, and Restro could not record it.
-   */
+  /** No answer; or too little is left at the provider, and its refunds can't be read. */
   | { readonly kind: 'unanswered' }
+  /** The provider's refunds hold this one, and Restro could not record it. */
+  | { readonly kind: 'listed' }
   /** No call was made: whether an earlier one made the refund can't be read. */
   | { readonly kind: 'unread' }
 
@@ -302,6 +301,37 @@ const stepsOfRefund = (paymentId: string, refundId: string) =>
     eq(paymentSteps.step, REFUND_LINE_STEP),
     sql`split_part(${paymentSteps.idempotencyKey}, ':', 1) = ${refundId}`,
   )
+
+/**
+ * Keeps the open alert about this refund on what the refund waits for now: the provider's answer, or
+ * Restro's own record of a refund the provider holds. The alert's words follow it (`alertText`). An
+ * alert that is done, or about another refund of the payment, stays as it is.
+ */
+async function sayWaitsFor(
+  stx: ServiceTx,
+  payment: RefundLocked['payment'],
+  refundId: string,
+  waitsFor: 'answer' | 'record',
+): Promise<void> {
+  await stx.tx
+    .update(alerts)
+    .set({
+      details: sql`${alerts.details} || ${JSON.stringify({ waitsFor })}::jsonb`,
+      ...stx.provenance,
+      updatedAt: sql`now()`,
+    })
+    .where(
+      and(
+        eq(alerts.venueId, payment.venueId),
+        eq(alerts.kind, PAYMENT_STUCK_KIND),
+        eq(alerts.subjectId, payment.id),
+        isNull(alerts.doneAt),
+        sql`${alerts.details} ->> 'step' = ${STUCK_REFUND_STEP}`,
+        sql`${alerts.details} ->> 'refundId' = ${refundId}`,
+        sql`${alerts.details} ->> 'waitsFor' is distinct from ${waitsFor}`,
+      ),
+    )
+}
 
 /**
  * A refund's call is about to be made. The first is recorded (`changed`: it was not yet); `nextKey`
@@ -364,10 +394,12 @@ export async function refundWaits(
     }
   }
   if (!forAccess) {
+    const waitsFor = wait.kind === 'listed' ? 'record' : 'answer'
+    await sayWaitsFor(stx, payment, refundId, waitsFor)
     const since = await overdue(stx, unansweredSince(steps))
     if (since !== null) {
       const { state, providerKind } = payment
-      const details = { state, step: STUCK_REFUND_STEP, providerKind }
+      const details = { state, step: STUCK_REFUND_STEP, providerKind, refundId, waitsFor }
       await tellTeam(stx, locked, PAYMENT_STUCK_KIND, details, since)
     }
   } else {

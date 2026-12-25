@@ -382,7 +382,12 @@ export function NightMoneyAlerts({
   return (
     <ul className="divide-y rounded-lg border" data-testid="night-malerts-list">
       {alerts.map((alert) => {
-        const title = t(variantTitleKey(alert.variant, alert.linesNotBack, alert))
+        // This list also shows answered alerts, so a part-paid bill's title says nothing of the rest.
+        const title = t(
+          alert.partPaid
+            ? 'm_part_night_t'
+            : variantTitleKey(alert.variant, alert.linesNotBack, alert),
+        )
         return (
           <li key={alert.alertId} className="space-y-0.5 p-3 text-sm">
             <span className="block [overflow-wrap:anywhere]">
