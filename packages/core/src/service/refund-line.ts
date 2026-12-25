@@ -1087,9 +1087,11 @@ async function refundAdvanceLine(
  * provider's id of the refund, or `failed` with the provider's refusal (the refund did not go
  * through, so no storno is due for it). Repeating an answer changes nothing.
  *
- * Before the refund's first call the worker says `attempting`, and calls only where that was accepted:
+ * Before each of the refund's calls the worker says `attempting`, and calls only where that was
+ * accepted and the answer's `nextKey` is the key it is about to use. The first is recorded (`changed`):
  * from then on a call may have made the refund, even one that never got to say how it ended, so every
- * later call comes after a read of the provider's refunds (`PendingRefund.readFirst`).
+ * later call comes after a read of the provider's refunds (`PendingRefund.readFirst`). A worker that
+ * took its call for the first, and is told that it is not, makes none: its next run reads first.
  *
  * A refund stays to be sent, and its tries are not counted, while (#1290):
  * - the provider refuses Restro's access (`failed` with such a code): that call made nothing, and
@@ -1178,8 +1180,13 @@ export function paymentRefundSent() {
       if (command.outcome === 'attempting') {
         if (row.failedAt !== null) return refused(null, 'refund_failed')
         if (row.providerRefundRef !== null) return refused(null, 'refund_sent')
-        const changed = await refundAttempted(stx, payment.id, row.id, command.idempotencyKey)
-        return accepted(null, { details: { refundId: row.id, changed } })
+        const { changed, nextKey } = await refundAttempted(
+          stx,
+          payment.id,
+          row.id,
+          command.idempotencyKey,
+        )
+        return accepted(null, { details: { refundId: row.id, changed, nextKey } })
       }
       if (command.outcome === 'sent') {
         if (command.providerRefundRef === undefined) return refused(null, 'invalid_command')
@@ -1351,10 +1358,20 @@ export interface PendingRefund {
    * True after any earlier attempt (`refundAttemptedSql`): that call may have made the refund, and
    * Restro's own record of it can be missing (no answer came, the worker died, or could not write it
    * down). So the provider's refunds are read before the next call, and it is made only where they do
-   * not hold this one. A first call needs no read.
+   * not hold this one. True too for a refund with no attempt on record that was asked longer ago than
+   * `REFUND_READ_FIRST_AFTER_MS`. Any other first call needs no read.
    */
   readonly readFirst: boolean
 }
+
+/**
+ * How long after it was asked a refund with no attempt on record is read at the provider before its
+ * first call too (#1290). The code before attempts were recorded left no step for a call that got no
+ * answer, and the provider may have forgotten that call's key since. A refund's first call comes
+ * within a run or two (a minute each), so an hour is never a refund's ordinary start; and where it is
+ * one after all, because the worker was down, the read is harmless.
+ */
+export const REFUND_READ_FIRST_AFTER_MS = 60 * 60_000
 
 /**
  * The refunds Restro sent that are not final: not yet asked of the provider (`providerRefundRef`
@@ -1411,6 +1428,7 @@ export async function pendingRefunds(pool: DbPool): Promise<readonly PendingRefu
                 and r.confirmed_at is null), 0) end`,
           accessRefusals: refundAccessRefusalsSql,
           attempted: refundAttemptedSql,
+          old: sql<boolean>`${paymentRefunds.seenAt} <= now() - ${REFUND_READ_FIRST_AFTER_MS} * interval '1 millisecond'`,
         })
         .from(paymentRefunds)
         .innerJoin(payments, eq(payments.id, paymentRefunds.paymentId))
@@ -1467,7 +1485,7 @@ export async function pendingRefunds(pool: DbPool): Promise<readonly PendingRefu
         closedQuantity: row.closedQuantity ?? null,
         unsentMinor: Number(row.unsentMinor),
         idempotencyKey: refundKey(row.refundId, row.accessRefusals),
-        readFirst: row.attempted,
+        readFirst: row.attempted || row.old,
       })
     }
   }

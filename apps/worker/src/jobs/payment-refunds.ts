@@ -3,17 +3,19 @@
 // "Not served" tap wrote first through `applyService` (`payment.refund_line`).
 //
 //   payment-refund-tick  every minute: for each refund of ours that is not final,
-//     1. the provider has not named it yet: where a call was begun before (#1290), read the
-//        provider's refunds first. One that is there is recorded and nothing is sent; where they
-//        can't be read nothing is sent either. Then check Restro's own bounds once more
-//        (`refundBoundsProblem`: a payment Restro captured, at most what the POS closed the line
-//        for, once per line), record that the first call is about to be made, call `refundLine` with
-//        the refund row's id as the idempotency key, and record the answer (`payment.refund_sent`):
-//        the provider's id of the refund, or "did not go through". A timeout is `unknown`: the next
-//        run asks again with the same key. The key alone is not enough, because a provider may
-//        forget it after a day; the list alone is not either, because a refund just made may not be
-//        on it yet. A refusal of Restro's access is no failure either: the next run asks under a new
-//        key, until access is back or the venue's removal of Restro is recorded;
+//     1. the provider has not named it yet: where a call was begun before (#1290), or it was asked
+//        over an hour ago, read the provider's refunds first. One that is there is recorded and
+//        nothing is sent; where they can't be read nothing is sent either. Then check Restro's own
+//        bounds once more (`refundBoundsProblem`: a payment Restro captured, at most what the POS
+//        closed the line for, once per line), say that a call is about to be made (which records
+//        the first, and tells whether another worker has called since this run took its list: then
+//        none is made), call `refundLine` with the refund row's id as the idempotency key, and
+//        record the answer (`payment.refund_sent`): the provider's id of the refund, or "did not go
+//        through". A timeout is `unknown`: the next run asks again with the same key. The key alone
+//        is not enough, because a provider may forget it after a day; the list alone is not either,
+//        because a refund just made may not be on it yet. A refusal of Restro's access is no
+//        failure either: the next run asks under a new key, until access is back or the venue's
+//        removal of Restro is recorded;
 //     2. named: read the payment and its refunds back from the provider and record them
 //        (`payment.observe`), which is the only thing that makes the refund "refunded" (D72: no
 //        local success).
@@ -24,7 +26,8 @@
 // then. Nothing here logs an amount, a provider id or a key.
 //
 // One run at a time per worker (`retryLimit: 0`, ticks do not overlap for long): two runs asking
-// for one row use the same key, and the provider refunds once.
+// for one row at the same moment use the same key, and the provider refunds once; one that asks later
+// is told of the other's call before it makes its own (`mayCall`).
 
 import {
   idSchema,
@@ -112,8 +115,12 @@ async function recordSent(
   return result.status === 'accepted'
 }
 
-/** Records that the refund's first call is about to be made. Without that record none is made. */
-async function recordAttempt(env: Env, row: PendingRefund): Promise<boolean> {
+/**
+ * Says that a call of the refund is about to be made, and whether it may be. Not without that record;
+ * not under a key another worker has moved on from; and not where this run took its call for the first
+ * and it no longer is: that needs a read, which the next run makes.
+ */
+async function mayCall(env: Env, row: PendingRefund): Promise<boolean> {
   const { result } = await applyService(
     env.pool,
     {
@@ -124,7 +131,11 @@ async function recordAttempt(env: Env, row: PendingRefund): Promise<boolean> {
     },
     as(row, env),
   )
-  return result.status === 'accepted'
+  return (
+    result.status === 'accepted' &&
+    result.details?.nextKey === row.idempotencyKey &&
+    (row.readFirst || result.details.changed === true)
+  )
 }
 
 /**
@@ -276,7 +287,7 @@ export async function runPaymentRefunds(
           }
           continue
         }
-        if (!row.readFirst && !(await recordAttempt(env, row))) {
+        if (!(await mayCall(env, row))) {
           waiting += 1
           continue
         }

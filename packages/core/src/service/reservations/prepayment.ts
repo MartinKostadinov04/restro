@@ -1286,7 +1286,7 @@ export async function prepaymentStuck(
     ? cardFormOverdue(payment, now)
     : payment.state === 'cancelling' || captureOverdue
   // A refund's own alert says nothing about the prepayment.
-  if (!stuck || (await toldStuck(stx, payment.id, 'payment'))) {
+  if (!stuck || (await toldStuck(stx, payment.id))) {
     return at(payment, payment.state, false, reservation)
   }
   const id = newId('al')

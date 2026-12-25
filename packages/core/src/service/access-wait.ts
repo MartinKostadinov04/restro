@@ -4,8 +4,9 @@
 // another answer, so a wait that ended and starts again counts anew, and neither an idle payment nor
 // the latest try moves its start.
 //
-// Restro's team is told once per payment, after `ACCESS_WAIT_ALERT_MS` (`payment_access_waiting`).
-// It only tells: it pauses no paying, never feeds the breaker and writes nothing about the venue's
+// Restro's team is told after `ACCESS_WAIT_ALERT_MS` (`payment_access_waiting`): once while that alert
+// is open, and again only of a wait that began after it was raised. A refund's wait and one of the
+// payment itself (its capture, its release) are told apart, and neither silences the other. It only tells: it pauses no paying, never feeds the breaker and writes nothing about the venue's
 // connection.
 //
 // A refund's calls are steps too (`REFUND_LINE_STEP`): `attempting` before the first, then each call
@@ -30,7 +31,7 @@ import {
   type RefundPayment,
   refundPlaceOf,
 } from './payment-refunds'
-import { REFUND_LINE_STEP, STUCK_REFUND_STEP, toldStuck } from './refund-steps'
+import { REFUND_LINE_STEP, refundKey, STUCK_REFUND_STEP, toldOfWait } from './refund-steps'
 import { accepted } from './results'
 
 /** How long something waits for access, or for an answer, before Restro's team is told. */
@@ -71,29 +72,27 @@ export function unansweredSince(steps: readonly WaitStep[]): Date | null {
   return since
 }
 
-/** True once a wait that began then is old enough to tell somebody. */
-async function overdue(stx: ServiceTx, since: Date | null): Promise<boolean> {
-  if (since === null) return false
-  return (await stx.dbNow()).getTime() - since.getTime() >= ACCESS_WAIT_ALERT_MS
+/** When the wait began, once it is old enough to tell somebody; else null. */
+async function overdue(stx: ServiceTx, since: Date | null): Promise<Date | null> {
+  if (since === null) return null
+  return (await stx.dbNow()).getTime() - since.getTime() >= ACCESS_WAIT_ALERT_MS ? since : null
 }
 
 /**
- * Tells Restro's team about a payment once: no amount, no guest, no item. The caller locked the
- * alert's place (`lockRefundRoute`), and an alert of the kind already raised, done or not, is enough;
- * for `payment_stuck`, one about the same thing (`toldStuck`).
+ * Tells Restro's team about a wait of a payment that began at `since`, unless it was told of it
+ * already (`toldOfWait`): no amount, no guest, no item. The caller locked the alert's place
+ * (`lockRefundRoute`).
  */
 async function tellTeam(
   stx: ServiceTx,
   locked: RefundLocked,
   kind: typeof PAYMENT_ACCESS_WAITING_KIND | typeof PAYMENT_STUCK_KIND,
   details: Record<string, string>,
+  since: Date,
 ): Promise<boolean> {
   const { payment } = locked
-  const told =
-    kind === PAYMENT_STUCK_KIND
-      ? await toldStuck(stx, payment.id, details.step === STUCK_REFUND_STEP ? 'refund' : 'payment')
-      : locked.alerts.has(kind)
-  if (told) return false
+  const about = details.step === STUCK_REFUND_STEP ? 'refund' : 'payment'
+  if (await toldOfWait(stx, payment.id, kind, about, since)) return false
   const { sittingId, ...place } = refundPlaceOf(payment)
   const id = newId('al')
   await stx.tx.insert(alerts).values({
@@ -136,7 +135,7 @@ function accessDetails(
 /**
  * `payment.access_waiting` (the worker): a capture or a release of the payment, or of one card of a
  * group payment, was refused for access and is asked again later. The payment's steps say since when;
- * after 30 minutes Restro's team is told, once. The worker may say so on every run.
+ * after 30 minutes Restro's team is told, once per wait. The worker may say so on every run.
  */
 export function paymentAccessWaiting() {
   return defineCommand({
@@ -171,18 +170,20 @@ export function paymentAccessWaiting() {
           )
           .orderBy(paymentSteps.seq)
       // Most calls come before the 30 minutes: they take no lock.
-      if (!(await overdue(stx, accessWaitSince(await steps())))) {
+      if ((await overdue(stx, accessWaitSince(await steps()))) === null) {
         return accepted(null, { details: { changed: false } })
       }
       const locked = await lockRefundRoute(stx, command.paymentId, [PAYMENT_ACCESS_WAITING_KIND])
       if (refusedLock(locked)) return locked
+      const since = await overdue(stx, accessWaitSince(await steps()))
       const changed =
-        (await overdue(stx, accessWaitSince(await steps()))) &&
+        since !== null &&
         (await tellTeam(
           stx,
           locked,
           PAYMENT_ACCESS_WAITING_KIND,
           accessDetails(locked.payment, command.step, command.requestId),
+          since,
         ))
       return accepted(null, { details: { changed } })
     },
@@ -199,7 +200,7 @@ const CHARGE_REFUSED_STEP = 'chargeRefused'
  * `payment.charge_refused` (the worker): the provider says one card of a group payment was charged,
  * and core refused to record it (`payment_mismatch`: more than the card's part). No later run can end
  * that by itself. The first time is recorded, and after 30 minutes Restro's team is told, once, that
- * the payment is not moving on. The worker may say so on every run.
+ * the payment is not moving on (an earlier alert that was done before the first time is not that). The worker may say so on every run.
  */
 export function paymentChargeRefused() {
   return defineCommand({
@@ -241,9 +242,10 @@ export function paymentChargeRefused() {
         })
         return accepted(null, { details: { changed: true } })
       }
+      const since = await overdue(stx, first.at)
       const changed =
-        (await overdue(stx, first.at)) &&
-        (await tellTeam(stx, locked, PAYMENT_STUCK_KIND, { state: locked.payment.state }))
+        since !== null &&
+        (await tellTeam(stx, locked, PAYMENT_STUCK_KIND, { state: locked.payment.state }, since))
       return accepted(null, { details: { changed } })
     },
   })
@@ -302,29 +304,32 @@ const stepsOfRefund = (paymentId: string, refundId: string) =>
   )
 
 /**
- * A refund's call is about to be made: recorded once per refund, before its first. True where it was
- * not yet. The caller locked the refund's row.
+ * A refund's call is about to be made. The first is recorded (`changed`: it was not yet); `nextKey`
+ * is the key a call takes now. Another worker may have called since the caller read its list: the
+ * caller sends nothing where `nextKey` is not its own key, or where it took this for the first call
+ * and it is not. The caller locked the refund's row.
  */
 export async function refundAttempted(
   stx: ServiceTx,
   paymentId: string,
   refundId: string,
   key: string = refundId,
-): Promise<boolean> {
-  const [earlier] = await stx.tx
-    .select({ seq: paymentSteps.seq })
+): Promise<{ readonly changed: boolean; readonly nextKey: string }> {
+  const earlier = await stx.tx
+    .select({ outcome: paymentSteps.outcome })
     .from(paymentSteps)
     .where(stepsOfRefund(paymentId, refundId))
-    .limit(1)
-  if (earlier !== undefined) return false
-  await refundStep(stx, paymentId, key, { outcome: 'attempting', answer: null })
-  return true
+  const changed = earlier.length === 0
+  if (changed) await refundStep(stx, paymentId, key, { outcome: 'attempting', answer: null })
+  const refusals = earlier.filter((step) => step.outcome === 'refused').length
+  return { changed, nextKey: refundKey(refundId, refusals) }
 }
 
 /**
  * A refund that stays to be sent: its call is recorded (a repeat of the same answer under the same key
- * is not), and Restro's team is told once per payment after 30 minutes: of the access that is
- * refused, or, where nothing is settled, that there is no final answer. A refund whose earlier calls
+ * is not), and Restro's team is told after 30 minutes: of the access that is refused, or, where
+ * nothing is settled, that there is no final answer. One alert covers all the payment's refunds that
+ * wait while it is open; a wait that began after it was raised is told again (`toldOfWait`). A refund whose earlier calls
  * can't be read goes on waiting for what it waited for: access where that was refused last, else an
  * answer.
  */
@@ -359,21 +364,19 @@ export async function refundWaits(
     }
   }
   if (!forAccess) {
-    if (await overdue(stx, unansweredSince(steps))) {
-      await tellTeam(stx, locked, PAYMENT_STUCK_KIND, {
-        state: payment.state,
-        step: STUCK_REFUND_STEP,
-        providerKind: payment.providerKind,
-      })
+    const since = await overdue(stx, unansweredSince(steps))
+    if (since !== null) {
+      const { state, providerKind } = payment
+      const details = { state, step: STUCK_REFUND_STEP, providerKind }
+      await tellTeam(stx, locked, PAYMENT_STUCK_KIND, details, since)
     }
-  } else if (await overdue(stx, accessWaitSince(steps))) {
-    const requestId = wait.kind === 'refused' ? wait.requestId : null
-    await tellTeam(
-      stx,
-      locked,
-      PAYMENT_ACCESS_WAITING_KIND,
-      accessDetails(payment, 'refund', requestId),
-    )
+  } else {
+    const since = await overdue(stx, accessWaitSince(steps))
+    if (since !== null) {
+      const requestId = wait.kind === 'refused' ? wait.requestId : null
+      const details = accessDetails(payment, 'refund', requestId)
+      await tellTeam(stx, locked, PAYMENT_ACCESS_WAITING_KIND, details, since)
+    }
   }
 }
 

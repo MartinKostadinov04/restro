@@ -1721,7 +1721,7 @@ export function paymentStuck() {
           ((payment.state === 'held' || payment.state === 'queued') &&
             payment.paymentTableId === null)
       // A refund's own alert says nothing about the payment.
-      if (waits || (await toldStuck(stx, payment.id, 'payment'))) {
+      if (waits || (await toldStuck(stx, payment.id))) {
         return at(payment, payment.state, false)
       }
       const id = newId('al')
