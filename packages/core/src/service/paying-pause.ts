@@ -9,19 +9,67 @@
 //   its turn) and the owners, managers and Restro's team are told once; the third pause in 30
 //   minutes (`unstable`) also tells Restro's team the venue's paying is unstable (D120);
 // - `progress`: the breaker's state only, so a restarted worker restores it;
-// - `lift`: paying is back, and the alert closes (its rule says "back").
+// - `lift`: paying is back, and the alerts close (their rules say "back" or "resolved").
+//
+// A pause also comes from a refused access (#1290): the provider answered, and a proof of three
+// reads found what is wrong. It carries that proof's facts, and tells whom the cause is for:
+// - `access_refused` (this venue's account refuses Restro): the venue's own alert and the team's;
+// - `restro_key` (Restro's own key or account at the provider): nothing at the venue but its Log
+//   line, since nobody there can do anything; the one alert to the team, for every venue paused
+//   by it, sits on the venue whose refusal showed it (`key`).
+// It takes over a pause for an outage that already stands: that one's alert stays open with the
+// new ones until paying is back, since closing it would announce that paying is back.
 
 import { alerts, paymentAccounts } from '@restro/db'
-import { and, eq, isNull, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { newId } from '../ids'
-import { PAYING_PAUSED_KIND, PAYING_UNSTABLE_KIND } from './alert-rules'
+import { RefusalRequestIdSchema } from '../provider-request-id'
+import { AccessFactsSchema } from './access-facts'
+import {
+  PAYING_PAUSED_KIND,
+  PAYING_UNSTABLE_KIND,
+  PAYMENT_ACCESS_REFUSED_KIND,
+  PAYMENT_ACCESS_REFUSED_TEAM_KIND,
+  PAYMENT_KEY_REFUSED_KIND,
+  PAYMENT_PERMISSION_MISSING_KIND,
+} from './alert-rules'
 import { defineCommand, type ServiceTx } from './definition'
 import { accepted, refused } from './results'
 
 const Cause = z.string().regex(/^[a-z][a-z0-9_]{0,63}$/)
 const BreakerJson = z.record(z.string(), z.unknown())
+
+/** The two causes a proof finds (#1290): each lifts by the read that was refused. */
+export const ACCESS_PAUSE_CAUSES = ['access_refused', 'restro_key'] as const
+export type AccessPauseCause = (typeof ACCESS_PAUSE_CAUSES)[number]
+
+/** The proof's cause of the pause a stored breaker holds, or null: an outage, or no pause. */
+export function accessPauseCause(breaker: unknown): AccessPauseCause | null {
+  const open = (breaker as { open?: { cause?: unknown } | null } | null)?.open
+  return ACCESS_PAUSE_CAUSES.find((cause) => cause === open?.cause) ?? null
+}
+
+/** The alerts a pause may leave open, all closed when it lifts. */
+const PAUSE_ALERTS = [
+  PAYING_PAUSED_KIND,
+  PAYMENT_ACCESS_REFUSED_KIND,
+  PAYMENT_ACCESS_REFUSED_TEAM_KIND,
+  PAYMENT_KEY_REFUSED_KIND,
+] as const
+
+const AccessPauseSchema = z.strictObject({
+  providerKind: z.string().min(1).max(32),
+  facts: AccessFactsSchema,
+  /** On the one venue that carries the team's alert about Restro's key: every venue paused by it. */
+  key: z
+    .strictObject({
+      venueCount: z.number().int().min(1),
+      venues: z.array(z.string().min(1).max(200)).max(30),
+    })
+    .optional(),
+})
 
 /** True while the provider's breaker pauses paying in the app at the venue. */
 export async function payingPaused(stx: ServiceTx): Promise<boolean> {
@@ -48,6 +96,8 @@ export function payingBreaker() {
       action: z.enum(['pause', 'progress', 'lift']),
       cause: Cause.nullable().default(null),
       breaker: BreakerJson,
+      /** The proof behind a pause whose cause is one of `ACCESS_PAUSE_CAUSES`. */
+      access: AccessPauseSchema.optional(),
       /** The third automatic pause in 30 minutes (D120): Restro's team is told. */
       unstable: z.boolean().default(false),
     }),
@@ -57,23 +107,32 @@ export function payingBreaker() {
     payingState: (command) => command.action !== 'progress',
     idempotency: 'by_state',
     async handle(stx, command) {
-      stx.rows.claim('alert', [`${PAYING_PAUSED_KIND}:${stx.venueId}`])
-      const [open] = await stx.tx
-        .select({ id: alerts.id })
+      // The team's unstable alert is locked with them, before the account (the lock order).
+      const kinds = command.unstable ? [...PAUSE_ALERTS, PAYING_UNSTABLE_KIND] : [...PAUSE_ALERTS]
+      stx.rows.claim(
+        'alert',
+        kinds.map((kind) => `${kind}:${stx.venueId}`),
+      )
+      const locked = await stx.tx
+        .select({ id: alerts.id, kind: alerts.kind, serviceDate: alerts.serviceDate })
         .from(alerts)
         .where(
           and(
-            eq(alerts.kind, PAYING_PAUSED_KIND),
+            inArray(alerts.kind, kinds),
             eq(alerts.subjectId, stx.venueId),
             isNull(alerts.doneAt),
           ),
         )
+        .orderBy(alerts.id)
         .for('update')
-      // The team's unstable alert, locked with the alerts (before the account, the lock order).
-      const unstableOpen = command.unstable ? await lockUnstable(stx) : null
+      const open = locked.filter((alert) => alert.kind !== PAYING_UNSTABLE_KIND)
+      // It never closes by itself, so one of an earlier day never keeps a new one back (#1333).
+      const unstableOpen = locked.some(
+        (alert) => alert.kind === PAYING_UNSTABLE_KIND && alert.serviceDate === stx.serviceDate,
+      )
       stx.rows.claim('payment', [`account:${stx.venueId}`])
       const [account] = await stx.tx
-        .select({ pausedAt: paymentAccounts.payingPausedAt })
+        .select({ pausedAt: paymentAccounts.payingPausedAt, breaker: paymentAccounts.breaker })
         .from(paymentAccounts)
         .where(eq(paymentAccounts.venueId, stx.venueId))
         .for('update')
@@ -90,35 +149,60 @@ export function payingBreaker() {
         return accepted(null, { details: { paused, changed: false } })
       }
       if (command.action === 'pause') {
-        if (paused) {
+        const { access } = command
+        const cause = command.cause ?? 'provider_unreachable'
+        // A proof's cause takes over an outage's pause; anything else adds nothing to one that stands.
+        if (paused && (access === undefined || accessPauseCause(account.breaker) !== null)) {
           await set({})
           return accepted(null, { details: { paused: true, changed: false } })
         }
-        await set({ payingPausedAt: await stx.dbNow() })
-        const cause = command.cause ?? 'provider_unreachable'
-        if (open === undefined) {
+        await set(paused ? {} : { payingPausedAt: await stx.dbNow() })
+        const raise = async (
+          kind: (typeof PAUSE_ALERTS)[number],
+          audience: 'venue' | 'restro',
+          details: Record<string, unknown>,
+        ) => {
+          if (open.some((alert) => alert.kind === kind)) return
           const id = newId('al')
           await stx.tx.insert(alerts).values({
             id,
             tenantId: stx.tenantId,
             venueId: stx.venueId,
             serviceDate: stx.serviceDate,
-            kind: PAYING_PAUSED_KIND,
-            audience: 'venue',
+            kind,
+            audience,
             subjectId: stx.venueId,
-            permission: 'money.follow_up',
-            details: { cause },
+            permission: audience === 'venue' ? 'money.follow_up' : null,
+            details,
             ...stx.provenance,
             updatedAt: sql`now()`,
           })
-          // The Log shows the pause as its alert (D120: Restro's pauses have no entry of their own).
-          await stx.log({
-            kind: 'alert.raised',
-            reason: PAYING_PAUSED_KIND,
-            details: { alertId: id, cause },
-          })
+          await stx.log({ kind: 'alert.raised', reason: kind, details: { alertId: id, cause } })
         }
-        if (unstableOpen === false) await alertUnstable(stx)
+        if (access === undefined) {
+          // The Log shows the pause as its alert (D120: Restro's pauses have no entry of their own).
+          await raise(PAYING_PAUSED_KIND, 'venue', { cause })
+        } else {
+          const { providerKind, facts, key } = access
+          // Its own entry, with what the reads answered: what support needs to look it up later.
+          await stx.log({
+            kind: 'paying.stopped',
+            reason: cause,
+            details: { providerKind, ...facts },
+          })
+          if (cause === 'access_refused') {
+            await raise(PAYMENT_ACCESS_REFUSED_KIND, 'venue', { providerKind })
+            await raise(PAYMENT_ACCESS_REFUSED_TEAM_KIND, 'restro', { providerKind, ...facts })
+          }
+          if (key !== undefined) {
+            await raise(PAYMENT_KEY_REFUSED_KIND, 'restro', {
+              providerKind,
+              requestId: facts.controlRequestId,
+              ...key,
+            })
+          }
+        }
+        if (command.unstable && !unstableOpen) await alertUnstable(stx)
         return accepted(null, { details: { paused: true, changed: true } })
       }
       if (!paused) {
@@ -126,7 +210,7 @@ export function payingBreaker() {
         return accepted(null, { details: { paused: false, changed: false } })
       }
       await set({ payingPausedAt: null })
-      if (open !== undefined) {
+      for (const alert of open) {
         await stx.tx
           .update(alerts)
           .set({
@@ -137,37 +221,16 @@ export function payingBreaker() {
             ...stx.provenance,
             updatedAt: sql`now()`,
           })
-          .where(eq(alerts.id, open.id))
+          .where(eq(alerts.id, alert.id))
         await stx.log({
           kind: 'alert.done',
-          reason: PAYING_PAUSED_KIND,
-          details: { alertId: open.id, lifted: true },
+          reason: alert.kind,
+          details: { alertId: alert.id, lifted: true },
         })
       }
       return accepted(null, { details: { paused: false, changed: true } })
     },
   })
-}
-
-/**
- * Locks the venue's open unstable alert of this service day: true when one is open already. It never
- * closes by itself, so one of an earlier day never keeps a new one back (#1333).
- */
-async function lockUnstable(stx: ServiceTx): Promise<boolean> {
-  stx.rows.claim('alert', [`${PAYING_UNSTABLE_KIND}:${stx.venueId}`])
-  const [open] = await stx.tx
-    .select({ id: alerts.id })
-    .from(alerts)
-    .where(
-      and(
-        eq(alerts.kind, PAYING_UNSTABLE_KIND),
-        eq(alerts.subjectId, stx.venueId),
-        eq(alerts.serviceDate, stx.serviceDate),
-        isNull(alerts.doneAt),
-      ),
-    )
-    .for('update')
-  return open !== undefined
 }
 
 /** The service day's one open alert to Restro's team that the venue's paying is unstable. */
@@ -187,4 +250,63 @@ async function alertUnstable(stx: ServiceTx): Promise<void> {
     updatedAt: sql`now()`,
   })
   await stx.log({ kind: 'alert.raised', reason: PAYING_UNSTABLE_KIND, details: { alertId: id } })
+}
+
+/**
+ * `paying.permission_missing`: the provider refused one kind of call for want of a permission of
+ * Restro's key (#1290). Restro's team is told once a service day per venue and call; it pauses
+ * nothing, since the venue's account and the key both answered.
+ */
+export function payingPermissionMissing() {
+  return defineCommand({
+    schema: z.strictObject({
+      type: z.literal('paying.permission_missing'),
+      providerKind: z.string().min(1).max(32),
+      /** The refused call, as the connector names it (`GET /v1/balance`). */
+      call: z.string().min(1).max(120),
+      requestId: RefusalRequestIdSchema.nullable(),
+    }),
+    origins: ['worker'],
+    permission: null,
+    idempotency: 'by_state',
+    async handle(stx, command) {
+      const { providerKind, call, requestId } = command
+      stx.rows.claim('alert', [`${PAYMENT_PERMISSION_MISSING_KIND}:${stx.venueId}`])
+      const [open] = await stx.tx
+        .select({ id: alerts.id })
+        .from(alerts)
+        .where(
+          and(
+            eq(alerts.kind, PAYMENT_PERMISSION_MISSING_KIND),
+            eq(alerts.subjectId, stx.venueId),
+            eq(alerts.serviceDate, stx.serviceDate),
+            sql`${alerts.details} ->> 'call' = ${call}`,
+            isNull(alerts.doneAt),
+          ),
+        )
+        .limit(1)
+        .for('update')
+      if (open !== undefined) return accepted(null, { details: { raised: false } })
+      const id = newId('al')
+      await stx.tx.insert(alerts).values({
+        id,
+        tenantId: stx.tenantId,
+        venueId: stx.venueId,
+        serviceDate: stx.serviceDate,
+        kind: PAYMENT_PERMISSION_MISSING_KIND,
+        audience: 'restro',
+        subjectId: stx.venueId,
+        permission: null,
+        details: { providerKind, call, requestId },
+        ...stx.provenance,
+        updatedAt: sql`now()`,
+      })
+      await stx.log({
+        kind: 'alert.raised',
+        reason: PAYMENT_PERMISSION_MISSING_KIND,
+        details: { alertId: id, call, requestId },
+      })
+      return accepted(null, { details: { raised: true } })
+    },
+  })
 }

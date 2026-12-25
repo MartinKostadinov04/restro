@@ -18,6 +18,7 @@ export {
   type PinGuardCheck,
 } from '../pin-guard'
 export * from './access'
+export type { AccessFacts } from './access-facts'
 export { ACCESS_WAIT_ALERT_MS } from './access-wait'
 export { ACTION_RING_SIZE } from './action-ring'
 export {
@@ -51,11 +52,14 @@ export {
   PAUSED_KIND,
   PAYING_PAUSED_KIND,
   PAYING_UNSTABLE_KIND,
+  PAYMENT_ACCESS_REFUSED_KIND,
+  PAYMENT_ACCESS_REFUSED_TEAM_KIND,
   PAYMENT_ACCOUNT_LOST_KIND,
   PAYMENT_CAPTURE_FAILED_KIND,
   PAYMENT_CHECK_FAILED_KIND,
   PAYMENT_DISPUTED_KIND,
   PAYMENT_HOLD_EXPIRED_KIND,
+  PAYMENT_KEY_REFUSED_KIND,
   PAYMENT_LINES_NOT_BACK_KIND,
   PAYMENT_RECOVERY_FAILING_KIND,
   PAYMENT_REFUND_ALARM_KIND,
@@ -492,7 +496,13 @@ export {
   RECEIPT_EMAIL_KEPT_MS,
   UNDONE_REASONS,
 } from './pay-route'
-export { payingPaused } from './paying-pause'
+export {
+  ACCESS_PAUSE_CAUSES,
+  type AccessPauseCause,
+  accessPauseCause,
+  payingPaused,
+} from './paying-pause'
+export type { PayingProblem } from './paying-problem'
 export {
   CONNECT_PERMISSION,
   loadPayingConnection,

@@ -17,6 +17,7 @@ import {
   PAYMENT_ANSWER_WORDS,
   PAYMENT_RELEASE_REASONS,
   PAYMENT_STATE_WORDS,
+  reconnectHelps,
   releaseReasonWord,
 } from './payment-state-words'
 
@@ -126,5 +127,14 @@ describe('the words of an answer', () => {
     for (const key of Object.values(PAYMENT_ANSWER_WORDS)) {
       expect(en[key] ?? '').not.toMatch(/\bI(['’]ll|['’]m)?\b/)
     }
+  })
+})
+
+describe('Reconnect (#1290)', () => {
+  it('is offered only where connecting again helps', () => {
+    const helps = (
+      ['lost', 'restricted', 'paused', 'refused', 'closed', 'restro_key'] as const
+    ).filter(reconnectHelps)
+    expect(helps).toEqual(['lost', 'restricted'])
   })
 })

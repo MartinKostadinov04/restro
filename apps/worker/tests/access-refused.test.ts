@@ -15,18 +15,20 @@ import {
 import { provisionTenant, provisionVenue } from '@restro/core/apply'
 import {
   applyService,
+  closedBreaker,
   guestLinkToken,
   guestLinkTokenHash,
   readTonight,
   requestBooking,
   type ServiceCommand,
   type ServiceContext,
+  stepBreaker,
 } from '@restro/core/service'
 import { createPool, type DbPool } from '@restro/db'
 import { createSimPayProvider, SIM_PAY_KIND, SimPayEngine } from '@restro/sim-pay'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { PaymentBreakers } from '../src/jobs/payment-breaker'
+import { PaymentBreakers, PROVIDER_UNREACHABLE_CAUSE } from '../src/jobs/payment-breaker'
 import { recoverPayments } from '../src/jobs/payment-recovery'
 import { checkPayment, type PaymentJobDeps, preparePayment } from '../src/jobs/payments'
 import type { JobQueue } from '../src/jobs/types'
@@ -645,6 +647,53 @@ describe.skipIf(!hasDatabase)("the provider refuses Restro's access (#1290)", ()
     engine.refuseAccess(providerRef(at.accountRef))
     await refusedHold(at)
     await eventually(async () => expect(control).toHaveBeenCalled())
+  })
+
+  it('a pause an outage started takes the refused access over; one for an access stands', async () => {
+    const at = await club()
+    const now = clock.getTime()
+    const step = stepBreaker(
+      closedBreaker(),
+      { kind: 'refused', cause: PROVIDER_UNREACHABLE_CAUSE },
+      now,
+      () => 0.5,
+    )
+    const { result } = await asWorker(at, {
+      type: 'paying.breaker',
+      action: 'pause',
+      cause: PROVIDER_UNREACHABLE_CAUSE,
+      breaker: { ...step.state },
+      unstable: false,
+    })
+    expect(result).toMatchObject({ status: 'accepted' })
+    expect(await kindsAt(at)).toEqual(['paying_paused'])
+
+    const facts = {
+      controlAnswer: '200',
+      controlRequestId: null,
+      actingAnswer: 'account_invalid',
+      actingRequestId: null,
+    }
+    const ref = { tenantId: at.tenantId, venueId: at.venueId }
+    const pauseFor = (cause: 'access_refused' | 'restro_key') =>
+      breakers.pauseFor({ pool, log, now: () => clock }, ref, cause, {
+        providerKind: SIM_PAY_KIND,
+        facts,
+      })
+    expect(await pauseFor('access_refused')).toBe(true)
+    expect(await account(at)).toMatchObject({ paused: true, cause: 'access_refused' })
+    // The outage's own alert is not said to be over: paying never came back between the two.
+    const both = ['payment_access_refused', 'payment_access_refused_team', 'paying_paused']
+    expect((await kindsAt(at)).sort()).toEqual([...both].sort())
+
+    // The account's refusal stands, so what lifts it stays the read it refuses.
+    expect(await pauseFor('restro_key')).toBe(true)
+    expect(await account(at)).toMatchObject({ paused: true, cause: 'access_refused' })
+    expect((await kindsAt(at)).sort()).toEqual([...both].sort())
+    expect(await logged(at, 'paying.stopped')).toHaveLength(1)
+    engine.refuseAccess(providerRef(at.accountRef))
+    await passes(5, at)
+    expect(await account(at)).toMatchObject({ paused: true, cause: 'access_refused' })
   })
 
   it("no answer about Restro's own account proves nothing, and the next try waits", async () => {

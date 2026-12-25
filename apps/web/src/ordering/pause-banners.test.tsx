@@ -122,6 +122,40 @@ describe('the banner of an unfinished Paying setup (RR-O1)', () => {
   })
 })
 
+describe('the banner of card payments that stopped (#115, #1290)', () => {
+  const stopped = (state: NonNullable<TonightView['paying']>['state'], canReconnect = true) =>
+    draw({ banners: [], paying: { state, canReconnect } })
+
+  it('offers Reconnect only where connecting again helps', () => {
+    for (const state of ['lost', 'restricted'] as const) {
+      const { unmount } = stopped(state)
+      expect(screen.getByRole('link', { name: 'Reconnect' })).toBeTruthy()
+      unmount()
+    }
+    for (const state of ['paused', 'refused', 'closed', 'restro_key'] as const) {
+      const { unmount } = stopped(state)
+      expect(screen.queryByRole('link')).toBeNull()
+      unmount()
+      // Nor is anyone told that somebody else could reconnect it.
+      const { container, unmount: gone } = stopped(state, false)
+      expect(container.textContent).not.toContain('reconnects it in Settings')
+      gone()
+    }
+  })
+
+  it('says what is wrong: the access refused, the account closed, or a fault at Restro', () => {
+    for (const [state, words] of [
+      ['refused', "refuses Restro's access to the venue's account. Restro's team is looking"],
+      ['closed', 'account is closed. Ordering goes on'],
+      ['restro_key', "because of a fault at Restro. Restro's team is working on it"],
+    ] as const) {
+      const { unmount } = stopped(state)
+      expect(screen.getByTestId('pause-banner').textContent).toContain(words)
+      unmount()
+    }
+  })
+})
+
 describe('the words of a Restro pause, by cause (#921)', () => {
   const banner = (cause: PauseBanner['cause']): Partial<TonightView> => ({
     banners: [{ ...restro, cause }],

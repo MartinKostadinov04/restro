@@ -25,6 +25,7 @@ import { useMoney } from '@/service/money'
 import {
   PAYMENT_ANSWER_WORDS,
   PAYMENT_STATE_WORDS,
+  reconnectHelps,
   releaseReasonWord,
 } from '@/service/payment-state-words'
 import { readAttempt } from '@/service/read-attempt'
@@ -164,7 +165,7 @@ export function NightPayFixRows({
           data-testid="night-fix-paying"
         >
           <span className="min-w-0 [overflow-wrap:anywhere]">{t('nt_fix_paused')}</span>
-          {payments.paying !== 'paused' && frame.canConnect ? (
+          {reconnectHelps(payments.paying) && frame.canConnect ? (
             <Button asChild variant="outline" className={WRAPS}>
               <Link href={venuePath(frame.venueId, 'ordering-settings', { section: 'paying' })}>
                 {t('pb_reconnect')}

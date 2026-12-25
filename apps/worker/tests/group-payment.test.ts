@@ -86,6 +86,7 @@ import { ReadingBudgets, readTableOf, TABLE_READ_MIN_GAP_MS } from '../src/jobs/
 import type { JobQueue } from '../src/jobs/types'
 import { createLogger } from '../src/logger'
 import type { serviceConnectorFor } from '../src/service-connectors'
+import { accessWatch } from './access-watch'
 import { captureStops, duringTheFirstRead } from './capture-stopped'
 import {
   allowSlowSetup,
@@ -198,7 +199,12 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
       },
     }) as ServiceConnector
   }
+  const watch = accessWatch(
+    (sql, values) => query(sql, values),
+    () => demo.venueId,
+  )
   const deps = (paidWith: PaymentProvider = provider): PaymentJobDeps => ({
+    ...watch.deps(),
     sim: policy,
     providers: new Map([[SIM_PAY_KIND, paidWith]]),
     budgets: simBudgets(simClock),
@@ -321,6 +327,7 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
    * flight, the table read, and a fresh sitting. Earlier tests' payments are over.
    */
   async function reset(switches: Partial<SimSwitches> = SEVERAL, rows = 1) {
+    await watch.fresh()
     switched = switches
     clock = new Date()
     forgetGuestCodes()
@@ -3778,7 +3785,8 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
           why: null,
           provider: SIM_PAY_KIND,
         })
-        expect(await alertKinds(id)).toEqual(['payment_check_failed'])
+        // A refused access is told once for the venue, by the proof, never per table (#1290).
+        expect(await alertKinds(id)).toEqual([])
         expect(await askedForACard(id)).toEqual([])
         await noNewCard(id)
       })
@@ -3884,7 +3892,7 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
           expect(await records(id)).toBe(1)
           await recordedFirst(id)
           await nothingCharged(id, 'access_refused', before)
-          expect(await alertKinds(id)).toEqual(['payment_check_failed'])
+          expect(await alertKinds(id)).toEqual([])
           await noNewCard(id)
         },
       )

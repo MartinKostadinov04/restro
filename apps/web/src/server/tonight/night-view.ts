@@ -568,6 +568,8 @@ export interface LogLineView {
    * sentence names. A fixed code and never a note; null for every other line.
    */
   readonly songReason: string | null
+  /** For `paying.stopped` only (#1290): Restro's own key was refused, not the venue's account. */
+  readonly restroKey?: boolean
   /** A waiter call entry's kinds (#180): the one asked for, or all of a call that ended. */
   readonly callKinds: readonly string[]
   /** The Undo of "Handled" (RR-58): a `waiter_call.done` line that opens the call again. */
@@ -772,6 +774,7 @@ export function logLineView(
     songStatus: SONG_KINDS.has(line.kind) ? line.toState : null,
     songGreeting: (line.songKind ?? null) === null ? null : line.songKind === 'greeting',
     songReason: line.kind === 'song_request.report' ? line.reason : null,
+    ...(line.kind === 'paying.stopped' ? { restroKey: line.reason === 'restro_key' } : {}),
     callKinds: line.callKinds,
     callUndone: line.kind === 'waiter_call.done' && line.toState === 'open',
     ...(line.kind === 'receipt.brought'

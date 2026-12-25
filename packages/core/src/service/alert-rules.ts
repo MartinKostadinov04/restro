@@ -193,6 +193,26 @@ export type RecoveryPhase = (typeof RECOVERY_PHASES)[number]
 export const PAYMENT_ACCOUNT_LOST_KIND = 'payment_account_lost'
 
 /**
+ * The provider refuses Restro's access to the venue's account, and three reads showed that the
+ * refusal is that account's (#1290): paying is paused. Told to those at the venue who follow up
+ * money; it closes by itself when the access works again.
+ */
+export const PAYMENT_ACCESS_REFUSED_KIND = 'payment_access_refused'
+/** The same, to Restro's team, with what the reads answered. Audience `restro`; closes with it. */
+export const PAYMENT_ACCESS_REFUSED_TEAM_KIND = 'payment_access_refused_team'
+/**
+ * The provider refuses Restro's own key, or answers it as another account of Restro's (#1290):
+ * paying is paused at every venue of that provider. One alert for all of them, to Restro's team
+ * (audience `restro`), on the venue whose refusal showed it; the venues are told nothing.
+ */
+export const PAYMENT_KEY_REFUSED_KIND = 'payment_key_refused'
+/**
+ * Restro's key may not make one kind of call (#1290): it pauses nothing, and Restro's team is told
+ * which call. Audience `restro`, one open per venue, call and service day.
+ */
+export const PAYMENT_PERMISSION_MISSING_KIND = 'payment_permission_missing'
+
+/**
  * A refund the provider shows (#222; decision log 5.3, 5.8): the group is told once, with the table
  * and no amount. The storno itself is a to-do read from the refund rows, not this alert; it closes
  * when that to-do is answered or the refund did not go through. A refund with no row of ours (made
@@ -261,6 +281,9 @@ export const TEAM_ALERT_KINDS = [
   PAYMENT_STUCK_KIND,
   PAYMENT_OUTCOME_UNKNOWN_KIND,
   PAYMENT_ACCESS_WAITING_KIND,
+  PAYMENT_ACCESS_REFUSED_TEAM_KIND,
+  PAYMENT_KEY_REFUSED_KIND,
+  PAYMENT_PERMISSION_MISSING_KIND,
   SONG_HOLD_EMAIL_REFUSED_KIND,
   PAYMENT_RECOVERY_FAILING_KIND,
 ] as const
@@ -615,6 +638,33 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
     push: staffPush({ afterMs: 60 * MINUTE, max: 1, ownersOnly: true }),
     venueTelegram: venueGroup,
     team: { firstDelayMs: 0, minGapMs: 0, reminder: null },
+  },
+  // A refused access (#1290): the venue is told as for a lost account. The team has its own alert,
+  // with the reads' answers, so this one does not reach it. Both end when the access works again.
+  [PAYMENT_ACCESS_REFUSED_KIND]: {
+    ...NOBODY,
+    closesItself: true,
+    push: staffPush({ afterMs: 60 * MINUTE, max: 1, ownersOnly: true }),
+    venueTelegram: venueGroup,
+  },
+  // At once and at any hour: a booking's payment is refused by day too, while the venue is closed.
+  [PAYMENT_ACCESS_REFUSED_TEAM_KIND]: {
+    ...NOBODY,
+    closesItself: true,
+    team: { firstDelayMs: 0, minGapMs: 0, reminder: null },
+    outsideServiceHours: true,
+  },
+  [PAYMENT_KEY_REFUSED_KIND]: {
+    ...NOBODY,
+    closesItself: true,
+    team: { firstDelayMs: 0, minGapMs: 0, reminder: null },
+    outsideServiceHours: true,
+  },
+  // Nothing is paused and nothing here can see it mended, so the day's close clears it.
+  [PAYMENT_PERMISSION_MISSING_KIND]: {
+    ...NOBODY,
+    team: { firstDelayMs: 0, minGapMs: 0, reminder: null },
+    outsideServiceHours: true,
   },
 }
 

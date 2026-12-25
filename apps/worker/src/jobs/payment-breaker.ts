@@ -5,6 +5,8 @@
 // - a pause: paying in the app pauses at the venue (`payment_accounts.paying_paused_at`), and the
 //   owners, managers and Restro's team are told; ordering goes on; the third in 30 minutes also
 //   tells Restro's team the venue's paying is unstable (D120);
+// - a pause for a refused access (#1290, D214): `pauseFor`, called by the proof
+//   (`../payments/access-proof.ts`) that a refused hold, capture, release or payment read starts;
 // - a probe's progress: the breaker's state, so a restarted worker restores it;
 // - a lift: paying is back.
 // A call that answered counts as good, a refusal too (the provider answered); one that threw or
@@ -15,14 +17,26 @@
 // The database stays the gate: the hold step, `pay.start` and the queue read `paying_paused_at`.
 // A step's state is kept only once what it answered is written, so a failed write is repeated by
 // the next event.
-// Probes (`readConnection`, read-only) run from the payment recovery tick when one is due, so they
-// come at most every 30 s (the breaker asks for 15 s gaps; lifting takes a little longer).
+// Probes (read-only) run from the payment recovery tick when one is due, so they come at most every
+// 30 s (the breaker asks for 15 s gaps; lifting takes a little longer). A probe asks for what the
+// pause's cause says was refused: `readAccess` where the venue's account refuses Restro, `readPlatform`
+// where Restro's key is at fault, `readConnection` after an outage. Another read being good lifts
+// nothing: the account's record can be read while every payment at it is refused.
 // Steps of one account run one at a time; a process runs one registry (`SHARED_PAYMENT_BREAKERS`).
 
 import { randomUUID } from 'node:crypto'
 
-import type { PaymentProvider, ProviderRef } from '@restro/core'
+import type {
+  PaymentProvider,
+  PaymentReading,
+  PaymentRefusal,
+  PaymentWriteOutcome,
+  ProviderRef,
+} from '@restro/core'
 import {
+  type AccessFacts,
+  type AccessPauseCause,
+  accessPauseCause,
   applyService,
   BREAKER,
   BREAKER_CAUSES,
@@ -50,6 +64,14 @@ export interface PayingBreakerEnvironment {
 export interface PayingRef {
   readonly tenantId: string
   readonly venueId: string
+}
+
+/** What a pause for a refused access writes beside its cause: the proof, and the team's alert. */
+export interface AccessPause {
+  readonly providerKind: string
+  readonly facts: AccessFacts
+  /** Only on the one venue that carries the team's alert about Restro's key. */
+  readonly key?: { readonly venueCount: number; readonly venues: string[] }
 }
 
 /** The cause a paying pause records when no call to the provider succeeded. */
@@ -193,30 +215,70 @@ export class PaymentBreakers {
   }
 
   /**
-   * Probes the account when a probe is due: a read of the account, good when quick and whole.
-   * True when the probe was recorded.
+   * Pauses paying at the venue for a refused access that a proof found (#1290), at once. A pause an
+   * outage started takes the new cause, and its count of good probes starts again: what lifts it is
+   * another read now. One that stands for a refused access already is left alone. True when the venue
+   * is paused for such a cause afterwards.
+   */
+  pauseFor(
+    env: PayingBreakerEnvironment,
+    ref: PayingRef,
+    cause: AccessPauseCause,
+    access: AccessPause,
+  ): Promise<boolean> {
+    return this.#serial(ref, async () => {
+      const before = await this.#load(env, ref)
+      if (accessPauseCause(before) !== null) return true
+      const now = env.now().getTime()
+      const tripped = stepBreaker(
+        before.open === null ? before : closedBreaker(),
+        { kind: 'refused', cause },
+        now,
+        this.#random,
+      )
+      const fresh = tripped.state.open
+      const after: BreakerState =
+        before.open === null || fresh === null
+          ? tripped.state
+          : {
+              ...before,
+              open: { ...fresh, since: before.open.since, holdUntil: before.open.holdUntil },
+            }
+      const unstable = tripped.actions.some((one) => one.kind === 'pause' && one.unstable)
+      await write(env, ref, { action: 'pause', cause, breaker: after, unstable, access })
+      this.#states.set(keyOf(ref), after)
+      env.log.warn({ venueId: ref.venueId, cause, unstable }, 'paying in the app is paused')
+      return true
+    })
+  }
+
+  /**
+   * Probes the account when a probe is due: the read the pause's cause asks for, good when quick and
+   * whole. True when the probe was recorded.
    */
   async probeIfDue(
     env: PayingBreakerEnvironment,
     ref: PayingRef,
     provider: PaymentProvider,
     accountRef: ProviderRef,
+    /** Restro's own account as stored when the venue connected; null where it was never read. */
+    platformRef: string | null = null,
   ): Promise<boolean> {
     const state = await this.state(env, ref)
     const startedAt = env.now()
     if (!probeDue(state, startedAt.getTime())) return false
     const started = Date.now()
-    let good = false
+    let outcome: 'good' | 'bad' | 'refused' = 'bad'
     try {
-      const reading = await provider.readConnection(accountRef)
-      good = reading.complete && Date.now() - started <= BREAKER.probeBudgetMs
+      outcome = await probeOf(provider, accessPauseCause(state), accountRef, platformRef)
+      if (outcome === 'good' && Date.now() - started > BREAKER.probeBudgetMs) outcome = 'bad'
     } catch (error) {
       env.log.warn({ venueId: ref.venueId, err: error }, 'the paying probe threw')
     }
     const { counted } = await this.#step(
       env,
       ref,
-      { kind: 'probe', outcome: good ? 'good' : 'bad', cause: null },
+      { kind: 'probe', outcome, cause: null },
       startedAt,
     )
     return counted
@@ -226,6 +288,24 @@ export class PaymentBreakers {
 /** The registry every payment job of this process shares. */
 export const SHARED_PAYMENT_BREAKERS = new PaymentBreakers()
 
+/** The read that says whether what the pause is about works again, and what it answered. */
+async function probeOf(
+  provider: PaymentProvider,
+  cause: AccessPauseCause | null,
+  accountRef: ProviderRef,
+  platformRef: string | null,
+): Promise<'good' | 'bad' | 'refused'> {
+  if (cause === null) return (await provider.readConnection(accountRef)).complete ? 'good' : 'bad'
+  if (cause === 'access_refused') {
+    const { answer } = await provider.readAccess(accountRef)
+    return answer === 'unknown' ? 'bad' : answer
+  }
+  const control = await provider.readPlatform()
+  if (control.answer !== 'good') return control.answer === 'refused' ? 'refused' : 'bad'
+  // A key that works, but as another account of ours, still reaches no venue.
+  return platformRef === null || control.platformRef.provider === platformRef ? 'good' : 'refused'
+}
+
 async function write(
   env: PayingBreakerEnvironment,
   ref: PayingRef,
@@ -234,6 +314,7 @@ async function write(
     readonly cause: string | null
     readonly breaker: BreakerState
     readonly unstable?: boolean
+    readonly access?: AccessPause
   },
 ): Promise<void> {
   const { result } = await applyService(
@@ -277,11 +358,35 @@ async function act(
  * The provider with every call fed to the account's breaker: answered (a refusal too) is good;
  * thrown or a write's `unknown` is a failed call. A reading that came back is good when whole and
  * counts for nothing when incomplete (one payment's data, not the provider down).
+ *
+ * `onAccessRefused` hears a hold, a capture, a release or a payment read that was refused for the
+ * whole account (#1290): it starts the proof, and is never awaited, so it can neither delay nor
+ * change the step. A refused card is not one, and a refund never is.
  */
 export function watchedProvider(
   provider: PaymentProvider,
   feed: (ok: boolean) => Promise<unknown>,
+  onAccessRefused?: (accountRef: string) => void,
 ): PaymentProvider {
+  const heard = (accountRef: ProviderRef, refusal: PaymentRefusal | undefined) => {
+    if (refusal?.scope === 'account') onAccessRefused?.(accountRef.provider)
+  }
+  const writing =
+    <R extends { readonly accountRef: ProviderRef }, T>(
+      call: (request: R) => Promise<PaymentWriteOutcome<T>>,
+    ) =>
+    async (request: R): Promise<PaymentWriteOutcome<T>> => {
+      const outcome = await call(request)
+      if (outcome.kind === 'refused') heard(request.accountRef, outcome.refusal)
+      return outcome
+    }
+  const reading =
+    <A extends [ProviderRef, ...unknown[]], T>(call: (...args: A) => Promise<PaymentReading<T>>) =>
+    async (...args: A): Promise<PaymentReading<T>> => {
+      const outcome = await call(...args)
+      if (!outcome.complete) heard(args[0], outcome.refusal)
+      return outcome
+    }
   const watch =
     <A extends unknown[], R>(call: (...args: A) => Promise<R>, ok: (answer: R) => boolean | null) =>
     async (...args: A): Promise<R> => {
@@ -307,13 +412,13 @@ export function watchedProvider(
     readPlatform: provider.readPlatform.bind(provider),
     readAccess: provider.readAccess.bind(provider),
     prepareDomain: watch(provider.prepareDomain.bind(provider), wrote),
-    createHold: watch(provider.createHold.bind(provider), wrote),
-    findByPaymentId: watch(provider.findByPaymentId.bind(provider), read),
-    readPayment: watch(provider.readPayment.bind(provider), read),
+    createHold: writing(watch(provider.createHold.bind(provider), wrote)),
+    findByPaymentId: reading(watch(provider.findByPaymentId.bind(provider), read)),
+    readPayment: reading(watch(provider.readPayment.bind(provider), read)),
     readNoticeSubject: watch(provider.readNoticeSubject.bind(provider), read),
     readRefunds: watch(provider.readRefunds.bind(provider), read),
-    capture: watch(provider.capture.bind(provider), wrote),
-    release: watch(provider.release.bind(provider), wrote),
+    capture: writing(watch(provider.capture.bind(provider), wrote)),
+    release: writing(watch(provider.release.bind(provider), wrote)),
     // Passed through, never fed to the breaker: a refund key that fails must not pause paying (148).
     refundLine: provider.refundLine.bind(provider),
   }

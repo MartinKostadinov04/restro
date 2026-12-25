@@ -234,7 +234,9 @@ export function PayingPanel({
             <span>
               {view.lostReason === 'account_restricted'
                 ? t('pa_lost_restricted', provider)
-                : t('pa_lost_access', provider)}
+                : view.lostReason === 'account_closed'
+                  ? t('pa_lost_closed', provider)
+                  : t('pa_lost_access', provider)}
             </span>
             {can ? (
               <div>

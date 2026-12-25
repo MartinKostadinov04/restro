@@ -343,6 +343,14 @@ describe('a Log line', () => {
     ).toBe('Ordering is paused at Club Nova')
   })
 
+  it('tells a stop of card payments by Restro’s own key from one by the venue’s account (#1290)', () => {
+    const keyOf = (kind: LogLine['kind'], reason: string) =>
+      logLineView(line({ kind, reason }), input).restroKey
+    expect(keyOf('paying.stopped', 'restro_key')).toBe(true)
+    expect(keyOf('paying.stopped', 'access_refused')).toBe(false)
+    expect(keyOf('alert.raised', 'restro_key')).toBeUndefined()
+  })
+
   it('titles an alert with what it was about when it was raised (#1290)', () => {
     const titled = (alertSaid?: LogLine['alertSaid']) =>
       logLineView(

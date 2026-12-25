@@ -181,6 +181,7 @@ import { ROUTE_RUNS_AT_ONCE, WAITED_FOR_BACKSTOP_SECONDS } from '../connection'
 import type { PaymentProviders } from '../connectors'
 import { EmailSendError, type EmailSender, RECEIPT_CALL_TIMEOUT_MS } from '../email/sender'
 import type { Logger } from '../logger'
+import { type AccessProofs, SHARED_ACCESS_PROOFS } from '../payments/access-proof'
 import { refusalFields } from '../payments/refusal-log'
 import {
   assertSimAllowed,
@@ -280,6 +281,8 @@ export interface PaymentJobDeps {
   readonly sleep?: (ms: number) => Promise<void>
   /** The provider breakers (`SHARED_PAYMENT_BREAKERS`); tests pass their own. */
   readonly breakers?: PaymentBreakers
+  /** The proofs of a refused access (`SHARED_ACCESS_PROOFS`, #1290); tests pass their own. */
+  readonly accessProofs?: AccessProofs
   /** The step's turn on the POS, among the instance's other chains of calls; set by the run. */
   readonly posTurn?: PosTurn
   /**
@@ -973,7 +976,10 @@ function providerOf(deps: PaymentJobDeps, kind: string): PaymentProvider {
   return provider
 }
 
-/** The provider of `kind`, each of its calls fed to the venue account's breaker (#112). */
+/**
+ * The provider of `kind`, each of its calls fed to the venue account's breaker (#112). A call
+ * refused for the whole account starts the proof of what is wrong, beside the step (#1290).
+ */
 function providerFor(
   env: PaymentEnvironment,
   target: PaymentJob,
@@ -982,8 +988,12 @@ function providerFor(
 ): PaymentProvider {
   const breakers = deps.breakers ?? SHARED_PAYMENT_BREAKERS
   const ref = { tenantId: target.tenantId, venueId: target.venueId }
-  return watchedProvider(providerOf(deps, kind), (ok) =>
-    breakers.record(env, ref, { kind: 'call', ok }),
+  const provider = providerOf(deps, kind)
+  const proofs = deps.accessProofs ?? SHARED_ACCESS_PROOFS
+  return watchedProvider(
+    provider,
+    (ok) => breakers.record(env, ref, { kind: 'call', ok }),
+    (accountRef) => proofs.start({ env, ref, provider, accountRef, breakers }),
   )
 }
 

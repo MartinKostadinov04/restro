@@ -39,6 +39,7 @@ export const LOG_KIND_GROUP = {
   'alert.done': 'pauses',
   'alert.cleared': 'pauses',
   'guard.tripped': 'pauses',
+  'paying.stopped': 'pauses',
   'settings.changed': 'settings',
   'role.changed': 'settings',
   'assignment.changed': 'settings',

@@ -16,6 +16,7 @@ import {
 } from '@restro/core'
 import {
   holdsStaffRightsOnly,
+  type PayingProblem,
   type PaymentSong,
   PREPAYMENT_WARN_BEFORE_MS,
   type Tonight,
@@ -467,7 +468,7 @@ export interface TonightView {
    * Restro's own connection pause shows (a venue pause already stops paying, D120).
    */
   readonly paying: {
-    readonly state: 'paused' | 'lost' | 'restricted' | 'setup'
+    readonly state: PayingProblem | 'setup'
     /** The person holds `settings.connect_payments`: "Reconnect" is offered. */
     readonly canReconnect: boolean
     /** For `setup`: the first Paying setup check still open (RR-O1); absent otherwise. */

@@ -96,7 +96,6 @@ import fc from 'fast-check'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { readFloorOf } from '../src/jobs/floor'
-import { PaymentBreakers } from '../src/jobs/payment-breaker'
 import { recoverPayments } from '../src/jobs/payment-recovery'
 import {
   checkPayment,
@@ -113,6 +112,7 @@ import { ReadingBudgets, readTableOf, TABLE_READ_MIN_GAP_MS } from '../src/jobs/
 import type { JobQueue } from '../src/jobs/types'
 import { createLogger } from '../src/logger'
 import { serviceConnectorFor } from '../src/service-connectors'
+import { accessWatch } from './access-watch'
 import { captureStops, duringTheFirstRead } from './capture-stopped'
 import {
   allowSlowSetup,
@@ -244,7 +244,12 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       },
     }) as ServiceConnector
   }
+  const watch = accessWatch(
+    (sql, values) => query(sql, values),
+    () => demo.venueId,
+  )
   const deps = (overrides: Partial<PaymentJobDeps> = {}): PaymentJobDeps => ({
+    ...watch.deps(),
     sim: policy,
     providers: new Map([[SIM_PAY_KIND, provider]]),
     budgets: simBudgets(simClock),
@@ -377,6 +382,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
 
   /** A fresh night: a new till with table 1's sent order, nothing in flight, a new sitting. */
   async function reset(lateLandingMs = LATE_LANDING_MS) {
+    await watch.fresh()
     forgetGuestCodes()
     LOOSE.clear()
     sent.length = 0
@@ -1386,13 +1392,9 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       })
       expect(engine.movedMinor(own())).toBe(movedBefore)
       expect(rowsOn(POS_TABLE)).toEqual(['2001', '2002'])
-      expect(await alertsOf(id)).toEqual(['payment_check_failed:alerts.answer'])
-      const [raised] = await query<{ reason: string | null }>(
-        `select details->>'reason' as reason from restro.alerts where subject_id = $1`,
-        [id],
-      )
       const ofAccess = reason === 'access_refused'
-      expect(raised?.reason).toBe(ofAccess ? 'access_refused' : null)
+      // A refused access is told once for the venue, by the proof; only a refused card per table.
+      expect(await alertsOf(id)).toEqual(ofAccess ? [] : ['payment_check_failed:alerts.answer'])
       expect(await records(id)).toBe(ofAccess ? 1 : 0)
       expect(holdStatus(id)).toEqual(['released'])
       expect(calls('closeBill')).toBe(0)
@@ -3793,18 +3795,8 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         expect(rowsOn(POS_TABLE)).toEqual(['2001', '2002'])
         expect(paymentTablesEmpty()).toBe(true)
         expect(calls('closeBill')).toBe(0)
-        expect(await alertsOf(id)).toEqual(['payment_check_failed:alerts.answer'])
-        expect(await alertReasons(id)).toEqual(['access_refused'])
-        // The alert names the provider, and the Log's line keeps what the alert was about.
-        const [raised] = await query<{ provider: string; reason: string }>(
-          `select a.details->>'providerKind' as provider, l.details->>'reason' as reason
-             from restro.alerts a
-             join restro.log_entries l on l.venue_id = a.venue_id
-              and l.kind = 'alert.raised' and l.reason = a.kind
-            where a.subject_id = $1 order by l.seq desc limit 1`,
-          [id],
-        )
-        expect(raised).toEqual({ provider: SIM_PAY_KIND, reason: 'access_refused' })
+        // Nobody is told that this table's card was refused: the proof tells what stands, once.
+        expect(await alertsOf(id)).toEqual([])
       }
       const alertReasons = async (id: string) =>
         (
@@ -3837,10 +3829,10 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
           code: 'no_access',
           call: 'read as the account',
           status: 403,
-          requestId: 'req_sim_acting',
+          requestId: 'req_simacting',
         })
         try {
-          await drive(id, 40, { breakers: new PaymentBreakers(() => 0.5) })
+          await drive(id)
           expect(await stored(id)).toMatchObject({ state: 'released', reason: 'access_refused' })
           await vi.waitFor(
             async () =>
@@ -3860,13 +3852,6 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
           expect(await alertsOf(id)).toEqual([])
         } finally {
           refusing.mockRestore()
-          engine.clearFaults()
-          await query('update restro.payment_accounts set paying_paused_at = null, breaker = null')
-          await query(
-            `update restro.alerts set done_at = now() where venue_id = $1 and done_at is null
-                and kind like 'payment_access_refused%'`,
-            [demo.venueId],
-          )
         }
       })
 

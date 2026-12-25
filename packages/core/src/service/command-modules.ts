@@ -95,6 +95,7 @@ export const COMMAND_MODULES = {
   'pause.transition': 'ordering',
   sweep: 'ordering',
   'paying.breaker': 'ordering',
+  'paying.permission_missing': null,
 
   // Reservations: the book, the door, the plan, the guests, prepayments, and their Settings.
   ...allIn(RESERVATION_COMMANDS, 'reservations'),
@@ -187,6 +188,7 @@ export const COMMAND_MODULES = {
   'payment_account.observed': null,
   'payment_account.lost': null,
   'payment_account.domain': null,
+  'payment_account.platform': null,
   'payment_account.refund_route_on': null,
   'role.copy': null,
   'role.update': null,

@@ -202,7 +202,7 @@ function paymentEndStopped() {
       if (!(await captureStopped(stx, payment.id))) return refused(null, 'capture_not_stopped')
       const group = payment.sharedMinor !== null
       const why = await stoppedReason(stx, payment.id)
-      // Staff's alert says why, and only now, with the record written: the card was not charged.
+      // An order's alert says why, and only now, with the record written: the card was not charged.
       const refusedAccess = why === ACCESS_REFUSED_REASON
       // The provider as it was then, which the alert and the Log's line name.
       const provider: Record<string, string> = refusedAccess
@@ -246,7 +246,8 @@ function paymentEndStopped() {
       } else {
         await move(stx, locked, 'isolated', { reason: why }, logged)
       }
-      await raise(stx, locked, PAYMENT_CHECK_FAILED_KIND, 'alerts.answer', said)
+      // A refused access has the venue's own alert, which the proof raises (#1290).
+      if (!refusedAccess) await raise(stx, locked, PAYMENT_CHECK_FAILED_KIND, 'alerts.answer')
       return at(payment, 'isolated', true)
     },
   })

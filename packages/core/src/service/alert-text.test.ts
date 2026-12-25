@@ -1124,6 +1124,69 @@ describe('the team’s alert about venues on one POS that paused together (#920)
   })
 })
 
+describe("the provider refuses Restro's access (#1290)", () => {
+  const said = (locale: 'en' | 'bg', kind: string, details: Record<string, unknown>) =>
+    alertMessage({ kind, details }, { ...context(locale), provider: 'Payco' }, 'new')
+  const facts = {
+    controlAnswer: '200',
+    controlRequestId: 'req_1',
+    actingAnswer: 'no_access',
+    actingRequestId: 'req_2',
+  }
+
+  it('tells the venue who refuses, that Restro looks into it, and that ordering goes on', () => {
+    const en = said('en', 'payment_access_refused', { providerKind: 'payco' })
+    expect(en.body).toMatch(/^Restro’s access to the venue’s account is refused by Payco\./)
+    expect(en.body).toContain('Ordering goes on; take payments in')
+    // No code and no request id in what the venue reads.
+    expect(en.body).not.toContain('req_')
+    expect(said('bg', 'payment_access_refused', {}).body).toMatch(
+      /^Достъпът на Restro до сметката на заведението е отказан от Payco\./,
+    )
+  })
+
+  it("gives the team both reads' answers with their request ids", () => {
+    expect(said('en', 'payment_access_refused_team', facts)).toEqual({
+      title: 'Club Nova: Payco refuses Restro, no removal message',
+      body: 'Card payments are paused here. Restro’s own account: 200 (req_1). The venue’s account: no_access (req_2).',
+    })
+    expect(said('en', 'payment_access_refused_team', {}).body).toContain('no answer')
+  })
+
+  it("names the venues Restro's own key stops, and says when there are more", () => {
+    const one = said('en', 'payment_key_refused', {
+      venueCount: 1,
+      venues: ['Club Nova'],
+      requestId: 'req_1',
+    })
+    expect(one).toEqual({
+      title: 'Restro’s key is refused by Payco',
+      body: 'Card payments are paused at 1 venue: Club Nova. Request req_1.',
+    })
+    expect(
+      said('en', 'payment_key_refused', { venueCount: 3, venues: ['A', 'B'], requestId: null })
+        .body,
+    ).toBe('Card payments are paused at 3 venues: A, B, ….')
+  })
+
+  it('names the call a missing permission refused', () => {
+    expect(
+      said('en', 'payment_permission_missing', { call: 'GET /v1/balance', requestId: 'req_3' }),
+    ).toEqual({
+      title: 'Restro’s key at Payco lacks a permission',
+      body: 'Refused call: GET /v1/balance, at Club Nova. Request req_3. No venue was paused.',
+    })
+  })
+
+  it('says a closed account is closed, and offers no Reconnect', () => {
+    for (const locale of ['en', 'bg'] as const) {
+      const { body } = said(locale, 'payment_account_lost', { reason: 'account_closed' })
+      expect(body).toContain(locale === 'en' ? 'account is closed' : 'е закрита')
+      expect(body).not.toMatch(/Reconnect|Свържи отново/)
+    }
+  })
+})
+
 describe('the resolved notice of an alert that closed by itself (#1060)', () => {
   const recovered = (locale: AlertLocale, details: Record<string, unknown>) =>
     alertMessage({ kind: 'payment_recovery_failing', details }, context(locale), 'resolved', 'team')
@@ -1227,7 +1290,10 @@ describe('the resolved notice of an alert that closed by itself (#1060)', () => 
     expect([...resolving].sort()).toEqual([
       'ordering_paused',
       'paying_paused',
+      'payment_access_refused',
+      'payment_access_refused_team',
       'payment_account_lost',
+      'payment_key_refused',
       'payment_recovery_failing',
       'payment_refund_route_off',
       'payment_release_refused',

@@ -328,6 +328,12 @@ export const SENTENCES = {
       ? c.say('lg_receipt_unbrought', { who: c.who(l.by), n: l.receipt.paymentNumber ?? '' })
       : c.say('lg_receipt_brought', { table: c.table(l) }),
   'service_day.closed': (l, c) => c.say('lg_day_closed', { n: l.sentOrdersOfDay ?? 0 }),
+  // The provider refused Restro's access and paying paused (#1290): the venue's account, or
+  // Restro's own key.
+  'paying.stopped': (l, c) =>
+    l.restroKey === true
+      ? c.say('lg_paying_key')
+      : c.say('lg_paying_refused', { provider: l.provider ?? c.say('pb_provider_none') }),
   'guard.tripped': (l, c) => c.say('lg_guard', { what: c.say(`lg_g_${l.guard ?? 'other'}`) }),
   // Which settings changed, by their part of Settings (S15): "Settings changed: ordering hours".
   'settings.changed': (l, c) =>

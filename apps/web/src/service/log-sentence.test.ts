@@ -666,6 +666,20 @@ describe('the screen review lines (S15, S20)', () => {
     ).toBe('Payment for Table 7, €38.00: being charged')
   })
 
+  it("says that the provider refused Restro's access, or that the fault is Restro's (#1290)", () => {
+    const say = (locale: 'en' | 'bg', over: Partial<LogLineView>) =>
+      logSentence(line('paying.stopped', over), context(locale, new Set()))
+    const refused = { restroKey: false, provider: 'Stripe' }
+    expect(say('en', refused)).toBe(
+      "Restro's access is refused by Stripe. No message came that it was removed.",
+    )
+    expect(say('bg', refused)).toContain('Stripe')
+    // Restro's own key: the provider's name would point at the venue's account.
+    const key = { restroKey: true, provider: 'Stripe' }
+    expect(say('en', key)).toBe('A fault at Restro stopped card payments in the app')
+    expect(say('bg', key)).not.toContain('Stripe')
+  })
+
   it('words a freed payment table and a refused release, never a second charge', () => {
     const charged = { ...en, paymentStates: { captured: 'captured' } }
     const base = { paymentState: 'captured', amountMinor: 9500 }
