@@ -123,7 +123,8 @@ const paymentRefunds: MarkTable = {
 /**
  * The end of the night says that a refund waits for the provider's access (#1290): the last call of
  * each refund that is neither sent nor failed. A waiting refund is asked again every minute, so only
- * how that call ended is taken: the mark moves when a wait begins or ends, not at every call.
+ * how that call ended is taken: the mark moves when a wait begins or ends, not at every call, nor
+ * when the first one is about to be made (`attempting`), which nothing on the screen says.
  */
 const refundCalls: MarkTable = {
   table: db.paymentSteps,
@@ -131,7 +132,7 @@ const refundCalls: MarkTable = {
     sql`t.seq = any(array(select max(s.seq) from restro.payment_steps s
       where s.payment_id = any(array(select r.payment_id from restro.payment_refunds r
           where r.venue_id = ${venueId} and r.provider_refund_ref is null and r.failed_at is null))
-        and s.step = ${REFUND_LINE_STEP}
+        and s.step = ${REFUND_LINE_STEP} and s.outcome <> 'attempting'
       group by split_part(s.idempotency_key, ':', 1)))`,
   take: sql`jsonb_build_array(split_part(t.idempotency_key, ':', 1), t.outcome)`,
 }

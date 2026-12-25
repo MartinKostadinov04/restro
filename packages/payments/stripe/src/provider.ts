@@ -151,6 +151,9 @@ type Got<T> =
   | { ok: true; value: T }
   | { ok: false; missing: boolean; reason: string; error?: unknown }
 
+/** What several reads came to; `error` as in `Got`, of the one that failed. */
+type Pieced<T> = Mapped<T> | { ok: false; reason: string; error: unknown }
+
 /** The Stripe provider. Throws `StripeConfigError` when the key does not fit the environment. */
 export function createStripeProvider(options: StripeProviderOptions): PaymentProvider {
   const { key } = checkStripePlatformKey(options.env, options.key)
@@ -208,18 +211,32 @@ export function createStripeProvider(options: StripeProviderOptions): PaymentPro
     return { complete: false, reason: withoutSecrets(reason).slice(0, 500) }
   }
 
+  /** A read `refundLine` makes first: without access any of them is refused before the refund is asked for. */
+  function unreadForRefund(read: { readonly reason: string; readonly error?: unknown }) {
+    const refusal = accessRefusal('refundLine', read.error)
+    return refusal === null
+      ? incomplete(read.reason)
+      : { ...incomplete(read.reason), accessRefusal: refusal }
+  }
+
   /** The latest dispute on a captured payment, as it stands now. */
   async function latestDispute(
     accountRef: ProviderRef,
     intentId: string,
   ): Promise<
-    Mapped<{ readonly state: PaymentDisputeState; readonly dueAt: string | null } | null>
+    Pieced<{ readonly state: PaymentDisputeState; readonly dueAt: string | null } | null>
   > {
     // GET /v1/disputes?payment_intent=…: newest first (https://docs.stripe.com/api/disputes/list.md).
     const disputes = await get(listSchema(DisputeSchema), () =>
       stripe.disputes.list({ payment_intent: intentId, limit: 10 }, on(accountRef)),
     )
-    if (!disputes.ok) return { ok: false, reason: `the disputes were not read: ${disputes.reason}` }
+    if (!disputes.ok) {
+      return {
+        ok: false,
+        reason: `the disputes were not read: ${disputes.reason}`,
+        error: disputes.error,
+      }
+    }
     const latest = [...disputes.value.data].sort((a, b) => b.created - a.created)[0]
     if (latest === undefined) return { ok: true, value: null }
     const state = disputeState(latest.status)
@@ -231,14 +248,20 @@ export function createStripeProvider(options: StripeProviderOptions): PaymentPro
   async function paymentOf(
     accountRef: ProviderRef,
     intent: StripePaymentIntent,
-  ): Promise<Mapped<ProviderPayment>> {
+  ): Promise<Pieced<ProviderPayment>> {
     let charge: StripeCharge | null = null
     if (typeof intent.latest_charge === 'string') {
       // GET /v1/charges/:id (https://docs.stripe.com/api/charges/retrieve.md)
       const read = await get(ChargeSchema, () =>
         stripe.charges.retrieve(intent.latest_charge as string, {}, on(accountRef)),
       )
-      if (!read.ok) return { ok: false, reason: `the charge was not read: ${read.reason}` }
+      if (!read.ok) {
+        return {
+          ok: false,
+          reason: `the charge was not read: ${read.reason}`,
+          error: read.error,
+        }
+      }
       charge = read.value
     } else {
       charge = intent.latest_charge ?? null
@@ -705,19 +728,13 @@ export function createStripeProvider(options: StripeProviderOptions): PaymentPro
             )
             if (!read.ok) {
               if (read.missing) return { complete: true, value: null }
-              // Without access this read is refused before the refund is ever asked for.
-              const refusal = accessRefusal('refundLine', read.error)
-              return refusal === null
-                ? incomplete(read.reason)
-                : { ...incomplete(read.reason), accessRefusal: refusal }
+              return unreadForRefund(read)
             }
             if (!PaymentIdSchema.safeParse(read.value.metadata?.[PAYMENT_METADATA_KEY]).success) {
               return { complete: true, value: null }
             }
             const payment = await paymentOf(accountRef, read.value)
-            return payment.ok
-              ? { complete: true, value: payment.value }
-              : incomplete(payment.reason)
+            return payment.ok ? { complete: true, value: payment.value } : unreadForRefund(payment)
           },
         },
         request,

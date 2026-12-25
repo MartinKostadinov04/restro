@@ -165,6 +165,8 @@ interface Strings {
     paymentId: string,
     requestId: string | null,
   ) => string
+  /** A refund with no final answer, for Restro's team (#1290): no amount. */
+  readonly refundUnansweredBody: (provider: string, paymentId: string) => string
   readonly prepaymentCaptureFailed: (venue: string) => string
   readonly prepaymentCaptureFailedBody: string
   readonly prepaymentStuck: (venue: string) => string
@@ -396,6 +398,8 @@ const EN: Strings = {
     `Restro’s access is still refused by ${provider}. Payment ${paymentId}${
       requestId === null ? '' : `, last request ${requestId}`
     }.`,
+  refundUnansweredBody: (provider, paymentId) =>
+    `There is no final answer from ${provider}, so it isn’t known if the money went back. Restro keeps asking. Payment ${paymentId}.`,
   paymentOutcomeUnknown: (venue, table) =>
     `${venue}: not known if a card payment was charged (${table})`,
   songOutcomeUnknown: (venue) => `${venue}: not known if a song request’s payment was charged`,
@@ -627,6 +631,8 @@ const BG: Strings = {
     `Достъпът на Restro все още е отказан от ${provider}. Плащане ${paymentId}${
       requestId === null ? '' : `, последна заявка ${requestId}`
     }.`,
+  refundUnansweredBody: (provider, paymentId) =>
+    `Няма окончателен отговор от ${provider}, затова не е ясно дали сумата е върната. Restro продължава да пита. Плащане ${paymentId}.`,
   paymentOutcomeUnknown: (venue, table) =>
     `${venue}: не е ясно дали плащане с карта е таксувано (${table})`,
   songOutcomeUnknown: (venue) => `${venue}: не е ясно дали плащане за музикална заявка е таксувано`,
@@ -1046,6 +1052,13 @@ export function alertMessage(
       }
     }
     case 'payment_stuck':
+      // About its refund, whoever's payment it is; an older alert names no provider.
+      if (alert.details.step === 'refund' && asText(alert.details.providerKind) !== null) {
+        return {
+          title: words.accessWaiting(venueName, 'refund'),
+          body: words.refundUnansweredBody(provider, asText(alert.details.paymentId) ?? ''),
+        }
+      }
       if (aboutBooking(alert, context)) return { title: words.prepaymentStuck(venueName), body: '' }
       return { title: words.paymentStuck(venueName, table), body: '' }
     case 'payment_access_waiting':

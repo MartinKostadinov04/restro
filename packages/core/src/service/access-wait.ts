@@ -8,10 +8,10 @@
 // It only tells: it pauses no paying, never feeds the breaker and writes nothing about the venue's
 // connection.
 //
-// A refund's calls are steps too (`REFUND_LINE_STEP`), written only where a call left the refund as
-// it was: refused for access (the next call takes a new key, once the provider's refunds show that no
-// earlier call made this one), or nothing settled (the same key asks again, and the provider makes the
-// refund once).
+// A refund's calls are steps too (`REFUND_LINE_STEP`): `attempting` before the first, then each call
+// that left the refund as it was: refused for access (the next call takes a new key), or nothing
+// settled (the next one keeps it). Either way the provider's refunds are read before the next call,
+// and it is made only where they do not hold this one.
 
 import { alerts, paymentAccounts, paymentHolds, paymentSteps } from '@restro/db'
 import { and, eq, isNull, sql } from 'drizzle-orm'
@@ -30,7 +30,7 @@ import {
   type RefundPayment,
   refundPlaceOf,
 } from './payment-refunds'
-import { REFUND_LINE_STEP } from './refund-steps'
+import { REFUND_LINE_STEP, STUCK_REFUND_STEP, toldStuck } from './refund-steps'
 import { accepted } from './results'
 
 /** How long something waits for access, or for an answer, before Restro's team is told. */
@@ -46,9 +46,10 @@ export interface WaitStep {
 /**
  * When the present wait for access began: the first refusal of access since the step last got another
  * answer; null while it does not wait. An `attempting` row, an `unknown` step and a read that shows
- * nothing moved (`not_landed`) end no wait. An `unknown` step is a call with no answer, or a refund
- * the provider called more than is left while its refunds could not be read: an answer, but not one
- * that settles the refund.
+ * nothing moved (`not_landed`) end no wait. An `unknown` step says that what happened is not known: a
+ * call got no answer; the provider called a refund more than is left while its refunds could not be
+ * read; or no call was made, because whether an earlier one made the refund could not be read or
+ * recorded.
  */
 export function accessWaitSince(steps: readonly WaitStep[]): Date | null {
   let since: Date | null = null
@@ -60,7 +61,7 @@ export function accessWaitSince(steps: readonly WaitStep[]): Date | null {
   return since
 }
 
-/** When a call that keeps getting no answer first got none; null once the provider answered. */
+/** Since when it is not known what the provider did; null once it answered. */
 export function unansweredSince(steps: readonly WaitStep[]): Date | null {
   let since: Date | null = null
   for (const step of steps) {
@@ -78,7 +79,8 @@ async function overdue(stx: ServiceTx, since: Date | null): Promise<boolean> {
 
 /**
  * Tells Restro's team about a payment once: no amount, no guest, no item. The caller locked the
- * alert's place (`lockRefundRoute`), and an alert of the kind already raised, done or not, is enough.
+ * alert's place (`lockRefundRoute`), and an alert of the kind already raised, done or not, is enough;
+ * for `payment_stuck`, one about the same thing (`toldStuck`).
  */
 async function tellTeam(
   stx: ServiceTx,
@@ -86,8 +88,12 @@ async function tellTeam(
   kind: typeof PAYMENT_ACCESS_WAITING_KIND | typeof PAYMENT_STUCK_KIND,
   details: Record<string, string>,
 ): Promise<boolean> {
-  if (locked.alerts.has(kind)) return false
   const { payment } = locked
+  const told =
+    kind === PAYMENT_STUCK_KIND
+      ? await toldStuck(stx, payment.id, details.step === STUCK_REFUND_STEP ? 'refund' : 'payment')
+      : locked.alerts.has(kind)
+  if (told) return false
   const { sittingId, ...place } = refundPlaceOf(payment)
   const id = newId('al')
   await stx.tx.insert(alerts).values({
@@ -252,18 +258,75 @@ export const ACCESS_WAIT_COMMANDS = {
 // ---------------------------------------------------------------------------------------------
 // A refund's calls
 
-/** What a call left as it was. */
+/** What left the refund to be sent. */
 export type RefundWait =
   | { readonly kind: 'refused'; readonly code: string; readonly requestId: string | null }
-  /** No answer; or too little is left at the provider, and its refunds can't be read. */
+  /**
+   * No answer; too little is left at the provider, and its refunds can't be read; or its refunds hold
+   * this one, and Restro could not record it.
+   */
   | { readonly kind: 'unanswered' }
-  /** No call was made: after a refusal of access, whether an earlier one landed can't be read. */
+  /** No call was made: whether an earlier one made the refund can't be read. */
   | { readonly kind: 'unread' }
+
+/** One step of a refund's calls. */
+async function refundStep(
+  stx: ServiceTx,
+  paymentId: string,
+  key: string,
+  step: {
+    readonly outcome: 'attempting' | 'refused' | 'unknown'
+    readonly answer: string | null
+  },
+): Promise<void> {
+  await stx.tx.insert(paymentSteps).values({
+    tenantId: stx.tenantId,
+    venueId: stx.venueId,
+    paymentId,
+    holdId: null,
+    step: REFUND_LINE_STEP,
+    outcome: step.outcome,
+    answer: step.answer,
+    idempotencyKey: key,
+    lines: null,
+    ...stx.provenance,
+  })
+}
+
+/** The steps of one refund, in order. */
+const stepsOfRefund = (paymentId: string, refundId: string) =>
+  and(
+    eq(paymentSteps.paymentId, paymentId),
+    eq(paymentSteps.step, REFUND_LINE_STEP),
+    sql`split_part(${paymentSteps.idempotencyKey}, ':', 1) = ${refundId}`,
+  )
+
+/**
+ * A refund's call is about to be made: recorded once per refund, before its first. True where it was
+ * not yet. The caller locked the refund's row.
+ */
+export async function refundAttempted(
+  stx: ServiceTx,
+  paymentId: string,
+  refundId: string,
+  key: string = refundId,
+): Promise<boolean> {
+  const [earlier] = await stx.tx
+    .select({ seq: paymentSteps.seq })
+    .from(paymentSteps)
+    .where(stepsOfRefund(paymentId, refundId))
+    .limit(1)
+  if (earlier !== undefined) return false
+  await refundStep(stx, paymentId, key, { outcome: 'attempting', answer: null })
+  return true
+}
 
 /**
  * A refund that stays to be sent: its call is recorded (a repeat of the same answer under the same key
  * is not), and Restro's team is told once per payment after 30 minutes: of the access that is
- * refused, or, where the calls settle nothing, that the payment is not moving on.
+ * refused, or, where nothing is settled, that there is no final answer. A refund whose earlier calls
+ * can't be read goes on waiting for what it waited for: access where that was refused last, else an
+ * answer.
  */
 export async function refundWaits(
   stx: ServiceTx,
@@ -281,37 +344,27 @@ export async function refundWaits(
       key: paymentSteps.idempotencyKey,
     })
     .from(paymentSteps)
-    .where(
-      and(
-        eq(paymentSteps.paymentId, payment.id),
-        eq(paymentSteps.step, REFUND_LINE_STEP),
-        sql`split_part(${paymentSteps.idempotencyKey}, ':', 1) = ${refundId}`,
-      ),
-    )
+    .where(stepsOfRefund(payment.id, refundId))
     .orderBy(paymentSteps.seq)
-  if (wait.kind !== 'unread') {
+  const last = steps.at(-1)
+  const forAccess =
+    wait.kind === 'refused' ||
+    (wait.kind === 'unread' && last?.outcome === 'refused' && isAccountRefusal(last.answer))
+  if (wait.kind !== 'unread' || !forAccess) {
     const outcome = wait.kind === 'refused' ? 'refused' : 'unknown'
-    const last = steps.at(-1)
     if (last?.key !== key || last.outcome !== outcome) {
       const answer = wait.kind === 'refused' ? wait.code : null
-      await stx.tx.insert(paymentSteps).values({
-        tenantId: stx.tenantId,
-        venueId: stx.venueId,
-        paymentId: payment.id,
-        holdId: null,
-        step: REFUND_LINE_STEP,
-        outcome,
-        answer,
-        idempotencyKey: key,
-        lines: null,
-        ...stx.provenance,
-      })
+      await refundStep(stx, payment.id, key, { outcome, answer })
       steps.push({ outcome, answer, at: await stx.dbNow(), key })
     }
   }
-  if (wait.kind === 'unanswered') {
+  if (!forAccess) {
     if (await overdue(stx, unansweredSince(steps))) {
-      await tellTeam(stx, locked, PAYMENT_STUCK_KIND, { state: payment.state })
+      await tellTeam(stx, locked, PAYMENT_STUCK_KIND, {
+        state: payment.state,
+        step: STUCK_REFUND_STEP,
+        providerKind: payment.providerKind,
+      })
     }
   } else if (await overdue(stx, accessWaitSince(steps))) {
     const requestId = wait.kind === 'refused' ? wait.requestId : null

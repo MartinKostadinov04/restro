@@ -125,6 +125,7 @@ import { settlePayFirstSentOrder } from './pay-first-sent-order'
 import { payingPaused } from './paying-pause'
 import { isTablePaymentKind, tablePaymentOf, tablePaymentOnly } from './payment-kind'
 import type { Permission } from './permissions'
+import { toldStuck } from './refund-steps'
 import { accepted, type ResultDetails, refused, type ServiceResult } from './results'
 import { BUDGET_WAIT_MS, LEASE_MARGIN_MS } from './send-timings'
 import { shareRefundsEnded } from './share-refund-state'
@@ -1719,7 +1720,8 @@ export function paymentStuck() {
           (payment.sharedMinor !== null && payment.reason === 'share_short') ||
           ((payment.state === 'held' || payment.state === 'queued') &&
             payment.paymentTableId === null)
-      if (waits || locked.alerts.has(PAYMENT_STUCK_KIND)) {
+      // A refund's own alert says nothing about the payment.
+      if (waits || (await toldStuck(stx, payment.id, 'payment'))) {
         return at(payment, payment.state, false)
       }
       const id = newId('al')

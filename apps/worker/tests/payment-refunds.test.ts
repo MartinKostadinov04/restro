@@ -764,7 +764,7 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
       ])
       expect((await attempt(ended.refundId)).result).toMatchObject({
         status: 'refused',
-        reason: 'refund_failed',
+        code: 'refund_failed',
       })
       const gone = await asked()
       await query(`update restro.payment_refunds set provider_refund_ref = 're_g' where id = $1`, [
@@ -772,7 +772,7 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
       ])
       expect((await attempt(gone.refundId)).result).toMatchObject({
         status: 'refused',
-        reason: 'refund_sent',
+        code: 'refund_sent',
       })
       expect(await callsOf(ended.refundId)).toEqual([])
       expect(await callsOf(gone.refundId)).toEqual([])
@@ -807,6 +807,24 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
         expect(requests[1]?.idempotencyKey).toBe(target.refundId)
       },
     )
+
+    it('runs the clock for a worker that died in the first call, while the list can’t be read', async () => {
+      const target = await asked()
+      answers = [unanswered]
+      await run()
+      await query(
+        `delete from restro.payment_steps where payment_id = $1 and outcome <> 'attempting'`,
+        [target.paymentId],
+      )
+      unread = true
+      await run()
+      await older(target.paymentId, 31)
+      await run()
+      expect(await toldTeam(target.paymentId)).toMatchObject([
+        { kind: 'payment_stuck', details: { step: 'refund', providerKind: KIND } },
+      ])
+      expect(requests).toHaveLength(1)
+    })
 
     it.each([
       ['a refusal of access', noAccess(), 'payment_access_waiting'],
@@ -880,7 +898,7 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
         await markDone(target.paymentId)
         await query(
           `update restro.payments
-            set state = case when kind = 'prepayment' then 'cancelling' else 'capturing' end,
+            set state = 'cancelling',
                 settled_at = null
           where id = $1`,
           [target.paymentId],
