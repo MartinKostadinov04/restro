@@ -375,6 +375,23 @@ export function shareScenarios(): readonly ShareScenario[] {
       }),
       end: 'refunded',
     },
+    // The same, and a card charged after it was let go, once this card's refund ran out of tries:
+    // charged, and not on its way back (#1290).
+    {
+      ...mine('captured', 'ended', {
+        name: 'captured:refund_failed',
+        share: { state: 'released', reason: 'share_refunded' },
+        hold: { reason: 'refund_failed' },
+      }),
+      end: 'refund_failed',
+    },
+    {
+      ...mine('releasing', 'ended', {
+        name: 'releasing:refund_failed',
+        hold: { reason: 'refund_failed' },
+      }),
+      end: 'refund_failed',
+    },
     // This card did not go through after the bill was set aside: the share takes parts again,
     // and this phone has Pay once more (D202, #1068).
     mine('released', 'open', {

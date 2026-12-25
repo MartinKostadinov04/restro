@@ -6,11 +6,12 @@ import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
+import type { Frame } from '@/server/tonight/night-view'
 import { paymentsView } from '@/server/tonight/payment-view'
 import { renderWithIntl } from '@/test-utils'
 
 import { ActionRowItem } from './action-rows'
-import { NightPaymentsList } from './night-payments'
+import { NightPaymentsList, NightRefunds } from './night-payments'
 import { RunProvider } from './run'
 
 type NightPayments = Parameters<typeof paymentsView>[0]
@@ -202,5 +203,42 @@ describe("a booking's prepayment on its night (#690)", () => {
     expect(row.textContent).toContain('Maria')
     expect(row.textContent).toContain('22:00')
     expect(row.textContent).not.toContain('Table')
+  })
+})
+
+describe('a refund no receipt covers, on the night (#1290)', () => {
+  it('is listed with its amount and asks for no storno; every other one asks', () => {
+    const drawn = (noReceipt: boolean) => {
+      const refund = {
+        refundId: 'rf_1',
+        paymentId: 'py_1',
+        paymentNumber: 'AB3CD',
+        table: '7',
+        numbered: true,
+        amountMinor: 500,
+        currency: 'EUR',
+        receiptNumber: null,
+        serviceDate: '2026-10-28',
+        earlier: false,
+        failed: false,
+        storno: null,
+        seen: null,
+        noReceipt,
+      }
+      const shown = renderWithIntl(
+        <NightRefunds
+          refunds={[refund]}
+          frame={{ venueId: 'vn_1', currency: 'EUR', source: 'Till' } as unknown as Frame}
+          provider="Stripe"
+        />,
+        { locale: 'en' },
+      )
+      const text = screen.getByTestId('night-refund').textContent
+      shown.unmount()
+      return text
+    }
+    expect(drawn(true)).toContain('€5.00')
+    expect(drawn(true)).not.toMatch(/storno/i)
+    expect(drawn(false)).toMatch(/storno/i)
   })
 })

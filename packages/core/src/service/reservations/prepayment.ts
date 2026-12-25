@@ -52,6 +52,7 @@ import {
 } from '../alert-rules'
 import type { ServiceTx } from '../definition'
 import { recordRetainUntil } from '../log'
+import { toldStuck } from '../refund-steps'
 import { accepted, refused, type ServiceResult } from '../results'
 import { guestEmailOwed } from './guest-email'
 import { type OnlineSettings, PREPAYMENT_MAX_MINOR, readOnlineSettings } from './online-settings'
@@ -1275,7 +1276,7 @@ export async function prepaymentStuck(
 ): Promise<ServiceResult> {
   const locked = await lockBoth(stx, command.paymentId, [PAYMENT_STUCK_KIND])
   if ('refusal' in locked) return locked.refusal
-  const { payment, reservation, captureDue, alerts: raised } = locked
+  const { payment, reservation, captureDue } = locked
   const now = await stx.dbNow()
   const captureOverdue =
     payment.state === 'held' &&
@@ -1284,7 +1285,8 @@ export async function prepaymentStuck(
   const stuck = command.unreadForm
     ? cardFormOverdue(payment, now)
     : payment.state === 'cancelling' || captureOverdue
-  if (!stuck || raised.has(PAYMENT_STUCK_KIND)) {
+  // A refund's own alert says nothing about the prepayment.
+  if (!stuck || (await toldStuck(stx, payment.id))) {
     return at(payment, payment.state, false, reservation)
   }
   const id = newId('al')

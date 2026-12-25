@@ -85,6 +85,14 @@ describe('the refunds on the sheet', () => {
     expect(refunds.textContent).toContain("The refund didn't go through at Stripe")
   })
 
+  it('asks for no storno of a refund no receipt covers (#1290)', async () => {
+    const refund = { amountMinor: 500, time: '10:00', failed: false, storno: null, noReceipt: true }
+    await open(detail({ refunds: [refund] }))
+    const text = screen.getByTestId('payment-refunds').textContent
+    expect(text).toContain('€5.00')
+    expect(text).not.toMatch(/storno/i)
+  })
+
   it('says Refunded when everything was', async () => {
     await open(
       detail({ refunds: [{ amountMinor: 4600, time: '10:00', failed: false, storno: null }] }),

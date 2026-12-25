@@ -743,7 +743,10 @@ export interface ShareLineView {
 export interface ShareHoldView {
   /** Where the hold stands; `captured` once the bill closed and the hold was taken (D160 2.15). */
   readonly state: ShareHoldState
-  /** Why it ended or is ending (`expired`, `withdrawn`, `bill_changed`…), or null. */
+  /**
+   * Why it ended or is ending (`expired`, `withdrawn`, `bill_changed`…), or null. `refund_failed`
+   * while this phone's card is charged and could not be refunded (#1290).
+   */
   readonly reason: string | null
   /** This phone's part of the shared amount, without the tip. */
   readonly amountMinor: number

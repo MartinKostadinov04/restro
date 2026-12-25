@@ -408,6 +408,33 @@ describe('every state of the share', () => {
     }
   })
 
+  it('tells only the guest whose refund failed to ask the staff for the money (#1290)', () => {
+    const failed =
+      'Your card was charged, and we couldn’t refund it. Please ask the staff to give the money back.'
+    for (const [state, share] of [
+      ['captured', { state: 'released', reason: 'share_refunded' }],
+      ['releasing', { state: 'released', reason: 'no_receipt' }],
+    ] as const) {
+      resetPage()
+      const mine = shareHold({ state, reason: 'refund_failed', form: null })
+      const { sheet } = openPay(fakeHost({ ...base(), share: shareView({ ...share, mine }) }))
+      expect(screenOf(sheet), state).toBe('ended')
+      expect(within(sheet).getByText(failed), state).toBeTruthy()
+      expect(within(sheet).getByRole('button', { name: 'Call a waiter' })).toBeTruthy()
+      expect(within(sheet).getByRole('button', { name: 'Back to the bill' })).toBeTruthy()
+      expect(within(sheet).queryByRole('button', { name: 'Start again' })).toBeNull()
+      expect(within(sheet).queryByText('Nothing was charged.')).toBeNull()
+      cleanup()
+    }
+    for (const mine of [null, shareHold({ state: 'captured', form: null })]) {
+      resetPage()
+      const share = shareView({ state: 'released', reason: 'share_refunded', mine })
+      const { sheet } = openPay(fakeHost({ ...base(), share }))
+      expect(within(sheet).queryByText(failed)).toBeNull()
+      cleanup()
+    }
+  })
+
   it('says one card did not go through while the share takes parts again (D202, #1068)', () => {
     resetPage()
     const short = fakeHost({ ...base(), share: shareView({ reason: 'share_short' }) })
@@ -497,9 +524,11 @@ describe('in Bulgarian', () => {
           ? bg.share.billChanged
           : scenario.end === 'refunded'
             ? bg.share.refunded
-            : scenario.end === 'not_charged'
-              ? bg.ended.no_receipt
-              : said[scenario.screen]
+            : scenario.end === 'refund_failed'
+              ? bg.share.refundFailed
+              : scenario.end === 'not_charged'
+                ? bg.ended.no_receipt
+                : said[scenario.screen]
       expect(text, `${scenario.name}: ${want}`).toContain(want)
       // The share's own words are Bulgarian throughout: no English screen slipped in.
       expect(text, scenario.name).not.toContain('Paying together')

@@ -31,12 +31,12 @@ import {
   stateWord,
   unknownReasons,
 } from './night-view'
-import { paymentsView } from './payment-view'
+import { paymentDetailView, paymentsView } from './payment-view'
 
 const repo = (path: string) => fileURLToPath(new URL(`../../../../../${path}`, import.meta.url))
 
 describe('the Payments page’s money rows (#1290)', () => {
-  const view = (fix: object, alert: object) =>
+  const view = (fix: object, alert: object, refunds: readonly object[] = []) =>
     paymentsView(
       {
         fix: [
@@ -66,7 +66,7 @@ describe('the Payments page’s money rows (#1290)', () => {
               ...alert,
             },
           ],
-          refunds: [],
+          refunds,
           disputes: { rows: [], openCount: 0 },
         },
         notBrought: [],
@@ -87,11 +87,51 @@ describe('the Payments page’s money rows (#1290)', () => {
     expect(view({ toCollectMinor: 4000 }, {}).fix[0]?.money).toMatchObject({ toCollectMinor: 4000 })
   })
 
+  it('keep that no receipt covers a refund’s money, on the page and on the payment’s sheet', () => {
+    const refund = {
+      refundId: 'rf_1',
+      booking: null,
+      song: null,
+      amountMinor: 500,
+      failed: false,
+      requestedBy: null,
+      storno: null,
+      seen: null,
+      seenAt: new Date('2026-12-24T22:00:00Z'),
+      origin: 'provider',
+    }
+    for (const noReceipt of [true, false]) {
+      const refunds = [{ ...refund, noReceipt }]
+      expect(view({}, {}, refunds).money?.refunds).toMatchObject([{ noReceipt }])
+      const sheet = paymentDetailView(
+        {
+          payment: { at: null },
+          number: 1,
+          lines: [],
+          refundRouteOff: false,
+          steps: [],
+          providerKind: null,
+          refunds,
+          dispute: null,
+          evidence: null,
+        } as never,
+        'Europe/Sofia',
+      )
+      expect(sheet.refunds).toMatchObject([{ noReceipt }])
+    }
+  })
+
+  it('keep that only a part of the bill was paid by card', () => {
+    const part = view({}, { kind: 'payment_unconfirmed', partPaid: true })
+    expect(part.money?.alerts[0]).toMatchObject({ variant: 'question', partPaid: true })
+  })
+
   it('say neither where core did not', () => {
     const plain = view({}, {})
     expect(plain.fix[0]?.money).not.toHaveProperty('billOpen')
     expect(plain.fix[0]?.money).not.toHaveProperty('toCollectMinor')
     expect(plain.money?.alerts[0]).not.toHaveProperty('billOpen')
+    expect(plain.money?.alerts[0]).not.toHaveProperty('partPaid')
   })
 })
 

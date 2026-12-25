@@ -32,6 +32,7 @@ import {
   upsertBarsyVenues,
 } from '@restro/core/apply'
 import {
+  alertMessage,
   applyService,
   forgetGuestCodes,
   GUEST_LIMITS,
@@ -43,9 +44,11 @@ import {
   guestAct,
   guestShare,
   guestState,
+  quietReceivers,
   REFUND_CARD_TRIES,
   readLog,
   readNightPayments,
+  readPaymentDetail,
   readTonight,
   type ServiceCommand,
   type ServiceContext,
@@ -562,6 +565,154 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
     if (!answer.ok) throw new Error(`no share: ${JSON.stringify(answer)}`)
     return answer.answer?.mine?.state
   }
+  /** Why the phone holding this part is told its own card ended as it did. */
+  async function ownReason(handle: string) {
+    const answer = await guestShare(pool, { code, handle, limiter: LOOSE })
+    if (!answer.ok) throw new Error(`no share: ${JSON.stringify(answer)}`)
+    return answer.answer?.mine?.reason
+  }
+  /** The provider refuses the card's whole refund that is waiting: the refund job's answer. */
+  async function refuseRefund(id: string) {
+    const [live] = await query<{ id: string }>(
+      `select id from restro.payment_refunds
+        where payment_id = $1 and origin = 'share_ended' and failed_at is null`,
+      [id],
+    )
+    if (live === undefined) throw new Error('no refund waiting')
+    const { result } = await applyService(
+      pool,
+      { type: 'payment.refund_sent', refundId: live.id, outcome: 'failed', code: 'declined' },
+      worker(),
+    )
+    expect(result).toMatchObject({ status: 'accepted' })
+  }
+  /** The venue gives a card's whole charge back on the provider's own page, and Restro reads it. */
+  async function venueRefunds(id: string, holdId: string, amountMinor: number) {
+    const [hold] = await query<{ kind: string; ref: string }>(
+      'select provider_kind as kind, provider_payment_ref as ref from restro.payment_holds where id = $1',
+      [holdId],
+    )
+    const { result } = await applyService(
+      pool,
+      {
+        type: 'payment.observe',
+        paymentId: id,
+        providerKind: hold?.kind ?? '',
+        providerPaymentRef: hold?.ref ?? '',
+        capturedMinor: amountMinor,
+        refunds: [{ ref: `re_page_${holdId}`, amountMinor, failed: false }],
+        dispute: null,
+      },
+      worker(),
+    )
+    expect(result).toMatchObject({ status: 'accepted' })
+  }
+  /** What the staff are told of a refund the venue made of one card, everywhere one is told. */
+  const refundMoved = (refundId: string, days: number) =>
+    query('update restro.payment_refunds set service_date = service_date + $2::int where id = $1', [
+      refundId,
+      days,
+    ])
+
+  async function refundTold(id: string, holdId: string) {
+    const [row] = await query<{ id: string; origin: string }>(
+      `select id, origin from restro.payment_refunds
+        where payment_id = $1 and provider_refund_ref = $2`,
+      [id, `re_page_${holdId}`],
+    )
+    if (row === undefined) throw new Error('the refund was not recorded')
+    const [alert] = await query<{ kind: string; details: Record<string, unknown> }>(
+      `select kind, details from restro.alerts
+        where kind = 'payment_refunded' and details ->> 'refundId' = $1`,
+      [row.id],
+    )
+    if (alert === undefined) throw new Error('no alert')
+    const quiet = quietReceivers(alert.kind, alert.details, { ordering: true })
+    const words = {
+      locale: 'en',
+      venueName: 'Club',
+      tableLabel: 'Table 12',
+      source: 'the till',
+      provider: 'the provider',
+    } as const
+    const input = { tenantId, venueId: demo.venueId, actor: staff().actor }
+    const tonight = await readTonight(pool, input)
+    if (!tonight.ok) throw new Error(tonight.code)
+    const nightOf = async (day?: string) => {
+      const night = await readNightPayments(pool, {
+        ...input,
+        ...(day === undefined ? {} : { day }),
+      })
+      if (!night.ok) throw new Error(night.code)
+      return {
+        fix: night.payments.stornoFix.some((one) => one.refundId === row.id),
+        listed: (night.payments.money?.refunds ?? []).find((one) => one.refundId === row.id),
+      }
+    }
+    // The same refund a night later: on its own night's page, and on the next one's.
+    const night = await nightOf()
+    await refundMoved(row.id, -1)
+    const later = await nightOf()
+    await refundMoved(row.id, 1)
+    const sheet = await readPaymentDetail(pool, { ...input, paymentId: id })
+    if (!sheet.ok) throw new Error(sheet.code)
+    // The sheet lists its refunds as the evidence does, in the same order.
+    const at = (sheet.detail?.refunds ?? []).findIndex((one) => one.refundId === row.id)
+    const { noReceipt } = sheet.detail?.refunds[at] ?? {}
+    const seenInLog = await query(
+      `select 1 from restro.log_entries
+        where payment_id = $1 and kind = 'payment.refund_seen' and details ->> 'refundId' = $2`,
+      [id, row.id],
+    )
+    const totals = await query<{ card: string; payment: string }>(
+      `select h.refunded_minor as card, p.refunded_minor as payment
+         from restro.payment_holds h join restro.payments p on p.id = h.payment_id where h.id = $1`,
+      [holdId],
+    )
+    const answered = await applyService(
+      pool,
+      { type: 'payment.storno_done', refundId: row.id },
+      { ...staff(), via: 'tonight' },
+    )
+    return {
+      origin: row.origin,
+      /** The words the venue's group gets; null where it is told nothing. */
+      group: quiet.includes('venueTelegram')
+        ? null
+        : alertMessage(alert, words, 'new', 'venueTelegram').title,
+      ownersPushed: !quiet.includes('push'),
+      onTonight: (tonight.tonight.refunds?.storno ?? []).some((one) => one.refundId === row.id),
+      nightToDo: night.fix,
+      onItsNight: night.listed === undefined ? null : { noReceipt: night.listed.noReceipt },
+      onALaterNight: later.listed !== undefined,
+      onTheSheet: { noReceipt, evidence: sheet.detail?.evidence?.refunds[at]?.noReceipt },
+      logged: seenInLog.length,
+      card: Number(totals[0]?.card),
+      payment: Number(totals[0]?.payment),
+      storno: answered.result.status === 'accepted' ? 'accepted' : answered.result.code,
+    }
+  }
+  /** Told for what it is, with no storno asked for or taken anywhere: no receipt was printed. */
+  const noStornoAsked = {
+    origin: 'provider',
+    group: null,
+    ownersPushed: true,
+    onTonight: false,
+    nightToDo: false,
+    onItsNight: { noReceipt: true },
+    onTheSheet: { noReceipt: true, evidence: true },
+    onALaterNight: false,
+    logged: 1,
+    storno: 'invalid_command',
+  }
+  const worker = () =>
+    ({
+      tenantId,
+      venueId: demo.venueId,
+      origin: 'worker',
+      actor: { kind: 'system' },
+      jobId: `refund-${randomUUID()}`,
+    }) as const
   /** What a phone of the table is answered by the state, the table's share with it (#596). */
   async function stateOf(
     input: { since?: number; handle?: string; queuePayment?: GuestStateInput['queuePayment'] } = {},
@@ -1196,7 +1347,8 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
     expect(PAYMENT_TABLES.every((table) => rowsOn(table).length === 0)).toBe(true)
   })
 
-  it('"No receipt", then a card charged after all: once its money is back, only its own phone says the venue is checking (#1290)', async () => {
+  /** "No receipt" on a share whose first card is charged after all (#1290). */
+  async function chargedAfterNoReceipt() {
     const cards: Awaited<ReturnType<typeof holding>>[] = []
     const id = await closedShareBeforeD202(cards)
     const [charged, other] = cards
@@ -1213,6 +1365,35 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
     ).toMatchObject({ kind: 'done' })
     await drive(id)
     expect(await ownCard(charged.handle)).toBe('releasing')
+    return { id, charged, other }
+  }
+
+  it('"No receipt", then a card charged after all whose refund fails: said on its own phone alone, until the money is back (#1290)', async () => {
+    const { id, charged, other } = await chargedAfterNoReceipt()
+    for (let tries = 1; tries < REFUND_CARD_TRIES; tries += 1) {
+      await refuseRefund(id)
+      await drive(id, 2)
+      expect(await ownReason(charged.handle)).not.toBe('refund_failed')
+    }
+    await refuseRefund(id)
+    await drive(id)
+    expect(await ownCard(charged.handle)).toBe('releasing')
+    expect(await ownReason(charged.handle)).toBe('refund_failed')
+    expect(await ownReason(other.handle)).not.toBe('refund_failed')
+    expect(await ownCard(other.handle)).toBe('released')
+    await venueRefunds(id, charged.holdId, 6_000)
+    expect(await ownReason(charged.handle)).not.toBe('refund_failed')
+    // As for any card whose money went back here: the venue is checking, never "Nothing was charged".
+    expect(await ownCard(charged.handle)).toBe('outcome_unknown')
+    expect(await refundTold(id, charged.holdId)).toEqual({
+      ...noStornoAsked,
+      card: 6_000,
+      payment: 0,
+    })
+  })
+
+  it('"No receipt", then a card charged after all: once its money is back, only its own phone says the venue is checking (#1290)', async () => {
+    const { id, charged, other } = await chargedAfterNoReceipt()
     await refunds()
     expect(await drive(id)).toMatchObject({ state: 'released', reason: 'no_receipt' })
     expect(await refundRows(id)).toMatchObject([{ hold_id: charged.holdId, sent: true }])
@@ -2898,6 +3079,110 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
     expect(refundedAt()).toEqual([[4_000, 4_000]])
   })
 
+  it('a refund that ran out of tries: said only on the phone of the card still charged, until the money is back (#1290)', async () => {
+    const id = await shared()
+    const first = await holding(id, 6_000)
+    const second = await holding(id, 'rest')
+    await refusedForGood(id)
+    await overdue(id)
+    await drive(id, 3)
+    for (let tries = 1; tries < REFUND_CARD_TRIES; tries += 1) {
+      await refuseRefund(id)
+      await drive(id, 2)
+      expect(await ownReason(second.handle)).not.toBe('refund_failed')
+    }
+    await refuseRefund(id)
+    for (const settled of [false, true]) {
+      if (settled) expect(await drive(id)).toMatchObject({ state: 'released', settled: true })
+      expect(await ownCard(second.handle)).toBe('captured')
+      expect(await ownReason(second.handle)).toBe('refund_failed')
+      expect(await ownReason(first.handle)).not.toBe('refund_failed')
+      expect(await seen()).toMatchObject({ reason: 'share_refunded', mine: null })
+    }
+    await venueRefunds(id, second.holdId, 4_000)
+    expect(await ownReason(second.handle)).not.toBe('refund_failed')
+    // Recorded and counted on its card, and no storno is asked for: the share printed no receipt.
+    expect(await refundTold(id, second.holdId)).toEqual({
+      ...noStornoAsked,
+      card: 4_000,
+      payment: 0,
+    })
+  })
+
+  it('the venue refunds a card while its share gives it back: no storno either (#1290)', async () => {
+    const id = await shared()
+    await holding(id, 6_000)
+    const second = await holding(id, 'rest')
+    await refusedForGood(id)
+    await overdue(id)
+    expect(await drive(id, 3)).toMatchObject({ state: 'isolated', reason: 'share_refunded' })
+    // Restro's own refund, still to be sent, stays listed on a later night although it owes no storno.
+    const [own] = await query<{ id: string }>(
+      'select id from restro.payment_refunds where payment_id = $1',
+      [id],
+    )
+    await refundMoved(own?.id ?? '', -1)
+    const later = await readNightPayments(pool, {
+      tenantId,
+      venueId: demo.venueId,
+      actor: staff().actor,
+    })
+    if (!later.ok) throw new Error(later.code)
+    expect(later.payments.money?.refunds.filter((one) => one.refundId === own?.id)).toMatchObject([
+      { earlier: true, noReceipt: true, sending: true },
+    ])
+    await refundMoved(own?.id ?? '', 1)
+    await venueRefunds(id, second.holdId, 4_000)
+    expect(await refundTold(id, second.holdId)).toEqual({
+      ...noStornoAsked,
+      card: 4_000,
+      payment: 0,
+    })
+  })
+
+  it('a refund on a closed share: the storno is asked for a card on the receipt, never for one charged after it was let go (#1290)', async () => {
+    const id = await shared()
+    const first = await holding(id, 6_000)
+    const back = await holding(id, 2_000)
+    expect(await guest({ type: 'share.withdraw' }, back.handle)).toMatchObject({
+      result: { status: 'accepted' },
+    })
+    engine.fault('release', { kind: 'refuse', code: 'not_supported' })
+    await drive(id, 1)
+    const row = (await holdsOf(id)).find((hold) => hold.id === back.holdId)
+    engine.capture({
+      accountRef: providerRef(accountRef),
+      paymentRef: providerRef(row?.provider_payment_ref ?? ''),
+      amountMinor: 2_000,
+      idempotencyKey: `by-hand-${back.holdId}`,
+    })
+    await drive(id, 1)
+    engine.clearFaults()
+    await holding(id, 'rest')
+    expect(await drive(id)).toMatchObject({ state: 'captured', captured_minor: '10000' })
+    await venueRefunds(id, back.holdId, 2_000)
+    expect(await refundTold(id, back.holdId)).toEqual({
+      ...noStornoAsked,
+      card: 2_000,
+      payment: 0,
+    })
+    await venueRefunds(id, first.holdId, 6_000)
+    expect(await refundTold(id, first.holdId)).toEqual({
+      origin: 'provider',
+      group: 'Table 12: a refund was made in the provider. Make the storno in the till.',
+      ownersPushed: true,
+      onTonight: true,
+      nightToDo: true,
+      onItsNight: { noReceipt: false },
+      onALaterNight: true,
+      onTheSheet: { noReceipt: false, evidence: false },
+      logged: 1,
+      card: 6_000,
+      payment: 6_000,
+      storno: 'accepted',
+    })
+  })
+
   it("staff's Cancel sharing on a share short of one card: the captured card refunded whole, then the lines back (D202, #1068)", async () => {
     const before = rowsOn(POS_TABLE)
     const id = await shared()
@@ -4511,6 +4796,13 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
       ).toMatchObject([{ wholeCard: true, amountMinor: 4_000 }])
       await movedBackByHand()
       expect(await refusal()).toMatchObject({ code: 'being_paid' })
+      // The manager gives it back on the provider's page: no receipt was printed, so no storno.
+      await venueRefunds(id, second.holdId, 4_000)
+      expect(await refundTold(id, second.holdId)).toEqual({
+        ...noStornoAsked,
+        card: 4_000,
+        payment: 0,
+      })
     })
 
     it('a new card is never asked for at the new account while the others stand at the old one', async () => {

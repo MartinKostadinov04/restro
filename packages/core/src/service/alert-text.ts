@@ -19,7 +19,7 @@ import { CURRENCIES, type Currency, formatMoney } from '../money'
 import { type PauseCause, pauseCauseOf } from '../pause-causes'
 import { wallClock } from '../service-day'
 import type { Receiver, Step } from './alert-delivery'
-import { RECOVERY_PHASES, type RecoveryPhase } from './alert-rules'
+import { RECOVERY_PHASES, type RecoveryPhase, somethingToCollect } from './alert-rules'
 import { type GroupReason, groupReasonOf } from './pause-group'
 
 /** The two pilot languages. */
@@ -118,6 +118,9 @@ interface Strings {
   readonly outOfStock: (source: string, item: string | null) => string
   readonly paymentUnconfirmed: (table: string) => string
   readonly paymentUnconfirmedBody: (source: string) => string
+  /** Only some of the cards were charged, and something is still to be collected (#1290). */
+  readonly paymentPartPaid: (table: string) => string
+  readonly paymentPartPaidBody: (source: string) => string
   /** A pay-first sent order whose entry is not known: is it on its payment table? (#113, #115) */
   readonly paymentUnconfirmedTillBody: (source: string) => string
   readonly paymentLinesNotBack: (table: string) => string
@@ -165,6 +168,10 @@ interface Strings {
     paymentId: string,
     requestId: string | null,
   ) => string
+  /** A refund with no final answer, for Restro's team (#1290): no amount. */
+  readonly refundUnansweredBody: (provider: string, paymentId: string) => string
+  /** The provider holds the refund, and Restro could not record it (#1290). */
+  readonly refundUnsavedBody: (provider: string, paymentId: string) => string
   readonly prepaymentCaptureFailed: (venue: string) => string
   readonly prepaymentCaptureFailedBody: string
   readonly prepaymentStuck: (venue: string) => string
@@ -337,6 +344,9 @@ const EN: Strings = {
   paymentUnconfirmed: (table) => `${table}: a card payment is unconfirmed`,
   paymentUnconfirmedBody: (source) =>
     `Check in ${source} whether its receipt printed, then answer in Restro.`,
+  paymentPartPaid: (table) => `${table}: part paid by card, the rest is still owed`,
+  paymentPartPaidBody: (source) =>
+    `Take the rest if it isn’t paid yet, close the bill in ${source}, then answer in Restro.`,
   paymentUnconfirmedTillBody: (source) =>
     `Check in ${source} whether the order is on its payment table, then answer in Restro.`,
   paymentLinesNotBack: (table) => `${table}: a card payment’s items are not back on the table`,
@@ -360,10 +370,10 @@ const EN: Strings = {
   paymentCaptureUnknown: (venue, table) =>
     `${venue}: not known if a closed bill’s card payment was charged (${table})`,
   paymentCaptureUnknownBody: (provider) =>
-    `It isn’t known if the card was charged. Check it in the ${provider} account used then, before anyone takes the money again.`,
+    `It isn’t known if the card was charged. Check it in the account at ${provider} that was used then, before anyone takes the money again.`,
   paymentAccessRefused: (venue, table) => `${venue}: a card payment wasn’t taken (${table})`,
   paymentAccessRefusedBody: (provider, source) =>
-    `${provider} refused Restro’s access. The card was not charged. Take the payment in ${source}.`,
+    `Restro’s access was refused by ${provider}. The card was not charged. Take the payment in ${source}.`,
   paymentReleaseRefused: (venue, table) =>
     `${venue}: a card payment cancelled in Restro wasn’t cancelled at the payment provider (${table})`,
   paymentReleaseRefusedBody:
@@ -396,6 +406,10 @@ const EN: Strings = {
     `Restro’s access is still refused by ${provider}. Payment ${paymentId}${
       requestId === null ? '' : `, last request ${requestId}`
     }.`,
+  refundUnansweredBody: (provider, paymentId) =>
+    `There is no final answer from ${provider}, so it isn’t known if the money went back. Restro keeps asking. Payment ${paymentId}.`,
+  refundUnsavedBody: (provider, paymentId) =>
+    `The refund is on record at ${provider}, but Restro can’t save it. Restro keeps trying. Payment ${paymentId}.`,
   paymentOutcomeUnknown: (venue, table) =>
     `${venue}: not known if a card payment was charged (${table})`,
   songOutcomeUnknown: (venue) => `${venue}: not known if a song request’s payment was charged`,
@@ -568,6 +582,9 @@ const BG: Strings = {
   paymentUnconfirmed: (table) => `${table}: плащане с карта без потвърждение`,
   paymentUnconfirmedBody: (source) =>
     `Проверете в ${source} дали бележката е отпечатана и отговорете в Restro.`,
+  paymentPartPaid: (table) => `${table}: част е платена с карта, остатъкът още се дължи`,
+  paymentPartPaidBody: (source) =>
+    `Приемете остатъка, ако още не е платен, приключете сметката в ${source} и отговорете в Restro.`,
   paymentUnconfirmedTillBody: (source) =>
     `Проверете в ${source} дали поръчката е на масата ѝ за плащане и отговорете в Restro.`,
   paymentLinesNotBack: (table) => `${table}: артикулите на плащане с карта не са върнати на масата`,
@@ -594,7 +611,7 @@ const BG: Strings = {
     `Не е ясно дали картата е таксувана. Проверете в сметката в ${provider}, използвана тогава, преди някой да приеме парите отново.`,
   paymentAccessRefused: (venue, table) => `${venue}: плащане с карта не е взето (${table})`,
   paymentAccessRefusedBody: (provider, source) =>
-    `${provider} отказа достъп на Restro. Картата не е таксувана. Приемете плащането в ${source}.`,
+    `Достъпът на Restro е отказан от ${provider}. Картата не е таксувана. Приемете плащането в ${source}.`,
   paymentReleaseRefused: (venue, table) =>
     `${venue}: плащане с карта, отменено в Restro, не е отменено при доставчика на плащания (${table})`,
   paymentReleaseRefusedBody:
@@ -627,6 +644,10 @@ const BG: Strings = {
     `Достъпът на Restro все още е отказан от ${provider}. Плащане ${paymentId}${
       requestId === null ? '' : `, последна заявка ${requestId}`
     }.`,
+  refundUnansweredBody: (provider, paymentId) =>
+    `Няма окончателен отговор от ${provider}, затова не е ясно дали сумата е върната. Restro продължава да пита. Плащане ${paymentId}.`,
+  refundUnsavedBody: (provider, paymentId) =>
+    `Връщането е отбелязано при ${provider}, но Restro не успява да го запише. Restro продължава да опитва. Плащане ${paymentId}.`,
   paymentOutcomeUnknown: (venue, table) =>
     `${venue}: не е ясно дали плащане с карта е таксувано (${table})`,
   songOutcomeUnknown: (venue) => `${venue}: не е ясно дали плащане за музикална заявка е таксувано`,
@@ -969,6 +990,9 @@ export function alertMessage(
     case 'item_out_of_stock':
       return { title: words.outOfStock(source, asText(alert.details.name)), body: '' }
     case 'payment_unconfirmed':
+      if (somethingToCollect(alert.details)) {
+        return { title: words.paymentPartPaid(table), body: words.paymentPartPaidBody(source) }
+      }
       return {
         title: words.paymentUnconfirmed(table),
         // A pay-first sent order before any close asks whether it is on the till, not about a receipt.
@@ -1046,6 +1070,18 @@ export function alertMessage(
       }
     }
     case 'payment_stuck':
+      // About its refund, whoever's payment it is; an older alert names no provider.
+      if (alert.details.step === 'refund' && asText(alert.details.providerKind) !== null) {
+        const paymentId = asText(alert.details.paymentId) ?? ''
+        return {
+          title: words.accessWaiting(venueName, 'refund'),
+          // An alert that does not say what the refund waits for is an older one.
+          body:
+            alert.details.waitsFor === 'record'
+              ? words.refundUnsavedBody(provider, paymentId)
+              : words.refundUnansweredBody(provider, paymentId),
+        }
+      }
       if (aboutBooking(alert, context)) return { title: words.prepaymentStuck(venueName), body: '' }
       return { title: words.paymentStuck(venueName, table), body: '' }
     case 'payment_access_waiting':

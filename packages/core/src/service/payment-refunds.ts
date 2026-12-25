@@ -37,6 +37,7 @@ import { defineCommand, type ServiceTx } from './definition'
 import { type Locked, lockRoute, refusedLock } from './pay-route'
 import { prepaymentOf, songPaymentOf, tablePaymentOf } from './payment-kind'
 import { advancePrepaymentOf } from './refund-advance'
+import { noReceiptFor } from './refund-receipt'
 import { advanceHeld } from './reservations/money'
 import { accepted, refused, type ServiceResult } from './results'
 import { REFUND_CARD_TRIES } from './share-refund-state'
@@ -678,18 +679,35 @@ async function addRefundRow(
   await insertRefundAlert(stx, payment, id, {
     amountMinor: refund.amountMinor,
     seenAt,
+    noReceipt: await noReceiptOf(stx, payment, holdId),
     ...(found === undefined ? {} : { found }),
   })
   return id
 }
 
-/** What the owners' push about a refund outside Restro says (#503). */
+/** `noReceiptFor` the card of a refund; false for a refund of no card. */
+async function noReceiptOf(
+  stx: ServiceTx,
+  payment: RefundPayment,
+  holdId: string | null,
+): Promise<boolean> {
+  if (holdId === null) return false
+  const [hold] = await stx.tx
+    .select({ state: paymentHolds.state, reason: paymentHolds.reason })
+    .from(paymentHolds)
+    .where(and(eq(paymentHolds.id, holdId), eq(paymentHolds.paymentId, payment.id)))
+  return hold !== undefined && noReceiptFor(payment, hold)
+}
+
+/** What the alert about a refund outside Restro says beyond Restro's own (#503). */
 export interface OutsideRefund {
   readonly amountMinor: number
   /** When Restro saw it: the time the push names. */
   readonly seenAt: Date
   /** Found by the nightly backup read rather than by a notice. */
   readonly found?: 'nightly'
+  /** No receipt covers the card's money (#1290): the venue's group is asked for no storno. */
+  readonly noReceipt: boolean
 }
 
 /**
@@ -697,7 +715,8 @@ export interface OutsideRefund {
  * 5.8): the storno itself is the to-do read from the refund row. A refund outside Restro (`outside`)
  * also carries its amount, currency and time for the owners' push (#503), which only a push reads;
  * Restro's own refunds (`refundLine`'s rows, written first) carry none and push nothing. The
- * payment's table may be none (a prepayment): the details then hold null, and no word assumes one.
+ * payment's table may be none (a prepayment): the details then hold null, and no word assumes one. The
+ * group is not told of a refund that owes no storno (`noReceipt`): its words ask for one.
  */
 export async function insertRefundAlert(
   stx: ServiceTx,
@@ -736,6 +755,7 @@ export async function insertRefundAlert(
             currency: payment.currency,
             seenAt: outside.seenAt.toISOString(),
             ...(outside.found === undefined ? {} : { found: outside.found }),
+            ...(outside.noReceipt ? { noReceipt: true } : {}),
           }),
     },
     ...stx.provenance,
@@ -774,6 +794,8 @@ async function markStorno(
   if (payment.songRequestId !== null) return refused(null, 'invalid_command')
   if (refund.failedAt !== null) return refused(null, 'refund_failed')
   if (done) {
+    // No receipt covers the card's money (#1290): there is no storno to record.
+    if (await noReceiptOf(stx, payment, refund.holdId)) return refused(null, 'invalid_command')
     // A second answer is refused: the first person's is kept (decision log 5.4).
     if (refund.stornoAt !== null) return refused(null, 'storno_answered')
   } else if (refund.stornoAt === null) {

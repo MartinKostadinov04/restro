@@ -247,4 +247,20 @@ describe('the dispute evidence text', () => {
     expect(text).toContain('Closed: 2026-11-20 10:00')
     expect(text).not.toContain('Answer by')
   })
+
+  it('gives a refund no receipt covers its time and amount, and no storno (#1290)', () => {
+    const refund = {
+      amountMinor: 500,
+      seenAt: new Date('2026-10-30T10:00:00Z'),
+      storno: null,
+      noReceipt: true,
+    }
+    const text = (locale: 'en' | 'bg', failed: boolean) =>
+      disputeEvidenceText(evidence({ refunds: [{ ...refund, failed }] }), locale)
+    expect(text('en', false)).toMatch(/^- .*5\.00 EUR$/m)
+    expect(text('en', false)).not.toMatch(/storno/i)
+    expect(text('bg', false)).not.toMatch(/сторно/i)
+    // One that failed says so, as every other.
+    expect(text('en', true)).not.toMatch(/^- .*5\.00 EUR$/m)
+  })
 })

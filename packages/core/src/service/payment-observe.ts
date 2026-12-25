@@ -44,7 +44,6 @@ import {
   PREPAYMENT_REFUNDED_WHILE_DEDUCTED_KIND,
 } from './alert-rules'
 import { defineCommand, type ServiceTx } from './definition'
-import { chargedAfterLetGo } from './pay'
 import { type Locked, refusedLock } from './pay-route'
 import { prepaymentOf, songPaymentOf, tablePaymentOf, tablePaymentOnly } from './payment-kind'
 import {
@@ -59,6 +58,7 @@ import {
   refundTotalMinor,
 } from './payment-refunds'
 import { tripStrayRefund } from './refund-line'
+import { noReceiptFor } from './refund-receipt'
 import { recordPrepaymentRefund } from './reservations/money'
 import { alertWhileDeducted } from './reservations/prepayment-deduction'
 import { accepted, refused } from './results'
@@ -232,8 +232,8 @@ interface ObserveCommand {
  * The provider's reading of one card of a group payment (#546): the card must be one of this
  * payment's, captured for the amount the provider says. Its refunds are matched to its own rows
  * (Restro's refund of a line to that card, or the venue's own in its dashboard), its total kept on
- * the card, and the payment's total is the sum over its cards. A dispute on one card is refused:
- * a hold has nowhere to keep one yet.
+ * the card, and the payment's total is the sum over the cards it took (none, where the share ended with
+ * refunds). A dispute on one card is refused: a hold has nowhere to keep one yet.
  */
 async function observeCard(stx: ServiceTx, locked: Locked, command: ObserveCommand) {
   const { payment } = locked
@@ -287,9 +287,10 @@ async function observeCard(stx: ServiceTx, locked: Locked, command: ObserveComma
     .update(paymentHolds)
     .set({ refundedMinor, ...stx.provenance, updatedAt: sql`now()` })
     .where(and(eq(paymentHolds.id, hold.id), eq(paymentHolds.paymentId, payment.id)))
-  // A card charged after it was let go is no part of what the payment took, nor is its refund.
+  // A card whose money no receipt covers is no part of what the payment took, nor is its refund:
+  // what went back is kept on the card alone (#1290).
   const paymentRefundedMinor = holds
-    .filter((row) => !chargedAfterLetGo(row))
+    .filter((row) => !noReceiptFor(payment, row))
     .reduce(
       (total, row) => addMinor(total, row.id === hold.id ? refundedMinor : row.refundedMinor),
       0,

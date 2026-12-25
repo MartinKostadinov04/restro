@@ -655,7 +655,7 @@ describe('the screen review lines (S15, S20)', () => {
     ).toBe("Payment for Table 7, €38.00: not charged, Stripe refused Restro's access")
     expect(
       logSentence(line('payment.state', refused), { ...context('bg', new Set()), ...states }),
-    ).toBe('Плащане за Маса 7, €38.00: не е таксувано, Stripe отказа достъп на Restro')
+    ).toBe('Плащане за Маса 7, €38.00: не е таксувано, достъпът на Restro е отказан от Stripe')
     // What it says of any other step of that payment stays.
     const other = { ...refused, accessRefused: false }
     expect(

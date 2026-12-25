@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { REFUND_CARD_TRIES, shareRefundsEnded } from './share-refund-state'
+import { cardRefundFailed, REFUND_CARD_TRIES, shareRefundsEnded } from './share-refund-state'
 
 const card = (
   id: string,
@@ -44,5 +44,31 @@ describe('whether a share’s whole-card refunds have ended (D202, #1068)', () =
     const ranOut = Array.from({ length: REFUND_CARD_TRIES }, () => failed('h1'))
     expect(shareRefundsEnded([card('h1'), card('h2')], [...ranOut, failed('h2')])).toBe(false)
     expect(shareRefundsEnded([card('h1'), card('h2')], [...ranOut, sent('h2')])).toBe(true)
+  })
+})
+
+describe('whether a card stays charged because its refund did not go through (#1290)', () => {
+  const ranOut = Array.from({ length: REFUND_CARD_TRIES }, () => failed('h1'))
+
+  it('is so once every try of that card failed', () => {
+    expect(cardRefundFailed(card('h1'), ranOut)).toBe(true)
+  })
+
+  it('is not so while a try is left, waits, or was sent', () => {
+    expect(cardRefundFailed(card('h1'), [])).toBe(false)
+    expect(cardRefundFailed(card('h1'), ranOut.slice(0, -1))).toBe(false)
+    expect(cardRefundFailed(card('h1'), [...ranOut, waiting('h1')])).toBe(false)
+    expect(cardRefundFailed(card('h1'), [...ranOut, sent('h1')])).toBe(false)
+  })
+
+  it('is not so of another card, or of one that was not charged', () => {
+    expect(cardRefundFailed(card('h2'), ranOut)).toBe(false)
+    expect(cardRefundFailed(card('h1', null, 'released'), ranOut)).toBe(false)
+    expect(cardRefundFailed(card('h1', 0), ranOut)).toBe(false)
+  })
+
+  it('ends once the venue gave the whole charge back itself, and not for a part of it', () => {
+    expect(cardRefundFailed(card('h1', 4_000, 'captured', 3_999), ranOut)).toBe(true)
+    expect(cardRefundFailed(card('h1', 4_000, 'captured', 4_000), ranOut)).toBe(false)
   })
 })

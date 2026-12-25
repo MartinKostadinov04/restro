@@ -292,7 +292,10 @@ export function useMoneyRowParts(
           ? t('mc_d', { table: name })
           : m.variant === 'capture_failed'
             ? m.outcomeUnknown
-              ? t('mf_unk_d', { table: name, provider: view.provider ?? t('pb_provider_none') })
+              ? t('mf_unk_d', {
+                  table: name,
+                  provider: m.provider ?? view.provider ?? t('pb_provider_none'),
+                })
               : t(m.billOpen ? 'mf_open_d' : 'mf_d', { table: name, amt, source: view.source })
             : m.variant === 'hold_expired'
               ? t('mh_d', { table: name, amt, source: view.source })

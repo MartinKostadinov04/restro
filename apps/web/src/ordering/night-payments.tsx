@@ -382,7 +382,12 @@ export function NightMoneyAlerts({
   return (
     <ul className="divide-y rounded-lg border" data-testid="night-malerts-list">
       {alerts.map((alert) => {
-        const title = t(variantTitleKey(alert.variant, alert.linesNotBack, alert))
+        // This list also shows answered alerts, so a part-paid bill's title says nothing of the rest.
+        const title = t(
+          alert.partPaid
+            ? 'm_part_night_t'
+            : variantTitleKey(alert.variant, alert.linesNotBack, alert),
+        )
         return (
           <li key={alert.alertId} className="space-y-0.5 p-3 text-sm">
             <span className="block [overflow-wrap:anywhere]">
@@ -452,9 +457,9 @@ export function NightRefunds({
                 ? t('py_refund_sending')
                 : refund.storno !== null
                   ? t('py_storno', { who: who(refund.storno.by), time: refund.storno.time })
-                  : // A song payment's refund has no storno to wait for (#869), nor a card's whole
-                    // capture given back before any receipt (D202, #1068): its row says nothing.
-                    refund.song != null || refund.wholeCard === true
+                  : // A song payment's refund has no storno to wait for (#869), nor one of
+                    // a card whose money no receipt covers (D202, #1068, #1290): its row says nothing.
+                    refund.song != null || refund.noReceipt === true
                     ? ''
                     : t('nt_fix_storno')
           // A refund Restro sent for a line marked "Not served" names who asked (148).

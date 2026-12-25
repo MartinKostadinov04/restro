@@ -436,8 +436,14 @@ describe.skipIf(!hasDatabase)('the payment reads of Tonight (as the restro_app r
       amountMinor: 2500,
       capturedMinor: 2500,
     })
-    await addAlert('payment_unconfirmed', part.id, part.tableId, {
+    const owed = await addAlert('payment_unconfirmed', part.id, part.tableId, {
       details: { question: 'paid', toCollectMinor: 1500 },
+    })
+    const whole = await addAlert('payment_unconfirmed', closed.id, closed.tableId, {
+      details: { question: 'paid', toCollectMinor: 0 },
+    })
+    const till = await addAlert('payment_unconfirmed', open.id, open.tableId, {
+      details: { question: 'till', toCollectMinor: 1500 },
     })
     const read = await readNightPayments(world.app, input(user(managerUser)))
     if (!read.ok) throw new Error(read.code)
@@ -451,6 +457,12 @@ describe.skipIf(!hasDatabase)('the payment reads of Tonight (as the restro_app r
     expect(alert(failed)).toMatchObject({ billOpen: true })
     expect(alert(other)).toBeDefined()
     expect(alert(other)).not.toHaveProperty('billOpen')
+    // Only a part was charged, and something is still to be collected.
+    expect(alert(owed)).toMatchObject({ partPaid: true })
+    for (const id of [whole, till, failed]) {
+      expect(alert(id)).toBeDefined()
+      expect(alert(id)).not.toHaveProperty('partPaid')
+    }
   })
 
   it('reads one payment for its sheet, with its steps', async () => {

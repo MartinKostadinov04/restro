@@ -522,6 +522,8 @@ describe.skipIf(!hasDatabase)("the mark of a staff screen's rows", () => {
           key,
         ],
       )
+    // Put on record before the first call: nothing is known of it yet.
+    await stays(() => called(refundId, 'attempting'))
     await moves(() => called(refundId, 'refused'))
     await stays(() => called(`${refundId}:2`, 'refused'))
     await moves(() => called(`${refundId}:3`, 'unknown'))

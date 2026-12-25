@@ -3798,7 +3798,9 @@ export const paymentHolds = restro.table(
     capturedMinor: bigint('captured_minor', { mode: 'number' }),
     /**
      * What the provider lists as refunded on this card, as read back (`payment.observe`, #546):
-     * never above what was captured. The payment's `refunded_minor` is the sum over its cards.
+     * never above what was captured. The payment's `refunded_minor` is the sum over the cards that
+     * its receipt covers: not over one charged after it was let go, nor over any card of a share
+     * that ended without closing its bill (#1290).
      */
     refundedMinor: bigint('refunded_minor', { mode: 'number' }).notNull().default(0),
     /** ISO 4217, upper case: the payment's. */

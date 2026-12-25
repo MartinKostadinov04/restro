@@ -77,6 +77,8 @@ export interface DisputeEvidenceInput {
     readonly amountMinor: number
     readonly seenAt: Date
     readonly failed: boolean
+    /** No receipt covers the card's money (#1290): no storno is owed, so its line names none. */
+    readonly noReceipt?: boolean
     readonly storno: { readonly who: EvidenceWho; readonly at: Date } | null
   }[]
 }
@@ -342,12 +344,14 @@ export function disputeEvidenceText(input: DisputeEvidenceInput, locale: AlertLo
     sections.push([
       `${w.refunds}:`,
       ...input.refunds.map((refund) => {
+        const line = `- ${at(refund.seenAt)} ${money(refund.amountMinor)}`
+        if (!refund.failed && refund.storno === null && refund.noReceipt === true) return line
         const state = refund.failed
           ? w.refundFailed
           : refund.storno === null
             ? w.stornoOpen
             : `${w.storno}, ${who(refund.storno.who)}, ${at(refund.storno.at)}`
-        return `- ${at(refund.seenAt)} ${money(refund.amountMinor)}: ${state}`
+        return `${line}: ${state}`
       }),
     ])
   }

@@ -53,3 +53,14 @@ export function shareRefundsEnded(
       )
     })
 }
+
+/**
+ * True while the card is charged and Restro gives nothing of it back any more: its tries ran out,
+ * and the venue has not refunded it in full itself. The guest who paid with it is told so (#1290).
+ */
+export function cardRefundFailed(card: ShareRefundCard, tries: readonly ShareRefundTry[]): boolean {
+  const captured = card.capturedMinor ?? 0
+  if (card.state !== 'captured' || captured <= 0 || card.refundedMinor >= captured) return false
+  const mine = tries.filter((row) => row.holdId === card.id)
+  return mine.length >= REFUND_CARD_TRIES && mine.every((row) => row.failedAt !== null)
+}

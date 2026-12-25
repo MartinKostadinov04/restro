@@ -71,7 +71,7 @@ import {
   subtractMinor,
 } from '../money'
 import { RefusalRequestIdSchema } from '../provider-request-id'
-import { type RefundWait, refundAccountRemoved, refundWaits } from './access-wait'
+import { type RefundWait, refundAccountRemoved, refundAttempted, refundWaits } from './access-wait'
 import {
   PAYMENT_ACCESS_WAITING_KIND,
   PAYMENT_REFUND_ALARM_KIND,
@@ -98,7 +98,7 @@ import {
   refundPlaceOf,
 } from './payment-refunds'
 import { advanceBill, advanceBillOn, advancePrepaymentOf, refundBillIdSql } from './refund-advance'
-import { refundAccessRefusalsSql, refundKey, refundWaitsForAccessSql } from './refund-steps'
+import { refundAccessRefusalsSql, refundAttemptedSql, refundKey } from './refund-steps'
 import { refundAlarm } from './refund-tripwire'
 import { accepted, refused } from './results'
 
@@ -1087,14 +1087,22 @@ async function refundAdvanceLine(
  * provider's id of the refund, or `failed` with the provider's refusal (the refund did not go
  * through, so no storno is due for it). Repeating an answer changes nothing.
  *
+ * Before each of the refund's calls the worker says `attempting`, and calls only where that was
+ * accepted and the answer's `nextKey` is the key it is about to use. The first is recorded (`changed`):
+ * from then on a call may have made the refund, even one that never got to say how it ended, so every
+ * later call comes after a read of the provider's refunds (`PendingRefund.readFirst`). A worker that
+ * took its call for the first, and is told that it is not, makes none: its next run reads first.
+ *
  * A refund stays to be sent, and its tries are not counted, while (#1290):
  * - the provider refuses Restro's access (`failed` with such a code): that call made nothing, and
  *   the refund goes out once access is back. It ends as a failure once the venue's removal of Restro
  *   is recorded, as any other refusal does at once;
- * - the call settled nothing (`unanswered`): it got no answer (a timeout is not one), or too little
- *   is left at the provider and its refunds can't be read. The worker asks again with the same key;
- * - after a refusal of access the provider's refunds can't be read (`unread`): whether an earlier
- *   call made this one is not known, so no call is made.
+ * - nothing is settled (`unanswered`): the call got no answer (a timeout is not one), or too little is
+ *   left at the provider and its refunds can't be read. The key stays the same;
+ * - the provider's refunds hold this one, and that could not be recorded (`listed`): it is not sent
+ *   again, and the next run reads and records once more;
+ * - after an earlier attempt the provider's refunds can't be read (`unread`): whether it made this one
+ *   is not known, so no call is made.
  * The worker may say each of them on every run; the result then carries `waiting`.
  */
 export function paymentRefundSent() {
@@ -1102,7 +1110,7 @@ export function paymentRefundSent() {
     schema: z.strictObject({
       type: z.literal('payment.refund_sent'),
       refundId,
-      outcome: z.enum(['sent', 'failed', 'unanswered', 'unread']),
+      outcome: z.enum(['attempting', 'sent', 'failed', 'unanswered', 'listed', 'unread']),
       /** *Backend*: the provider's id of the refund, when `sent`. */
       providerRefundRef: z
         .string()
@@ -1113,7 +1121,7 @@ export function paymentRefundSent() {
         .string()
         .regex(/^[a-z][a-z0-9_]{0,63}$/)
         .optional(),
-      /** The key the call was made with (`refundKey`); the refund's id where left out. */
+      /** The key the call is made with (`refundKey`); the refund's id where left out. */
       idempotencyKey: z
         .string()
         .regex(/^rf_[A-Za-z0-9_-]+(:[0-9]{1,6})?$/)
@@ -1141,8 +1149,10 @@ export function paymentRefundSent() {
       // the other payment when its tries run out (`afterRefundFailed`): both payments' alerts are
       // locked together, sorted, before either payment row, so the two parts' steps never wait on
       // each other (#704). Plain reads; the alerts are locked below.
+      // Neither a begun call nor a sent refund touches those alerts.
+      const raises = command.outcome !== 'sent' && command.outcome !== 'attempting'
       let alertsAlsoOf: readonly string[] = []
-      if (command.outcome !== 'sent' && found.origin === 'line' && found.holdId === null) {
+      if (raises && found.origin === 'line' && found.holdId === null) {
         const [own] = await stx.tx
           .select()
           .from(payments)
@@ -1155,9 +1165,9 @@ export function paymentRefundSent() {
       const locked = await lockRefundRoute(
         stx,
         found.paymentId,
-        command.outcome === 'sent'
-          ? [PAYMENT_REFUNDED_KIND]
-          : [PAYMENT_REFUNDED_KIND, PAYMENT_ACCESS_WAITING_KIND, PAYMENT_STUCK_KIND],
+        raises
+          ? [PAYMENT_REFUNDED_KIND, PAYMENT_ACCESS_WAITING_KIND, PAYMENT_STUCK_KIND]
+          : [PAYMENT_REFUNDED_KIND],
         alertsAlsoOf,
       )
       if (refusedLock(locked)) return locked
@@ -1168,6 +1178,17 @@ export function paymentRefundSent() {
         .where(eq(paymentRefunds.id, command.refundId))
         .for('update')
       if (row === undefined || !ownRefund(row)) return refused(null, 'refund_missing')
+      if (command.outcome === 'attempting') {
+        if (row.failedAt !== null) return refused(null, 'refund_failed')
+        if (row.providerRefundRef !== null) return refused(null, 'refund_sent')
+        const { changed, nextKey } = await refundAttempted(
+          stx,
+          payment.id,
+          row.id,
+          command.idempotencyKey,
+        )
+        return accepted(null, { details: { refundId: row.id, changed, nextKey } })
+      }
       if (command.outcome === 'sent') {
         if (command.providerRefundRef === undefined) return refused(null, 'invalid_command')
         if (row.failedAt !== null) return refused(null, 'refund_failed')
@@ -1205,7 +1226,9 @@ export function paymentRefundSent() {
       const wait = refundWaitOf(command)
       if (
         wait !== null &&
-        (wait.kind === 'unanswered' || !(await refundAccountRemoved(stx, payment, row.holdId)))
+        (wait.kind === 'unanswered' ||
+          wait.kind === 'listed' ||
+          !(await refundAccountRemoved(stx, payment, row.holdId)))
       ) {
         await refundWaits(stx, locked, row.id, command.idempotencyKey ?? row.id, wait)
         return accepted(null, { details: { refundId: row.id, changed: false, waiting: true } })
@@ -1242,6 +1265,7 @@ function refundWaitOf(command: {
   readonly requestId?: string | null | undefined
 }): RefundWait | null {
   if (command.outcome === 'unanswered') return { kind: 'unanswered' }
+  if (command.outcome === 'listed') return { kind: 'listed' }
   if (command.outcome === 'unread') return { kind: 'unread' }
   return command.code !== undefined && isAccountRefusal(command.code)
     ? { kind: 'refused', code: command.code, requestId: command.requestId ?? null }
@@ -1335,12 +1359,23 @@ export interface PendingRefund {
   /** The key its next call takes (`refundKey`): a new one after each refusal of access (#1290). */
   readonly idempotencyKey: string
   /**
-   * True where the last call was refused for access: the next one takes a new key, so the provider's
-   * refunds are read first. The refused call made nothing, but an earlier one may have, and Restro's
-   * own record of that can be missing (the worker died, or could not write it down).
+   * True after any earlier attempt (`refundAttemptedSql`): that call may have made the refund, and
+   * Restro's own record of it can be missing (no answer came, the worker died, or could not write it
+   * down). So the provider's refunds are read before the next call, and it is made only where they do
+   * not hold this one. True too for a refund with no attempt on record that was asked longer ago than
+   * `REFUND_READ_FIRST_AFTER_MS`. Any other first call needs no read.
    */
   readonly readFirst: boolean
 }
+
+/**
+ * How long after it was asked a refund with no attempt on record is read at the provider before its
+ * first call too (#1290). The code before attempts were recorded left no step for a call that got no
+ * answer, and the provider may have forgotten that call's key since. A refund's first call comes
+ * within a run or two (a minute each), so an hour is never a refund's ordinary start; and where it is
+ * one after all, because the worker was down, the read is harmless.
+ */
+export const REFUND_READ_FIRST_AFTER_MS = 60 * 60_000
 
 /**
  * The refunds Restro sent that are not final: not yet asked of the provider (`providerRefundRef`
@@ -1396,7 +1431,8 @@ export async function pendingRefunds(pool: DbPool): Promise<readonly PendingRefu
                 and r.origin in ('line', 'share_ended') and r.failed_at is null
                 and r.confirmed_at is null), 0) end`,
           accessRefusals: refundAccessRefusalsSql,
-          waitsForAccess: refundWaitsForAccessSql,
+          attempted: refundAttemptedSql,
+          old: sql<boolean>`${paymentRefunds.seenAt} <= now() - ${REFUND_READ_FIRST_AFTER_MS} * interval '1 millisecond'`,
         })
         .from(paymentRefunds)
         .innerJoin(payments, eq(payments.id, paymentRefunds.paymentId))
@@ -1453,7 +1489,7 @@ export async function pendingRefunds(pool: DbPool): Promise<readonly PendingRefu
         closedQuantity: row.closedQuantity ?? null,
         unsentMinor: Number(row.unsentMinor),
         idempotencyKey: refundKey(row.refundId, row.accessRefusals),
-        readFirst: row.waitsForAccess,
+        readFirst: row.attempted || row.old,
       })
     }
   }
