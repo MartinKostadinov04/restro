@@ -50,7 +50,6 @@ import {
 import { and, asc, desc, eq, inArray, lt, ne, or, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 import { serviceDate } from '../service-day'
-import { refundWaitsForAccessSql } from './access-wait'
 import {
   PAYMENT_ALERT_KINDS,
   PAYMENT_CAPTURE_FAILED_KIND,
@@ -88,6 +87,7 @@ import type { Permission } from './permissions'
 import { type ReceiptNotBrought, receiptsNotBrought } from './receipt-rows'
 import { advanceLineRefunds } from './refund-advance'
 import { refundAskers, UNKNOWN_ASKER } from './refund-asker'
+import { refundWaitsForAccessSql } from './refund-steps'
 import { withoutTipMinor } from './staff-amount'
 
 export { PAYMENT_ALERT_KINDS }
