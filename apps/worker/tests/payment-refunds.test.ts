@@ -62,6 +62,8 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
   let readThrows = false
   /** What the test looks at when the provider is asked for a refund, before it answers. */
   let onAsk: () => Promise<void> = async () => {}
+  /** What happens after the provider listed the refunds, before the worker has the list. */
+  let onRead: () => Promise<void> = async () => {}
   /** What happens once the provider answered a refund, before the worker goes on. */
   let onAnswer: () => void = () => {}
   /** Every reading of the refunds and every refund asked for, in order. */
@@ -90,7 +92,9 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
         accounts.push(account.provider)
         calls.push('read')
         if (readThrows) throw new Error('the reading broke')
-        return { complete: true, value: listed.get(paymentRef.provider) ?? [] }
+        const value = listed.get(paymentRef.provider) ?? []
+        await onRead()
+        return { complete: true, value }
       },
       async refundLine(request: RefundLineRequest) {
         requests.push(request)
@@ -172,6 +176,7 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
     unread = false
     readThrows = false
     onAsk = async () => {}
+    onRead = async () => {}
     onAnswer = () => {}
     calls.length = 0
   })
@@ -670,6 +675,44 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
       query('update restro.alerts set done_at = now() where subject_id = $1 and done_at is null', [
         paymentId,
       ])
+    /** The payment's alerts were raised `minutes` earlier. */
+    const olderAlerts = (paymentId: string, minutes: number) =>
+      query(
+        `update restro.alerts set raised_at = raised_at - make_interval(mins => $2)
+          where subject_id = $1`,
+        [paymentId, minutes],
+      )
+    /** An alert of Restro's team about a capture or a release that waits for access. */
+    const accessToldOf = (paymentId: string, step: string | null, done: boolean) =>
+      query(
+        `insert into restro.alerts
+           (id, tenant_id, venue_id, service_date, kind, audience, subject_id, details, done_at,
+            source, actor, job_id)
+         values ($1, $2, $3, $4, 'payment_access_waiting', 'restro', $5, $6::jsonb,
+                 case when $7 then now() end, 'worker', 'system', 'test-seed')`,
+        [
+          newId('al'),
+          tenantId,
+          venueId,
+          serviceDay,
+          paymentId,
+          JSON.stringify({ paymentId, providerKind: KIND, ...(step === null ? {} : { step }) }),
+          done,
+        ],
+      )
+    /** The payment's release was refused for access, on record. */
+    const releaseRefused = (paymentId: string) =>
+      query(
+        `insert into restro.payment_steps
+           (tenant_id, venue_id, payment_id, step, outcome, answer, idempotency_key,
+            source, actor, job_id)
+         values ($1, $2, $3, 'release', 'refused', 'access_lost', $4,
+                 'worker', 'system', 'test-seed')`,
+        [tenantId, venueId, paymentId, `${paymentId}:release`],
+      )
+    /** The worker says the release still waits. */
+    const releaseWaits = (paymentId: string) =>
+      command({ type: 'payment.access_waiting', paymentId, step: 'release' })
     const KINDS_OF_REFUND = [
       ['a line of a card', 1_200, () => asked()],
       ['a booking’s prepayment', 500, askedOfBooking],
@@ -748,6 +791,75 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
       }
       expect(requests).toHaveLength(0)
       expect(await run()).toMatchObject({ sent: 1 })
+    })
+
+    // Two workers, or a run that outlived its tick: the second's list is from before the first's calls.
+    it.each([
+      ['was refused for access and called again without an answer', [noAccess(), unanswered]],
+      ['got no answer', [unanswered]],
+    ])('makes no first call from an old list where another worker’s call %s', async (_, others) => {
+      const first = await asked()
+      const second = await asked()
+      onAsk = async () => {
+        // This worker is in the first refund's call. The other one goes over both meanwhile.
+        onAsk = async () => {}
+        for (const answer of others) {
+          answers = [answer]
+          await run()
+        }
+        landed(second)
+      }
+      const keys = () =>
+        requests
+          .filter((request) => request.refundId === second.refundId)
+          .map((request) => request.idempotencyKey)
+      expect(first.refundId).not.toBe(second.refundId)
+      expect(await run()).toMatchObject({ sent: 0, failed: 0, waiting: 2 })
+      const theirs = [second.refundId, `${second.refundId}:2`].slice(0, others.length)
+      expect(keys()).toEqual(theirs)
+      // The next run reads first, and finds it.
+      expect(await run()).toMatchObject({ failed: 0, readBack: 1 })
+      expect(keys()).toEqual(theirs)
+      expect((await rowOf(second.refundId))?.provider_refund_ref).toBe('re_1')
+    })
+
+    it('sends no key another worker has moved on from since the list was read', async () => {
+      const target = await asked()
+      answers = [unanswered]
+      await run()
+      onRead = async () => {
+        onRead = async () => {}
+        for (const answer of [noAccess(), unanswered]) {
+          answers = [answer]
+          await run()
+        }
+        landed(target)
+      }
+      expect(await run()).toMatchObject({ sent: 0, failed: 0, waiting: 1 })
+      const keys = [target.refundId, target.refundId, `${target.refundId}:2`]
+      expect(requests.map((request) => request.idempotencyKey)).toEqual(keys)
+      expect(await run()).toMatchObject({ sent: 0, readBack: 1 })
+      expect(requests).toHaveLength(3)
+    })
+
+    // From before calls were put on record: one with no answer left nothing.
+    it.each([
+      ['on the provider’s list: recorded, nothing sent', true],
+      ['not on it: sent, and on record from now on', false],
+    ])('reads first for a refund over an hour old with no call on record, %s', async (_, there) => {
+      const target = await asked()
+      await query(
+        `update restro.payment_refunds set seen_at = now() - interval '61 minutes' where id = $1`,
+        [target.refundId],
+      )
+      if (there) landed(target)
+      answers = [made(target.refundId, there ? 're_2' : 're_1')]
+      expect(await run()).toMatchObject({ sent: there ? 0 : 1, failed: 0, readBack: 1 })
+      expect(calls).toEqual(there ? ['read'] : ['read', 'send', 'read'])
+      expect((await rowOf(target.refundId))?.provider_refund_ref).toBe('re_1')
+      expect(await callsOf(target.refundId)).toEqual(
+        there ? [] : [{ outcome: 'attempting', key: target.refundId }],
+      )
     })
 
     it('puts a call on record once, and none of a refund that failed or was sent', async () => {
@@ -1076,42 +1188,137 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
       expect(await toldTeam(target.paymentId)).toHaveLength(1)
     })
 
-    it('tells Restro’s team once for two cards of one payment, and once for a refund and a release', async () => {
-      const first = await askedOfCard()
-      await askedOfCard(2_200, first.paymentId)
-      answers = [noAccess()]
-      expect(await run()).toMatchObject({ waiting: 2 })
-      await older(first.paymentId, 31)
-      expect(await run()).toMatchObject({ waiting: 2 })
-      expect(await alertsOf(first.paymentId)).toHaveLength(1)
+    describe.each([
+      ['access is refused', noAccess(), 'payment_access_waiting'],
+      ['no answer comes', unanswered, 'payment_stuck'],
+    ])('Restro’s team, while %s', (_, answer, kind) => {
+      const told = async (paymentId: string) =>
+        (await toldTeam(paymentId)).map((alert) => [alert.kind, alert.details.step])
 
-      const both = await askedOfCard()
+      it('is told once for two cards of one payment that wait together', async () => {
+        const first = await askedOfCard()
+        await askedOfCard(2_200, first.paymentId)
+        answers = [answer]
+        expect(await run()).toMatchObject({ waiting: 2 })
+        await older(first.paymentId, 31)
+        expect(await run()).toMatchObject({ waiting: 2 })
+        expect(await told(first.paymentId)).toEqual([[kind, 'refund']])
+      })
+
+      it('is told again of a wait that began after the earlier alert, and not again in the same wait', async () => {
+        const first = await askedOfCard()
+        answers = [answer]
+        await run()
+        await older(first.paymentId, 31)
+        await run()
+        await markDone(first.paymentId)
+        // The same wait goes on: somebody has dealt with it.
+        await run()
+        expect(await told(first.paymentId)).toHaveLength(1)
+        landed(first, 2_200)
+        await run()
+        expect((await rowOf(first.refundId))?.provider_refund_ref).toBe('re_1')
+
+        await olderAlerts(first.paymentId, 120)
+        await askedOfCard(2_200, first.paymentId)
+        await run()
+        await older(first.paymentId, 31)
+        await run()
+        expect(await told(first.paymentId)).toEqual([
+          [kind, 'refund'],
+          [kind, 'refund'],
+        ])
+        await markDone(first.paymentId)
+        await run()
+        expect(await told(first.paymentId)).toHaveLength(2)
+      })
+
+      it('is not told twice while the earlier alert is open, however old', async () => {
+        const first = await askedOfCard()
+        answers = [answer]
+        await run()
+        await older(first.paymentId, 31)
+        await run()
+        landed(first, 2_200)
+        await run()
+        await olderAlerts(first.paymentId, 120)
+        await askedOfCard(2_200, first.paymentId)
+        await run()
+        await older(first.paymentId, 31)
+        await run()
+        expect(await told(first.paymentId)).toHaveLength(1)
+      })
+    })
+
+    it.each([
+      ['a capture’s, done', 'capture', true],
+      ['a capture’s, open', 'capture', false],
+      ['a release’s, done', 'release', true],
+      ['one that names no step', null, true],
+    ])('tells of a refund’s wait for access although the payment has %s', async (_, step, done) => {
+      const target = await asked()
+      answers = [noAccess()]
       await run()
-      await query(
-        `insert into restro.payment_steps
-           (tenant_id, venue_id, payment_id, step, outcome, answer, idempotency_key,
-            source, actor, job_id)
-         values ($1, $2, $3, 'release', 'refused', 'access_lost', $4,
-                 'worker', 'system', 'test-seed')`,
-        [tenantId, venueId, both.paymentId, `${both.paymentId}:release`],
+      await accessToldOf(target.paymentId, step, done)
+      await older(target.paymentId, 31)
+      await run()
+      await run()
+      expect((await toldTeam(target.paymentId)).map(({ details }) => details.step ?? null)).toEqual(
+        [step, 'refund'],
       )
+    })
+
+    it('tells of a release’s wait for access although the refund’s alert is there, and once', async () => {
+      const both = await askedOfCard()
+      answers = [noAccess()]
+      await run()
+      await releaseRefused(both.paymentId)
       await older(both.paymentId, 31)
       await run()
-      await applyService(
-        pool,
-        { type: 'payment.access_waiting', paymentId: both.paymentId, step: 'release' },
-        {
-          tenantId,
-          venueId,
-          origin: 'worker',
-          actor: { kind: 'system' },
-          jobId: `refund-test-${randomUUID()}`,
-          via: 'worker',
-        },
-      )
-      expect((await alertsOf(both.paymentId)).map(({ details }) => details.step)).toEqual([
-        'refund',
-      ])
+      await releaseWaits(both.paymentId)
+      await releaseWaits(both.paymentId)
+      const steps = async () =>
+        (await toldTeam(both.paymentId)).map(({ details }) => details.step ?? null)
+      expect(await steps()).toEqual(['refund', 'release'])
+      await markDone(both.paymentId)
+      await releaseWaits(both.paymentId)
+      expect(await steps()).toEqual(['refund', 'release'])
+    })
+
+    it.each([
+      ['done before this wait began: told', true, 120, 2],
+      ['done during this wait: not again', true, 0, 1],
+      ['still open: not again', false, 120, 1],
+    ])(
+      'a release’s wait, with an earlier alert that names no step, %s',
+      async (_, done, age, count) => {
+        const target = await askedOfCard()
+        await releaseRefused(target.paymentId)
+        await older(target.paymentId, 31)
+        await accessToldOf(target.paymentId, null, done)
+        await olderAlerts(target.paymentId, age)
+        await releaseWaits(target.paymentId)
+        expect(await toldTeam(target.paymentId)).toHaveLength(count)
+      },
+    )
+
+    it('tells of a card’s charge that can’t be recorded where the payment’s earlier alert is done', async () => {
+      const target = await askedOfCard()
+      await paymentToldStuck(target.paymentId, true)
+      await olderAlerts(target.paymentId, 120)
+      const refusedCharge = () =>
+        command({
+          type: 'payment.charge_refused',
+          paymentId: target.paymentId,
+          holdId: target.holdId,
+        })
+      await refusedCharge()
+      await older(target.paymentId, 31)
+      await refusedCharge()
+      expect(await toldTeam(target.paymentId)).toHaveLength(2)
+      await markDone(target.paymentId)
+      await refusedCharge()
+      expect(await toldTeam(target.paymentId)).toHaveLength(2)
     })
 
     it('counts the 30 minutes anew where the provider answered in between', async () => {
