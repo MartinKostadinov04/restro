@@ -31,6 +31,8 @@ interface Asked {
 interface Scenario {
   /** What GET /v1/payment_intents/:id answers instead of the payment; `timeout` never answers. */
   readonly read?: { readonly status: number; readonly body: unknown } | 'timeout'
+  /** What GET /v1/disputes answers instead of an empty list. */
+  readonly disputes?: { readonly status: number; readonly body: unknown }
   readonly status?: string
   readonly metadata?: Record<string, string> | null
   readonly amount?: number
@@ -105,6 +107,12 @@ function fakeStripe(scenario: Scenario = {}, options: { refundKey?: string | nul
       })
     }
     if (url.pathname === '/v1/disputes') {
+      if (scenario.disputes !== undefined) {
+        return Response.json(scenario.disputes.body, {
+          status: scenario.disputes.status,
+          headers: { 'request-id': 'req_disputes1' },
+        })
+      }
       return Response.json({ object: 'list', data: [], has_more: false })
     }
     return Response.json(
@@ -252,6 +260,42 @@ describe('refundLine', () => {
         },
       })
       expect(JSON.stringify(answer)).not.toContain(PLATFORM_KEY)
+      expect(refundRequests(asked)).toEqual([])
+    },
+  )
+
+  it.each([
+    [403, 'account_invalid', 'The account is invalid'],
+    [401, 'api_key_expired', `Expired API Key provided: ${PLATFORM_KEY}`],
+  ])(
+    'answers a read of only the disputes refused for access (%i %s) as that refusal too, and refunds nothing',
+    async (status, code, message) => {
+      const { asked, stripe } = fakeStripe({
+        disputes: { status, body: { error: { type: 'invalid_request_error', code, message } } },
+      })
+      const answer = await stripe.refundLine(request())
+      expect(answer).toMatchObject({
+        kind: 'refused',
+        refusal: {
+          code: 'access_lost',
+          scope: 'account',
+          trace: { status, code, requestId: 'req_disputes1' },
+        },
+      })
+      expect(JSON.stringify(answer)).not.toContain(PLATFORM_KEY)
+      expect(refundRequests(asked)).toEqual([])
+    },
+  )
+
+  it.each([
+    [500, { error: { type: 'api_error', message: 'try again' } }],
+    [429, { error: { type: 'invalid_request_error', code: 'rate_limit' } }],
+    [200, { object: 'not_a_list' }],
+  ])(
+    'stays unknown when the read of only the disputes fails for another reason (%i)',
+    async (status, body) => {
+      const { asked, stripe } = fakeStripe({ disputes: { status, body } })
+      expect(await stripe.refundLine(request())).toMatchObject({ kind: 'unknown' })
       expect(refundRequests(asked)).toEqual([])
     },
   )

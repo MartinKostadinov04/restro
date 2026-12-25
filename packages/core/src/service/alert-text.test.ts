@@ -671,6 +671,48 @@ describe('a payment that has waited 30 minutes for access (#1290)', () => {
   })
 })
 
+describe('a refund with no answer for 30 minutes (#1290)', () => {
+  const stuck = (details: Record<string, unknown>) => ({
+    kind: 'payment_stuck',
+    details: { paymentId: 'py_1', state: 'captured', ...details },
+  })
+  const text = (
+    locale: AlertLocale,
+    details: Record<string, unknown> = { step: 'refund', providerKind: 'stripe' },
+    provider: string | null = 'Stripe',
+  ) => alertMessage(stuck(details), { ...context(locale), provider }, 'new')
+
+  it('says that the refund waits, and that it isn’t known if the money went back', () => {
+    expect(text('en')).toMatchObject({
+      title: 'Club Nova: the refund has waited 30 minutes',
+      body: 'There is no final answer from Stripe, so it isn’t known if the money went back. Restro keeps asking. Payment py_1.',
+    })
+    expect(text('bg')).toMatchObject({
+      title: 'Club Nova: връщането чака от 30 минути',
+      body: 'Няма окончателен отговор от Stripe, затова не е ясно дали сумата е върната. Restro продължава да пита. Плащане py_1.',
+    })
+  })
+
+  it('says the same of a refund of a booking’s prepayment, and of a song request', () => {
+    for (const place of [{ reservationId: 'rv_1' }, { songRequestId: 'sq_1' }]) {
+      expect(
+        text('en', { step: 'refund', providerKind: 'stripe', tableId: null, ...place }).title,
+      ).toBe('Club Nova: the refund has waited 30 minutes')
+    }
+  })
+
+  it('keeps today’s title and no body for every other payment that is not moving on', () => {
+    const today = { en: text('en', {}, null), bg: text('bg', {}, null) }
+    expect(today.en.title).not.toContain('refund')
+    for (const locale of ['en', 'bg'] as const) {
+      expect(today[locale].body).toBe('')
+      // An alert stored before its details carried the step and the provider.
+      expect(text(locale, { step: 'refund' }).title).toBe(today[locale].title)
+      expect(text(locale, { providerKind: 'stripe' }).title).toBe(today[locale].title)
+    }
+  })
+})
+
 describe('the refund and dispute alerts (#222)', () => {
   const refunded = {
     kind: 'payment_refunded',
