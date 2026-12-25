@@ -18,6 +18,7 @@ export {
   type PinGuardCheck,
 } from '../pin-guard'
 export * from './access'
+export { ACCESS_WAIT_ALERT_MS, REFUND_LINE_STEP } from './access-wait'
 export { ACTION_RING_SIZE } from './action-ring'
 export {
   CLEARED_AT_DAY_CLOSE,
