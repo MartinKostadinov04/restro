@@ -556,7 +556,8 @@ export async function refundTakenCards(
       holdId: hold.id,
       amountMinor,
       seenAt: await stx.dbNow(),
-      serviceDate: stx.serviceDate,
+      // The payment's own night, however late the charge is seen (`wholeCardRefundProblem`).
+      serviceDate: payment.serviceDate,
       ...stx.provenance,
     })
     await stx.log({

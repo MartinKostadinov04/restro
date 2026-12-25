@@ -3644,9 +3644,8 @@ async function releaseShareHold(
   const notFoundEnds = async () =>
     asked.notFoundIsProof && !captureUnanswered(await holdSteps(env, target, hold.id, 'capture'))
   const charged = (capturedMinor: number, ref: string) =>
-    apply(env, target, {
+    route(env, target, {
       type: 'share.hold_captured',
-      paymentId: target.paymentId,
       holdId: hold.id,
       outcome: 'captured',
       capturedMinor,
@@ -3992,7 +3991,8 @@ async function cancelShare(
  * another short, and each captured card what it took (D202). Null when a hold can't be read (as the
  * single payment's read). A hold the provider shows gone names itself (`gone`), with what the
  * other cards hold. A hold it shows captured was charged late: that is recorded, and it counts as any
- * captured card does (#1290).
+ * captured card does (#1290). A charge above the card's part, which core refuses each time, counts
+ * for nothing: the check fails, the lines go back and the other cards are let go.
  */
 async function heldOfShare(
   env: PaymentEnvironment,
@@ -4023,13 +4023,16 @@ async function heldOfShare(
       continue
     }
     if (read.value.status === 'captured') {
-      await route(env, target, {
+      const { code } = await apply(env, target, {
         type: 'share.hold_captured',
+        paymentId: target.paymentId,
         holdId: hold.id,
         outcome: 'captured',
         capturedMinor: read.value.capturedMinor,
         code: null,
       })
+      if (code === 'payment_mismatch') continue
+      if (code !== null) throw new PaymentStepRetry(`share.hold_captured was refused: ${code}`)
       sum = addMinor(sum, Math.min(read.value.capturedMinor, hold.amountMinor))
       continue
     }

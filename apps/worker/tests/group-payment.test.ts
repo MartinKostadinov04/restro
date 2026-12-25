@@ -2413,6 +2413,8 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
             reason: 'share_refunded',
             settled: true,
           })
+          // Their own phone follows the share, which says so.
+          expect(await ownCard(back.handle)).toBe('released')
           expect(await refundRows(id)).toEqual([refundOf(back.holdId, 2_000, true)])
           expect(paidInAll(id)).toBe(0)
           expect(rowsOn(POS_TABLE)).toEqual(before)
