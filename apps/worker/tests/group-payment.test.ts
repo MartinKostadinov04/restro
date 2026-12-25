@@ -2835,6 +2835,14 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
             expect(await stored(id)).toMatchObject({ state: 'released', settled: true })
             expect(calls('closeBill')).toBe(0)
             expect(await refundRows(id)).toEqual([])
+            // Since when is kept, so Restro's team is told where it lasts (#1290).
+            expect(
+              await query(
+                `select answer from restro.payment_steps
+                  where payment_id = $1 and step = 'chargeRefused'`,
+                [id],
+              ),
+            ).toEqual([{ answer: 'payment_mismatch' }])
           })
         })
       })
