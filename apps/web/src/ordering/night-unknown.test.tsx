@@ -214,6 +214,11 @@ describe('a card payment that failed or was taken in part, on Tonight (#1290)', 
     expect(text).not.toContain('storno')
   })
 
+  it('sends them to the provider the payment was made with, never to the one used now', () => {
+    const facts = { outcomeUnknown: true, provider: 'Earlier Pay' } as Partial<MoneyRow>
+    expect(draw(facts).text).toContain('Earlier Pay')
+  })
+
   it('never says a bill is closed where it is still open', () => {
     const { text } = draw({ billOpen: true })
     expect(text).toContain("the card wasn't charged")

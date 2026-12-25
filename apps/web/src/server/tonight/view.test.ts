@@ -1073,6 +1073,29 @@ describe('the money rows of "Needs you" (#115)', () => {
     ])
   })
 
+  it('names the provider the payment was made with, where the alert keeps it (#1290)', () => {
+    const v = view(
+      tonight({
+        alerts: [
+          payAlert('al_kept', 'payment_capture_failed', {
+            outcome: 'unknown',
+            providerKind: 'stripe',
+          }),
+          payAlert('al_none', 'payment_capture_failed', { outcome: 'unknown' }),
+          payAlert('al_gone', 'payment_capture_failed', {
+            outcome: 'unknown',
+            providerKind: 'no-such-kind',
+          }),
+        ],
+      }),
+    )
+    expect(
+      Object.fromEntries(
+        v.rows.map((row) => [row.id, (row.money as { provider?: string }).provider]),
+      ),
+    ).toEqual({ al_kept: 'Stripe', al_none: undefined, al_gone: undefined })
+  })
+
   it('marks a failed capture whose bill is not closed, so the row never says it is', () => {
     const v = view(
       tonight({

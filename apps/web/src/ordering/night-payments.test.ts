@@ -163,6 +163,16 @@ describe('refunds and disputes in the CSV (#222)', () => {
       detail: 'R-000125',
     })
   })
+  it('says nothing of a storno for a refund no receipt covers (#1290)', () => {
+    const [, open] = money.refunds
+    if (open === undefined) throw new Error('no refund')
+    const none = { ...money, refunds: [{ ...open, noReceipt: true }] } as MoneySectionsView
+    expect(moneyCsvRows(none, { say, provider: 'Stripe' })[0]).toMatchObject({
+      what: 'refund',
+      state: '',
+      amountMinor: 300,
+    })
+  })
   it('says a refund waits while the provider refuses Restro’s access (#1290)', () => {
     const [refund] = money.refunds
     if (refund === undefined) throw new Error('no refund')

@@ -262,6 +262,15 @@ describe('a refund outside Restro (#503)', () => {
         { ordering: true },
       ),
     ).toEqual(['push'])
+    // No receipt covers that card's money (#1290): the group's message asks for a storno that
+    // nobody owes, so it is not sent; the owners are told of the refund all the same.
+    expect(
+      quietReceivers(
+        PAYMENT_REFUNDED_KIND,
+        { outsideRestro: true, noReceipt: true },
+        { ordering: true },
+      ),
+    ).toEqual(['venueTelegram'])
     // Every other kind keeps its receivers.
     expect(
       quietReceivers(PAYMENT_REFUND_ROUTE_OFF_KIND, { outsideRestro: true }, { ordering: true }),
