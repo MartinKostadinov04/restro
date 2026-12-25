@@ -21,13 +21,18 @@ import {
   PAYMENT_UNCONFIRMED_KIND,
 } from './alert-rules'
 import { accessRefused, captureStopped, stepsNamed } from './capture-state'
-import { PAUSED_REASON, recordStopped, stoppedWhy, stopRefusal } from './capture-stop-rule'
+import {
+  ACCESS_REFUSED_REASON,
+  PAUSED_REASON,
+  recordStopped,
+  stoppedWhy,
+  stopRefusal,
+} from './capture-stop-rule'
 import { defineCommand, type ServiceTx } from './definition'
 import { endShareBeforeClose, holdsOf, letGo } from './group-payment'
 import { AMOUNT_BEFORE_DETAIL, TIP_BEFORE_DETAIL } from './log'
 import { chargedAfterLetGo, enterAttempted, type PaymentRow } from './pay'
 import {
-  ACCESS_REFUSED_REASON,
   at,
   type Locked,
   lockRoute,

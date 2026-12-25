@@ -11,6 +11,7 @@ import { and, asc, eq, inArray, isNull, ne, or } from 'drizzle-orm'
 
 import { goneReason, payingStopped, readAccountChecks } from '../payment-connection'
 import {
+  accessStillRefused,
   anyCaptureUnanswered,
   CAPTURE_STOPPED_STEP,
   captureStopped,
@@ -20,6 +21,12 @@ import {
 } from './capture-state'
 import type { ServiceTx } from './definition'
 import type { ResultDetails } from './results'
+
+/**
+ * Why a payment ended when the provider refused Restro's access as the money was asked for, and not
+ * the card (#1290): the guest is never offered another card, which would be refused too.
+ */
+export const ACCESS_REFUSED_REASON = 'access_refused'
 
 /** Why a payment is recorded when paying is stopped at the venue: its guest is told it is paused. */
 export const PAUSED_REASON = 'paying_paused'
@@ -81,6 +88,15 @@ export async function recordStopped(stx: ServiceTx, id: string, reason: string):
 }
 
 /**
+ * What a stop of paying writes for a payment. One whose capture was just refused for Restro's access
+ * says so: that refusal is what stops paying, so the stop can come before the worker's own record,
+ * and the table would never be told why its payment ended.
+ */
+async function reasonOfStop(stx: ServiceTx, id: string): Promise<string> {
+  return (await accessStillRefused(stx, id)) ? ACCESS_REFUSED_REASON : PAUSED_REASON
+}
+
+/**
  * True while paying is stopped at the account a payment (or one card of a group payment) is kept
  * at, and it can work again. Not at an account that ended for Restro, whose payments end as a
  * removal says (`./payment-account-gone`), and not at one the venue used earlier.
@@ -123,7 +139,7 @@ export async function stopHeldWhilePaused(
   if (!(await payingStoppedAt(stx, kept))) return false
   if (await captureStopped(stx, payment.id)) return false
   if ((await stopRefusal(stx, payment)) !== null) return false
-  await recordStopped(stx, payment.id, PAUSED_REASON)
+  await recordStopped(stx, payment.id, await reasonOfStop(stx, payment.id))
   return true
 }
 
@@ -178,6 +194,6 @@ export async function stopLivePayments(
   for (const payment of locked) {
     if (await captureStopped(stx, payment.id)) continue
     if ((await stopRefusal(stx, payment)) !== null) continue
-    await recordStopped(stx, payment.id, PAUSED_REASON)
+    await recordStopped(stx, payment.id, await reasonOfStop(stx, payment.id))
   }
 }

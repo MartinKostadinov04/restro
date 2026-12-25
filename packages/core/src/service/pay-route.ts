@@ -89,6 +89,7 @@ import {
   PREPAYMENT_DEDUCTION_UNPROVEN_KIND,
 } from './alert-rules'
 import { anyCaptureUnanswered } from './capture-state'
+import { ACCESS_REFUSED_REASON } from './capture-stop-rule'
 import { defineCommand, type ServiceTx } from './definition'
 import { lockPaymentTables, paymentTablesOf, touchPaymentTables } from './group-pay'
 import { tableIsNotGone } from './guest-tables'
@@ -185,12 +186,6 @@ export const PAYMENT_QUESTIONS = ['close', 'lines_not_back'] as const
 export const PAID_NOT_CLOSED = 'paid'
 /** The answers to a close question whose money was taken (D202). */
 const CLOSE_ANSWERS_TAKEN: readonly string[] = ['receipt_printed', 'close_on_till']
-
-/**
- * Why a payment ended when the provider refused Restro's access as the money was asked for, and not
- * the card (#1290): the guest is never offered another card, which would be refused too.
- */
-export const ACCESS_REFUSED_REASON = 'access_refused'
 
 /**
  * Why a close is unconfirmed, waiting for an answer: the POS didn't answer, or refused after the

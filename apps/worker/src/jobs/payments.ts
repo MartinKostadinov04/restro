@@ -838,7 +838,7 @@ async function latestStep(
   return row ?? null
 }
 
-/** Every recorded row of the payment's own capture, latest first. */
+/** Every recorded row of the payment's captures, latest first: its own, or every card's. */
 async function captureSteps(env: PaymentEnvironment, target: PaymentJob): Promise<StepRow[]> {
   return withTenant(env.pool, target.tenantId, (tx) =>
     tx
@@ -3074,6 +3074,19 @@ async function answerUnanswered(
 }
 
 /**
+ * Why a payment is never charged while paying is stopped: the refused access, where that is the
+ * latest answer to a capture of it, on any card. So its table is told why, also where the worker
+ * went down before it recorded that refusal's own stop.
+ */
+async function reasonOfStop(env: PaymentEnvironment, target: PaymentJob) {
+  const answered = (await captureSteps(env, target)).find(
+    (row) => row.outcome === 'done' || row.outcome === 'refused',
+  )
+  const refused = answered?.outcome === 'refused' && isAccountRefusal(answered.answer)
+  return refused ? 'access_refused' : 'paying_paused'
+}
+
+/**
  * A capture falls due while paying is stopped at the venue (D214 number 11): none is asked for.
  * - The bill is closed on the POS already, so the money is still to be taken: it waits. One whose
  *   earlier capture got no answer is read back meanwhile, since the money may be there already.
@@ -3094,7 +3107,7 @@ async function captureWhileStopped(
     const stopped = await apply(env, target, {
       type: 'payment.stop_capture',
       paymentId: target.paymentId,
-      reason: 'paying_paused',
+      reason: await reasonOfStop(env, target),
     })
     if (stopped.code === null) return letGoStopped(env, target, payment, deps)
     if (stopped.code !== 'capture_unanswered') {
@@ -3131,7 +3144,7 @@ async function captureWhileStopped(
   const again = await apply(env, target, {
     type: 'payment.stop_capture',
     paymentId: target.paymentId,
-    reason: 'paying_paused',
+    reason: await reasonOfStop(env, target),
   })
   if (again.code === null) return letGoStopped(env, target, payment, deps)
   throw new PaymentStepRetry('a capture has no answer while paying is stopped')
