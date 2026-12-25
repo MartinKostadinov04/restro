@@ -669,5 +669,22 @@ describe.skipIf(!hasDatabase)(
       ])
       expect((await rowsOf(group.prepayment.id)).map((row) => row.amount_minor)).toEqual(['2000'])
     })
+
+    it('leaves out a card that was let go and charged all the same (#1290)', async () => {
+      const group = await advanced({ table: 9, shared: [600, 400, 500] })
+      // Its guest took their part back, and it is given back whole: it paid nothing of the bill.
+      await world.owner.query(
+        `update restro.payment_holds set reason = 'withdrawn' where id = $1`,
+        [group.cards[2]?.holdId],
+      )
+      expect(await tap(group.bill.id)).toMatchObject({
+        status: 'accepted',
+        details: { amountMinor: 3_000, cards: 2, prepaymentMinor: 2_000 },
+      })
+      expect((await rowsOf(group.bill.id)).map((row) => [row.hold_id, row.amount_minor])).toEqual([
+        [group.cards[0]?.holdId, '600'],
+        [group.cards[1]?.holdId, '400'],
+      ])
+    })
   },
 )

@@ -2041,6 +2041,9 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
           expect(await refundRows(id)).toHaveLength(1)
           expect(paidInAll(id)).toBe(0)
         }
+        /** How often the worker asked the provider to let a card of the payment go. */
+        const releasesAsked = async (id: string) =>
+          (await steps(id)).filter((step) => step === 'release:attempting').length
         const ends = {
           'the ten minutes run out': (id: string) => overdue(id),
           'staff cancel': async (id: string) => {
@@ -2056,7 +2059,7 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
         it('its guest can’t take the part back meanwhile, and pays it once', async () => {
           const { id, late, lands, moved } = await waiting()
           const answer = await guest({ type: 'share.withdraw' }, late.handle)
-          expect(answer).toMatchObject({ result: { status: 'refused', code: 'too_late' } })
+          expect(answer).toMatchObject({ result: { status: 'rejected', code: 'too_late' } })
           expect((await holdsOf(id))[1]).toMatchObject({ state: 'held', reason: null })
           lands()
           await holding(id, 'rest')
@@ -2083,14 +2086,53 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
         it.each(['before', 'after'])(
           'charged just %s a new card covers the bill: counted as paid, and the bill closes once',
           async (when) => {
-            const { id, lands, moved } = await waiting()
+            const { id, late, lands, moved } = await waiting()
             if (when === 'before') lands()
             await holding(id, 'rest')
             if (when === 'after') lands()
+            const asked = await captureSteps(late.holdId)
             await drive(id)
             await paidOnceByBoth(id, moved)
+            // The last check's reading said so: the card is not asked for its money again.
+            expect(await captureSteps(late.holdId)).toEqual(asked)
           },
         )
+
+        it('recorded by another run while the bill waits for a new card: counted once, and paid once', async () => {
+          const { id, late, lands, moved } = await waiting()
+          lands()
+          for (const changed of [true, false]) {
+            const { result } = await applyService(
+              pool,
+              {
+                type: 'share.hold_captured',
+                paymentId: id,
+                holdId: late.holdId,
+                outcome: 'captured',
+                capturedMinor: 6_000,
+                code: null,
+              },
+              {
+                tenantId,
+                venueId: demo.venueId,
+                origin: 'worker',
+                actor: { kind: 'system' },
+                jobId: `late-${randomUUID()}`,
+              },
+            )
+            expect(result).toMatchObject({ status: 'accepted', details: { changed } })
+            expect(await standing(id)).toEqual([
+              'checked',
+              'share_short',
+              'released null',
+              'captured 6000',
+            ])
+          }
+          expect(await seen()).toMatchObject({ heldMinor: 6_000, leftMinor: 4_000 })
+          await holding(id, 'rest')
+          await drive(id)
+          await paidOnceByBoth(id, moved)
+        })
 
         it('every card charged before the captures begin: the bill still closes, once', async () => {
           const { id, lands, moved } = await waiting()
@@ -2117,7 +2159,13 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
             lands()
             await ends[how](id)
             if (fault !== null) engine.fault('release', { kind: fault })
-            await drive(id, 4)
+            const asked = await releasesAsked(id)
+            for (let run = 0; run < 4 && (await releasesAsked(id)) === asked; run += 1) {
+              if (run > 0) await pass(id, BETWEEN_RUNS_MS)
+              await drive(id, 1)
+            }
+            expect(await releasesAsked(id)).toBe(asked + 1)
+            // Recorded by the reading after that very request, not by a later run.
             expect(await refundRows(id)).toEqual([refundOf(late.holdId, 6_000, false)])
             await refunds()
             await drive(id)
@@ -2149,8 +2197,10 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
           await query('update restro.payment_holds set provider_payment_ref = null where id = $1', [
             late.holdId,
           ])
+          const asked = await releasesAsked(id)
           await overdue(id)
           await drive(id, 4)
+          expect(await releasesAsked(id)).toBe(asked)
           await refunds()
           await drive(id)
           await givenBackOnce(id, late.holdId, before)
@@ -2252,6 +2302,136 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
           expect(await refundRows(id)).toEqual([refundOf(back.holdId, 2_000, true)])
           expect(paidInAll(id)).toBe(10_000)
           expect(closedWith()).toEqual([[expect.anything(), expect.anything()]])
+        })
+
+        it('a card given back never stands in for one gone at the last check', async () => {
+          const id = await shared()
+          const first = await holding(id, 5_000)
+          const back = await holding(id, 4_000)
+          expect(await guest({ type: 'share.withdraw' }, back.handle)).toMatchObject({
+            result: { status: 'accepted' },
+          })
+          engine.fault('release', { kind: 'refuse', code: 'not_supported' })
+          await drive(id, 1)
+          const refOf = async (holdId: string) =>
+            providerRef(
+              (await holdsOf(id)).find((hold) => hold.id === holdId)?.provider_payment_ref ?? '',
+            )
+          engine.capture({
+            accountRef: own(),
+            paymentRef: await refOf(back.holdId),
+            amountMinor: 4_000,
+            idempotencyKey: `by-hand-${back.holdId}`,
+          })
+          await drive(id, 1)
+          expect(await refundRows(id)).toEqual([refundOf(back.holdId, 4_000, false)])
+          // The card that goes held less than the one given back was charged for.
+          await holding(id, 2_000)
+          const rest = await holding(id, 'rest')
+          for (let run = 0; run < 4 && (await stored(id))?.state !== 'isolated'; run += 1) {
+            engine.failReads()
+            await drive(id, 1)
+          }
+          engine.clearFaults()
+          // A run that passed the last check and died before it asked for any money.
+          await query(
+            `update restro.payments set state = 'checked' where id = $1 and state = 'isolated'`,
+            [id],
+          )
+          expect((await standing(id)).slice(0, 2)).toEqual(['checked', null])
+          await engine.release({
+            accountRef: own(),
+            paymentRef: await refOf(rest.holdId),
+            idempotencyKey: `gone-${id}`,
+          })
+          await drive(id)
+          await refunds()
+          await drive(id)
+          expect(await stored(id)).toMatchObject({ state: 'released', settled: true })
+          expect(await captureSteps(first.holdId)).toEqual([])
+          expect(await refundRows(id)).toEqual([refundOf(back.holdId, 4_000, true)])
+          expect(paidInAll(id)).toBe(0)
+          expect(calls('closeBill')).toBe(0)
+        })
+
+        it('a part taken back and charged, then the ten minutes run out: the share says it is refunded', async () => {
+          const before = rowsOn(POS_TABLE)
+          const id = await shared()
+          await holding(id, 5_000)
+          const back = await holding(id, 2_000)
+          await guest({ type: 'share.withdraw' }, back.handle)
+          engine.fault('release', { kind: 'refuse', code: 'not_supported' })
+          await drive(id, 1)
+          const row = (await holdsOf(id)).find((hold) => hold.id === back.holdId)
+          engine.capture({
+            accountRef: own(),
+            paymentRef: providerRef(row?.provider_payment_ref ?? ''),
+            amountMinor: 2_000,
+            idempotencyKey: `by-hand-${back.holdId}`,
+          })
+          await drive(id, 1)
+          await overdue(id)
+          await drive(id)
+          await refunds()
+          await drive(id)
+          // Never "nothing was charged": one card was, and it is given back.
+          expect(await stored(id)).toMatchObject({
+            state: 'released',
+            reason: 'share_refunded',
+            settled: true,
+          })
+          expect(await refundRows(id)).toEqual([refundOf(back.holdId, 2_000, true)])
+          expect(paidInAll(id)).toBe(0)
+          expect(rowsOn(POS_TABLE)).toEqual(before)
+        })
+
+        it('a card still held when the payment ends, charged as its release is asked: given back once', async () => {
+          const id = await shared()
+          const first = await holding(id, 6_000)
+          await holding(id, 'rest')
+          // The till refuses the move, so the payment ends with neither card let go yet.
+          sim.host.engine.faults.add({
+            on: 'moveRows',
+            fault: { kind: 'refuse', code: 'bill_locked' },
+          })
+          const row = (await holdsOf(id)).find((hold) => hold.id === first.holdId)
+          let charged = false
+          const watched = {
+            ...env(),
+            onStep: async () => {
+              if (charged || (await stored(id))?.state !== 'cancelling') return
+              charged = true
+              expect(await standing(id)).toEqual([
+                'cancelling',
+                'isolate_refused',
+                'held null',
+                'held null',
+              ])
+              engine.capture({
+                accountRef: own(),
+                paymentRef: providerRef(row?.provider_payment_ref ?? ''),
+                amountMinor: 6_000,
+                idempotencyKey: `by-hand-${first.holdId}`,
+              })
+            },
+          }
+          for (let run = 0; run < 6 && !charged; run += 1) {
+            await pass(id, BETWEEN_RUNS_MS)
+            await preparePayment(watched, target(id), deps()).catch((error: unknown) => {
+              if (!(error instanceof PaymentStepRetry)) throw error
+            })
+          }
+          expect(charged).toBe(true)
+          await drive(id)
+          await refunds()
+          await drive(id)
+          expect(await stored(id)).toMatchObject({
+            state: 'released',
+            reason: 'share_refunded',
+            settled: true,
+          })
+          expect(await refundRows(id)).toEqual([refundOf(first.holdId, 6_000, true)])
+          expect(paidInAll(id)).toBe(0)
         })
       })
     })
@@ -2490,6 +2670,31 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
     await nothingCharged(id, 'expired', before)
   })
 
+  /** A part of `minor` its guest took back, charged from the provider's own page all the same. */
+  async function chargedAfterWithdrawal(id: string, minor: number, tipMinor = 0) {
+    const back = await holding(id, minor)
+    await query('update restro.payment_holds set tip_minor = $2 where id = $1', [
+      back.holdId,
+      tipMinor,
+    ])
+    expect(await guest({ type: 'share.withdraw' }, back.handle)).toMatchObject({
+      result: { status: 'accepted' },
+    })
+    engine.fault('release', { kind: 'refuse', code: 'not_supported' })
+    await drive(id, 1)
+    const row = (await holdsOf(id)).find((hold) => hold.id === back.holdId)
+    engine.capture({
+      accountRef: providerRef(accountRef),
+      paymentRef: providerRef(row?.provider_payment_ref ?? ''),
+      amountMinor: minor,
+      idempotencyKey: `by-hand-${back.holdId}`,
+    })
+    await drive(id, 1)
+    await refunds()
+    expect(await refundRows(id)).toMatchObject([{ hold_id: back.holdId, sent: true }])
+    return back
+  }
+
   describe('a group payment Restro will never charge on: its capture stopped (#1290)', () => {
     const { asWorker, stop, attempt, records, atTheSameMoment } = captureStops({
       pool: () => pool,
@@ -2602,6 +2807,45 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
       expect(await captures(id)).toEqual([])
       await nothingCharged(id, 'paying_paused', before)
       expect(await alertKinds(id)).toEqual(['payment_check_failed'])
+    })
+
+    it('only a card its guest took back was charged: that is no part of the bill, so nothing was paid', async () => {
+      const before = rowsOn(POS_TABLE)
+      const id = await shared()
+      await holding(id, 6_000)
+      await chargedAfterWithdrawal(id, 2_000)
+      await holding(id, 'rest')
+      await runUntil(id, 'isolateLines:done', () => stop(id))
+      await drive(id)
+      expect(await captures(id)).toEqual([])
+      expect(await stored(id)).toMatchObject({ state: 'released', settled: true })
+      expect(rowsOn(POS_TABLE)).toEqual(before)
+      expect(await alertKinds(id)).toEqual(['payment_check_failed'])
+      expect(await refundRows(id)).toHaveLength(1)
+    })
+
+    it('one card charged, beside one its guest took back: only the first’s amount and tip are paid', async () => {
+      const id = await shared()
+      const first = await holding(id, 6_000)
+      await chargedAfterWithdrawal(id, 2_000, 300)
+      await holding(id, 'rest')
+      await runUntil(id, 'capture:done', async () => {
+        await asWorker({
+          type: 'share.hold_captured',
+          paymentId: id,
+          holdId: first.holdId,
+          outcome: 'captured',
+          capturedMinor: 6_000,
+          code: null,
+        })
+        expect(await stop(id)).toMatchObject(accepted)
+      })
+      await drive(id)
+      expect(await stored(id)).toMatchObject({ state: 'unconfirmed', captured_minor: '6000' })
+      expect(
+        await query('select amount_minor, tip_minor from restro.payments where id = $1', [id]),
+      ).toEqual([{ amount_minor: '6000', tip_minor: '0' }])
+      expect(await refundRows(id)).toHaveLength(1)
     })
 
     it('still gathering: the card held is let go, and no other guest is asked for one', async () => {
@@ -3644,6 +3888,32 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
       ])
     })
 
+    it('the bill closed already, one card unanswered: a card charged after its guest took it back is no part of what was taken', async () => {
+      const id = await closedOnTheTill()
+      engine.failReads()
+      engine.fault('capture', { kind: 'timeout_before' })
+      await drive(id, 1)
+      // A third card, let go and charged all the same, written straight.
+      await query(
+        `insert into restro.payment_holds
+           (id, tenant_id, venue_id, payment_id, state, reason, handle_hash, amount_minor, tip_minor,
+            captured_minor, refunded_minor, currency, provider_kind, provider_account_ref,
+            provider_payment_ref, settled_at, created_at, source, actor, job_id)
+         select $2::text, tenant_id, venue_id, payment_id, state, 'withdrawn',
+                encode(sha256(convert_to($2::text, 'UTF8')), 'hex'), 2000, 0, 2000, 0,
+                currency, provider_kind, provider_account_ref, provider_payment_ref || '_let_go',
+                settled_at, now(), source, actor, job_id
+           from restro.payment_holds where payment_id = $1 and state = 'captured'`,
+        [id, newId('ph')],
+      )
+      await removed()
+      expect(await drive(id, 6)).toMatchObject({
+        state: 'outcome_unknown',
+        captured_minor: '4000',
+      })
+      expect(await cardStates(id)).toEqual(['outcome_unknown', 'captured', 'captured'])
+    })
+
     /** Two cards held; the first one's capture went out with no answer, the worker died there. */
     async function oneUnanswered() {
       const id = await shared()
@@ -3709,6 +3979,34 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
       await drive(next)
       expect(await stored(next)).toMatchObject({ state: 'captured', captured_minor: '10000' })
       expect(await cardAccounts(next)).toEqual([accountRef])
+    })
+
+    it('only a card its guest took back was charged: the items go back, as with nothing charged', async () => {
+      const before = rowsOn(POS_TABLE)
+      const id = await shared()
+      await holding(id, 6_000)
+      await chargedAfterWithdrawal(id, 2_000)
+      await holding(id, 'rest')
+      const dying = {
+        ...env(),
+        onStep: async ({ step, outcome }: { step: string; outcome: string }) => {
+          if (step === 'isolateLines' && outcome === 'done') throw new Error('killed')
+        },
+      }
+      await expect(preparePayment(dying, target(id), deps())).rejects.toThrow('killed')
+      expect(rowsOn(POS_TABLE)).not.toEqual(before)
+      await removed()
+      await drive(id)
+      expect(await stored(id)).toMatchObject({
+        state: 'not_charged',
+        reason: 'access_removed',
+        captured_minor: null,
+        settled: true,
+      })
+      expect(await cardStates(id)).toEqual(['not_charged', 'captured', 'not_charged'])
+      expect(rowsOn(POS_TABLE)).toEqual(before)
+      expect(await claimed(id)).toEqual([false])
+      expect(await refundRows(id)).toHaveLength(1)
     })
 
     it('one card unanswered: that card and the payment unknown, the other not charged, all items claimed', async () => {

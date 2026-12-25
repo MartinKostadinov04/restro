@@ -539,6 +539,35 @@ describe.skipIf(!hasDatabase)('"Not served" on a group payment (as the restro_ap
     ])
   })
 
+  it('leaves out a card that was let go and charged all the same (#1290)', async () => {
+    const bill = await sharedBill([5_000, 5_000])
+    const paying = bill.cards[0] as Card
+    // Its guest took their part back, the provider charged it late, and it is given back whole.
+    const letGo: Card = { id: newId('ph'), ref: 'simpay_let_go', capturedMinor: 2_000 }
+    await world.owner.query(
+      `insert into restro.payment_holds
+         (id, tenant_id, venue_id, payment_id, state, reason, handle_hash, amount_minor, tip_minor,
+          captured_minor, refunded_minor, currency, provider_kind, provider_payment_ref, settled_at,
+          created_at, source, actor, job_id)
+       select $1, tenant_id, venue_id, payment_id, state, 'withdrawn', $2, 2000, 0,
+              2000, 0, currency, provider_kind, $3, settled_at, created_at, source, actor, job_id
+         from restro.payment_holds where id = $4`,
+      [letGo.id, createHash('sha256').update(letGo.id).digest('hex'), letGo.ref, paying.id],
+    )
+    // A dish is refunded to the cards that paid the bill, never to that one.
+    expect(await tap(bill.id)).toMatchObject({ status: 'accepted', details: { cards: 2 } })
+    expect((await rowsOf(bill.id)).map((row) => [row.hold_id, Number(row.amount_minor)])).toEqual(
+      bill.cards.map((card) => [card.id, 600]),
+    )
+    // Money it got back is no refund of the bill.
+    expect(await observe(bill.id, letGo, [{ ref: 're_let_go', amountMinor: 2_000 }])).toMatchObject(
+      { status: 'accepted' },
+    )
+    const refunded = await refundedOf(bill.id)
+    expect(refunded.cards.get(letGo.id)).toBe(2_000)
+    expect(refunded.payment).toBe(0)
+  })
+
   it('records the venue’s own refund of one card on that card, and refuses a dispute it cannot keep', async () => {
     const bill = await sharedBill([5_000, 5_000])
     const card = bill.cards[1] as Card

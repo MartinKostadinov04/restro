@@ -76,7 +76,7 @@ import {
 } from './alert-rules'
 import { defineCommand, type ServiceTx } from './definition'
 import { standingRefundRows } from './line-refund-state'
-import { moneyTaken, moneyTakenSql } from './pay'
+import { chargedAfterLetGo, moneyTaken, moneyTakenSql } from './pay'
 import { type Locked, lockRoute, refusedLock } from './pay-route'
 import { isTablePaymentKind } from './payment-kind'
 import {
@@ -592,6 +592,7 @@ async function refundGroupLine(
   const cards = holds.filter(
     (hold) =>
       hold.state === 'captured' &&
+      !chargedAfterLetGo(hold) &&
       hold.providerPaymentRef !== null &&
       hold.capturedMinor !== null &&
       hold.capturedMinor > 0,
@@ -940,6 +941,7 @@ async function refundAdvanceLine(
     for (const hold of holds) {
       const captured = hold.capturedMinor ?? 0
       if (hold.state !== 'captured' || hold.providerPaymentRef === null || captured === 0) continue
+      if (chargedAfterLetGo(hold)) continue
       const pending = pendingOnCard(rows, hold.id)
       cards.push({
         payment,

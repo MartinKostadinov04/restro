@@ -79,6 +79,7 @@ import { defineCommand, type ServiceTx } from './definition'
 import { lockPaymentTables, paymentTablesOf, touchPaymentTables } from './group-pay'
 import {
   billClosedUntaken,
+  chargedAfterLetGo,
   closeAttempted,
   isAccessLostHold,
   isFinalHold,
@@ -92,7 +93,7 @@ import {
   TipSchema,
   tipOf,
 } from './pay'
-import { type Locked, move } from './pay-route'
+import { type Locked, move, UNDONE_REASONS } from './pay-route'
 import { foundByTable, tablePaymentOnly } from './payment-kind'
 import { accepted, refused, type ServiceResult } from './results'
 import { readTableCapabilities } from './table-capabilities'
@@ -249,17 +250,18 @@ export function partOf(hold: Pick<HoldRow, 'amountMinor' | 'tipMinor'>): number 
 
 /**
  * True for a hold that pays its part: held, or captured already (D202: a share short of one card
- * keeps the others' captures, and they count as paid).
+ * keeps the others' captures, and they count as paid). Never a card let go and charged all the same
+ * (`chargedAfterLetGo`): it is given back.
  */
-function pays(hold: Pick<HoldRow, 'state'>): boolean {
-  return hold.state === 'held' || hold.state === 'captured'
+export function pays(hold: Pick<HoldRow, 'state' | 'reason'>): boolean {
+  return hold.state === 'held' || (hold.state === 'captured' && !chargedAfterLetGo(hold))
 }
 
 /** The parts of the active and captured holds: what is claimed of the shared amount. */
-export function claimedOf(holds: readonly Pick<HoldRow, 'state' | 'amountMinor' | 'tipMinor'>[]) {
-  return sumSignedMinor(
-    holds.filter((hold) => isActive(hold) || hold.state === 'captured').map(partOf),
-  )
+export function claimedOf(
+  holds: readonly Pick<HoldRow, 'state' | 'reason' | 'amountMinor' | 'tipMinor'>[],
+) {
+  return sumSignedMinor(holds.filter((hold) => isActive(hold) || pays(hold)).map(partOf))
 }
 
 /** The parts of the held and captured holds: what is held, or taken, of the shared amount. */
@@ -410,15 +412,17 @@ function answered(payment: Pick<PaymentRow, 'reason'>): boolean {
 /**
  * Ends a gathering share with everything let go ("Nothing was charged", D160 2.5, 2.10): every
  * hold is let go and the payment is `cancelling` until the worker released them, or released at
- * once where none reached the provider. Only while the share gathers.
+ * once where none reached the provider. Only while the share gathers. Where a card let go before was
+ * charged all the same and is given back (#1290), the share says that instead (`share_refunded`).
  */
 export async function endShare(
   stx: ServiceTx,
   share: { readonly payment: PaymentRow; readonly holds: readonly HoldRow[] },
-  reason: (typeof SHARE_END_REASONS)[number],
+  cause: (typeof SHARE_END_REASONS)[number],
 ): Promise<'cancelling' | 'released'> {
   const { payment } = share
-  for (const hold of share.holds) await letGo(stx, payment, hold, reason)
+  for (const hold of share.holds) await letGo(stx, payment, hold, cause)
+  const reason = share.holds.some(chargedAfterLetGo) ? SHARE_REFUNDED : cause
   await stx.tx
     .update(payments)
     .set({ state: 'cancelling', reason, ...stx.provenance, updatedAt: sql`now()` })
@@ -719,7 +723,8 @@ function byHandle<T extends 'share.withdraw' | 'share.returned'>(type: T) {
 
 /**
  * `share.withdraw`: a guest takes back their own part before the share is covered (D160 2.7). The
- * hold is let go; the last one withdrawn ends the share with everything let go.
+ * hold is let go; the last one withdrawn ends the share with everything let go. Never while a
+ * charge of that card has no answer (#1290): it can still land.
  */
 export function shareWithdraw() {
   return defineCommand({
@@ -739,6 +744,8 @@ export function shareWithdraw() {
         })
       }
       if (!shareTakesParts(payment)) return refused(command.actionId, 'too_late')
+      const { unanswered } = await captureAnswers(stx, payment)
+      if (unanswered.has(hold.id)) return refused(command.actionId, 'too_late')
       const others = share.holds.filter((row) => row.id !== hold.id && isActive(row))
       // The answer names the hold's state as written: `released` where nothing reached the
       // provider (or the share ended with it), else `releasing`. A share short of one card after
@@ -1188,9 +1195,13 @@ async function capturesFirst(stx: ServiceTx, payment: PaymentRow): Promise<boole
  *   (`access_refused`, #1290): a new one could not work either. Nor while a capture of this card has
  *   no answer (`capture_unanswered`): it could still take the money, and the guest would pay twice.
  *   The worker lets the hold go at the provider first, and the hold is then `released` at once.
+ *   A charge that landed late is taken the same way while the payment waits for a new card, and
+ *   while its last check runs (#1290): the card counts as paid.
  * - After a close under D127's order (in flight when D202 shipped): refused after the tries, the
  *   hold is `capture_failed` and the owners are alerted with that hold's amount (D127 3.14). The
  *   last hold to end ends the payment: `captured` with what every hold took, or `capture_failed`.
+ * - A card being let go that turns out charged (`recordLateCharge`, #1290), whatever the payment's
+ *   state: recorded, and its whole refund asked for at once.
  */
 export function shareHoldCaptured() {
   return defineCommand({
@@ -1201,6 +1212,8 @@ export function shareHoldCaptured() {
       outcome: z.enum(['captured', 'refused']),
       capturedMinor: MinorSchema.nullable(),
       code: CodeSchema.nullable(),
+      /** The provider's id of the hold's payment, where only its search by our id found it. */
+      providerPaymentRef: ProviderRefTextSchema.optional(),
     }),
     origins: ['worker'],
     permission: null,
@@ -1211,16 +1224,42 @@ export function shareHoldCaptured() {
       const { share, hold } = found
       const { payment, locked } = share
       const first = await capturesFirst(stx, payment)
-      if ((!first && !billClosedUntaken(payment)) || hold.state !== 'held') {
+      const charged = command.outcome === 'captured'
+      const letGone =
+        hold.state === 'releasing' || (hold.state === 'held' && payment.state === 'cancelling')
+      // The last check of a covered share reads each card, before any is asked for its money.
+      const checking = payment.state === 'isolated' && payment.reason === null
+      const takes = first || billClosedUntaken(payment)
+      if (charged && hold.state === 'captured' && first && !chargedAfterLetGo(hold)) {
+        // Every card was charged before the captures began: nothing is left to capture.
+        const finished = await finishCaptures(stx, locked, payment)
+        return at(command, payment, finished ?? payment.state, finished !== null, {
+          holdState: hold.state,
+        })
+      }
+      if (
+        !(charged && letGone) &&
+        !(hold.state === 'held' && (takes || (charged && (shareShort(payment) || checking))))
+      ) {
         return at(command, payment, payment.state, false, { holdState: hold.state })
       }
-      if (command.outcome === 'captured') {
+      if (charged) {
         const captured = command.capturedMinor
         if (captured === null || captured > hold.amountMinor) {
           return refused(null, 'payment_mismatch', { reason: 'captured_amount' })
         }
-        await setHold(stx, hold, 'captured', { capturedMinor: captured })
+        const set = {
+          capturedMinor: captured,
+          providerPaymentRef: hold.providerPaymentRef ?? command.providerPaymentRef ?? null,
+        }
+        if (letGone) {
+          const state = await recordLateCharge(stx, share, hold, set)
+          return at(command, payment, state, true, { holdState: 'captured' })
+        }
+        await setHold(stx, hold, 'captured', set)
         await logHold(stx, payment, hold, 'captured')
+        // Taken outside the captures: what the share holds, and what is left, reads the same.
+        if (!takes) await touchPaymentTables(stx, payment)
       } else if (first) {
         // No guest is asked for a card that can't work (#1290).
         if (await accessStillRefused(stx, payment.id)) return refused(null, 'access_refused')
@@ -1252,6 +1291,37 @@ export function shareHoldCaptured() {
 }
 
 /**
+ * Records the charge of a card being let go (#1290): the provider took its money all the same, late
+ * or by hand on its own page. The hold keeps why it was let go, so it counts for nothing
+ * (`chargedAfterLetGo`), and its whole refund is asked for at once, once (`refundTakenCards`).
+ * A share that ended says so (`share_refunded`), and never that nothing was charged: its lines, where
+ * they are not back yet, wait for that refund. A manager's own answer keeps its reason.
+ * Returns the payment's state.
+ */
+async function recordLateCharge(
+  stx: ServiceTx,
+  share: LockedShare,
+  hold: HoldRow,
+  set: { readonly capturedMinor: number; readonly providerPaymentRef: string | null },
+): Promise<string> {
+  const { payment, locked } = share
+  const reason = hold.reason ?? payment.reason ?? 'cancelled'
+  await setHold(stx, hold, 'captured', { ...set, reason })
+  await logHold(stx, payment, hold, 'captured', reason)
+  await refundTakenCards(stx, payment, [{ ...hold, ...set, state: 'captured', reason }])
+  const ended =
+    (payment.state === 'isolated' && UNDONE_REASONS.includes(payment.reason ?? '')) ||
+    (payment.state === 'cancelling' && !answered(payment))
+  const says = set.capturedMinor > 0 && ended && payment.reason !== SHARE_REFUNDED
+  if (says) await move(stx, locked, payment.state, { reason: SHARE_REFUNDED })
+  else await touchPaymentTables(stx, payment)
+  const finished = await finishCaptures(stx, locked, payment)
+  if (finished !== null) return finished
+  const after = says ? { ...payment, reason: SHARE_REFUNDED } : payment
+  return (await settleIfLetGo(stx, after)) ? 'released' : payment.state
+}
+
+/**
  * Ends the share's captures once every hold is final (`share.hold_captured`, `share.hold_settle`).
  * Never while a hold is still held or still to be let go: a hold let go before the cover is
  * released first, so no guest's card stays held behind a payment that reads as paid. Null while
@@ -1274,9 +1344,10 @@ async function finishCaptures(
   // wait for its release, though the payment reads as paid only once it is (`payment.captured`).
   const open = (row: HoldRow) => !isFinalHold(row.state) && !(first && row.state === 'releasing')
   if (holds.some(open)) return null
-  const capturedMinor = sumSignedMinor(holds.map((row) => row.capturedMinor ?? 0))
+  // What the bill took: a card let go and charged all the same is given back (`chargedAfterLetGo`).
+  const taken = holds.filter((row) => row.state === 'captured' && !chargedAfterLetGo(row))
+  const capturedMinor = sumSignedMinor(taken.map((row) => row.capturedMinor ?? 0))
   if (first) {
-    const taken = holds.filter((row) => row.state === 'captured')
     if (sumSignedMinor(taken.map(partOf)) !== payment.sharedMinor) return null
     await move(stx, locked, 'checked', { capturedMinor }, { capturedMinor, cards: taken.length })
     return 'checked'

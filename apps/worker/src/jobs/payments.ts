@@ -124,6 +124,7 @@ import {
   billClosedUntaken,
   billIsSentOrder,
   CAPTURE_STOPPED_STEP,
+  chargedAfterLetGo,
   HOLD_READ_TRIES,
   isFinalPaymentState,
   LEASE_MARGIN_MS,
@@ -2595,7 +2596,7 @@ const closeStep: RouteStep = async (env, target, payment, deps) => {
     now.sharedMinor === null
       ? null
       : (await holdsOf(env, target))
-          .filter((row) => row.state === 'captured')
+          .filter((row) => row.state === 'captured' && !chargedAfterLetGo(row))
           .map((row) => ({ amountMinor: row.amountMinor, tipMinor: row.tipMinor, ref: row.id }))
   const outcome = await writePos(
     env,
@@ -3618,7 +3619,8 @@ async function createShareHold(
  * never recorded), then `share.hold_settle`. As `cancel`: only the provider's own `released` ends it,
  * a release refused of a standing hold is read back and never sent again, one refused while the
  * card form was open is asked again under a new key (#1215), and one whose answer was lost is read
- * back before it is sent again (D125 3.9).
+ * back before it is sent again (D125 3.9). A hold that any of these reads shows captured was charged
+ * all the same: that is recorded, and core gives it back in full (`share.hold_captured`, #1290).
  */
 async function releaseShareHold(
   env: PaymentEnvironment,
@@ -3641,6 +3643,16 @@ async function releaseShareHold(
   // after a capture that got no answer (D213).
   const notFoundEnds = async () =>
     asked.notFoundIsProof && !captureUnanswered(await holdSteps(env, target, hold.id, 'capture'))
+  const charged = (capturedMinor: number, ref: string) =>
+    apply(env, target, {
+      type: 'share.hold_captured',
+      paymentId: target.paymentId,
+      holdId: hold.id,
+      outcome: 'captured',
+      capturedMinor,
+      code: null,
+      providerPaymentRef: ref,
+    })
   let paymentRef = hold.providerPaymentRef
   if (paymentRef === null) {
     const find = recordHoldStep(env, target, hold.id, 'findByPaymentId', `${hold.id}:find`)
@@ -3663,6 +3675,10 @@ async function releaseShareHold(
       return
     }
     paymentRef = found.value.ref.provider
+    if (found.value.status === 'captured') {
+      await charged(found.value.capturedMinor, paymentRef)
+      return
+    }
   }
   const [lastRelease] = await holdSteps(env, target, hold.id, 'release')
   if (lastRelease?.outcome === 'refused' && lastRelease.answer !== 'not_found') {
@@ -3672,7 +3688,11 @@ async function releaseShareHold(
       await settleHold(env, target, hold, reason)
       return
     }
-    // Still held: nothing Restro may do (it never refunds); read back until the provider drops it.
+    if (read.value.status === 'captured') {
+      await charged(read.value.capturedMinor, paymentRef)
+      return
+    }
+    // Still held: nothing Restro may do; read back until the provider drops it.
     if (!asksReleaseAgain(lastRelease.answer, read.value)) return
     if (lastRelease.answer !== 'not_landed') {
       const refusedKey = await holdKey(env, target, hold.id, 'release')
@@ -3694,10 +3714,15 @@ async function releaseShareHold(
     outcome = { kind: 'unknown', reason: 'threw' }
   }
   if (outcome.kind === 'unknown') {
-    const answer = releaseAnswer(await provider.readPayment(accountRef, providerRef(paymentRef)))
+    const read = await provider.readPayment(accountRef, providerRef(paymentRef))
+    const answer = releaseAnswer(read)
     await step('unknown', answer)
     if (answer === 'landed') {
       await settleHold(env, target, hold, reason)
+      return
+    }
+    if (read.complete && read.value.status === 'captured') {
+      await charged(read.value.capturedMinor, paymentRef)
       return
     }
     throw new PaymentStepRetry("a hold's release has an unknown outcome")
@@ -3715,6 +3740,10 @@ async function releaseShareHold(
       await settleHold(env, target, hold, reason)
       return
     }
+    if (read.complete && read.value.status === 'captured') {
+      await charged(read.value.capturedMinor, paymentRef)
+      return
+    }
     // The form is open with nothing held: the next run asks again under a new key (#1215).
     if (read.complete && formOpen(read.value)) await step('refused', 'not_landed')
     env.log.error(
@@ -3725,6 +3754,26 @@ async function releaseShareHold(
   }
   await step('done')
   await settleHold(env, target, hold, reason)
+}
+
+/**
+ * `step` for each of the share's cards in turn. One whose step is to be tried again keeps none of the
+ * others waiting (#1290): they go on, and the retry it asked for follows.
+ */
+async function eachHold(
+  holds: readonly HoldRow[],
+  step: (hold: HoldRow) => Promise<unknown>,
+): Promise<{ readonly retry: PaymentStepRetry | null }> {
+  let retry: PaymentStepRetry | null = null
+  for (const hold of holds) {
+    try {
+      await step(hold)
+    } catch (error) {
+      if (!(error instanceof PaymentStepRetry)) throw error
+      retry ??= error
+    }
+  }
+  return { retry }
 }
 
 /** The provider's reading of a hold at the card form, recorded (`share.hold_check`). */
@@ -3780,6 +3829,25 @@ async function queueShareDeadline(env: PaymentEnvironment, target: PaymentJob): 
   await queueDeadlineCheck(env, target, Math.min(...times) - env.now().getTime())
 }
 
+/** One pass over a gathering share's cards: each asked for, let go or at the card form. */
+async function gatherHolds(
+  env: PaymentEnvironment,
+  target: PaymentJob,
+  payment: PaymentRow,
+  deps: PaymentJobDeps,
+): Promise<void> {
+  const asked = await eachHold(await holdsOf(env, target), async (hold) => {
+    if (hold.state === 'requested') await createShareHold(env, target, payment, hold, deps)
+    else if (hold.state === 'releasing') await releaseShareHold(env, target, payment, hold, deps)
+  })
+  const read = await eachHold(await holdsOf(env, target), async (hold) => {
+    if (hold.state === 'awaiting_guest') await checkShareHold(env, target, payment, hold, deps)
+  })
+  await queueShareDeadline(env, target)
+  const retry = asked.retry ?? read.retry
+  if (retry !== null) throw retry
+}
+
 /**
  * `awaiting_guest` of a group payment, its holds gathering: past the 10 minutes, everything is
  * let go (`share.expire`); a shared line voided or changed in a reading ends it too
@@ -3802,15 +3870,7 @@ async function gather(
     paymentId: target.paymentId,
   })
   if (billCheck.state !== 'awaiting_guest') return
-  for (const hold of await holdsOf(env, target)) {
-    if (hold.state === 'requested') await createShareHold(env, target, payment, hold, deps)
-    else if (hold.state === 'releasing') await releaseShareHold(env, target, payment, hold, deps)
-  }
-  for (const hold of await holdsOf(env, target)) {
-    if (hold.state !== 'awaiting_guest') continue
-    await checkShareHold(env, target, payment, hold, deps)
-  }
-  await queueShareDeadline(env, target)
+  await gatherHolds(env, target, payment, deps)
 }
 
 /**
@@ -3833,15 +3893,7 @@ async function gatherShort(
     const after = await paymentOf(env, target)
     if (after === null || !shareShort(after)) return
   }
-  for (const hold of await holdsOf(env, target)) {
-    if (hold.state === 'requested') await createShareHold(env, target, payment, hold, deps)
-    else if (hold.state === 'releasing') await releaseShareHold(env, target, payment, hold, deps)
-  }
-  for (const hold of await holdsOf(env, target)) {
-    if (hold.state !== 'awaiting_guest') continue
-    await checkShareHold(env, target, payment, hold, deps)
-  }
-  await queueShareDeadline(env, target)
+  await gatherHolds(env, target, payment, deps)
 }
 
 /**
@@ -3919,10 +3971,10 @@ async function cancelShare(
   payment: PaymentRow,
   deps: PaymentJobDeps,
 ): Promise<void> {
-  for (const hold of await holdsOf(env, target)) {
-    if (isFinalHold(hold.state)) continue
-    await releaseShareHold(env, target, payment, hold, deps)
-  }
+  const { retry } = await eachHold(await holdsOf(env, target), async (hold) => {
+    if (!isFinalHold(hold.state)) await releaseShareHold(env, target, payment, hold, deps)
+  })
+  if (retry !== null) throw retry
   const after = await paymentOf(env, target)
   if (after?.state === 'cancelling') {
     await apply(env, target, {
@@ -3939,7 +3991,8 @@ async function cancelShare(
  * held hold's part of what it holds, never more than its amount, so one hold can't stand in for
  * another short, and each captured card what it took (D202). Null when a hold can't be read (as the
  * single payment's read). A hold the provider shows gone names itself (`gone`), with what the
- * other cards hold.
+ * other cards hold. A hold it shows captured was charged late: that is recorded, and it counts as any
+ * captured card does (#1290).
  */
 async function heldOfShare(
   env: PaymentEnvironment,
@@ -3952,6 +4005,7 @@ async function heldOfShare(
   let gone: string | null = null
   for (const hold of holds) {
     if (hold.state === 'captured') {
+      if (chargedAfterLetGo(hold)) continue
       sum = addMinor(sum, Math.min(hold.capturedMinor ?? 0, hold.amountMinor))
       continue
     }
@@ -3966,6 +4020,17 @@ async function heldOfShare(
     if (!read.complete) return null
     if (isOver(read.value)) {
       gone ??= hold.id
+      continue
+    }
+    if (read.value.status === 'captured') {
+      await route(env, target, {
+        type: 'share.hold_captured',
+        holdId: hold.id,
+        outcome: 'captured',
+        capturedMinor: read.value.capturedMinor,
+        code: null,
+      })
+      sum = addMinor(sum, Math.min(read.value.capturedMinor, hold.amountMinor))
       continue
     }
     const held = read.value.status === 'held' ? Math.min(read.value.heldMinor, hold.amountMinor) : 0
@@ -4088,7 +4153,13 @@ async function captureShare(
   // guest's card is still held for nothing (core's `finishCaptures` waits for it too).
   let again = await releaseLetGo(env, target, payment, deps)
   let waits = false
-  for (const hold of await holdsOf(env, target)) {
+  const cards = await holdsOf(env, target)
+  // Every card was charged before this step (#1290): nothing is left to capture, and core ends it.
+  const paid = cards.find((hold) => hold.state === 'captured' && !chargedAfterLetGo(hold))
+  if (paid !== undefined && !cards.some((hold) => hold.state === 'held')) {
+    await captured(paid, 'captured', paid.capturedMinor, null)
+  }
+  for (const hold of cards) {
     if (hold.state !== 'held' || taken.has(hold.id)) continue
     if (hold.providerPaymentRef === null)
       throw new PaymentStepRetry('a held hold has no provider payment')

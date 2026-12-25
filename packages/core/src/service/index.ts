@@ -446,6 +446,7 @@ export {
 export {
   billClosedUntaken,
   CAPTURE_STOPPED_STEP,
+  chargedAfterLetGo,
   holdAmountMinor,
   isFinalPaymentState,
   PAY_REFUSALS,
