@@ -649,7 +649,12 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
     })
 
   /** Runs the payment's route until the worker dies right after it records `step` `outcome`. */
-  async function killAfter(id: string, step: string, outcome: string) {
+  async function killAfter(
+    id: string,
+    step: string,
+    outcome: string,
+    overrides: Partial<PaymentJobDeps> = {},
+  ) {
     const killed = {
       ...env(),
       onStep: async (recorded: { readonly step: string; readonly outcome: string }) => {
@@ -659,7 +664,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
     let died = false
     for (let run = 0; run < 10 && !died; run += 1) {
       try {
-        await preparePayment(killed, target(id), deps())
+        await preparePayment(killed, target(id), deps(overrides))
       } catch (error) {
         if (error instanceof Killed) died = true
         else if (!(error instanceof PaymentStepRetry)) throw error
@@ -3952,6 +3957,27 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         } finally {
           refusing.mockRestore()
         }
+      })
+
+      // The proof runs beside the worker, so its pause can land at any moment after the refusal.
+      it('the pause lands before the worker’s own record: the table is told why all the same', async () => {
+        const id = await held(1)
+        engine.fault('capture', { kind: 'refuse', code: 'access_lost' })
+        await runUntil(id, 'capture:refused', pausePaying)
+        expect(await records(id)).toBe(1)
+        await drive(id)
+        await endedByAccess(id, 'access_lost')
+      })
+
+      it('the pause lands before the refusal and the worker dies after it: the table is told why', async () => {
+        const id = await held(1)
+        engine.fault('capture', { kind: 'refuse', code: 'access_lost' })
+        // The attempt is recorded and unanswered as the pause lands, so the pause leaves it alone.
+        const { overrides } = watching({ before: pausePaying })
+        await killAfter(id, 'capture', 'refused', overrides)
+        expect(await records(id)).toBe(0)
+        await drive(id)
+        await endedByAccess(id, 'access_lost')
       })
 
       it('the access back and every job run again: never captured', async () => {
