@@ -4,7 +4,7 @@
 import { paymentAccounts } from '@restro/db'
 import { eq } from 'drizzle-orm'
 import type { ServiceTx } from './definition'
-import { accessPauseCause } from './paying-pause'
+import { accessPauseCause } from './pause-alerts'
 import type { PayingConnection } from './payment-connection'
 
 /**

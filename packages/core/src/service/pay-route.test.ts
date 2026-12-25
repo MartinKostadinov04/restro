@@ -1025,6 +1025,37 @@ describe.skipIf(!hasDatabase)('answering an unconfirmed close (as the restro_app
       )
     ).rows.map((row) => row.kind)
 
+  // The way a refused access takes when "never to be charged" could not be recorded first (#1290).
+  it.each([
+    [
+      'a refused access blames no card',
+      'access_lost',
+      { reason: 'access_refused', providerKind: 'sim-pay' },
+    ],
+    ['a refused card says no more than that', 'card_declined', {}],
+  ] as const)(
+    'a capture refused before the close always tells the table: %s',
+    async (_what, code, said) => {
+      const id = await payment('checked')
+      const { result } = await applyService(
+        world.app,
+        { type: 'payment.captured', paymentId: id, outcome: 'refused', capturedMinor: null, code },
+        worker(),
+      )
+      expect(result).toMatchObject({
+        status: 'accepted',
+        details: { state: 'isolated', why: code },
+      })
+      expect(await openAlerts(id)).toEqual(['payment_check_failed'])
+      const { rows } = await world.owner.query(
+        `select details->>'reason' as reason, details->>'providerKind' as "providerKind"
+         from restro.alerts where subject_id = $1`,
+        [id],
+      )
+      expect(rows).toEqual([{ reason: null, providerKind: null, ...said }])
+    },
+  )
+
   it('settles an expired hold released, reason expired, closing both questions, and logs it', async () => {
     const { id } = await unconfirmed('lines_not_back')
     // The close's question was left open beside the second one.

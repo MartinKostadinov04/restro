@@ -492,14 +492,14 @@ const EN: Strings = {
   paymentAccountBack: (venue) => `${venue}: card payments are back on`,
   paymentAccountLostBody: (reason, provider, source) => {
     if (reason === 'account_closed') {
-      return `Card payments in the app are paused: the venue’s ${provider} account is closed. Ordering goes on; take payments in ${source}.`
+      return `Card payments in the app are paused: the venue’s ${provider} account is closed. Ordering goes on; take payments in ${source}. To take cards again, open Settings, Paying, and choose Reconnect.`
     }
     return reason === 'access_removed'
       ? 'Restro lost access to the venue’s payment account. Open Settings, Paying, and choose Reconnect.'
       : 'The payment account can’t take card payments now. Open Settings, Paying, to see what is missing and choose Reconnect.'
   },
   accessRefusedBody: (provider, source) =>
-    `Restro’s access to the venue’s account is refused by ${provider}. Restro’s team is looking into it. Payments in progress carry a mark; none was ended. Ordering goes on; take payments in ${source}.`,
+    `Restro’s access to the venue’s account is refused by ${provider}. Restro’s team is looking into it. Ordering goes on; take payments in ${source}.`,
   accessRefusedTeam: (venue, provider) =>
     `${venue}: ${provider} refuses Restro, no removal message`,
   accessRefusedTeamBody: (control, acting) =>
@@ -751,14 +751,14 @@ const BG: Strings = {
   paymentAccountBack: (venue) => `${venue}: плащанията с карта са пуснати отново`,
   paymentAccountLostBody: (reason, provider, source) => {
     if (reason === 'account_closed') {
-      return `Плащането с карта в приложението е спряно: сметката на заведението в ${provider} е закрита. Поръчките продължават; приемайте плащания в ${source}.`
+      return `Плащането с карта в приложението е спряно: сметката на заведението в ${provider} е закрита. Поръчките продължават; приемайте плащания в ${source}. За да приемате отново карти, отворете Настройки, Плащане, и изберете Свържи отново.`
     }
     return reason === 'access_removed'
       ? 'Restro загуби достъп до платежната сметка на обекта. Отворете Настройки, Плащане, и изберете Свържи отново.'
       : 'Платежната сметка не може да приема плащания с карта. Отворете Настройки, Плащане, за да видите какво липсва, и изберете Свържи отново.'
   },
   accessRefusedBody: (provider, source) =>
-    `Достъпът на Restro до сметката на заведението е отказан от ${provider}. Екипът на Restro проверява. Започнатите плащания са отбелязани; нито едно не е прекратено. Поръчките продължават; приемайте плащания в ${source}.`,
+    `Достъпът на Restro до сметката на заведението е отказан от ${provider}. Екипът на Restro проверява. Поръчките продължават; приемайте плащания в ${source}.`,
   accessRefusedTeam: (venue, provider) =>
     `${venue}: достъпът на Restro е отказан от ${provider}, няма съобщение за премахване`,
   accessRefusedTeamBody: (control, acting) =>

@@ -3806,11 +3806,11 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         expect(await alertReasons(id)).toEqual(['access_refused'])
         // The alert names the provider, and the Log's line keeps what the alert was about.
         const [raised] = await query<{ provider: string; reason: string }>(
-          `select a.details->>'providerKind' as provider, l.details->>'reason' as reason
+          `select a.details->>'providerKind' as provider,
+                  (select l.details->>'reason' from restro.log_entries l
+                    where l.venue_id = a.venue_id and l.kind = 'alert.raised' and l.reason = a.kind
+                    order by l.seq desc limit 1) as reason
              from restro.alerts a
-             join restro.log_entries l on l.venue_id = a.venue_id
-              and l.kind = 'alert.raised' and l.reason = a.kind
-              and l.details->>'alertId' = a.id
             where a.subject_id = $1`,
           [id],
         )

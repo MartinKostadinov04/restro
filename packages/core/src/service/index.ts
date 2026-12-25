@@ -429,6 +429,7 @@ export {
 export type { NightUnknownPayment } from './night-unknown'
 export { ORDER_RATE_ALERT } from './order-rate'
 export * from './organization'
+export { ACCESS_PAUSE_CAUSES, type AccessPauseCause, accessPauseCause } from './pause-alerts'
 export {
   type DueGroup,
   GROUP_REASONS,
@@ -496,12 +497,7 @@ export {
   RECEIPT_EMAIL_KEPT_MS,
   UNDONE_REASONS,
 } from './pay-route'
-export {
-  ACCESS_PAUSE_CAUSES,
-  type AccessPauseCause,
-  accessPauseCause,
-  payingPaused,
-} from './paying-pause'
+export { payingPaused } from './paying-pause'
 export type { PayingProblem } from './paying-problem'
 export {
   CONNECT_PERMISSION,

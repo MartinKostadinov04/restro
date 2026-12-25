@@ -2,9 +2,9 @@
 // account (a venue's account at its provider, `payment_accounts`). The pure breaker (`stepBreaker`
 // in core) decides; this registry feeds it every provider call of the payment jobs and writes what
 // it answers through `applyService` (`paying.breaker`):
-// - a pause: paying in the app pauses at the venue (`payment_accounts.paying_paused_at`), and the
-//   owners, managers and Restro's team are told; ordering goes on; the third in 30 minutes also
-//   tells Restro's team the venue's paying is unstable (D120);
+// - a pause: paying in the app pauses at the venue (`payment_accounts.paying_paused_at`), and
+//   whoever may follow up on money there and Restro's team are told; ordering goes on; the third in
+//   30 minutes also tells Restro's team the venue's paying is unstable (D120);
 // - a pause for a refused access (#1290, D214): `pauseFor`, called by the proof
 //   (`../payments/access-proof.ts`) that a refused hold, capture, release or payment read starts;
 // - a probe's progress: the breaker's state, so a restarted worker restores it;
@@ -16,7 +16,9 @@
 // that was asked at another account of the venue is not fed to it, whatever it answers (#1287).
 // The database stays the gate: the hold step, `pay.start` and the queue read `paying_paused_at`.
 // A step's state is kept only once what it answered is written, so a failed write is repeated by
-// the next event.
+// the next event. One the command did not take (another worker recorded a refused access, the
+// account changed or is over) is dropped, and the state is read from the database again. A pause is
+// read again before every step: it can end outside this registry, with the account it was about.
 // Probes (read-only) run from the payment recovery tick when one is due, so they come at most every
 // 30 s (the breaker asks for 15 s gaps; lifting takes a little longer). A probe asks for what the
 // pause's cause says was refused: `readAccess` where the venue's account refuses Restro, `readPlatform`
@@ -68,11 +70,19 @@ export interface PayingRef {
 
 /** What a pause for a refused access writes beside its cause: the proof, and the team's alert. */
 export interface AccessPause {
+  /** The account the proof read: the pause is refused when the venue's is another by then. */
+  readonly accountRef: string
   readonly providerKind: string
   readonly facts: AccessFacts
   /** Only on the one venue that carries the team's alert about Restro's key. */
   readonly key?: { readonly venueCount: number; readonly venues: string[] }
 }
+
+/**
+ * What `pauseFor` came to: it paused the venue, the venue is paused for a refused access already,
+ * or the account it was about is no longer the venue's.
+ */
+export type AccessPauseAnswer = 'paused' | 'stands' | 'refused'
 
 /** The cause a paying pause records when no call to the provider succeeded. */
 export const PROVIDER_UNREACHABLE_CAUSE = 'provider_unreachable'
@@ -143,13 +153,20 @@ export class PaymentBreakers {
 
   async #load(env: PayingBreakerEnvironment, ref: PayingRef): Promise<BreakerState> {
     const known = this.#states.get(keyOf(ref))
-    if (known !== undefined) return known
+    // Every step of a pause is written, so the database has all that is known of one here.
+    if (known !== undefined && known.open === null) return known
     const restored = await restorePayingBreaker(env.pool, ref, env.now().getTime())
     this.#states.set(keyOf(ref), restored)
     return restored
   }
 
-  /** The account's breaker (restored from the database on first use). */
+  /** The database's state, whatever this process remembers. */
+  #reload(env: PayingBreakerEnvironment, ref: PayingRef): Promise<BreakerState> {
+    this.#states.delete(keyOf(ref))
+    return this.#load(env, ref)
+  }
+
+  /** The account's breaker (read from the database on first use, and while it is paused). */
   state(env: PayingBreakerEnvironment, ref: PayingRef): Promise<BreakerState> {
     return this.#serial(ref, () => this.#load(env, ref))
   }
@@ -171,6 +188,8 @@ export class PaymentBreakers {
     ref: PayingRef,
     event: BreakerEvent,
     startedAt?: Date,
+    /** For a probe: the state it was made for. */
+    probed?: BreakerState,
   ): Promise<{ state: BreakerState | null; counted: boolean }> {
     return this.#serial(ref, async () => {
       let before: BreakerState
@@ -179,6 +198,13 @@ export class PaymentBreakers {
       } catch (error) {
         env.log.warn({ venueId: ref.venueId, err: error }, 'the paying breaker could not be read')
         return { state: null, counted: false }
+      }
+      // The pause it probed is over, or is about something else by now: its answer says nothing.
+      if (
+        probed !== undefined &&
+        (probed.open?.since !== before.open?.since || probed.open?.cause !== before.open?.cause)
+      ) {
+        return { state: before, counted: false }
       }
       const now = env.now().getTime()
       // A good probe counts only when one was due (R7, #166): a recovery tick that overruns can
@@ -196,14 +222,19 @@ export class PaymentBreakers {
       const stepped = stepBreaker(before, event, now, this.#random)
       const after = stepped.state
       try {
-        for (const action of stepped.actions) await act(env, ref, after, action)
+        let written: Written = 'same'
+        for (const action of stepped.actions) {
+          written = await act(env, ref, before, after, action)
+        }
         if (
           stepped.actions.length === 0 &&
           after.open !== null &&
           JSON.stringify(after.open) !== JSON.stringify(before.open)
         ) {
-          await write(env, ref, { action: 'progress', cause: null, breaker: after })
+          const { cause } = after.open
+          written = await write(env, ref, { action: 'progress', cause, breaker: after })
         }
+        if (written === 'dropped') return { state: await this.#reload(env, ref), counted: false }
       } catch (error) {
         // Nothing kept: the breaker stays where the database is, and the next event steps again.
         env.log.error({ venueId: ref.venueId, err: error }, 'a paying breaker step failed')
@@ -217,18 +248,18 @@ export class PaymentBreakers {
   /**
    * Pauses paying at the venue for a refused access that a proof found (#1290), at once. A pause an
    * outage started takes the new cause, and its count of good probes starts again: what lifts it is
-   * another read now. One that stands for a refused access already is left alone. True when the venue
-   * is paused for such a cause afterwards.
+   * another read now. One that stands for a refused access already is left alone, whichever worker
+   * recorded it.
    */
   pauseFor(
     env: PayingBreakerEnvironment,
     ref: PayingRef,
     cause: AccessPauseCause,
     access: AccessPause,
-  ): Promise<boolean> {
+  ): Promise<AccessPauseAnswer> {
     return this.#serial(ref, async () => {
-      const before = await this.#load(env, ref)
-      if (accessPauseCause(before) !== null) return true
+      const before = await this.#reload(env, ref)
+      if (accessPauseCause(before) !== null) return 'stands'
       const now = env.now().getTime()
       const tripped = stepBreaker(
         before.open === null ? before : closedBreaker(),
@@ -245,10 +276,19 @@ export class PaymentBreakers {
               open: { ...fresh, since: before.open.since, holdUntil: before.open.holdUntil },
             }
       const unstable = tripped.actions.some((one) => one.kind === 'pause' && one.unstable)
-      await write(env, ref, { action: 'pause', cause, breaker: after, unstable, access })
+      const written = await write(env, ref, {
+        action: 'pause',
+        cause,
+        breaker: after,
+        unstable,
+        access,
+      })
+      if (written === 'dropped') {
+        return accessPauseCause(await this.#reload(env, ref)) === null ? 'refused' : 'stands'
+      }
       this.#states.set(keyOf(ref), after)
       env.log.warn({ venueId: ref.venueId, cause, unstable }, 'paying in the app is paused')
-      return true
+      return 'paused'
     })
   }
 
@@ -280,6 +320,7 @@ export class PaymentBreakers {
       ref,
       { kind: 'probe', outcome, cause: null },
       startedAt,
+      state,
     )
     return counted
   }
@@ -306,6 +347,12 @@ async function probeOf(
   return platformRef === null || control.platformRef.provider === platformRef ? 'good' : 'refused'
 }
 
+/**
+ * What a write came to: the pause changed, only the breaker's state was stored, or nothing was: the
+ * command was refused, or the database holds a pause this worker does not know (`kept`).
+ */
+type Written = 'changed' | 'same' | 'dropped'
+
 async function write(
   env: PayingBreakerEnvironment,
   ref: PayingRef,
@@ -316,7 +363,7 @@ async function write(
     readonly unstable?: boolean
     readonly access?: AccessPause
   },
-): Promise<void> {
+): Promise<Written> {
   const { result } = await applyService(
     env.pool,
     { type: 'paying.breaker', ...command },
@@ -330,28 +377,34 @@ async function write(
   )
   if (result.status === 'refused') {
     env.log.warn({ venueId: ref.venueId, code: result.code }, 'a paying breaker step was refused')
+    return 'dropped'
   }
+  if (result.details?.kept === true) return 'dropped'
+  return result.details?.changed === true ? 'changed' : 'same'
 }
 
 /** Writes a pause or a lift. */
 async function act(
   env: PayingBreakerEnvironment,
   ref: PayingRef,
-  state: BreakerState,
+  before: BreakerState,
+  after: BreakerState,
   action: BreakerAction,
-): Promise<void> {
+): Promise<Written> {
   if (action.kind === 'pause') {
     const cause =
       action.cause === BREAKER_CAUSES.unreachable ? PROVIDER_UNREACHABLE_CAUSE : action.cause
-    await write(env, ref, { action: 'pause', cause, breaker: state, unstable: action.unstable })
-    env.log.warn(
-      { venueId: ref.venueId, cause, unstable: action.unstable },
-      'paying in the app is paused',
-    )
-    return
+    const { unstable } = action
+    const written = await write(env, ref, { action: 'pause', cause, breaker: after, unstable })
+    if (written === 'changed') {
+      env.log.warn({ venueId: ref.venueId, cause, unstable }, 'paying in the app is paused')
+    }
+    return written
   }
-  await write(env, ref, { action: 'lift', cause: null, breaker: state })
-  env.log.info({ venueId: ref.venueId }, 'paying in the app is back')
+  const cause = before.open?.cause ?? null
+  const written = await write(env, ref, { action: 'lift', cause, breaker: after })
+  if (written === 'changed') env.log.info({ venueId: ref.venueId }, 'paying in the app is back')
+  return written
 }
 
 /**

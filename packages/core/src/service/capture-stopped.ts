@@ -246,8 +246,9 @@ function paymentEndStopped() {
       } else {
         await move(stx, locked, 'isolated', { reason: why }, logged)
       }
-      // A refused access has the venue's own alert, which the proof raises (#1290).
-      if (!refusedAccess) await raise(stx, locked, PAYMENT_CHECK_FAILED_KIND, 'alerts.answer')
+      // Always, a refused access too: whoever serves the table is told what happened to it, and
+      // whoever follows up on money hears of the venue's pause (#1290).
+      await raise(stx, locked, PAYMENT_CHECK_FAILED_KIND, 'alerts.answer', said)
       return at(payment, 'isolated', true)
     },
   })

@@ -675,13 +675,16 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
  * two). Restro's own refunds stay silent there, as before. The venue's group, whose
  * words ask for a storno, is not told of a refund that owes none (`noReceipt`, #1290). A pause is
  * kept from the people of a venue whose Ordering is off now (#1339), "back" included, and never from
- * Restro's team. Every other alert keeps its kind's rule.
+ * Restro's team. An alert that closed because nothing works again (`closedQuietly`: the account its
+ * pause was about is over, or takes no cards; #1290) is kept from everyone, so no "back" goes out.
+ * Every other alert keeps its kind's rule.
  */
 export function quietReceivers(
   kind: string,
   details: Readonly<Record<string, unknown>>,
   modules: Pick<VenueModules, 'ordering'>,
 ): readonly ('push' | 'venueTelegram' | 'team')[] {
+  if (details.closedQuietly === true) return ['push', 'venueTelegram', 'team']
   if (kind === PAUSED_KIND) return modules.ordering ? [] : ['push', 'venueTelegram']
   if (kind !== PAYMENT_REFUNDED_KIND) return []
   const pushed = details.outsideRestro === true && details.ownersToldBy === undefined

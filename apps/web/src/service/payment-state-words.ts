@@ -11,12 +11,12 @@ import type { Say } from './log-sentence'
 type PayingProblem = Exclude<NonNullable<TonightView['paying']>['state'], 'setup'>
 
 /**
- * Whether connecting the account again lets card payments back: not while the provider does not
- * answer, nor when it refuses Restro (#1290: Restro's team looks into it), nor for a closed
- * account, which never opens again.
+ * Whether connecting again lets card payments back: not while the provider does not answer, nor
+ * when it refuses Restro (#1290: Restro's team looks into it). A closed account never opens again,
+ * but connecting after it makes a new one.
  */
 export function reconnectHelps(problem: PayingProblem): boolean {
-  return problem === 'lost' || problem === 'restricted'
+  return problem === 'lost' || problem === 'restricted' || problem === 'closed'
 }
 
 /** Each payment state's word (`ps_*`), by the state code the Log keeps. */

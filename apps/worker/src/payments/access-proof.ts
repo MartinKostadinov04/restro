@@ -13,8 +13,10 @@
 //
 // Restro's key is every venue's: a key at fault pauses each venue of that provider, one organisation
 // at a time through row-level security, as the recovery tick visits them. The venue whose refusal
-// started the proof comes last, and carries Restro's one alert: a worker that stops halfway leaves it
-// unpaused, so its next refusal finishes the sweep.
+// started the proof comes first, with the one alert to Restro's team, which names every venue about
+// to be paused: a worker that stops halfway has told the team, and each venue it did not reach is
+// paused by its own next refusal. Where that first venue's account has changed meanwhile, the next
+// venue that is paused carries the alert.
 
 import { randomUUID } from 'node:crypto'
 
@@ -103,7 +105,7 @@ export class AccessProofs {
     this.#running.set(key, run)
   }
 
-  /** Waits for the proofs that run now (tests, and a worker that stops). */
+  /** Waits for the proofs that run now (for tests). */
   async settled(): Promise<void> {
     await Promise.all(this.#running.values())
   }
@@ -119,13 +121,6 @@ export class AccessProofs {
     if (accessPauseCause(await breakers.state(env, ref)) !== null) return true
 
     const control = await provider.readPlatform().catch((): PlatformAccess => noAnswer)
-    if (control.answer === 'good' && row.platformRef === null) {
-      await this.#write(input, {
-        type: 'payment_account.platform',
-        accountRef: row.accountRef,
-        platformRef: control.platformRef.provider,
-      })
-    }
     const reads = { control, storedPlatformRef: row.platformRef }
     let verdict = judgeAccess({ ...reads, venue: null })
     let facts: AccessFacts = {
@@ -140,6 +135,19 @@ export class AccessProofs {
           .catch((): PaymentReading<ConnectionStatus> => ({ complete: false, reason: 'threw' })),
         provider.readAccess(account).catch((): AccountAccess => noAnswer),
       ])
+      // Restro's own account is learnt only from a key that also reaches this venue: a key of
+      // another account of ours answers the first read too, and must never become the reference.
+      if (
+        control.answer === 'good' &&
+        acting.answer === 'good' &&
+        reads.storedPlatformRef === null
+      ) {
+        await this.#write(input, {
+          type: 'payment_account.platform',
+          accountRef: row.accountRef,
+          platformRef: control.platformRef.provider,
+        })
+      }
       verdict = judgeAccess({ ...reads, venue: { account: reading, acting } })
       facts = {
         ...facts,
@@ -153,10 +161,12 @@ export class AccessProofs {
       "the provider refused Restro's access: proven",
     )
 
-    const providerKind = row.providerKind
+    const { accountRef, providerKind } = row
     switch (verdict.kind) {
-      case 'access_refused':
-        return breakers.pauseFor(env, ref, 'access_refused', { providerKind, facts })
+      case 'access_refused': {
+        const access = { accountRef, providerKind, facts }
+        return (await breakers.pauseFor(env, ref, 'access_refused', access)) !== 'refused'
+      }
       case 'restro_key':
         return this.#oneSweep(providerKind, () => this.#pauseEveryVenue(input, providerKind, facts))
       case 'closed':
@@ -201,6 +211,7 @@ export class AccessProofs {
     return run
   }
 
+  /** Every venue at the provider paused for Restro's key; true when the proof's own venue is. */
   async #pauseEveryVenue(
     input: AccessProofStart,
     providerKind: string,
@@ -208,24 +219,28 @@ export class AccessProofs {
   ): Promise<boolean> {
     const { env, ref, breakers } = input
     const { named, alerted } = await venuesOf(env.pool, providerKind)
-    const paused: string[] = []
-    for (const venue of named) {
-      if (venue.venueId === ref.venueId) continue
+    const isOwn = (venue: NamedVenue) => venue.venueId === ref.venueId
+    const order = [...named.filter(isOwn), ...named.filter((venue) => !isOwn(venue))]
+    // The alert goes out with the first pause, so it names who is about to be paused.
+    const names = order.filter((venue) => !venue.pausedForAccess).map((venue) => venue.name)
+    const key = { venueCount: Math.max(names.length, 1), venues: names.slice(0, NAMED_VENUES) }
+    let told = alerted
+    let ownPaused = false
+    for (const venue of order) {
       try {
-        const access = { providerKind, facts }
-        if (await breakers.pauseFor(env, venue, 'restro_key', access)) paused.push(venue.name)
+        const answer = await breakers.pauseFor(env, venue, 'restro_key', {
+          accountRef: venue.accountRef,
+          providerKind,
+          facts,
+          ...(told ? {} : { key }),
+        })
+        if (answer === 'paused') told = true
+        if (isOwn(venue)) ownPaused = answer !== 'refused'
       } catch (error) {
         env.log.error({ venueId: venue.venueId, err: error }, 'a venue could not be paused')
       }
     }
-    const own = named.find((venue) => venue.venueId === ref.venueId)
-    const all = [...(own === undefined ? [] : [own.name]), ...paused]
-    const key = { venueCount: Math.max(all.length, 1), venues: all.slice(0, NAMED_VENUES) }
-    return breakers.pauseFor(env, ref, 'restro_key', {
-      providerKind,
-      facts,
-      ...(alerted ? {} : { key }),
-    })
+    return ownPaused
   }
 
   async #write(input: AccessProofStart, command: ServiceCommand): Promise<void> {
@@ -304,6 +319,9 @@ async function accountRow(pool: DbPool, ref: PayingRef): Promise<AccountRow | nu
 
 interface NamedVenue extends PayingRef {
   readonly name: string
+  readonly accountRef: string
+  /** Paused for a refused access already: this sweep changes nothing there. */
+  readonly pausedForAccess: boolean
 }
 
 /** Every venue at this provider, and whether Restro's team already has the key's alert open. */
@@ -321,7 +339,10 @@ async function venuesOf(
       rows: await tx
         .select({
           venueId: paymentAccounts.venueId,
+          accountRef: paymentAccounts.accountRef,
           checks: paymentAccounts.checks,
+          pausedAt: paymentAccounts.payingPausedAt,
+          breaker: paymentAccounts.breaker,
           name: venues.name,
         })
         .from(paymentAccounts)
@@ -349,8 +370,14 @@ async function venuesOf(
     }))
     alerted ||= open.length > 0
     for (const row of rows) {
-      if (isGone(row.checks)) continue
-      named.push({ tenantId, venueId: row.venueId, name: row.name.slice(0, NAME_LENGTH) })
+      if (row.accountRef === null || isGone(row.checks)) continue
+      named.push({
+        tenantId,
+        venueId: row.venueId,
+        name: row.name.slice(0, NAME_LENGTH),
+        accountRef: row.accountRef,
+        pausedForAccess: row.pausedAt !== null && accessPauseCause(row.breaker) !== null,
+      })
     }
   }
   return { named, alerted }

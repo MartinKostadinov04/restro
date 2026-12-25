@@ -1242,13 +1242,13 @@ export function paymentCaptured() {
           // Nothing charged, no receipt: the lines go back and the hold is let go (`undoStep`). Its
           // own reason: the card was refused, the bill did not change. Staff's alert is the one for
           // every stop before the close (a changed bill, a busy payment table, a refused card). A
-          // refused access blames no card and raises none here: the venue's alert is the one the
-          // proof raises when it pauses paying (#1290).
+          // refused access blames no card: the alert says that the provider refused Restro. It
+          // stands beside the one about the venue's pause, which other people get (#1290).
           const reason = isAccountRefusal(why) ? ACCESS_REFUSED_REASON : 'capture_refused'
           await move(stx, locked, 'isolated', { reason }, { why })
-          if (reason !== ACCESS_REFUSED_REASON) {
-            await raise(stx, locked, PAYMENT_CHECK_FAILED_KIND, 'alerts.answer')
-          }
+          const said: Record<string, string> =
+            reason === ACCESS_REFUSED_REASON ? { reason, providerKind: payment.providerKind } : {}
+          await raise(stx, locked, PAYMENT_CHECK_FAILED_KIND, 'alerts.answer', said)
           return at(payment, 'isolated', true, { reason, why })
         }
         await move(stx, locked, 'capture_failed', { reason: why })
