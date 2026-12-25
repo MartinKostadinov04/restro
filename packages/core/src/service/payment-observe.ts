@@ -44,6 +44,7 @@ import {
   PREPAYMENT_REFUNDED_WHILE_DEDUCTED_KIND,
 } from './alert-rules'
 import { defineCommand, type ServiceTx } from './definition'
+import { chargedAfterLetGo } from './pay'
 import { type Locked, refusedLock } from './pay-route'
 import { prepaymentOf, songPaymentOf, tablePaymentOf, tablePaymentOnly } from './payment-kind'
 import {
@@ -286,10 +287,13 @@ async function observeCard(stx: ServiceTx, locked: Locked, command: ObserveComma
     .update(paymentHolds)
     .set({ refundedMinor, ...stx.provenance, updatedAt: sql`now()` })
     .where(and(eq(paymentHolds.id, hold.id), eq(paymentHolds.paymentId, payment.id)))
-  const paymentRefundedMinor = holds.reduce(
-    (total, row) => addMinor(total, row.id === hold.id ? refundedMinor : row.refundedMinor),
-    0,
-  )
+  // A card charged after it was let go is no part of what the payment took, nor is its refund.
+  const paymentRefundedMinor = holds
+    .filter((row) => !chargedAfterLetGo(row))
+    .reduce(
+      (total, row) => addMinor(total, row.id === hold.id ? refundedMinor : row.refundedMinor),
+      0,
+    )
   await stx.tx
     .update(payments)
     .set({ refundedMinor: paymentRefundedMinor, ...stx.provenance, updatedAt: sql`now()` })

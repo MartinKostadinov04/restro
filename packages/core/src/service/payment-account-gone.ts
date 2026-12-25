@@ -37,6 +37,7 @@ import {
 } from './group-payment'
 import {
   billClosedUntaken,
+  chargedAfterLetGo,
   closeAttempted,
   closePaymentAlert,
   endPayFirstBeforePos,
@@ -67,7 +68,7 @@ interface Card {
 /** What is known of the payment's money, read under its lock. */
 interface Known {
   readonly cards: readonly Card[]
-  /** One of a group payment's cards was charged. */
+  /** One of a group payment's cards was charged for the bill; one let go before is given back alone. */
   readonly taken: boolean
   /** One ask for the money, of the payment or of a card not charged, has no definite answer. */
   readonly unanswered: boolean
@@ -100,7 +101,7 @@ async function known(stx: ServiceTx, payment: PaymentRow): Promise<Known> {
   const asked = new Set(steps.filter((row) => isStep(row, 'createHold')).map((row) => row.holdId))
   return {
     cards,
-    taken: holds.some((hold) => hold.state === 'captured'),
+    taken: holds.some((hold) => hold.state === 'captured' && !chargedAfterLetGo(hold)),
     unanswered: captureUnanswered(capturesOf(null)) || cards.some((card) => card.unanswered),
     isolateAttempted: steps.some((row) => isStep(row, 'isolateLines')),
     recorded: holds.every(
@@ -141,7 +142,8 @@ async function endClosedBill(stx: ServiceTx, locked: Locked, facts: Known): Prom
   const { payment } = locked
   await endCards(stx, payment, facts)
   const taken = facts.cards.reduce(
-    (sum, { hold }) => sum + (hold.state === 'captured' ? (hold.capturedMinor ?? 0) : 0),
+    (sum, { hold }) =>
+      sum + (hold.state === 'captured' && !chargedAfterLetGo(hold) ? (hold.capturedMinor ?? 0) : 0),
     0,
   )
   await move(stx, locked, 'outcome_unknown', {

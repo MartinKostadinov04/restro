@@ -27,6 +27,7 @@ import { AMOUNT_BEFORE_DETAIL, TIP_BEFORE_DETAIL } from './log'
 import {
   CAPTURE_STOPPED_STEP,
   captureStopped,
+  chargedAfterLetGo,
   closeAttempted,
   enterAttempted,
   isFinalPaymentState,
@@ -149,7 +150,7 @@ async function endPartlyCharged(
 ): Promise<'unconfirmed'> {
   const holds = await holdsOf(stx, locked.payment.id)
   for (const hold of holds) await letGo(stx, locked.payment, hold, why)
-  const charged = holds.filter((hold) => hold.state === 'captured')
+  const charged = holds.filter((hold) => hold.state === 'captured' && !chargedAfterLetGo(hold))
   const tips = sumSignedMinor(charged.map((hold) => hold.tipMinor))
   const paid = { amountMinor: capturedMinor, tipMinor: Math.min(tips, capturedMinor) }
   const own = { ...locked, payment: { ...locked.payment, ...paid } }
@@ -236,7 +237,8 @@ function paymentEndStopped() {
 
       if (group) {
         const holds = await holdsOf(stx, payment.id)
-        const capturedMinor = sumSignedMinor(holds.map((hold) => hold.capturedMinor ?? 0))
+        const paying = holds.filter((hold) => !chargedAfterLetGo(hold))
+        const capturedMinor = sumSignedMinor(paying.map((hold) => hold.capturedMinor ?? 0))
         if (capturedMinor > 0) {
           return at(payment, await endPartlyCharged(stx, locked, capturedMinor, why), true)
         }

@@ -53,6 +53,7 @@ import {
   guestTableByCodeHash,
   paymentHolds,
   paymentLines,
+  paymentRefunds,
   paymentSteps,
   payments,
   type ReadTx,
@@ -97,7 +98,14 @@ import {
   wantsFreshReading,
 } from './bill'
 import type { ServiceContext } from './context'
-import { claimedOf, partOf, SHARE_ACTIVE_HOLD_STATES, shareShort } from './group-payment'
+import {
+  claimedOf,
+  partOf,
+  pays,
+  SHARE_ACTIVE_HOLD_STATES,
+  SHARE_REFUNDED,
+  shareShort,
+} from './group-payment'
 import { GuestLimiter, type GuestLimitName, type LimitAnswer } from './guest-limits'
 import {
   type LocationPassClaims,
@@ -105,7 +113,7 @@ import {
   passHolds,
   sealLocationPass,
 } from './location-pass'
-import { isFinalPaymentState, moneyTaken, type PAY_REFUSALS } from './pay'
+import { chargedAfterLetGo, isFinalPaymentState, moneyTaken, type PAY_REFUSALS } from './pay'
 import { type PayFirstState, type PayingState, payingStateOf } from './pay-first'
 import { loadPayingConnection } from './payment-connection'
 import { tablePaymentOnly } from './payment-kind'
@@ -2500,13 +2508,28 @@ async function readShare(
       .select({ timezone: venues.timezone, settings: venues.settings })
       .from(venues)
       .where(eq(venues.id, target.venueId))
-    return { payment, holds, lines, bills: reading?.bills, venue }
+    const mine =
+      handleHash === null ? null : (holds.find((hold) => hold.handleHash === handleHash) ?? null)
+    const [refund] =
+      mine === null || !chargedAfterLetGo(mine)
+        ? []
+        : await tx
+            .select({ id: paymentRefunds.id })
+            .from(paymentRefunds)
+            .where(
+              and(
+                eq(paymentRefunds.holdId, mine.id),
+                isNull(paymentRefunds.failedAt),
+                isNotNull(paymentRefunds.providerRefundRef),
+              ),
+            )
+            .limit(1)
+    const givenBack = refund !== undefined
+    return { payment, holds, mine, givenBack, lines, bills: reading?.bills, venue }
   })
   if (found === null) return null
-  const { payment, holds, lines } = found
+  const { payment, holds, mine, lines } = found
   const sharedMinor = payment.sharedMinor ?? 0
-  const mine =
-    handleHash === null ? null : (holds.find((hold) => hold.handleHash === handleHash) ?? null)
 
   // The worker's next step, queued again where a job was lost: a hold to ask for or let go is the
   // prepare step's; a deadline passed is the check's.
@@ -2534,9 +2557,7 @@ async function readShare(
   const active = holds.filter((hold) => SHARE_ACTIVE_HOLD_STATES.includes(hold.state))
   // A captured card's part stays claimed: it is paid (D202).
   const claimedMinor = claimedOf(holds)
-  const heldMinor = sumSignedMinor(
-    holds.filter((hold) => hold.state === 'held' || hold.state === 'captured').map(partOf),
-  )
+  const heldMinor = sumSignedMinor(holds.filter(pays).map(partOf))
   const values: Record<string, string> = {}
   for (const [key, value] of Object.entries(mine?.formValues ?? {})) {
     if (typeof value === 'string') values[key] = value
@@ -2566,7 +2587,16 @@ async function readShare(
       mine === null
         ? null
         : {
-            state: mine.state,
+            // Charged after it was let go: it is being given back until its refund is sent. A
+            // share whose end says nothing was charged is not this guest's: their own phone says
+            // the venue is checking (`outcome_unknown`), as for any card that was charged (#1290).
+            state: !chargedAfterLetGo(mine)
+              ? mine.state
+              : !found.givenBack
+                ? 'releasing'
+                : saysUncharged(payment)
+                  ? 'outcome_unknown'
+                  : 'released',
             reason: mine.reason,
             amountMinor: mine.amountMinor,
             tipMinor: mine.tipMinor,
@@ -2596,6 +2626,13 @@ async function readShare(
   )
   if (paths.length > 0) throw new ForbiddenValueError(paths)
   return answer
+}
+
+/** Whether a phone that follows this group payment is told that nothing was charged. */
+function saysUncharged(payment: { readonly state: string; readonly reason: string | null }) {
+  if (payment.state === 'not_charged') return true
+  const ending = payment.state === 'cancelling' || payment.state === 'released'
+  return ending && payment.reason !== SHARE_REFUNDED
 }
 
 // ---------------------------------------------------------------------------------------------

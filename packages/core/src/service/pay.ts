@@ -437,6 +437,20 @@ export function isAccessLostHold(state: string): boolean {
   return state === 'not_charged' || state === 'outcome_unknown'
 }
 
+/**
+ * True for a group payment's card that was let go and charged all the same (#1290): the charge
+ * landed late, or by hand on the provider's own page. Its guest was told that they get their part
+ * back, and someone else may have paid it since, so it is never part of what the bill took: it is
+ * recorded and given back in full. A hold keeps why it was let go in `reason`; a card charged for
+ * the bill has none.
+ */
+export function chargedAfterLetGo(hold: {
+  readonly state: string
+  readonly reason: string | null
+}): boolean {
+  return hold.state === 'captured' && hold.reason !== null
+}
+
 /** True for a group payment's hold in a final state (`PAYMENT_HOLD_FINAL_STATES`). */
 export function isFinalHold(state: string): boolean {
   return (PAYMENT_HOLD_FINAL_STATES as readonly string[]).includes(state)
