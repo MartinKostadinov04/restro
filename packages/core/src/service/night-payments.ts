@@ -77,7 +77,7 @@ import {
 } from './night-read'
 import { type NightUnknownPayment, readUnknownPayments } from './night-unknown'
 import { PAYMENT_ANSWERS, PAYMENT_UNCONFIRMED_REASONS } from './pay-route'
-import { payingPausedAt } from './paying-pause'
+import { type PayingProblem, payingProblemAt } from './paying-problem'
 import { loadPayingConnection } from './payment-connection'
 import { foundByTable, isTablePaymentKind } from './payment-kind'
 import { paymentNumberOf } from './payment-number'
@@ -345,7 +345,7 @@ export interface NightPayments {
   readonly songPayments: readonly NightSongPayment[]
   readonly hasMore: boolean
   /** Only today: why card payments in the app are still stopped. */
-  readonly paying: 'paused' | 'lost' | 'restricted' | null
+  readonly paying: PayingProblem | null
   /** The venue's payment provider (its kind), for the words that name it; null with no account. */
   readonly providerKind: string | null
   readonly money: NightMoneySections | null
@@ -684,8 +684,9 @@ export async function readNightPayments(
           }))
         : []
     const money = full ? await moneySections(tx, venue, day) : null
-    const paying = day === reader.today ? await payingProblem(tx, venue.id) : null
-    const providerKind = (await loadPayingConnection(tx, venue.id)).providerKind
+    const connection = await loadPayingConnection(tx, venue.id)
+    const paying = day === reader.today ? await payingProblemAt(tx, venue.id, connection) : null
+    const { providerKind } = connection
 
     return {
       ok: true,
@@ -837,15 +838,6 @@ async function readSongPayments(
           },
         ]
   })
-}
-
-/** Why card payments in the app are stopped at the venue now, or null. */
-async function payingProblem(tx: ReadTx, venueId: string): Promise<NightPayments['paying']> {
-  const connection = await loadPayingConnection(tx, venueId)
-  if (connection.state === 'lost_access') {
-    return connection.checks.lostReason === 'account_restricted' ? 'restricted' : 'lost'
-  }
-  return connection.state === 'connected' && (await payingPausedAt(tx, venueId)) ? 'paused' : null
 }
 
 async function moneySections(

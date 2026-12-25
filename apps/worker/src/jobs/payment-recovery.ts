@@ -55,7 +55,13 @@
 // `attempting` row is checked inside the instance's turn), so a second worker is not started
 // beside it.
 
-import { accessRemovedAt, JOB_NAMES, prepareJob, providerRef } from '@restro/core'
+import {
+  accessRemovedAt,
+  JOB_NAMES,
+  prepareJob,
+  providerRef,
+  readAccountChecks,
+} from '@restro/core'
 import {
   applyService,
   isFinalPaymentState,
@@ -675,6 +681,7 @@ async function probeProviders(input: PhaseInput): Promise<void> {
         venueId: paymentAccounts.venueId,
         providerKind: paymentAccounts.providerKind,
         accountRef: paymentAccounts.accountRef,
+        checks: paymentAccounts.checks,
       })
       .from(paymentAccounts)
       .where(
@@ -690,9 +697,9 @@ async function probeProviders(input: PhaseInput): Promise<void> {
     try {
       const breakers = deps.breakers ?? SHARED_PAYMENT_BREAKERS
       const ref = { tenantId, venueId: account.venueId }
-      if (await breakers.probeIfDue(env, ref, provider, providerRef(account.accountRef))) {
-        tally.probed += 1
-      }
+      const { platformRef } = readAccountChecks(account.checks)
+      const accountRef = providerRef(account.accountRef)
+      if (await breakers.probeIfDue(env, ref, provider, accountRef, platformRef)) tally.probed += 1
     } catch (error) {
       env.log.warn({ venueId: account.venueId, err: error }, 'the paying probe failed')
     }

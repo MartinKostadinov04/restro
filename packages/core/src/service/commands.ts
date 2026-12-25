@@ -89,7 +89,7 @@ import {
 import { PAY_FIRST_COMMANDS } from './pay-first'
 import { payFirstPermissionOf, SetPayFirstSchema, setPayFirst } from './pay-first-settings'
 import { PAY_ROUTE_COMMANDS } from './pay-route'
-import { payingBreaker } from './paying-pause'
+import { payingBreaker, payingPermissionMissing } from './paying-pause'
 import { SetPayingSchema, setPayingChoices } from './paying-settings'
 import { ACCOUNT_GONE_COMMANDS } from './payment-account-gone'
 import {
@@ -105,6 +105,8 @@ import {
   domainRegistered,
   LostSchema,
   ObservedSchema,
+  PlatformSchema,
+  platformRecorded,
   ReturnSchema,
   returnFromProvider,
   StartedSchema,
@@ -812,6 +814,7 @@ export const SERVICE_COMMANDS = {
   'payment.hold_unknown': paymentHoldUnknown(),
   // #112: the payment provider's breaker pauses paying in the app at a venue, never ordering.
   'paying.breaker': payingBreaker(),
+  'paying.permission_missing': payingPermissionMissing(),
   'payment.step': paymentStep(),
   // #111: the route after the hold: the queue, the turn, the move, the last check, the close, the
   // capture, the undo, and a manager's answer to an unconfirmed close.
@@ -857,6 +860,13 @@ export const SERVICE_COMMANDS = {
     permission: null,
     idempotency: 'by_state',
     handle: domainRegistered,
+  }),
+  'payment_account.platform': defineCommand({
+    schema: PlatformSchema,
+    origins: ['worker'],
+    permission: null,
+    idempotency: 'by_state',
+    handle: platformRecorded,
   }),
   // #87: the Telegram poller heard the bot added to a group by the owner's link, removed from it,
   // or a person pressing Start on theirs. The signed link is the authority, checked by the worker.

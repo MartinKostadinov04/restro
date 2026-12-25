@@ -79,6 +79,17 @@ function accessWaitStep(step: unknown): AccessWaitStep {
   return step === 'hold' || step === 'release' || step === 'refund' ? step : 'capture'
 }
 
+/** What one read answered (#1290): the provider's code or status, null for no answer. */
+interface ReadAnswer {
+  readonly answer: string | null
+  readonly requestId: string | null
+}
+
+/** `account_invalid (req_1)`: the read's answer in its sentence, or the words for none. */
+function readAnswer(read: ReadAnswer, none: string): string {
+  return `${read.answer ?? none}${read.requestId === null ? '' : ` (${read.requestId})`}`
+}
+
 /** The words of one language. */
 interface Strings {
   readonly table: (label: string | null) => string
@@ -176,7 +187,22 @@ interface Strings {
   readonly prepaymentCaptureFailedBody: string
   readonly prepaymentStuck: (venue: string) => string
   readonly paymentAccountLost: (venue: string) => string
-  readonly paymentAccountLostBody: (reason: 'access_removed' | 'account_restricted') => string
+  readonly paymentAccountLostBody: (
+    reason: 'access_removed' | 'account_restricted' | 'account_closed',
+    provider: string,
+    source: string,
+  ) => string
+  /** The provider refuses Restro's access to the venue's account (#1290): for the venue. */
+  readonly accessRefusedBody: (provider: string, source: string) => string
+  /** The same for Restro's team, with what the reads answered: the provider's own codes. */
+  readonly accessRefusedTeam: (venue: string, provider: string) => string
+  readonly accessRefusedTeamBody: (control: ReadAnswer, acting: ReadAnswer) => string
+  /** The provider refuses Restro's own key (#1290): Restro's team, once for every venue. */
+  readonly keyRefused: (provider: string) => string
+  readonly keyRefusedBody: (venueCount: number, venues: string, requestId: string | null) => string
+  /** Restro's key may not make one call (#1290): Restro's team; nothing is paused. */
+  readonly permissionMissing: (provider: string) => string
+  readonly permissionMissingBody: (call: string, venue: string, requestId: string | null) => string
   /** Paying came back by itself after the account was lost (#1060): a reading found it working. */
   readonly paymentAccountBack: (venue: string) => string
   /** The night's refunds Restro sent passed the alarm (148): no amount in the text. */
@@ -464,10 +490,30 @@ const EN: Strings = {
     `The guest’s bank opened a card dispute on the booking’s prepayment while a card payment took it off the table’s bill. The party may get it back twice. Answer the dispute in ${provider} and check the bill.`,
   paymentAccountLost: (venue) => `${venue}: card payments are paused`,
   paymentAccountBack: (venue) => `${venue}: card payments are back on`,
-  paymentAccountLostBody: (reason) =>
-    reason === 'access_removed'
+  paymentAccountLostBody: (reason, provider, source) => {
+    if (reason === 'account_closed') {
+      return `Card payments in the app are paused: the venue’s ${provider} account is closed. Ordering goes on; take payments in ${source}. To take cards again, open Settings, Paying, and choose Reconnect.`
+    }
+    return reason === 'access_removed'
       ? 'Restro lost access to the venue’s payment account. Open Settings, Paying, and choose Reconnect.'
-      : 'The payment account can’t take card payments now. Open Settings, Paying, to see what is missing and choose Reconnect.',
+      : 'The payment account can’t take card payments now. Open Settings, Paying, to see what is missing and choose Reconnect.'
+  },
+  accessRefusedBody: (provider, source) =>
+    `Restro’s access to the venue’s account is refused by ${provider}. Restro’s team is looking into it. Ordering goes on; take payments in ${source}.`,
+  accessRefusedTeam: (venue, provider) =>
+    `${venue}: ${provider} refuses Restro, no removal message`,
+  accessRefusedTeamBody: (control, acting) =>
+    `Card payments are paused here. Restro’s own account: ${readAnswer(control, 'no answer')}. The venue’s account: ${readAnswer(acting, 'no answer')}.`,
+  keyRefused: (provider) => `Restro’s key is refused by ${provider}`,
+  keyRefusedBody: (venueCount, venues, requestId) =>
+    `Card payments are paused at ${venueCount} ${venueCount === 1 ? 'venue' : 'venues'}: ${venues}.${
+      requestId === null ? '' : ` Request ${requestId}.`
+    }`,
+  permissionMissing: (provider) => `Restro’s key at ${provider} lacks a permission`,
+  permissionMissingBody: (call, venue, requestId) =>
+    `Refused call: ${call}, at ${venue}.${
+      requestId === null ? '' : ` Request ${requestId}.`
+    } No venue was paused.`,
   paymentRefunded: (table, provider, source) =>
     `${table}: a refund was made in ${provider}. Make the storno in ${source}.`,
   prepaymentRefunded: (provider, source) =>
@@ -703,10 +749,30 @@ const BG: Strings = {
     `Банката на госта откри спор по картово плащане на предплащането по резервацията, докато плащане с карта го приспада от сметката на масата. Гостите може да го получат два пъти. Отговорете на спора в ${provider} и проверете сметката.`,
   paymentAccountLost: (venue) => `${venue}: плащанията с карта са спрени`,
   paymentAccountBack: (venue) => `${venue}: плащанията с карта са пуснати отново`,
-  paymentAccountLostBody: (reason) =>
-    reason === 'access_removed'
+  paymentAccountLostBody: (reason, provider, source) => {
+    if (reason === 'account_closed') {
+      return `Плащането с карта в приложението е спряно: сметката на заведението в ${provider} е закрита. Поръчките продължават; приемайте плащания в ${source}. За да приемате отново карти, отворете Настройки, Плащане, и изберете Свържи отново.`
+    }
+    return reason === 'access_removed'
       ? 'Restro загуби достъп до платежната сметка на обекта. Отворете Настройки, Плащане, и изберете Свържи отново.'
-      : 'Платежната сметка не може да приема плащания с карта. Отворете Настройки, Плащане, за да видите какво липсва, и изберете Свържи отново.',
+      : 'Платежната сметка не може да приема плащания с карта. Отворете Настройки, Плащане, за да видите какво липсва, и изберете Свържи отново.'
+  },
+  accessRefusedBody: (provider, source) =>
+    `Достъпът на Restro до сметката на заведението е отказан от ${provider}. Екипът на Restro проверява. Поръчките продължават; приемайте плащания в ${source}.`,
+  accessRefusedTeam: (venue, provider) =>
+    `${venue}: достъпът на Restro е отказан от ${provider}, няма съобщение за премахване`,
+  accessRefusedTeamBody: (control, acting) =>
+    `Плащането с карта тук е спряно. Собствената сметка на Restro: ${readAnswer(control, 'няма отговор')}. Сметката на заведението: ${readAnswer(acting, 'няма отговор')}.`,
+  keyRefused: (provider) => `Ключът на Restro е отказан от ${provider}`,
+  keyRefusedBody: (venueCount, venues, requestId) =>
+    `Плащането с карта е спряно в ${venueCount} ${venueCount === 1 ? 'заведение' : 'заведения'}: ${venues}.${
+      requestId === null ? '' : ` Номер ${requestId}.`
+    }`,
+  permissionMissing: (provider) => `На ключа на Restro в ${provider} му липсва разрешение`,
+  permissionMissingBody: (call, venue, requestId) =>
+    `Отказана заявка: ${call}, за ${venue}.${
+      requestId === null ? '' : ` Номер ${requestId}.`
+    } Нито едно заведение не е спряно.`,
   paymentRefunded: (table, provider, source) =>
     `${table}: направено е връщане в ${provider}. Направете сторно в ${source}.`,
   prepaymentRefunded: (provider, source) =>
@@ -1141,7 +1207,55 @@ export function alertMessage(
       return {
         title: words.paymentAccountLost(venueName),
         body: words.paymentAccountLostBody(
-          alert.details.reason === 'account_restricted' ? 'account_restricted' : 'access_removed',
+          alert.details.reason === 'account_restricted' || alert.details.reason === 'account_closed'
+            ? alert.details.reason
+            : 'access_removed',
+          provider,
+          source,
+        ),
+      }
+    case 'payment_access_refused':
+      if (step === 'resolved') return { title: words.paymentAccountBack(venueName), body: '' }
+      return {
+        title: words.paymentAccountLost(venueName),
+        body: words.accessRefusedBody(provider, source),
+      }
+    case 'payment_access_refused_team':
+      if (step === 'resolved') return { title: words.paymentAccountBack(venueName), body: '' }
+      return {
+        title: words.accessRefusedTeam(venueName, provider),
+        body: words.accessRefusedTeamBody(
+          {
+            answer: asText(alert.details.controlAnswer),
+            requestId: asText(alert.details.controlRequestId),
+          },
+          {
+            answer: asText(alert.details.actingAnswer),
+            requestId: asText(alert.details.actingRequestId),
+          },
+        ),
+      }
+    case 'payment_key_refused': {
+      // Each venue's pause lifts by its own reads; this one says that its own venue's has.
+      if (step === 'resolved') return { title: words.paymentAccountBack(venueName), body: '' }
+      const names = Array.isArray(alert.details.venues) ? alert.details.venues.map(String) : []
+      const venueCount = countIn(alert.details.venueCount)
+      return {
+        title: words.keyRefused(provider),
+        body: words.keyRefusedBody(
+          venueCount,
+          `${names.join(', ')}${venueCount > names.length ? ', …' : ''}`,
+          asText(alert.details.requestId),
+        ),
+      }
+    }
+    case 'payment_permission_missing':
+      return {
+        title: words.permissionMissing(provider),
+        body: words.permissionMissingBody(
+          asText(alert.details.call) ?? '',
+          venueName,
+          asText(alert.details.requestId),
         ),
       }
     case 'prepayment_deduction_unproven':

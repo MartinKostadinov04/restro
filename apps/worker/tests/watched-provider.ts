@@ -4,6 +4,12 @@
 
 import type { PaymentProvider, ProviderRef } from '@restro/core'
 
+const PROOF_READS: ReadonlySet<string | symbol> = new Set([
+  'readPlatform',
+  'readAccess',
+  'readConnection',
+])
+
 export interface WatchedCaptures {
   /** Called just before each capture reaches the provider, with the card payment it names. */
   readonly before?: (paymentRef: string) => void
@@ -15,7 +21,8 @@ export interface WatchedCaptures {
 
 /**
  * `provider`, watched: `calls` names every method called, the first capture and after, and
- * `captured` the card payment of each capture.
+ * `captured` the card payment of each capture. The reads that prove a refused access (#1290) are
+ * no part of the payment's own steps and run beside them, so `calls` leaves them out.
  */
 export function watchedProvider(provider: PaymentProvider, captures: WatchedCaptures = {}) {
   const calls: string[] = []
@@ -45,7 +52,7 @@ export function watchedProvider(provider: PaymentProvider, captures: WatchedCapt
         }
       }
       return (...args: unknown[]) => {
-        if (calls.length > 0) calls.push(String(name))
+        if (calls.length > 0 && !PROOF_READS.has(name)) calls.push(String(name))
         return value.apply(target, args)
       }
     },

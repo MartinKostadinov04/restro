@@ -6,6 +6,7 @@
 export { type Clock, ManualClock } from './clock'
 export {
   CAUTIOUS_SWITCHES,
+  type SimAccessAnswer,
   SimPayEngine,
   type SimPayFault,
   type SimPayStep,

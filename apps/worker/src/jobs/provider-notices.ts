@@ -101,6 +101,7 @@ export function connectionProviders(
       provider.kind !== undefined &&
       provider.startConnection !== undefined &&
       provider.readConnection !== undefined &&
+      provider.readPlatform !== undefined &&
       provider.prepareDomain !== undefined
     ) {
       // Bound, so a provider that is a class instance keeps its `this`.
@@ -108,6 +109,7 @@ export function connectionProviders(
         kind: provider.kind,
         startConnection: provider.startConnection.bind(provider),
         readConnection: provider.readConnection.bind(provider),
+        readPlatform: provider.readPlatform.bind(provider),
         prepareDomain: provider.prepareDomain.bind(provider),
       })
     }

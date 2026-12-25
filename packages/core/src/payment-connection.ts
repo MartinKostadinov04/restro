@@ -47,8 +47,17 @@ export const ALL_OWNER_TICKS = [...OWNER_TICKS, ...OWNER_NOTE_TICKS] as const
 export type AnyOwnerTick = (typeof ALL_OWNER_TICKS)[number]
 
 /** Why a venue's account that once took payments does not now (D125 2.4). */
-export const LOST_REASONS = ['access_removed', 'account_restricted'] as const
+export const LOST_REASONS = ['access_removed', 'account_closed', 'account_restricted'] as const
 export type LostReason = (typeof LOST_REASONS)[number]
+
+/** The reasons that end an account for good (D213, D214): only a new account takes payments again. */
+export const GONE_REASONS = ['access_removed', 'account_closed'] as const
+export type GoneReason = (typeof GONE_REASONS)[number]
+
+/** `reason` when it ends the account for good, or null: a restricted account can come back. */
+export function goneReason(reason: LostReason | null): GoneReason | null {
+  return reason === 'access_removed' || reason === 'account_closed' ? reason : null
+}
 
 /**
  * Who ticked a check and when: the actor as the provenance columns write it. The stored shapes are
@@ -99,6 +108,11 @@ export const AccountChecksSchema = z.looseObject({
    */
   connectAttempt: z.string().min(1).max(64).nullable().default(null).catch(null),
   /**
+   * Restro's own account at the provider when this account was connected (#1290): a key that now
+   * answers as another one is a fault at Restro. Null until read; then nothing is compared.
+   */
+  platformRef: z.string().min(1).max(255).nullable().default(null).catch(null),
+  /**
    * The accounts left behind by a new connection, oldest first, each with its own removal: a
    * payment still open at one is judged by that account, never by the venue's account now.
    * Backend only (rule 3): no view, Log line or answer names one. An entry that cannot be read
@@ -134,6 +148,7 @@ export const NO_CHECKS: AccountChecks = {
   guestHost: null,
   domainHost: null,
   connectAttempt: null,
+  platformRef: null,
   earlierAccounts: [],
   ticks: { ...NO_TICKS },
 }
@@ -152,9 +167,9 @@ export interface AccountRowRef {
 }
 
 /**
- * True when the provider said the venue removed Restro from this very account (D213 §3): the
- * account the row names now, or one the venue used before. Anything else (a 401, a 403, an outage,
- * an account the row never knew) is not a removal.
+ * True when the provider said this very account is over for Restro: the venue removed Restro from
+ * it (D213 §3) or closed it (D214): the account the row names now, or one the venue used before.
+ * Anything else (a 401, a 403, an outage, an account the row never knew) is not a removal.
  */
 export function accessRemovedAt(
   row: AccountRowRef | null,
@@ -163,7 +178,7 @@ export function accessRemovedAt(
   if (row === null) return false
   const checks = readAccountChecks(row.checks)
   if (row.providerKind === account.providerKind && row.accountRef === account.accountRef) {
-    return checks.lostReason === 'access_removed'
+    return goneReason(checks.lostReason) !== null
   }
   return checks.earlierAccounts.some(
     (earlier) =>

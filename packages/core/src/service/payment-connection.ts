@@ -18,6 +18,10 @@
 // and a held, unfinished payment is never charged because the provider refuses its capture. Losing
 // access raises one alert to owners and managers (it closes when paying comes back).
 //
+// The provider's breaker keeps a pause of its own (`paying-pause.ts`). One about this account, whose
+// access the provider refuses, ends here with it: when the account is recorded removed or closed,
+// disconnected, or left behind for a new one (#1290). Its alerts close with no message.
+//
 // Locks: the account row is locked `FOR UPDATE` by every writer here and `FOR SHARE` by `pay.start`,
 // so a disconnect and a payment starting at the same moment cannot both win. It is taken after the
 // rows of the fixed order (`lock-order.ts`) and never before them.
@@ -43,6 +47,8 @@ import {
   type AccountChecks,
   type AccountState,
   ALL_OWNER_TICKS,
+  GONE_REASONS,
+  goneReason,
   type LostReason,
   NO_CHECKS,
   type PayingReadiness,
@@ -50,9 +56,11 @@ import {
   payingReadiness,
   readAccountChecks,
 } from '../payment-connection'
+import { AccessFactsSchema } from './access-facts'
 import { PAYMENT_ACCOUNT_LOST_KIND } from './alert-rules'
 import type { ServiceTx } from './definition'
 import { tableIsNotGone } from './guest-tables'
+import { endRefusedPause, lockPauseAlerts } from './pause-alerts'
 import { accepted, refused, type ServiceResult } from './results'
 import { readVenueCapabilities } from './table-capabilities'
 
@@ -63,7 +71,7 @@ export const CONNECT_PERMISSION = 'settings.connect_payments' as const
 const ALERT_PERMISSION = 'money.follow_up' as const
 
 const ProviderKindSchema = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/)
-const AccountRefSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,254}$/)
+export const AccountRefSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,254}$/)
 
 type AccountRow = typeof paymentAccounts.$inferSelect
 
@@ -273,22 +281,30 @@ async function openLostAlert(stx: ServiceTx): Promise<{ readonly id: string } | 
 }
 
 /** The open alert, if there is one, says why paying stopped; nothing is raised when there is none. */
-async function updateLostAlertReason(stx: ServiceTx, reason: LostReason): Promise<void> {
+async function updateLostAlertReason(
+  stx: ServiceTx,
+  reason: LostReason,
+  providerKind: string,
+): Promise<void> {
   const open = await openLostAlert(stx)
   if (open === null) return
   await stx.tx
     .update(alerts)
-    .set({ details: { reason }, ...stx.provenance, updatedAt: sql`now()` })
+    .set({ details: { reason, providerKind }, ...stx.provenance, updatedAt: sql`now()` })
     .where(eq(alerts.id, open.id))
 }
 
 /** One alert for owners and managers, once while it stays open. No amount, no guest data. */
-async function raiseLostAlert(stx: ServiceTx, reason: LostReason): Promise<void> {
+async function raiseLostAlert(
+  stx: ServiceTx,
+  reason: LostReason,
+  providerKind: string,
+): Promise<void> {
   const open = await openLostAlert(stx)
   if (open !== null) {
     await stx.tx
       .update(alerts)
-      .set({ details: { reason }, ...stx.provenance, updatedAt: sql`now()` })
+      .set({ details: { reason, providerKind }, ...stx.provenance, updatedAt: sql`now()` })
       .where(eq(alerts.id, open.id))
     return
   }
@@ -302,7 +318,7 @@ async function raiseLostAlert(stx: ServiceTx, reason: LostReason): Promise<void>
     audience: 'venue',
     subjectId: stx.venueId,
     permission: ALERT_PERMISSION,
-    details: { reason },
+    details: { reason, providerKind },
     ...stx.provenance,
     updatedAt: sql`now()`,
   })
@@ -349,12 +365,13 @@ export const ConnectSchema = z.strictObject({
  * form or to come back to it (refresh, or "Reconnect" after lost access). A venue that already
  * takes card payments is refused. An account that is still there keeps its reference, so a refresh
  * continues the same account; one the venue took Restro's access from is left behind and the next
- * link makes a new account (D125 2.5).
+ * link makes a new account (D125 2.5), which starts with no pause about the account before it.
  */
 export async function connectAccount(
   stx: ServiceTx,
   command: z.infer<typeof ConnectSchema>,
 ): Promise<ServiceResult> {
+  const pauseAlerts = await lockPauseAlerts(stx)
   let row = await lockAccount(stx, 'update')
   if (row === null) {
     // Two first presses at once both find no row: one inserts, the other waits for it, does
@@ -397,9 +414,10 @@ export async function connectAccount(
   }
 
   const sameProvider = row.providerKind === command.providerKind
-  // An account the venue took Restro's access from is never used again, whatever state the row has
-  // reached since (a disconnect keeps the mark): the next link makes a new account (D125 2.5).
-  const abandoned = checks.lostReason === 'access_removed'
+  // An account the venue took Restro's access from, or closed, is never used again, whatever state
+  // the row has reached since (a disconnect keeps the mark): the next link makes a new account
+  // (D125 2.5).
+  const abandoned = goneReason(checks.lostReason) !== null
   const keepRef = sameProvider && !abandoned
   await stx.tx
     .update(paymentAccounts)
@@ -416,6 +434,7 @@ export async function connectAccount(
         connectAttempt: randomUUID(),
         guestHost: checks.guestHost,
         domainHost: keepRef ? checks.domainHost : null,
+        platformRef: keepRef ? checks.platformRef : null,
         // The account left behind keeps its own mark (D213 §3): a payment may still be open there.
         earlierAccounts:
           keepRef || row.accountRef === null
@@ -443,6 +462,7 @@ export async function connectAccount(
       },
       checkedAt: null,
       connectedAt: null,
+      ...(keepRef ? {} : await endRefusedPause(stx, pauseAlerts, row)),
       ...stx.provenance,
       updatedAt: sql`now()`,
     })
@@ -483,10 +503,10 @@ export const DisconnectSchema = z.strictObject({ type: z.literal('payment_accoun
  * payment of the venue is not final (D125 2.4: wait until no guest is mid-payment), or is
  * `unconfirmed`: settled, but its card is still held until a manager's answer ends it. The account
  * stays the venue's own at the provider; Restro keeps its reference so a later refund or dispute
- * notice still finds the venue.
+ * notice still finds the venue. A pause because the provider refuses this account ends with it.
  */
 export async function disconnectAccount(stx: ServiceTx): Promise<ServiceResult> {
-  await openLostAlert(stx)
+  const pauseAlerts = await lockPauseAlerts(stx, [PAYMENT_ACCOUNT_LOST_KIND])
   const row = await lockAccount(stx, 'update')
   if (row === null || row.state === 'disconnected') {
     return accepted(null, { details: { state: 'disconnected', changed: false } })
@@ -510,7 +530,12 @@ export async function disconnectAccount(stx: ServiceTx): Promise<ServiceResult> 
   if (open !== undefined) return refused(null, 'payment_in_flight')
   await stx.tx
     .update(paymentAccounts)
-    .set({ state: 'disconnected', ...stx.provenance, updatedAt: sql`now()` })
+    .set({
+      state: 'disconnected',
+      ...(await endRefusedPause(stx, pauseAlerts, row)),
+      ...stx.provenance,
+      updatedAt: sql`now()`,
+    })
     .where(eq(paymentAccounts.venueId, stx.venueId))
   await closeLostAlert(stx)
   await stx.log({
@@ -657,10 +682,11 @@ export async function accountObserved(
     ...checks,
     ...read,
     guestHost: command.guestHost ?? checks.guestHost,
-    // "Access removed" is kept through every later reading and any state: only a new account ends it.
+    // Removed or closed is kept through every later reading and any state: only a new account
+    // ends it.
     lostReason:
-      checks.lostReason === 'access_removed'
-        ? 'access_removed'
+      goneReason(checks.lostReason) !== null
+        ? checks.lostReason
         : state === 'lost_access'
           ? lostReason
           : null,
@@ -693,7 +719,9 @@ export async function accountObserved(
       fromState: row.state,
       toState: state,
     })
-    if (state === 'lost_access') await raiseLostAlert(stx, 'account_restricted')
+    if (state === 'lost_access') {
+      await raiseLostAlert(stx, 'account_restricted', row.providerKind)
+    }
     // Paying is back, whether the account recovered by itself or the owner reconnected.
     if (state === 'connected') await closeLostAlert(stx)
   }
@@ -704,12 +732,19 @@ export async function accountObserved(
 export const LostSchema = z.strictObject({
   type: z.literal('payment_account.lost'),
   accountRef: AccountRefSchema,
+  /** The venue removed Restro (the provider's message), or closed the account (its own reading). */
+  reason: z.enum(GONE_REASONS).optional(),
+  /** For a closed account: what the three reads answered, for the Log. */
+  facts: AccessFactsSchema.optional(),
 })
 
 /**
  * `payment_account.lost`: the venue took Restro's access away at the provider (D125 2.4). Paying
  * pauses at once and owners and managers are alerted, offering "Reconnect". It is not undone by a
- * later reading: only a new connection brings it back. A removal at an account the venue used
+ * later reading: only a new connection brings it back. An account the provider reads as closed is
+ * over the same way, with its own reason (D214): whichever of the two is recorded first stands, and
+ * the other changes nothing. A pause because the provider refuses this account ends with it: the
+ * account's own alert says why paying stopped. A removal at an account the venue used
  * before the one it has now is marked on that account alone (D213 §3): paying at the account now
  * goes on, and nobody is alerted.
  */
@@ -717,13 +752,14 @@ export async function accountLost(
   stx: ServiceTx,
   command: z.infer<typeof LostSchema>,
 ): Promise<ServiceResult> {
-  await openLostAlert(stx)
+  const { reason = 'access_removed' } = command
+  const pauseAlerts = await lockPauseAlerts(stx, [PAYMENT_ACCOUNT_LOST_KIND])
   const row = await lockAccount(stx, 'update')
   if (row === null) return refused(null, 'account_unknown')
   if (row.accountRef !== command.accountRef) return earlierAccountLost(stx, row, command.accountRef)
   const checks = readAccountChecks(row.checks)
   // Already marked: nothing more to record, pause or tell.
-  if (checks.lostReason === 'access_removed') {
+  if (goneReason(checks.lostReason) !== null) {
     return accepted(null, { details: { state: row.state, changed: false } })
   }
   // The venue disconnected first: nothing to pause or alert, but the account is abandoned all the
@@ -732,7 +768,7 @@ export async function accountLost(
     await stx.tx
       .update(paymentAccounts)
       .set({
-        checks: { ...checks, cardPayments: false, lostReason: 'access_removed' },
+        checks: { ...checks, cardPayments: false, lostReason: reason },
         checkedAt: sql`now()`,
         ...stx.provenance,
         updatedAt: sql`now()`,
@@ -744,8 +780,9 @@ export async function accountLost(
     .update(paymentAccounts)
     .set({
       state: 'lost_access',
-      checks: { ...checks, cardPayments: false, lostReason: 'access_removed' },
+      checks: { ...checks, cardPayments: false, lostReason: reason },
       checkedAt: sql`now()`,
+      ...(await endRefusedPause(stx, pauseAlerts, row)),
       ...stx.provenance,
       updatedAt: sql`now()`,
     })
@@ -755,15 +792,18 @@ export async function accountLost(
     reason: 'payments_lost',
     fromState: row.state,
     toState: 'lost_access',
+    ...(command.facts === undefined
+      ? {}
+      : { details: { cause: reason, providerKind: row.providerKind, ...command.facts } }),
   })
   // Nobody is told "card payments are paused" unless paying was on: an account still being
   // connected, or connected but never allowed to take cards, had nothing to pause. It is still
   // abandoned (the mark above), and an alert already open (the account was restricted before the
   // owner started to reconnect) now says the real reason.
   if ((row.state === 'connected' && checks.cardPayments) || row.state === 'lost_access') {
-    await raiseLostAlert(stx, 'access_removed')
+    await raiseLostAlert(stx, reason, row.providerKind)
   } else {
-    await updateLostAlertReason(stx, 'access_removed')
+    await updateLostAlertReason(stx, reason, row.providerKind)
   }
   return accepted(null, { details: { state: 'lost_access', changed: true } })
 }
@@ -796,6 +836,35 @@ async function earlierAccountLost(
       .where(eq(paymentAccounts.venueId, stx.venueId))
   }
   return accepted(null, { details: { state: row.state, changed, earlier: true } })
+}
+
+/** `payment_account.platform`'s payload: which of Restro's accounts the venue's belongs to. */
+export const PlatformSchema = z.strictObject({
+  type: z.literal('payment_account.platform'),
+  accountRef: AccountRefSchema,
+  platformRef: AccountRefSchema,
+})
+
+/** `payment_account.platform`: remembers Restro's own account once, never over a stored one. */
+export async function platformRecorded(
+  stx: ServiceTx,
+  command: z.infer<typeof PlatformSchema>,
+): Promise<ServiceResult> {
+  const row = await lockAccount(stx, 'update')
+  if (row === null || row.accountRef !== command.accountRef) {
+    return refused(null, 'account_unknown')
+  }
+  const checks = readAccountChecks(row.checks)
+  if (checks.platformRef !== null) return accepted(null, { details: { changed: false } })
+  await stx.tx
+    .update(paymentAccounts)
+    .set({
+      checks: { ...checks, platformRef: command.platformRef },
+      ...stx.provenance,
+      updatedAt: sql`now()`,
+    })
+    .where(eq(paymentAccounts.venueId, stx.venueId))
+  return accepted(null, { details: { changed: true } })
 }
 
 /** `payment_account.domain`'s payload: the guest page's host was registered for wallets. */

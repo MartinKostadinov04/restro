@@ -17,6 +17,7 @@
 //   https://docs.stripe.com/api/idempotent_requests.md (a key reused with other parameters)
 
 import {
+  type AccessRefusalReason,
   type PaymentRefusal,
   type PaymentRefusalCode,
   type PaymentRefusalTrace,
@@ -222,6 +223,50 @@ export function failedWrite<R>(
   return classified.kind === 'refused'
     ? { kind: 'refused', refusal: classified.refusal }
     : { kind: 'unknown', reason: classified.reason }
+}
+
+/**
+ * Error codes that say the account is there and may not take card payments (#1290). Both are quoted
+ * from https://docs.stripe.com/error-codes.md, read 12-25:
+ * - `capability_not_active`: "Your account is missing the active capabilities required to access
+ *   this endpoint."
+ * - `testmode_charges_only`: "You can only make test charges."
+ */
+const ACCOUNT_RESTRICTED = new Set(['capability_not_active', 'testmode_charges_only'])
+
+/**
+ * What a restricted key without the permission is answered: the sandbox, 12-24 (`GET /v1/balance`,
+ * 403). It is not on the error-codes page, so a permission refused with another code reads as `access`.
+ */
+const PERMISSION_MISSING = 'more_permissions_required'
+
+/**
+ * Why Stripe refused a read of an account, in the seam's words (`ACCESS_REFUSAL_REASONS`, #1290);
+ * null when the failure says nothing about access. It is for the two access reads only: what a
+ * payment step's refusal means is `classify`'s.
+ */
+export function accessRefusalReason(error: unknown): AccessRefusalReason | null {
+  const e = asError(error)
+  if (isUnknown(e)) return null
+  if (e.code === PERMISSION_MISSING) return 'permission'
+  if (e.code !== undefined && ACCOUNT_RESTRICTED.has(e.code)) return 'restricted'
+  if (e.statusCode === 401 || e.statusCode === 403 || e.code === 'account_invalid') return 'access'
+  return null
+}
+
+/**
+ * The refusal a failed read carries (`PaymentReading`), without Stripe's words: the message of an
+ * access refusal names the key's ending. Null when Stripe gave no definite "no".
+ */
+export function readRefusal(error: unknown): (PaymentRefusal & { detail: null }) | null {
+  const e = asError(error)
+  if (isUnknown(e)) return null
+  const trace = traceOf(error)
+  if (e.statusCode === 401 || e.statusCode === 403 || e.code === 'account_invalid') {
+    return { code: 'access_lost', scope: 'account', detail: null, trace }
+  }
+  if (isMissing(error)) return { code: 'not_found', scope: 'payment', detail: null, trace }
+  return null
 }
 
 /** The refusal of a read `step` makes first, when Stripe refused it for access; null for any other failure. */

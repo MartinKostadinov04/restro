@@ -81,6 +81,7 @@ import {
 import { releaseExpiredSongs, unsweptSongNights } from '../src/jobs/song-nights'
 import type { JobQueue } from '../src/jobs/types'
 import { createLogger } from '../src/logger'
+import { accessWatch } from './access-watch'
 import { captureStops } from './capture-stopped'
 import {
   allowSlowSetup,
@@ -132,7 +133,12 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
     queue,
     jobId: `payment-${randomUUID()}`,
   })
+  const watch = accessWatch(
+    (sql, values) => query(sql, values),
+    () => venueId,
+  )
   const deps = (): PaymentJobDeps => ({
+    ...watch.deps(),
     sim: { env: 'test', allowHosts: [] },
     providers: new Map([[SIM_PAY_KIND, provider]]),
     prepaymentsAllowed: true,
@@ -300,9 +306,10 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
     )
   }
 
-  afterEach(() => {
+  afterEach(async () => {
     engine.clearFaults()
     sent.length = 0
+    await watch.fresh()
   })
 
   /** Connects the venue `venueId` names to the provider, and opens its evening for requests. */
@@ -2276,6 +2283,28 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
   })
 
   // --- The venue's account changed under a hold (#1287) ------------------------------------------
+
+  it("a paid ask is refused while the provider refuses Restro's access to the account (#1290)", async () => {
+    const { paymentId } = await asked('Access refused under a song')
+    try {
+      engine.refuseAccess(providerRef(accountRef))
+      await preparePayment(env(), target(paymentId), deps()).catch(() => undefined)
+      await watch.settled()
+      expect(
+        await query(
+          `select state, paying_paused_at is not null as paused,
+                  breaker->'open'->>'cause' as cause
+             from restro.payment_accounts where venue_id = $1`,
+          [venueId],
+        ),
+      ).toEqual([{ state: 'connected', paused: true, cause: 'access_refused' }])
+      await expect(asked('Asked while paused')).rejects.toThrow('paying_unavailable')
+    } finally {
+      engine.allowAccess(providerRef(accountRef))
+      await watch.fresh()
+    }
+    await expect(asked('Asked after')).resolves.toMatchObject({ paymentId: expect.any(String) })
+  })
 
   describe('the venue removed Restro at the provider (D213, #1290)', () => {
     const access = removedAccess({

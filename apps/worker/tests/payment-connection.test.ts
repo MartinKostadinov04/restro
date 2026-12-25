@@ -545,6 +545,18 @@ describe.skipIf(!hasDatabase)('connecting a venue’s payment account (simulated
     expect((await alertRows())[0]?.done_at).not.toBeNull()
   })
 
+  it('a reading that says the account is closed takes the removal’s path (#1290)', async () => {
+    await connectedTakingCards()
+    // The provider's message about the access has not come: the reading alone says it.
+    engine.closeAccount(lastAccount())
+    await notice(engine.announceAccountUpdated(lastAccount()))
+    expect((await account())?.state).toBe('lost_access')
+    expect(readAccountChecks((await account())?.checks).lostReason).toBe('account_closed')
+    expect(await alertRows()).toMatchObject([
+      { details: { reason: 'account_closed', providerKind: SIM_PAY_KIND }, done_at: null },
+    ])
+  })
+
   it('pauses paying at once when the venue takes access away, and one alert says so', async () => {
     await connectedTakingCards()
     const lostAccount = accountRefNow

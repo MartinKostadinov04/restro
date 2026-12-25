@@ -1246,6 +1246,10 @@ describe('the paying banner (#115)', () => {
     expect(waiter.paying).toEqual({ state: 'lost', canReconnect: false })
     expect(view(tonight({ paying: 'paused' })).paying?.state).toBe('paused')
     expect(view(tonight({ paying: 'restricted' })).paying?.state).toBe('restricted')
+    // #1290: the provider refuses Restro, the venue closed its account, or Restro's own key fails.
+    expect(view(tonight({ paying: 'refused' })).paying?.state).toBe('refused')
+    expect(view(tonight({ paying: 'closed' })).paying?.state).toBe('closed')
+    expect(view(tonight({ paying: 'restro_key' })).paying?.state).toBe('restro_key')
   })
 
   it('names the open setup check, to the person who finishes the setup only (RR-O1)', () => {

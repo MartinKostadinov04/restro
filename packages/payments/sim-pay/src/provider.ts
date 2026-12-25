@@ -47,6 +47,8 @@ export function createSimPayProvider(options: SimPayProviderOptions): PaymentPro
       engine.startConnection(StartConnectionRequestSchema.parse(request)),
     readConnection: async (accountRef) =>
       engine.readConnection(ProviderRefSchema.parse(accountRef)),
+    readPlatform: async () => engine.readPlatform(),
+    readAccess: async (accountRef) => engine.readAccess(ProviderRefSchema.parse(accountRef)),
     prepareDomain: async (request) =>
       engine.prepareDomain(PrepareDomainRequestSchema.parse(request)),
     createHold: async (request) => engine.createHold(CreateHoldRequestSchema.parse(request)),

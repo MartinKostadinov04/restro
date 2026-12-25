@@ -613,6 +613,73 @@ describe.skipIf(!hasDatabase)('connecting a payment account (as the restro_app r
       expect(await openAlerts()).toHaveLength(0)
     })
 
+    it('a closed account is over like a removed one, and whichever is recorded first stands (#1290)', async () => {
+      const lost = (reason?: 'access_removed' | 'account_closed') =>
+        worker({
+          type: 'payment_account.lost',
+          accountRef: ACCOUNT,
+          ...(reason ? { reason } : {}),
+        })
+      for (const [first, then] of [
+        ['account_closed', undefined],
+        [undefined, 'account_closed'],
+      ] as const) {
+        await reset()
+        await clearAlerts()
+        await connected(true)
+        expect(await lost(first)).toMatchObject({
+          details: { state: 'lost_access', changed: true },
+        })
+        expect(await lost(then)).toMatchObject({ details: { changed: false } })
+        const stands = first ?? 'access_removed'
+        expect(readAccountChecks((await account())?.checks).lostReason).toBe(stands)
+        expect(await openAlerts()).toMatchObject([
+          { details: { reason: stands, providerKind: 'sim-pay' }, done_at: null },
+        ])
+      }
+    })
+
+    it('a closed account stays closed through a later good reading, and is never used again (#1290)', async () => {
+      await reset()
+      await clearAlerts()
+      await connected(true)
+      await worker({ type: 'payment_account.lost', accountRef: ACCOUNT, reason: 'account_closed' })
+      const goodReading = () =>
+        worker({
+          type: 'payment_account.observed',
+          accountRef: ACCOUNT,
+          canTakePayments: true,
+          missing: [],
+          afterReturn: false,
+          guestHost: null,
+          displayName: null,
+        })
+      await goodReading()
+      const after = await account()
+      expect(after?.state).toBe('lost_access')
+      expect(readAccountChecks(after?.checks).lostReason).toBe('account_closed')
+      // The mark outlives a disconnect too, whatever is read after it.
+      expect(await run({ type: 'payment_account.disconnect' })).toMatchObject({
+        status: 'accepted',
+      })
+      await goodReading()
+      expect(readAccountChecks((await account())?.checks).lostReason).toBe('account_closed')
+      await run({ type: 'payment_account.connect', providerKind: 'sim-pay' })
+      expect((await account())?.account_ref).toBeNull()
+    })
+
+    it("remembers which of Restro's accounts the venue's belongs to, once (#1290)", async () => {
+      await reset()
+      await clearAlerts()
+      await connected(true)
+      const remember = (accountRef: string, platformRef: string) =>
+        worker({ type: 'payment_account.platform', accountRef, platformRef })
+      expect(await remember('another-account', 'restro-1')).toMatchObject({ status: 'refused' })
+      expect(await remember(ACCOUNT, 'restro-1')).toMatchObject({ details: { changed: true } })
+      expect(await remember(ACCOUNT, 'restro-2')).toMatchObject({ details: { changed: false } })
+      expect(readAccountChecks((await account())?.checks).platformRef).toBe('restro-1')
+    })
+
     it('makes an open alert say the real reason when access is lost during a reconnect', async () => {
       await clearAlerts()
       await connected(true)

@@ -43,6 +43,7 @@ import { RELEASE_READ_BACK_SECONDS, recoverPayments } from '../src/jobs/payment-
 import { checkPayment, type PaymentJobDeps, preparePayment } from '../src/jobs/payments'
 import type { JobQueue } from '../src/jobs/types'
 import { createLogger } from '../src/logger'
+import { accessWatch } from './access-watch'
 import { captureStops } from './capture-stopped'
 import {
   allowSlowSetup,
@@ -114,7 +115,12 @@ describe.skipIf(!hasDatabase)("a booking's prepayment at the provider (#582)", (
     queue,
     jobId: `payment-${randomUUID()}`,
   })
+  const watch = accessWatch(
+    (sql, values) => query(sql, values),
+    () => venueId,
+  )
   const deps = (): PaymentJobDeps => ({
+    ...watch.deps(),
     sim: { env: 'test', allowHosts: [] },
     providers: new Map([[SIM_PAY_KIND, provider]]),
     prepaymentsAllowed: true,
@@ -232,7 +238,10 @@ describe.skipIf(!hasDatabase)("a booking's prepayment at the provider (#582)", (
     return { reservationId, paymentId, ref }
   }
 
-  afterEach(() => engine.clearFaults())
+  afterEach(async () => {
+    engine.clearFaults()
+    await watch.fresh()
+  })
 
   beforeAll(async () => {
     db = await createTestDatabase()

@@ -9,6 +9,7 @@ import type { PaymentProvider, PaymentWriteOutcome } from '../provider'
 import { type ProviderRef, providerRef } from '../provider-ref'
 import { ProviderFormValuesSchema, type ProviderPayment } from '../schemas'
 import {
+  accessReadsCheck,
   failedReadsCheck,
   groupHoldsCheck,
   idempotentCaptureCheck,
@@ -38,6 +39,7 @@ type Bug =
   | 'refundsNewestFirst'
   | 'readsOtherAccount'
   | 'groupFoundByPaymentAlone'
+  | 'openAccountClosed'
 
 function toyHarness(bug?: Bug): PaymentHarness {
   const payments = new Map<string, ProviderPayment>()
@@ -89,7 +91,28 @@ function toyHarness(bug?: Bug): PaymentHarness {
     readConnection: async () =>
       failReads && bug !== 'partialReadComplete'
         ? { complete: false, reason: 'failed' }
-        : { complete: true, value: { canTakePayments: true, displayName: null, missing: [] } },
+        : {
+            complete: true,
+            value: {
+              canTakePayments: true,
+              displayName: null,
+              missing: [],
+              ...(bug === 'openAccountClosed' ? { closed: true } : {}),
+            },
+          },
+    readPlatform: async () => ({
+      answer: 'good',
+      platformRef: providerRef('toy_platform'),
+      call: 'read the platform',
+      status: 200,
+      requestId: null,
+    }),
+    readAccess: async () => ({
+      answer: 'good',
+      call: 'read as the account',
+      status: 200,
+      requestId: null,
+    }),
     prepareDomain: async () => ({
       kind: 'refused',
       refusal: { code: 'not_supported', scope: 'account', detail: null },
@@ -268,6 +291,7 @@ const CASES: readonly [Bug | undefined, PaymentCheck][] = [
   [undefined, refundListCheck],
   [undefined, otherAccountCheck],
   [undefined, groupHoldsCheck],
+  [undefined, accessReadsCheck],
   ['refundMethod', operationsCheck],
   ['doubleCapture', oneCaptureCheck],
   ['captureAboveHold', partialCaptureCheck],
@@ -279,6 +303,7 @@ const CASES: readonly [Bug | undefined, PaymentCheck][] = [
   ['refundsNewestFirst', refundListCheck],
   ['readsOtherAccount', otherAccountCheck],
   ['groupFoundByPaymentAlone', groupHoldsCheck],
+  ['openAccountClosed', accessReadsCheck],
 ]
 
 describe('the payment conformance suite on a toy provider', () => {

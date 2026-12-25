@@ -54,6 +54,9 @@ export const LOG_KINDS = {
   'lease.taken_over': 'night',
   'service_day.closed': 'night',
   'guard.tripped': 'record',
+  // The provider refused Restro's access and paying paused (#1290): the cause as the reason, and
+  // what the proof's reads answered.
+  'paying.stopped': 'record',
   'settings.changed': 'record',
   'role.changed': 'record',
   'assignment.changed': 'record',

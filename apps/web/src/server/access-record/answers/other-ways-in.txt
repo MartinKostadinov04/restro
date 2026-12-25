@@ -51,6 +51,7 @@ pay.returned | from guest | no permission
 pay.start | from guest | no permission
 pay_first.set | from staff | settings.connect_payments, or another by its content; a fresh sign-in
 paying.breaker | from worker | no permission
+paying.permission_missing | from worker | no permission
 payment.access_waiting | from worker | no permission
 payment.account_gone | from worker | no permission
 payment.answer | from staff | money.follow_up
@@ -90,6 +91,7 @@ payment_account.disconnect | from staff | settings.connect_payments; a fresh sig
 payment_account.domain | from worker | no permission
 payment_account.lost | from worker | no permission
 payment_account.observed | from worker | no permission
+payment_account.platform | from worker | no permission
 payment_account.refund_route_on | from staff | settings.connect_payments
 payment_account.return | from staff | settings.connect_payments
 payment_account.started | from worker | no permission

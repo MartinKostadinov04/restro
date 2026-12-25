@@ -91,7 +91,7 @@ import {
   payFirstState,
   payingOffer,
 } from './pay-first'
-import { payingPausedAt } from './paying-pause'
+import { type PayingProblem, payingProblemAt } from './paying-problem'
 import { loadPayingConnection } from './payment-connection'
 import {
   type DisputeToDo,
@@ -1292,10 +1292,9 @@ export interface Tonight {
   }[]
   /**
    * Why card payments in the app are stopped at the venue, or null while they flow (or were never
-   * offered): the provider's breaker (`paused`), access to the account lost (`lost`) or the account
-   * unable to take card payments (`restricted`). Every role that sees Tonight reads it (#115).
+   * offered). Every role that sees Tonight reads it (#115).
    */
-  readonly paying: 'paused' | 'lost' | 'restricted' | null
+  readonly paying: PayingProblem | null
   /**
    * The first thing the Paying setup still misses, while the account is connected but card payments
    * are not on yet (RR-O1); null once they are on, and while there is no connected account.
@@ -1788,14 +1787,7 @@ export async function readTonight(
 
     // Why paying is stopped, for every role (the guest's phone already says "Ask your waiter").
     const connection = await loadPayingConnection(tx, venue.id)
-    const paying: Tonight['paying'] =
-      connection.state === 'lost_access'
-        ? connection.checks.lostReason === 'account_restricted'
-          ? 'restricted'
-          : 'lost'
-        : connection.state === 'connected' && (await payingPausedAt(tx, venue.id))
-          ? 'paused'
-          : null
+    const paying = await payingProblemAt(tx, venue.id, connection)
 
     const tonight: Tonight = {
       serviceDate: day,

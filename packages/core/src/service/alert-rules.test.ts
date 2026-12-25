@@ -14,11 +14,16 @@ import {
   ORDER_RATE_KIND,
   ORDER_UNCONFIRMED_KIND,
   PAUSED_KIND,
+  PAYING_PAUSED_KIND,
   PAYING_UNSTABLE_KIND,
+  PAYMENT_ACCESS_REFUSED_KIND,
+  PAYMENT_ACCESS_REFUSED_TEAM_KIND,
   PAYMENT_ACCESS_WAITING_KIND,
   PAYMENT_ALERT_KINDS,
   PAYMENT_CAPTURE_FAILED_KIND,
+  PAYMENT_KEY_REFUSED_KIND,
   PAYMENT_OUTCOME_UNKNOWN_KIND,
+  PAYMENT_PERMISSION_MISSING_KIND,
   PAYMENT_RECOVERY_FAILING_KIND,
   PAYMENT_REFUND_ROUTE_OFF_KIND,
   PAYMENT_REFUNDED_KIND,
@@ -66,6 +71,18 @@ describe('the money alerts (D122 §7)', () => {
       expect(rule.push?.reminder).toMatchObject({ afterMs: 5 * 60_000, max: Infinity })
       expect(rule.team?.reminder).toBeNull()
     }
+  })
+})
+
+describe('a refused access (#1290)', () => {
+  it('tells the venue and the team by two alerts, each once, and both close by themselves', () => {
+    const venue = ruleOf(PAYMENT_ACCESS_REFUSED_KIND, 'venue')
+    expect(venue.push).not.toBeNull()
+    expect(venue.team).toBeNull()
+    const team = ruleOf(PAYMENT_ACCESS_REFUSED_TEAM_KIND, 'restro')
+    expect([team.push, team.venueTelegram]).toEqual([null, null])
+    expect(team.team).toMatchObject({ firstDelayMs: 0, reminder: null })
+    expect([venue.closesItself, team.closesItself]).toEqual([true, true])
   })
 })
 
@@ -153,6 +170,10 @@ describe('ruleOf (D120: who is told, how often)', () => {
         PAYMENT_OUTCOME_UNKNOWN_KIND,
         // #1290: access may be refused by day, and so a release or a refund may wait by day.
         PAYMENT_ACCESS_WAITING_KIND,
+        // #1290: Restro's team hears of a refused access, key or permission at any hour.
+        PAYMENT_ACCESS_REFUSED_TEAM_KIND,
+        PAYMENT_KEY_REFUSED_KIND,
+        PAYMENT_PERMISSION_MISSING_KIND,
         // #1328: a prepayment is paid, and gets stuck, by day too.
         PAYMENT_STUCK_KIND,
         // #1332: the check before opening, a daytime prepayment and a daytime song request raise these.
@@ -276,6 +297,22 @@ describe('a refund outside Restro (#503)', () => {
       quietReceivers(PAYMENT_REFUND_ROUTE_OFF_KIND, { outsideRestro: true }, { ordering: true }),
     ).toEqual([])
     expect(quietReceivers(PAUSED_KIND, {}, { ordering: true })).toEqual([])
+  })
+
+  it('sends nothing more about an alert that closed without a word (#1290)', () => {
+    for (const kind of [
+      PAYING_PAUSED_KIND,
+      PAYMENT_ACCESS_REFUSED_KIND,
+      PAYMENT_ACCESS_REFUSED_TEAM_KIND,
+      PAYMENT_KEY_REFUSED_KIND,
+    ]) {
+      expect(quietReceivers(kind, { closedQuietly: true }, { ordering: true })).toEqual([
+        'push',
+        'venueTelegram',
+        'team',
+      ])
+      expect(quietReceivers(kind, {}, { ordering: true })).toEqual([])
+    }
   })
 })
 
