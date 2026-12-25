@@ -1251,6 +1251,47 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
     expect(await request(requestId)).toMatchObject({ status: 'released' })
   })
 
+  it('tells Restro’s team once when a release has waited 30 minutes for access (#1290)', async () => {
+    const { paymentId } = await atTheForm('Access refused')
+    await formTimeOver(paymentId)
+    await checkPayment(env(), target(paymentId), deps())
+    const waited = async (minutes: number) => {
+      await query(
+        `update restro.payment_steps set at = at - make_interval(mins => $2) where payment_id = $1`,
+        [paymentId, minutes],
+      )
+      engine.fault('release', { kind: 'refuse', code: 'access_lost' })
+      expect(await preparePayment(env(), target(paymentId), deps())).toEqual({
+        kind: 'at',
+        state: 'cancelling',
+      })
+      return query<{ kind: string; details: Record<string, unknown> }>(
+        `select kind, details from restro.alerts where subject_id = $1 and audience = 'restro'`,
+        [paymentId],
+      )
+    }
+    expect(await waited(0)).toEqual([])
+    expect(await waited(29)).toEqual([])
+    const told = [
+      {
+        kind: 'payment_access_waiting',
+        details: expect.objectContaining({
+          paymentId,
+          providerKind: SIM_PAY_KIND,
+          step: 'release',
+        }),
+      },
+    ]
+    expect(await waited(2)).toEqual(told)
+    expect(await waited(2)).toEqual(told)
+
+    engine.clearFaults()
+    expect(await preparePayment(env(), target(paymentId), deps())).toEqual({
+      kind: 'at',
+      state: 'released',
+    })
+  })
+
   // The provider keeps a server error under its key and answers it again, so a cancel that a
   // reading shows did not land is asked again under a new one.
   it.each(['declined', 'untouched'])(

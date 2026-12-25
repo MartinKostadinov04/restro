@@ -561,6 +561,40 @@ describe.skipIf(!hasDatabase)('the payment jobs', () => {
     ])
   })
 
+  it('asks a release refused for access again on each read back, and tells the owners once (#1290)', async () => {
+    const open = await cancelled()
+    engine.guest.pay(open.ref)
+    const reason = (await stored(open.id))?.reason ?? null
+    const alerts = async () =>
+      query<{ kind: string; open: boolean }>(
+        `select kind, done_at is null as open from restro.alerts where subject_id = $1`,
+        [open.id],
+      )
+    for (let run = 0; run < 2; run += 1) {
+      engine.fault('release', { kind: 'refuse', code: 'access_lost' })
+      expect(await preparePayment(env(), target(open.id), deps())).toEqual({
+        kind: 'at',
+        state: 'cancelling',
+      })
+      expect(await alerts()).toEqual([{ kind: 'payment_release_refused', open: true }])
+    }
+    // Access is back: the hold goes by the release itself, not days later by running out.
+    expect(await preparePayment(env(), target(open.id), deps())).toEqual({
+      kind: 'at',
+      state: 'released',
+    })
+    expect(await stored(open.id)).toMatchObject({ state: 'released', reason })
+    expect(engine.paymentsOf(providerRef(accountRef), open.id as never)).toEqual([
+      expect.objectContaining({ status: 'released' }),
+    ])
+    expect(await alerts()).toEqual([{ kind: 'payment_release_refused', open: false }])
+    expect(
+      (await steps(open.id))
+        .filter(([step, outcome]) => step === 'release' && outcome === 'attempting')
+        .map(([, , , key]) => key),
+    ).toEqual([`${open.id}:release`, `${open.id}:release:2`, `${open.id}:release:3`])
+  })
+
   // A declined payment is still open for another card at the provider, as one no card was tried on
   // is: only the provider's own `released` proves the cancel landed (#1215).
   describe('a cancel that fails while the card form is still open (#1215)', () => {

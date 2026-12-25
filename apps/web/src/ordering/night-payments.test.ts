@@ -163,6 +163,25 @@ describe('refunds and disputes in the CSV (#222)', () => {
       detail: 'R-000125',
     })
   })
+  it('says a refund waits while the provider refuses Restro’s access (#1290)', () => {
+    const [refund] = money.refunds
+    if (refund === undefined) throw new Error('no refund')
+    const waits: MoneySectionsView = {
+      ...money,
+      refunds: [
+        {
+          ...refund,
+          failed: false,
+          storno: null,
+          sending: true,
+          waitsForAccess: true,
+        } as typeof refund,
+      ],
+    }
+    expect(moneyCsvRows(waits, { say, provider: 'Stripe' })[0]).toMatchObject({
+      state: say('py_refund_waiting', { provider: 'Stripe' }),
+    })
+  })
   it('says a failed refund was seen, and who, in the state and the who column (#234)', () => {
     const seen: MoneySectionsView = {
       ...money,

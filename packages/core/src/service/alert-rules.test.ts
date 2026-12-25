@@ -179,6 +179,14 @@ describe('a payment that stays where it should not (#112, #1328)', () => {
   })
 })
 
+describe('a payment that waits for access (#1290)', () => {
+  it('tells Restro’s team alone, once, at any hour', () => {
+    const rule = ruleOf('payment_access_waiting', 'restro')
+    expect(rule).toEqual(ruleOf(PAYMENT_OUTCOME_UNKNOWN_KIND, 'restro'))
+    expect(TEAM_ALERT_KINDS).toContain('payment_access_waiting')
+  })
+})
+
 describe('unstable connections and unstable paying (D120, #1332)', () => {
   it('tell Restro’s team alone at any hour, grouped as the team’s other alerts are', () => {
     for (const kind of [CONNECTION_UNSTABLE_KIND, PAYING_UNSTABLE_KIND]) {

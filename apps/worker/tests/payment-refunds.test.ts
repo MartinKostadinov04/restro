@@ -4,7 +4,8 @@
 // provider's list shows it (D72); a timeout is asked again with the same key and never twice made;
 // a refusal marks the row failed; a refund outside Restro's own bounds is never sent; a venue whose
 // route was switched off still gets the refund staff already confirmed; a provider with no line
-// refund fails it with a word. Skipped without a database.
+// refund fails it with a word. While the provider refuses Restro's access a refund waits instead, and
+// Restro's team is told after 30 minutes (#1290). Skipped without a database.
 import { randomUUID } from 'node:crypto'
 
 import {
@@ -134,7 +135,12 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
     await db?.drop()
   })
 
-  beforeEach(() => {
+  beforeEach(async () => {
+    // A refund another test left waiting is no work of this one.
+    await query(
+      `update restro.payment_refunds set failed_at = now()
+        where failed_at is null and confirmed_at is null and origin <> 'provider'`,
+    )
     requests.length = 0
     listed.clear()
     answers = []
@@ -377,5 +383,258 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
     ).toMatchObject({ refundId: target.refundId, code: 'not_supported' })
     expect(requests).toHaveLength(0)
     expect((await rowOf(target.refundId))?.failed_at).not.toBeNull()
+  })
+
+  // #1290: a refusal of Restro's access says nothing about the refund, so it is no try of it.
+  describe('while the provider refuses Restro’s access', () => {
+    const REQUEST = 'req_Refund1290'
+    const noAccess = (
+      code: 'access_lost' | 'account_restricted' = 'access_lost',
+      requestId: string | null = REQUEST,
+    ): PaymentWriteOutcome<ProviderRefund> => ({
+      kind: 'refused',
+      refusal: {
+        code,
+        scope: 'account',
+        detail: null,
+        trace: { type: 'StripePermissionError', status: 403, code: null, requestId },
+      },
+    })
+    const tooMuch: PaymentWriteOutcome<ProviderRefund> = {
+      kind: 'refused',
+      refusal: { code: 'amount_above_remaining', scope: 'payment', detail: null },
+    }
+    const unanswered: PaymentWriteOutcome<ProviderRefund> = { kind: 'unknown', reason: 'timed out' }
+
+    /** Every refund row of a payment, oldest first. */
+    const rowsOf = (paymentId: string) =>
+      query<{ id: string; amount: number; failed: boolean; sent: boolean }>(
+        `select id, amount_minor::int as amount, failed_at is not null as failed,
+                provider_refund_ref is not null as sent
+           from restro.payment_refunds where payment_id = $1 and origin <> 'provider'
+          order by seen_at, id`,
+        [paymentId],
+      )
+    const alertsOf = (paymentId: string) =>
+      query<{ kind: string; audience: string; details: Record<string, unknown> }>(
+        'select kind, audience, details from restro.alerts where subject_id = $1 order by id',
+        [paymentId],
+      )
+    /** The payment's recorded steps are `minutes` older. */
+    const older = (paymentId: string, minutes: number) =>
+      query(
+        `update restro.payment_steps set at = at - make_interval(mins => $2) where payment_id = $1`,
+        [paymentId, minutes],
+      )
+    const lost = async (reason: string | null) => {
+      await query(
+        `update restro.payment_accounts set checks = jsonb_build_object('lostReason', $2::text)
+          where venue_id = $1`,
+        [venueId, reason],
+      )
+    }
+
+    /** A group payment's captured card of 22.00, and its whole refund (`share_ended`). */
+    async function askedOfCard(amountMinor = 2_200) {
+      const paymentId = newId('py')
+      const holdId = newId('ph')
+      const refundId = newId('rf')
+      const ref = `pay_${randomUUID().replaceAll('-', '')}`
+      await query(
+        `insert into restro.payments
+           (id, tenant_id, venue_id, table_id, sitting_id, service_date, kind, state, handle_hash,
+            amount_minor, shared_minor, captured_minor, currency, provider_kind, settled_at,
+            source, actor, job_id)
+         values ($1, $2, $3, $4, $5, $6, 'on_bill', 'captured', encode(sha256(convert_to($1, 'UTF8')), 'hex'),
+                 2200, 2200, 2200, 'EUR', $7, now(), 'restro', 'system', 'test-seed')`,
+        [paymentId, tenantId, venueId, tableId, sittingId, serviceDay, KIND],
+      )
+      await query(
+        `insert into restro.payment_holds
+           (id, tenant_id, venue_id, payment_id, state, handle_hash, amount_minor, captured_minor,
+            currency, provider_kind, provider_payment_ref, settled_at, source, actor, job_id)
+         values ($1, $2, $3, $4, 'captured', encode(sha256(convert_to($1, 'UTF8')), 'hex'),
+                 2200, 2200, 'EUR', $5, $6, now(), 'restro', 'system', 'test-seed')`,
+        [holdId, tenantId, venueId, paymentId, KIND, ref],
+      )
+      await query(
+        `insert into restro.payment_refunds
+           (id, tenant_id, venue_id, payment_id, hold_id, origin, amount_minor, service_date,
+            source, actor, job_id)
+         values ($1, $2, $3, $4, $5, 'share_ended', $6, $7, 'restro', 'system', 'test-seed')`,
+        [refundId, tenantId, venueId, paymentId, holdId, amountMinor, serviceDay],
+      )
+      const reading = (refundedMinor: number): ProviderPayment => ({
+        ref: providerRef(ref),
+        paymentId: paymentId as ProviderPayment['paymentId'],
+        status: 'captured',
+        needsGuestAction: false,
+        currency: 'EUR',
+        amountMinor: 2_200,
+        heldMinor: 0,
+        capturedMinor: 2_200,
+        refundedMinor,
+        dispute: null,
+        disputeDueAt: null,
+        captureBefore: null,
+        threeDs: 'authenticated',
+        authorisationCode: null,
+        cardKey: null,
+      })
+      payments.set(ref, reading(0))
+      /** The venue gives `amount` back on the provider's own page. */
+      const givenBack = (amount: number) => {
+        payments.set(ref, reading(amount))
+        listed.set(ref, [
+          { ref: providerRef(`re_page_${ref}`), amountMinor: amount, failed: false },
+        ])
+      }
+      return { paymentId, holdId, refundId, ref, givenBack }
+    }
+
+    it('leaves one card’s refund standing, and sends it once access is back', async () => {
+      const target = await asked()
+      answers = [noAccess()]
+      for (let tick = 0; tick < 5; tick += 1) {
+        expect(await run()).toMatchObject({ sent: 0, failed: 0, waiting: 1 })
+      }
+      expect(await rowOf(target.refundId)).toMatchObject({ failed_at: null })
+      answers = [made(target.refundId)]
+      expect(await run()).toMatchObject({ sent: 1, failed: 0 })
+      const row = await rowOf(target.refundId)
+      expect(row?.provider_refund_ref).toBe('re_1')
+      expect(row?.confirmed_at).not.toBeNull()
+      expect(await rowsOf(target.paymentId)).toHaveLength(1)
+    })
+
+    it('asks again under a new key after each refusal of access: that call made nothing', async () => {
+      const target = await asked()
+      answers = [noAccess(), noAccess('account_restricted'), made(target.refundId)]
+      for (let tick = 0; tick < 3; tick += 1) await run()
+      expect(requests.map((request) => request.idempotencyKey)).toEqual([
+        target.refundId,
+        `${target.refundId}:2`,
+        `${target.refundId}:3`,
+      ])
+    })
+
+    it('uses up no try of a group card’s refund, whatever number of runs were refused', async () => {
+      const target = await askedOfCard()
+      answers = [noAccess('account_restricted')]
+      for (let tick = 0; tick < 5; tick += 1) {
+        expect(await run()).toMatchObject({ failed: 0, waiting: 1 })
+      }
+      expect(await rowsOf(target.paymentId)).toEqual([
+        { id: target.refundId, amount: 2_200, failed: false, sent: false },
+      ])
+      answers = [made(target.refundId, 're_card', 2_200)]
+      expect(await run()).toMatchObject({ sent: 1 })
+    })
+
+    it('ends as a failure once the venue’s removal of Restro is recorded', async () => {
+      const target = await asked()
+      answers = [noAccess()]
+      await run()
+      expect((await rowOf(target.refundId))?.failed_at).toBeNull()
+      await lost('access_removed')
+      try {
+        expect(await run()).toMatchObject({ sent: 0, failed: 1 })
+      } finally {
+        await lost(null)
+      }
+      expect((await rowOf(target.refundId))?.failed_at).not.toBeNull()
+    })
+
+    it('reads the refunds back before a new key where an earlier call got no answer', async () => {
+      const target = await asked()
+      answers = [unanswered, noAccess()]
+      await run()
+      // The call with no answer had landed at the provider.
+      listed.set(target.ref, [(made(target.refundId) as { result: ProviderRefund }).result])
+      await run()
+      expect(requests).toHaveLength(2)
+      expect(await run()).toMatchObject({ sent: 0, failed: 0, readBack: 1 })
+      expect(requests).toHaveLength(2)
+      const row = await rowOf(target.refundId)
+      expect(row).toMatchObject({ provider_refund_ref: 're_1', failed_at: null })
+      expect(row?.confirmed_at).not.toBeNull()
+    })
+
+    it('tells Restro’s team once when a refund has waited 30 minutes, and pauses nothing', async () => {
+      const target = await asked()
+      answers = [noAccess()]
+      await run()
+      await older(target.paymentId, 29)
+      await run()
+      expect(await alertsOf(target.paymentId)).toEqual([])
+      await older(target.paymentId, 2)
+      await run()
+      await run()
+      expect(await alertsOf(target.paymentId)).toEqual([
+        {
+          kind: 'payment_access_waiting',
+          audience: 'restro',
+          details: expect.objectContaining({
+            paymentId: target.paymentId,
+            providerKind: KIND,
+            step: 'refund',
+            requestId: REQUEST,
+          }),
+        },
+      ])
+      expect(JSON.stringify(await alertsOf(target.paymentId))).not.toContain('1200')
+      const [account] = await query<{ state: string; breaker: unknown }>(
+        'select state, breaker from restro.payment_accounts where venue_id = $1',
+        [venueId],
+      )
+      expect(account).toEqual({ state: 'connected', breaker: null })
+    })
+
+    it('tells Restro’s team once when a refund gets no answer for 30 minutes', async () => {
+      const target = await asked()
+      answers = [unanswered]
+      await run()
+      await run()
+      expect(await alertsOf(target.paymentId)).toEqual([])
+      await older(target.paymentId, 31)
+      await run()
+      await run()
+      expect(await alertsOf(target.paymentId)).toEqual([
+        {
+          kind: 'payment_stuck',
+          audience: 'restro',
+          details: expect.objectContaining({ paymentId: target.paymentId }),
+        },
+      ])
+      // The same key all along: the provider makes it once.
+      expect(new Set(requests.map((request) => request.idempotencyKey))).toEqual(
+        new Set([target.refundId]),
+      )
+    })
+
+    it('works the next try’s amount out again after a part was given back on the provider’s page', async () => {
+      const target = await askedOfCard()
+      target.givenBack(700)
+      answers = [tooMuch, { kind: 'unknown', reason: 'the test stops here' }]
+      expect(await run()).toMatchObject({ failed: 1 })
+      expect(
+        (await rowsOf(target.paymentId)).map(({ amount, failed }) => [amount, failed]),
+      ).toEqual([
+        [2_200, true],
+        [1_500, false],
+      ])
+      await run()
+      expect(requests.map((request) => request.amountMinor)).toEqual([2_200, 1_500])
+    })
+
+    it('makes no new try when the provider’s page gave everything back', async () => {
+      const target = await askedOfCard()
+      target.givenBack(2_200)
+      answers = [tooMuch]
+      expect(await run()).toMatchObject({ failed: 1 })
+      expect(await rowsOf(target.paymentId)).toHaveLength(1)
+      await run()
+      expect(requests).toHaveLength(1)
+    })
   })
 })

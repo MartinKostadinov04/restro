@@ -89,6 +89,17 @@ describe('one pass of the payment recovery', () => {
     }
   })
 
+  // A guest's open phone queues a run at every poll, and each run records its steps (#1290).
+  it('counts the ten minutes from the last change of state, never from the last step', () => {
+    const paymentTableId = 'tb_payment'
+    const busy = { state: 'checked', paymentTableId, idleMs: 0 }
+    expect(recoveryActions(row({ ...busy, changedMs: PAYMENT_STUCK_MS - 1 }))).toEqual([])
+    expect(recoveryActions(row({ ...busy, changedMs: PAYMENT_STUCK_MS }))).toEqual(['stuck'])
+    for (const state of ['held', 'queued']) {
+      expect(recoveryActions(row({ state, idleMs: 0, changedMs: 3_600_000 }))).toEqual([])
+    }
+  })
+
   it('checks a payment at the card form after a minute nobody looked at it', () => {
     expect(recoveryActions(row({ state: 'awaiting_guest', idleMs: PAYMENT_STALE_MS - 1 }))).toEqual(
       [],

@@ -523,6 +523,40 @@ describe.skipIf(!hasDatabase)("a booking's prepayment at the provider (#582)", (
     expect(atProvider(paymentId)).toMatchObject({ status: 'released', heldMinor: 0 })
   })
 
+  it('tells Restro’s team once when a release has waited 30 minutes for access (#1290)', async () => {
+    const { reservationId, paymentId } = await heldBooking()
+    await decline(reservationId)
+    const waited = async (minutes: number) => {
+      await query(
+        `update restro.payment_steps set at = at - make_interval(mins => $2) where payment_id = $1`,
+        [paymentId, minutes],
+      )
+      engine.fault('release', { kind: 'refuse', code: 'access_lost' })
+      expect(await run(paymentId)).toEqual({ kind: 'at', state: 'cancelling' })
+      return query<{ kind: string; details: Record<string, unknown> }>(
+        `select kind, details from restro.alerts where subject_id = $1 and audience = 'restro'`,
+        [paymentId],
+      )
+    }
+    expect(await waited(0)).toEqual([])
+    expect(await waited(29)).toEqual([])
+    const told = [
+      {
+        kind: 'payment_access_waiting',
+        details: expect.objectContaining({
+          paymentId,
+          providerKind: SIM_PAY_KIND,
+          step: 'release',
+        }),
+      },
+    ]
+    expect(await waited(2)).toEqual(told)
+    expect(await waited(2)).toEqual(told)
+
+    engine.clearFaults()
+    expect(await run(paymentId)).toEqual({ kind: 'at', state: 'released' })
+  })
+
   it.each([
     ['landed', 'land_then_timeout'],
     ['never landed', 'timeout_before'],
