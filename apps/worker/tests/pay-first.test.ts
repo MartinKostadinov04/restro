@@ -707,9 +707,11 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
     }
 
     it.each([
-      ['access_lost', () => closedOff()],
+      // Asked again only a minute later: the provider refuses Restro's access, not this card.
+      ['access_lost', 1, () => closedOff()],
       [
         'not_found',
+        3,
         () => {
           const next = engine.addAccount()
           engine.finishConnecting(next)
@@ -718,7 +720,7 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
       ],
     ] as const)(
       'landed, then refused %s with no reading: not `capture_failed`, then paid once it reads',
-      async (_, account) => {
+      async (_, asked, account) => {
         const moved = engine.movedMinor(own())
         const id = await unanswered()
         await venueAccountIs(account().provider)
@@ -726,7 +728,7 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
           const row = await drive(id, 3)
           expect(row).toMatchObject({ state: 'checked', captured_minor: null })
           expect(row?.payment_table_id).not.toBeNull()
-          expect((await steps(id)).filter((step) => step === 'capture:refused')).toHaveLength(3)
+          expect((await steps(id)).filter((step) => step === 'capture:refused')).toHaveLength(asked)
           expect(await alertsOf(id)).toEqual([])
           // The order is on the till, waiting on the payment table for its close.
           expect(paymentBills().map((bill) => bill.state)).toEqual(['open'])

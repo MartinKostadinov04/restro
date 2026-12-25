@@ -61,7 +61,6 @@ import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { isAccountRefusal } from '../account-refusals'
-import { RefusalRequestIdSchema } from '../connectors/payment/schemas'
 import { idSchema, newId } from '../ids'
 import {
   addMinor,
@@ -71,6 +70,7 @@ import {
   splitRefundMinor,
   subtractMinor,
 } from '../money'
+import { RefusalRequestIdSchema } from '../provider-request-id'
 import { type RefundWait, refundAccountRemoved, refundWaits } from './access-wait'
 import {
   PAYMENT_ACCESS_WAITING_KIND,

@@ -51,9 +51,11 @@ pay.returned | from guest | no permission
 pay.start | from guest | no permission
 pay_first.set | from staff | settings.connect_payments, or another by its content; a fresh sign-in
 paying.breaker | from worker | no permission
+payment.access_waiting | from worker | no permission
 payment.account_gone | from worker | no permission
 payment.answer | from staff | money.follow_up
 payment.captured | from worker | no permission
+payment.charge_refused | from worker | no permission
 payment.check | from worker | no permission
 payment.checked | from worker | no permission
 payment.claim_table | from worker | no permission

@@ -16,6 +16,7 @@ import { z } from 'zod'
 
 import { idSchema } from '../../ids'
 import { CurrencySchema } from '../../money'
+import { RefusalRequestIdSchema } from '../../provider-request-id'
 import {
   EmptyResultSchema,
   InstantSchema,
@@ -115,8 +116,7 @@ export const RefusalTokenSchema = z
 /** An error type: a token, or a client library's class name in plain letters. */
 export const RefusalTypeSchema = z.union([RefusalTokenSchema, z.string().regex(/^[A-Za-z]{1,64}$/)])
 
-/** The provider's id of one request: a prefix, then letters and digits only. */
-export const RefusalRequestIdSchema = z.string().regex(/^req_[A-Za-z0-9]{1,64}$/)
+export { RefusalRequestIdSchema }
 
 /**
  * What the provider said about a refusal, in shapes that cannot carry free text: for the worker's
