@@ -60,8 +60,6 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
   let unread = false
   /** Set while reading the refunds throws. */
   let readThrows = false
-  /** The one payment whose refunds can't be read. */
-  let unreadRef: string | null = null
   /** What the test looks at when the provider is asked for a refund, before it answers. */
   let onAsk: () => Promise<void> = async () => {}
   /** What happens after the provider listed the refunds, before the worker has the list. */
@@ -86,8 +84,7 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
       },
       async readPayment(account: ProviderRef, paymentRef: ProviderRef) {
         accounts.push(account.provider)
-        if (unread || paymentRef.provider === unreadRef)
-          return { complete: false, reason: 'the reading told nothing' }
+        if (unread) return { complete: false, reason: 'the reading told nothing' }
         const row = payments.get(paymentRef.provider)
         return { complete: true, value: row as ProviderPayment }
       },
@@ -178,7 +175,6 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
     lineRefund = true
     unread = false
     readThrows = false
-    unreadRef = null
     onAsk = async () => {}
     onRead = async () => {}
     onAnswer = () => {}
@@ -997,6 +993,20 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
       },
     )
 
+    it('says that the refund is listed where a call finds too little left and saving it is refused', async () => {
+      const target = await asked()
+      answers = [unanswered, tooMuch]
+      await run()
+      await older(target.paymentId, 31)
+      // On the list only by the time that call is answered.
+      onAnswer = () => landed(target, 1_200, unreadable)
+      expect(await run()).toMatchObject({ sent: 0, failed: 0, waiting: 1 })
+      expect(requests).toHaveLength(2)
+      expect(await toldTeam(target.paymentId)).toMatchObject([
+        { kind: 'payment_stuck', details: { step: 'refund', waitsFor: 'record' } },
+      ])
+    })
+
     it('keeps the open alert on the refund’s latest case, and raises no second one', async () => {
       const target = await asked()
       answers = [unanswered]
@@ -1036,10 +1046,12 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
         before[0]?.details.refundId === first.refundId ? [first, second] : [second, first]
       expect(before[0]?.details).toMatchObject({ refundId: told.refundId, waitsFor: 'answer' })
       // Only the other card's refund is on its list now, and can't be saved.
-      unread = false
-      unreadRef = told.ref
-      landed(other, 1_100, unreadable)
-      await run()
+      const { result } = await command({
+        type: 'payment.refund_sent',
+        refundId: other.refundId,
+        outcome: 'listed',
+      })
+      expect(result).toMatchObject({ status: 'accepted' })
       expect(await toldTeam(first.paymentId)).toEqual(before)
     })
 
