@@ -1,11 +1,16 @@
 // The key Restro refunds with, when the provider refuses it (#1290, D214). A refund's refusal says
 // nothing about paying: it starts no proof and feeds no breaker, and the refund waits and is asked
-// again each run as before. After a run, the control read is made with that same key, once per
-// provider and only where a refund was refused or the alert is open:
+// again each run as before. After a run in which one was refused, or while the alert is open, the
+// key is judged once per provider:
 //
-// - refused: Restro's team is told, once while it lasts, on the venue whose refund showed it;
-// - good, or a refund was accepted: the alert closes, saying that the key is taken again;
-// - a missing permission, or no answer: nothing. The refunds' own refusals stay in the log.
+// - a refund was accepted in the run: the key is taken, whatever another club's refund was
+//   answered. The open alert closes, saying so, and nothing is read;
+// - else the control read is made with that same key. Refused, and a refund was refused in the
+//   run: Restro's team is told, once while it lasts, on the venue whose refund showed it;
+// - good, or refused only for want of the right to make that read (a key that is no longer taken
+//   does not get that far), and no refund was refused in the run: the alert closes, saying so.
+//   While refunds are still refused it stays open: the read doesn't show that the key may refund;
+// - no answer: nothing. The refunds' own refusals stay in the log.
 
 import { randomUUID } from 'node:crypto'
 
@@ -55,10 +60,12 @@ export async function settleRefundKeys(
     if (provider === undefined) continue
     const refusedAt = answers.refused.get(kind)
     const alerted = open.get(kind) ?? []
-    let taken = answers.accepted.has(kind) && refusedAt === undefined
+    let taken = answers.accepted.has(kind) && alerted.length > 0
     if (!taken) {
       const read = await provider.readRefundAccess()
-      taken = read.answer === 'good'
+      const known =
+        read.answer === 'good' || (read.answer === 'refused' && read.why === 'permission')
+      taken = known && refusedAt === undefined
       if (read.answer === 'refused' && read.why === 'access') {
         env.log.warn(
           { provider: kind, code: read.code, requestId: read.requestId },
@@ -81,13 +88,25 @@ async function write(
   requestId: string | null,
 ): Promise<void> {
   const command: ServiceCommand = { type: 'paying.refund_key', action, providerKind, requestId }
-  await applyService(env.pool, command, {
+  const { result } = await applyService(env.pool, command, {
     tenantId: ref.tenantId,
     venueId: ref.venueId,
     origin: 'worker',
     actor: { kind: 'system' },
     jobId: `refund-key-${randomUUID()}`,
   })
+  if (result.status === 'refused') {
+    env.log.warn(
+      {
+        venueId: ref.venueId,
+        provider: providerKind,
+        command: command.type,
+        action,
+        code: result.code,
+      },
+      'what the refund key answered was not recorded',
+    )
+  }
 }
 
 /** Where the alert is open, by provider kind, in any organisation. */

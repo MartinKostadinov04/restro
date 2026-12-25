@@ -704,6 +704,7 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
  * kept from the people of a venue whose Ordering is off now (#1339), "back" included, and never from
  * Restro's team. An alert that closed because nothing works again (`closedQuietly`: the account its
  * pause was about is over, or takes no cards; #1290) is kept from everyone, so no "back" goes out.
+ * One whose end another alert tells some receivers (`quietFor`, #1290) is kept from those.
  * Every other alert keeps its kind's rule.
  */
 export function quietReceivers(
@@ -712,6 +713,10 @@ export function quietReceivers(
   modules: Pick<VenueModules, 'ordering'>,
 ): readonly ('push' | 'venueTelegram' | 'team')[] {
   if (details.closedQuietly === true) return ['push', 'venueTelegram', 'team']
+  const { quietFor } = details
+  if (Array.isArray(quietFor) && quietFor.length > 0) {
+    return (['push', 'venueTelegram', 'team'] as const).filter((to) => quietFor.includes(to))
+  }
   if (kind === PAUSED_KIND) return modules.ordering ? [] : ['push', 'venueTelegram']
   if (kind !== PAYMENT_REFUNDED_KIND) return []
   const pushed = details.outsideRestro === true && details.ownersToldBy === undefined

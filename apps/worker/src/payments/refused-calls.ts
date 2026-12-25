@@ -3,11 +3,13 @@
 //
 // - Counted per account and call, in this worker's memory: a worker started again counts from
 //   nothing, so its alert comes at most two refusals later. A good answer to the same call starts
-//   its count again; a proof that found something wrong with the key or the account starts all of
-//   them again, since those refusals are explained.
+//   its count again; a proof that found something wrong with the key or the account, or a pause for
+//   it standing, starts all of them again, since those refusals are explained. A fault of the key
+//   does so for every venue it pauses.
 // - The alert is raised only after a proof found everything good (`AccessProofs`), and closed, with
-//   no message, by the next good answer to that call. One a worker before this one raised is known
-//   by asking the database once per account, at the first good answer.
+//   no message, by the next good answer to that call at the venue's present account. One a worker
+//   before this one raised is known by asking the database once per account, at the first good
+//   answer.
 // - What concerns one account is done one after another, in the order the calls were heard, so an
 //   alert never opens behind the good answer that would have closed it.
 
@@ -67,19 +69,18 @@ export class RefusedCalls {
     })
   }
 
-  /** Closes the call's alert, where one may be open. */
+  /** Closes the call's alert, where one may be open. `close` says whether it did. */
   close(
     key: string,
     call: string,
     openCalls: () => Promise<readonly string[]>,
-    close: () => Promise<void>,
+    close: () => Promise<boolean>,
   ): Promise<void> {
     const account = this.#of(key)
     return this.#inTurn(account, async () => {
       account.open ??= new Set(await openCalls())
       if (!account.open.has(call)) return
-      await close()
-      account.open.delete(call)
+      if (await close()) account.open.delete(call)
     })
   }
 

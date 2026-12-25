@@ -50,6 +50,8 @@ export interface StripeHarnessOptions {
   readonly key: string
   /** The harness's own key, for the ledger (`movedMinor`) and `outside`: the same rules. */
   readonly harnessKey: string
+  /** The key the provider refunds a line with (`rk_test_`); without it, it refunds none. */
+  readonly refundKey?: string
   /** Stripe's API as this run reaches it: the recording fetch, or the fetch MSW answers. */
   readonly fetch: typeof fetch
   /** The current check's tape: its accounts. */
@@ -81,6 +83,7 @@ export function stripeHarness(options: StripeHarnessOptions): PaymentHarness & {
   const provider = createStripeProvider({
     env: 'test',
     key: options.key,
+    ...(options.refundKey === undefined ? {} : { refundKey: options.refundKey }),
     fetch: stripeFaults.wrap(options.fetch),
   })
   const client = (key: string) =>

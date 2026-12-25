@@ -377,7 +377,7 @@ export async function connectAccount(
   stx: ServiceTx,
   command: z.infer<typeof ConnectSchema>,
 ): Promise<ServiceResult> {
-  const pauseAlerts = await lockPauseAlerts(stx)
+  const pauseAlerts = await lockPauseAlerts(stx, [PAYMENT_ACCOUNT_LOST_KIND])
   let row = await lockAccount(stx, 'update')
   if (row === null) {
     // Two first presses at once both find no row: one inserts, the other waits for it, does

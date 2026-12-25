@@ -50,10 +50,9 @@ import { defineCommand, type ServiceTx } from './definition'
 import {
   ACCESS_PAUSE_CAUSES,
   accessPauseCause,
-  closePauseAlerts,
+  closeAtLift,
   lockPauseAlerts,
   type PAUSE_ALERTS,
-  tellLostAccountBack,
 } from './pause-alerts'
 import { AccountRefSchema } from './payment-connection'
 import { accepted, refused } from './results'
@@ -222,16 +221,7 @@ export function payingBreaker() {
       }
       if (!paused || standing !== known) return kept()
       await set({ payingPausedAt: null })
-      const takesCards = account.state === 'connected' && checks.cardPayments
-      // "Card payments are back on" is said by one alert only, and only where it is true.
-      const toldByLost = await tellLostAccountBack(stx, takesCards)
-      const toldElsewhere =
-        toldByLost || open.some((alert) => alert.kind === PAYMENT_ACCESS_REFUSED_KIND)
-      await closePauseAlerts(stx, open, (kind) => {
-        // It says that the key is taken again, which is true whatever this venue's account does.
-        if (kind === PAYMENT_KEY_REFUSED_KIND) return false
-        return !takesCards || (kind === PAYING_PAUSED_KIND && toldElsewhere)
-      })
+      await closeAtLift(stx, open, account.state === 'connected' && checks.cardPayments)
       return accepted(null, { details: { paused: false, changed: true } })
     },
   })

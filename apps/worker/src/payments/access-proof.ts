@@ -131,8 +131,9 @@ export class AccessProofs {
   }
 
   /**
-   * One call of a paying step was answered: good closes the call's alert, and the third refusal
-   * running is proven at once. Returns at once and never throws.
+   * One call of a paying step was answered: good closes the call's alert, where it was made at the
+   * venue's present account, and the third refusal running is proven at once. Returns at once and
+   * never throws.
    */
   heard(input: AccessProofStart, call: ProviderCall): void {
     const key = keyOf(input)
@@ -143,7 +144,13 @@ export class AccessProofs {
         key,
         call.call,
         () => openRefusedCalls(input.env.pool, input.ref),
-        () => this.#callRefused(input, 'close', { call: call.call, code: null, requestId: null }),
+        async () => {
+          // The money of an earlier account is still let go there: its answer says nothing of the
+          // present account, which the alert is about.
+          if ((await presentRow(input)) === null) return false
+          await this.#callRefused(input, 'close', { call: call.call, code: null, requestId: null })
+          return true
+        },
       )
       .catch((error: unknown) => {
         input.env.log.error(
@@ -171,12 +178,12 @@ export class AccessProofs {
   /** True when it paused the venue, or found it paused by an earlier proof. */
   async #prove(input: AccessProofStart): Promise<boolean> {
     const { env, ref, provider, breakers } = input
-    const row = await accountRow(env.pool, ref)
+    const row = await presentRow(input)
     // The refused account is no longer the venue's, or is over already: nothing left to prove.
-    if (row === null || row.accountRef !== input.accountRef || row.providerKind !== provider.kind) {
-      return false
-    }
+    if (row === null) return false
     const standing = accessPauseCause(await breakers.state(env, ref)) !== null
+    // A refusal the pause explains is no longer one call's own.
+    if (standing) this.#calls.forget(keyOf(input))
     if (standing && input.closedSeen !== true) return true
 
     const control = await provider.readPlatform().catch((): PlatformAccess => noAnswer)
@@ -302,6 +309,10 @@ export class AccessProofs {
           ...(told ? {} : { key }),
         })
         if (answer === 'paused') told = true
+        // The key explains what this venue's calls were refused for as well.
+        if (answer !== 'refused') {
+          this.#calls.forget(keyOf({ ref: venue, accountRef: venue.accountRef }))
+        }
         if (isOwn(venue)) ownPaused = answer !== 'refused'
       } catch (error) {
         env.log.error({ venueId: venue.venueId, err: error }, 'a venue could not be paused')
@@ -327,7 +338,7 @@ export class AccessProofs {
   }
 }
 
-const keyOf = ({ ref, accountRef }: AccessProofStart) =>
+const keyOf = ({ ref, accountRef }: Pick<AccessProofStart, 'ref' | 'accountRef'>) =>
   `${ref.tenantId}:${ref.venueId}:${accountRef}`
 
 /** The proofs every payment job of this process shares. */
@@ -385,6 +396,17 @@ async function accountRow(pool: DbPool, ref: PayingRef): Promise<AccountRow | nu
     accountRef: row.accountRef,
     platformRef: readAccountChecks(row.checks).platformRef,
   }
+}
+
+/** The same, or null where the account a step ran at is no longer the venue's. */
+async function presentRow({
+  env,
+  ref,
+  provider,
+  accountRef,
+}: AccessProofStart): Promise<AccountRow | null> {
+  const row = await accountRow(env.pool, ref)
+  return row?.accountRef === accountRef && row.providerKind === provider.kind ? row : null
 }
 
 interface NamedVenue extends PayingRef {

@@ -378,14 +378,16 @@ export const accessReadsCheck = check(async (run) => {
 })
 
 /**
- * The control read with the refund key (#1290): good where Restro may refund a line; where it has
- * no refund key, it concludes nothing. Nothing moves.
+ * The control read with the refund key (#1290). Where Restro may refund a line the key is taken:
+ * good, or refused only for want of the right to make that read, which a key made for refunds may
+ * lack; never refused for access. Where it has no refund key, it concludes nothing. Nothing moves.
  */
 export const refundAccessCheck = check(async (run) => {
   const before = await run.moved()
   const read = run.parse('readRefundAccess', await run.h.provider.readRefundAccess())
-  const wanted = run.h.provider.capabilities.lineRefund ? 'good' : 'unknown'
-  run.expect(read.answer === wanted, `readRefundAccess answered ${read.answer}`)
+  const taken = read.answer === 'good' || (read.answer === 'refused' && read.why === 'permission')
+  const asWanted = run.h.provider.capabilities.lineRefund ? taken : read.answer === 'unknown'
+  run.expect(asWanted, `readRefundAccess answered ${read.answer}`)
   await run.expectMoved('reading the refund key', before)
 })
 
