@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest'
 import type { PaymentHoldId, PaymentId } from '../../../ids'
 import type { PaymentProvider, PaymentWriteOutcome } from '../provider'
 import { type ProviderRef, providerRef } from '../provider-ref'
-import { ProviderFormValuesSchema, type ProviderPayment } from '../schemas'
+import { type PlatformAccess, ProviderFormValuesSchema, type ProviderPayment } from '../schemas'
 import {
   accessReadsCheck,
   failedReadsCheck,
@@ -327,6 +327,33 @@ describe('the payment conformance suite on a toy provider', () => {
       },
     )
   }
+
+  /** The toy with line refunds, its refund key's reading answering `access`. */
+  function refundingToy(access: PlatformAccess): PaymentHarness {
+    const toy = toyHarness()
+    const provider: PaymentProvider = {
+      ...toy.provider,
+      capabilities: { ...toy.provider.capabilities, lineRefund: true },
+      readRefundAccess: async () => access,
+    }
+    return { ...toy, provider }
+  }
+  const read = { call: 'read the platform', requestId: null } as const
+  const refused = { ...read, answer: 'refused', status: 403, code: null } as const
+
+  it.each<[string, PlatformAccess]>([
+    ['good', { ...read, answer: 'good', platformRef: providerRef('toy_platform'), status: 200 }],
+    ['without the right to make that reading', { ...refused, why: 'permission' }],
+  ])('a refund key that is taken passes: %s', async (_, access) => {
+    expect(await refundAccessCheck(refundingToy(access))).toEqual([])
+  })
+
+  it.each<[string, PlatformAccess]>([
+    ['refused', { ...refused, why: 'access' }],
+    ['not answered about', { ...read, answer: 'unknown', status: null, code: null }],
+  ])('a refund key that is %s is caught', async (_, access) => {
+    expect(await refundAccessCheck(refundingToy(access))).not.toEqual([])
+  })
 
   it('names the refund method it found', async () => {
     expect(await operationsCheck(toyHarness('refundMethod'))).toEqual([

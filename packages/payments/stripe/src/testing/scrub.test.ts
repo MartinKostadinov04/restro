@@ -58,6 +58,22 @@ describe('the scrubbing of recordings (#107)', () => {
     expect(scrubBody(`oops ${SECRET_KEY} ${CLIENT_SECRET}`)).toBe('oops [key] [client secret]')
   })
 
+  it('removes a key Stripe shows in part, as its answer about a missing permission does (#1290)', () => {
+    const masked = `rk_test_${'*'.repeat(12)}Ab12`
+    const short = `rk_test_${'*'.repeat(3)}`
+    const text = JSON.stringify({
+      error: {
+        code: 'more_permissions_required',
+        message: `The provided key '${masked}' does not have the required permissions; ${short} too.`,
+      },
+    })
+    expect(unscrubbed(JSON.stringify({ message: masked }))).toEqual(['a key'])
+    const scrubbed = scrubBody(text)
+    expect(scrubbed).not.toContain('Ab12')
+    expect(scrubbed).not.toContain('rk_test_')
+    expect(unscrubbed(scrubbed)).toEqual([])
+  })
+
   it('finds nothing secret or personal in any committed recording', () => {
     const files = readdirSync(RECORDINGS).filter((name) => name.endsWith('.json'))
     expect(files.length).toBeGreaterThan(0)
