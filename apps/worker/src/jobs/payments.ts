@@ -420,6 +420,7 @@ function songHoldKit(
     accountGone: (payment) => accountGone(env, target, payment),
     captureUnanswered: async () => captureUnanswered(await captureSteps(env, target)),
     captureStopped: () => captureIsStopped(env, target),
+    answerUnanswered: (asked, paymentRef) => answerUnanswered(env, target, asked, paymentRef, null),
     currency: (code) => currencyOf({ currency: code }),
     queuePrepare: (afterSeconds) => queuePrepare(env, target, afterSeconds),
     queueCheck: (afterMs) => queueDeadlineCheck(env, target, afterMs),
@@ -711,7 +712,7 @@ async function endStopped(
     paymentId: target.paymentId,
   })
   if (ended.code !== null || ended.details.changed !== true) return false
-  if (ended.state === 'unconfirmed') await releaseAfterEnd(env, target, payment, deps)
+  if (ended.state === 'unconfirmed') await releaseUntilGone(env, target, payment, deps)
   return true
 }
 
@@ -740,25 +741,34 @@ export const RELEASE_READ_BACK_SECONDS = 10 * 60
 const CAPTURE_AGAIN_MS = 60_000
 
 /**
- * The cards let go of a group payment that waits for a manager: released now, and again later while
- * one is left, since the recovery has no step for such a payment. Where the provider refused every
- * release that is left, only a read or access can change it: as slowly as the recovery looks at a
- * refused release (#1290).
+ * The cards a group payment let go of, released now, and looked at again while one is left (#1290):
+ * the recovery has no step for a payment that waits for a manager or is settled. Where the provider
+ * refused every release that is left, only a read or access can change it: as slowly as the recovery
+ * looks at a refused release. The look has a key of its own, as the deadline's check has: the queue
+ * keeps one waiting job per key, so under the payment's a manager's answer would be dropped until the
+ * look was due.
  */
-async function releaseAfterEnd(
+async function releaseUntilGone(
   env: PaymentEnvironment,
   target: PaymentJob,
   payment: PaymentRow,
   deps: PaymentJobDeps,
 ): Promise<void> {
-  if (!(await releaseLetGo(env, target, payment, deps))) return
+  await releaseLetGo(env, target, payment, deps)
+  const left = (await holdsOf(env, target)).filter((card) => card.state === 'releasing')
+  if (left.length === 0) return
   let refused = true
-  for (const card of await holdsOf(env, target)) {
-    if (isFinalHold(card.state) || card.state === 'held') continue
+  for (const card of left) {
     const [last] = await holdSteps(env, target, card.id, 'release')
     refused &&= last?.outcome === 'refused' && last.answer !== 'not_landed'
   }
-  await queuePrepare(env, target, refused ? RELEASE_READ_BACK_SECONDS : LET_GO_AGAIN_SECONDS)
+  const job = prepareJob(JOB_NAMES.paymentPrepare, target)
+  await env.queue.send(JOB_NAMES.paymentPrepare, job.data, {
+    singletonKey: `${job.singletonKey}:release`,
+    // In the payment's own group: it never runs beside another step of the payment.
+    ...(job.group === undefined ? {} : { group: job.group }),
+    startAfter: refused ? RELEASE_READ_BACK_SECONDS : LET_GO_AGAIN_SECONDS,
+  })
 }
 
 /** Records one provider step (D127 3.9): `attempting` before the call, the outcome after. */
@@ -3024,13 +3034,52 @@ async function unansweredCards(
 }
 
 /**
+ * A payment never to be charged from now on has a card whose earlier capture got no answer, and core
+ * records nothing until it has one: it is answered here (#1290), one rule for a table's payment, a
+ * group's card and a song. A read shows the money taken (the reading comes back, for the caller to
+ * record), or the hold gone, or the hold still stands and is released, after which nothing can be
+ * taken from it. Null otherwise, answered or not: core says which when the record is asked for again.
+ * A release sent a moment ago is not sent again, however it ended: a guest's open phone runs this too.
+ */
+async function answerUnanswered(
+  env: PaymentEnvironment,
+  target: PaymentJob,
+  asked: Pick<Extract<AccountToAsk, { kind: 'ask' }>, 'provider' | 'accountRef'>,
+  paymentRef: ProviderRef,
+  holdId: string | null,
+): Promise<ProviderPayment | null> {
+  const reading = await asked.provider.readPayment(asked.accountRef, paymentRef)
+  if (!reading.complete) return null
+  if (reading.value.status === 'captured') return reading.value
+  if (reading.value.status === 'held') {
+    const release = await cardSteps(env, target, holdId).latestRelease()
+    if (release !== null && release.ageMs < CAPTURE_AGAIN_MS) return null
+    const ended = await letGoAfterRefusal(env, target, asked, paymentRef, holdId)
+    return ended === 'released' ? null : ended
+  }
+  if (captureAnswer(reading) === 'gone') {
+    const capture =
+      holdId === null
+        ? recordStep(env, target, 'capture', await providerKey(env, target, 'capture'))
+        : recordHoldStep(
+            env,
+            target,
+            holdId,
+            'capture',
+            await holdKey(env, target, holdId, 'capture'),
+          )
+    await recordGone(env, target, capture, reading, holdId)
+  }
+  return null
+}
+
+/**
  * A capture falls due while paying is stopped at the venue (D214 number 11): none is asked for.
  * - The bill is closed on the POS already, so the money is still to be taken: it waits. One whose
  *   earlier capture got no answer is read back meanwhile, since the money may be there already.
  * - Any other payment is recorded as never to be charged, and let go. While an earlier capture has
- *   no answer core refuses that record, so it is answered first: a read shows the money taken, or the
- *   hold gone, or the hold still stands and is released (`letGoAfterRefusal`), after which nothing can
- *   be taken from it. Until the provider says one of them, it is tried again.
+ *   no answer core refuses that record, so it is answered first (`answerUnanswered`). Until the
+ *   provider answers, it is tried again.
  *
  * A group payment whose bill is closed waits card by card instead (`captureShare`).
  */
@@ -3057,28 +3106,12 @@ async function captureWhileStopped(
     if (ref === null) continue
     const at = await holdAccount(env, target, payment, deps, card ?? undefined)
     const paymentRef = providerRef(ref)
-    const reading = await at.provider.readPayment(at.accountRef, paymentRef)
-    let read = reading.complete ? reading.value : null
-    if (!closed && read?.status === 'held') {
-      // A release refused a moment ago is not sent again: a guest's open phone runs this too.
-      const release = await cardSteps(env, target, card?.id ?? null).latestRelease()
-      const lately = release?.outcome === 'refused' && release.ageMs < CAPTURE_AGAIN_MS
-      const ended = lately
-        ? null
-        : await letGoAfterRefusal(env, target, at, paymentRef, card?.id ?? null)
-      read = ended === 'released' ? null : ended
-    } else if (!closed && read !== null && captureAnswer(reading) === 'gone') {
-      const capture =
-        card === null
-          ? recordStep(env, target, 'capture', await providerKey(env, target, 'capture'))
-          : recordHoldStep(
-              env,
-              target,
-              card.id,
-              'capture',
-              await holdKey(env, target, card.id, 'capture'),
-            )
-      await recordGone(env, target, capture, reading, card?.id ?? null)
+    let read: ProviderPayment | null
+    if (closed) {
+      const reading = await at.provider.readPayment(at.accountRef, paymentRef)
+      read = reading.complete ? reading.value : null
+    } else {
+      read = await answerUnanswered(env, target, at, paymentRef, card?.id ?? null)
     }
     if (read?.status !== 'captured') continue
     if (card === null) return recordTaken(env, target, read.capturedMinor)
@@ -4804,8 +4837,7 @@ export async function preparePayment(
     first.state !== 'requested' &&
     !(await accountGone(env, target, first))
   ) {
-    if (first.state === 'unconfirmed') await releaseAfterEnd(env, target, first, deps)
-    else await releaseLetGo(env, target, first, deps)
+    await releaseUntilGone(env, target, first, deps)
   }
   for (let steps = 0; steps < PREPARE_STEPS; steps += 1) {
     // Past the run's deadline: the next run goes on from here.

@@ -4124,7 +4124,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         for (let run = 0; run < 3; run += 1) await drive(id, 1)
         expect(await releases()).toHaveLength(1)
         expect(await records(id)).toBe(0)
-        expect(await stored(id)).toMatchObject({ state: 'held', captured_minor: null })
+        expect(await stored(id)).toMatchObject({ state: 'checked', captured_minor: null })
         // A minute later it is tried again, and the payment is let go.
         await pass(id, 60_000)
         await drive(id)

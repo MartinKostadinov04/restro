@@ -225,9 +225,23 @@ export interface Locked {
 }
 
 /**
+ * Locks the venue's payment account, before any payment: a stop of paying locks the account and
+ * then the venue's live payments (`stopLivePayments`, #1290), so a step that wrote the account
+ * under a payment's lock could wait for the stop while the stop waits for it.
+ */
+export async function lockAccountRow(stx: ServiceTx): Promise<void> {
+  stx.rows.claim('payment', [`account:${stx.venueId}`])
+  await stx.tx
+    .select({ venueId: paymentAccounts.venueId })
+    .from(paymentAccounts)
+    .where(eq(paymentAccounts.venueId, stx.venueId))
+    .for('update')
+}
+
+/**
  * Locks a payment and what its step may touch, in the fixed order: the table's order (sitting
- * share), a pay-first payment's sent order, the leases, the alerts it may raise or close, then the
- * payment.
+ * share), a pay-first payment's sent order, the leases, the alerts it may raise or close, the
+ * venue's payment account where the step may write it, then the payment.
  */
 export async function lockRoute(
   stx: ServiceTx,
@@ -244,6 +258,8 @@ export async function lockRoute(
      * the bill or of the prepayment, whichever of the two is locked.
      */
     readonly alertsAlsoOf?: readonly string[]
+    /** The step may write the venue's payment account (`lockAccountRow`). */
+    readonly account?: boolean
   } = {},
 ): Promise<Locked | ServiceResult> {
   // The table never changes on a payment; the payment table only under the payment's lock, so a
@@ -289,6 +305,7 @@ export async function lockRoute(
       if (!open.has(row.kind) || row.doneAt === null) open.set(row.kind, row)
     }
   }
+  if (touches.account === true) await lockAccountRow(stx)
   stx.rows.claim('payment', [id])
   const [payment] = await stx.tx.select().from(payments).where(eq(payments.id, id)).for('update')
   if (payment === undefined) return refused(null, 'payment_missing')

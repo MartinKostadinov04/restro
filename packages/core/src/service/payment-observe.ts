@@ -50,6 +50,7 @@ import {
   closeAlertRows,
   FOLLOW_UP_ALERT_PERMISSION,
   lockRefundRoute,
+  mayBeStray,
   openAlertsOf,
   REFUND_LIST_CAP,
   type RefundLocked,
@@ -123,10 +124,13 @@ export function paymentObserve() {
     permission: null,
     idempotency: 'by_state',
     async handle(stx, command) {
-      const route = await lockRefundRoute(stx, command.paymentId, [
-        PAYMENT_REFUNDED_KIND,
-        PAYMENT_DISPUTED_KIND,
-      ])
+      const route = await lockRefundRoute(
+        stx,
+        command.paymentId,
+        [PAYMENT_REFUNDED_KIND, PAYMENT_DISPUTED_KIND],
+        [],
+        await mayBeStray(stx, command.paymentId, command.refunds),
+      )
       if (refusedLock(route)) return route
       // A payment with no table: a booking's prepayment or a song request's payment (#796).
       if (tablePaymentOf(route.payment) === null) return observeOffTable(stx, route, command)

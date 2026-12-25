@@ -57,6 +57,7 @@ import {
   type PaymentJob,
   type PaymentProvider,
   type ProviderPayment,
+  type ProviderRef,
   providerRef,
 } from '@restro/core'
 import {
@@ -132,6 +133,14 @@ export interface SongHoldKit {
   captureUnanswered(): Promise<boolean>
   /** Whether Restro will never charge this payment (core's `payment.stop_capture`, #1290). */
   captureStopped(): Promise<boolean>
+  /**
+   * Gives an earlier capture with no answer one, for a hold that is never to be taken: read, and
+   * released where it still stands (#1290). The reading comes back where the money was taken.
+   */
+  answerUnanswered(
+    asked: { readonly provider: PaymentProvider; readonly accountRef: ProviderRef },
+    paymentRef: ProviderRef,
+  ): Promise<ProviderPayment | null>
   currency(code: string): Currency
   queuePrepare(afterSeconds?: number): Promise<void>
   queueCheck(afterMs: number): Promise<void>
@@ -367,9 +376,10 @@ async function giveUp(kit: SongHoldKit, paymentId: string): Promise<void> {
  * for the provider's whole authorisation lifetime, which is the one thing this file must never do.
  *
  * A hold Restro will never take (core's `payment.stop_capture`, #1290) is given up the same way,
- * with no call to take it. So is one that falls due while paying is stopped: that is recorded first,
- * except where an earlier call to take it has no answer. The provider is read then, and money that
- * was taken is recorded; otherwise the release itself settles whether anything can be taken.
+ * with no call to take it. So is one that falls due while paying is stopped: that is recorded first.
+ * Where an earlier call to take it has no answer, that is answered before anything is recorded, as
+ * for a table's payment: money that was taken is recorded as taken, and a hold that still stands is
+ * released at the provider. Until the provider says one or the other nothing is written down.
  */
 async function capture(kit: SongHoldKit, found: NamedRead): Promise<void> {
   const { payment, support } = found
@@ -389,23 +399,19 @@ async function capture(kit: SongHoldKit, found: NamedRead): Promise<void> {
   const step = kit.recordStep('capture', idempotencyKey)
   const attempt = await step('attempting')
   if (attempt === 'paying_stopped') {
-    const stopped = await kit.apply({
-      type: 'payment.stop_capture',
-      paymentId: payment.id,
-      reason: 'paying_paused',
-    })
-    if (stopped.code !== null) {
-      if (stopped.code !== 'capture_unanswered') {
-        throw kit.retry('a song request’s hold could not be recorded as never to be taken')
-      }
-      const earlier = await provider.readPayment(accountRef, paymentRef)
-      if (!earlier.complete) {
-        throw kit.retry('a song request may have been paid for, and could not be read')
-      }
-      if (earlier.value.status === 'captured') {
-        await recordTaken(kit, payment.id, earlier.value.capturedMinor)
+    const stopCapture = () =>
+      kit.apply({ type: 'payment.stop_capture', paymentId: payment.id, reason: 'paying_paused' })
+    let stopped = await stopCapture()
+    if (stopped.code === 'capture_unanswered') {
+      const taken = await kit.answerUnanswered(asked, paymentRef)
+      if (taken !== null) {
+        await recordTaken(kit, payment.id, taken.capturedMinor)
         return
       }
+      stopped = await stopCapture()
+    }
+    if (stopped.code !== null) {
+      throw kit.retry('a song request’s hold could not be recorded as never to be taken')
     }
   }
   if (attempt !== 'recorded') {

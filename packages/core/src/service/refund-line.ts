@@ -42,8 +42,9 @@
 // 11-28): the key's IP lock is set but never relied on, so an owner's tap is no proof it is safe.
 //
 // Locks: the payment's route locks (`lockRoute`: the table's order, the refund alert, the payment), then
-// the payment's refund rows. The venue's account row is taken last, `FOR UPDATE`, when a stray refund
-// stops the route or an owner switches it back on.
+// the payment's refund rows. Where a stray refund may stop the route, the venue's account row is locked
+// before the payment (`mayBeStray`, #1290), as a stop of paying does. Switching the route back on
+// locks the account's row and no payment.
 
 import {
   alerts,
@@ -254,7 +255,10 @@ async function raiseAlert(
   await stx.log({ kind: 'alert.raised', reason: kind, details: { alertId: id } })
 }
 
-/** Stops the route for a stray refund; the first stop stands. Never touches a refund already confirmed. */
+/**
+ * Stops the route for a stray refund; the first stop stands. Never touches a refund already confirmed.
+ * The account's row is locked already, before the payment (`lockAccountRow`).
+ */
 async function switchOff(stx: ServiceTx, reason: 'stray'): Promise<boolean> {
   const switched = await stx.tx
     .update(paymentAccounts)

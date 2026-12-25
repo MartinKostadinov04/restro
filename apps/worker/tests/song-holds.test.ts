@@ -1007,7 +1007,7 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
       })
 
       it.each([
-        ['refused', { kind: 'refuse', code: 'not_supported' }],
+        ['refused for access', { kind: 'refuse', code: 'access_lost' }],
         ['not answered', { kind: 'timeout_before' }],
       ] as const)(
         'its capture never landed and the release is %s: nothing is recorded, and it is tried again later',
@@ -1032,6 +1032,24 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
           })
         },
       )
+
+      it('its capture never landed and the hold cannot be released: read back until it is gone', async () => {
+        const moved = engine.movedMinor(providerRef(accountRef))
+        const { paymentId } = await captureLost('Paused, not releasable')
+        engine.fault('release', { kind: 'refuse', code: 'not_supported' })
+        await runOnce(paymentId)
+        // The card's own refusal: not sent again, as for a table's payment. Nothing is said yet.
+        const tried = await releaseSteps(paymentId)
+        expect(await everyJob(paymentId)).toEqual([])
+        expect(await releaseSteps(paymentId)).toEqual(tried)
+        expect(await records(paymentId)).toBe(0)
+        expect(await stored(paymentId)).toMatchObject({ state: 'held', captured_minor: null })
+        payClock.advance(8 * 24 * 60 * 60_000)
+        expect(await everyJob(paymentId)).toEqual([])
+        expect(await records(paymentId)).toBe(1)
+        expect(await stored(paymentId)).toMatchObject({ state: 'released', captured_minor: null })
+        expect(engine.movedMinor(providerRef(accountRef)) - moved).toBe(0)
+      })
 
       it('between the worker’s last look and its attempt: the record instead of a charge', async () => {
         const { requestId, paymentId } = await held('Paused at the attempt')
