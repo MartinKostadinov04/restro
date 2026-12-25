@@ -8,10 +8,10 @@
 //        `refundLine` with the refund row's id as the idempotency key, and record the answer
 //        (`payment.refund_sent`): the provider's id of the refund, or "did not go through". A
 //        timeout is `unknown`: the next run asks again with the same key, so a retry can never pay
-//        twice. A refusal of Restro's access is no failure either (#1290): the call made nothing, and
-//        the next run asks under a new key, until access is back or the venue's removal of Restro is
-//        recorded. Where an earlier call got no answer, the provider's refunds are read before a new
-//        key is used;
+//        twice. A refusal of Restro's access is no failure either (#1290): the next run asks under a
+//        new key, until access is back or the venue's removal of Restro is recorded. That call made
+//        nothing, but an earlier one may have, even one Restro has no record of, so the provider's
+//        refunds are always read before a new key is used;
 //     2. asked: read the payment and its refunds back from the provider and record them
 //        (`payment.observe`), which is the only thing that makes the refund "refunded" (D72: no
 //        local success).
@@ -242,8 +242,14 @@ export async function runPaymentRefunds(
             // Something went back that Restro did not know of: read it first, so that the next try
             // asks for what is left. The list may also show this very refund.
             const read = await readBack(env, provider, row)
-            if (read === null || read.listed) {
-              if (read?.recorded === true) readBackCount += 1
+            if (read === null) {
+              // What is left is not known yet: the same key asks again, and the wait's clock runs.
+              await recordNotSent(env, row, { outcome: 'unanswered' })
+              waiting += 1
+              continue
+            }
+            if (read.listed) {
+              if (read.recorded) readBackCount += 1
               else waiting += 1
               continue
             }

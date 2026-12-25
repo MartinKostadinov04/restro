@@ -11,9 +11,11 @@ import { sql } from 'drizzle-orm'
 export const REFUND_LINE_STEP = 'refundLine'
 
 /**
- * The key of a refund's next call. A call refused for access made nothing, and a provider may answer
- * that key with the refusal for ever, so each such refusal moves on to a new one; a call with no
- * answer keeps its key, so the provider makes the refund once.
+ * The key of a refund's next call. A provider may answer a key it refused for access with that refusal
+ * for ever, so each such refusal moves on to a new one; a call with no answer keeps its key, so the
+ * provider makes the refund once. The refused call made nothing, but one before it may have made the
+ * refund, recorded here or not: before every new key the provider's refunds are read
+ * (`PendingRefund.readFirst`).
  */
 export function refundKey(refundId: string, accessRefusals: number): string {
   return accessRefusals === 0 ? refundId : `${refundId}:${accessRefusals + 1}`
@@ -39,7 +41,3 @@ export const refundWaitsForAccessSql = sql<boolean>`(${paymentRefunds.providerRe
   and ${paymentRefunds.failedAt} is null
   and coalesce((select s.outcome = 'refused' from ${paymentSteps} s
     where ${callsOfRefund} order by s.seq desc limit 1), false))`
-
-/** True where a call of the refund got no answer: it may have been made at the provider. */
-export const refundUnansweredSql = sql<boolean>`exists (select 1 from ${paymentSteps} s
-  where ${callsOfRefund} and s.outcome = 'unknown')`

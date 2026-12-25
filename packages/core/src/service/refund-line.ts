@@ -98,12 +98,7 @@ import {
   refundPlaceOf,
 } from './payment-refunds'
 import { advanceBill, advanceBillOn, advancePrepaymentOf, refundBillIdSql } from './refund-advance'
-import {
-  refundAccessRefusalsSql,
-  refundKey,
-  refundUnansweredSql,
-  refundWaitsForAccessSql,
-} from './refund-steps'
+import { refundAccessRefusalsSql, refundKey, refundWaitsForAccessSql } from './refund-steps'
 import { refundAlarm } from './refund-tripwire'
 import { accepted, refused } from './results'
 
@@ -1093,12 +1088,13 @@ async function refundAdvanceLine(
  * through, so no storno is due for it). Repeating an answer changes nothing.
  *
  * A refund stays to be sent, and its tries are not counted, while (#1290):
- * - the provider refuses Restro's access (`failed` with such a code): it made nothing, and the
- *   refund goes out once access is back. It ends as a failure once the venue's removal of Restro is
- *   recorded, as any other refusal does at once;
- * - the call got no answer (`unanswered`): a timeout is not an answer, and the worker asks again
- *   with the same key;
- * - whether an earlier call landed can't be read while access is refused (`unread`): none is made.
+ * - the provider refuses Restro's access (`failed` with such a code): that call made nothing, and
+ *   the refund goes out once access is back. It ends as a failure once the venue's removal of Restro
+ *   is recorded, as any other refusal does at once;
+ * - the call settled nothing (`unanswered`): it got no answer (a timeout is not one), or too little
+ *   is left at the provider and its refunds can't be read. The worker asks again with the same key;
+ * - after a refusal of access the provider's refunds can't be read (`unread`): whether an earlier
+ *   call made this one is not known, so no call is made.
  * The worker may say each of them on every run; the result then carries `waiting`.
  */
 export function paymentRefundSent() {
@@ -1339,8 +1335,9 @@ export interface PendingRefund {
   /** The key its next call takes (`refundKey`): a new one after each refusal of access (#1290). */
   readonly idempotencyKey: string
   /**
-   * True where a call got no answer and a later one was refused for access: the next call takes a new
-   * key, so the provider's refunds are read first, in case the unanswered one was made.
+   * True where the last call was refused for access: the next one takes a new key, so the provider's
+   * refunds are read first. The refused call made nothing, but an earlier one may have, and Restro's
+   * own record of that can be missing (the worker died, or could not write it down).
    */
   readonly readFirst: boolean
 }
@@ -1400,7 +1397,6 @@ export async function pendingRefunds(pool: DbPool): Promise<readonly PendingRefu
                 and r.confirmed_at is null), 0) end`,
           accessRefusals: refundAccessRefusalsSql,
           waitsForAccess: refundWaitsForAccessSql,
-          unanswered: refundUnansweredSql,
         })
         .from(paymentRefunds)
         .innerJoin(payments, eq(payments.id, paymentRefunds.paymentId))
@@ -1457,7 +1453,7 @@ export async function pendingRefunds(pool: DbPool): Promise<readonly PendingRefu
         closedQuantity: row.closedQuantity ?? null,
         unsentMinor: Number(row.unsentMinor),
         idempotencyKey: refundKey(row.refundId, row.accessRefusals),
-        readFirst: row.waitsForAccess && row.unanswered,
+        readFirst: row.waitsForAccess,
       })
     }
   }

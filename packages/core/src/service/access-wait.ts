@@ -9,8 +9,9 @@
 // connection.
 //
 // A refund's calls are steps too (`REFUND_LINE_STEP`), written only where a call left the refund as
-// it was: refused for access (nothing was made, so the next call takes a new key), or no answer (the
-// same key asks again, and the provider makes the refund once).
+// it was: refused for access (the next call takes a new key, once the provider's refunds show that no
+// earlier call made this one), or nothing settled (the same key asks again, and the provider makes the
+// refund once).
 
 import { alerts, paymentAccounts, paymentHolds, paymentSteps } from '@restro/db'
 import { and, eq, isNull, sql } from 'drizzle-orm'
@@ -252,14 +253,15 @@ export const ACCESS_WAIT_COMMANDS = {
 /** What a call left as it was. */
 export type RefundWait =
   | { readonly kind: 'refused'; readonly code: string; readonly requestId: string | null }
+  /** No answer; or too little is left at the provider, and its refunds can't be read. */
   | { readonly kind: 'unanswered' }
-  /** No call was made: whether an earlier one landed can't be read while access is refused. */
+  /** No call was made: after a refusal of access, whether an earlier one landed can't be read. */
   | { readonly kind: 'unread' }
 
 /**
  * A refund that stays to be sent: its call is recorded (a repeat of the same answer under the same key
  * is not), and Restro's team is told once per payment after 30 minutes: of the access that is
- * refused, or, where the provider gives no answer, that the payment is not moving on.
+ * refused, or, where the calls settle nothing, that the payment is not moving on.
  */
 export async function refundWaits(
   stx: ServiceTx,
