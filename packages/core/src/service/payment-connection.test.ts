@@ -8,7 +8,7 @@
 import { randomUUID } from 'node:crypto'
 
 import { withTenant } from '@restro/db'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { hasDatabase } from '../apply/test-database'
 import { accessRemovedAt, readAccountChecks } from '../payment-connection'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
@@ -945,6 +945,169 @@ describe.skipIf(!hasDatabase)('connecting a payment account (as the restro_app r
       expect(rows).toHaveLength(1)
       const attempt = readAccountChecks((await account())?.checks).connectAttempt
       expect(attempt).not.toBeNull()
+    })
+  })
+
+  // Paying stopped: whoever may still be let go without a charge is recorded in the same breath.
+  describe('what a stop of paying records (D214)', () => {
+    interface Seeded {
+      readonly state: string
+      readonly reason?: string
+      readonly accountRef?: string | null
+      readonly providerKind?: string
+      readonly capturedMinor?: number
+      /** Steps written before the stop, as [step, outcome]. */
+      readonly steps?: readonly (readonly [string, string])[]
+    }
+    const seed = async (payment: Seeded) => {
+      const tableId = world.tables[1] as string
+      const open = await world.owner.query<{ id: string }>(
+        'select id from restro.sittings where table_id = $1 and ended_at is null',
+        [tableId],
+      )
+      const sittingId = open.rows[0]?.id ?? (await world.openSitting(tableId))
+      const id = `py_${randomUUID().replaceAll('-', '').slice(0, 20)}`
+      const settled = ['unconfirmed', 'released', 'captured'].includes(payment.state)
+      await world.owner.query(
+        `insert into restro.payments
+           (id, tenant_id, venue_id, table_id, sitting_id, service_date, kind, state, reason,
+            handle_hash, currency, provider_kind, provider_account_ref, amount_minor, captured_minor, settled_at,
+            source, actor, job_id)
+         values ($1, $2, $3, $4, $5, current_date, 'on_bill', $6, $7,
+                 encode(sha256(convert_to($1, 'UTF8')), 'hex'), 'EUR', $8, $9, 1000, $10,
+                 case when $11::boolean then now() end, 'restro', 'system', 'test-seed')`,
+        [
+          id,
+          world.tenantId,
+          world.venueId,
+          tableId,
+          sittingId,
+          payment.state,
+          payment.reason ?? null,
+          payment.providerKind ?? 'sim-pay',
+          payment.accountRef === undefined ? ACCOUNT : payment.accountRef,
+          payment.capturedMinor ?? null,
+          settled,
+        ],
+      )
+      for (const [step, outcome] of payment.steps ?? []) {
+        await world.owner.query(
+          `insert into restro.payment_steps
+             (tenant_id, venue_id, payment_id, step, outcome, source, actor, job_id)
+           values ($1, $2, $3, $4, $5, 'restro', 'system', 'test-seed')`,
+          [world.tenantId, world.venueId, id, step, outcome],
+        )
+      }
+      return id
+    }
+    /** The records of these payments: how many each has, and why. */
+    const recorded = async (ids: Readonly<Record<string, string>>) => {
+      const { rows } = await world.owner.query<{ payment_id: string; answer: string }>(
+        `select payment_id, answer from restro.payment_steps
+          where payment_id = any($1::text[]) and step = 'stopCapture' order by seq`,
+        [Object.values(ids)],
+      )
+      return Object.fromEntries(
+        Object.entries(ids).map(([name, id]) => [
+          name,
+          rows.filter((row) => row.payment_id === id).map((row) => row.answer),
+        ]),
+      )
+    }
+    const breaker = (action: 'pause' | 'lift') =>
+      worker({
+        type: 'paying.breaker',
+        action,
+        cause: 'provider_unreachable',
+        breaker: { cause: 'provider_unreachable', probes: 1 },
+        unstable: false,
+      } as ServiceCommand)
+    const restricted = () =>
+      worker({
+        type: 'payment_account.observed',
+        accountRef: ACCOUNT,
+        canTakePayments: false,
+        missing: ['identity document'],
+        afterReturn: false,
+        guestHost: null,
+        displayName: null,
+      })
+    const removed = () => worker({ type: 'payment_account.lost', accountRef: ACCOUNT })
+
+    /** One payment of every sort: those that may be stopped, and those that never are. */
+    const everySort = async () => {
+      const may = {
+        requested: await seed({ state: 'requested', accountRef: null }),
+        atTheForm: await seed({ state: 'awaiting_guest' }),
+        held: await seed({ state: 'held' }),
+        itemsMoved: await seed({ state: 'isolated', steps: [['isolateLines', 'done']] }),
+        captureNotLanded: await seed({
+          state: 'checked',
+          steps: [
+            ['capture', 'attempting'],
+            ['capture', 'refused'],
+          ],
+        }),
+        awaitingAPerson: await seed({ state: 'unconfirmed', reason: 'enter_unknown' }),
+      }
+      const never = {
+        captureUnanswered: await seed({
+          state: 'checked',
+          steps: [
+            ['capture', 'attempting'],
+            ['capture', 'unknown'],
+          ],
+        }),
+        captured: await seed({ state: 'captured', capturedMinor: 1_000 }),
+        closed: await seed({ state: 'closed', steps: [['payAndClose', 'done']] }),
+        closeUnknown: await seed({
+          state: 'unconfirmed',
+          reason: 'close_unknown',
+          steps: [['payAndClose', 'attempting']],
+        }),
+        receiptPrinted: await seed({ state: 'unconfirmed', reason: 'receipt_printed' }),
+        over: await seed({ state: 'released', reason: 'test' }),
+        earlierAccount: await seed({ state: 'held', accountRef: 'acct_an_earlier_one' }),
+        otherProvider: await seed({ state: 'held', providerKind: 'other-pay' }),
+      }
+      return { may, never }
+    }
+    const each = (ids: Readonly<Record<string, string>>, answers: readonly string[]) =>
+      Object.fromEntries(Object.keys(ids).map((name) => [name, answers]))
+
+    beforeEach(() => connected(true))
+    afterEach(async () => {
+      await world.owner.query(
+        `update restro.payments set state = 'released', reason = 'test', settled_at = now()
+          where venue_id = $1 and (settled_at is null or state = 'unconfirmed')`,
+        [world.venueId],
+      )
+    })
+
+    it.each([
+      ['the breaker pauses it', () => breaker('pause')],
+      ['the provider restricts the account', restricted],
+    ])('%s: every payment that may be stopped, and no other', async (_name, stop) => {
+      const { may, never } = await everySort()
+      expect(await stop()).toMatchObject({ status: 'accepted' })
+      expect(await recorded(may)).toEqual(each(may, ['paying_paused']))
+      expect(await recorded(never)).toEqual(each(never, []))
+    })
+
+    it('once per payment, however often paying stops', async () => {
+      const held = await seed({ state: 'held' })
+      expect(await breaker('pause')).toMatchObject({ status: 'accepted' })
+      expect(await restricted()).toMatchObject({ details: { state: 'lost_access' } })
+      expect(await breaker('lift')).toMatchObject({ status: 'accepted' })
+      expect(await breaker('pause')).toMatchObject({ status: 'accepted' })
+      expect(await recorded({ held })).toEqual({ held: ['paying_paused'] })
+    })
+
+    it('a removed account records nothing: its payments end as a removal says', async () => {
+      const held = await seed({ state: 'held' })
+      expect(await removed()).toMatchObject({ details: { state: 'lost_access' } })
+      await breaker('pause')
+      expect(await recorded({ held })).toEqual({ held: [] })
     })
   })
 

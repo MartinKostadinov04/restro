@@ -82,7 +82,7 @@ import { releaseExpiredSongs, unsweptSongNights } from '../src/jobs/song-nights'
 import type { JobQueue } from '../src/jobs/types'
 import { createLogger } from '../src/logger'
 import { accessWatch } from './access-watch'
-import { captureStops } from './capture-stopped'
+import { captureStops, duringTheHold } from './capture-stopped'
 import {
   allowSlowSetup,
   createTestDatabase,
@@ -774,11 +774,12 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
   })
 
   describe('a song’s hold Restro will never charge: its capture stopped (#1290)', () => {
-    const { stop, attempt, records } = captureStops({
-      pool: () => pool,
-      venue: () => ({ tenantId, venueId }),
-      ownerUrl: () => db.ownerUrl,
-    })
+    const { stop, attempt, records, pausePaying, liftPaying, readAccount, atTheSameMoment } =
+      captureStops({
+        pool: () => pool,
+        venue: () => ({ tenantId, venueId }),
+        ownerUrl: () => db.ownerUrl,
+      })
 
     it('played: nothing is captured, and the hold is let go as after a refused capture', async () => {
       const { requestId, paymentId, ref } = await held('Capture stopped')
@@ -817,6 +818,208 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
         code: 'capture_unanswered',
       })
       expect(await records(paymentId)).toBe(0)
+    })
+
+    // Paying stops at the venue: an outage's pause, or the provider restricting the account.
+    describe('paying stops while a song’s card is held', () => {
+      const STOPS = [
+        ['an outage’s pause', pausePaying, liftPaying],
+        [
+          'the account restricted',
+          () => readAccount(accountRef, false),
+          () => readAccount(accountRef, true),
+        ],
+      ] as const
+      const accountIs = (paused: boolean) =>
+        query(
+          `update restro.payment_accounts
+              set state = 'connected', paying_paused_at = case when $2 then now() end,
+                  checks = jsonb_set(checks - 'lostReason', '{cardPayments}', 'true'),
+                  breaker = '{}'::jsonb
+            where venue_id = $1`,
+          [venueId, paused],
+        )
+      afterEach(() => accountIs(false))
+      const captureSteps = async (paymentId: string) =>
+        (await steps(paymentId)).filter((step) => step.startsWith('capture:'))
+      /** The recovery's pass long after, then whatever jobs it queued for the payment. */
+      async function everyJob(paymentId: string) {
+        const { provider: watched, captured } = watchedProvider(provider, {})
+        const watching = { ...deps(), providers: new Map([[SIM_PAY_KIND, watched]]) }
+        const run = async (job: typeof preparePayment) => {
+          try {
+            await job(env(), target(paymentId), watching)
+          } catch (error) {
+            if (!(error instanceof PaymentStepRetry)) throw error
+          }
+        }
+        for (let pass = 0; pass < 3; pass += 1) {
+          await untouchedFor(paymentId, 3)
+          sent.length = 0
+          await recover()
+          const names = sent
+            .filter((job) => (job.data as { paymentId?: string }).paymentId === paymentId)
+            .map((job) => job.name)
+          if (names.includes('payment-check')) await run(checkPayment)
+          if (names.includes('payment-prepare')) await run(preparePayment)
+        }
+        return captured
+      }
+      /** The hold let go with nothing taken; the guest's request follows the money that left it. */
+      async function letGo(paymentId: string) {
+        expect(await stored(paymentId)).toMatchObject({
+          state: 'released',
+          reason: 'paying_unavailable',
+          captured_minor: null,
+        })
+        expect(await captureSteps(paymentId)).toEqual([])
+        expect(engine.paymentsOf(providerRef(accountRef), paymentId as never)).toEqual([
+          expect.objectContaining({ status: 'released' }),
+        ])
+        expect(await alertsOf(paymentId)).toEqual([])
+      }
+
+      it.each(STOPS)(
+        '%s, not played yet: recorded, and let go by the recovery with paying still stopped',
+        async (_, stopPaying) => {
+          const { requestId, paymentId } = await held(`Waiting ${_}`)
+          expect(await stopPaying()).toMatchObject({ status: 'accepted' })
+          expect(await records(paymentId)).toBe(1)
+          expect(await everyJob(paymentId)).toEqual([])
+          await letGo(paymentId)
+          expect(await request(requestId)).toMatchObject({ status: 'released' })
+        },
+      )
+
+      it.each(STOPS)(
+        '%s, not played yet, then lifted and played: never captured',
+        async (_, stopPaying, back) => {
+          const { requestId, paymentId } = await held(`Lifted ${_}`)
+          await stopPaying()
+          expect(await records(paymentId)).toBe(1)
+          expect(await back()).toMatchObject({ status: 'accepted' })
+          await markedPlayed(requestId)
+          expect(await everyJob(paymentId)).toEqual([])
+          await letGo(paymentId)
+        },
+      )
+
+      it.each(STOPS)(
+        '%s with the capture due: never captured, before it lifts or after',
+        async (_, stopPaying, back) => {
+          const { requestId, paymentId } = await held(`Due ${_}`)
+          await markedPlayed(requestId)
+          await stopPaying()
+          expect(await records(paymentId)).toBe(1)
+          expect(await back()).toMatchObject({ status: 'accepted' })
+          expect(await everyJob(paymentId)).toEqual([])
+          await letGo(paymentId)
+        },
+      )
+
+      it('its capture unanswered: nothing is recorded, and the song is charged once', async () => {
+        const { requestId, paymentId } = await held('Paused unanswered')
+        await markedPlayed(requestId)
+        const moved = engine.movedMinor(providerRef(accountRef))
+        engine.fault('capture', { kind: 'land_then_timeout' })
+        const { provider: unread } = watchedProvider(provider, { before: () => engine.failReads() })
+        await preparePayment(env(), target(paymentId), {
+          ...deps(),
+          providers: new Map([[SIM_PAY_KIND, unread]]),
+        }).catch((error) => {
+          if (!(error instanceof PaymentStepRetry)) throw error
+        })
+        await pausePaying()
+        expect(await records(paymentId)).toBe(0)
+        engine.clearFaults()
+        expect(await everyJob(paymentId)).toEqual([])
+        expect(await stored(paymentId)).toMatchObject({ state: 'captured', captured_minor: '500' })
+        expect(engine.movedMinor(providerRef(accountRef)) - moved).toBe(500)
+      })
+
+      it('between the worker’s last look and its attempt: the record instead of a charge', async () => {
+        const { requestId, paymentId } = await held('Paused at the attempt')
+        await markedPlayed(requestId)
+        // Paying stopped with nothing recorded, as when the pause met another payment's command.
+        await accountIs(true)
+        expect(await records(paymentId)).toBe(0)
+        expect(await attempt(paymentId)).toMatchObject({
+          status: 'refused',
+          code: 'paying_stopped',
+        })
+        expect(await everyJob(paymentId)).toEqual([])
+        expect(await records(paymentId)).toBe(1)
+        await letGo(paymentId)
+      })
+
+      it.each(['the attempt first', 'the pause first'])(
+        'the attempt and the pause at the same moment, %s: one of them stands',
+        async (order) => {
+          const { paymentId } = await held(`Same moment ${order}`)
+          const attemptFirst = order === 'the attempt first'
+          const answers = await atTheSameMoment(
+            paymentId,
+            attemptFirst ? attempt : pausePaying,
+            attemptFirst ? pausePaying : attempt,
+          )
+          expect(answers.map((answer) => answer.status)).toEqual(
+            attemptFirst ? ['accepted', 'accepted'] : ['accepted', 'refused'],
+          )
+          expect(await records(paymentId)).toBe(attemptFirst ? 0 : 1)
+          expect(await captureSteps(paymentId)).toEqual(attemptFirst ? ['capture:attempting'] : [])
+        },
+      )
+
+      it('the card held after paying stopped: recorded with the hold, and let go', async () => {
+        const { paymentId } = await asked('Held while stopped')
+        await preparePayment(env(), target(paymentId), deps())
+        engine.guest.pay(providerRef((await stored(paymentId))?.provider_payment_ref ?? ''))
+        await accountIs(true)
+        await checkPayment(env(), target(paymentId), deps())
+        expect(await stored(paymentId)).toMatchObject({ state: 'held' })
+        expect(await records(paymentId)).toBe(1)
+        await accountIs(false)
+        expect(await everyJob(paymentId)).toEqual([])
+        await letGo(paymentId)
+      })
+
+      it('between the hold’s call and its answer: no card form, and the hold is let go', async () => {
+        const { paymentId } = await asked('Hold on its way')
+        await preparePayment(env(), target(paymentId), {
+          ...deps(),
+          providers: new Map([[SIM_PAY_KIND, duringTheHold(provider, pausePaying)]]),
+        })
+        expect(await records(paymentId)).toBe(1)
+        expect((await stored(paymentId))?.form_values).toBeNull()
+        expect(await everyJob(paymentId)).toEqual([])
+        expect((await stored(paymentId))?.form_values).toBeNull()
+        await letGo(paymentId)
+      })
+
+      it('recorded before its form was made: no card form opens once paying is back', async () => {
+        const { paymentId } = await asked('Recorded before the form')
+        await pausePaying()
+        expect(await records(paymentId)).toBe(1)
+        await liftPaying()
+        await preparePayment(env(), target(paymentId), deps())
+        expect(await stored(paymentId)).toMatchObject({
+          state: 'released',
+          reason: 'paying_unavailable',
+          form_values: null,
+        })
+        expect(engine.paymentsOf(providerRef(accountRef), paymentId as never)).toEqual([])
+      })
+
+      it('the card form open when paying stopped: closed, and a card paid into it let go', async () => {
+        const { paymentId } = await asked('Form open')
+        await preparePayment(env(), target(paymentId), deps())
+        await pausePaying()
+        expect(await records(paymentId)).toBe(1)
+        await liftPaying()
+        engine.guest.pay(providerRef((await stored(paymentId))?.provider_payment_ref ?? ''))
+        expect(await everyJob(paymentId)).toEqual([])
+        await letGo(paymentId)
+      })
     })
   })
 
