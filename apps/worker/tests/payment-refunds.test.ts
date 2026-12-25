@@ -1209,6 +1209,46 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
       expect(await keyAlerts()).toHaveLength(1)
     })
 
+    it('the refund key is refused at a second club while its alert stands at the first: no second alert', async () => {
+      await forgetKeyAlerts()
+      const first = newId('tn')
+      await provisionTenant(pool, { tenantId: first, name: 'First club' })
+      await query(
+        `insert into restro.auth_organization (id, name, slug) values ($1, 'First club', $2)`,
+        [first, `refund-${newId('tn').slice(3, 11)}`],
+      )
+      const { id: firstVenue } = await provisionVenue(pool, first, {
+        name: 'First club',
+        slug: testSlug('refund'),
+      })
+      await applyService(
+        pool,
+        { type: 'paying.refund_key', action: 'raise', providerKind: KIND, requestId: 'req_first' },
+        {
+          tenantId: first,
+          venueId: firstVenue,
+          origin: 'worker',
+          actor: { kind: 'system' },
+          jobId: `refund-test-${randomUUID()}`,
+        },
+      )
+      const open = () =>
+        query<{ venue_id: string }>(
+          `select venue_id from restro.alerts
+            where kind = 'payment_refund_key_refused' and done_at is null`,
+        )
+      await asked()
+      answers = [noAccess()]
+      refundAccess = KEY_REFUSED
+      expect(await run()).toMatchObject({ waiting: 1 })
+      expect(await open()).toEqual([{ venue_id: firstVenue }])
+
+      // Taken again: the alert closes where it stands, though no refund of that club waited.
+      refundAccess = KEY_TAKEN
+      await run()
+      expect(await open()).toEqual([])
+    })
+
     it('the refund key is taken again while no refund waits: the alert closes by its reading', async () => {
       await forgetKeyAlerts()
       const target = await asked()

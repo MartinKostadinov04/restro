@@ -69,9 +69,10 @@ async function close(stx: ServiceTx, kind: string, id: string, quietly: boolean)
 
 /**
  * `paying.call_refused`: the provider refused one kind of call three times running at an account
- * that is otherwise reached, or took it again. Restro's team is told once a service day per venue
- * and call, also after a person marked it done; one that closed because the call worked again
- * leaves room for the next. It closes with no message: nothing was paused.
+ * that is otherwise reached, or took it again. Restro's team is told once per venue and call while
+ * the alert is open, and not again on the service day a person marked it done; one that closed
+ * because the call worked again leaves room for the next. It closes with no message: nothing was
+ * paused.
  */
 export function payingCallRefused() {
   return defineCommand({
@@ -101,10 +102,12 @@ export function payingCallRefused() {
         kind,
         and(
           sameCall,
-          eq(alerts.serviceDate, stx.serviceDate),
           or(
             isNull(alerts.doneAt),
-            sql`coalesce(${alerts.details} ->> 'closedQuietly', 'false') <> 'true'`,
+            and(
+              eq(alerts.serviceDate, stx.serviceDate),
+              sql`coalesce(${alerts.details} ->> 'closedQuietly', 'false') <> 'true'`,
+            ),
           ),
         ),
       )

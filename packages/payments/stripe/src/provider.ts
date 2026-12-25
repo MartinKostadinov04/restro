@@ -177,6 +177,9 @@ function requestIdOf(answer: unknown): string | null {
   return id.success ? id.data : null
 }
 
+/** Who hears a paying step's calls, if anybody does. */
+type Heard = ProviderCallListener | undefined
+
 /** The Stripe provider. Throws `StripeConfigError` when the key does not fit the environment. */
 export function createStripeProvider(options: StripeProviderOptions): PaymentProvider {
   const { key } = checkStripePlatformKey(options.env, options.key)
@@ -201,34 +204,6 @@ export function createStripeProvider(options: StripeProviderOptions): PaymentPro
           timeout: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
           httpClient: Stripe.createFetchHttpClient(fetchFn),
         })
-  const clients: StripeClients = { stripe, refundClient, now }
-  const provider = stripeProvider(clients, null)
-  const hearing = (heard?: ProviderCallListener) =>
-    heard === undefined ? provider : stripeProvider(clients, heard)
-  return {
-    ...provider,
-    createHold: (request, heard) => hearing(heard).createHold(request),
-    findByPaymentId: (accountRef, paymentId, holdId, heard) =>
-      hearing(heard).findByPaymentId(accountRef, paymentId, holdId),
-    readPayment: (accountRef, paymentRef, heard) =>
-      hearing(heard).readPayment(accountRef, paymentRef),
-    capture: (request, heard) => hearing(heard).capture(request),
-    release: (request, heard) => hearing(heard).release(request),
-  }
-}
-
-interface StripeClients {
-  readonly stripe: Stripe
-  readonly refundClient: Stripe | null
-  readonly now: () => Date
-}
-
-/** The provider over its clients; `listener` hears each call of a paying step. */
-function stripeProvider(
-  clients: StripeClients,
-  listener: ProviderCallListener | null,
-): PaymentProvider {
-  const { stripe, refundClient, now } = clients
 
   const on = (accountRef: ProviderRef) => ({ stripeAccount: accountRef.provider })
   const keyed = (accountRef: ProviderRef, idempotencyKey: string) => ({
@@ -237,27 +212,28 @@ function stripeProvider(
   })
 
   /**
-   * Makes a paying step's call and tells the listener how Stripe answered it. `call` is the general
+   * Makes a paying step's call and tells `heard` how Stripe answered it. `call` is the general
    * form Stripe's reference gives the endpoint, so no id stands in it.
    */
   async function asked<T>(
+    heard: Heard,
     accountRef: ProviderRef,
     call: string,
     run: () => Promise<T>,
   ): Promise<T> {
-    if (listener === null) return run()
+    if (heard === undefined) return run()
     let answer: T
     try {
       answer = await run()
     } catch (error) {
       if (readRefusal(error)?.scope === 'account') {
         const { code, requestId } = traceOf(error)
-        listener({ accountRef, call, outcome: 'refused', code, requestId })
+        heard({ accountRef, call, outcome: 'refused', code, requestId })
       }
       throw error
     }
     const requestId = requestIdOf(answer)
-    listener({ accountRef, call, outcome: 'good', code: null, requestId })
+    heard({ accountRef, call, outcome: 'good', code: null, requestId })
     return answer
   }
 
@@ -351,6 +327,7 @@ function stripeProvider(
 
   /** The latest dispute on a captured payment, as it stands now. */
   async function latestDispute(
+    heard: Heard,
     accountRef: ProviderRef,
     intentId: string,
   ): Promise<
@@ -358,7 +335,7 @@ function stripeProvider(
   > {
     // GET /v1/disputes?payment_intent=…: newest first (https://docs.stripe.com/api/disputes/list.md).
     const disputes = await get(listSchema(DisputeSchema), () =>
-      asked(accountRef, 'GET /v1/disputes', () =>
+      asked(heard, accountRef, 'GET /v1/disputes', () =>
         stripe.disputes.list({ payment_intent: intentId, limit: 10 }, on(accountRef)),
       ),
     )
@@ -378,6 +355,7 @@ function stripeProvider(
 
   /** The payment from an intent: its latest charge read too where it was not expanded. */
   async function paymentOf(
+    heard: Heard,
     accountRef: ProviderRef,
     intent: StripePaymentIntent,
   ): Promise<Pieced<ProviderPayment>> {
@@ -385,7 +363,7 @@ function stripeProvider(
     if (typeof intent.latest_charge === 'string') {
       // GET /v1/charges/:id (https://docs.stripe.com/api/charges/retrieve.md)
       const read = await get(ChargeSchema, () =>
-        asked(accountRef, 'GET /v1/charges/:id', () =>
+        asked(heard, accountRef, 'GET /v1/charges/:id', () =>
           stripe.charges.retrieve(intent.latest_charge as string, {}, on(accountRef)),
         ),
       )
@@ -403,7 +381,7 @@ function stripeProvider(
     let dispute: PaymentDisputeState | null = null
     let dueAt: string | null = null
     if (intent.status === 'succeeded') {
-      const latest = await latestDispute(accountRef, intent.id)
+      const latest = await latestDispute(heard, accountRef, intent.id)
       if (!latest.ok) return latest
       dispute = latest.value?.state ?? null
       dueAt = latest.value?.dueAt ?? null
@@ -413,18 +391,19 @@ function stripeProvider(
 
   /** Reads an intent by id with its latest charge. */
   async function readIntent(
+    heard: Heard,
     accountRef: ProviderRef,
     intentId: string,
   ): Promise<Got<ProviderPayment>> {
     // GET /v1/payment_intents/:id?expand[]=latest_charge
     // (https://docs.stripe.com/api/payment_intents/retrieve.md, https://docs.stripe.com/api/expanding_objects.md)
     const read = await get(PaymentIntentSchema, () =>
-      asked(accountRef, 'GET /v1/payment_intents/:id', () =>
+      asked(heard, accountRef, 'GET /v1/payment_intents/:id', () =>
         stripe.paymentIntents.retrieve(intentId, { expand: ['latest_charge'] }, on(accountRef)),
       ),
     )
     if (!read.ok) return read
-    const payment = await paymentOf(accountRef, read.value)
+    const payment = await paymentOf(heard, accountRef, read.value)
     if (payment.ok) return payment
     const error = 'error' in payment ? payment.error : undefined
     return { ok: false, missing: false, reason: payment.reason, error }
@@ -432,12 +411,13 @@ function stripeProvider(
 
   /** A write's answer: the payment it left, mapped (a write that landed but cannot be read is unknown). */
   async function written(
+    heard: Heard,
     accountRef: ProviderRef,
     answer: unknown,
   ): Promise<PaymentWriteOutcome<ProviderPayment>> {
     const intent = PaymentIntentSchema.safeParse(answer)
     if (!intent.success) return { kind: 'unknown', reason: 'Stripe answered an unreadable payment' }
-    const payment = await paymentOf(accountRef, intent.data)
+    const payment = await paymentOf(heard, accountRef, intent.data)
     if (!payment.ok) {
       return {
         kind: 'unknown',
@@ -449,6 +429,7 @@ function stripeProvider(
 
   /** A failed write of a payment step, as an outcome. */
   async function failed(
+    heard: Heard,
     step: WriteStep,
     accountRef: ProviderRef,
     error: unknown,
@@ -456,7 +437,7 @@ function stripeProvider(
     const classified = classify(step, error)
     if (classified.kind !== 'already_released') return failedWrite(classified)
     // Releasing an intent that is already cancelled reaches the goal: answer it as it is now.
-    const read = await readIntent(accountRef, classified.intent.id)
+    const read = await readIntent(heard, accountRef, classified.intent.id)
     if (!read.ok) return { kind: 'unknown', reason: `released, but ${read.reason}`.slice(0, 500) }
     return { kind: 'done', result: read.value }
   }
@@ -466,6 +447,7 @@ function stripeProvider(
    * payment, #543): recent ones listed, older ones searched.
    */
   async function intentsFor(
+    heard: Heard,
     accountRef: ProviderRef,
     paymentId: PaymentId,
     holdId: PaymentHoldId | undefined,
@@ -486,7 +468,7 @@ function stripeProvider(
         return { ok: false, missing: false, reason: 'too many recent payments to list' }
       }
       const listed = await get(listSchema(PaymentIntentSchema), () =>
-        asked(accountRef, 'GET /v1/payment_intents', () =>
+        asked(heard, accountRef, 'GET /v1/payment_intents', () =>
           stripe.paymentIntents.list(
             {
               created: { gte: since },
@@ -515,7 +497,7 @@ function stripeProvider(
         ? byPayment
         : `${byPayment} AND metadata['${HOLD_METADATA_KEY}']:'${holdId}'`
     const searched = await get(SearchResultSchema, () =>
-      asked(accountRef, 'GET /v1/payment_intents/search', () =>
+      asked(heard, accountRef, 'GET /v1/payment_intents/search', () =>
         stripe.paymentIntents.search({ query, limit: 10 }, on(accountRef)),
       ),
     )
@@ -690,7 +672,7 @@ function stripeProvider(
       }
     },
 
-    async createHold(request): Promise<PaymentWriteOutcome<CreateHoldResult>> {
+    async createHold(request, heard): Promise<PaymentWriteOutcome<CreateHoldResult>> {
       const req = CreateHoldRequestSchema.parse(request)
       if (req.amountMinor < STRIPE_CAPABILITIES.minimumMinor(req.currency)) {
         return {
@@ -717,7 +699,7 @@ function stripeProvider(
       // (https://docs.stripe.com/changelog/endive/2026-09-30/removes-the-payment-method-types-parameter-from-payment-intents-and-setup-intents.md).
       let answer: unknown
       try {
-        answer = await asked(req.accountRef, 'POST /v1/payment_intents', () =>
+        answer = await asked(heard, req.accountRef, 'POST /v1/payment_intents', () =>
           stripe.paymentIntents.create(
             {
               amount: req.amountMinor,
@@ -760,11 +742,12 @@ function stripeProvider(
       accountRef,
       paymentId,
       holdId,
+      heard,
     ): Promise<PaymentReading<ProviderPayment | null>> {
       const ref = ProviderRefSchema.parse(accountRef)
       const id = PaymentIdSchema.parse(paymentId)
       const hold = holdId === undefined ? undefined : PaymentHoldIdSchema.parse(holdId)
-      const intents = await intentsFor(ref, id, hold)
+      const intents = await intentsFor(heard, ref, id, hold)
       if (!intents.ok) return unread('the payments were not read', intents)
       const [only, ...more] = [...intents.value]
       if (only === undefined) return { complete: true, value: null }
@@ -775,7 +758,7 @@ function stripeProvider(
             : 'more than one payment carries this hold id',
         )
       }
-      const read = await readIntent(ref, only)
+      const read = await readIntent(heard, ref, only)
       if (!read.ok) return unread('the payment was not read', read)
       if (hold === undefined && read.value.holdId !== undefined) {
         return incomplete("a group payment's payments are read back by their holds")
@@ -783,10 +766,10 @@ function stripeProvider(
       return { complete: true, value: read.value }
     },
 
-    async readPayment(accountRef, paymentRef): Promise<PaymentReading<ProviderPayment>> {
+    async readPayment(accountRef, paymentRef, heard): Promise<PaymentReading<ProviderPayment>> {
       const account = ProviderRefSchema.parse(accountRef)
       const ref = ProviderRefSchema.parse(paymentRef)
-      const read = await readIntent(account, ref.provider)
+      const read = await readIntent(heard, account, ref.provider)
       return read.ok
         ? { complete: true, value: read.value }
         : unread('the payment was not read', read)
@@ -815,7 +798,7 @@ function stripeProvider(
       ) {
         return { complete: true, value: null }
       }
-      const payment = await paymentOf(account, read.value)
+      const payment = await paymentOf(undefined, account, read.value)
       return payment.ok ? { complete: true, value: payment.value } : incomplete(payment.reason)
     },
 
@@ -851,39 +834,47 @@ function stripeProvider(
       return { complete: true, value: newestFirst.reverse() }
     },
 
-    async capture(request) {
+    async capture(request, heard) {
       const req = CaptureRequestSchema.parse(request)
       // POST /v1/payment_intents/:id/capture with `amount_to_capture`: the rest of the hold is
       // released (https://docs.stripe.com/api/payment_intents/capture.md).
       try {
-        const answer = await asked(req.accountRef, 'POST /v1/payment_intents/:id/capture', () =>
-          stripe.paymentIntents.capture(
-            req.paymentRef.provider,
-            { amount_to_capture: req.amountMinor, expand: ['latest_charge'] },
-            keyed(req.accountRef, req.idempotencyKey),
-          ),
+        const answer = await asked(
+          heard,
+          req.accountRef,
+          'POST /v1/payment_intents/:id/capture',
+          () =>
+            stripe.paymentIntents.capture(
+              req.paymentRef.provider,
+              { amount_to_capture: req.amountMinor, expand: ['latest_charge'] },
+              keyed(req.accountRef, req.idempotencyKey),
+            ),
         )
-        return written(req.accountRef, answer)
+        return written(heard, req.accountRef, answer)
       } catch (error) {
-        return failed('capture', req.accountRef, error)
+        return failed(heard, 'capture', req.accountRef, error)
       }
     },
 
-    async release(request) {
+    async release(request, heard) {
       const req = ReleaseRequestSchema.parse(request)
       // POST /v1/payment_intents/:id/cancel: the hold is released, nothing moves
       // (https://docs.stripe.com/api/payment_intents/cancel.md).
       try {
-        const answer = await asked(req.accountRef, 'POST /v1/payment_intents/:id/cancel', () =>
-          stripe.paymentIntents.cancel(
-            req.paymentRef.provider,
-            { expand: ['latest_charge'] },
-            keyed(req.accountRef, req.idempotencyKey),
-          ),
+        const answer = await asked(
+          heard,
+          req.accountRef,
+          'POST /v1/payment_intents/:id/cancel',
+          () =>
+            stripe.paymentIntents.cancel(
+              req.paymentRef.provider,
+              { expand: ['latest_charge'] },
+              keyed(req.accountRef, req.idempotencyKey),
+            ),
         )
-        return written(req.accountRef, answer)
+        return written(heard, req.accountRef, answer)
       } catch (error) {
-        return failed('release', req.accountRef, error)
+        return failed(heard, 'release', req.accountRef, error)
       }
     },
 
@@ -917,7 +908,7 @@ function stripeProvider(
             if (!PaymentIdSchema.safeParse(read.value.metadata?.[PAYMENT_METADATA_KEY]).success) {
               return { complete: true, value: null }
             }
-            const payment = await paymentOf(accountRef, read.value)
+            const payment = await paymentOf(undefined, accountRef, read.value)
             return payment.ok ? { complete: true, value: payment.value } : unreadForRefund(payment)
           },
         },

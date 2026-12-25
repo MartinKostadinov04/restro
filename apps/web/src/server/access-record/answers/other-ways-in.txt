@@ -51,7 +51,9 @@ pay.returned | from guest | no permission
 pay.start | from guest | no permission
 pay_first.set | from staff | settings.connect_payments, or another by its content; a fresh sign-in
 paying.breaker | from worker | no permission
+paying.call_refused | from worker | no permission
 paying.permission_missing | from worker | no permission
+paying.refund_key | from worker | no permission
 payment.access_waiting | from worker | no permission
 payment.account_gone | from worker | no permission
 payment.answer | from staff | money.follow_up
@@ -96,6 +98,7 @@ payment_account.refund_route_on | from staff | settings.connect_payments
 payment_account.return | from staff | settings.connect_payments
 payment_account.started | from worker | no permission
 payment_account.tick | from staff | settings.connect_payments; a fresh sign-in
+payment_account.watched | from worker | no permission
 payment_recovery.failing | from worker | no permission
 payment_recovery.recovered | from worker | no permission
 pin.reset | from staff | settings.roles; a fresh sign-in

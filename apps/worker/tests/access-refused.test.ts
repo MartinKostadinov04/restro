@@ -1516,6 +1516,19 @@ describe.skipIf(!hasDatabase)("the provider refuses Restro's access (#1290)", ()
     expect(await kindsAt(at)).toEqual(['payment_account_lost'])
   })
 
+  it('the watch finds an account closed by its record alone, while the reading made as it still answers', async () => {
+    const at = await idleClub()
+    const stillGood = await engine.readAccess(providerRef(at.accountRef))
+    expect(stillGood.answer).toBe('good')
+    engine.closeAccount(providerRef(at.accountRef))
+    vi.spyOn(provider, 'readAccess').mockResolvedValue(stillGood)
+    await passes(1)
+    await eventually(async () => {
+      expect(await account(at)).toMatchObject({ state: 'lost_access', lost: 'account_closed' })
+    })
+    expect(await kindsAt(at)).toEqual(['payment_account_lost'])
+  })
+
   it('the watch reads an account once a day, a worker started again included', async () => {
     const at = await idleClub()
     const reads = actingReads()

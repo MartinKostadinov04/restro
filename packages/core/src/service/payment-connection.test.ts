@@ -711,6 +711,28 @@ describe.skipIf(!hasDatabase)('connecting a payment account (as the restro_app r
       expect(await watched(second, second)).toMatchObject({ status: 'refused' })
     })
 
+    it('tells of a refused call once while its alert is open, the days after too (#1290)', async () => {
+      await reset()
+      await clearAlerts()
+      await connected(true)
+      const raise = () =>
+        worker({
+          type: 'paying.call_refused',
+          action: 'raise',
+          providerKind: 'sim-pay',
+          call: 'GET /v1/balance',
+          code: null,
+          requestId: null,
+        })
+      expect(await raise()).toMatchObject({ details: { raised: true } })
+      await world.owner.query(
+        `update restro.alerts set service_date = service_date - 1
+         where venue_id = $1 and kind = 'payment_call_refused'`,
+        [world.venueId],
+      )
+      expect(await raise()).toMatchObject({ details: { raised: false } })
+    })
+
     it('makes an open alert say the real reason when access is lost during a reconnect', async () => {
       await clearAlerts()
       await connected(true)
