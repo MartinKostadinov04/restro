@@ -19,6 +19,7 @@ import {
   type RefundLineRequest,
 } from '@restro/core'
 import { createArea, createTable, provisionTenant, provisionVenue } from '@restro/core/apply'
+import { applyService } from '@restro/core/service'
 import { createPool, type DbPool } from '@restro/db'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
@@ -54,6 +55,12 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
   /** The refunds the provider lists, by payment ref. */
   const listed = new Map<string, ProviderRefund[]>()
   let lineRefund = true
+  /** Set while the provider's readings tell nothing. */
+  let unread = false
+  /** What happens once the provider answered a refund, before the worker goes on. */
+  let onAnswer: () => void = () => {}
+  /** The account of every call, in order. */
+  const accounts: string[] = []
 
   const provider = (): PaymentProvider =>
     ({
@@ -66,15 +73,19 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
         lineRefund,
         minimumMinor: () => 50,
       },
-      async readPayment(_account: ProviderRef, paymentRef: ProviderRef) {
+      async readPayment(account: ProviderRef, paymentRef: ProviderRef) {
+        accounts.push(account.provider)
+        if (unread) return { complete: false, reason: 'the reading told nothing' }
         const row = payments.get(paymentRef.provider)
         return { complete: true, value: row as ProviderPayment }
       },
-      async readRefunds(_account: ProviderRef, paymentRef: ProviderRef) {
+      async readRefunds(account: ProviderRef, paymentRef: ProviderRef) {
+        accounts.push(account.provider)
         return { complete: true, value: listed.get(paymentRef.provider) ?? [] }
       },
       async refundLine(request: RefundLineRequest) {
         requests.push(request)
+        accounts.push(request.accountRef.provider)
         const answer = answers[Math.min(requests.length - 1, answers.length - 1)]
         if (answer === undefined) throw new Error('no scripted answer')
         if (answer.kind === 'done') {
@@ -83,6 +94,7 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
             answer.result,
           ])
         }
+        onAnswer()
         return answer
       },
     }) as unknown as PaymentProvider
@@ -144,7 +156,10 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
     requests.length = 0
     listed.clear()
     answers = []
+    accounts.length = 0
     lineRefund = true
+    unread = false
+    onAnswer = () => {}
   })
 
   /** A captured payment of 22.00 with one paid line of 12.00, and a refund row of `amount` for it. */
@@ -420,6 +435,9 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
         'select kind, audience, details from restro.alerts where subject_id = $1 order by id',
         [paymentId],
       )
+    /** What Restro's team was told; the owners' own alert about money that went back is no part. */
+    const toldTeam = async (paymentId: string) =>
+      (await alertsOf(paymentId)).filter(({ audience }) => audience === 'restro')
     /** The payment's recorded steps are `minutes` older. */
     const older = (paymentId: string, minutes: number) =>
       query(
@@ -434,21 +452,26 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
       )
     }
 
-    /** A group payment's captured card of 22.00, and its whole refund (`share_ended`). */
-    async function askedOfCard(amountMinor = 2_200) {
-      const paymentId = newId('py')
+    /**
+     * A group payment's captured card of 22.00, and its whole refund (`share_ended`): of a payment
+     * of its own, or one more card of the payment named.
+     */
+    async function askedOfCard(amountMinor = 2_200, another?: string) {
+      const paymentId = another ?? newId('py')
       const holdId = newId('ph')
       const refundId = newId('rf')
       const ref = `pay_${randomUUID().replaceAll('-', '')}`
-      await query(
-        `insert into restro.payments
-           (id, tenant_id, venue_id, table_id, sitting_id, service_date, kind, state, handle_hash,
-            amount_minor, shared_minor, captured_minor, currency, provider_kind, settled_at,
-            source, actor, job_id)
-         values ($1, $2, $3, $4, $5, $6, 'on_bill', 'captured', encode(sha256(convert_to($1, 'UTF8')), 'hex'),
-                 2200, 2200, 2200, 'EUR', $7, now(), 'restro', 'system', 'test-seed')`,
-        [paymentId, tenantId, venueId, tableId, sittingId, serviceDay, KIND],
-      )
+      if (another === undefined) {
+        await query(
+          `insert into restro.payments
+             (id, tenant_id, venue_id, table_id, sitting_id, service_date, kind, state, handle_hash,
+              amount_minor, shared_minor, captured_minor, currency, provider_kind, settled_at,
+              source, actor, job_id)
+           values ($1, $2, $3, $4, $5, $6, 'on_bill', 'captured', encode(sha256(convert_to($1, 'UTF8')), 'hex'),
+                   2200, 2200, 2200, 'EUR', $7, now(), 'restro', 'system', 'test-seed')`,
+          [paymentId, tenantId, venueId, tableId, sittingId, serviceDay, KIND],
+        )
+      }
       await query(
         `insert into restro.payment_holds
            (id, tenant_id, venue_id, payment_id, state, handle_hash, amount_minor, captured_minor,
@@ -559,6 +582,181 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
       expect(row).toMatchObject({ provider_refund_ref: 're_1', failed_at: null })
       expect(row?.confirmed_at).not.toBeNull()
     })
+
+    it('never sends again a refund that landed and was never recorded, once access is back', async () => {
+      const target = await asked()
+      answers = [made(target.refundId), noAccess(), made(target.refundId, 're_2')]
+      onAnswer = () => {
+        throw new Error('the worker died before the record')
+      }
+      expect(await run()).toMatchObject({ sent: 0, waiting: 1 })
+      expect(await rowOf(target.refundId)).toMatchObject({ provider_refund_ref: null })
+      onAnswer = () => {}
+      expect(await run()).toMatchObject({ sent: 0, failed: 0, waiting: 1 })
+      // Access is back: a new key would make it a second time, so the list is read first.
+      expect(await run()).toMatchObject({ sent: 0, failed: 0, readBack: 1 })
+      expect(listed.get(target.ref)?.map((refund) => refund.ref.provider)).toEqual(['re_1'])
+      expect(requests).toHaveLength(2)
+      const row = await rowOf(target.refundId)
+      expect(row).toMatchObject({ provider_refund_ref: 're_1', failed_at: null })
+      expect(row?.confirmed_at).not.toBeNull()
+    })
+
+    it('makes no call while the refunds can’t be read back, and ends as a failure once Restro was removed', async () => {
+      const target = await asked()
+      answers = [unanswered, noAccess(), made(target.refundId)]
+      await run()
+      await run()
+      unread = true
+      await older(target.paymentId, 29)
+      expect(await run()).toMatchObject({ sent: 0, failed: 0, waiting: 1 })
+      expect(await alertsOf(target.paymentId)).toEqual([])
+      await older(target.paymentId, 2)
+      expect(await run()).toMatchObject({ sent: 0, failed: 0, waiting: 1 })
+      // No call was made, so the alert names none.
+      expect(await alertsOf(target.paymentId)).toMatchObject([{ kind: 'payment_access_waiting' }])
+      expect((await alertsOf(target.paymentId))[0]?.details).not.toHaveProperty('requestId')
+      expect(await rowOf(target.refundId)).toMatchObject({ failed_at: null })
+      await lost('access_removed')
+      try {
+        expect(await run()).toMatchObject({ sent: 0, failed: 1 })
+      } finally {
+        await lost(null)
+      }
+      expect((await rowOf(target.refundId))?.failed_at).not.toBeNull()
+      expect(requests).toHaveLength(2)
+    })
+
+    it('a refund the provider already made is no failure where it says too little is left', async () => {
+      const target = await asked()
+      // Made by a call whose answer never came, under a key the provider keeps no more.
+      listed.set(target.ref, [(made(target.refundId) as { result: ProviderRefund }).result])
+      answers = [tooMuch]
+      expect(await run()).toMatchObject({ sent: 0, failed: 0, readBack: 1 })
+      const row = await rowOf(target.refundId)
+      expect(row).toMatchObject({ provider_refund_ref: 're_1', failed_at: null })
+      expect(row?.confirmed_at).not.toBeNull()
+      expect(await rowsOf(target.paymentId)).toHaveLength(1)
+    })
+
+    it('too little left and no reading: told once after 30 minutes, then the next try asks for what is left', async () => {
+      const target = await askedOfCard()
+      target.givenBack(700)
+      answers = [tooMuch]
+      unread = true
+      for (const [minutes, told] of [
+        [0, 0],
+        [29, 0],
+        [2, 1],
+        [2, 1],
+      ] as const) {
+        await older(target.paymentId, minutes)
+        expect(await run()).toMatchObject({ sent: 0, failed: 0, waiting: 1 })
+        expect((await alertsOf(target.paymentId)).map(({ kind }) => kind)).toEqual(
+          Array(told).fill('payment_stuck'),
+        )
+      }
+      expect(await rowsOf(target.paymentId)).toEqual([
+        { id: target.refundId, amount: 2_200, failed: false, sent: false },
+      ])
+      unread = false
+      expect(await run()).toMatchObject({ failed: 1 })
+      expect(new Set(requests.map((request) => request.idempotencyKey))).toEqual(
+        new Set([target.refundId]),
+      )
+      expect(
+        (await rowsOf(target.paymentId)).map(({ amount, failed }) => [amount, failed]),
+      ).toEqual([
+        [2_200, true],
+        [1_500, false],
+      ])
+      expect(await toldTeam(target.paymentId)).toHaveLength(1)
+    })
+
+    it('tells Restro’s team once for two cards of one payment, and once for a refund and a release', async () => {
+      const first = await askedOfCard()
+      await askedOfCard(2_200, first.paymentId)
+      answers = [noAccess()]
+      expect(await run()).toMatchObject({ waiting: 2 })
+      await older(first.paymentId, 31)
+      expect(await run()).toMatchObject({ waiting: 2 })
+      expect(await alertsOf(first.paymentId)).toHaveLength(1)
+
+      const both = await askedOfCard()
+      await run()
+      await query(
+        `insert into restro.payment_steps
+           (tenant_id, venue_id, payment_id, step, outcome, answer, idempotency_key,
+            source, actor, job_id)
+         values ($1, $2, $3, 'release', 'refused', 'access_lost', $4,
+                 'worker', 'system', 'test-seed')`,
+        [tenantId, venueId, both.paymentId, `${both.paymentId}:release`],
+      )
+      await older(both.paymentId, 31)
+      await run()
+      await applyService(
+        pool,
+        { type: 'payment.access_waiting', paymentId: both.paymentId, step: 'release' },
+        {
+          tenantId,
+          venueId,
+          origin: 'worker',
+          actor: { kind: 'system' },
+          jobId: `refund-test-${randomUUID()}`,
+          via: 'worker',
+        },
+      )
+      expect((await alertsOf(both.paymentId)).map(({ details }) => details.step)).toEqual([
+        'refund',
+      ])
+    })
+
+    it('counts the 30 minutes anew where the provider answered in between', async () => {
+      const target = await askedOfCard()
+      target.givenBack(700)
+      answers = [noAccess(), tooMuch, noAccess()]
+      await run()
+      await older(target.paymentId, 20)
+      // Access is back: the provider answers this call, and the next try asks for what is left.
+      expect(await run()).toMatchObject({ failed: 1 })
+      await run()
+      expect(requests.map((request) => request.amountMinor)).toEqual([2_200, 2_200, 1_500])
+      await older(target.paymentId, 20)
+      await run()
+      expect(await toldTeam(target.paymentId)).toEqual([])
+      await older(target.paymentId, 11)
+      await run()
+      expect(await toldTeam(target.paymentId)).toMatchObject([{ kind: 'payment_access_waiting' }])
+    })
+
+    it.each(['the payment’s', 'the card’s'])(
+      'asks at the account the card was charged at, %s own, while the venue has another now',
+      async (whose) => {
+        const earlier = 'acct_venue_earlier'
+        const target = await askedOfCard()
+        await (whose === 'the card’s'
+          ? query('update restro.payment_holds set provider_account_ref = $2 where id = $1', [
+              target.holdId,
+              earlier,
+            ])
+          : query('update restro.payments set provider_account_ref = $2 where id = $1', [
+              target.paymentId,
+              earlier,
+            ]))
+        answers = [noAccess(), noAccess(), made(target.refundId, 're_card', 2_200)]
+        await run()
+        // Restro was removed at the venue's account now: that says nothing about the earlier one.
+        await lost('access_removed')
+        try {
+          expect(await run()).toMatchObject({ failed: 0, waiting: 1 })
+        } finally {
+          await lost(null)
+        }
+        expect(await run()).toMatchObject({ sent: 1 })
+        expect(requests).toHaveLength(3)
+        expect(new Set(accounts)).toEqual(new Set([earlier]))
+      },
+    )
 
     it('tells Restro’s team once when a refund has waited 30 minutes, and pauses nothing', async () => {
       const target = await asked()

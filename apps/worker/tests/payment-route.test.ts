@@ -1690,7 +1690,10 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
           [id],
         )
       /** One run in which the card is refused, and its release answered so. */
-      async function cardRefused(id: string, release: 'access_lost' | 'not_supported' | null) {
+      async function cardRefused(
+        id: string,
+        release: 'access_lost' | 'account_restricted' | 'not_supported' | null,
+      ) {
         await pass(id, MINUTE)
         engine.fault('capture', { kind: 'refuse' })
         if (release !== null) engine.fault('release', { kind: 'refuse', code: release })
@@ -1700,11 +1703,11 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       it('a release refused for access is asked again, each time under a new key, until the hold goes', async () => {
         const moved = engine.movedMinor(own())
         const id = await unanswered('timeout_before')
-        for (let run = 1; run <= 2; run += 1) {
-          expect((await cardRefused(id, 'access_lost')).retries).toHaveLength(1)
+        for (const [run, code] of (['access_lost', 'account_restricted'] as const).entries()) {
+          expect((await cardRefused(id, code)).retries).toHaveLength(1)
           await notCalledRefused(id)
           expect(holdStatus(id)).toEqual(['held'])
-          expect(await releaseKeys(id)).toHaveLength(run)
+          expect(await releaseKeys(id)).toHaveLength(run + 1)
         }
         await cardRefused(id, null)
         // The third let the hold go. The payment's own release, once its lines are back, repeats

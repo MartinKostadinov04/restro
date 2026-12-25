@@ -570,8 +570,8 @@ describe.skipIf(!hasDatabase)('the payment jobs', () => {
         `select kind, done_at is null as open from restro.alerts where subject_id = $1`,
         [open.id],
       )
-    for (let run = 0; run < 2; run += 1) {
-      engine.fault('release', { kind: 'refuse', code: 'access_lost' })
+    for (const code of ['access_lost', 'account_restricted'] as const) {
+      engine.fault('release', { kind: 'refuse', code })
       expect(await preparePayment(env(), target(open.id), deps())).toEqual({
         kind: 'at',
         state: 'cancelling',

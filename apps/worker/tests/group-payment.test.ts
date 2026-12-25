@@ -1320,34 +1320,37 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
     const check = (id: string, paidWith: PaymentProvider) =>
       checkPayment(env(), target(id), deps(paidWith))
 
-    it('a release refused for access is asked again under a new key, and the team told after 30 minutes', async () => {
-      const id = await shared()
-      const { holdId } = await holding(id, 6_000)
-      await overdue(id)
-      for (const [wait, told] of [
-        [0, 0],
-        [29, 0],
-        [2, 1],
-        [2, 1],
-      ] as const) {
-        await pass(id, wait * MINUTE)
-        engine.fault('release', { kind: 'refuse', code: 'access_lost' })
-        await drive(id, 1)
-        expect(await cardOf(id, holdId)).toMatchObject({ state: 'releasing' })
-        expect(await teamAlerts(id)).toEqual(Array(told).fill(waitingFor(id, 'release')))
-      }
-      engine.clearFaults()
-      await pass(id, MINUTE)
-      await drive(id)
-      expect(await cardOf(id, holdId)).toMatchObject({ state: 'released' })
-      const keys = await query<{ key: string }>(
-        `select idempotency_key as key from restro.payment_steps
+    it.each(['access_lost', 'account_restricted'] as const)(
+      'a release refused with %s is asked again under a new key, and the team told after 30 minutes',
+      async (code) => {
+        const id = await shared()
+        const { holdId } = await holding(id, 6_000)
+        await overdue(id)
+        for (const [wait, told] of [
+          [0, 0],
+          [29, 0],
+          [2, 1],
+          [2, 1],
+        ] as const) {
+          await pass(id, wait * MINUTE)
+          engine.fault('release', { kind: 'refuse', code })
+          await drive(id, 1)
+          expect(await cardOf(id, holdId)).toMatchObject({ state: 'releasing' })
+          expect(await teamAlerts(id)).toEqual(Array(told).fill(waitingFor(id, 'release')))
+        }
+        engine.clearFaults()
+        await pass(id, MINUTE)
+        await drive(id)
+        expect(await cardOf(id, holdId)).toMatchObject({ state: 'released' })
+        const keys = await query<{ key: string }>(
+          `select idempotency_key as key from restro.payment_steps
           where hold_id = $1 and step = 'release' and outcome = 'attempting'`,
-        [holdId],
-      )
-      expect(keys).toHaveLength(5)
-      expect(new Set(keys.map((row) => row.key)).size).toBe(5)
-    })
+          [holdId],
+        )
+        expect(keys).toHaveLength(5)
+        expect(new Set(keys.map((row) => row.key)).size).toBe(5)
+      },
+    )
 
     it('one card at the form can’t be read: the other is still taken as held', async () => {
       const id = await shared()
