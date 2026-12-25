@@ -52,8 +52,6 @@ const PENDING: Readonly<Record<string, string>> = {
     "#261: needs both sandbox keys; the list's shape is pinned by refunds-read.test.ts until it's recorded",
   "a group payment's holds are found by their hold and captured or released one by one":
     '#543: not recorded yet; group-payment.test.ts covers the holds offline until it is',
-  'the key Restro refunds with answers for itself':
-    '#1290: not recorded yet; access-reads.test.ts covers the read offline until it is',
 }
 
 /** A key from the environment, refused unless it is a sandbox key; the error names only the variable. */

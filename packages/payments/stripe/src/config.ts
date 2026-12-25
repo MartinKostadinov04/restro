@@ -77,10 +77,14 @@ export function checkStripeRefundKey(env: string, refundKey: string, platformKey
   return refundKey
 }
 
-/** Removes anything key-like or secret-like from a text the provider will log or store. */
+/**
+ * Removes anything key-like or secret-like from a text the provider will log or store. A key Stripe
+ * shows in part goes whole, its ending too: it hides the middle with stars in one message and with
+ * dots in another.
+ */
 export function withoutSecrets(text: string): string {
   return text
-    .replace(/\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9*]+/g, '[key]')
+    .replace(/\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9*.…]*[A-Za-z0-9*]/g, '[key]')
     .replace(/\b(pi|seti)_[A-Za-z0-9]+_secret_[A-Za-z0-9]+/g, '[client secret]')
     .replace(/\bwhsec_[A-Za-z0-9]+/g, '[secret]')
 }

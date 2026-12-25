@@ -1,0 +1,10 @@
+{
+  "nonce": "6aa778f9a00d1714",
+  "account": "acct_1UUjd8H6CXJeKV2v",
+  "otherAccount": "acct_1UUjixH6CXaVmuUR",
+  "entries": [
+    {"method":"GET","path":"/v1/balance_transactions","status":200,"headers":{"content-type":"application/json","request-id":"req_tumYXWjEdUISjw","stripe-version":"2026-09-30.endive"},"body":"{\"object\":\"list\",\"data\":[],\"has_more\":false,\"url\":\"/v1/balance_transactions\"}"},
+    {"method":"GET","path":"/v1/account","status":403,"headers":{"content-type":"application/json","request-id":"req_xKykVMPm17KJK7","stripe-version":"2026-09-30.endive"},"body":"{\"error\":{\"code\":\"more_permissions_required\",\"message\":\"Permission denied. The provided key '[key]' does not have the required permissions for this endpoint on account 'acct_1UUOR7H6CXk2cWJd'. Enabling Accounts Read ('connected_account_read') permissions on this key would allow this request to continue. You can edit permissions at https://dashboard.stripe.com/b/acct_1UUOR7H6CXk2cWJd?destination=%2Ftest%2Fapikeys%2Fmk_1UoNDuH6CXk2cWJdFOKcaZt9%2Fedit\",\"request_log_url\":\"https://dashboard.stripe.com/acct_1UUOR7H6CXk2cWJd/test/workbench/logs?object=req_xKykVMPm17KJK7\",\"type\":\"invalid_request_error\"}}"},
+    {"method":"GET","path":"/v1/balance_transactions","status":200,"headers":{"content-type":"application/json","request-id":"req_BWfXkSAz5EMnpn","stripe-version":"2026-09-30.endive"},"body":"{\"object\":\"list\",\"data\":[],\"has_more\":false,\"url\":\"/v1/balance_transactions\"}"}
+  ]
+}
