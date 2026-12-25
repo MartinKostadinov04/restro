@@ -26,6 +26,7 @@ describe('the scrubbing of recordings (#107)', () => {
       },
       url: 'https://connect.stripe.com/setup/s/acct_1UUjd8H6CXJeKV2v/Tok3nV4lue',
       contact_email: 'owner@venue.bg',
+      business_profile: { support_phone: '+359888654321' },
       note: 'write to owner@venue.bg, webhook whsec_abc123DEF',
     }
     const text = JSON.stringify(answer)
@@ -38,6 +39,7 @@ describe('the scrubbing of recordings (#107)', () => {
       'guest@',
       'owner@',
       '+359888123456',
+      '+359888654321',
       'CAcaFwoV',
       'Xq3k9LmNoP',
       'Tok3nV4lue',

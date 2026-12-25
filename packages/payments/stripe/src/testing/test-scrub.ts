@@ -19,6 +19,8 @@ const PERSONAL_KEYS = new Set([
   'receipt_email',
   'phone',
   'contact_phone',
+  'support_email',
+  'support_phone',
   'ip',
   'ip_address',
   'user_agent',
@@ -72,6 +74,7 @@ export function unscrubbed(text: string): string[] {
   if (/\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{6,}/.test(text)) found.push('a key')
   if (/\bwhsec_[A-Za-z0-9]{6,}/.test(text)) found.push('a webhook secret')
   if (/\b(?:pi|seti)_[A-Za-z0-9]+_secret_[A-Za-z0-9]+/.test(text)) found.push('a client secret')
+  if (/"[a-z_]*phone":\s*"\+?\d/.test(text)) found.push('a phone number')
   for (const email of text.match(EMAIL) ?? []) {
     if (email !== `${SCRUBBED}@example.com`) found.push(`an e-mail address (${email.length} chars)`)
   }
