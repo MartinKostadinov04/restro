@@ -179,9 +179,70 @@ export function paymentAccessWaiting() {
   })
 }
 
-/** This file's command, for the registry. */
+/**
+ * The step that records a card's charge core refused to write down (`payment.charge_refused`). Its
+ * key is the card's id and it names no card, so no reader of a card's steps takes it for a call.
+ */
+const CHARGE_REFUSED_STEP = 'chargeRefused'
+
+/**
+ * `payment.charge_refused` (the worker): the provider says one card of a group payment was charged,
+ * and core refused to record it (`payment_mismatch`: more than the card's part). No later run can end
+ * that by itself. The first time is recorded, and after 30 minutes Restro's team is told, once, that
+ * the payment is not moving on. The worker may say so on every run.
+ */
+export function paymentChargeRefused() {
+  return defineCommand({
+    schema: z.strictObject({
+      type: z.literal('payment.charge_refused'),
+      paymentId: idSchema('py'),
+      holdId: idSchema('ph'),
+    }),
+    origins: ['worker'],
+    permission: null,
+    idempotency: 'by_state',
+    async handle(stx, command) {
+      const locked = await lockRefundRoute(stx, command.paymentId, [PAYMENT_STUCK_KIND])
+      if (refusedLock(locked)) return locked
+      const [first] = await stx.tx
+        .select({ at: paymentSteps.at })
+        .from(paymentSteps)
+        .where(
+          and(
+            eq(paymentSteps.paymentId, command.paymentId),
+            eq(paymentSteps.step, CHARGE_REFUSED_STEP),
+            eq(paymentSteps.idempotencyKey, command.holdId),
+          ),
+        )
+        .orderBy(paymentSteps.seq)
+        .limit(1)
+      if (first === undefined) {
+        await stx.tx.insert(paymentSteps).values({
+          tenantId: stx.tenantId,
+          venueId: stx.venueId,
+          paymentId: command.paymentId,
+          holdId: null,
+          step: CHARGE_REFUSED_STEP,
+          outcome: 'refused',
+          answer: 'payment_mismatch',
+          idempotencyKey: command.holdId,
+          lines: null,
+          ...stx.provenance,
+        })
+        return accepted(null, { details: { changed: true } })
+      }
+      const changed =
+        (await overdue(stx, first.at)) &&
+        (await tellTeam(stx, locked, PAYMENT_STUCK_KIND, { state: locked.payment.state }))
+      return accepted(null, { details: { changed } })
+    },
+  })
+}
+
+/** This file's commands, for the registry. */
 export const ACCESS_WAIT_COMMANDS = {
   'payment.access_waiting': paymentAccessWaiting(),
+  'payment.charge_refused': paymentChargeRefused(),
 } as const
 
 // ---------------------------------------------------------------------------------------------

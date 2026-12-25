@@ -150,6 +150,8 @@ const LATE_LANDING_MS = 20_000
 const PAST_WINDOW_MS = TIMINGS.readBackWindowMs + 20_000
 /** How much time passes between two runs of a job: its read-back, on both clocks. */
 const BETWEEN_RUNS_MS = 5_000
+/** A capture refused for Restro's access is sent again after this long, not every few seconds (#1290). */
+const CAPTURE_AGAIN_MS = 60_000
 
 const LOOSE = new GuestLimiter(
   Object.fromEntries(
@@ -508,10 +510,15 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
    * runs a few seconds pass, on the simulator's clock and on the database's for the payment's
    * steps (their read-back windows).
    */
-  async function drive(id: string, runs = 40, overrides: Partial<PaymentJobDeps> = {}) {
+  async function drive(
+    id: string,
+    runs = 40,
+    overrides: Partial<PaymentJobDeps> = {},
+    betweenMs = BETWEEN_RUNS_MS,
+  ) {
     const retries: string[] = []
     for (let run = 0; run < runs; run += 1) {
-      if (run > 0) await pass(id, BETWEEN_RUNS_MS)
+      if (run > 0) await pass(id, betweenMs)
       try {
         await preparePayment(env(), target(id), deps(overrides))
       } catch (error) {
@@ -1407,7 +1414,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         const id = await unanswered()
         await venueAccountIs(account().provider)
         try {
-          const { retries } = await drive(id, 3)
+          const { retries } = await drive(id, 3, {}, CAPTURE_AGAIN_MS)
           await notCalledRefused(id)
           expect(retries).toHaveLength(3)
           expect((await captureSteps(id)).filter((step) => step.includes('refused'))).toEqual(
@@ -1491,7 +1498,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       const moved = engine.movedMinor(own())
       const id = await unanswered('timeout_before')
       const { overrides, asked } = watching({ at: closedOff() })
-      const { retries } = await drive(id, 3, overrides)
+      const { retries } = await drive(id, 3, overrides, CAPTURE_AGAIN_MS)
       expect(asked).toEqual(Array(3).fill(['capture', 'readPayment']).flat())
       expect(retries).toHaveLength(3)
       await notCalledRefused(id)
@@ -1700,9 +1707,13 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
           expect(await releaseKeys(id)).toHaveLength(run)
         }
         await cardRefused(id, null)
+        // The third let the hold go. The payment's own release, once its lines are back, repeats
+        // that key: nothing is left to let go.
+        const [first, second, third, ...after] = await releaseKeys(id)
+        expect(new Set([first, second, third]).size).toBe(3)
+        expect(after).toEqual([third])
+        expect(holdStatus(id)).toEqual(['released'])
         await drive(id)
-        const keys = await releaseKeys(id)
-        expect(new Set(keys).size).toBe(keys.length)
         await endsRefused(id, moved, 'capture_refused')
       })
 
@@ -1889,6 +1900,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       await drive(id, 1, overrides)
       await notCalledRefused(id)
       engine.clearFaults()
+      await pass(id, CAPTURE_AGAIN_MS)
       await drive(id, 1, overrides)
       expect((await captureSteps(id)).slice(2)).toEqual([
         'capture:attempting',

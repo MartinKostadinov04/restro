@@ -117,6 +117,9 @@ const SEVERAL: Partial<SimSwitches> = { severalPaymentsPerClose: true }
 const CALL_MS = 500
 const TIMINGS = { ...SERVICE_TIMINGS, readTimeoutMs: 2_000, writeTimeoutMs: TEST_WRITE_TIMEOUT_MS }
 const BETWEEN_RUNS_MS = 5_000
+
+/** How long a capture waits after one refused for Restro's access, or whose release was refused. */
+const CAPTURE_AGAIN_MS = 60_000
 const SETTLED = [
   'captured',
   'released',
@@ -471,9 +474,10 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
     runs = 60,
     before: () => void = () => {},
     paidWith: PaymentProvider = provider,
+    betweenMs = BETWEEN_RUNS_MS,
   ) {
     for (let run = 0; run < runs; run += 1) {
-      if (run > 0) await pass(id, BETWEEN_RUNS_MS)
+      if (run > 0) await pass(id, betweenMs)
       before()
       try {
         await preparePayment(env(), target(id), deps(paidWith))
@@ -1350,7 +1354,9 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
       const first = await atTheForm(id, 6_000)
       const second = await carded(id, 'rest')
       engine.guest.pay(first.ref)
-      await expect(check(id, unreadable(first.ref.provider))).rejects.toBeInstanceOf(PaymentStepRetry)
+      await expect(check(id, unreadable(first.ref.provider))).rejects.toBeInstanceOf(
+        PaymentStepRetry,
+      )
       expect(await cardOf(id, first.holdId)).toMatchObject({ state: 'awaiting_guest' })
       expect(await cardOf(id, second.holdId)).toMatchObject({ state: 'held' })
     })
@@ -1365,7 +1371,8 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
         paymentRef: providerRef((await cardOf(id, second.holdId))?.provider_payment_ref ?? ''),
         idempotencyKey: `gone-${second.holdId}`,
       })
-      await expect(check(id, unreadable(ref))).rejects.toBeInstanceOf(PaymentStepRetry)
+      // The share is let go, so it waits for no card's reading any more.
+      expect(await check(id, unreadable(ref))).toEqual({ kind: 'at', state: 'cancelling' })
       expect(await cardOf(id, second.holdId)).toMatchObject({ state: 'released' })
     })
   })
@@ -1454,7 +1461,7 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
         const { id, first } = await unanswered()
         await venueAccountIs(account().provider)
         try {
-          await drive(id, 5)
+          await drive(id, 5, undefined, provider, CAPTURE_AGAIN_MS)
           await stillHeld(id)
           expect(
             (await captureSteps(first.holdId)).filter(([outcome]) => outcome === 'refused'),
@@ -1462,6 +1469,7 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
         } finally {
           await venueAccountIs(accountRef)
         }
+        await pass(id, CAPTURE_AGAIN_MS)
         await drive(id)
         await endsPaidOnce(id, moved)
       },
@@ -1483,10 +1491,11 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
       const moved = engine.movedMinor(own())
       const { id, first } = await unanswered('timeout_before')
       const { provider: watched, calls: asked } = watching({ at: closedOff() })
-      await drive(id, 2, undefined, watched)
+      await drive(id, 2, undefined, watched, CAPTURE_AGAIN_MS)
       await stillHeld(id)
       expect(asked).toEqual(['capture', 'readPayment', 'capture', 'readPayment'])
-      await drive(id, 2, undefined, watched)
+      await pass(id, CAPTURE_AGAIN_MS)
+      await drive(id, 2, undefined, watched, CAPTURE_AGAIN_MS)
       expect(
         (await captureSteps(first.holdId)).filter(([outcome]) => outcome === 'refused'),
       ).toHaveLength(4)
@@ -1762,6 +1771,7 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
           refuse()
           expect(await run(id)).toBe(true)
           await stillHeld(id)
+          await pass(id, CAPTURE_AGAIN_MS)
         }
         expect(await cardSteps(first.holdId, 'release')).toEqual([
           ['attempting', null],
@@ -1893,6 +1903,7 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
           const noAccess = watching({ at: closedOff() }).provider
           for (const [index, answer] of answers.entries()) {
             await stillHeld(id)
+            await pass(id, CAPTURE_AGAIN_MS)
             if (answer === 'card') refuse()
             await drive(id, 1, undefined, answer === 'card' ? provider : noAccess)
             expect((await captureSteps(first.holdId)).at(-1)?.[0], `try ${index + 1}`).toBe(
@@ -2096,6 +2107,7 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
           ...refusedBut(ref('a'), ref('c')),
           unreadable: (paymentRef) => paymentRef === ref('c'),
         })
+        await pass(id, CAPTURE_AGAIN_MS)
         await drive(id, 1, undefined, watched)
         expect(await standing(id)).toEqual([
           'checked',
@@ -2105,6 +2117,7 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
           'held null',
         ])
         expect(captured).toEqual([ref('b'), ref('c')])
+        await pass(id, CAPTURE_AGAIN_MS)
         await drive(id, 1, undefined, watching({ ...refusedBut(ref('a'), ref('c')) }).provider)
         expect(await standing(id)).toEqual([
           'checked',
@@ -3515,7 +3528,7 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
           unreadable: (ref) => ref === first && lost,
         })
         // More refusals than a card's own tries.
-        await drive(id, 5, undefined, watched)
+        await drive(id, 5, undefined, watched, CAPTURE_AGAIN_MS)
         expect(captured.filter((ref) => ref === second)).toHaveLength(5)
         const waiting = await stored(id)
         expect(waiting).toMatchObject({ state: 'checked', captured_minor: null })
@@ -3526,6 +3539,7 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
 
         // The provider can be read again: the first card's money is seen, the second is refused.
         lost = false
+        await pass(id, CAPTURE_AGAIN_MS)
         await drive(id, 12, undefined, watched)
         expect(await records(id)).toBe(1)
         await chargedInPart(id, '6000', [
@@ -3625,9 +3639,10 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
         })
         await drive(id, 1, undefined, watched)
         phase = 'refused'
-        await drive(id, 3, undefined, watched)
+        await drive(id, 3, undefined, watched, CAPTURE_AGAIN_MS)
         phase = 'back'
         await gone(id, second)
+        await pass(id, CAPTURE_AGAIN_MS)
         await drive(id, 1, undefined, watched)
         expect(await stored(id)).toMatchObject({ state: 'checked', reason: 'share_short' })
         expect(await records(id)).toBe(0)
@@ -3720,6 +3735,7 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
           const moved = engine.movedMinor(providerRef(accountRef))
           const { id, second } = await theOtherGoes()
           await waits(id)
+          await pass(id, CAPTURE_AGAIN_MS)
           await drive(
             id,
             2,
@@ -3936,6 +3952,7 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
         })
         await drive(id, 1, undefined, watched)
         phase = 'bank'
+        await pass(id, CAPTURE_AGAIN_MS)
         await drive(id, 2, undefined, watched)
         const refusals = (await captureSteps((await holdsOf(id))[1]?.id ?? '')).flatMap(
           ([outcome, answer]) => (outcome === 'refused' ? [answer] : []),
