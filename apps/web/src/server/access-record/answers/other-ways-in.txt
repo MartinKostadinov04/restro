@@ -78,6 +78,7 @@ payment.refund_failed_seen | from staff | money.follow_up
 payment.refund_failed_seen_undo | from staff | money.follow_up
 payment.refund_line | from staff | alerts.answer
 payment.refund_sent | from worker | no permission
+payment.refund_unread | from worker | no permission
 payment.release_refused | from worker | no permission
 payment.settle | from worker | no permission
 payment.step | from worker | no permission

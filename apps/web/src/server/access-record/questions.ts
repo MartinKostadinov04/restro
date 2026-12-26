@@ -41,6 +41,8 @@ export interface Question {
   readonly area: Area
   /** Asked as the environment that takes prepayments (`fakes.ts`). */
   readonly takesPrepayments?: true
+  /** Asked where no card payment is open: with one, everybody who may is refused alike. */
+  readonly needsNoOpenPayment?: true
   call(person: Person): Promise<unknown>
 }
 
@@ -88,6 +90,7 @@ function actionQuestions(): Question[] {
       ...(entry.how === undefined ? {} : { how: plainly(entry.how) }),
       area: areaOf(file),
       ...(BEHIND_PREPAYMENTS.has(entry.action) ? { takesPrepayments: true as const } : {}),
+      ...(entry.needsNoOpenPayment === true ? { needsNoOpenPayment: true as const } : {}),
       call: async (person) =>
         // A payment's evidence is read by PIN: each person types their own.
         entry.action === 'paymentEvidenceAction'

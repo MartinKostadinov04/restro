@@ -594,6 +594,26 @@ async function tenantTables(owner: pg.Pool): Promise<string[]> {
   return rows.map((row) => row.table_name)
 }
 
+/** Ends the organisation's open payments as released: no card was charged. */
+export async function endOpenPayments(pool: pg.Pool, tenantId: string): Promise<void> {
+  const client = await pool.connect()
+  try {
+    await client.query('begin')
+    await client.query("select set_config('app.tenant_id', $1, true)", [tenantId])
+    await client.query(
+      `update restro.payments set state = 'released', settled_at = now()
+        where tenant_id = $1 and settled_at is null`,
+      [tenantId],
+    )
+    await client.query('commit')
+  } catch (error) {
+    await client.query('rollback')
+    throw error
+  } finally {
+    client.release()
+  }
+}
+
 /** Per table, a hash of the organisation's rows (with its members and its name). */
 export async function fingerprint(owner: pg.Pool, tenantId: string): Promise<Map<string, string>> {
   const { rows } = await owner.query<{ table_name: string; hash: string }>(

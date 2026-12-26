@@ -155,6 +155,12 @@ describe.skipIf(!hasDatabase)('organisation B against organisation A (as restro_
           expect(isRefusal(result.answer), `answered ${JSON.stringify(result.answer)}`).toBe(true)
           expect(result.errors, 'the database refused it, not the action').toEqual([])
         }
+        if (entry.refusal !== undefined) {
+          expect(result.answer, 'refused for another reason').toEqual({
+            ok: false,
+            error: entry.refusal,
+          })
+        }
       })
     }
   })
