@@ -1,0 +1,1035 @@
+<!DOCTYPE html>
+<html lang="bg">
+<head>
+<meta charset="utf-8">
+<title>Studio Structure draft</title>
+<meta name="claude:search" content="Clickable throwaway draft of the Structure page in a menu Studio, in Bulgarian and English. It shows calm item rows, switches that say what guests really see, a folded group for sections no longer in the till, one line per section listing what is unfinished, and a menu name that opens the other menus. All items and the venue are made up.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap">
+<style>
+/* PROTOTYPE: throwaway page with made-up data. State lives in memory only. */
+:root{
+  color-scheme:light;
+  --bg:oklch(1 0 0);--card:oklch(1 0 0);--fg:oklch(.141 .005 285.823);
+  --primary:oklch(.21 .006 285.885);--on-primary:oklch(.985 0 0);
+  --muted:oklch(.967 .001 286.375);--muted-fg:oklch(.5 .016 285.938);
+  --border:oklch(.92 .004 286.32);--input:oklch(.92 .004 286.32);--ring:oklch(.552 .016 285.938);
+  --destructive:oklch(.52 .22 27.325);--info:oklch(.46 .15 255);--success:oklch(.45 .12 155);--warning:oklch(.5 .12 70);
+  --side:oklch(.985 0 0);--sw-on:oklch(.552 .016 285.938);--sw-off:oklch(.87 .006 286.286);--thumb:oklch(1 0 0);
+  --shadow:0 10px 30px oklch(0 0 0 / .14);--veil:oklch(0 0 0 / .35);
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  color-scheme:dark;
+  --bg:oklch(.141 .005 285.823);--card:oklch(.21 .006 285.885);--fg:oklch(.985 0 0);
+  --primary:oklch(.92 .004 286.32);--on-primary:oklch(.21 .006 285.885);
+  --muted:oklch(.274 .006 286.033);--muted-fg:oklch(.705 .015 286.067);
+  --border:oklch(1 0 0 / 10%);--input:oklch(1 0 0 / 15%);--ring:oklch(.552 .016 285.938);
+  --destructive:oklch(.704 .191 22.216);--info:oklch(.78 .12 255);--success:oklch(.78 .14 155);--warning:oklch(.82 .13 80);
+  --side:oklch(.18 .006 285.885);--sw-on:oklch(.62 .014 286);--sw-off:oklch(.32 .006 286);--thumb:oklch(.985 0 0);
+  --shadow:0 10px 30px oklch(0 0 0 / .5);--veil:oklch(0 0 0 / .6);
+}}
+:root[data-theme="dark"]{
+  color-scheme:dark;
+  --bg:oklch(.141 .005 285.823);--card:oklch(.21 .006 285.885);--fg:oklch(.985 0 0);
+  --primary:oklch(.92 .004 286.32);--on-primary:oklch(.21 .006 285.885);
+  --muted:oklch(.274 .006 286.033);--muted-fg:oklch(.705 .015 286.067);
+  --border:oklch(1 0 0 / 10%);--input:oklch(1 0 0 / 15%);--ring:oklch(.552 .016 285.938);
+  --destructive:oklch(.704 .191 22.216);--info:oklch(.78 .12 255);--success:oklch(.78 .14 155);--warning:oklch(.82 .13 80);
+  --side:oklch(.18 .006 285.885);--sw-on:oklch(.62 .014 286);--sw-off:oklch(.32 .006 286);--thumb:oklch(.985 0 0);
+  --shadow:0 10px 30px oklch(0 0 0 / .5);--veil:oklch(0 0 0 / .6);
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--fg);font:400 14px/1.45 Inter,system-ui,sans-serif}
+button,input,select,textarea{font:inherit;color:inherit}
+button{background:none;border:0;padding:0;cursor:pointer;text-align:inherit}
+button:disabled{cursor:default}
+h1,h2,h3,p,ul{margin:0;padding:0}
+ul{list-style:none}
+svg{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
+.muted{color:var(--muted-fg)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+
+/* the draft's own strip: not part of the screen */
+.strip{position:sticky;top:0;z-index:30;display:flex;align-items:center;gap:8px;min-height:44px;padding:0 12px;background:var(--fg);color:var(--bg);font-size:13px}
+.strip b{font-weight:600}
+.strip .sp{flex:1}
+.strip button{min-height:44px;min-width:44px;padding:0 8px;display:inline-flex;align-items:center;justify-content:center;gap:6px;opacity:.75}
+.strip button:hover,.strip button[aria-pressed="true"]{opacity:1}
+.strip button[aria-pressed="true"]{text-decoration:underline;text-underline-offset:4px;font-weight:600}
+
+.shell{display:flex;min-height:calc(100vh - 44px)}
+.side{width:248px;flex:none;border-right:1px solid var(--border);background:var(--side);position:sticky;top:44px;height:calc(100vh - 44px)}
+.side.old{width:255px}
+.nv{display:flex;flex-direction:column;height:100%;min-height:0}
+.nv button{display:flex;align-items:center;gap:10px;width:100%;min-height:36px;padding:6px 8px;border-radius:6px;text-align:left}
+.nv button>span{flex:1;min-width:0;overflow-wrap:anywhere;line-height:1.35}
+.nv button:hover{background:var(--muted)}
+.nv button[aria-current]{background:var(--muted);font-weight:500}
+.nv i{width:28px;height:28px;border-radius:8px;background:var(--fg);color:var(--bg);display:grid;place-items:center;font-style:normal;font-size:12px;font-weight:600;flex:none}
+.nv .ft i{border-radius:50%;background:var(--muted);color:var(--fg)}
+.nv small{display:block;font-size:12px;color:var(--muted-fg);font-weight:400}
+.nv .hd b{font-weight:600}
+.nv .hd{padding:8px 8px 4px}
+.nv .ft{padding:8px;border-top:1px solid var(--border)}
+.nv .ft .org{display:flex;align-items:center;gap:10px;padding:6px 8px}
+.nv .bd{flex:1;min-height:0;overflow:auto;padding:4px 8px 12px;scrollbar-width:thin;scrollbar-color:var(--input) transparent}
+.nv h3{font-size:12px;font-weight:500;color:var(--muted-fg);padding:14px 8px 4px}
+.nv .gap{height:16px}
+.nv hr{border:0;border-top:1px solid var(--border);margin:14px 8px}
+.nv .subs{display:grid;margin:2px 0 0 17px;padding-left:9px;border-left:1px solid var(--border)}
+.nv .turn{color:var(--muted-fg);transition:transform .15s}
+.nv [aria-expanded="true"] .turn{transform:rotate(90deg)}
+.nv .turn svg,.nv .ud svg{display:block}.nv button>.turn,.nv button>.ud{flex:none;color:var(--muted-fg)}
+.side.mini{width:56px}
+.mini .nv button,.mini .nv .org{justify-content:center;padding:0;min-height:40px}
+.mini .nv button>span,.mini .nv h3,.mini .nv .org>div{display:none}
+.mini .nv .gap{height:20px}
+.sheet.navs{right:auto;left:0;width:min(320px,88vw);background:var(--side);border-left:0;border-right:1px solid var(--border)}
+.sheet.navs .nv button{min-height:44px}
+main{flex:1;min-width:0;padding:24px 28px 96px;max-width:1240px}
+
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:36px;padding:0 12px;border:1px solid var(--input);border-radius:8px;font-weight:500;white-space:nowrap}
+.btn:hover:not(:disabled){background:var(--muted)}
+.btn.pri{background:var(--primary);color:var(--on-primary);border-color:transparent}
+.btn.pri:hover:not(:disabled){background:color-mix(in oklch,var(--primary) 90%,var(--bg))}
+.btn:disabled{opacity:.5}
+.btn.ghost{border-color:transparent}
+.btn.on{background:var(--muted)}
+.ico{display:inline-grid;place-items:center;width:36px;height:36px;border-radius:8px;color:var(--muted-fg);flex:none}
+.ico:hover{background:var(--muted);color:var(--fg)}
+
+.top{display:flex;align-items:flex-start;gap:12px 16px;flex-wrap:wrap}
+.top .who{display:flex;align-items:center;flex-wrap:wrap;gap:2px 6px;flex:1 1 320px;min-width:0}
+h1{font-size:24px;font-weight:600;letter-spacing:-.01em;line-height:1.3}
+.who .slash{color:var(--muted-fg);font-size:20px;font-weight:400}
+.menuname{display:inline-flex;align-items:center;gap:6px;min-height:40px;padding:0 8px;border-radius:8px;font-size:18px;font-weight:500;min-width:0}
+.menuname:hover{background:var(--muted)}
+.menuname span{overflow:hidden;text-overflow:ellipsis}
+.pub{display:flex;flex-direction:column;align-items:flex-end;gap:4px}
+.pub>div{display:flex;gap:8px}
+.pub small{font-size:12px;color:var(--muted-fg)}
+.tabs{display:inline-flex;margin:14px 0 20px;padding:3px;border-radius:10px;background:var(--muted)}
+.tabs button{display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:0 12px;border-radius:7px;font-weight:500;color:var(--muted-fg)}
+.tabs button[aria-selected="true"]{background:var(--bg);color:var(--fg)}
+
+.grid{display:grid;grid-template-columns:18rem minmax(0,1fr);gap:32px;align-items:start}
+.lhead{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+.lhead h2{font-size:14px;font-weight:500;color:var(--muted-fg)}
+.tree{position:relative}
+.sec{display:flex;align-items:center;border-radius:8px;position:relative}
+.sec:hover{background:color-mix(in oklch,var(--muted) 55%,transparent)}
+.sec.cur{background:var(--muted)}
+.sec .grip,.item .grip{width:24px;height:36px;display:grid;place-items:center;color:var(--muted-fg);cursor:grab;opacity:.55;flex:none}
+.sec .chev{width:24px;height:36px;display:grid;place-items:center;color:var(--muted-fg);flex:none;border-radius:6px}
+.sec .nochev{width:24px;flex:none}
+.sec .pick{flex:1;min-width:0;min-height:38px;display:flex;align-items:center;gap:8px;padding:4px 0}
+.sec .pick span:first-child{flex:1;min-width:0;overflow-wrap:anywhere}
+.sec.cur .pick span:first-child{font-weight:500}
+.sec .n{color:var(--muted-fg);font-variant-numeric:tabular-nums;font-size:13px}
+.sec.off .pick{color:var(--muted-fg)}
+.sec .ico{width:32px;height:36px}
+.sec.kid{margin-left:30px}
+.rule{border:0;border-top:1px solid var(--border);margin:10px 0}
+.fold{display:flex;align-items:center;gap:8px;width:100%;min-height:38px;padding:0 8px;border-radius:8px;color:var(--muted-fg)}
+.fold:hover{background:color-mix(in oklch,var(--muted) 55%,transparent)}
+.fold span:nth-child(2){flex:1}
+.fold svg{transition:transform .15s}
+.fold[aria-expanded="true"] svg{transform:rotate(90deg)}
+.drop{box-shadow:inset 0 2px 0 var(--fg)}
+.dropend{box-shadow:inset 0 -2px 0 var(--fg)}
+
+.shead{display:flex;align-items:center;gap:4px 8px;flex-wrap:wrap}
+.shead .nm{display:flex;align-items:center;gap:2px;flex:1 1 200px;min-width:0}
+.shead h2{font-size:20px;font-weight:600;letter-spacing:-.01em;overflow-wrap:anywhere}
+.rename{font-size:18px;font-weight:600;width:100%;max-width:340px;min-height:40px;padding:0 10px;border-radius:8px;border:1px solid var(--ring);background:var(--bg)}
+.swl{display:inline-flex;align-items:center;gap:8px;min-height:36px;cursor:pointer}
+.sw{position:relative;width:34px;height:20px;border-radius:99px;background:var(--sw-off);flex:none;transition:background .15s}
+.sw::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:var(--thumb);transition:transform .15s}
+.sw[aria-checked="true"]{background:var(--sw-on)}
+.sw[aria-checked="true"]::after{transform:translateX(14px)}
+.sw:disabled{opacity:.45}
+.sw::before{content:"";position:absolute;inset:-12px -8px}
+.say{margin-top:6px;color:var(--muted-fg);max-width:64ch}
+.say.lead{color:var(--fg);display:flex;gap:8px;align-items:flex-start;background:var(--muted);border-radius:8px;padding:10px 12px;margin-top:10px;max-width:none}
+.say.lead svg{margin-top:2px;color:var(--muted-fg)}
+.todo{display:flex;flex-wrap:wrap;align-items:center;gap:2px 4px;margin-top:4px;color:var(--muted-fg)}
+.todo button{min-height:32px;padding:0 8px;border-radius:6px;color:var(--fg);text-decoration:underline;text-decoration-color:var(--ring);text-underline-offset:4px}
+.todo button:hover{background:var(--muted)}
+.todo button[aria-pressed="true"]{background:var(--primary);color:var(--on-primary);text-decoration:none}
+.todo .choose::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--warning);margin-right:7px;vertical-align:1px}
+.tools{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;margin:12px 0 10px}
+.tools label{display:inline-flex;align-items:center;gap:8px;min-height:36px;cursor:pointer;color:var(--muted-fg)}
+.tools .sp{flex:1}
+input[type=checkbox]{width:16px;height:16px;accent-color:var(--primary);margin:0;flex:none}
+.only{display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px;padding:4px 6px 4px 12px;border-radius:8px;background:var(--muted);margin-bottom:10px;min-height:40px}
+.only span{flex:1}
+.list{border:1px solid var(--border);border-radius:10px;background:var(--card)}
+.item{display:flex;align-items:center;gap:4px;padding:4px 8px 4px 12px;min-height:52px}
+.item+.item{border-top:1px solid var(--border)}
+.item .body{flex:1;min-width:0;padding:6px 8px}
+.item .name{font-weight:500;overflow-wrap:anywhere;border-radius:4px}
+.item .name:hover{text-decoration:underline;text-underline-offset:3px}
+.item.dim .name{color:var(--muted-fg)}
+.why{font-size:13px;color:var(--warning);margin-top:1px;display:flex;flex-wrap:wrap;align-items:center;gap:0 10px}
+.why.sold{color:var(--destructive)}
+.why button{color:var(--fg);text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--ring);min-height:24px}
+.price{font-variant-numeric:tabular-nums;color:var(--muted-fg);white-space:nowrap;padding:0 12px 0 4px}
+.price.m{display:none;padding:0;font-size:13px}
+.empty{padding:28px 16px;text-align:center;color:var(--muted-fg);border:1px dashed var(--input);border-radius:10px}
+.empty .btn{margin-top:12px;color:var(--fg)}
+
+.phonepick{display:none}
+.phonepick select{width:100%;min-height:44px;font-size:16px;border:1px solid var(--input);border-radius:8px;padding:0 12px;background:var(--bg)}
+.bottombar{display:none}
+.phoneonly{display:none}
+
+/* layers */
+.menu{position:fixed;z-index:60;min-width:220px;max-width:min(320px,calc(100vw - 16px));max-height:min(420px,70vh);overflow:auto;background:var(--card);border:1px solid var(--border);border-radius:10px;box-shadow:var(--shadow);padding:4px}
+.menu button{display:flex;align-items:center;gap:10px;width:100%;min-height:36px;padding:6px 10px;border-radius:6px}
+.menu button:hover,.menu button:focus-visible{background:var(--muted);outline:none}
+.menu button.bad{color:var(--destructive)}
+.menu button>span{flex:1;min-width:0;overflow-wrap:anywhere}
+.menu button small{display:block;color:var(--muted-fg);font-size:12px}
+.menu hr{border:0;border-top:1px solid var(--border);margin:4px 0}
+.menu .t{padding:8px 10px 4px;font-size:12px;color:var(--muted-fg)}
+.menu .blank{width:16px;flex:none}
+.veil{position:fixed;inset:0;z-index:50;background:var(--veil)}
+.sheet{position:fixed;z-index:51;top:0;right:0;bottom:0;width:min(440px,100vw);background:var(--bg);border-left:1px solid var(--border);display:flex;flex-direction:column;box-shadow:var(--shadow)}
+.sheet header{display:flex;align-items:flex-start;gap:8px;padding:18px 12px 14px 20px;border-bottom:1px solid var(--border)}
+.sheet header div{flex:1;min-width:0}
+.sheet h2{font-size:18px;font-weight:600;overflow-wrap:anywhere}
+.sheet .in{overflow:auto;padding:16px 20px 32px;display:grid;gap:18px;align-content:start}
+.sheet .line{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.box{border:1px solid var(--border);border-radius:10px;padding:14px;display:grid;gap:10px}
+.box.hit{border-color:var(--ring)}
+.box h3,.sheet h3{font-size:14px;font-weight:600}
+.box .two{display:grid;gap:8px}
+.box .opt{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 8px 8px 12px;background:var(--muted);border-radius:8px}
+.box .opt small{display:block;color:var(--muted-fg)}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chips button{min-height:34px;padding:0 12px;border:1px solid var(--input);border-radius:99px}
+.chips button[aria-pressed="true"]{background:var(--primary);color:var(--on-primary);border-color:transparent}
+.field{display:grid;gap:6px}
+.field input{min-height:40px;font-size:16px;border:1px solid var(--input);border-radius:8px;padding:0 12px;background:var(--bg);width:100%}
+.row{display:flex;flex-wrap:wrap;gap:8px}
+.foot{font-size:12px;color:var(--muted-fg);border-top:1px dashed var(--input);padding-top:12px}
+.toasts{position:fixed;z-index:70;right:20px;bottom:20px;width:min(380px,calc(100vw - 24px))}
+.toast{display:flex;align-items:center;gap:12px;padding:8px 8px 8px 16px;min-height:52px;background:var(--card);border:1px solid var(--border);border-radius:10px;box-shadow:var(--shadow)}
+.toast p{flex:1;min-width:0;overflow-wrap:anywhere}
+
+.tabline{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px;margin:14px 0 20px}
+.tabline .tabs{margin:0}
+.stub{display:flex;gap:14px;padding:20px;border:1px dashed var(--input);border-radius:10px;color:var(--muted-fg);max-width:720px}
+.stub b{display:block;color:var(--fg);font-weight:600;margin-bottom:2px}
+.gfline{display:flex;flex-wrap:wrap;align-items:center;gap:8px 20px;padding:12px 16px;border:1px solid var(--border);border-radius:10px;margin-bottom:24px;background:var(--card)}
+.gfline>div{flex:1 1 320px;min-width:0}
+.gfline label,.gfline .swl{font-weight:500;gap:12px}
+.gfline p{color:var(--muted-fg);font-size:13px}
+.tagchip{display:inline-flex;align-items:center;min-height:22px;padding:0 9px;border-radius:99px;font-size:12px;font-weight:500;border:1px solid transparent;white-space:nowrap}
+.tagchip.c1{background:oklch(.52 .17 295);color:#fff}
+.tagchip.c2{background:oklch(.92 .045 295);color:oklch(.38 .13 295)}
+.tagchip.c3{background:oklch(.9 0 0);color:oklch(.3 0 0)}
+.tagchip.c4{background:oklch(.28 0 0);color:#fff;border-color:oklch(.5 0 0)}
+.tagchip.c5{border-color:currentColor}
+.colours{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.colours button{display:inline-flex;align-items:center;min-height:36px;padding:0 8px;border:1px solid var(--border);border-radius:8px}
+.colours button[aria-pressed="true"]{border-color:var(--fg);box-shadow:inset 0 0 0 1px var(--fg)}
+.sect2{margin-top:18px}
+.sect2>span{color:var(--muted-fg);font-size:13px}
+.taghead{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:22px 0 10px;flex-wrap:wrap}
+.taghead h3{font-size:15px;font-weight:600}
+.item .body small{display:block;color:var(--muted-fg);font-size:13px}
+.item .plain{font-weight:500;overflow-wrap:anywhere}
+.cands{display:grid;gap:0;border:1px solid var(--border);border-radius:10px}
+.cands label{display:flex;align-items:center;gap:12px;min-height:44px;padding:4px 14px;cursor:pointer}
+.cands label+label{border-top:1px solid var(--border)}
+.cands label.whole{font-weight:600;background:var(--muted);border-radius:9px 9px 0 0}
+.cands label span{flex:1;min-width:0;overflow-wrap:anywhere}
+.cands label .n{flex:none;font-weight:400;color:var(--muted-fg);font-variant-numeric:tabular-nums}
+.sheet .act{padding:12px 20px;border-top:1px solid var(--border);display:flex;justify-content:flex-end;gap:8px}
+.gres{display:grid}
+.gres li{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;padding:10px 0;border-top:1px solid var(--border)}
+.gres li>span:first-child{flex:1 1 140px;font-weight:500}
+.sty{display:flex;align-items:center;gap:0}
+.sty span{opacity:.75;margin-right:2px}
+.menu{z-index:80!important}
+body:has(.sheet .act:not([hidden])) .toasts{bottom:76px!important}
+body:has(.sheet .act.ask) .toasts{bottom:132px!important}
+.sheet .act[hidden]{display:none}
+.sheet .act.ask{flex-wrap:wrap;align-items:center}
+.sheet .act p{flex:1 1 170px;font-weight:500}
+.sheet.wide{width:min(520px,100vw);outline:none}
+.wide .in{gap:26px;padding-top:18px;padding-bottom:96px;grid-template-columns:minmax(0,1fr)}
+.wide .grps,.wide .gb{grid-template-columns:minmax(0,1fr)}
+.wide h3{margin-bottom:10px}
+.wide section{display:grid;gap:14px;grid-template-columns:minmax(0,1fr);min-width:0}
+.wide section>h3,.wide .line h3{margin:0}
+.now{background:var(--muted);border-radius:12px;padding:12px 14px;display:grid;gap:10px}
+.now .line{min-height:32px}
+.now .btn{background:var(--bg)}
+.now .sale{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;border-top:1px solid var(--border);padding-top:12px}
+.now .sale p{flex:1 1 180px;font-size:13px}
+.small{font-size:13px}
+.warn{font-size:13px;color:var(--warning)}
+.fin ul{display:grid;margin:-4px 0 0}
+.fin button{display:flex;align-items:center;gap:10px;width:100%;min-height:38px;padding:0 8px;margin-left:-8px;border-radius:8px;text-align:left}
+.fin button:hover{background:var(--muted)}
+.fin button span{flex:1}
+.fin i{width:8px;height:8px;border-radius:50%;background:var(--warning);flex:none}
+.fin .ok{color:var(--muted-fg)}
+.fin .ok i{background:var(--success)}
+.seg{display:inline-flex;gap:2px;padding:3px;background:var(--muted);border-radius:9px}
+.seg button{display:inline-flex;align-items:center;gap:7px;min-height:30px;padding:0 12px;border-radius:7px;color:var(--muted-fg)}
+.seg button[aria-pressed="true"]{background:var(--bg);color:var(--fg);box-shadow:0 1px 2px oklch(0 0 0 / .15)}
+.seg i,.langb i{width:7px;height:7px;border-radius:50%;background:var(--warning)}
+.langs{max-width:720px;margin-bottom:24px}
+.langs .taghead{margin:0 0 4px}
+.langs .list{margin:14px 0 10px}
+.langs .item{min-height:60px}
+.lmain{display:inline-block;margin-left:8px;padding:0 8px;border:1px solid var(--border);border-radius:99px;font-size:12px;color:var(--muted-fg)}
+.lgap{width:36px;flex:none}
+.nf{display:grid;gap:18px}
+.ph{display:flex;align-items:center;gap:14px}
+.ph .thumb{width:92px;height:92px;border-radius:12px;object-fit:cover;flex:none;border:1px solid var(--border)}
+.ph>div{display:grid;gap:6px;justify-items:start}
+.addph{display:flex;align-items:center;gap:12px;width:100%;min-height:64px;padding:10px 14px;border:1px dashed var(--ring);border-radius:12px;text-align:left}
+.addph:hover{background:var(--muted)}
+.addph svg{color:var(--muted-fg)}
+.addph small{display:block;color:var(--muted-fg)}
+.link{color:var(--fg);text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--ring);min-height:26px}
+.phx{display:grid;gap:14px;padding:14px;border:1px solid var(--border);border-radius:12px}
+.focal{position:relative;display:block;width:100%;border-radius:10px;overflow:hidden;cursor:crosshair;line-height:0}
+.focal img{width:100%;height:auto;display:block}
+.focal i{position:absolute;width:26px;height:26px;margin:-13px 0 0 -13px;border:3px solid #fff;border-radius:50%;box-shadow:0 0 0 1.5px #000a,inset 0 0 0 1.5px #000a;pointer-events:none}
+.field textarea,.field select{font-size:16px;border:1px solid var(--input);border-radius:8px;padding:9px 12px;background:var(--bg);width:100%}
+.field textarea{min-height:88px;resize:vertical;line-height:1.45;display:block}
+.field select{min-height:40px}
+.field label{font-weight:500}
+.field [aria-invalid="true"]{border-color:var(--destructive)}
+.err{font-size:13px;color:var(--destructive)}
+.wide .box{border:0;padding:0}
+.wide .hit{outline:2px solid var(--ring);outline-offset:9px;border-radius:4px}
+.wide .opt .btn{background:var(--bg)}
+.wide .opt .btn[aria-pressed="true"]{border-color:var(--fg)}
+.wide .opt>div{overflow-wrap:anywhere;min-width:0}
+.locked{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:flex-end;gap:2px 10px;text-align:right}
+.locked b{font-weight:600}
+.locked small{color:var(--muted-fg);display:inline-flex;align-items:center;gap:4px;font-size:13px}
+.locked svg{width:13px;height:13px}
+.wide .none{border-style:dashed!important}
+.grp{border-top:1px solid var(--border)}
+.grp:last-child{border-bottom:1px solid var(--border)}
+.grps{display:grid}
+.foldr{display:flex;align-items:center;gap:10px;width:100%;min-height:48px;text-align:left}
+.foldr b{font-weight:500;flex:none}
+.foldr span{flex:1;min-width:0;text-align:right;color:var(--muted-fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.foldr svg{flex:none;color:var(--muted-fg);transition:transform .15s}
+.foldr[aria-expanded="true"] svg{transform:rotate(180deg)}
+.foldr[aria-expanded="true"] span{visibility:hidden}
+.gb{padding:2px 0 18px;display:grid;gap:16px}
+.pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;align-items:start}
+.numu{display:grid;grid-template-columns:minmax(0,1fr) 84px;gap:6px}
+.radios{display:grid;gap:2px}
+.radios>b{font-weight:500;margin-bottom:4px}
+.radio{display:flex;align-items:flex-start;gap:10px;padding:7px 0;cursor:pointer}
+.radio input{width:18px;height:18px;margin:1px 0 0;accent-color:var(--primary);flex:none}
+.radio small{display:block;color:var(--muted-fg);font-size:13px}
+.hist{display:grid}
+.hist li{padding:12px 0;border-top:1px solid var(--border)}
+.hist li:first-child{border-top:0;padding-top:0}
+.hist small{display:block;color:var(--muted-fg);font-size:13px;margin-top:2px}
+.gres .tl{flex:1 0 100%;display:flex;flex-wrap:wrap;gap:6px}
+@media (min-width:768px) and (max-width:1300px){
+  .shead .nm{flex:1 1 calc(100% - 56px)}
+  .shead .swl{order:2;margin-right:16px}
+  .todo>span{width:100%}
+  .todo button:first-of-type{margin-left:-8px}
+  .tools{gap:6px 8px}
+}
+@media (max-width:1100px){.grid{grid-template-columns:15.5rem minmax(0,1fr);gap:24px}.side{width:216px}main{padding-inline:20px}}
+@media (max-width:900px){.side{display:none}}
+@media (max-width:767px){
+  main{padding:16px 16px 132px}
+  .grid{display:block}
+  .tree,.lhead h2{display:none}
+  .phonepick{display:grid;gap:8px;margin-bottom:8px}
+  .lhead{justify-content:flex-start;margin-bottom:20px}
+  .phoneonly{display:flex}
+  .deskonly{display:none!important}
+  .top{gap:12px}
+  .top .who{flex-basis:100%}
+  h1{font-size:22px}
+  .who{margin-left:0}
+  .menuname{padding-inline:6px;font-size:17px;min-height:44px}
+  .pub{align-items:stretch;width:100%}
+  .pub>div .btn{flex:1}
+  .pub>div .ico{border:1px solid var(--input)}
+  .btn,.tools label,.swl,.chips button,.field input,.fold,.field select,.fin button,.seg button,.link{min-height:44px}
+  .seg button{padding:0 11px}
+  .radio{padding:11px 0}
+  .ico{width:44px;height:44px}
+  .tabline{margin:12px 0 18px}
+  .tabline .tabs{width:100%}
+  .tabs{display:flex;overflow-x:auto;scrollbar-width:none}
+  .tabs button{flex:1 0 auto;justify-content:center;min-height:40px;padding:0 10px}
+  .todo{gap:0 2px}
+  .todo>span{width:100%}
+  .todo button{min-height:44px;margin-left:-2px}
+  .shead .nm{flex:1 1 0}
+  .shead .swl{order:3;width:100%;justify-content:space-between}
+  .shead h2{font-size:19px}
+  .item{padding:4px 2px 4px 8px;min-height:60px}
+  .item .grip{display:none}
+  .item .body{padding:6px 4px}
+  .item{position:relative}
+  .item .name::after{content:"";position:absolute;inset:0 96px 0 0}
+  .why button{position:relative;z-index:1}
+  .price{display:none}.price.m{display:block}
+  .why button{min-height:44px;margin:-6px 0}
+  .tools{gap:0 14px;margin-top:8px}
+  .menu button{min-height:44px}
+  .sheet{width:100vw;border-left:0}
+  .toasts{right:12px;bottom:68px}
+  body:has(.sheet) .toasts{bottom:12px}
+  .strip>span:not(.sp),.sty span,.strip .thm{display:none}
+  .strip{gap:2px;padding:0 6px 0 12px}
+  .sheet.navs{width:min(320px,88vw)}
+  .colours button{min-height:44px}
+  .gfline .btn{width:100%}
+  .gfline .swl{justify-content:space-between;width:100%}
+  .bottombar{position:fixed;z-index:35;left:0;right:0;bottom:0;height:56px;display:flex;background:var(--side);border-top:1px solid var(--border)}
+  .bottombar button{flex:1;display:grid;justify-items:center;align-content:center;gap:2px;font-size:11px;color:var(--muted-fg)}
+  .bottombar button[aria-current]{color:var(--fg);font-weight:500}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div class="strip" id="strip"></div>
+<div id="app"></div>
+<div id="layer"></div>
+<div id="menus"></div>
+<div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+<script>
+{
+/* PROTOTYPE. One question: does the Structure page read calmly and tell the truth? Not production code. */
+const TXT={
+en:{draft:'Draft',madeup:'made-up items',reset:'Start again',theme:'Light or dark',
+ venue:'Club Aurora',till:'Demo till',nav1:'Menu',studio:'Studio',tables:'Tables',nav2:'Orders',tonight:'Tonight',osettings:'Order settings',nav3:'Reservations',res:'Reservations',more:'More',
+ openGuest:'Open the guest page',publish:'Publish',upToDate:'Up to date: guests see the latest version.',waiting:n=>n===1?'1 change waiting':n+' changes waiting',published:'Published. Guests see the new version.',
+ structure:'Structure',design:'Design',menus:'Menus',isDefault:'Opens by default',fill:'Fill in from a file',manage:'Manage menus',
+ sections:'Sections',newSection:'New section',newName:'New section',tags:'Tags',unsorted:'Unsorted',gone:'No longer in {till}',chooseSection:'Section',
+ items:n=>n===1?'1 item':n+' items',none:'No items',shownSec:'Section shown to guests',horizontal:'Horizontal row',rename:'Rename',save:'Save',cancel:'Cancel',
+ secHidden:'Hidden from guests. The items below keep their own settings.',secParent:'Hidden from guests because “{p}” is hidden. Show that section first.',
+ secGone:'Nothing in this section is in {till} any more, so guests don’t see it. If {till} lists the items again, they come back by themselves.',
+ secEmpty:'No items here yet. Use “Move to…” on an item in another section.',unsortedSay:'Items here are in no section, so guests don’t see them. Move them into a section to show them.',
+ todo:'To finish:',t_changed:n=>`${n} with text changed in Demo till`,t_allergens:n=>`${n} without allergens`,t_translation:n=>`${n} without English`,t_ownname:n=>`${n} with the till’s own name`,
+ selectAll:'Select all in this section',filterTag:'Filter by tag',tag:'Tag: {n}',allTags:'All tags',soldOutN:'Sold out ({n})',soldOutTitle:'Sold out tonight',showing:'Showing {a} of {b}',clear:'Clear filter',allDone:'Nothing left to finish here.',noMatch:'No items with this tag in this section.',
+ soldOut:'Sold out tonight',backOnSale:'Back on sale',noPrice:'No price in {till}. Add it there.',noPriceShort:'No price',itemGone:'No longer in {till}',tillHidden:'Hidden in {till}. Show it there.',
+ open:'Open “{n}”',up:'Move up',down:'Move down',moveTo:'Move to…',toUnsorted:'Move to Unsorted',hideSec:'Hide section',showSec:'Show section',newInside:'New section inside',deleteSec:'Delete section',moreFor:'More for {n}',
+ hidT:'“{n}” is hidden from the next publish',shownT:'“{n}” is shown from the next publish',soldT:'“{n}” is off the guest menu within about 15 seconds',backT:'“{n}” is back within about 15 seconds',movedT:'“{n}” moved to “{s}”',orderT:'Order changed',renamedT:'Renamed to “{n}”',deletedT:'“{n}” deleted, its items are in Unsorted',savedT:'Saved',undo:'Undo',
+ notHere:'Stays as it is today, so it isn’t built in this draft.',
+ mf:'Menu filters',mfl:'Filters (diet and tags)',mfa:'Allergen information is always shown',
+ shown:'Shown to guests',toFinish:'To finish',
+ b_changed:'{till} changed this text after you replaced it. Which one should guests see?',yours:'Yours',theirs:'In {till} now',keep:'Keep yours',use:'Use this',
+ b_allergens:'No allergens are filled in',noAll:'It has none',b_translation:'There is no English name',nameEn:'Name in English',b_ownname:'{till} has no guest name for this item, so its own name is shown',nameGuest:'Name for guests',
+ section:'Section',close:'Close',
+ selN:n=>n===1?'1 item selected':n+' items selected',addTag:'Add tag…',rmTag:'Remove tag…',clearSel:'Clear selection',select:'Select {n}',expand:'Show or hide what is inside {n}',drag:'Drag to reorder'},
+bg:{draft:'Чернова',madeup:'измислени артикули',reset:'Отначало',theme:'Светло или тъмно',
+ venue:'Клуб Аврора',till:'Демо каса',nav1:'Меню',studio:'Студио',tables:'Маси',nav2:'Поръчки',tonight:'Тази вечер',osettings:'Настройки на поръчките',nav3:'Резервации',res:'Резервации',more:'Още',
+ openGuest:'Отвори страницата за гости',publish:'Публикувай',upToDate:'Актуално: гостите виждат последната версия.',waiting:n=>n===1?'1 промяна чака':n+' промени чакат',published:'Публикувано. Гостите виждат новата версия.',
+ structure:'Структура',design:'Дизайн',menus:'Менюта',isDefault:'Отваря се по подразбиране',fill:'Попълни от файл',manage:'Управление на менютата',
+ sections:'Секции',newSection:'Нова секция',newName:'Нова секция',tags:'Тагове',unsorted:'Неподредени',gone:'Вече ги няма в „{till}“',chooseSection:'Секция',
+ items:n=>n===1?'1 артикул':n+' артикула',none:'Няма артикули',shownSec:'Секцията се показва на гостите',horizontal:'Хоризонтален ред',rename:'Преименувай',save:'Запази',cancel:'Отказ',
+ secHidden:'Скрита от гостите. Артикулите отдолу пазят собствените си настройки.',secParent:'Скрита от гостите, защото „{p}“ е скрита. Първо покажете нея.',
+ secGone:'Нищо от тази секция вече не е в „{till}“, затова гостите не я виждат. Ако артикулите се появят отново в касата, се връщат сами.',
+ secEmpty:'Тук още няма артикули. Използвайте „Премести в…“ на артикул от друга секция.',unsortedSay:'Артикулите тук не са в никоя секция, затова гостите не ги виждат. Преместете ги в секция, за да се покажат.',
+ todo:'За довършване:',t_changed:n=>`${n} с променен текст в „Демо каса“`,t_allergens:n=>`${n} без алергени`,t_translation:n=>`${n} без английски`,t_ownname:n=>`${n} с името от касата`,
+ selectAll:'Избери всички в тази секция',filterTag:'Филтър по таг',tag:'Таг: {n}',allTags:'Всички тагове',soldOutN:'Изчерпани ({n})',soldOutTitle:'Изчерпани тази вечер',showing:'Показани {a} от {b}',clear:'Изчисти филтъра',allDone:'Тук няма нищо за довършване.',noMatch:'В тази секция няма артикули с този таг.',
+ soldOut:'Изчерпано тази вечер',backOnSale:'Върни в продажба',noPrice:'Няма цена в „{till}“. Добавете я там.',noPriceShort:'Без цена',itemGone:'Вече го няма в „{till}“',tillHidden:'Скрито в „{till}“. Показвайте го там.',
+ open:'Отвори „{n}“',up:'Нагоре',down:'Надолу',moveTo:'Премести в…',toUnsorted:'Премести в „Неподредени“',hideSec:'Скрий секцията',showSec:'Покажи секцията',newInside:'Нова секция вътре',deleteSec:'Изтрий секцията',moreFor:'Още за {n}',
+ hidT:'„{n}“ се скрива при следващото публикуване',shownT:'„{n}“ се показва при следващото публикуване',soldT:'„{n}“ се сваля от менюто на гостите до около 15 секунди',backT:'„{n}“ се връща до около 15 секунди',movedT:'„{n}“ е преместено в „{s}“',orderT:'Редът е променен',renamedT:'Преименувано на „{n}“',deletedT:'„{n}“ е изтрита, артикулите ѝ са в „Неподредени“',savedT:'Запазено',undo:'Отмени',
+ notHere:'Остава както е днес, затова не е направено в черновата.',
+ mf:'Филтри на менюто',mfl:'Филтри (диета и етикети)',mfa:'Информацията за алергените се показва винаги',
+ shown:'Показва се на гостите',toFinish:'За довършване',
+ b_changed:'„{till}“ промени този текст, след като сте го заменили. Кой да виждат гостите?',yours:'Вашият',theirs:'Сега в „{till}“',keep:'Остави вашия',use:'Използвай този',
+ b_allergens:'Няма попълнени алергени',noAll:'Няма такива',b_translation:'Няма име на английски',nameEn:'Име на английски',b_ownname:'В „{till}“ няма име за гости, затова се показва собственото ѝ име',nameGuest:'Име за гостите',
+ section:'Секция',close:'Затвори',
+ selN:n=>n===1?'Избран е 1 артикул':`Избрани са ${n} артикула`,addTag:'Добави таг…',rmTag:'Махни таг…',clearSel:'Изчисти избора',select:'Избери {n}',expand:'Покажи или скрий вътрешните секции на {n}',drag:'Плъзнете, за да преместите'}
+};
+Object.assign(TXT.bg,{settings:'Настройки',g_menu:'Меню',g_orders:'Поръчки',g_res:'Резервации',g_songs:'Заявки за песни',g_venue:'Заведение',g_org:'Организация',
+ org:'Аврора Груп',user:'Мария Петрова',venues:'Заведения',allVenues:'Всички заведения',newVenue:'Ново заведение',venue2:'Клуб Орион',language:'Език: English',themeW:'Тема: светла / тъмна',signOut:'Изход',
+ foldSide:'Свий менюто до икони',unfold:'Разгъни менюто',openMenu:'Отвори менюто',sideToday:'Днес',sideNew:'Ново',sideLabel:'Странично меню:',stub:'Тази страница остава както е днес. На нея има: {x}.',
+ guestFilter:'Гостите могат да филтрират менюто по тагове и диета',seeAsGuest:'Виж как изглежда за гостите',filterOff:'Изключено: гостите виждат таговете до артикулите, но нямат филтър.',
+ newTag:'Нов таг',tagName:'Име на тага',colour:'Цвят',addItems:'Добави артикули',archive:'Архивирай',restore:'Върни',archived:'Архивирани',tagsShared:'Таговете са общи за всички менюта на заведението.',
+ noTagItems:'Още няма артикули с този таг.',removeTag:'Махни тага от {n}',carry:'Артикули с този таг',diet:'Диета',dietAll:'трябва да отговаря на всички избрани',tagsAny:'стига да има поне един от избраните',
+ gfNone:'Нищо от менюто не отговаря на тези филтри.',gfClear:'Изчисти филтрите',gfSub:'Това виждат гостите, когато отворят филтъра. Пробвайте го.',otherLang:'На английски: {n}',search:'Търси артикул',
+ archSay:'Архивиран: гостите не го виждат и не може да се избира. Артикулите го пазят, ако го върнете.',archT:'„{n}“ е архивиран',restT:'„{n}“ е върнат',untagT:'Тагът е махнат от „{n}“',newTagT:'Тагът „{n}“ е създаден',chooseTag:'Избери таг',
+ c1:'Цвят на марката',c2:'Цвят на марката, бледо',c3:'Сиво',c4:'Тъмно',c5:'Контур',dietNote:'Диетата е постоянен списък, отделен от вашите тагове.'});
+Object.assign(TXT.en,{settings:'Settings',g_menu:'Menu',g_orders:'Orders',g_res:'Reservations',g_songs:'Song requests',g_venue:'Venue',g_org:'Organisation',
+ org:'Aurora Group',user:'Maria Petrova',venues:'Venues',allVenues:'All venues',newVenue:'New venue',venue2:'Club Orion',language:'Language: Български',themeW:'Theme: light / dark',signOut:'Sign out',
+ foldSide:'Fold the menu to icons',unfold:'Unfold the menu',openMenu:'Open the menu',sideToday:'Today',sideNew:'New',sideLabel:'Side menu:',stub:'This page stays as it is today. On it: {x}.',
+ guestFilter:'Guests can filter the menu by tags and diet',seeAsGuest:'See what guests get',filterOff:'Off: guests see the tags next to items but get no filter.',
+ newTag:'New tag',tagName:'Tag name',colour:'Colour',addItems:'Add items',archive:'Archive',restore:'Restore',archived:'Archived',tagsShared:'Tags are shared by all of the venue’s menus.',
+ noTagItems:'No items have this tag yet.',removeTag:'Remove the tag from {n}',carry:'Items with this tag',diet:'Diet',dietAll:'an item must match all you pick',tagsAny:'an item needs at least one you pick',
+ gfNone:'Nothing on the menu matches these filters.',gfClear:'Clear filters',gfSub:'This is what guests get when they open the filter. Try it.',otherLang:'In Bulgarian: {n}',search:'Search for an item',
+ archSay:'Archived: guests don’t see it and it can’t be picked. Items keep it in case you restore it.',archT:'“{n}” is archived',restT:'“{n}” is restored',untagT:'The tag is removed from “{n}”',newTagT:'The tag “{n}” is created',chooseTag:'Choose a tag',
+ c1:'Brand colour',c2:'Brand colour, pale',c3:'Grey',c4:'Dark',c5:'Outline',dietNote:'Diet is a fixed list, separate from your own tags.'});
+Object.assign(TXT.bg,{add:'Добави',askT:'Имате незапазени промени',stay:'Остани',drop:'Не ги пази',saveClose:'Запази и затвори',droppedT:'Промените не са запазени',history:'История',back:'Назад',
+ saleNote:'Сваля се от менюто на гостите до около 15 секунди и се връща само в края на работния ден.',saleOff:'Връща се само в края на работния ден. Може и сега.',
+ secHid:'Секцията „{n}“ е скрита, затова гостите не го виждат.',inUns:'В „Неподредени“ е, затова не е в менюто на гостите.',
+ f_changed:'Името в „{till}“ се промени',f_allergens:'Няма попълнени алергени',f_translation:'Няма име на английски',f_ownname:'Няма име за гостите',
+ guests:'Какво виждат гостите',nameL:'Име {l}',desc:'Описание',descPh:'Какво има вътре, как е на вкус',price:'Цена',lockT:'сменя се в „{till}“',missing:'липсва текст',
+ tillName:'В „{till}“: {n}.',tillUse:'Върни това име',emptyH:'Празно поле означава името от „{till}“: {n}.',ownH:'„{till}“ няма име за гости. Сега те виждат „{n}“.',enH:'Гостите {l} сега виждат „{n}“.',chg:'„{till}“ промени името, след като сте сложили ваше. Кое да виждат гостите?',keep:'Остави го',use:'Използвай го',
+ addPhoto:'Добави снимка',photoRule:'JPEG, PNG или WebP, до 10 МБ',swap:'Смени',removeP:'Премахни',photoMore:'Описание и фокус',altL:'Описание на снимката {l}',altH:'Чува го гост, който не вижда снимката.',focalA:'Фокус на снимката. Натиснете върху най-важното или го местете със стрелките.',focalH:'Натиснете върху най-важното. То остава в кадър, когато снимката се изрязва.',e_type:'Този файл не става. Изберете JPEG, PNG или WebP.',e_size:'Снимката е над 10 МБ. Изберете по-малка.',
+ allerg:'Алергени',allUnset:'Още не са попълнени. Отбележете ги или изберете „Няма алергени“.',allNone:'Няма алергени',
+ g_portion:'Порция и алкохол',g_order:'Поръчване и плащане',g_note:'Вътрешна бележка',unfilled:'не са попълнени',none:'няма',portion:'Порция',unit:'Мярка',abv:'Алкохол, %',e_abv:'Число от 0 до 100',e_pn:'Число, по-голямо от 0',
+ how:'Как се поръчва',m_order:'Може да се поръчва',m_orderS:'може да се поръчва',m_ask:'Попитайте сервитьора',m_askS:'попитайте сервитьора',m_askH:'Стои в менюто, но без бутон за поръчване.',
+ pays:'Как се плаща',p_venue:'Като на заведението',p_venueH:'Сега: по сметката на масата.',p_venueS:'по сметката',p_first:'Предварително',p_firstH:'Гостът плаща с карта при изпращане, преди да стигне до бара.',p_firstS:'предварително',p_bill:'По сметката',p_billH:'Гостът плаща по сметката на масата.',p_billS:'по сметката',
+ sched:'График от „{till}“: {n}',noteH:'Гостите не я виждат.',otherNone:'На английски: още няма',
+ justNow:'току-що',h_saved:'Промени: {n}',h_shown:'Показа го на гостите',h_hid:'Скри го от гостите',h_sold:'Отбеляза „Изчерпано тази вечер“',h_back:'Върна го в продажба',h_price:'Цена: 11,00 € → 12,00 €',h_read:'Прочетено за пръв път от „{till}“',
+ k_name:'име',k_desc:'описание',k_photo:'снимка',k_alg:'алергени',k_diet:'диета',k_tags:'тагове',k_portion:'порция и алкохол',k_order:'поръчване и плащане',k_note:'вътрешна бележка'});
+Object.assign(TXT.en,{add:'Add',askT:'You have unsaved changes',stay:'Stay',drop:'Discard',saveClose:'Save and close',droppedT:'Changes discarded',history:'History',back:'Back',
+ saleNote:'It leaves the guest menu within about 15 seconds and returns by itself at the end of the working day.',saleOff:'It returns by itself at the end of the working day. Or bring it back now.',
+ secHid:'The section “{n}” is hidden, so guests do not see it.',inUns:'It is in Unsorted, so it is not on the guest menu.',
+ f_changed:'The name in {till} changed',f_allergens:'No allergens filled in',f_translation:'No English name',f_ownname:'No name for guests',
+ guests:'What guests see',nameL:'Name {l}',desc:'Description',descPh:'What is in it, how it tastes',price:'Price',lockT:'changed in {till}',missing:'text missing',
+ tillName:'In {till}: {n}.',tillUse:'Use that name',emptyH:'Left empty, guests see the name from {till}: {n}.',ownH:'{till} has no name for guests. They now see “{n}”.',enH:'Guests {l} now see “{n}”.',chg:'{till} changed the name after you set your own. Which one should guests see?',keep:'Keep it',use:'Use it',
+ addPhoto:'Add a photo',photoRule:'JPEG, PNG or WebP, up to 10 MB',swap:'Replace',removeP:'Remove',photoMore:'Description and focus',altL:'Photo description {l}',altH:'Read out to a guest who cannot see the photo.',focalA:'Focus of the photo. Click the most important part or move it with the arrow keys.',focalH:'Click the most important part. It stays in frame when the photo is cropped.',e_type:'This file does not work. Choose a JPEG, PNG or WebP.',e_size:'The photo is over 10 MB. Choose a smaller one.',
+ allerg:'Allergens',allUnset:'Not filled in yet. Mark them or choose “No allergens”.',allNone:'No allergens',
+ g_portion:'Portion and alcohol',g_order:'Ordering and paying',g_note:'Internal note',unfilled:'not filled in',none:'none',portion:'Portion',unit:'Unit',abv:'Alcohol, %',e_abv:'A number from 0 to 100',e_pn:'A number above 0',
+ how:'How it is ordered',m_order:'Can be ordered',m_orderS:'can be ordered',m_ask:'Ask your waiter',m_askS:'ask your waiter',m_askH:'It stays on the menu, without an order button.',
+ pays:'How it is paid',p_venue:'Same as the venue',p_venueH:'Now: on the table’s bill.',p_venueS:'on the bill',p_first:'Up front',p_firstH:'The guest pays by card when sending, before it reaches the bar.',p_firstS:'up front',p_bill:'On the bill',p_billH:'The guest pays it on the table’s bill.',p_billS:'on the bill',
+ sched:'Schedule from {till}: {n}',noteH:'Guests do not see it.',otherNone:'In Bulgarian: not written yet',
+ justNow:'just now',h_saved:'Changed: {n}',h_shown:'Showed it to guests',h_hid:'Hid it from guests',h_sold:'Marked it sold out tonight',h_back:'Put it back on sale',h_price:'Price: €11.00 → €12.00',h_read:'First read from {till}',
+ k_name:'name',k_desc:'description',k_photo:'photo',k_alg:'allergens',k_diet:'diet',k_tags:'tags',k_portion:'portion and alcohol',k_order:'ordering and paying',k_note:'internal note'});
+const P={left:'<path d="m15 6-6 6 6 6"/>',img:'<rect x="4" y="5" width="16" height="14" rx="2"/><circle cx="9" cy="10" r="1.500"/><path d="m4 17 5-5 4 4 2-2 5 5"/>',clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',grip:'<circle cx="9" cy="6" r=".6"/><circle cx="15" cy="6" r=".6"/><circle cx="9" cy="12" r=".6"/><circle cx="15" cy="12" r=".6"/><circle cx="9" cy="18" r=".6"/><circle cx="15" cy="18" r=".6"/>',
+ dots:'<circle cx="5" cy="12" r=".8"/><circle cx="12" cy="12" r=".8"/><circle cx="19" cy="12" r=".8"/>',down:'<path d="m6 9 6 6 6-6"/>',right:'<path d="m9 6 6 6-6 6"/>',
+ eyeoff:'<path d="M3 3l18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9.4 5.2A9.6 9.6 0 0 1 12 5c6 0 9.5 7 9.5 7a16 16 0 0 1-2.4 3.2M6.2 6.7A15.500 15.500 0 0 0 2.500 12S6 19 12 19a9.400 9.400 0 0 0 4.300-1"/>',
+ pen:'<path d="M4 20h4L19 9l-4-4L4 16zM13.500 6.500l4 4"/>',plus:'<path d="M12 5v14M5 12h14"/>',tag:'<path d="M3 12V4h8l10 10-8 8zM7.500 8.500h.01"/>',filter:'<path d="M4 5h16l-6 8v6l-4-2v-4z"/>',x:'<path d="M6 6l12 12M18 6 6 18"/>',check:'<path d="m5 12 5 5L20 7"/>',
+ rocket:'<path d="M5 15c-1.500 1.500-2 5-2 5s3.500-.5 5-2M9 15l-3-3c1-4 5-9 14-9 0 9-5 13-9 14zM15 9h.01"/>',ext:'<path d="M14 4h6v6M20 4l-9 9M18 14v5H5V6h5"/>',
+ layout:'<path d="M4 5h6v6H4zM4 15h6v4H4zM14 6h6M14 10h6M14 16h6M14 19h4"/>',palette:'<path d="M12 3a9 9 0 1 0 0 18c2 0 2-1.500 1.500-2.500S14 16 15.500 16H18a3 3 0 0 0 3-3c0-5.500-4-10-9-10zM8 10h.01M12 7.500h.01M16 10h.01"/>',
+ qr:'<path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 18h2v2h-2z"/>',bell:'<path d="M4 18h16M6 18a6 6 0 0 1 12 0M12 9v3M10 9h4"/>',gear:'<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.600 5.600l2.100 2.100M16.300 16.300l2.100 2.100M5.600 18.400l2.100-2.100M16.300 7.700l2.100-2.100"/>',cal:'<path d="M4 6h16v14H4zM4 10h16M8 3v4M16 3v4"/>',
+ file:'<path d="M6 3h8l4 4v14H6zM14 3v4h4M12 18v-6M9.500 14.500 12 12l2.500 2.500"/>',lock:'<path d="M6 11h12v9H6zM8.500 11V8a3.500 3.500 0 0 1 7 0v3"/>',theme:'<circle cx="12" cy="12" r="8"/><path d="M12 4v16a8 8 0 0 0 0-16z" fill="currentColor"/>',info:'<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>'};
+Object.assign(P,{music:'<circle cx="7" cy="18" r="2.500"/><circle cx="17" cy="16" r="2.500"/><path d="M9.500 18V6l10-2v12"/>',panel:'<path d="M4 5h16v14H4zM9.500 5v14"/>',menu:'<path d="M4 7h16M4 12h16M4 17h16"/>',updown:'<path d="m8 10 4-4 4 4M8 14l4 4 4-4"/>',user:'<circle cx="12" cy="8" r="3.500"/><path d="M5 20a7 7 0 0 1 14 0"/>',more2:'<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>'});
+const ic=n=>`<svg viewBox="0 0 24 24" aria-hidden="true">${P[n]}</svg>`;
+const DIETS={vegan:{en:'Vegan',bg:'Веган'},vegetarian:{en:'Vegetarian',bg:'Вегетарианско'},gluten:{en:'Gluten-free',bg:'Без глутен'},lactose:{en:'Lactose-free',bg:'Без лактоза'},halal:{en:'Halal',bg:'Халал'},kosher:{en:'Kosher',bg:'Кашер'}};
+/* every page the side menu opens: icon, full title, its views, what is on it today */
+const PAGES={
+ studio:{i:'layout',n:['Студио','Studio']},
+ tables:{i:'qr',n:['Управление на масите','Table manager'],x:['масите, подредени по барове, QR кодовете им и листът за печат','the tables grouped by bar, their QR codes and the print sheet']},
+ tonight:{i:'bell',n:['Тази вечер','Tonight'],v:[['Действия и маси','Поръчки','Дневник','Край на вечерта'],['Actions and tables','Orders','Log','End of night']],x:['какво чака персонала, масите, поръчките за вечерта, дневникът и приключването','what is waiting for staff, the tables, the night’s orders, the log and closing']},
+ res:{i:'cal',n:['Резервации','Reservations'],v:[['Вечерта','План','Гости'],['Evening','Plan','Guests']],x:['резервациите за вечерта, планът на залата и гостите','the evening’s reservations, the floor plan and the guests']},
+ dj:{i:'music',n:['Диджей','DJ'],x:['опашката със заявени песни за вечерта','the night’s queue of requested songs']},
+ s_venue:{i:'gear',n:['Настройки на заведението','Venue settings'],s:'g_venue',v:[['Общи','Персонал и роли','Публикуване','Версии'],['General','Staff and roles','Publishing','Versioning']],x:['общите данни на заведението, персоналът и ролите, публикуването и версиите на менюто','the venue’s details, staff and roles, publishing and the menu’s versions']},
+ s_orders:{i:'gear',n:['Настройки на поръчките','Ordering settings'],s:'g_orders',v:[['Работно време','Поръчки','Плащане','Известия'],['Hours','Orders','Payment','Alerts']],x:['работното време, правилата за поръчване, плащането и известията','opening hours, ordering rules, payment and alerts']},
+ s_res:{i:'gear',n:['Настройки на резервациите','Reservation settings'],s:'g_res',x:['правилата за резервиране','the reservation rules']},
+ s_songs:{i:'gear',n:['Настройки на заявките за песни','Song request settings'],s:'g_songs',x:['правилата и цените за заявките за песни','the rules and prices for song requests']},
+ s_org:{i:'gear',n:['Настройки на организацията','Organisation settings'],s:'g_org',v:[['Общи','Интеграции','Изтрити заведения'],['General','Integrations','Deleted venues']],x:['името на организацията, връзките с други системи и изтритите заведения','the organisation’s name, links to other systems and deleted venues']}};
+const DESIGN={i:'palette',x:['видът на менюто: стил, цветове, шрифтове и снимки, с преглед','how the menu looks: style, colours, fonts and pictures, with a preview']};
+const SETS=['s_venue','s_orders','s_res','s_songs','s_org'];
+const TODAY=[['g_menu',['studio','tables']],['g_orders',['tonight','s_orders']],['g_res',['res','s_res']],['g_songs',['dj','s_songs']],['g_venue',['s_venue']],['g_org',['s_org']]];
+const ALL={bg:['Глутен','Ракообразни','Яйца','Риба','Фъстъци','Соя','Мляко','Ядки','Целина','Синап','Сусам','Сулфити','Лупина','Мекотели'],en:['Gluten','Crustaceans','Eggs','Fish','Peanuts','Soya','Milk','Nuts','Celery','Mustard','Sesame','Sulphites','Lupin','Molluscs']};
+const UNITS={g:['г','g'],kg:['кг','kg'],ml:['мл','ml'],l:['л','l'],sp:['с.л.','tbsp'],pc:['бр.','pcs']};
+/* two drawn glasses stand in for real photos */
+const drink=(wall,wall2,liq,liq2,mint)=>'data:image/svg+xml,'+encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 480"><defs><linearGradient id="w" x2="1" y2="1"><stop stop-color="${wall}"/><stop offset="1" stop-color="${wall2}"/></linearGradient><linearGradient id="q" x2="0" y2="1"><stop stop-color="${liq}"/><stop offset="1" stop-color="${liq2}"/></linearGradient></defs><rect width="640" height="480" fill="url(#w)"/><circle cx="110" cy="96" r="54" fill="#fff" opacity=".08"/><circle cx="560" cy="170" r="80" fill="#fff" opacity=".07"/><circle cx="500" cy="60" r="30" fill="#fff" opacity=".1"/><rect y="392" width="640" height="88" fill="#000" opacity=".28"/><ellipse cx="392" cy="424" rx="120" ry="16" fill="#000" opacity=".35"/><path d="M440 40 396 300" stroke="#f3efe2" stroke-width="11" stroke-linecap="round"/><path d="M306 128h172l-18 280q-2 16-18 16H342q-16 0-18-16z" fill="#fff" opacity=".18"/><path d="M312 168h160l-15 234q-1 12-14 12H341q-13 0-14-12z" fill="url(#q)"/><g fill="#fff" opacity=".5"><rect x="330" y="182" width="50" height="50" rx="9" transform="rotate(-14 355 207)"/><rect x="396" y="196" width="48" height="48" rx="9" transform="rotate(17 420 220)"/><rect x="348" y="258" width="46" height="46" rx="9" transform="rotate(9 371 281)"/><rect x="404" y="284" width="40" height="40" rx="8" transform="rotate(-20 424 304)"/></g><g transform="translate(478 134)"><circle r="47" fill="${mint?'#5f9e2f':'#e2761b'}"/><circle r="40" fill="${mint?'#dff0b0':'#ffd9a0'}"/><g stroke="${mint?'#8bbf4e':'#f09a3e'}" stroke-width="5"><path d="M0-36V36M-31-18 31 18M-31 18 31-18"/></g></g>${mint?'<g fill="#2f8f4a"><path d="M352 142c-46-10-62-46-52-74 34 2 58 30 52 74z"/><path d="M352 142c-14-44 8-80 42-90 16 34-2 72-42 90z" fill="#3fae5c"/><path d="M352 142c-52 14-84-6-94-32 32-16 70-6 94 32z" fill="#277a3e"/></g>':''}<path d="M322 146l12 230" stroke="#fff" stroke-width="7" opacity=".45" stroke-linecap="round"/></svg>`);
+const PHOTOS={mojito:drink('#15463f','#0b1f2b','#d9efc0','#9fce7d',true),spritz:drink('#5a2447','#1f1030','#ffb45c','#f2652b',false)};
+
+let uid=0;
+const I=(bg,en,price,o={})=>{const g=o.tags||[],w=o.w||[];return{id:'i'+(++uid),name:{bg,en},price,shown:true,sold:false,gone:false,tillHidden:false,w:[],diet:g.includes('vegan')?['vegan','vegetarian']:[],
+ desc:{bg:'',en:''},alt:{bg:'',en:''},photo:null,focus:{x:50,y:50},portion:{n:'',u:'ml'},abv:'',alg:w.includes('allergens')?null:[],mode:'order',pay:'venue',note:'',sched:null,
+ till:o.theirs||{bg,en:w.includes('translation')?null:en},hist:[{k:'h_read',when:{bg:'9 декември, 06:00',en:'9 December, 06:00'}}],...o,tags:g.filter(x=>x!=='vegan')}};
+const X=(bg,en,items,o={})=>({id:'s'+(++uid),name:{bg,en},shown:true,own:false,horizontal:false,open:true,items,kids:[],...o});
+const seed=()=>{uid=0;const A='allergens',T='translation',C='changed',N='ownname',g={gone:true};
+ return{cur:0,changes:0,mf:true,tags:[{id:'hit',name:{bg:'Любимо',en:'Popular'},color:'c1',arch:false},{id:'neu',name:{bg:'Ново',en:'New'},color:'c2',arch:false},{id:'sig',name:{bg:'Фирмено',en:'Signature'},color:'c5',arch:false},{id:'xmas',name:{bg:'Зимно',en:'Winter'},color:'c3',arch:true}],menus:[
+ {id:'m1',name:{bg:'Основно меню',en:'Main menu'},def:true,unsorted:[I('Плодова кошница','Fruit basket',2800),I('Свещ за торта','Cake candle',300,{w:[A]})],secs:[
+  X('Стари промоции','Old promotions',[I('Мохито 2 за 1','Mojito 2 for 1',1500,g),I('Шот на бара','Shot at the bar',400,g),I('Сет за шестима','Set for six',9000,g)]),
+  X('Коктейли','Cocktails',[
+   I('Мохито','Mojito',1200,{tags:['hit','vegan'],till:{bg:'Мохито 300 мл',en:'Mojito 300 ml'},photo:'mojito',focus:{x:64,y:46},
+    desc:{bg:'Бял ром, прясна мента, лайм и сода. Леко, свежо, с много лед.',en:'White rum, fresh mint, lime and soda. Light, fresh, with plenty of ice.'},
+    alt:{bg:'Висока чаша мохито с мента и резен лайм',en:'A tall mojito with mint and a slice of lime'},portion:{n:'300',u:'ml'},abv:'12',
+    note:'Ментата идва във вторник и петък. Свърши ли, изчерпано е.',sched:{bg:'всеки ден, 18:00–03:00',en:'every day, 18:00–03:00'},
+    hist:[{me:1,k:'h_saved',f:['name','desc'],when:{bg:'18 декември, 17:42',en:'18 December, 17:42'}},{k:'h_price',when:{bg:'16 декември, 06:00',en:'16 December, 06:00'}},{who:{bg:'Иван Колев',en:'Ivan Kolev'},k:'h_back',when:{bg:'13 декември, 23:55',en:'13 December, 23:55'}},{who:{bg:'Иван Колев',en:'Ivan Kolev'},k:'h_sold',when:{bg:'13 декември, 23:10',en:'13 December, 23:10'}},{k:'h_read',when:{bg:'9 декември, 06:00',en:'9 December, 06:00'}}]}),
+   I('Негрони','Negroni',1300,{w:[A],tags:['hit'],desc:{bg:'Джин, червен вермут и горчив аперитив. Силно и горчиво.',en:''},portion:{n:'90',u:'ml'},abv:'24'}),
+   I('Домашна лимонада с мента','Homemade mint lemonade',700,{w:[C],theirs:{bg:'Лимонада 400 мл',en:'Lemonade 400 ml'},tags:['vegan']}),
+   I('Аврора спритц','Aurora spritz',1400,{w:[A],sold:true,tags:['neu','sig'],photo:'spritz',focus:{x:64,y:46},desc:{bg:'Горчив портокал, пенливо вино и сода.',en:'Bitter orange, sparkling wine and soda.'},alt:{bg:'Чаша спритц с резен портокал',en:'A glass of spritz with a slice of orange'}}),
+   I('Маргарита','Margarita',1300,{w:[A]}),
+   I('Еспресо мартини','Espresso martini',1400,{w:[A,T],tags:['neu']}),
+   I('Коктейл на месеца','Cocktail of the month',null,{w:[A]}),
+   I('Сауър с круша','Pear sour',1300,{gone:true}),
+   I('Пина колада','Pina colada',1300,{w:[A]}),
+   I('Джин с тоник','Gin and tonic',1100,{shown:false})],{kids:[
+    X('Безалкохолни коктейли','Alcohol-free cocktails',[I('Мохито без алкохол','Alcohol-free mojito',800,{tags:['vegan']}),I('Ягодов физ','Strawberry fizz',800,{w:[A,T],tags:['vegan','neu']}),I('Джинджифилов кулер','Ginger cooler',800,{tags:['vegan']})]),
+    X('Авторски','Signature',[I('Северно сияние','Northern lights',1700,{tags:['hit','sig']}),I('Полунощ','Midnight',1700,{w:[A],tags:['sig']})])]}),
+  X('Бутилки','Bottles',[I('Водка 0,7 л','Vodka 0.7 l',9500,{tags:['hit']}),I('Джин 0,7 л','Gin 0.7 l',11000),I('Ром 0,7 л','Rum 0.7 l',10500),I('УИСКИ 12 Г 700МЛ','УИСКИ 12 Г 700МЛ',14000,{w:[N]}),I('Текила 0,7 л','Tequila 0.7 l',12500,{tillHidden:true}),I('Пенливо вино 0,75 л','Sparkling wine 0.75 l',7500,{w:[A]})],{horizontal:true}),
+  X('Вино','Wine',[I('Мавруд, чаша','Mavrud, glass',700,{w:[A]}),I('Мавруд, бутилка','Mavrud, bottle',3800,{w:[A]}),I('Розе, чаша','Rosé, glass',700,{w:[A]}),I('Розе, бутилка','Rosé, bottle',3600,{w:[A]}),I('Димят, бутилка','Dimyat, bottle',3400,{w:[A,T]})]),
+  X('Лято на терасата','Summer on the terrace',[I('Ледена диня','Iced watermelon',900,g),I('Спритц с праскова','Peach spritz',1200,g),I('Сладолед','Ice cream',600,g),I('Айс кафе','Iced coffee',500,g)]),
+  X('Бира','Beer',[I('Наливна бира 0,5 л','Draught beer 0.5 l',500,{tags:['hit']}),I('Пшенична бира','Wheat beer',600),I('Тъмна бира','Dark beer',650),I('Безалкохолна бира','Alcohol-free beer',500)]),
+  X('Безалкохолни','Soft drinks',[I('Минерална вода','Mineral water',300,{tags:['vegan']}),I('Газирана вода','Sparkling water',300,{tags:['vegan']}),I('Кола 0,25 л','Cola 0.25 l',400),I('Тоник 0,2 л','Tonic 0.2 l',400),I('Сок от портокал','Orange juice',600,{tags:['vegan']})]),
+  X('Коктейли','Cocktails',[I('Мохито (старо)','Mojito (old)',1000,g),I('Дайкири (старо)','Daiquiri (old)',1000,g)]),
+  X('Храна','Food',[I('Плато сирена','Cheese board',2400,{w:[A],diet:['vegetarian','gluten']}),I('Маслини','Olives',600,{diet:['vegan','vegetarian','gluten']}),I('Пърленка с чесън','Garlic flatbread',700,{w:[A,C],theirs:{bg:'Пърленка 300 г',en:'Flatbread 300 g'}}),I('Микс ядки','Mixed nuts',700,{w:[A],tags:['vegan']})]),
+  X('Зимно меню','Winter menu',[I('Греяно вино','Mulled wine',700,{tags:['xmas']}),I('Горещ шоколад','Hot chocolate',600,{w:[A]}),I('Чай с ром','Tea with rum',800,{shown:false})],{shown:false}),
+ ]},
+ {id:'m2',name:{bg:'Меню за Нова година',en:'New Year’s Eve menu'},def:false,unsorted:[],secs:[
+  X('Празнични сетове','Festive sets',[I('Сет за двама','Set for two',12000),I('Сет за шестима','Set for six',32000,{w:[A]})]),
+  X('Шампанско','Champagne',[I('Чаша в полунощ','Midnight glass',1500),I('Магнум 1,5 л','Magnum 1.5 l',26000)])]}]}};
+
+const S={lang:'bg',d:null,sel:null,narrow:null,foldOpen:false,rename:null,sheet:null,tab:'structure',page:'studio',view:0,side:'new',setOpen:false,folded:false,tagSel:'hit',archOpen:false,gf:{diet:[],tags:[]}};
+const $=q=>document.querySelector(q);
+Object.assign(TXT.bg,{langsT:'Езици на менюто',langsSub:'На тези езици гостите четат всичките ви менюта. Менюто се отваря на основния, а гостът може да избере друг.',langAddB:'Добави език',langMain:'Основен',langTill:'От „{till}“',langOwn:'Добавен от вас',langOk:'всичко е преведено',langNeed:'без превод: {n}',and:' и ',nItems:n=>n===1?'1 артикул':n+' артикула',nSecs:n=>n===1?'1 секция':n+' секции',nTags:n=>n===1?'1 таг':n+' тага',translate:'Преведи',setMain:'Направи основен',langRemove:'Премахни',
+ langAdded:'{n} е добавен. Гостите ще го виждат след следващото публикуване.',langRemoved:'{n} е премахнат. Текстовете се пазят и се връщат, ако го добавите пак.',langMainT:'{n} вече е основният език',langNote:'Където няма превод, гостите виждат текста на друг език. Много преводи наведнъж се качват от Студио: името на менюто → „Попълни от файл“.',
+ namesOther:'Име на другите езици',namesT:'Име на всички езици',namesH:'Където е празно, гостите виждат „{n}“.',isMain:'основен',lackW:'липсва',secLack:'Заглавие без {n}',secLackN:'Заглавие без {n} езика',langPick:'Език на текстовете: {n}'});
+Object.assign(TXT.en,{langsT:'Menu languages',langsSub:'Guests read all your menus in these languages. The menu opens in the main one and the guest can pick another.',langAddB:'Add a language',langMain:'Main',langTill:'From {till}',langOwn:'Added by you',langOk:'everything is translated',langNeed:'not translated: {n}',and:' and ',nItems:n=>n===1?'1 item':n+' items',nSecs:n=>n===1?'1 section':n+' sections',nTags:n=>n===1?'1 tag':n+' tags',translate:'Translate',setMain:'Make main',langRemove:'Remove',
+ langAdded:'{n} added. Guests see it after the next publish.',langRemoved:'{n} removed. Its texts are kept and return if you add it again.',langMainT:'{n} is now the main language',langNote:'Where a translation is missing, guests see the text in another language. To add many at once, go to Studio: the menu’s name → “Fill in from a file”.',
+ namesOther:'Name in other languages',namesT:'Name in every language',namesH:'Where it is empty, guests see “{n}”.',isMain:'main',lackW:'missing',secLack:'Title without {n}',secLackN:'Title without {n} languages',langPick:'Language of the texts: {n}'});
+const LANGS=[['bg','Български','Bulgarian'],['en','Английски','English'],['de','Немски','German'],['es','Испански','Spanish'],['fr','Френски','French'],['it','Италиански','Italian'],['ro','Румънски','Romanian'],['ru','Руски','Russian'],['sr','Сръбски','Serbian'],['el','Гръцки','Greek'],['tr','Турски','Turkish']];
+const lname=l=>LANGS.find(x=>x[0]===l)[S.lang==='bg'?1:2],lword=l=>S.lang==='bg'?lname(l).toLowerCase():lname(l),lin=l=>(S.lang==='bg'?'на ':'in ')+lword(l);
+const langs=()=>LANGS.map(x=>x[0]).filter(l=>S.d.langs.includes(l)),shownLangs=()=>[S.d.main,...langs().filter(l=>l!==S.d.main)],extra=l=>l!=='bg'&&l!=='en';
+/* What is left to finish on an item. "translation" is English, "x_de" is German and so on */
+const WK=['changed','allergens','translation','ownname'],LK=l=>l==='en'?'translation':'x_'+l,KL=k=>k==='translation'?'en':k&&k.startsWith('x_')?k.slice(2):null;
+const kinds=()=>['changed','allergens',...langs().filter(l=>l!=='bg').map(LK),'ownname'];
+const flag=(i,k)=>{const l=KL(k);return !l||l==='en'?i.w.includes(k):!i.w.includes('ownname')&&!(i.name[l]||'').trim()};
+const tk=(k,n)=>{const l=KL(k);return !l||l==='en'?t('t_'+k,{n}):(S.lang==='bg'?n+' без ':n+' without ')+lword(l)};
+const fkW=k=>{const l=KL(k);return !l||l==='en'?t('f_'+k):S.lang==='bg'?'Няма име '+lin(l):'No '+lname(l)+' name'};
+const fill=o=>Object.fromEntries(LANGS.map(x=>x[0]).filter(l=>!extra(l)||S.d.langs.includes(l)).map(l=>[l,(o&&o[l])||'']));
+/* A section or a tag named in one language only holds that text in both bg and en; "one" says which is real */
+const has=(o,l)=>!!(o.name[l]||'').trim()&&(extra(l)||!o.one||o.one===l);
+const setName=(o,l,v)=>{const oth=l==='bg'?'en':'bg';o.name[l]=v;if(!o.one)return;if(o.one===oth)o.one=null;else{o.one=l;o.name[oth]=v}};
+const lackN=l=>{const p=places(),k=LK(l),a=[['nItems',l==='bg'?0:p.reduce((n,x)=>n+x.items.filter(i=>open(i)&&flag(i,k)).length,0)],['nSecs',p.filter(x=>x.s&&!isGone(x.s)&&!has(x.s,l)).length],['nTags',S.d.tags.filter(x=>!x.arch&&!has(x,l)).length]].filter(x=>x[1]).map(([k,n])=>t(k,{n}));return a.length>1?a.slice(0,-1).join(', ')+t('and')+a.at(-1):a[0]||''};
+function langCard(){
+  return `<section class="langs" aria-labelledby="lgt"><div class="taghead"><h2 id="lgt">${t('langsT')}</h2><button class="btn" data-act="langadd" data-fk="langadd" aria-haspopup="menu">${ic('plus')}${t('langAddB')}</button></div><p class="muted">${t('langsSub')}</p>
+   <ul class="list">${shownLangs().map(l=>{const n=lackN(l),main=l===S.d.main;return `<li class="item" data-lang="${l}"><div class="body"><span class="plain">${lname(l)}</span>${main?`<span class="lmain">${t('langMain')}</span>`:''}<small>${esc(extra(l)?t('langOwn'):t('langTill'))} · ${n?t('langNeed',{n}):t('langOk')}</small></div>${n?`<button class="btn" data-act="langgo" data-id="${l}" data-fk="langgo${l}" aria-label="${t('translate')}: ${lname(l)}">${t('translate')}</button>`:''}${main?'<span class="lgap"></span>':more('langmore',l,lname(l))}</li>`}).join('')}</ul>
+   <p class="muted small">${t('langNote')}</p></section>`;
+}
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const t=(k,p={})=>{const v=TXT[S.lang][k];if(typeof v==='function')return v(p.n);return v.replace(/\{(\w+)\}/g,(_,x)=>x==='till'?TXT[S.lang].till:p[x])};
+const nm=o=>o.w&&o.w.includes('translation')?o.name.bg:o.name[S.lang];
+const money=v=>new Intl.NumberFormat(S.lang==='bg'?'bg-BG':'en-IE',{style:'currency',currency:'EUR'}).format(v/100);
+const menu=()=>S.d.menus[S.d.cur];
+const flat=()=>menu().secs.flatMap(s=>[{s,p:null},...s.kids.map(k=>({s:k,p:s}))]);
+const isGone=s=>s.items.length>0&&s.items.every(i=>i.gone)&&s.kids.every(isGone);
+const find=id=>flat().find(f=>f.s.id===id);
+const homeOf=id=>{for(const f of flat())if(f.s.items.some(i=>i.id===id))return f.s;return null};
+const itemBy=id=>[...flat().flatMap(f=>f.s.items),...menu().unsorted].find(i=>i.id===id);
+const listOf=sec=>sec?sec.items:menu().unsorted;
+/* what hides an item, other than its own switch; null when nothing does */
+const lock=i=>i.gone?'itemGone':i.price===null?'noPrice':i.tillHidden?'tillHidden':i.sold?'soldOut':null;
+const live=()=>menu().secs.filter(s=>!isGone(s));
+const dead=()=>menu().secs.filter(isGone);
+const go=id=>{S.sel=id;S.narrow=null;S.rename=null};
+const start=()=>{S.d=seed();S.d.cur=0;S.d.langs=['bg','en'];S.d.main='bg';go(live()[0].id);Object.assign(S,{foldOpen:false,sheet:null,tab:'structure',page:'studio',view:0,setOpen:false,folded:false,tagSel:'hit',archOpen:false,gf:{diet:[],tags:[]}})};
+const L=a=>a[S.lang==='bg'?0:1];
+/* tags belong to the venue, so they look across every menu */
+const places=()=>S.d.menus.flatMap(m=>[...m.secs.flatMap(s=>[{m,s,p:null,items:s.items},...s.kids.map(k=>({m,s:k,p:s,items:k.items}))]),{m,s:null,p:null,items:m.unsorted}]);
+const tagBy=k=>S.d.tags.find(x=>x.id===k);
+const withTag=k=>places().flatMap(x=>x.items.filter(i=>!i.gone&&i.tags.includes(k)).map(i=>({...x,i})));
+const placeName=x=>(x.p?nm(x.p)+' › ':'')+(x.s?nm(x.s):t('unsorted'));
+const chip=x=>`<span class="tagchip ${x.color}">${esc(x.name[S.lang])}</span>`;
+
+/* the open item's form is a copy; only Save writes it back */
+const formOf=i=>{const own=i.w.includes('ownname'),tr=i.w.includes('translation');return structuredClone({name:own?fill({}):fill(tr?{...i.name,en:''}:i.name),desc:fill(i.desc),alt:fill(i.alt),photo:i.photo,focus:i.focus,portion:i.portion,abv:i.abv,alg:i.alg,diet:i.diet,tags:i.tags,newTags:[],mode:i.mode,pay:i.pay,note:i.note,choice:null})};
+const norm=f=>JSON.stringify({...f,tags:[...f.tags].sort(),diet:[...f.diet].sort(),portion:f.portion.n?f.portion:0});
+const openForm=()=>S.sheet&&S.sheet.f&&itemBy(S.sheet.id)?formOf(itemBy(S.sheet.id)):null;
+const dirty=()=>{const now=openForm();return!!now&&norm(S.sheet.f)!==norm(now)};
+const eq=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+/* Undo gives back the saved values and leaves whatever is still being typed */
+function rebase(f,was,now){for(const k in now){if(k==='name'||k==='desc'||k==='alt'){const o={};for(const l in now[k])o[l]=f[k][l]===undefined||f[k][l]===was[k][l]?now[k][l]:f[k][l];f[k]=o}else if(eq(f[k],was[k]))f[k]=now[k]}f.tags=f.tags.filter(k=>tagBy(k)||f.newTags.some(x=>x.id===k))}
+const log=(o,k,f)=>{if(o.hist)o.hist.unshift({me:1,k,f})};
+const GROUPS={name:['name','choice'],desc:['desc'],photo:['photo','focus','alt'],alg:['alg'],diet:['diet'],tags:['tags'],portion:['portion','abv'],order:['mode','pay'],note:['note']};
+function applyForm(i,f){
+  const was=formOf(i),own=i.w.includes('ownname'),bg=f.name.bg.trim(),en=f.name.en.trim(),w=new Set(i.w);
+  const what=Object.keys(GROUPS).filter(g=>GROUPS[g].some(k=>!eq(f[k],was[k])));
+  S.d.tags.push(...f.newTags);
+  const ex=langs().filter(extra).map(l=>[l,(f.name[l]||'').trim()]),any=bg||en||(ex.find(x=>x[1])||[])[1]||'';
+  if(!own||any){i.name={...i.name,bg:bg||(own?any:i.till.bg),en:en||(own?'':i.till.en)||''};for(const [l,v] of ex)v?i.name[l]=v:delete i.name[l];w.delete('ownname');i.name.en?w.delete('translation'):w.add('translation');if(!i.name.en)i.name.en=i.name.bg}
+  if(f.choice||!eq(f.name,was.name))w.delete('changed');
+  f.alg===null?w.add('allergens'):w.delete('allergens');
+  Object.assign(i,structuredClone({desc:{...i.desc,...f.desc},alt:f.photo===i.photo?{...i.alt,...f.alt}:f.alt,photo:f.photo,focus:f.focus,portion:f.portion,abv:f.abv,alg:f.alg,diet:f.diet,tags:f.tags,mode:f.mode,pay:f.pay,note:f.note.trim()}));
+  i.w=WK.filter(k=>w.has(k));log(i,'h_saved',what);
+}
+
+/* every change goes through here, so each one gets the same Undo */
+function change(fn,msg,liveNow){
+  const before=structuredClone(S.d),sel=S.sel;fn();if(!liveNow)S.d.changes++;
+  render();toast(msg,()=>{const was=openForm();S.d=before;S.sel=sel;S.sheet=S.sheet&&(S.sheet.kind||itemBy(S.sheet.id))?S.sheet:null;if(was&&S.sheet)rebase(S.sheet.f,was,openForm());render()});
+}
+let toastTimer;
+function toast(msg,undo){
+  clearTimeout(toastTimer);const el=$('#toasts');
+  el.innerHTML=`<div class="toast"><p>${esc(msg)}</p>${undo?`<button class="btn" id="undo">${t('undo')}</button>`:''}</div>`;
+  if(undo)$('#undo').onclick=()=>{el.innerHTML='';undo()};
+  toastTimer=setTimeout(()=>{el.innerHTML=''},undo?7000:4000);
+}
+const same=()=>toast(t('notHere'));
+
+/* ---------- drawing ---------- */
+const sw=(act,id,on,label,off)=>`<button class="sw" role="switch" data-act="${act}" data-id="${id}" data-fk="${act}${id}" aria-checked="${on}" aria-label="${esc(label)}"${off?' disabled':''}></button>`;
+const more=(act,id,name)=>`<button class="ico" data-act="${act}" data-id="${id}" data-fk="${act}${id}" aria-haspopup="menu" aria-label="${esc(t('moreFor',{n:name}))}">${ic('dots')}</button>`;
+
+function strip(){
+  $('#strip').innerHTML=`<b>${t('draft')}</b><span>${t('madeup')}</span><span class="sp"></span>
+  <div class="sty" role="group" aria-label="${t('sideLabel')}"><span>${t('sideLabel')}</span><button data-act="sidestyle" data-id="old" data-fk="styold" aria-pressed="${S.side==='old'}">${t('sideToday')}</button><button data-act="sidestyle" data-id="new" data-fk="stynew" aria-pressed="${S.side==='new'}">${t('sideNew')}</button></div>
+  <button data-act="lang" data-id="bg" aria-pressed="${S.lang==='bg'}" aria-label="Български">BG</button><button data-act="lang" data-id="en" aria-pressed="${S.lang==='en'}" aria-label="English">EN</button>
+  <button class="thm" data-act="theme" aria-label="${t('theme')}">${ic('theme')}</button><button data-act="reset"><span class="deskonly">${t('reset')}</span><span class="phoneonly" aria-label="${t('reset')}">↺</span></button>`;
+}
+function secRow(s,p,inGone){
+  const off=!s.shown||(p&&!p.shown),n=nm(s);
+  return `<li class="sec${s.id===S.sel?' cur':''}${off||inGone?' off':''}${p?' kid':''}" data-sec="${s.id}">
+   ${inGone?'<span class="nochev"></span>':`<span class="grip" draggable="${!p}" title="${t('drag')}">${ic('grip')}</span>`}
+   ${s.kids.length?`<button class="chev" data-act="exp" data-id="${s.id}" data-fk="exp${s.id}" aria-expanded="${s.open}" aria-label="${esc(t('expand',{n}))}">${ic(s.open?'down':'right')}</button>`:p?'':'<span class="nochev"></span>'}
+   <button class="pick" data-act="sec" data-id="${s.id}" data-fk="sec${s.id}"${s.id===S.sel?' aria-current="true"':''}><span>${esc(n)}</span>${off&&!inGone?`<span class="muted" role="img" aria-label="${TXT[S.lang].hideSec&&(S.lang==='bg'?'Скрита от гостите':'Hidden from guests')}">${ic('eyeoff')}</span>`:''}<span class="n">${s.items.length}</span></button>
+   ${more('secmenu',s.id,n)}</li>${s.open?s.kids.map(k=>secRow(k,s,inGone)).join(''):''}`;
+}
+function left(){
+  const g=dead(),opt=(s,pad)=>`<option value="${s.id}"${s.id===S.sel?' selected':''}>${pad}${esc(nm(s))} (${s.items.length})</option>`+s.kids.map(k=>opt(k,'    ')).join('');
+  return `<div><div class="phonepick"><label class="sr" for="pp">${t('chooseSection')}</label><select id="pp" data-fk="pp">
+    <optgroup label="${t('sections')}">${live().map(s=>opt(s,'')).join('')}<option value="unsorted"${S.sel==='unsorted'?' selected':''}>${t('unsorted')} (${menu().unsorted.length})</option></optgroup>
+    ${g.length?`<optgroup label="${esc(t('gone'))}">${g.map(s=>opt(s,'')).join('')}</optgroup>`:''}</select></div>
+   <div class="lhead"><h2>${t('sections')}</h2><button class="btn" data-act="newsec" data-fk="newsec">${ic('plus')}${t('newSection')}</button></div>
+   <div class="tree"><ul id="livesecs">${live().map(s=>secRow(s,null,false)).join('')}</ul>
+   <hr class="rule">
+   <ul><li class="sec${S.sel==='unsorted'?' cur':''}"><span class="nochev"></span><span class="nochev"></span><button class="pick" data-act="sec" data-id="unsorted" data-fk="secunsorted"><span>${t('unsorted')}</span><span class="n">${menu().unsorted.length}</span></button><span style="width:32px"></span></li></ul>
+   ${g.length?`<button class="fold" data-act="fold" data-fk="fold" aria-expanded="${S.foldOpen}">${ic('right')}<span>${esc(t('gone'))}</span><span class="n">${g.length}</span></button>${S.foldOpen?`<ul>${g.map(s=>secRow(s,null,true)).join('')}</ul>`:''}`:''}
+   </div></div>`;
+}
+const open=i=>!i.gone;
+function itemRow(i,secGone,canDrag){
+  const why=lock(i),n=nm(i),on=i.shown&&!why;
+  const line=why&&!secGone?`<div class="why${why==='soldOut'?' sold':''}" id="w${i.id}"><span>${esc(t(why))}</span>${why==='soldOut'?`<button data-act="back" data-id="${i.id}">${t('backOnSale')}</button>`:''}</div>`:'';
+  const price=i.price===null?'':money(i.price);
+  return `<li class="item${on?'':' dim'}" data-item="${i.id}">
+   ${canDrag?`<span class="grip" draggable="true" title="${t('drag')}">${ic('grip')}</span>`:''}
+   <div class="body"><button class="name" data-act="open" data-id="${i.id}" data-fk="open${i.id}">${esc(n)}</button><div class="price m">${price}</div>${line}</div>
+   <span class="price">${price}</span>${sw('item',i.id,on,t('shown')+': '+n,!!why)}${more('itemmenu',i.id,n)}</li>`;
+}
+function right(){
+  const un=S.sel==='unsorted',f=un?null:find(S.sel),s=f&&f.s,p=f&&f.p,all=listOf(s),gone=s&&isGone(s),n=un?t('unsorted'):nm(s);
+  const todo=gone?[]:kinds().map(k=>[k,all.filter(i=>open(i)&&flag(i,k)).length]).filter(([k,c])=>c||k===S.narrow);
+  let rows=all;if(S.narrow)rows=rows.filter(i=>open(i)&&flag(i,S.narrow));
+  const cut=S.narrow,noT=s&&!gone?langs().filter(l=>!has(s,l)):[];
+  const parentOff=p&&!p.shown,secOn=s&&s.shown&&!parentOff&&!gone;
+  const head=S.rename===S.sel?`<form class="nm" data-form="rename"><label class="sr" for="rn">${t('rename')}</label><input class="rename" id="rn" value="${esc(n)}" autocomplete="off"><button class="btn">${t('save')}</button></form>`
+   :`<div class="nm"><h2>${esc(n)}</h2>${un?'':`<button class="ico" data-act="rename" data-id="${s.id}" data-fk="rename" aria-label="${t('rename')}">${ic('pen')}</button>`}</div>`;
+  const say=un?`<p class="say">${t('unsortedSay')}</p>`:gone?`<p class="say lead">${ic('info')}<span>${esc(t('secGone'))}</span></p>`:parentOff?`<p class="say lead">${ic('eyeoff')}<span>${esc(t('secParent',{p:nm(p)}))}</span></p>`:!s.shown?`<p class="say lead">${ic('eyeoff')}<span>${t('secHidden')}</span></p>`:'';
+  return `<section aria-label="${esc(n)}"><div class="shead">${head}
+    ${un?'':`<div class="swl"><span id="secl">${t('shownSec')}</span>${sw('sect',s.id,secOn,t('shownSec'),gone||parentOff)}</div>${gone?'':`<div class="swl deskonly">${t('horizontal')}${sw('horiz',s.id,s.horizontal,t('horizontal'))}</div>`}${more('secmenu',s.id,n)}`}</div>
+   ${say}
+   <div class="todo"><span>${all.length?t('items',{n:all.length}):t('none')}${todo.length||noT.length?' · '+t('todo'):''}</span>${todo.map(([k,c])=>`<button class="${k==='changed'?'choose':''}" data-act="narrow" data-id="${k}" data-fk="narrow${k}" aria-pressed="${S.narrow===k}">${esc(tk(k,c))}</button>`).join('')}${noT.length?`<button data-act="names" data-id="${s.id}" data-fk="namesS">${esc(noT.length>1?t('secLackN',{n:noT.length}):t('secLack',{n:lword(noT[0])}))}</button>`:''}</div>
+   <div style="height:12px"></div>
+   ${cut?`<div class="only"><span>${t('showing',{a:rows.length,b:all.length})}</span><button class="btn ghost" data-act="clear" data-fk="clear">${ic('x')}${t('clear')}</button></div>`:''}
+   ${rows.length?`<ul class="list" id="items">${rows.map(i=>itemRow(i,gone,!cut&&!gone)).join('')}</ul>`
+     :cut?`<div class="empty">${t(S.narrow?'allDone':'noMatch')}</div>`:un?'':`<div class="empty">${t('secEmpty')}</div>`}
+   </section>`;
+}
+/* ---------- the side menu: the same page buttons, arranged as today or as proposed ---------- */
+const navBtn=(k,label,sub)=>{const n=label||L(PAGES[k].n);return `<button data-act="page" data-id="${k}" data-fk="nav${k}" title="${esc(n)}"${S.page===k?' aria-current="page"':''}>${sub?'':ic(PAGES[k].i)}<span>${esc(n)}</span></button>`};
+function navIn(mini){
+  const old=S.side==='old',inSet=SETS.includes(S.page),open=S.setOpen&&!mini;
+  const body=old?TODAY.map(([g,l])=>`<h3>${t(g)}</h3>${l.map(k=>navBtn(k)).join('')}`).join('')
+   :`${navBtn('studio')}${navBtn('tables')}<div class="gap"></div>${navBtn('tonight')}${navBtn('res')}${navBtn('dj')}<hr>
+     <button data-act="setopen" data-fk="setopen" title="${t('settings')}" ${mini?'aria-haspopup="menu"':`aria-expanded="${open}"`}${inSet&&!open?' aria-current="true"':''}>${ic('gear')}<span>${t('settings')}</span><span class="turn">${ic('right')}</span></button>
+     ${open?`<div class="subs">${SETS.map(k=>navBtn(k,t(PAGES[k].s),1)).join('')}</div>`:''}`;
+  return `<div class="nv"><div class="hd"><button data-act="venuemenu" data-fk="venuemenu" aria-haspopup="menu" title="${t('venue')}"><i>A</i><span><b>${t('venue')}</b>${old?'':`<small>${t('org')}</small>`}</span><span class="ud">${ic('updown')}</span></button></div>
+   <div class="bd">${body}</div>
+   <div class="ft">${old?`<div class="org"><i>${t('org')[0]}</i><div>${t('org')}<small>${t('g_org')}</small></div></div>`:''}<button data-act="usermenu" data-fk="usermenu" aria-haspopup="menu" title="${t('user')}"><i>${t('user')[0]}</i><span>${t('user')}<small>maria@example.com</small></span><span class="ud">${ic('updown')}</span></button></div></div>`;
+}
+const trigger=()=>{const n=innerWidth<=900;return `<button class="ico" data-act="foldside" data-fk="trig" aria-label="${t(n?'openMenu':S.folded?'unfold':'foldSide')}" title="${t(n?'openMenu':S.folded?'unfold':'foldSide')}">${ic(n?'menu':'panel')}</button>`};
+const stubBox=(i,title,x)=>`<div class="stub">${ic(i)}<div><b>${esc(title)}</b>${esc(t('stub',{x:L(x)}))}</div></div>`;
+function stubPage(k){
+  const p=PAGES[k],v=p.v?L(p.v):[];
+  return `<main><div class="top"><div class="who">${trigger()}<h1>${esc(L(p.n))}</h1></div></div><div class="tabline">${v.length?`<div class="tabs" role="tablist">${v.map((x,n)=>`<button role="tab" aria-selected="${n===S.view}" data-act="view" data-id="${n}" data-fk="view${n}">${esc(x)}</button>`).join('')}</div>`:''}</div>${k==='s_venue'&&!S.view?langCard():''}${stubBox(p.i,v[S.view]||L(p.n),p.x)}</main>`;
+}
+function studio(){
+  const m=menu(),c=S.d.changes,sold=[...flat().flatMap(x=>x.s.items),...m.unsorted].filter(i=>i.sold&&!i.gone);
+  const tab=(k,i)=>`<button role="tab" aria-selected="${S.tab===k}" data-act="tab" data-id="${k}" data-fk="tab${k}">${ic(i)}${t(k)}</button>`;
+  return `<main><div class="top"><div class="who">${trigger()}<h1>${t('studio')}</h1>${S.tab==='tags'?'':`<span class="slash" aria-hidden="true">/</span><button class="menuname" data-act="menumenu" data-fk="menumenu" aria-haspopup="menu"><span>${esc(m.name[S.lang])}</span>${ic('down')}</button>`}</div>
+     <div class="pub"><div><button class="btn" data-act="same">${ic('ext')}<span class="deskonly">${t('openGuest')}</span><span class="phoneonly">${S.lang==='bg'?'За гости':'Guest page'}</span></button><button class="btn pri" data-act="publish" data-fk="publish"${c?'':' disabled'}>${ic('rocket')}${t('publish')}</button><button class="ico" data-act="same" aria-label="${t('more')}">${ic('dots')}</button></div><small>${c?t('waiting',{n:c}):t('upToDate')}</small></div></div>
+    <div class="tabline"><div class="tabs" role="tablist">${tab('structure','layout')}${tab('design','palette')}${tab('tags','tag')}</div>${S.tab==='structure'&&sold.length?`<button class="btn" data-act="soldmenu" data-fk="soldmenu" aria-haspopup="menu">${t('soldOutN',{n:sold.length})}</button>`:''}</div>
+    ${S.tab==='structure'?`<div class="grid">${left()}${right()}</div>`:S.tab==='tags'?tagsView():stubBox(DESIGN.i,t('design'),DESIGN.x)}</main>`;
+}
+const BAR=['res','tonight','dj','studio'];
+function app(){
+  return `<div class="shell"><nav class="side ${S.side}${S.folded?' mini':''}" aria-label="${t('venue')}">${navIn(S.folded)}</nav>${S.page==='studio'?studio():stubPage(S.page)}</div>
+   <nav class="bottombar" aria-label="${t('more')}">${BAR.map(k=>`<button data-act="page" data-id="${k}" data-fk="bar${k}"${S.page===k?' aria-current="page"':''}>${ic(PAGES[k].i)}${L(PAGES[k].n)}</button>`).join('')}<button data-act="barmore" data-fk="barmore" aria-haspopup="menu"${BAR.includes(S.page)?'':' aria-current="true"'}>${ic('more2')}${t('more')}</button></nav>`;
+}
+/* ---------- tags: the venue's own labels, who carries them, and the guests' filter ---------- */
+function tagsView(){
+  const on=S.d.tags.filter(x=>!x.arch),ar=S.d.tags.filter(x=>x.arch),g=tagBy(S.tagSel)||S.d.tags[0],its=withTag(g.id),n=g.name[S.lang],ed=S.rename==='tag:'+g.id;
+  const row=x=>`<li class="sec${x.id===g.id?' cur':''}${x.arch?' off':''}" data-tag="${x.id}">${x.arch?'<span class="nochev"></span>':`<span class="grip" draggable="true" title="${t('drag')}">${ic('grip')}</span>`}<button class="pick" data-act="tagsel" data-id="${x.id}" data-fk="tagsel${x.id}"${x.id===g.id?' aria-current="true"':''}><span>${chip(x)}</span><span class="n">${withTag(x.id).length}</span></button>${more('tagmore',x.id,x.name[S.lang])}</li>`;
+  const opt=x=>`<option value="${x.id}"${x.id===g.id?' selected':''}>${esc(x.name[S.lang])} (${withTag(x.id).length})</option>`;
+  return `<div class="gfline"><div><div class="swl"><span>${t('guestFilter')}</span>${sw('mf','x',S.d.mf,t('guestFilter'))}</div><p>${S.d.mf?t('mfa'):t('filterOff')}</p></div>${S.d.mf?`<button class="btn" data-act="gfopen" data-fk="gfopen">${ic('filter')}${t('seeAsGuest')}</button>`:''}</div>
+  <div class="grid"><div><div class="phonepick"><label class="sr" for="tp">${t('chooseTag')}</label><select id="tp" data-fk="tp"><optgroup label="${t('tags')}">${on.map(opt).join('')}</optgroup>${ar.length?`<optgroup label="${t('archived')}">${ar.map(opt).join('')}</optgroup>`:''}</select></div>
+   <div class="lhead"><h2>${t('tags')}</h2><button class="btn" data-act="newtag" data-fk="newtag">${ic('plus')}${t('newTag')}</button></div>
+   <div class="tree"><ul id="livetags">${on.map(row).join('')}</ul>${ar.length?`<button class="fold" data-act="archfold" data-fk="archfold" aria-expanded="${S.archOpen}">${ic('right')}<span>${t('archived')}</span><span class="n">${ar.length}</span></button>${S.archOpen?`<ul>${ar.map(row).join('')}</ul>`:''}`:''}<p class="say" style="font-size:13px;padding:0 8px">${t('tagsShared')}</p></div></div>
+  <section aria-label="${esc(n)}"><div class="shead">${ed?`<form class="nm" data-form="tagname"><label class="sr" for="rn">${t('tagName')}</label><input class="rename" id="rn" value="${esc(n)}" autocomplete="off"><button class="btn">${t('save')}</button></form>`:`<div class="nm"><h2>${esc(n)}</h2><button class="ico" data-act="tagren" data-id="${g.id}" data-fk="rename" aria-label="${t('rename')}">${ic('pen')}</button></div>`}${more('tagmore',g.id,n)}</div>
+   ${(o=>o.length?`<p class="muted">${esc(o.length===1&&!extra(o[0])?has(g,o[0])?t('otherLang',{n:g.name[o[0]]}):t('otherNone'):o.map(l=>lname(l)+': '+(has(g,l)?g.name[l]:t('lackW'))).join(' · '))} <button class="link" data-act="names" data-id="${g.id}" data-fk="namesT">${t('namesOther')}</button></p>`:'')(shownLangs().filter(l=>l!==S.lang))}
+   ${g.arch?`<p class="say lead">${ic('eyeoff')}<span>${t('archSay')}</span></p>`:`<div class="sect2"><span id="cl">${t('colour')}</span><div class="colours" role="group" aria-labelledby="cl">${['c1','c2','c3','c4','c5'].map(c=>`<button data-act="tagcolor" data-id="${c}" data-fk="col${c}" aria-pressed="${g.color===c}" aria-label="${t(c)}" title="${t(c)}"><span class="tagchip ${c}">${esc(n)}</span></button>`).join('')}</div></div>`}
+   <div class="taghead"><h3>${t('carry')} (${its.length})</h3>${g.arch?'':`<button class="btn" data-act="tagadd" data-fk="tagadd">${ic('plus')}${t('addItems')}</button>`}</div>
+   ${its.length?`<ul class="list" id="tagitems">${its.map(x=>`<li class="item"><div class="body"><div class="plain">${esc(nm(x.i))}</div><small>${esc(placeName(x))}${S.d.menus.length>1?' · '+esc(x.m.name[S.lang]):''}</small></div><button class="ico" data-act="untag" data-id="${x.i.id}" data-fk="untag${x.i.id}" aria-label="${esc(t('removeTag',{n:nm(x.i)}))}" title="${esc(t('removeTag',{n:nm(x.i)}))}">${ic('x')}</button></li>`).join('')}</ul>`:`<div class="empty">${t('noTagItems')}</div>`}</section></div>`;
+}
+const box=(title,sub,body,act='')=>`<div class="veil" data-act="close"></div><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sht"><header><div><h2 id="sht">${esc(title)}</h2>${sub?`<p class="muted">${esc(sub)}</p>`:''}</div><button class="ico" data-act="close" data-fk="close" aria-label="${t('close')}">${ic('x')}</button></header><div class="in">${body}</div>${act}</div>`;
+const candidates=()=>places().map(x=>({...x,items:x.items.filter(i=>!i.gone)})).filter(x=>x.items.length);
+const SHEETS={
+ names(){const o=tagBy(S.sheet.id)||find(S.sheet.id).s;
+  return box(t('namesT'),nm(o),`<p class="muted">${esc(t('namesH',{n:has(o,S.d.main)?o.name[S.d.main]:nm(o)}))}</p><form id="nf" class="nf" data-form="names">${shownLangs().map(l=>`<div class="field"><label for="nl-${l}">${lname(l)}${l===S.d.main?` <span class="muted" style="font-weight:400">(${t('isMain')})</span>`:''}</label><input id="nl-${l}" data-nl="${l}" data-fk="nl${l}" lang="${l}" autocomplete="off" value="${esc(has(o,l)?o.name[l]:'')}"></div>`).join('')}<button hidden></button></form>`,`<div class="act"><button class="btn" type="button" data-act="close">${t('cancel')}</button><button class="btn pri" form="nf" data-fk="nfsave">${t('save')}</button></div>`)},
+ nav:()=>`<div class="veil" data-act="close"></div><div class="sheet navs" role="dialog" aria-modal="true" aria-label="${t('venue')}">${navIn(false)}</div>`,
+ pick(){const on=S.sheet.on,g=tagBy(S.tagSel);
+  return box(t('addItems'),g.name[S.lang],`<div class="field"><label class="sr" for="cq">${t('search')}</label><input id="cq" type="search" placeholder="${t('search')}" autocomplete="off" value="${esc(S.sheet.q)}"></div>${candidates().map((x,n)=>{const c=x.items.filter(i=>on.has(i.id)).length,all=c===x.items.length;
+    return `<div class="cands"><label class="whole"><input type="checkbox" data-whole="${n}" data-fk="whole${n}"${all?' checked':c?' data-part':''}><span>${esc(placeName(x))}${x.m!==S.d.menus[0]?`<small class="muted" style="display:block;font-weight:400">${esc(x.m.name[S.lang])}</small>`:''}</span><span class="n">${c}/${x.items.length}</span></label>${x.items.map(i=>`<label data-row="${esc((i.name.bg+' '+i.name.en).toLowerCase())}"><input type="checkbox" data-cand="${i.id}" data-fk="cand${i.id}"${on.has(i.id)?' checked':''}><span>${esc(nm(i))}</span></label>`).join('')}</div>`}).join('')}`,
+   `<div class="act"><button class="btn" data-act="close">${t('cancel')}</button><button class="btn pri" data-act="picksave" data-fk="picksave">${t('save')}</button></div>`)},
+ gf(){const vis=flat().filter(f=>f.s.shown&&!(f.p&&!f.p.shown)&&!isGone(f.s)).flatMap(f=>f.s.items).filter(i=>i.shown&&!i.gone&&i.price!==null&&!i.tillHidden);
+  const diets=Object.keys(DIETS).filter(d=>vis.some(i=>i.diet.includes(d))),tags=S.d.tags.filter(x=>!x.arch&&vis.some(i=>i.tags.includes(x.id)));
+  const d=S.gf.diet.filter(k=>diets.includes(k)),g=S.gf.tags.filter(k=>tags.some(x=>x.id===k)),hit=vis.filter(i=>d.every(k=>i.diet.includes(k))&&(!g.length||g.some(k=>i.tags.includes(k))));
+  const b=(act,k,on,label)=>`<button data-act="${act}" data-id="${k}" data-fk="${act}${k}" aria-pressed="${on}">${esc(label)}</button>`;
+  return box(t('seeAsGuest'),t('gfSub'),`<div><h3>${t('tags')}</h3><p class="muted">${t('tagsAny')}</p><div class="chips" style="margin-top:8px">${tags.map(x=>b('gft',x.id,g.includes(x.id),x.name[S.lang])).join('')}</div></div>
+   <div><h3>${t('diet')}</h3><p class="muted">${t('dietAll')}</p><div class="chips" style="margin-top:8px">${diets.map(k=>b('gfd',k,d.includes(k),DIETS[k][S.lang])).join('')}</div></div>
+   <div><div class="line"><b style="font-weight:600" id="gfn">${t('items',{n:hit.length})}</b>${d.length+g.length?`<button class="btn" data-act="gfclear">${t('gfClear')}</button>`:''}</div>${hit.length?`<ul class="gres">${hit.map(i=>`<li><span>${esc(nm(i))}</span><span class="muted">${money(i.price)}</span>${(c=>c?`<span class="tl">${c}</span>`:'')(S.d.tags.filter(x=>!x.arch&&i.tags.includes(x.id)).map(chip).join(''))}</li>`).join('')}</ul>`:`<div class="empty" style="margin-top:10px">${t('gfNone')}</div>`}</div>`)}
+};
+function sheet(){
+  if(S.sheet&&S.sheet.kind)return SHEETS[S.sheet.kind]();
+  const i=S.sheet&&itemBy(S.sheet.id);return i?itemPanel(i):'';
+}
+const done=(k,i,f)=>k==='changed'?!!f.choice||!eq(f.name,formOf(i).name):k==='allergens'?f.alg!==null:KL(k)?!!(f.name[KL(k)]||'').trim():Object.values(f.name).some(x=>x.trim());
+const lacks=(l,i,f)=>{const x=k=>!f[k][l].trim()&&langs().some(o=>f[k][o].trim());return(!f.name[l].trim()&&(!i.till[l]||i.w.includes('ownname')))||x('desc')||(f.photo&&x('alt'))};
+const dotOn=(d,i,f)=>d==='*'?langs().some(o=>o!==S.sheet.l&&lacks(o,i,f)):lacks(d,i,f),dotI=(d,i,f)=>dotOn(d,i,f)?`<i role="img" aria-label="${t('missing')}" style="display:block"></i>`:'';
+/* Two languages: both are visible. Three or more: a menu */
+const langSw=(i,s)=>{const a=shownLangs(),d=x=>`<span data-dot="${x}">${dotI(x,i,s.f)}</span>`,n=x=>x==='bg'?'Български':x==='en'?'English':lname(x);
+  return a.length<2?'':a.length===2?`<div class="seg" role="group">${a.map(x=>`<button data-act="flang" data-id="${x}" data-fk="flang${x}" aria-pressed="${s.l===x}">${n(x)}${d(x)}</button>`).join('')}</div>`:`<button class="btn langb" data-act="flangmenu" data-fk="flangmenu" aria-haspopup="menu" aria-label="${t('langPick',{n:lname(s.l)})}">${lname(s.l)}${d('*')}${ic('down')}</button>`};
+const unitOf=u=>L(UNITS[u]);
+const val=(k,f)=>k==='portion'?[f.portion.n&&f.portion.n+' '+unitOf(f.portion.u),f.abv&&f.abv+'%'].filter(Boolean).join(', ')||t('unfilled'):k==='order'?(f.mode==='ask'?t('m_askS'):t('m_orderS')+', '+t('p_'+f.pay+'S')):f.note.trim()||t('none');
+function nameHint(i,s){
+  const l=s.l,f=s.f,v=f.name[l].trim(),T=i.till[l],now=[S.d.main,'bg','en'].map(x=>f.name[x].trim()).find(Boolean)||i.till.bg;
+  if(i.w.includes('changed')&&T)return `<p class="warn">${esc(t('chg'))}</p><div class="box"><div class="two">${[['keep','yours',i.name[l]],['use','theirs',T]].map(([k,a,b])=>`<div class="opt"><div><small>${esc(t(a))}</small>${esc(b)}</div><button class="btn" data-act="fchoice" data-id="${k}" data-fk="ch${k}" aria-pressed="${f.choice===k}">${f.choice===k?ic('check'):''}${t(k)}</button></div>`).join('')}</div></div>`;
+  if(i.w.includes('ownname')&&!v)return `<p class="warn">${esc(t('ownH',{n:i.till.bg}))}</p>`;
+  if(!v&&!T)return `<p class="warn">${esc(t('enH',{l:lin(l),n:now}))}</p>`;
+  if(!v)return `<p class="muted small">${esc(t('emptyH',{n:T}))}</p>`;
+  return T&&v!==T?`<p class="muted small">${esc(t('tillName',{n:T}))} <button class="link" data-act="fback" data-fk="fback">${t('tillUse')}</button></p>`:'';
+}
+const bar=()=>S.sheet.ask?`<p>${t('askT')}</p><button class="btn" data-act="fstay" data-fk="stay">${t('stay')}</button><button class="btn" data-act="fdrop" data-fk="drop">${t('drop')}</button><button class="btn pri" data-act="fsaveclose" data-fk="saveclose">${t('saveClose')}</button>`:`<button class="btn" data-act="fcancel" data-fk="fcancel">${t('drop')}</button><button class="btn pri" data-act="fsave" data-fk="fsave">${t('save')}</button>`;
+const press=(act,id,on,label,cls='')=>`<button data-act="${act}" data-id="${id}" data-fk="${act}${id}" aria-pressed="${on}" class="${cls}">${esc(label)}</button>`;
+const err=k=>S.sheet.err[k]?`<p class="err" id="e-${k}">${esc(t(S.sheet.err[k]))}</p>`:'';
+const bad=k=>S.sheet.err[k]?` aria-invalid="true" aria-describedby="e-${k}"`:'';
+function photo(s){
+  const f=s.f,l=s.l,src=PHOTOS[f.photo],file=`<input type="file" id="pf" accept="image/jpeg,image/png,image/webp" hidden>`;
+  if(!src)return `<div>${file}<button class="addph" data-act="fphoto" data-fk="fphoto">${ic('img')}<span>${t('addPhoto')}<small>${t('photoRule')}</small></span></button>${err('photo')}</div>`;
+  const open=s.fold.has('photo');
+  return `<div class="ph">${file}<img class="thumb" src="${src}" alt="${esc(f.alt[l])}" style="object-position:${f.focus.x}% ${f.focus.y}%"><div><div class="row"><button class="btn" data-act="fphoto" data-fk="fphoto">${t('swap')}</button><button class="btn ghost" data-act="fnophoto">${t('removeP')}</button></div><button class="link" data-act="ffold" data-id="photo" data-fk="ffoldphoto" aria-expanded="${open}">${t('photoMore')}</button>${err('photo')}</div></div>
+   ${open?`<div class="phx"><div class="field"><label for="f-alt">${t('altL',{l:lin(l)})}</label><input id="f-alt" data-in="alt" data-fk="f-alt" maxlength="300" autocomplete="off" value="${esc(f.alt[l])}"><p class="muted small">${t('altH')}</p></div><div><button class="focal" data-act="ffocal" data-fk="ffocal" aria-label="${t('focalA')}"><img src="${src}" alt=""><i style="left:${f.focus.x}%;top:${f.focus.y}%"></i></button><p class="muted small" style="margin-top:8px">${t('focalH')}</p></div></div>`:''}`;
+}
+function itemPanel(i){
+  const s=S.sheet,f=s.f,l=s.l,why=lock(i),on=i.shown&&!why,at=find((homeOf(i.id)||{}).id),n=nm(i),hidBy=at&&(at.p&&!at.p.shown?at.p:!at.s.shown?at.s:null);
+  const head=(title,sub,backTo)=>`<header>${backTo?`<button class="ico" data-act="fform" data-fk="fform" aria-label="${t('back')}" style="margin:-4px 0 0 -8px">${ic('left')}</button>`:''}<div><h2 id="sht">${esc(title)}</h2><p class="muted">${esc(sub)}</p></div>${backTo?'':more('sheetmenu',i.id,n)}<button class="ico" data-act="close" data-fk="close" aria-label="${t('close')}">${ic('x')}</button></header>`;
+  const wrap=(h,body)=>`<div class="veil" data-act="close"></div><div class="sheet wide" role="dialog" aria-modal="true" aria-labelledby="sht" tabindex="-1">${h}<div class="in">${body}</div><div class="act${s.ask?' ask':''}"${dirty()?'':' hidden'}>${bar()}</div></div>`;
+  if(s.view==='hist')return wrap(head(t('history'),n,true),`<ul class="hist">${i.hist.map(h=>`<li>${esc(t(h.k,{n:(h.f||[]).map(x=>t('k_'+x)).join(', ')}))}<small>${esc(h.who?h.who[S.lang]:h.me?t('user'):t('till'))} · ${esc(h.when?h.when[S.lang]:t('justNow'))}</small></li>`).join('')}</ul>`);
+  const w=i.gone?[]:kinds().filter(k=>flag(i,k)),hit=(...k)=>k.includes(s.hit)?' hit':'';
+  const group=(k,body)=>{const o=s.fold.has(k);return `<div class="grp"><button class="foldr" data-act="ffold" data-id="${k}" data-fk="ffold${k}" aria-expanded="${o}"><b>${t('g_'+k)}</b><span data-val="${k}">${esc(val(k,f))}</span>${ic('down')}</button>${o?`<div class="gb">${body()}</div>`:''}</div>`};
+  const radio=(name,v,label,sub)=>`<label class="radio"><input type="radio" name="${name}" value="${v}" data-fk="${name}${v}"${f[name]===v?' checked':''}><span>${esc(label)}${sub?`<small>${esc(sub)}</small>`:''}</span></label>`;
+  return wrap(head(n,at?(at.p?nm(at.p)+' › ':'')+nm(at.s):t('unsorted')),`
+   <div class="now"><div class="line"><span>${t('shown')}</span>${sw('item',i.id,on,t('shown'),!!why)}</div>
+    ${why?`<div class="why${why==='soldOut'?' sold':''}">${esc(t(why))}</div>`:''}${!i.gone&&(hidBy||!at)?`<p class="warn">${esc(at?t('secHid',{n:nm(hidBy)}):t('inUns'))}</p>`:''}
+    ${i.gone?'':`<div class="sale"><button class="btn" data-act="${i.sold?'back':'sold'}" data-id="${i.id}" data-fk="soldbtn">${t(i.sold?'backOnSale':'soldOut')}</button><p class="muted">${t(i.sold?'saleOff':'saleNote')}</p></div>`}</div>
+   ${w.length?`<div class="fin"><h3>${t('toFinish')}</h3><ul>${w.map(k=>`<li><button data-act="jump" data-id="${k}" data-fk="jump${k}" data-fin="${k}" class="${done(k,i,f)?'ok':''}"><i></i><span>${esc(fkW(k))}</span>${ic('right')}</button></li>`).join('')}</ul></div>`:''}
+   <section><div class="line"><h3>${t('guests')}</h3>${langSw(i,s)}</div>
+    ${photo(s)}
+    <div class="field${hit(...kinds().filter(k=>k!=='allergens'))}" data-spot="name"><label for="f-name">${t('nameL',{l:lin(l)})}</label><input id="f-name" data-in="name" data-fk="f-name" autocomplete="off" placeholder="${esc(i.w.includes('ownname')?'':i.till[l]||'')}" value="${esc(f.name[l])}"><div id="nameHint">${nameHint(i,s)}</div></div>
+    <div class="field"><label for="f-desc">${t('desc')}</label><textarea id="f-desc" data-in="desc" data-fk="f-desc" rows="3" placeholder="${t('descPh')}">${esc(f.desc[l])}</textarea></div>
+    <div class="line"><span style="font-weight:500">${t('price')}</span><span class="locked"><b>${i.price===null?t('noPriceShort'):money(i.price)}</b><small>${ic('lock')}${esc(t('lockT'))}</small></span></div></section>
+   <div class="${hit('allergens').trim()}" data-spot="allergens"><h3>${t('allerg')}</h3>${f.alg===null?`<p class="warn" style="margin:-4px 0 10px">${esc(t('allUnset'))}</p>`:''}<div class="chips">${press('algnone','0',!!f.alg&&!f.alg.length,t('allNone'),'none')}${ALL[S.lang].map((a,x)=>press('alg',x,!!f.alg&&f.alg.includes(x),a)).join('')}</div></div>
+   <div><h3>${t('diet')}</h3><div class="chips">${Object.entries(DIETS).map(([k,v])=>press('diettoggle',k,f.diet.includes(k),v[S.lang])).join('')}</div></div>
+   <div><h3>${t('tags')}</h3><div class="chips">${[...S.d.tags.filter(x=>!x.arch),...f.newTags].map(x=>press('tagtoggle',x.id,f.tags.includes(x.id),x.name[S.lang])).join('')}${s.newTag?'':`<button data-act="inlinetag" data-fk="inlinetag" class="none">+ ${t('newTag')}</button>`}</div>${s.newTag?`<form data-form="newtag" class="field" style="margin-top:12px"><label for="nt">${t('tagName')}</label><input id="nt" autocomplete="off"><div class="row"><button class="btn">${t('add')}</button><button type="button" class="btn ghost" data-act="notag">${t('cancel')}</button></div></form>`:''}</div>
+   <div class="grps">${group('portion',()=>`<div class="pair"><div class="field"><label for="f-pn">${t('portion')}</label><div class="numu"><input id="f-pn" data-in="pn" data-fk="f-pn" inputmode="decimal" autocomplete="off" value="${esc(f.portion.n)}"${bad('pn')}><select id="f-pu" data-fk="f-pu" aria-label="${t('unit')}">${Object.keys(UNITS).map(u=>`<option value="${u}"${u===f.portion.u?' selected':''}>${unitOf(u)}</option>`).join('')}</select></div>${err('pn')}</div><div class="field"><label for="f-abv">${t('abv')}</label><input id="f-abv" data-in="abv" data-fk="f-abv" inputmode="decimal" autocomplete="off" value="${esc(f.abv)}"${bad('abv')}>${err('abv')}</div></div>`)}
+    ${group('order',()=>`<div class="radios" role="radiogroup" aria-label="${t('how')}"><b>${t('how')}</b>${radio('mode','order',t('m_order'))}${radio('mode','ask',t('m_ask'),t('m_askH'))}</div>${f.mode==='ask'?'':`<div class="radios" role="radiogroup" aria-label="${t('pays')}"><b>${t('pays')}</b>${['venue','first','bill'].map(k=>radio('pay',k,t('p_'+k),t('p_'+k+'H'))).join('')}</div>`}${i.sched?`<p class="muted small">${esc(t('sched',{n:i.sched[S.lang]}))}</p>`:''}`)}
+    ${group('note',()=>`<div class="field"><textarea id="f-note" data-in="note" data-fk="f-note" rows="3" aria-label="${t('g_note')}">${esc(f.note)}</textarea><p class="muted small">${t('noteH')}</p></div>`)}</div>`);
+}
+/* while somebody types, only the parts that depend on the text are redrawn, so the cursor stays put */
+function soft(){
+  const s=S.sheet,i=itemBy(s.id),b=$('.sheet .act');s.ask=false;b.classList.remove('ask');b.innerHTML=bar();b.hidden=!dirty();
+  if(s.view==='hist')return;$('#nameHint').innerHTML=nameHint(i,s);
+  for(const x of document.querySelectorAll('[data-val]'))x.textContent=val(x.dataset.val,s.f);
+  for(const x of document.querySelectorAll('[data-dot]'))x.innerHTML=dotI(x.dataset.dot,i,s.f);
+  for(const x of document.querySelectorAll('[data-fin]'))x.classList.toggle('ok',done(x.dataset.fin,i,s.f));
+}
+const num=v=>/^\d+([.,]\d+)?$/.test(v)?Number(v.replace(',','.')):NaN;
+function check(f){const e={},p=num(f.portion.n),a=num(f.abv);if(f.portion.n&&!(p>0))e.pn='e_pn';if(f.abv&&!(a>=0&&a<=100))e.abv='e_abv';return e}
+function render(){if(S.narrow&&!kinds().includes(S.narrow))S.narrow=null;if(S.sheet&&S.sheet.f&&!S.d.langs.includes(S.sheet.l))S.sheet.l=S.d.main;
+  if(S.sel!=='unsorted'&&!find(S.sel))go((live()[0]||menu().secs[0]).id);
+  if(!tagBy(S.tagSel))S.tagSel=S.d.tags[0].id;
+  const fk=document.activeElement&&document.activeElement.dataset?document.activeElement.dataset.fk:null,inSheet=$('#layer').contains(document.activeElement),sc=$('.sheet .in')?.scrollTop||0,sd=$('.side .bd')?.scrollTop||0;
+  document.documentElement.lang=S.lang;strip();$('#app').innerHTML=app();$('#layer').innerHTML=sheet();
+  $('#app').inert=!!S.sheet;if($('.sheet .in'))$('.sheet .in').scrollTop=sc;if($('.side .bd'))$('.side .bd').scrollTop=sd;
+  document.querySelectorAll('[data-part]').forEach(x=>{x.indeterminate=true});if(S.sheet&&S.sheet.kind==='pick')filterCands();
+  if(S.rename){const r=$('#rn');if(r){r.focus();r.select()}}
+  else if(fk){const q=`[data-fk="${fk}"]`,el=(inSheet?$('#layer'):$('#app')).querySelector(q)||$(q);if(el)el.focus({preventScroll:true});else if(S.sheet)$('.sheet button').focus()}
+}
+/* the picker's search hides rows in place, so typing never redraws the list */
+function filterCands(){const q=S.sheet.q.trim().toLowerCase();document.querySelectorAll('.cands').forEach(c=>{let any=false;c.querySelectorAll('[data-row]').forEach(r=>{const h=q&&!r.dataset.row.includes(q);r.style.display=h?'none':'';if(!h)any=true});c.style.display=any?'':'none'})}
+/* ---------- small menus ---------- */
+let back=null,menuY=0;
+function closeMenu(refocus){if(!$('#menus').innerHTML)return;$('#menus').innerHTML='';if(refocus&&back)((S.sheet&&$('#layer').querySelector(`[data-fk="${back}"]`))||$(`[data-fk="${back}"]`))?.focus()}
+function popMenu(anchor,title,rows){menuY=scrollY;
+  back=anchor.dataset.fk;const r=anchor.getBoundingClientRect();
+  $('#menus').innerHTML=`<div class="menu" role="menu">${title?`<div class="t">${esc(title)}</div>`:''}${rows.map((x,n)=>x==='-'?'<hr>':`<button role="menuitem" data-n="${n}" class="${x.bad?'bad':''}">${x.icon!==undefined?(x.icon?ic(x.icon):'<span class="blank"></span>'):''}<span>${esc(x.label)}${x.sub?`<small>${esc(x.sub)}</small>`:''}</span></button>`).join('')}</div>`;
+  const m=$('.menu'),w=m.offsetWidth,h=m.offsetHeight;
+  const leftSide=r.left+w<innerWidth-8&&r.width>60;
+  m.style.left=Math.max(8,Math.min(leftSide?r.left:r.right-w,innerWidth-w-8))+'px';
+  m.style.top=(r.bottom+h+6<innerHeight?r.bottom+4:Math.max(8,r.top-h-4))+'px';
+  m.onclick=e=>{const b=e.target.closest('button');if(!b)return;const x=rows[b.dataset.n];closeMenu(true);x.run()};
+  m.onkeydown=e=>{const b=[...m.querySelectorAll('button')],n=b.indexOf(document.activeElement);if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();b[(n+(e.key==='ArrowDown'?1:-1)+b.length)%b.length].focus()}if(e.key==='Tab')closeMenu(true)};
+  m.querySelector('button')?.focus({preventScroll:true});
+}
+
+/* ---------- actions ---------- */
+const swap=(arr,a,b)=>{const x=arr.indexOf(a);arr.splice(x,1);arr.splice(arr.indexOf(b)+(x<=arr.indexOf(b)?1:0),0,a)};
+function step(arr,shown,o,dir){const n=shown[shown.indexOf(o)+dir];if(!n)return;change(()=>swap(arr,o,n),t('orderT'))}
+function moveMenu(anchor,i){
+  const home=homeOf(i.id),to=[];for(const f of flat())if(!isGone(f.s)&&!(f.p&&isGone(f.p))&&f.s!==home)to.push({label:f.p?`${nm(f.p)} › ${nm(f.s)}`:nm(f.s),run:()=>change(()=>{const from=listOf(home);from.splice(from.indexOf(i),1);f.s.items.push(i)},t('movedT',{n:nm(i),s:nm(f.s)}))});
+  popMenu(anchor,t('moveTo'),to);
+}
+const pub=(o,on)=>change(()=>{o.shown=on;log(o,on?'h_shown':'h_hid')},t(on?'shownT':'hidT',{n:nm(o)}));
+const setSold=(i,on)=>change(()=>{i.sold=on;log(i,on?'h_sold':'h_back')},t(on?'soldT':'backT',{n:nm(i)}),true);
+function newSec(parent){const s=X(TXT.bg.newName,TXT.en.newName,[],{shown:false,own:true,one:S.lang});s.id='n'+Date.now();S.d.changes++;(parent?parent.kids:menu().secs).push(s);if(parent)parent.open=true;go(s.id);S.rename=s.id;render()}
+function newTag(name){const x={id:'g'+Date.now(),name:{bg:name,en:name},color:'c3',arch:false,one:S.lang};S.d.changes++;S.d.tags.push(x);S.tagSel=x.id;S.rename='tag:'+x.id;render()}
+const ACT={
+ none(){},same,
+ lang(id){S.lang=id;$('#toasts').innerHTML='';render()},
+ theme(){const r=document.documentElement,d=r.dataset.theme?r.dataset.theme==='dark':matchMedia('(prefers-color-scheme:dark)').matches;r.dataset.theme=d?'light':'dark'},
+ reset(){start();$('#toasts').innerHTML='';render();scrollTo(0,0)},
+ publish(){S.d.changes=0;render();toast(t('published'))},
+ sec(id){go(id);render()},
+ fold(){S.foldOpen=!S.foldOpen;render()},
+ exp(id){const s=find(id).s;s.open=!s.open;render()},
+ narrow(id){S.narrow=S.narrow===id?null:id;render()},
+ clear(){S.narrow=null;render()},
+ page(id){const wasSheet=!!S.sheet;Object.assign(S,{page:id,view:0,sheet:null,rename:null,narrow:null});if(SETS.includes(id))S.setOpen=true;render();scrollTo(0,0);if(wasSheet)$('[data-fk=trig]')?.focus({preventScroll:true})},
+ view(n){S.view=+n;render()},
+ tab(id){S.tab=id;S.rename=null;S.narrow=null;render()},
+ sidestyle(id){S.side=id;render()},
+ foldside(){if(innerWidth<=900)return ACT.navsheet(null,{dataset:{fk:'trig'}});S.folded=!S.folded;render()},
+ navsheet(_,b){S.sheet={kind:'nav',from:b.dataset.fk};render();$('.navs [aria-current]')?.focus({preventScroll:true})},
+ barmore(_,b){if(S.side==='new')return ACT.navsheet(null,b);popMenu(b,null,[{label:L(PAGES.tables.n),icon:'qr',run:()=>ACT.page('tables')},{label:t('design'),icon:'palette',run:()=>{S.tab='design';ACT.page('studio')}},...['s_orders','s_res','s_songs','s_venue','s_org'].map(k=>({label:L(PAGES[k].n),icon:'gear',run:()=>ACT.page(k)}))])},
+ setopen(_,b){if(b.closest('.mini'))return popMenu(b,t('settings'),SETS.map(k=>({label:t(PAGES[k].s),icon:S.page===k?'check':'',run:()=>ACT.page(k)})));S.setOpen=!S.setOpen;render()},
+ venuemenu(_,b){popMenu(b,t('venues'),[{label:t('venue'),sub:t('org'),icon:'check',run(){}},{label:t('venue2'),sub:t('org'),icon:'',run:same},'-',{label:t('allVenues'),run:same},{label:t('newVenue'),icon:'plus',run:same}])},
+ usermenu(_,b){popMenu(b,null,[{label:t('language'),run:()=>ACT.lang(S.lang==='bg'?'en':'bg')},{label:t('themeW'),run:()=>ACT.theme()},'-',{label:t('signOut'),run:same}])},
+ tagsel(id){S.tagSel=id;S.rename=null;render()},
+ archfold(){S.archOpen=!S.archOpen;render()},
+ newtag(){newTag(t('newTag'))},
+ inlinetag(){S.sheet.newTag=true;render();$('#nt').focus()},
+ tagren(id){S.tagSel=id;S.rename='tag:'+id;render()},
+ tagcolor(c){const x=tagBy(S.tagSel);if(x.color!==c)change(()=>{x.color=c},t('savedT'))},
+ tagmore(id,b){const x=tagBy(id),on=S.d.tags.filter(y=>!y.arch),n=on.indexOf(x),r=[{label:t('rename'),run:()=>ACT.tagren(id)}];
+  if(x.arch)r.push({label:t('restore'),run:()=>change(()=>{x.arch=false},t('restT',{n:x.name[S.lang]}))});
+  else{if(n>0)r.push({label:t('up'),run:()=>step(S.d.tags,on,x,-1)});if(n<on.length-1)r.push({label:t('down'),run:()=>step(S.d.tags,on,x,1)});r.push('-',{label:t('archive'),run:()=>change(()=>{x.arch=true;S.archOpen=true},t('archT',{n:x.name[S.lang]}))})}
+  popMenu(b,null,r)},
+ untag(id){const x=withTag(S.tagSel).find(y=>y.i.id===id).i,k=S.tagSel;change(()=>{x.tags=x.tags.filter(y=>y!==k)},t('untagT',{n:nm(x)}))},
+ tagadd(){S.sheet={kind:'pick',from:'tagadd',q:'',on:new Set(withTag(S.tagSel).map(x=>x.i.id))};render();if(innerWidth>767)$('#cq').focus();else $('.sheet [data-act=close].ico').focus()},
+ picksave(){const {on}=S.sheet,k=S.tagSel;S.sheet=null;change(()=>candidates().forEach(x=>x.items.forEach(i=>{const has=i.tags.includes(k);if(on.has(i.id)&&!has)i.tags.push(k);if(!on.has(i.id)&&has)i.tags=i.tags.filter(y=>y!==k)})),t('savedT'));$('[data-fk=tagadd]')?.focus({preventScroll:true})},
+ gfopen(){S.gf={diet:[],tags:[]};S.sheet={kind:'gf',from:'gfopen'};render();$('.sheet [data-act=close].ico').focus()},
+ gfd(k){const a=S.gf.diet;S.gf.diet=a.includes(k)?a.filter(x=>x!==k):[...a,k];render()},
+ gft(k){const a=S.gf.tags;S.gf.tags=a.includes(k)?a.filter(x=>x!==k):[...a,k];render()},
+ gfclear(){S.gf={diet:[],tags:[]};render()},
+ rename(id){S.rename=id;render()},
+ newsec(){newSec(null)},
+ sect(id){const s=find(id).s;pub(s,!s.shown)},
+ horiz(id){const s=find(id).s;change(()=>{s.horizontal=!s.horizontal},t('savedT'))},
+ mf(){change(()=>{S.d.mf=!S.d.mf},t('savedT'))},
+ item(id){const i=itemBy(id);pub(i,!i.shown)},
+ back(id){setSold(itemBy(id),false)},sold(id){setSold(itemBy(id),true)},
+ open(id){const hit=kinds().includes(S.narrow)?S.narrow:null;S.sheet={id,hit:null,l:S.d.langs.includes(S.lang)?S.lang:S.d.main,f:formOf(itemBy(id)),fold:new Set(),ask:false,view:'form',err:{},newTag:false};render();$('.sheet [data-act=close].ico').focus();if(hit)ACT.jump(hit)},
+ close(){const s=S.sheet;if(!s.kind&&dirty()){s.ask=true;render();$('[data-fk=stay]').focus();return}S.sheet=null;render();$(`[data-fk="${s.kind?s.from:'open'+s.id}"]`)?.focus({preventScroll:true})},
+ jump(k){const s=S.sheet;s.hit=k;const kl=KL(k),i=itemBy(s.id);if(kl)s.l=kl;else if(k==='changed'&&!i.till[s.l])s.l=langs().find(x=>i.till[x])||s.l;render();const b=$(`[data-spot=${k==='allergens'?'allergens':'name'}]`);b.scrollIntoView({block:'center'});b.querySelector('input,button').focus({preventScroll:true})},
+ flang(l){S.sheet.l=l;render()},
+ fform(){S.sheet.view='form';render();$('.sheet [data-act=sheetmenu]').focus()},
+ ffold(k){const a=S.sheet.fold;a.has(k)?a.delete(k):a.add(k);render()},
+ fchoice(k){const s=S.sheet,i=itemBy(s.id);s.f.choice=s.f.choice===k?null:k;s.f.name=s.f.choice==='use'?fill({...i.name,bg:i.till.bg,en:i.till.en}):formOf(i).name;render()},
+ fback(){const s=S.sheet;s.f.name[s.l]=itemBy(s.id).till[s.l];render();$('#f-name').focus()},
+ fphoto(){$('#pf').click()},
+ fnophoto(){Object.assign(S.sheet.f,{photo:null,focus:{x:50,y:50},alt:fill({})});render();$('[data-fk=fphoto]').focus()},
+ ffocal(_,b,e){if(!e.detail)return;const r=b.getBoundingClientRect(),c=(v,a,z)=>Math.max(0,Math.min(100,Math.round((v-a)/z*100)));S.sheet.f.focus={x:c(e.clientX,r.left,r.width),y:c(e.clientY,r.top,r.height)};render()},
+ alg(x){const f=S.sheet.f,k=+x,a=f.alg||[],n=(a.includes(k)?a.filter(y=>y!==k):[...a,k]).sort((p,q)=>p-q);f.alg=n.length?n:null;render()},
+ algnone(){const f=S.sheet.f;f.alg=f.alg&&!f.alg.length?null:[];render()},
+ tagtoggle(k){const f=S.sheet.f;if(f.newTags.some(x=>x.id===k)){f.newTags=f.newTags.filter(x=>x.id!==k);f.tags=f.tags.filter(x=>x!==k)}else f.tags=f.tags.includes(k)?f.tags.filter(x=>x!==k):[...f.tags,k];render()},
+ diettoggle(k){const f=S.sheet.f;f.diet=f.diet.includes(k)?f.diet.filter(x=>x!==k):[...f.diet,k];render()},
+ notag(){S.sheet.newTag=false;render();$('[data-fk=inlinetag]').focus()},
+ fsave(){const s=S.sheet,i=itemBy(s.id);s.err=check(s.f);s.ask=false;if(s.err.pn||s.err.abv){s.view='form';s.fold.add('portion');render();const x=$('.sheet [aria-invalid]');x.scrollIntoView({block:'center'});x.focus({preventScroll:true});return false}
+  change(()=>{applyForm(i,s.f);s.f=formOf(i);s.hit=null},t('savedT'));if(!$('.sheet').contains(document.activeElement)||document.activeElement.closest('[hidden]'))$('.sheet').focus({preventScroll:true});return true},
+ fsaveclose(){if(ACT.fsave())ACT.close()},
+ fstay(){S.sheet.ask=false;render();$('.sheet').focus({preventScroll:true})},
+ fdrop(){S.sheet.f=openForm();S.sheet.ask=false;ACT.close()},
+ fcancel(){const s=S.sheet,old=s.f;s.f=openForm();s.err={};render();$('.sheet').focus({preventScroll:true});toast(t('droppedT'),()=>{if(S.sheet===s){s.f=old;render()}})},
+ sheetmenu(id,b){const i=itemBy(id),home=homeOf(id),r=[{label:t('history'),icon:'clock',run(){S.sheet.view='hist';render();$('[data-fk=fform]').focus()}},{label:t('moveTo'),icon:'right',run:()=>moveMenu($(`#layer [data-fk="sheetmenu${id}"]`),i)}];
+  if(home)r.push({label:t('toUnsorted'),icon:'',run:()=>change(()=>{home.items.splice(home.items.indexOf(i),1);menu().unsorted.push(i)},t('movedT',{n:nm(i),s:t('unsorted')}))});popMenu(b,null,r)},
+ soldmenu(_,b){popMenu(b,t('soldOutTitle'),[...flat().flatMap(x=>x.s.items),...menu().unsorted].filter(i=>i.sold).map(i=>({label:nm(i),sub:t('backOnSale'),run:()=>setSold(i,false)})))},
+ menumenu(_,b){popMenu(b,t('menus'),[...S.d.menus.map((m,n)=>({label:m.name[S.lang],sub:m.def?t('isDefault'):'',icon:n===S.d.cur?'check':'',run:()=>{S.d.cur=n;S.foldOpen=false;go(live()[0].id);render()}})),'-',{label:t('fill'),icon:'file',run:same},{label:t('manage'),icon:'gear',run:same}])},
+ itemmenu(id,b){const i=itemBy(id),home=homeOf(id),arr=listOf(home),cut=S.narrow,x=arr.indexOf(i),r=[{label:t('open',{n:nm(i)}),run:()=>ACT.open(id)}];
+  if(!i.gone)r.push({label:t(i.sold?'backOnSale':'soldOut'),run:()=>setSold(i,!i.sold)});
+  r.push('-');if(!cut&&x>0)r.push({label:t('up'),run:()=>step(arr,arr,i,-1)});if(!cut&&x<arr.length-1)r.push({label:t('down'),run:()=>step(arr,arr,i,1)});
+  r.push({label:t('moveTo'),run:()=>moveMenu($(`[data-fk="itemmenu${id}"]`),i)});
+  if(home)r.push({label:t('toUnsorted'),run:()=>change(()=>{home.items.splice(home.items.indexOf(i),1);menu().unsorted.push(i)},t('movedT',{n:nm(i),s:t('unsorted')}))});
+  popMenu(b,null,r)},
+ secmenu(id,b){const {s,p}=find(id),gone=isGone(s),r=[{label:t('rename'),run:()=>{if(S.sel!==id)go(id);S.rename=id;render()}}];if(!gone&&langs().length>1)r.push({label:t('namesOther'),run:()=>ACT.names(id,$(`[data-fk="secmenu${id}"]`))});
+  if(!gone){const arr=p?p.kids:menu().secs,vis=p?p.kids:live(),x=vis.indexOf(s);
+   if(!(p&&!p.shown))r.push({label:t(s.shown?'hideSec':'showSec'),run:()=>pub(s,!s.shown)});
+   if(innerWidth<768)r.push({label:t('horizontal'),icon:s.horizontal?'check':undefined,run:()=>ACT.horiz(id)});
+   if(!p)r.push({label:t('newInside'),run:()=>newSec(s)});
+   r.push('-');if(x>0)r.push({label:t('up'),run:()=>step(arr,vis,s,-1)});if(x<vis.length-1)r.push({label:t('down'),run:()=>step(arr,vis,s,1)});}
+  if(s.own)r.push('-',{label:t('deleteSec'),bad:true,run:()=>change(()=>{menu().unsorted.push(...s.items);const arr=p?p.kids:menu().secs;arr.splice(arr.indexOf(s),1)},t('deletedT',{n:nm(s)}))});
+  popMenu(b,null,r)},
+ names(id,b){S.sheet={kind:'names',id,from:b.dataset.fk};render();([...document.querySelectorAll('.sheet [data-nl]')].find(x=>!x.value)||$('.sheet [data-nl]')).focus()},
+ flangmenu(_,b){const s=S.sheet,i=itemBy(s.id);popMenu(b,null,shownLangs().map(x=>({label:lname(x),sub:lacks(x,i,s.f)?t('missing'):'',icon:x===s.l?'check':'',run:()=>{ACT.flang(x);$('[data-fk=flangmenu]')?.focus({preventScroll:true})}})))},
+ langadd(_,b){popMenu(b,null,LANGS.map(x=>x[0]).filter(l=>!S.d.langs.includes(l)).map(l=>({label:lname(l),run:()=>change(()=>S.d.langs.push(l),t('langAdded',{n:lname(l)}))})))},
+ langmore(l,b){const back=()=>$('[data-fk=langadd]')?.focus({preventScroll:true});popMenu(b,null,[{label:t('setMain'),run:()=>{change(()=>{S.d.main=l},t('langMainT',{n:lname(l)}));back()}},'-',{label:t('langRemove'),bad:true,run:()=>{change(()=>{S.d.langs=S.d.langs.filter(x=>x!==l)},t('langRemoved',{n:lname(l)}));back()}}])},
+ langgo(l){const k=LK(l),m=menu(),all=places().filter(x=>!x.s||!isGone(x.s)).sort((a,b)=>(b.m===m)-(a.m===m)),x=l!=='bg'&&all.find(x=>x.items.some(i=>open(i)&&flag(i,k)));
+  const to=(x,n)=>{S.d.cur=S.d.menus.indexOf(x.m);Object.assign(S,{page:'studio',tab:'structure',sheet:null});if(x.p)x.p.open=true;go(x.s?x.s.id:'unsorted');S.narrow=n;render();scrollTo(0,0)};
+  if(x)return to(x,k);const y=all.find(x=>x.s&&!has(x.s,l));if(y){to(y,null);return ACT.names(y.s.id,{dataset:{fk:'secmenu'+y.s.id}})}
+  const g=S.d.tags.find(x=>!x.arch&&!has(x,l));if(g){Object.assign(S,{page:'studio',tab:'tags',tagSel:g.id,sheet:null});ACT.names(g.id,{dataset:{fk:'namesT'}})}}
+};
+document.addEventListener('click',e=>{
+  if(e.target.closest('.menu'))return;const had=!!$('#menus').innerHTML,b=e.target.closest('[data-act]');
+  const same=had&&b&&b.dataset.fk===back;closeMenu(false);if(same||!b||b.disabled)return;ACT[b.dataset.act](b.dataset.id,b,e);
+});
+document.addEventListener('change',e=>{const x=e.target;
+  if(x.id==='pp'){go(x.value);render()}
+  if(x.id==='tp'){ACT.tagsel(x.value)}
+  if(S.sheet&&S.sheet.f){const f=S.sheet.f;
+   if(x.id==='f-pu'){f.portion.u=x.value;soft()}
+   if(x.name==='mode'||x.name==='pay'){f[x.name]=x.value;render()}
+   if(x.id==='pf'&&x.files[0]){const file=x.files[0],bad=!['image/jpeg','image/png','image/webp'].includes(file.type)?'e_type':file.size>10485760?'e_size':null,s=S.sheet;S.sheet.err.photo=bad;if(bad)return render();
+    const r=new FileReader();r.onload=()=>{const id='p'+Date.now();PHOTOS[id]=r.result;if(S.sheet===s){Object.assign(s.f,{photo:id,focus:{x:50,y:50},alt:fill({})});render()}};r.readAsDataURL(file)}}
+  if(x.dataset.cand){const o=S.sheet.on,k=x.dataset.cand;o.has(k)?o.delete(k):o.add(k);render()}
+  if(x.dataset.whole){const o=S.sheet.on;candidates()[+x.dataset.whole].items.forEach(i=>x.checked?o.add(i.id):o.delete(i.id));render()}});
+document.addEventListener('input',e=>{const k=e.target.dataset.in,s=S.sheet;
+  if(k&&s&&s.f){const v=e.target.value;if(k==='name'||k==='desc'||k==='alt')s.f[k][s.l]=v;else if(k==='pn')s.f.portion.n=v.trim();else s.f[k]=k==='abv'?v.trim():v;if(s.err[k]){delete s.err[k];e.target.removeAttribute('aria-invalid');$('#e-'+k)?.remove()}soft()}
+  if(e.target.id==='cq'){S.sheet.q=e.target.value;filterCands()}});
+document.addEventListener('submit',e=>{e.preventDefault();const k=e.target.dataset.form,v=e.target.querySelector('input').value.trim();if(!v&&k!=='rename'&&k!=='tagname')return e.target.querySelector('input').focus();
+  if(k==='tagname'){const x=tagBy(S.tagSel);S.rename=null;if(v&&v!==x.name[S.lang])change(()=>{setName(x,S.lang,v)},t('renamedT',{n:v}));else render();return}
+  if(k==='newtag'){const f=S.sheet.f,low=v.toLowerCase(),have=[...S.d.tags.filter(x=>!x.arch),...f.newTags].find(x=>x.name.bg.toLowerCase()===low||x.name.en.toLowerCase()===low);S.sheet.newTag=false;
+   if(!have){const x={id:'g'+Date.now(),name:{bg:v,en:v},color:'c3',arch:false,one:S.lang};f.newTags.push(x);f.tags.push(x.id)}else if(!f.tags.includes(have.id))f.tags.push(have.id);render();$('[data-fk=inlinetag]').focus({preventScroll:true});return}
+  if(k==='names'){const {id,from}=S.sheet,o=tagBy(id)||find(id).s,old=l=>has(o,l)?o.name[l]:'',v={};for(const x of e.target.querySelectorAll('[data-nl]'))v[x.dataset.nl]=x.value.trim();S.sheet=null;
+   if(Object.keys(v).every(l=>v[l]===old(l)))render();else change(()=>{const b=v.bg??old('bg'),n=v.en??old('en');for(const l in v)if(extra(l))v[l]?o.name[l]=v[l]:delete o.name[l];const any=b||n||v[S.d.main];o.name.bg=b||any;o.name.en=n||any;o.one=b&&n?null:b?'bg':n?'en':'none'},t('savedT'));
+   ($(`[data-fk="${from}"]`)||$('[data-act=secmenu]'))?.focus({preventScroll:true});return}
+  if(k==='rename'){const s=find(S.rename).s;S.rename=null;if(v&&v!==s.name[S.lang])change(()=>setName(s,S.lang,v),t('renamedT',{n:v}));else render();return}});
+document.addEventListener('keydown',e=>{const s=S.sheet&&S.sheet.f?S.sheet:null,at=e.target;
+  if(s&&e.key==='Enter'&&at.matches('input[data-in]')){e.preventDefault();if(dirty())ACT.fsave();return}
+  if(s&&at.matches('.focal')&&e.key.startsWith('Arrow')){e.preventDefault();const f=s.f.focus,m={ArrowLeft:[-5,0],ArrowRight:[5,0],ArrowUp:[0,-5],ArrowDown:[0,5]}[e.key],c=v=>Math.max(0,Math.min(100,v));s.f.focus={x:c(f.x+m[0]),y:c(f.y+m[1])};return render()}
+  if(e.key!=='Escape')return;if($('#menus').innerHTML)return closeMenu(true);if(S.rename){S.rename=null;return render()}if(s&&s.newTag)return ACT.notag();if(s&&s.ask)return ACT.fstay();if(s&&s.view==='hist')return ACT.fform();if(S.sheet)ACT.close()});
+addEventListener('scroll',()=>{if(Math.abs(scrollY-menuY)>24)closeMenu(false)},{passive:true});addEventListener('resize',()=>closeMenu(false));
+
+/* drag to reorder, computer only; on a phone the "…" menu moves things */
+let drag=null;
+const clearDrop=()=>document.querySelectorAll('.drop,.dropend').forEach(x=>x.classList.remove('drop','dropend'));
+document.addEventListener('dragstart',e=>{const g=e.target.closest?.('.grip');if(!g)return;const r=g.closest('[data-item],[data-sec],[data-tag]'),k=r.dataset.item?'item':r.dataset.tag?'tag':'sec';drag={k,id:r.dataset[k]};e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain','');e.dataTransfer.setDragImage(r,12,18)});
+const over=e=>{if(!drag)return null;const r=e.target.closest?.(drag.k==='item'?'[data-item]':drag.k==='tag'?'#livetags [data-tag]':'#livesecs [data-sec]:not(.kid)');if(!r)return null;const b=r.getBoundingClientRect();return{r,after:e.clientY>b.top+b.height/2}};
+document.addEventListener('dragover',e=>{const o=over(e);if(!o)return;e.preventDefault();clearDrop();o.r.classList.add(o.after?'dropend':'drop')});
+document.addEventListener('drop',e=>{const o=over(e);clearDrop();if(!o)return;e.preventDefault();const d=drag,id=o.r.dataset[d.k];drag=null;if(id===d.id)return;
+  const arr=d.k==='item'?listOf(homeOf(d.id)):d.k==='tag'?S.d.tags:menu().secs,a=arr.find(x=>x.id===d.id);change(()=>{arr.splice(arr.indexOf(a),1);arr.splice(arr.findIndex(x=>x.id===id)+(o.after?1:0),0,a)},t('orderT'))});
+document.addEventListener('dragend',()=>{drag=null;clearDrop()});
+
+start();render();
+}
+</script>
+</body>
+</html>
