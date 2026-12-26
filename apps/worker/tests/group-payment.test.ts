@@ -1512,18 +1512,34 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
       },
     ]
     expect(await refundRows(id)).toEqual(page)
+    // A card let go, charged all the same and given back, written straight: no part of the bill.
+    await query(
+      `insert into restro.payment_holds
+         (id, tenant_id, venue_id, payment_id, state, reason, handle_hash, amount_minor, tip_minor,
+          captured_minor, refunded_minor, currency, provider_kind, provider_account_ref,
+          provider_payment_ref, settled_at, created_at, source, actor, job_id)
+       select $2::text, tenant_id, venue_id, payment_id, state, 'withdrawn',
+              encode(sha256(convert_to($2::text, 'UTF8')), 'hex'), 2000, 0, 2000, 2000,
+              currency, provider_kind, provider_account_ref, provider_payment_ref || '_let_go',
+              settled_at, now(), source, actor, job_id
+         from restro.payment_holds where id = $1`,
+      [second.holdId, newId('ph')],
+    )
     // Another guest's card pays the rest, and the bill closes: the money that went back counts once.
     await holding(id, 'rest')
     expect(await drive(id)).toMatchObject({ state: 'captured', captured_minor: '10000' })
     expect(await givenBack(id)).toEqual({
       captured: '10000',
       refunded: '4000',
-      cards: ['0', '4000', '0'],
+      cards: ['0', '4000', '2000', '0'],
     })
     expect(await refundRows(id)).toEqual(page)
     // The provider's list is read again: nothing is counted twice.
     await venueRefunds(id, second.holdId, 4_000)
-    expect(await givenBack(id)).toMatchObject({ refunded: '4000', cards: ['0', '4000', '0'] })
+    expect(await givenBack(id)).toMatchObject({
+      refunded: '4000',
+      cards: ['0', '4000', '2000', '0'],
+    })
     expect(await refundRows(id)).toEqual(page)
   })
 
