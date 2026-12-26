@@ -287,6 +287,44 @@ describe("a guest's own link to his booking (#579)", () => {
   })
 })
 
+describe('a prepayment while card payments are stopped (#1290, D214 number 11)', () => {
+  const WORDS = {
+    en_US: {
+      paused: 'Card payments are paused right now. Your booking is not paid yet.',
+      held: 'Your card holds €50.00. Nothing has been taken yet. It can still be taken for this booking.',
+      checking: 'Your payment is being checked. Do not pay again. Ask the staff.',
+    },
+    bg_BG: {
+      paused: 'Плащането с карта в момента е спряно. Резервацията ви още не е платена.',
+      held: 'По картата ви са задържани 50,00 €. Още нищо не е взето. Сумата все още може да бъде взета за тази резервация.',
+      checking: 'Плащането ви се проверява. Не плащайте отново. Попитайте персонала.',
+    },
+  } as const
+
+  it('stands in the place of the pay step, and never says that nothing was charged', () => {
+    for (const locale of ['en_US', 'bg_BG'] as const) {
+      for (const state of ['paused', 'held', 'checking'] as const) {
+        const { container } = render(
+          <EditorialMarketBooking
+            view={{ ...view, locale }}
+            booking={{ ...BOOKING, locale }}
+            guestLink={linkOf({
+              booking: {
+                ...CONFIRMED,
+                prepaymentStopped: { state, amountMinor: 5_000, currency: 'EUR' },
+              },
+            })}
+          />,
+        )
+        const line = container.querySelector('[data-part="booking.prepayment"]')?.textContent ?? ''
+        expect(line.replaceAll('\u00a0', ' ')).toBe(WORDS[locale][state])
+        expect(container.textContent).not.toMatch(/nothing was charged|не е таксуван/i)
+        cleanup()
+      }
+    }
+  })
+})
+
 describe('the booking link stylesheet', () => {
   it('holds no colour of its own (R13)', () => {
     expect(BOOKING_LINK_CSS).not.toMatch(/#[0-9a-fA-F]{3,8}\b/)

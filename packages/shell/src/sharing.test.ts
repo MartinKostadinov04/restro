@@ -244,9 +244,11 @@ describe('the screens', () => {
       const refunded = scenario.share.reason === 'share_refunded'
       // Nor is one taken in a payment that ended with Restro's access removed (D213).
       const accessGone = ['not_charged', 'outcome_unknown'].includes(scenario.share.state)
+      // Nor is one charged while card payments stopped before the bill was paid (#1290).
+      const stopped = scenario.share.mine?.stopped !== undefined
       const captured =
         scenario.share.mine?.state === 'captured' || scenario.share.state === 'captured'
-      expect(paid, scenario.name).toBe(captured && !refunded && !accessGone)
+      expect(paid, scenario.name).toBe(captured && !refunded && !accessGone && !stopped)
     }
   })
 

@@ -339,9 +339,13 @@ describe('taking a part', () => {
   })
 })
 
+/** One test each, so that a slow machine never runs all of them against one time limit. */
+const scenarios = () => shareScenarios().map((scenario) => [scenario.name, scenario] as const)
+
 describe('every state of the share', () => {
-  it('draws the one screen the ticket names, with the card form only while the card is awaited', () => {
-    for (const scenario of shareScenarios()) {
+  it.each(scenarios())(
+    'draws the one screen the ticket names, with the card form only while the card is awaited: %s',
+    (_name, scenario) => {
       resetPage()
       const host = fakeHost({ ...base(), share: scenario.share })
       const { sheet } = openPay(host)
@@ -362,9 +366,8 @@ describe('every state of the share', () => {
           scenario.again === true,
         )
       }
-      cleanup()
-    }
-  })
+    },
+  )
 
   it('says nothing was charged on every ending, and offers a fresh start only after a bill change', () => {
     const ended = (reason: string) =>
@@ -501,21 +504,23 @@ describe('going back to the bill while the share gathers (#987 item 5)', () => {
 })
 
 describe('in Bulgarian', () => {
-  it('says every screen in Bulgarian, with nothing left in English', () => {
-    const said: Record<string, string> = {
-      open: bg.share.title,
-      preparing: bg.preparing,
-      card: bg.total,
-      waiting: bg.share.waiting,
-      releasing: bg.share.releasing,
-      closing: bg.share.closing,
-      paid: bg.paid,
-      settled: bg.share.settled,
-      checking: bg.checkingTitle,
-      ended: bg.share.nothingCharged,
-    }
-    for (const scenario of shareScenarios()) {
-      resetPage()
+  it.each(scenarios())(
+    'says every screen in Bulgarian, with nothing left in English: %s',
+    (_name, scenario) => {
+      const said: Record<string, string> = {
+        open: bg.share.title,
+        preparing: bg.preparing,
+        card: bg.total,
+        waiting: bg.share.waiting,
+        releasing: bg.share.releasing,
+        closing: bg.share.closing,
+        paid: bg.paid,
+        settled: bg.share.settled,
+        checking: bg.checkingTitle,
+        ended: bg.share.nothingCharged,
+        // €42.50, this guest's own charge with its tip (#1290).
+        charged: 'Картата ви е таксувана с 42,50',
+      }
       const host = fakeHost({ ...base(), share: scenario.share })
       const { sheet } = openPay(host, 'bg_BG')
       const text = sheet.textContent ?? ''
@@ -528,14 +533,17 @@ describe('in Bulgarian', () => {
               ? bg.share.refundFailed
               : scenario.end === 'not_charged'
                 ? bg.ended.no_receipt
-                : said[scenario.screen]
+                : scenario.end === 'paying_paused'
+                  ? bg.ended.paying_paused
+                  : scenario.share.mine?.stopped === 'checking'
+                    ? 'Плащането ви се проверява'
+                    : said[scenario.screen]
       expect(text, `${scenario.name}: ${want}`).toContain(want)
       // The share's own words are Bulgarian throughout: no English screen slipped in.
       expect(text, scenario.name).not.toContain('Paying together')
       expect(text, scenario.name).not.toContain('Nothing was charged')
-      cleanup()
-    }
-  })
+    },
+  )
 
   it('fits the longest Bulgarian words of the taking screen, the invite and every refusal', () => {
     vi.useFakeTimers()
