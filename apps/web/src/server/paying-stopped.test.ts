@@ -715,6 +715,21 @@ describe.skipIf(!hasDatabase)('a guest’s phone while card payments are stopped
         await staysCharged(mine.handle)
       })
 
+      it('once the bill has ended as paid, the stop says nothing more', async () => {
+        const { id } = await pay({
+          state: 'captured',
+          sharedMinor: 9000,
+          capturedMinor: 3000,
+          record: true,
+        })
+        const mine = await card(id, 'captured', ['attempting', 'done'])
+        const before = shareScreen(await share(mine.handle))
+        expect(before.kind).toBe('paid')
+        await refundsRead(id, mine, [{ amountMinor: 3000 }])
+        await pause()
+        expect(shareScreen(await share(mine.handle))).toEqual(before)
+      })
+
       it('the rest of the table is never told that nothing was charged', async () => {
         const { id, mine } = await chargedCard()
         await refundsRead(id, mine, [{ amountMinor: 3000 }])

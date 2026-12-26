@@ -62,6 +62,7 @@ import {
   tableOrders,
   venues,
   withTenant,
+  withTenantAtOneMoment,
 } from '@restro/db'
 import { withTenantWrite } from '@restro/db/write'
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, or } from 'drizzle-orm'
@@ -2187,7 +2188,7 @@ export async function guestPayment(
   if (!HANDLE_PATTERN.test(input.handle)) return { ok: false, code: 'unknown_payment' }
   const handleHash = hashPaymentHandle(input.handle)
 
-  const found = await withTenant(pool, target.tenantId, async (tx) => {
+  const found = await withTenantAtOneMoment(pool, target.tenantId, async (tx) => {
     const [payment] = await tx
       .select()
       .from(payments)
@@ -2475,7 +2476,7 @@ async function readShare(
   const { handleHash } = input
   const now = new Date()
 
-  const found = await withTenant(pool, target.tenantId, async (tx) => {
+  const found = await withTenantAtOneMoment(pool, target.tenantId, async (tx) => {
     const [payment] = await tx
       .select()
       .from(payments)
@@ -2631,8 +2632,11 @@ async function readShare(
             // venue has refunded it itself. A
             // share whose end says nothing was charged is not this guest's: their own phone says
             // the venue is checking (`outcome_unknown`), as for any card that was charged (#1290).
+            // One charged and refunded in full while paying is stopped reads the same.
             state: !chargedAfterLetGo(mine)
-              ? mine.state
+              ? found.stop.mineRefunded === true
+                ? 'outcome_unknown'
+                : mine.state
               : !found.givenBack
                 ? 'releasing'
                 : saysUncharged(payment)

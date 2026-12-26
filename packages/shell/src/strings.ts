@@ -1623,7 +1623,7 @@ const EN: Strings = {
         paused: 'Card payments are paused right now. Your booking is not paid yet.',
         held: (amount) =>
           `Your card holds ${amount}. Nothing has been taken yet. It can still be taken for this booking.`,
-        checking: 'Your payment is being checked. Do not pay again. Ask the staff.',
+        checking: 'Your payment is being checked. Do not pay again. Call the club if you need to.',
       },
     },
     refusals: {
@@ -2414,7 +2414,8 @@ const BG: Strings = {
         paused: 'Плащането с карта в момента е спряно. Резервацията ви още не е платена.',
         held: (amount) =>
           `По картата ви са задържани ${amount}. Още нищо не е взето. Сумата все още може да бъде взета за тази резервация.`,
-        checking: 'Плащането ви се проверява. Не плащайте отново. Попитайте персонала.',
+        checking:
+          'Плащането ви се проверява. Не плащайте отново. Обадете се на клуба, ако е нужно.',
       },
     },
     refusals: {

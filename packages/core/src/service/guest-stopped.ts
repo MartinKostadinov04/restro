@@ -126,12 +126,15 @@ export interface StoppableHold extends Kept {
   readonly state: string
   readonly reason: string | null
   readonly capturedMinor: number | null
+  readonly refundedMinor: number
 }
 
 /** The stop of a shared bill, for the whole table and for the card of the phone that asks. */
 export interface GuestShareStop {
   readonly share?: 'checking' | 'uncharged'
   readonly mine?: GuestHoldStop
+  /** The phone's own card was charged and all of it was refunded: the phone follows the table. */
+  readonly mineRefunded?: true
 }
 
 /** The states of a card whose own ending already says how its money stands. */
@@ -140,7 +143,8 @@ const HOLD_SAYS_ITSELF: readonly string[] = ['not_charged', 'outcome_unknown', '
 /**
  * The stop of a bill shared by several cards (way B): the record is one for all of them, so each
  * guest whose card was not charged reads that nothing was, one whose card was charged reads that it
- * was, and one whose card has no answer reads that it is being checked.
+ * was, and one whose card has no answer reads that it is being checked. A charge the provider's
+ * refunds cover is no charge any more; one refunded in part, or only asked for, still is.
  */
 export async function shareStop(
   reads: Reads,
@@ -165,11 +169,15 @@ export async function shareStop(
     if (recorded) return charged || unanswered.size > 0 ? 'checking' : 'uncharged'
     return BEFORE_THE_CARD.includes(payment.state) ? undefined : 'checking'
   })()
-  const own = await (async (): Promise<GuestHoldStop | undefined> => {
+  const own = await (async (): Promise<GuestHoldStop | 'refunded' | undefined> => {
     if (mine === null || chargedAfterLetGo(mine) || HOLD_SAYS_ITSELF.includes(mine.state)) {
       return undefined
     }
-    if (mine.state === 'captured') return recorded && !ended ? 'charged' : undefined
+    if (mine.state === 'captured') {
+      if (ended) return undefined
+      if (mine.capturedMinor !== null && mine.refundedMinor >= mine.capturedMinor) return 'refunded'
+      return recorded ? 'charged' : undefined
+    }
     if (unanswered.has(mine.id)) return 'checking'
     if (recorded) {
       return (await heldOnce(reads, payment.id)).has(mine.id) ? 'uncharged_held' : 'uncharged'
@@ -178,7 +186,7 @@ export async function shareStop(
   })()
   return {
     ...(share === undefined ? {} : { share }),
-    ...(own === undefined ? {} : { mine: own }),
+    ...(own === 'refunded' ? { mineRefunded: true } : own === undefined ? {} : { mine: own }),
   }
 }
 

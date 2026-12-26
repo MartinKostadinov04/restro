@@ -38,6 +38,7 @@ import {
   songs,
   venues,
   withTenant,
+  withTenantAtOneMoment,
 } from '@restro/db'
 import { and, asc, desc, eq, exists, inArray, isNull, sql } from 'drizzle-orm'
 
@@ -465,7 +466,7 @@ export async function readGuestSongs(
   },
 ): Promise<GuestSongsRead | null> {
   const now = input.now ?? new Date()
-  return withTenant(pool, input.tenantId, async (tx) => {
+  return withTenantAtOneMoment(pool, input.tenantId, async (tx) => {
     const [venue] = await tx
       .select({
         name: venues.name,
