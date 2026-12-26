@@ -292,12 +292,12 @@ describe('a prepayment while card payments are stopped (#1290, D214 number 11)',
     en_US: {
       paused: 'Card payments are paused right now. Your booking is not paid yet.',
       held: 'Your card holds €50.00. Nothing has been taken yet. It can still be taken for this booking.',
-      checking: 'Your payment is being checked. Do not pay again. Ask the staff.',
+      checking: 'Your payment is being checked. Do not pay again. Call the club if you need to.',
     },
     bg_BG: {
       paused: 'Плащането с карта в момента е спряно. Резервацията ви още не е платена.',
       held: 'По картата ви са задържани 50,00 €. Още нищо не е взето. Сумата все още може да бъде взета за тази резервация.',
-      checking: 'Плащането ви се проверява. Не плащайте отново. Попитайте персонала.',
+      checking: 'Плащането ви се проверява. Не плащайте отново. Обадете се на клуба, ако е нужно.',
     },
   } as const
 

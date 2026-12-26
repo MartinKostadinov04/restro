@@ -28,7 +28,13 @@ import { handleGuestLinkRead } from './booking-link-api'
 import { VolumeLimiter } from './guard/network-volume'
 import { handleSongsState, SONG_READ_LIMITS } from './songs/guest-api'
 import { songSessionCookieName, songSessionOf } from './songs/guest-session'
-import { appDatabaseUrl, hasDatabase, openOwnerPool, testSlug } from './test-database'
+import {
+  appDatabaseUrl,
+  changedDuring,
+  hasDatabase,
+  openOwnerPool,
+  testSlug,
+} from './test-database'
 
 const SEED = ['restro', 'system', 'test-seed'] as const
 const ACCOUNT = `simacct_${randomUUID().replaceAll('-', '')}`
@@ -272,6 +278,37 @@ describe.skipIf(!hasDatabase)('songs and bookings while card payments are stoppe
       })
     })
 
+    it('one that changes while the guest reads it is read as it was or as it is', async () => {
+      for (let after = 0, changed = true; changed; after += 1) {
+        const { id, paymentId, read } = await greeting()
+        await paused(new Date().toISOString())
+        const seen = await changedDuring(
+          after,
+          () =>
+            owner.query(
+              `with refused as (
+                 update restro.song_requests
+                    set status = 'released', marked_at = now(), marked_by = 'system', settled_at = now()
+                  where id = $4 returning id
+               ), gone as (
+                 update restro.payments set state = 'cancelling', reason = 'paying_paused'
+                  where id = $3 returning id
+               )
+               insert into restro.payment_steps
+                 (tenant_id, venue_id, payment_id, step, outcome, source, actor, job_id)
+               select $1, $2, gone.id, 'stopCapture', 'done', $5, $6, $7 from gone, refused`,
+              [tenantId, venueId, paymentId, id, ...SEED],
+            ),
+          () => read(),
+        )
+        changed = seen.changed
+        const { status, stopped } = seen.answer
+        expect(['waiting checking', 'released uncharged_held'], `after ${after} queries`).toContain(
+          `${status} ${stopped}`,
+        )
+      }
+    }, 60_000)
+
     it('while paying works, a hold waits for its play as before', async () => {
       const { read } = await greeting()
       const stage = songStage(await read())
@@ -388,7 +425,44 @@ describe.skipIf(!hasDatabase)('songs and bookings while card payments are stoppe
       await pause()
       expect((await page()).stopped).toBe('checking')
       expect((await link()).prepaymentStopped?.state).toBe('checking')
+      expect(prepaymentStopText('checking', null, EN)).toBe(
+        'Your payment is being checked. Do not pay again. Call the club if you need to.',
+      )
+      expect(prepaymentStopText('checking', null, BG)).toBe(
+        'Плащането ви се проверява. Не плащайте отново. Обадете се на клуба, ако е нужно.',
+      )
     })
+
+    it.each(['link', 'page'] as const)(
+      'charged while the %s is read, never says that nothing has been taken yet',
+      async (screen) => {
+        for (let after = 0, changed = true; changed; after += 1) {
+          const { paymentId, link, page } = await booking('held')
+          await unansweredCapture(paymentId)
+          await paused(new Date().toISOString())
+          const seen = await changedDuring(
+            after,
+            () =>
+              owner.query(
+                `with taken as (
+                   update restro.payments
+                      set state = 'captured', captured_minor = 2000, settled_at = now()
+                    where id = $3 returning id
+                 )
+                 insert into restro.payment_steps
+                   (tenant_id, venue_id, payment_id, step, outcome, source, actor, job_id)
+                 select $1, $2, taken.id, 'capture', 'done', $4, $5, $6 from taken`,
+                [tenantId, venueId, paymentId, ...SEED],
+              ),
+            async () =>
+              screen === 'page' ? (await page()).stopped : (await link()).prepaymentStopped?.state,
+          )
+          changed = seen.changed
+          expect(['checking', undefined], `after ${after} queries`).toContain(seen.answer)
+        }
+      },
+      60_000,
+    )
 
     it('held at an account that was removed and replaced, is being checked: it can no longer be taken', async () => {
       const { link, page } = await booking('held')

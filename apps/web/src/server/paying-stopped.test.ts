@@ -31,7 +31,13 @@ import {
   shareHandleKey,
 } from '@/guest/services-client'
 import { type GuestApiDeps, handleGuestPayment, handleGuestState } from './guest-api'
-import { appDatabaseUrl, hasDatabase, openOwnerPool, testSlug } from './test-database'
+import {
+  appDatabaseUrl,
+  changedDuring,
+  hasDatabase,
+  openOwnerPool,
+  testSlug,
+} from './test-database'
 
 const SEED = ['restro', 'system', 'test-seed'] as const
 const ACCOUNT = `simacct_${randomUUID().replaceAll('-', '')}`
@@ -56,8 +62,17 @@ const CHECKED: Said = {
   bg_BG: 'Плащането ви се проверява Не плащайте отново. Попитайте сервитьора.',
 }
 
+const VENUE_CHECKS: Said = {
+  en_US:
+    'The venue is checking the payment You don’t need to do anything. If you have a question, call a waiter.',
+  bg_BG:
+    'Заведението проверява плащането Не е нужно да правите нищо. Ако имате въпрос, повикайте сервитьор.',
+}
+
 /** Any of the guest's words that say their card was not charged. */
 const SAYS_UNCHARGED = /nothing was charged|не е таксуван/i
+/** Any of the guest's words that say their card was charged. */
+const SAYS_CHARGED = /your card was charged|картата ви е таксувана/i
 
 const words = (locale: (typeof LOCALES)[number]) => stringsFor(locale).services.paying
 
@@ -338,7 +353,15 @@ describe.skipIf(!hasDatabase)('a guest’s phone while card payments are stopped
   }
 
   /** One guest's card of a group payment, with the handle its phone keeps. */
-  async function card(paymentId: string, state: string, captures: Captures = []) {
+  async function card(
+    paymentId: string,
+    state: string,
+    captures: Captures = [],
+    more: { readonly tipMinor?: number; readonly held?: boolean } = {},
+  ) {
+    const tipMinor = more.tipMinor ?? 0
+    // What the card is asked for: the part and its tip.
+    const amountMinor = 3000 + tipMinor
     const id = newId('ph')
     const handle = randomBytes(16).toString('base64url')
     const final = ['captured', 'released', 'capture_failed', 'not_charged'].includes(state)
@@ -347,7 +370,7 @@ describe.skipIf(!hasDatabase)('a guest’s phone while card payments are stopped
          (id, tenant_id, venue_id, payment_id, state, handle_hash, amount_minor, tip_minor,
           captured_minor, currency, provider_kind, provider_account_ref, provider_payment_ref,
           settled_at, source, actor, job_id)
-       values ($1, $2, $3, $4, $5, $6, 3000, 0, $7, 'EUR', 'sim-pay', $8, $9,
+       values ($1, $2, $3, $4, $5, $6, $14, $15, $7, 'EUR', 'sim-pay', $8, $9,
                case when $10 then now() end, $11, $12, $13)`,
       [
         id,
@@ -356,18 +379,44 @@ describe.skipIf(!hasDatabase)('a guest’s phone while card payments are stopped
         paymentId,
         state,
         hashPaymentHandle(handle),
-        state === 'captured' ? 3000 : null,
+        state === 'captured' ? amountMinor : null,
         ACCOUNT,
         `simpay_${id}`,
         final,
         ...SEED,
+        amountMinor,
+        tipMinor,
       ],
     )
     await step(paymentId, 'createHold', 'attempting', id)
     await step(paymentId, 'createHold', 'done', id)
-    if (state !== 'awaiting_guest') await heldLine(paymentId, 'payment.hold', { holdId: id })
+    if (more.held ?? state !== 'awaiting_guest')
+      await heldLine(paymentId, 'payment.hold', { holdId: id })
     for (const outcome of captures) await step(paymentId, 'capture', outcome, id)
-    return { id, handle }
+    return { id, handle, amountMinor }
+  }
+
+  /** The provider's own list of one card's refunds, read back as the worker records its notice. */
+  async function refundsRead(
+    paymentId: string,
+    of: { readonly id: string; readonly amountMinor: number },
+    refunds: readonly { amountMinor: number; failed?: boolean; restroRefundId?: string }[],
+  ) {
+    const read = await worker({
+      type: 'payment.observe',
+      paymentId,
+      providerKind: 'sim-pay',
+      providerPaymentRef: `simpay_${of.id}`,
+      capturedMinor: of.amountMinor,
+      refunds: refunds.map((refund, n) => ({
+        ref: `simre_${n}_${of.id}`,
+        failed: false,
+        ...refund,
+      })),
+      dispute: null,
+      disputeDueAt: null,
+    })
+    expect(read.result).toMatchObject({ status: 'accepted' })
   }
 
   const deps = (): GuestApiDeps => ({
@@ -587,6 +636,119 @@ describe.skipIf(!hasDatabase)('a guest’s phone while card payments are stopped
       })
     })
 
+    describe('a charged card that is refunded', () => {
+      /**
+       * Two cards, one of them charged, as `payment.end_stopped` leaves the share when paying stops;
+       * `mine` is the charged one.
+       */
+      async function chargedCard() {
+        const { id } = await pay({
+          state: 'unconfirmed',
+          reason: 'close_refused',
+          sharedMinor: 9000,
+          capturedMinor: 3000,
+          record: true,
+        })
+        const mine = await card(id, 'captured', ['attempting', 'done'])
+        await card(id, 'releasing')
+        await pause()
+        expect(shareScreen(await share(mine.handle)).kind).toBe('charged')
+        return { id, mine }
+      }
+      const followsTheTable = async (handle: string) => {
+        const view = await share(handle)
+        expect(shareScreen(view)).toEqual({ kind: 'checking' })
+        expect(shareSaid(view)).toEqual(VENUE_CHECKS)
+      }
+      const staysCharged = async (handle: string) => {
+        const said = shareSaid(await share(handle))
+        expect(said.en_US).toMatch(/^Your card was charged .*30\.00/)
+        expect(said.bg_BG).toMatch(/^Картата ви е таксувана с .*30,00/)
+      }
+      /** A refund of a line that Restro asks for itself, as its row stands before it is sent. */
+      async function askedByRestro(paymentId: string, holdId: string) {
+        const refund = newId('rf')
+        await owner.query(
+          `insert into restro.payment_refunds
+             (id, tenant_id, venue_id, payment_id, hold_id, amount_minor, service_date, origin,
+              line_position, source, actor, job_id)
+           values ($1, $2, $3, $4, $5, 3000, $6, 'line', 1, $7, $8, $9)`,
+          [refund, tenantId, venueId, paymentId, holdId, night, ...SEED],
+        )
+        return refund
+      }
+
+      it('in full, in the provider’s dashboard: the phone follows the table', async () => {
+        const { id, mine } = await chargedCard()
+        await refundsRead(id, mine, [{ amountMinor: 3000 }])
+        await followsTheTable(mine.handle)
+      })
+
+      it('in full by two refunds: the phone follows the table only from the second', async () => {
+        const { id, mine } = await chargedCard()
+        await refundsRead(id, mine, [{ amountMinor: 1000 }])
+        await staysCharged(mine.handle)
+        await refundsRead(id, mine, [{ amountMinor: 1000 }, { amountMinor: 2000 }])
+        await followsTheTable(mine.handle)
+      })
+
+      it('by Restro: only asked for it still says charged, read back in full it does not', async () => {
+        const { id, mine } = await chargedCard()
+        const restroRefundId = await askedByRestro(id, mine.id)
+        await staysCharged(mine.handle)
+        await refundsRead(id, mine, [{ amountMinor: 3000, restroRefundId }])
+        await followsTheTable(mine.handle)
+      })
+
+      it('a refund that failed gives nothing back: the card is charged again', async () => {
+        const { id, mine } = await chargedCard()
+        await refundsRead(id, mine, [{ amountMinor: 3000, failed: true }])
+        await staysCharged(mine.handle)
+        // One that went through, and that the provider says failed later.
+        const second = { amountMinor: 3000 }
+        await refundsRead(id, mine, [{ amountMinor: 3000, failed: true }, second])
+        await followsTheTable(mine.handle)
+        await refundsRead(id, mine, [
+          { amountMinor: 3000, failed: true },
+          { ...second, failed: true },
+        ])
+        await staysCharged(mine.handle)
+      })
+
+      it('the rest of the table is never told that nothing was charged', async () => {
+        const { id, mine } = await chargedCard()
+        await refundsRead(id, mine, [{ amountMinor: 3000 }])
+        const seen = { ...(await share(mine.handle)), mine: null }
+        expect(shareSaid(seen)).toEqual(VENUE_CHECKS)
+      })
+    })
+
+    it('a card charged while the phone is read never reads "nothing was charged"', async () => {
+      for (let after = 0, changed = true; changed; after += 1) {
+        const { id } = await pay({ state: 'checked', sharedMinor: 9000 })
+        const mine = await card(id, 'held', ['attempting', 'unknown'])
+        await card(id, 'held')
+        await payingStops(true)
+        const read = await changedDuring(
+          after,
+          async () => {
+            // The capture is answered, and then the stop is recorded for the rest of the table.
+            await owner.query(
+              "update restro.payment_holds set state = 'captured', captured_minor = 3000, settled_at = now() where id = $1",
+              [mine.id],
+            )
+            await step(id, 'capture', 'done', mine.id)
+            await step(id, 'stopCapture', 'done')
+          },
+          () => share(mine.handle),
+        )
+        changed = read.changed
+        const kind = shareScreen(read.answer).kind
+        expect(['checking', 'charged'], `after ${after} queries: ${kind}`).toContain(kind)
+        expect(read.answer.mine?.stopped).toBe(kind)
+      }
+    }, 60_000)
+
     it('a card with no answer keeps everybody whose money is uncertain at "being checked"', async () => {
       const { id } = await pay({ state: 'checked', sharedMinor: 9000 })
       const asked = await card(id, 'held', ['attempting', 'unknown'])
@@ -641,9 +803,39 @@ describe.skipIf(!hasDatabase)('a guest’s phone while card payments are stopped
     })
   })
 
+  it('a payment that changes while the phone is read is read as it was or as it is', async () => {
+    for (let after = 0, changed = true; changed; after += 1) {
+      const { id, handle } = await pay({ state: 'held', held: true, captures: ['attempting'] })
+      await payingStops(true)
+      const read = await changedDuring(
+        after,
+        () =>
+          owner.query(
+            `with gone as (
+               update restro.payments set state = 'cancelling', reason = 'paying_paused'
+                where id = $3 returning id
+             )
+             insert into restro.payment_steps
+               (tenant_id, venue_id, payment_id, step, outcome, source, actor, job_id)
+             select $1, $2, gone.id, s.step, s.outcome, $4, $5, $6
+               from gone, (values ('capture', 'refused'), ('stopCapture', 'done')) s (step, outcome)`,
+            [tenantId, venueId, id, ...SEED],
+          ),
+        () => payment(handle),
+      )
+      changed = read.changed
+      const { state, stopped } = read.answer
+      expect(['held checking', 'cancelling uncharged_held'], `after ${after} queries`).toContain(
+        `${state} ${stopped}`,
+      )
+    }
+  }, 60_000)
+
   // The oracle is written from the rows alone; the words are read off the phone.
   it('a phone never says "nothing was charged" without the record or an ending without a charge', async () => {
     const OPEN = [
+      'requested',
+      'priced',
       'awaiting_guest',
       'held',
       'queued',
@@ -655,7 +847,16 @@ describe.skipIf(!hasDatabase)('a guest’s phone while card payments are stopped
     ] as const
     const arbitrary = fc.record({
       mode: fc.constantFrom('bill' as const, 'pay_first' as const),
-      state: fc.constantFrom(...OPEN, 'not_charged', 'released', 'outcome_unknown', 'unconfirmed'),
+      state: fc.constantFrom(
+        ...OPEN,
+        'not_charged',
+        'released',
+        'outcome_unknown',
+        'unconfirmed',
+        'captured',
+        'stranded',
+        'capture_failed',
+      ),
       record: fc.boolean(),
       stopped: fc.boolean(),
       captures: fc.constantFrom<Captures>(
@@ -686,6 +887,7 @@ describe.skipIf(!hasDatabase)('a guest’s phone while card payments are stopped
           mode: c.mode,
           state: c.state,
           reason: c.closedBill ? 'receipt_printed' : null,
+          ...(c.state === 'captured' ? { capturedMinor: 3000 } : {}),
           held: c.held,
           captures: c.captures,
           record: c.record,
@@ -698,11 +900,13 @@ describe.skipIf(!hasDatabase)('a guest’s phone while card payments are stopped
         const last = c.captures.at(-1)
         const unanswered = last === 'attempting' || last === 'unknown'
         const mayClaim = c.record && !unanswered && !closed
+        // No card form was shown yet, so there is no payment of theirs to check.
+        const noCardYet = (c.state === 'requested' || c.state === 'priced') && !unanswered
 
         // With the record written, nobody is left waiting.
         if (open && mayClaim) expect(kind).toBe('ended')
         // Stopped with no record, or asked for and unanswered: being checked.
-        if (open && c.stopped && !mayClaim) expect(kind).toBe('checking')
+        if (open && c.stopped && !mayClaim) expect(kind).toBe(noCardYet ? 'preparing' : 'checking')
         const text = paySaid(view)
         for (const locale of LOCALES) {
           const claims = SAYS_UNCHARGED.test(text[locale])
@@ -710,13 +914,20 @@ describe.skipIf(!hasDatabase)('a guest’s phone while card payments are stopped
             expect(mayClaim || c.state === 'not_charged' || c.state === 'released').toBe(true)
           }
           if (open && mayClaim) expect(claims).toBe(true)
-          if (open && c.stopped && !mayClaim) expect(text[locale]).toBe(CHECKED[locale])
+          if (open && c.stopped && !mayClaim && !noCardYet) {
+            expect(text[locale]).toBe(CHECKED[locale])
+          }
         }
       }),
       {
-        numRuns: 80,
+        numRuns: 120,
         examples: [
           example({}),
+          example({ record: false, state: 'requested' }),
+          example({ record: false, state: 'priced' }),
+          example({ state: 'captured' }),
+          example({ state: 'stranded' }),
+          example({ state: 'capture_failed' }),
           example({ record: false, state: 'held' }),
           example({ record: false, captures: ['attempting', 'unknown'] }),
           example({ record: false, state: 'closed' }),
@@ -725,4 +936,159 @@ describe.skipIf(!hasDatabase)('a guest’s phone while card payments are stopped
       },
     )
   }, 120_000)
+
+  // The same for a shared bill: every guest reads their own card, a phone with none the table's.
+  it('no phone at a shared bill is told anything untrue of a card', async () => {
+    const OPEN = [
+      'requested',
+      'priced',
+      'awaiting_guest',
+      'held',
+      'queued',
+      'isolated',
+      'entered',
+      'checked',
+      'closed',
+      'cancelling',
+    ] as const
+    const CARDS = [
+      'charged',
+      'refunded',
+      'partly_refunded',
+      'uncharged',
+      'unanswered',
+      'at_the_form',
+      'being_let_go',
+    ] as const
+    const arbitrary = fc.record({
+      state: fc.constantFrom(
+        ...OPEN,
+        'captured',
+        'released',
+        'unconfirmed',
+        'stranded',
+        'capture_failed',
+        'not_charged',
+        'outcome_unknown',
+      ),
+      record: fc.boolean(),
+      stopped: fc.boolean(),
+      closedBill: fc.boolean(),
+      /** Whether the phone that reads has a card of its own: the first of these. */
+      hasCard: fc.boolean(),
+      cards: fc.array(
+        fc.record({ is: fc.constantFrom(...CARDS), tipMinor: fc.constantFrom(0, 250) }),
+        { minLength: 1, maxLength: 3 },
+      ),
+    })
+    type Case = typeof arbitrary extends fc.Arbitrary<infer T> ? T : never
+    const example = (cards: Case['cards'], more: Partial<Case> = {}): [Case] => [
+      {
+        state: 'checked',
+        record: true,
+        stopped: true,
+        closedBill: false,
+        hasCard: true,
+        cards: [...cards, { is: 'uncharged', tipMinor: 0 }],
+        ...more,
+      },
+    ]
+    const seed = async (paymentId: string, { is, tipMinor }: Case['cards'][number]) => {
+      if (is === 'charged' || is === 'refunded' || is === 'partly_refunded') {
+        const made = await card(paymentId, 'captured', ['attempting', 'done'], { tipMinor })
+        if (is === 'refunded') {
+          await refundsRead(paymentId, made, [{ amountMinor: made.amountMinor }])
+        }
+        if (is === 'partly_refunded') await refundsRead(paymentId, made, [{ amountMinor: 500 }])
+        return made
+      }
+      if (is === 'unanswered') {
+        return card(paymentId, 'held', ['attempting', 'unknown'], { tipMinor })
+      }
+      const state = { uncharged: 'held', at_the_form: 'awaiting_guest', being_let_go: 'releasing' }
+      return card(paymentId, state[is], [], { tipMinor })
+    }
+    const amount = (minor: number): Said => ({
+      en_US: (minor / 100).toFixed(2),
+      bg_BG: (minor / 100).toFixed(2).replace('.', ','),
+    })
+
+    await fc.assert(
+      fc.asyncProperty(arbitrary, async (c) => {
+        const refund = c.cards.some((one) => one.is.endsWith('refunded'))
+        // A refund is recorded only of a payment that took something for its bill, as
+        // `payment.end_stopped` leaves a share with a charged card.
+        const taking = c.state === 'captured' || refund
+        const { id } = await pay({
+          state: c.state,
+          reason: c.closedBill ? 'receipt_printed' : null,
+          sharedMinor: 12_000,
+          record: c.record,
+          ...(taking ? { capturedMinor: 12_000 } : {}),
+        })
+        const made = []
+        for (const one of c.cards) made.push(await seed(id, one))
+        await payingStops(c.stopped)
+        const own = made[0]
+        const is = c.cards[0]?.is
+        if (own === undefined || is === undefined) throw new Error('no card')
+        const read = await share(own.handle)
+        const text = shareSaid(c.hasCard ? read : { ...read, mine: null })
+
+        const open = (OPEN as readonly string[]).includes(c.state)
+        const closed = c.closedBill || c.state === 'closed'
+        const recorded = c.record && !closed
+        const charged = ['charged', 'partly_refunded'].includes(is)
+        const taken = charged || is === 'refunded'
+        const anyTaken = c.cards.some((one) =>
+          ['charged', 'partly_refunded', 'refunded'].includes(one.is),
+        )
+        const anyUnanswered = c.cards.some((one) => one.is === 'unanswered')
+        const endedUncharged = ['not_charged', 'released', 'cancelling'].includes(c.state)
+        for (const locale of LOCALES) {
+          const said = text[locale]
+          if (SAYS_UNCHARGED.test(said)) {
+            if (c.hasCard) {
+              expect(taken || is === 'unanswered').toBe(false)
+              expect(recorded || endedUncharged).toBe(true)
+            } else {
+              expect((recorded && !anyTaken && !anyUnanswered) || endedUncharged).toBe(true)
+            }
+          }
+          if (SAYS_CHARGED.test(said)) {
+            expect(c.hasCard && charged && recorded).toBe(true)
+            expect(said).toContain(amount(own.amountMinor)[locale])
+          }
+          // Without the record, a payment that took something reads as it did before (#1290).
+          if (!open || !(recorded || (c.stopped && !taking))) continue
+          if (c.hasCard) {
+            if (charged && recorded) expect(said).toMatch(SAYS_CHARGED)
+            if (is === 'refunded') expect(said).toBe(VENUE_CHECKS[locale])
+            if (is === 'unanswered') expect(said).toBe(CHECKED[locale])
+            if (!taken && is !== 'unanswered') {
+              const pending = is === 'at_the_form' ? PAUSED : PAUSED_HELD
+              expect(said).toBe((recorded ? pending : CHECKED)[locale])
+            }
+          } else if (recorded) {
+            const table = anyTaken || anyUnanswered ? VENUE_CHECKS : PAUSED
+            expect(said).toBe(table[locale])
+          } else if (c.state !== 'requested' && c.state !== 'priced') {
+            expect(said).toBe(VENUE_CHECKS[locale])
+          }
+        }
+      }),
+      {
+        numRuns: 150,
+        examples: [
+          example([{ is: 'charged', tipMinor: 250 }]),
+          example([{ is: 'refunded', tipMinor: 250 }]),
+          example([{ is: 'refunded', tipMinor: 0 }], { hasCard: false }),
+          example([{ is: 'partly_refunded', tipMinor: 0 }]),
+          example([{ is: 'unanswered', tipMinor: 0 }]),
+          example([{ is: 'uncharged', tipMinor: 0 }], { hasCard: false }),
+          example([{ is: 'uncharged', tipMinor: 250 }], { state: 'priced', record: false }),
+        ],
+      },
+    )
+  }, 240_000)
 })

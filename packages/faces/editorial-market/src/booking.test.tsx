@@ -468,7 +468,10 @@ describe('a prepayment while card payments are stopped (#1290, D214 number 11)',
         'held',
         'Your card holds €50.00. Nothing has been taken yet. It can still be taken for this booking.',
       ],
-      ['checking', 'Your payment is being checked. Do not pay again. Ask the staff.'],
+      [
+        'checking',
+        'Your payment is being checked. Do not pay again. Call the club if you need to.',
+      ],
     ] as const) {
       const { container } = render(
         <EditorialMarketBooking
