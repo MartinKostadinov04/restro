@@ -315,6 +315,7 @@ export {
   inServiceHours,
   nextIdleCheckAt,
 } from './idle-check'
+export { languageTrace } from './language-trace'
 export {
   holdsLease,
   LEASE_SCOPES,

@@ -23,6 +23,7 @@ export function makeTestState(overrides: Partial<ComposerState> = {}): TestState
     selected: new Set(),
     narrowed: null,
     languages: ['en_US'],
+    shownLanguages: ['en_US'],
     canEdit: true,
     canMarkSoldOut: true,
     canCreateItem: true,

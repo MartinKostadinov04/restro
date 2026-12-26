@@ -1,7 +1,19 @@
 // A name in every language (#1366): what a save of the panel writes. Pure.
 import type { Locale, LocalizedText } from '@restro/core'
 
+import type { ComposerIssue } from './view-model'
+
 const textIn = (names: LocalizedText, locale: Locale) => names[locale]?.trim() ?? ''
+
+/** True for the reminder that an item or a section has no name in the main language (D218). */
+export const lacksMainName = (
+  issue: Pick<ComposerIssue, 'fieldKey' | 'locale'> & { readonly code: string },
+  main: Locale | undefined,
+): boolean =>
+  issue.code === 'V7' &&
+  main !== undefined &&
+  issue.locale === main &&
+  (issue.fieldKey === 'name' || issue.fieldKey === 'title')
 
 /** The languages in which `next` differs from our own stored names. */
 export function changedNames(before: LocalizedText, next: LocalizedText): Locale[] {

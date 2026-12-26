@@ -418,6 +418,28 @@ describe.skipIf(!hasDatabase)('barsy-full-pull', () => {
       expect(after).toHaveLength(before.length)
     })
 
+    it('a pull with a failed page decides nothing about the menu languages (D218); the next complete one does, once', async () => {
+      const settings = async () => {
+        const [row] = await world.query<{ settings: Record<string, unknown> }>(
+          'select settings from restro.venues where id = $1',
+          [world.venueId],
+        )
+        return row?.settings ?? {}
+      }
+      fake.articleFault = (offset, length) =>
+        length > 25 || offset === 25 ? 'server_error' : undefined
+      await pull()
+      expect((await lastPull()).counters.failed_pages).toBe(1)
+      expect(Object.keys(await settings()).filter((key) => key.includes('languages'))).toEqual([])
+
+      fake.articleFault = undefined
+      await pull()
+      const decided = (await settings()).menu_languages
+      expect(decided).toMatchObject({ from_till: expect.arrayContaining(['bg_BG']) })
+      await pull()
+      expect((await settings()).menu_languages).toEqual(decided)
+    })
+
     it('a failed combo fetch is a failed unit too: nothing is concluded', async () => {
       fake.articles.push({
         ...articleOf(11),

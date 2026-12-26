@@ -2,7 +2,8 @@
 // the bot's short answers to a press of Done. Plain text, no notes and no guest data: an alert's
 // details already hold none, and only the fields named here are ever read from them.
 //
-// The words follow the venue's default language: Bulgarian for `bg_BG`, English for any other.
+// The words follow the venue's home language (`homeLanguage`: the one it was created with, not its
+// menu's main one, D218): Bulgarian for `bg_BG`, English for any other.
 // Like the shell's `strings.ts`, the two tables live here, pure, with no next-intl. The Bulgarian
 // terms are the ones Martin approved for Tonight (docs/deliverables/2026-10-21-tonight-screen-1-plan.md
 // §9, §11: «изпратена поръчка», «гостуване», «чака вас», «отворена за телефони») and GLOSSARY.md;
@@ -25,9 +26,12 @@ import { type GroupReason, groupReasonOf } from './pause-group'
 /** The two pilot languages. */
 export type AlertLocale = 'bg' | 'en'
 
-/** The language a venue's alerts are worded in: Bulgarian for `bg_BG`, English for any other. */
-export function alertLocale(defaultLocale: string | null | undefined): AlertLocale {
-  return defaultLocale === 'bg_BG' ? 'bg' : 'en'
+/**
+ * The language a venue's alerts are worded in: Bulgarian for `bg_BG`, English for any other. Give
+ * it the venue's `homeLanguage`, never `default_locale`: that one is the menu's (D218).
+ */
+export function alertLocale(homeLanguage: string | null | undefined): AlertLocale {
+  return homeLanguage === 'bg_BG' ? 'bg' : 'en'
 }
 
 /** A message: a short title, and the details under it (possibly empty). */

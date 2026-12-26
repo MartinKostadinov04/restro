@@ -14,6 +14,7 @@ import { randomUUID } from 'node:crypto'
 
 import { DEFAULT_ORDERING_SETTINGS, newId } from '@restro/core'
 import {
+  changeVenueLanguages,
   createArea,
   createIntegration,
   createTable,
@@ -25,6 +26,7 @@ import { createPool, type DbPool } from '@restro/db'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import { deliverAlerts, doneByName } from '../src/alerts/deliver'
+import { sendNightReport } from '../src/alerts/night-report'
 import type { DeviceSubscription, PushOutcome, PushPayload, PushSender } from '../src/alerts/push'
 import type { MessageRef, TelegramClient } from '../src/alerts/telegram'
 import { handlePress } from '../src/alerts/telegram-poller'
@@ -1481,6 +1483,73 @@ describe.skipIf(!hasDatabase)('alerts reach people', () => {
         'Вече е готово.',
       ])
       expect(edits[0]?.text).toMatch(/\n\nГотово от Maria, \d\d:\d\d$/)
+    })
+  })
+
+  describe('for a venue made in Bulgarian whose menu now opens in English (#1373, D218)', () => {
+    beforeEach(async () => {
+      await setLocale('bg_BG')
+      await changeVenueLanguages(pool, tenantId, {
+        venueId,
+        change: { kind: 'main', language: 'en_US' },
+      })
+      expect(
+        await query('select default_locale from restro.venues where id = $1', [venueId]),
+      ).toEqual([{ default_locale: 'en_US' }])
+    })
+    // The other tests set the main language by hand: nothing of this one's may stay behind.
+    afterEach(() =>
+      query(
+        `update restro.venues set settings = settings - 'home_language' - 'menu_languages' where id = $1`,
+        [venueId],
+      ),
+    )
+
+    it('words an alert, its reminder and the bot’s answer in Bulgarian', async () => {
+      const id = await seedAlert('order_unconfirmed')
+      await pass()
+      expect(pushed[0]?.payload).toMatchObject({
+        title: 'Маса 7: изпратена поръчка без потвърждение',
+        body: '2 × Gin tonic, номер K7Q. Проверете сметката в POS системата.',
+      })
+      expect(sent[0]?.doneLabel).toBe('Готово')
+      expect(sent.map((m) => m.text.split('\n')[0])).toEqual([
+        'Маса 7: изпратена поръчка без потвърждение',
+        'Club Nova: Маса 7: изпратена поръчка без потвърждение',
+      ])
+      pushed.length = 0
+      offsetMs = 11 * 60_000
+      await pass()
+      expect(pushed[0]?.payload.title).toBe('Напомняне: Маса 7: изпратена поръчка без потвърждение')
+      await handlePress(
+        { pool, telegram, log: quiet, now },
+        {
+          callbackId: `cb-${randomUUID()}`,
+          userId: '555',
+          chatId: VENUE_CHAT,
+          messageId: 100,
+          text: 'Маса 7: изпратена поръчка без потвърждение',
+          data: id,
+        },
+      )
+      expect(answers).toEqual(['Готово.'])
+    })
+
+    it('words the end-of-night message in Bulgarian', async () => {
+      const day = { tenantId, venueId, serviceDate: '2026-10-26' }
+      await query(
+        `insert into restro.service_days (tenant_id, venue_id, service_date, source, actor, job_id)
+         values ($1, $2, $3, 'restro', 'system', 'test-seed')`,
+        [tenantId, venueId, day.serviceDate],
+      )
+      expect(await sendNightReport({ pool, telegram, log: quiet }, day)).toBe(true)
+      expect(sent.map((m) => m.text)).toEqual([
+        [
+          'Club Nova · вечерта на 26 октомври',
+          'Поръчки: 0 (добавени 0, неизпратени 0, непотвърдени 0)',
+          'Няма нищо за оправяне.',
+        ].join('\n'),
+      ])
     })
   })
 

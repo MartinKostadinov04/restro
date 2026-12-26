@@ -50,7 +50,7 @@ export type TagWriteError =
   | 'unknown_tag'
   /** The name has no text in the venue's default language. */
   | 'default_language_missing'
-  /** The name has text in a language the venue has not enabled. */
+  /** The name has text in a language that is not on the venue's list. */
   | 'language_not_enabled'
 
 /** What a tag writer answers. */
@@ -147,9 +147,10 @@ async function inVenue(
         venueRefusalText(venueId, locked.refused),
       )
     }
-    // The venue's menu languages, from the one source every workflow uses (D77).
+    // Every language on the venue's list, from the one source every workflow uses (D77, D218): a
+    // translation is written before guests see the language.
     const languages = venueLanguages(locked.venue)
-    return run(tx, { defaultLocale: languages.main, enabledLocales: languages.all })
+    return run(tx, { defaultLocale: languages.main, enabledLocales: languages.listed })
   })
 }
 
@@ -262,7 +263,10 @@ export interface UpdateTagInput {
   readonly color?: unknown
 }
 
-/** Renames and/or recolours a tag (archived ones too). Saying what it already is changes nothing. */
+/**
+ * Renames and/or recolours a tag (archived ones too). Saying what it already is changes nothing.
+ * A name in a language taken off the venue's list stays, for when it is listed again (D218).
+ */
 export async function updateTag(
   pool: DbPool,
   tenantId: string,
@@ -288,7 +292,11 @@ export async function updateTag(
           checked.reason,
         )
       }
-      label = checked.label
+      const stored = Object.entries(row.label as LocalizedText)
+      const unlisted = stored.filter(
+        ([locale]) => !languages.enabledLocales.includes(locale as Locale),
+      )
+      label = { ...Object.fromEntries(unlisted), ...checked.label }
     }
     const nextColor: TagColor | undefined = color?.success ? color.data : undefined
     const labelChanged = label !== undefined && canonicalJson(label) !== canonicalJson(row.label)

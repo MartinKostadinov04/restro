@@ -31,12 +31,12 @@ export function isKind(view: ComposerView, itemId: NodeId, kind: FinishKind): bo
 export function finishKinds(
   view: ComposerView,
   ids: readonly NodeId[],
-  otherLocales: readonly Locale[],
+  shownLocales: readonly Locale[],
 ): { kind: FinishKind; ids: NodeId[] }[] {
   const kinds: FinishKind[] = [
     'changed',
     'allergens',
-    ...otherLocales.map((locale): FinishKind => `translation:${locale}`),
+    ...shownLocales.map((locale): FinishKind => `translation:${locale}`),
     'ownname',
   ]
   return kinds

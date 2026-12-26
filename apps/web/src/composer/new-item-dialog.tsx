@@ -1,8 +1,8 @@
 'use client'
 
 // "New item": an item made by hand (CF-01, D64), for a venue with no till or for one thing the
-// till does not know. It needs a name in the venue's main language (check V3); the other enabled
-// languages and the price are optional. The dialog sends the price as the text the person typed
+// till does not know. It needs a name in the venue's main language; the other listed languages
+// and the price are optional. The dialog sends the price as the text the person typed
 // (`4.50` or `4,50`): the server converts it with core's money module (rule 8). Allergens, the
 // description and the photo are filled in next, in the item sheet that opens after creating.
 // Modelled on ./new-section-dialog.tsx.

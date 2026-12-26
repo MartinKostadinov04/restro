@@ -18,7 +18,7 @@ export interface ResolveContext {
    * applying all of them is the cautious reading); `[]` = none.
    */
   readonly edition?: readonly string[]
-  /** The menu's enabled languages; the first is the default language (V3). */
+  /** The languages guests see (`venueLanguages`), the main one first; a missing text in one is V7. */
   readonly locales: readonly Locale[]
   /**
    * The resolution time (ISO 8601 with offset). It is checked for validity, but no rule reads

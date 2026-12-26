@@ -140,7 +140,10 @@ interface ComposerProps {
   readonly menuId: NodeId
   readonly view: ComposerView
   readonly defaultLocale: Locale
+  /** Every listed language, the main one first; guests may see fewer (D218). */
   readonly enabledLocales: readonly Locale[]
+  /** The languages guests see, the main one first: the reminders ask for these. */
+  readonly shownLocales: readonly Locale[]
   /** The venue's currency: the price of a new item is in it. */
   readonly currency: Currency
   /** The person may change the menu (owner or admin, RR-70); without it Studio is read-only. */
@@ -173,6 +176,7 @@ export function Composer({
   view: serverView,
   defaultLocale,
   enabledLocales,
+  shownLocales,
   currency,
   canEdit,
   canMarkSoldOut,
@@ -324,10 +328,9 @@ export function Composer({
     })
     const { op, write } = change(own)
     const id = `names:${sectionId}`
-    // A first main name has no Undo: the state before it is one the server refuses (V3).
-    const firstMain =
-      changed.includes(defaultLocale) && !names.own[defaultLocale] && !names.pos[defaultLocale]
-    if (firstMain) {
+    // A section's first name has no Undo: the server refuses a rename that leaves it with none.
+    const unnamed = [names.own, names.pos].every((texts) => Object.values(texts).every((v) => !v))
+    if (unnamed) {
       return mutate(op, write).then((saved) => {
         if (saved) toast.success(owner('st_saved'), { id })
         return saved
@@ -546,10 +549,10 @@ export function Composer({
     const sortKey = keyAtEnd(others)
     const money = parseMoneyInput(price, currency)
     // What the resolver will say about a new item: no allergens yet (V4), and a missing name in
-    // each enabled language that has none (V7). Shown at once so the badge does not flash in.
+    // each language guests see that has none (V7). Shown at once so the badge does not flash in.
     const issues: ComposerIssue[] = [
       { code: 'V4', severity: 'warning', fieldKey: 'allergens' },
-      ...enabledLocales
+      ...shownLocales
         .filter((language) => !name[language])
         .map(
           (language): ComposerIssue => ({
@@ -1026,6 +1029,7 @@ export function Composer({
           selected,
           narrowed: narrow !== null && narrow.at === selection ? narrow.kind : null,
           languages,
+          shownLanguages: shownLocales,
           canEdit,
           canMarkSoldOut,
           canCreateItem: mayCreateItem,

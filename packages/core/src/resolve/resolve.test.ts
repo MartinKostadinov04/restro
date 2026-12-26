@@ -493,10 +493,9 @@ describe('computed badges', () => {
 })
 
 describe('checks', () => {
-  it('V3: an item without a name in the default language is left out', () => {
+  it('V3: an item with no name in any language is left out', () => {
     const builder = oneItemMenu()
     builder.unset(ITEM, 'name')
-    builder.set(ITEM, 'name', 'till', { en_US: 'Negroni' })
     const menu = run(builder)
     expect(item(menu).issues).toContainEqual({
       code: 'V3',
@@ -507,6 +506,52 @@ describe('checks', () => {
     expect(item(menu).visible).toBe(false)
     expect(menu.sections[0]?.visible).toBe(false)
     expect(codes(menu.issues)).toEqual(expect.arrayContaining(['V9', 'V10']))
+  })
+
+  it('an item without a name in the main language is shown, with a reminder (D218)', () => {
+    const builder = oneItemMenu()
+    builder.unset(ITEM, 'name')
+    builder.set(ITEM, 'name', 'till', { en_US: 'Negroni' })
+    const menu = run(builder)
+    expect(item(menu).issues).toEqual([
+      { code: 'V7', severity: 'warning', nodeId: ITEM, fieldKey: 'name', locale: 'bg_BG' },
+    ])
+    expect(item(menu).visible).toBe(true)
+    expect(menu.sections[0]?.visible).toBe(true)
+  })
+
+  it('an item and a section named only in a language guests do not see are shown (D218)', () => {
+    const builder = oneItemMenu()
+    builder.unset(ITEM, 'name')
+    builder.set(ITEM, 'name', 'till', { de_DE: 'Negroni' })
+    builder.unset(SECTION, 'title')
+    builder.set(SECTION, 'title', 'till', { de_DE: 'Getränke' })
+    const menu = run(builder, { locales: ['bg_BG', 'en_US'] })
+    expect(item(menu).visible).toBe(true)
+    expect(menu.sections[0]?.visible).toBe(true)
+    expect(menu.issues.map(({ code, nodeId, locale }) => [code, nodeId, locale])).toEqual(
+      expect.arrayContaining([
+        ['V7', ITEM, 'bg_BG'],
+        ['V7', ITEM, 'en_US'],
+        ['V7', SECTION, 'bg_BG'],
+        ['V7', SECTION, 'en_US'],
+      ]),
+    )
+    expect(codes(menu.issues)).not.toContain('V3')
+  })
+
+  it('a name in another language puts nothing back that the POS or a person took off (rule 5)', () => {
+    const nameOnlyIn = (builder: DocBuilder) => {
+      builder.unset(ITEM, 'name')
+      return builder.set(ITEM, 'name', 'till', { en_US: 'Negroni' })
+    }
+    const hidden = nameOnlyIn(oneItemMenu()).status(ITEM, 'hidden')
+    expect(item(run(hidden)).visible).toBe(false)
+    const soldOut = nameOnlyIn(oneItemMenu()).set(ITEM, 'for_sale', 'till', false, { scope: VENUE })
+    expect(item(run(soldOut)).computed.orderable).toBe(false)
+    const unpriced = nameOnlyIn(oneItemMenu())
+    unpriced.unset(ITEM, 'price')
+    expect(item(run(unpriced)).visible).toBe(false)
   })
 
   it('V4: missing allergens are a warning only (D42)', () => {

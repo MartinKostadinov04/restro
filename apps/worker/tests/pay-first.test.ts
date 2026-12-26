@@ -26,6 +26,7 @@ import {
   type VenueId,
 } from '@restro/core'
 import {
+  changeVenueLanguages,
   createIntegration,
   mapBarsyVenue,
   provisionTenant,
@@ -619,6 +620,27 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
     expect(holdOf(id)).toEqual([
       expect.objectContaining({ status: 'captured', capturedMinor: 2_200 }),
     ])
+  })
+
+  it('names the table in the venue’s own language once its menu opens in another (#1373, D218)', async () => {
+    const main = () =>
+      query('select default_locale from restro.venues where id = $1', [demo.venueId])
+    expect(await main()).toEqual([{ default_locale: 'bg_BG' }])
+    const change = (kind: 'add' | 'main' | 'remove', language: 'bg_BG' | 'en_US') =>
+      changeVenueLanguages(pool, tenantId, {
+        venueId: demo.venueId,
+        change: { kind, language },
+      })
+    await change('add', 'en_US')
+    await change('main', 'en_US')
+    expect(await main()).toEqual([{ default_locale: 'en_US' }])
+    try {
+      await drive(await held())
+      expect(paymentBills()[0]?.rows).toEqual([[ARTICLE, expect.anything(), 'за Маса 1']])
+    } finally {
+      await change('main', 'bg_BG')
+      await change('remove', 'en_US')
+    }
   })
 
   it.each([

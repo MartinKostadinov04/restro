@@ -12,12 +12,12 @@
 // and the filter switch's own.
 import {
   CurrencySchema,
-  type Locale,
   liveEditions,
   type NodeId,
   resolve,
   serviceDate,
   VENUE_MENU_TEMPLATE,
+  venueLanguages,
 } from '@restro/core'
 import { listTags, loadHeldNewItemIds } from '@restro/core/apply'
 import { type Venue, withTenant } from '@restro/db'
@@ -97,18 +97,17 @@ async function StructureSubtab({ tenantId, role, venue, menu: requested }: Compo
       readItemPayFirstDefault(pool, tenantId, venue),
     ])
 
-  const defaultLocale = venue.defaultLocale as Locale
+  const languages = venueLanguages(venue)
   // Euro is the only currency there is (D10); a venue row with another one is not shown a wrong label.
   const parsedCurrency = CurrencySchema.safeParse(venue.currency)
   const currency = parsedCurrency.success ? parsedCurrency.data : 'EUR'
-  const enabledLocales = venue.enabledLocales as Locale[]
   const now = new Date()
   const resolved = resolve(VENUE_MENU_TEMPLATE, merged, {
     venueScope: `venue:${venue.id}`,
     // Tonight's sold-out marks count, and no earlier evening's (D46): the editions of the live menu.
     edition: liveEditions(venue.id, serviceDate(now, venue.timezone, venue.serviceDayEndsAt)),
-    // The first language is the default one (check V3).
-    locales: [defaultLocale, ...enabledLocales.filter((locale) => locale !== defaultLocale)],
+    // A missing text is a reminder in the languages guests see (D218).
+    locales: languages.shown,
     now: now.toISOString(),
   })
 
@@ -132,8 +131,9 @@ async function StructureSubtab({ tenantId, role, venue, menu: requested }: Compo
       venueId={venue.id}
       menuId={menuId}
       view={view}
-      defaultLocale={defaultLocale}
-      enabledLocales={enabledLocales}
+      defaultLocale={languages.main}
+      enabledLocales={languages.listed}
+      shownLocales={languages.shown}
       currency={currency}
       // A plain member reads the menu and changes nothing (RR-70): Studio draws no edit control.
       canEdit={canEditMenu(role)}

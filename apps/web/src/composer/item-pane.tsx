@@ -70,8 +70,16 @@ function NewItemButton({
 
 function ItemList({ sectionId, ids }: { sectionId: NodeId | null; ids: readonly NodeId[] }) {
   const t = useTranslations('composer')
-  const { view, narrowed, setNarrowed, languages, openNames, canEdit, canCreateItem, hasTill } =
-    useComposer()
+  const {
+    view,
+    narrowed,
+    setNarrowed,
+    shownLanguages,
+    openNames,
+    canEdit,
+    canCreateItem,
+    hasTill,
+  } = useComposer()
   const line = useRef<HTMLElement>(null)
   const empty = sectionId === null ? 'noUnsorted' : 'noItems'
   // What an empty section says depends on where its items come from: the POS, or this screen. A
@@ -89,12 +97,12 @@ function ItemList({ sectionId, ids }: { sectionId: NodeId | null; ids: readonly 
   const folded = sectionId !== null && foldedIds(view).has(sectionId)
   // A section the POS dropped has no such line, so nothing narrows it.
   const kind = folded ? null : narrowed
-  const kinds = folded ? [] : finishKinds(view, ids, languages.slice(1))
+  const kinds = folded ? [] : finishKinds(view, ids, shownLanguages)
   // The narrowed list keeps the stored order.
   const visible = kind === null ? ids : ids.filter((id) => isKind(view, id, kind))
   const names = sectionId === null || folded ? undefined : view.sections[sectionId]?.names
   const untitled = names
-    ? languages.filter((locale) => !names.own[locale] && !names.pos[locale])
+    ? shownLanguages.filter((locale) => !names.own[locale] && !names.pos[locale])
     : []
   const lacking =
     canEdit && sectionId !== null && ids.length > 0 && untitled.length > 0
@@ -218,6 +226,7 @@ function SectionHeader({ sectionId }: { sectionId: NodeId }) {
     renaming,
     startRename,
     renameSection,
+    languages,
   } = useComposer()
   const editing = canEdit && renaming?.kind === 'section' && renaming.id === sectionId
   const pencil = useFocusAfterRename(editing)
@@ -264,7 +273,7 @@ function SectionHeader({ sectionId }: { sectionId: NodeId }) {
           <OriginBadge origin={section.origin} />
           {section.nameFromTill ? <NameFromTillBadge target="section" readOnly={!canEdit} /> : null}
           {section.hidden ? <HiddenBadge hiddenBy="status" /> : null}
-          <IssuesBadge issues={section.issues} />
+          <IssuesBadge issues={section.issues} mainLocale={languages[0]} />
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-2">

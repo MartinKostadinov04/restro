@@ -1,7 +1,7 @@
 // Settings › General of a venue (D97), a server component composing what exists: the venue's
-// settings (name, address, languages), its menus with their bin (D88, D91), the Menu source card
-// (S1), the venue's Modules (D155, #461) and, for an owner, the danger zone at the end. Nothing here
-// writes; the cards' actions do.
+// settings (name, address), the languages of its menus (D218), its menus with their bin (D88, D91),
+// the Menu source card (S1), the venue's Modules (D155, #461) and, for an owner, the danger zone at
+// the end. Nothing here writes; the cards' actions do.
 import { MENU_BIN_DAYS } from '@restro/core'
 import { listMenus, readModulesView } from '@restro/core/apply'
 import type { Venue } from '@restro/db'
@@ -10,9 +10,11 @@ import { Suspense } from 'react'
 import { MenuSourceSkeleton } from '@/integration/menu-source-skeleton'
 import { MenuSourceTab } from '@/integration/menu-source-tab'
 import { getPool } from '@/server/db'
+import { readLanguagesCard } from '@/server/languages'
 import { canDeleteVenue, canManageIntegration, canSwitchModules } from '@/server/roles'
 import { tillLabelOfVenue } from '@/server/tables/service'
 
+import { LanguagesCard } from './languages-card'
 import { type MenuRow, MenusCard } from './menus-card'
 import { ModulesCard } from './modules-card'
 import { VenueDangerZone } from './venue-danger-zone'
@@ -35,10 +37,11 @@ export async function VenueSettingsGeneral({
   /** A sign-in of Restro's team, which gives a venue access to a module (D210). */
   restroTeam: boolean
 }) {
-  const [all, source, modules] = await Promise.all([
+  const [all, source, modules, languages] = await Promise.all([
     listMenus(getPool(), tenantId, venue.id, { includeDeleted: true }),
     hasTill ? tillLabelOfVenue(getPool(), tenantId, venue.id) : null,
     readModulesView(getPool(), tenantId, venue.id),
+    readLanguagesCard(venue),
   ])
   const row = (menu: (typeof all)[number]): MenuRow => ({
     id: menu.id,
@@ -55,6 +58,12 @@ export async function VenueSettingsGeneral({
   return (
     <div className="grid grid-cols-1 gap-8" data-testid="settings-general">
       <VenueSettings venue={venue} role={role} />
+      <LanguagesCard
+        venueId={venue.id}
+        rows={languages.rows}
+        till={source ?? ''}
+        canChange={languages.canChange}
+      />
       <MenusCard
         venueId={venue.id}
         venueName={venue.name}

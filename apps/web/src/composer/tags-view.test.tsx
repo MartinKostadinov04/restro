@@ -84,6 +84,19 @@ function undo() {
 }
 
 describe('the list of tags', () => {
+  it('names a tag that has no name in the main language, never an empty line (D218)', () => {
+    const made = makeTagsData()
+    const [first] = made.data.tags
+    if (!first) throw new Error('no tag')
+    const data = {
+      ...made.data,
+      tags: [{ ...first, label: { en_US: 'Only English' } }, ...made.data.tags.slice(1)],
+    }
+    setup({ made: { ...made, data }, locale: 'bg' })
+    expect(screen.getAllByTestId('tag-row')[0]?.textContent).toContain('Only English')
+    expect(within(detail()).getByRole('heading', { level: 2 }).textContent).toBe('Only English')
+  })
+
   it('lists the tags in order with how many items hold each, the archived ones in a closed fold', async () => {
     const { user } = setup()
     const rows = screen.getAllByTestId('tag-row')

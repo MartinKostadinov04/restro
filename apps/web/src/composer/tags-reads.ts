@@ -34,8 +34,8 @@ export async function loadTagsData(
     getLocale(),
     getTranslations('composer'),
   ])
-  // The venue's menu languages, the main one first (D77).
-  const locales = [...venueLanguages(venue).all]
+  // Every listed language, also one guests do not see yet (D218 point 8); the main one first.
+  const locales = venueLanguages(venue).listed
   const now = new Date()
   const displayLocale = toDataLocale(isAdminLocale(uiLocale) ? uiLocale : 'bg')
   const views = await Promise.all(

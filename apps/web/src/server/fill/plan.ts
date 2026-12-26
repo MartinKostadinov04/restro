@@ -47,7 +47,7 @@ export interface FillItem {
 export type FillAsset = AssetId | 'pending' | null
 
 export interface FillOptions {
-  /** The languages the venue has switched on. */
+  /** The venue's languages, every one on its list (D218). */
   readonly languages: readonly Locale[]
   /** "Also replace what is already there" is ticked. */
   readonly replace: boolean

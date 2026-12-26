@@ -20,6 +20,7 @@ import * as design from '@/server/design/actions'
 import * as fill from '@/server/fill/actions'
 import * as integration from '@/server/integration/actions'
 import * as sheet from '@/server/item-sheet/actions'
+import * as languages from '@/server/languages-actions'
 import * as menus from '@/server/menus-actions'
 import * as organization from '@/server/organization-actions'
 import * as publish from '@/server/publish/actions'
@@ -350,6 +351,14 @@ export const ATTACKS: readonly Attack[] = [
           ordering: false,
           pay: false,
         },
+      }),
+  },
+  {
+    action: 'changeLanguagesAction',
+    call: (v) =>
+      languages.changeLanguagesAction({
+        venueId: v.venues[0].id,
+        change: { kind: 'add', language: 'de_DE' },
       }),
   },
   {
