@@ -37,7 +37,7 @@ const LINK_KEY = randomBytes(32).toString('base64url')
 /** How a page of this release names itself; one loaded before it sends nothing. */
 const NEW_PAGE = { 'X-Restro-Stops': '1' }
 
-const EN = bookingStringsFor('en_GB')
+const EN = bookingStringsFor('en_US')
 const BG = bookingStringsFor('bg_BG')
 
 describe.skipIf(!hasDatabase)('songs and bookings while card payments are stopped (#1290)', () => {

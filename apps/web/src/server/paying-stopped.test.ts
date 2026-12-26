@@ -36,23 +36,23 @@ import { appDatabaseUrl, hasDatabase, openOwnerPool, testSlug } from './test-dat
 const SEED = ['restro', 'system', 'test-seed'] as const
 const ACCOUNT = `simacct_${randomUUID().replaceAll('-', '')}`
 
-const LOCALES = ['en_GB', 'bg_BG'] as const
+const LOCALES = ['en_US', 'bg_BG'] as const
 type Said = Record<(typeof LOCALES)[number], string>
 
 const PAUSED: Said = {
-  en_GB: 'Card payments are paused right now. Nothing was charged. Ask your waiter.',
+  en_US: 'Card payments are paused right now. Nothing was charged. Ask your waiter.',
   bg_BG: 'Плащането с карта е спряно в момента. Картата ви не е таксувана. Попитайте сервитьора.',
 }
 const PENDING: Said = {
-  en_GB: 'If your bank shows the amount as pending, it drops off within a few days.',
+  en_US: 'If your bank shows the amount as pending, it drops off within a few days.',
   bg_BG: 'Ако банката ви показва сумата като чакаща, тя ще изчезне до няколко дни.',
 }
 const PAUSED_HELD: Said = {
-  en_GB: `${PAUSED.en_GB} ${PENDING.en_GB}`,
+  en_US: `${PAUSED.en_US} ${PENDING.en_US}`,
   bg_BG: `${PAUSED.bg_BG} ${PENDING.bg_BG}`,
 }
 const CHECKED: Said = {
-  en_GB: 'Your payment is being checked Do not pay again. Ask your waiter.',
+  en_US: 'Your payment is being checked Do not pay again. Ask your waiter.',
   bg_BG: 'Плащането ви се проверява Не плащайте отново. Попитайте сервитьора.',
 }
 
@@ -66,13 +66,13 @@ function said(
   of: (locale: (typeof LOCALES)[number]) => readonly (string | null)[] | null,
   kind: string,
 ): Said {
-  const [en_GB, bg_BG] = LOCALES.map(
+  const [en_US, bg_BG] = LOCALES.map(
     (locale) =>
       of(locale)
         ?.filter((line) => line !== null)
         .join(' ') ?? kind,
   )
-  return { en_GB: en_GB ?? kind, bg_BG: bg_BG ?? kind }
+  return { en_US: en_US ?? kind, bg_BG: bg_BG ?? kind }
 }
 
 function paySaid(payment: PaymentView): Said {
@@ -533,7 +533,7 @@ describe.skipIf(!hasDatabase)('a guest’s phone while card payments are stopped
       const second = await share(charged.handle)
       expect(shareScreen(second)).toMatchObject({ kind: 'charged' })
       expect(shareSaid(second)).toEqual({
-        en_GB: expect.stringMatching(
+        en_US: expect.stringMatching(
           /^Your card was charged .*30\.00.*\. Show this to your waiter\. Do not pay this part again\.$/,
         ),
         bg_BG: expect.stringMatching(
