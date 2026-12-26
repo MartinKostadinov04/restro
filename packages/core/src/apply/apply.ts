@@ -1469,9 +1469,9 @@ class Run {
    * scope holds something else now (a sync moved it), compared by the field type's hash; a
    * missing or invalid till row counts as none. Checked under the document lock and before
    * `basisLocales` is applied: it compares the till's whole value the person saw, whichever
-   * languages of it are then stored (#1378). An op without `expected` is not checked, nor one
-   * that names no language at all: it says nothing about the till and leaves the reference as it
-   * is (#1381: one language given up after the till lost the whole text).
+   * languages of it are then stored (#1378). An op without `expected` is not checked. Where the
+   * till holds nothing, an op that names no language passes: it leaves the stored reference as it
+   * is, and one language of ours can still be given up after the till lost its text (#1381).
    */
   private staleBasis(
     node: NodeState,
@@ -1479,11 +1479,11 @@ class Run {
     current: ValueRow | undefined,
   ): Outcome | null {
     if (write.layer !== 'override' || write.expected === undefined) return null
-    if (write.basisLocales?.length === 0) return null
     const definition = findField(this.template, node.type, write.fieldKey)
     if (!definition) return null
     const row = this.state.values.get(slotKey(node.id, write.fieldKey, 'till', write.scope))
     const till = row?.valid ? row : undefined
+    if (till === undefined && write.basisLocales?.length === 0) return null
     const spec = FIELD_TYPES[definition.type] as FieldTypeSpec
     const same =
       till !== undefined &&
