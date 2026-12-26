@@ -105,6 +105,8 @@ test('the Tags view creates a tag, names it in the other language and recolours 
   // Back goes to the view before.
   await openStructure()
   await page.goBack()
+  // One, not two: while the page is swapped in, a hidden copy of the view can stand beside it.
+  await expect(page.getByTestId('tags-view')).toHaveCount(1)
   await expect(page.getByTestId('tags-view')).toBeVisible()
   await openStructure()
 })
@@ -244,6 +246,27 @@ test('an archived tag keeps its items; restoring brings it back', async () => {
   await page.getByTestId('tag-restore').click()
   await settle()
   await expect(tagRow(SECOND_BG)).toContainText('1 артикул')
+})
+
+test('on a touch tablet the drag handle covers none of a tag’s own button', async ({ browser }) => {
+  const context = await browser.newContext({
+    storageState: await page.context().storageState(),
+    viewport: { width: 820, height: 1180 },
+    hasTouch: true,
+  })
+  try {
+    const tablet = await context.newPage()
+    await tablet.goto(page.url())
+    const pick = tablet.getByTestId('tag-row').first().getByTestId('tag-pick')
+    await expect(pick).toBeVisible()
+    const atLeftEdge = await pick.evaluate((element) => {
+      const box = element.getBoundingClientRect()
+      return element.contains(document.elementFromPoint(box.left + 1, box.top + box.height / 2))
+    })
+    expect(atLeftEdge).toBe(true)
+  } finally {
+    await context.close()
+  }
 })
 
 test('at 320 px a long tag name is cut in the picker and the page has no sideways scroll', async () => {

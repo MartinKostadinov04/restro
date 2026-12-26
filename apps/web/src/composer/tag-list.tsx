@@ -90,7 +90,8 @@ export function TagList({
     </Button>
   )
 
-  const row = 'flex min-w-0 items-center gap-1 rounded-lg border bg-card p-1'
+  // 8 px apart: on a touch screen the drag handle's hit area reaches 6 px past what is drawn.
+  const row = 'flex min-w-0 items-center gap-2 rounded-lg border bg-card p-1'
 
   return (
     <div className="grid min-w-0 content-start gap-3" data-testid="tags-list-column">
