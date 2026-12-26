@@ -67,7 +67,7 @@ function LocaleProvenance({ field }: { field: SheetField }) {
   )
 }
 
-interface TillChoiceProps {
+interface KeepOrTakeProps {
   /** What the choice is about, as the buttons name it: the field, with its language for a text. */
   label: string
   /** The language of a text: its name, above the hint. */
@@ -85,7 +85,7 @@ interface TillChoiceProps {
 }
 
 /** The till's value under ours, and the choice between the two. */
-function TillChoice({
+function KeepOrTake({
   label,
   heading,
   definition,
@@ -96,7 +96,7 @@ function TillChoice({
   readOnly,
   onRevert,
   onKeep,
-}: TillChoiceProps) {
+}: KeepOrTakeProps) {
   const t = useTranslations('itemSheet.details')
   const source = useTillLabel()
   return (
@@ -195,7 +195,7 @@ function RowExtras({ field, busy, readOnly, markable, onRevert, onKeep }: RowExt
               data-locale={locale}
               data-stale={stale}
             >
-              <TillChoice
+              <KeepOrTake
                 label={`${label} (${language})`}
                 heading={language}
                 definition={field.definition}
@@ -211,7 +211,7 @@ function RowExtras({ field, busy, readOnly, markable, onRevert, onKeep }: RowExt
           )
         })
       ) : field.canRevert ? (
-        <TillChoice
+        <KeepOrTake
           label={label}
           definition={field.definition}
           tillValue={field.tillValue}

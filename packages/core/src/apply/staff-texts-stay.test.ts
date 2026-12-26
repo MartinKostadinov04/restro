@@ -81,8 +81,7 @@ describe.skipIf(!hasDatabase)('a text typed by staff stays (as the restro_app ro
   const type = (kind: Kind, fieldKey: string, value: LocalizedText) =>
     run('manual', [ours(kind, fieldKey, 'manual', value)])
 
-  /** What guests read of a field, and whether the field is marked. */
-  async function shown(kind: Kind, fieldKey: string) {
+  async function resolvedNode(kind: Kind) {
     const resolved = resolve(VENUE_MENU_TEMPLATE, await loadMenuDocument(app, tenant, menu.id), {
       venueScope: `venue:${venueId}`,
       locales: ['bg_BG', 'en_US', 'de_DE'],
@@ -96,6 +95,11 @@ describe.skipIf(!hasDatabase)('a text typed by staff stays (as the restro_app ro
       option: resolved.options[id],
     }[kind]
     if (!node) throw new Error(`${kind} is not in the resolved menu`)
+    return node
+  }
+  /** What guests read of a field, and whether the field is marked. */
+  async function shown(kind: Kind, fieldKey: string) {
+    const node = await resolvedNode(kind)
     return {
       text: node.fields[fieldKey]?.value as LocalizedText | null,
       marked: node.issues.some(
@@ -103,6 +107,11 @@ describe.skipIf(!hasDatabase)('a text typed by staff stays (as the restro_app ro
       ),
     }
   }
+  /** The languages of ours whose original changed since they were written (D24). */
+  const toReview = async (kind: Kind, fieldKey: string) =>
+    (await resolvedNode(kind)).issues.flatMap((issue) =>
+      issue.code === 'translation_review' && issue.fieldKey === fieldKey ? [issue.locale] : [],
+    )
   const rowsOf = (kind: Kind, fieldKey: string) =>
     withTenant(app, tenant, (tx) =>
       tx
@@ -261,6 +270,30 @@ describe.skipIf(!hasDatabase)('a text typed by staff stays (as the restro_app ro
       text: { ...kept, bg_BG: 'Супа на деня' },
       marked: true,
     })
+  })
+
+  it('taking the POS’s text in one language leaves the review flag of another (D24)', async () => {
+    await type('item', 'name', { de_DE: 'Tagessuppe', en_US: 'Our soup' })
+    await read('item', 'name', { bg_BG: 'Супа на деня', de_DE: 'Suppe' })
+    expect((await shown('item', 'name')).marked).toBe(true)
+    expect(await toReview('item', 'name')).toEqual(['en_US'])
+
+    // German is the POS's again; nobody has looked at the English text.
+    await type('item', 'name', { en_US: 'Our soup' })
+    expect(await shown('item', 'name')).toEqual({
+      text: { bg_BG: 'Супа на деня', de_DE: 'Suppe', en_US: 'Our soup' },
+      marked: false,
+    })
+    expect(await toReview('item', 'name')).toEqual(['en_US'])
+    expect((await eventsOf('item', 'name')).at(-1)).toMatchObject({
+      layer: 'manual',
+      actor: staff,
+      oldValue: { de_DE: 'Tagessuppe', en_US: 'Our soup' },
+      newValue: { en_US: 'Our soup' },
+    })
+    // Typing the English text is looking at it.
+    await type('item', 'name', { en_US: 'Our soup of the day' })
+    expect(await toReview('item', 'name')).toEqual([])
   })
 
   it('a read that did not bring the text neither raises nor clears a mark (rule 6)', async () => {

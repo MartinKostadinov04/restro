@@ -532,6 +532,31 @@ describe('revert and keep, one language of a text (#1381)', () => {
     ])
   })
 
+  it('never brings an older translation of ours back where till dropped the language', () => {
+    // Typed before till had German, typed again over its text, and till has none now.
+    const layers: LayerView = {
+      till: entry({ bg_BG: 'Негрони' }),
+      override: entry({ de_DE: 'Unser, neu' }, { bg_BG: 'Негрони', de_DE: 'Negroni' }),
+      manual: entry({ de_DE: 'Unser, alt', fr_FR: 'Le nôtre' }),
+    }
+    const taken = [
+      { kind: 'clear', layer: 'override' },
+      { kind: 'set', layer: 'manual', value: { fr_FR: 'Le nôtre' } },
+    ]
+    expect(writesOf(planRevert(name(layers), 'de_DE'))).toEqual(taken)
+    expect(writesOf(planRevert(name(layers)))).toEqual(taken)
+  })
+
+  it('shows the copy of the text of till again on an item that lost its link', () => {
+    const layers: LayerView = {
+      override: entry({ en_US: 'House soup' }, { en_US: 'Soup' }),
+      manual: entry({ en_US: 'Soup' }),
+    }
+    expect(writesOf(planRevert(context('name', { linked: false, layers }), 'en_US'))).toEqual([
+      { kind: 'clear', layer: 'override' },
+    ])
+  })
+
   it('never removes a translation in a language till does not hold', () => {
     expect(planRevert(name(view), 'fr_FR')).toEqual({ ok: false, refusal: 'nothing_to_revert' })
     expect(

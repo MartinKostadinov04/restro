@@ -12,7 +12,8 @@
 //   linked, price (locked) or till-owned and
 //     not overridable                         -> refused: "Change this in the till"
 //   flags that only make the menu more cautious (visible, for_sale) -> not edited here
-//   Revert / take the till's                  -> clear the override
+//   Revert / take the till's                  -> clear the override; for a text, ours leaves both
+//                                                layers in the languages given back
 //
 // A `localized_text` value is planned one language at a time (D24, #1381): only a language the
 // person changed is written. A language the till holds is overridden, a language it lacks is ours
@@ -269,8 +270,8 @@ function planLocalizedSave(context: PlanContext, edited: LocalizedText): Plan {
       wanted !== undefined &&
       wanted !== tillText[locale]
     ) {
-      // Ours goes over the till's text. An older translation of ours stays where it is: writing the
-      // manual layer again would date its other languages anew and clear their review flags (D24).
+      // Ours goes over the till's text. An older translation of ours stays under it, unseen, and
+      // leaves with it when the language is given back (`planRevert`).
       overrideNext[locale] = wanted
       continue
     }
@@ -321,11 +322,12 @@ export function planFieldSave(context: PlanContext, edited: unknown | undefined)
 
 /**
  * Revert, or take the till's value instead of ours: remove the override so the till shows. For a
- * text, in the language `locale` or in every one when none is named, and a translation of ours goes
- * with it where the till holds the language; one it lacks is never removed here (#1381).
+ * text, in the language `locale` or in every one when none is named, and an older translation of
+ * ours goes with it, so it cannot come back in the till's place. A translation alone, in a language
+ * the till lacks, is never removed here (#1381).
  */
 export function planRevert(context: PlanContext, locale?: Locale): Plan {
-  const { definition, layers } = context
+  const { definition, layers, linkedToTill } = context
   if (definition.type !== 'localized_text') {
     if (!layers.override) return refuse('nothing_to_revert')
     return done([{ kind: 'clear', layer: 'override' }])
@@ -336,7 +338,9 @@ export function planRevert(context: PlanContext, locale?: Locale): Plan {
   const given: Locale[] = []
   for (const candidate of locale === undefined ? LOCALES : [locale]) {
     const overridden = holds(overrideNext, candidate)
-    const translated = holds(manualNext, candidate) && holds(tillText, candidate)
+    // Without a till link, what is under the override is the copy of the till's text: it stays.
+    const translated =
+      holds(manualNext, candidate) && (holds(tillText, candidate) || (overridden && linkedToTill))
     if (!overridden && !translated) continue
     given.push(candidate)
     delete overrideNext[candidate]

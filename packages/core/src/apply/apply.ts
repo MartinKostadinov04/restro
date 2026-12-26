@@ -103,7 +103,7 @@ import type { FieldDefinition } from '../field-definition'
 import { FIELD_TYPES, type FieldTypeSpec } from '../field-types/specs'
 import { canonicalJson, sha256Hex } from '../hash'
 import type { NodeId } from '../ids'
-import type { Locale } from '../locales'
+import type { Locale, LocalizedText } from '../locales'
 import { canNest, MAX_SECTION_DEPTH, type NodeStatus, type NodeType } from '../node-types'
 import { overrideBasis } from '../override-basis'
 import { combineField, readsLayer } from '../resolve/combine'
@@ -405,6 +405,13 @@ const slotKey = (nodeId: string, fieldKey: string, layer: string, scope: string)
 const pairKey = (sectionId: string, itemId: string) => JSON.stringify([sectionId, itemId])
 const describeLink = (link: SourceLink) =>
   `${link.integration} ${link.externalType} ${link.externalId}`
+
+/** True if `next` is the text `stored` with languages taken out and no other one changed. */
+function onlyDropsLanguages(stored: unknown, next: unknown): boolean {
+  const before = (stored ?? {}) as LocalizedText
+  const after = (next ?? {}) as LocalizedText
+  return (Object.keys(after) as Locale[]).every((locale) => after[locale] === before[locale])
+}
 
 /** `column = any($1::text[])` with the whole list as one parameter. */
 function anyOf(column: AnyPgColumn, values: readonly string[]): SQL {
@@ -1262,7 +1269,18 @@ class Run {
     if (current?.valid && current.valueHash === hash && sameBasis) return UNCHANGED
 
     const row = this.valueRow(node.id, write, hash, null)
-    this.state.putValue(write.layer === 'override' ? { ...row, basis } : row)
+    // Giving a language back writes none of the others: they keep the time they were written, which
+    // tells whether their original changed since (D24, #1381).
+    const givesBack =
+      write.layer === 'manual' &&
+      definition.type === 'localized_text' &&
+      current?.valid === true &&
+      onlyDropsLanguages(current.value, write.value)
+    this.state.putValue({
+      ...row,
+      ...(write.layer === 'override' ? { basis } : {}),
+      ...(givesBack ? { observedAt: current.observedAt } : {}),
+    })
     this.state.dirtyValues.add(key)
     this.event(
       {
