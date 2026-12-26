@@ -457,7 +457,7 @@ describe('every state of the share', () => {
       ...base(),
       share: shareView({
         state: 'captured',
-        mine: shareHold({ state: 'captured', form: null, tipMinor: 250 }),
+        mine: shareHold({ state: 'captured', form: null, amountMinor: 4_250, tipMinor: 250 }),
       }),
     })
     const { sheet } = openPay(host)
