@@ -310,7 +310,11 @@ describe('LanguagesCard: adding and removing', () => {
     // At once, off, and where the server's own list will have it: after German, before French.
     expect(rowsShown()[2]).toBe('Испански · Добавен от вас')
     expect(isOn('es_ES')).toBe(false)
-    await answer({ ok: true, undo: { kind: 'remove', language: 'es_ES' }, missing: 0 })
+    await answer({
+      ok: true,
+      undo: { kind: 'remove', language: 'es_ES', shown: false },
+      missing: 0,
+    })
     expect(lastDone()).toMatchObject({
       message: 'Испански е добавен. Включете го, когато преводът е готов.',
       id: 'language:es_ES',

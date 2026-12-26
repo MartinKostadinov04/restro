@@ -8,7 +8,7 @@ import type { MenuDocument } from '../document/types'
 import type { FieldDefinition } from '../field-definition'
 import { canonicalJson } from '../hash'
 import type { NodeId } from '../ids'
-import { isLocale, LOCALES, type Locale, type LocalizedText } from '../locales'
+import { hasTextIn, isLocale, LOCALES, type Locale } from '../locales'
 import { addMinor, type Money, MoneyError } from '../money'
 import type { NodeType } from '../node-types'
 import { compareSortKeys } from '../sort-keys'
@@ -143,12 +143,6 @@ interface NodeFields {
 
 function publicDefinitions(template: Template, type: NodeType): FieldDefinition[] {
   return (template.nodeTypes[type]?.fields ?? []).filter((def) => def.visibility === 'public')
-}
-
-function textIn(value: ResolvedField['value'], locale: Locale): boolean {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
-  const text = (value as LocalizedText)[locale]
-  return text !== undefined && text.trim().length > 0
 }
 
 function isMoney(value: unknown): value is Money {
@@ -562,7 +556,7 @@ function checkNode(
     const value = field?.value ?? null
     const empty = value === null || isEmptyValue(definition, value)
     if (V3_FIELD[node.type] === fieldKey) {
-      if (!LOCALES.some((locale) => textIn(value, locale))) {
+      if (!LOCALES.some((locale) => hasTextIn(value, locale))) {
         book.add({ code: 'V3', severity: 'block_node', nodeId, fieldKey })
       }
     } else if (definition.required === true && empty) {
@@ -571,7 +565,7 @@ function checkNode(
     }
     if (definition.type === 'localized_text' && !empty) {
       for (const locale of locales) {
-        if (!textIn(value, locale))
+        if (!hasTextIn(value, locale))
           book.add({ code: 'V7', severity: 'warning', nodeId, fieldKey, locale })
       }
     }

@@ -2,7 +2,7 @@
 // a language becomes the main one, and told when a language is switched on. Pure.
 
 import type { NodeId } from '../ids'
-import type { Locale } from '../locales'
+import { hasTextIn, type Locale } from '../locales'
 import type { ResolvedField, ResolvedMenu, ResolvedSection } from './types'
 
 /**
@@ -15,12 +15,6 @@ import type { ResolvedField, ResolvedMenu, ResolvedSection } from './types'
  */
 export function tillTextShown(field: Pick<ResolvedField, 'locales'> | undefined): boolean {
   return Object.values(field?.locales ?? {}).some((locale) => locale.provenance === 'till')
-}
-
-/** Whether a resolved localized text has something to read in the language. */
-function hasTextIn(field: ResolvedField | undefined, locale: Locale): boolean {
-  const value = field?.value as Partial<Record<Locale, string>> | null | undefined
-  return (value?.[locale] ?? '').trim() !== ''
 }
 
 /**
@@ -37,10 +31,11 @@ export function missingNames(
   for (const menu of menus) {
     const visit = (section: ResolvedSection) => {
       if (!section.visible) return
-      if (!hasTextIn(section.fields.title, locale)) missing.add(section.id)
+      if (!hasTextIn(section.fields.title?.value, locale)) missing.add(section.id)
       for (const id of section.itemIds) {
         const item = menu.items[id]
-        if (item === undefined || !item.visible || hasTextIn(item.fields.name, locale)) continue
+        if (item === undefined || !item.visible || hasTextIn(item.fields.name?.value, locale))
+          continue
         if (!tillOwnNames.has(id) || !tillTextShown(item.fields.name)) missing.add(id)
       }
       section.children.forEach(visit)

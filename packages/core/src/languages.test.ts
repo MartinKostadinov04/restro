@@ -217,6 +217,22 @@ describe.each([
     expect(venueLanguages(change(after, undo!).venue)).toEqual(before)
   })
 
+  it('refuses the Undo of an added language once somebody switched it on', () => {
+    const added = change(venue, { kind: 'add', language: 'it_IT' })
+    const on = change(added.venue, { kind: 'show', language: 'it_IT', shown: true }).venue
+    expect(refusal(on, added.undo!)).toBe('undo_gone')
+    // Taking it off the list is still a person's to do.
+    expect(refusal(on, { kind: 'remove', language: 'it_IT' })).toBeNull()
+  })
+
+  it('refuses the Undo of a removal once somebody added the language with the switch elsewhere', () => {
+    const added = change(venue, { kind: 'add', language: 'it_IT' }).venue
+    const on = change(added, { kind: 'show', language: 'it_IT', shown: true }).venue
+    const removed = change(on, { kind: 'remove', language: 'it_IT' })
+    const again = change(removed.venue, { kind: 'add', language: 'it_IT' }).venue
+    expect(refusal(again, removed.undo!)).toBe('undo_gone')
+  })
+
   it('switches a language on and off, and Undo puts the switch back', () => {
     const added = change(venue, { kind: 'add', language: 'it_IT' }).venue
     const on = change(added, { kind: 'show', language: 'it_IT', shown: true })

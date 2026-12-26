@@ -190,13 +190,18 @@ export function languagesAfterReport(
 
 /** One change a person makes to the venue's languages (D218). */
 export const LanguageChangeSchema = z.discriminatedUnion('kind', [
-  /** Lists a language, off for guests unless `shown` says otherwise (the Undo of a removal). */
+  /** Lists a language, off for guests unless `shown` says otherwise (the Undo of a removal does). */
   z.strictObject({
     kind: z.literal('add'),
     language: LocaleSchema,
     shown: z.boolean().optional(),
   }),
-  z.strictObject({ kind: z.literal('remove'), language: LocaleSchema }),
+  /** Takes a language off the list. `shown`: only while its switch still stands so (an Undo). */
+  z.strictObject({
+    kind: z.literal('remove'),
+    language: LocaleSchema,
+    shown: z.boolean().optional(),
+  }),
   z.strictObject({ kind: z.literal('show'), language: LocaleSchema, shown: z.boolean() }),
   z.strictObject({ kind: z.literal('main'), language: LocaleSchema }),
   /** Takes back that `language` became the main one. */
@@ -213,7 +218,7 @@ export type LanguageRefusal =
   | 'is_main'
   /** A language from the POS is switched off, never removed. */
   | 'from_till'
-  /** The main language was changed again since, or the earlier one is no longer listed. */
+  /** An Undo whose change no longer stands: somebody changed the same language, or the main one, since. */
   | 'undo_gone'
 
 /** The columns and the setting a change leaves behind. */
@@ -247,19 +252,22 @@ export function changedLanguages(venue: VenueLanguageFacts, change: LanguageChan
   const switched = (locale: Locale, on: boolean) => ({ ...choice.shown, [locale]: on })
 
   switch (change.kind) {
-    case 'add':
-      if (isListed) return ALREADY_SO
+    case 'add': {
+      const shows = change.shown ?? isShown
+      if (isListed) return shows === isShown ? ALREADY_SO : refused('undo_gone')
       return next(
         {
           enabledLocales: inLocaleOrder([...chosen, language]),
-          choice: { ...choice, shown: switched(language, change.shown ?? false) },
+          choice: { ...choice, shown: switched(language, shows) },
         },
-        { kind: 'remove', language },
+        { kind: 'remove', language, shown: shows },
       )
+    }
     case 'remove': {
       if (!isListed) return ALREADY_SO
       if (language === main) return refused('is_main')
       if (fromTill.includes(language)) return refused('from_till')
+      if (change.shown !== undefined && change.shown !== isShown) return refused('undo_gone')
       const { [language]: _, ...others } = choice.shown
       return next(
         {

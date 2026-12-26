@@ -54,7 +54,7 @@ export interface Tag {
   readonly archived: boolean
 }
 
-/** The languages a venue names its tags in. */
+/** The languages a venue names its tags in: every one on its list (D218). */
 export interface TagLanguages {
   readonly defaultLocale: Locale
   readonly enabledLocales: readonly Locale[]
@@ -66,7 +66,7 @@ export type TagLabelProblem =
   | 'invalid'
   /** No name in the venue's default language (a tag is always named in it). */
   | 'default_language_missing'
-  /** A name in a language the venue has not enabled. */
+  /** A name in a language that is not on the venue's list. */
   | 'language_not_enabled'
 
 /** A tag name that passed `checkTagLabel`, or why it did not. */
@@ -75,8 +75,8 @@ export type TagLabelCheck =
   | { readonly ok: false; readonly problem: TagLabelProblem; readonly reason: string }
 
 /**
- * Checks a tag's name against the venue: trimmed, a name in the venue's default language and no
- * language the venue has not enabled. Returns the cleaned name.
+ * Checks a tag's name against the venue: trimmed, a name in the venue's default language and none
+ * in a language that is not on its list. Returns the cleaned name.
  */
 export function checkTagLabel(label: unknown, languages: TagLanguages): TagLabelCheck {
   const parsed = TagLabelSchema.safeParse(label)
@@ -102,7 +102,7 @@ export function checkTagLabel(label: unknown, languages: TagLanguages): TagLabel
     return {
       ok: false,
       problem: 'language_not_enabled',
-      reason: `${stray} is not enabled for this venue`,
+      reason: `${stray} is not on this venue's list of languages`,
     }
   }
   return { ok: true, label: cleaned }

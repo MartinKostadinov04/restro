@@ -158,7 +158,7 @@ describe.skipIf(!hasDatabase)('the menu languages action (as the restro_app role
   it('adds a language, answers the change that takes it back, and redraws the venue', async () => {
     expect(await change({ kind: 'add', language: 'de_DE' })).toEqual({
       ok: true,
-      undo: { kind: 'remove', language: 'de_DE' },
+      undo: { kind: 'remove', language: 'de_DE', shown: false },
       missing: 0,
     })
     expect(await stored(venueId)).toEqual({

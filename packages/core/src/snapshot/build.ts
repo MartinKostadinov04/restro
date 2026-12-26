@@ -27,7 +27,7 @@ import {
 } from '../field-types/catalog'
 import { canonicalJson, sha256Hex } from '../hash'
 import type { AssetId, NodeId, SnapshotId, TagId, VenueId } from '../ids'
-import { LOCALES, type Locale, type LocalizedText } from '../locales'
+import { hasTextIn, LOCALES, type Locale, type LocalizedText } from '../locales'
 import { type Currency, type Money, MoneySchema } from '../money'
 import type { NodeType } from '../node-types'
 import type {
@@ -243,14 +243,9 @@ function inVocabularyOrder<T extends string>(value: unknown, vocabulary: readonl
   return vocabulary.filter((code) => present.has(code))
 }
 
-/** Whether there is something to read in a language (the resolver's own test of it, V3 and V7). */
-function readable(text: LocalizedText, locale: Locale): boolean {
-  return (text[locale] ?? '').trim().length > 0
-}
-
 /** The texts of the languages guests see; the others are left out. */
 function textGuestsSee(text: LocalizedText, shown: ReadonlySet<Locale>): LocalizedText {
-  const kept = LOCALES.filter((locale) => shown.has(locale) && readable(text, locale))
+  const kept = LOCALES.filter((locale) => shown.has(locale) && hasTextIn(text, locale))
   return Object.fromEntries(kept.map((locale) => [locale, text[locale]]))
 }
 
@@ -258,7 +253,7 @@ function textGuestsSee(text: LocalizedText, shown: ReadonlySet<Locale>): Localiz
 function nameGuestsSee(name: LocalizedText, shown: ReadonlySet<Locale>): LocalizedText {
   const seen = textGuestsSee(name, shown)
   if (Object.keys(seen).length > 0) return seen
-  const other = LOCALES.find((locale) => readable(name, locale))
+  const other = LOCALES.find((locale) => hasTextIn(name, locale))
   return other === undefined ? {} : { [other]: name[other] }
 }
 

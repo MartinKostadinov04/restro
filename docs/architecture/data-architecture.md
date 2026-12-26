@@ -747,7 +747,7 @@ Normalised by id, with ordering carried by the id arrays:
 }
 ```
 
-Each item also carries `order_mode` (`orderable` or `ask_waiter`); `hidden` items are left out of the snapshot (decided 2026-10-08). `locales.default` is the venue's main language and `locales.available` the languages guests see (D77, D218). The publisher leaves out every text in a language guests do not see, with one exception: a name that has no text in any language they do see keeps the ones it has, so that the item, the section or the choice does not disappear.
+Each item also carries `order_mode` (`orderable` or `ask_waiter`); `hidden` items are left out of the snapshot (decided 2026-10-08). `locales.default` is the venue's main language and `locales.available` the languages guests see (D77, D218). The publisher leaves out every text in a language guests do not see, with one exception: a name that has no text in any language they do see is published in one other language it has, so that the item, the section or the choice does not disappear.
 
 #### The look, the template, the layout and the guest services (D69–D71, D92, D93)
 

@@ -112,7 +112,7 @@ function LocalizedTextDisplay({ value }: DisplayProps<'localized_text'>) {
   )
 }
 
-/** One tab per enabled language of the venue (plus any other language that already has text). */
+/** One tab per language on the venue's list (plus any other language that already has text). */
 function LocalizedTextEditor({
   definition,
   value,
