@@ -58,8 +58,7 @@ function setup({
       venueId={VENUE}
       menuId={made.view.menuId}
       data={data}
-      defaultLocale="bg_BG"
-      enabledLocales={['bg_BG', 'en_US']}
+      locales={['bg_BG', 'en_US']}
       canEdit={canEdit}
       features={FEATURES}
       canSwitchFilter={canEdit}

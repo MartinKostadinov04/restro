@@ -174,11 +174,10 @@ export function PublishBar({
 
   return (
     <div
-      className="grid max-w-full grid-cols-[minmax(0,1fr)] justify-items-start gap-1.5 sm:shrink-0 sm:justify-items-end"
+      className="grid max-w-full grid-cols-[minmax(0,1fr)] justify-items-start gap-1.5 sm:ml-auto sm:shrink-0 sm:justify-items-end"
       data-testid="publish-bar"
     >
-      {/* One line from `sm` up, beside the title; a phone may wrap them. */}
-      <div className="flex max-w-full flex-wrap items-center gap-2 sm:flex-nowrap">
+      <div className="flex max-w-full flex-wrap items-center gap-2">
         {!offerGuest ? null : guestOff ? (
           <Button
             type="button"

@@ -1,5 +1,5 @@
 // The Studio's Tags view, the server half (D217): the venue's tags and the items of its menus.
-import { type Locale, readGuestFeatures } from '@restro/core'
+import { readGuestFeatures } from '@restro/core'
 import type { Venue } from '@restro/db'
 
 import { canEditMenu, canManageIntegration } from '@/server/roles'
@@ -18,14 +18,13 @@ export async function TagsSubtab({
   venue: Venue
   menu?: unknown
 }) {
-  const { data, menuId } = await loadTagsData(tenantId, venue, menu)
+  const { data, menuId, locales } = await loadTagsData(tenantId, venue, menu)
   return (
     <TagsView
       venueId={venue.id}
       menuId={menuId}
       data={data}
-      defaultLocale={venue.defaultLocale as Locale}
-      enabledLocales={venue.enabledLocales as Locale[]}
+      locales={locales}
       canEdit={canEditMenu(role)}
       features={readGuestFeatures(venue.settings)}
       canSwitchFilter={canManageIntegration(role)}

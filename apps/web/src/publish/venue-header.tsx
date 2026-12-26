@@ -161,9 +161,11 @@ export function VenueHeader({
     <PublisherProvider venueId={venueId}>
       <div className="grid gap-4">
         {/* min-w-0: the grid's track would otherwise grow to a long menu name (#1367). */}
-        <div className="flex min-w-0 flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-          {/* The title gives way first: a long menu name is cut, the buttons stay (#1368). */}
-          <div className="min-w-0 sm:flex-1">{title}</div>
+        <div className="flex min-w-0 flex-col gap-4 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between">
+          {/* The title gives way first, down to 16rem: a long menu name is cut and the buttons
+              stay beside it; where both do not fit (a tablet) the bar takes a row of its own
+              (#1368). */}
+          <div className="min-w-0 sm:flex-[1_1_16rem]">{title}</div>
           {offerPublish ? (
             <Suspense fallback={<BarSkeleton />}>
               <HeaderBar

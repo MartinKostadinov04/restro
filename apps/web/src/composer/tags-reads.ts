@@ -7,6 +7,7 @@ import {
   resolve,
   serviceDate,
   VENUE_MENU_TEMPLATE,
+  venueLanguages,
 } from '@restro/core'
 import { listTags } from '@restro/core/apply'
 import type { Venue } from '@restro/db'
@@ -24,7 +25,7 @@ export async function loadTagsData(
   tenantId: string,
   venue: Venue,
   requested: unknown,
-): Promise<{ data: TagsData; menuId: NodeId | null }> {
+): Promise<{ data: TagsData; menuId: NodeId | null; locales: readonly Locale[] }> {
   const pool = getPool()
   const [{ menus, current }, tags, tillLabels, uiLocale, t] = await Promise.all([
     studioMenus(tenantId, venue.id, requested),
@@ -33,11 +34,8 @@ export async function loadTagsData(
     getLocale(),
     getTranslations('composer'),
   ])
-  const defaultLocale = venue.defaultLocale as Locale
-  const locales = [
-    defaultLocale,
-    ...(venue.enabledLocales as Locale[]).filter((locale) => locale !== defaultLocale),
-  ]
+  // The venue's menu languages, the main one first (D77).
+  const locales = [...venueLanguages(venue).all]
   const now = new Date()
   const displayLocale = toDataLocale(isAdminLocale(uiLocale) ? uiLocale : 'bg')
   const views = await Promise.all(
@@ -77,5 +75,6 @@ export async function loadTagsData(
       unsorted: t('unsorted'),
     }),
     menuId: (current?.id as NodeId | undefined) ?? null,
+    locales,
   }
 }

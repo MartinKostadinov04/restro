@@ -73,8 +73,8 @@ export interface TagsViewProps {
   /** The open menu (`?menu=`, else the live one): the filter is tried on it. */
   readonly menuId: NodeId | null
   readonly data: TagsData
-  readonly defaultLocale: Locale
-  readonly enabledLocales: readonly Locale[]
+  /** The venue's menu languages, the main one first. */
+  readonly locales: readonly Locale[]
   /** The person may change the menu; without it tags and items are read only. */
   readonly canEdit: boolean
   readonly features: GuestFeatures
@@ -102,8 +102,7 @@ export function TagsView({
   venueId,
   menuId,
   data: serverData,
-  defaultLocale,
-  enabledLocales,
+  locales: languages,
   canEdit,
   features,
   canSwitchFilter,
@@ -116,8 +115,8 @@ export function TagsView({
   const uiLocale = useLocale()
   const locale = toDataLocale(isAdminLocale(uiLocale) ? uiLocale : 'bg')
   // A rename writes the language on screen; one the venue does not use is its main one.
-  const renameLocale = enabledLocales.includes(locale) ? locale : defaultLocale
-  const languages = [defaultLocale, ...enabledLocales.filter((other) => other !== defaultLocale)]
+  const mainLocale = languages[0] ?? 'bg_BG'
+  const renameLocale = languages.includes(locale) ? locale : mainLocale
 
   const [data, applyOptimistic] = useOptimistic(serverData, tagsReducer)
   const [, startTransition] = useTransition()
@@ -257,7 +256,7 @@ export function TagsView({
   async function create(name: string) {
     const tag: TagRow = {
       id: newId('tg'),
-      label: { [defaultLocale]: name } as LocalizedText,
+      label: { [mainLocale]: name } as LocalizedText,
       color: DEFAULT_TAG_COLOR,
       archived: false,
     }
