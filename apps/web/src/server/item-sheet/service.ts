@@ -66,8 +66,8 @@ import {
   planReadsTill,
   planRevert,
   refusalFor,
-  shownText,
   sameFieldValue,
+  shownText,
 } from './plan'
 import type {
   HistoryActor,
@@ -867,7 +867,12 @@ async function saveImage(
 ): Promise<SheetResult> {
   if (!plan.ok) return failed(refusalToError(plan))
   if (!plannedValuesAreValid(definition, plan.writes)) return failed('invalid_value')
-  return commit(scope, services, actor, opsFor(scope.itemId, definition.key, plan.writes, undefined))
+  return commit(
+    scope,
+    services,
+    actor,
+    opsFor(scope.itemId, definition.key, plan.writes, undefined),
+  )
 }
 
 // --- history -----------------------------------------------------------------------------------

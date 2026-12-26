@@ -1381,9 +1381,11 @@ describe.skipIf(!hasDatabase)('the item sheet against Postgres (as the restro_ap
         return Object.fromEntries(keys.map((key) => [key, field(data, key).loaded]))
       }
       const eventsOf = async () =>
-        (await withTenant(app, tenant, (tx) =>
-          tx.select().from(events).where(eq(events.nodeId, item)),
-        )).filter((event) => event.fieldKey !== null)
+        (
+          await withTenant(app, tenant, (tx) =>
+            tx.select().from(events).where(eq(events.nodeId, item)),
+          )
+        ).filter((event) => event.fieldKey !== null)
       const changeSetsOf = (rows: Awaited<ReturnType<typeof eventsOf>>) =>
         new Set(rows.map((row) => row.changeSetId))
       const stored = async (fieldKey: string, layer: string) =>
@@ -1484,16 +1486,18 @@ describe.skipIf(!hasDatabase)('the item sheet against Postgres (as the restro_ap
         })
         if (!result.ok) throw new Error(result.error)
         okData(await saveField(scopeOf(item), services, actor, { fieldKey: 'abv', value: 16 }))
-        expect(
-          await undoItemSave(scopeOf(item), services, actor, result.undo ?? []),
-        ).toMatchObject({ ok: false, error: 'stale_value' })
+        expect(await undoItemSave(scopeOf(item), services, actor, result.undo ?? [])).toMatchObject(
+          { ok: false, error: 'stale_value' },
+        )
         expect(await stored('abv', 'manual')).toBe(16)
       })
     })
 
     it('Undo of keeping ours brings back the older reference, so it is flagged again (#1369)', async () => {
       const ours = { value: 250, unit: 'ml' }
-      okData(await saveField(scopeOf(linked), services, actor, { fieldKey: 'portion', value: ours }))
+      okData(
+        await saveField(scopeOf(linked), services, actor, { fieldKey: 'portion', value: ours }),
+      )
       await barsyChanges('portion', { value: 330, unit: 'ml' })
       const flagged = field(await sheet(linked), 'portion')
       expect(flagged.provenance).toBe('stale')
@@ -1503,11 +1507,8 @@ describe.skipIf(!hasDatabase)('the item sheet against Postgres (as the restro_ap
       })
       if (!kept.ok) throw new Error(kept.error)
       expect(field(kept.data, 'portion').provenance).toBe('overridden')
-      const undone = okData(
-        await undoItemSave(scopeOf(linked), services, actor, kept.undo ?? []),
-      )
+      const undone = okData(await undoItemSave(scopeOf(linked), services, actor, kept.undo ?? []))
       expect(field(undone, 'portion')).toMatchObject({ provenance: 'stale', value: ours })
     })
-
   })
 })

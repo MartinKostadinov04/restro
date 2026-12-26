@@ -1,10 +1,10 @@
 import {
   ALLERGENS,
   type FieldDefinition,
-  type Locale,
   type FieldWrite,
   findField,
   LOCALES,
+  type Locale,
   type LocalizedText,
   VENUE_MENU_TEMPLATE,
   validateWrite,
@@ -22,8 +22,8 @@ import {
   planFieldSave,
   planKeepOverride,
   planRevert,
-  shownText,
   sameFieldValue,
+  shownText,
 } from './plan'
 
 function definition(key: string): FieldDefinition {

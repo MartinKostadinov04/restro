@@ -1,11 +1,6 @@
 // One-edit saves for the tests: each is one `saveItem`, the path the item panel's Save takes, so a
 // test says what a single change does. Not used by the app.
-import {
-  type SheetActor,
-  type SheetScope,
-  type SheetServices,
-  saveItem,
-} from './service'
+import { type SheetActor, type SheetScope, type SheetServices, saveItem } from './service'
 import type { ItemEdit, SheetLoadedValues, SheetResult } from './types'
 
 async function one(

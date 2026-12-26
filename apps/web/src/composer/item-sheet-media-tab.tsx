@@ -16,7 +16,7 @@ import {
   UploadIcon,
 } from 'lucide-react'
 import { useLocale, useTranslations } from 'next-intl'
-import { type DragEvent, useId, useRef, useState } from 'react'
+import { type DragEvent, useEffect, useId, useRef, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -43,6 +43,11 @@ export interface ItemSheetMediaTabProps {
   onSaveDetails: (alt: LocalizedText, focal: Focal) => Promise<boolean>
   /** Takes our picture off the item. */
   onRemove: () => Promise<boolean>
+  /**
+   * While a description or a focal point is not saved yet, the save that would keep it (null once
+   * there is none): the panel counts it as unsaved when it is closed (#1369).
+   */
+  onPending?: (save: (() => Promise<boolean>) | null) => void
 }
 
 /** A fraction as a CSS percentage without floating-point noise (0.55 is `55%`, not `55.0000…%`). */
@@ -138,6 +143,7 @@ export function ItemSheetMediaTab({
   onAttach,
   onSaveDetails,
   onRemove,
+  onPending,
 }: ItemSheetMediaTabProps) {
   const t = useTranslations('itemSheet.media')
   const uiLanguage = useLocale()
@@ -197,8 +203,14 @@ export function ItemSheetMediaTab({
     for (const [locale, text] of Object.entries(image?.alt ?? {})) {
       if (!data.enabledLocales.includes(locale as Locale)) cleaned[locale as Locale] = text
     }
-    void onSaveDetails(cleaned, focal)
+    return onSaveDetails(cleaned, focal)
   }
+
+  const save = useRef(saveDetails)
+  save.current = saveDetails
+  useEffect(() => {
+    onPending?.(dirty ? () => save.current() : null)
+  }, [dirty, onPending])
 
   const altForPreview =
     image?.alt[data.defaultLocale] ?? Object.values(image?.alt ?? {})[0] ?? t('noAlt')
@@ -389,7 +401,12 @@ export function ItemSheetMediaTab({
             ) : null}
           </div>
           <div className="flex justify-end">
-            <Button type="button" size="sm" disabled={!dirty || busy} onClick={saveDetails}>
+            <Button
+              type="button"
+              size="sm"
+              disabled={!dirty || busy}
+              onClick={() => void saveDetails()}
+            >
               {t('saveDetails')}
             </Button>
           </div>
