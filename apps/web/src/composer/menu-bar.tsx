@@ -1,31 +1,30 @@
 'use client'
 
-// The top of Structure (brief S6, D88): which of the venue's menus it edits. The switcher lists the
-// venue's menus in use (a binned one is not offered), the live one marked; choosing one opens it
-// (`?menu=`), and the open section and item are the old menu's, so they go. Menus are added, renamed,
-// ordered and binned in Settings > General. The layout for all menus is part of the design (D129): it
-// lives on the Design page, saved by Done with the rest.
+// The menu's name in the Studio's title (#1367, D217), on Structure and on Design: a menu of the
+// venue's menus in use (a binned one is not offered), the open one ticked and the one guests land on
+// marked, then "Fill in from a file" on the open menu (D208) and "Manage menus". Choosing a menu
+// opens it (`?menu=`); the open section and item are the old menu's, so they go. Menus are added,
+// renamed, ordered and binned in Settings > General.
 import { venuePath } from '@restro/core'
-import { FileUpIcon, SettingsIcon } from 'lucide-react'
-import Link from 'next/link'
-import { usePathname, useRouter, useSearchParams } from 'next/navigation'
+import { ChevronDownIcon, FileUpIcon, SettingsIcon } from 'lucide-react'
+import { usePathname, useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
-import { useId, useTransition } from 'react'
+import { useTransition } from 'react'
 
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Label } from '@/components/ui/label'
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 
 import { ITEM_PARAM, SECTION_PARAM } from './item-param'
 
-/** A menu as the switcher lists it. */
+/** A menu as the list shows it. */
 export interface MenuChoice {
   readonly id: string
   /** The header name; null = the venue's name. */
@@ -36,12 +35,19 @@ export interface MenuChoice {
 /** The query parameter that names the composer's menu. */
 export const MENU_PARAM = 'menu'
 
-export function MenuBar({
+/**
+ * A page with unsaved edits, or a step of its own to undo, holds a way out: true when it took
+ * `go` over, to run it itself (or not). `switch` keeps the page, on another menu; `leave` leaves it.
+ */
+export type HoldMenu = (go: () => void, kind: 'switch' | 'leave') => boolean
+
+export function MenuName({
   venueId,
   venueName,
   menus,
   currentId,
   fillHref,
+  hold,
 }: {
   venueId: string
   /** What a menu without a header name is called. */
@@ -50,91 +56,86 @@ export function MenuBar({
   currentId: string
   /** "Fill in from a file" on this menu (D208), for whoever may edit a menu with items. */
   fillHref?: string
+  hold?: HoldMenu
 }) {
   const t = useTranslations('composer.menuBar')
   const tFill = useTranslations('fill')
   const router = useRouter()
   const pathname = usePathname()
-  const searchParams = useSearchParams()
-  const ids = useId()
   const [, startNavigation] = useTransition()
 
   const nameOf = (menu: MenuChoice) => menu.name ?? venueName
-  // The trigger names the open menu from the first paint: Radix fills an empty SelectValue from
-  // the option list only once the page has hydrated, which left it blank for seconds (S35).
   const current = menus.find((menu) => menu.id === currentId)
 
   function openMenu(menuId: string) {
     if (menuId === currentId) return
-    const params = new URLSearchParams(searchParams.toString())
-    params.set(MENU_PARAM, menuId)
-    // The open section and item belong to the menu that was open.
-    params.delete(SECTION_PARAM)
-    params.delete(ITEM_PARAM)
-    startNavigation(() => router.replace(`${pathname}?${params.toString()}`, { scroll: false }))
+    const go = () => {
+      // Read when it runs: a held switch runs after the page has moved its own address.
+      const params = new URLSearchParams(window.location.search)
+      params.set(MENU_PARAM, menuId)
+      // The open section and item belong to the menu that was open.
+      params.delete(SECTION_PARAM)
+      params.delete(ITEM_PARAM)
+      startNavigation(() => router.replace(`${pathname}?${params.toString()}`, { scroll: false }))
+    }
+    if (!hold?.(go, 'switch')) go()
+  }
+
+  function leaveFor(href: string) {
+    const go = () => router.push(href)
+    if (!hold?.(go, 'leave')) go()
   }
 
   return (
-    <section
-      className="grid gap-4 rounded-lg border bg-card p-4 text-card-foreground"
-      aria-label={t('label')}
-      data-testid="menu-bar"
-    >
-      <div className="grid min-w-0 gap-1.5">
-        <Label htmlFor={`${ids}-menu`}>{t('menu')}</Label>
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <Select value={currentId} onValueChange={openMenu}>
-            <SelectTrigger
-              id={`${ids}-menu`}
-              // A long menu name wraps beside its live mark instead of being cut to "Club Bi…" (#787):
-              // the trigger grows from its usual height, and the name takes the room the mark leaves.
-              className="w-full min-w-0 data-[size=default]:h-auto data-[size=default]:min-h-9 phone:data-[size=default]:h-auto phone:data-[size=default]:min-h-11 sm:w-72 *:data-[slot=select-value]:line-clamp-none *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:text-left"
-              data-testid="menu-switcher"
-            >
-              <SelectValue>
-                {current === undefined ? undefined : (
-                  <>
-                    <span className="min-w-0 whitespace-normal [overflow-wrap:anywhere]">
-                      {nameOf(current)}
-                    </span>
-                    {current.live ? (
-                      <Badge variant="success" className="ml-1 shrink-0">
-                        {t('live')}
-                      </Badge>
-                    ) : null}
-                  </>
-                )}
-              </SelectValue>
-            </SelectTrigger>
-            <SelectContent>
-              {menus.map((menu) => (
-                <SelectItem key={menu.id} value={menu.id} data-testid="menu-option">
-                  <span className="min-w-0 [overflow-wrap:anywhere]">{nameOf(menu)}</span>
-                  {menu.live ? (
-                    <Badge variant="success" className="ml-1 shrink-0" data-testid="menu-live">
-                      {t('live')}
-                    </Badge>
-                  ) : null}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          {fillHref === undefined ? null : (
-            <Button asChild variant="outline" size="sm">
-              <Link href={fillHref}>
-                <FileUpIcon aria-hidden />
-                {tFill('button')}
-              </Link>
-            </Button>
-          )}
-          <Button asChild variant="ghost" size="sm" className="text-muted-foreground">
-            <Link href={venuePath(venueId, 'settings')}>
-              <SettingsIcon aria-hidden />
-              {t('manage')}
-            </Link>
-          </Button>
-        </div>
-      </div>
-    </section>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          // It gives way to a narrow line: a long name is cut, and still read out whole.
+          className="min-w-0 shrink px-2 text-lg phone:min-h-11"
+          data-testid="menu-switcher"
+        >
+          <span className="truncate">{current === undefined ? venueName : nameOf(current)}</span>
+          <ChevronDownIcon aria-hidden />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="w-72 max-w-[calc(100vw-2rem)]">
+        <DropdownMenuLabel>{t('menus')}</DropdownMenuLabel>
+        {menus.map((menu) => (
+          <DropdownMenuCheckboxItem
+            key={menu.id}
+            // One of them is open: a radio to assistive technology, drawn with a tick.
+            role="menuitemradio"
+            checked={menu.id === currentId}
+            onSelect={() => openMenu(menu.id)}
+            data-testid="menu-option"
+          >
+            <span className="grid min-w-0">
+              <span className="[overflow-wrap:anywhere]">{nameOf(menu)}</span>
+              {menu.live ? (
+                <span className="text-xs text-muted-foreground" data-testid="menu-live">
+                  {t('live')}
+                </span>
+              ) : null}
+            </span>
+          </DropdownMenuCheckboxItem>
+        ))}
+        <DropdownMenuSeparator />
+        {fillHref === undefined ? null : (
+          <DropdownMenuItem className="pl-8" onSelect={() => leaveFor(fillHref)}>
+            <FileUpIcon aria-hidden className="absolute left-2" />
+            {tFill('button')}
+          </DropdownMenuItem>
+        )}
+        <DropdownMenuItem
+          className="pl-8"
+          onSelect={() => leaveFor(venuePath(venueId, 'settings'))}
+        >
+          <SettingsIcon aria-hidden className="absolute left-2" />
+          {t('manage')}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }

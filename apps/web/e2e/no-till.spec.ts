@@ -101,8 +101,13 @@ test('venue with no till: create the venue from the list', async () => {
 
   // The page shows the guest address of D84, `/m/<organisation>/<venue>`; the address of before,
   // the slug and a random code of 12 characters, still opens the menu.
+  // The Studio's title names the menu, not the address (#1367): the settings show it.
   const address = page.getByTestId('venue-header-address')
+  await expect(address).toHaveCount(0)
+  const studio = page.url()
+  await page.goto(studio.replace(/studio$/, 'settings'))
   await expect(address).toHaveText(`/m/no-till-club/${SLUG}`)
+  await page.goto(studio)
   const venueId = /\/venues\/(vn_[0-9A-Za-z]+)/.exec(venueUrl)?.[1] ?? ''
   guestPath = (await addressOfVenue({ venueId })).path
   expect(guestPath).toMatch(new RegExp(`^/m/${SLUG}-[a-z0-9]{12}$`))
@@ -134,6 +139,7 @@ test('venue with no till: create the venue from the list', async () => {
   await page.getByTestId('new-venue-submit').click()
   await expect(page).toHaveURL(/\/venues\/vn_[0-9A-Za-z]{22}\/studio$/)
   await expect(page.getByTestId('venue-switcher')).toContainText('Same address again')
+  await page.goto(page.url().replace(/studio$/, 'settings'))
   await expect(page.getByTestId('venue-header-address')).toHaveText(`/m/no-till-club/${SLUG}-2`)
 })
 
