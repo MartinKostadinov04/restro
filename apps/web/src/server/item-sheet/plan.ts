@@ -4,7 +4,8 @@
 // turns them into one change set for `apply()`.
 //
 //   builder-owned field                       -> `manual`
-//   hand-made item (no till link), any field  -> `manual`
+//   hand-made item (no till link), any field  -> `manual` (a text override left from before the
+//                                                link ended moves there too)
 //   linked, till-owned, overridable, and
 //     the till holds a value                  -> `override`, basis = the till's current value
 //     the till holds none                     -> `manual`
@@ -13,11 +14,13 @@
 //   flags that only make the menu more cautious (visible, for_sale) -> not edited here
 //   Revert / take the till's                  -> clear the override
 //
-// A `localized_text` value is planned one language at a time (D24): a language the till holds is
-// overridden (display name), a language it lacks is ours (`manual`), and nothing is copied from
-// one layer into another by accident. A save over an existing override also names the languages it
-// changed (`basisLocales`, #1378): the others keep the till's value they were last checked against,
-// so "changed in the POS" stays until someone looks at them.
+// A `localized_text` value is planned one language at a time (D24, #1381): only a language the
+// person changed is written. A language the till holds is overridden, a language it lacks is ours
+// (`manual`), and nothing is copied from one layer into another by accident. A translation typed
+// before the till had the language stays in `manual` and still shows; keeping it writes it over the
+// till's text, and taking the till's removes it from every layer of ours. A save over an existing
+// override also names the languages it changed (`basisLocales`, #1378): the others keep the till's
+// value they were last checked against, so "changed in the POS" stays until someone looks at them.
 import {
   canonicalJson,
   FIELD_TYPES,
@@ -104,15 +107,25 @@ function holds(text: LocalizedText, locale: Locale): boolean {
   return !isBlank(text[locale])
 }
 
-/** What each language shows: our text over the till's, then the till's, then ours (`source_first`). */
-export function shownText(layers: LayerView): LocalizedText {
-  const texts = [layers.override, layers.till, layers.manual].map((layer) => textOf(layer?.value))
-  const shown: LocalizedText = {}
+/** Per language, the text of the first layer that holds one. */
+function firstText(...layers: (LayerView[keyof LayerView] | undefined)[]): LocalizedText {
+  const texts = layers.map((layer) => textOf(layer?.value))
+  const first: LocalizedText = {}
   for (const locale of LOCALES) {
     const text = texts.find((candidate) => holds(candidate, locale))?.[locale]
-    if (text !== undefined) shown[locale] = text
+    if (text !== undefined) first[locale] = text
   }
-  return shown
+  return first
+}
+
+/** Our text in every language staff typed one, over the till's or beside it (#1381). */
+export function ourText(layers: LayerView): LocalizedText {
+  return firstText(layers.override, layers.manual)
+}
+
+/** What each language shows: the text staff typed, then the till's (`source_first`, #1381). */
+export function shownText(layers: LayerView): LocalizedText {
+  return firstText(layers.override, layers.manual, layers.till)
 }
 
 /** Languages in the canonical order, so a planned value is the same whatever order it was built in. */
@@ -178,7 +191,9 @@ function manualWrites(layers: LayerView, next: LocalizedText): PlannedWrite[] {
 
 /**
  * The writes that set the override of a localized field to `next`, over the till's value of today
- * in the languages `changed`. Nothing when neither our text nor the reference would change.
+ * in the languages `changed`; one the override neither held nor holds is not its business. Nothing
+ * when neither our text nor the reference would change. When the till has lost its value there is
+ * nothing to compare with: the stored reference stays.
  */
 function overrideWrites(
   layers: LayerView,
@@ -186,67 +201,88 @@ function overrideWrites(
   changed: readonly Locale[],
 ): PlannedWrite[] {
   const value = compact(next)
-  const basis = layers.till?.value
-  const existing = layers.override
+  const { override: existing, till } = layers
   if (Object.keys(value).length === 0) {
     return existing ? [{ kind: 'clear', layer: 'override' }] : []
   }
-  if (!existing) return [{ kind: 'set', layer: 'override', value, basis }]
+  if (!existing) return [{ kind: 'set', layer: 'override', value, basis: till?.value }]
+  const before = textOf(existing.value)
+  const concerned = changed.filter((locale) => holds(before, locale) || holds(value, locale))
+  const basisLocales = till ? concerned : []
+  const basis = till ? till.value : (existing.basis ?? {})
   const reference = overrideBasis({
     type: 'localized_text',
     stored: existing.basis,
     seen: basis,
-    locales: changed,
+    locales: basisLocales,
   })
   if (
-    canonicalJson(compact(textOf(existing.value))) === canonicalJson(value) &&
+    canonicalJson(compact(before)) === canonicalJson(value) &&
     canonicalJson(textOf(reference)) === canonicalJson(textOf(existing.basis))
   ) {
     return []
   }
-  return [{ kind: 'set', layer: 'override', value, basis, basisLocales: changed }]
+  return [{ kind: 'set', layer: 'override', value, basis, basisLocales }]
 }
 
-/** A localized value edited as a whole (the Details tab's editor). */
+/**
+ * The writes that set both our layers of a localized field, after the languages `changed`. An item
+ * without a till link takes no override (`not_linked`): what is left of one from before moves into
+ * the manual layer, over the older text there, and shows as it did.
+ */
+function ourWrites(
+  context: PlanContext,
+  override: LocalizedText,
+  manual: LocalizedText,
+  changed: readonly Locale[],
+): PlannedWrite[] {
+  const { layers, linkedToTill } = context
+  if (changed.length === 0) return []
+  if (linkedToTill) {
+    return [...overrideWrites(layers, override, changed), ...manualWrites(layers, manual)]
+  }
+  return [
+    ...(layers.override ? [{ kind: 'clear', layer: 'override' } as const] : []),
+    ...manualWrites(layers, { ...manual, ...compact(override) }),
+  ]
+}
+
+/**
+ * A localized value edited as a whole (the Details tab's editor, or one language of it from the
+ * Translations grid). Only the languages whose text differs from what shows are written (#1381).
+ */
 function planLocalizedSave(context: PlanContext, edited: LocalizedText): Plan {
   const { layers } = context
+  const shown = shownText(layers)
+  const overTill = overridesTill(context)
   const tillText = textOf(layers.till?.value)
-  const manualText = textOf(layers.manual?.value)
-
-  if (overridesTill(context)) {
-    const shown = shownText(layers)
-    const overrideNext: LocalizedText = {}
-    const manualNext: LocalizedText = { ...manualText }
-    const changed: Locale[] = []
-    for (const locale of LOCALES) {
-      const wanted = edited[locale]
-      if ((isBlank(wanted) ? undefined : wanted) !== shown[locale]) changed.push(locale)
-      if (holds(tillText, locale)) {
-        // A language the till holds: ours goes in the override, and only where it differs.
-        if (!isBlank(wanted) && wanted !== tillText[locale]) overrideNext[locale] = wanted
-      } else if (isBlank(wanted)) {
-        delete manualNext[locale]
-      } else {
-        // A language the till lacks is ours: a translation, saved to the manual layer (D24).
-        manualNext[locale] = wanted
-      }
-    }
-    return done([
-      ...overrideWrites(layers, overrideNext, changed),
-      ...manualWrites(layers, manualNext),
-    ])
-  }
-
-  // Our own value (builder-owned, hand-made, or the till holds nothing): only what the person
-  // changed is written, so a fallback text from the till is not copied into `manual`.
-  const manualNext: LocalizedText = {}
+  const overrideNext: LocalizedText = { ...textOf(layers.override?.value) }
+  const manualNext: LocalizedText = { ...textOf(layers.manual?.value) }
+  const changed: Locale[] = []
   for (const locale of LOCALES) {
-    const wanted = edited[locale]
-    if (isBlank(wanted)) continue
-    if (!holds(manualText, locale) && wanted === tillText[locale]) continue
-    manualNext[locale] = wanted
+    const wanted = isBlank(edited[locale]) ? undefined : edited[locale]
+    if (wanted === shown[locale]) continue
+    changed.push(locale)
+    if (
+      overTill &&
+      holds(tillText, locale) &&
+      wanted !== undefined &&
+      wanted !== tillText[locale]
+    ) {
+      // Ours goes over the till's text. An older translation of ours stays where it is: writing the
+      // manual layer again would date its other languages anew and clear their review flags (D24).
+      overrideNext[locale] = wanted
+      continue
+    }
+    // Emptied, or the till's own words: the language is the till's again. Any other text is ours in
+    // a language the till lacks: a translation, saved to the manual layer (D24).
+    delete overrideNext[locale]
+    if (wanted === undefined || (overTill && holds(tillText, locale))) delete manualNext[locale]
+    else manualNext[locale] = wanted
   }
-  return done(manualWrites(layers, manualNext))
+  // Also where the till lost its value since: a language changed there leaves the override, which
+  // would otherwise go on hiding the text just typed.
+  return done(ourWrites(context, overrideNext, manualNext, changed))
 }
 
 /** A value of any other type edited as a whole. */
@@ -283,38 +319,93 @@ export function planFieldSave(context: PlanContext, edited: unknown | undefined)
   return planPlainSave(context, edited)
 }
 
-/** Revert, or take the till's value instead of ours: remove the override so the till shows. */
-export function planRevert(context: PlanContext): Plan {
-  if (!context.layers.override) return refuse('nothing_to_revert')
-  return done([{ kind: 'clear', layer: 'override' }])
-}
-
-/** Keep our override although the till changed: its whole current value is the new basis. */
-export function planKeepOverride(context: PlanContext): Plan {
-  const { override, till } = context.layers
-  if (!override) return refuse('nothing_to_revert')
-  if (!till) return refuse('no_basis')
-  return done([{ kind: 'set', layer: 'override', value: override.value, basis: till.value }])
+/**
+ * Revert, or take the till's value instead of ours: remove the override so the till shows. For a
+ * text, in the language `locale` or in every one when none is named, and a translation of ours goes
+ * with it where the till holds the language; one it lacks is never removed here (#1381).
+ */
+export function planRevert(context: PlanContext, locale?: Locale): Plan {
+  const { definition, layers } = context
+  if (definition.type !== 'localized_text') {
+    if (!layers.override) return refuse('nothing_to_revert')
+    return done([{ kind: 'clear', layer: 'override' }])
+  }
+  const tillText = textOf(layers.till?.value)
+  const overrideNext: LocalizedText = { ...textOf(layers.override?.value) }
+  const manualNext: LocalizedText = { ...textOf(layers.manual?.value) }
+  const given: Locale[] = []
+  for (const candidate of locale === undefined ? LOCALES : [locale]) {
+    const overridden = holds(overrideNext, candidate)
+    const translated = holds(manualNext, candidate) && holds(tillText, candidate)
+    if (!overridden && !translated) continue
+    given.push(candidate)
+    delete overrideNext[candidate]
+    if (translated) delete manualNext[candidate]
+  }
+  if (given.length === 0) return refuse('nothing_to_revert')
+  return done(ourWrites(context, overrideNext, manualNext, given))
 }
 
 /**
- * One language of a localized field, edited in the Translations grid: always the manual layer,
- * and only in a language the till does not hold when the till owns the field (D24).
+ * Keep ours although the till changed: its current value is the new reference. For a text, in the
+ * language `locale` or in every one when none is named; a translation of ours the till has a text
+ * for since goes into the override, the one layer that stores what the till said (#1381).
+ */
+export function planKeepOverride(context: PlanContext, locale?: Locale): Plan {
+  const { definition, layers } = context
+  const { override, till } = layers
+  if (definition.type !== 'localized_text') {
+    if (!override) return refuse('nothing_to_revert')
+    if (!till) return refuse('no_basis')
+    return done([{ kind: 'set', layer: 'override', value: override.value, basis: till.value }])
+  }
+  const ours = ourText(layers)
+  const value: LocalizedText = { ...textOf(override?.value) }
+  const kept = (locale === undefined ? LOCALES : [locale]).filter(
+    (candidate) =>
+      holds(ours, candidate) && (holds(value, candidate) || holds(textOf(till?.value), candidate)),
+  )
+  if (kept.length === 0) return refuse('nothing_to_revert')
+  if (!till) return refuse('no_basis')
+  for (const candidate of kept) value[candidate] = ours[candidate]
+  return done([
+    {
+      kind: 'set',
+      layer: 'override',
+      value: compact(value),
+      basis: till.value,
+      ...(locale === undefined ? {} : { basisLocales: [locale] }),
+    },
+  ])
+}
+
+/**
+ * True if the Translations grid shows this language read-only: the name guests read there is the
+ * till's own. A name is changed in Details, next to the till's; once ours shows, it is edited in
+ * the grid too, and emptying it gives the language back to the till (#1381).
+ */
+export function heldByTill(context: PlanContext, locale: Locale): boolean {
+  const { definition, layers } = context
+  return (
+    definition.key === 'name' &&
+    definition.owner === 'till' &&
+    holds(textOf(layers.till?.value), locale) &&
+    !holds(ourText(layers), locale)
+  )
+}
+
+/**
+ * One language of a localized field, edited in the Translations grid or filled in from a file: the
+ * same save as the Details editor's, with the other languages as they show.
  */
 export function planTranslation(
   context: PlanContext,
   locale: Locale,
   text: string | undefined,
 ): Plan {
-  const { definition, layers } = context
-  if (definition.type !== 'localized_text') return refuse('read_only')
-  if (definition.owner === 'till' && holds(textOf(layers.till?.value), locale)) {
-    return refuse('locked')
-  }
-  const next: LocalizedText = { ...textOf(layers.manual?.value) }
-  if (isBlank(text)) delete next[locale]
-  else next[locale] = text
-  return done(manualWrites(layers, next))
+  if (context.definition.type !== 'localized_text') return refuse('read_only')
+  if (heldByTill(context, locale)) return refuse('locked')
+  return planLocalizedSave(context, { ...shownText(context.layers), [locale]: text })
 }
 
 /**

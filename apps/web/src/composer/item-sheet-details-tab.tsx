@@ -5,9 +5,11 @@
 // resolver's provenance, and an editor that saves through a server action and `apply()`.
 // Ported from the Platform's ValueField / DrawerInput (see fields/field-row.tsx and
 // fields/field-editor-sheet.tsx); the rows here add what the Platform could not show: where a
-// value comes from, the till's value beside an override, Revert, and "keep mine / take the till's".
+// value comes from, the till's value beside an override, Revert, and "keep mine / take the till's",
+// for a text one language at a time (#1381).
+import type { Locale } from '@restro/core'
 import { LockIcon, TriangleAlertIcon } from 'lucide-react'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import { useState } from 'react'
 
 import { Button } from '@/components/ui/button'
@@ -24,7 +26,7 @@ import { NameFromTillNotice } from './badges'
 import { ItemSheetIssues } from './item-sheet-issues'
 import { type ItemPaymentChoice, ItemPaymentModeRow } from './item-sheet-payment-mode'
 import { ItemSheetSale } from './item-sheet-sale'
-import { badgeProvenance } from './item-sheet-support'
+import { badgeProvenance, languageName } from './item-sheet-support'
 
 export interface ItemSheetDetailsTabProps {
   data: ItemSheetData
@@ -34,10 +36,13 @@ export interface ItemSheetDetailsTabProps {
   readOnly?: boolean
   /** Saves a field's whole value (`null` = cleared); resolves true when it was saved. */
   onSave: (fieldKey: string, value: unknown | null) => Promise<boolean>
-  /** Removes our override (revert, or take the till's value); resolves true when done. */
-  onRevert: (fieldKey: string) => Promise<boolean>
-  /** Keeps a stale override; resolves true when done. */
-  onKeep: (fieldKey: string) => Promise<boolean>
+  /**
+   * Removes our value (revert, or take the till's), of a text in `locale` alone; resolves true when
+   * done.
+   */
+  onRevert: (fieldKey: string, locale?: Locale) => Promise<boolean>
+  /** Keeps ours over a till value that changed, of a text in `locale` alone; true when done. */
+  onKeep: (fieldKey: string, locale?: Locale) => Promise<boolean>
   /** The image is edited on the Media tab. */
   onOpenMedia: () => void
   /** Marks the item sold out tonight (`true`) or takes our mark off (`false`, D46). */
@@ -62,6 +67,83 @@ function LocaleProvenance({ field }: { field: SheetField }) {
   )
 }
 
+interface TillChoiceProps {
+  /** What the choice is about, as the buttons name it: the field, with its language for a text. */
+  label: string
+  /** The language of a text: its name, above the hint. */
+  heading?: string
+  definition: SheetField['definition']
+  /** What the till holds now; null shows none. */
+  tillValue: unknown | null
+  /** The till changed since ours was last chosen: "keep mine / take the till's", not Revert. */
+  stale: boolean
+  canKeep: boolean
+  busy: boolean
+  readOnly: boolean
+  onRevert: () => void
+  onKeep: () => void
+}
+
+/** The till's value under ours, and the choice between the two. */
+function TillChoice({
+  label,
+  heading,
+  definition,
+  tillValue,
+  stale,
+  canKeep,
+  busy,
+  readOnly,
+  onRevert,
+  onKeep,
+}: TillChoiceProps) {
+  const t = useTranslations('itemSheet.details')
+  const source = useTillLabel()
+  return (
+    <div className="grid w-full gap-2 rounded-md border bg-muted/30 p-2.5 text-xs">
+      {heading ? <p className="font-medium">{heading}</p> : null}
+      <p className="text-muted-foreground">
+        {stale ? t('staleHint', { source }) : t('tillValueHint', { source })}
+      </p>
+      {tillValue !== null ? (
+        <div className="text-sm" data-testid="till-value">
+          <FieldValueView definition={definition} value={tillValue} />
+        </div>
+      ) : null}
+      {readOnly ? null : (
+        <div className="flex flex-wrap gap-2">
+          {stale && canKeep ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              aria-label={t('keepFor', { field: label })}
+              onClick={onKeep}
+            >
+              {t('keep')}
+            </Button>
+          ) : null}
+          <Button
+            type="button"
+            size="sm"
+            variant={stale ? 'default' : 'outline'}
+            disabled={busy}
+            aria-label={
+              stale
+                ? t('takeTillFor', { field: label, source })
+                : t('revertFor', { field: label, source })
+            }
+            onClick={onRevert}
+          >
+            {stale ? t('takeTill', { source }) : t('revert')}
+          </Button>
+        </div>
+      )}
+    </div>
+  )
+}
+
 interface RowExtrasProps {
   field: SheetField
   busy: boolean
@@ -69,8 +151,8 @@ interface RowExtrasProps {
   readOnly: boolean
   /** The sale card above has a mark button: "For sale" may point at it (S3). */
   markable: boolean
-  onRevert: () => void
-  onKeep: () => void
+  onRevert: (locale?: Locale) => void
+  onKeep: (locale?: Locale) => void
 }
 
 /** What goes under a row's value and badge: why it is read-only, the conflict, Revert, keep / take. */
@@ -78,7 +160,7 @@ function RowExtras({ field, busy, readOnly, markable, onRevert, onKeep }: RowExt
   const t = useTranslations('itemSheet.details')
   const source = useTillLabel()
   const label = useFieldLabel(field.definition)
-  const stale = field.provenance === 'stale' || field.canKeep
+  const uiLanguage = useLocale()
   // Without a mark button the sale card says why; a note pointing at the button would contradict it.
   // A member has no show / hide switch in Structure either: no note sends them there.
   const note =
@@ -102,47 +184,44 @@ function RowExtras({ field, busy, readOnly, markable, onRevert, onKeep }: RowExt
           <span>{t(readOnly ? 'conflictReadOnly' : 'conflict', { source })}</span>
         </p>
       ) : null}
-      {field.canRevert ? (
-        <div className="grid w-full gap-2 rounded-md border bg-muted/30 p-2.5 text-xs">
-          <p className="text-muted-foreground">
-            {stale ? t('staleHint', { source }) : t('tillValueHint', { source })}
-          </p>
-          {field.tillValue !== null ? (
-            <div className="text-sm" data-testid="till-value">
-              <FieldValueView definition={field.definition} value={field.tillValue} />
+      {field.overTill ? (
+        field.overTill.map(({ locale, tillText, stale, canKeep }) => {
+          const language = languageName(locale, uiLanguage)
+          return (
+            <div
+              key={locale}
+              className="w-full"
+              data-testid="text-over-till"
+              data-locale={locale}
+              data-stale={stale}
+            >
+              <TillChoice
+                label={`${label} (${language})`}
+                heading={language}
+                definition={field.definition}
+                tillValue={tillText === null ? null : { [locale]: tillText }}
+                stale={stale}
+                canKeep={canKeep}
+                busy={busy}
+                readOnly={readOnly}
+                onRevert={() => onRevert(locale)}
+                onKeep={() => onKeep(locale)}
+              />
             </div>
-          ) : null}
-          {readOnly ? null : (
-            <div className="flex flex-wrap gap-2">
-              {stale && field.canKeep ? (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  disabled={busy}
-                  aria-label={t('keepFor', { field: label })}
-                  onClick={onKeep}
-                >
-                  {t('keep')}
-                </Button>
-              ) : null}
-              <Button
-                type="button"
-                size="sm"
-                variant={stale ? 'default' : 'outline'}
-                disabled={busy}
-                aria-label={
-                  stale
-                    ? t('takeTillFor', { field: label, source })
-                    : t('revertFor', { field: label, source })
-                }
-                onClick={onRevert}
-              >
-                {stale ? t('takeTill', { source }) : t('revert')}
-              </Button>
-            </div>
-          )}
-        </div>
+          )
+        })
+      ) : field.canRevert ? (
+        <TillChoice
+          label={label}
+          definition={field.definition}
+          tillValue={field.tillValue}
+          stale={field.provenance === 'stale' || field.canKeep}
+          canKeep={field.canKeep}
+          busy={busy}
+          readOnly={readOnly}
+          onRevert={() => onRevert()}
+          onKeep={() => onKeep()}
+        />
       ) : null}
     </>
   )
@@ -216,8 +295,8 @@ export function ItemSheetDetailsTab({
                         busy={busy}
                         readOnly={readOnly}
                         markable={markable}
-                        onRevert={() => void onRevert(key)}
-                        onKeep={() => void onKeep(key)}
+                        onRevert={(...language) => void onRevert(key, ...language)}
+                        onKeep={(...language) => void onKeep(key, ...language)}
                       />
                     }
                   />

@@ -28,7 +28,8 @@ export const OVERRIDABLE = ['never', 'never_when_orderable', 'always'] as const
 export type Overridable = (typeof OVERRIDABLE)[number]
 
 /**
- * How layers combine (doc "Combinators"): `source_first` override → till → manual → default;
+ * How layers combine (doc "Combinators"): `source_first` override → till → manual → default, and
+ * for a text with languages override → manual → till → default, one language at a time (#1381);
  * `builder_first` manual → till → default; `locked` the till only (on a till-linked node);
  * `all_true` every layer with a value must say true; `union` the set of all values;
  * `must_agree` disagreeing layers are a conflict a person resolves.
@@ -49,7 +50,7 @@ export const VISIBILITIES = ['public', 'internal'] as const
 /** Visibility of a field. */
 export type Visibility = (typeof VISIBILITIES)[number]
 
-/** What happens when the till changes after an override: open a review, keep it, or drop it. */
+/** What happens when the till changes under a text or value of ours: open a review, keep it, or drop it. */
 export const STALE_POLICIES = ['review', 'keep', 'drop'] as const
 /** Stale-override policy of a field. */
 export type StalePolicy = (typeof STALE_POLICIES)[number]

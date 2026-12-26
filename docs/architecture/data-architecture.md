@@ -162,7 +162,7 @@ Every collection path must output exactly these shapes. Adapters convert, the st
 | Key | Type | Required | Default owner |
 | --- | --- | --- | --- |
 | `name` | localized\_text | yes | barsy (display override allowed) |
-| `description` | localized\_text | no | builder (falls back to Barsy) |
+| `description` | localized\_text | no | barsy (our text ranks first per language, #1381) |
 | `price` | money | when orderable | barsy |
 | `image` | image | no | builder (falls back to Barsy picture) |
 | `allergens` | enum\_set | yes for food (may be an explicit empty set) | barsy when mapped, else builder |
@@ -325,12 +325,14 @@ Each field shows its state, so the person always knows who controls it:
 | Node | Field | The save writes |
 | --- | --- | --- |
 | Created by hand (no source link) | any | `manual` layer |
-| Linked to Barsy | builder-owned (description, image, tags, dietary) | `manual` layer |
-| Linked to Barsy | Barsy-owned and overridable (display name, or a translation in a language Barsy already holds) | An `overrides` row with the current Barsy value as its basis, plus the value in the `override` layer |
+| Linked to Barsy | builder-owned (image, tags, dietary) | `manual` layer |
+| Linked to Barsy | a text in several languages (name, title, description), in a language Barsy holds | The `override` layer, for that language, with the current Barsy value as its basis (`basisLocales`) |
+| Linked to Barsy | such a text, in a language Barsy lacks | `manual` layer |
+| Linked to Barsy | Barsy-owned and overridable, any other type (portion, allergens) | The `override` layer with the current Barsy value as its basis |
 | Linked to Barsy | Barsy-owned and not overridable (price when orderable) | Nothing. Refused with "Change this in Barsy" |
 | Any, inside a venue or service edition | fields the edition allows (hidden here, sold out today, featured) | `edition:<id>` layer |
 
-Translations (decided 2026-10-08): a language Barsy lacks is added by hand in the editor's translations tab and saved per locale to the `manual` layer. It is not an override. `localized_text` resolves per locale: Barsy's value where Barsy holds that locale, ours where it doesn't. A venue's menu languages are the ones the till fills enough plus the ones its owner switches on (D77, see Shared transforms). When Barsy's name for an item changes, our hand-added translations of it are flagged for review in the admin; they stay live meanwhile. A venue may later opt in to push our translations into its Barsy, if the API allows it; that writes item texts, which is back-office work that rule 7 excludes (D110), so it would need its own decision and is not researched yet.
+Translations (decided 2026-10-08): a language Barsy lacks is added by hand in the editor's translations tab and saved per locale to the `manual` layer. It is not an override. `localized_text` resolves per locale: the text a person typed (`override`, then `manual`), then Barsy's, then the default (#1381). So a translation of ours stays in force when Barsy later sends its own text in that language, and is marked for a person to choose (see Overrides and staleness); a language nobody typed keeps following Barsy. A read never writes into our layers. A venue's menu languages are the ones the till fills enough plus the ones its owner switches on (D77, see Shared transforms). When Barsy's name for an item changes, our hand-added translations of it in the languages Barsy lacks are flagged for review in the admin (D24); they stay live meanwhile. A venue may later opt in to push our translations into its Barsy, if the API allows it; that writes item texts, which is back-office work that rule 7 excludes (D110), so it would need its own decision and is not researched yet.
 
 ### Creating structure by hand
 
@@ -340,7 +342,7 @@ People can add Sections with no Barsy counterpart, such as a curated "Signature 
 
 1. **Link.** "Link to POS item" searches the cached Barsy articles (tier 1, not a live call). Choosing one creates the source link and triggers an immediate fetch of that article.
 2. **Merge on link.** For every Barsy-owned field where the hand-entered value differs from Barsy's, the hand value is turned into an override (basis = Barsy's value) and a review item asks "keep yours or take Barsy's". Nothing is silently lost.
-3. **Unlink.** The current Barsy values are copied into the `manual` layer, so the item keeps showing, and `orderable` becomes false.
+3. **Unlink.** The current Barsy values are copied into the `manual` layer, so the item keeps showing, and `orderable` becomes false. A text in several languages is copied only into the languages `manual` lacks, so every language reads as it did (#1381). An override stays until the text is next edited: an item without a source link takes no override, so that save moves what is left of it into `manual`. After a later link the copies are texts of ours like any other: they stay, and are marked once Barsy's text differs.
 
 ### Concurrency, order and bulk edits
 
@@ -491,7 +493,7 @@ The mapping is versioned configuration per integration, not code paths scattered
 | --- | --- | --- |
 | `article_id` | source link (`article`) | Identity only |
 | `article_name_public_ml` (`ml_data`) | `name` | `article_name` is barsy's own name, unique per catalog. It stands in, under the default language, only when the public name is empty in every language (D75), with a warning in the run and the composer; the same for an option's article |
-| `description_public` (`description_public`), `description_ml` | `description`, as fallback | Builder copy wins (see ownership) |
+| `description_public` (`description_public`), `description_ml` | `description` | Our text wins, per language (see ownership) |
 | `actual_price`, `current_price` | `price` | Parse as a decimal string, round half-up to 2 places, store integer minor units. Which one feeds `price` is the open price decision |
 | `amount_unit` + `amount_type_id` | `portion` | Unit name from `Amounttypes_getlist` |
 | `is_public` | source visibility | Combined with builder visibility by AND |
@@ -574,8 +576,9 @@ From lowest to highest: schema default → `barsy` → `manual` → `override` �
 
 | Combinator | Rule | Used for |
 | --- | --- | --- |
-| `source_first` | override → barsy → manual → default (first non-empty) | Barsy-owned fields: name, portion, translations |
-| `builder_first` | manual → barsy → default | Builder-owned fields: description, image, sort order |
+| `source_first` | override → barsy → manual → default (first non-empty) | Barsy-owned fields that are not a text in several languages: portion |
+| `source_first` on a `localized_text` | per language: override → manual → barsy → default (#1381) | name, title and description, of items, sections, modifier groups and options |
+| `builder_first` | manual → barsy → default | Builder-owned fields: image, sort order, the menu's own title and intro |
 | `locked` | barsy only; overrides refused | Price on an orderable Item |
 | `all_true` | every layer that has a value must say true | Visibility, for sale |
 | `union` | the set of all values | Tags, dietary labels |
@@ -585,8 +588,8 @@ From lowest to highest: schema default → `barsy` → `manual` → `override` �
 
 | Field | Owner | Combinator | Override allowed | When Barsy changes after an override |
 | --- | --- | --- | --- | --- |
-| `name` | barsy | `source_first` | Yes, display only (receipts keep Barsy's name) | Override marked stale → review |
-| `description` | builder | `builder_first` | n/a | Nothing; Barsy's text is only a fallback |
+| `name` | barsy | `source_first`, per language | Yes, display only (receipts keep Barsy's name) | Our text stays, marked stale → review |
+| `description` | barsy | `source_first`, per language | Yes | Our text stays, marked stale → review |
 | `price` | barsy | `locked` when orderable, `source_first` otherwise | Only on display-only Items | n/a |
 | `image` | builder | `builder_first` | n/a | Nothing |
 | `allergens` | barsy when mapped, else builder | `must_agree` | Through conflict resolution only | Conflict re-opened; publish of that Item blocked |
@@ -602,9 +605,11 @@ The rule behind the asymmetry: the builder can always make the menu more conserv
 
 An override stores its value and its basis, the Barsy value at the moment it was made. Each time the `barsy` layer changes for that field, the resolver compares the new Barsy value with the basis. If they differ, the override becomes stale. The field definition's policy then applies: `review` (default; the override stays in force and a review item opens), `keep`, or `drop` (Barsy's new value takes over).
 
-A field has one basis and one mark, also when its text is in several languages. What the basis holds is the source value a person has looked at, so in a text it moves one language at a time (#1378). A save over an existing override names the languages the person changed (`basisLocales`): for those the source's value of today is stored, and every other language keeps the value it had in the stored basis. So a source change in a language nobody touched stays marked, whichever other language is saved, and the mark goes when the last changed language has been edited. "Keep ours" names no languages and takes the source's whole value; "take the source's" removes the override; a first override takes the whole value too. A save that changes neither our text nor the basis writes nothing. The one rule is `overrideBasis` in core, used by the planner and by `apply()`, which runs it under the document lock after the check of #1165. Overrides stored before this hold a whole source text and work unchanged. An Undo of Fill in from a file looks at nothing, so an override that still stands keeps the basis it has at that moment; one that the run had removed goes back over the source's value of today. The basis from before the run is not kept anywhere, so a mark that the run itself settled does not come back with the Undo.
+A field has one basis and one mark, also when its text is in several languages. What the basis holds is the source value a person has looked at, so in a text it moves one language at a time (#1378). A save over an existing override names the languages the person changed (`basisLocales`): for those the source's value of today is stored, and every other language keeps the value it had in the stored basis. So a source change in a language nobody touched stays marked, whichever other language is saved, and the mark goes when the last changed language has been edited. "Keep ours" and "take the source's" of a text are answered one language at a time (#1381): the first stores the source's text of that language as the basis, the second removes our text of that language only, from `override` and `manual`, and the language follows the source from then on. Asked for a whole field, "keep ours" names no languages and takes the source's whole value, and "take the source's" removes the override. A first override takes the whole value too. A save that changes neither our text nor the basis writes nothing. The one rule is `overrideBasis` in core, used by the planner and by `apply()`, which runs it under the document lock after the check of #1165. Overrides stored before this hold a whole source text and work unchanged. An Undo of Fill in from a file looks at nothing, so an override that still stands keeps the basis it has at that moment; one that the run had removed goes back over the source's value of today. The basis from before the run is not kept anywhere, so a mark that the run itself settled does not come back with the Undo.
 
-The mark compares every language of the source's text, also one we have no text of our own for. "Keep ours" is offered in the item panel only, so on a section such a change stays marked until a text of ours is saved in that language or our title is taken away.
+The mark looks only at the languages our own text covers (#1381): in any other language guests read the source's text, so there is nothing to choose. A translation of ours in the `manual` layer has no basis. Where the source holds the same language, with another text and with no override there, nobody has chosen yet, so it is marked; "keep ours" then writes it to the `override` layer with the basis, which is what tells a kept text from one the source has changed again. Equal texts are never marked. A mark needs no stored value of its own, and a read raises or clears one only through a text it brought.
+
+"Take the source's" writes `manual` again without that language, which dates its other languages anew, so it can also clear their D24 review flag. "Keep ours" is offered in the item panel only, so on a section the mark stays until a text of ours is saved in that language or taken away.
 
 ### Computed fields
 
@@ -623,6 +628,8 @@ for each node, for each field definition f:
     value      = combine(f.combinator, candidates)
     if f.combinator == must_agree and candidates disagree: mark conflict
     if f.overridable and an override exists and override.basis != barsy value: mark override stale
+        (a localized_text: per language our text covers; ours in manual, where barsy holds another
+         text and no override answers it, is marked too)
     validate(value, f) -> errors and warnings
 add computed fields; drop fields with visibility = internal from the public view
 ```

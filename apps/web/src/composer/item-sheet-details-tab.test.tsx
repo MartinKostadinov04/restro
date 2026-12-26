@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
 import { ITEM_GROUPS } from '@/fields/item-groups'
+import type { SheetField } from '@/server/item-sheet/types'
 import { renderWithIntl } from '@/test-utils'
 
 import { ItemSheetDetailsTab, type ItemSheetDetailsTabProps } from './item-sheet-details-tab'
@@ -279,6 +280,88 @@ describe('the Details tab', () => {
     expect(onKeep).toHaveBeenCalledWith('portion')
     await userEvent.click(within(portion).getByRole('button', { name: /take barsy's value/i }))
     expect(onRevert).toHaveBeenCalledWith('portion')
+  })
+
+  describe('a text, language by language (#1381)', () => {
+    /** Ours in two languages barsy has texts of its own in, one of them never decided. */
+    const name: Partial<SheetField> = {
+      value: { bg_BG: 'Негрони', en_US: 'House Negroni', de_DE: 'Haus-Negroni' },
+      provenance: 'stale',
+      layer: 'till',
+      canRevert: true,
+      canKeep: true,
+      tillValue: { bg_BG: 'Негрони', en_US: 'Negroni', de_DE: 'Negroni 80' },
+      overTill: [
+        { locale: 'en_US', tillText: 'Negroni', stale: false, canKeep: true },
+        { locale: 'de_DE', tillText: 'Negroni 80', stale: true, canKeep: true },
+      ],
+    }
+    const box = (locale: string) => {
+      const found = row('name').querySelector<HTMLElement>(
+        `[data-testid="text-over-till"][data-locale="${locale}"]`,
+      )
+      if (!found) throw new Error(`no choice for ${locale}`)
+      return within(found)
+    }
+
+    it("shows barsy's text of each language ours covers, and only of those", () => {
+      setup(sheetData({ fields: { name } }))
+      expect(within(row('name')).getAllByTestId('text-over-till')).toHaveLength(2)
+      expect(box('de_DE').getByText('German')).toBeTruthy()
+      expect(box('de_DE').getByText(/barsy changed this after you replaced it/i)).toBeTruthy()
+      expect(box('de_DE').getByTestId('till-value').textContent).toContain('Negroni 80')
+      expect(box('de_DE').getByTestId('till-value').textContent).not.toContain('Негрони')
+      expect(box('en_US').getByText('English')).toBeTruthy()
+      expect(box('en_US').getByText("barsy's value:")).toBeTruthy()
+      expect(box('en_US').queryByText(/barsy changed this/i)).toBeNull()
+    })
+
+    it('keeps ours for that language alone', async () => {
+      const { onKeep, onRevert } = setup(sheetData({ fields: { name } }))
+      expect(box('en_US').queryByRole('button', { name: /keep my value/i })).toBeNull()
+      await userEvent.click(
+        box('de_DE').getByRole('button', { name: 'Keep my value for Name (German)' }),
+      )
+      expect(onKeep).toHaveBeenCalledExactlyOnceWith('name', 'de_DE')
+      expect(onRevert).not.toHaveBeenCalled()
+    })
+
+    it("takes barsy's text for that language alone, marked or not", async () => {
+      const { onKeep, onRevert } = setup(sheetData({ fields: { name } }))
+      await userEvent.click(
+        box('de_DE').getByRole('button', { name: "Take barsy's value for Name (German)" }),
+      )
+      expect(onRevert).toHaveBeenLastCalledWith('name', 'de_DE')
+      await userEvent.click(
+        box('en_US').getByRole('button', { name: "Revert Name (English) to barsy's value" }),
+      )
+      expect(onRevert).toHaveBeenLastCalledWith('name', 'en_US')
+      expect(onRevert).toHaveBeenCalledTimes(2)
+      expect(onKeep).not.toHaveBeenCalled()
+    })
+
+    it('shows no text, and offers no "Keep mine", once barsy holds none to keep ours over', () => {
+      setup(
+        sheetData({
+          fields: {
+            name: {
+              ...name,
+              canKeep: false,
+              overTill: [{ locale: 'de_DE', tillText: null, stale: true, canKeep: false }],
+            },
+          },
+        }),
+      )
+      expect(box('de_DE').queryByTestId('till-value')).toBeNull()
+      expect(box('de_DE').queryByRole('button', { name: /keep my value/i })).toBeNull()
+      expect(box('de_DE').getByRole('button', { name: /take barsy's value/i })).toBeTruthy()
+    })
+
+    it('shows a member (RR-70) both texts and no button', () => {
+      setup(sheetData({ fields: { name } }), { readOnly: true })
+      expect(box('de_DE').getByTestId('till-value').textContent).toContain('Negroni 80')
+      expect(box('de_DE').queryAllByRole('button')).toEqual([])
+    })
   })
 
   it("lists the resolver's findings at the top, blocking ones first", () => {

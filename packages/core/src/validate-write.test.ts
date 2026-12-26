@@ -62,6 +62,11 @@ describe('validateWrite', () => {
         'item',
         write('name', 'override', { en_US: 'Negroni Sbagliato' }, { basis: { en_US: 'Negroni' } }),
       ),
+      validateWrite(
+        template,
+        'item',
+        write('description', 'override', { de_DE: 'Gin' }, { basis: { de_DE: 'Gin (Kasse)' } }),
+      ),
       validateWrite(template, 'item', write('visible', 'till', true)),
       validateWrite(template, 'item', write('visible', 'manual', false)),
       validateWrite(template, 'item', write('for_sale', 'edition:service-2026-10-08', false)),
@@ -134,11 +139,7 @@ describe('validateWrite', () => {
 
   it('rejects overrides where the field is not overridable, and a bad basis', () => {
     expectRejected(
-      validateWrite(
-        template,
-        'item',
-        write('description', 'override', { en_US: 'x' }, { basis: { en_US: 'y' } }),
-      ),
+      validateWrite(template, 'item', write('internal_note', 'override', 'x', { basis: 'y' })),
       'layer_not_allowed',
     )
     expectRejected(

@@ -334,6 +334,68 @@ describe.skipIf(!hasDatabase)('fill in from a file, Save (as restro_app)', () =>
     ])
   })
 
+  it('a text goes over the POS’s in the language it has one, and comes back off (#1381)', async () => {
+    const item = await newItem('И3', { description: { bg_BG: 'От касата' } })
+    const cells: FillRow = { 'description.bg_BG': 'Наше', ...en('Ours') }
+    const runId = await start([item])
+    expect(await save(runId, await rowsFor([row(item, cells, { replace: true })]))).toEqual([
+      { kind: 'saved', itemId: item, written: ['description.bg_BG', 'description.en_US'] },
+    ])
+    expect(await stored(item, 'description', 'override')).toEqual({
+      value: { bg_BG: 'Наше' },
+      basis: { bg_BG: 'От касата' },
+    })
+    expect((await stored(item, 'description'))?.value).toEqual({ en_US: 'Ours' })
+
+    const { venueId, menuId } = scope
+    expect(await undoEnrichmentRun(app, tenant, { venueId, menuId, runId, actor })).toMatchObject({
+      restored: 1,
+      left: [],
+    })
+    expect(await stored(item, 'description', 'override')).toBeUndefined()
+    expect(await stored(item, 'description')).toBeUndefined()
+  })
+
+  it('a text of a file stays when the POS sends its own, and the next file goes over it (#1381)', async () => {
+    const item = await newItem('И4')
+    await fill([row(item, en('Ours'))], [item])
+    await byPos([fromPos(item, 'description', { en_US: 'From the POS' })])
+
+    const shown = previewRows(await menuOf(), [row(item, en('Crisp'))])
+    expect(shown).toMatchObject([{ cells: [{ answer: 'kept', now: 'Ours' }] }])
+
+    const runId = await start([item])
+    const [again] = await rowsFor([row(item, en('Crisp'), { replace: true })])
+    expect(await save(runId, [again as FillSaveRow])).toEqual([
+      { kind: 'saved', itemId: item, written: ['description.en_US'] },
+    ])
+    expect(await stored(item, 'description', 'override')).toEqual({
+      value: { en_US: 'Crisp' },
+      basis: { en_US: 'From the POS' },
+    })
+    // Undo brings back the first file's text, not the one of the POS.
+    const { venueId, menuId } = scope
+    await undoEnrichmentRun(app, tenant, { venueId, menuId, runId, actor })
+    expect(previewRows(await menuOf(), [row(item, en('Crisp'))])).toMatchObject([
+      { cells: [{ answer: 'kept', now: 'Ours' }] },
+    ])
+  })
+
+  it('a row that says what the POS says gives it the language back, and names the cell once (#1381)', async () => {
+    const item = await newItem('И5', { description: { bg_BG: 'От касата', en_US: 'From the POS' } })
+    const ours = { bg_BG: 'Наше', en_US: 'Ours' }
+    const basis = { bg_BG: 'От касата', en_US: 'From the POS' }
+    await edit([
+      set(item, 'description', { en_US: 'Before' }),
+      set(item, 'description', ours, { layer: 'override', basis }),
+    ])
+    expect(await fill([row(item, en('From the POS'), { replace: true })], [item])).toEqual([
+      { kind: 'saved', itemId: item, written: ['description.en_US'] },
+    ])
+    expect(await stored(item, 'description')).toBeUndefined()
+    expect((await stored(item, 'description', 'override'))?.value).toEqual({ bg_BG: 'Наше' })
+  })
+
   it('leaves an item’s name "changed in the POS" as it was (#1378)', async () => {
     const item = await newItem('И2')
     const name = { value: { bg_BG: 'Нашето име' }, basis: { bg_BG: 'И2' } }

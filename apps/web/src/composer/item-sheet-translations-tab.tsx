@@ -2,10 +2,11 @@
 
 import type { Locale } from '@restro/core'
 // The Translations tab: the item's localized fields (name, description) as a grid of the venue's
-// languages. A language the till holds is shown read-only; one it lacks is ours to write, saved per
-// language to the manual layer (D24: a translation, not an override). Cells with no text are
-// highlighted, and a translation whose till text changed after it was written carries the review
-// flag (our text stays live meanwhile).
+// languages. A name the till holds in a language is shown read-only (it is renamed in Details); every
+// other text is ours to write, one language at a time. Ours is what guests read, over a text of the
+// till's too: emptying it brings the till's back (#1381). Cells with no text are highlighted, and a
+// translation whose till text changed after it was written carries the review flag (D24; our text
+// stays live meanwhile).
 import { LockIcon } from 'lucide-react'
 import { useLocale, useTranslations } from 'next-intl'
 import { useId, useState } from 'react'
