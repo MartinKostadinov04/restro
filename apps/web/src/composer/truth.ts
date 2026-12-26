@@ -12,7 +12,7 @@ import type { ComposerIssue, ComposerItem, ComposerView } from './view-model'
 const isLinkIssue = (issue: ComposerIssue) =>
   issue.code === 'link_missing' || issue.code === 'link_deleted'
 
-const dropped = (issues: readonly ComposerIssue[]) => issues.some(isLinkIssue)
+export const isDropped = (issues: readonly ComposerIssue[]) => issues.some(isLinkIssue)
 
 export type ItemReason =
   | {
@@ -37,7 +37,7 @@ export interface ItemSwitch {
 
 /** Why the item is kept off, the first that applies (the ticket's table, in its order). */
 function itemBlock(item: ComposerItem): ItemReason | null {
-  if (dropped(item.issues)) return { kind: 'gone' }
+  if (isDropped(item.issues)) return { kind: 'gone' }
   if (item.hiddenBy === 'till') return { kind: 'tillHidden' }
   if (item.offSale === 'till') return { kind: 'offSaleTill' }
   if (item.offSale === 'other') return { kind: 'offSaleOther' }
@@ -80,7 +80,9 @@ export function isGone(view: ComposerView, sectionId: NodeId): boolean {
   const itemIds = subtreeOf(view, sectionId).flatMap((id) =>
     (view.placements[id] ?? []).map((placement) => placement.itemId),
   )
-  return itemIds.length > 0 && itemIds.every((itemId) => dropped(view.items[itemId]?.issues ?? []))
+  return (
+    itemIds.length > 0 && itemIds.every((itemId) => isDropped(view.items[itemId]?.issues ?? []))
+  )
 }
 
 /** The child sections of a parent (`null` = the menu) that are still in the list, in order. */
@@ -171,7 +173,7 @@ export function sectionSwitch(view: ComposerView, sectionId: NodeId): SectionSwi
   if (!section) return { on: false, blocked: true, line: null }
   const above = ancestorsOf(view, sectionId)
   if (foldedIds(view).has(sectionId)) return off({ kind: 'gone' })
-  if (dropped(section.issues)) return off({ kind: 'noLonger' })
+  if (isDropped(section.issues)) return off({ kind: 'noLonger' })
   const parent = above.find((id) => view.sections[id]?.ownShown === false)
   // "Show that section first" only where it can be shown: the owner's own hide.
   if (parent !== undefined) {

@@ -1,85 +1,20 @@
 // @vitest-environment jsdom
-// The composer's tag screens (brief S3-06): the chips on an item row, the multi-select bar, the
-// strip with "select all" and the tag filter, and the Tags panel.
+// The composer's tag screens (brief S3-06): the multi-select bar, the strip with "select all", and
+// the Tags panel.
 import { DragDropContext } from '@hello-pangea/dnd'
-import { newId } from '@restro/core'
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
 import { renderWithIntl } from '@/test-utils'
 
-import { ItemChips } from './item-chips'
 import { ItemPane } from './item-pane'
 import { ItemToolbar } from './item-toolbar'
 import { SelectionBar } from './selection-bar'
 import { TagsPanel } from './tags-panel'
 import { makeTestState, WithComposer } from './test-state'
-import type { ComposerItem } from './view-model'
 
 const names = (nodes: HTMLElement[]) => nodes.map((node) => node.textContent)
-
-describe('the chips on an item row', () => {
-  it('shows the active tags in the venue’s order and the dietary labels, never an archived tag', () => {
-    const state = makeTestState()
-    const negroni = state.view.items[state.ids.negroni] as ComposerItem
-    renderWithIntl(
-      <WithComposer state={state}>
-        <ItemChips item={negroni} />
-      </WithComposer>,
-    )
-    // Negroni holds Signature, Spicy and the archived Old; it is vegan.
-    expect(names(screen.getAllByTestId('tag-chip'))).toEqual(['Signature', 'Spicy'])
-    expect(names(screen.getAllByTestId('dietary-chip'))).toEqual(['Vegan'])
-    expect(screen.queryByText('Old')).toBeNull()
-  })
-
-  it('shows three tags at most, then “+N” that lists the others', () => {
-    const state = makeTestState()
-    const extra = [newId('tg'), newId('tg'), newId('tg')]
-    const tags = Object.fromEntries(
-      extra.map((id, index) => [
-        id,
-        {
-          id,
-          name: `Extra ${index}`,
-          label: { bg_BG: `Extra ${index}` },
-          color: 'muted' as const,
-          archived: false,
-        },
-      ]),
-    )
-    const view = {
-      ...state.view,
-      tagIds: [...state.view.tagIds, ...extra],
-      tags: { ...state.view.tags, ...tags },
-    }
-    const item: ComposerItem = {
-      ...(state.view.items[state.ids.spritz] as ComposerItem),
-      tags: [state.ids.signature, state.ids.spicy, state.ids.local, ...extra],
-    }
-    renderWithIntl(
-      <WithComposer state={{ ...state, view }}>
-        <ItemChips item={item} />
-      </WithComposer>,
-    )
-    expect(names(screen.getAllByTestId('tag-chip'))).toEqual(['Signature', 'Spicy', 'Local'])
-    const more = screen.getByTestId('more-chip')
-    expect(more.textContent).toBe('+3')
-    expect(more.getAttribute('title')).toBe('More tags: Extra 0, Extra 1, Extra 2')
-  })
-
-  it('draws nothing for an item without tags or dietary labels', () => {
-    const state = makeTestState()
-    const lager = state.view.items[state.ids.lager] as ComposerItem
-    const { container } = renderWithIntl(
-      <WithComposer state={state}>
-        <ItemChips item={lager} />
-      </WithComposer>,
-    )
-    expect(container.textContent).toBe('')
-  })
-})
 
 describe('the multi-select bar', () => {
   it('is not there until something is selected', () => {
@@ -209,13 +144,13 @@ describe('the multi-select bar', () => {
   })
 })
 
-describe('select all and the tag filter', () => {
+describe('select all', () => {
   it('selects all the items the list shows, and unselects them when all are selected', async () => {
     const state = makeTestState()
     const shown = [state.ids.negroni, state.ids.spritz]
     renderWithIntl(
       <WithComposer state={state}>
-        <ItemToolbar visibleIds={shown} totalCount={2} />
+        <ItemToolbar visibleIds={shown} />
       </WithComposer>,
     )
     await userEvent.click(screen.getByTestId('select-all'))
@@ -228,7 +163,7 @@ describe('select all and the tag filter', () => {
     state.selected = new Set(shown)
     const { unmount } = renderWithIntl(
       <WithComposer state={state}>
-        <ItemToolbar visibleIds={shown} totalCount={2} />
+        <ItemToolbar visibleIds={shown} />
       </WithComposer>,
     )
     const checkbox = screen.getByTestId('select-all') as HTMLInputElement
@@ -241,45 +176,16 @@ describe('select all and the tag filter', () => {
     partial.selected = new Set([partial.ids.negroni])
     renderWithIntl(
       <WithComposer state={partial}>
-        <ItemToolbar visibleIds={[partial.ids.negroni, partial.ids.spritz]} totalCount={2} />
+        <ItemToolbar visibleIds={[partial.ids.negroni, partial.ids.spritz]} />
       </WithComposer>,
     )
     const some = screen.getByTestId('select-all') as HTMLInputElement
     expect(some.checked).toBe(false)
     expect(some.indeterminate).toBe(true)
   })
-
-  it('offers the active tags in the filter and toggles one with the keyboard', async () => {
-    const state = makeTestState()
-    renderWithIntl(
-      <WithComposer state={state}>
-        <ItemToolbar visibleIds={[state.ids.negroni, state.ids.spritz]} totalCount={2} />
-      </WithComposer>,
-    )
-    const trigger = screen.getByTestId('tag-filter')
-    trigger.focus()
-    await userEvent.keyboard('{Enter}')
-    const options = await screen.findAllByTestId('tag-filter-option')
-    expect(options.map((option) => option.textContent)).toEqual(['Signature', 'Spicy', 'Local'])
-    await userEvent.keyboard('{ArrowDown}{Enter}')
-    expect(state.toggleTagFilter).toHaveBeenCalledTimes(1)
-  })
-
-  it('shows what is filtered by, how many items match, and stops filtering by a tag', async () => {
-    const state = makeTestState()
-    state.tagFilter = new Set([state.ids.local])
-    renderWithIntl(
-      <WithComposer state={state}>
-        <ItemToolbar visibleIds={[state.ids.spritz]} totalCount={2} />
-      </WithComposer>,
-    )
-    expect(screen.getByTestId('filter-count').textContent).toBe('Showing 1 of 2')
-    await userEvent.click(screen.getByRole('button', { name: 'Stop filtering by Local' }))
-    expect(state.toggleTagFilter).toHaveBeenCalledWith(state.ids.local)
-  })
 })
 
-describe('the item list under a filter', () => {
+describe('the item list', () => {
   function pane(state: ReturnType<typeof makeTestState>) {
     return renderWithIntl(
       <WithComposer state={state}>
@@ -290,32 +196,12 @@ describe('the item list under a filter', () => {
     )
   }
 
-  it('shows only the items with the chosen tag in the open section', () => {
-    const state = makeTestState({ tagFilter: new Set() })
-    state.tagFilter = new Set([state.ids.local])
-    pane(state)
-    expect(names(screen.getAllByTestId('item-open'))).toEqual(['Spritz'])
-  })
-
-  it('shows every item again without a filter, and each row has a checkbox and its chips', () => {
+  it('gives each row a checkbox and no chips', () => {
     const state = makeTestState()
     pane(state)
-    expect(names(screen.getAllByTestId('item-open'))).toEqual(['Negroni', 'Spritz'])
     expect(screen.getAllByTestId('item-select')).toHaveLength(2)
-    const negroni = screen.getAllByTestId('item-row')[0] as HTMLElement
-    expect(names(within(negroni).getAllByTestId('tag-chip'))).toEqual(['Signature', 'Spicy'])
-  })
-
-  it('says so when the filter hides everything, and clears it', async () => {
-    const state = makeTestState()
-    state.selection = state.ids.beer
-    state.tagFilter = new Set([state.ids.local])
-    pane(state)
-    expect(screen.getByTestId('filter-empty')).toBeTruthy()
-    await userEvent.click(
-      within(screen.getByTestId('filter-empty')).getByRole('button', { name: 'Clear filter' }),
-    )
-    expect(state.clearTagFilter).toHaveBeenCalledTimes(1)
+    expect(screen.queryByTestId('tag-chip')).toBeNull()
+    expect(screen.queryByTestId('dietary-chip')).toBeNull()
   })
 
   it('ticks a row with its checkbox', async () => {

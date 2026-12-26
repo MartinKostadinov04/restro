@@ -9,7 +9,6 @@ import { describe, expect, it } from 'vitest'
 
 import { renderWithIntl } from '@/test-utils'
 
-import { SaleBadge } from './badges'
 import { ItemPane } from './item-pane'
 import { ItemSheetSale } from './item-sheet-sale'
 import { SoldOutChip, soldOutTonightIds } from './sold-out-chip'
@@ -50,46 +49,19 @@ const rowOf = (name: string) => {
   return found
 }
 
-describe('the sale badge', () => {
-  it('says "Sold out tonight" for a manager\'s mark, in English and in Bulgarian', () => {
-    const { unmount } = renderWithIntl(<SaleBadge soldOutTonight offSale={null} />)
-    expect(screen.getByTestId('sold-out-badge').textContent).toBe('Sold out tonight')
-    unmount()
-    renderWithIntl(<SaleBadge soldOutTonight offSale={null} />, { locale: 'bg' })
-    expect(screen.getByTestId('sold-out-badge').textContent).toBe('Изчерпано тази вечер')
-  })
-
-  it('says "Not on sale in barsy" when barsy has it off sale, whatever else is true', () => {
-    renderWithIntl(<SaleBadge soldOutTonight={false} offSale="till" />, { locale: 'bg' })
-    expect(screen.getByTestId('off-sale-badge').textContent).toBe('Не се продава в barsy')
-    expect(screen.queryByTestId('sold-out-badge')).toBeNull()
-  })
-
-  it('draws nothing for an item on sale', () => {
-    const { container } = renderWithIntl(<SaleBadge soldOutTonight={false} offSale={null} />)
-    expect(container.textContent).toBe('')
-  })
-})
-
 describe('an item row', () => {
-  it('shows the badge only on the marked row, and the barsy badge on the item barsy has off sale', () => {
-    const state = stateWith({})
-    const [negroni, spritz] = [state.ids.negroni, state.ids.spritz]
-    state.view = {
-      ...state.view,
-      items: {
-        ...state.view.items,
-        [negroni]: { ...(state.view.items[negroni] as ComposerItem), soldOutTonight: true },
-        [spritz]: { ...(state.view.items[spritz] as ComposerItem), offSale: 'till' },
-      },
+  it('says why under the marked row only, and under the item barsy has off sale', () => {
+    const state = makeTestState()
+    const change = (id: typeof state.ids.negroni, patch: Partial<ComposerItem>) => {
+      const items = state.view.items as Record<string, ComposerItem>
+      items[id] = { ...(items[id] as ComposerItem), ...patch }
     }
+    change(state.ids.negroni, { soldOutTonight: true })
+    change(state.ids.spritz, { offSale: 'till' })
     pane(state)
-    expect(within(rowOf('Negroni')).getByTestId('sold-out-badge').textContent).toBe(
-      'Sold out tonight',
-    )
-    expect(within(rowOf('Spritz')).getByTestId('off-sale-badge').textContent).toBe(
-      'Not on sale in barsy',
-    )
+    const reasonOf = (name: string) => within(rowOf(name)).getByTestId('item-reason').textContent
+    expect(reasonOf('Negroni')).toContain('Sold out tonight')
+    expect(reasonOf('Spritz')).toContain('Not on sale in barsy')
   })
 
   it('has "Sold out tonight" in its menu, which marks that one item', async () => {

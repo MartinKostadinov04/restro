@@ -21,7 +21,8 @@ export function makeTestState(overrides: Partial<ComposerState> = {}): TestState
     locale: 'en_US',
     overTarget: null,
     selected: new Set(),
-    tagFilter: new Set(),
+    narrowed: null,
+    languages: ['en_US'],
     canEdit: true,
     canMarkSoldOut: true,
     canCreateItem: true,
@@ -42,6 +43,8 @@ export function makeTestState(overrides: Partial<ComposerState> = {}): TestState
     startRename: vi.fn(),
     renameSection: vi.fn(),
     renameItem: vi.fn(),
+    setNarrowed: vi.fn(),
+    openNames: vi.fn(),
     deleteSection: vi.fn(),
     deleteItem: vi.fn(),
     moveItemUp: vi.fn(),
@@ -59,8 +62,6 @@ export function makeTestState(overrides: Partial<ComposerState> = {}): TestState
     toggleSelected: vi.fn(),
     selectItems: vi.fn(),
     clearSelection: vi.fn(),
-    toggleTagFilter: vi.fn(),
-    clearTagFilter: vi.fn(),
     ...overrides,
   }
 }

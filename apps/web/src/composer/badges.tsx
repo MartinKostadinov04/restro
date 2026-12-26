@@ -1,6 +1,6 @@
 'use client'
 
-// The small status badges on every composer row: where it comes from (From {source} / Owned
+// The small status badges of the Structure (a section's head, the item's panel): where it comes from (From {source} / Owned
 // here), why it is hidden (Hidden by {source} / Hidden), whether the name shown is the till's own
 // for want of a public one (D75), and how many problems the resolver found.
 // `{source}` is the name of the till the menu comes from (`useTillLabel`, brief CF-03).
@@ -12,7 +12,7 @@ import { Badge } from '@/components/ui/badge'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { useTillLabel } from '@/fields/till-label'
 
-import type { ComposerIssue, ComposerOrigin, ItemHiddenBy, ItemOffSale } from './view-model'
+import type { ComposerIssue, ComposerOrigin, ItemHiddenBy } from './view-model'
 
 /** From {source} (mirrors an object of the till) or Owned here (made in the composer). */
 export function OriginBadge({ origin }: { origin: ComposerOrigin }) {
@@ -50,35 +50,6 @@ export function HiddenBadge({ hiddenBy }: { hiddenBy: ItemHiddenBy | 'section' }
   return (
     <Badge variant="secondary" data-testid="hidden-badge" data-hidden-by={hiddenBy}>
       {hiddenBy === 'other' ? t('hiddenOther') : t('hidden')}
-    </Badge>
-  )
-}
-
-/**
- * Where an item stands on sale (brief S3-08, D46): "Sold out tonight" for a manager's mark, "Not
- * on sale in {source}" when the till has it off sale (ours cannot undo that, rule 5). Renders
- * nothing for an item that is on sale.
- */
-export function SaleBadge({
-  soldOutTonight,
-  offSale,
-}: {
-  soldOutTonight: boolean
-  offSale: ItemOffSale | null
-}) {
-  const t = useTranslations('composer.badges')
-  const source = useTillLabel()
-  if (offSale !== null) {
-    return (
-      <Badge variant="warning" data-testid="off-sale-badge" data-off-sale={offSale}>
-        {offSale === 'till' ? t('offSaleTill', { source }) : t('offSaleOther')}
-      </Badge>
-    )
-  }
-  if (!soldOutTonight) return null
-  return (
-    <Badge variant="danger" data-testid="sold-out-badge">
-      {t('soldOutTonight')}
     </Badge>
   )
 }
@@ -149,35 +120,6 @@ export function NameFromTillNotice({ readOnly = false }: { readOnly?: boolean })
         <p className="text-muted-foreground">{t(helpKey('item', readOnly), { source })}</p>
       </div>
     </section>
-  )
-}
-
-/**
- * "Overrides to review" (V12): the till changed a value we wrote over since we wrote it, and a
- * person should keep ours or take the till's (in the item's sheet). A tap, a click or Enter says so; to a
- * member (`readOnly`, RR-70), who has neither button, it says who decides.
- */
-export function ReviewBadge({ count, readOnly = false }: { count: number; readOnly?: boolean }) {
-  const t = useTranslations('composer.badges')
-  const source = useTillLabel()
-  return (
-    <Popover>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          className="rounded-full focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:outline-none"
-          data-testid="review-badge"
-          data-count={count}
-        >
-          <Badge variant="warning">{t('review', { count })}</Badge>
-        </button>
-      </PopoverTrigger>
-      <PopoverContent className="w-72 text-sm">
-        <p data-testid="review-help">
-          {t(readOnly ? 'reviewHelpReadOnly' : 'reviewHelp', { source })}
-        </p>
-      </PopoverContent>
-    </Popover>
   )
 }
 

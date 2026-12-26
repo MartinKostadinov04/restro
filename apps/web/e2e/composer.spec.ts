@@ -140,7 +140,7 @@ async function snapshot(fileName: string, target: Page = page) {
 const venuePath = () => /^\/venues\/vn_[^/?]+/.exec(new URL(page.url()).pathname)?.[0] ?? ''
 
 // --- tests -----------------------------------------------------------------------------------
-test('opens on the Studio tab with the demo menu: sections, items, badges', async () => {
+test('opens on the Studio tab with the demo menu: sections, items, what is left to finish', async () => {
   // D92: the Studio opens on its Structure subtab, on the venue's live menu.
   await expect(page.getByRole('tab', { name: 'Структура' })).toHaveAttribute(
     'aria-selected',
@@ -151,10 +151,16 @@ test('opens on the Studio tab with the demo menu: sections, items, badges', asyn
   await expect(page.getByTestId('pane-title')).toHaveText('Коктейли')
   expect((await itemNames()).slice(0, 2)).toEqual(['Негрони', 'Аперол Шприц'])
   await expect(page.getByTestId('item-row')).toHaveCount(7)
-  await expect(itemRow('Негрони').getByTestId('origin-badge')).toHaveText('От barsy')
-  // Items without allergens or an English name carry an issues badge.
-  await expect(itemRow('Мохито').getByTestId('issues-badge')).toBeVisible()
-  await expect(itemRow('Негрони').getByTestId('issues-badge')).toHaveCount(0)
+  // Rows carry no badge (#1366): the line over the list says what is left, and narrows the list.
+  await expect(itemRow('Мохито').locator('[data-slot=badge]')).toHaveCount(0)
+  const noEnglish = page.locator('[data-testid=finish-kind][data-kind="translation:en_US"]')
+  await noEnglish.click()
+  await expect(noEnglish).toHaveAttribute('aria-pressed', 'true')
+  await expect(itemRow('Мохито')).toBeVisible()
+  await expect(itemRow('Негрони')).toHaveCount(0)
+  await page.getByTestId('finish-clear').click()
+  await expect(noEnglish).toBeFocused()
+  await expect(page.getByTestId('item-row')).toHaveCount(7)
   // The open section is in the URL.
   await expect(page.getByTestId('section-row').first()).toHaveAttribute('data-selected', 'true')
   await snapshot('composer-bg-light-desktop.png')
@@ -219,7 +225,6 @@ test('the item barsy hides cannot be shown from the composer', async () => {
   await openSection('Бира')
   const row = itemRow('Гинес 440 мл')
   await expect(row).toHaveAttribute('data-hidden-by', 'till')
-  await expect(row.getByTestId('hidden-badge')).toHaveText('Скрито от barsy')
   await expect(row.getByTestId('item-visible')).toBeDisabled()
   // The switch shows what guests see, not only the owner's own choice (#1365).
   await expect(row.getByTestId('item-visible')).not.toBeChecked()
@@ -237,7 +242,7 @@ test('hides an item and shows it again; the choice survives a reload', async () 
   await expect(row).not.toHaveAttribute('data-hidden-by', /.+/)
   await row.getByTestId('item-visible').click()
   await expect(row).toHaveAttribute('data-hidden-by', 'builder')
-  await expect(row.getByTestId('hidden-badge')).toHaveText('Скрито')
+  await expect(row.getByTestId('item-visible')).not.toBeChecked()
   await settle()
 
   await page.reload()
@@ -315,11 +320,6 @@ test('Unsorted holds the items in no section, one of them made here', async () =
   await openUnsorted()
   const names = await itemNames()
   expect(names).toEqual(expect.arrayContaining(['Лимонада на къщата', 'Текила шот']))
-  await expect(itemRow('Лимонада на къщата').getByTestId('origin-badge')).toHaveText(
-    'Създадено тук',
-  )
-  await expect(itemRow('Текила шот').getByTestId('origin-badge')).toHaveText('От barsy')
-
   // Drop one into a section, then take it out again.
   await mouseDragItemToSection('Текила шот', 'Безалкохолни')
   await expect(itemRow('Текила шот')).toHaveCount(0)
@@ -479,6 +479,60 @@ test('creates a section of our own, nests it under another and hides it', async 
   await settle()
   await page.reload()
   expect(await topSections()).not.toContain(renamed)
+})
+
+test('at 320 px nothing covers a row’s controls, and a section is named in every language', async () => {
+  const size = page.viewportSize()
+  if (!size) throw new Error('no viewport')
+  await page.setViewportSize({ width: 320, height: 800 })
+  try {
+    await page.goto(`${venuePath()}/studio`)
+    await expect(page.getByTestId('composer')).toBeVisible()
+    await expect(page.getByTestId('finish-line')).toBeVisible()
+    const row = itemRow('Негрони')
+    // The price stands under the name; the switch and "…" keep 44 px and nothing lies over them.
+    await expect(row.getByTestId('item-open').getByTestId('item-price')).toBeVisible()
+    for (const testId of ['item-visible', 'item-menu']) {
+      const control = row.getByTestId(testId)
+      await control.scrollIntoViewIfNeeded()
+      const uncovered = await control.evaluate((element) => {
+        const box = element.getBoundingClientRect()
+        const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)
+        return hit !== null && element.contains(hit) && box.right <= window.innerWidth
+      })
+      expect(uncovered, testId).toBe(true)
+    }
+    const sideways = () =>
+      page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      )
+    expect(await sideways()).toBeLessThanOrEqual(0)
+
+    await page.getByTestId('item-pane').getByTestId('section-menu').click()
+    await page.getByTestId('section-names').click()
+    const panel = page.getByTestId('names-panel')
+    const save = panel.getByRole('button', { name: 'Запази', exact: true })
+    await expect(save).toBeDisabled()
+    const english = panel.locator('input[lang=en]')
+    const before = await english.inputValue()
+    await english.fill('Signature cocktails')
+    await save.click()
+    await expect(panel).toBeHidden()
+    await expect(page.getByTestId('item-pane').getByTestId('section-menu')).toBeFocused()
+    await settle()
+    await page.reload()
+    await page.getByTestId('item-pane').getByTestId('section-menu').click()
+    await page.getByTestId('section-names').click()
+    await expect(english).toHaveValue('Signature cocktails')
+    // Back as it was, for the tests after this one.
+    await english.fill(before)
+    await save.click()
+    await expect(panel).toBeHidden()
+    await settle()
+    expect(await sideways()).toBeLessThanOrEqual(0)
+  } finally {
+    await page.setViewportSize(size)
+  }
 })
 
 test('a long menu name wraps beside its live mark at phone width, never cut (#787)', async () => {

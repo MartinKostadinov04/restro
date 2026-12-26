@@ -147,6 +147,7 @@ async function StructureSubtab({ tenantId, role, venue, menu: requested }: Compo
     tags,
     tillLabel: tillLabelOf(merged.links, tillLabels),
     nameFallbackIds,
+    venueScope: `venue:${venue.id}`,
   })
 
   return (
