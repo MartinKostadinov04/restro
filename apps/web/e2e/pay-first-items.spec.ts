@@ -143,10 +143,10 @@ test('PF6 and PF7: one item paid first, and back to the venue, in 4 taps each, w
   // Tap 1: the item's name. Tap 2: the folded line.
   await openNegroni()
   await openPaying(page)
-  // Out of the box: the venue's choice.
-  await expect(
-    page.getByTestId('payment-mode-same').locator('xpath=ancestor::label'),
-  ).toContainText('Като на заведението')
+  // Out of the box: the venue's choice, named in it.
+  await expect(page.getByTestId('payment-mode-same').locator('xpath=ancestor::label')).toHaveText(
+    /^Като на заведението\s*Сега: по сметката на масата\.$/,
+  )
   expect(await picked(page)).toBe('same')
   await page.getByTestId('payment-mode-same').scrollIntoViewIfNeeded()
   await snapshot(page, 'item-sheet-payment-mode.png')

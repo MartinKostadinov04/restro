@@ -668,15 +668,21 @@ function planFieldEdits(
     ) {
       return failed('stale_value', undefined, key)
     }
-    const plan = planEdit(state, context, edit)
+    // apply() confirms only the text as it is stored now, and the confirmation is sent first: it is
+    // planned over the stored layers, not over what the edits before it left.
+    const plan = planEdit(state, edit.kind === 'confirm' ? original : context, edit)
     if (typeof plan === 'string') return failed(plan, undefined, key)
     if (!plan.ok) return failed(refusalToError(plan), undefined, key)
     if (!plannedValuesAreValid(definition, plan.writes)) {
       return failed('invalid_value', undefined, key)
     }
     // A confirmation writes the stored text again: it goes first and changes no layer.
+    // One confirmation stamps the field's whole row, which clears every language's mark, and
+    // apply() refuses a second: of the stored texts only the first is sent. Any other is sent too,
+    // for apply() to refuse.
     if (edit.kind === 'confirm') {
-      confirms.push(...plan.writes)
+      const stored = textOf(original.layers.manual?.value)[edit.locale as Locale]
+      if (confirms.length === 0 || stored !== edit.text) confirms.push(...plan.writes)
       continue
     }
     for (const write of plan.writes) {
@@ -805,7 +811,16 @@ export async function undoItemSave(
     const till = masterValue(state.doc, scope.itemId, fieldKey, 'till')
     const basis = step.beforeBasis ?? till
     if (!spec.validate(basis, definition).ok) return failed('invalid_value', undefined, fieldKey)
-    if (till === null || sameFieldValue(definition, basis, till)) {
+    if (till === null) {
+      // apply() takes `expected` over a value the POS no longer holds only with no language named,
+      // and then keeps the reference of a row that is there. So a row the save left is cleared
+      // first, and the earlier reference goes in with the earlier value.
+      if (step.after === null) {
+        ops.push({ ...set, basis: basis as never, basisLocales: [], ...expected })
+      } else {
+        ops.push({ op: 'clearField', ...target, ...expected }, { ...set, basis: basis as never })
+      }
+    } else if (sameFieldValue(definition, basis, till)) {
       ops.push({ ...set, basis: basis as never, ...expected })
     } else {
       ops.push({ ...set, basis: till as never, ...expected })

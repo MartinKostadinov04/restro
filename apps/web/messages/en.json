@@ -337,6 +337,7 @@
       "loadMore": "Show older"
     },
     "panel": {
+      "staleSave": "This changed while you were editing. Your change is still here, not saved yet. Press Save to use it, or Discard to drop your changes and see the new value.",
       "shownToGuests": "Shown to guests",
       "sectionHidden": "The section “{section}” is hidden, so guests do not see it.",
       "inUnsorted": "It is in Unsorted, so it is not on the guest menu.",

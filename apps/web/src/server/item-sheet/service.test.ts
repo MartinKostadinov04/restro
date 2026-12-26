@@ -870,6 +870,108 @@ describe.skipIf(!hasDatabase)('the item sheet against Postgres (as the restro_ap
         expect(marked(afterTake)).toBe(false)
       })
 
+      // #1369 review: the confirmation goes first and apply() takes only the text as stored.
+      it.each([
+        ['one translation', [['en_US', 'House Negroni']]],
+        [
+          'two translations',
+          [
+            ['en_US', 'House Negroni'],
+            ['de_DE', 'Hausnegroni'],
+          ],
+        ],
+      ] as const)('confirms %s and types another language in one Save', async (_, confirmed) => {
+        const language = (kind: 'add' | 'remove', code: 'de_DE' | 'ru_RU') =>
+          changeVenueLanguages(app, tenant, { venueId, change: { kind, language: code } })
+        await language('add', 'de_DE')
+        await language('add', 'ru_RU')
+        try {
+          const item = newId('nd')
+          const link = { integration, externalType: 'article', externalId: item }
+          await pull([
+            { op: 'createNode', id: item, nodeType: 'item', parent: null, status: 'active' },
+            { op: 'linkSource', node: { id: item }, link },
+            posName(item, { bg_BG: POS.bg_BG }),
+          ])
+          await saveName(item, { en_US: 'House Negroni', de_DE: 'Hausnegroni' })
+          await pull([posName(item, { bg_BG: 'Негрони Сбалято' })])
+          const review = (data: ItemSheetData) => {
+            const cells = data.translations.find((row) => row.fieldKey === 'name')?.cells
+            return confirmed.map(([locale]) => cells?.[locale]?.review)
+          }
+          const shown = await sheet(item)
+          expect(review(shown)).toEqual(confirmed.map(() => true))
+          const name = { fieldKey: 'name' } as const
+          const saved = okData(
+            await saveItem(scopeOf(item), services, actor, {
+              edits: [
+                ...confirmed.map(([locale, text]) => ({
+                  ...name,
+                  kind: 'confirm' as const,
+                  locale,
+                  text,
+                })),
+                { ...name, kind: 'text', locale: 'ru_RU', text: 'Негрони дома' },
+              ],
+              loaded: { name: field(shown, 'name').loaded! },
+            }),
+          )
+          expect(review(saved)).toEqual(confirmed.map(() => false))
+          expect((await storedRow(item, 'name', 'manual'))?.value).toEqual({
+            en_US: 'House Negroni',
+            de_DE: 'Hausnegroni',
+            ru_RU: 'Негрони дома',
+          })
+        } finally {
+          await language('remove', 'de_DE')
+          await language('remove', 'ru_RU')
+        }
+      })
+
+      describe.each([
+        {
+          fieldKey: 'name',
+          pos: { bg_BG: 'Негрони' },
+          ours: { bg_BG: 'Наш' },
+          next: { bg_BG: 'Нов' },
+        },
+        {
+          fieldKey: 'portion',
+          pos: { value: 80, unit: 'ml' },
+          ours: { value: 50, unit: 'ml' },
+          next: { value: 60, unit: 'ml' },
+        },
+      ])('Undo after the POS emptied $fieldKey', ({ fieldKey, pos, ours, next }) => {
+        it.each([
+          ["taking the POS's", { fieldKey, kind: 'take' as const }],
+          ['changing ours', { fieldKey, kind: 'value' as const, value: next }],
+        ])('gives ours and its earlier reference back after %s', async (_, edit) => {
+          const item = newId('nd')
+          const link = { integration, externalType: 'article', externalId: item }
+          const till = { ...posName(item, pos), fieldKey }
+          await pull([
+            { op: 'createNode', id: item, nodeType: 'item', parent: null, status: 'active' },
+            { op: 'linkSource', node: { id: item }, link },
+            till,
+          ])
+          okData(await saveField(scopeOf(item), services, actor, { fieldKey, value: ours }))
+          await pull([
+            { op: 'clearField', node: { id: item }, fieldKey, layer: 'till', scope: 'master' },
+          ])
+          const saved = await saveItem(scopeOf(item), services, actor, {
+            edits: [edit],
+            loaded: { [fieldKey]: field(await sheet(item), fieldKey).loaded! },
+          })
+          if (!saved.ok) throw new Error(saved.error)
+          const undone = await undoItemSave(scopeOf(item), services, actor, saved.undo ?? [])
+          okData(undone)
+          expect(await storedRow(item, fieldKey, 'override')).toMatchObject({
+            value: ours,
+            basis: pos,
+          })
+        })
+      })
+
       it('saving the description leaves the mark on the name', async () => {
         const item = await renamedItem()
         const data = okData(

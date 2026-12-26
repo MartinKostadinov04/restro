@@ -154,6 +154,14 @@ export function ItemSheet({
   const [photoSave, setPhotoSave] = useState<(() => Promise<boolean>) | null>(null)
   const scroller = useRef<HTMLDivElement>(null)
   const more = useRef<HTMLButtonElement>(null)
+  // False once the panel is closed, for an Undo pressed after that.
+  const shown = useRef(open)
+  useEffect(() => {
+    shown.current = open
+    return () => {
+      shown.current = false
+    }
+  }, [open])
 
   // An item panel opening ends the offer to reopen another: it would drop what is typed here.
   useEffect(() => {
@@ -200,7 +208,8 @@ export function ItemSheet({
   useLeaveWarning(dirty)
   // Nothing is sent from the guard's own history entry: after a server action there, stepping
   // back and then refreshing reloads the whole page (Next 16). So the entry is given up while
-  // `busy`, every save waits for that, and a refused save takes it again.
+  // `busy`, every save waits for that, and a refused save takes it again. The switch, sold out and
+  // a new tag run from that entry: tried in a browser, they reload nothing and keep the draft.
   const release = useBackGuard(dirty && !busy, () => setAsking(true))
 
   const setData = useCallback(
@@ -300,7 +309,9 @@ export function ItemSheet({
       const words =
         paymentOnly && (error === 'failed' || error === 'refused')
           ? owner('pf_err_save')
-          : sentence(error)
+          : error === 'stale_value'
+            ? panel('staleSave')
+            : sentence(error)
       fail(
         definition
           ? `${pickLocalized(definition.label, dataLocale) ?? definition.key}: ${words}`
@@ -350,12 +361,24 @@ export function ItemSheet({
     setTried(false)
     // The bar goes with what it discards.
     more.current?.focus({ preventScroll: true })
+    offerBack(thrown)
+  }
+
+  /** The Undo of what was thrown away; once the panel is closed it opens the item again. */
+  function offerBack(thrown: Draft) {
     toast(panel('discarded'), {
-      id: `item_discard:${itemId}`,
+      id: THROWN_AWAY_TOAST,
       action: {
         label: panel('undo'),
-        // Never over something typed since.
-        onClick: () => setDraft((current) => (current === EMPTY_DRAFT ? thrown : current)),
+        onClick: () => {
+          if (shown.current) {
+            // Never over something typed since.
+            setDraft((current) => (current === EMPTY_DRAFT ? thrown : current))
+            return
+          }
+          thrownAway.set(itemId, thrown)
+          onReopen?.()
+        },
       },
     })
   }
@@ -366,25 +389,16 @@ export function ItemSheet({
   }
 
   function requestClose() {
-    if (dirty) setAsking(true)
+    // Nothing closes and nothing is asked while a save is under way: its answer is not in yet.
+    if (busy) stay()
+    else if (dirty) setAsking(true)
     else void close()
   }
 
   /** Closing without what was typed: its Undo opens the item again with it. */
   function discardAndClose() {
     const thrown = draft
-    if (changed && onReopen) {
-      toast(panel('discarded'), {
-        id: THROWN_AWAY_TOAST,
-        action: {
-          label: panel('undo'),
-          onClick: () => {
-            thrownAway.set(itemId, thrown)
-            onReopen()
-          },
-        },
-      })
-    }
+    if (changed && onReopen) offerBack(thrown)
     setDraft(EMPTY_DRAFT)
     setPhotoSave(null)
     setAsking(false)

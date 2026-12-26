@@ -295,6 +295,9 @@ describe('ItemSheet', () => {
     await userEvent.type(box, '30')
     await save()
     await waitFor(() => expect(A.loadItemSheetAction).toHaveBeenCalledTimes(2))
+    expect(vi.mocked(toast.error).mock.calls[0]![0]).toContain(
+      'This changed while you were editing. Your change is still here, not saved yet.',
+    )
     expect(saved(0).input.loaded?.abv).toEqual({
       manual: 12,
       override: null,
@@ -509,5 +512,189 @@ describe('ItemSheet', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Back' }))
     const name = screen.getByRole('textbox', { name: 'Name English' }) as HTMLInputElement
     expect(name.value).toBe('Negroni Grande')
+  })
+
+  describe('"Things to check"', () => {
+    const lines = () =>
+      within(screen.getByTestId('item-sheet-issues')).getAllByRole('listitem') as HTMLElement[]
+
+    it('lists blocking findings first, and says where a name is missing (D218)', async () => {
+      await open(
+        item({
+          issues: [
+            { code: 'V7', severity: 'warning', fieldKey: 'name', locale: 'bg_BG' },
+            { code: 'V3', severity: 'block_node', fieldKey: 'name' },
+            { code: 'SOMETHING_NEW', severity: 'warning' },
+          ],
+        }),
+      )
+      expect(lines().map((line) => line.textContent)).toEqual([
+        'Keeps the item off the menu: There is no name in any language, so it stays off the guest menu.',
+        'There is no name in Bulgarian. Guests see the name in another language.',
+        'Finding SOMETHING_NEW.',
+      ])
+    })
+
+    it('is not there when there is nothing to check', async () => {
+      await open()
+      expect(screen.queryByTestId('item-sheet-issues')).toBeNull()
+    })
+
+    it('folds a long list behind "Show more"', async () => {
+      await open(
+        item({
+          issues: ['V3', 'V4', 'V6', 'unplaced_item', 'link_missing', 'price_not_venue_scoped'].map(
+            (code) => ({ code, severity: 'warning' as const }),
+          ),
+        }),
+      )
+      expect(lines()).toHaveLength(4)
+      await userEvent.click(screen.getByRole('button', { name: 'Show 2 more' }))
+      expect(lines()).toHaveLength(6)
+      await userEvent.click(screen.getByRole('button', { name: 'Show fewer' }))
+      expect(lines()).toHaveLength(4)
+    })
+  })
+
+  it('says where a locked price is changed', async () => {
+    await open(
+      item({
+        fields: {
+          price: {
+            value: { amount_minor: 1250, currency: 'EUR' },
+            provenance: 'locked',
+            access: { kind: 'readonly', reason: 'locked_to_till' },
+          },
+        },
+      }),
+    )
+    const price = field('price')
+    expect(within(price).getByTestId('read-only-note').textContent).toBe('changed in barsy')
+    expect(within(price).queryByRole('textbox')).toBeNull()
+  })
+
+  const stalePortion = {
+    value: { value: 90, unit: 'ml' },
+    provenance: 'stale',
+    layer: 'override',
+    canRevert: true,
+    canKeep: true,
+    tillValue: { value: 100, unit: 'ml' },
+  } as const
+
+  it.each([
+    ['keep', 'Keep my value for Portion'],
+    ['take', "Take barsy's value for Portion"],
+  ])('sends "%s" for a field that is not text, in Save', async (kind, button) => {
+    await open(item({ fields: { portion: stalePortion } }))
+    A.saveItemAction.mockResolvedValue({ ok: true, data: item() })
+    await fold(/Portion and alcohol/)
+    await userEvent.click(screen.getByRole('button', { name: button }))
+    await save()
+    await waitFor(() => expect(A.saveItemAction).toHaveBeenCalledTimes(1))
+    expect(saved(0).input.edits).toEqual([{ kind, fieldKey: 'portion' }])
+  })
+
+  it('offers no "Keep mine" once the POS has no text to keep ours over', async () => {
+    await open(
+      item({
+        fields: {
+          name: {
+            value: { en_US: 'Ours' },
+            provenance: 'stale',
+            canRevert: true,
+            overTill: [{ locale: 'en_US', tillText: null, stale: true, canKeep: false }],
+          },
+        },
+      }),
+    )
+    await userEvent.click(
+      within(screen.getByTestId('language-switch')).getByRole('button', { name: /English/ }),
+    )
+    expect(screen.queryByRole('button', { name: /Keep my value/ })).toBeNull()
+    expect(
+      screen.getByRole('button', { name: "Take barsy's value for Name (English)" }),
+    ).toBeTruthy()
+    expect(screen.queryByTestId('till-value')).toBeNull()
+  })
+
+  it('words a disagreement for a person who may not change the menu', async () => {
+    await open(item({ fields: { abv: { value: 30, provenance: 'till', conflict: true } } }), {
+      readOnly: true,
+    })
+    await fold(/Portion and alcohol/)
+    expect(field('abv').textContent).toContain(
+      'barsy and this venue disagree. An owner or admin chooses the right value.',
+    )
+  })
+
+  it.each([
+    ['on_bill', 'Same as the venueNow: on the table’s bill.'],
+    ['pay_first', 'Same as the venue (Pay first)'],
+  ] as const)(
+    'names the venue’s way of paying, %s, in "same as the venue"',
+    async (mode, words) => {
+      await open(item({ payFirstDefault: mode }))
+      await fold(/Ordering and paying/)
+      const wanted = words.replace('(Pay first)', '(pay first)')
+      expect(screen.getByTestId('payment-mode-same').closest('label')?.textContent).toBe(wanted)
+    },
+  )
+
+  it('the Undo of Discard still works after the panel was closed', async () => {
+    const onReopen = vi.fn()
+    const view = await open(item(), { onReopen, onOpenChange: () => view.unmount() })
+    await userEvent.type(screen.getByRole('textbox', { name: 'Name English' }), ' Grande')
+    await userEvent.click(screen.getByRole('button', { name: 'Discard' }))
+    await closeKey()
+    await waitFor(() => expect(screen.queryByTestId('item-sheet')).toBeNull())
+    const [, options] = vi.mocked(toast).mock.calls[0]! as unknown as [
+      string,
+      { action: { onClick: () => void } },
+    ]
+    options.action.onClick()
+    expect(onReopen).toHaveBeenCalled()
+    await open()
+    const box = screen.getByRole('textbox', { name: 'Name English' }) as HTMLInputElement
+    expect(box.value).toBe('Negroni Grande')
+  })
+
+  it('a refused Undo keeps its own sentence', async () => {
+    await open()
+    A.saveItemAction.mockResolvedValue({
+      ok: true,
+      data: item(),
+      undo: [{ fieldKey: 'abv', layer: 'manual', before: null, beforeBasis: null, after: 3 }],
+    })
+    A.undoItemSaveAction.mockResolvedValue({ ok: false, error: 'stale_value', fieldKey: 'abv' })
+    await userEvent.type(screen.getByRole('textbox', { name: 'Name English' }), ' Grande')
+    await save()
+    await waitFor(() => expect(toast.success).toHaveBeenCalled())
+    const options = vi.mocked(toast.success).mock.calls[0]![1] as unknown as {
+      action: { onClick: () => void }
+    }
+    act(() => options.action.onClick())
+    await waitFor(() => expect(toast.error).toHaveBeenCalled())
+    expect(vi.mocked(toast.error).mock.calls[0]![0]).toBe(
+      'Someone else changed this while you were editing. Showing the current version.',
+    )
+  })
+
+  it('asks nothing and does not close while a save is under way', async () => {
+    await openHosted()
+    let answer: (result: Awaited<ReturnType<typeof actions.saveItemAction>>) => void = () => {}
+    A.saveItemAction.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve
+      }),
+    )
+    await save()
+    await waitFor(() => expect(A.saveItemAction).toHaveBeenCalledTimes(1))
+    await closeKey()
+    expect(screen.queryByTestId('item-panel-leave')).toBeNull()
+    expect(screen.getByTestId('item-sheet')).toBeTruthy()
+    act(() => answer({ ok: true, data: item() }))
+    await waitFor(() => expect(bar()).toBeNull())
+    expect(screen.queryByTestId('item-panel-leave')).toBeNull()
   })
 })
