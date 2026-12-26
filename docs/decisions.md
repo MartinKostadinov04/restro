@@ -28,7 +28,7 @@ Status: **firm** (agreed), **applied** (done or in force), **pending** (stated o
 | [D21](decisions/D21.md) | New barsy items publish automatically | firm; see D50 |
 | [D22](decisions/D22.md) | Sold-out items are greyed out with no order button | firm; source is D46; superseded by D131 (sold-out items are hidden) |
 | [D23](decisions/D23.md) | TypeScript end to end | firm |
-| [D24](decisions/D24.md) | A missing language is added by hand in the translations tab | firm |
+| [D24](decisions/D24.md) | A missing language is added by hand in the translations tab | firm; refined by D218 |
 | [D25](decisions/D25.md) | Legal checks per country | firm |
 | [D26](decisions/D26.md) | A venue may opt in to push our translations into barsy, only if the API allows it | pending (wanted); back-office write, needs its own decision (D110) |
 | [D27](decisions/D27.md) | Table access in v0: the QR token only | superseded by D118 |
@@ -81,7 +81,7 @@ Status: **firm** (agreed), **applied** (done or in force), **pending** (stated o
 | [D74](decisions/D74.md) | The sidebar lists the venues and the organisation's Settings | superseded by D161 (off a venue it keeps this list) |
 | [D75](decisions/D75.md) | When barsy has no public name for an item, option or category, Restro shows barsy's… | firm |
 | [D76](decisions/D76.md) | Deleting a venue (owners, after typing its name) archives it | firm |
-| [D77](decisions/D77.md) | A venue's menu languages come from one core function every workflow calls | firm; refined by D217 |
+| [D77](decisions/D77.md) | A venue's menu languages come from one core function every workflow calls | firm; refined by D217 and D218 |
 | [D78](decisions/D78.md) | Superseded by D87: a venue's source never changes | superseded by D87 |
 | [D79](decisions/D79.md) | The pilot's till is Mistral / Zamboo | firm |
 | [D80](decisions/D80.md) | Custom domains (owner self-service, subdomains only, guest menu and table codes only) | firm |
@@ -224,4 +224,5 @@ Status: **firm** (agreed), **applied** (done or in force), **pending** (stated o
 | [D214](decisions/D214.md) | What happens to a payment when the provider can't be reached, or nobody knows how it ended | firm (Martin 12-24, "Yes, start"); refines D213 and D202: a booking's prepayment nobody knows the outcome of is never asked for again, and nine more choices, most not built yet; number 10 of the spec is not approved |
 | [D215](decisions/D215.md) | Prefer free tools until the first production | firm as a preference, not a rule (Martin 12-24, "not strict rule but a preference if only situation allows it"); refines D43 and D103: the free option first, a paid one where the situation does not allow it; Supabase stays on the free plan for now, and Pro before money flows is unchanged; refined by D216 (staging leaves Supabase) |
 | [D216](decisions/D216.md) | Staging's database is our own Postgres, on staging's server | firm (Martin 12-24, "yes and copy the data"); refines D43, D54, D172 and D215 for staging only: a private database service, its updates run in every deploy, the data copied once; production is not part of it |
-| [D217](decisions/D217.md) | The Studio's Structure shows what guests see, with Tags beside it and one Settings entry in the side menu | firm (Martin 12-26, "Approve the draft"); refines D129 (a third view, Tags, holds the guests' filter), D156 and D161 (one Settings entry in the side menu) and D77 (the owner may add and remove languages) |
+| [D217](decisions/D217.md) | The Studio's Structure shows what guests see, with Tags beside it and one Settings entry in the side menu | firm (Martin 12-26, "Approve the draft"); refines D129 (a third view, Tags, holds the guests' filter), D156 and D161 (one Settings entry in the side menu) and D77 (the owner may add and remove languages); refined by D218 |
+| [D218](decisions/D218.md) | The venue chooses which languages guests see, and staff translations stay | firm (Martin 12-26, "Build it this way"); refines D217 (its line on the menu's languages), D77 (the coverage rule decides once, then a person does) and D24 (a translation typed by staff wins over a later one from the POS) |
