@@ -33,6 +33,7 @@ describe('the Composer for a member (RR-70)', () => {
         view={view}
         defaultLocale="bg_BG"
         enabledLocales={['bg_BG', 'en_US']}
+        shownLocales={['bg_BG', 'en_US']}
         currency="EUR"
         canEdit={false}
         canMarkSoldOut={false}

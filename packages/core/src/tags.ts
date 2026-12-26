@@ -64,7 +64,7 @@ export interface TagLanguages {
 export type TagLabelProblem =
   /** Not a name at all (empty, too long, an unknown language). */
   | 'invalid'
-  /** No name in the venue's default language (every title needs one, check V3). */
+  /** No name in the venue's default language (a tag is always named in it). */
   | 'default_language_missing'
   /** A name in a language the venue has not enabled. */
   | 'language_not_enabled'

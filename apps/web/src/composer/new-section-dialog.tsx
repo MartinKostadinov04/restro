@@ -1,7 +1,7 @@
 'use client'
 
 // "New section": a curated section with no till counterpart (owned here). It needs a name in the
-// venue's main language (check V3); the other enabled languages are optional and can be added
+// venue's main language; the other listed languages are optional and can be added
 // later. The title is stored in the manual layer, which is what "owned here" means.
 import type { Locale, LocalizedText, NodeId } from '@restro/core'
 import { MAX_SECTION_DEPTH } from '@restro/core'

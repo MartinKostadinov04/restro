@@ -3,10 +3,11 @@
 // revert / keep / take barsy's, the picture, the history and tenant isolation (brief S2-06b).
 
 import type { AssetStore } from '@restro/assets'
-import { type ChangeSet, newId } from '@restro/core'
+import { type ChangeSet, type LanguageChange, newId } from '@restro/core'
 import {
   apply,
   archiveTag,
+  changeVenueLanguages,
   createMenu,
   createTag,
   deleteMenu,
@@ -297,6 +298,38 @@ describe.skipIf(!hasDatabase)('the item sheet against Postgres (as the restro_ap
         fieldKey: 'name',
         locale: 'en_US',
       })
+    })
+
+    it('works with every listed language, and warns only about the ones guests see (D218)', async () => {
+      const change = (change: LanguageChange) =>
+        changeVenueLanguages(app, tenant, { venueId, change })
+      await change({ kind: 'add', language: 'de_DE' })
+      await change({ kind: 'show', language: 'en_US', shown: false })
+      try {
+        const data = await sheet(linked)
+        expect(data.enabledLocales).toEqual(['bg_BG', 'en_US', 'de_DE'])
+        const names = data.translations.find((row) => row.fieldKey === 'name')
+        expect(names?.cells.de_DE).toMatchObject({ text: null, editable: true })
+        expect(data.issues.filter((issue) => issue.code === 'V7')).toEqual([])
+        // A translation can be finished before guests see it.
+        okData(
+          await saveTranslation(scopeOf(linked), services, actor, {
+            fieldKey: 'name',
+            locale: 'de_DE',
+            text: 'Negroni',
+          }),
+        )
+        okData(
+          await saveTranslation(scopeOf(linked), services, actor, {
+            fieldKey: 'name',
+            locale: 'de_DE',
+            text: null,
+          }),
+        )
+      } finally {
+        await change({ kind: 'remove', language: 'de_DE' })
+        await change({ kind: 'show', language: 'en_US', shown: true })
+      }
     })
 
     it("builds the translation grid: barsy's language is read-only, the missing one editable", async () => {

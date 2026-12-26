@@ -27,6 +27,7 @@ import {
   newId,
   SECTION_LAYOUTS,
   SortKeySchema,
+  venueLanguages,
 } from '@restro/core'
 import {
   ApplyError,
@@ -190,12 +191,13 @@ async function perform(
     // venue's or another organisation's).
     const menuId = await menuInUse(organization.id, venue.id, scope.menuId)
     if (!menuId) return NOT_FOUND
+    const languages = venueLanguages(venue)
     const built = await build({
       tenantId: organization.id,
       venueId: venue.id,
       menuId,
-      defaultLocale: venue.defaultLocale,
-      enabledLocales: venue.enabledLocales,
+      defaultLocale: languages.main,
+      enabledLocales: languages.listed,
       currency: venue.currency,
     })
     if (built === null) return INVALID
@@ -306,8 +308,7 @@ export async function createSectionAction(input: unknown): Promise<ActionResult>
   const { venueId, menuId, ...section } = parsed.data
   return perform({ venueId, menuId }, async (context) => {
     const title = section.title as LocalizedText
-    // A section needs a title in the venue's default language (check V3), and only in languages
-    // the venue has enabled.
+    // A new section needs a title in the venue's main language, and only in listed languages.
     const keys = Object.keys(title)
     if (!title[context.defaultLocale as keyof LocalizedText]) return null
     if (keys.some((locale) => !context.enabledLocales.includes(locale))) return null
@@ -339,8 +340,7 @@ export async function createItemAction(input: unknown): Promise<ActionResult> {
     // createNode as done and go on to overwrite that node's name and price).
     if (await getNodeBasics(context.tenantId, item.id)) return null
     const name = item.name as LocalizedText
-    // An item needs a name in the venue's default language (check V3), and only in languages
-    // the venue has enabled.
+    // A new item needs a name in the venue's main language, and only in listed languages.
     if (!name[context.defaultLocale as keyof LocalizedText]) return null
     if (Object.keys(name).some((locale) => !context.enabledLocales.includes(locale))) return null
 

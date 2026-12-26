@@ -29,9 +29,9 @@ import {
   type Tag,
   type TagColor,
   type TagId,
+  tillTextShown,
 } from '@restro/core'
 import { pickLocalized } from '@/fields/localized'
-import { tillTextShown } from '@/fields/name-fallback'
 import { layerView } from '@/server/item-sheet/layers'
 
 /** One finding of the resolver about a node, for the Issues badge and its list. */

@@ -112,8 +112,10 @@ export interface ComposerState extends ComposerActions {
   readonly selected: ReadonlySet<NodeId>
   /** The kind of unfinished thing the open list is narrowed to (#1366); null = all of it. */
   readonly narrowed: FinishKind | null
-  /** The languages of the menu, the main one first. */
+  /** Every listed language of the venue, the main one first: what a name is written in. */
   readonly languages: readonly Locale[]
+  /** The languages guests see, the main one first: what a missing text is reported for (D218). */
+  readonly shownLanguages: readonly Locale[]
   /**
    * The person may change the menu here (owner or admin, `canEditMenu`; RR-70). Without it the
    * Structure is read-only: no drag handle, switch, section "…" menu, rename, ticking or "New" is

@@ -145,6 +145,7 @@ export interface ItemSheetData {
   /** Goes up with each saved change: a key for things that must reload after one. */
   readonly revision: number
   readonly defaultLocale: Locale
+  /** Every listed language, the main one first; guests may see fewer (D218). */
   readonly enabledLocales: readonly Locale[]
   readonly currency: string
   readonly timezone: string

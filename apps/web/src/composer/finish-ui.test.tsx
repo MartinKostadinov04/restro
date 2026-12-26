@@ -94,8 +94,14 @@ function screenOf(
   {
     canEdit = true,
     locales = LOCALES,
+    shownLocales = locales,
     hasTill = true,
-  }: { canEdit?: boolean; locales?: readonly Locale[]; hasTill?: boolean } = {},
+  }: {
+    canEdit?: boolean
+    locales?: readonly Locale[]
+    shownLocales?: readonly Locale[]
+    hasTill?: boolean
+  } = {},
 ) {
   return (
     <Composer
@@ -104,6 +110,7 @@ function screenOf(
       view={view}
       defaultLocale="en_US"
       enabledLocales={locales}
+      shownLocales={shownLocales}
       currency="EUR"
       canEdit={canEdit}
       canMarkSoldOut={canEdit}
@@ -150,6 +157,16 @@ describe('the line under a section’s head', () => {
     expect(links().map((node) => node.textContent)).toEqual([
       `1 with text changed in ${view.tillLabel}`,
       '1 without allergens',
+      '1 without German',
+    ])
+  })
+
+  it('counts the items with no name in the main language, first among the languages (D218)', () => {
+    const { view, ids } = unfinished()
+    show(withItem(view, ids.negroni, { issues: [untranslated('en_US')] }))
+    expect(links().map((node) => node.textContent)).toEqual([
+      `1 with text changed in ${view.tillLabel}`,
+      '1 without English',
       '1 without German',
     ])
   })
@@ -450,6 +467,14 @@ describe('a section’s name in every language', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
     // The link went with the language filled in: the focus is on the section's "…".
     await waitFor(() => expect(document.activeElement).toBe(sectionMenu()))
+  })
+
+  it('asks for no title in a language guests do not see, and still offers its field (D218)', async () => {
+    const { view } = handMade()
+    show(view, { shownLocales: ['en_US', 'bg_BG'] })
+    expect(screen.getByTestId('finish-title').textContent).toBe('Title without Bulgarian')
+    await openFromMenu()
+    expect(field(/German/).value).toBe('')
   })
 
   it('gives the focus back to the link when the panel it opened is cancelled', async () => {

@@ -5,12 +5,14 @@
 import { type ChangeSet, newId } from '@restro/core'
 import {
   apply,
+  changeVenueLanguages,
   createMenu,
   deleteMenu,
   loadHeldNewItemIds,
   provisionMenu,
   provisionTenant,
   provisionVenue,
+  recordLanguageReport,
 } from '@restro/core/apply'
 import type pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -389,6 +391,30 @@ describe.skipIf(!hasDatabase)('the structure actions of S6 (as the restro_app ro
       })
       // The till's own title is untouched.
       expect(rows.find((row) => row.layer === 'till')?.value).toEqual({ bg_BG: 'Бира' })
+    })
+
+    it('takes every listed language: the POS’s too, and one guests do not see yet (D218)', async () => {
+      const rename = (language: string, text: string) =>
+        renameSectionAction({
+          venueId: till,
+          menuId: tillMenu,
+          sectionId: ids.ownSection,
+          title: { [language]: text },
+        })
+      expect(await rename('de_DE', 'Unser')).toEqual({ ok: false, error: 'invalid' })
+      await recordLanguageReport(getPool(), tenant, till, {
+        reported_at: '2026-10-13T18:00:00.000Z',
+        offered: ['bg_BG', 'de_DE'],
+        filled: { bg_BG: 100, de_DE: 1 },
+        total: 100,
+      })
+      expect(await rename('de_DE', 'Unser')).toEqual({ ok: true })
+      await changeVenueLanguages(getPool(), tenant, {
+        venueId: till,
+        change: { kind: 'add', language: 'it_IT' },
+      })
+      expect(await rename('it_IT', 'Nostro')).toEqual({ ok: true })
+      expect(await rename('fr_FR', 'Notre')).toEqual({ ok: false, error: 'invalid' })
     })
 
     it('the Undo of a rename on a section of the till leaves no override of ours (D75, D87)', async () => {
