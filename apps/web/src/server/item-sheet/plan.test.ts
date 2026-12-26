@@ -262,6 +262,76 @@ describe('the display name: per language (D24)', () => {
     ).toEqual([])
   })
 
+  // The reference of an override moves only for the languages changed (#1378): the plan names them,
+  // and `apply()` keeps the stored reference of the others.
+  describe('names the languages changed, so the others keep their reference (#1378)', () => {
+    const WAS = { bg_BG: 'Негрони', en_US: 'Negroni' }
+    const NOW = { bg_BG: 'Негрони', en_US: 'Negroni Sbagliato' }
+    const OURS = { bg_BG: 'Негрони Класик', en_US: 'Negroni, ours' }
+    const save = (edited: LocalizedText, view: LayerView) =>
+      writesOf(planFieldSave(context('name', { layers: view }), edited))
+    const marked: LayerView = { till: entry(NOW), override: entry(OURS, WAS) }
+
+    it('one language of two', () => {
+      const edited = { ...OURS, bg_BG: 'Негрони на бара' }
+      expect(save(edited, marked)).toEqual([
+        { kind: 'set', layer: 'override', value: edited, basis: NOW, basisLocales: ['bg_BG'] },
+      ])
+    })
+
+    it('both, when both were changed', () => {
+      const edited = { bg_BG: 'Негрони на бара', en_US: 'House Negroni' }
+      expect(save(edited, marked)).toEqual([
+        {
+          kind: 'set',
+          layer: 'override',
+          value: edited,
+          basis: NOW,
+          basisLocales: ['bg_BG', 'en_US'],
+        },
+      ])
+    })
+
+    it('a language given back to the till, or emptied, was changed too', () => {
+      for (const edited of [{ ...OURS, en_US: NOW.en_US }, { bg_BG: OURS.bg_BG }]) {
+        expect(save(edited, marked)).toEqual([
+          {
+            kind: 'set',
+            layer: 'override',
+            value: { bg_BG: OURS.bg_BG },
+            basis: NOW,
+            basisLocales: ['en_US'],
+          },
+        ])
+      }
+    })
+
+    it('a language the till does not hold leaves the override alone', () => {
+      expect(save({ ...OURS, de_DE: 'Negroni nach Art des Hauses' }, marked)).toEqual([
+        { kind: 'set', layer: 'manual', value: { de_DE: 'Negroni nach Art des Hauses' } },
+      ])
+    })
+
+    it('an editor that comes back unchanged settles nothing', () => {
+      expect(save(OURS, marked)).toEqual([])
+    })
+
+    it('counts only what was changed as looked at when the reference is unknown', () => {
+      const unknown: LayerView = { till: entry(NOW), override: entry(OURS, null) }
+      const edited = { ...OURS, bg_BG: 'Негрони на бара' }
+      expect(save(edited, unknown)).toEqual([
+        { kind: 'set', layer: 'override', value: edited, basis: NOW, basisLocales: ['bg_BG'] },
+      ])
+      expect(save(OURS, unknown)).toEqual([])
+    })
+
+    it('"Keep ours" settles every language: it names none', () => {
+      expect(writesOf(planKeepOverride(context('name', { layers: marked })))).toEqual([
+        { kind: 'set', layer: 'override', value: OURS, basis: NOW },
+      ])
+    })
+  })
+
   it('is a plain manual value on an item with no till link', () => {
     expect(
       writesOf(
@@ -439,7 +509,9 @@ function asWrite(key: string, write: PlannedWrite): FieldWrite | null {
     layer: write.layer,
     scope: 'master',
     value: write.value as FieldWrite['value'],
-    ...(write.layer === 'override' ? { basis: write.basis as FieldWrite['basis'] } : {}),
+    ...(write.layer === 'override'
+      ? { basis: write.basis as FieldWrite['basis'], basisLocales: write.basisLocales }
+      : {}),
   } as FieldWrite
 }
 
@@ -451,6 +523,10 @@ describe('every planned write passes write validation (property)', () => {
       fc.record({
         till: fc.option(
           localeText.map((v) => entry(v)),
+          { nil: undefined },
+        ),
+        override: fc.option(
+          fc.tuple(localeText, localeText).map(([v, basis]) => entry(v, basis)),
           { nil: undefined },
         ),
       }),

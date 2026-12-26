@@ -453,6 +453,81 @@ describe.skipIf(!hasDatabase)('the structure actions of S6 (as the restro_app ro
         ).toEqual({ ok: false, error: 'invalid' })
       }
     })
+
+    describe('a section whose title the POS changed since we renamed it (#1378)', () => {
+      const posTitle = (id: string, value: object) => ({
+        op: 'setField',
+        node: { id },
+        fieldKey: 'title',
+        layer: 'till',
+        scope: 'master',
+        value,
+        sourceRecordId: record,
+        mappingVersion: 1,
+      })
+      const rename = async (sectionId: string, title: object) =>
+        expect(
+          await renameSectionAction({ venueId: till, menuId: tillMenu, sectionId, title }),
+        ).toEqual({ ok: true })
+      const ours = async (id: string) => {
+        const row = (await values(id, 'title')).find((candidate) => candidate.layer === 'override')
+        return { value: row?.value, basis: row?.basis }
+      }
+
+      /** A category renamed by us in both languages; then the POS changes its title. */
+      async function renamedSection(posNow: object): Promise<string> {
+        const id = newId('nd')
+        await change(`till:${integration}`, [
+          {
+            op: 'createNode',
+            id,
+            nodeType: 'section',
+            parent: { id: tillMenu },
+            status: 'active',
+          },
+          {
+            op: 'linkSource',
+            node: { id },
+            link: { integration, externalType: 'category', externalId: id },
+          },
+          posTitle(id, { bg_BG: 'Вино', en_US: 'Wine' }),
+        ])
+        await rename(id, { bg_BG: 'Нашите вина', en_US: 'Our wines' })
+        await change(`till:${integration}`, [posTitle(id, posNow)])
+        return id
+      }
+
+      it('renaming it in the row keeps the POS change of the other language unseen', async () => {
+        const id = await renamedSection({ bg_BG: 'Вино', en_US: 'Wine by the glass' })
+        await rename(id, { bg_BG: 'Вината ни' })
+        // The reference is still the English title we renamed, so the change stays marked.
+        expect(await ours(id)).toEqual({
+          value: { bg_BG: 'Вината ни', en_US: 'Our wines' },
+          basis: { bg_BG: 'Вино', en_US: 'Wine' },
+        })
+
+        await rename(id, { en_US: 'Wines by the glass' })
+        expect(await ours(id)).toEqual({
+          value: { bg_BG: 'Вината ни', en_US: 'Wines by the glass' },
+          basis: { bg_BG: 'Вино', en_US: 'Wine by the glass' },
+        })
+      })
+
+      it('the names panel settles the languages typed in it, and only those', async () => {
+        const moved = { bg_BG: 'Вино на чаша', en_US: 'Wine by the glass' }
+        const one = await renamedSection(moved)
+        await rename(one, { en_US: 'Wines by the glass' })
+        // Bulgarian was not typed in, so its POS change is still unseen.
+        expect((await ours(one)).basis).toEqual({ bg_BG: 'Вино', en_US: 'Wine by the glass' })
+
+        const both = await renamedSection(moved)
+        await rename(both, { bg_BG: 'Вина на чаша', en_US: 'Wines by the glass' })
+        expect(await ours(both)).toEqual({
+          value: { bg_BG: 'Вина на чаша', en_US: 'Wines by the glass' },
+          basis: moved,
+        })
+      })
+    })
   })
 
   describe('deleteSectionAction', () => {

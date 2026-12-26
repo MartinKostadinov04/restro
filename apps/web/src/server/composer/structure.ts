@@ -23,7 +23,7 @@ import {
 } from '@restro/core'
 
 import { layerView } from '@/server/item-sheet/layers'
-import { planFieldSave } from '@/server/item-sheet/plan'
+import { planFieldSave, shownText } from '@/server/item-sheet/plan'
 
 /** True when the node mirrors an object of a till (a till link, in any state). */
 export function isTillLinked(doc: MenuDocument, nodeId: NodeId): boolean {
@@ -85,12 +85,6 @@ export function deleteSectionPlan(doc: MenuDocument, sectionId: NodeId): DeleteS
 const definitionOf = (type: 'section' | 'item', key: string): FieldDefinition | undefined =>
   VENUE_MENU_TEMPLATE.nodeTypes[type]?.fields.find((field) => field.key === key)
 
-function textOf(value: unknown): LocalizedText {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-    ? (value as LocalizedText)
-    : {}
-}
-
 const filled = (text: string | undefined): text is string =>
   text !== undefined && text.trim() !== ''
 
@@ -139,15 +133,11 @@ export function renamePlan(input: RenameInput): RenamePlan {
   if (languages.some((locale) => !filled(text[locale]))) return { ok: false }
 
   const layers = layerView(doc, nodeId, fieldKey, `venue:${input.venueId}`)
-  // What each language shows today (`source_first`: our override, then the till, then ours).
-  const override = textOf(layers.override?.value)
-  const till = textOf(layers.till?.value)
-  const manual = textOf(layers.manual?.value)
+  const shown = shownText(layers)
   const edited: LocalizedText = {}
   for (const locale of LOCALES) {
     if (clear.includes(locale)) continue
-    const shown = [override[locale], till[locale], manual[locale]].find(filled)
-    const wanted = Object.hasOwn(text, locale) ? text[locale]?.trim() : shown
+    const wanted = Object.hasOwn(text, locale) ? text[locale]?.trim() : shown[locale]
     if (filled(wanted)) edited[locale] = wanted
   }
   if (!filled(edited[input.defaultLocale as Locale])) return { ok: false }
@@ -171,6 +161,7 @@ export function renamePlan(input: RenameInput): RenamePlan {
           scope: 'master',
           value: write.value as LocalizedText,
           basis: write.basis as LocalizedText,
+          ...(write.basisLocales === undefined ? {} : { basisLocales: [...write.basisLocales] }),
         }
       : {
           op: 'setField',
