@@ -121,8 +121,6 @@ test('open an item from barsy, edit it, translate it, give it a photo, read its 
   await expect(allergens.getByRole('button', { name: /^Revert Allergens/ })).toHaveCount(0)
 
   // --- Media: upload a photo (the local store), it is shown through the signed route -----------
-  await sheet.getByRole('tab', { name: 'Media' }).click()
-  await expect(sheet.getByTestId('item-sheet-translations')).toBeHidden()
   await expect(sheet.getByTestId('item-sheet-media')).toContainText('No photo yet')
   await sheet.getByTestId('photo-input').setInputFiles({
     name: 'negroni.png',

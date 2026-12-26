@@ -172,9 +172,9 @@ function MoveEntries({ itemId }: { itemId: NodeId }) {
 export function ComposerItemSheet({
   itemId,
   ...props
-}: Omit<ItemSheetProps, 'itemId' | 'place' | 'now' | 'menu'> & { itemId: NodeId }) {
+}: Omit<ItemSheetProps, 'itemId' | 'place' | 'now' | 'menu' | 'onReopen'> & { itemId: NodeId }) {
   const t = useTranslations('composer')
-  const { view } = useComposer()
+  const { view, openItem } = useComposer()
   const chain = chainOf(view, sectionOf(view, itemId))
   const place =
     chain.length === 0
@@ -187,6 +187,7 @@ export function ComposerItemSheet({
       place={place}
       now={<ItemPanelNow itemId={itemId} />}
       menu={<MoveEntries itemId={itemId} />}
+      onReopen={() => openItem(itemId)}
     />
   )
 }

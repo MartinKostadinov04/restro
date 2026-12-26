@@ -21,7 +21,7 @@ vi.mock('@/server/item-sheet/actions', () => ({
   removeItemImageAction: vi.fn(),
 }))
 vi.mock('sonner', () => ({
-  toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }),
+  toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), dismiss: vi.fn() }),
 }))
 vi.mock('next/navigation', () => ({ useParams: () => ({ venueId: 'vn_fromroute' }) }))
 
@@ -301,6 +301,26 @@ describe('ItemSheet', () => {
     })
   })
 
+  it('the leave question’s Discard has Undo, which opens the item again with what was typed', async () => {
+    const onReopen = vi.fn()
+    const view = await open(item(), { onReopen, onOpenChange: () => view.unmount() })
+    await userEvent.type(screen.getByRole('textbox', { name: 'Name English' }), ' Grande')
+    await userEvent.keyboard('{Escape}')
+    await userEvent.click(
+      within(screen.getByTestId('item-panel-leave')).getByRole('button', { name: 'Discard' }),
+    )
+    const [words, options] = vi.mocked(toast).mock.calls[0]! as unknown as [
+      string,
+      { action: { onClick: () => void } },
+    ]
+    expect(words).toBe('Changes discarded')
+    options.action.onClick()
+    expect(onReopen).toHaveBeenCalled()
+    await open()
+    const box = screen.getByRole('textbox', { name: 'Name English' }) as HTMLInputElement
+    expect(box.value).toBe('Negroni Grande')
+  })
+
   it('discards what was typed, and Undo brings it back', async () => {
     await open()
     const name = screen.getByRole('textbox', { name: 'Name English' }) as HTMLInputElement
@@ -308,7 +328,7 @@ describe('ItemSheet', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Discard' }))
     expect(name.value).toBe('Negroni')
     expect(bar()).toBeNull()
-    expect(document.activeElement).toBe(screen.getByTestId('item-panel'))
+    expect(document.activeElement).toBe(screen.getByTestId('item-panel-menu'))
     const [words, options] = vi.mocked(toast).mock.calls[0]! as unknown as [
       string,
       { action: { onClick: () => void } },

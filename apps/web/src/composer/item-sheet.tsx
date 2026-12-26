@@ -94,6 +94,8 @@ export interface ItemSheetProps {
   menu?: ReactNode
   /** Something was saved: the screen behind the panel may reload. */
   onSaved?: () => void
+  /** Opens this item's panel again, for the Undo of what closing threw away. */
+  onReopen?: () => void
 }
 
 type Loaded =
@@ -101,6 +103,10 @@ type Loaded =
   | { readonly status: 'ready'; readonly data: ItemSheetData }
   | { readonly status: 'missing' }
   | { readonly status: 'error' }
+
+/** What the leave question threw away, per item, while its Undo may still reopen the panel. */
+const thrownAway = new Map<string, Draft>()
+const THROWN_AWAY_TOAST = 'item_discard_closed'
 
 export function ItemSheet({
   itemId,
@@ -115,6 +121,7 @@ export function ItemSheet({
   now,
   menu,
   onSaved,
+  onReopen,
 }: ItemSheetProps) {
   const t = useTranslations('itemSheet')
   const panel = useTranslations('itemSheet.panel')
@@ -136,7 +143,7 @@ export function ItemSheet({
   const [loaded, setLoaded] = useState<Loaded>({ status: 'loading' })
   const [attempt, setAttempt] = useState(0)
   const [busy, setBusy] = useState(false)
-  const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT)
+  const [draft, setDraft] = useState<Draft>(() => thrownAway.get(itemId) ?? EMPTY_DRAFT)
   /** Save was pressed with a value that is none: the sentences under those fields show. */
   const [tried, setTried] = useState(false)
   const [asking, setAsking] = useState(false)
@@ -146,6 +153,13 @@ export function ItemSheet({
   const [focus, setFocus] = useState<string | null>(null)
   const [photoSave, setPhotoSave] = useState<(() => Promise<boolean>) | null>(null)
   const scroller = useRef<HTMLDivElement>(null)
+  const more = useRef<HTMLButtonElement>(null)
+
+  // An item panel opening ends the offer to reopen another: it would drop what is typed here.
+  useEffect(() => {
+    thrownAway.delete(itemId)
+    toast.dismiss(THROWN_AWAY_TOAST)
+  }, [itemId])
 
   // Fetch the item's data whenever the panel opens for an item.
   // biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` is the "try again" trigger
@@ -227,9 +241,10 @@ export function ItemSheet({
   function undoSave(steps: readonly ItemUndoStep[]) {
     if (!target) return
     undoItemSaveAction(target, itemId, steps)
-      .then((result) => {
+      .then(async (result) => {
         if (!result.ok) {
           fail(sentence(result.error))
+          if (result.error === 'stale_value') await reload()
           return
         }
         setData(result.data)
@@ -262,11 +277,13 @@ export function ItemSheet({
         setTried(false)
         onSaved?.()
         const undo = result.undo ?? []
-        toast.success(t('saved'), {
+        // The bar goes with what it saved.
+        more.current?.focus({ preventScroll: true })
+        // `action` is always sent: a toast of the same id would otherwise keep the last Undo.
+        toast.success(owner('st_saved'), {
           id: `item_save:${itemId}`,
-          ...(undo.length > 0
-            ? { action: { label: panel('undo'), onClick: () => undoSave(undo) } }
-            : {}),
+          action:
+            undo.length > 0 ? { label: panel('undo'), onClick: () => undoSave(undo) } : undefined,
         })
         return true
       }
@@ -323,8 +340,8 @@ export function ItemSheet({
     const thrown = draft
     setDraft(EMPTY_DRAFT)
     setTried(false)
-    // The bar goes with what it discards: the focus goes to the panel's own scroll area.
-    scroller.current?.focus({ preventScroll: true })
+    // The bar goes with what it discards.
+    more.current?.focus({ preventScroll: true })
     toast(panel('discarded'), {
       id: `item_discard:${itemId}`,
       action: {
@@ -343,6 +360,27 @@ export function ItemSheet({
   function requestClose() {
     if (dirty) setAsking(true)
     else void close()
+  }
+
+  /** Closing without what was typed: its Undo opens the item again with it. */
+  function discardAndClose() {
+    const thrown = draft
+    if (changed && onReopen) {
+      toast(panel('discarded'), {
+        id: THROWN_AWAY_TOAST,
+        action: {
+          label: panel('undo'),
+          onClick: () => {
+            thrownAway.set(itemId, thrown)
+            onReopen()
+          },
+        },
+      })
+    }
+    setDraft(EMPTY_DRAFT)
+    setPhotoSave(null)
+    setAsking(false)
+    void close()
   }
 
   function stay() {
@@ -402,6 +440,7 @@ export function ItemSheet({
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button
+                ref={more}
                 type="button"
                 variant="ghost"
                 size="icon"
@@ -482,7 +521,10 @@ export function ItemSheet({
                     variant="outline"
                     className="min-h-11 justify-self-start"
                     autoFocus
-                    onClick={() => setView('page')}
+                    onClick={() => {
+                      setView('page')
+                      more.current?.focus({ preventScroll: true })
+                    }}
                   >
                     <ArrowLeftIcon aria-hidden />
                     {design('back')}
@@ -611,12 +653,7 @@ export function ItemSheet({
                 type="button"
                 variant="outline"
                 className="h-auto min-h-11 whitespace-normal"
-                onClick={() => {
-                  setDraft(EMPTY_DRAFT)
-                  setPhotoSave(null)
-                  setAsking(false)
-                  void close()
-                }}
+                onClick={discardAndClose}
               >
                 {panel('discard')}
               </Button>

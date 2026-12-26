@@ -203,7 +203,12 @@ export function ItemSheetMediaTab({
     for (const [locale, text] of Object.entries(image?.alt ?? {})) {
       if (!data.enabledLocales.includes(locale as Locale)) cleaned[locale as Locale] = text
     }
-    return onSaveDetails(cleaned, focal)
+    const typed = alt
+    return onSaveDetails(cleaned, focal).then((saved) => {
+      // The boxes show what was stored (trimmed), unless something was typed meanwhile.
+      if (saved) setAlt((current) => (current === typed ? cleaned : current))
+      return saved
+    })
   }
 
   const save = useRef(saveDetails)
@@ -254,7 +259,7 @@ export function ItemSheetMediaTab({
                   href={image.url}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex items-center gap-1 text-foreground underline underline-offset-4"
+                  className="inline-flex min-h-11 items-center gap-1 text-foreground underline underline-offset-4"
                 >
                   {t('openFull')}
                   <ExternalLinkIcon className="size-3" aria-hidden />

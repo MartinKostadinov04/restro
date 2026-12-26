@@ -129,7 +129,7 @@ function KeepOrTake({
     <div className="grid w-full min-w-0 gap-2 rounded-md border bg-muted/30 p-2.5 text-xs">
       {heading ? <p className="font-medium">{heading}</p> : null}
       <p className="text-muted-foreground">
-        {tillValue === null
+        {tillValue === null && locale !== undefined
           ? translations('tillGone', { source })
           : stale
             ? t('staleHint', { source })
@@ -261,8 +261,9 @@ function Head({
   const shown = label ?? own
   const badge = badgeProvenance(provenance ?? field.provenance)
   const Tag = htmlFor ? 'label' : 'h3'
+  // Tall enough that the help button's 44 px tap area stays clear of the controls under it.
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-2">
+    <div className="flex min-h-11 min-w-0 flex-wrap items-center gap-2">
       <Tag
         {...(htmlFor ? { htmlFor } : {})}
         id={id}

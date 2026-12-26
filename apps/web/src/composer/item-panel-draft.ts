@@ -139,10 +139,10 @@ export function choose(
   return {
     ...draft,
     texts,
-    values: without(
-      draft.values as Readonly<Record<string, unknown>>,
-      locale === undefined ? fieldKey : '',
-    ) as DraftValues,
+    values:
+      locale === undefined
+        ? (without(draft.values as Readonly<Record<string, unknown>>, fieldKey) as DraftValues)
+        : draft.values,
     choices: off ? without(draft.choices, key) : { ...draft.choices, [key]: choice },
     confirms: without(draft.confirms, key),
     loaded: touched(data, draft, fieldKey),
