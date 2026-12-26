@@ -597,6 +597,7 @@ export {
   type RefundPlace,
   refundAmountMinor,
   refundBoundsProblem,
+  refundsWaitForAccess,
   wholeCardRefundProblem,
 } from './refund-line'
 export {

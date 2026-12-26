@@ -1063,7 +1063,8 @@
           "openPayment": {
             "prepayment": "a prepayment for a booking",
             "song_request": "a song request",
-            "refund": "a refund"
+            "refund": "a refund",
+            "releasing": "{table}, a card hold is still being released"
           },
           "errors": {
             "not_allowed": "Only an owner can delete a venue.",
@@ -4061,7 +4062,7 @@
     "pa_dc_ok": "Disconnect",
     "pa_dc_keep": "Keep connected",
     "pa_dc_toast": "{provider} disconnected",
-    "pa_err_inflight": "A guest is paying right now. Disconnect once the payment ends, in a few minutes.",
+    "pa_err_inflight": "A card payment at this venue is still open: {what}. Disconnect once it has ended.",
     "pa_err_connect": "Couldn't open {provider}. Check the connection and press it again.",
     "pa_err_off": "Card payments are not switched on in this environment.",
     "pa_min": "Smallest card payment",

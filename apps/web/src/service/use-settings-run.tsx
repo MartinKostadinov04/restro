@@ -31,6 +31,8 @@ export const STAYS = { duration: Number.POSITIVE_INFINITY, closeButton: true }
 export interface Answer {
   readonly ok: boolean
   readonly error?: string
+  /** What a refusal carries for its sentence, such as the one thing that holds the change back. */
+  readonly details?: unknown
 }
 
 /** What a run may ask for besides the action itself. */
@@ -46,8 +48,10 @@ export interface RunOptions<R extends Answer> {
   /** Called when the change did not happen (the control returns to its saved value). */
   readonly onFail?: (error: string) => void
   /** A sentence for a refusal this screen words itself (it names a person or a role). */
-  readonly words?: (error: string) => string | undefined
+  readonly words?: Words
 }
+
+type Words = (error: string, details?: unknown) => string | undefined
 
 /** Refusal codes with a sentence of their own under `ownerSettings.err`. */
 const KNOWN = new Set([
@@ -101,8 +105,8 @@ export function useSettingsRun(email: string) {
   const again = useRef<(() => void) | null>(null)
 
   const sentence = useCallback(
-    (error: string, words?: (error: string) => string | undefined): string => {
-      const own = words?.(error)
+    (error: string, words?: Words, details?: unknown): string => {
+      const own = words?.(error, details)
       if (own !== undefined) return own
       return t(`err.${KNOWN.has(error) ? error : 'failed'}`)
     },
@@ -131,7 +135,7 @@ export function useSettingsRun(email: string) {
             options.onFail?.(error)
             return
           }
-          toast.error(sentence(error, options.words), STAYS)
+          toast.error(sentence(error, options.words, answer.details), STAYS)
           options.onFail?.(error)
           return
         }

@@ -29,8 +29,8 @@
 // A refund that has to wait holds back no other (#1290): a run goes through all of them a page at a
 // time, for at most `RUN_BUDGET_MS`, and the next run goes on where it stopped (`RefundProgress`).
 // One that was sent and is still not read back after a day is told to Restro's team once
-// (`payment.refund_unread`), and goes on being read. One that nothing can be asked about is counted
-// and logged.
+// (`payment.refund_unread`), and goes on being read. Those that nothing can be asked about are counted
+// and logged, once after a start and again when their number changes.
 //
 // One run at a time per worker (`retryLimit: 0`, ticks do not overlap for long): two runs asking
 // for one row at the same moment use the same key, and the provider refunds once; one that asks later
@@ -64,12 +64,18 @@ export interface PaymentRefundDeps {
   readonly providers: ReadonlyMap<string, PaymentProvider>
 }
 
-/**
- * Where the last run stopped: after this refund, or null where it came through all of them. Kept in
- * the worker's memory only: after a restart the first run begins with the oldest again.
- */
+/** Why nothing can be asked about a refund, as the log says it. */
+type CantAsk = RefundBlocked | 'no_adapter'
+
+/** What one run leaves to the next. Kept in the worker's memory only: a restart begins anew. */
 export interface RefundProgress {
+  /**
+   * Where the last run stopped: after this refund, or null where it came through all of them; the
+   * first run after a start begins with the oldest.
+   */
   after: RefundPlace | null
+  /** How many refunds the log last named for each reason nothing can be asked about them. */
+  warned?: ReadonlyMap<CantAsk, number>
 }
 
 /**
@@ -390,8 +396,8 @@ export async function runPaymentRefunds(
 ): Promise<RefundRunResult> {
   const did = { sent: 0, failed: 0, readBack: 0, waiting: 0 }
   const keyAnswers = new RefundKeyAnswers()
-  const blocked = new Map<RefundBlocked | 'no_adapter', { count: number; refundIds: string[] }>()
-  const cantAsk = (reason: RefundBlocked | 'no_adapter', refundId: string) => {
+  const blocked = new Map<CantAsk, { count: number; refundIds: string[] }>()
+  const cantAsk = (reason: CantAsk, refundId: string) => {
     did.waiting += 1
     const said = blocked.get(reason) ?? { count: 0, refundIds: [] }
     said.count += 1
@@ -427,9 +433,17 @@ export async function runPaymentRefunds(
     }
   }
   if (!stopped) progress.after = null
+  // They stay for good where their venue is deleted, so a line a run would bury other warnings. A run
+  // that was stopped saw only some of them: it can show that there are more than was said, never less.
+  const warned = new Map(stopped ? progress.warned : [])
   for (const [reason, said] of blocked) {
-    env.log.warn({ reason, ...said }, 'refunds that can’t be sent or read')
+    const before = progress.warned?.get(reason) ?? 0
+    if (stopped ? said.count > before : said.count !== before) {
+      env.log.warn({ reason, ...said }, 'refunds that can’t be sent or read')
+    }
+    warned.set(reason, stopped ? Math.max(said.count, before) : said.count)
   }
+  progress.warned = warned
   try {
     await settleRefundKeys(env, deps.providers, keyAnswers)
   } catch (error) {

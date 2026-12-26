@@ -105,6 +105,7 @@ import {
   refundKey,
   refundRestsSql,
   refundUnreadUntoldSql,
+  refundWaitsForAccessSql,
 } from './refund-steps'
 import { refundAlarm } from './refund-tripwire'
 import { accepted, refused } from './results'
@@ -1455,6 +1456,38 @@ export async function* pendingRefunds(
       if (last === undefined || page.length < pageSize) break
     }
   }
+}
+
+/**
+ * True while a refund of ours sent through this provider waits because access is refused
+ * (`refundWaitsForAccessSql`), in any organisation: one that rests between two refusals too, which
+ * `pendingRefunds` leaves out. Not at a deleted venue, where the worker sends nothing any more.
+ */
+export async function refundsWaitForAccess(pool: DbPool, providerKind: string): Promise<boolean> {
+  const organisations = await withSystem(pool, (tx) =>
+    tx.select({ id: authOrganization.id }).from(authOrganization),
+  )
+  for (const { id } of organisations) {
+    const waiting = await withTenant(pool, id, (tx) =>
+      tx
+        .select({ id: paymentRefunds.id })
+        .from(paymentRefunds)
+        .innerJoin(payments, eq(payments.id, paymentRefunds.paymentId))
+        .innerJoin(venues, eq(venues.id, paymentRefunds.venueId))
+        .where(
+          and(
+            eq(payments.providerKind, providerKind),
+            isNull(venues.archivedAt),
+            inArray(paymentRefunds.origin, [...OWN_REFUND_ORIGINS]),
+            isNull(paymentRefunds.confirmedAt),
+            refundWaitsForAccessSql,
+          ),
+        )
+        .limit(1),
+    )
+    if (waiting.length > 0) return true
+  }
+  return false
 }
 
 /** One page of an organisation's pending refunds, oldest first. */

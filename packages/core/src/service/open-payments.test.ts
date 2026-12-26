@@ -176,7 +176,7 @@ describe.skipIf(!hasDatabase)('a venue’s open card payments (as the restro_app
       deleting = resolve
     })
     // The real check, held open after its answer: nothing was open when the delete asked.
-    const removing = remove(async (tx: Pick<ReadTx, 'select'>, venueId) => {
+    const removing = remove(async (tx: Pick<ReadTx, 'select' | 'selectDistinct'>, venueId) => {
       const open = await openCardPayment(tx, venueId)
       const [own] = await tx
         .select({ pid: sql<number>`pg_backend_pid()` })

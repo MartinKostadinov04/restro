@@ -153,8 +153,16 @@ export interface ArchiveChecks {
 
 /** What still holds card money at a venue: never an amount, never an internal id. */
 export type OpenCardPayment =
-  /** A payment at a table: the table's name, or its number (`numbered`) where it has none. */
-  | { readonly what: 'table'; readonly label: string; readonly numbered: boolean }
+  /**
+   * A payment at a table: the table's name, or its number (`numbered`) where it has none. With
+   * `releasing` the payment itself has ended, and only a card's hold is still being let go.
+   */
+  | {
+      readonly what: 'table'
+      readonly label: string
+      readonly numbered: boolean
+      readonly releasing: boolean
+    }
   | { readonly what: 'prepayment' }
   | { readonly what: 'song_request' }
   | { readonly what: 'refund' }
