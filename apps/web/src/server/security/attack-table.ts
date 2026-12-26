@@ -464,9 +464,13 @@ export const ATTACKS: readonly Attack[] = [
     action: 'saveItemAction',
     call: (v) => {
       const x = v.venues[0]
-      return sheet.saveItemAction({ venueId: x.id, menuId: x.menu }, x.item, {
-        edits: [{ kind: 'text', fieldKey: 'name', locale: 'bg_BG', text: 'attack' }],
-        loaded: {},
+      return sheet.saveItemAction({
+        target: { venueId: x.id, menuId: x.menu },
+        itemId: x.item,
+        input: {
+          edits: [{ kind: 'text', fieldKey: 'name', locale: 'bg_BG', text: 'attack' }],
+          loaded: {},
+        },
       })
     },
   },
@@ -474,15 +478,19 @@ export const ATTACKS: readonly Attack[] = [
     action: 'undoItemSaveAction',
     call: (v) => {
       const x = v.venues[0]
-      return sheet.undoItemSaveAction({ venueId: x.id, menuId: x.menu }, x.item, [
-        {
-          fieldKey: 'name',
-          layer: 'manual',
-          before: { bg_BG: 'attack' },
-          beforeBasis: null,
-          after: { bg_BG: 'attack' },
-        },
-      ])
+      return sheet.undoItemSaveAction({
+        target: { venueId: x.id, menuId: x.menu },
+        itemId: x.item,
+        steps: [
+          {
+            fieldKey: 'name',
+            layer: 'manual',
+            before: { bg_BG: 'attack' },
+            beforeBasis: null,
+            after: { bg_BG: 'attack' },
+          },
+        ],
+      })
     },
   },
   {
@@ -2332,9 +2340,13 @@ export const MIXED: readonly Attack[] = [
     action: 'saveItemAction',
     call: (v, a) => {
       const x = a.venues[0]
-      return sheet.saveItemAction({ venueId: x.id, menuId: x.menu }, v.venues[0].item, {
-        edits: [{ kind: 'text', fieldKey: 'name', locale: 'bg_BG', text: 'attack' }],
-        loaded: {},
+      return sheet.saveItemAction({
+        target: { venueId: x.id, menuId: x.menu },
+        itemId: v.venues[0].item,
+        input: {
+          edits: [{ kind: 'text', fieldKey: 'name', locale: 'bg_BG', text: 'attack' }],
+          loaded: {},
+        },
       })
     },
   },
@@ -2342,15 +2354,19 @@ export const MIXED: readonly Attack[] = [
     action: 'undoItemSaveAction',
     call: (v, a) => {
       const x = a.venues[0]
-      return sheet.undoItemSaveAction({ venueId: x.id, menuId: x.menu }, v.venues[0].item, [
-        {
-          fieldKey: 'name',
-          layer: 'manual',
-          before: { bg_BG: 'attack' },
-          beforeBasis: null,
-          after: { bg_BG: 'attack' },
-        },
-      ])
+      return sheet.undoItemSaveAction({
+        target: { venueId: x.id, menuId: x.menu },
+        itemId: v.venues[0].item,
+        steps: [
+          {
+            fieldKey: 'name',
+            layer: 'manual',
+            before: { bg_BG: 'attack' },
+            beforeBasis: null,
+            after: { bg_BG: 'attack' },
+          },
+        ],
+      })
     },
   },
   {

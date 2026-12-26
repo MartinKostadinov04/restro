@@ -246,7 +246,7 @@ export function ItemSheet({
     if (!target) return
     setBusy(true)
     release()
-      .then(() => undoItemSaveAction(target, itemId, steps))
+      .then(() => undoItemSaveAction({ target, itemId, steps: [...steps] }))
       .then(async (result) => {
         if (!result.ok) {
           fail(sentence(result.error))
@@ -278,7 +278,7 @@ export function ItemSheet({
     setBusy(true)
     try {
       await release()
-      const result = await saveItemAction(target, itemId, changes.input)
+      const result = await saveItemAction({ target, itemId, input: changes.input })
       if (result.ok) {
         setData(result.data)
         setDraft(EMPTY_DRAFT)

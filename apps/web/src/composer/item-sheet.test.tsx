@@ -6,6 +6,7 @@ import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as actions from '@/server/item-sheet/actions'
+import type { SaveItemInput } from '@/server/item-sheet/types'
 import { renderWithIntl } from '@/test-utils'
 
 import { ItemSheet } from './item-sheet'
@@ -26,6 +27,10 @@ vi.mock('sonner', () => ({
 vi.mock('next/navigation', () => ({ useParams: () => ({ venueId: 'vn_fromroute' }) }))
 
 const A = vi.mocked(actions)
+
+/** The one argument of the n-th save. */
+const saved = (n: number) =>
+  A.saveItemAction.mock.calls[n]![0] as { target: unknown; itemId: string; input: SaveItemInput }
 
 const ITEM = 'nd_0123456789ABCDEFGHIJKL'
 
@@ -214,8 +219,8 @@ describe('ItemSheet', () => {
     await save()
 
     await waitFor(() => expect(A.saveItemAction).toHaveBeenCalledTimes(1))
-    const [target, id, input] = A.saveItemAction.mock.calls[0]!
-    expect([target, id]).toEqual(['vn_x', ITEM])
+    const { target, itemId, input } = saved(0)
+    expect([target, itemId]).toEqual(['vn_x', ITEM])
     expect(input.edits.map((edit) => edit.fieldKey).sort()).toEqual([
       'allergens',
       'description',
@@ -230,7 +235,11 @@ describe('ItemSheet', () => {
     expect([words, options.action.label]).toEqual(['Saved', 'Undo'])
     options.action.onClick()
     await waitFor(() =>
-      expect(A.undoItemSaveAction).toHaveBeenCalledWith('vn_x', ITEM, [{ marker: 1 }]),
+      expect(A.undoItemSaveAction).toHaveBeenCalledWith({
+        target: 'vn_x',
+        itemId: ITEM,
+        steps: [{ marker: 1 }],
+      }),
     )
   })
 
@@ -247,7 +256,8 @@ describe('ItemSheet', () => {
         expect.anything(),
       ),
     )
-    const box = screen.getByRole('textbox', { name: 'Alcohol, %' }) as HTMLInputElement
+    // The toast is called before the fold it opens is drawn.
+    const box = (await screen.findByRole('textbox', { name: 'Alcohol, %' })) as HTMLInputElement
     expect(box.value).toBe('30')
     await waitFor(() => expect(document.activeElement).toBe(box))
     expect(bar()).toBeTruthy()
@@ -285,7 +295,7 @@ describe('ItemSheet', () => {
     await userEvent.type(box, '30')
     await save()
     await waitFor(() => expect(A.loadItemSheetAction).toHaveBeenCalledTimes(2))
-    expect(A.saveItemAction.mock.calls[0]![2].loaded?.abv).toEqual({
+    expect(saved(0).input.loaded?.abv).toEqual({
       manual: 12,
       override: null,
       till: null,
@@ -294,7 +304,7 @@ describe('ItemSheet', () => {
     await save()
     await waitFor(() => expect(A.saveItemAction).toHaveBeenCalledTimes(2))
     // The second Save is based on what the field holds now.
-    expect(A.saveItemAction.mock.calls[1]![2].loaded?.abv).toEqual({
+    expect(saved(1).input.loaded?.abv).toEqual({
       manual: 14,
       override: null,
       till: null,
@@ -447,7 +457,7 @@ describe('ItemSheet', () => {
     )
     await save()
     await waitFor(() => expect(A.saveItemAction).toHaveBeenCalledTimes(1))
-    expect(A.saveItemAction.mock.calls[0]![2].edits).toEqual(
+    expect(saved(0).input.edits).toEqual(
       expect.arrayContaining([
         { kind: 'keep', fieldKey: 'name', locale: 'en_US' },
         { kind: 'take', fieldKey: 'name', locale: 'bg_BG' },
@@ -469,7 +479,7 @@ describe('ItemSheet', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Translation is correct' }))
     await save()
     await waitFor(() => expect(A.saveItemAction).toHaveBeenCalledTimes(1))
-    expect(A.saveItemAction.mock.calls[0]![2].edits).toEqual([
+    expect(saved(0).input.edits).toEqual([
       { kind: 'confirm', fieldKey: 'description', locale: 'en_US', text: 'Bitter' },
     ])
   })

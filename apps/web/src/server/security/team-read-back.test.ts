@@ -65,9 +65,10 @@ const noStore = async () => ({ getUrl: async () => '' })
 
 /** The item's Bulgarian name, saved as the item panel saves it. */
 const saveName = (menu: { venueId: string; menuId: string }, itemId: string, text: string) =>
-  saveItemAction(menu, itemId, {
-    edits: [{ kind: 'text', fieldKey: 'name', locale: 'bg_BG', text }],
-    loaded: {},
+  saveItemAction({
+    target: menu,
+    itemId,
+    input: { edits: [{ kind: 'text', fieldKey: 'name', locale: 'bg_BG', text }], loaded: {} },
   })
 
 describe.skipIf(!hasDatabase)('what Restro’s team saves reads back as saved', () => {

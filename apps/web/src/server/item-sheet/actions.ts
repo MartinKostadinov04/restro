@@ -9,6 +9,7 @@ import { itemsOfVenue } from '@restro/core/apply'
 import { authMember, authUser } from '@restro/db'
 import { and, eq, inArray } from 'drizzle-orm'
 import { z } from 'zod'
+import { action, type Refusal } from '@/server/action'
 import { revalidateVenueScreens } from '@/server/revalidate-venue'
 
 import { getAssetStore } from '../assets'
@@ -30,14 +31,7 @@ import {
   setImage,
   undoItemSave,
 } from './service'
-import type {
-  HistoryPage,
-  ItemSheetData,
-  ItemUndoStep,
-  SaveItemInput,
-  SheetResult,
-  SheetTarget,
-} from './types'
+import type { HistoryPage, ItemSheetData, SaveItemInput, SheetResult, SheetTarget } from './types'
 
 const Ids = z.object({
   venueId: z.string().refine((id) => isId('vn', id), 'expected a venue id'),
@@ -202,33 +196,64 @@ const UndoSteps = z
   .min(1)
   .max(50)
 
-/** One Save of the item panel: everything changed, as one change set (#1369). */
-export async function saveItemAction(
-  target: SheetTarget,
-  itemId: string,
-  input: SaveItemInput,
-): Promise<SheetResult> {
-  const ids = idsOf(target, itemId)
-  const parsed = Save.safeParse(input)
-  if (!ids.success || !parsed.success) return BAD_REQUEST
-  return save(ids.data, ({ scope, services, actor }) =>
-    saveItem(scope, services, actor, parsed.data as SaveItemInput),
-  )
+// Where and which item; `idsOf` checks the ids themselves.
+const Target = z.union([
+  z.string(),
+  z.strictObject({ venueId: z.string(), menuId: z.string().optional() }),
+])
+const Item = { target: Target, itemId: z.string() }
+const SaveRequest = z.strictObject({ ...Item, input: Save })
+const UndoRequest = z.strictObject({ ...Item, steps: UndoSteps })
+
+const venueOf = ({ target }: { target: z.output<typeof Target> }) =>
+  typeof target === 'string' ? target : target.venueId
+
+function refused(why: readonly Refusal[]): SheetResult {
+  if (why.includes('failed')) return { ok: false, error: 'failed' }
+  if (why.includes('invalid')) return BAD_REQUEST
+  if (why.every((reason) => reason === 'venue_missing')) return { ok: false, error: 'not_found' }
+  return { ok: false, error: 'not_allowed' }
 }
 
+// One Save writes fields of several permissions, and the wrapper names one: the one every editor of
+// the menu holds. The check that decides stays `canEditMenu` in `session`, as before, until the
+// menu's checks move (permissions plan, §7).
+
+/** One Save of the item panel: everything changed, as one change set (#1369). */
+export const saveItemAction = action(
+  {
+    permission: 'menu.see',
+    input: SaveRequest,
+    venue: venueOf,
+    refused,
+    event: 'item_sheet_action_failed',
+  },
+  async ({ input }): Promise<SheetResult> => {
+    const ids = idsOf(input.target as SheetTarget, input.itemId)
+    if (!ids.success) return BAD_REQUEST
+    return save(ids.data, ({ scope, services, actor }) =>
+      saveItem(scope, services, actor, input.input as SaveItemInput),
+    )
+  },
+)
+
 /** Undo of one Save: the values it replaced, written back as one change set. */
-export async function undoItemSaveAction(
-  target: SheetTarget,
-  itemId: string,
-  steps: readonly ItemUndoStep[],
-): Promise<SheetResult> {
-  const ids = idsOf(target, itemId)
-  const parsed = UndoSteps.safeParse(steps)
-  if (!ids.success || !parsed.success) return BAD_REQUEST
-  return save(ids.data, ({ scope, services, actor }) =>
-    undoItemSave(scope, services, actor, parsed.data),
-  )
-}
+export const undoItemSaveAction = action(
+  {
+    permission: 'menu.see',
+    input: UndoRequest,
+    venue: venueOf,
+    refused,
+    event: 'item_sheet_action_failed',
+  },
+  async ({ input }): Promise<SheetResult> => {
+    const ids = idsOf(input.target as SheetTarget, input.itemId)
+    if (!ids.success) return BAD_REQUEST
+    return save(ids.data, ({ scope, services, actor }) =>
+      undoItemSave(scope, services, actor, input.steps),
+    )
+  },
+)
 
 /** Attaches an uploaded asset as the item's picture, or updates its alt text and focal point. */
 export async function setItemImageAction(
