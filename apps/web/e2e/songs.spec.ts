@@ -1,7 +1,7 @@
 import { type Browser, expect, type Page, test } from '@playwright/test'
-
 import { runScript } from './global-setup'
 import { signInAs } from './sign-in'
+import { openSettingsList } from './support'
 
 // The DJ's screen (#526) on a production build, the night of the Songs Club worked on a tablet and
 // on a phone. It counts the taps of the ticket's Screen plan and fails when one grows, so a later
@@ -478,17 +478,15 @@ test.describe('the states of the screen', () => {
   })
 })
 
-// #885, #790: the module's group in the desktop sidebar, and its Settings label, which is the
-// longest of the four ("Настройки на заявките за песни", thirty characters). #790 settled that the
-// visible label is the full name, so it wraps to a second line rather than being cut: this reads
-// the drawn box in both languages and fails on a clip or sideways scroll.
+// #885, #790, D217: the module's screen in the desktop sidebar and its page in "Settings", both
+// labels whole in both languages, without a clip or sideways scroll.
 //
 // The sidebar button's own rule gives its last span `overflow: hidden` with `text-overflow:
 // ellipsis`, and `venue-nav.tsx` leaves both and overrides `white-space` instead. So the ellipsis
 // is never reached: with `white-space: normal` the words wrap before anything overflows, and the
 // button grows (`h-auto min-h-8`). That is what this reads — `nowrap` false and nothing cut —
 // rather than the ellipsis property, which is set on every sidebar label and says nothing on its own.
-test.describe('the sidebar’s Song requests group (#885)', () => {
+test.describe('the sidebar’s Song requests entries (#885)', () => {
   /** The drawn label: its words, whether anything is cut off, and how many lines it takes. */
   const labelBox = (page: Page, key: string) =>
     page.locator(`[data-nav="${key}"] > span`).evaluate((span) => {
@@ -506,22 +504,20 @@ test.describe('the sidebar’s Song requests group (#885)', () => {
       }
     })
 
-  for (const [locale, group, dj, settings] of [
+  for (const [locale, entryName, dj, title] of [
     ['en', 'Song requests', 'DJ', 'Song request settings'],
     ['bg', 'Заявки за песни', 'Диджей', 'Настройки на заявките за песни'],
   ] as const) {
-    test(`in ${locale}: the group, the DJ’s screen and its Settings, the label whole`, async ({
+    test(`in ${locale}: the DJ’s screen and its Settings page, the labels whole`, async ({
       browser,
     }) => {
       night()
       const { context, page } = await open(browser, OWNER, TABLET, locale)
       await page.goto(songsPath())
       await expect(page.getByTestId('dj-screen')).toBeVisible()
-      // The group is drawn because the venue has the module on (D155), with both entries.
-      await expect(
-        page.locator('[data-sidebar="group-label"]').filter({ hasText: group }),
-      ).toHaveCount(1)
+      // Both are listed because the venue has the module on (D155).
       await expect(page.locator('[data-nav="songs"]')).toHaveAttribute('aria-current', 'page')
+      await openSettingsList(page)
       await expect(page.locator('[data-nav="settings-songs"]')).toHaveAttribute(
         'href',
         `/venues/${venueId}/songs/settings`,
@@ -533,14 +529,18 @@ test.describe('the sidebar’s Song requests group (#885)', () => {
       // The long one: every word of it there and nothing cut off. How many lines it takes is the
       // font's business (one or two, #790); being whole is this test's.
       const label = await labelBox(page, 'settings-songs')
-      expect({ ...label, lines: undefined }).toEqual({ ...whole, text: settings, lines: undefined })
+      expect({ ...label, lines: undefined }).toEqual({
+        ...whole,
+        text: entryName,
+        lines: undefined,
+      })
       expect(label.lines).toBeGreaterThanOrEqual(1)
       expect(label.lines).toBeLessThanOrEqual(2)
       await noSidewaysScroll(page)
       // And it opens the module's Settings, on its one section.
       await page.locator('[data-nav="settings-songs"]').click()
       await expect(page).toHaveURL(new RegExp(`/venues/${venueId}/songs/settings$`))
-      await expect(page.getByRole('heading', { name: settings, level: 1 })).toBeVisible()
+      await expect(page.getByRole('heading', { name: title, level: 1 })).toBeVisible()
       await expect(page.locator('[data-nav="settings-songs"]')).toHaveAttribute(
         'aria-current',
         'page',

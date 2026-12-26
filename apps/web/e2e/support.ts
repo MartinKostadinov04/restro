@@ -91,3 +91,17 @@ export async function expectLayersClosed(page: Page) {
     page.locator('[data-radix-popper-content-wrapper], [role="dialog"], [role="alertdialog"]'),
   ).toHaveCount(0)
 }
+
+/**
+ * Opens the side menu's one "Settings" (D217) where it is shut, so its pages can be read and
+ * opened. On a phone, inside the menu's sheet, which must be open. Retried: a tap before the page
+ * has hydrated does nothing.
+ */
+export async function openSettingsList(scope: Page | Locator): Promise<void> {
+  const toggle = scope.getByTestId('nav-settings-toggle')
+  await expect(toggle).toHaveCount(1)
+  await expect(async () => {
+    if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click()
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true', { timeout: 1_000 })
+  }).toPass()
+}

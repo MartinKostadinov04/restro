@@ -3,10 +3,10 @@ import { fileURLToPath } from 'node:url'
 
 import { type BrowserContext, expect, type Page, test } from '@playwright/test'
 import pg from 'pg'
-
 import { runScript } from './global-setup'
 import { addressOfVenue } from './menu-path'
 import { signInAs } from './sign-in'
+import { openSettingsList } from './support'
 
 // The Studio's Design page in Simple (D129, #175) on a production build, with the REAL worker running
 // beside it. The venue is the fixture of scripts/seed-design-e2e.ts: three drinks, no design, nothing
@@ -144,15 +144,16 @@ test.afterAll(async () => {
 
 test('the Studio’s Design subtab opens a page of its own; Settings holds no Appearance card', async () => {
   await page.goto(`/venues/${venueId}/studio`)
-  // The venue's screens are the sidebar's entries, grouped by module (D161).
+  // The venue's places, then the pages of its one "Settings" (D217).
+  await openSettingsList(page)
   await expect(page.getByTestId('venue-nav').locator('[data-nav]')).toHaveText([
     'Studio',
     'Table manager',
     'Tonight',
-    'Ordering settings',
     'Reservations',
-    'Reservation settings',
-    'Venue settings',
+    'Venue',
+    'Orders',
+    'Reservations',
   ])
   await page.getByRole('tab', { name: 'Design' }).click()
   await expect(page).toHaveURL(new RegExp(`/venues/${venueId}/design`))
@@ -160,7 +161,7 @@ test('the Studio’s Design subtab opens a page of its own; Settings holds no Ap
   await page.getByTestId('design-back').click()
   await expect(page).toHaveURL(new RegExp(`/venues/${venueId}/studio(\\?|$)`))
 
-  await page.getByRole('link', { name: 'Venue settings' }).click()
+  await page.locator('[data-nav="settings-venue"]').click()
   await expect(page.getByText('Europe/Sofia')).toBeVisible()
   await expect(page.getByTestId('appearance-card')).toHaveCount(0)
   await expect(page.getByRole('heading', { name: 'Appearance' })).toHaveCount(0)

@@ -13,6 +13,7 @@ import { type BrowserContext, expect, type Page, test } from '@playwright/test'
 import { runScriptWith } from './global-setup'
 import { signInAs } from './sign-in'
 import {
+  openSettingsList,
   TONIGHT_OWNER_EMAIL,
   TONIGHT_PIN_PEPPER,
   TONIGHT_VENUE_NAME,
@@ -88,11 +89,9 @@ test.afterAll(async () => {
 test('the screen has its own module in the sidebar and opens on tonight, in arrival order', async () => {
   const { page } = owner
   await openReservations(page)
-  // Reservations is a module of its own (D161, D155): its screen and its Settings, after Ordering.
-  await expect(page.getByTestId('venue-nav-group-reservations').locator('[data-nav]')).toHaveText([
-    'Reservations',
-    'Reservation settings',
-  ])
+  // Reservations is a module of its own (D155): its screen, and its page in "Settings" (D217).
+  await openSettingsList(page)
+  await expect(page.locator('[data-nav="settings-reservations"]')).toHaveText('Reservations')
   // A full load shows the nav's streamed fallback until React swaps it in: wait for one copy (#620).
   await expect(page.locator('[data-nav="reservations"]')).toHaveCount(1)
   await expect(page.locator('[data-nav="reservations"]')).toHaveAttribute('aria-current', 'page')
@@ -218,21 +217,22 @@ test('the sidebar holds every screen at the narrowest desktop, in Bulgarian, and
   browser,
 }) => {
   // The widest words (Bulgarian) at the narrowest desktop: the venue's screens are the sidebar's
-  // entries (D161), none pushes the page sideways.
+  // entries (D217), none pushes the page sideways.
   const context = await browser.newContext({ viewport: { width: 1024, height: 800 } })
   const page = await context.newPage()
   try {
     await signIn(page, TONIGHT_OWNER_EMAIL)
     await page.goto(`/venues/${venueId}/reservations`)
     await expect(screen(page)).toBeVisible()
+    await openSettingsList(page)
     await expect(page.getByTestId('venue-nav').locator('[data-nav]')).toHaveText([
       'Студио',
       'Управление на масите',
       'Тази вечер',
-      'Настройки на поръчките',
       'Резервации',
-      'Настройки на резервациите',
-      'Настройки на заведението',
+      'Заведение',
+      'Поръчки',
+      'Резервации',
     ])
     await expect(page.getByRole('heading', { name: 'Резервации', level: 1 })).toBeVisible()
     const sideways = await page.evaluate(
