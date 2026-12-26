@@ -1,18 +1,16 @@
-// The phone's bottom bar (D161, #464): which destinations a person is shown at a venue below 768 px.
-// It is drawn from the same entries as the sidebar (venue-nav-defs.ts) and from the screens the
-// person opens (`venueScreensOf`, the page guard's own rule, D157), so there is no second rule: a
-// screen the person does not open is neither on the bar nor under More, and the page decides again.
+// The phone's bottom bar (D161, D217, #464): which places a person is shown at a venue below 768 px,
+// and whether More, which opens the whole side menu, stands beside them. It is drawn from the same
+// entries as the side menu (venue-nav-defs.ts) and from the screens the person opens
+// (`venueScreensOf`, the page guard's own rule, D157), so there is no second rule.
 //
 // The bar holds the service screens of the modules that are on, in D141's landing order
-// (Reservations, then Tonight, then the DJ's song requests, #526), then the Studio:
-// four at most before More. More lists only what the bar lacks (Table manager, Design and every
-// Settings; the plan's K7, K17). The Studio's slot is not fixed: it follows however many service
-// screens the venue has on (K19). Fewer than two destinations is no bar at all (K10), because one
-// is nothing to choose between.
+// (Reservations, then Tonight, then the DJ's song requests, #526), then the Studio: four at most
+// before More. The Studio's slot is not fixed: it follows however many service screens the venue
+// has on (K19). Fewer than two destinations is no bar at all (K10), because one is nothing to
+// choose between.
 import type { VenueScreen } from '@restro/core'
-import { PaletteIcon } from 'lucide-react'
 
-import { VENUE_NAV_GROUPS, type VenueNavEntry } from './venue-nav-defs'
+import { VENUE_NAV_PLACES, VENUE_NAV_SETTINGS, type VenueNavEntry } from './venue-nav-defs'
 
 /** The most places the bar holds before More (Android's three to five; NN/g's four or fewer). */
 export const MAX_BEFORE_MORE = 4
@@ -25,34 +23,16 @@ export const BAR_SCREEN_ORDER: readonly VenueScreen[] = [
   'studio',
 ]
 
-/** Where More lists what the bar lacks: the menu's screens, then each module's Settings. */
+/** What the bar may lack, in order: any of it left off the bar is what More is there for. */
 const MORE_SCREEN_ORDER: readonly VenueScreen[] = [
   'tables',
-  'design',
+  'settings',
   'ordering-settings',
   'reservations-settings',
   'songs-settings',
-  'settings',
 ]
 
-/**
- * The Design page is not a sidebar entry (K7: it is the Studio's second view there), and on a phone
- * it is under More (K17).
- */
-const DESIGN_ENTRY: VenueNavEntry = {
-  key: 'design',
-  labelKey: 'nav.design',
-  icon: PaletteIcon,
-  screen: 'design',
-}
-
-// The DJ's song requests used to be declared here too, because the sidebar had no entry for them
-// (#526). Since #885 the Song requests group has one, with the same key, label and icon this file
-// used, so the bar reads it from the groups like every other screen and nothing it draws changed.
-const ENTRIES: readonly VenueNavEntry[] = [
-  ...VENUE_NAV_GROUPS.flatMap((group) => group.entries),
-  DESIGN_ENTRY,
-]
+const ENTRIES: readonly VenueNavEntry[] = [...VENUE_NAV_PLACES.flat(), ...VENUE_NAV_SETTINGS]
 
 function entriesOf(screens: readonly VenueScreen[]): VenueNavEntry[] {
   return screens.flatMap((screen) => ENTRIES.find((entry) => entry.screen === screen) ?? [])
@@ -62,7 +42,7 @@ function entriesOf(screens: readonly VenueScreen[]): VenueNavEntry[] {
 export interface VenueBar {
   /** The places on the bar itself, in order. */
   readonly bar: readonly VenueNavEntry[]
-  /** What More lists; empty when the bar lacks nothing (then there is no More). */
+  /** What the bar lacks; empty when it lacks nothing (then there is no More). */
   readonly more: readonly VenueNavEntry[]
 }
 
@@ -78,7 +58,7 @@ export function venueBarOf(
   const opened = new Set(screens)
   const wanted = order.filter((screen) => opened.has(screen))
   const bar = entriesOf(wanted.slice(0, MAX_BEFORE_MORE))
-  // What does not fit before More leads More's list, then the rest in the menu's order.
+  // What does not fit before More, then the rest in the menu's order.
   const rest = [...wanted.slice(MAX_BEFORE_MORE), ...MORE_SCREEN_ORDER].filter(
     (screen, index, all) =>
       opened.has(screen) &&

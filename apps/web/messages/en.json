@@ -390,7 +390,9 @@
     "close": "Close",
     "sidebar": "Sidebar",
     "sidebarDescription": "The main navigation of the admin.",
-    "toggleSidebar": "Toggle sidebar",
+    "foldMenu": "Fold the menu to icons",
+    "unfoldMenu": "Unfold the menu",
+    "openMenu": "Open the menu",
     "timeHint": "HH:MM",
     "timeInvalid": "Enter a 24-hour time, for example 22:00.",
     "dateHint": "DD.MM.YYYY",
@@ -461,8 +463,7 @@
     "settings": "Settings",
     "breadcrumb": "Breadcrumb",
     "groups": {
-      "menu": "Menu",
-      "ordering": "Ordering",
+      "ordering": "Orders",
       "reservations": "Reservations",
       "songs": "Song requests",
       "venue": "Venue"
@@ -479,7 +480,6 @@
     "venueBar": "Venue screens",
     "songs": "DJ",
     "more": "More",
-    "design": "Design",
     "deviceMenu": "Language, theme and sign out"
   },
   "organizationSwitcher": {

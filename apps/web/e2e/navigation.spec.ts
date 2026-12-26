@@ -2,17 +2,17 @@ import { mkdirSync } from 'node:fs'
 import path from 'node:path'
 
 import { type Browser, type BrowserContext, expect, type Page, test } from '@playwright/test'
-
 import { runScript } from './global-setup'
 import { signInAs } from './sign-in'
+import { openSettingsList } from './support'
 
 // The sidebar and the organisation's Settings (CF-09a, D74, D161) on a production build. Off a
 // venue's page the sidebar lists the organisation's venues, "All venues", "New venue" (owners and
-// admins only) and Settings. On a venue's page it is the venue's: its name (the venue switcher) and
-// its screens grouped by module, each module with its own Settings (D156).
+// admins only) and Settings. On a venue's page it is the venue's: its name (the venue switcher),
+// its places and one "Settings" that opens in place (D217).
 //
 //   the list      three venues by name (a lower-case name is not put last), no screen links
-//   open a venue  from the sidebar; the venue's screens by module, the open one lit
+//   open a venue  from the sidebar; the venue's places, the open one lit
 //   swap venues   from the switcher, on the same screen
 //   Settings      /settings opens General; the breadcrumb reads "Settings > General"; Integrations
 //                 is the next section
@@ -68,7 +68,9 @@ const venueList = (target: Page) => target.getByTestId('venue-nav')
 const venueItems = (target: Page) => target.getByTestId('venue-nav-item')
 const venueItem = (target: Page, name: string) =>
   venueItems(target).filter({ hasText: name }).first()
+// The organisation's page inside "Settings": in the list only while "Settings" is open.
 const settingsItem = (target: Page) => target.getByTestId('nav-settings')
+const settingsToggle = (target: Page) => target.getByTestId('nav-settings-toggle')
 const newVenueItem = (target: Page) => target.getByTestId('venue-nav-new')
 const trail = (target: Page) => target.getByRole('navigation', { name: 'Breadcrumb' })
 const switcher = (target: Page) => target.getByTestId('venue-switcher')
@@ -86,13 +88,12 @@ test.afterAll(async () => {
 })
 
 test('the sidebar lists the venues by name, then All venues, New venue and Settings', async () => {
-  // Bulgarian is the default language: the groups are «Заведения» and «Организация».
-  await expect(page.locator('[data-sidebar="group-label"]')).toHaveText([
-    'Заведения',
-    'Организация',
-  ])
+  // Bulgarian is the default language: the venues are «Заведения», then «Настройки».
+  await expect(page.locator('[data-sidebar="group-label"]')).toHaveText(['Заведения'])
+  await expect(settingsToggle(page)).toHaveText('Настройки')
+  await openSettingsList(page)
   await expect(newVenueItem(page)).toHaveText('Ново заведение')
-  await expect(settingsItem(page)).toHaveText('Настройки на организацията')
+  await expect(settingsItem(page)).toHaveText('Организация')
   await expect(page.getByTestId('venue-nav-all')).toHaveText('Всички заведения')
 
   // English from here on.
@@ -103,7 +104,8 @@ test('the sidebar lists the venues by name, then All venues, New venue and Setti
   await expect(venueItems(page)).toHaveText([/Aurora Bar$/, /Boulevard Club$/, /zenith Lounge$/])
   await expect(page.getByTestId('venue-nav-all')).toHaveText('All venues')
   await expect(newVenueItem(page)).toHaveText('New venue')
-  await expect(settingsItem(page)).toHaveText('Organisation settings')
+  await openSettingsList(page)
+  await expect(settingsItem(page)).toHaveText('Organisation')
   await expect(settingsItem(page)).toHaveAttribute('href', '/settings')
   // On the overview "All venues" is lit and no venue is.
   await expect(page.getByTestId('venue-nav-all')).toHaveAttribute('aria-current', 'page')
@@ -123,24 +125,19 @@ test('open a venue from the sidebar: its screens by module, then switch venue on
   await venueItem(page, 'Boulevard Club').click()
   await expect(page).toHaveURL(/\/venues\/vn_[0-9A-Za-z]{22}\/studio$/)
   // On a venue's page the sidebar is the venue's (D161): its name on top, which switches venue,
-  // and its screens grouped by module; the heading and the browser tab name the screen.
+  // and its places; the heading and the browser tab name the screen.
   await expect(switcher(page)).toContainText('Boulevard Club')
   await expect(page.getByRole('heading', { name: 'Studio', level: 1 })).toBeVisible()
   await expect(page).toHaveTitle(/Studio · Boulevard Club/)
-  await expect(page.locator('[data-sidebar="group-label"]')).toHaveText([
-    'Menu',
-    'Ordering',
-    'Reservations',
-    'Venue',
-    'Organisation',
-  ])
+  await expect(page.locator('[data-sidebar="group-label"]')).toHaveCount(0)
   await expect(venueItems(page)).toHaveCount(0)
   await expect(entry(page, 'studio')).toHaveAttribute('aria-current', 'page')
   // No Publishing screen (D97): the Publish button heads every screen instead.
   await expect(page.getByTestId('publish-button')).toBeVisible()
 
-  // Each module has its own Settings (D156); the venue's own are under Venue.
-  await page.getByRole('link', { name: 'Venue settings' }).click()
+  // Every Settings page is in the one "Settings" (D217); the venue's own is "Venue".
+  await openSettingsList(page)
+  await entry(page, 'settings-venue').click()
   await expect(page).toHaveURL(/\/venues\/vn_[0-9A-Za-z]{22}\/settings$/)
   await expect(page.getByTestId('settings-general')).toBeVisible()
   await expect(entry(page, 'settings-venue')).toHaveAttribute('aria-current', 'page')
@@ -183,9 +180,10 @@ test('open a venue from the sidebar: its screens by module, then switch venue on
 })
 
 test('Settings opens General; the breadcrumb reads "Settings > General"', async () => {
+  await openSettingsList(page)
   await settingsItem(page).click()
   await expect(page).toHaveURL(/\/settings\/general$/)
-  await expect(page.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Organisation settings', level: 1 })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'General', level: 2 })).toBeVisible()
   // The organisation's name (with a pencil) and address name (a field), the owner edits.
   await expect(page.getByTestId('organization-general')).toBeVisible()
@@ -301,10 +299,20 @@ test('collapsed to icons, each venue shows its initial and, hovered, its name', 
   // Keyboard focus shows the tooltip too. (Radix ignores a second hover that comes straight after
   // the first from far away, and the test's mouse jumps; the first tooltip may still be fading
   // out, so look for the one that names Settings.)
-  await settingsItem(page).focus()
-  await expect(page.getByRole('tooltip').filter({ hasText: 'Organisation settings' })).toHaveText(
-    'Organisation settings',
-  )
+  await settingsToggle(page).focus()
+  await expect(page.getByRole('tooltip').filter({ hasText: 'Settings' })).toHaveText('Settings')
+
+  // "Settings" opens as a small menu beside its icon, and the side menu stays folded (D217).
+  await settingsToggle(page).press('Enter')
+  await expect(page.getByRole('menuitem', { name: 'Organisation' })).toBeVisible()
+  await expect(page.locator('[data-slot="sidebar"]')).toHaveAttribute('data-state', 'collapsed')
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('menu')).toHaveCount(0)
+  await expect(settingsToggle(page)).toBeFocused()
+
+  // Folded stays folded over a reload.
+  await page.reload()
+  await expect(page.locator('[data-slot="sidebar"]')).toHaveAttribute('data-state', 'collapsed')
 
   // Open again for the tests that follow (the sidebar keeps its state in a cookie).
   await page.locator('[data-sidebar="trigger"]').click()
@@ -375,6 +383,7 @@ test('a plain member sees the venues and Settings, but is not offered New venue'
 
     // Everyone in the organisation may open Settings. It opens General, where a member sees the
     // values as text: only an owner changes them.
+    await openSettingsList(target)
     await settingsItem(target).click()
     await expect(target).toHaveURL(/\/settings\/general$/)
     await expect(target.getByRole('heading', { name: 'General', level: 2 })).toBeVisible()
@@ -411,7 +420,7 @@ test('on a phone the sidebar is a sheet that closes once a venue or a screen is 
     await expect(target.getByRole('heading', { name: 'Studio', level: 1 })).toBeVisible()
     await expect(sheet).toHaveCount(0)
 
-    // On the venue's page the sheet holds its screens; one tap opens the screen and closes it (C5).
+    // On the venue's page the sheet holds its places; one tap opens the screen and closes it (C5).
     await target.locator('[data-sidebar="trigger"]').click()
     await expect(sheet.getByTestId('venue-switcher')).toContainText('Aurora Bar')
     if (process.env.SCREENSHOT_DIR) await target.waitForTimeout(500) // the sheet slides in
