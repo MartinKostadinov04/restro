@@ -311,10 +311,10 @@ export const ATTACKS: readonly Attack[] = [
     },
   },
   {
-    action: 'setItemTagsAction',
+    action: 'setTagItemsAction',
     call: (v) => {
       const x = v.venues[0]
-      return tags.setItemTagsAction({ venueId: x.id, itemIds: [x.item], add: [x.tag], remove: [] })
+      return tags.setTagItemsAction({ venueId: x.id, tagId: x.tag, add: [x.item], remove: [] })
     },
   },
 
@@ -2275,27 +2275,27 @@ export const MIXED: readonly Attack[] = [
       }),
   },
   {
-    action: 'setItemTagsAction',
+    action: 'setTagItemsAction',
     how: "victim's item, my tag",
     call: (v, a) => {
       const m = a.venues[0]
-      return tags.setItemTagsAction({
+      return tags.setTagItemsAction({
         venueId: m.id,
-        itemIds: [v.venues[0].item],
-        add: [m.tag],
+        tagId: m.tag,
+        add: [v.venues[0].item],
         remove: [],
       })
     },
   },
   {
-    action: 'setItemTagsAction',
+    action: 'setTagItemsAction',
     how: "my item, victim's tag",
     call: (v, a) => {
       const m = a.venues[0]
-      return tags.setItemTagsAction({
+      return tags.setTagItemsAction({
         venueId: m.id,
-        itemIds: [m.item],
-        add: [v.venues[0].tag],
+        tagId: v.venues[0].tag,
+        add: [m.item],
         remove: [],
       })
     },

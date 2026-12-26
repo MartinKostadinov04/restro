@@ -151,7 +151,7 @@ export interface ComposerTag {
   /** The name per language, for the edit form. */
   readonly label: LocalizedText
   readonly color: TagColor
-  /** Archived tags are hidden from pickers; the Tags panel lists them to restore. */
+  /** Archived tags are hidden from pickers; the Tags view lists them to restore. */
   readonly archived: boolean
 }
 

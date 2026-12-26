@@ -33,7 +33,7 @@ const WRITES = [
   'setItemHiddenAction',
   'createTagAction',
   'saveItemTranslationAction',
-  'setItemTagsAction',
+  'setTagItemsAction',
   'saveFillRowsAction',
 ] as const
 

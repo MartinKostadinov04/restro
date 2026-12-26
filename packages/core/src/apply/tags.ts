@@ -1,4 +1,4 @@
-// A venue's tag list (brief S3-06, D60): the writers behind the composer's Tags panel, the reader
+// A venue's tag list (brief S3-06, D60): the writers behind the Studio's Tags view, the reader
 // the composer and the publisher use, and the bulk assignment of tags to items.
 //
 // The tag list is a side table (`tags`), like the barsy venues and places: it is the vocabulary
@@ -83,7 +83,7 @@ function toTag(row: TagRow): Tag {
 
 /** What `listTags` can be asked. */
 export interface ListTagsOptions {
-  /** Include archived tags (the Tags panel shows them to restore). Default: no. */
+  /** Include archived tags (the Tags view shows them to restore). Default: no. */
   readonly includeArchived?: boolean
 }
 
@@ -450,6 +450,72 @@ export async function setItemTags(
   }
   const { venueId, itemIds, add, remove, actor } = parsed.data
   const unique = [...new Set<NodeId>(itemIds)]
+  return writeItemTags(pool, tenantId, {
+    venueId,
+    actor,
+    changes: new Map(unique.map((id) => [id, { add, remove }])),
+    now: options.now,
+  })
+}
+
+const SetTagItemsSchema = z
+  .strictObject({
+    venueId: idSchema('vn'),
+    tagId: idSchema('tg'),
+    add: z.array(idSchema('nd')).max(MAX_BULK_TAG_ITEMS),
+    remove: z.array(idSchema('nd')).max(MAX_BULK_TAG_ITEMS),
+    actor: ActorSchema,
+  })
+  .refine((input) => input.add.length + input.remove.length > 0, 'add or remove at least one item')
+  .refine((input) => {
+    const added = new Set<string>(input.add)
+    return !input.remove.some((id) => added.has(id))
+  }, 'an item cannot be added and removed at once')
+
+/** What `setTagItems` takes. */
+export type SetTagItemsInput = z.input<typeof SetTagItemsSchema>
+
+/**
+ * The other side of `setItemTags`, for the Tags view's "Add items" (D217): one tag, given to the
+ * items in `add` and taken from those in `remove`, as ONE atomic change set, with the same checks
+ * and the same manual-layer writes.
+ */
+export async function setTagItems(
+  pool: DbPool,
+  tenantId: string,
+  input: SetTagItemsInput,
+  options: { readonly now?: Date } = {},
+): Promise<ApplyResult> {
+  const parsed = SetTagItemsSchema.safeParse(input)
+  if (!parsed.success) {
+    throw new SetItemTagsError(parsed.error.issues[0]?.message ?? 'invalid input')
+  }
+  const { venueId, tagId, add, remove, actor } = parsed.data
+  const changes = new Map<NodeId, TagChange>()
+  for (const id of add) changes.set(id, { add: [tagId], remove: [] })
+  for (const id of remove) changes.set(id, { add: [], remove: [tagId] })
+  return writeItemTags(pool, tenantId, { venueId, actor, changes, now: options.now })
+}
+
+/** What one item gains and loses. */
+interface TagChange {
+  readonly add: readonly string[]
+  readonly remove: readonly string[]
+}
+
+/** The one write of items' tags: reads what each holds and applies one atomic change set. */
+async function writeItemTags(
+  pool: DbPool,
+  tenantId: string,
+  input: {
+    readonly venueId: string
+    readonly actor: z.output<typeof ActorSchema>
+    readonly changes: ReadonlyMap<NodeId, TagChange>
+    readonly now: Date | undefined
+  },
+): Promise<ApplyResult> {
+  const { venueId, actor, changes } = input
+  const unique = [...changes.keys()]
   return withTenantWrite(pool, tenantId, async (tx) => {
     await lockTenantDocument(tx, tenantId)
     const locked = await lockLiveVenue(tx, venueId)
@@ -479,9 +545,9 @@ export async function setItemTags(
         )
       }
     }
-    const removed = new Set<string>(remove)
     const ops: ChangeSetOp[] = []
-    for (const id of unique) {
+    for (const [id, { add, remove }] of changes) {
+      const removed = new Set<string>(remove)
       const current = held.get(id) ?? []
       const next = [...new Set([...current.filter((tag) => !removed.has(tag)), ...add])].sort()
       if (canonicalJson(next) === canonicalJson([...current].sort())) continue
@@ -513,7 +579,7 @@ export async function setItemTags(
       source: 'manual',
       jobId: newId('jb'),
       actor,
-      observedAt: (options.now ?? new Date()).toISOString(),
+      observedAt: (input.now ?? new Date()).toISOString(),
       ops,
     }
     const result = await applyInTransaction(tx, tenantId, changeSet, { atomic: true })

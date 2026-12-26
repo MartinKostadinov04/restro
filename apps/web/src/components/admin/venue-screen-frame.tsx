@@ -54,12 +54,15 @@ export async function VenueScreenFrame({
   context,
   screen,
   menu,
+  namesMenu,
   children,
 }: {
   context: VenuePageContext
   screen: VenueScreen
   /** The menu the address names: the Studio's title, and a page under it leads back to it. */
   menu?: string
+  /** False where the Studio's view is about the venue, not one menu (Tags). */
+  namesMenu?: boolean
   /** The screen itself, in its own Suspense with its skeleton. */
   children: ReactNode
 }) {
@@ -91,6 +94,7 @@ export async function VenueScreenFrame({
         venueId={venue.id}
         venueName={venue.name}
         menu={menu}
+        {...(namesMenu === false ? { namesMenu } : {})}
       />
     ) : (
       <>

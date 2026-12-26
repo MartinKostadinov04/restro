@@ -150,11 +150,14 @@ An item or section guests do not see at all.
 ## Publishing and design
 
 **Studio**:
-The admin tab where a venue's menus are arranged (Structure) and styled (Design).
+The admin tab where a venue's menus are arranged (Structure), styled (Design) and its tags kept (Tags).
 _Avoid_: composer (its old name, still in code), editor, builder
 
 **Structure**:
 The part of the Studio where a venue arranges its menus: sections, items, order, hiding, sold out.
+
+**Tags**:
+The part of the Studio where a venue keeps its tags: their names, colours and order, which items hold each, and whether guests can filter by tags and diet.
 
 **Design**:
 The part of the Studio where a venue styles its menus: the Style, the colours and fonts, and in Advanced every component of the guest page.

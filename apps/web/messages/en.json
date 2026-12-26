@@ -107,7 +107,7 @@
       "colour": "Colour",
       "colours": {
         "accent": "Brand colour",
-        "accent_text": "Brand colour, soft",
+        "accent_text": "Brand colour, pale",
         "muted": "Grey",
         "text": "Dark",
         "border": "Outline"
@@ -880,32 +880,51 @@
       "orphan_node": "Not attached to the menu."
     },
     "tags": {
-      "open": "Tags",
       "title": "Tags",
-      "description": "The venue’s own labels, for example “Signature”, “Spicy”, “Local”. Guests see them as small labels on the menu and can filter by them.",
       "new": "New tag",
-      "create": "Create tag",
       "save": "Save",
-      "dontSave": "Don’t save",
       "empty": {
-        "title": "No tags yet",
-        "description": "Create the first tag, then add it to items one by one or to several at once."
+        "title": "No tags yet"
       },
       "dragHint": "Press space to pick up a tag, the arrow keys to move it, space to drop, escape to cancel.",
       "listLabel": "Tags of this venue",
       "drag": "Drag {name}",
       "usedBy": "{count, plural, one {# item} other {# items}}",
-      "edit": "Edit {name}",
-      "archive": "Archive {name}",
       "archivedTitle": "Archived",
-      "archivedHint": "Hidden from the pickers and from new menus. Items keep them: restore a tag and everything comes back.",
-      "restore": "Restore {name}",
       "restoreShort": "Restore"
     },
+    "tagsView": {
+      "filterLabel": "Guests can filter the menu by tags and diet",
+      "filterOff": "Off: guests see the tags next to items but get no filter.",
+      "seeAsGuest": "See what guests get",
+      "tagName": "Tag name",
+      "add": "Add",
+      "archive": "Archive",
+      "shared": "Tags are shared by all of the venue's menus.",
+      "dietNote": "Diet is a fixed list, separate from your own tags.",
+      "addItems": "Add items",
+      "itemsWithTag": "Items with this tag ({n})",
+      "noItems": "No items have this tag yet.",
+      "removeFromItem": "Remove the tag from {n}",
+      "search": "Search for an item",
+      "count": "{n} of {m}",
+      "chooseTag": "Choose a tag",
+      "otherName": "In Bulgarian: {n}",
+      "otherNone": "In Bulgarian: not written yet",
+      "archivedSay": "Archived: guests don't see it and it can't be picked. Items keep it in case you restore it.",
+      "archivedToast": "“{n}” is archived",
+      "restoredToast": "“{n}” is restored",
+      "untagged": "The tag is removed from “{n}”",
+      "created": "The tag “{n}” is created",
+      "trySub": "This is what guests get when they open the filter. Try it.",
+      "tagsAny": "an item needs at least one you pick",
+      "diet": "Diet",
+      "dietAll": "an item must match all you pick",
+      "noMatches": "Nothing on the menu matches these filters.",
+      "noneOffered": "No item guests can see has a tag or a diet.",
+      "clear": "Clear filters"
+    },
     "menuFilters": {
-      "title": "Menu filters",
-      "description": "Whether guests can filter the menu on their phone. Changes reach guests with the next publish.",
-      "filters": "Filters (diet and tags)",
       "allergensAlways": "Allergen information is always shown",
       "saved": "Saved. Guests see it after the next publish",
       "readOnly": "Only owners and admins can change these.",
@@ -926,17 +945,13 @@
       "select": "Select {name}",
       "label": "Selected items",
       "count": "{count, plural, one {# item selected} other {# items selected}}",
-      "addTag": "Add tag…",
-      "addTagTitle": "Add to {count, plural, one {# item} other {# items}}",
-      "noTags": "No tags yet. Create some.",
-      "removeTag": "Remove tag…",
-      "removeTagTitle": "Remove from the selected items",
       "clear": "Clear selection"
     },
     "subtabs": {
       "label": "Studio view",
       "structure": "Structure",
-      "design": "Design"
+      "design": "Design",
+      "tags": "Tags"
     },
     "menuBar": {
       "menus": "Menus",

@@ -84,7 +84,9 @@ describe('the subtabs, Structure and Design (D129)', () => {
   })
 
   it('shows Structure', () => {
-    renderWithIntl(<ComposerSubtabs venueId={VENUE} structure={structure} />, { locale: 'en' })
+    renderWithIntl(<ComposerSubtabs venueId={VENUE} view="structure" content={structure} />, {
+      locale: 'en',
+    })
     expect(screen.getByRole('tab', { name: 'Structure' }).getAttribute('aria-selected')).toBe(
       'true',
     )
@@ -93,7 +95,9 @@ describe('the subtabs, Structure and Design (D129)', () => {
 
   it('opens the Design page from the Design subtab, with the open menu', async () => {
     navigation.search = 'tab=studio&menu=nd_x'
-    renderWithIntl(<ComposerSubtabs venueId={VENUE} structure={structure} />, { locale: 'en' })
+    renderWithIntl(<ComposerSubtabs venueId={VENUE} view="structure" content={structure} />, {
+      locale: 'en',
+    })
     await userEvent.click(screen.getByRole('tab', { name: 'Design' }))
     expect(assign).toHaveBeenCalledWith(`/venues/${VENUE}/design?menu=nd_x`)
   })

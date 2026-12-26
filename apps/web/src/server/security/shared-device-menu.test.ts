@@ -54,7 +54,7 @@ const MENU_ACTIONS: ReadonlySet<string> = new Set([
   'updateTagAction',
   'moveTagAction',
   'setTagArchivedAction',
-  'setItemTagsAction',
+  'setTagItemsAction',
   'saveGuestFeaturesAction',
   'saveDesignAction',
   'loadItemSheetAction',

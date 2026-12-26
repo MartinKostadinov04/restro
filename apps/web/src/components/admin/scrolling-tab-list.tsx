@@ -4,7 +4,8 @@
 // behind a dropdown. A row wider than its box is cut off mid-label at the edge it goes on past, with
 // a fade there as the cue that it scrolls; the open view is kept in sight (scrolled to when it
 // changes, and on first drawing); the arrow keys move between the views (Radix's roving focus, and
-// the browser keeps the focused one in view, clear of the fade by `scroll-px`).
+// the browser keeps the focused one in view, clear of the fade by `scroll-px`). A view keeps its own
+// text's width: the row scrolls, it never squeezes the labels into one another (#1368).
 import { type ComponentProps, useCallback, useEffect, useRef, useState } from 'react'
 
 import { TabsList } from '@/components/ui/tabs'
@@ -64,7 +65,7 @@ export function ScrollingTabList({
         ref={listRef}
         onScroll={measure}
         className={cn(
-          'relative max-w-full justify-start overflow-x-auto overflow-y-hidden scroll-px-8 [scrollbar-width:none] group-data-[orientation=horizontal]/tabs:h-auto [&::-webkit-scrollbar]:hidden *:min-h-8',
+          'relative max-w-full justify-start overflow-x-auto overflow-y-hidden scroll-px-8 [scrollbar-width:none] group-data-[orientation=horizontal]/tabs:h-auto [&::-webkit-scrollbar]:hidden *:min-h-8 *:flex-none',
           className,
         )}
         {...props}
