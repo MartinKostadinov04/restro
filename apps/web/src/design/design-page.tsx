@@ -300,7 +300,12 @@ export function DesignPage({
   const [revision, setRevision] = useState(initial.revision)
   const [saving, startSaving] = useTransition()
   // The way out that waits for the answer to the leave question; from the menu's name or ‹ Back.
-  const [leaving, setLeaving] = useState<{ go: () => void; fromMenu: boolean } | null>(null)
+  const [leaving, setLeaving] = useState<{
+    go: () => void
+    fromMenu: boolean
+    /** The page stays, so the draft is thrown away first. */
+    discard: boolean
+  } | null>(null)
   // Simple or Advanced, and the part open in the panel (the address's `?part=`, D159). Both levels
   // look at the one draft.
   const requested = useSearchParams().get(PART_PARAM)
@@ -580,16 +585,11 @@ export function DesignPage({
 
   const holdMenu: HoldMenu = (go, kind) => {
     if (canEdit && dirty) {
-      setLeaving({
-        fromMenu: true,
-        go:
-          kind === 'leave'
-            ? go
-            : () => {
-                onCancel()
-                switchMenu(go)
-              },
-      })
+      setLeaving(
+        kind === 'leave'
+          ? { go, fromMenu: true, discard: false }
+          : { go: () => switchMenu(go), fromMenu: true, discard: true },
+      )
       return true
     }
     if (kind === 'leave') return false
@@ -785,7 +785,7 @@ export function DesignPage({
             onClick={(event) => {
               if (canEdit && dirty) {
                 event.preventDefault()
-                setLeaving({ fromMenu: false, go: () => router.push(backHref) })
+                setLeaving({ fromMenu: false, discard: false, go: () => router.push(backHref) })
               }
             }}
           >
@@ -1010,6 +1010,8 @@ export function DesignPage({
               type="button"
               onClick={() => {
                 setLeaving(null)
+                // Not while Done is on its way: what it saves stays the draft.
+                if (leaving?.discard && !saving) onCancel()
                 leaving?.go()
               }}
             >

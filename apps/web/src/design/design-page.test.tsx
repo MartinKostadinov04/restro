@@ -1073,6 +1073,22 @@ describe('the menu’s name in the title (#1367)', () => {
     expect(screen.queryByTestId('design-part-page')).toBeNull()
   })
 
+  it('keeps what Done is still saving when the edits are left for another menu', async () => {
+    const save = deferred<{ ok: true; revision: number }>()
+    actions.saveDesignAction.mockReturnValueOnce(save.promise)
+    setup()
+    type(brand(), '#16a34a')
+    await waitFor(() => expect(done().disabled).toBe(false))
+    await userEvent.click(done())
+    await choose('menuitemradio', 'Brunch')
+    await userEvent.click(
+      within(screen.getByTestId('design-leave')).getByRole('button', { name: 'Leave' }),
+    )
+    await act(async () => save.settle({ ok: true, revision: 4 }))
+    await waitFor(() => expect(screen.queryByTestId('design-unsaved')).toBeNull())
+    expect(brand().value).toBe('#16a34a')
+  })
+
   it('asks the same before "Manage menus" leaves the page', async () => {
     setup()
     type(brand(), '#16a34a')
