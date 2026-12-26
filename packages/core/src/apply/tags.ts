@@ -147,9 +147,10 @@ async function inVenue(
         venueRefusalText(venueId, locked.refused),
       )
     }
-    // The venue's menu languages, from the one source every workflow uses (D77).
+    // Every language on the venue's list, from the one source every workflow uses (D77, D218): a
+    // translation is written before guests see the language.
     const languages = venueLanguages(locked.venue)
-    return run(tx, { defaultLocale: languages.main, enabledLocales: languages.all })
+    return run(tx, { defaultLocale: languages.main, enabledLocales: languages.listed })
   })
 }
 

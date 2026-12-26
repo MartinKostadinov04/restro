@@ -8,7 +8,7 @@ import type { MenuDocument } from '../document/types'
 import type { FieldDefinition } from '../field-definition'
 import { canonicalJson } from '../hash'
 import type { NodeId } from '../ids'
-import { isLocale, type Locale, type LocalizedText } from '../locales'
+import { isLocale, LOCALES, type Locale, type LocalizedText } from '../locales'
 import { addMinor, type Money, MoneyError } from '../money'
 import type { NodeType } from '../node-types'
 import { compareSortKeys } from '../sort-keys'
@@ -47,7 +47,7 @@ const KEYS = {
   priceDelta: 'price_delta',
 } as const
 
-/** V3: the field that must hold text in the menu's default language, per node type. */
+/** V3: the field that must hold text in some language, per node type (D218). */
 const V3_FIELD: Partial<Record<NodeType, string>> = { item: KEYS.name, section: KEYS.title }
 
 function compareText(a: string, b: string): number {
@@ -233,8 +233,7 @@ export function resolve(
     menuIssue('template_mismatch')
   }
   const locales = [...new Set(context.locales.filter(isLocale))]
-  const defaultLocale = locales[0]
-  if (defaultLocale === undefined) menuIssue('no_locales')
+  if (locales.length === 0) menuIssue('no_locales')
   if (!Number.isFinite(Date.parse(context.now))) menuIssue('invalid_context')
   const activeEditions =
     context.edition === undefined ? null : new Set(context.edition.map((id) => `edition:${id}`))
@@ -317,7 +316,7 @@ export function resolve(
     const facts = factsOf(node.id)
     const fields = resolveFields(template, node, facts, rows, locales, book)
     resolved.set(node.id, fields)
-    checkNode(template, node, facts, fields, defaultLocale, locales, book)
+    checkNode(template, node, facts, fields, locales, book)
   }
   const fieldsOf = (id: NodeId): NodeFields => resolved.get(id) ?? { fields: {}, layers: new Map() }
   const dataShown = (node: DocNode) => shownByData(node, factsOf(node.id), fieldsOf(node.id), book)
@@ -542,8 +541,8 @@ function resolveFields(
 }
 
 /**
- * Node checks: broken links (rule 6), V3 (name in the default language), required fields (V4 for
- * allergens), V6 (price), V7 (every enabled language), the till price's scope, and a modifier
+ * Node checks: broken links (rule 6), V3 (a name in some language, D218), required fields (V4 for
+ * allergens), V6 (price), V7 (every language guests see), the till price's scope, and a modifier
  * group's `min ≤ max`.
  */
 function checkNode(
@@ -551,7 +550,6 @@ function checkNode(
   node: DocNode,
   facts: LinkFacts,
   { fields, layers }: NodeFields,
-  defaultLocale: Locale | undefined,
   locales: readonly Locale[],
   book: IssueBook,
 ): void {
@@ -564,7 +562,7 @@ function checkNode(
     const value = field?.value ?? null
     const empty = value === null || isEmptyValue(definition, value)
     if (V3_FIELD[node.type] === fieldKey) {
-      if (defaultLocale !== undefined && !textIn(value, defaultLocale)) {
+      if (!LOCALES.some((locale) => textIn(value, locale))) {
         book.add({ code: 'V3', severity: 'block_node', nodeId, fieldKey })
       }
     } else if (definition.required === true && empty) {

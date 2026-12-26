@@ -8,6 +8,12 @@
 // issues, override bases, review state or source information: the resolver's output carries
 // them beside the values, and nothing here copies them. Hidden items, sections, groups and
 // options are left out.
+//
+// Of the languages it writes only those guests see (`ctx.locales.available`, D218): the shell falls
+// back to any language it finds in the file, so a text in a switched-off language must not be there.
+// The one exception is a name (item, section, choice group, option, tag, field label) with no text
+// in any language guests see: it keeps one text, in the first other language, so nothing on the
+// menu is left without a name.
 
 import { ALLERGENS, DIETARY_LABELS } from '../allergens'
 import type { DesignValues } from '../design/contract'
@@ -21,7 +27,7 @@ import {
 } from '../field-types/catalog'
 import { canonicalJson, sha256Hex } from '../hash'
 import type { AssetId, NodeId, SnapshotId, TagId, VenueId } from '../ids'
-import type { Locale, LocalizedText } from '../locales'
+import { LOCALES, type Locale, type LocalizedText } from '../locales'
 import { type Currency, type Money, MoneySchema } from '../money'
 import type { NodeType } from '../node-types'
 import type {
@@ -237,6 +243,25 @@ function inVocabularyOrder<T extends string>(value: unknown, vocabulary: readonl
   return vocabulary.filter((code) => present.has(code))
 }
 
+/** Whether there is something to read in a language (the resolver's own test of it, V3 and V7). */
+function readable(text: LocalizedText, locale: Locale): boolean {
+  return (text[locale] ?? '').trim().length > 0
+}
+
+/** The texts of the languages guests see; the others are left out. */
+function textGuestsSee(text: LocalizedText, shown: ReadonlySet<Locale>): LocalizedText {
+  const kept = LOCALES.filter((locale) => shown.has(locale) && readable(text, locale))
+  return Object.fromEntries(kept.map((locale) => [locale, text[locale]]))
+}
+
+/** The same for a name, which keeps one text in another language when guests see none of its own. */
+function nameGuestsSee(name: LocalizedText, shown: ReadonlySet<Locale>): LocalizedText {
+  const seen = textGuestsSee(name, shown)
+  if (Object.keys(seen).length > 0) return seen
+  const other = LOCALES.find((locale) => readable(name, locale))
+  return other === undefined ? {} : { [other]: name[other] }
+}
+
 function compareText(a: string, b: string): number {
   if (a < b) return -1
   return a > b ? 1 : 0
@@ -259,8 +284,13 @@ export function buildSnapshot(resolved: ResolvedMenu, ctx: SnapshotContext): Men
   /** A resolved value, only when the template declares the field public for this node type. */
   const read = (type: NodeType, fields: ResolvedFields, key: string): FieldValue | null =>
     definitions.get(type)?.has(key) === true ? (fields[key]?.value ?? null) : null
-  const text = (type: NodeType, fields: ResolvedFields, key: string): LocalizedText =>
+  const shown = new Set(ctx.locales.available)
+  const stored = (type: NodeType, fields: ResolvedFields, key: string): LocalizedText =>
     valueAs('localized_text', read(type, fields, key)) ?? {}
+  const text = (type: NodeType, fields: ResolvedFields, key: string): LocalizedText =>
+    textGuestsSee(stored(type, fields, key), shown)
+  const nameOf = (type: NodeType, fields: ResolvedFields, key: string): LocalizedText =>
+    nameGuestsSee(stored(type, fields, key), shown)
   const money = (value: unknown): Money | null => {
     const parsed = MoneySchema.safeParse(value)
     return parsed.success ? parsed.data : null
@@ -284,7 +314,7 @@ export function buildSnapshot(resolved: ResolvedMenu, ctx: SnapshotContext): Men
         w: input.w,
         h: input.h,
         focal: image.focal === null ? null : { x: image.focal.x, y: image.focal.y },
-        alt: image.alt,
+        alt: textGuestsSee(image.alt, shown),
         variants: {
           thumb: assetVariantPath(id, input.variants.thumb),
           card: assetVariantPath(id, input.variants.card),
@@ -304,7 +334,7 @@ export function buildSnapshot(resolved: ResolvedMenu, ctx: SnapshotContext): Men
   const addOption = (option: ResolvedOption | undefined): NodeId | null => {
     if (option === undefined || !option.visible) return null
     if (Object.hasOwn(options, option.id)) return option.id
-    const name = text('option', option.fields, 'name')
+    const name = nameOf('option', option.fields, 'name')
     if (Object.keys(name).length === 0) return null
     options[option.id] = {
       name,
@@ -316,7 +346,7 @@ export function buildSnapshot(resolved: ResolvedMenu, ctx: SnapshotContext): Men
   const addGroup = (group: ResolvedModifierGroup | undefined): NodeId | null => {
     if (group === undefined || !group.visible) return null
     if (Object.hasOwn(groups, group.id)) return group.id
-    const name = text('modifier_group', group.fields, 'name')
+    const name = nameOf('modifier_group', group.fields, 'name')
     const min = read('modifier_group', group.fields, 'min')
     const max = read('modifier_group', group.fields, 'max')
     if (Object.keys(name).length === 0) return null
@@ -338,7 +368,7 @@ export function buildSnapshot(resolved: ResolvedMenu, ctx: SnapshotContext): Men
     if (item === undefined || !item.visible) return null
     if (Object.hasOwn(items, item.id)) return item.id
     const fields = item.fields
-    const name = text('item', fields, 'name')
+    const name = nameOf('item', fields, 'name')
     if (Object.keys(name).length === 0) return null
     const orderModeValue = read('item', fields, 'order_mode')
     // Visible items are `orderable` or `ask_waiter`; anything else is shown the cautious way.
@@ -353,7 +383,8 @@ export function buildSnapshot(resolved: ResolvedMenu, ctx: SnapshotContext): Men
       .sort(compareText)
     const custom: Record<string, FieldValue> = {}
     for (const def of customItemFields) {
-      const value = read('item', fields, def.key)
+      const value =
+        def.type === 'localized_text' ? text('item', fields, def.key) : read('item', fields, def.key)
       if (isEmptyValue(value)) continue
       const parsed = FIELD_VALUE_SCHEMAS[def.type].safeParse(value)
       if (parsed.success) custom[def.key] = parsed.data as FieldValue
@@ -396,7 +427,7 @@ export function buildSnapshot(resolved: ResolvedMenu, ctx: SnapshotContext): Men
 
   const addSection = (section: ResolvedSection): NodeId | null => {
     if (!section.visible || Object.hasOwn(sections, section.id)) return null
-    const title = text('section', section.fields, 'title')
+    const title = nameOf('section', section.fields, 'title')
     if (Object.keys(title).length === 0) return null
     const image = imageRef(read('section', section.fields, 'image'))
     const childIds = section.children.map(addSection).filter((id): id is NodeId => id !== null)
@@ -436,7 +467,7 @@ export function buildSnapshot(resolved: ResolvedMenu, ctx: SnapshotContext): Men
   for (const def of customItemFields) {
     fieldTypes[def.key] = {
       type: def.type as MenuSnapshot['field_types'][string]['type'],
-      label: def.label,
+      label: nameGuestsSee(def.label, shown),
       unit: def.unit ?? null,
     }
   }
@@ -450,10 +481,11 @@ export function buildSnapshot(resolved: ResolvedMenu, ctx: SnapshotContext): Men
     const entry = ctx.tagVocabulary[id as TagId]
     const order = place.get(id)
     if (entry !== undefined && order !== undefined) {
+      const label = nameGuestsSee(entry.label, shown)
       tags[id] =
         entry.color === undefined
-          ? { label: entry.label, order }
-          : { label: entry.label, color: entry.color, order }
+          ? { label, order }
+          : { label, color: entry.color, order }
     }
   }
 

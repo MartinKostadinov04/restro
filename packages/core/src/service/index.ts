@@ -873,6 +873,7 @@ export {
   waitedMinutes,
   waitingParties,
 } from './reservations/waiting-read'
+export { languageTrace } from './language-trace'
 export { recordTeamEntry, restroTrace } from './restro-trace'
 export {
   REFUSAL_CODES,

@@ -137,7 +137,7 @@ async function tillNames(
     valid: row.valid,
   }))
   const index = indexRows(values, `venue:${stx.venueId}`, () => false)
-  const locales = [...venueLanguages(stx.venue).all]
+  const locales = [...venueLanguages(stx.venue).listed]
   for (const nodeId of nodeIds) {
     const picked = pickLayers(
       ITEM_NAME,
