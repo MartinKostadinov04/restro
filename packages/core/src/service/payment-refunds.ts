@@ -34,7 +34,7 @@ import { idSchema, newId } from '../ids'
 import { addMinor, subtractMinor } from '../money'
 import { PAYMENT_REFUNDED_KIND } from './alert-rules'
 import { defineCommand, type ServiceTx } from './definition'
-import { type Locked, lockRoute, refusedLock } from './pay-route'
+import { type Locked, lockAccountRow, lockRoute, refusedLock } from './pay-route'
 import { prepaymentOf, songPaymentOf, tablePaymentOf } from './payment-kind'
 import { advancePrepaymentOf } from './refund-advance'
 import { noReceiptFor } from './refund-receipt'
@@ -81,23 +81,50 @@ export function refundPlaceOf(
 }
 
 /**
+ * True where a reading of the payment may show a stray refund (`reconcileRefunds`), which switches
+ * the refund route off on the account's row. Asked before any lock, so it says yes too for Restro's
+ * own refund whose answer was lost. A no stays a no under the lock: a row keeps the refund's id.
+ */
+export async function mayBeStray(
+  stx: ServiceTx,
+  paymentId: string,
+  refunds: readonly ObservedRefund[] | null,
+): Promise<boolean> {
+  const stamped = (refunds ?? []).filter((r) => !r.failed && r.restroRefundId !== undefined)
+  if (stamped.length === 0) return false
+  const refs = stamped.map((refund) => refund.ref)
+  const rows = await stx.tx
+    .select({ ref: paymentRefunds.providerRefundRef })
+    .from(paymentRefunds)
+    .where(
+      and(eq(paymentRefunds.paymentId, paymentId), inArray(paymentRefunds.providerRefundRef, refs)),
+    )
+  const known = new Set(rows.map((row) => row.ref))
+  return refs.some((ref) => !known.has(ref))
+}
+
+/**
  * Locks a payment for its refunds (`payment.observe`, the storno and "Got it"): a table's payment
  * takes its whole route (`lockRoute`); a payment with no table (a booking's prepayment, #584, or a
  * song request's, #796) its refund alerts and then itself, in the same fixed order. `alertsAlsoOf`
  * names other payments whose alerts of these kinds are locked in the same sorted claim (#704).
+ * `account`: the venue's payment account too, before the payment (`lockAccountRow`).
  */
 export async function lockRefundRoute(
   stx: ServiceTx,
   id: string,
   alertKinds: readonly string[] = [],
   alertsAlsoOf: readonly string[] = [],
+  account = false,
 ): Promise<RefundLocked | ServiceResult> {
   const [row] = await stx.tx
     .select({ kind: payments.kind })
     .from(payments)
     .where(and(eq(payments.id, id), eq(payments.venueId, stx.venueId)))
   if (row === undefined) return refused(null, 'payment_missing')
-  if (isTableKind(row.kind)) return lockRoute(stx, id, { alertKinds, alertsAlsoOf })
+  if (isTableKind(row.kind)) {
+    return lockRoute(stx, id, { alertKinds, alertsAlsoOf, account })
+  }
   const open = new Map<string, { readonly id: string; readonly doneAt: Date | null }>()
   if (alertKinds.length > 0) {
     const subjects = [...new Set([id, ...alertsAlsoOf])]
@@ -121,6 +148,7 @@ export async function lockRefundRoute(
       if (!open.has(found.kind) || found.doneAt === null) open.set(found.kind, found)
     }
   }
+  if (account) await lockAccountRow(stx)
   stx.rows.claim('payment', [id])
   const [payment] = await stx.tx.select().from(payments).where(eq(payments.id, id)).for('update')
   if (payment === undefined || isTableKind(payment.kind)) return refused(null, 'payment_missing')

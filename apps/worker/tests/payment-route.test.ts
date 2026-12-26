@@ -115,7 +115,7 @@ import type { JobQueue } from '../src/jobs/types'
 import { createLogger } from '../src/logger'
 import { serviceConnectorFor } from '../src/service-connectors'
 import { accessWatch } from './access-watch'
-import { captureStops, duringTheFirstRead } from './capture-stopped'
+import { captureStops, duringTheFirstRead, duringTheHold } from './capture-stopped'
 import {
   allowSlowSetup,
   createTestDatabase,
@@ -649,7 +649,12 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
     })
 
   /** Runs the payment's route until the worker dies right after it records `step` `outcome`. */
-  async function killAfter(id: string, step: string, outcome: string) {
+  async function killAfter(
+    id: string,
+    step: string,
+    outcome: string,
+    overrides: Partial<PaymentJobDeps> = {},
+  ) {
     const killed = {
       ...env(),
       onStep: async (recorded: { readonly step: string; readonly outcome: string }) => {
@@ -659,7 +664,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
     let died = false
     for (let run = 0; run < 10 && !died; run += 1) {
       try {
-        await preparePayment(killed, target(id), deps())
+        await preparePayment(killed, target(id), deps(overrides))
       } catch (error) {
         if (error instanceof Killed) died = true
         else if (!(error instanceof PaymentStepRetry)) throw error
@@ -1423,7 +1428,13 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         const id = await unanswered()
         await venueAccountIs(account().provider)
         try {
-          const { retries } = await drive(id, 3, {}, CAPTURE_AGAIN_MS)
+          const retries: unknown[] = []
+          for (let time = 0; time < 3; time += 1) {
+            if (time > 0) await pass(id, CAPTURE_AGAIN_MS)
+            retries.push(...(await drive(id, 1, {}, CAPTURE_AGAIN_MS)).retries)
+            // A refused access stops paying, and nothing is asked again until that lifts.
+            await watch.fresh()
+          }
           await notCalledRefused(id)
           expect(retries).toHaveLength(3)
           expect((await captureSteps(id)).filter((step) => step.includes('refused'))).toEqual(
@@ -1936,6 +1947,8 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         await notCalledRefused(id)
       } finally {
         await venueAccountIs(accountRef)
+        // The refused access stopped paying: while it stands the held card would be let go.
+        await watch.fresh()
       }
       await drive(id)
       await endsPaidOnce(id, moved)
@@ -3106,33 +3119,48 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
 
   // The double's own refusal: the hold is not on the account the venue has now. Once a read shows
   // it again it is released, on that read.
-  it('a hold not on the venue’s account now: not released until a read shows it', async () => {
-    const id = await held(1)
-    await query(VENUE_ACCOUNT_IS, [`${accountRef}_other`, demo.venueId])
-    try {
-      for (let run = 0; run < 40 && (await stored(id))?.state !== 'cancelling'; run += 1) {
-        try {
-          await preparePayment(env(), target(id), deps())
-        } catch (error) {
-          if (!(error instanceof PaymentStepRetry)) throw error
+  it.each([
+    // The refusal stops paying at the venue, and that is why the payment ends.
+    ['refuses Restro', 'paying_paused', () => `${accountRef}_other`],
+    [
+      'has no such hold',
+      'check_failed',
+      () => {
+        const next = engine.addAccount()
+        engine.finishConnecting(next)
+        return next.provider
+      },
+    ],
+  ] as const)(
+    'a hold not on the venue’s account now, which %s: not released until a read shows it',
+    async (_, reason, other) => {
+      const id = await held(1)
+      await query(VENUE_ACCOUNT_IS, [other(), demo.venueId])
+      try {
+        for (let run = 0; run < 40 && (await stored(id))?.state !== 'cancelling'; run += 1) {
+          try {
+            await preparePayment(env(), target(id), deps())
+          } catch (error) {
+            if (!(error instanceof PaymentStepRetry)) throw error
+          }
+          await pass(id, BETWEEN_RUNS_MS)
         }
-        await pass(id, BETWEEN_RUNS_MS)
+        expect(await stored(id)).toMatchObject({ state: 'cancelling', reason })
+        expect(rowsOn(POS_TABLE)).toEqual(['2001', '2002'])
+        expect((await steps(id)).filter((step) => step.startsWith('release:'))).toEqual([])
+        expect(engine.paymentsOf(providerRef(accountRef), id as never)).toEqual([
+          expect.objectContaining({ status: 'held' }),
+        ])
+      } finally {
+        await query(VENUE_ACCOUNT_IS, [accountRef, demo.venueId])
       }
-      expect(await stored(id)).toMatchObject({ state: 'cancelling', reason: 'check_failed' })
-      expect(rowsOn(POS_TABLE)).toEqual(['2001', '2002'])
-      expect((await steps(id)).filter((step) => step.startsWith('release:'))).toEqual([])
+      await drive(id)
+      expect(await stored(id)).toMatchObject({ state: 'released', reason })
       expect(engine.paymentsOf(providerRef(accountRef), id as never)).toEqual([
-        expect.objectContaining({ status: 'held' }),
+        expect.objectContaining({ status: 'released' }),
       ])
-    } finally {
-      await query(VENUE_ACCOUNT_IS, [accountRef, demo.venueId])
-    }
-    await drive(id)
-    expect(await stored(id)).toMatchObject({ state: 'released', reason: 'check_failed' })
-    expect(engine.paymentsOf(providerRef(accountRef), id as never)).toEqual([
-      expect.objectContaining({ status: 'released' }),
-    ])
-  })
+    },
+  )
 
   // Repair-review, hot spot 4 (RR-12): only the payment's own bill is ever moved back. The move's
   // answer is lost and it never landed; a waiter parks a bill of their own on the payment table.
@@ -3563,7 +3591,16 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
   })
 
   describe('a payment Restro will never charge: its capture stopped (#1290)', () => {
-    const { asWorker, stop, attempt, records, atTheSameMoment } = captureStops({
+    const {
+      asWorker,
+      stop,
+      attempt,
+      records,
+      atTheSameMoment,
+      pausePaying,
+      liftPaying,
+      readAccount,
+    } = captureStops({
       pool: () => pool,
       venue: () => ({ tenantId, venueId: demo.venueId }),
       ownerUrl: () => db.ownerUrl,
@@ -3903,18 +3940,16 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         const refusing = vi.spyOn(engine, 'readAccess').mockReturnValue(answers('access'))
         try {
           engine.fault('capture', { kind: 'refuse', code: 'access_lost' })
-          // Another table's refusal pauses the venue while this one is about to be charged.
-          const { overrides } = watching(
-            {},
-            duringTheFirstRead(provider, async () => {
-              await query(
-                `update restro.payment_accounts
-                    set paying_paused_at = now(), breaker = $2::jsonb where venue_id = $1`,
-                [demo.venueId, JSON.stringify(refusedPause())],
-              )
-            }),
+          // Another table's refusal pauses the venue once this one's attempt is recorded: any
+          // earlier, and no capture is asked for at all.
+          await runUntil(id, 'capture:attempting', () =>
+            query(
+              `update restro.payment_accounts
+                  set paying_paused_at = now(), breaker = $2::jsonb where venue_id = $1`,
+              [demo.venueId, JSON.stringify(refusedPause())],
+            ),
           )
-          await drive(id, 40, overrides)
+          await drive(id)
           await watch.settled()
           await endedByAccess(id, 'access_lost')
           // The pause's own alerts were raised with it: this table adds none about the venue.
@@ -3922,6 +3957,27 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         } finally {
           refusing.mockRestore()
         }
+      })
+
+      // The proof runs beside the worker, so its pause can land at any moment after the refusal.
+      it('the pause lands before the worker’s own record: the table is told why all the same', async () => {
+        const id = await held(1)
+        engine.fault('capture', { kind: 'refuse', code: 'access_lost' })
+        await runUntil(id, 'capture:refused', pausePaying)
+        expect(await records(id)).toBe(1)
+        await drive(id)
+        await endedByAccess(id, 'access_lost')
+      })
+
+      it('the pause lands before the refusal and the worker dies after it: the table is told why', async () => {
+        const id = await held(1)
+        engine.fault('capture', { kind: 'refuse', code: 'access_lost' })
+        // The attempt is recorded and unanswered as the pause lands, so the pause leaves it alone.
+        const { overrides } = watching({ before: pausePaying })
+        await killAfter(id, 'capture', 'refused', overrides)
+        expect(await records(id)).toBe(0)
+        await drive(id)
+        await endedByAccess(id, 'access_lost')
       })
 
       it('the access back and every job run again: never captured', async () => {
@@ -3961,6 +4017,314 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         expect(await records(id)).toBe(0)
         expect(await alertsOf(id)).toEqual(['payment_check_failed:alerts.answer'])
         expect(await alertReasons(id)).toEqual([null])
+      })
+    })
+
+    // Paying stops at the venue: an outage's pause, or the provider restricting the account.
+    describe('paying stops while a payment is under way', () => {
+      const STOPS = [
+        ['an outage’s pause', pausePaying, liftPaying],
+        [
+          'the account restricted',
+          () => readAccount(accountRef, false),
+          () => readAccount(accountRef, true),
+        ],
+      ] as const
+      // The pause and the account's daily read leave more on the account than `payingIs` puts back.
+      afterEach(() =>
+        query(
+          `update restro.payment_accounts
+              set checks = jsonb_set(checks - 'lostReason', '{cardPayments}', 'true'),
+                  breaker = '{}'::jsonb
+            where venue_id = $1`,
+          [demo.venueId],
+        ),
+      )
+      /** Paying is back, and every job runs again. */
+      async function backAndRunAgain(
+        id: string,
+        back: () => ReturnType<typeof liftPaying>,
+        overrides: Partial<PaymentJobDeps>,
+      ) {
+        expect(await back()).toMatchObject({ status: 'accepted' })
+        for (let run = 0; run < 3; run += 1) {
+          await drive(id, 40, overrides)
+          await pass(id, 120_000)
+          await untouched(id)
+          await recoverPayments({ pool, log, now: () => clock, queue }, deps())
+        }
+      }
+      /** A Pay whose card form is not made yet. */
+      async function started(): Promise<string> {
+        const answer = await payStart(1)
+        if (!answer.ok || answer.result.status !== 'accepted')
+          throw new Error('the Pay was refused')
+        return answer.result.subjectId as string
+      }
+      const formOf = async (id: string) =>
+        (
+          await query<{ form: unknown }>(
+            'select form_values as form from restro.payments where id = $1',
+            [id],
+          )
+        )[0]?.form
+
+      it.each(STOPS)(
+        '%s with the items moved: recorded with it, and never captured after it lifts',
+        async (_, stopPaying, back) => {
+          const id = await held(1)
+          await runUntil(id, 'isolateLines:done', async () => {
+            expect(await stopPaying()).toMatchObject({ status: 'accepted' })
+            expect(await records(id)).toBe(1)
+          })
+          const { overrides, captured } = watching()
+          await backAndRunAgain(id, back, overrides)
+          expect(captured).toEqual([])
+          expect(await records(id)).toBe(1)
+          await letGo(id, ['payment_check_failed:alerts.answer'])
+        },
+      )
+
+      it.each(STOPS)(
+        '%s that stays: the items go back and the hold goes before it lifts',
+        async (_, stopPaying) => {
+          const id = await held(1)
+          await runUntil(id, 'isolateLines:done', stopPaying)
+          const { overrides, captured } = watching()
+          const { retries } = await drive(id, 40, overrides)
+          expect(captured).toEqual([])
+          expect(retries).toEqual([])
+          await letGo(id, ['payment_check_failed:alerts.answer'])
+        },
+      )
+
+      it('the worker restarted in between: the recovery ends it, paying still stopped', async () => {
+        const id = await held(1)
+        await killAfter(id, 'isolateLines', 'done')
+        await pausePaying()
+        await recoverAfterDowntime(id)
+        await drive(id)
+        await letGo(id, ['payment_check_failed:alerts.answer'])
+      })
+
+      it('its capture unanswered: nothing is recorded, and the guest is charged once', async () => {
+        const id = await held(1)
+        const moved = engine.movedMinor(own())
+        engine.fault('capture', { kind: 'land_then_timeout' })
+        await drive(id, 1, watching({ before: () => engine.failReads() }).overrides)
+        expect(await pausePaying()).toMatchObject({ status: 'accepted', details: { paused: true } })
+        expect(await records(id)).toBe(0)
+        engine.clearFaults()
+        await drive(id)
+        expect(await stored(id)).toMatchObject({ state: 'captured', captured_minor: '2200' })
+        expect(engine.movedMinor(own()) - moved).toBe(2_200)
+      })
+
+      it('its capture never landed: read back while paying is stopped, then let go', async () => {
+        const id = await held(1)
+        engine.fault('capture', { kind: 'timeout_before' })
+        await drive(id, 1, watching({ before: () => engine.failReads() }).overrides)
+        expect(await captureSteps(id)).toEqual(['capture:attempting', 'capture:unknown:unknown'])
+        await pausePaying()
+        expect(await records(id)).toBe(0)
+        engine.clearFaults()
+        const { overrides, captured } = watching()
+        await drive(id, 40, overrides)
+        expect(captured).toEqual([])
+        expect(await stored(id)).toMatchObject({ state: 'released', captured_minor: null })
+        expect(rowsOn(POS_TABLE)).toEqual(['2001', '2002'])
+      })
+
+      it('its capture never landed and the release is not answered: held back between tries', async () => {
+        const id = await held(1)
+        engine.fault('capture', { kind: 'timeout_before' })
+        await drive(id, 1, watching({ before: () => engine.failReads() }).overrides)
+        await pausePaying()
+        engine.clearFaults()
+        const releases = async () =>
+          (await steps(id)).filter((step) => step.startsWith('release:attempting'))
+        engine.fault('release', { kind: 'timeout_before' })
+        await drive(id, 1)
+        expect(await releases()).toHaveLength(1)
+        // The guest's open phone runs it again at once: nothing more is sent.
+        for (let run = 0; run < 3; run += 1) await drive(id, 1)
+        expect(await releases()).toHaveLength(1)
+        expect(await records(id)).toBe(0)
+        expect(await stored(id)).toMatchObject({ state: 'checked', captured_minor: null })
+        // A minute later it is tried again, and the payment is let go.
+        await pass(id, 60_000)
+        await drive(id)
+        expect(await records(id)).toBe(1)
+        expect(await stored(id)).toMatchObject({ state: 'released', captured_minor: null })
+      })
+
+      it('the attempt is refused in core while paying is stopped, record or no record', async () => {
+        const id = await held(1)
+        await payingIs('connected', true)
+        expect(await records(id)).toBe(0)
+        expect(await attempt(id)).toMatchObject({ status: 'refused', code: 'paying_stopped' })
+        await payingIs('lost_access', false)
+        expect(await attempt(id)).toMatchObject({ status: 'refused', code: 'paying_stopped' })
+        expect(await captureSteps(id)).toEqual([])
+        await payingIs('connected', false)
+        expect(await attempt(id)).toMatchObject({ status: 'accepted' })
+      })
+
+      it('between the worker’s last look and its attempt: the record instead of a charge', async () => {
+        const id = await held(1)
+        const { overrides, captured } = watching(
+          {},
+          // Paying stopped with nothing recorded, as when the pause met another payment’s command.
+          duringTheFirstRead(provider, () => payingIs('connected', true)),
+        )
+        const { retries } = await drive(id, 40, overrides)
+        expect(captured).toEqual([])
+        expect(await records(id)).toBe(1)
+        expect(retries).toEqual([])
+        await letGo(id, ['payment_check_failed:alerts.answer'])
+      })
+
+      it.each(['the attempt first', 'the pause first'])(
+        'the attempt and the pause at the same moment, %s: one of them stands',
+        async (order) => {
+          const id = await held(1)
+          const attemptFirst = order === 'the attempt first'
+          const answers = await atTheSameMoment(
+            id,
+            attemptFirst ? attempt : pausePaying,
+            attemptFirst ? pausePaying : attempt,
+          )
+          // The pause always stands: an attempt under way must not keep paying open.
+          expect(answers.map((answer) => answer.status)).toEqual(
+            attemptFirst ? ['accepted', 'accepted'] : ['accepted', 'refused'],
+          )
+          expect(await records(id)).toBe(attemptFirst ? 0 : 1)
+          expect(await captureSteps(id)).toEqual(attemptFirst ? ['capture:attempting'] : [])
+        },
+      )
+
+      it('the card held after paying stopped: recorded with the hold, and let go', async () => {
+        const id = await started()
+        await preparePayment(env(), target(id), deps())
+        engine.guest.pay(providerRef((await stored(id))?.provider_payment_ref ?? ''))
+        await payingIs('connected', true)
+        expect(await records(id)).toBe(0)
+        await checkPayment(env(), target(id), deps())
+        expect(await stored(id)).toMatchObject({ state: 'held' })
+        expect(await records(id)).toBe(1)
+        const { overrides, captured } = watching()
+        await payingIs('connected', false)
+        await drive(id, 40, overrides)
+        expect(captured).toEqual([])
+        await letGo(id, [])
+      })
+
+      it('between the hold’s call and its answer: no card form, and the hold is let go', async () => {
+        const id = await started()
+        const answers: unknown[] = []
+        const { overrides } = watching(
+          {},
+          duringTheHold(provider, async (made) => {
+            await pausePaying()
+            // What the worker records next: core opens no form, not even for a moment.
+            answers.push(await asWorker({ type: 'payment.hold_created', paymentId: id, ...made }))
+          }),
+        )
+        await drive(id, 1, overrides)
+        expect(answers).toMatchObject([{ status: 'accepted', details: { state: 'cancelling' } }])
+        expect(await records(id)).toBe(1)
+        expect(await formOf(id)).toBeNull()
+        await drive(id, 6)
+        expect(await formOf(id)).toBeNull()
+        await letGo(id, [])
+      })
+
+      it('recorded before its form was made: no card form opens, paying back or not', async () => {
+        const id = await started()
+        expect(await stored(id)).toMatchObject({ state: 'requested' })
+        await pausePaying()
+        expect(await records(id)).toBe(1)
+        await liftPaying()
+        const { overrides } = watching()
+        await drive(id, 6, overrides)
+        expect(await formOf(id)).toBeNull()
+        expect(await stored(id)).toMatchObject({
+          state: 'released',
+          reason: 'paying_paused',
+          captured_minor: null,
+          settled: true,
+        })
+        // No card was ever asked for a hold.
+        expect(engine.paymentsOf(own(), id as never)).toEqual([])
+      })
+
+      it('the card form open: closed, whoever pays into it, and nothing is taken', async () => {
+        const id = await started()
+        await preparePayment(env(), target(id), deps())
+        await pausePaying()
+        expect(await records(id)).toBe(1)
+        await liftPaying()
+        // Nothing but the recovery’s pass looks at it again.
+        sent.length = 0
+        await pass(id, 120_000)
+        await untouched(id)
+        await recoverPayments({ pool, log, now: () => clock, queue }, deps())
+        const { overrides, captured } = watching()
+        for (const job of sent.filter((one) => one.name === JOB_NAMES.paymentCheck)) {
+          expect(job.options).toMatchObject({ singletonKey: id })
+          await checkPayment(env(), target(id), deps(overrides))
+        }
+        // The check hands it on at once: its form does not stay open until its deadline.
+        expect(sent.map((job) => job.name)).toContain(JOB_NAMES.paymentPrepare)
+        await drive(id, 6, overrides)
+        expect(captured).toEqual([])
+        await letGo(id, [])
+      })
+
+      it('the bill closed on the till: the pause leaves it alone', async () => {
+        const id = await closedBeforeD202()
+        await pausePaying()
+        expect(await records(id)).toBe(0)
+        expect(await answer(id, 'receipt_printed')).toMatchObject({ status: 'accepted' })
+        expect(await records(id)).toBe(0)
+        expect(await attempt(id)).toMatchObject({ status: 'refused', code: 'paying_stopped' })
+        expect(await captureSteps(id)).toEqual([])
+      })
+
+      it('the bill closed and a capture unanswered: read back while paying is stopped', async () => {
+        const moved = engine.movedMinor(own())
+        const id = await closedBeforeD202()
+        expect(await answer(id, 'receipt_printed')).toMatchObject({ status: 'accepted' })
+        engine.fault('capture', { kind: 'land_then_timeout' })
+        await drive(id, 1, watching({ before: () => engine.failReads() }).overrides)
+        expect(await captureSteps(id)).toEqual(['capture:attempting', 'capture:unknown:unknown'])
+        engine.clearFaults()
+        await pausePaying()
+        const { overrides, captured } = watching()
+        await drive(id, 4, overrides)
+        expect(captured).toEqual([])
+        expect(await stored(id)).toMatchObject({ state: 'captured', captured_minor: '2200' })
+        expect(engine.movedMinor(own()) - moved).toBe(2_200)
+      })
+
+      it('the bill closed and a capture that never landed: it waits, and is asked again after', async () => {
+        const moved = engine.movedMinor(own())
+        const id = await closedBeforeD202()
+        expect(await answer(id, 'receipt_printed')).toMatchObject({ status: 'accepted' })
+        engine.fault('capture', { kind: 'timeout_before' })
+        await drive(id, 1, watching({ before: () => engine.failReads() }).overrides)
+        engine.clearFaults()
+        await pausePaying()
+        const { overrides, captured } = watching()
+        const waiting = await drive(id, 4, overrides)
+        expect(captured).toEqual([])
+        expect(waiting.retries).toEqual([])
+        expect(waiting.row).toMatchObject({ state: 'unconfirmed', reason: 'receipt_printed' })
+        await liftPaying()
+        await recoverAfterDowntime(id)
+        await drive(id, 40, overrides)
+        expect(captured).toHaveLength(1)
+        expect(engine.movedMinor(own()) - moved).toBe(2_200)
       })
     })
 

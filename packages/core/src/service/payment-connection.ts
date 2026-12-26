@@ -58,6 +58,7 @@ import {
 } from '../payment-connection'
 import { AccessFactsSchema } from './access-facts'
 import { PAYMENT_ACCOUNT_LOST_KIND } from './alert-rules'
+import { stopLivePayments } from './capture-stop-rule'
 import type { ServiceTx } from './definition'
 import { tableIsNotGone } from './guest-tables'
 import { endRefusedPause, lockPauseAlerts, TOLD_AT_LIFT } from './pause-alerts'
@@ -727,6 +728,8 @@ export async function accountObserved(
     })
     if (state === 'lost_access') {
       await raiseLostAlert(stx, 'account_restricted', row.providerKind)
+      // As a pause does: what was open when paying stopped is never charged (#1290, D214).
+      await stopLivePayments(stx, row)
     }
     // The account is back, whether it recovered by itself or the owner reconnected; paying is too,
     // unless a pause for the provider or for Restro's key still stands.

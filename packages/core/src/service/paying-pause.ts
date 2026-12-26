@@ -46,6 +46,7 @@ import {
   PAYMENT_KEY_REFUSED_KIND,
   PAYMENT_PERMISSION_MISSING_KIND,
 } from './alert-rules'
+import { stopLivePayments } from './capture-stop-rule'
 import { defineCommand, type ServiceTx } from './definition'
 import {
   ACCESS_PAUSE_CAUSES,
@@ -126,6 +127,7 @@ export function payingBreaker() {
         .select({
           pausedAt: paymentAccounts.payingPausedAt,
           breaker: paymentAccounts.breaker,
+          providerKind: paymentAccounts.providerKind,
           accountRef: paymentAccounts.accountRef,
           state: paymentAccounts.state,
           checks: paymentAccounts.checks,
@@ -217,6 +219,8 @@ export function payingBreaker() {
           }
         }
         if (command.unstable && !unstableOpen) await alertUnstable(stx)
+        // No card is charged while paying is stopped, nor after for what was open then (#1290, D214).
+        await stopLivePayments(stx, account)
         return accepted(null, { details: { paused: true, changed: true } })
       }
       if (!paused || standing !== known) return kept()

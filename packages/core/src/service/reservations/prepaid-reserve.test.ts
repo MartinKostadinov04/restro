@@ -23,7 +23,7 @@ import type { ServiceActor, ServiceContext } from '../context'
 import { forgetGuestCodes, type GuestTableState, guestAct, guestState } from '../guest'
 import { GUEST_LIMITS, type GuestLimit, GuestLimiter, type GuestLimitName } from '../guest-limits'
 import type { ServiceCommand } from '../index'
-import { prepaidNotArrivedAtTables } from './prepaid-credit'
+import { creditOf, prepaidNotArrivedAtTables } from './prepaid-credit'
 import { seatedPartiesAtTables } from './seated-parties'
 
 const KEY = 'prepaid-reserve-test-key-'.padEnd(48, 'x')
@@ -533,6 +533,50 @@ describe.skipIf(!hasDatabase)("a prepaid party's reserve (as the restro_app role
       })
     },
   )
+
+  // The credit is money the club holds already: a stop of paying takes none of it and gives none back.
+  it('keeps the credit unchanged while paying is stopped, and after (D214)', async () => {
+    const party = await seated(['C1'], 20_000)
+    await record('C1', [30_000, 20_000])
+    await codeOn('C1')
+    const paying = await pay([30_000])
+    expect(paying).toMatchObject({ status: 'accepted' })
+    const breaker = (action: 'pause' | 'lift') =>
+      applyService(
+        world.app,
+        {
+          type: 'paying.breaker',
+          action,
+          cause: 'provider_unreachable',
+          breaker: { cause: 'provider_unreachable', probes: 1 },
+          unstable: false,
+        } as never,
+        {
+          tenantId: world.tenantId,
+          venueId: world.venueId,
+          origin: 'worker',
+          actor: { kind: 'system' },
+          jobId: 'pay-breaker-test',
+        },
+      )
+    const credit = async () => {
+      const { creditMinor, credits } = await withTenant(world.app, world.tenantId, (tx) =>
+        creditOf(tx, world.venueId, [party]),
+      )
+      return { creditMinor, credits, shown: (await phoneState()).bill?.prepaidMinor }
+    }
+    const before = { log: await moneyLog(party), credit: await credit() }
+    expect(before.credit).toMatchObject({ creditMinor: 20_000, shown: 20_000 })
+    try {
+      expect((await breaker('pause')).result).toMatchObject({ status: 'accepted' })
+      expect({ log: await moneyLog(party), credit: await credit() }).toEqual(before)
+    } finally {
+      expect((await breaker('lift')).result).toMatchObject({ status: 'accepted' })
+    }
+    expect({ log: await moneyLog(party), credit: await credit() }).toEqual(before)
+    // The live payment holds the 300.00; the 200.00 left still covers the credit, so it stays.
+    expect(await pay([20_000])).toMatchObject({ status: 'rejected', code: 'prepayment_reserved' })
+  })
 
   it('flags a prepaid booking whose table is open but nobody tapped Arrived', async () => {
     const party = await booked(['C3'], 20_000)

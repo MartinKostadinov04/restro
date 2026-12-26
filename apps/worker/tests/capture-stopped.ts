@@ -42,6 +42,27 @@ export function captureStops(deps: CaptureStopsDeps) {
       idempotencyKey: `${paymentId}-race`,
     } as Parameters<typeof applyService>[1])
 
+  /** Paying pauses, or its pause lifts, as the breaker's job writes it: an outage, by default. */
+  const breaker = (command: Record<string, unknown>) =>
+    asWorker({
+      type: 'paying.breaker',
+      breaker: {},
+      ...command,
+    } as unknown as Parameters<typeof applyService>[1])
+  const pausePaying = () => breaker({ action: 'pause', cause: 'provider_unreachable' })
+  const liftPaying = () => breaker({ action: 'lift', cause: null })
+  /** The account's daily read: the provider restricts its card payments, or gives them back. */
+  const readAccount = (accountRef: string, canTakePayments: boolean) =>
+    asWorker({
+      type: 'payment_account.observed',
+      accountRef,
+      canTakePayments,
+      missing: [],
+      afterReturn: false,
+      guestHost: null,
+      displayName: null,
+    } as unknown as Parameters<typeof applyService>[1])
+
   /** How many times the payment carries the record. */
   const records = (paymentId: string) =>
     withOwnerClient(deps.ownerUrl(), async (client) => {
@@ -62,6 +83,32 @@ export function captureStops(deps: CaptureStopsDeps) {
     paymentId: string,
     first: (paymentId: string) => ReturnType<typeof stop>,
     second: (paymentId: string) => ReturnType<typeof stop>,
+  ) =>
+    withRowHeld(paymentId, async (waiting) => {
+      const one = first(paymentId)
+      await waiting(1)
+      const two = second(paymentId)
+      await waiting(2)
+      return () => Promise.all([one, two])
+    })
+
+  /** `job`, with `during` run while its first write on the payment waits: what the job came to. */
+  const beforeItsWrite = <T>(
+    paymentId: string,
+    job: () => Promise<T>,
+    during: () => Promise<unknown>,
+  ) =>
+    withRowHeld(paymentId, async (waiting) => {
+      const running = job()
+      await waiting(1)
+      await during()
+      return () => running
+    })
+
+  /** The payment's row held by a connection of the test's own until `act` is over. */
+  const withRowHeld = <T>(
+    paymentId: string,
+    act: (waiting: (count: number) => Promise<void>) => Promise<() => Promise<T>>,
   ) =>
     withOwnerClient(deps.ownerUrl(), async (client) => {
       await client.query('begin')
@@ -85,15 +132,22 @@ export function captureStops(deps: CaptureStopsDeps) {
         }
         throw new Error(`${count} commands never waited for the payment`)
       }
-      const one = first(paymentId)
-      await waiting(1)
-      const two = second(paymentId)
-      await waiting(2)
+      const answer = await act(waiting)
       await client.query('commit')
-      return Promise.all([one, two])
+      return answer()
     })
 
-  return { asWorker, stop, attempt, records, atTheSameMoment }
+  return {
+    asWorker,
+    stop,
+    attempt,
+    records,
+    atTheSameMoment,
+    beforeItsWrite,
+    pausePaying,
+    liftPaying,
+    readAccount,
+  }
 }
 
 /** `provider`, with `during` run and awaited inside the first reading of a card payment. */
@@ -113,6 +167,35 @@ export function duringTheFirstRead(
           await during()
         }
         return provider.readPayment(...args)
+      }
+    },
+  })
+}
+
+/**
+ * `provider`, with `during` run and awaited once the provider made a hold and before it answers. It
+ * is handed what the worker records of that hold next.
+ */
+export function duringTheHold(
+  provider: PaymentProvider,
+  during: (made: {
+    readonly providerPaymentRef: string
+    readonly formValues: Record<string, string>
+  }) => Promise<unknown>,
+): PaymentProvider {
+  return new Proxy(provider, {
+    get(target, name) {
+      const value = Reflect.get(target, name, target)
+      if (typeof value !== 'function') return value
+      if (name !== 'createHold') return value.bind(target)
+      return async (...args: Parameters<PaymentProvider['createHold']>) => {
+        const made = await provider.createHold(...args)
+        if (made.kind !== 'done') throw new Error(`the hold was not made: ${made.kind}`)
+        await during({
+          providerPaymentRef: made.result.paymentRef.provider,
+          formValues: { ...made.result.form },
+        })
+        return made
       }
     },
   })

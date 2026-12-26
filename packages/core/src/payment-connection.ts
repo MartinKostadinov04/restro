@@ -197,6 +197,15 @@ export function accessRemovedAt(
 /** The states of `payment_accounts.state` (`PAYMENT_ACCOUNT_STATES` in `@restro/db`). */
 export type AccountState = 'connecting' | 'connected' | 'lost_access' | 'disconnected'
 
+/**
+ * Paying is stopped at the venue: Restro lost the account, or the breaker paused it (#112). One
+ * definition, for core's refusal of a capture and for the worker's wait.
+ */
+export const payingStopped = (account: {
+  readonly state: string
+  readonly payingPausedAt: Date | null
+}): boolean => account.state === 'lost_access' || account.payingPausedAt !== null
+
 /** What the venue's tables say about "payment tables are marked". */
 export interface PaymentTableFacts {
   /** Payment tables marked in the venue. */

@@ -89,6 +89,7 @@ import {
   PREPAYMENT_DEDUCTION_UNPROVEN_KIND,
 } from './alert-rules'
 import { anyCaptureUnanswered } from './capture-state'
+import { ACCESS_REFUSED_REASON } from './capture-stop-rule'
 import { defineCommand, type ServiceTx } from './definition'
 import { lockPaymentTables, paymentTablesOf, touchPaymentTables } from './group-pay'
 import { tableIsNotGone } from './guest-tables'
@@ -187,12 +188,6 @@ export const PAID_NOT_CLOSED = 'paid'
 const CLOSE_ANSWERS_TAKEN: readonly string[] = ['receipt_printed', 'close_on_till']
 
 /**
- * Why a payment ended when the provider refused Restro's access as the money was asked for, and not
- * the card (#1290): the guest is never offered another card, which would be refused too.
- */
-export const ACCESS_REFUSED_REASON = 'access_refused'
-
-/**
  * Why a close is unconfirmed, waiting for an answer: the POS didn't answer, or refused after the
  * close was attempted; or, after "No receipt", the lines were not proven back on the table (#153).
  * A pay-first sent order (#113): its entry's outcome is not known, or its bill failed the check.
@@ -225,9 +220,23 @@ export interface Locked {
 }
 
 /**
+ * Locks the venue's payment account, before any payment: a stop of paying locks the account and
+ * then the venue's live payments (`stopLivePayments`, #1290), so a step that wrote the account
+ * under a payment's lock could wait for the stop while the stop waits for it.
+ */
+export async function lockAccountRow(stx: ServiceTx): Promise<void> {
+  stx.rows.claim('payment', [`account:${stx.venueId}`])
+  await stx.tx
+    .select({ venueId: paymentAccounts.venueId })
+    .from(paymentAccounts)
+    .where(eq(paymentAccounts.venueId, stx.venueId))
+    .for('update')
+}
+
+/**
  * Locks a payment and what its step may touch, in the fixed order: the table's order (sitting
- * share), a pay-first payment's sent order, the leases, the alerts it may raise or close, then the
- * payment.
+ * share), a pay-first payment's sent order, the leases, the alerts it may raise or close, the
+ * venue's payment account where the step may write it, then the payment.
  */
 export async function lockRoute(
   stx: ServiceTx,
@@ -244,6 +253,8 @@ export async function lockRoute(
      * the bill or of the prepayment, whichever of the two is locked.
      */
     readonly alertsAlsoOf?: readonly string[]
+    /** The step may write the venue's payment account (`lockAccountRow`). */
+    readonly account?: boolean
   } = {},
 ): Promise<Locked | ServiceResult> {
   // The table never changes on a payment; the payment table only under the payment's lock, so a
@@ -289,6 +300,7 @@ export async function lockRoute(
       if (!open.has(row.kind) || row.doneAt === null) open.set(row.kind, row)
     }
   }
+  if (touches.account === true) await lockAccountRow(stx)
   stx.rows.claim('payment', [id])
   const [payment] = await stx.tx.select().from(payments).where(eq(payments.id, id)).for('update')
   if (payment === undefined) return refused(null, 'payment_missing')

@@ -12,8 +12,8 @@ const PROOF_READS: ReadonlySet<string | symbol> = new Set([
 ])
 
 export interface WatchedCaptures {
-  /** Called just before each capture reaches the provider, with the card payment it names. */
-  readonly before?: (paymentRef: string) => void
+  /** Called, and waited for, just before each capture reaches the provider, with its card payment. */
+  readonly before?: (paymentRef: string) => unknown
   /** The account a capture is made at instead of the one it names: every one's, or by card payment. */
   readonly at?: ProviderRef | ((paymentRef: string) => ProviderRef | undefined)
   /** The card payments whose reads tell nothing, from the first capture on. */
@@ -37,7 +37,7 @@ export function watchedProvider(provider: PaymentProvider, captures: WatchedCapt
           const paymentRef = request.paymentRef.provider
           calls.push('capture')
           captured.push(paymentRef)
-          captures.before?.(paymentRef)
+          await captures.before?.(paymentRef)
           const at = typeof captures.at === 'function' ? captures.at(paymentRef) : captures.at
           return provider.capture(at === undefined ? request : { ...request, accountRef: at })
         }

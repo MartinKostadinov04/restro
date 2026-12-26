@@ -9,7 +9,8 @@
 // - queues `payment-prepare` for a payment the worker has a step for and nobody touched for a
 //   minute (a crashed run, a lost job), and tells Restro's team once when one stays in any state a
 //   run can be left in for 10 minutes after its last change, however often a step ran meanwhile
-//   (not one that waits for a table);
+//   (not one that waits for a table). One recorded as never to be charged is prepared too, a song
+//   not played yet included: that job lets it go (#1290);
 // - queues `payment-check` for a payment at the card form nobody looked at for a minute (the check
 //   itself tells Restro's team when the form is over and no reading was recorded, #1294), and
 //   for a hold past its capture deadline while it waits for a table or a manager's answer (it settles
@@ -65,6 +66,7 @@ import {
 } from '@restro/core'
 import {
   applyService,
+  CAPTURE_STOPPED_STEP,
   isFinalPaymentState,
   PAYMENT_RECOVERY_FAILING_KIND,
   PAYMENT_STUCK_MS,
@@ -97,13 +99,18 @@ import type { Logger } from '../logger'
 import { SHARED_ACCESS_PROOFS } from '../payments/access-proof'
 import { watchAccounts } from '../payments/access-watch'
 import { SHARED_PAYMENT_BREAKERS } from './payment-breaker'
-import { hasNextStep, type PaymentJobDeps, stuckCommand } from './payments'
+import {
+  hasNextStep,
+  type PaymentJobDeps,
+  RELEASE_READ_BACK_SECONDS,
+  stuckCommand,
+} from './payments'
 import { defineJob, type JobDefinition, type JobQueue } from './types'
+
+export { RELEASE_READ_BACK_SECONDS }
 
 /** A payment nobody touched for this long is taken on again. */
 export const PAYMENT_STALE_MS = 60_000
-/** How often a payment whose release the provider refused is read back, or asked again (#1215). */
-export const RELEASE_READ_BACK_SECONDS = 10 * 60
 /**
  * How long a final payment's table is left before its payment table is read again (#166): each
  * read spends the POS's call budget, and nothing about the lines is urgent.
@@ -170,6 +177,11 @@ export interface RecoveryRow {
    */
   readonly songReconcileDue?: boolean
   /**
+   * Restro will never charge this song request's hold (#1290): it is let go, whether or not its song
+   * was played. Left out for every other kind, which the pass takes on in every such state.
+   */
+  readonly captureStopped?: boolean
+  /**
    * The venue removed Restro from the account this payment was asked at (D213): it ends by what
    * Restro knows, whatever it is waiting for. Left out where it was not.
    */
@@ -184,6 +196,7 @@ export interface RecoveryRow {
  */
 function songHoldActions(row: RecoveryRow): readonly RecoveryAction[] {
   const stale = row.idleMs >= PAYMENT_STALE_MS
+  const stopped = row.captureStopped === true
   if (row.state === 'awaiting_guest') return stale ? ['check'] : []
   if (row.state === 'cancelling') {
     const stuck: readonly RecoveryAction[] = row.changedMs >= PAYMENT_STUCK_MS ? ['stuck'] : []
@@ -195,7 +208,7 @@ function songHoldActions(row: RecoveryRow): readonly RecoveryAction[] {
       row.overdueMs != null && row.overdueMs >= PAYMENT_STUCK_MS ? ['stuck'] : []
     // The provider's deadline first: it is the one thing no tap of anyone's can wait for.
     if (row.songReconcileDue === true) return ['check', ...stuck]
-    return row.songStepDue === true && stale ? ['prepare', ...stuck] : stuck
+    return (row.songStepDue === true || stopped) && stale ? ['prepare', ...stuck] : stuck
   }
   return row.state === 'priced' && stale ? ['prepare'] : []
 }
@@ -452,6 +465,7 @@ interface PaymentRead {
   readonly overdueMs?: string | null
   readonly songStepDue?: boolean | null
   readonly songReconcileDue?: boolean | null
+  readonly captureStopped?: boolean | null
 }
 
 /** The worker's own provenance for a write about one payment. */
@@ -495,6 +509,7 @@ async function recoverOne(input: PhaseInput, row: PaymentRead): Promise<void> {
       overdueMs: row.overdueMs == null ? null : ms(row.overdueMs),
       songStepDue: row.songStepDue === true,
       songReconcileDue: row.songReconcileDue === true,
+      captureStopped: row.captureStopped === true,
       accountRemoved:
         row.providerAccountRef !== null &&
         accessRemovedAt(row.venueAccount, {
@@ -624,6 +639,9 @@ async function recoverSongPayments(input: PhaseInput): Promise<void> {
         // deadline: read back before it runs out (#523).
         songReconcileDue: sql<boolean>`${payments.captureBefore} is not null
         and ${payments.captureBefore} - make_interval(secs => ${SONG_RECONCILE_BEFORE_MS / 1000}) <= now()`,
+        // Never to be charged (#1290): `payment.stop_capture`, or paying stopped at the venue.
+        captureStopped: sql<boolean>`exists (select 1 from restro.payment_steps s
+        where s.payment_id = restro.payments.id and s.step = ${CAPTURE_STOPPED_STEP})`,
         // How long ago this hold was to be let go (#1233): its guest took this very payment's ask
         // back (the Log has it whatever their row names by now), or the request ended without being
         // played. Or how long ago its money could first be asked for (#1261): the request was marked

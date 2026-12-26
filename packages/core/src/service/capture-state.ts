@@ -3,19 +3,56 @@
 // and never by the worker's word, so nothing reads as not charged, and no guest is asked for another
 // card, while the rows say otherwise.
 
-import { paymentHolds, paymentSteps } from '@restro/db'
+import { PAYMENT_FINAL_STATES, paymentHolds, paymentSteps, type payments } from '@restro/db'
 import { and, eq } from 'drizzle-orm'
 
 import { isAccountRefusal } from '../account-refusals'
 import { captureUnanswered } from '../capture-answers'
 import type { ServiceTx } from './definition'
-import type { CAPTURE_STOPPED_STEP, PAYMENT_STEP_NAMES, PaymentRow } from './pay'
+
+type PaymentRow = typeof payments.$inferSelect
+
+/**
+ * The step that says Restro will never charge a payment (#1290). Written only by `recordStopped`
+ * (`capture-stop-rule.ts`): it is no name `payment.step` takes (`PAYMENT_STEP_NAMES`), and no call
+ * to the provider stands behind it.
+ */
+export const CAPTURE_STOPPED_STEP = 'stopCapture'
+
+/**
+ * True once Restro recorded that it will never charge the payment (#1290): no capture is tried from
+ * then on, of the payment or of any card of a group payment, whether or not paying works again.
+ * Read under the payment's lock wherever something is decided on it.
+ */
+export async function captureStopped(stx: ServiceTx, id: string): Promise<boolean> {
+  const [step] = await stx.tx
+    .select({ seq: paymentSteps.seq })
+    .from(paymentSteps)
+    .where(and(eq(paymentSteps.paymentId, id), eq(paymentSteps.step, CAPTURE_STOPPED_STEP)))
+    .limit(1)
+  return step !== undefined
+}
+
+/** True once a close of the payment's bill was attempted: from then on it is never undone (#111). */
+export async function closeAttempted(stx: ServiceTx, id: string): Promise<boolean> {
+  const [step] = await stx.tx
+    .select({ seq: paymentSteps.seq })
+    .from(paymentSteps)
+    .where(and(eq(paymentSteps.paymentId, id), eq(paymentSteps.step, 'payAndClose')))
+    .limit(1)
+  return step !== undefined
+}
+
+/** True for a payment in a final state (`PAYMENT_FINAL_STATES`). */
+export function isFinalPaymentState(state: string): boolean {
+  return (PAYMENT_FINAL_STATES as readonly string[]).includes(state)
+}
 
 /** The outcomes of the payment's steps called `name`, oldest first, by card (null: its own). */
 export async function stepsNamed(
   stx: ServiceTx,
   id: string,
-  name: (typeof PAYMENT_STEP_NAMES)[number] | typeof CAPTURE_STOPPED_STEP,
+  name: string,
 ): Promise<{ holdId: string | null; outcome: string; answer: string | null }[]> {
   return await stx.tx
     .select({

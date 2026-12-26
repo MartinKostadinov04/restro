@@ -31,7 +31,6 @@
 import {
   alerts,
   billReadings,
-  PAYMENT_FINAL_STATES,
   PAYMENT_HOLD_FINAL_STATES,
   paymentHolds,
   paymentLines,
@@ -54,6 +53,8 @@ import type { RecordedServiceCapabilities } from '../service-capabilities-config
 import { orderFromRow, releaseHeldLines } from '../table-order'
 import { PAYMENT_RELEASE_REFUSED_KIND } from './alert-rules'
 import { parseStoredBills, paymentLineName, type StoredBill, type StoredBillLine } from './bill'
+import { captureStopped, closeAttempted } from './capture-state'
+import { payingStoppedAt, stopHeldWhilePaused, stoppedWhy } from './capture-stop-rule'
 import { defineCommand, type ServiceTx } from './definition'
 import { groupPaysAcross, lockPaymentTables, touchPaymentTables } from './group-pay'
 import { recordRetainUntil } from './log'
@@ -78,6 +79,13 @@ import {
 import { type Advance, advanceOf, deductionOn } from './reservations/prepayment-deduction'
 import { accepted, refused, type ServiceResult } from './results'
 import { readTableCapabilities } from './table-capabilities'
+
+export {
+  CAPTURE_STOPPED_STEP,
+  captureStopped,
+  closeAttempted,
+  isFinalPaymentState,
+} from './capture-state'
 
 /** Why a guest's pay command was refused (design §3; the template words each, #45). */
 export const PAY_REFUSALS = [
@@ -1207,7 +1215,8 @@ export function paymentPrice() {
 /**
  * `payment.hold_created`: the provider made the hold. `priced` → `awaiting_guest` with the form's
  * values and the deadlines; a payment the guest cancelled meanwhile keeps only the provider's
- * reference, for the worker to release it.
+ * reference, for the worker to release it. So does one whose capture was stopped meanwhile (#1290):
+ * its card form never opens, since the card would never be charged.
  */
 export function paymentHoldCreated() {
   return defineCommand({
@@ -1230,6 +1239,20 @@ export function paymentHoldCreated() {
         payment.providerPaymentRef !== command.providerPaymentRef
       ) {
         return refused(null, 'payment_mismatch', { reason: 'another_provider_payment' })
+      }
+      const stopped = payment.state === 'priced' ? await stoppedWhy(stx, payment.id) : null
+      if (stopped !== null) {
+        await stx.tx
+          .update(payments)
+          .set({
+            state: 'cancelling',
+            reason: stopped,
+            providerPaymentRef: command.providerPaymentRef,
+            ...stx.provenance,
+            updatedAt: sql`now()`,
+          })
+          .where(eq(payments.id, payment.id))
+        return at(command, payment, 'cancelling', true)
       }
       if (payment.state === 'priced') {
         const now = (await stx.dbNow()).getTime()
@@ -1267,7 +1290,8 @@ export function paymentHoldCreated() {
  * `payment.check`: the provider's reading of the payment, after `pay.returned` or a notice. A hold
  * for exactly the amount → `held`. A payment the provider cancelled → released. Past the deadline
  * → `cancelling`. Anything else stays: whichever of the notice and `pay.returned` comes second
- * finds the payment held and changes nothing.
+ * finds the payment held and changes nothing. A hold that lands while paying is stopped is never to
+ * be charged (#1290, D214), recorded here so that no capture can come between.
  */
 export function paymentCheck() {
   return defineCommand({
@@ -1322,6 +1346,7 @@ export function paymentCheck() {
           })
           .where(eq(payments.id, payment.id))
         await logPayment(stx, payment, 'held')
+        await stopHeldWhilePaused(stx, payment, payment)
         return at(command, payment, 'held', true)
       }
       if (read.status === 'released') {
@@ -1497,16 +1522,6 @@ export async function shareHoldsPending(stx: ServiceTx, id: string): Promise<boo
   )
 }
 
-/** True once a close of the payment's bill was attempted: from then on it is never undone (#111). */
-export async function closeAttempted(stx: ServiceTx, id: string): Promise<boolean> {
-  const [step] = await stx.tx
-    .select({ seq: paymentSteps.seq })
-    .from(paymentSteps)
-    .where(and(eq(paymentSteps.paymentId, id), eq(paymentSteps.step, 'payAndClose')))
-    .limit(1)
-  return step !== undefined
-}
-
 /**
  * A bill closed on the till before its money was taken (D127's earlier order, in flight when D202
  * shipped): seen closed, or a manager answered "Receipt printed".
@@ -1553,32 +1568,16 @@ export async function captureAttempted(stx: ServiceTx, id: string): Promise<bool
 }
 
 /**
- * The step that says Restro will never charge a payment (#1290). `payment.stop_capture`
- * (`capture-stopped.ts`) alone writes it: it is no name `payment.step` takes
- * (`PAYMENT_STEP_NAMES`), and no call to the provider stands behind it.
- */
-export const CAPTURE_STOPPED_STEP = 'stopCapture'
-
-/**
- * True once Restro recorded that it will never charge the payment (#1290): no capture is tried from
- * then on, of the payment or of any card of a group payment, whether or not paying works again.
- * Read under the payment's lock wherever something is decided on it.
- */
-export async function captureStopped(stx: ServiceTx, id: string): Promise<boolean> {
-  const [step] = await stx.tx
-    .select({ seq: paymentSteps.seq })
-    .from(paymentSteps)
-    .where(and(eq(paymentSteps.paymentId, id), eq(paymentSteps.step, CAPTURE_STOPPED_STEP)))
-    .limit(1)
-  return step !== undefined
-}
-
-/**
  * `payment.step`: one POS or provider write, recorded `attempting` before the call and with its outcome
  * after (append-only, D127 3.9). The answer is a short code, never the provider's response; the
  * form's values never go here. A move back's `attempting` row carries the lines it moves (#153); a
  * close's `attempting` row carries, as its answer, the POS reference of the bill it closes, so a
  * closed bill can later be told for this close's (D127's third proof, backend only: rule 3).
+ *
+ * No capture is attempted while paying is stopped at the card's account (`paying_stopped`, #1290,
+ * D214), again under the same key included: a pause that lands between the worker's look at the
+ * account and this step lets no charge through. The worker then records the payment as never to be
+ * charged, or waits where it may not be (a bill closed on the POS, a booking).
  */
 export function paymentStep() {
   return defineCommand({
@@ -1625,18 +1624,19 @@ export function paymentStep() {
     async handle(stx, command) {
       // Locked: two runs that both try to start a close or an entry are taken one at a time.
       const [payment] = await stx.tx
-        .select({ id: payments.id, providerAccountRef: payments.providerAccountRef })
+        .select({
+          id: payments.id,
+          providerKind: payments.providerKind,
+          providerAccountRef: payments.providerAccountRef,
+        })
         .from(payments)
         .where(and(eq(payments.id, command.paymentId), eq(payments.venueId, stx.venueId)))
         .for('update')
       if (payment === undefined) return refused(null, 'payment_missing')
       // The attempt and the record that forbids it (`payment.stop_capture`) are written under this
       // one lock, so exactly one of them comes first (#1290).
-      if (
-        command.step === 'capture' &&
-        command.outcome === 'attempting' &&
-        (await captureStopped(stx, payment.id))
-      ) {
+      const charging = command.step === 'capture' && command.outcome === 'attempting'
+      if (charging && (await captureStopped(stx, payment.id))) {
         return refused(null, 'capture_stopped')
       }
       // One payment keeps to one account: a hold asked at another would leave the first out of sight.
@@ -1647,12 +1647,18 @@ export function paymentStep() {
       ) {
         return refused(null, 'provider_account_differs')
       }
+      // Where the card is held: a group payment keeps each guest's own.
+      let cardAccountRef = payment.providerAccountRef
       if (command.holdId !== null) {
         const [hold] = await stx.tx
-          .select({ state: paymentHolds.state })
+          .select({
+            state: paymentHolds.state,
+            providerAccountRef: paymentHolds.providerAccountRef,
+          })
           .from(paymentHolds)
           .where(and(eq(paymentHolds.id, command.holdId), eq(paymentHolds.paymentId, payment.id)))
         if (hold === undefined) return refused(null, 'payment_missing', { reason: 'hold_missing' })
+        cardAccountRef = hold.providerAccountRef ?? cardAccountRef
         // A hold is asked of the provider only while it is still asked for: a hold withdrawn or
         // let go before the call is never made, so it holds nothing (#543).
         if (
@@ -1662,6 +1668,15 @@ export function paymentStep() {
         ) {
           return refused(null, 'hold_not_requested', { state: hold.state })
         }
+      }
+      if (
+        charging &&
+        (await payingStoppedAt(stx, {
+          providerKind: payment.providerKind,
+          providerAccountRef: cardAccountRef,
+        }))
+      ) {
+        return refused(null, 'paying_stopped')
       }
       if (command.outcome === 'attempting' && ONCE_STEPS.includes(command.step)) {
         // A close is sent once, a prepayment's receipt sale once even after a refusal (#585: the
@@ -1728,9 +1743,4 @@ async function holdAsked(stx: ServiceTx, id: string): Promise<boolean> {
     .where(and(eq(paymentSteps.paymentId, id), eq(paymentSteps.step, 'createHold')))
     .limit(1)
   return asked !== undefined
-}
-
-/** True for a payment in a final state (`PAYMENT_FINAL_STATES`). */
-export function isFinalPaymentState(state: string): boolean {
-  return (PAYMENT_FINAL_STATES as readonly string[]).includes(state)
 }
