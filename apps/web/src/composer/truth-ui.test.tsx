@@ -222,7 +222,7 @@ describe('the sections the till dropped', () => {
   })
 
   it('can still be moved themselves, and take nothing new', async () => {
-    const { view, ids } = cocktailsGone()
+    const { view } = cocktailsGone()
     show(view)
     await userEvent.click(screen.getByTestId('gone-fold'))
     const [first] = screen.getAllByTestId('gone-section')
