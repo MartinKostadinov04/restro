@@ -475,6 +475,44 @@ describe.skipIf(!hasDatabase)('a venue’s open card payments (as the restro_app
     60_000,
   )
 
+  /** A sent refund on a payment that names no account of its own, nor does its card. */
+  const refundWithoutAccount = async () => {
+    const payment = await paymentOf('captured')
+    await refundOf(payment, true)
+    const { rows } = await world.owner.query(
+      'select provider_account_ref from restro.payments where id = $1',
+      [payment],
+    )
+    expect(rows).toEqual([{ provider_account_ref: null }])
+  }
+
+  it('a payment that names no account of its own counts as charged at the venue’s present one', async () => {
+    await refundWithoutAccount()
+    await expect(remove()).rejects.toMatchObject({ open: { what: 'refund' } })
+    await accountIs('lost_access')
+    await checks({ lostReason: 'access_removed' })
+    expect(await remove()).toMatchObject({ changed: true })
+  }, 60_000)
+
+  it.each([
+    [
+      'the venue’s account is another provider’s, removed or not',
+      `update restro.payment_accounts
+          set provider_kind = 'other-pay', state = 'lost_access',
+              checks = '{"lostReason":"access_removed"}' where venue_id = $1`,
+    ],
+    ['the venue has no account', 'delete from restro.payment_accounts where venue_id = $1'],
+  ])(
+    'a refund already sent at an account nobody can name holds back the delete: %s',
+    async (_, change) => {
+      await refundWithoutAccount()
+      await world.owner.query(change, [world.venueId])
+      await expect(remove()).rejects.toMatchObject({ open: { what: 'refund' } })
+      expect(await isDeleted()).toBe(false)
+    },
+    60_000,
+  )
+
   it('one refund nobody can read any more doesn’t hide another that can still be read', async () => {
     const gone = await paymentOf('captured', 1)
     await chargedAt('payments', gone, 'acct_venue_earlier')
