@@ -492,6 +492,10 @@ describe('the guest context', () => {
     expect(choice('', ['en-US'], null)).toBe('en_US')
     // A language the menu lacks is passed over.
     expect(choice('?lang=de', ['en-US'])).toBe('bg_BG')
+    // So is one the venue stopped showing (D218), whether a link asks for it or the guest had
+    // picked it: they read the main language.
+    expect(choice('', ['de-DE'], 'bg_BG', 'de')).toBe('bg_BG')
+    expect(choice('?lang=de', ['de-DE'], 'en_US', 'de')).toBe('en_US')
   })
 
   it("keeps the guest's pick per venue in a cookie of our id", () => {

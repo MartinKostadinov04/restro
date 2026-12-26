@@ -30,12 +30,7 @@ describe.skipIf(!hasDatabase)('who changed the languages (as the restro_app role
       )
     ).rows
   const change = (step: LanguageChange, trace: Parameters<typeof changeVenueLanguages>[3]) =>
-    changeVenueLanguages(
-      world.app,
-      world.tenantId,
-      { venueId: world.venueId, change: step },
-      trace,
-    )
+    changeVenueLanguages(world.app, world.tenantId, { venueId: world.venueId, change: step }, trace)
 
   it('one line per change, with the person, or as Restro’s team; none when nothing changed', async () => {
     // 03:00 in Sofia is still the night before.

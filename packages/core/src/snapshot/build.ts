@@ -384,7 +384,9 @@ export function buildSnapshot(resolved: ResolvedMenu, ctx: SnapshotContext): Men
     const custom: Record<string, FieldValue> = {}
     for (const def of customItemFields) {
       const value =
-        def.type === 'localized_text' ? text('item', fields, def.key) : read('item', fields, def.key)
+        def.type === 'localized_text'
+          ? text('item', fields, def.key)
+          : read('item', fields, def.key)
       if (isEmptyValue(value)) continue
       const parsed = FIELD_VALUE_SCHEMAS[def.type].safeParse(value)
       if (parsed.success) custom[def.key] = parsed.data as FieldValue
@@ -482,10 +484,7 @@ export function buildSnapshot(resolved: ResolvedMenu, ctx: SnapshotContext): Men
     const order = place.get(id)
     if (entry !== undefined && order !== undefined) {
       const label = nameGuestsSee(entry.label, shown)
-      tags[id] =
-        entry.color === undefined
-          ? { label, order }
-          : { label, color: entry.color, order }
+      tags[id] = entry.color === undefined ? { label, order } : { label, color: entry.color, order }
     }
   }
 

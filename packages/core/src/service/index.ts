@@ -315,6 +315,7 @@ export {
   inServiceHours,
   nextIdleCheckAt,
 } from './idle-check'
+export { languageTrace } from './language-trace'
 export {
   holdsLease,
   LEASE_SCOPES,
@@ -873,7 +874,6 @@ export {
   waitedMinutes,
   waitingParties,
 } from './reservations/waiting-read'
-export { languageTrace } from './language-trace'
 export { recordTeamEntry, restroTrace } from './restro-trace'
 export {
   REFUSAL_CODES,

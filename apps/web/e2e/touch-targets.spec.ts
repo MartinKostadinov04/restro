@@ -14,8 +14,8 @@ import {
 // D123: the manager's phone is a supported admin device, and a tappable control has a hit area of
 // at least 44 x 44 px (Restro's own floor, docs/guides/operational-screens.md, Accessibility). This
 // walks the Studio's Structure screen, the item sheet and the Publish dialog over it, the Design page
-// with the guest template in its preview, Settings -> Integrations, Staff and Ordering, the QR links
-// guide, and Venue › Reservations (the night's list, a reservation's sheet, Guests, and the spot
+// with the guest template in its preview, Settings -> Integrations, Staff and Ordering, a venue's Menu
+// languages (at 320 px, the narrowest phone), the QR links guide, and Venue › Reservations (the night's list, a reservation's sheet, Guests, and the spot
 // pickers Change tables and Give a spot on the list a phone opens them on: S17 of the 11-18 screen
 // sent order) on a 390 px phone, and Tonight on a phone and the bar tablet, and checks
 // every control on them, so the floor cannot slip back unseen. A control may look smaller than 44 px
@@ -411,6 +411,58 @@ test('Settings › Staff, Settings › Ordering and the QR links guide: a 44 px 
     await page.goto(`/guides/qr-links?venue=${venueId}`)
     await expect(page.getByTestId('guide-back')).toBeVisible()
     await expectFloor(page, 'the QR links guide', 1, '[data-testid="guide-page"]')
+  } finally {
+    await context.close().catch(() => undefined)
+  }
+})
+
+test('Settings › Menu languages: a row holds at 320 px, each control with a 44 px hit area (D218)', async ({
+  browser,
+}) => {
+  const context = await browser.newContext({ ...phone, viewport: { width: 320, height: 700 } })
+  const page = await context.newPage()
+  try {
+    await signIn(page, ADMIN_EMAIL)
+    await page.getByTestId('venue-card').first().getByRole('link', { name: 'Отвори' }).click()
+    await expect(page).toHaveURL(/\/venues\/vn_[0-9A-Za-z]+/)
+    const venueId = /\/venues\/(vn_[0-9A-Za-z]+)/.exec(page.url())?.[1]
+    await page.goto(`/venues/${venueId}/settings`)
+    const card = page.getByTestId('languages-card')
+    const add = card.getByRole('button', { name: 'Добави език' })
+    await expect(add).toBeVisible()
+    const italian = card.locator('[data-language="it_IT"]')
+    await expect(italian).toHaveCount(0)
+
+    // Two taps add a language, off until somebody lets guests see it.
+    await add.click()
+    await expect(page.getByRole('menuitem', { name: 'Италиански' })).toBeVisible()
+    await expectFloor(page, 'Menu languages, the languages to add', 5, '[role="menu"]')
+    await page.getByRole('menuitem', { name: 'Италиански' }).click()
+    await expect(italian).toContainText('Италиански · Добавен от вас')
+    const guestsSee = italian.getByRole('switch', { name: 'Гостите виждат Италиански' })
+    await expect(guestsSee).not.toBeChecked()
+
+    // One more shows it, and it is still so when the page is read again.
+    await guestsSee.click()
+    await expect(page.getByText(/^Италиански е включен\./)).toBeVisible()
+    await page.reload()
+    await expect(guestsSee).toBeChecked()
+
+    // The longest row a phone gets: nothing leaves the screen, nothing is under a thumb's size.
+    const sideways = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    )
+    expect(sideways, 'sideways scroll at 320 px').toBeLessThanOrEqual(0)
+    await expectFloor(page, 'Menu languages', 4, '[data-testid="languages-card"]')
+
+    // Removing takes the row and its "…" away: the keyboard goes to a control that is still there.
+    await italian.getByRole('button', { name: 'Още за Италиански' }).click()
+    await expect(page.getByRole('menuitem', { name: 'Премахни' })).toBeVisible()
+    await expectFloor(page, 'Menu languages, the menu of a row', 1, '[role="menu"]')
+    await page.getByRole('menuitem', { name: 'Премахни' }).click()
+    await expect(italian).toHaveCount(0)
+    await expect(add).toBeFocused()
+    await expect(page.getByText(/^Италиански е премахнат\./)).toBeVisible()
   } finally {
     await context.close().catch(() => undefined)
   }

@@ -1,9 +1,15 @@
-// The menu languages action against a real Postgres, as the restro_app role (D218): what
-// `changeLanguagesAction` writes, who may call it, and what it answers. The session is the only
-// fake: it says who is asking and in which organisation. Each role is a real member, since what
-// somebody may do is read from the database.
+// The menu languages card's server side against a real Postgres, as the restro_app role (D218): what
+// `changeLanguagesAction` writes, who may call it and what it answers, and what `readLanguagesCard`
+// gives the card. The session is the only fake: it says who is asking and in which organisation.
+// Each role is a real member, since what somebody may do is read from the database.
 import { type ChangeSet, newId } from '@restro/core'
-import { apply, provisionMenu, provisionTenant, provisionVenue } from '@restro/core/apply'
+import {
+  apply,
+  provisionMenu,
+  provisionTenant,
+  provisionVenue,
+  recordLanguageReport,
+} from '@restro/core/apply'
 import type pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -15,7 +21,9 @@ import {
   testSlug,
   useTestServerEnvironment,
 } from '@/server/test-database'
+import { getVenue } from '@/server/venues'
 
+import { readLanguagesCard } from './languages'
 import { changeLanguagesAction } from './languages-actions'
 
 const asked = vi.hoisted(() => ({ tenantId: '', role: 'owner', people: new Map<string, string>() }))
@@ -49,6 +57,42 @@ describe.skipIf(!hasDatabase)('the menu languages action (as the restro_app role
     ).rows[0]
   const change = (step: Record<string, unknown>, id = venueId) =>
     changeLanguagesAction({ venueId: id, change: step })
+
+  /** A menu of one item, both sections and item named in Bulgarian, the item not in English. */
+  const itemWithoutEnglishName = async () => {
+    const menu = await provisionMenu(getPool(), tenant, venueId)
+    const [section, item] = [newId('nd'), newId('nd')]
+    const manual = (id: string, fieldKey: string, value: unknown) => ({
+      op: 'setField',
+      node: { id },
+      fieldKey,
+      layer: 'manual',
+      scope: 'master',
+      value,
+    })
+    await apply(getPool(), tenant, {
+      id: newId('cs'),
+      source: 'manual',
+      jobId: newId('jb'),
+      actor: 'user:us_test',
+      observedAt: new Date().toISOString(),
+      ops: [
+        {
+          op: 'createNode',
+          id: section,
+          nodeType: 'section',
+          parent: { id: menu.id },
+          status: 'active',
+          sortKey: 'end',
+        },
+        manual(section, 'title', { bg_BG: 'Коктейли', en_US: 'Cocktails' }),
+        { op: 'createNode', id: item, nodeType: 'item', parent: null, status: 'active' },
+        manual(item, 'name', { bg_BG: 'Лимонада' }),
+        manual(item, 'price', { amount_minor: 500, currency: 'EUR' }),
+        { op: 'setPlacement', item: { id: item }, section: { id: section }, sortKey: 'end' },
+      ],
+    } as unknown as ChangeSet)
+  }
 
   beforeAll(async () => {
     useTestServerEnvironment()
@@ -140,38 +184,7 @@ describe.skipIf(!hasDatabase)('the menu languages action (as the restro_app role
   })
 
   it('refuses a main language with names missing, with the number', async () => {
-    const menu = await provisionMenu(getPool(), tenant, venueId)
-    const [section, item] = [newId('nd'), newId('nd')]
-    const manual = (id: string, fieldKey: string, value: unknown) => ({
-      op: 'setField',
-      node: { id },
-      fieldKey,
-      layer: 'manual',
-      scope: 'master',
-      value,
-    })
-    await apply(getPool(), tenant, {
-      id: newId('cs'),
-      source: 'manual',
-      jobId: newId('jb'),
-      actor: 'user:us_test',
-      observedAt: new Date().toISOString(),
-      ops: [
-        {
-          op: 'createNode',
-          id: section,
-          nodeType: 'section',
-          parent: { id: menu.id },
-          status: 'active',
-          sortKey: 'end',
-        },
-        manual(section, 'title', { bg_BG: 'Коктейли', en_US: 'Cocktails' }),
-        { op: 'createNode', id: item, nodeType: 'item', parent: null, status: 'active' },
-        manual(item, 'name', { bg_BG: 'Лимонада' }),
-        manual(item, 'price', { amount_minor: 500, currency: 'EUR' }),
-        { op: 'setPlacement', item: { id: item }, section: { id: section }, sortKey: 'end' },
-      ],
-    } as unknown as ChangeSet)
+    await itemWithoutEnglishName()
     revalidated.length = 0
     expect(await change({ kind: 'main', language: 'en_US' })).toEqual({
       ok: false,
@@ -210,6 +223,57 @@ describe.skipIf(!hasDatabase)('the menu languages action (as the restro_app role
     expect(await change({ kind: 'add', language: 'nl_NL' })).toEqual(invalid)
     expect(await change({ kind: 'add', language: 'de_DE' }, foreignVenueId)).toEqual(invalid)
     expect(await stored(foreignVenueId)).toEqual({ main: 'bg_BG', shown: null })
+  })
+
+  describe('what the card reads', () => {
+    const read = async () => {
+      const venue = await getVenue(tenant, venueId)
+      if (venue === null) throw new Error('no venue')
+      return readLanguagesCard(venue)
+    }
+
+    it('gives a person who may change them each language with the names it misses', async () => {
+      await itemWithoutEnglishName()
+      await change({ kind: 'add', language: 'de_DE' })
+      expect(await read()).toEqual({
+        canChange: true,
+        rows: [
+          { locale: 'bg_BG', main: true, shown: true, fromTill: false, missing: 0 },
+          { locale: 'en_US', main: false, shown: true, fromTill: false, missing: 1 },
+          { locale: 'de_DE', main: false, shown: false, fromTill: false, missing: 2 },
+        ],
+      })
+      // The number under the greyed "make main" is the one the server refuses with.
+      expect(await change({ kind: 'main', language: 'de_DE' })).toMatchObject({ missing: 2 })
+    })
+
+    it('says where each language comes from at a venue with a POS', async () => {
+      await recordLanguageReport(getPool(), tenant, venueId, {
+        offered: ['bg_BG', 'de_DE', 'it_IT'],
+        filled: { bg_BG: 10, de_DE: 9, it_IT: 1 },
+        total: 10,
+        reported_at: '2026-01-10T03:00:00.000Z',
+      })
+      expect((await read()).rows).toMatchObject([
+        { locale: 'bg_BG', main: true, shown: true, fromTill: true },
+        { locale: 'en_US', main: false, shown: true, fromTill: false },
+        { locale: 'de_DE', main: false, shown: true, fromTill: true },
+        { locale: 'it_IT', main: false, shown: false, fromTill: true },
+      ])
+    })
+
+    it('gives a plain member the list, without the right to change it', async () => {
+      asked.role = 'member'
+      expect(await read()).toEqual({
+        canChange: false,
+        rows: [
+          { locale: 'bg_BG', main: true, shown: true, fromTill: false, missing: null },
+          { locale: 'en_US', main: false, shown: true, fromTill: false, missing: null },
+        ],
+      })
+      asked.role = 'admin'
+      expect(await read()).toMatchObject({ canChange: true })
+    })
   })
 
   it('says a venue deleted meanwhile is gone', async () => {

@@ -1013,8 +1013,6 @@
       "address": "Menu address",
       "timezone": "Time zone",
       "serviceDayEnd": "Service day ends at",
-      "languages": "Languages",
-      "defaultLanguage": "default",
       "currency": "Currency",
       "readOnly": "The other settings cannot be changed here.",
       "rename": {
@@ -1076,6 +1074,27 @@
           "taken": "Another venue of yours already has this address name. Choose another one.",
           "failed": "Restro couldn't change the address. Nothing changed; try again."
         }
+      }
+    },
+    "menuLanguages": {
+      "title": "Menu languages",
+      "description": "Guests read all your menus in the languages that are on. The menu opens in the main one and the guest can pick another.",
+      "add": "Add a language",
+      "main": "Main",
+      "byYou": "Added by you",
+      "shows": "Guests see {language}",
+      "on": "On",
+      "off": "Off",
+      "more": "More for {language}",
+      "makeMain": "Make main",
+      "missing": "{count, plural, one {# name is missing} other {# names are missing}}",
+      "foot": "Where a translation is missing, guests see the text in another language. To add many at once, go to Studio: the menu's name → “Fill in from a file”.",
+      "done": {
+        "added": "{language} added. Switch it on when the translation is ready.",
+        "on": "{count, plural, =0 {{language} is on. Guests see it after the next publish.} one {{language} is on. # name is missing; guests see it in another language.} other {{language} is on. # names are missing; guests see them in another language.}}",
+        "off": "{language} is off. Guests stop seeing it after the next publish. Its texts are kept.",
+        "removed": "{language} removed. Its texts are kept and return if you add it again.",
+        "main": "{language} is now the main language"
       }
     }
   },

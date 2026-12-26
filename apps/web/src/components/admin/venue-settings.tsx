@@ -1,7 +1,6 @@
 import { organizationAddress } from '@restro/core/apply'
 import type { Venue } from '@restro/db'
-import { getLocale, getTranslations } from 'next-intl/server'
-import { Badge } from '@/components/ui/badge'
+import { getTranslations } from 'next-intl/server'
 import { FormSection } from '@/components/ui/form-section'
 import { getPool } from '@/server/db'
 import { canManageIntegration } from '@/server/roles'
@@ -25,12 +24,7 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
  */
 export async function VenueSettings({ venue, role }: { venue: Venue; role: string }) {
   const t = await getTranslations('workspace.settings')
-  const uiLocale = await getLocale()
   const organization = await organizationAddress(getPool(), venue.tenantId)
-  const languageNames = new Intl.DisplayNames([uiLocale], { type: 'language' })
-  // The language only (`en`), not the dialect (`en-US`): "английски", not "американски английски".
-  const languageName = (locale: string) =>
-    languageNames.of(locale.split('_')[0] ?? locale) ?? locale
 
   return (
     <FormSection title={t('title')} description={t('description')}>
@@ -55,20 +49,6 @@ export async function VenueSettings({ venue, role }: { venue: Venue; role: strin
         </Row>
         <Row label={t('timezone')}>{venue.timezone}</Row>
         <Row label={t('serviceDayEnd')}>{venue.serviceDayEndsAt.slice(0, 5)}</Row>
-        <Row label={t('languages')}>
-          <span className="flex flex-wrap gap-1.5">
-            {venue.enabledLocales.map((locale) => (
-              <Badge
-                key={locale}
-                variant={locale === venue.defaultLocale ? 'default' : 'secondary'}
-                className="capitalize"
-              >
-                {languageName(locale)}
-                {locale === venue.defaultLocale ? ` · ${t('defaultLanguage')}` : ''}
-              </Badge>
-            ))}
-          </span>
-        </Row>
         <Row label={t('currency')}>{venue.currency}</Row>
       </dl>
       <p className="text-xs text-muted-foreground">{t('readOnly')}</p>

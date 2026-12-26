@@ -126,12 +126,7 @@ describe('a venue from before the choice was stored (D218)', () => {
   it('a language switched on by hand that the POS barely fills stays on', () => {
     const thin = { ...venue, enabledLocales: ['bg_BG', 'ru_RU'] }
     expect(venueLanguages(thin).shown).toEqual(['bg_BG', 'en_US', 'de_DE', 'ru_RU'])
-    expect(venueLanguages(read(thin, report())).shown).toEqual([
-      'bg_BG',
-      'en_US',
-      'de_DE',
-      'ru_RU',
-    ])
+    expect(venueLanguages(read(thin, report())).shown).toEqual(['bg_BG', 'en_US', 'de_DE', 'ru_RU'])
   })
 })
 
@@ -190,9 +185,10 @@ describe('the first decision for a language from the POS (D218, D77)', () => {
     expect(refusal(off, { kind: 'remove', language: 'en_US' })).toBe('from_till')
 
     const on = change(added, { kind: 'show', language: 'en_US', shown: true }).venue
-    expect(
-      venueLanguages(read(on, report({ filled: { bg_BG: 50, en_US: 1 } }))).shown,
-    ).toEqual(['bg_BG', 'en_US'])
+    expect(venueLanguages(read(on, report({ filled: { bg_BG: 50, en_US: 1 } }))).shown).toEqual([
+      'bg_BG',
+      'en_US',
+    ])
   })
 })
 
@@ -285,10 +281,10 @@ describe('Undo of a new main language', () => {
   const made = change(byHand, { kind: 'main', language: 'en_US' })
 
   it('is refused once another main language was chosen, or the earlier one was removed', () => {
-    const third = change(
-      change(made.venue, { kind: 'add', language: 'de_DE' }).venue,
-      { kind: 'main', language: 'de_DE' },
-    ).venue
+    const third = change(change(made.venue, { kind: 'add', language: 'de_DE' }).venue, {
+      kind: 'main',
+      language: 'de_DE',
+    }).venue
     expect(refusal(third, made.undo!)).toBe('undo_gone')
     const without = change(made.venue, { kind: 'remove', language: 'bg_BG' }).venue
     expect(refusal(without, made.undo!)).toBe('undo_gone')
