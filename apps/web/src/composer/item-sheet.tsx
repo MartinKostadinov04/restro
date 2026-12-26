@@ -265,7 +265,7 @@ export function ItemSheet({
         toast.success(t('saved'), {
           id: `item_save:${itemId}`,
           ...(undo.length > 0
-            ? { action: { label: owner('st_undo'), onClick: () => undoSave(undo) } }
+            ? { action: { label: panel('undo'), onClick: () => undoSave(undo) } }
             : {}),
         })
         return true
@@ -328,7 +328,7 @@ export function ItemSheet({
     toast(panel('discarded'), {
       id: `item_discard:${itemId}`,
       action: {
-        label: owner('st_undo'),
+        label: panel('undo'),
         // Never over something typed since.
         onClick: () => setDraft((current) => (current === EMPTY_DRAFT ? thrown : current)),
       },
@@ -508,6 +508,7 @@ export function ItemSheet({
                 {now}
                 <ItemPanelFields
                   data={data}
+                  languages={data.enabledLocales}
                   draft={draft}
                   onDraft={(change) => setDraft(change)}
                   readOnly={readOnly}

@@ -380,7 +380,8 @@
       "saveAndClose": "Запази и затвори",
       "discarded": "Промените не са запазени",
       "history": "История",
-      "save": "Запази"
+      "save": "Запази",
+      "undo": "Отмени"
     }
   },
   "devItemSheet": {

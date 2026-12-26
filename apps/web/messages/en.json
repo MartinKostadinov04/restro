@@ -380,7 +380,8 @@
       "saveAndClose": "Save and close",
       "discarded": "Changes discarded",
       "history": "History",
-      "save": "Save"
+      "save": "Save",
+      "undo": "Undo"
     }
   },
   "devItemSheet": {

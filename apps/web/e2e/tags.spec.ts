@@ -146,8 +146,7 @@ test('the item sheet picks tags as chips and makes a new one on the spot', async
   await expect(sheet).toBeVisible()
   await expect(page.getByTestId('item-sheet-title')).toHaveText(sixth)
 
-  await sheet.getByRole('button', { name: /^(Редактирай|Задай) Тагове$/ }).click()
-  const editor = page.getByTestId('tags-editor')
+  const editor = sheet.getByTestId('tags-editor')
   await expect(editor).toBeVisible()
   // The first tag is in the list but off on this item; switch it on.
   const first = editor.getByTestId('tag-toggle').filter({ hasText: TAG_BG })
@@ -166,9 +165,14 @@ test('the item sheet picks tags as chips and makes a new one on the spot', async
     'true',
   )
 
-  await page.getByRole('button', { name: 'Запази', exact: true }).click()
-  await expect(sheet.getByTestId('tags-value')).toContainText(TAG_BG)
-  await expect(sheet.getByTestId('tags-value')).toContainText(SECOND_BG)
+  await sheet.getByTestId('item-panel-bar').getByRole('button', { name: 'Запази' }).click()
+  await expect(sheet.getByTestId('item-panel-bar')).toHaveCount(0)
+  for (const name of [TAG_BG, SECOND_BG]) {
+    await expect(editor.getByTestId('tag-toggle').filter({ hasText: name })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+  }
   await settle()
 
   // Closing the sheet refreshes the list: the item now holds both tags.

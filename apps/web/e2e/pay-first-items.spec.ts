@@ -80,6 +80,19 @@ async function saved(page: Page, needle: string, act: () => Promise<unknown>) {
 const toastOf = (page: Page, text: string) =>
   page.locator('[data-sonner-toast]').filter({ hasText: text }).last()
 
+/** Opens the panel's "Ordering and paying" line, where the three choices are. */
+const openPaying = (page: Page) =>
+  page
+    .getByTestId('item-sheet')
+    .getByRole('button', { name: /Поръчване и плащане/ })
+    .click()
+
+const panelBar = (page: Page) => page.getByTestId('item-panel-bar')
+
+/** Presses "Save" on the panel and waits for the server to answer. */
+const savePanel = (page: Page) =>
+  saved(page, 'payment_mode', () => panelBar(page).getByRole('button', { name: 'Запази' }).click())
+
 /** The sheet's three cards: which one is picked. */
 async function picked(page: Page): Promise<string | null> {
   for (const id of ['same', 'pay_first', 'on_bill']) {
@@ -110,56 +123,63 @@ test('no cards and no ticks while card payments are off', async ({ browser }) =>
   await expect(page.getByTestId('item-select')).toHaveCount(0)
   await itemRow(page, 'Негрони').getByRole('button', { name: 'Негрони', exact: true }).click()
   await expect(page.getByTestId('item-sheet')).toBeVisible()
-  await expect(page.getByTestId('item-sheet-details')).toBeVisible()
+  await expect(page.getByTestId('item-panel')).toBeVisible()
   await expect(page.getByTestId('payment-mode-same')).toHaveCount(0)
   await context.close()
 })
 
-test('PF6 and PF7: one item paid first, and back to the venue, in 2 taps each, with Undo', async ({
+test('PF6 and PF7: one item paid first, and back to the venue, in 4 taps each, with Undo', async ({
   browser,
 }) => {
   runScript('./e2e/paying-account.ts', 'on')
   const { context, page } = await open(browser)
   await openComposer(page)
 
-  // Tap 1: the item's name.
-  await itemRow(page, 'Негрони').getByRole('button', { name: 'Негрони', exact: true }).click()
-  await expect(page.getByTestId('item-sheet-details')).toBeVisible()
-  // Out of the box: the venue's choice, shown beside it.
-  await expect(page.getByTestId('payment-mode-same').locator('xpath=ancestor::label')).toHaveText(
-    'Като на заведението (по сметката)',
-  )
+  const openNegroni = async () => {
+    await itemRow(page, 'Негрони').getByRole('button', { name: 'Негрони', exact: true }).click()
+    await expect(page.getByTestId('item-panel')).toBeVisible()
+  }
+
+  // Tap 1: the item's name. Tap 2: the folded line.
+  await openNegroni()
+  await openPaying(page)
+  // Out of the box: the venue's choice.
+  await expect(
+    page.getByTestId('payment-mode-same').locator('xpath=ancestor::label'),
+  ).toContainText('Като на заведението')
   expect(await picked(page)).toBe('same')
   await page.getByTestId('payment-mode-same').scrollIntoViewIfNeeded()
   await snapshot(page, 'item-sheet-payment-mode.png')
 
-  // Tap 2: "Pay first". The card is picked at once; the toast carries Undo.
-  await saved(page, 'payment_mode', () => page.getByTestId('payment-mode-pay_first').check())
+  // Tap 3: "Up front". Nothing is saved until tap 4, "Save"; the toast carries Undo.
+  await page.getByTestId('payment-mode-pay_first').check()
+  await savePanel(page)
   expect(await picked(page)).toBe('pay_first')
-  const toast = toastOf(page, 'Начин на плащане: плаща се предварително')
+  await expect(panelBar(page)).toHaveCount(0)
+  const toast = toastOf(page, 'Запазено')
   await expect(toast).toBeVisible()
 
   // Undo, inside its own toast: the item follows the venue again.
-  await saved(page, 'payment_mode', () => toast.getByRole('button', { name: 'Отмяна' }).click())
+  await saved(page, 'payment_mode', () => toast.getByRole('button', { name: 'Отмени' }).click())
   await expect(page.getByTestId('payment-mode-same')).toBeChecked()
 
   // Again, and it is still there after a reload (saved, not just shown).
-  await saved(page, 'payment_mode', () => page.getByTestId('payment-mode-pay_first').check())
-  await expect(toastOf(page, 'Начин на плащане: плаща се предварително')).toBeVisible()
+  await page.getByTestId('payment-mode-pay_first').check()
+  await savePanel(page)
   await openComposer(page)
-  await itemRow(page, 'Негрони').getByRole('button', { name: 'Негрони', exact: true }).click()
-  await expect(page.getByTestId('item-sheet-details')).toBeVisible()
+  await openNegroni()
+  await openPaying(page)
   await expect(page.getByTestId('payment-mode-pay_first')).toBeChecked()
 
-  // PF7: back to the venue's choice, 2 taps from Structure (the item's name, "Same as the venue").
+  // PF7: back to the venue's choice, 4 taps from Structure.
   await openComposer(page)
-  await itemRow(page, 'Негрони').getByRole('button', { name: 'Негрони', exact: true }).click()
-  await expect(page.getByTestId('item-sheet-details')).toBeVisible()
-  await saved(page, 'payment_mode', () => page.getByTestId('payment-mode-same').check())
-  // In a sentence, so lower case.
-  await expect(toastOf(page, 'Начин на плащане: като на заведението (по сметката)')).toBeVisible()
+  await openNegroni()
+  await openPaying(page)
+  await page.getByTestId('payment-mode-same').check()
+  await savePanel(page)
   await openComposer(page)
-  await itemRow(page, 'Негрони').getByRole('button', { name: 'Негрони', exact: true }).click()
+  await openNegroni()
+  await openPaying(page)
   await expect(page.getByTestId('payment-mode-same')).toBeChecked()
   await context.close()
 })
@@ -191,7 +211,7 @@ test('PF8: several items at once from the selection bar, one change', async ({ b
     ['Негрони', 'same'],
   ] as const) {
     await itemRow(page, name).getByRole('button', { name, exact: true }).click()
-    await expect(page.getByTestId('item-sheet-details')).toBeVisible()
+    await openPaying(page)
     await expect(page.getByTestId(`payment-mode-${expected}`)).toBeChecked()
     await page.keyboard.press('Escape')
     await expect(page.getByTestId('item-sheet')).toHaveCount(0)
@@ -244,7 +264,7 @@ test('the cards fit a phone: no sideways scroll at 390 px', async ({ browser }) 
   const { context, page } = await open(browser, 390, 844)
   await openComposer(page)
   await itemRow(page, 'Негрони').getByRole('button', { name: 'Негрони', exact: true }).click()
-  await expect(page.getByTestId('item-sheet-details')).toBeVisible()
+  await openPaying(page)
   await page.getByTestId('payment-mode-same').scrollIntoViewIfNeeded()
   await noSidewaysScroll(page)
   await snapshot(page, 'item-sheet-payment-mode-phone.png')

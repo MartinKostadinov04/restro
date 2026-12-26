@@ -167,22 +167,20 @@ test('venue with no till: a section, an item with a price, allergens in the item
   const sheet = page.getByTestId('item-sheet')
   // The sheet is titled in the venue's main language.
   await expect(sheet.getByTestId('item-sheet-title')).toHaveText('Мохито', { timeout: 30_000 })
-  await expect(sheet.getByTestId('item-sheet-details')).toBeVisible()
+  await expect(sheet.getByTestId('item-panel')).toBeVisible()
   const price = sheet.locator('[data-field-key="price"]')
-  await expect(price).toContainText('4.50')
+  await expect(price.getByRole('textbox')).toHaveValue('4.50')
   await expect(price).toContainText('Owned here')
 
-  // Allergens are required: set them to "none" (toggle one on and off, then save).
+  // Allergens are required: one tap says there are none, then Save.
   const allergens = sheet.locator('[data-field-key="allergens"]')
-  await expect(allergens).toContainText('No value set')
-  await allergens.getByRole('button', { name: 'Set Allergens' }).click()
-  const editor = page.getByTestId('field-editor-sheet')
-  await editor.getByRole('button', { name: 'Milk' }).click()
-  await editor.getByRole('button', { name: 'Milk' }).click()
-  await expect(editor).toContainText('None selected')
-  await editor.getByRole('button', { name: 'Save' }).click()
-  await expect(allergens).toContainText('None')
-  await expect(allergens).not.toContainText('No value set')
+  await expect(allergens).toContainText('Not filled in yet')
+  const none = allergens.getByRole('button', { name: 'No allergens' })
+  await none.click()
+  await sheet.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(sheet.getByTestId('item-panel-bar')).toHaveCount(0)
+  await expect(none).toHaveAttribute('aria-pressed', 'true')
+  await expect(allergens).not.toContainText('Not filled in yet')
 
   // Closing the sheet refreshes the list: the item is still there, no longer missing allergens.
   await page.keyboard.press('Escape')

@@ -77,6 +77,8 @@ export interface ItemPanelFieldsProps {
   onDraft: (change: (draft: Draft) => Draft) => void
   readOnly: boolean
   busy: boolean
+  /** Every language of the menu, the main one first. */
+  languages: readonly Locale[]
   /** The language the texts are shown and typed in. */
   language: Locale
   onLanguage: (language: Locale) => void
@@ -186,7 +188,7 @@ function Beside({ fieldKey, language, ...props }: Props & { fieldKey: string; la
   if (!field) return null
   // The language looked at, and any the venue no longer lists: its mark could not be cleared.
   const texts = field.overTill?.filter(
-    ({ locale }) => locale === language || !data.enabledLocales.includes(locale),
+    ({ locale }) => locale === language || !props.languages.includes(locale),
   )
   return (
     <>
@@ -287,13 +289,14 @@ function Problem({ id, children }: { id: string; children: ReactNode }) {
 function LanguageSwitch({
   data,
   draft,
+  languages,
   language,
   onLanguage,
-}: Pick<ItemPanelFieldsProps, 'data' | 'draft' | 'language' | 'onLanguage'>) {
+}: Pick<ItemPanelFieldsProps, 'data' | 'draft' | 'languages' | 'language' | 'onLanguage'>) {
   const t = useTranslations('itemSheet.panel')
   const translations = useTranslations('itemSheet.translations')
   const uiLanguage = useLocale()
-  const locales = data.enabledLocales
+  const locales = languages
   if (locales.length < 2) return null
   const dot = (mark: ReturnType<typeof languageMark>) =>
     mark ? (
@@ -398,6 +401,7 @@ function TextField({ fieldKey, ...props }: Props & { fieldKey: 'name' | 'descrip
       className="grid min-w-0 gap-2"
       data-panel-field={fieldKey}
       data-testid="translation-cell"
+      data-field-key={fieldKey}
       data-field={fieldKey}
       data-locale={language}
       data-missing={cell?.missing}
@@ -1006,6 +1010,7 @@ export function ItemPanelFields({
           <LanguageSwitch
             data={props.data}
             draft={props.draft}
+            languages={props.languages}
             language={props.language}
             onLanguage={onLanguage}
           />
