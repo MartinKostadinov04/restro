@@ -753,7 +753,7 @@ export interface ShareHoldView {
    * while this phone's card is charged and could not be refunded (#1290).
    */
   readonly reason: string | null
-  /** This phone's part of the shared amount, without the tip. */
+  /** What this phone's card is asked for: its part with the tip already in it. */
   readonly amountMinor: number
   readonly tipMinor: number
   /** The card form is ready for this guest; the slot is filled. */

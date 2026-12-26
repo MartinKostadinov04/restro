@@ -425,14 +425,14 @@ export function ShareSheet({
             <>
               <div className="ro-sum is-big">
                 <span>{w.total}</span>
-                <b>{money(share.mine.amountMinor + share.mine.tipMinor)}</b>
+                <b>{money(share.mine.amountMinor)}</b>
               </div>
               <p className="ro-allergy">{w.legalPrices}</p>
               {paying === null ? null : <LegalBlock paying={paying} w={w} />}
               {binding.payForm === undefined ? null : (
                 <FormSlot
                   slot={binding.payForm}
-                  label={w.confirmX(money(share.mine.amountMinor + share.mine.tipMinor))}
+                  label={w.confirmX(money(share.mine.amountMinor))}
                   buttonClass={SERVICES_PAY_BUTTON}
                   locale={locale}
                   failedText={w.cardFormFailed}
@@ -479,7 +479,7 @@ export function ShareSheet({
             {share.mine === null ? null : (
               <div className="ro-sum is-big">
                 <span>{w.total}</span>
-                <b>{money(share.mine.amountMinor + share.mine.tipMinor)}</b>
+                <b>{money(share.mine.amountMinor)}</b>
               </div>
             )}
             <p data-slot="share.receipt.line">{w.paidReceipt}</p>

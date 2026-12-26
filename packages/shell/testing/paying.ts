@@ -353,7 +353,7 @@ export function shareScenarios(): readonly ShareScenario[] {
     mine('captured', 'paid', {
       name: 'captured',
       share: { state: 'captured', heldMinor: 10_900, claimedMinor: 10_900, leftMinor: 0 },
-      hold: { tipMinor: 250 },
+      hold: { amountMinor: 4_250, tipMinor: 250 },
     }),
     mine('capture_failed', 'checking', { share: { state: 'unconfirmed' } }),
     // Restro lost access to the venue's account (D213): each phone reads its own card's ending, also
@@ -477,7 +477,7 @@ export function shareScenarios(): readonly ShareScenario[] {
     mine('captured', 'charged', {
       name: 'captured:stopped:charged',
       share: { state: 'closed', stopped: 'checking' },
-      hold: { stopped: 'charged', chargedMinor: 4_250, tipMinor: 250 },
+      hold: { stopped: 'charged', amountMinor: 4_250, tipMinor: 250, chargedMinor: 4_250 },
     }),
   ]
 }
