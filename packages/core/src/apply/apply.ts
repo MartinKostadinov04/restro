@@ -105,6 +105,7 @@ import { canonicalJson, sha256Hex } from '../hash'
 import type { NodeId } from '../ids'
 import type { Locale } from '../locales'
 import { canNest, MAX_SECTION_DEPTH, type NodeStatus, type NodeType } from '../node-types'
+import { overrideBasis } from '../override-basis'
 import { combineField, readsLayer } from '../resolve/combine'
 import { indexRows, pickLayers } from '../resolve/layers'
 import type { RejectionCode } from '../result'
@@ -1242,14 +1243,26 @@ class Run {
     if (write.confirmLocale !== undefined) {
       return this.confirmTranslation(node, write, write.confirmLocale, definition, hash, current)
     }
+    // The basis was checked above as the till's whole value the person saw; what is stored of it
+    // is what they looked at (#1378).
+    const basis =
+      write.layer === 'override'
+        ? overrideBasis({
+            type: definition.type,
+            stored: current?.valid ? current.basis : undefined,
+            seen: write.basis,
+            locales: write.basisLocales,
+          })
+        : undefined
     const sameBasis =
       write.layer !== 'override' ||
       (current?.basis !== undefined &&
         current.basis !== null &&
-        spec.hash(current.basis as never) === spec.hash(write.basis as never))
+        spec.hash(current.basis as never) === spec.hash(basis as never))
     if (current?.valid && current.valueHash === hash && sameBasis) return UNCHANGED
 
-    this.state.putValue(this.valueRow(node.id, write, hash, null))
+    const row = this.valueRow(node.id, write, hash, null)
+    this.state.putValue(write.layer === 'override' ? { ...row, basis } : row)
     this.state.dirtyValues.add(key)
     this.event(
       {
@@ -1436,8 +1449,10 @@ class Run {
    * The till half of `stale_value` (#1165): an override that carries `expected` was made over the
    * till's value the editor showed, its `basis`. It is refused when the till's slot of the same
    * scope holds something else now (a sync moved it), compared by the field type's hash; a
-   * missing or invalid till row counts as none. Checked under the document lock, so the basis
-   * stored is always a till value the person saw. An op without `expected` is not checked.
+   * missing or invalid till row counts as none. Checked under the document lock and before
+   * `basisLocales` is applied, so a reference that moves always moves to a till value the person
+   * saw; a language they left alone keeps its older one (#1378). An op without `expected` is not
+   * checked.
    */
   private staleBasis(
     node: NodeState,

@@ -171,6 +171,7 @@ export function renamePlan(input: RenameInput): RenamePlan {
           scope: 'master',
           value: write.value as LocalizedText,
           basis: write.basis as LocalizedText,
+          ...(write.basisLocales === undefined ? {} : { basisLocales: [...write.basisLocales] }),
         }
       : {
           op: 'setField',

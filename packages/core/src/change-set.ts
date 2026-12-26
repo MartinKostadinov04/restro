@@ -156,6 +156,11 @@ const JobIdSchema = z.string().regex(NAME_PATTERN, 'expected a job id')
  * `apply()` then refuses the write with `stale_value` if the slot holds something else (#829),
  * and an override also if its `basis` is no longer the till's value in that scope (#1165).
  *
+ * `basisLocales` (override writes only, #1378) names the languages the person changed in this save.
+ * `basis` stays the till's whole value they saw; `apply()` stores it for those languages only, and
+ * keeps the stored reference of the others, so a till change nobody has looked at stays marked
+ * (`overrideBasis`). An empty list changes no reference; without a list the whole `basis` is stored.
+ *
  * `confirmLocale` (#828, D24) makes a manual write a confirmation: the person says our translation
  * in that locale, flagged for review because the till's text changed after it was written, is
  * still right. The value must be the stored one (never a change of text); `apply()` writes it
@@ -173,6 +178,7 @@ export const FieldWriteSchema = z
     sourceRecordId: z.string().min(1).max(256).optional(),
     mappingVersion: z.int().positive().optional(),
     basis: z.json().optional(),
+    basisLocales: z.array(LocaleSchema).optional(),
     expected: z.json().optional(),
     confirmLocale: LocaleSchema.optional(),
   })
@@ -184,6 +190,9 @@ export const FieldWriteSchema = z
     }
     if (write.layer !== 'override' && write.basis !== undefined) {
       issue('only override writes carry a basis', 'basis')
+    }
+    if (write.layer !== 'override' && write.basisLocales !== undefined) {
+      issue('only override writes name the languages of their basis', 'basisLocales')
     }
     if (write.scope !== 'master' && write.layer !== 'till') {
       issue('only till values are venue-scoped; editions use edition layers', 'scope')

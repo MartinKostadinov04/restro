@@ -15,7 +15,9 @@
 //
 // A `localized_text` value is planned one language at a time (D24): a language the till holds is
 // overridden (display name), a language it lacks is ours (`manual`), and nothing is copied from
-// one layer into another by accident.
+// one layer into another by accident. A save over an existing override also names the languages it
+// changed (`basisLocales`, #1378): the others keep the till's value they were last checked against,
+// so "changed in the POS" stays until someone looks at them.
 import {
   canonicalJson,
   FIELD_TYPES,
@@ -23,6 +25,7 @@ import {
   LOCALES,
   type Locale,
   type LocalizedText,
+  overrideBasis,
 } from '@restro/core'
 import { EDITORLESS_FIELD_TYPES } from '@/fields/editorless-types'
 import type { LayerView } from './layers'
@@ -49,7 +52,10 @@ export type PlannedWrite =
       readonly kind: 'set'
       readonly layer: 'override'
       readonly value: unknown
+      /** The till's whole value; `apply()` stores it for the languages of `basisLocales`. */
       readonly basis: unknown
+      /** The languages this save changed (#1378); absent when it settles the whole field. */
+      readonly basisLocales?: readonly Locale[]
     }
   | { readonly kind: 'clear'; readonly layer: 'manual' | 'override' }
 
@@ -159,21 +165,35 @@ function manualWrites(layers: LayerView, next: LocalizedText): PlannedWrite[] {
   return [{ kind: 'set', layer: 'manual', value }]
 }
 
-/** The writes that set the override of a localized field to `next` over the till's `basis`. */
-function overrideWrites(layers: LayerView, next: LocalizedText, basis: unknown): PlannedWrite[] {
+/**
+ * The writes that set the override of a localized field to `next`, over the till's value of today
+ * in the languages `changed`. Nothing when neither our text nor the reference would change.
+ */
+function overrideWrites(
+  layers: LayerView,
+  next: LocalizedText,
+  changed: readonly Locale[],
+): PlannedWrite[] {
   const value = compact(next)
+  const basis = layers.till?.value
   const existing = layers.override
   if (Object.keys(value).length === 0) {
     return existing ? [{ kind: 'clear', layer: 'override' }] : []
   }
+  if (!existing) return [{ kind: 'set', layer: 'override', value, basis }]
+  const reference = overrideBasis({
+    type: 'localized_text',
+    stored: existing.basis,
+    seen: basis,
+    locales: changed,
+  })
   if (
-    existing &&
     canonicalJson(compact(textOf(existing.value))) === canonicalJson(value) &&
-    canonicalJson(existing.basis) === canonicalJson(basis)
+    canonicalJson(textOf(reference)) === canonicalJson(textOf(existing.basis))
   ) {
     return []
   }
-  return [{ kind: 'set', layer: 'override', value, basis }]
+  return [{ kind: 'set', layer: 'override', value, basis, basisLocales: changed }]
 }
 
 /** A localized value edited as a whole (the Details tab's editor). */
@@ -183,10 +203,15 @@ function planLocalizedSave(context: PlanContext, edited: LocalizedText): Plan {
   const manualText = textOf(layers.manual?.value)
 
   if (overridesTill(context)) {
+    const overrideText = textOf(layers.override?.value)
     const overrideNext: LocalizedText = {}
     const manualNext: LocalizedText = { ...manualText }
+    const changed: Locale[] = []
     for (const locale of LOCALES) {
       const wanted = edited[locale]
+      // What the editor showed in this language: ours over the till's, then the till's, then ours.
+      const shown = [overrideText, tillText, manualText].find((text) => holds(text, locale))
+      if ((isBlank(wanted) ? undefined : wanted) !== shown?.[locale]) changed.push(locale)
       if (holds(tillText, locale)) {
         // A language the till holds: ours goes in the override, and only where it differs.
         if (!isBlank(wanted) && wanted !== tillText[locale]) overrideNext[locale] = wanted
@@ -198,7 +223,7 @@ function planLocalizedSave(context: PlanContext, edited: LocalizedText): Plan {
       }
     }
     return done([
-      ...overrideWrites(layers, overrideNext, layers.till?.value),
+      ...overrideWrites(layers, overrideNext, changed),
       ...manualWrites(layers, manualNext),
     ])
   }
@@ -255,7 +280,7 @@ export function planRevert(context: PlanContext): Plan {
   return done([{ kind: 'clear', layer: 'override' }])
 }
 
-/** Keep our override although the till changed: record its current value as the new basis. */
+/** Keep our override although the till changed: its whole current value is the new basis. */
 export function planKeepOverride(context: PlanContext): Plan {
   const { override, till } = context.layers
   if (!override) return refuse('nothing_to_revert')

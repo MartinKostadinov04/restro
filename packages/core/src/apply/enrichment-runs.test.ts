@@ -491,6 +491,20 @@ describe.skipIf(!hasDatabase)('filling in from a file: a run and its Undo (as re
       expect(await stored(gone, 'portion', 'override')).toBeUndefined()
     })
 
+    it('hides no POS change nobody has looked at: ours goes back over the value it was made over (#1378)', async () => {
+      const item = await newPosItem()
+      await edit([set(item, 'portion', ml(500), over(ml(330)))])
+      const runId = await start([item])
+      await write(runId, item, [set(item, 'portion', ml(250), over(ml(330)))])
+      // The POS moves after the upload: ours is now "changed in the POS".
+      await byPos([fromPos(item, 'portion', ml(400))])
+      expect(await undoAll(runId)).toEqual({ restored: 1, left: [] })
+      // Still over 330 while the POS holds 400, so the item is still marked.
+      const back = { value: ml(500), basis: ml(330) }
+      expect(await stored(item, 'portion', 'override')).toMatchObject(back)
+      expect((await stored(item, 'portion', 'till'))?.value).toEqual(ml(400))
+    })
+
     it('a value changed since is that, whether or not the POS has one today', async () => {
       const item = await newPosItem()
       const runId = await start([item])

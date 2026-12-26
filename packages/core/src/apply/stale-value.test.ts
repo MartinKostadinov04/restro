@@ -374,5 +374,102 @@ describe.skipIf(!hasDatabase)('a save based on a value changed since (as restro_
       expect(result.rejected).toEqual([expect.objectContaining({ code: 'layer_not_allowed' })])
       expect(await stored(item, 'description', 'override')).toBeUndefined()
     })
+
+    // A save may name the languages the person changed (`basisLocales`, #1378): the others keep the
+    // reference they had. The check above stays as it is: `basis` is still the till's whole value
+    // the person saw.
+    describe('a save that names the languages it changed (#1378)', () => {
+      const MINE = { bg_BG: 'Негрони, наше', en_US: 'Negroni, ours' }
+
+      /** OURS over NAME, as the first save stored it. */
+      async function overriddenItem(): Promise<NodeId> {
+        const item = await linkedItem()
+        const result = await save([override(item, 'name', OURS, { basis: NAME, expected: null })])
+        expect(result.rejected).toEqual([])
+        return item
+      }
+
+      it('is refused all the same when the till moved after it was loaded, whichever it names', async () => {
+        const item = await overriddenItem()
+        // The sheet loaded NAME; then a sync moved the English name.
+        await pull([tillName(item, MOVED)])
+        const rowBefore = await stored(item, 'name', 'override')
+        const eventsBefore = await eventsOf(item)
+
+        for (const basisLocales of [['bg_BG'], ['en_US'], []]) {
+          const result = await save([
+            override(item, 'name', MINE, { basis: NAME, basisLocales, expected: OURS }),
+          ])
+          expect(result, basisLocales.join()).toMatchObject({ applied: 0, eventsWritten: 0 })
+          expect(result.rejected, basisLocales.join()).toEqual([
+            expect.objectContaining({ code: 'stale_value', fieldKey: 'name', storedValue: OURS }),
+          ])
+        }
+        expect(await stored(item, 'name', 'override')).toEqual(rowBefore)
+        expect(await eventsOf(item)).toEqual(eventsBefore)
+      })
+
+      it('is accepted over the till’s value of today; a language left alone keeps its reference', async () => {
+        const item = await overriddenItem()
+        await pull([tillName(item, { bg_BG: 'Негрони Сбалято', en_US: 'Negroni Sbagliato' })])
+        const basis = { bg_BG: 'Негрони Сбалято', en_US: 'Negroni Sbagliato' }
+
+        const bulgarian = await save([
+          override(item, 'name', MINE, { basis, basisLocales: ['bg_BG'], expected: OURS }),
+        ])
+        expect(bulgarian).toMatchObject({ applied: 1, rejected: [] })
+        expect(await stored(item, 'name', 'override')).toMatchObject({
+          value: MINE,
+          basis: { bg_BG: 'Негрони Сбалято', en_US: 'Negroni' },
+        })
+
+        const both = { ...MINE, en_US: 'House Negroni' }
+        const english = await save([
+          override(item, 'name', both, { basis, basisLocales: ['en_US'], expected: MINE }),
+        ])
+        expect(english).toMatchObject({ applied: 1, rejected: [] })
+        expect(await stored(item, 'name', 'override')).toMatchObject({ value: both, basis })
+      })
+
+      it('writes nothing when neither the text nor the reference it leaves would change', async () => {
+        const item = await overriddenItem()
+        await pull([tillName(item, MOVED)])
+        const eventsBefore = await eventsOf(item)
+        // Nothing looked at, or a language the till has never held.
+        for (const basisLocales of [[], ['de_DE']]) {
+          const result = await save([
+            override(item, 'name', OURS, { basis: MOVED, basisLocales, expected: OURS }),
+          ])
+          expect(result, basisLocales.join()).toMatchObject({ applied: 0, rejected: [] })
+        }
+        expect((await stored(item, 'name', 'override'))?.basis).toEqual(NAME)
+        expect(await eventsOf(item)).toEqual(eventsBefore)
+      })
+
+      it('moves the reference alone when the same text is kept over a language named', async () => {
+        const item = await overriddenItem()
+        await pull([tillName(item, MOVED)])
+        const result = await save([
+          override(item, 'name', OURS, { basis: MOVED, basisLocales: ['en_US'], expected: OURS }),
+        ])
+        expect(result).toMatchObject({ applied: 1, rejected: [] })
+        expect(await stored(item, 'name', 'override')).toMatchObject({ value: OURS, basis: MOVED })
+      })
+
+      it('records the whole value for a first override, and when it names no languages at all', async () => {
+        const first = await linkedItem()
+        await save([
+          override(first, 'name', OURS, { basis: NAME, basisLocales: ['en_US'], expected: null }),
+        ])
+        expect((await stored(first, 'name', 'override'))?.basis).toEqual(NAME)
+
+        // "Keep ours" sends no list: every language is settled at once.
+        const kept = await overriddenItem()
+        await pull([tillName(kept, MOVED)])
+        const result = await save([override(kept, 'name', OURS, { basis: MOVED })])
+        expect(result).toMatchObject({ applied: 1, rejected: [] })
+        expect((await stored(kept, 'name', 'override'))?.basis).toEqual(MOVED)
+      })
+    })
   })
 })

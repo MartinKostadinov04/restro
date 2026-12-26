@@ -588,7 +588,16 @@ async function undoItem(
     const heldBy = (layer: Layer) => layers.find((row) => row.layer === layer)?.value
     const basis = heldBy('till')
     if (basis !== undefined) {
-      ops.push({ op: 'setField', ...slot, value, basis: basis as FieldWrite['value'] })
+      // Nobody has looked at the till's value here, so an override that stands keeps its reference
+      // (#1378). One the run removed has none left: it goes back over the till's value of today.
+      const basisLocales = heldBy('override') === undefined ? {} : { basisLocales: [] }
+      ops.push({
+        op: 'setField',
+        ...slot,
+        value,
+        basis: basis as FieldWrite['value'],
+        ...basisLocales,
+      })
       continue
     }
     // No op, so apply() does not compare it.
