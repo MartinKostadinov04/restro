@@ -235,6 +235,11 @@ test('the sidebar holds every screen at the narrowest desktop, in Bulgarian, and
       'Резервации',
     ])
     await expect(page.getByRole('heading', { name: 'Резервации', level: 1 })).toBeVisible()
+    // Nor does the side menu itself scroll sideways, "Settings" open (a separator once did).
+    const menuSideways = await page
+      .locator('[data-sidebar="content"]')
+      .evaluate((content) => content.scrollWidth - content.clientWidth)
+    expect(menuSideways).toBeLessThanOrEqual(0)
     const sideways = await page.evaluate(
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
     )
