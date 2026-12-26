@@ -246,6 +246,36 @@ const phone = {
   hasTouch: true,
 } as const
 
+/**
+ * What makes the page scroll sideways, or null when nothing does: the innermost element that, taken
+ * out of the page, lets the rest fit. Asked this way because the thing that sticks out can be a line
+ * of text or a hit area drawn around a control, which no element's own box shows.
+ */
+async function sidewaysBy(page: Page): Promise<string | null> {
+  return page.evaluate(() => {
+    const root = document.documentElement
+    const over = () => root.scrollWidth - root.clientWidth
+    const px = over()
+    if (px <= 0) return null
+    const causes = (element: HTMLElement) => {
+      const display = element.style.display
+      element.style.display = 'none'
+      const fits = over() <= 0
+      element.style.display = display
+      return fits
+    }
+    let found: HTMLElement = document.body
+    for (;;) {
+      const inner = [...found.children].find(
+        (child): child is HTMLElement => child instanceof HTMLElement && causes(child),
+      )
+      if (!inner) break
+      found = inner
+    }
+    return `${px} px: ${found.outerHTML.slice(0, 300)}`
+  })
+}
+
 /** Signs in as the demo owner and opens the venue's composer. */
 async function openComposer(page: Page) {
   await signIn(page, ADMIN_EMAIL)
@@ -431,6 +461,15 @@ test('Settings › Menu languages: a row holds at 320 px, each control with a 44
     const add = card.getByRole('button', { name: 'Добави език' })
     await expect(add).toBeVisible()
     const italian = card.locator('[data-language="it_IT"]')
+    if ((await italian.count()) > 0) {
+      // A try that stopped half-way left it here: a second try starts where the first one did.
+      await italian.getByRole('button', { name: 'Още за Италиански' }).click()
+      await page.getByRole('menuitem', { name: 'Премахни' }).click()
+      await expect(italian).toHaveCount(0)
+      // Without the message about it, which would lie over the menu measured next.
+      await page.reload()
+      await expect(add).toBeVisible()
+    }
     await expect(italian).toHaveCount(0)
 
     // Two taps add a language, off until somebody lets guests see it.
@@ -449,10 +488,7 @@ test('Settings › Menu languages: a row holds at 320 px, each control with a 44
     await expect(guestsSee).toBeChecked()
 
     // The longest row a phone gets: nothing leaves the screen, nothing is under a thumb's size.
-    const sideways = await page.evaluate(
-      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-    )
-    expect(sideways, 'sideways scroll at 320 px').toBeLessThanOrEqual(0)
+    expect(await sidewaysBy(page), 'sideways scroll at 320 px').toBeNull()
     await expectFloor(page, 'Menu languages', 4, '[data-testid="languages-card"]')
 
     // Removing takes the row and its "…" away: the keyboard goes to a control that is still there.
