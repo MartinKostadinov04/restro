@@ -43,14 +43,15 @@ export function FinishLine({
   const t = useTranslations('composer')
   const { view } = useComposer()
   const uiLanguage = useLocale()
-  const hadFocus = useRef(false)
+  const focused = useRef<Element | null>(null)
   const shape = `${kinds.map((entry) => entry.kind).join(' ')} ${lacking?.locales.join(' ') ?? ''}`
 
   // A link that went with the focus on it (nothing left, or the language filled in).
   // biome-ignore lint/correctness/useExhaustiveDependencies: `shape` is when a link can go
   useEffect(() => {
     const line = lineRef.current
-    if (!line || !hadFocus.current || document.activeElement !== document.body) return
+    if (!line || !focused.current || focused.current.isConnected) return
+    if (document.activeElement !== document.body) return
     ;(line.querySelector<HTMLElement>('button') ?? line).focus()
   }, [shape, lineRef])
 
@@ -73,13 +74,13 @@ export function FinishLine({
       tabIndex={-1}
       className="flex w-full flex-wrap items-center gap-x-1 gap-y-1 rounded-md text-sm text-muted-foreground focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:outline-none"
       data-testid="finish-line"
-      onFocus={() => {
-        hadFocus.current = true
+      onFocus={(event) => {
+        focused.current = event.target
       }}
       onBlur={(event) => {
         // A removed node blurs to nowhere: only a move elsewhere gives the focus up.
         if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) {
-          hadFocus.current = false
+          focused.current = null
         }
       }}
     >

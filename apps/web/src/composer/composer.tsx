@@ -225,12 +225,13 @@ export function Composer({
     [view.sections, collapsed],
   )
 
-  // Ticked items (bulk tags) and the tag filter belong to the screen, not to the document.
+  // Ticked items (bulk tags) and the narrowing belong to the screen, not to the document.
   const [ticked, setTicked] = useState<ReadonlySet<NodeId>>(new Set())
   // What the open list is narrowed to, and in which section: never carried to another one.
   const [narrow, setNarrow] = useState<{ at: Selection | null; kind: FinishKind } | null>(null)
   // The section whose name in every language is open in the panel.
   const [naming, setNaming] = useState<NodeId | null>(null)
+  const namesOpener = useRef<HTMLElement | null>(null)
   const [tagsOpen, setTagsOpen] = useState(false)
   // The name being edited in place.
   const [renaming, setRenaming] = useState<RenameTarget | null>(null)
@@ -301,15 +302,19 @@ export function Composer({
   }
 
   /** The panel's Save: the changed languages, in one change set, so one Undo takes all back. */
-  function saveNames(sectionId: NodeId, next: LocalizedText): Promise<boolean> {
+  function saveNames(sectionId: NodeId, next: LocalizedText, typed: Locale[]): Promise<boolean> {
     const names = view.sections[sectionId]?.names
     if (!names) return Promise.resolve(false)
-    const changed = changedNames(names.own, next)
-    if (changed.length === 0) return Promise.resolve(true)
-    const own: LocalizedText = {}
-    for (const [language, text] of Object.entries(next) as [Locale, string][]) {
-      if (text.trim() !== '') own[language] = text.trim()
+    // Only what was typed over: a language that moved on meanwhile keeps its name. The POS's own
+    // text typed as ours stores nothing (D64), so it reads as an empty field.
+    const own: LocalizedText = { ...names.own }
+    for (const language of typed) {
+      const text = next[language]?.trim() ?? ''
+      if (text === '' || text === names.pos[language]) delete own[language]
+      else own[language] = text
     }
+    const changed = changedNames(names.own, own)
+    if (changed.length === 0) return Promise.resolve(true)
     const change = (values: LocalizedText) => ({
       op: {
         type: 'setSectionNames' as const,
@@ -338,8 +343,8 @@ export function Composer({
     })
   }
 
-  // The panel gone with whatever opened it (the link of a language now filled in): focus goes to
-  // the section's "…".
+  // The panel closed: focus goes back to what opened it, or, where that is gone (the link of a
+  // language now filled in), to the section's "…".
   const namedBefore = useRef(false)
   useEffect(() => {
     if (naming !== null) {
@@ -350,9 +355,13 @@ export function Composer({
     namedBefore.current = false
     const timer = setTimeout(() => {
       if (document.activeElement !== document.body) return
-      document
-        .querySelector<HTMLElement>('[data-testid="item-pane"] [data-testid="section-menu"]')
-        ?.focus()
+      const opener = namesOpener.current
+      const next = opener?.isConnected
+        ? opener
+        : document.querySelector<HTMLElement>(
+            '[data-testid="item-pane"] [data-testid="section-menu"]',
+          )
+      next?.focus()
     })
     return () => clearTimeout(timer)
   }, [naming])
@@ -874,7 +883,10 @@ export function Composer({
       }),
     clearSelection: () => setTicked(new Set()),
     setNarrowed: (kind) => setNarrow(kind === null ? null : { at: selection, kind }),
-    openNames: setNaming,
+    openNames: (sectionId) => {
+      namesOpener.current = document.activeElement as HTMLElement | null
+      setNaming(sectionId)
+    },
   }
 
   /** The venue's active tags, for the tags editor of the item sheet. */
@@ -1194,7 +1206,7 @@ export function Composer({
             locales={languages}
             values={named.names.own}
             posNames={named.names.pos}
-            onSave={(next) => saveNames(named.id, next)}
+            onSave={(next, typed) => saveNames(named.id, next, typed)}
             onClose={() => setNaming(null)}
           />
         ) : null}

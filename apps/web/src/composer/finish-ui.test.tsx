@@ -201,22 +201,30 @@ describe('the line under a section’s head', () => {
     await userEvent.click(link('allergens'))
     shown.rerender(screenOf(withItem(view, ids.negroni, { issues: [] })))
     expect(screen.getByTestId('finish-done').textContent).toBe('Nothing left to finish here.')
-    expect(link('allergens').textContent).toBe('0 without allergens')
-    await userEvent.click(link('allergens'))
+    // No item of that kind is left, so its link goes (the focus was on it).
     expect(link('allergens')).toBeUndefined()
     expect(document.activeElement).toBe(link('changed'))
+    await userEvent.click(screen.getByTestId('finish-clear'))
+    expect(screen.queryByTestId('finish-done')).toBeNull()
   })
 
-  it('is not drawn for a section the POS dropped', () => {
+  it('is not drawn for a section the POS dropped', async () => {
     const { view, ids } = unfinished()
     const gone: ComposerIssue[] = [{ code: 'link_deleted', severity: 'block_node' }]
+    const dropped = withSection(view, ids.cocktails, { origin: 'till' })
+    // Every item inside it, and inside its sub-sections, is gone from the POS.
     show(
-      withItem(withItem(view, ids.negroni, { issues: gone }), ids.spritz, {
-        issues: gone,
-      }),
+      Object.values(view.placements)
+        .flat()
+        .reduce((now, placed) => withItem(now, placed.itemId, { issues: gone }), dropped),
     )
-    expect(screen.queryByTestId('finish-kind')).toBeNull()
-    expect(screen.getByTestId('finish-count').textContent).not.toContain('To finish')
+    await userEvent.click(screen.getByTestId('gone-fold'))
+    await userEvent.click(
+      within(screen.getAllByTestId('gone-section')[0] as HTMLElement).getAllByTestId(
+        'section-select',
+      )[0] as HTMLElement,
+    )
+    expect(screen.queryByTestId('finish-line')).toBeNull()
   })
 
   it('lets a person who may not edit narrow the list, and offers no names', async () => {
@@ -382,5 +390,36 @@ describe('a section’s name in every language', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
     // The link went with the language filled in: the focus is on the section's "…".
     await waitFor(() => expect(document.activeElement).toBe(sectionMenu()))
+  })
+
+  it('gives the focus back to the link when the panel it opened is cancelled', async () => {
+    const { view } = handMade()
+    show(view)
+    await userEvent.click(screen.getByTestId('finish-title'))
+    await userEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('finish-title')))
+  })
+
+  it('writes nothing for the POS’s own name typed as ours', async () => {
+    const { view, ids } = handMade()
+    show(
+      withSection(view, ids.cocktails, {
+        names: { own: { en_US: 'Cocktails' }, pos: { de_DE: 'Getränke' } },
+      }),
+    )
+    await openFromMenu()
+    await userEvent.type(field(/German/), 'Getränke')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(screen.queryByTestId('names-panel')).toBeNull())
+    expect(renameSectionAction).not.toHaveBeenCalled()
+  })
+
+  it('puts no “Title without” on a section with no items', async () => {
+    const { view, ids } = handMade()
+    show(withSection(view, ids.stirred, { names: { own: {}, pos: {} } }))
+    await openSection(ids.classics)
+    await openSection(ids.stirred)
+    expect(screen.getByTestId('finish-count').textContent).toBe('none')
+    expect(screen.queryByTestId('finish-title')).toBeNull()
   })
 })

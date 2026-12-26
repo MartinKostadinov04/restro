@@ -30,8 +30,8 @@ export function NamesPanel({
   values: LocalizedText
   /** The POS's own name per language: what guests get where our field is empty. */
   posNames: LocalizedText
-  /** Saves; true when it did. */
-  onSave: (next: LocalizedText) => Promise<boolean>
+  /** Saves the languages typed over; true when it did. */
+  onSave: (next: LocalizedText, changed: Locale[]) => Promise<boolean>
   onClose: () => void
 }) {
   const t = useTranslations('composer')
@@ -51,7 +51,7 @@ export function NamesPanel({
     event.preventDefault()
     setBusy(true)
     try {
-      if (await onSave(typed)) onClose()
+      if (await onSave(typed, changedNames(opened, typed))) onClose()
     } finally {
       setBusy(false)
     }
@@ -99,7 +99,13 @@ export function NamesPanel({
           {dirty ? (
             <span className="mr-auto text-sm text-muted-foreground">{owner('pa_unsaved')}</span>
           ) : null}
-          <Button type="button" variant="outline" className="phone:min-h-11" onClick={onClose}>
+          <Button
+            type="button"
+            variant="outline"
+            className="phone:min-h-11"
+            disabled={busy}
+            onClick={onClose}
+          >
             {t('rename.cancel')}
           </Button>
           <Button type="submit" className="phone:min-h-11" disabled={!dirty || busy}>

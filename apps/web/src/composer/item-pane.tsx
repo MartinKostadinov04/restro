@@ -87,9 +87,9 @@ function ItemList({ sectionId, ids }: { sectionId: NodeId | null; ids: readonly 
             ? 'empty.noItems.description'
             : 'empty.noItems.descriptionReadOnly'
   const folded = sectionId !== null && foldedIds(view).has(sectionId)
-  // A section the POS dropped says nothing to finish, so nothing narrows it.
+  // A section the POS dropped has no such line, so nothing narrows it.
   const kind = folded ? null : narrowed
-  const kinds = folded ? [] : finishKinds(view, ids, languages.slice(1), kind)
+  const kinds = folded ? [] : finishKinds(view, ids, languages.slice(1))
   // The narrowed list keeps the stored order.
   const visible = kind === null ? ids : ids.filter((id) => isKind(view, id, kind))
   const names = sectionId === null || folded ? undefined : view.sections[sectionId]?.names
@@ -97,7 +97,7 @@ function ItemList({ sectionId, ids }: { sectionId: NodeId | null; ids: readonly 
     ? languages.filter((locale) => !names.own[locale] && !names.pos[locale])
     : []
   const lacking =
-    canEdit && sectionId !== null && languages.length > 1 && untitled.length > 0
+    canEdit && sectionId !== null && ids.length > 0 && untitled.length > 0
       ? { locales: untitled, open: () => openNames(sectionId) }
       : null
   // A row that left the narrowed list with the focus in it: the line takes the focus.
@@ -110,14 +110,16 @@ function ItemList({ sectionId, ids }: { sectionId: NodeId | null; ids: readonly 
   }, [shown, kind])
   return (
     <>
-      <FinishLine
-        lineRef={line}
-        total={ids.length}
-        kinds={kinds.map((entry) => ({ kind: entry.kind, count: entry.ids.length }))}
-        narrowed={kind}
-        onNarrow={setNarrowed}
-        lacking={lacking}
-      />
+      {folded ? null : (
+        <FinishLine
+          lineRef={line}
+          total={ids.length}
+          kinds={kinds.map((entry) => ({ kind: entry.kind, count: entry.ids.length }))}
+          narrowed={kind}
+          onNarrow={setNarrowed}
+          lacking={lacking}
+        />
+      )}
       {kind !== null ? (
         <div
           className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground"
@@ -132,8 +134,9 @@ function ItemList({ sectionId, ids }: { sectionId: NodeId | null; ids: readonly 
             size="sm"
             className="phone:min-h-11"
             onClick={() => {
-              // This button goes: its link in the line takes the focus.
-              line.current?.querySelector<HTMLElement>(`[data-kind="${kind}"]`)?.focus()
+              // This button goes: its link in the line, or else the line, takes the focus.
+              const link = line.current?.querySelector<HTMLElement>(`[data-kind="${kind}"]`)
+              ;(link ?? line.current)?.focus()
               setNarrowed(null)
             }}
             data-testid="finish-clear"

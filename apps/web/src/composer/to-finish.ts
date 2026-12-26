@@ -13,7 +13,7 @@ export const languageOfKind = (kind: FinishKind): Locale | null =>
 
 function holds(item: ComposerItem, kind: FinishKind): boolean {
   if (isDropped(item.issues)) return false
-  // The same cases as the review badge: the POS changed a field the owner had replaced.
+  // The same cases as the review notice of the item panel: the POS changed a field the owner had replaced.
   if (kind === 'changed') return item.reviewFields.length > 0
   if (kind === 'allergens') return item.issues.some((issue) => issue.code === 'V4')
   // The POS has no guest name for it, so guests read its own (D75).
@@ -32,8 +32,6 @@ export function finishKinds(
   view: ComposerView,
   ids: readonly NodeId[],
   otherLocales: readonly Locale[],
-  /** Kept with no item: the kind the list is narrowed to stays until it is pressed again. */
-  keep: FinishKind | null = null,
 ): { kind: FinishKind; ids: NodeId[] }[] {
   const kinds: FinishKind[] = [
     'changed',
@@ -43,5 +41,5 @@ export function finishKinds(
   ]
   return kinds
     .map((kind) => ({ kind, ids: ids.filter((id) => isKind(view, id, kind)) }))
-    .filter((entry) => entry.ids.length > 0 || entry.kind === keep)
+    .filter((entry) => entry.ids.length > 0)
 }

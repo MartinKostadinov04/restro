@@ -45,12 +45,12 @@ export interface ComposerIssue {
 /** Where a node's content comes from: mirrored from the till, or made here (display only). */
 export type ComposerOrigin = 'till' | 'owned'
 
-/** A section as the composer shows it. */
 export interface ComposerNames {
   readonly own: LocalizedText
   readonly pos: LocalizedText
 }
 
+/** A section as the composer shows it. */
 export interface ComposerSection {
   readonly id: NodeId
   /** `null` = directly under the menu. */
