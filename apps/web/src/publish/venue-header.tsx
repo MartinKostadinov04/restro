@@ -160,7 +160,8 @@ export function VenueHeader({
   return (
     <PublisherProvider venueId={venueId}>
       <div className="grid gap-4">
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+        {/* min-w-0: the grid's track would otherwise grow to a long menu name (#1367). */}
+        <div className="flex min-w-0 flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0">{title}</div>
           {offerPublish ? (
             <Suspense fallback={<BarSkeleton />}>

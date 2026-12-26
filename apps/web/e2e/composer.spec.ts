@@ -539,8 +539,8 @@ test('a long menu name is cut on a phone and read out whole; title, views and Pu
   const size = page.viewportSize()
   if (!size) throw new Error('no viewport')
   const venue = venuePath()
-  // The live menu's name, set in Settings (the rename in the menus card): sixty characters.
-  const LONG_NAME = 'Friday and Saturday late night cocktails and bottles for all'
+  // The live menu's name, set in Settings (the rename in the menus card): wider than a phone, in Bulgarian.
+  const LONG_NAME = 'Лятно меню за терасата и градината'
   async function renameLiveMenu(name: string) {
     await page.goto(`${venue}/settings`)
     const row = page
@@ -554,11 +554,19 @@ test('a long menu name is cut on a phone and read out whole; title, views and Pu
     await saved
     await settle()
   }
+  /** No sideways scroll, and Publish wholly on the screen. */
+  async function expectFits(width: number) {
+    await expect(page.getByTestId('publish-button')).toBeVisible()
+    const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth)
+    expect(scrollWidth, `${width}px`).toBeLessThanOrEqual(width)
+    const publish = await page.getByTestId('publish-button').boundingBox()
+    expect((publish?.x ?? 0) + (publish?.width ?? width + 1)).toBeLessThanOrEqual(width)
+  }
   await renameLiveMenu(LONG_NAME)
   try {
     await page.goto(`${venue}/studio`)
     await expect(page.getByTestId('composer')).toBeVisible()
-    for (const width of [375, 320]) {
+    for (const width of [390, 320]) {
       await page.setViewportSize({ width, height: 800 })
       const button = page.getByRole('button', { name: LONG_NAME })
       await expect(button).toBeVisible()
@@ -569,20 +577,16 @@ test('a long menu name is cut on a phone and read out whole; title, views and Pu
       }))
       expect(cut).toEqual({ ellipsis: 'ellipsis', longer: true })
       await expect(page.getByRole('tab', { name: 'Структура' })).toBeVisible()
-      await expect(page.getByTestId('publish-button')).toBeVisible()
-      const sideways = await page.evaluate(
-        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-      )
-      expect(sideways, `${width}px`).toBeLessThanOrEqual(0)
+      await expectFits(width)
     }
     // The same title on Design.
     await page.getByRole('tab', { name: 'Дизайн' }).click()
     await expect(page.getByTestId('design-panel')).toBeVisible()
-    await expect(page.getByRole('button', { name: LONG_NAME })).toBeVisible()
-    const sideways = await page.evaluate(
-      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-    )
-    expect(sideways).toBeLessThanOrEqual(0)
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 800 })
+      await expect(page.getByRole('button', { name: LONG_NAME })).toBeVisible()
+      await expectFits(width)
+    }
   } finally {
     await page.setViewportSize(size)
     // Back to no name of its own: the menu reads as the venue again, as the later tests expect.
