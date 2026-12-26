@@ -157,9 +157,9 @@ test('a tablet with an owner’s account is not offered what it would be refused
   await expect(tablet.getByTestId('new-venue')).toHaveCount(0)
   // A shared device has no sidebar at all (D161, D122 §7): its name in the top bar opens the
   // language, the theme and Sign out, and nothing to navigate.
-  await expect(tablet.getByRole('button', { name: /sidebar/i })).toHaveCount(0)
+  await expect(tablet.locator('[data-sidebar="trigger"]')).toHaveCount(0)
   await expect(tablet.getByTestId('venue-nav-item')).toHaveCount(0)
-  await expect(tablet.getByTestId('nav-settings')).toHaveCount(0)
+  await expect(tablet.getByTestId('nav-settings-toggle')).toHaveCount(0)
   await tablet.getByTestId('device-menu').click()
   await expect(tablet.getByTestId('sign-out')).toBeVisible()
   await expect(tablet.getByTestId('venue-nav-new')).toHaveCount(0)

@@ -182,7 +182,7 @@ export type SettingsModule = 'venue' | 'ordering' | 'reservations' | 'songs'
 
 /**
  * The module a Settings belongs to, or null for the venue's own: the switch that decides whether
- * that Settings is drawn at all (D155). The names differ on purpose — a sidebar group is `songs`,
+ * that Settings is drawn at all (D155). The names differ on purpose — a Settings module is `songs`,
  * the venue's switch is `song_requests` — so nothing may index the modules with a `SettingsModule`.
  */
 const MODULE_OF_SETTINGS: Readonly<Record<SettingsModule, VenueModule | null>> = {
@@ -193,7 +193,7 @@ const MODULE_OF_SETTINGS: Readonly<Record<SettingsModule, VenueModule | null>> =
 }
 
 /**
- * Each section's module: the sidebar has one "Settings" per module, and the row shows its own.
+ * Each section's module: each module has its own Settings page, and its row shows its own sections.
  * Hours is Ordering's here; with Ordering off it follows the module that is on (`moduleOfSection`).
  */
 export const SETTINGS_MODULE_OF: Readonly<Record<SettingsSectionValue, SettingsModule>> = {
@@ -207,8 +207,8 @@ export const SETTINGS_MODULE_OF: Readonly<Record<SettingsSectionValue, SettingsM
   alerts: 'ordering',
   reservations: 'reservations',
   // Song requests' own (D155: a module owns its settings, #885). #529 kept this section in the
-  // venue's Settings while the module had no sidebar group to hang a Settings under, which is the
-  // first of the two branches D171 left open; the group exists now, so the section moved to it.
+  // venue's Settings while the module had no page of its own, which is the first of the two
+  // branches D171 left open; the page exists now, so the section moved to it.
   // The old address `/venues/<id>/settings?section=songs` lands here by `canonicalScreenAddress`.
   songs: 'songs',
 }
@@ -326,7 +326,7 @@ export function settingsSectionsOf(
     if (home === null) return false
     // A section of a module that is off is not offered, and Hours with neither module on is not
     // either (it has no home then). The switch is read by the module's own name, never by the
-    // sidebar group's: song requests are `songs` here and `song_requests` in the venue's settings.
+    // Settings module's: song requests are `songs` here and `song_requests` in the venue's settings.
     const switched = MODULE_OF_SETTINGS[home]
     if (switched !== null && modules[switched] !== true) return false
     if (module !== undefined && home !== module) return false

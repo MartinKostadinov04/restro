@@ -1,23 +1,22 @@
 'use client'
 
-// The admin's frame: icon-collapse sidebar with, on a venue's page, the venue switcher and the
-// venue's own menu (D161), elsewhere the organisation's venues (D74); the organisation's Settings;
-// the organisation and the user menu in the footer. A shared device has no sidebar at all (its
+import { venueScreenOfPath } from '@restro/core'
+// The admin's frame: icon-collapse sidebar with, on a venue's page, the venue switcher, the venue's
+// places and one Settings (D161, D217), elsewhere the organisation's venues (D74) and Settings; the
+// organisation and the user menu in the footer. A shared device has no sidebar at all (its
 // layout leaves it out, D122 §7). Ported from the Platform's SidebarLayout.jsx
 // (134-224 menu, 226-332 footer). The Platform left a "Lookup" collapsible hidden in the menu and
 // logged to the console; neither is ported.
-import { Building2Icon, SettingsIcon } from 'lucide-react'
+import { Building2Icon } from 'lucide-react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { useTranslations } from 'next-intl'
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 
 import {
   Sidebar,
   SidebarContent,
   SidebarFooter,
-  SidebarGroup,
-  SidebarGroupLabel,
   SidebarHeader,
   SidebarMenu,
   SidebarMenuButton,
@@ -28,9 +27,10 @@ import {
 } from '@/components/ui/sidebar'
 
 import { type OrganizationOption, OrganizationSwitcher } from './organization-switcher'
-import { SETTINGS_PATH } from './settings-sections'
+import { isOrganizationSettingsPath } from './settings-sections'
 import { UserMenu } from './user-menu'
 import { openVenueOf, VenueNav, type VenueOption, VenueSwitcher } from './venue-nav'
+import { settingsModuleOfScreen } from './workspace-tab-defs'
 
 interface AppSidebarProps {
   venues: readonly VenueOption[]
@@ -42,7 +42,7 @@ interface AppSidebarProps {
   canCreateVenue: boolean
   /** Not an owner or admin, and working at one venue (D141): no venues list to go back to (C4). */
   staffOnly: boolean
-  /** The organisation's Settings open for this person (D157); the Organisation group shows only then. */
+  /** The organisation's Settings open for this person (D157); "Settings" lists them only then. */
   organizationSettings: boolean
   user: { name: string; email: string }
 }
@@ -57,12 +57,18 @@ export function AppSidebar({
   organizationSettings,
   user,
 }: AppSidebarProps) {
-  const t = useTranslations('nav')
   const team = useTranslations('restroTeam')
   const pathname = usePathname()
   const { setOpenMobile } = useSidebar()
-  const inSettings = pathname === SETTINGS_PATH || pathname.startsWith(`${SETTINGS_PATH}/`)
   const openVenue = openVenueOf(pathname, venues)
+  const screen = venueScreenOfPath(pathname)?.screen ?? null
+  const inSettings =
+    isOrganizationSettingsPath(pathname) ||
+    (screen !== null && settingsModuleOfScreen(screen) !== null)
+  // "Settings" opens by itself on one of its pages, and otherwise stays as the person left it.
+  // Kept here, above the phone's sheet, whose content goes when it closes.
+  const [settings, setSettings] = useState({ open: inSettings, at: pathname })
+  if (settings.at !== pathname) setSettings({ open: settings.open || inSettings, at: pathname })
   // A tap that changes only the query (another screen of the same venue) closes the sheet too (C5).
   const closeSheet = () => setOpenMobile(false)
 
@@ -80,6 +86,9 @@ export function AppSidebar({
           <VenueSwitcher
             venues={venues}
             venue={openVenue}
+            organizationName={
+              organizations.find((one) => one.id === activeOrganizationId)?.name ?? ''
+            }
             staffOnly={staffOnly}
             canCreateVenue={canCreateVenue}
             onNavigate={closeSheet}
@@ -101,36 +110,10 @@ export function AppSidebar({
           canCreateVenue={canCreateVenue}
           staffOnly={staffOnly}
           onNavigate={closeSheet}
+          organizationSettings={organizationSettings}
+          settingsOpen={settings.open}
+          onSettingsOpenChange={(open) => setSettings({ open, at: pathname })}
         />
-        {organizationSettings && (
-          <SidebarGroup>
-            <SidebarGroupLabel>{t('organization')}</SidebarGroupLabel>
-            <SidebarMenu>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  asChild
-                  isActive={inSettings}
-                  tooltip={t('settingsOf.organization')}
-                  // The full name wraps instead of being cut; folded to icons it stays the square.
-                  className="h-auto min-h-8 phone:h-auto phone:min-h-11 group-data-[collapsible=icon]:min-h-8!"
-                >
-                  <Link
-                    href={SETTINGS_PATH}
-                    aria-current={inSettings ? 'page' : undefined}
-                    data-testid="nav-settings"
-                    onClick={closeSheet}
-                  >
-                    <SettingsIcon aria-hidden />
-                    {/* `!`: the button's own rule cuts its last span to one line. */}
-                    <span className="whitespace-normal! [overflow-wrap:anywhere]">
-                      {t('settingsOf.organization')}
-                    </span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            </SidebarMenu>
-          </SidebarGroup>
-        )}
       </SidebarContent>
       <SidebarFooter>
         <OrganizationSwitcher

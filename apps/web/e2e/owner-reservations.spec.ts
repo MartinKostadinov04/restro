@@ -77,7 +77,7 @@ test('asks for the hold time first, then opens the switches', async ({ browser }
   await page.goto(reservations())
   await expect(page.getByRole('heading', { name: 'Резервации', level: 2 })).toBeVisible()
   // Reservations' Settings are their own (D156): the sidebar marks them, with no row of sections.
-  await expect(page.getByRole('link', { name: 'Настройки на резервациите' })).toHaveAttribute(
+  await expect(page.locator('[data-nav="settings-reservations"]')).toHaveAttribute(
     'aria-current',
     'page',
   )

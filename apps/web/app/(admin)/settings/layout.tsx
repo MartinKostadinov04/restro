@@ -21,6 +21,7 @@ import { sharedDeviceOf } from '@/server/staff/shared-device'
 // again.
 export default async function SettingsLayout({ children }: { children: ReactNode }) {
   const t = await getTranslations('settings')
+  const tNav = await getTranslations('nav')
   const { organization, sessionId } = await requireTenant()
   // A shared device has no link here; an old link sends it to its venue (#467), as every page below
   // does through `organizationSettingsGuard`.
@@ -32,7 +33,9 @@ export default async function SettingsLayout({ children }: { children: ReactNode
       <SettingsHeader />
       <div className="mx-auto w-full max-w-7xl flex-1 space-y-6 px-4 py-6 sm:px-6 lg:px-8">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">{t('title')}</h1>
+          <h1 className="text-2xl font-semibold tracking-tight">
+            {tNav('settingsOf.organization')}
+          </h1>
           <p className="mt-1 text-sm text-muted-foreground">{t('description')}</p>
         </div>
         <SettingsNav isOwner={canDeleteVenue(organization.role)} />

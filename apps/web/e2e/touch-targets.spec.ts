@@ -5,6 +5,7 @@ import { signInAs } from './sign-in'
 import {
   ADMIN_EMAIL,
   INTEGRATION_OWNER_EMAIL,
+  openSettingsList,
   TONIGHT_OWNER_EMAIL,
   TONIGHT_PIN_PEPPER,
   TONIGHT_VENUE_NAME,
@@ -550,18 +551,24 @@ test('the bottom bar: a 44 px hit area, the selection bar above it, focus clear 
     await expect(bar).toBeVisible()
     // Studio, More, and at least one place for a service screen of a module that is on.
     await expectFloor(page, 'the bottom bar', 2, '[data-testid="venue-bottom-bar"]')
+    // More opens the side menu as a sheet (D217): every row of it holds the floor, "Settings"
+    // open too. Their height is measured directly, as a column of links is no sentence.
     await page.getByTestId('venue-bar-more').click()
-    // The menu's rows are links in a column, which the probe would take for links inside a
-    // sentence; their height is measured directly.
-    const rows = page.getByRole('menuitem')
+    const sheet = page.locator('[data-mobile="true"]')
+    await openSettingsList(sheet)
+    const rows = sheet.locator(
+      '[data-sidebar="menu-button"]:visible, [data-sidebar="menu-sub-button"]:visible',
+    )
     await expect(rows.first()).toBeVisible()
-    // The menu opens with a zoom: a row measured half-way is smaller than it will be.
+    // The sheet slides in: a row measured half-way is not where it will be.
     await animationsDrawn(page)
     for (const row of await rows.all()) {
       const box = await row.boundingBox()
-      expect(box?.height ?? 0, 'a row of More').toBeGreaterThanOrEqual(FLOOR)
+      expect(box?.height ?? 0, 'a row of the menu').toBeGreaterThanOrEqual(FLOOR)
     }
     await page.keyboard.press('Escape')
+    await expect(sheet).toHaveCount(0)
+    await expect(page.getByTestId('venue-bar-more')).toBeFocused()
 
     // The selection bar lifts above the bar, never over it.
     await page.getByTestId('item-row').first().getByRole('checkbox').click()

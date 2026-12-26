@@ -85,7 +85,7 @@ export default async function AdminLayout({ children }: { children: ReactNode })
     staffLandingVenue(person),
   ])
   const staffOnly = landing !== null
-  // The Organisation group's Settings, drawn only for whoever they open for (D157), read from the
+  // The organisation's page in "Settings", listed only for whoever they open for (D157), read from the
   // venues already read above.
   const organizationSettings = opensOrganizationSettings(organizationViewerOf(everyVenue, venues))
 
