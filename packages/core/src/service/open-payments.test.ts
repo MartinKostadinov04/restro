@@ -1,7 +1,7 @@
 // "A card payment at this venue is still open" (#1290), on a real Postgres as the restro_app role:
 // a delete and a payment that starts at the same moment, each on its own connection, so one of the
-// two always loses; and what holds back a delete but not Disconnect, or both. Which open thing a
-// delete names is in the web app's `venue-lifecycle-actions.test.ts`. Skipped without a database.
+// two always loses; and what holds back a delete but not Disconnect, or both, and the open thing each
+// of them names. Skipped without a database.
 import { createHash, randomUUID } from 'node:crypto'
 
 import type { ReadTx } from '@restro/db'
@@ -222,35 +222,50 @@ describe.skipIf(!hasDatabase)('a venue’s open card payments (as the restro_app
     expect(await isDeleted()).toBe(false)
   }, 60_000)
 
-  /** A payment of a shared bill at the table, already ended. */
-  const endedPayment = async (state: 'released' | 'captured') => {
+  /** A booking a prepayment can be for. */
+  const booking = async () => {
+    const id = newId('rv')
+    await world.owner.query(
+      `insert into restro.reservations
+         (id, tenant_id, venue_id, service_date, starts_at, kind, status, party_size, party_label,
+          source, actor, job_id)
+       values ($1, $2, $3, '2030-01-05', '2030-01-05T20:00:00Z', 'booking', 'requested', 4, 'Maria',
+               'restro', 'system', 'test-seed')`,
+      [id, world.tenantId, world.venueId],
+    )
+    return id
+  }
+  /** A payment as stored: of a shared bill at table `table` (their numbers are 1 to 4), or a booking's. */
+  const paymentOf = async (state: string, table: number | 'booking' = 1) => {
     const id = newId('py')
-    const tableId = world.tables[0] as string
-    const taken = state === 'captured' ? 4000 : null
+    const tableId = table === 'booking' ? null : (world.tables[table - 1] as string)
+    const ended = ['captured', 'released', 'unconfirmed'].includes(state)
     await world.owner.query(
       `insert into restro.payments
-         (id, tenant_id, venue_id, table_id, sitting_id, service_date, kind, state, handle_hash,
-          amount_minor, tip_minor, captured_minor, currency, provider_kind, shared_minor, settled_at,
-          source, actor, job_id)
-       values ($1, $2, $3, $4, $5, current_date, 'on_bill', $6, $7, 4000, 0, $8, 'EUR', 'sim-pay',
-               4000, now(), 'restro', 'system', 'test-seed')`,
+         (id, tenant_id, venue_id, table_id, sitting_id, reservation_id, service_date, kind, state,
+          handle_hash, amount_minor, tip_minor, captured_minor, currency, provider_kind, shared_minor,
+          settled_at, source, actor, job_id)
+       values ($1, $2, $3, $4, $5, $6, current_date, $7, $8, $9, 4000, 0, $10, 'EUR', 'sim-pay', $11,
+               $12, 'restro', 'system', 'test-seed')`,
       [
         id,
         world.tenantId,
         world.venueId,
         tableId,
-        await world.openSitting(tableId),
+        tableId === null ? null : await world.openSitting(tableId),
+        tableId === null ? await booking() : null,
+        tableId === null ? 'prepayment' : 'on_bill',
         state,
         sha(id),
-        taken,
+        state === 'captured' ? 4000 : null,
+        tableId === null ? null : 4000,
+        ended ? new Date() : null,
       ],
     )
     return id
   }
-  const disconnect = () => run({ type: 'payment_account.disconnect' })
-
-  it('a card still being let go after its payment ended holds back both, until its hold runs out', async () => {
-    const payment = await endedPayment('released')
+  /** A card of the shared bill `payment` that is still being let go. */
+  const cardLeft = async (payment: string) => {
     const hold = newId('ph')
     await world.owner.query(
       `insert into restro.payment_holds
@@ -260,10 +275,35 @@ describe.skipIf(!hasDatabase)('a venue’s open card payments (as the restro_app
                'restro', 'system', 'test-seed')`,
       [hold, world.tenantId, world.venueId, payment, sha(hold)],
     )
+    return hold
+  }
+  const disconnect = () => run({ type: 'payment_account.disconnect' })
+  /** Both are refused, and both name `open`: the delete, and Disconnect in its answer's details. */
+  const bothRefusedFor = async (open: Record<string, unknown>) => {
+    await expect(remove()).rejects.toMatchObject({ open })
+    expect(await disconnect()).toMatchObject({
+      status: 'refused',
+      code: 'payment_in_flight',
+      details: open,
+    })
+  }
+  const settle = (payment: string) =>
+    world.owner.query(
+      "update restro.payments set state = 'released', settled_at = now() where id = $1",
+      [payment],
+    )
+  const tableOpen = (label: string, releasing: boolean) => ({
+    what: 'table',
+    label,
+    numbered: true,
+    releasing,
+  })
+
+  it('a card still being let go after its payment ended holds back both, until its hold runs out', async () => {
+    const hold = await cardLeft(await paymentOf('released'))
     const heldUntil = (until: string) =>
       world.owner.query(`update restro.payment_holds set ${until} where id = $1`, [hold])
-    await expect(remove()).rejects.toMatchObject({ open: { what: 'table' } })
-    expect(await disconnect()).toMatchObject({ status: 'refused', code: 'payment_in_flight' })
+    await bothRefusedFor(tableOpen('1', true))
     // The provider never said until when: a week after the card was asked, and no longer.
     await heldUntil("capture_before = null, created_at = now() - interval '6 days 23 hours'")
     await expect(remove()).rejects.toMatchObject({ open: { what: 'table' } })
@@ -276,17 +316,191 @@ describe.skipIf(!hasDatabase)('a venue’s open card payments (as the restro_app
     expect(await remove()).toMatchObject({ changed: true })
   }, 60_000)
 
-  it('a refund still to be sent holds back the delete, never Disconnect, which leaves it to be sent', async () => {
-    const payment = await endedPayment('captured')
+  it('Disconnect and the delete name the same open payment, and one that has not ended before a card being let go', async () => {
+    // The oldest is at a table and only lets a card go: whoever reads it can do nothing there.
+    await cardLeft(await paymentOf('released', 1))
+    const pay = await songToPay()
+    expect(await pay()).toMatchObject({ status: 'accepted' })
+    await bothRefusedFor({ what: 'song_request' })
+    const prepaid = await paymentOf('held', 'booking')
+    await bothRefusedFor({ what: 'prepayment' })
+    const table = await paymentOf('held', 2)
+    await bothRefusedFor(tableOpen('2', false))
+    await settle(table)
+    await settle(prepaid)
+    await world.owner.query(
+      "update restro.payments set state = 'released', settled_at = now() where kind = 'song_request' and venue_id = $1",
+      [world.venueId],
+    )
+    await bothRefusedFor(tableOpen('1', true))
+  }, 60_000)
+
+  it('a payment that waits for a manager’s answer is a table’s open payment, whatever its cards do', async () => {
+    await cardLeft(await paymentOf('released', 1))
+    await cardLeft(await paymentOf('unconfirmed', 3))
+    await bothRefusedFor(tableOpen('3', false))
+  }, 60_000)
+
+  it('what a refusal carries is the open thing’s name and nothing else', async () => {
+    await cardLeft(await paymentOf('released', 4))
+    const answer = await disconnect()
+    expect(answer).toHaveProperty('details', tableOpen('4', true))
+  }, 60_000)
+
+  /** Restro's own refund on `payment`: still to be sent, or `sent` and never read back. */
+  const refundOf = async (payment: string, sent: boolean, hold: string | null = null) => {
     const refund = newId('rf')
     await world.owner.query(
       `insert into restro.payment_refunds
-         (id, tenant_id, venue_id, payment_id, origin, line_position, amount_minor, service_date,
-          source, actor, job_id)
-       values ($1, $2, $3, $4, 'line', 1, 500, current_date, 'restro', 'system', 'test-seed')`,
-      [refund, world.tenantId, world.venueId, payment],
+         (id, tenant_id, venue_id, payment_id, origin, line_position, hold_id, amount_minor,
+          service_date, provider_refund_ref, source, actor, job_id)
+       values ($1, $2, $3, $4, $5, $6, $7, 500, current_date, $8, 'restro', 'system', 'test-seed')`,
+      [
+        refund,
+        world.tenantId,
+        world.venueId,
+        payment,
+        hold === null ? 'line' : 'share_ended',
+        hold === null ? 1 : null,
+        hold,
+        sent ? `re_${refund}` : null,
+      ],
     )
+    return refund
+  }
+  /** The account the card was charged at, as the payment, or the card, recorded it. */
+  const chargedAt = (table: 'payments' | 'payment_holds', id: string, account: string) =>
+    world.owner.query(`update restro.${table} set provider_account_ref = $2 where id = $1`, [
+      id,
+      account,
+    ])
+  const venueAccount = async () =>
+    (
+      await world.owner.query<{ account_ref: string }>(
+        'select account_ref from restro.payment_accounts where venue_id = $1',
+        [world.venueId],
+      )
+    ).rows[0]?.account_ref as string
+  const checks = (value: Record<string, unknown>) =>
+    world.owner.query('update restro.payment_accounts set checks = $2 where venue_id = $1', [
+      world.venueId,
+      value,
+    ])
+  const accountIs = (state: string) =>
+    world.owner.query('update restro.payment_accounts set state = $2 where venue_id = $1', [
+      world.venueId,
+      state,
+    ])
+
+  it('a refund still to be sent holds back the delete, never Disconnect, which leaves it to be sent', async () => {
+    const refund = await refundOf(await paymentOf('captured'), false)
     expect(await disconnect()).toMatchObject({ status: 'accepted' })
+    await expect(remove()).rejects.toMatchObject({ open: { what: 'refund' } })
+    await world.owner.query('update restro.payment_refunds set failed_at = now() where id = $1', [
+      refund,
+    ])
+    expect(await remove()).toMatchObject({ changed: true })
+  }, 60_000)
+
+  it('a refund already sent at an account that still answers holds back the delete until it is read back', async () => {
+    const refund = await refundOf(await paymentOf('captured'), true)
+    await expect(remove()).rejects.toMatchObject({ open: { what: 'refund' } })
+    await world.owner.query(
+      'update restro.payment_refunds set confirmed_at = now() where id = $1',
+      [refund],
+    )
+    expect(await remove()).toMatchObject({ changed: true })
+  }, 60_000)
+
+  it.each(['access_removed', 'account_closed'])(
+    'a refund already sent at an account that is over for Restro (%s) holds back nothing: nobody can read it any more',
+    async (lostReason) => {
+      await refundOf(await paymentOf('captured'), true)
+      await accountIs('lost_access')
+      await checks({ lostReason })
+      expect(await remove()).toMatchObject({ changed: true })
+    },
+    60_000,
+  )
+
+  it('a refused key, a paused or a disconnected account is no removal: a refund already sent still holds back the delete', async () => {
+    const payment = await paymentOf('captured')
+    await chargedAt('payments', payment, await venueAccount())
+    await refundOf(payment, true)
+    const refused = () => expect(remove()).rejects.toMatchObject({ open: { what: 'refund' } })
+    await accountIs('lost_access')
+    await refused()
+    await checks({ lostReason: 'restricted' })
+    await refused()
+    await checks({})
+    await world.owner.query(
+      'update restro.payment_accounts set paying_paused_at = now() where venue_id = $1',
+      [world.venueId],
+    )
+    await refused()
+    await accountIs('disconnected')
+    await refused()
+    expect(await isDeleted()).toBe(false)
+  }, 60_000)
+
+  it.each(['the payment’s', 'the card’s'])(
+    'the account that counts is the one the card was charged at, %s own, while the venue has another now',
+    async (whose) => {
+      const payment = await paymentOf('captured')
+      const hold = whose === 'the card’s' ? await cardLeft(payment) : null
+      if (hold !== null) {
+        await world.owner.query(
+          "update restro.payment_holds set state = 'captured', settled_at = now(), captured_minor = 4000 where id = $1",
+          [hold],
+        )
+        // The payment itself names the account the venue has now.
+        await chargedAt('payments', payment, await venueAccount())
+      }
+      const earlier = 'acct_venue_earlier'
+      await (hold === null
+        ? chargedAt('payments', payment, earlier)
+        : chargedAt('payment_holds', hold, earlier))
+      await refundOf(payment, true, hold)
+      const before = (removedAt: string | null) =>
+        checks({ earlierAccounts: [{ providerKind: 'sim-pay', accountRef: earlier, removedAt }] })
+      // The venue only moved to another account: the earlier one still answers.
+      await before(null)
+      await expect(remove()).rejects.toMatchObject({ open: { what: 'refund' } })
+      // Restro is removed at today's account, which says nothing about the earlier one.
+      await checks({ lostReason: 'access_removed' })
+      await expect(remove()).rejects.toMatchObject({ open: { what: 'refund' } })
+      await before('2030-01-04T10:00:00Z')
+      expect(await remove()).toMatchObject({ changed: true })
+    },
+    60_000,
+  )
+
+  it('one refund nobody can read any more doesn’t hide another that can still be read', async () => {
+    const gone = await paymentOf('captured', 1)
+    await chargedAt('payments', gone, 'acct_venue_earlier')
+    await refundOf(gone, true)
+    const alive = await refundOf(await paymentOf('captured', 2), true)
+    await checks({
+      earlierAccounts: [
+        {
+          providerKind: 'sim-pay',
+          accountRef: 'acct_venue_earlier',
+          removedAt: '2030-01-04T10:00:00Z',
+        },
+      ],
+    })
+    await expect(remove()).rejects.toMatchObject({ open: { what: 'refund' } })
+    await world.owner.query(
+      'update restro.payment_refunds set confirmed_at = now() where id = $1',
+      [alive],
+    )
+    expect(await remove()).toMatchObject({ changed: true })
+  }, 60_000)
+
+  it('a refund never sent holds back the delete at a removed account too, until the worker has ended it as failed', async () => {
+    const refund = await refundOf(await paymentOf('captured'), false)
+    await accountIs('lost_access')
+    await checks({ lostReason: 'access_removed' })
     await expect(remove()).rejects.toMatchObject({ open: { what: 'refund' } })
     await world.owner.query('update restro.payment_refunds set failed_at = now() where id = $1', [
       refund,

@@ -147,16 +147,20 @@ describe('the delete dialog', () => {
     expect(screen.getByTestId('delete-venue-dialog')).toBeTruthy()
   })
 
-  const table = { what: 'table', label: '7', numbered: true }
-  const named = { what: 'table', label: 'Terrace', numbered: false }
+  const table = { what: 'table', label: '7', numbered: true, releasing: false }
+  const named = { what: 'table', label: 'Terrace', numbered: false, releasing: false }
   it.each([
     ['en', table, 'Table 7'],
     ['en', named, 'Terrace'],
+    ['en', { ...table, releasing: true }, 'Table 7, a card hold is still being released'],
+    ['en', { ...named, releasing: true }, 'Terrace, a card hold is still being released'],
     ['en', { what: 'prepayment' }, 'a prepayment for a booking'],
     ['en', { what: 'song_request' }, 'a song request'],
     ['en', { what: 'refund' }, 'a refund'],
     ['bg', table, 'Маса 7'],
     ['bg', named, 'Terrace'],
+    ['bg', { ...table, releasing: true }, 'Маса 7, задържана сума още се освобождава'],
+    ['bg', { ...named, releasing: true }, 'Terrace, задържана сума още се освобождава'],
     ['bg', { what: 'prepayment' }, 'предплащане за резервация'],
     ['bg', { what: 'song_request' }, 'музикална заявка'],
     ['bg', { what: 'refund' }, 'връщане на сума'],

@@ -444,10 +444,15 @@ describe.skipIf(!hasDatabase)('rename, delete and restore a venue (as the restro
       it('refuses for a payment held at a table, and names the table by its number or its name', async () => {
         const numbered = await openVenue('Held Table', { number: '7' })
         await numbered.pay('on_bill', 'held')
-        await refusedFor(numbered, { what: 'table', label: '7', numbered: true })
+        await refusedFor(numbered, { what: 'table', label: '7', numbered: true, releasing: false })
         const named = await openVenue('Held Booth', { number: '8', name: 'Booth' })
         await named.pay('on_bill', 'checked')
-        await refusedFor(named, { what: 'table', label: 'Booth', numbered: false })
+        await refusedFor(named, {
+          what: 'table',
+          label: 'Booth',
+          numbered: false,
+          releasing: false,
+        })
       })
 
       it('refuses for a song’s payment being let go', async () => {
@@ -471,7 +476,7 @@ describe.skipIf(!hasDatabase)('rename, delete and restore a venue (as the restro
       it('refuses for a payment not confirmed in time, whose card may still be charged', async () => {
         const venue = await openVenue('Unconfirmed', { number: '3' })
         await venue.pay('on_bill', 'unconfirmed')
-        await refusedFor(venue, { what: 'table', label: '3', numbered: true })
+        await refusedFor(venue, { what: 'table', label: '3', numbered: true, releasing: false })
       })
 
       it('names one open thing: the table first, then the booking, the song and the refund', async () => {
@@ -480,7 +485,7 @@ describe.skipIf(!hasDatabase)('rename, delete and restore a venue (as the restro
         const song = await venue.pay('song_request', 'held')
         const booking = await venue.pay('prepayment', 'held')
         const table = await venue.pay('on_bill', 'held')
-        await refusedFor(venue, { what: 'table', label: '5', numbered: true })
+        await refusedFor(venue, { what: 'table', label: '5', numbered: true, releasing: false })
         await venue.settle(table)
         await refusedFor(venue, { what: 'prepayment' })
         await venue.settle(booking)

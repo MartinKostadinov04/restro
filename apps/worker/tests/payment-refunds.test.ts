@@ -1308,6 +1308,72 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
       },
     )
 
+    /** The refund was refused 31 times in all, the last just now: it rests. */
+    const refusedOften = (refundId: string, paymentId: string) =>
+      query(
+        `insert into restro.payment_steps
+           (tenant_id, venue_id, payment_id, step, outcome, answer, idempotency_key,
+            source, actor, job_id)
+         select $1, $2, $3, 'refundLine', 'refused', 'access_lost', $4 || ':' || n,
+                'worker', 'system', 'test-seed'
+           from generate_series(2, 31) n`,
+        [tenantId, venueId, paymentId, refundId],
+      )
+
+    it.each([
+      ['good', KEY_TAKEN],
+      ['a missing permission', KEY_LACKS],
+    ])(
+      'a refund rests after 31 refusals while the reading says %s: the alert stays open until one is accepted',
+      async (_, read) => {
+        const target = await keyAlertOpen()
+        await refusedOften(target.refundId, target.paymentId)
+        refundAccess = read
+        await run()
+        await run()
+        expect(requests).toEqual([])
+        expect(await keyAlerts()).toMatchObject([{ open: true }])
+        await older(target.paymentId, 16)
+        answers = [made(target.refundId)]
+        expect(await run()).toMatchObject({ sent: 1 })
+        expect(await keyAlerts()).toMatchObject([{ open: false, quietly: false }])
+      },
+    )
+
+    it('a refund that only rests raises no alert about the key', async () => {
+      const target = await keyAlertOpen()
+      await refusedOften(target.refundId, target.paymentId)
+      await forgetKeyAlerts()
+      refundAccess = KEY_REFUSED
+      await run()
+      expect(requests).toEqual([])
+      expect(await keyAlerts()).toEqual([])
+    })
+
+    it('a run whose time is up before it reaches the refused refund leaves the alert open', async () => {
+      const target = await keyAlertOpen()
+      const other = await asked()
+      await query(
+        `update restro.payment_refunds set provider_refund_ref = 're_unread',
+                seen_at = now() - interval '1 hour' where id = $1`,
+        [other.refundId],
+      )
+      refundAccess = KEY_TAKEN
+      const progress: RefundProgress = { after: null }
+      await runPaymentRefunds(
+        { pool, log, jobId: `refund-test-${randomUUID()}` },
+        { providers: new Map([[KIND, provider()]]) },
+        progress,
+        0,
+      )
+      expect(progress.after?.refundId).toBe(other.refundId)
+      expect(await keyAlerts()).toMatchObject([{ open: true }])
+      // The refund ends without the key: nothing waits for it any more, and the reading is enough.
+      await noLongerWaits(target.refundId)
+      await run()
+      expect(await keyAlerts()).toMatchObject([{ open: false }])
+    })
+
     it('no refund waits and the reading is not answered: the alert stays open', async () => {
       const target = await keyAlertOpen()
       await noLongerWaits(target.refundId)
@@ -1864,7 +1930,11 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
           [paymentId],
         )
       /** What a run logs. */
-      const logged = async (providers = new Map([[KIND, provider()]])) => {
+      const logged = async (
+        providers = new Map([[KIND, provider()]]),
+        progress: RefundProgress = { after: null },
+        budgetMs?: number,
+      ) => {
         const lines: string[] = []
         const capture = await createLogger({
           level: 'debug',
@@ -1874,6 +1944,8 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
         const result = await runPaymentRefunds(
           { pool, log: capture, jobId: `refund-test-${randomUUID()}` },
           { providers },
+          progress,
+          budgetMs,
         )
         return { result, entries: lines.map((line) => JSON.parse(line) as Record<string, unknown>) }
       }
@@ -2065,6 +2137,59 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
         await logged(new Map())
         await logged(new Map())
         expect(await unreadAlertsOf(target.paymentId)).toHaveLength(1)
+      })
+
+      it('tells of a sent refund at an account Restro was removed from, once, and calls it neither made nor failed', async () => {
+        const target = await asked()
+        await sentAndNeverListed(target, 1_200)
+        await sentEarlier(target.paymentId, 25)
+        await lost('access_removed')
+        try {
+          await run()
+          await run()
+        } finally {
+          await lost(null)
+        }
+        expect(await unreadAlertsOf(target.paymentId)).toHaveLength(1)
+        expect(await rowOf(target.refundId)).toMatchObject({ failed_at: null, confirmed_at: null })
+      })
+
+      describe('the warning about refunds nothing can be asked about', () => {
+        /** The counts a run warns of; no provider has an adapter here. */
+        const warned = async (progress: RefundProgress, budgetMs?: number) =>
+          (await logged(new Map(), progress, budgetMs)).entries
+            .filter(({ msg }) => msg === 'refunds that can’t be sent or read')
+            .map(({ count }) => count)
+
+        it('comes once after a start, then only when their number changes', async () => {
+          const progress: RefundProgress = { after: null }
+          const first = await asked()
+          expect(await warned(progress)).toEqual([1])
+          expect(await warned(progress)).toEqual([])
+          const second = await asked()
+          expect(await warned(progress)).toEqual([2])
+          expect(await warned(progress)).toEqual([])
+          await noLongerWaits(first.refundId)
+          expect(await warned(progress)).toEqual([1])
+          // None left, then one again: that is a change too.
+          await noLongerWaits(second.refundId)
+          expect(await warned(progress)).toEqual([])
+          await asked()
+          expect(await warned(progress)).toEqual([1])
+          expect(await warned({ after: null })).toEqual([1])
+        })
+
+        it('is not repeated because a run’s time was up before it had seen them all', async () => {
+          const progress: RefundProgress = { after: null }
+          await asked()
+          await asked()
+          // The first run after a start sees one of the two, and says so.
+          expect(await warned(progress, 0)).toEqual([1])
+          expect(await warned(progress, 0)).toEqual([])
+          expect(await warned(progress)).toEqual([2])
+          expect(await warned(progress, 0)).toEqual([])
+          expect(await warned(progress)).toEqual([])
+        })
       })
 
       it('says which refunds it can’t send because their payment names no provider payment', async () => {

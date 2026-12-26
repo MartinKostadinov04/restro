@@ -16,6 +16,7 @@ import {
 import type { PayingView } from '@/server/settings/paying-view'
 import { renderWithIntl } from '@/test-utils'
 
+import messages from '../../../messages/en.json'
 import { PayingPanel } from './paying-panel'
 
 vi.mock('@/server/settings/paying-actions', () => ({
@@ -327,8 +328,8 @@ describe('Settings › Paying', () => {
     )
   })
 
-  it('disconnects only after the dialog, and words a payment in flight', async () => {
-    vi.mocked(disconnectPayingAction).mockResolvedValue({ ok: false, error: 'payment_in_flight' })
+  it('disconnects only after the dialog', async () => {
+    vi.mocked(disconnectPayingAction).mockResolvedValue(OK)
     const user = userEvent.setup()
     renderWithIntl(<PayingPanel view={view()} connection={undefined} />)
     await user.click(screen.getByTestId('paying-account-menu'))
@@ -336,12 +337,53 @@ describe('Settings › Paying', () => {
     expect(screen.getByRole('dialog').textContent).toContain('Disconnect Testpay?')
     expect(disconnectPayingAction).not.toHaveBeenCalled()
     await user.click(screen.getByRole('button', { name: 'Disconnect' }))
-    await waitFor(() =>
-      expect(toast.error).toHaveBeenCalledWith(
-        'A guest is paying right now. Disconnect once the payment ends, in a few minutes.',
-        expect.anything(),
-      ),
+    await waitFor(() => expect(disconnectPayingAction).toHaveBeenCalledWith({ venueId: VENUE }))
+  })
+
+  /** Presses Disconnect and confirms it, with the server refusing as given. */
+  async function refusedDisconnect(locale: 'en' | 'bg', details?: Record<string, unknown>) {
+    vi.mocked(disconnectPayingAction).mockResolvedValue({
+      ok: false,
+      error: 'payment_in_flight',
+      ...(details === undefined ? {} : { details }),
+    } as never)
+    const user = userEvent.setup()
+    renderWithIntl(<PayingPanel view={view()} connection={undefined} />, { locale })
+    await user.click(screen.getByTestId('paying-account-menu'))
+    await user.click(
+      await screen.findByRole('menuitem', { name: locale === 'bg' ? /^Прекъсни/ : 'Disconnect…' }),
     )
+    await user.click(screen.getByTestId('paying-disconnect-confirm'))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledOnce())
+    return vi.mocked(toast.error).mock.calls[0]?.[0]
+  }
+
+  const table = { what: 'table', label: '7', numbered: true, releasing: false }
+  it.each([
+    ['en', table, 'Table 7'],
+    ['en', { ...table, label: 'Terrace', numbered: false }, 'Terrace'],
+    ['en', { ...table, releasing: true }, 'Table 7, a card hold is still being released'],
+    ['en', { what: 'prepayment' }, 'a prepayment for a booking'],
+    ['en', { what: 'song_request' }, 'a song request'],
+    ['bg', table, 'Маса 7'],
+    ['bg', { ...table, label: 'Terrace', numbered: false }, 'Terrace'],
+    ['bg', { ...table, releasing: true }, 'Маса 7, задържана сума още се освобождава'],
+    ['bg', { what: 'prepayment' }, 'предплащане за резервация'],
+    ['bg', { what: 'song_request' }, 'музикална заявка'],
+  ] as const)('a refused Disconnect names what is open (%s, %o)', async (locale, open, what) => {
+    expect(await refusedDisconnect(locale, open)).toBe(
+      locale === 'bg'
+        ? `В това заведение има незавършено плащане с карта: ${what}. Прекъснете, щом то приключи.`
+        : `A card payment at this venue is still open: ${what}. Disconnect once it has ended.`,
+    )
+  })
+
+  it.each([
+    ['nothing', undefined],
+    ['a refund, which never holds Disconnect back', { what: 'refund' }],
+    ['a table without its name', { what: 'table' }],
+  ])('a refused Disconnect that names %s says only that the change failed', async (_, details) => {
+    expect(await refusedDisconnect('en', details)).toBe(messages.ownerSettings.err.failed)
   })
 
   it('edits the smallest card payment in place and refuses below the provider’s minimum', async () => {
