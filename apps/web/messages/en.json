@@ -1007,7 +1007,7 @@
     },
     "settings": {
       "title": "Venue settings",
-      "description": "How this venue keeps time, which languages and which currency it uses.",
+      "description": "How this venue keeps time and which currency it uses.",
       "name": "Name",
       "address": "Menu address",
       "timezone": "Time zone",
@@ -1086,7 +1086,8 @@
       "off": "Off",
       "more": "More for {language}",
       "makeMain": "Make main",
-      "missing": "{count, plural, one {# name is missing} other {# names are missing}}",
+      "missing": "{count, plural, one {# name is missing. Add it in the Studio.} other {# names are missing. Add them in the Studio.}}",
+      "undoStale": "This can no longer be undone: the languages have changed since.",
       "foot": "Where a translation is missing, guests see the text in another language. To add many at once, go to Studio: the menu's name → “Fill in from a file”.",
       "done": {
         "added": "{language} added. Switch it on when the translation is ready.",
@@ -3120,6 +3121,7 @@
     "lg_w_table_link": "the {source} table a table stands for",
     "lg_w_tables_removed": "gone tables removed",
     "lg_w_tables_archived": "gone tables removed automatically",
+    "lg_w_menu_languages": "menu languages",
     "lg_rt_changed": "Restro's team changed: {what}",
     "lg_rt_entered": "Restro's team entered the organisation",
     "lg_rt_venue_created": "Restro's team created the venue",

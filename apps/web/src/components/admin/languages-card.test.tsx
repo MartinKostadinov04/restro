@@ -264,6 +264,21 @@ describe('LanguagesCard: the switch', () => {
     expect(toast.success).not.toHaveBeenCalled()
   })
 
+  it.each([
+    ['bg', 'Гостите виждат Немски', 'Вече не може да се отмени: езиците са променени след това.'],
+    ['en', 'Guests see German', 'This can no longer be undone: the languages have changed since.'],
+  ] as const)('says in %s that an Undo no longer applies', async (locale, shows, sentence) => {
+    const user = userEvent.setup()
+    card({}, locale)
+    answers({ undo: { kind: 'show', language: 'de_DE', shown: false } })
+    await user.click(screen.getByRole('switch', { name: shows }))
+    await waitFor(() => expect(lastDone().undo).toBeDefined())
+    refuses({ ok: false, error: 'invalid' })
+    await act(async () => lastDone().undo?.onClick())
+    await waitFor(() => expect(lastError()[0]).toBe(sentence))
+    expect(router.refresh).toHaveBeenCalledTimes(1)
+  })
+
   it('says a right that was taken away in the meantime', async () => {
     const user = userEvent.setup()
     card()
@@ -340,7 +355,7 @@ describe('LanguagesCard: adding and removing', () => {
     const user = userEvent.setup()
     card()
     await user.click(moreButton('Френски'))
-    expect(choices()).toEqual(['Направи основенЛипсват 3 имена', 'Премахни'])
+    expect(choices()).toEqual(['Направи основенЛипсват 3 имена. Добавете ги в Студио.', 'Премахни'])
     const answer = waits()
     await user.click(screen.getByRole('menuitem', { name: 'Премахни' }))
     expect(sent()).toEqual([{ venueId: VENUE, change: { kind: 'remove', language: 'fr_FR' } }])
@@ -392,8 +407,8 @@ describe('LanguagesCard: the main language', () => {
   })
 
   it.each([
-    ['Френски', 'Липсват 3 имена'],
-    ['Италиански', 'Липсва 1 име'],
+    ['Френски', 'Липсват 3 имена. Добавете ги в Студио.'],
+    ['Италиански', 'Липсва 1 име. Добавете го в Студио.'],
   ])(
     'is not offered for %s while names are missing in it, and says how many',
     async (name, gap) => {
@@ -412,13 +427,23 @@ describe('LanguagesCard: the main language', () => {
     },
   )
 
+  it.each([
+    ['French', '3 names are missing. Add them in the Studio.'],
+    ['Italian', '1 name is missing. Add it in the Studio.'],
+  ])('says in English where to add the names %s misses', async (name, gap) => {
+    const user = userEvent.setup()
+    card({}, 'en')
+    await user.click(screen.getByRole('button', { name: `More for ${name}` }))
+    expect(screen.getByRole('menuitem', { name: /^Make main/ }).textContent).toBe(`Make main${gap}`)
+  })
+
   it('says the number when names went missing after the screen was read', async () => {
     const user = userEvent.setup()
     card()
     refuses({ ok: false, error: 'names_missing', missing: 2 })
     await user.click(moreButton('Немски'))
     await user.click(screen.getByRole('menuitem', { name: 'Направи основен' }))
-    await waitFor(() => expect(lastError()[0]).toBe('Липсват 2 имена'))
+    await waitFor(() => expect(lastError()[0]).toBe('Липсват 2 имена. Добавете ги в Студио.'))
     await waitFor(() => expect(rowsShown()[0]).toBe('Български · От POSОсновен'))
     expect(router.refresh).toHaveBeenCalledTimes(1)
   })

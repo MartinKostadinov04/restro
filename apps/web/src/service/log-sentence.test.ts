@@ -462,8 +462,14 @@ describe("the Log's sentences", () => {
     expect(logSentence(line('settings.changed', { setting: ['tables_archived'] }), en)).toBe(
       'Settings changed: gone tables removed automatically',
     )
+    expect(logSentence(line('settings.changed', { setting: ['menu_languages'] }), en)).toBe(
+      'Settings changed: menu languages',
+    )
     // The link's word names the POS the table belongs to; the other two carry no name.
     const bgCtx = context('bg', new Set())
+    expect(logSentence(line('settings.changed', { setting: ['menu_languages'] }), bgCtx)).toBe(
+      'Променени настройки: езици на менюто',
+    )
     expect(logSentence(line('settings.changed', { setting: ['table_link'] }), bgCtx)).toBe(
       'Променени настройки: масата в Mistral, на която отговаря маса',
     )

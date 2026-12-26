@@ -134,8 +134,8 @@ export function LanguagesCard({
     if (document.activeElement === document.body) focusOn(card.current, selector)
   }, [pending])
 
-  /** Why nothing was changed. */
-  function refusal(answer: Refused): string {
+  /** Why nothing was changed: a change made here, or the Undo of one. */
+  function refusal(answer: Refused, isUndo: boolean): string {
     switch (answer.error) {
       case 'names_missing':
         return t('missing', { count: answer.missing })
@@ -143,7 +143,7 @@ export function LanguagesCard({
         return tAll('ownerSettings.err.permission_denied')
       case 'invalid':
         // The list no longer allows it: somebody changed it since it was read.
-        return tAll('tonight.errors.undo_stale')
+        return isUndo ? t('undoStale') : tAll('tonight.errors.undo_stale')
       case 'failed':
         return tAll('ownerSettings.err.failed')
     }
@@ -168,7 +168,7 @@ export function LanguagesCard({
         if (done !== undefined) {
           focusOnRefusal.current = change.kind === 'main' ? moreIn(change.language) : ADD
         }
-        toast.error(refusal(answer), { ...FRESH, ...STAYS, id })
+        toast.error(refusal(answer, done === undefined), { ...FRESH, ...STAYS, id })
         // The list this change was made on is out of date.
         if (answer.error !== 'failed') router.refresh()
         return
