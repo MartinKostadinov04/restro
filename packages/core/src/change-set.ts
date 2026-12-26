@@ -159,7 +159,8 @@ const JobIdSchema = z.string().regex(NAME_PATTERN, 'expected a job id')
  * `basisLocales` (override writes only, #1378) names the languages the person changed in this save.
  * `basis` stays the till's whole value they saw; `apply()` stores it for those languages only, and
  * keeps the stored reference of the others, so a till change nobody has looked at stays marked
- * (`overrideBasis`). An empty list changes no reference; without a list the whole `basis` is stored.
+ * (`overrideBasis`). An empty list changes no reference. The whole `basis` is stored without a list,
+ * for a first override, and for a field without languages whose list is not empty.
  *
  * `confirmLocale` (#828, D24) makes a manual write a confirmation: the person says our translation
  * in that locale, flagged for review because the till's text changed after it was written, is

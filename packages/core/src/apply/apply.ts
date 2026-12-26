@@ -1243,8 +1243,8 @@ class Run {
     if (write.confirmLocale !== undefined) {
       return this.confirmTranslation(node, write, write.confirmLocale, definition, hash, current)
     }
-    // The basis was checked above as the till's whole value the person saw; what is stored of it
-    // is what they looked at (#1378).
+    // `staleBasis` compared the till's whole value the op sent; what is stored of it is only what
+    // the person looked at (#1378).
     const basis =
       write.layer === 'override'
         ? overrideBasis({
@@ -1450,9 +1450,8 @@ class Run {
    * till's value the editor showed, its `basis`. It is refused when the till's slot of the same
    * scope holds something else now (a sync moved it), compared by the field type's hash; a
    * missing or invalid till row counts as none. Checked under the document lock and before
-   * `basisLocales` is applied, so a reference that moves always moves to a till value the person
-   * saw; a language they left alone keeps its older one (#1378). An op without `expected` is not
-   * checked.
+   * `basisLocales` is applied: it compares the till's whole value the person saw, whichever
+   * languages of it are then stored (#1378). An op without `expected` is not checked.
    */
   private staleBasis(
     node: NodeState,

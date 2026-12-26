@@ -104,6 +104,17 @@ function holds(text: LocalizedText, locale: Locale): boolean {
   return !isBlank(text[locale])
 }
 
+/** What each language shows: our text over the till's, then the till's, then ours (`source_first`). */
+export function shownText(layers: LayerView): LocalizedText {
+  const texts = [layers.override, layers.till, layers.manual].map((layer) => textOf(layer?.value))
+  const shown: LocalizedText = {}
+  for (const locale of LOCALES) {
+    const text = texts.find((candidate) => holds(candidate, locale))?.[locale]
+    if (text !== undefined) shown[locale] = text
+  }
+  return shown
+}
+
 /** Languages in the canonical order, so a planned value is the same whatever order it was built in. */
 function compact(text: LocalizedText): LocalizedText {
   const out: LocalizedText = {}
@@ -203,15 +214,13 @@ function planLocalizedSave(context: PlanContext, edited: LocalizedText): Plan {
   const manualText = textOf(layers.manual?.value)
 
   if (overridesTill(context)) {
-    const overrideText = textOf(layers.override?.value)
+    const shown = shownText(layers)
     const overrideNext: LocalizedText = {}
     const manualNext: LocalizedText = { ...manualText }
     const changed: Locale[] = []
     for (const locale of LOCALES) {
       const wanted = edited[locale]
-      // What the editor showed in this language: ours over the till's, then the till's, then ours.
-      const shown = [overrideText, tillText, manualText].find((text) => holds(text, locale))
-      if ((isBlank(wanted) ? undefined : wanted) !== shown?.[locale]) changed.push(locale)
+      if ((isBlank(wanted) ? undefined : wanted) !== shown[locale]) changed.push(locale)
       if (holds(tillText, locale)) {
         // A language the till holds: ours goes in the override, and only where it differs.
         if (!isBlank(wanted) && wanted !== tillText[locale]) overrideNext[locale] = wanted
