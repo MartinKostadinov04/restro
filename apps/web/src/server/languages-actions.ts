@@ -48,11 +48,7 @@ export const changeLanguagesAction = action(
         input,
         {
           tillOwnNames: readNameFallbackNodeIds,
-          trace: languageTrace({
-            userId: person.user.id,
-            sessionId: person.sessionId,
-            team: actor.kind === 'operator',
-          }),
+          trace: languageTrace({ actor }),
         },
       )
       revalidateVenueScreens(input.venueId)

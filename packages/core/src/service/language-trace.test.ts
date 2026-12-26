@@ -35,9 +35,9 @@ describe.skipIf(!hasDatabase)('who changed the languages (as the restro_app role
   it('one line per change, with the person, or as Restro’s team; none when nothing changed', async () => {
     // 03:00 in Sofia is still the night before.
     const now = new Date('2026-12-05T01:00:00Z')
-    const by = { userId, sessionId: 'sess-1', now }
-    const person = { trace: languageTrace({ ...by, team: false }) }
-    const team = { trace: languageTrace({ ...by, team: true }) }
+    const by = { userId, sessionId: 'sess-1' }
+    const person = { trace: languageTrace({ actor: { kind: 'user', ...by }, now }) }
+    const team = { trace: languageTrace({ actor: { kind: 'operator', ...by }, now }) }
     await change({ kind: 'add', language: 'de_DE' }, person)
     await change({ kind: 'add', language: 'de_DE' }, person)
     await change({ kind: 'show', language: 'de_DE', shown: true }, team)
