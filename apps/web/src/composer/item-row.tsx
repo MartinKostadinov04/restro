@@ -166,6 +166,9 @@ export function ItemRow({
                 // biome-ignore lint/a11y/useAriaPropsSupportedByRole: the handle props add role="button" and tabIndex
                 <div
                   {...drag.dragHandleProps}
+                  // Off while narrowed, so not shown.
+                  hidden={narrowed !== null}
+                  data-testid="item-drag"
                   aria-label={t('actions.dragItem', { name })}
                   className="flex size-8 shrink-0 cursor-grab items-center justify-center rounded-md phone:size-11 text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:outline-none active:cursor-grabbing"
                 >
@@ -204,7 +207,11 @@ export function ItemRow({
                   aria-labelledby={phone ? nameId : undefined}
                   aria-describedby={phone ? priceId : undefined}
                 >
-                  <span id={nameId} className="block w-full truncate">
+                  <span
+                    id={nameId}
+                    // On a phone a name wraps rather than being cut to a few letters.
+                    className={cn('block w-full', phone ? 'break-words' : 'truncate')}
+                  >
                     {name}
                   </span>
                   {phone ? (

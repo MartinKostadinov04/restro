@@ -974,7 +974,6 @@
     "goneFold": "No longer in {source}",
     "todo": {
       "label": "To finish:",
-      "none": "none",
       "changed": "{count} with text changed in {source}",
       "allergens": "{count} without allergens",
       "translation": "{count} without {language}",

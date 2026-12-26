@@ -3,14 +3,23 @@
 // "Name in every language" (#1366): one field per language of the menu, the main one first, and
 // one Save. An empty field shows the POS's own name where it has one, and the line above the
 // fields says what guests read where there is none. A save that fails leaves the panel open with
-// what was typed. It takes a name in every language, so a tag's name can use it too.
+// what was typed. Closing it over typed names asks first; its own Cancel does not. It takes a name in every language, so a tag's name can use it too.
 import type { Locale, LocalizedText } from '@restro/core'
 import { useLocale, useTranslations } from 'next-intl'
-import { type FormEvent, useId, useState } from 'react'
+import { type FormEvent, useId, useRef, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { useIsMobile } from '@/hooks/use-mobile'
 import { useLeaveWarning } from '@/lib/use-leave-warning'
 
 import { languageName } from './item-sheet-support'
@@ -36,16 +45,27 @@ export function NamesPanel({
 }) {
   const t = useTranslations('composer')
   const owner = useTranslations('ownerSettings')
+  const leave = useTranslations('reservations')
+  const phone = useIsMobile()
   const uiLanguage = useLocale()
   const id = useId()
   // What the panel opened with: the screen's own values move on while a save runs.
   const [opened] = useState(values)
   const [typed, setTyped] = useState(values)
   const [busy, setBusy] = useState(false)
+  const [leaving, setLeaving] = useState(false)
+  // A drawer dragged down stays where the finger left it: it is drawn anew on "Keep editing".
+  const [drawing, setDrawing] = useState(0)
+  const lastField = useRef<string | null>(null)
   const main = locales[0]
   const dirty = changedNames(opened, typed).length > 0
   useLeaveWarning(dirty)
   const mainName = (main && (typed[main]?.trim() || posNames[main])) || ''
+
+  function keepEditing() {
+    setLeaving(false)
+    if (phone) setDrawing((count) => count + 1)
+  }
 
   async function submit(event: FormEvent) {
     event.preventDefault()
@@ -59,14 +79,22 @@ export function NamesPanel({
 
   return (
     <ResponsiveSheet
+      key={drawing}
       open
       onOpenChange={(open) => {
-        if (!open) onClose()
+        if (open) return
+        if (dirty) setLeaving(true)
+        else onClose()
       }}
       testId="names-panel"
       sheetClassName="sm:max-w-md"
       title={t('names.title')}
-      description={<span data-testid="names-fallback">{t('names.help', { name: mainName })}</span>}
+      // With no main name there is nothing guests would see to name.
+      description={
+        mainName ? (
+          <span data-testid="names-fallback">{t('names.help', { name: mainName })}</span>
+        ) : null
+      }
       busy={busy}
     >
       <form className="flex min-h-0 flex-1 flex-col" onSubmit={submit}>
@@ -81,6 +109,9 @@ export function NamesPanel({
               </Label>
               <Input
                 id={`${id}-${locale}`}
+                onFocus={(event) => {
+                  lastField.current = event.target.id
+                }}
                 lang={locale.split('_')[0]}
                 autoComplete="off"
                 maxLength={120}
@@ -113,6 +144,43 @@ export function NamesPanel({
           </Button>
         </div>
       </form>
+      {leaving ? (
+        <Dialog open onOpenChange={(open) => !open && keepEditing()}>
+          <DialogContent
+            className="max-w-md"
+            data-testid="names-leave"
+            onCloseAutoFocus={(event) => {
+              const field = lastField.current && document.getElementById(lastField.current)
+              if (!field) return
+              event.preventDefault()
+              field.focus()
+            }}
+          >
+            <DialogHeader>
+              <DialogTitle>{leave('bk_leave_t')}</DialogTitle>
+              <DialogDescription>{leave('bk_leave_b')}</DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                className="h-auto min-h-11 whitespace-normal"
+                onClick={onClose}
+              >
+                {leave('bk_leave_do')}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                className="h-auto min-h-11 whitespace-normal"
+                onClick={keepEditing}
+              >
+                {leave('bk_leave_keep')}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      ) : null}
     </ResponsiveSheet>
   )
 }

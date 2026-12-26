@@ -110,7 +110,7 @@ function ItemList({ sectionId, ids }: { sectionId: NodeId | null; ids: readonly 
   }, [shown, kind])
   return (
     <>
-      {folded ? null : (
+      {folded || ids.length === 0 ? null : (
         <FinishLine
           lineRef={line}
           total={ids.length}

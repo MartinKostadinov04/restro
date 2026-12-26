@@ -34,7 +34,7 @@ export function FinishLine({
 }: {
   lineRef: RefObject<HTMLElement | null>
   total: number
-  /** The kinds to show, in order; the pressed one stays with 0 until it is pressed again. */
+  /** The kinds that have an item, in order: a pressed one goes with its last item. */
   kinds: readonly { kind: FinishKind; count: number }[]
   narrowed: FinishKind | null
   onNarrow: (kind: FinishKind | null) => void
@@ -85,7 +85,7 @@ export function FinishLine({
       }}
     >
       <span data-testid="finish-count">
-        {total === 0 ? t('todo.none') : t('itemCount', { count: total })}
+        {t('itemCount', { count: total })}
         {kinds.length > 0 || first ? ` · ${t('todo.label')}` : null}
       </span>
       {kinds.map(({ kind, count }) => (

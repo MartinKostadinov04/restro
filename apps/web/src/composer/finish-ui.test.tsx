@@ -150,13 +150,13 @@ describe('the line under a section’s head', () => {
     ])
   })
 
-  it('says only the count where nothing is left, and “none” for no items', async () => {
+  it('says only the count where nothing is left, and no line for no items', async () => {
     const { view, ids } = makeTestView()
     show(view)
     expect(screen.getByTestId('finish-count').textContent).toBe('2 items')
     await openSection(ids.classics)
     await openSection(ids.stirred)
-    expect(screen.getByTestId('finish-count').textContent).toBe('none')
+    expect(screen.queryByTestId('finish-line')).toBeNull()
   })
 
   it('narrows to the items of the pressed kind, with no dragging and no Up or Down', async () => {
@@ -168,6 +168,7 @@ describe('the line under a section’s head', () => {
     expect(link('allergens').getAttribute('aria-pressed')).toBe('true')
     expect(screen.getByTestId('finish-showing').textContent).toContain('Showing 1 of 2')
     expect(draggable()).toBe(false)
+    for (const handle of screen.getAllByTestId('item-drag')) expect(handle.hidden).toBe(true)
     await userEvent.click(screen.getByTestId('item-menu'))
     await screen.findByTestId('item-open-sheet').catch(() => undefined)
     expect(screen.queryByTestId('item-move-down')).toBeNull()
@@ -204,6 +205,7 @@ describe('the line under a section’s head', () => {
     // No item of that kind is left, so its link goes (the focus was on it).
     expect(link('allergens')).toBeUndefined()
     expect(document.activeElement).toBe(link('changed'))
+    expect(screen.getByTestId('finish-showing').textContent).toContain('Showing 0 of 2')
     await userEvent.click(screen.getByTestId('finish-clear'))
     expect(screen.queryByTestId('finish-done')).toBeNull()
   })
@@ -374,6 +376,56 @@ describe('a section’s name in every language', () => {
     expect(field(/German/).value).toBe('Getränke')
   })
 
+  it('leaves the line about guests out while there is no main name', async () => {
+    const { view, ids } = handMade()
+    show(withSection(view, ids.cocktails, { names: { own: {}, pos: {} } }))
+    await openFromMenu()
+    expect(screen.queryByTestId('names-fallback')).toBeNull()
+    await userEvent.type(field(/English/), 'Cocktails')
+    expect(screen.getByTestId('names-fallback').textContent).toContain('Cocktails')
+  })
+
+  it('asks before a close drops what was typed, and keeps it on “Keep editing”', async () => {
+    const { view, ids } = handMade()
+    show(withSection(view, ids.cocktails, { names: { own: { en_US: 'Cocktails' }, pos: {} } }))
+    await openFromMenu()
+    await userEvent.type(field(/German/), 'Getränke')
+    await userEvent.keyboard('{Escape}')
+    await userEvent.click(await screen.findByRole('button', { name: 'Keep editing' }))
+    expect(field(/German/).value).toBe('Getränke')
+    await userEvent.click(
+      within(screen.getByTestId('names-panel')).getByRole('button', { name: 'Close' }),
+    )
+    await userEvent.click(await screen.findByRole('button', { name: 'Leave without saving' }))
+    await waitFor(() => expect(screen.queryByTestId('names-panel')).toBeNull())
+    expect(renameSectionAction).not.toHaveBeenCalled()
+  })
+
+  it('closes at once on Cancel, and on Escape with nothing typed', async () => {
+    const { view, ids } = handMade()
+    show(withSection(view, ids.cocktails, { names: { own: { en_US: 'Cocktails' }, pos: {} } }))
+    await openFromMenu()
+    await userEvent.type(field(/German/), 'Getränke')
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByTestId('names-panel')).toBeNull())
+    await openFromMenu()
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByTestId('names-panel')).toBeNull())
+    expect(screen.queryByRole('button', { name: 'Keep editing' })).toBeNull()
+  })
+
+  it('offers no Undo for a save that gave the section its first main name', async () => {
+    const { view, ids } = handMade()
+    show(withSection(view, ids.cocktails, { names: { own: {}, pos: {} } }))
+    await openFromMenu()
+    await userEvent.type(field(/English/), 'Cocktails')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(toast.success).toHaveBeenCalled())
+    const [text, options] = vi.mocked(toast.success).mock.calls.at(-1) as [string, object]
+    expect(text).toBe('Saved')
+    expect(options).not.toHaveProperty('action')
+  })
+
   it('ends the line with the languages that have no title, and opens the same panel', async () => {
     const { view, ids } = handMade()
     const shown = show(view)
@@ -423,7 +475,7 @@ describe('a section’s name in every language', () => {
     show(withSection(view, ids.stirred, { names: { own: {}, pos: {} } }))
     await openSection(ids.classics)
     await openSection(ids.stirred)
-    expect(screen.getByTestId('finish-count').textContent).toBe('none')
+    expect(screen.queryByTestId('finish-line')).toBeNull()
     expect(screen.queryByTestId('finish-title')).toBeNull()
   })
 })

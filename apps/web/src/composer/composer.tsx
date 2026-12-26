@@ -191,7 +191,6 @@ export function Composer({
 }: ComposerProps) {
   const t = useTranslations('composer')
   const owner = useTranslations('ownerSettings')
-  const songs = useTranslations('songs.toasts')
   const modes = useTranslations('options.payment_mode')
   const uiLocale = useLocale()
   const locale = toDataLocale(isAdminLocale(uiLocale) ? uiLocale : 'bg')
@@ -286,7 +285,7 @@ export function Composer({
     toast.success(undo.text, {
       id: undo.id,
       action: {
-        label: undo.label ?? owner('st_undo'),
+        label: owner('st_undo'),
         onClick: () => {
           if (!undo.stillCurrent(latestView.current)) {
             toast.error(t('errors.stale'), {
@@ -333,10 +332,19 @@ export function Composer({
         }),
     })
     const { op, write } = change(own)
+    const id = `names:${sectionId}`
+    // A first main name has no Undo: the state before it is one the server refuses (V3).
+    const firstMain =
+      changed.includes(defaultLocale) && !names.own[defaultLocale] && !names.pos[defaultLocale]
+    if (firstMain) {
+      return mutate(op, write).then((saved) => {
+        if (saved) toast.success(owner('st_saved'), { id })
+        return saved
+      })
+    }
     return mutate(op, write, {
-      id: `names:${sectionId}`,
+      id,
       text: owner('st_saved'),
-      label: songs('undo'),
       stillCurrent: (now) =>
         changedNames(now.sections[sectionId]?.names?.own ?? {}, own).length === 0,
       ...change(names.own),

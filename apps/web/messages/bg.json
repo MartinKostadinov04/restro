@@ -974,7 +974,6 @@
     "goneFold": "Вече ги няма в {source}",
     "todo": {
       "label": "За довършване:",
-      "none": "няма",
       "changed": "{count} с променен текст в „{source}“",
       "allergens": "{count} без алергени",
       "translation": "{count} без {language}",
