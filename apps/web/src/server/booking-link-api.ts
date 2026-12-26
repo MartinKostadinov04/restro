@@ -57,6 +57,7 @@ import { clientAddressFrom, serverEnv } from './env'
 import { clientNetwork } from './guard/bad-codes'
 import { VOLUME_WINDOW, VolumeLimiter, type VolumeLimits } from './guard/network-volume'
 import { readCapped } from './guest-api'
+import { knowsStops } from './guest-stops'
 import { enqueueJobIn, enqueuePaymentStepsIn } from './jobs'
 import { logError, logInfo } from './log'
 import { turnstileCheck } from './turnstile'
@@ -138,7 +139,7 @@ function tokenOf(segment: string): string {
 }
 
 /** The booking as the wire carries it: the fields of the contract and nothing else. */
-function wireOf(booking: CoreGuestLinkBooking): GuestLinkBooking {
+function wireOf(request: Request, booking: CoreGuestLinkBooking): GuestLinkBooking {
   return GuestLinkBookingSchema.parse({
     night: booking.night,
     time: booking.time,
@@ -149,6 +150,7 @@ function wireOf(booking: CoreGuestLinkBooking): GuestLinkBooking {
     nightStarted: booking.nightStarted,
     prepayment: booking.prepayment,
     prepaymentEnded: booking.prepaymentEnded,
+    prepaymentStopped: knowsStops(request) ? booking.prepaymentStopped : undefined,
   } satisfies Record<keyof GuestLinkBooking, unknown>)
 }
 
@@ -173,7 +175,7 @@ export async function handleGuestLinkRead(
       prepaymentsAllowed: deps.prepaymentsAllowed === true,
     })
     if (booking === null) return gone()
-    return json(wireOf(booking))
+    return json(wireOf(request, booking))
   } catch (error) {
     logError('booking_link_read_failed', error)
     return refusal('unavailable', 500)
@@ -235,7 +237,7 @@ export async function handleGuestLinkCancel(
     return json(
       GuestCancelReplySchema.parse({
         ok: true,
-        booking: wireOf(booking),
+        booking: wireOf(request, booking),
       } satisfies GuestCancelReply),
     )
   } catch (error) {

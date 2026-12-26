@@ -435,6 +435,62 @@ describe('a prepayment that ended because Restro lost access to the account (#12
   })
 })
 
+describe('a prepayment while card payments are stopped (#1290, D214 number 11)', () => {
+  const PREPAYMENT = {
+    amount: '€50.00',
+    wording: 'The club holds a prepayment.',
+    refundWording: 'It comes back if you cancel the day before.',
+    receiptEmail: false,
+  }
+
+  it('takes the card form away and says that the booking is not paid yet', () => {
+    const { container } = render(
+      <EditorialMarketBooking
+        view={view}
+        booking={BOOKING}
+        binding={bindingOf({
+          stage: 'paying',
+          prepayment: 'form',
+          prepaymentTerms: PREPAYMENT,
+          prepaymentStopped: 'paused',
+        })}
+      />,
+    )
+    expect(container.textContent).toContain(
+      'Card payments are paused right now. Your booking is not paid yet.',
+    )
+    expect(container.textContent).not.toMatch(/nothing was charged/i)
+  })
+
+  it('names what the card holds once it is held, or that it is being checked', () => {
+    for (const [stop, words] of [
+      [
+        'held',
+        'Your card holds €50.00. Nothing has been taken yet. It can still be taken for this booking.',
+      ],
+      [
+        'checking',
+        'Your payment is being checked. Do not pay again. Call the club if you need to.',
+      ],
+    ] as const) {
+      const { container } = render(
+        <EditorialMarketBooking
+          view={view}
+          booking={BOOKING}
+          binding={bindingOf({
+            stage: 'confirmed',
+            prepayment: 'held',
+            prepaymentTerms: PREPAYMENT,
+            prepaymentStopped: stop,
+          })}
+        />,
+      )
+      expect(container.textContent).toContain(words)
+      cleanup()
+    }
+  })
+})
+
 describe('an Area or a spot on the booking page (#580)', () => {
   it('asks for one of the Areas, and sends the one chosen', () => {
     const binding = bindingOf()

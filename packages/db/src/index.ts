@@ -70,6 +70,18 @@ export function withTenant<T>(
 }
 
 /**
+ * The same, with every query reading the rows as they stood at the first one: for an answer put
+ * together from several tables that would be untrue if one of them changed in between.
+ */
+export function withTenantAtOneMoment<T>(
+  pool: DbPool,
+  tenantId: string,
+  fn: (tx: ReadTx) => Promise<T>,
+): Promise<T> {
+  return runForTenant(pool, tenantId, 'read only', fn, true)
+}
+
+/**
  * Runs `fn` in a transaction with no tenant: every tenant table returns zero rows and rejects
  * writes; only system tables (worker_heartbeats) can be read and written. For worker
  * housekeeping, never for tenant data.

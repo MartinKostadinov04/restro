@@ -50,6 +50,8 @@ import {
   bookingPaymentTermsOf,
   bookingViewOf,
   buildViewModel,
+  GUEST_STOPS_HEADER,
+  GUEST_STOPS_KNOWN,
   GuestCancelReplySchema,
   type GuestCancelRequest,
   type GuestLinkBinding,
@@ -129,6 +131,12 @@ async function loadBooking(deps: LoadDeps, address: GuestAddress): Promise<Loade
 /** How often the page asks how a prepayment stands while it waits for a step (as the table's pay). */
 const PREPAYMENT_POLL_MS = 2_000
 
+/** The same while the venue's card payments are stopped (#1290): nothing moves until they work. */
+const PREPAYMENT_STOPPED_POLL_MS = 10_000
+
+/** Tells the server that this page can read how a stopped prepayment stands (#1290). */
+const STOPS_HEADERS = { [GUEST_STOPS_HEADER]: GUEST_STOPS_KNOWN }
+
 /** A request's prepayment as the tab keeps it (#582): its handle, and whether the booking confirmed. */
 interface KeptPrepayment {
   readonly handle: string
@@ -206,6 +214,8 @@ function useBookingBinding(
   // The request's prepayment (#582): the handle the answer gave, and how it stands.
   const [kept, setKept] = useState<KeptPrepayment | null>(null)
   const [prepayment, setPrepayment] = useState<BookingPrepaymentState | null>(null)
+  // Set while card payments are stopped at the venue (#1290): what the page says meanwhile.
+  const [stopped, setStopped] = useState<BookingPaymentReply['stopped'] | null>(null)
   // What it asks for, as the server says it: the file was read once, maybe before the club set it.
   const [terms, setTerms] = useState<BookingPaymentReply['terms']>(null)
   // The guest is back from the card form: the next ask is a POST, so the check runs at once.
@@ -237,6 +247,7 @@ function useBookingBinding(
     if (found === null) return
     setKept(found)
     setPrepayment('preparing')
+    setStopped(null)
     setTerms(null)
     setStage('paying')
     returned.current = back
@@ -250,10 +261,11 @@ function useBookingBinding(
     let timer: ReturnType<typeof setTimeout> | undefined
     const query = new URLSearchParams({ organization: organizationId, venue: venueId })
     const ask = async () => {
+      let wait = PREPAYMENT_POLL_MS
       try {
         const response = await fetch(`/api/booking/payment?${query}`, {
           method: returned.current ? 'POST' : 'GET',
-          headers: { 'X-Restro-Payment': kept.handle },
+          headers: { 'X-Restro-Payment': kept.handle, ...STOPS_HEADERS },
           cache: 'no-store',
         })
         returned.current = false
@@ -263,6 +275,7 @@ function useBookingBinding(
           keepPrepayment(tabStorage(), venueId, null)
           setKept(null)
           setPrepayment(null)
+          setStopped(null)
           setStage((now) => (now === 'paying' ? 'sent' : now))
           return
         }
@@ -274,10 +287,14 @@ function useBookingBinding(
           const next = parsed.data.terms
           setTerms((now) => (JSON.stringify(now) === JSON.stringify(next) ? now : next))
           setPrepayment(state)
+          setStopped(parsed.data.stopped ?? null)
           if (state !== 'preparing' && state !== 'form') {
             setStage(kept.confirmed ? 'confirmed' : 'sent')
           }
-          if (settled(state, kept.confirmed)) {
+          if (parsed.data.stopped !== undefined) {
+            // Asked on, slower, whatever the state: the page hears when card payments work again.
+            wait = PREPAYMENT_STOPPED_POLL_MS
+          } else if (settled(state, kept.confirmed)) {
             keepPrepayment(tabStorage(), venueId, null)
             return
           }
@@ -285,7 +302,7 @@ function useBookingBinding(
       } catch {
         // The next ask tries again.
       }
-      if (alive) timer = setTimeout(() => void ask(), PREPAYMENT_POLL_MS)
+      if (alive) timer = setTimeout(() => void ask(), wait)
     }
     void ask()
     return () => {
@@ -379,6 +396,7 @@ function useBookingBinding(
               keepPrepayment(tabStorage(), venueId, next)
               setKept(next)
               setPrepayment('preparing')
+              setStopped(null)
               setTerms(null)
               setStage('paying')
               return
@@ -402,7 +420,17 @@ function useBookingBinding(
   const prepaymentTerms = useMemo(() => bookingPaymentTermsOf({ terms }, locale), [terms, locale])
 
   if (loaded === null) return undefined
-  return { stage, refusal, night, checkNight, send, prepayment, prepaymentTerms, payForm }
+  return {
+    stage,
+    refusal,
+    night,
+    checkNight,
+    send,
+    prepayment,
+    prepaymentStopped: stopped,
+    prepaymentTerms,
+    payForm,
+  }
 }
 
 /**
@@ -436,7 +464,7 @@ export function useGuestLinkBinding(
     if (endpoint === null || organizationId === null || venueId === null) return
     let cancelled = false
     const query = new URLSearchParams({ organization: organizationId, venue: venueId })
-    fetch(`${endpoint}?${query}`, { cache: 'no-store' })
+    fetch(`${endpoint}?${query}`, { headers: STOPS_HEADERS, cache: 'no-store' })
       .then(async (response) => {
         if (cancelled) return
         if (response.status === 404) {
@@ -481,7 +509,7 @@ export function useGuestLinkBinding(
       try {
         const response = await fetch(endpoint, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...STOPS_HEADERS },
           body: JSON.stringify(body),
           cache: 'no-store',
         })

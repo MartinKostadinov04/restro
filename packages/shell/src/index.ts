@@ -85,6 +85,7 @@ export {
   GuestPayRequestSchema,
   guestLinkPrepaymentAmount,
   guestLinkRefusalOf,
+  prepaymentStopText,
 } from './booking'
 export { buildViewModel } from './build'
 export {
@@ -172,6 +173,8 @@ export {
   GUEST_PAYMENT_STATES,
   GUEST_PHONE_HEADER,
   GUEST_PHONE_PATTERN,
+  GUEST_STOPS_HEADER,
+  GUEST_STOPS_KNOWN,
   type GuestActionAnswer,
   GuestActionAnswerSchema,
   type GuestActionRequest,
@@ -265,6 +268,7 @@ export {
 export {
   type BillTotal,
   billTotal,
+  checkingText,
   choosePay,
   endText,
   freeLines,
@@ -292,6 +296,7 @@ export {
   paySignedMoney,
   payStartCommand,
   payTotalsOf,
+  pendingText,
   pickTable,
   pickWhole,
   prepaidOffOf,
@@ -371,6 +376,7 @@ export {
   type ShareScreen,
   type ShareTimeLeft,
   shareBlock,
+  shareChargedText,
   shareEndText,
   shareGathering,
   shareHoldCommand,

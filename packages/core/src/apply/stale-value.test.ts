@@ -359,20 +359,12 @@ describe.skipIf(!hasDatabase)('a save based on a value changed since (as restro_
 
     it('shows the layer refusal, not stale_value, for a write the layer rules refuse', async () => {
       const item = await linkedItem()
-      // The description is ours (builder-owned): no override, whatever the editor loaded.
+      // The internal note is ours (builder-owned): no override, whatever the editor loaded.
       const result = await save([
-        override(
-          item,
-          'description',
-          { en_US: 'Bitter' },
-          {
-            basis: { en_US: 'Old' },
-            expected: { en_US: 'Someone else’s' },
-          },
-        ),
+        override(item, 'internal_note', 'Bitter', { basis: 'Old', expected: 'Someone else’s' }),
       ])
       expect(result.rejected).toEqual([expect.objectContaining({ code: 'layer_not_allowed' })])
-      expect(await stored(item, 'description', 'override')).toBeUndefined()
+      expect(await stored(item, 'internal_note', 'override')).toBeUndefined()
     })
 
     // A save may name the languages the person changed (`basisLocales`, #1378): the others keep the
@@ -444,6 +436,26 @@ describe.skipIf(!hasDatabase)('a save based on a value changed since (as restro_
         }
         expect((await stored(item, 'name', 'override'))?.basis).toEqual(NAME)
         expect(await eventsOf(item)).toEqual(eventsBefore)
+      })
+
+      it('gives up one language after the till lost its whole text, and keeps the reference', async () => {
+        const item = await overriddenItem()
+        const node = { id: item }
+        const lost = { op: 'clearField', node, fieldKey: 'name', layer: 'till', scope: 'master' }
+        expect((await pull([lost])).applied).toBe(1)
+        const left = { en_US: OURS.en_US }
+
+        // Nothing of the till's to compare with: a save that would store a reference is refused.
+        const named = await save([
+          override(item, 'name', left, { basis: NAME, basisLocales: ['bg_BG'], expected: OURS }),
+        ])
+        expect(named.rejected).toEqual([expect.objectContaining({ code: 'stale_value' })])
+
+        const unnamed = await save([
+          override(item, 'name', left, { basis: NAME, basisLocales: [], expected: OURS }),
+        ])
+        expect(unnamed).toMatchObject({ applied: 1, rejected: [] })
+        expect(await stored(item, 'name', 'override')).toMatchObject({ value: left, basis: NAME })
       })
 
       it('moves the reference alone when the same text is kept over a language named', async () => {

@@ -287,6 +287,56 @@ describe('taking a rename back (the Undo puts back what was stored, not what was
       })
     })
 
+    describe('a translation of ours in a language the till has since (#1381)', () => {
+      const bothInEnglish = () => {
+        const doc = document()
+        return {
+          ...doc,
+          values: [
+            ...doc.values.filter((row) => row.nodeId !== BEER),
+            value(BEER, 'title', 'till', { bg_BG: 'Бира', en_US: 'Draught' }),
+            value(BEER, 'title', 'manual', { en_US: 'Craft beer' }),
+          ],
+        }
+      }
+
+      it('another language renamed leaves it alone', () => {
+        expect(planFor(bothInEnglish(), BEER, 'section', { bg_BG: 'Наливна' })).toMatchObject({
+          ok: true,
+          ops: [{ layer: 'override', value: { bg_BG: 'Наливна' } }],
+        })
+      })
+
+      it('renamed again it goes over the till’s text, with that text as the basis', () => {
+        expect(planFor(bothInEnglish(), BEER, 'section', { en_US: 'On tap' })).toMatchObject({
+          ok: true,
+          ops: [
+            {
+              op: 'setField',
+              layer: 'override',
+              value: { en_US: 'On tap' },
+              basis: { bg_BG: 'Бира', en_US: 'Draught' },
+            },
+          ],
+        })
+      })
+
+      it('saying the till’s text gives the language back to it', () => {
+        expect(planFor(bothInEnglish(), BEER, 'section', { en_US: 'Draught' })).toEqual({
+          ok: true,
+          ops: [
+            {
+              op: 'clearField',
+              node: { id: BEER },
+              fieldKey: 'title',
+              layer: 'manual',
+              scope: 'master',
+            },
+          ],
+        })
+      })
+    })
+
     it('a language the till lacks is cleared like one of a hand-made venue (a translation of ours)', () => {
       const doc = renamed()
       const translated = {

@@ -34,6 +34,7 @@ import {
   saveField,
   saveTranslation,
   setImage,
+  type TillChoice,
 } from './service'
 import type { HistoryPage, ItemSheetData, SheetErrorCode, SheetResult, SheetTarget } from './types'
 
@@ -193,31 +194,51 @@ export async function saveItemFieldAction(
   )
 }
 
-/** Removes our override of a field: revert, or take the till's value instead of ours. */
+// What a person keeps or gives up: a field, or one language of a text (#1381), as the sheet showed it.
+const Choice = z.object({
+  fieldKey: FieldKey,
+  locale: LocaleKey.optional(),
+  loaded: Loaded,
+})
+
+/** The parsed choice, without the parts that were not sent. */
+function choiceOf({ fieldKey, locale, loaded }: z.infer<typeof Choice>): TillChoice {
+  return {
+    fieldKey,
+    ...(locale === undefined ? {} : { locale }),
+    ...(loaded === undefined ? {} : { loaded }),
+  }
+}
+
+/** Removes ours where it is in force over the till: revert, or take the till's value instead. */
 export async function revertItemFieldAction(
   target: SheetTarget,
   itemId: string,
   fieldKey: string,
+  locale?: string,
+  loaded?: unknown,
 ): Promise<SheetResult> {
   const ids = idsOf(target, itemId)
-  const key = FieldKey.safeParse(fieldKey)
-  if (!ids.success || !key.success) return BAD_REQUEST
+  const choice = Choice.safeParse({ fieldKey, locale, loaded })
+  if (!ids.success || !choice.success) return BAD_REQUEST
   return save(ids.data, ({ scope, services, actor }) =>
-    revertField(scope, services, actor, { fieldKey: key.data }),
+    revertField(scope, services, actor, choiceOf(choice.data)),
   )
 }
 
-/** Keeps our override although the till changed since. */
+/** Keeps ours although the till changed since. */
 export async function keepItemOverrideAction(
   target: SheetTarget,
   itemId: string,
   fieldKey: string,
+  locale?: string,
+  loaded?: unknown,
 ): Promise<SheetResult> {
   const ids = idsOf(target, itemId)
-  const key = FieldKey.safeParse(fieldKey)
-  if (!ids.success || !key.success) return BAD_REQUEST
+  const choice = Choice.safeParse({ fieldKey, locale, loaded })
+  if (!ids.success || !choice.success) return BAD_REQUEST
   return save(ids.data, ({ scope, services, actor }) =>
-    keepOverride(scope, services, actor, { fieldKey: key.data }),
+    keepOverride(scope, services, actor, choiceOf(choice.data)),
   )
 }
 

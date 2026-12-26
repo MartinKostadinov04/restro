@@ -17,6 +17,7 @@ import { formatMoney, idSchema, type Locale, type SongQueueFile } from '@restro/
 import { z } from 'zod'
 import { GUEST_SONG_REFUSALS, type GuestSongRefusal } from './guest-song-refusals'
 import type { VenueLegal } from './legal-links'
+import { PAYMENT_STOPS } from './service-vocabulary'
 import type { PayFormSlot } from './services'
 import { type SongMoneyOutcome, songMoneyOutcome } from './song-money'
 import { SongGuestReportSchema, type SongReportReason, type SongReportRefusal } from './song-report'
@@ -376,6 +377,8 @@ export const SongGuestRequestSchema = z.strictObject({
   report: SongGuestReportSchema.nullable(),
   /** He may report this request: his own ask, with no report on it yet. */
   canReport: z.boolean(),
+  /** Card payments stopped before their own payment was settled: how its money stands (#1290). */
+  stopped: z.enum(PAYMENT_STOPS).optional(),
 })
 
 export type SongGuestRequest = z.output<typeof SongGuestRequestSchema>
@@ -531,8 +534,20 @@ export function songQueueViewOf(
  *   Restro does not, so this is never a `SongRelease`.
  * - `askStaff`: nobody can say whether the payment was taken. It never says that the venue is
  *   checking, because nobody there is told.
+ *
+ * And of a request whose payment is still open while card payments are stopped:
+ *
+ * - `paused`: Restro will never charge it; `pausedHeld` the same where a hold was made, which the
+ *   bank may still show.
+ * - `beingChecked`: nobody can say yet that nothing was charged, so do not pay again.
  */
-export type SongMoneyNote = 'notCharged' | 'bankReleases' | 'askStaff'
+export type SongMoneyNote =
+  | 'notCharged'
+  | 'bankReleases'
+  | 'askStaff'
+  | 'paused'
+  | 'pausedHeld'
+  | 'beingChecked'
 
 /** Where one of his requests stands, in the screen's terms. */
 export type SongStage =
@@ -542,6 +557,11 @@ export type SongStage =
   | { readonly kind: 'waiting'; readonly place: number | null; readonly note?: SongMoneyNote }
   /** In the DJ's awaiting-play set (D164): there is no order inside it, so no place. */
   | { readonly kind: 'with_dj'; readonly note?: SongMoneyNote }
+  /**
+   * Card payments stopped while the card step was open or the request was ending (#1290): no card
+   * form, no place and no word that nothing was taken. The note is all there is to say.
+   */
+  | { readonly kind: 'checking'; readonly note: SongMoneyNote }
   /**
    * The DJ played it (or read the greeting out). `outcome` is which money line is true for a paid
    * request, and null for a free one: a free request has no money, and `songMoneyOutcome` would
@@ -555,10 +575,11 @@ export type SongStage =
   /**
    * It ended without a play: which money line is true (a release, never a refund), and where the
    * release itself stands (#770). The headline is true throughout; only the release sub-line cares.
+   * `outcome` is null where card payments stopped and that alone ended it: the note says it all.
    */
   | {
       readonly kind: 'ended'
-      readonly outcome: SongMoneyOutcome
+      readonly outcome: SongMoneyOutcome | null
       readonly release: SongRelease
       readonly note?: SongMoneyNote
     }
@@ -613,6 +634,41 @@ function overNoteOf(request: SongGuestRequest): { readonly note?: SongMoneyNote 
 /** The request statuses that mean it is over without a play. */
 const ENDED = ['withdrawn', 'released', 'swept', 'not_played', 'refused']
 
+/** The payment reasons a stop itself writes; any other is the request's own ending. */
+const STOP_REASONS = ['paying_paused', 'access_refused']
+
+/**
+ * The stage of a request whose payment is open while card payments are stopped (#1290), or null
+ * where the lines it always had are true and say all of it.
+ *
+ * A request that goes on keeps its place while its money is checked. Once Restro will never charge
+ * the card there is no money behind it, so it is over for this guest, and it says so without
+ * waiting for the hold's release. A request that ended by itself before that, taken back or not
+ * played in time, already reads that nothing was taken, and why.
+ */
+function stoppedStage(request: SongGuestRequest): SongStage | null {
+  const { stopped, status, moneyState } = request
+  if (stopped === undefined || request.ownFree) return null
+  const over = request.withdrawn || ENDED.includes(status)
+  if (stopped === 'checking') {
+    if (status === 'played') return { kind: 'played', outcome: null, note: 'beingChecked' }
+    if (moneyState !== 'held' || over) return { kind: 'checking', note: 'beingChecked' }
+    if (status === 'with_dj') return { kind: 'with_dj', note: 'beingChecked' }
+    return { kind: 'waiting', place: request.isFree ? null : request.place, note: 'beingChecked' }
+  }
+  const note = stopped === 'uncharged_held' ? 'pausedHeld' : 'paused'
+  const own = request.reason !== null && !STOP_REASONS.includes(request.reason)
+  if (status === 'played') {
+    const outcome = songMoneyOutcome({ ...request, moneyState: 'released' })
+    return { kind: 'played', outcome, ...(own ? {} : { note }) }
+  }
+  if (over && own) {
+    const outcome = songMoneyOutcome({ ...request, moneyState: 'released' })
+    return { kind: 'ended', outcome, release: releaseOf(request) }
+  }
+  return { kind: 'ended', outcome: null, release: 'none', note }
+}
+
 /**
  * Which stage a request is at. Pure; never throws, so an unknown word can never blank the screen.
  *
@@ -623,6 +679,8 @@ const ENDED = ['withdrawn', 'released', 'swept', 'not_played', 'refused']
  * so the one thing the first asker sees when somebody pays for their song is a place appearing.
  */
 export function songStage(request: SongGuestRequest): SongStage {
+  const stopped = stoppedStage(request)
+  if (stopped !== null) return stopped
   const { status, moneyState, reason } = request
   const view = {
     status,

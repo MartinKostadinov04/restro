@@ -2556,6 +2556,7 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
 
           it('the lines already back, after a release refused before: given back once', async () => {
             const { id, late, lands, before } = await waiting()
+            const charges = await captureSteps(late.holdId)
             await ends[how](id)
             engine.fault('release', { kind: 'refuse', code: 'not_supported' })
             await drive(id, 6)
@@ -2570,6 +2571,8 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
             await refunds()
             await drive(id)
             await givenBackOnce(id, late.holdId, before)
+            // A card being let go is never charged again, its first charge unanswered or not (#1290).
+            expect(await captureSteps(late.holdId)).toEqual(charges)
           })
         })
 

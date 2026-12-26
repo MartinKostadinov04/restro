@@ -133,10 +133,9 @@ export function payScenarios(): readonly PayScenario[] {
     screen: PayScreen['kind'],
     changes: Partial<PaymentView> = {},
   ): PayScenario => ({
-    name:
-      changes.reason === undefined || changes.reason === null
-        ? state
-        : `${state}:${changes.reason}`,
+    name: [state, changes.reason, changes.stopped]
+      .filter((part) => part !== undefined && part !== null)
+      .join(':'),
     payment: payment({
       state,
       form: state === 'awaiting_guest' ? { confirmSeconds: 120 } : null,
@@ -149,14 +148,26 @@ export function payScenarios(): readonly PayScenario[] {
   const byState: Record<PaymentView['state'], PayScenario[]> = {
     requested: [of('requested', 'preparing', { amountMinor: null })],
     priced: [of('priced', 'preparing')],
-    awaiting_guest: [of('awaiting_guest', 'card')],
-    held: [of('held', 'waiting')],
+    // With card payments stopped before it was settled, how its money stands decides (#1290).
+    awaiting_guest: [
+      of('awaiting_guest', 'card'),
+      of('awaiting_guest', 'checking', { stopped: 'checking' }),
+      of('awaiting_guest', 'ended', { stopped: 'uncharged' }),
+    ],
+    held: [
+      of('held', 'waiting'),
+      of('held', 'checking', { stopped: 'checking' }),
+      of('held', 'ended', { stopped: 'uncharged_held' }),
+    ],
     queued: [of('queued', 'waiting')],
     isolated: [of('isolated', 'waiting')],
     entered: [of('entered', 'waiting')],
     checked: [of('checked', 'waiting')],
     closed: [of('closed', 'waiting')],
-    cancelling: [of('cancelling', 'waiting')],
+    cancelling: [
+      of('cancelling', 'waiting'),
+      of('cancelling', 'ended', { reason: 'paying_paused', stopped: 'uncharged_held' }),
+    ],
     captured: [
       of('captured', 'paid', {
         tipMinor: 250,
@@ -171,7 +182,10 @@ export function payScenarios(): readonly PayScenario[] {
       of('released', 'ended', { reason: 'paying_paused' }),
       of('released', 'ended', { reason: 'item_unavailable' }),
     ],
-    unconfirmed: [of('unconfirmed', 'checking')],
+    unconfirmed: [
+      of('unconfirmed', 'checking'),
+      of('unconfirmed', 'checking', { stopped: 'checking' }),
+    ],
     stranded: [of('stranded', 'checking')],
     capture_failed: [of('capture_failed', 'checking')],
     not_charged: [of('not_charged', 'ended')],
@@ -439,6 +453,32 @@ export function shareScenarios(): readonly ShareScenario[] {
       end: 'bill_changed',
       again: true,
     },
+    // Card payments stopped before the bill was paid (#1290): each phone reads its own card's
+    // truth, whatever the others' cards did. One that gave no card follows the whole payment.
+    {
+      ...only('cancelling', 'ended', { reason: 'paying_paused', stopped: 'uncharged' }),
+      name: 'share:stopped:uncharged',
+      end: 'paying_paused',
+    },
+    { ...only('closed', 'checking', { stopped: 'checking' }), name: 'share:stopped:checking' },
+    {
+      ...mine('held', 'ended', {
+        name: 'held:stopped:uncharged',
+        share: { state: 'closed', stopped: 'checking' },
+        hold: { stopped: 'uncharged_held' },
+      }),
+      end: 'paying_paused',
+    },
+    mine('held', 'checking', {
+      name: 'held:stopped:checking',
+      share: { state: 'closed', stopped: 'checking' },
+      hold: { stopped: 'checking' },
+    }),
+    mine('captured', 'charged', {
+      name: 'captured:stopped:charged',
+      share: { state: 'closed', stopped: 'checking' },
+      hold: { stopped: 'charged', chargedMinor: 4_250, tipMinor: 250 },
+    }),
   ]
 }
 

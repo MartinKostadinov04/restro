@@ -62,6 +62,7 @@ import {
   tableOrders,
   venues,
   withTenant,
+  withTenantAtOneMoment,
 } from '@restro/db'
 import { withTenantWrite } from '@restro/db/write'
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, or } from 'drizzle-orm'
@@ -107,6 +108,7 @@ import {
   shareShort,
 } from './group-payment'
 import { GuestLimiter, type GuestLimitName, type LimitAnswer } from './guest-limits'
+import { type GuestHoldStop, type GuestStop, paymentStop, shareStop } from './guest-stopped'
 import {
   type LocationPassClaims,
   openLocationPass,
@@ -1043,7 +1045,8 @@ export async function guestState(
 /**
  * The answer with the table's share, where it has one: left out otherwise, never null. A share not
  * yet final keeps the phone on the fast poll, on any screen; an `unconfirmed` one is not final to a
- * phone, as a manager's answer still moves it (D127 3.5).
+ * phone, as a manager's answer still moves it (D127 3.5). One no card of which will be charged any
+ * more (#1290) has said its last to every phone, so the screen's own pace is enough.
  */
 function withShare<T extends GuestTableState | GuestUnchanged>(
   answer: T,
@@ -1051,7 +1054,7 @@ function withShare<T extends GuestTableState | GuestUnchanged>(
 ): T {
   if (share === null) return answer
   const ended = isFinalPaymentState(share.state) && share.state !== 'unconfirmed'
-  const next = ended ? answer.next : GUEST_POLL_MS.fast
+  const next = ended || share.stopped === 'uncharged' ? answer.next : GUEST_POLL_MS.fast
   return { ...answer, next, share }
 }
 
@@ -1786,6 +1789,12 @@ const HANDLE_PATTERN = /^[A-Za-z0-9_-]{22}$/
 /** How long the paying phone waits between polls of its payment. */
 const PAYMENT_POLL_MS = 2_000
 
+/**
+ * The same once Restro will never charge it (#1290): the phone already says so, and only the hold's
+ * release is still to come, which a provider that refuses Restro's access can put off for long.
+ */
+const LET_GO_POLL_MS = 10_000
+
 /** The payment a `pay.start` with this action id made at this table, or null. */
 async function paymentByAction(
   pool: DbPool,
@@ -2103,6 +2112,8 @@ export interface GuestPaymentView {
     readonly values: Readonly<Record<string, string>>
     readonly confirmSeconds: number
   } | null
+  /** Paying stopped before this payment was settled: how its money stands (#1290). */
+  readonly stopped?: GuestStop
   readonly next: number
 }
 
@@ -2177,7 +2188,7 @@ export async function guestPayment(
   if (!HANDLE_PATTERN.test(input.handle)) return { ok: false, code: 'unknown_payment' }
   const handleHash = hashPaymentHandle(input.handle)
 
-  const found = await withTenant(pool, target.tenantId, async (tx) => {
+  const found = await withTenantAtOneMoment(pool, target.tenantId, async (tx) => {
     const [payment] = await tx
       .select()
       .from(payments)
@@ -2222,6 +2233,7 @@ export async function guestPayment(
       payment: tablePaymentOnly(payment),
       lines,
       receiptStep,
+      stop: await paymentStop({ tx, venueId: target.venueId }, payment),
       now: new Date(),
       bills: reading?.bills,
       timeZone: venue?.timezone ?? 'Europe/Sofia',
@@ -2304,7 +2316,8 @@ export async function guestPayment(
             ),
           }
         : null,
-    next: PAYMENT_POLL_MS,
+    ...(found.stop === undefined ? {} : { stopped: found.stop }),
+    next: found.stop === undefined || found.stop === 'checking' ? PAYMENT_POLL_MS : LET_GO_POLL_MS,
   }
   // Every value of the bill and the payment that is the backend's, the provider's reference and
   // the form's values among them: none may appear outside the form (rule 3).
@@ -2369,7 +2382,13 @@ export interface GuestTableShare {
       readonly values: Readonly<Record<string, string>>
       readonly confirmSeconds: number
     } | null
+    /** Paying stopped before this guest's part was settled: how their own money stands (#1290). */
+    readonly stopped?: GuestHoldStop
+    /** What their card was charged, tip included; only while `stopped` is `charged`. */
+    readonly chargedMinor?: number
   } | null
+  /** Paying stopped before the bill was paid: how its money stands for the whole table (#1290). */
+  readonly stopped?: 'checking' | 'uncharged'
   /** The venue's time zone (IANA). */
   readonly timeZone: string
 }
@@ -2457,7 +2476,7 @@ async function readShare(
   const { handleHash } = input
   const now = new Date()
 
-  const found = await withTenant(pool, target.tenantId, async (tx) => {
+  const found = await withTenantAtOneMoment(pool, target.tenantId, async (tx) => {
     const [payment] = await tx
       .select()
       .from(payments)
@@ -2536,7 +2555,18 @@ async function readShare(
       (refunds.some((row) => row.failedAt === null && row.providerRefundRef !== null) ||
         (mine.capturedMinor !== null && mine.refundedMinor >= mine.capturedMinor))
     const refundFailed = mine !== null && cardRefundFailed(mine, refunds)
-    return { payment, holds, mine, givenBack, refundFailed, lines, bills: reading?.bills, venue }
+    const stop = await shareStop({ tx, venueId: target.venueId }, payment, holds, mine)
+    return {
+      payment,
+      holds,
+      mine,
+      givenBack,
+      refundFailed,
+      stop,
+      lines,
+      bills: reading?.bills,
+      venue,
+    }
   })
   if (found === null) return null
   const { payment, holds, mine, lines } = found
@@ -2602,8 +2632,11 @@ async function readShare(
             // venue has refunded it itself. A
             // share whose end says nothing was charged is not this guest's: their own phone says
             // the venue is checking (`outcome_unknown`), as for any card that was charged (#1290).
+            // One charged and refunded in full while paying is stopped reads the same.
             state: !chargedAfterLetGo(mine)
-              ? mine.state
+              ? found.stop.mineRefunded === true
+                ? 'outcome_unknown'
+                : mine.state
               : !found.givenBack
                 ? 'releasing'
                 : saysUncharged(payment)
@@ -2622,7 +2655,12 @@ async function readShare(
                     ),
                   }
                 : null,
+            ...(found.stop.mine === undefined ? {} : { stopped: found.stop.mine }),
+            ...(found.stop.mine === 'charged' && mine.capturedMinor !== null
+              ? { chargedMinor: mine.capturedMinor }
+              : {}),
           },
+    ...(found.stop.share === undefined ? {} : { stopped: found.stop.share }),
     timeZone: found.venue?.timezone ?? 'Europe/Sofia',
   }
   // Every backend value of the bill, the share and its holds, the provider's references and the

@@ -6,7 +6,7 @@
 // A module of its own below `./pay`: a pause (`./paying-pause`) needs the rule too, and `./pay`
 // imports the pause.
 
-import { paymentAccounts, paymentSteps, payments } from '@restro/db'
+import { paymentAccounts, paymentSteps, payments, type ReadTx } from '@restro/db'
 import { and, asc, eq, inArray, isNull, ne, or } from 'drizzle-orm'
 
 import { goneReason, payingStopped, readAccountChecks } from '../payment-connection'
@@ -103,10 +103,11 @@ async function reasonOfStop(stx: ServiceTx, id: string): Promise<string> {
  *
  * Read without a lock: a stop locks the account and then its payments, so the opposite order here
  * could end in a deadlock. Under the payment's lock it is enough: a stop that commits later waits
- * for this payment, and then sees what was written.
+ * for this payment, and then sees what was written. A guest's read asks it too (`guest-stopped.ts`):
+ * it decides nothing, only what their phone says until its next read.
  */
 export async function payingStoppedAt(
-  stx: ServiceTx,
+  stx: { readonly tx: Pick<ReadTx, 'select'>; readonly venueId: string },
   kept: { readonly providerKind: string; readonly providerAccountRef: string | null },
 ): Promise<boolean> {
   const [account] = await stx.tx

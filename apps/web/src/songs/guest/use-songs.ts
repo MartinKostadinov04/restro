@@ -23,6 +23,8 @@
 
 import type { SongQueueFile } from '@restro/core'
 import {
+  GUEST_STOPS_HEADER,
+  GUEST_STOPS_KNOWN,
   type GuestSongRefusal,
   SONG_MIN_LETTERS,
   type SongAskReply,
@@ -218,7 +220,10 @@ export function useSongs(
     if (organization === null || venue === null) return
     let alive = true
     const query = new URLSearchParams({ organization, venue })
-    fetch(`/api/songs?${query}`, { cache: 'no-store' })
+    fetch(`/api/songs?${query}`, {
+      headers: { [GUEST_STOPS_HEADER]: GUEST_STOPS_KNOWN },
+      cache: 'no-store',
+    })
       .then(async (response) => {
         const parsed = SongsStateSchema.safeParse(await response.json())
         if (!alive) return

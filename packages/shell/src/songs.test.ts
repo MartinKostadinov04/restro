@@ -689,6 +689,45 @@ describe('the queue’s words (#528)', () => {
   })
 })
 
+describe('the stage of a request while card payments are stopped (#1290, D214 number 7)', () => {
+  const stopped = (over: Record<string, unknown> = {}) =>
+    songStage(request({ moneyState: 'held', moneyWasHeld: true, ...over }))
+
+  it('is over once the stop is recorded, with the bank’s line only where a hold was made', () => {
+    expect(stopped({ stopped: 'uncharged_held' })).toEqual({
+      kind: 'ended',
+      outcome: null,
+      release: 'none',
+      note: 'pausedHeld',
+    })
+    expect(stopped({ stopped: 'uncharged', moneyState: 'awaiting_guest' })).toMatchObject({
+      kind: 'ended',
+      note: 'paused',
+    })
+  })
+
+  it('is being checked until then, and is never the card step', () => {
+    expect(stopped({ stopped: 'checking' })).toMatchObject({
+      kind: 'waiting',
+      note: 'beingChecked',
+    })
+    expect(stopped({ stopped: 'checking', moneyState: 'awaiting_guest' })).toEqual({
+      kind: 'checking',
+      note: 'beingChecked',
+    })
+    expect(stopped({ stopped: 'checking', status: 'played' })).toEqual({
+      kind: 'played',
+      outcome: null,
+      note: 'beingChecked',
+    })
+  })
+
+  it('leaves a guest’s own free ask as it is, whoever else’s card is stopped', () => {
+    const free = { isFree: false, ownFree: true, moneyState: null }
+    expect(stopped({ ...free, stopped: 'checking' })).toEqual(stopped(free))
+  })
+})
+
 describe('the stage of a request whose payment Restro lost access to (#1290)', () => {
   const lost = (over: Record<string, unknown> = {}) =>
     songStage(request({ moneyState: 'not_charged', moneyWasHeld: true, ...over }))

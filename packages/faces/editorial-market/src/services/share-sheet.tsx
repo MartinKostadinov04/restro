@@ -12,12 +12,14 @@
 // draws no code of its own and loads no library for one.
 
 import {
+  checkingText,
   type Locale,
   lineNameText,
   NO_TIP,
   offersTakeBack,
   type PayingStrings,
   payMoney,
+  pendingText,
   refusalText,
   type ServiceStrings,
   SHARE_REST,
@@ -25,6 +27,7 @@ import {
   type SharePartChoice,
   type ShareView,
   shareBlock,
+  shareChargedText,
   shareEndText,
   shareHoldCommand,
   sharePart,
@@ -492,10 +495,21 @@ export function ShareSheet({
           </StatePanel>
         </Screen>
       )
-    case 'checking':
+    case 'checking': {
+      const { title, body } = checkingText(w, screen)
       return (
         <Screen kind="checking">
-          <StatePanel tone="plain" title={w.checkingTitle} hint={w.checkingBody}>
+          <StatePanel tone="plain" title={title} hint={body}>
+            <CallWaiter />
+            {back}
+          </StatePanel>
+        </Screen>
+      )
+    }
+    case 'charged':
+      return (
+        <Screen kind="charged">
+          <StatePanel tone="plain" title={shareChargedText(w, screen, share, locale)}>
             <CallWaiter />
             {back}
           </StatePanel>
@@ -504,7 +518,11 @@ export function ShareSheet({
     case 'ended':
       return (
         <Screen kind="ended" end={screen.end}>
-          <StatePanel tone="bad" title={shareEndText(w, screen.end)}>
+          <StatePanel
+            tone="bad"
+            title={shareEndText(w, screen.end)}
+            hint={pendingText(w, screen) ?? undefined}
+          >
             {screen.again ? (
               <button
                 type="button"

@@ -56,8 +56,10 @@ import {
   guestLinkTokenFits,
   guestLinkTokenHash,
 } from './booking-link'
+import { isFinalPaymentState } from './capture-state'
 import type { ServiceOptions } from './engine'
 import { type HumanCheck, hashPaymentHandle, type QueuePayment } from './guest'
+import { type GuestPrepaymentStop, prepaymentStop, type StoppablePrepayment } from './guest-stopped'
 import {
   type BookingSpotState,
   bookingPlanOf,
@@ -439,6 +441,15 @@ export interface GuestLinkBooking {
   } | null
   /** How the prepayment ended when Restro lost access to the payment account (D213); else absent. */
   readonly prepaymentEnded?: 'not_charged' | 'checking'
+  /**
+   * How a prepayment not settled yet stands while the venue's card payments are stopped (#1290),
+   * with the amount asked; else absent. Its line replaces the pay step.
+   */
+  readonly prepaymentStopped?: {
+    readonly state: GuestPrepaymentStop
+    readonly amountMinor: number
+    readonly currency: string
+  }
 }
 
 /**
@@ -484,9 +495,13 @@ export async function readGuestBooking(
         prepayMinor: reservations.prepayMinor,
         prepayCurrency: reservations.prepayCurrency,
         payment: {
+          id: payments.id,
           state: payments.state,
           reason: payments.reason,
           captureBefore: payments.captureBefore,
+          // Read for the stop alone (#1290): neither leaves this function.
+          providerKind: payments.providerKind,
+          providerAccountRef: payments.providerAccountRef,
         },
       })
       .from(reservations)
@@ -519,7 +534,14 @@ export async function readGuestBooking(
       .innerJoin(spots, eq(spots.id, reservationSpots.spotId))
       .where(and(eq(reservationSpots.reservationId, found.id), isNull(reservationSpots.releasedAt)))
     const clock = wallClock(found.startsAt, venue.timezone)
-    const prepayment = guestLinkPrepaymentOf(found, input.prepaymentsAllowed === true, input.now)
+    const asked = guestLinkPrepaymentOf(found, input.prepaymentsAllowed === true, input.now)
+    const stopped = await guestLinkStopOf(
+      { tx, venueId: input.venueId },
+      found,
+      asked?.canPay === true,
+      input.now,
+    )
+    const prepayment = asked === null || stopped === undefined ? asked : { ...asked, canPay: false }
     const ended = guestLinkEndedOf(found, input.now)
     return {
       venueName: venue.name,
@@ -542,8 +564,35 @@ export async function readGuestBooking(
                 prepayment.canPay && (await venueEmailsPrepaymentReceipt(tx, input.venueId)),
             },
       ...(ended === null ? {} : { prepaymentEnded: ended }),
+      ...(stopped === undefined ? {} : { prepaymentStopped: stopped }),
     }
   })
+}
+
+/**
+ * How a prepayment not settled yet stands on the guest's link while card payments are stopped
+ * (#1290), or undefined: none asked, money on the record, ended, or paying works. Before the guest
+ * opened a card form there is something to say only where the link would offer to pay.
+ */
+async function guestLinkStopOf(
+  reads: Parameters<typeof prepaymentStop>[0],
+  found: PrepaymentFacts & {
+    readonly prepayMinor: number | null
+    readonly prepayCurrency: string | null
+    readonly payment: StoppablePrepayment | null
+  },
+  payable: boolean,
+  now: Date,
+): Promise<GuestLinkBooking['prepaymentStopped']> {
+  if (found.prepayMinor === null || found.prepayCurrency === null) return undefined
+  if (!['pending', 'held', 'checking'].includes(prepaymentLife(found, now))) return undefined
+  const open =
+    found.payment !== null && !isFinalPaymentState(found.payment.state) ? found.payment : null
+  if (open === null && !payable) return undefined
+  const state = await prepaymentStop(reads, open, now)
+  return state === undefined
+    ? undefined
+    : { state, amountMinor: found.prepayMinor, currency: found.prepayCurrency }
 }
 
 /**
@@ -747,6 +796,8 @@ export interface BookingPrepaymentRead {
     'amount_minor' | 'currency' | 'wording' | 'refund_wording'
   > | null
   readonly form: { readonly provider: string; readonly values: Record<string, string> } | null
+  /** How it stands while the venue's card payments are stopped (#1290); absent while they work. */
+  readonly stopped?: GuestPrepaymentStop
 }
 
 /**
@@ -813,6 +864,8 @@ export async function readBookingPrepayment(
         id: payments.id,
         state: payments.state,
         providerKind: payments.providerKind,
+        providerAccountRef: payments.providerAccountRef,
+        captureBefore: payments.captureBefore,
         formValues: payments.formValues,
         sessionEndsAt: payments.sessionEndsAt,
         reason: payments.reason,
@@ -833,7 +886,13 @@ export async function readBookingPrepayment(
       .select({ online: reservationSettings.online })
       .from(reservationSettings)
       .where(eq(reservationSettings.venueId, input.venueId))
-    return { row, online: readOnlineSettings(settings?.online), now: new Date() }
+    const now = new Date()
+    return {
+      row,
+      online: readOnlineSettings(settings?.online),
+      stopped: await prepaymentStop({ tx, venueId: input.venueId }, row, now),
+      now,
+    }
   })
   if (found === null) return null
   const { row, online, now } = found
@@ -869,5 +928,6 @@ export async function readBookingPrepayment(
             refund_wording: { ...online.refundWording },
           },
     form: atForm ? { provider: row.providerKind, values } : null,
+    ...(found.stopped === undefined ? {} : { stopped: found.stopped }),
   }
 }
