@@ -50,8 +50,11 @@ import type { ViewMoney } from './money'
 import type {
   BillLineStatus,
   PaymentState,
+  PaymentStop,
   RequestStatus,
   ShareHoldState,
+  ShareHoldStop,
+  ShareStop,
 } from './service-vocabulary'
 import type { ViewText } from './text'
 
@@ -725,6 +728,8 @@ export interface PaymentView {
   readonly timeZone: string
   /** The card form is ready for the guest (the state is `awaiting_guest`); the slot is filled. */
   readonly form: { readonly confirmSeconds: number } | null
+  /** Card payments stopped before it was settled: how its money stands (#1290). */
+  readonly stopped?: PaymentStop
 }
 
 /** One line of the shared amount of a group payment: what the table is settling together. */
@@ -753,6 +758,10 @@ export interface ShareHoldView {
   readonly tipMinor: number
   /** The card form is ready for this guest; the slot is filled. */
   readonly form: { readonly confirmSeconds: number } | null
+  /** Card payments stopped before the bill was paid: how this guest's money stands (#1290). */
+  readonly stopped?: ShareHoldStop
+  /** What this guest's card was charged, tip included: only while `stopped` is `charged`. */
+  readonly chargedMinor?: number
 }
 
 /**
@@ -793,6 +802,8 @@ export interface ShareView {
   readonly lines: readonly ShareLineView[]
   /** This phone's own part, or null while it has taken none. */
   readonly mine: ShareHoldView | null
+  /** Card payments stopped before the bill was paid: how it stands for the whole table (#1290). */
+  readonly stopped?: ShareStop
   /** The venue's time zone (IANA). */
   readonly timeZone: string
 }

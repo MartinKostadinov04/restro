@@ -55,6 +55,7 @@ import { clientAddressFrom } from '../env'
 import { clientNetwork } from '../guard/bad-codes'
 import { VOLUME_WINDOW, VolumeLimiter, type VolumeLimits } from '../guard/network-volume'
 import { paymentHandleOf, queuePaymentStep, readCapped } from '../guest-api'
+import { songsFor } from '../guest-stops'
 import { enqueueJobIn } from '../jobs'
 import { logError, logInfo } from '../log'
 import { rememberChosenSong } from './catalogue'
@@ -205,7 +206,7 @@ export async function handleSongsState(request: Request, deps: SongsApiDeps): Pr
       ...(deps.now === undefined ? {} : { now: deps.now() }),
     })
     if (read === null) return json({ code: 'unknown_venue' }, 404)
-    return json(SongsStateSchema.parse(read))
+    return json(songsFor(request, SongsStateSchema.parse(read)))
   } catch (error) {
     logError('songs_state_failed', error)
     return json({ code: 'failed' }, 500)

@@ -474,11 +474,20 @@ export type PayScreen =
   | { readonly kind: 'paid' }
   /**
    * "The venue is checking the payment": unconfirmed, stranded, capture failed, or no answer whether
-   * the card was charged before Restro lost access to the venue's account (D213).
+   * the card was charged before Restro lost access to the venue's account (D213). `stopped` while
+   * card payments are stopped and the payment is still open (#1290): `checkingText` words both.
    */
-  | { readonly kind: 'checking' }
-  /** Ended with nothing charged; `again` offers "Pay again". `cancelled` is the guest's own. */
-  | { readonly kind: 'ended'; readonly end: PayEnd; readonly again: boolean }
+  | { readonly kind: 'checking'; readonly stopped?: true }
+  /**
+   * Ended with nothing charged; `again` offers "Pay again". `cancelled` is the guest's own. `held`
+   * where a hold was made, which the bank may still show (#1290): `pendingText` says so.
+   */
+  | {
+      readonly kind: 'ended'
+      readonly end: PayEnd
+      readonly again: boolean
+      readonly held?: true
+    }
 
 /** The release reasons the guide words, and the ones that offer "Pay again". */
 const ENDS: Readonly<Record<string, { end: PayEnd; again: boolean }>> = {
@@ -503,13 +512,41 @@ const ENDS: Readonly<Record<string, { end: PayEnd; again: boolean }>> = {
 }
 
 /**
+ * The screen of a payment card payments stopped under (#1290), or null where the stop says nothing
+ * of it. The server says how the money stands: it reads "being checked" until Restro will never
+ * charge it, and from then on that nothing was charged, without waiting for the hold's release.
+ */
+function stoppedPayScreen(payment: PaymentView): PayScreen | null {
+  if (payment.stopped === undefined || payment.taken) return null
+  if (payment.stopped === 'checking') {
+    return paymentIsFinal(payment) ? null : { kind: 'checking', stopped: true }
+  }
+  const held = payment.stopped === 'uncharged_held' ? { held: true as const } : {}
+  // The sent order is on the till, ordered and unpaid: its own words, stopped or not.
+  if (payment.mode === 'pay_first' && payment.reason === 'no_receipt') {
+    return { kind: 'ended', end: 'pay_first_unpaid', again: false, ...held }
+  }
+  if (payment.state !== 'released') {
+    return paymentIsFinal(payment)
+      ? null
+      : { kind: 'ended', end: 'paying_paused', again: false, ...held }
+  }
+  // Let go: the reason it ended with says why, as it always did.
+  const known = payment.reason === null ? undefined : ENDS[payment.reason]
+  return known?.end === 'paying_paused' ? { kind: 'ended', ...known, ...held } : null
+}
+
+/**
  * The screen for this phone's payment. Everything between the hold and the capture is one waiting
  * state with no step of the till named; only money taken is ever drawn as paid: `captured`, or
  * `unconfirmed` with the money taken before a close the POS did not confirm (D202), whose Paid
  * screen says the waiter brings the receipt. A release reason the
- * guide has no words for is `other` (worded calmly with "Nothing was charged").
+ * guide has no words for is `other` (worded calmly with "Nothing was charged"). A payment that card
+ * payments stopped under reads that first (`stoppedPayScreen`).
  */
 export function payScreen(payment: PaymentView): PayScreen {
+  const stopped = stoppedPayScreen(payment)
+  if (stopped !== null) return stopped
   switch (payment.state) {
     case 'requested':
     case 'priced':
@@ -672,6 +709,27 @@ export function orderingClosedText(
   words: ServiceStrings,
 ): string {
   return ordering?.retired === true ? words.refusals.code_retired : words.orderingClosed
+}
+
+/**
+ * The words of a "being checked" screen, a payment's or a group payment's: "Do not pay again" while
+ * card payments are stopped and this guest's money is open (#1290), else that the venue checks it.
+ */
+export function checkingText(
+  words: PayingStrings,
+  screen: { readonly stopped?: true },
+): { readonly title: string; readonly body: string } {
+  return screen.stopped === true
+    ? { title: words.stopped.checkingTitle, body: words.stopped.checkingBody }
+    : { title: words.checkingTitle, body: words.checkingBody }
+}
+
+/**
+ * The line under a stopped payment that ended with nothing charged, where a hold was made for this
+ * guest: the bank may show the amount as pending. Null everywhere else (#1290).
+ */
+export function pendingText(words: PayingStrings, screen: { readonly held?: true }): string | null {
+  return screen.held === true ? words.stopped.pending : null
 }
 
 /**

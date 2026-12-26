@@ -44,6 +44,21 @@ describe('when the page stops asking about a prepayment', () => {
   })
 })
 
+describe('the guest’s own link while card payments are stopped (#1290, D214 number 11)', () => {
+  it('names itself as a page that knows the stop, and keeps what the server says of it', async () => {
+    const prepaymentStopped = { state: 'held', amountMinor: 2000, currency: 'EUR' }
+    const fetched = vi.fn(async (_url: string, _init?: RequestInit) =>
+      json({ ...BOOKING, prepayment: null, prepaymentStopped }),
+    )
+    vi.stubGlobal('fetch', fetched)
+    const { result } = renderHook(() => useGuestLinkBinding(LOADED, 'a-token', vi.fn()))
+    await waitFor(() =>
+      expect(result.current?.booking?.prepaymentStopped).toEqual(prepaymentStopped),
+    )
+    expect(fetched.mock.calls[0]?.[1]?.headers).toMatchObject({ 'X-Restro-Stops': '1' })
+  })
+})
+
 describe('a pay step refused on the guest’s own link (D213)', () => {
   it('reads the booking again and shows how the prepayment ended, with no failure line', async () => {
     // CI builds with a Turnstile key; with one, the pay step waits for a script jsdom never loads.

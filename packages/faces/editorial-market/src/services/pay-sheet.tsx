@@ -20,6 +20,7 @@
 
 import {
   type ConfirmationView,
+  checkingText,
   choosePay,
   confirmationOf,
   endText,
@@ -49,6 +50,7 @@ import {
   payScreen,
   paySignedMoney,
   payStartCommand,
+  pendingText,
   pickTable,
   pickWhole,
   prepareConfirmation,
@@ -1051,15 +1053,17 @@ export function PaymentScreen({
           </StatePanel>
         </Screen>
       )
-    case 'checking':
+    case 'checking': {
+      const { title, body } = checkingText(w, screen)
       return (
         <Screen kind="checking">
-          <StatePanel tone="plain" title={w.checkingTitle} hint={w.checkingBody}>
+          <StatePanel tone="plain" title={title} hint={body}>
             {call}
             {back}
           </StatePanel>
         </Screen>
       )
+    }
     case 'ended':
       return (
         <Screen kind="ended" end={screen.end}>
@@ -1070,6 +1074,7 @@ export function PaymentScreen({
               screen.end,
               o.state.paying == null ? null : money(o.state.paying.minCardMinor),
             )}
+            hint={pendingText(w, screen) ?? undefined}
           >
             {screen.again ? (
               <button
