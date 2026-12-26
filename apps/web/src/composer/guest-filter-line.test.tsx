@@ -17,7 +17,7 @@ import { GuestFilterLine } from './guest-filter-line'
 vi.mock('@/server/composer/guest-features-actions', () => ({
   saveGuestFeaturesAction: vi.fn(),
 }))
-vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), dismiss: vi.fn() } }))
 
 const VENUE = 'vn_0123456789ABCDEFGHIJKL'
 
@@ -122,7 +122,7 @@ describe('the guests’ filter line', () => {
     })
     await waitFor(() => expect(filters().getAttribute('aria-checked')).toBe('true'))
     await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(2))
-    expect(vi.mocked(toast.success).mock.calls[1]?.[1]).toBeUndefined()
+    expect(vi.mocked(toast.success).mock.calls[1]?.[1]?.action).toBeUndefined()
   })
 
   it('says why a save was refused in the error toast that stays, and puts the switch back', async () => {

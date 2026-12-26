@@ -232,6 +232,7 @@ export function TagList({
         </>
       )}
       <p className="text-xs text-muted-foreground">{view('shared')}</p>
+      <p className="text-xs text-muted-foreground">{view('dietNote')}</p>
     </div>
   )
 }

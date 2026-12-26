@@ -26,7 +26,7 @@ import {
   XIcon,
 } from 'lucide-react'
 import { useLocale, useTranslations } from 'next-intl'
-import { type FormEvent, useOptimistic, useRef, useState, useTransition } from 'react'
+import { type FormEvent, useEffect, useOptimistic, useRef, useState, useTransition } from 'react'
 import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
@@ -41,6 +41,7 @@ import { pickLocalized } from '@/fields/localized'
 import { TAG_COLOR_CLASSES, TagChip } from '@/fields/tag-chip'
 import { isAdminLocale, toDataLocale } from '@/i18n/locales'
 import { cn } from '@/lib/utils'
+import { STAYS } from '@/service/use-settings-run'
 
 import type { ActionResult } from './action-result'
 import { AddItemsSheet } from './add-items-sheet'
@@ -90,6 +91,13 @@ interface Undo {
   readonly stillCurrent: (now: TagsData) => boolean
 }
 
+/** Equal whatever order the database gave a name's languages back in. */
+function sameValue(a: unknown, b: unknown): boolean {
+  const flat = (value: unknown) =>
+    typeof value === 'object' && value !== null ? Object.entries(value).sort() : value
+  return JSON.stringify(flat(a)) === JSON.stringify(flat(b))
+}
+
 export function TagsView({
   venueId,
   menuId,
@@ -104,6 +112,7 @@ export function TagsView({
   const words = useTranslations('composer.tagsView')
   const fields = useTranslations('fields.tags')
   const owner = useTranslations('ownerSettings')
+  const toasts = useTranslations('songs.toasts')
   const uiLocale = useLocale()
   const locale = toDataLocale(isAdminLocale(uiLocale) ? uiLocale : 'bg')
   // A rename writes the language on screen; one the venue does not use is its main one.
@@ -114,6 +123,14 @@ export function TagsView({
   const [, startTransition] = useTransition()
   const latest = useRef(data)
   latest.current = data
+  // An Undo checks what is on screen, so its toast goes when the view does.
+  const undoIds = useRef(new Set<string>())
+  useEffect(
+    () => () => {
+      for (const id of undoIds.current) toast.dismiss(id)
+    },
+    [],
+  )
 
   const [chosen, setChosen] = useState<TagId | null>(null)
   const [creating, setCreating] = useState(false)
@@ -154,7 +171,7 @@ export function TagsView({
         } catch {
           result = { ok: false, error: 'failed' }
         }
-        if (!result.ok) toast.error(t(`errors.${result.error}`, { source: '' }))
+        if (!result.ok) toast.error(t(`errors.${result.error}`, { source: '' }), STAYS)
         else after?.()
         resolve(result.ok)
       })
@@ -162,16 +179,14 @@ export function TagsView({
   }
 
   function offerUndo(undo: Undo) {
+    undoIds.current.add(undo.id)
     toast.success(undo.text, {
       id: undo.id,
       action: {
-        label: owner('st_undo'),
+        label: toasts('undo'),
         onClick: () => {
           if (!undo.stillCurrent(latest.current)) {
-            toast.error(t('errors.stale'), {
-              duration: Number.POSITIVE_INFINITY,
-              closeButton: true,
-            })
+            toast.error(t('errors.stale'), STAYS)
             return
           }
           void mutate(undo.op, undo.write)
@@ -193,8 +208,7 @@ export function TagsView({
         text,
         op: { type: 'upsert', tag: { ...tag, ...before } },
         write: write(before),
-        stillCurrent: (now) =>
-          JSON.stringify(tagNow(now, tag.id)?.[key]) === JSON.stringify(patch[key]),
+        stillCurrent: (now) => sameValue(tagNow(now, tag.id)?.[key], patch[key]),
       }),
     )
   }
@@ -260,6 +274,21 @@ export function TagsView({
 
   function writeItems(tagId: TagId, add: NodeId[], remove: NodeId[]) {
     return () => setTagItemsAction({ venueId, tagId, add, remove })
+  }
+
+  /** "Add items" as one change; its Undo writes the opposite one. */
+  function saveItems(tagId: TagId, add: NodeId[], remove: NodeId[]) {
+    return mutate({ type: 'items', tagId, add, remove }, writeItems(tagId, add, remove), () =>
+      offerUndo({
+        id: `tag-items:${tagId}`,
+        text: owner('st_saved'),
+        op: { type: 'items', tagId, add: remove, remove: add },
+        write: writeItems(tagId, remove, add),
+        stillCurrent: (now) =>
+          add.every((id) => now.items[id]?.tags.includes(tagId) === true) &&
+          remove.every((id) => now.items[id]?.tags.includes(tagId) === false),
+      }),
+    )
   }
 
   function untag(tag: TagRow, itemId: NodeId, itemName: string) {
@@ -484,7 +513,7 @@ export function TagsView({
             <TaggedItems
               data={data}
               tag={selected}
-              canEdit={canEdit && !selected.archived}
+              canEdit={canEdit}
               addRef={addButton}
               onAdd={() => setAdding(true)}
               onRemove={(itemId, itemName) => untag(selected, itemId, itemName)}
@@ -525,13 +554,7 @@ export function TagsView({
             // The sheet is gone with its own return of the focus.
             rescueFocus(() => addButton.current)
           }}
-          onSave={(add, remove) =>
-            mutate(
-              { type: 'items', tagId: selected.id, add, remove },
-              writeItems(selected.id, add, remove),
-              () => toast.success(owner('st_saved'), { id: `tag-items:${selected.id}` }),
-            )
-          }
+          onSave={(add, remove) => saveItems(selected.id, add, remove)}
         />
       ) : null}
       <TryFilterSheet
@@ -665,7 +688,7 @@ function TaggedItems({
         <h3 className="text-sm font-semibold" data-testid="tag-items-heading">
           {t('itemsWithTag', { n: items.length })}
         </h3>
-        {canEdit ? (
+        {canEdit && !tag.archived ? (
           <Button
             ref={addRef}
             type="button"

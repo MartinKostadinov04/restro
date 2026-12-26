@@ -9,7 +9,7 @@
 import type { GuestFeatures } from '@restro/core'
 import { FilterIcon, LockIcon } from 'lucide-react'
 import { useTranslations } from 'next-intl'
-import { useId, useState, useTransition } from 'react'
+import { useEffect, useId, useRef, useState, useTransition } from 'react'
 import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
@@ -31,39 +31,45 @@ export interface GuestFilterLineProps {
   readonly onTry: () => void
 }
 
+const TOAST_ID = 'guest-filter'
+
 export function GuestFilterLine({ venueId, features, canEdit, onTry }: GuestFilterLineProps) {
   const tv = useTranslations('composer.tagsView')
   const t = useTranslations('composer.menuFilters')
-  const owner = useTranslations('ownerSettings')
+  const toasts = useTranslations('songs.toasts')
   const id = useId()
   // What the switch shows: the saved value, moved at once and put back when the save is refused.
   const [shown, setShown] = useState(features.filters)
   const [pending, startTransition] = useTransition()
   const locked = !canEdit || pending
+  // An Undo may be tapped later: it writes over the other features as they are then.
+  const latest = useRef(features)
+  latest.current = features
+  // Gone with the view: the toast would otherwise write over features it no longer sees.
+  useEffect(() => () => void toast.dismiss(TOAST_ID), [])
 
   /** Saves the whole set with the filters switch at `next`; Undo saves it as it was. */
   function write(next: boolean, undoTo: boolean | null, before: boolean) {
     startTransition(async () => {
       const result = await saveGuestFeaturesAction({
         venueId,
-        features: { ...features, filters: next },
+        features: { ...latest.current, filters: next },
       }).catch(() => ({ ok: false, error: 'failed' }) as const)
       if (result.ok) {
         setShown(next)
-        toast.success(
-          t('saved'),
-          undoTo === null
-            ? undefined
-            : {
-                action: {
-                  label: owner('st_undo'),
+        toast.success(t('saved'), {
+          id: TOAST_ID,
+          action:
+            undoTo === null
+              ? undefined
+              : {
+                  label: toasts('undo'),
                   onClick: () => {
                     setShown(undoTo)
                     write(undoTo, null, next)
                   },
                 },
-              },
-        )
+        })
         return
       }
       setShown(before)

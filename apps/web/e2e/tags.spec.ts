@@ -127,7 +127,7 @@ test('"Add items" gives the tag to five items at once; one is taken off and put 
 
   await page.getByRole('button', { name: `Махни тага от ${five[0]}`, exact: true }).click()
   await expect(tagged()).toHaveCount(4)
-  await page.getByRole('button', { name: 'Отмяна', exact: true }).click()
+  await page.getByRole('button', { name: 'Отмени', exact: true }).click()
   await expect(tagged()).toHaveCount(5)
   await settle()
   await openStructure()

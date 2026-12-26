@@ -22,7 +22,7 @@ vi.mock('./tag-actions', () => ({
 }))
 vi.mock('@/server/composer/guest-features-actions', () => ({ saveGuestFeaturesAction: vi.fn() }))
 vi.mock('@/server/publish/actions', () => ({ previewDraftAction: vi.fn() }))
-vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), dismiss: vi.fn() } }))
 
 const VENUE = 'vn_0123456789ABCDEFGHIJKL'
 const FEATURES: GuestFeatures = {
@@ -164,6 +164,8 @@ describe('the list of tags', () => {
     await user.click(within(screen.getByTestId('tag-archived-row')).getByTestId('tag-pick'))
     expect(within(detail()).getByText(/guests don't see it/)).toBeTruthy()
     expect(screen.queryByTestId('tag-add-items')).toBeNull()
+    // Its items are kept, and can still be taken off.
+    expect(within(detail()).getByRole('button', { name: /Remove the tag/ })).toBeTruthy()
     expect(within(detail()).getByTestId('tag-items-heading').textContent).toBe(
       'Items with this tag (1)',
     )
@@ -213,6 +215,33 @@ describe('the chosen tag', () => {
       id: ids.signature,
       color: 'accent',
     })
+  })
+
+  it('undoes a new name although the server gives its languages back in another order', async () => {
+    const { user, ids, data, serverNow } = setup()
+    await user.click(screen.getByTestId('tag-pencil'))
+    const field = screen.getByTestId('tag-rename-input')
+    await user.clear(field)
+    await user.type(field, 'House{Enter}')
+    await waitFor(() => expect(toast.success).toHaveBeenCalled())
+    serverNow({
+      ...data,
+      tags: data.tags.map((tag) =>
+        tag.id === ids.signature ? { ...tag, label: { en_US: 'House', bg_BG: 'Signature' } } : tag,
+      ),
+    })
+    undo()
+    await waitFor(() => expect(actions.updateTagAction).toHaveBeenCalledTimes(2))
+    expect(toast.error).not.toHaveBeenCalled()
+  })
+
+  it('says when a tag has no items yet', async () => {
+    const made = makeTagsData()
+    const items = Object.fromEntries(
+      Object.entries(made.data.items).map(([id, item]) => [id, { ...item, tags: [] }]),
+    )
+    setup({ made: { ...made, data: { ...made.data, items } } })
+    expect(within(detail()).getByText('No items have this tag yet.')).toBeTruthy()
   })
 
   it('shows the name in the other language and opens the names panel', async () => {
@@ -284,6 +313,27 @@ describe('"Add items"', () => {
     const sheet = await open(user)
     const section = box(sheet, /^Section a0\s*1 of 2$/)
     expect(section.getAttribute('aria-checked')).toBe('mixed')
+  })
+
+  it('offers Undo for what it saved, writing the opposite change', async () => {
+    const { user, ids, data, serverNow } = setup()
+    const sheet = await open(user)
+    await user.click(box(sheet, 'Lager'))
+    await user.click(within(sheet).getByTestId('add-items-save'))
+    await waitFor(() => expect(toast.success).toHaveBeenCalled())
+    const lager = data.items[ids.lager] as NonNullable<(typeof data.items)[typeof ids.lager]>
+    serverNow({
+      ...data,
+      items: { ...data.items, [ids.lager]: { ...lager, tags: [...lager.tags, ids.signature] } },
+    })
+    undo()
+    await waitFor(() => expect(actions.setTagItemsAction).toHaveBeenCalledTimes(2))
+    expect(actions.setTagItemsAction).toHaveBeenLastCalledWith({
+      venueId: VENUE,
+      tagId: ids.signature,
+      add: [],
+      remove: [ids.lager],
+    })
   })
 
   it('writes nothing on Cancel, and returns the focus to "Add items"', async () => {

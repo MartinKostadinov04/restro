@@ -899,6 +899,7 @@
       "add": "Add",
       "archive": "Archive",
       "shared": "Tags are shared by all of the venue's menus.",
+      "dietNote": "Diet is a fixed list, separate from your own tags.",
       "addItems": "Add items",
       "itemsWithTag": "Items with this tag ({n})",
       "noItems": "No items have this tag yet.",
