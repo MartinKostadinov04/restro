@@ -82,7 +82,11 @@ export function ResponsiveSheet({
           }}
         >
           <DrawerHeader
-            className={cn('relative border-b pr-12 text-left', headerAction && 'pr-24')}
+            className={cn(
+              'relative border-b pr-12 text-left',
+              headerAction &&
+                'pr-24 group-data-[vaul-drawer-direction=bottom]/drawer-content:text-left',
+            )}
           >
             <DrawerTitle className="min-w-0 break-words" data-testid={titleTestId}>
               {title}

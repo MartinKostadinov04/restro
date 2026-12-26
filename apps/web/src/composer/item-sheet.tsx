@@ -198,7 +198,10 @@ export function ItemSheet({
   const changed = !readOnly && changes !== null && changes.edits.length + changes.invalid.length > 0
   const dirty = changed || (!readOnly && photoSave !== null)
   useLeaveWarning(dirty)
-  const release = useBackGuard(dirty, () => setAsking(true))
+  // Nothing is sent from the guard's own history entry: after a server action there, stepping
+  // back and then refreshing reloads the whole page (Next 16). So the entry is given up while
+  // `busy`, every save waits for that, and a refused save takes it again.
+  const release = useBackGuard(dirty && !busy, () => setAsking(true))
 
   const setData = useCallback(
     (next: ItemSheetData) => setLoaded({ status: 'ready', data: next }),
@@ -217,10 +220,11 @@ export function ItemSheet({
   }
 
   /** Runs one of the photo's saves; true when it saved. */
-  async function runPhoto(task: Promise<SheetResult>, success: string): Promise<boolean> {
+  async function runPhoto(send: () => Promise<SheetResult>, success: string): Promise<boolean> {
     setBusy(true)
     try {
-      const result = await task
+      await release()
+      const result = await send()
       if (result.ok) {
         setData(result.data)
         onSaved?.()
@@ -240,7 +244,9 @@ export function ItemSheet({
 
   function undoSave(steps: readonly ItemUndoStep[]) {
     if (!target) return
-    undoItemSaveAction(target, itemId, steps)
+    setBusy(true)
+    release()
+      .then(() => undoItemSaveAction(target, itemId, steps))
       .then(async (result) => {
         if (!result.ok) {
           fail(sentence(result.error))
@@ -251,6 +257,7 @@ export function ItemSheet({
         onSaved?.()
       })
       .catch(() => fail(t('errors.failed')))
+      .finally(() => setBusy(false))
   }
 
   /** Saves everything typed as one change; true when nothing typed is left unsaved. */
@@ -270,6 +277,7 @@ export function ItemSheet({
     const paymentOnly = changes.edits.every((edit) => edit.fieldKey === 'payment_mode')
     setBusy(true)
     try {
+      await release()
       const result = await saveItemAction(target, itemId, changes.input)
       if (result.ok) {
         setData(result.data)
@@ -575,28 +583,30 @@ export function ItemSheet({
                       onAttach={(assetId) =>
                         target
                           ? runPhoto(
-                              setItemImageAction(
-                                target,
-                                itemId,
-                                assetId,
-                                data.image?.alt ?? {},
-                                null,
-                              ),
+                              () =>
+                                setItemImageAction(
+                                  target,
+                                  itemId,
+                                  assetId,
+                                  data.image?.alt ?? {},
+                                  null,
+                                ),
                               t('imageSaved'),
                             )
                           : Promise.resolve(false)
                       }
-                      onSaveDetails={(alt: LocalizedText, focal) =>
-                        target && data.image
+                      onSaveDetails={(alt: LocalizedText, focal) => {
+                        const assetId = data.image?.assetId
+                        return target && assetId
                           ? runPhoto(
-                              setItemImageAction(target, itemId, data.image.assetId, alt, focal),
+                              () => setItemImageAction(target, itemId, assetId, alt, focal),
                               t('saved'),
                             )
                           : Promise.resolve(false)
-                      }
+                      }}
                       onRemove={() =>
                         target
-                          ? runPhoto(removeItemImageAction(target, itemId), t('imageRemoved'))
+                          ? runPhoto(() => removeItemImageAction(target, itemId), t('imageRemoved'))
                           : Promise.resolve(false)
                       }
                       onPending={onPhotoPending}

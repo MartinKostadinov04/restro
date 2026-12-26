@@ -142,6 +142,10 @@ test('open an item from barsy, edit it, translate it, give it a photo, read its 
   await shot(page, 'media-en-light')
 
   // --- History shows the changes, newest first, with who made them -----------------------------
+  // The saves' toasts lie over the top right, the panel's menu included; they leave by themselves
+  // once the pointer is away.
+  await page.mouse.move(0, 0)
+  await expect(page.locator('[data-sonner-toast]')).toHaveCount(0, { timeout: 15_000 })
   await sheet.getByTestId('item-panel-menu').click()
   await page.getByRole('menuitem', { name: 'History' }).click()
   const history = sheet.getByTestId('item-sheet-history')

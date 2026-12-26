@@ -549,7 +549,7 @@ function Chip({
       disabled={disabled}
       onClick={onClick}
       className={cn(
-        'tap-area min-h-9 max-w-full rounded-full border px-3 py-1 text-sm break-words transition-colors focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:outline-none disabled:opacity-60',
+        'tap-area min-h-9 max-w-full rounded-lg border px-3 py-1 text-sm break-words transition-colors focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:outline-none disabled:opacity-60',
         pressed
           ? 'border-primary bg-primary text-primary-foreground'
           : 'border-input bg-background text-foreground enabled:hover:bg-accent',
@@ -814,7 +814,7 @@ function Radios({
       {options.map((option) => (
         <label
           key={option.value}
-          className="flex min-h-11 cursor-pointer items-start gap-3 rounded-md border p-3 has-checked:border-primary has-checked:bg-accent has-disabled:cursor-not-allowed has-disabled:opacity-60"
+          className="flex min-h-11 cursor-pointer items-start gap-3 rounded-md border px-4 py-3 has-checked:border-primary has-checked:bg-accent has-disabled:cursor-not-allowed has-disabled:opacity-60"
         >
           <input
             type="radio"

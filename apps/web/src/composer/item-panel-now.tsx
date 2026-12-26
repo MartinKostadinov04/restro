@@ -72,7 +72,8 @@ export function ItemPanelNow({ itemId }: { itemId: NodeId }) {
       <div className="flex min-h-11 items-center justify-between gap-3">
         <span className="min-w-0 text-sm font-semibold break-words">{panel('shownToGuests')}</span>
         <Switch
-          className="shrink-0"
+          // 24 px tall for a mouse (WCAG 2.5.8), the track still drawn as it is.
+          className="shrink-0 border-y-[3px] bg-clip-padding data-[size=default]:h-6"
           checked={shown.on}
           disabled={!canEdit || shown.blocked}
           onCheckedChange={() => toggleItemHidden(itemId)}

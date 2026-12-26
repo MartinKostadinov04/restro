@@ -375,6 +375,21 @@ describe('ItemSheet', () => {
     expect(screen.getByTestId('item-sheet')).toBeTruthy()
   })
 
+  // From the guard's own history entry, a save ends in a full page reload in Next 16.
+  it("gives the Back guard's history entry up before it saves, and takes it again if refused", async () => {
+    await openHosted()
+    const back = vi.spyOn(window.history, 'back')
+    A.saveItemAction.mockResolvedValueOnce({ ok: false, error: 'failed' })
+    await save()
+    await waitFor(() => expect(toast.error).toHaveBeenCalled())
+    expect(back.mock.invocationCallOrder[0]!).toBeLessThan(
+      A.saveItemAction.mock.invocationCallOrder[0]!,
+    )
+    back.mockRestore()
+    act(() => window.history.back())
+    await screen.findByTestId('item-panel-leave')
+  })
+
   it('counts a photo description not yet saved as unsaved, and Save keeps it separate', async () => {
     const data = item({
       image: {
