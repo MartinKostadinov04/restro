@@ -983,6 +983,7 @@
     },
     "reasons": {
       "gone": "No longer in {source}",
+      "sectionGone": "No longer in {source}",
       "noPrice": "No price in {source}. Add it there."
     },
     "goneFold": "No longer in {source}"

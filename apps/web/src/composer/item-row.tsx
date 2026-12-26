@@ -8,10 +8,11 @@ import { Draggable } from '@hello-pangea/dnd'
 import { formatMoney, type NodeId } from '@restro/core'
 import { GripVerticalIcon, PencilIcon } from 'lucide-react'
 import { useTranslations } from 'next-intl'
-import { useId } from 'react'
+import { useEffect, useId, useRef } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
+import { useIsMobile } from '@/hooks/use-mobile'
 import { cn } from '@/lib/utils'
 
 import {
@@ -63,6 +64,20 @@ export function ItemRow({
   const pencil = useFocusAfterRename(renaming?.kind === 'item' && renaming.id === itemId)
   const reasonText = useReasonText()
   const reasonId = useId()
+  const phone = useIsMobile()
+  // The row "Back on sale" was pressed in: the button goes with the mark, and takes focus with it.
+  const pressedIn = useRef<Element | null>(null)
+  const soldOut = view.items[itemId]?.soldOutTonight === true
+  useEffect(() => {
+    const row = pressedIn.current
+    if (!row || soldOut) return
+    pressedIn.current = null
+    if (document.activeElement !== document.body) return
+    const next =
+      row.querySelector<HTMLElement>('[data-testid="item-visible"]:not(:disabled)') ??
+      row.querySelector<HTMLElement>('[data-testid="item-menu"]')
+    next?.focus()
+  }, [soldOut])
   const item = view.items[itemId]
   if (!item) return null
   const name = itemName(view, itemId, t('unnamedItem'))
@@ -73,6 +88,37 @@ export function ItemRow({
   // Items made by hand are renamed in place (D89); a till's item is named in its sheet.
   const renamable = canEdit && !hasTill && item.origin === 'owned'
   const editing = renamable && renaming?.kind === 'item' && renaming.id === itemId
+
+  const reasonLine = reason ? (
+    <div
+      className={cn(
+        'flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs break-words text-muted-foreground',
+        // On a phone the column is too narrow for the button: the line takes the row's width.
+        phone && 'order-last basis-full',
+      )}
+      data-testid="item-reason"
+    >
+      <span id={reasonId} className="min-w-0">
+        {reasonText(reason, item)}
+      </span>
+      {reason.kind === 'soldOut' && canMarkSoldOut ? (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="h-7 max-w-full shrink whitespace-normal phone:h-auto phone:min-h-11"
+          onClick={(event) => {
+            pressedIn.current = event.currentTarget.closest('li')
+            setSoldOut([itemId], false)
+          }}
+          aria-label={t('soldOut.unmarkFor', { name })}
+          data-testid="item-back-on-sale"
+        >
+          {t('soldOut.unmark')}
+        </Button>
+      ) : null}
+    </div>
+  ) : null
 
   return (
     // Reordering a filtered list would compute its places from a partial list: off while filtered.
@@ -92,6 +138,7 @@ export function ItemRow({
           data-selected={isSelected ? 'true' : undefined}
           className={cn(
             'group mb-2 flex items-center gap-2 rounded-lg border bg-card px-2 py-2 text-card-foreground shadow-xs sm:gap-3 sm:px-3',
+            phone && 'flex-wrap',
             isSelected && 'border-primary bg-primary/5',
             snapshot.isDragging && 'shadow-lg ring-2 ring-ring',
           )}
@@ -170,29 +217,7 @@ export function ItemRow({
                 ) : null}
               </div>
             )}
-            {reason ? (
-              <div
-                className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs break-words text-muted-foreground"
-                data-testid="item-reason"
-              >
-                <span id={reasonId} className="min-w-0">
-                  {reasonText(reason, item)}
-                </span>
-                {reason.kind === 'soldOut' && canMarkSoldOut ? (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="h-7 phone:h-11"
-                    onClick={() => setSoldOut([itemId], false)}
-                    aria-label={t('soldOut.unmarkFor', { name })}
-                    data-testid="item-back-on-sale"
-                  >
-                    {t('soldOut.unmark')}
-                  </Button>
-                ) : null}
-              </div>
-            ) : null}
+            {phone ? null : reasonLine}
             {/* A badge may wrap its own words, or the widest one sets the row's width (S1, 320 px). */}
             <div className="flex min-w-0 flex-wrap items-center gap-1.5 [&_[data-slot=badge]]:max-w-full [&_[data-slot=badge]]:shrink [&_[data-slot=badge]]:whitespace-normal">
               <OriginBadge origin={item.origin} />
@@ -226,6 +251,7 @@ export function ItemRow({
 
           {/* For a member it only opens the item, and marks sold out with that right. */}
           <ItemMenu itemId={itemId} sectionId={sectionId} />
+          {phone ? reasonLine : null}
         </li>
       )}
     </Draggable>

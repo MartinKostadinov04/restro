@@ -54,7 +54,7 @@ export function useSectionLineText() {
       case 'gone':
         return t('visibility.sectionGone', { source })
       case 'noLonger':
-        return t('reasons.gone', { source })
+        return t('reasons.sectionGone', { source })
       case 'hidden':
         return t('visibility.sectionHidden')
       case 'parentHidden':

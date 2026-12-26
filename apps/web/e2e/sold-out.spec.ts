@@ -428,6 +428,36 @@ test('on a phone: the row menu marks, the chip and its list fit the screen', asy
   await unmarkFromChip(page)
 })
 
+test('on a narrow phone "Върни в продажба" stays clear of the switch and the menu', async () => {
+  await openComposer()
+  await markFromRowMenu(page, 'Негрони')
+  const size = page.viewportSize()
+  try {
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 844 })
+      await openComposer()
+      const row = rowOf(page, 'Негрони')
+      const button = await row.getByTestId('item-back-on-sale').boundingBox()
+      expect(button?.height).toBeGreaterThanOrEqual(44)
+      for (const id of ['item-visible', 'item-menu']) {
+        const other = await row.getByTestId(id).boundingBox()
+        const apart =
+          !!button &&
+          !!other &&
+          (button.x + button.width <= other.x ||
+            other.x + other.width <= button.x ||
+            button.y + button.height <= other.y ||
+            other.y + other.height <= button.y)
+        expect(apart, `${id} at ${width}`).toBe(true)
+      }
+    }
+  } finally {
+    if (size) await page.setViewportSize(size)
+  }
+  await openComposer()
+  await unmarkFromChip(page)
+})
+
 test("the mark lapses with the service day: the real worker's tick remakes live.json without it", async ({
   browser,
 }) => {

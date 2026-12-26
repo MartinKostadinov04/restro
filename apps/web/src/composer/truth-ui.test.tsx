@@ -147,6 +147,17 @@ describe('an item’s row', () => {
     )
   })
 
+  it('keeps focus in the row when "Back on sale" is pressed with Enter', async () => {
+    // The action never answers, so the row stays as the press left it.
+    vi.mocked(soldOut.setItemsSoldOutAction).mockImplementationOnce(() => new Promise(() => {}))
+    const { view, ids } = makeTestView()
+    show(withItem(view, ids.negroni, { soldOutTonight: true }))
+    within(rowOf(ids.negroni)).getByTestId('item-back-on-sale').focus()
+    await userEvent.keyboard('{Enter}')
+    expect(within(rowOf(ids.negroni)).queryByTestId('item-back-on-sale')).toBeNull()
+    expect(document.activeElement).toBe(switchOf(ids.negroni))
+  })
+
   it('keeps the sold-out button for a person who may mark but not edit', () => {
     const { view, ids } = makeTestView()
     show(withItem(view, ids.negroni, { soldOutTonight: true }), { canEdit: false })
