@@ -5,7 +5,7 @@
 // venue forget it; and the web app's request for a link needs `settings.alerts` and a sign-in of
 // the last 15 minutes. Every change is a `record` Log entry.
 import { newId } from '@restro/core'
-import { provisionTenant, provisionVenue } from '@restro/core/apply'
+import { changeVenueLanguages, provisionTenant, provisionVenue } from '@restro/core/apply'
 import { createPool, type DbPool } from '@restro/db'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
@@ -298,6 +298,42 @@ describe.skipIf(!hasDatabase)('linking Telegram', () => {
         )
       } finally {
         await query(`update restro.venues set default_locale = 'en_US' where id = $1`, [venueId])
+      }
+    })
+
+    it('still answers in Bulgarian once that venue’s menu opens in English (#1373, D218)', async () => {
+      await query(`update restro.venues set default_locale = 'bg_BG' where id = $1`, [venueId])
+      await changeVenueLanguages(pool, tenantId, {
+        venueId,
+        change: { kind: 'main', language: 'en_US' },
+      })
+      try {
+        await handleStart(deps(), start(personCode(mariaStaffId), privateChat))
+        expect(said[0]?.text).toBe(
+          'Свързани сте в Club Nova. Можете да натискате „Готово“ на известията в групата.',
+        )
+        await handleStart(deps(), start(groupCode()))
+        expect((await venueOfChat(pool, GROUP))?.locale).toBe('bg')
+        said.length = 0
+        const api = createTelegramApi({ pool, telegram, secret: SECRET, now })
+        const tested = await api({
+          tenantId,
+          venueId,
+          actor: { kind: 'user', userId: ownerId, sessionId: `sess-${ownerId}` },
+          signedInAt: new Date().toISOString(),
+          action: 'test',
+        })
+        expect(tested).toEqual({ status: 'accepted' })
+        expect(said[0]?.text).toBe(
+          'Restro: пробно съобщение от Club Nova. Известията ще идват тук.',
+        )
+      } finally {
+        await query(
+          `update restro.venues
+              set default_locale = 'en_US', settings = settings - 'home_language' - 'menu_languages'
+            where id = $1`,
+          [venueId],
+        )
       }
     })
   })

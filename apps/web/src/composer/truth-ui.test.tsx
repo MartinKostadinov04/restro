@@ -83,6 +83,7 @@ function screenOf(view: ComposerView, { canEdit = true, canMarkSoldOut = true }:
       view={view}
       defaultLocale="en_US"
       enabledLocales={['en_US']}
+      shownLocales={['en_US']}
       currency="EUR"
       canEdit={canEdit}
       canMarkSoldOut={canMarkSoldOut}

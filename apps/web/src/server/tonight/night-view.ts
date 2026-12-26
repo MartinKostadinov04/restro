@@ -402,6 +402,7 @@ export type SettingWord =
   | 'paying'
   | 'payments'
   | 'refunds'
+  | 'menu_languages'
   | 'setting'
 
 /** The part of the ordering settings each key belongs to, as Settings groups them. */
@@ -441,6 +442,8 @@ const SETTING_REASON_WORDS: Readonly<Record<string, SettingWord>> = {
   payments_lost: 'payments',
   // An owner switching Restro's own refunds back on after the tripwire stopped them (#451).
   refund_route: 'refunds',
+  // The languages guests read the menus in (D218).
+  languages: 'menu_languages',
 }
 
 /**

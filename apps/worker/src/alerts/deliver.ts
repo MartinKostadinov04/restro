@@ -16,6 +16,7 @@ import { randomUUID } from 'node:crypto'
 
 import {
   connectorLabel,
+  homeLanguage,
   isIntegrationKind,
   readModules,
   readOrderingSettings,
@@ -133,6 +134,9 @@ interface VenueForDelivery {
   readonly defaultLocale: string
   readonly settings: Record<string, unknown>
 }
+
+/** The language of this venue's alerts: its home language, whatever its menu opens in (D218). */
+const staffLocale = (venue: VenueForDelivery): AlertLocale => alertLocale(homeLanguage(venue))
 
 /** The alert as the pass reads it: the planner's view, and what the words and the edit need. */
 interface LoadedAlert {
@@ -482,11 +486,11 @@ async function wordsFor(
         .from(venueTables)
         .where(and(eq(venueTables.venueId, venue.id), inArray(venueTables.id, tableIds)))
       for (const table of tables) {
-        const label = tableLabel(alertLocale(venue.defaultLocale), table)
+        const label = tableLabel(staffLocale(venue), table)
         if (label !== null) tableLabels.set(table.id, label)
       }
     }
-    const fallback = alertLocale(venue.defaultLocale) === 'bg' ? 'POS системата' : 'the POS'
+    const fallback = staffLocale(venue) === 'bg' ? 'POS системата' : 'the POS'
     let source = fallback
     if (tableIds.length > 0) {
       const [served] = await tx
@@ -548,7 +552,7 @@ function messageOf(input: StepInput, alert: LoadedAlert): AlertMessage {
         ? alert.subjectId
         : null
   const context: MessageContext = {
-    locale: alertLocale(venue.defaultLocale),
+    locale: staffLocale(venue),
     venueName: venue.name,
     tableLabel: tableId === null ? null : (words.tableLabels.get(tableId) ?? null),
     // A grouped alert names the POS kind of its group, not the anchor venue's own (#920).
@@ -566,14 +570,14 @@ function messageOf(input: StepInput, alert: LoadedAlert): AlertMessage {
   )
   // A reminder says so, except a pause, whose own words already say "still".
   return input.step.step === 'reminder' && alert.planned.kind !== PAUSED_KIND
-    ? reminderMessage(base, alertLocale(venue.defaultLocale))
+    ? reminderMessage(base, staffLocale(venue))
     : base
 }
 
 /** Sends one planned message and records it. True when it went (so a later pass need not). */
 async function sendStep(deps: DeliveryDeps, input: StepInput): Promise<boolean> {
   const { step, carried, venue, tenantId } = input
-  const locale = alertLocale(venue.defaultLocale)
+  const locale = staffLocale(venue)
   if (carried.length === 0) return true
   const messages = carried.map((alert) => messageOf(input, alert))
   const record = (extra: { telegramRef?: string } = {}) =>

@@ -100,7 +100,7 @@ describe('ownership matrix (Item)', () => {
       'name',
       'override',
       { en_US: 'Classic Negroni' },
-      { basis: { bg_BG: 'Старо', en_US: 'Negroni' } },
+      { basis: { bg_BG: 'Негрони', en_US: 'Negroni (old)' } },
     )
     const menu = run(stale)
     expect(item(menu).fields.name?.locales?.en_US?.provenance).toBe('stale')
@@ -108,14 +108,38 @@ describe('ownership matrix (Item)', () => {
     expect(menu.issues).toContainEqual({ code: 'V12', severity: 'warning' })
   })
 
-  it("description: builder copy wins, the till's text only a fallback", () => {
+  it('name: not stale when the till changes a language ours does not cover (#1381)', () => {
+    const builder = oneItemMenu().set(
+      ITEM,
+      'name',
+      'override',
+      { en_US: 'Classic Negroni' },
+      { basis: { bg_BG: 'Старо', en_US: 'Negroni' } },
+    )
+    const menu = run(builder)
+    expect(item(menu).fields.name?.value).toEqual({ bg_BG: 'Негрони', en_US: 'Classic Negroni' })
+    expect(item(menu).issues).toEqual([])
+    expect(menu.issues).toEqual([])
+  })
+
+  it('name: a translation of ours stays, marked, when the till has its own (#1381)', () => {
+    const builder = oneItemMenu().set(ITEM, 'name', 'manual', { en_US: 'Classic Negroni' })
+    const menu = run(builder)
+    expect(item(menu).fields.name?.value).toEqual({ bg_BG: 'Негрони', en_US: 'Classic Negroni' })
+    expect(codes(item(menu).issues)).toEqual(['stale_override'])
+    expect(menu.issues).toContainEqual({ code: 'V12', severity: 'warning' })
+  })
+
+  it("description: ours wins per language, marked where the till's differs", () => {
     const builder = oneItemMenu()
       .set(ITEM, 'description', 'till', { bg_BG: 'till', en_US: 'till' })
       .set(ITEM, 'description', 'manual', { en_US: 'Gin, Campari, vermouth' })
-    expect(item(run(builder)).fields.description?.value).toEqual({
+    const negroni = item(run(builder))
+    expect(negroni.fields.description?.value).toEqual({
       bg_BG: 'till',
       en_US: 'Gin, Campari, vermouth',
     })
+    expect(codes(negroni.issues)).toEqual(['stale_override'])
   })
 
   it('price: locked to the till on a linked item; a manual price there is ignored and reported', () => {
@@ -469,10 +493,9 @@ describe('computed badges', () => {
 })
 
 describe('checks', () => {
-  it('V3: an item without a name in the default language is left out', () => {
+  it('V3: an item with no name in any language is left out', () => {
     const builder = oneItemMenu()
     builder.unset(ITEM, 'name')
-    builder.set(ITEM, 'name', 'till', { en_US: 'Negroni' })
     const menu = run(builder)
     expect(item(menu).issues).toContainEqual({
       code: 'V3',
@@ -483,6 +506,52 @@ describe('checks', () => {
     expect(item(menu).visible).toBe(false)
     expect(menu.sections[0]?.visible).toBe(false)
     expect(codes(menu.issues)).toEqual(expect.arrayContaining(['V9', 'V10']))
+  })
+
+  it('an item without a name in the main language is shown, with a reminder (D218)', () => {
+    const builder = oneItemMenu()
+    builder.unset(ITEM, 'name')
+    builder.set(ITEM, 'name', 'till', { en_US: 'Negroni' })
+    const menu = run(builder)
+    expect(item(menu).issues).toEqual([
+      { code: 'V7', severity: 'warning', nodeId: ITEM, fieldKey: 'name', locale: 'bg_BG' },
+    ])
+    expect(item(menu).visible).toBe(true)
+    expect(menu.sections[0]?.visible).toBe(true)
+  })
+
+  it('an item and a section named only in a language guests do not see are shown (D218)', () => {
+    const builder = oneItemMenu()
+    builder.unset(ITEM, 'name')
+    builder.set(ITEM, 'name', 'till', { de_DE: 'Negroni' })
+    builder.unset(SECTION, 'title')
+    builder.set(SECTION, 'title', 'till', { de_DE: 'Getränke' })
+    const menu = run(builder, { locales: ['bg_BG', 'en_US'] })
+    expect(item(menu).visible).toBe(true)
+    expect(menu.sections[0]?.visible).toBe(true)
+    expect(menu.issues.map(({ code, nodeId, locale }) => [code, nodeId, locale])).toEqual(
+      expect.arrayContaining([
+        ['V7', ITEM, 'bg_BG'],
+        ['V7', ITEM, 'en_US'],
+        ['V7', SECTION, 'bg_BG'],
+        ['V7', SECTION, 'en_US'],
+      ]),
+    )
+    expect(codes(menu.issues)).not.toContain('V3')
+  })
+
+  it('a name in another language puts nothing back that the POS or a person took off (rule 5)', () => {
+    const nameOnlyIn = (builder: DocBuilder) => {
+      builder.unset(ITEM, 'name')
+      return builder.set(ITEM, 'name', 'till', { en_US: 'Negroni' })
+    }
+    const hidden = nameOnlyIn(oneItemMenu()).status(ITEM, 'hidden')
+    expect(item(run(hidden)).visible).toBe(false)
+    const soldOut = nameOnlyIn(oneItemMenu()).set(ITEM, 'for_sale', 'till', false, { scope: VENUE })
+    expect(item(run(soldOut)).computed.orderable).toBe(false)
+    const unpriced = nameOnlyIn(oneItemMenu())
+    unpriced.unset(ITEM, 'price')
+    expect(item(run(unpriced)).visible).toBe(false)
   })
 
   it('V4: missing allergens are a warning only (D42)', () => {

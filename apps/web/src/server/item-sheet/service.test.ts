@@ -3,10 +3,11 @@
 // revert / keep / take barsy's, the picture, the history and tenant isolation (brief S2-06b).
 
 import type { AssetStore } from '@restro/assets'
-import { type ChangeSet, newId } from '@restro/core'
+import { type ChangeSet, type LanguageChange, newId } from '@restro/core'
 import {
   apply,
   archiveTag,
+  changeVenueLanguages,
   createMenu,
   createTag,
   deleteMenu,
@@ -297,6 +298,38 @@ describe.skipIf(!hasDatabase)('the item sheet against Postgres (as the restro_ap
         fieldKey: 'name',
         locale: 'en_US',
       })
+    })
+
+    it('works with every listed language, and warns only about the ones guests see (D218)', async () => {
+      const change = (change: LanguageChange) =>
+        changeVenueLanguages(app, tenant, { venueId, change })
+      await change({ kind: 'add', language: 'de_DE' })
+      await change({ kind: 'show', language: 'en_US', shown: false })
+      try {
+        const data = await sheet(linked)
+        expect(data.enabledLocales).toEqual(['bg_BG', 'en_US', 'de_DE'])
+        const names = data.translations.find((row) => row.fieldKey === 'name')
+        expect(names?.cells.de_DE).toMatchObject({ text: null, editable: true })
+        expect(data.issues.filter((issue) => issue.code === 'V7')).toEqual([])
+        // A translation can be finished before guests see it.
+        okData(
+          await saveTranslation(scopeOf(linked), services, actor, {
+            fieldKey: 'name',
+            locale: 'de_DE',
+            text: 'Negroni',
+          }),
+        )
+        okData(
+          await saveTranslation(scopeOf(linked), services, actor, {
+            fieldKey: 'name',
+            locale: 'de_DE',
+            text: null,
+          }),
+        )
+      } finally {
+        await change({ kind: 'remove', language: 'de_DE' })
+        await change({ kind: 'show', language: 'en_US', shown: true })
+      }
     })
 
     it("builds the translation grid: barsy's language is read-only, the missing one editable", async () => {
@@ -849,10 +882,231 @@ describe.skipIf(!hasDatabase)('the item sheet against Postgres (as the restro_ap
             loaded: field(await sheet(item), 'description').loaded,
           }),
         )
-        // Our descriptions are never an override, so they have no such mark of their own.
+        // The POS holds no description here, so ours is written over nothing.
         expect((await storedRow(item, 'description', 'manual'))?.value).toEqual({ en_US: 'Bitter' })
         expect(await storedRow(item, 'description', 'override')).toBeUndefined()
         expect(marked(data)).toBe(true)
+      })
+
+      describe('one language: a text staff typed stays when the POS sends its own (#1381)', () => {
+        const SENT = { ...POS, en_US: 'Negroni (POS)' }
+        const english = (data: ItemSheetData) =>
+          field(data, 'name').overTill?.find((text) => text.locale === 'en_US')
+        const cell = (data: ItemSheetData, locale: 'bg_BG' | 'en_US' = 'en_US') =>
+          data.translations.find((row) => row.fieldKey === 'name')?.cells[locale]
+        const loaded = (data: ItemSheetData) => field(data, 'name').loaded
+
+        /** A name the POS holds in Bulgarian, English typed by staff; then the POS sends English. */
+        async function translatedItem(change: object = { en_US: 'House Negroni' }) {
+          const item = newId('nd')
+          const link = { integration, externalType: 'article', externalId: item }
+          await pull([
+            { op: 'createNode', id: item, nodeType: 'item', parent: null, status: 'active' },
+            { op: 'linkSource', node: { id: item }, link },
+            posName(item, { bg_BG: POS.bg_BG }),
+          ])
+          expect(marked(await saveName(item, change))).toBe(false)
+          await pull([posName(item, SENT)])
+          return item
+        }
+
+        it('ours still shows, marked, with the text of the POS beside it', async () => {
+          const data = await sheet(await translatedItem())
+          expect(field(data, 'name')).toMatchObject({
+            value: { bg_BG: POS.bg_BG, en_US: 'House Negroni' },
+            localeProvenance: { bg_BG: 'till', en_US: 'stale' },
+            canRevert: true,
+            canKeep: true,
+          })
+          expect(field(data, 'name').overTill).toEqual([
+            { locale: 'en_US', tillText: 'Negroni (POS)', stale: true, canKeep: true },
+          ])
+          expect(marked(data)).toBe(true)
+          // The grid edits the text that shows; the language the POS alone holds stays read-only.
+          expect(cell(data)).toMatchObject({ ourText: 'House Negroni', editable: true })
+          expect(cell(data, 'bg_BG')).toMatchObject({ ourText: null, editable: false })
+        })
+
+        it('keep ours: the mark goes and stays away until the POS changes that text again', async () => {
+          const item = await translatedItem({ bg_BG: 'Негрони Класик', en_US: 'House Negroni' })
+          const kept = okData(
+            await keepOverride(scopeOf(item), services, actor, {
+              fieldKey: 'name',
+              locale: 'en_US',
+              loaded: loaded(await sheet(item)),
+            }),
+          )
+          expect(marked(kept)).toBe(false)
+          expect(field(kept, 'name').value).toEqual({
+            bg_BG: 'Негрони Класик',
+            en_US: 'House Negroni',
+          })
+          expect(english(kept)).toMatchObject({ tillText: 'Negroni (POS)', stale: false })
+          const page = await loadHistory(scopeOf(item), {
+            ...services,
+            userNames: async (ids) => new Map(ids.map((id) => [id, 'Мария'])),
+          })
+          expect(page.entries[0]).toMatchObject({
+            fieldKey: 'name',
+            layer: 'override',
+            actor: { kind: 'user', name: 'Мария' },
+          })
+
+          await pull([posName(item, SENT)])
+          expect(marked(await sheet(item))).toBe(false)
+          await pull([posName(item, { ...SENT, en_US: 'Negroni (POS, new)' })])
+          const again = await sheet(item)
+          expect(marked(again)).toBe(true)
+          expect(field(again, 'name').value).toMatchObject({ en_US: 'House Negroni' })
+        })
+
+        it("take the POS's: that language follows the POS from then on, the others stay ours", async () => {
+          const item = await translatedItem({ bg_BG: 'Негрони Класик', en_US: 'House Negroni' })
+          const taken = okData(
+            await revertField(scopeOf(item), services, actor, {
+              fieldKey: 'name',
+              locale: 'en_US',
+              loaded: loaded(await sheet(item)),
+            }),
+          )
+          expect(marked(taken)).toBe(false)
+          expect(field(taken, 'name').value).toEqual({
+            bg_BG: 'Негрони Класик',
+            en_US: 'Negroni (POS)',
+          })
+          expect(await storedRow(item, 'name', 'manual')).toBeUndefined()
+
+          await pull([posName(item, { ...SENT, en_US: 'Negroni (POS, new)' })])
+          const next = await sheet(item)
+          expect(field(next, 'name').value).toMatchObject({ en_US: 'Negroni (POS, new)' })
+          expect(marked(next)).toBe(false)
+        })
+
+        it('refuses to keep or take over a text of the POS the person has not seen', async () => {
+          const item = await translatedItem()
+          const seen = { fieldKey: 'name', locale: 'en_US', loaded: loaded(await sheet(item)) }
+          await pull([posName(item, { ...SENT, en_US: 'Negroni (POS, new)' })])
+          for (const answer of [keepOverride, revertField]) {
+            expect(await answer(scopeOf(item), services, actor, seen)).toEqual({
+              ok: false,
+              error: 'stale_value',
+            })
+          }
+          expect(field(await sheet(item), 'name').value).toMatchObject({ en_US: 'House Negroni' })
+          expect(
+            await keepOverride(scopeOf(item), services, actor, { fieldKey: 'name', locale: 'xx' }),
+          ).toEqual({ ok: false, error: 'invalid_value' })
+        })
+
+        it('lists and settles a language the venue has switched off, or its mark could never go', async () => {
+          const item = await translatedItem({ de_DE: 'Hausnegroni' })
+          await pull([posName(item, { ...SENT, de_DE: 'Negroni (Kasse)' })])
+          const data = await sheet(item)
+          expect(field(data, 'name').overTill).toEqual([
+            { locale: 'de_DE', tillText: 'Negroni (Kasse)', stale: true, canKeep: true },
+          ])
+          expect(marked(data)).toBe(true)
+          const kept = okData(
+            await keepOverride(scopeOf(item), services, actor, {
+              fieldKey: 'name',
+              locale: 'de_DE',
+            }),
+          )
+          expect(marked(kept)).toBe(false)
+        })
+
+        it('in the grid: a new text goes over the one of the POS, an emptied one gives it back', async () => {
+          const item = await translatedItem()
+          const type = async (text: string | null) =>
+            okData(
+              await saveTranslation(scopeOf(item), services, actor, {
+                fieldKey: 'name',
+                locale: 'en_US',
+                text,
+                loaded: loaded(await sheet(item)),
+              }),
+            )
+          const typed = await type('Our Negroni')
+          expect(cell(typed)).toMatchObject({ text: 'Our Negroni', ourText: 'Our Negroni' })
+          expect(marked(typed)).toBe(false)
+          const emptied = await type(null)
+          expect(cell(emptied)).toMatchObject({
+            text: 'Negroni (POS)',
+            provenance: 'till',
+            ourText: null,
+            editable: false,
+          })
+        })
+
+        it('saving without touching a language writes nothing, and changes no mark', async () => {
+          const item = await translatedItem()
+          const before = await sheet(item)
+          const after = await saveName(item, {})
+          expect(after.revision).toBe(before.revision)
+          expect(loaded(after)).toEqual(loaded(before))
+          expect(marked(after)).toBe(true)
+        })
+
+        it('a description of ours is marked and settled the same way', async () => {
+          const item = await translatedItem()
+          const input = { fieldKey: 'description', locale: 'en_US' }
+          await saveTranslation(scopeOf(item), services, actor, { ...input, text: 'Bitter' })
+          await pull([{ ...posName(item, { en_US: 'Bitter (POS)' }), fieldKey: 'description' }])
+          const description = async () => field(await sheet(item), 'description')
+          expect(await description()).toMatchObject({
+            value: { en_US: 'Bitter' },
+            provenance: 'stale',
+            overTill: [{ locale: 'en_US', tillText: 'Bitter (POS)', stale: true, canKeep: true }],
+          })
+          okData(await keepOverride(scopeOf(item), services, actor, input))
+          expect(await description()).toMatchObject({ provenance: 'overridden', canKeep: false })
+          okData(await revertField(scopeOf(item), services, actor, input))
+          expect(await description()).toMatchObject({
+            value: { en_US: 'Bitter (POS)' },
+            provenance: 'till',
+            overTill: [],
+          })
+        })
+
+        it('after the POS lost the whole name, one language can still be given up', async () => {
+          const item = await renamedItem()
+          await pull([
+            {
+              op: 'clearField',
+              node: { id: item },
+              fieldKey: 'name',
+              layer: 'till',
+              scope: 'master',
+            },
+          ])
+          const data = okData(
+            await revertField(scopeOf(item), services, actor, {
+              fieldKey: 'name',
+              locale: 'en_US',
+              loaded: loaded(await sheet(item)),
+            }),
+          )
+          expect(field(data, 'name').value).toEqual({ bg_BG: OURS.bg_BG })
+          expect(await storedRow(item, 'name', 'override')).toMatchObject({ basis: POS })
+        })
+
+        it('an item that lost its POS link keeps its names, and a name typed then shows', async () => {
+          const item = await renamedItem()
+          const before = field(await sheet(item), 'name').value
+          const link = { integration, externalType: 'article', externalId: item }
+          const unlinked = await apply(
+            app,
+            tenant,
+            changeSet('manual', [{ op: 'unlinkSource', node: { id: item }, link }]),
+          )
+          expect(unlinked.rejected).toEqual([])
+          expect(field(await sheet(item), 'name').value).toEqual(before)
+          const saved = await saveName(item, { en_US: 'House Negroni' })
+          expect(field(saved, 'name').value).toEqual({
+            ...(before as object),
+            en_US: 'House Negroni',
+          })
+        })
       })
     })
   })

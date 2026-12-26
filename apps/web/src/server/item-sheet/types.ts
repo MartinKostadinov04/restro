@@ -34,12 +34,28 @@ export type FieldAccess =
   | { readonly kind: 'display' }
   | { readonly kind: 'readonly'; readonly reason: ReadOnlyReason }
 
+/**
+ * One language of a text where ours is in force over the till, or could be: our text replaced the
+ * till's there, or we typed one before the till had its own and the two differ (#1381). The person
+ * keeps ours or takes the till's for this language alone.
+ */
+export interface TextOverTill {
+  readonly locale: Locale
+  /** The till's text in this language now; null when it holds none any more. */
+  readonly tillText: string | null
+  /** The till's text changed, or appeared, since a person last chose ours. */
+  readonly stale: boolean
+  /** True if ours can be kept: the till still holds a value to record as its basis. */
+  readonly canKeep: boolean
+}
+
 /** One field of the item as the Details tab shows it, in template order. */
 export interface SheetField {
   readonly key: string
   readonly definition: FieldDefinition
   /** The resolved value; null = none. */
   readonly value: unknown | null
+  /** For a text, `stale` as soon as one of its languages is. */
   readonly provenance: SheetProvenance
   /** The layer the value came from, or `default`, or null. */
   readonly layer: string | null
@@ -48,10 +64,18 @@ export interface SheetField {
   /** `localized_text` only: provenance per language, when it is known. */
   readonly localeProvenance?: Readonly<Partial<Record<Locale, SheetProvenance>>>
   readonly access: FieldAccess
-  /** True if our override can be removed (the value is ours over the till's). */
+  /** True if the till's value can be taken instead of ours (for a text, in some language). */
   readonly canRevert: boolean
-  /** True if a stale override can be kept: the till still holds a value to record as its basis. */
+  /**
+   * True if ours, marked because the till changed, can be kept: the till still holds a value to
+   * record as its basis (for a text, in some language).
+   */
   readonly canKeep: boolean
+  /**
+   * `localized_text` only: the languages the two choices above are about, those of the venue
+   * first. A language the venue does not offer is listed too, or its mark could never be cleared.
+   */
+  readonly overTill?: readonly TextOverTill[]
   /** The till's current value, shown beside an override; null when the till holds none. */
   readonly tillValue: unknown | null
   /**
@@ -80,16 +104,16 @@ export interface SheetIssue {
 
 /** One language of one localized field in the Translations grid. */
 export interface TranslationCell {
-  /** The text that shows today (the till's, an override's or ours); null = none. */
+  /** The text that shows today (ours, or the till's where nobody typed one); null = none. */
   readonly text: string | null
   readonly provenance: SheetProvenance
-  /** Our own text for this language (the manual layer); null = none. This is what the cell edits. */
+  /** Our own text for this language, over the till's or beside it; null = none. The cell edits it. */
   readonly ourText: string | null
-  /** False where the till holds this language of a till-owned field: it is read-only there. */
+  /** False where the name that shows is the till's own: it is read-only here, renamed in Details. */
   readonly editable: boolean
   /** No text in this language at all (the V7 gap). */
   readonly missing: boolean
-  /** The till's text changed after our translation was written (D24); our text stays live. */
+  /** The till's text changed after we translated it into a language it lacks (D24); ours stays live. */
   readonly review: boolean
 }
 
@@ -145,6 +169,7 @@ export interface ItemSheetData {
   /** Goes up with each saved change: a key for things that must reload after one. */
   readonly revision: number
   readonly defaultLocale: Locale
+  /** Every listed language, the main one first; guests may see fewer (D218). */
   readonly enabledLocales: readonly Locale[]
   readonly currency: string
   readonly timezone: string

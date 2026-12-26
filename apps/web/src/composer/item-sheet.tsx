@@ -239,13 +239,17 @@ export function ItemSheet({
     target
       ? run(saveItemFieldAction(target, itemId, fieldKey, value, loadedOf(fieldKey)), t('saved'))
       : Promise.resolve(false)
-  const revertField = (fieldKey: string) =>
+  // The till's value instead of ours, or ours kept over it, of a text in one language (#1381).
+  const revertField = (fieldKey: string, locale?: Locale) =>
     target
-      ? run(revertItemFieldAction(target, itemId, fieldKey), t('reverted', { source }))
+      ? run(
+          revertItemFieldAction(target, itemId, fieldKey, locale, loadedOf(fieldKey)),
+          t('reverted', { source }),
+        )
       : Promise.resolve(false)
-  const keepField = (fieldKey: string) =>
+  const keepField = (fieldKey: string, locale?: Locale) =>
     target
-      ? run(keepItemOverrideAction(target, itemId, fieldKey), t('kept'))
+      ? run(keepItemOverrideAction(target, itemId, fieldKey, locale, loadedOf(fieldKey)), t('kept'))
       : Promise.resolve(false)
   /** Sold out tonight (or back on sale): saved at once, and the toast carries Undo (`sold_out:<id>`). */
   const setSoldOut = async (soldOut: boolean): Promise<boolean> => {

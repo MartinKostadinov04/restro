@@ -9,7 +9,7 @@
 // so a send that fails is tried again at the next tick. This file only sends one day's message and
 // answers whether one went; the marker and the retry are the tick's (`jobs/service-day.ts`).
 
-import { readOrderingSettings } from '@restro/core'
+import { homeLanguage, readOrderingSettings } from '@restro/core'
 import {
   alertLocale,
   nightMessage,
@@ -48,8 +48,8 @@ export async function sendNightReport(
     if (report === null) return false
     const chatId = readOrderingSettings(report.settings).telegramChatId
     if (chatId === null) return false
-    // The venue's language decides the words, as for its alerts.
-    const locale = alertLocale(report.defaultLocale)
+    // The venue's home language decides the words, as for its alerts.
+    const locale = alertLocale(homeLanguage(report))
     const paid = await readNightPaymentsReport(deps.pool, {
       tenantId: day.tenantId,
       venueId: day.venueId,

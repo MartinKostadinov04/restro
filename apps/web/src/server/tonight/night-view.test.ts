@@ -788,6 +788,8 @@ describe('the screen review Log lines (S15, S20)', () => {
     expect(changed('tables_removed')).toEqual(['tables_removed'])
     expect(changed('tables_archived')).toEqual(['tables_archived'])
     expect(changed('pay_first')).toEqual(['pay_rule'])
+    // The menu languages (#1373): the entry keeps no setting keys, only its reason.
+    expect(changed('languages')).toEqual(['menu_languages'])
     expect(changed('refund_route')).toEqual(['refunds'])
     expect(changed('telegram_linked')).toEqual(['telegram'])
     expect(changed('ordering')).toEqual(['setting'])

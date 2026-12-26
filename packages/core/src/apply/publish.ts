@@ -519,11 +519,11 @@ async function resolveForVenue(
   // The venue's look (D129): one design for every menu of the venue, Basic until it saves one.
   const { design } = readDesign(venue.settings)
 
-  // Context: the venue's languages (the one source every workflow uses, D77: its main language
-  // first), its service day and time zone.
+  // Context: the languages guests see (the one source every workflow uses, D77, D218: the main
+  // language first), the venue's service day and time zone.
   const languages = venueLanguages(venue)
   const defaultLocale = languages.main
-  const locales = [...languages.all]
+  const locales = [...languages.shown]
   const currency = venue.currency as Currency
   if (!isLocale(venue.defaultLocale) || !(CURRENCIES as readonly string[]).includes(currency)) {
     throw new PublishError('menu_blocked', `venue ${venueId} has an unknown locale or currency`)

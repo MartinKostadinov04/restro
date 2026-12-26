@@ -16,7 +16,7 @@ import { isAdminLocale, toDataLocale } from '@/i18n/locales'
 export interface FieldEnvironment {
   /** The interface language as a document language: the language labels and numbers use. */
   readonly locale: Locale
-  /** The languages the venue enabled: a localized_text editor has one tab for each. */
+  /** Every language on the venue's list (D218): a localized_text editor has one tab for each. */
   readonly enabledLocales: readonly Locale[]
   readonly currency: Currency
   /** The venue's IANA time zone: datetimes are shown in it, never in the browser's. */

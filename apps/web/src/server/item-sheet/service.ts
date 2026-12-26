@@ -31,7 +31,9 @@ import {
   resolve,
   saleStateOf,
   serviceDate,
+  tillTextShown,
   VENUE_MENU_TEMPLATE,
+  venueLanguages,
 } from '@restro/core'
 import {
   ApplyError,
@@ -45,7 +47,6 @@ import { assets, type DbPool, events, venues, withTenant } from '@restro/db'
 import { and, desc, eq, isNull, lt } from 'drizzle-orm'
 
 import { readNameFallbackNodeIds } from '@/connectors/sync-reads'
-import { tillTextShown } from '@/fields/name-fallback'
 import { liveMenuOf, menuInUse } from '@/server/composer/menu'
 import { logError } from '../log'
 import { loadTillLabels, tillLabelOf } from '../till-label'
@@ -53,6 +54,8 @@ import { loadTillLabels, tillLabelOf } from '../till-label'
 import { type LayerView, layerMap, layerView, loadedValues, masterValue } from './layers'
 import {
   fieldAccess,
+  heldByTill,
+  ourText,
   type Plan,
   type PlanContext,
   type PlannedWrite,
@@ -75,6 +78,7 @@ import type {
   SheetLoadedValues,
   SheetProvenance,
   SheetResult,
+  TextOverTill,
   TranslationCell,
   TranslationRow,
 } from './types'
@@ -118,7 +122,10 @@ function textOf(value: unknown): LocalizedText {
 interface ItemState {
   readonly venue: typeof venues.$inferSelect
   readonly venueScope: `venue:${string}`
+  /** Every listed language, the main one first: what the sheet edits in (D218). */
   readonly locales: readonly Locale[]
+  /** The languages guests see, the main one first: what a missing text is reported for. */
+  readonly shownLocales: readonly Locale[]
   readonly doc: Awaited<ReturnType<typeof loadItemDocument>>
   readonly item: ResolvedItem
   /** The item has a till link (source `till:<integration>`), in any state. */
@@ -129,13 +136,6 @@ interface ItemState {
   /** The name shown is the till's own, standing in for a missing public one (D75). */
   readonly nameFromTill: boolean
   readonly revision: number
-}
-
-/** The venue's languages, its default first. */
-function venueLocales(venue: typeof venues.$inferSelect): Locale[] {
-  const enabled = venue.enabledLocales.filter(isLocale)
-  const first = isLocale(venue.defaultLocale) ? venue.defaultLocale : (enabled[0] ?? 'bg_BG')
-  return [first, ...enabled.filter((locale) => locale !== first)]
 }
 
 async function readState(scope: SheetScope): Promise<ItemState | null> {
@@ -161,13 +161,13 @@ async function readState(scope: SheetScope): Promise<ItemState | null> {
     throw error
   }
   const venueScope = `venue:${venue.id}` as const
-  const locales = venueLocales(venue)
+  const languages = venueLanguages(venue)
   const now = new Date()
   const resolved = resolve(VENUE_MENU_TEMPLATE, doc, {
     venueScope,
     // Tonight's sold-out marks count, and no earlier evening's (D46): the editions of the live menu.
     edition: liveEditions(venue.id, serviceDate(now, venue.timezone, venue.serviceDayEndsAt)),
-    locales,
+    locales: languages.shown,
     now: now.toISOString(),
   })
   const item = resolved.items[itemId as keyof typeof resolved.items]
@@ -187,7 +187,8 @@ async function readState(scope: SheetScope): Promise<ItemState | null> {
   return {
     venue,
     venueScope,
-    locales,
+    locales: languages.listed,
+    shownLocales: languages.shown,
     doc,
     item,
     linked: tillLinks.length > 0,
@@ -221,12 +222,32 @@ function resolvedFieldOf(
     definition,
     layers,
     linkedToTill: state.linked,
-    locales: state.locales,
+    locales: state.shownLocales,
   }).field
 }
 
 function provenanceOf(value: string): SheetProvenance {
   return value as SheetProvenance
+}
+
+/** The languages of a text where ours is in force over the till's, with what the till says there. */
+function textsOverTill(
+  state: ItemState,
+  layers: LayerView,
+  localeProvenance: SheetField['localeProvenance'],
+): TextOverTill[] {
+  const ours = ourText(layers)
+  const overridden = textOf(layers.override?.value)
+  const theirs = textOf(layers.till?.value)
+  const others = LOCALES.filter((locale) => !state.locales.includes(locale))
+  return [...state.locales, ...others].flatMap((locale): TextOverTill[] => {
+    if (isBlank(ours[locale])) return []
+    const tillText = isBlank(theirs[locale]) ? null : (theirs[locale] ?? null)
+    // A translation of ours the till has no text for, or says word for word, stands over nothing.
+    if (isBlank(overridden[locale]) && (tillText === null || tillText === ours[locale])) return []
+    const stale = localeProvenance?.[locale] === 'stale'
+    return [{ locale, tillText, stale, canKeep: stale && layers.till !== undefined }]
+  })
 }
 
 function buildField(state: ItemState, itemId: string, definition: FieldDefinition): SheetField {
@@ -246,17 +267,25 @@ function buildField(state: ItemState, itemId: string, definition: FieldDefinitio
   const stale =
     resolved.provenance === 'stale' ||
     Object.values(localeProvenance ?? {}).some((provenance) => provenance === 'stale')
+  const editable = access.kind === 'edit'
+  const overTill =
+    definition.type === 'localized_text' && editable
+      ? textsOverTill(state, context.layers, localeProvenance)
+      : undefined
   return {
     key: definition.key,
     definition,
     value: resolved.value,
-    provenance: provenanceOf(resolved.provenance),
+    provenance: stale ? 'stale' : provenanceOf(resolved.provenance),
     layer: resolved.layer,
     conflict: resolved.conflict === true,
     ...(localeProvenance ? { localeProvenance } : {}),
     access,
-    canRevert: access.kind === 'edit' && override !== undefined,
-    canKeep: access.kind === 'edit' && override !== undefined && till !== undefined && stale,
+    canRevert: overTill ? overTill.length > 0 : editable && override !== undefined,
+    canKeep: overTill
+      ? overTill.some((text) => text.canKeep)
+      : editable && override !== undefined && till !== undefined && stale,
+    ...(overTill ? { overTill } : {}),
     tillValue: till?.value ?? null,
     loaded: loadedValues(state.doc, itemId, definition.key),
   }
@@ -276,9 +305,8 @@ function buildTranslations(
     .filter((field) => field.definition.type === 'localized_text')
     .map((field) => {
       const { definition } = field
-      const layers = layerView(state.doc, itemId, definition.key, state.venueScope)
-      const tillText = textOf(layers.till?.value)
-      const manualText = textOf(layers.manual?.value)
+      const context = contextFor(state, itemId, definition)
+      const ours = ourText(context.layers)
       const current = textOf(field.value)
       const cells: Partial<Record<Locale, TranslationCell>> = {}
       for (const locale of state.locales) {
@@ -286,9 +314,8 @@ function buildTranslations(
         cells[locale] = {
           text,
           provenance: field.localeProvenance?.[locale] ?? 'none',
-          ourText: isBlank(manualText[locale]) ? null : (manualText[locale] ?? null),
-          // The till's own text of a till-owned field is read-only; a builder-owned field is ours.
-          editable: definition.owner === 'builder' || isBlank(tillText[locale]),
+          ourText: ours[locale] ?? null,
+          editable: !heldByTill(context, locale),
           missing: text === null,
           review: reviews.has(`${definition.key}:${locale}`),
         }
@@ -449,10 +476,11 @@ export function opsFor(
       layer: write.layer,
       scope: 'master' as const,
       value: write.value as never,
-      // An override's basis is the till's value the sheet showed (#1165); saveField has checked
-      // it is still the till's, and apply() refuses the op if a sync moved it since.
+      // An override's basis is the till's value the sheet showed (#1165); the save has checked it
+      // is still the till's, and apply() refuses the op if a sync moved it since. Where the till
+      // held none, the plan's own basis stands: the reference already stored (#1381).
       ...(write.layer === 'override'
-        ? { basis: (loaded === undefined ? write.basis : loaded.till) as never }
+        ? { basis: (loaded === undefined ? write.basis : (loaded.till ?? write.basis)) as never }
         : {}),
       ...(write.layer === 'override' && write.basisLocales !== undefined
         ? { basisLocales: [...write.basisLocales] }
@@ -529,6 +557,25 @@ async function definitionAndContext(scope: SheetScope, fieldKey: string) {
   return { state, definition, context: contextFor(state, scope.itemId, definition) }
 }
 
+/**
+ * True if the till's value is no longer the one the sheet showed, so a plan over it would answer
+ * something the person never saw (#1165). With `locale` only that language's text is compared: a
+ * choice about one language says nothing of the others (#1381). apply() checks an override's basis
+ * again under the lock; a clear has no basis, so this is its only check.
+ */
+function tillMovedSince(
+  scope: SheetScope,
+  found: NonNullable<Awaited<ReturnType<typeof definitionAndContext>>>,
+  loaded: SheetLoadedValues | undefined,
+  locale?: Locale,
+): boolean {
+  if (loaded === undefined || !planReadsTill(found.context)) return false
+  const now = masterValue(found.state.doc, scope.itemId, found.definition.key, 'till')
+  return locale === undefined
+    ? !sameFieldValue(found.definition, loaded.till, now)
+    : textOf(loaded.till)[locale] !== textOf(now)[locale]
+}
+
 /** Saves the whole value of a field from the field editor (`null` = the person cleared it). */
 export async function saveField(
   scope: SheetScope,
@@ -559,20 +606,7 @@ export async function saveField(
   ) {
     return failed('invalid_value')
   }
-  // The plan is made over the till's value as it is now: refused if that is not the one the
-  // sheet showed (#1165). apply() checks an override's basis again under the lock; a clear has
-  // no basis, so this is its only check.
-  if (
-    input.loaded !== undefined &&
-    planReadsTill(found.context) &&
-    !sameFieldValue(
-      found.definition,
-      input.loaded.till,
-      masterValue(found.state.doc, scope.itemId, found.definition.key, 'till'),
-    )
-  ) {
-    return failed('stale_value')
-  }
+  if (tillMovedSince(scope, found, input.loaded)) return failed('stale_value')
   return commit(
     scope,
     services,
@@ -583,31 +617,54 @@ export async function saveField(
   )
 }
 
-/** Removes our override of a field: revert, or take the till's value instead of ours. */
+/** Which value a person keeps or gives up: a whole field, or one language of a text (#1381). */
+export interface TillChoice {
+  readonly fieldKey: string
+  readonly locale?: string
+  /** The field's layers as the sheet loaded them (`SheetField.loaded`). */
+  readonly loaded?: SheetLoadedValues
+}
+
+async function chooseOverTill(
+  scope: SheetScope,
+  services: SheetServices,
+  actor: SheetActor,
+  input: TillChoice,
+  plan: (context: PlanContext, locale?: Locale) => Plan,
+): Promise<SheetResult> {
+  const found = await definitionAndContext(scope, input.fieldKey)
+  if (!found) return failed('not_found')
+  const { locale, loaded } = input
+  // Any language we know, also one the venue does not offer: its mark has to be cleared somewhere.
+  if (locale !== undefined && !isLocale(locale)) return failed('invalid_value')
+  if (tillMovedSince(scope, found, loaded, locale)) return failed('stale_value')
+  return commit(scope, services, actor, found.definition, plan(found.context, locale), loaded)
+}
+
+/** Removes ours where it is in force over the till: revert, or take the till's value instead. */
 export async function revertField(
   scope: SheetScope,
   services: SheetServices,
   actor: SheetActor,
-  input: { readonly fieldKey: string },
+  input: TillChoice,
 ): Promise<SheetResult> {
-  const found = await definitionAndContext(scope, input.fieldKey)
-  if (!found) return failed('not_found')
-  return commit(scope, services, actor, found.definition, planRevert(found.context))
+  return chooseOverTill(scope, services, actor, input, planRevert)
 }
 
-/** Keeps our override although the till changed since: its current value becomes the basis. */
+/** Keeps ours although the till changed since: its current value becomes the basis. */
 export async function keepOverride(
   scope: SheetScope,
   services: SheetServices,
   actor: SheetActor,
-  input: { readonly fieldKey: string },
+  input: TillChoice,
 ): Promise<SheetResult> {
-  const found = await definitionAndContext(scope, input.fieldKey)
-  if (!found) return failed('not_found')
-  return commit(scope, services, actor, found.definition, planKeepOverride(found.context))
+  return chooseOverTill(scope, services, actor, input, planKeepOverride)
 }
 
-/** Saves one language of a localized field from the Translations grid (the manual layer, D24). */
+/**
+ * Saves one language of a localized field from the Translations grid: over the till's text where
+ * it holds the language, in the manual layer where it lacks it (D24, #1381).
+ */
 export async function saveTranslation(
   scope: SheetScope,
   services: SheetServices,
@@ -625,6 +682,7 @@ export async function saveTranslation(
   if (!isLocale(input.locale) || !found.state.locales.includes(input.locale)) {
     return failed('invalid_value')
   }
+  if (tillMovedSince(scope, found, input.loaded, input.locale)) return failed('stale_value')
   return commit(
     scope,
     services,

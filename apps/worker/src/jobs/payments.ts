@@ -88,6 +88,7 @@ import {
   type Currency,
   captureUnanswered,
   closeProof,
+  homeLanguage,
   IsolatedBillSchema,
   type IsolatedHandle,
   isAccountRefusal,
@@ -2225,7 +2226,8 @@ async function enterLinesOf(
       .select({
         timezone: venues.timezone,
         dayEndsAt: venues.serviceDayEndsAt,
-        locale: venues.defaultLocale,
+        defaultLocale: venues.defaultLocale,
+        settings: venues.settings,
       })
       .from(venues)
       .where(eq(venues.id, target.venueId))
@@ -2267,9 +2269,11 @@ async function enterLinesOf(
   }
   if (lines.length === 0) return null
   const items = lines.map((line) => line.item.pos)
-  const label = read.table === null ? null : tableLabel(alertLocale(read.venue.locale), read.table)
+  // The note is for the staff at the bar: the venue's home language, not its menu's (D218).
+  const locale = alertLocale(homeLanguage(read.venue))
+  const label = read.table === null ? null : tableLabel(locale, read.table)
   if (!reach || label === null) return { lines, items, tableNoteDropped: false, venue: read.venue }
-  const noted = withTableNote(lines, payFirstTableNote(alertLocale(read.venue.locale), label))
+  const noted = withTableNote(lines, payFirstTableNote(locale, label))
   return {
     lines: noted,
     items,

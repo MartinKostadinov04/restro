@@ -10,6 +10,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { ChangeSet } from '../change-set'
 import { type NodeId, newId, type TagId } from '../ids'
 import * as core from '../index'
+import type { LanguageChange } from '../languages'
+import type { LocalizedText } from '../locales'
 import { TAG_COLORS } from '../tags'
 import { ApplyError, apply } from './apply'
 import * as applyEntry from './index'
@@ -297,6 +299,25 @@ describe.skipIf(!hasDatabase)('tags against Postgres (as the restro_app role)', 
       await expect(
         applyEntry.updateTag(app, tenant, { venueId, id: ids.spicy, label: { en_US: 'Hot' } }),
       ).resolves.toMatchObject({ ok: false, error: 'default_language_missing' })
+    })
+
+    it('keeps a tag’s name in a language taken off the list, for when it is listed again (D218)', async () => {
+      const languages = (change: LanguageChange) =>
+        applyEntry.changeVenueLanguages(app, tenant, { venueId, change })
+      const update = (label: LocalizedText) =>
+        applyEntry.updateTag(app, tenant, { venueId, id: ids.spicy, label })
+      const spicy = async () =>
+        (await listTags(app, tenant, venueId)).find((tag) => tag.id === ids.spicy)?.label
+
+      await languages({ kind: 'remove', language: 'en_US' })
+      expect(await update({ bg_BG: 'Много люто' })).toMatchObject({ ok: true })
+      expect(await spicy()).toEqual({ bg_BG: 'Много люто', en_US: 'Hot' })
+
+      // Listed again, the English name is the person's to take out.
+      await languages({ kind: 'add', language: 'en_US', shown: true })
+      expect(await update({ bg_BG: 'Люто!' })).toMatchObject({ ok: true })
+      expect(await spicy()).toEqual({ bg_BG: 'Люто!' })
+      expect(await update({ bg_BG: 'Люто!', en_US: 'Hot' })).toMatchObject({ ok: true })
     })
 
     it('reorders: before another tag, and to the end; moving a tag before itself does nothing', async () => {

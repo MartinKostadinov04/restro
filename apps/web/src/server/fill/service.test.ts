@@ -174,14 +174,14 @@ describe.skipIf(!hasDatabase)('fill in from a file, the reads (as restro_app)', 
         },
       ]),
     )
-    // French counts as a menu language of the venue, but only because the POS fills it.
+    // French is on the venue's list because the POS fills it.
     const languages = await recordLanguageReport(app, tenant, scope.venueId, {
       reported_at: new Date().toISOString(),
       offered: ['bg_BG', 'fr_FR'],
       filled: { bg_BG: 10, fr_FR: 9 },
       total: 10,
     })
-    expect(languages.all).toContain('fr_FR')
+    expect(languages.listed).toContain('fr_FR')
     await applied(
       otherTenant,
       changeSet('manual', [
@@ -216,7 +216,7 @@ describe.skipIf(!hasDatabase)('fill in from a file, the reads (as restro_app)', 
 
   it('lists every item of the menu once, in its order, with what it has today', async () => {
     const list = fillListOf(await menuOf())
-    expect(list.languages).toEqual(['bg_BG', 'en_US'])
+    expect(list.languages).toEqual(['bg_BG', 'en_US', 'fr_FR'])
     expect(list.items).toEqual([
       {
         code: water,
@@ -225,6 +225,7 @@ describe.skipIf(!hasDatabase)('fill in from a file, the reads (as restro_app)', 
         section: 'Напитки',
         name: 'Вода',
         price: '12,50\u00a0€',
+        'description.fr_FR': 'Eau plate',
         picture_now: true,
       },
       {
@@ -243,7 +244,7 @@ describe.skipIf(!hasDatabase)('fill in from a file, the reads (as restro_app)', 
         section: 'Бутилки',
         name: 'Газирана',
         price: '4,50\u00a0€',
-        // German is not switched on at this venue, so the list has no such column.
+        // German is not on this venue's list, so the list has no such column.
         'description.bg_BG': 'Освежаваща',
         portion: '500 ml',
         'alt.bg_BG': 'Снимка',
@@ -322,10 +323,19 @@ describe.skipIf(!hasDatabase)('fill in from a file, the reads (as restro_app)', 
     ])
   })
 
-  it('cannot use a language that counts only because the POS fills it', async () => {
-    const cells: FillRow = { code: loose, 'description.fr_FR': 'Nouvelle' }
+  it('uses every language on the venue’s list, one from the POS included, and no other', async () => {
+    const cells: FillRow = {
+      code: loose,
+      'description.fr_FR': 'Nouvelle',
+      'description.de_DE': 'Neu',
+    }
     expect(previewRows(await menuOf(), [{ cells, replace: true }])).toMatchObject([
-      { cells: [{ cell: 'description.fr_FR', answer: 'unusable', reason: 'language_off' }] },
+      {
+        cells: [
+          { cell: 'description.de_DE', answer: 'unusable', reason: 'language_off' },
+          { cell: 'description.fr_FR', answer: 'new' },
+        ],
+      },
     ])
   })
 
