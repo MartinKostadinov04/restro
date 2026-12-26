@@ -16,6 +16,8 @@ import {
   type VenueLanguages,
 } from '../languages'
 import type { LocalizedText } from '../locales'
+import { diffSnapshots } from '../snapshot/diff'
+import type { MenuSnapshot } from '../snapshot/schema'
 import { apply } from './apply'
 import {
   changeVenueLanguages,
@@ -26,7 +28,7 @@ import {
 import { setMenuRoute } from './menu-routes'
 import { createMenu } from './menus'
 import { ProvisionError, provisionMenu, provisionTenant, provisionVenue } from './provision'
-import { publishMenu } from './publish'
+import { loadCurrentSnapshot, loadDraft, publishMenu } from './publish'
 import { createArea } from './tables'
 import { appDatabaseUrl, cleanUp, hasDatabase, openOwnerPool, testSlug } from './test-database'
 
@@ -458,12 +460,7 @@ describe.skipIf(!hasDatabase)('changing a venue’s languages (as the restro_app
       expect((await readLanguageList(app, tenant, venueId)).missing.en_US).toBe(1)
       expect((await readLanguageList(app, tenant, venueId, own)).missing.en_US).toBe(0)
       const step: LanguageChange = { kind: 'main', language: 'en_US' }
-      const { languages } = await changeVenueLanguages(
-        app,
-        tenant,
-        { venueId, change: step },
-        own,
-      )
+      const { languages } = await changeVenueLanguages(app, tenant, { venueId, change: step }, own)
       expect(languages.main).toBe('en_US')
     })
 
@@ -480,7 +477,9 @@ describe.skipIf(!hasDatabase)('changing a venue’s languages (as the restro_app
       const area = await createArea(app, tenant, venueId, 'Градина')
       if (!area.ok) throw new Error(area.reason)
       const areaId = area.area.id
-      expect(await setMenuRoute(app, tenant, { venueId, target: { areaId }, menuId })).toMatchObject({
+      expect(
+        await setMenuRoute(app, tenant, { venueId, target: { areaId }, menuId }),
+      ).toMatchObject({
         ok: true,
       })
       expect(await missing()).toBe(3)
@@ -498,6 +497,108 @@ describe.skipIf(!hasDatabase)('changing a venue’s languages (as the restro_app
       if (undo === null) throw new Error('no Undo')
       await change(venueId, undo)
       expect(await read(venueId)).toEqual(before)
+    })
+
+    describe('what guests read', () => {
+      type Scope = { readonly venueId: string; readonly menuId: string }
+
+      const published = async ({ venueId, menuId }: Scope): Promise<MenuSnapshot> => {
+        const row = await loadCurrentSnapshot(app, tenant, { venueId, menuId })
+        if (row?.body == null) throw new Error('nothing published')
+        return row.body
+      }
+      const publish = ({ venueId, menuId }: Scope, reason: 'manual' | 'auto_sync' = 'manual') =>
+        publishMenu(app, tenant, { venueId, menuId, reason, actor: 'user:us_test' })
+      /** The changes the header says are waiting for Publish. */
+      const waiting = async (scope: Scope) => {
+        const draft = await loadDraft(app, tenant, scope)
+        const live = await published(scope)
+        return {
+          total: diffSnapshots(live, draft.snapshot).total,
+          same: live.snapshot.hash === draft.snapshot.snapshot.hash,
+        }
+      }
+
+      it('a language switched off stays with guests until the menu is published', async () => {
+        const { venueId, menuId } = await venueWithMenu()
+        const scope = { venueId, menuId }
+        await publish(scope)
+        expect(await waiting(scope)).toEqual({ total: 0, same: true })
+
+        const { undo } = await change(venueId, {
+          kind: 'show',
+          language: 'en_US',
+          shown: false,
+        })
+        expect((await published(scope)).locales.available).toEqual(['bg_BG', 'en_US'])
+        expect(await waiting(scope)).toEqual({ total: 1, same: false })
+
+        // Undo leaves nothing to publish.
+        if (undo === null) throw new Error('no Undo')
+        await change(venueId, undo)
+        expect(await waiting(scope)).toEqual({ total: 0, same: true })
+
+        await change(venueId, { kind: 'show', language: 'en_US', shown: false })
+        await publish(scope)
+        const after = await published(scope)
+        expect(after.locales).toEqual({ default: 'bg_BG', available: ['bg_BG'] })
+        expect(JSON.stringify(after)).not.toContain('en_US')
+        expect(JSON.stringify(after)).not.toContain('Negroni')
+      })
+
+      it('the automatic publish after a read of the POS carries the change too', async () => {
+        const { venueId, menuId } = await venueWithMenu()
+        const scope = { venueId, menuId }
+        await publish(scope)
+        await change(venueId, { kind: 'add', language: 'de_DE' })
+        // On the list and off: nothing for guests, so nothing to publish.
+        expect(await waiting(scope)).toEqual({ total: 0, same: true })
+        await change(venueId, { kind: 'show', language: 'de_DE', shown: true })
+        expect(await waiting(scope)).toEqual({ total: 1, same: false })
+        await publish(scope, 'auto_sync')
+        expect((await published(scope)).locales).toEqual({
+          default: 'bg_BG',
+          available: ['bg_BG', 'en_US', 'de_DE'],
+        })
+      })
+
+      it('leaves no item or section out: a name in any language shows, one switched off included', async () => {
+        const venueId = await newVenue()
+        const { id: menuId } = await provisionMenu(app, tenant, venueId)
+        const scope = { venueId, menuId }
+        const { section, items } = await fill(menuId, { en_US: 'Cocktails' }, [
+          { bg_BG: 'Негрони', en_US: 'Negroni' },
+          { en_US: 'Lemonade' },
+        ])
+        await change(venueId, { kind: 'show', language: 'en_US', shown: false })
+        await publish(scope)
+        const file = await published(scope)
+        expect(file.sections[section]?.title).toEqual({ en_US: 'Cocktails' })
+        expect(items.map((id) => file.items[id]?.name)).toEqual([
+          { bg_BG: 'Негрони' },
+          { en_US: 'Lemonade' },
+        ])
+      })
+
+      it('a venue from before the switches publishes the same menu, before and after its next read', async () => {
+        const { venueId, menuId } = await venueWithMenu()
+        const scope = { venueId, menuId }
+        // Its last read, stored before the switches existed: German well filled, Russian barely.
+        const old = {
+          ...readOf({ bg_BG: 50, en_US: 30, de_DE: 12, ru_RU: 1 }),
+          reported_at: '2026-12-01T20:00:00.000Z',
+        }
+        await owner.query(
+          `update restro.venues set settings = settings || jsonb_build_object('languages_report', $2::jsonb) where id = $1`,
+          [venueId, JSON.stringify(old)],
+        )
+        await publish(scope)
+        expect((await published(scope)).locales.available).toEqual(['bg_BG', 'en_US', 'de_DE'])
+
+        // The next read finds German below the 20% and Russian above it: guests' languages stay.
+        await recordLanguageReport(app, tenant, venueId, readOf({ bg_BG: 50, de_DE: 2, ru_RU: 40 }))
+        expect(await waiting(scope)).toEqual({ total: 0, same: true })
+      })
     })
   })
 })
