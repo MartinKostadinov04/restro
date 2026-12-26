@@ -334,6 +334,19 @@ describe.skipIf(!hasDatabase)('fill in from a file, Save (as restro_app)', () =>
     ])
   })
 
+  it('leaves an item’s name "changed in the POS" as it was (#1378)', async () => {
+    const item = await newItem('И2')
+    const name = { value: { bg_BG: 'Нашето име' }, basis: { bg_BG: 'И2' } }
+    await edit([set(item, 'name', name.value, { layer: 'override', basis: name.basis })])
+    await byPos([fromPos(item, 'name', { bg_BG: 'И2 от днес' })])
+
+    expect(await fill([row(item, en('Bitter'))], [item])).toEqual([
+      { kind: 'saved', itemId: item, written: ['description.en_US'] },
+    ])
+    expect((await stored(item, 'description'))?.value).toEqual({ en_US: 'Bitter' })
+    expect(await stored(item, 'name', 'override')).toEqual(name)
+  })
+
   it('writes a picture with its texts when it is ready, and none of the item when it is not', async () => {
     const [ready, waiting] = [newId('as'), newId('as')]
     for (const id of [ready, waiting]) {

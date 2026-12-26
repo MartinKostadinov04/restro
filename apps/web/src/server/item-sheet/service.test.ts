@@ -745,6 +745,116 @@ describe.skipIf(!hasDatabase)('the item sheet against Postgres (as the restro_ap
         value: { bg_BG: 'Негрони Бианко', en_US: 'Negroni Classic' },
       })
     })
+
+    describe('the mark "changed in the POS" stays until each changed language is edited (#1378)', () => {
+      const POS = { bg_BG: 'Негрони', en_US: 'Negroni' }
+      const OURS = { bg_BG: 'Негрони Класик', en_US: 'Negroni Classic' }
+      const MOVED = { bg_BG: 'Негрони', en_US: 'Negroni Sbagliato' }
+
+      const posName = (item: string, value: unknown) => ({
+        op: 'setField',
+        node: { id: item },
+        fieldKey: 'name',
+        layer: 'till',
+        scope: 'master',
+        value,
+        sourceRecordId: record,
+        mappingVersion: 1,
+      })
+      const pull = async (ops: unknown[]) => {
+        const result = await apply(app, tenant, changeSet(`till:${integration}`, ops))
+        expect(result.rejected).toEqual([])
+      }
+      /** Saves the name as the panel does: every language it shows, over what it loaded. */
+      const saveName = async (item: string, change: object) => {
+        const shown = field(await sheet(item), 'name')
+        const value = { ...(shown.value as object), ...change }
+        return okData(
+          await saveField(scopeOf(item), services, actor, {
+            fieldKey: 'name',
+            value,
+            loaded: shown.loaded,
+          }),
+        )
+      }
+      const marked = (data: ItemSheetData) =>
+        data.issues.some((issue) => issue.code === 'stale_override' && issue.fieldKey === 'name')
+
+      /** An item of the POS renamed by us in both languages; then the POS changes its name. */
+      async function renamedItem(posNow: object = MOVED): Promise<string> {
+        const item = newId('nd')
+        const link = { integration, externalType: 'article', externalId: item }
+        await pull([
+          { op: 'createNode', id: item, nodeType: 'item', parent: null, status: 'active' },
+          { op: 'linkSource', node: { id: item }, link },
+          posName(item, POS),
+        ])
+        expect(marked(await saveName(item, OURS))).toBe(false)
+        await pull([posName(item, posNow)])
+        expect(marked(await sheet(item))).toBe(true)
+        return item
+      }
+
+      it('saving the other language keeps the mark; saving the changed one ends it', async () => {
+        const item = await renamedItem()
+
+        const other = await saveName(item, { bg_BG: 'Негрони на бара' })
+        expect(field(other, 'name')).toMatchObject({
+          value: { bg_BG: 'Негрони на бара', en_US: 'Negroni Classic' },
+          provenance: 'stale',
+          canKeep: true,
+        })
+        expect(marked(other)).toBe(true)
+
+        const changed = await saveName(item, { en_US: 'House Sbagliato' })
+        expect(field(changed, 'name').provenance).toBe('overridden')
+        expect(marked(changed)).toBe(false)
+      })
+
+      it('with both languages changed in the POS, the mark goes with the second one edited', async () => {
+        const item = await renamedItem({ bg_BG: 'Негрони Сбалято', en_US: 'Negroni Sbagliato' })
+        expect(marked(await saveName(item, { en_US: 'House Sbagliato' }))).toBe(true)
+        expect(marked(await saveName(item, { bg_BG: 'Нашето Сбалято' }))).toBe(false)
+      })
+
+      it('saving a language the POS does not hold keeps the mark', async () => {
+        const item = await renamedItem()
+        const data = await saveName(item, { de_DE: 'Negroni (DE)' })
+        expect((await storedRow(item, 'name', 'manual'))?.value).toEqual({ de_DE: 'Negroni (DE)' })
+        expect(marked(data)).toBe(true)
+      })
+
+      it('"Keep ours" and "take the POS\'s" settle every language at once', async () => {
+        const kept = await renamedItem({ bg_BG: 'Негрони Сбалято', en_US: 'Negroni Sbagliato' })
+        const afterKeep = okData(
+          await keepOverride(scopeOf(kept), services, actor, { fieldKey: 'name' }),
+        )
+        expect(field(afterKeep, 'name').value).toEqual(OURS)
+        expect(marked(afterKeep)).toBe(false)
+
+        const taken = await renamedItem()
+        const afterTake = okData(
+          await revertField(scopeOf(taken), services, actor, { fieldKey: 'name' }),
+        )
+        expect(field(afterTake, 'name').value).toEqual(MOVED)
+        expect(marked(afterTake)).toBe(false)
+      })
+
+      it('saving the description leaves the mark on the name', async () => {
+        const item = await renamedItem()
+        const data = okData(
+          await saveField(scopeOf(item), services, actor, {
+            fieldKey: 'description',
+            value: { en_US: 'Bitter' },
+            loaded: field(await sheet(item), 'description').loaded,
+          }),
+        )
+        // Our descriptions are never an override, so they have no such mark of their own.
+        expect((await storedRow(item, 'description', 'manual'))?.value).toEqual({ en_US: 'Bitter' })
+        expect(await storedRow(item, 'description', 'override')).toBeUndefined()
+        expect(marked(data)).toBe(true)
+      })
+    })
   })
 
   describe('the picture', () => {

@@ -454,6 +454,9 @@ export function opsFor(
       ...(write.layer === 'override'
         ? { basis: (loaded === undefined ? write.basis : loaded.till) as never }
         : {}),
+      ...(write.layer === 'override' && write.basisLocales !== undefined
+        ? { basisLocales: [...write.basisLocales] }
+        : {}),
       ...(write.layer === 'manual' && write.confirmLocale !== undefined
         ? { confirmLocale: write.confirmLocale }
         : {}),
