@@ -9,7 +9,7 @@ import { ADMIN_EMAIL } from './support'
 
 // Tags in the composer (brief S3-06, D60) on a production build, in Bulgarian, against the demo
 // menu: create a tag in the Tags panel, tick five items and add the tag to all of them with the
-// bar at the bottom, filter the list by it, add a second tag from the item sheet while naming it
+// bar at the bottom, add a second tag from the item sheet while naming it
 // there, publish the menu the real way and read the snapshot file back from /cdn, then archive and
 // restore. Every tag it makes is archived again and taken off the items before the last test ends
 // (a tag cannot be deleted, only archived), under names that are new on each run.
@@ -106,6 +106,28 @@ async function tick(names: readonly string[], target: Page = page) {
   }
 }
 
+/**
+ * How many of these items hold the tag, read from the selection bar (a row shows no chips, #1366).
+ * Ticks them, reads, and clears the ticks.
+ */
+async function expectTagged(
+  names: readonly string[],
+  tagName: string,
+  count: number,
+  target: Page = page,
+) {
+  await tick(names, target)
+  const remove = target.getByTestId('remove-tag')
+  if (count > 0 || (await remove.isEnabled())) {
+    await remove.click()
+    const option = target.getByTestId('remove-tag-option').filter({ hasText: tagName })
+    if (count > 0) await expect(option).toContainText(`${count}/${names.length}`)
+    else await expect(option).toHaveCount(0)
+    await target.keyboard.press('Escape')
+  }
+  await target.getByTestId('clear-selection').click()
+}
+
 // --- tests -----------------------------------------------------------------------------------
 test('the Tags panel creates a tag with a name in each language and a colour', async () => {
   await openPanel()
@@ -134,7 +156,7 @@ test('the Tags panel creates a tag with a name in each language and a colour', a
   await closePanel()
 })
 
-test('ticks five items and adds the tag to all of them; the filter then shows exactly those', async () => {
+test('ticks five items and adds the tag to all of them; it is saved on exactly those', async () => {
   await openSection('Коктейли')
   await expect(page.getByTestId('item-row')).toHaveCount(7)
   const all = await itemNames()
@@ -148,36 +170,15 @@ test('ticks five items and adds the tag to all of them; the filter then shows ex
   await page.getByTestId('add-tag').click()
   await page.getByTestId('add-tag-option').filter({ hasText: TAG_BG }).click()
   await settle()
-  for (const name of five) {
-    await expect(itemRow(name).getByTestId('item-chips')).toContainText(TAG_BG)
-  }
-  for (const name of all.slice(5)) {
-    await expect(itemRow(name).locator('[data-testid=tag-chip]', { hasText: TAG_BG })).toHaveCount(
-      0,
-    )
-  }
+  await page.getByTestId('clear-selection').click()
+  await expectTagged(five, TAG_BG, 5)
+  await expectTagged(all.slice(5), TAG_BG, 0)
   await shot(page, 'composer-bg-light-desktop')
 
   // The change is saved, not only shown.
   await page.reload()
   await openSection('Коктейли')
-  for (const name of five) {
-    await expect(itemRow(name).getByTestId('item-chips')).toContainText(TAG_BG)
-  }
-
-  // Filter by the tag: exactly the five, in the list's order.
-  await page.getByTestId('tag-filter').click()
-  await page.getByTestId('tag-filter-option').filter({ hasText: TAG_BG }).click()
-  await page.keyboard.press('Escape')
-  await expect(page.getByTestId('item-row')).toHaveCount(5)
-  expect(await itemNames()).toEqual(five)
-  await expect(page.getByTestId('filter-count')).toHaveText('Показани 5 от 7')
-  await shot(page, 'filter-bg-light-desktop')
-
-  // Reordering is off while filtered; clearing the filter brings every item back.
-  await page.getByRole('button', { name: `Спри филтъра по ${TAG_BG}` }).click()
-  await expect(page.getByTestId('item-row')).toHaveCount(7)
-  expect(await itemNames()).toEqual(all)
+  await expectTagged(five, TAG_BG, 5)
 })
 
 test('select all in the section, then take the tag off two items; "Clear selection" empties the bar', async () => {
@@ -195,19 +196,14 @@ test('select all in the section, then take the tag off two items; "Clear selecti
   )
   await page.getByTestId('remove-tag-option').filter({ hasText: TAG_BG }).click()
   await settle()
-  for (const name of two) {
-    await expect(itemRow(name).locator('[data-testid=tag-chip]', { hasText: TAG_BG })).toHaveCount(
-      0,
-    )
-  }
+  // The two ticked items hold no tag any more: there is nothing to take off.
+  await expect(page.getByTestId('remove-tag')).toBeDisabled()
   // Put it back for the next tests.
   await page.getByTestId('add-tag').click()
   await page.getByTestId('add-tag-option').filter({ hasText: TAG_BG }).click()
   await settle()
   await page.getByTestId('clear-selection').click()
-  for (const name of two) {
-    await expect(itemRow(name).getByTestId('item-chips')).toContainText(TAG_BG)
-  }
+  await expectTagged(two, TAG_BG, 2)
 })
 
 test('the item sheet picks tags as chips and makes a new one on the spot', async () => {
@@ -245,12 +241,12 @@ test('the item sheet picks tags as chips and makes a new one on the spot', async
   await expect(sheet.getByTestId('tags-value')).toContainText(SECOND_BG)
   await settle()
 
-  // Closing the sheet refreshes the list: the item now shows both chips.
+  // Closing the sheet refreshes the list: the item now holds both tags.
   await page.keyboard.press('Escape')
   await expect(sheet).toBeHidden()
   await settle()
-  await expect(itemRow(sixth).getByTestId('item-chips')).toContainText(TAG_BG)
-  await expect(itemRow(sixth).getByTestId('item-chips')).toContainText(SECOND_BG)
+  await expectTagged([sixth], TAG_BG, 1)
+  await expectTagged([sixth], SECOND_BG, 1)
 })
 
 test('publishing puts the tags in the snapshot file: the vocabulary and the ids on the items', async ({
@@ -309,9 +305,9 @@ test('an archived tag leaves the pickers and the next snapshot; restoring brings
   await expect(page.getByTestId('tag-archived-row').filter({ hasText: SECOND_BG })).toBeVisible()
   await closePanel()
 
-  // No chip for it on the item, and it is not offered when ticking.
+  // It is not offered when ticking the item that held it, to add or to take off.
   const sixth = (await itemNames())[5] as string
-  await expect(itemRow(sixth).getByTestId('item-chips')).not.toContainText(SECOND_BG)
+  await expectTagged([sixth], SECOND_BG, 0)
   await tick([sixth])
   await page.getByTestId('add-tag').click()
   await expect(page.getByTestId('add-tag-option').filter({ hasText: SECOND_BG })).toHaveCount(0)
@@ -328,7 +324,7 @@ test('an archived tag leaves the pickers and the next snapshot; restoring brings
   await settle()
   await expect(tagRow(SECOND_BG)).toBeVisible()
   await closePanel()
-  await expect(itemRow(sixth).getByTestId('item-chips')).toContainText(SECOND_BG)
+  await expectTagged([sixth], SECOND_BG, 1)
 })
 
 test('saves the screenshots of the brief: English dark, Bulgarian phone', async ({ browser }) => {
@@ -355,10 +351,6 @@ test('saves the screenshots of the brief: English dark, Bulgarian phone', async 
   await expect(darkPage.getByTestId('selection-bar')).toBeVisible()
   await shot(darkPage, 'composer-en-dark-desktop')
   await darkPage.getByTestId('clear-selection').click()
-  await darkPage.getByTestId('tag-filter').click()
-  await darkPage.getByTestId('tag-filter-option').filter({ hasText: TAG_EN }).click()
-  await darkPage.keyboard.press('Escape')
-  await shot(darkPage, 'filter-en-dark-desktop')
   await openPanel(darkPage)
   await shot(darkPage, 'tags-panel-en-dark-desktop')
   await dark.close()
@@ -387,19 +379,13 @@ test('saves the screenshots of the brief: English dark, Bulgarian phone', async 
 test('cleans up: takes the tags off the items and archives them', async () => {
   await openSection('Коктейли')
   for (const tagName of [TAG_BG, SECOND_BG]) {
-    // Every item that holds the tag, ticked in one go.
-    const holders = await page
-      .getByTestId('item-row')
-      .filter({ has: page.locator('[data-testid=tag-chip]', { hasText: tagName }) })
-      .getByTestId('item-open')
-      .allTextContents()
-    expect(holders.length).toBeGreaterThan(0)
-    await tick(holders)
+    // All the items, ticked in one go.
+    await page.getByTestId('select-all').check()
     await page.getByTestId('remove-tag').click()
     await page.getByTestId('remove-tag-option').filter({ hasText: tagName }).click()
     await settle()
     await page.getByTestId('clear-selection').click()
-    await expect(page.locator('[data-testid=tag-chip]', { hasText: tagName })).toHaveCount(0)
+    await expectTagged(await itemNames(), tagName, 0)
   }
   await openPanel()
   for (const tagName of [TAG_BG, SECOND_BG]) {

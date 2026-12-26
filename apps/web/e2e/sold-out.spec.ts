@@ -260,7 +260,7 @@ test('a manager marks a drink: badge and chip at once, guests within 20 s, no ne
   await expect(watched).toHaveAttribute('data-state', 'available')
 
   await markFromRowMenu(page, 'Негрони')
-  await expect(rowOf(page, 'Негрони').getByTestId('sold-out-badge')).toHaveText(
+  await expect(rowOf(page, 'Негрони').getByTestId('item-reason')).toContainText(
     'Изчерпано тази вечер',
   )
   await expect(page.getByTestId('sold-out-chip')).toHaveText('Изчерпани (1)')
@@ -291,7 +291,9 @@ test('a manager marks a drink: badge and chip at once, guests within 20 s, no ne
 
   // A fresh load of the admin shows the mark from the database, not from memory.
   await page.reload()
-  await expect(rowOf(page, 'Негрони').getByTestId('sold-out-badge')).toBeVisible()
+  await expect(rowOf(page, 'Негрони').getByTestId('item-reason')).toContainText(
+    'Изчерпано тази вечер',
+  )
   const guest = await browser.newContext({
     viewport: { width: 390, height: 844 },
     deviceScaleFactor: 2,
@@ -318,9 +320,9 @@ test('the chip opens the list, and "Върни в продажба" puts the dri
   await page.screenshot({ path: shotPath('bg-light-desktop-list') })
 
   await list.getByTestId('sold-out-entry-unmark').click()
-  // The list empties and closes with its last entry; the row loses its badge.
+  // The list empties and closes with its last entry; the row loses its reason line.
   await expect(page.getByTestId('sold-out-chip')).toHaveCount(0)
-  await expect(rowOf(page, 'Негрони').getByTestId('sold-out-badge')).toHaveCount(0)
+  await expect(rowOf(page, 'Негрони').getByTestId('item-reason')).toHaveCount(0)
   await expect.poll(() => guestState(browser, 'Негрони'), GUEST_WAIT).toBe('available')
   expect(Object.keys(((await cdnJson(page, liveFile())) as { items: object }).items)).toHaveLength(
     1,
@@ -333,8 +335,7 @@ test('an item barsy has off sale says so and has no control, in the row and in t
 }) => {
   await openComposer()
   const campari = rowOf(page, 'Кампари')
-  await expect(campari.getByTestId('off-sale-badge')).toHaveText('Не се продава в barsy')
-  await expect(campari.getByTestId('sold-out-badge')).toHaveCount(0)
+  await expect(campari.getByTestId('item-reason')).toHaveText('Не се продава в barsy')
   await campari.getByTestId('item-menu').click()
   await expect(page.getByRole('menuitem', { name: /Отвори/ })).toBeVisible()
   await expect(page.getByTestId('item-mark-sold-out')).toHaveCount(0)
@@ -375,7 +376,7 @@ test('the item sheet marks and unmarks too', async ({ browser }) => {
   await expect.poll(() => guestState(browser, 'Мохито'), GUEST_WAIT).toBe('available')
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('item-sheet')).toHaveCount(0)
-  await expect(rowOf(page, 'Мохито').getByTestId('sold-out-badge')).toHaveCount(0)
+  await expect(rowOf(page, 'Мохито').getByTestId('item-reason')).toHaveCount(0)
 })
 
 test('a plain member sees the marks and the chip, and can change nothing', async ({ browser }) => {
@@ -387,7 +388,9 @@ test('a plain member sees the marks and the chip, and can change nothing', async
   try {
     const member = await context.newPage()
     await openComposer(member)
-    await expect(rowOf(member, 'Шприц').getByTestId('sold-out-badge')).toBeVisible()
+    await expect(rowOf(member, 'Шприц').getByTestId('item-reason')).toContainText(
+      'Изчерпано тази вечер',
+    )
     await member.getByTestId('sold-out-chip').click()
     await expect(member.getByTestId('sold-out-entry')).toHaveCount(1)
     await expect(member.getByTestId('sold-out-entry-unmark')).toHaveCount(0)
@@ -492,7 +495,7 @@ test("the mark lapses with the service day: the real worker's tick remakes live.
   await expect.poll(() => guestState(browser, 'Негрони'), GUEST_WAIT).toBe('available')
   // The composer reads the same clock: yesterday's mark is out of context, the drink is on sale.
   await page.reload()
-  await expect(rowOf(page, 'Негрони').getByTestId('sold-out-badge')).toHaveCount(0)
+  await expect(rowOf(page, 'Негрони').getByTestId('item-reason')).toHaveCount(0)
   await expect(page.getByTestId('sold-out-chip')).toHaveCount(0)
   // And no snapshot was made on the way.
   expect(await snapshotRows()).toMatchObject([{ version: 1, status: 'published' }])

@@ -751,10 +751,6 @@
       "noSelection": {
         "title": "Choose a section",
         "description": "Pick a section on the left to see and arrange its items."
-      },
-      "noMatches": {
-        "title": "No items with these tags",
-        "description": "None of the items in this list has one of the chosen tags."
       }
     },
     "badges": {
@@ -771,10 +767,7 @@
       "soldOutTonight": "Sold out tonight",
       "offSaleTill": "Not on sale in {source}",
       "offSaleOther": "Not on sale",
-      "issues": "{count, plural, one {# thing to check} other {# things to check}}",
-      "review": "{count, plural, one {# override to review} other {# overrides to review}}",
-      "reviewHelp": "{source} changed this value after you replaced it here. Open the item to keep yours or take {source}’s.",
-      "reviewHelpReadOnly": "{source} changed this value after it was replaced here. An owner or admin decides whether to keep the replacement or take {source}’s."
+      "issues": "{count, plural, one {# thing to check} other {# things to check}}"
     },
     "soldOut": {
       "mark": "Sold out tonight",
@@ -924,11 +917,7 @@
     },
     "toolbar": {
       "selectAll": "Select all in this section",
-      "filter": "Filter by tag",
-      "filterBy": "Show items with any of these tags",
-      "noTags": "No tags yet. Create some.",
       "clearFilter": "Clear filter",
-      "removeFilter": "Stop filtering by {tag}",
       "showing": "Showing {shown} of {total}"
     },
     "selection": {
@@ -941,10 +930,6 @@
       "removeTag": "Remove tag…",
       "removeTagTitle": "Remove from the selected items",
       "clear": "Clear selection"
-    },
-    "chips": {
-      "moreTags": "More tags: {names}",
-      "moreDietary": "More dietary labels: {names}"
     },
     "subtabs": {
       "label": "Studio view",
@@ -986,7 +971,24 @@
       "sectionGone": "No longer in {source}",
       "noPrice": "No price in {source}. Add it there."
     },
-    "goneFold": "No longer in {source}"
+    "goneFold": "No longer in {source}",
+    "todo": {
+      "label": "To finish:",
+      "none": "none",
+      "changed": "{count} with text changed in {source}",
+      "allergens": "{count} without allergens",
+      "translation": "{count} without {language}",
+      "ownname": "{count} without a menu name in {source}",
+      "allDone": "Nothing left to finish here.",
+      "titleWithout": "Title without {language}",
+      "titleWithoutMany": "Title without {count} languages"
+    },
+    "names": {
+      "menu": "Name in other languages",
+      "title": "Name in every language",
+      "help": "Where it is empty, guests see “{name}”.",
+      "main": "main"
+    }
   },
   "workspace": {
     "switchTab": "Switch tab",

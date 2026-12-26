@@ -8,6 +8,7 @@ import { createContext, type ReactNode, useContext } from 'react'
 
 import type { TagDraft } from '@/fields/environment'
 
+import type { FinishKind } from './to-finish'
 import type { ComposerView } from './view-model'
 
 /** The open section: a section id, or `'unsorted'`. */
@@ -92,8 +93,10 @@ export interface ComposerActions {
   /** Selects (or unselects) these items, the ones the list shows right now. */
   readonly selectItems: (itemIds: readonly NodeId[], selected: boolean) => void
   readonly clearSelection: () => void
-  readonly toggleTagFilter: (tagId: TagId) => void
-  readonly clearTagFilter: () => void
+  /** Narrows the open list to the items of a kind; null shows all of it. */
+  readonly setNarrowed: (kind: FinishKind | null) => void
+  /** Opens the panel with a section's name in every language. */
+  readonly openNames: (sectionId: NodeId) => void
 }
 
 /** The composer's shared state. */
@@ -107,8 +110,10 @@ export interface ComposerState extends ComposerActions {
   readonly overTarget: string | null
   /** The items ticked for a bulk change. */
   readonly selected: ReadonlySet<NodeId>
-  /** The tags the list is filtered by (an item with any of them shows); empty = no filter. */
-  readonly tagFilter: ReadonlySet<TagId>
+  /** The kind of unfinished thing the open list is narrowed to (#1366); null = all of it. */
+  readonly narrowed: FinishKind | null
+  /** The languages of the menu, the main one first. */
+  readonly languages: readonly Locale[]
   /**
    * The person may change the menu here (owner or admin, `canEditMenu`; RR-70). Without it the
    * Structure is read-only: no drag handle, switch, section "…" menu, rename, ticking or "New" is

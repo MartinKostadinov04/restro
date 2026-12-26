@@ -4,13 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 
 import { renderWithIntl } from '@/test-utils'
-import {
-  HiddenBadge,
-  NameFromTillBadge,
-  NameFromTillNotice,
-  OriginBadge,
-  SaleBadge,
-} from './badges'
+import { HiddenBadge, NameFromTillBadge, NameFromTillNotice, OriginBadge } from './badges'
 
 describe('HiddenBadge: new items the sync held for review (S3-04)', () => {
   it('says "New from barsy, hidden until you show it" in English', () => {
@@ -39,7 +33,6 @@ describe('the badges name the till the menu comes from, whichever connector it i
       <>
         <OriginBadge origin="till" />
         <HiddenBadge hiddenBy="till" />
-        <SaleBadge soldOutTonight={false} offSale="till" />
       </>,
       { tillLabel: 'Kasa 2' },
     )
@@ -47,7 +40,6 @@ describe('the badges name the till the menu comes from, whichever connector it i
     expect(screen.getByTestId('origin-badge').getAttribute('data-origin')).toBe('till')
     expect(screen.getByTestId('hidden-badge').textContent).toBe('Hidden by Kasa 2')
     expect(screen.getByTestId('hidden-badge').getAttribute('data-hidden-by')).toBe('till')
-    expect(screen.getByTestId('off-sale-badge').textContent).toBe('Not on sale in Kasa 2')
     unmount()
     renderWithIntl(<HiddenBadge hiddenBy="till" />, { locale: 'bg', tillLabel: 'Kasa 2' })
     expect(screen.getByTestId('hidden-badge').textContent).toBe('Скрито от Kasa 2')

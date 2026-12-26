@@ -49,17 +49,19 @@ const rowOf = (name: string) => {
 }
 
 describe('the row of an item', () => {
-  it('carries the warning only when its name is the till’s own', () => {
-    inDnd(stateWith({ item: true }), <ItemPane />)
-    expect(within(rowOf('Negroni')).getByTestId('name-from-till-badge').textContent).toBe(
-      'Menu name missing in Kasa 2: its own name is shown',
+  it('carries no badge: the line over the list counts the names that are the till’s own', () => {
+    // The open list's own items are flagged with what the line reads.
+    const state = stateWith({ item: true })
+    inDnd(state, <ItemPane />)
+    expect(screen.queryByTestId('name-from-till-badge')).toBeNull()
+    expect(screen.getByTestId('finish-line').textContent).toContain(
+      '1 without a menu name in barsy',
     )
-    expect(within(rowOf('Spritz')).queryByTestId('name-from-till-badge')).toBeNull()
   })
 
-  it('and not otherwise: a public or typed name has none', () => {
+  it('and not otherwise: a public or typed name is counted nowhere', () => {
     inDnd(stateWith({ item: false }), <ItemPane />)
-    expect(screen.queryByTestId('name-from-till-badge')).toBeNull()
+    expect(screen.getByTestId('finish-line').textContent).not.toContain('without a menu name')
   })
 
   it('does not take the switch away: it never blocks anything', () => {

@@ -7,7 +7,7 @@
 // The reducer never decides what is allowed: the UI only offers legal moves (./tree.ts) and
 // `apply()` refuses the rest. It only has to show a legal move correctly.
 
-import type { Locale, NodeId, SectionLayout, TagId } from '@restro/core'
+import type { Locale, LocalizedText, NodeId, SectionLayout, TagId } from '@restro/core'
 
 import type { KeyedId } from './plan'
 import type {
@@ -89,6 +89,18 @@ export type ComposerOp =
       readonly title: string
       /** The language the title is written in. */
       readonly locale: Locale
+    }
+  /** A section's title per language changes (the "every language" panel, #1366). */
+  | {
+      readonly type: 'setSectionNames'
+      readonly sectionId: NodeId
+      /** Our own title per language after the save. */
+      readonly own: LocalizedText
+      /** The languages whose own title the save changed. */
+      readonly changed: readonly Locale[]
+      /** The interface language and the menu's main one, for the title shown. */
+      readonly locale: Locale
+      readonly mainLocale: Locale
     }
   /** An item's name in the interface language changes. */
   | {
@@ -341,7 +353,34 @@ function namedOver(
 function renameSection(view: ComposerView, op: Extract<ComposerOp, { type: 'renameSection' }>) {
   const section = view.sections[op.sectionId]
   if (!section) return view
-  const next: ComposerSection = { ...section, title: op.title, ...namedOver(section, op.locale) }
+  const names = section.names && {
+    ...section.names,
+    own: { ...section.names.own, [op.locale]: op.title },
+  }
+  const next: ComposerSection = {
+    ...section,
+    title: op.title,
+    ...(names === undefined ? {} : { names }),
+    ...namedOver(section, op.locale),
+  }
+  return { ...view, sections: { ...view.sections, [op.sectionId]: next } }
+}
+
+function setSectionNames(view: ComposerView, op: Extract<ComposerOp, { type: 'setSectionNames' }>) {
+  const section = view.sections[op.sectionId]
+  if (!section?.names) return view
+  const names = { ...section.names, own: op.own }
+  const at = (locale: Locale) => names.own[locale] ?? names.pos[locale]
+  const shown = at(op.locale)
+  let next: ComposerSection = {
+    ...section,
+    names,
+    title: shown ?? at(op.mainLocale) ?? '',
+    titleFromOtherLanguage: shown === undefined,
+  }
+  for (const locale of op.changed) {
+    if (op.own[locale] !== undefined) next = { ...next, ...namedOver(next, locale) }
+  }
   return { ...view, sections: { ...view.sections, [op.sectionId]: next } }
 }
 
@@ -490,6 +529,8 @@ export function reduceView(view: ComposerView, op: ComposerOp): ComposerView {
       return renameSection(view, op)
     case 'renameItem':
       return renameItem(view, op)
+    case 'setSectionNames':
+      return setSectionNames(view, op)
     case 'deleteSection':
       return deleteSection(view, op)
     case 'deleteItem':

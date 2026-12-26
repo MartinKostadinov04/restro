@@ -190,6 +190,8 @@ export interface UndoPlan<Result = { readonly ok: boolean }> {
   /** Stable per thing and kind of change (`hide:<id>`), so a second change updates the toast. */
   readonly id: string
   readonly text: string
+  /** The words of the button, where they are not the composer's usual "Undo". */
+  readonly label?: string
   readonly stillCurrent: (view: ComposerView) => boolean
   /** Shown at once; `null` when the screen has nothing to show before the server answers. */
   readonly op: ComposerOp | null

@@ -12,6 +12,7 @@ import {
   type IssueSeverity,
   isId,
   isTillSource,
+  LOCALES,
   type Locale,
   type LocalizedText,
   type MenuDocument,
@@ -21,6 +22,7 @@ import {
   type ResolvedField,
   type ResolvedMenu,
   type ResolvedSection,
+  type Scope,
   SECTION_LAYOUTS,
   type SectionLayout,
   saleStateOf,
@@ -28,9 +30,9 @@ import {
   type TagColor,
   type TagId,
 } from '@restro/core'
-
 import { pickLocalized } from '@/fields/localized'
 import { tillTextShown } from '@/fields/name-fallback'
+import { layerView } from '@/server/item-sheet/layers'
 
 /** One finding of the resolver about a node, for the Issues badge and its list. */
 export interface ComposerIssue {
@@ -44,6 +46,11 @@ export interface ComposerIssue {
 export type ComposerOrigin = 'till' | 'owned'
 
 /** A section as the composer shows it. */
+export interface ComposerNames {
+  readonly own: LocalizedText
+  readonly pos: LocalizedText
+}
+
 export interface ComposerSection {
   readonly id: NodeId
   /** `null` = directly under the menu. */
@@ -65,6 +72,8 @@ export interface ComposerSection {
   readonly nameFromTill: boolean
   /** The languages whose title is still the till's own (D75); a rename takes its language out. */
   readonly nameFromTillIn?: readonly Locale[]
+  /** The title per language as stored, for the "every language" panel (#1366). */
+  readonly names?: ComposerNames
   /**
    * The title shown is another language's: none is stored in the interface language. Set only
    * when true. A rename's Undo then clears the language instead of writing the shown text.
@@ -268,6 +277,22 @@ function ownNameLocales(
     .map(([locale]) => locale as Locale)
 }
 
+/** A title in each language: what the owner wrote (ours), and the POS's own text. */
+function namesOf(doc: MenuDocument, nodeId: NodeId, venueScope: Scope): ComposerNames {
+  const layers = layerView(doc, nodeId, 'title', venueScope)
+  const textOf = (value: unknown) => (value ?? {}) as LocalizedText
+  const pos = textOf(layers.till?.value)
+  const manual = textOf(layers.manual?.value)
+  const override = textOf(layers.override?.value)
+  const own: LocalizedText = {}
+  for (const locale of LOCALES) {
+    // Guests get the override, then the POS's text, then ours (`source_first`).
+    const text = override[locale] ?? (pos[locale] === undefined ? manual[locale] : undefined)
+    if (text !== undefined) own[locale] = text
+  }
+  return { own, pos }
+}
+
 /** What `buildComposerView` reads: the document (unplaced items merged in), its resolution. */
 export interface BuildViewInput {
   readonly doc: MenuDocument
@@ -282,6 +307,8 @@ export interface BuildViewInput {
    * sync, not by a person. Default: none.
    */
   readonly heldNewIds?: readonly NodeId[]
+  /** The venue's scope (`venue:vn_…`), for the stored names. Default: `master`. */
+  readonly venueScope?: Scope
   /** The venue's tags in order, archived ones included (`listTags`). Default: none. */
   readonly tags?: readonly Tag[]
   /** The name of the till the menu's linked nodes come from (`tillLabelOf`). Default: ''. */
@@ -309,6 +336,7 @@ export function buildComposerView({
   tags: venueTags = [],
   tillLabel = '',
   nameFallbackIds = [],
+  venueScope = 'master',
 }: BuildViewInput): ComposerView {
   const heldNew = new Set<NodeId>(heldNewIds)
   const ownNames = new Set<NodeId>(nameFallbackIds)
@@ -338,6 +366,7 @@ export function buildComposerView({
       issues: issuesOf(section.issues),
       nameFromTill: ownNameShown(section.id, ownNames, section.fields.title),
       nameFromTillIn: ownNameLocales(section.id, ownNames, section.fields.title),
+      names: namesOf(doc, section.id, venueScope),
       layout: layoutOf(section.fields.layout),
     }
     for (const child of section.children) addSection(child, section.id)

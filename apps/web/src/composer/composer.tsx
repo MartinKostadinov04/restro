@@ -96,6 +96,8 @@ import {
 } from './item-param'
 import { ItemSheet } from './item-sheet'
 import { itemName, sectionTitle } from './labels'
+import { changedNames, namesWrite } from './names'
+import { NamesPanel } from './names-panel'
 import { NewItemDialog } from './new-item-dialog'
 import { NewSectionDialog } from './new-section-dialog'
 import { setItemPaymentModeAction } from './payment-mode-actions'
@@ -114,6 +116,7 @@ import {
   updateTagAction,
 } from './tag-actions'
 import { TagsPanel } from './tags-panel'
+import type { FinishKind } from './to-finish'
 import { childIdsOf } from './tree'
 import { goneRows, itemSwitch, listedSections, shownChildIds, storedIndex } from './truth'
 import {
@@ -188,6 +191,7 @@ export function Composer({
 }: ComposerProps) {
   const t = useTranslations('composer')
   const owner = useTranslations('ownerSettings')
+  const songs = useTranslations('songs.toasts')
   const modes = useTranslations('options.payment_mode')
   const uiLocale = useLocale()
   const locale = toDataLocale(isAdminLocale(uiLocale) ? uiLocale : 'bg')
@@ -223,20 +227,20 @@ export function Composer({
 
   // Ticked items (bulk tags) and the tag filter belong to the screen, not to the document.
   const [ticked, setTicked] = useState<ReadonlySet<NodeId>>(new Set())
-  const [filterIds, setFilterIds] = useState<ReadonlySet<TagId>>(new Set())
+  // What the open list is narrowed to, and in which section: never carried to another one.
+  const [narrow, setNarrow] = useState<{ at: Selection | null; kind: FinishKind } | null>(null)
+  // The section whose name in every language is open in the panel.
+  const [naming, setNaming] = useState<NodeId | null>(null)
   const [tagsOpen, setTagsOpen] = useState(false)
   // The name being edited in place.
   const [renaming, setRenaming] = useState<RenameTarget | null>(null)
   // A rename writes the language the composer shows; one the venue does not use is its main one.
   const renameLocale = enabledLocales.includes(locale) ? locale : defaultLocale
+  const languages = [defaultLocale, ...enabledLocales.filter((other) => other !== defaultLocale)]
   // Only items and tags that still exist and are active count.
   const selected = useMemo(
     () => new Set([...ticked].filter((id) => view.items[id] !== undefined)),
     [ticked, view.items],
-  )
-  const tagFilter = useMemo(
-    () => new Set([...filterIds].filter((id) => view.tags[id]?.archived === false)),
-    [filterIds, view.tags],
   )
 
   // The view as it is now, for an Undo pressed some seconds after the change it takes back.
@@ -281,7 +285,7 @@ export function Composer({
     toast.success(undo.text, {
       id: undo.id,
       action: {
-        label: owner('st_undo'),
+        label: undo.label ?? owner('st_undo'),
         onClick: () => {
           if (!undo.stillCurrent(latestView.current)) {
             toast.error(t('errors.stale'), {
@@ -296,9 +300,67 @@ export function Composer({
     })
   }
 
+  /** The panel's Save: the changed languages, in one change set, so one Undo takes all back. */
+  function saveNames(sectionId: NodeId, next: LocalizedText): Promise<boolean> {
+    const names = view.sections[sectionId]?.names
+    if (!names) return Promise.resolve(false)
+    const changed = changedNames(names.own, next)
+    if (changed.length === 0) return Promise.resolve(true)
+    const own: LocalizedText = {}
+    for (const [language, text] of Object.entries(next) as [Locale, string][]) {
+      if (text.trim() !== '') own[language] = text.trim()
+    }
+    const change = (values: LocalizedText) => ({
+      op: {
+        type: 'setSectionNames' as const,
+        sectionId,
+        own: values,
+        changed,
+        locale,
+        mainLocale: defaultLocale,
+      },
+      write: () =>
+        renameSectionAction({
+          venueId,
+          menuId,
+          sectionId,
+          ...namesWrite(changed, values, names.pos),
+        }),
+    })
+    const { op, write } = change(own)
+    return mutate(op, write, {
+      id: `names:${sectionId}`,
+      text: owner('st_saved'),
+      label: songs('undo'),
+      stillCurrent: (now) =>
+        changedNames(now.sections[sectionId]?.names?.own ?? {}, own).length === 0,
+      ...change(names.own),
+    })
+  }
+
+  // The panel gone with whatever opened it (the link of a language now filled in): focus goes to
+  // the section's "…".
+  const namedBefore = useRef(false)
+  useEffect(() => {
+    if (naming !== null) {
+      namedBefore.current = true
+      return undefined
+    }
+    if (!namedBefore.current) return undefined
+    namedBefore.current = false
+    const timer = setTimeout(() => {
+      if (document.activeElement !== document.body) return
+      document
+        .querySelector<HTMLElement>('[data-testid="item-pane"] [data-testid="section-menu"]')
+        ?.focus()
+    })
+    return () => clearTimeout(timer)
+  }, [naming])
+
   const select = (next: Selection) => {
     setRequested(next)
     setTicked(new Set())
+    setNarrow(null)
     replaceSearchParams({ [SECTION_PARAM]: next })
   }
 
@@ -811,13 +873,8 @@ export function Composer({
         return next
       }),
     clearSelection: () => setTicked(new Set()),
-    toggleTagFilter: (tagId) =>
-      setFilterIds((current) => {
-        const next = new Set(current)
-        if (!next.delete(tagId)) next.add(tagId)
-        return next
-      }),
-    clearTagFilter: () => setFilterIds(new Set()),
+    setNarrowed: (kind) => setNarrow(kind === null ? null : { at: selection, kind }),
+    openNames: setNaming,
   }
 
   /** The venue's active tags, for the tags editor of the item sheet. */
@@ -983,6 +1040,7 @@ export function Composer({
 
   const sectionOptions = listedSections(view)
   const goneOptions = goneRows(view)
+  const named = naming === null ? undefined : view.sections[naming]
 
   return (
     <TillLabelProvider label={view.tillLabel}>
@@ -995,7 +1053,8 @@ export function Composer({
           locale,
           overTarget,
           selected,
-          tagFilter,
+          narrowed: narrow !== null && narrow.at === selection ? narrow.kind : null,
+          languages,
           canEdit,
           canMarkSoldOut,
           canCreateItem: mayCreateItem,
@@ -1129,6 +1188,16 @@ export function Composer({
         </InTabRow>
 
         <SelectionBar />
+        {named?.names ? (
+          <NamesPanel
+            key={named.id}
+            locales={languages}
+            values={named.names.own}
+            posNames={named.names.pos}
+            onSave={(next) => saveNames(named.id, next)}
+            onClose={() => setNaming(null)}
+          />
+        ) : null}
         {/* Outside the drag-and-drop context above: the panel has a list of its own to reorder. */}
         <TagsPanel
           open={tagsOpen}

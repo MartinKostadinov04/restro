@@ -2,9 +2,11 @@
 
 import { Draggable } from '@hello-pangea/dnd'
 // One item in a section's list (or in Unsorted): a drag handle, the name (opens the item sheet),
-// its badges, the price, the shown-to-guests switch and the "more" menu. The switch shows whether
+// the price, the shown-to-guests switch and the "more" menu. The switch shows whether
 // guests see the item now (./truth.ts); when something other than the owner's own choice keeps it
-// off it cannot be pressed, and one line under the name says why.
+// off it cannot be pressed, and one line under the name says why. A row carries no badge (#1366):
+// what is left to finish is the line over the list, and the rest is in the item's panel. On a phone
+// the price stands under the name, and the two of them open the item.
 import { formatMoney, type NodeId } from '@restro/core'
 import { GripVerticalIcon, PencilIcon } from 'lucide-react'
 import { useTranslations } from 'next-intl'
@@ -15,16 +17,7 @@ import { Switch } from '@/components/ui/switch'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { cn } from '@/lib/utils'
 
-import {
-  HiddenBadge,
-  IssuesBadge,
-  NameFromTillBadge,
-  OriginBadge,
-  ReviewBadge,
-  SaleBadge,
-} from './badges'
 import { useComposer } from './composer-context'
-import { ItemChips } from './item-chips'
 import { itemName } from './labels'
 import { useReasonText } from './reason-text'
 import { RenameField, useFocusAfterRename } from './rename-field'
@@ -55,7 +48,7 @@ export function ItemRow({
     setSoldOut,
     selected,
     toggleSelected,
-    tagFilter,
+    narrowed,
     hasTill,
     renaming,
     startRename,
@@ -85,6 +78,9 @@ export function ItemRow({
   const reason = folded ? null : shownSwitch.reason
   const isSelected = selected.has(itemId)
   const selecting = selected.size > 0
+  const price = item.price
+    ? formatMoney(item.price.amount_minor, item.price.currency, locale)
+    : t('noPrice')
   // Items made by hand are renamed in place (D89); a till's item is named in its sheet.
   const renamable = canEdit && !hasTill && item.origin === 'owned'
   const editing = renamable && renaming?.kind === 'item' && renaming.id === itemId
@@ -121,12 +117,12 @@ export function ItemRow({
   ) : null
 
   return (
-    // Reordering a filtered list would compute its places from a partial list: off while filtered.
+    // Reordering a narrowed list would compute its places from a partial list: off while narrowed.
     // A member changes nothing (RR-70): no drag at all.
     <Draggable
       draggableId={`item:${itemId}`}
       index={index}
-      isDragDisabled={!canEdit || folded || tagFilter.size > 0}
+      isDragDisabled={!canEdit || folded || narrowed !== null}
     >
       {(drag, snapshot) => (
         <li
@@ -196,10 +192,21 @@ export function ItemRow({
                 <button
                   type="button"
                   onClick={() => openItem(itemId)}
-                  className="tap-area min-w-0 rounded-sm text-left text-sm font-medium hover:underline focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:outline-none"
+                  className={cn(
+                    'tap-area min-w-0 rounded-sm text-left text-sm font-medium focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:outline-none',
+                    phone ? 'flex min-h-11 flex-1 flex-col justify-center' : 'hover:underline',
+                  )}
                   data-testid="item-open"
                 >
-                  <span className="block truncate">{name}</span>
+                  <span className="block w-full truncate">{name}</span>
+                  {phone ? (
+                    <span
+                      className="block font-normal tabular-nums text-muted-foreground"
+                      data-testid="item-price"
+                    >
+                      {price}
+                    </span>
+                  ) : null}
                 </button>
                 {renamable ? (
                   <Button
@@ -218,25 +225,16 @@ export function ItemRow({
               </div>
             )}
             {phone ? null : reasonLine}
-            {/* A badge may wrap its own words, or the widest one sets the row's width (S1, 320 px). */}
-            <div className="flex min-w-0 flex-wrap items-center gap-1.5 [&_[data-slot=badge]]:max-w-full [&_[data-slot=badge]]:shrink [&_[data-slot=badge]]:whitespace-normal">
-              <OriginBadge origin={item.origin} />
-              {item.nameFromTill ? <NameFromTillBadge readOnly={!canEdit} /> : null}
-              {item.reviewFields.length > 0 ? (
-                <ReviewBadge count={item.reviewFields.length} readOnly={!canEdit} />
-              ) : null}
-              {item.hiddenBy !== null ? <HiddenBadge hiddenBy={item.hiddenBy} /> : null}
-              <SaleBadge soldOutTonight={item.soldOutTonight} offSale={item.offSale} />
-              <IssuesBadge issues={item.issues} />
-            </div>
-            <ItemChips item={item} />
           </div>
 
-          <span className="hidden shrink-0 text-sm tabular-nums text-muted-foreground sm:block">
-            {item.price
-              ? formatMoney(item.price.amount_minor, item.price.currency, locale)
-              : t('noPrice')}
-          </span>
+          {phone ? null : (
+            <span
+              className="shrink-0 text-sm tabular-nums text-muted-foreground"
+              data-testid="item-price"
+            >
+              {price}
+            </span>
+          )}
 
           {/* A person who may not edit reads the same truth and cannot press it. */}
           <Switch

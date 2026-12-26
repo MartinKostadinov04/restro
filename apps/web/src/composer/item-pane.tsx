@@ -6,17 +6,16 @@
 import { Droppable } from '@hello-pangea/dnd'
 import type { NodeId } from '@restro/core'
 import {
-  FilterXIcon,
   InboxIcon,
   LayoutListIcon,
   ListChecksIcon,
   PencilIcon,
   PlusIcon,
+  XIcon,
 } from 'lucide-react'
 import { useTranslations } from 'next-intl'
-import { useId } from 'react'
+import { useEffect, useId, useRef } from 'react'
 
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
   Empty,
@@ -32,13 +31,14 @@ import { cn } from '@/lib/utils'
 import { HiddenBadge, IssuesBadge, NameFromTillBadge, OriginBadge } from './badges'
 import { useComposer } from './composer-context'
 import { UNSORTED_KEY } from './dnd'
+import { FinishLine } from './finish-line'
 import { ItemRow } from './item-row'
 import { ItemToolbar } from './item-toolbar'
 import { sectionTitle } from './labels'
 import { useSectionLineText } from './reason-text'
 import { RenameField, useFocusAfterRename } from './rename-field'
 import { SectionMenu } from './row-menus'
-import { filterByTags } from './tag-filter'
+import { finishKinds, isKind } from './to-finish'
 import { foldedIds, sectionSwitch } from './truth'
 
 /** "New item" for a section (`null` = Unsorted); nothing for a person who may not create items. */
@@ -70,7 +70,9 @@ function NewItemButton({
 
 function ItemList({ sectionId, ids }: { sectionId: NodeId | null; ids: readonly NodeId[] }) {
   const t = useTranslations('composer')
-  const { view, tagFilter, clearTagFilter, canEdit, canCreateItem, hasTill } = useComposer()
+  const { view, narrowed, setNarrowed, languages, openNames, canEdit, canCreateItem, hasTill } =
+    useComposer()
+  const line = useRef<HTMLElement>(null)
   const empty = sectionId === null ? 'noUnsorted' : 'noItems'
   // What an empty section says depends on where its items come from: the POS, or this screen. A
   // member (RR-70) has no drag or "New item": the line says who fills the section instead.
@@ -84,12 +86,64 @@ function ItemList({ sectionId, ids }: { sectionId: NodeId | null; ids: readonly 
           : canCreateItem
             ? 'empty.noItems.description'
             : 'empty.noItems.descriptionReadOnly'
-  // The tag filter shows only some of the items; the order is the list's.
-  const visible = filterByTags(view, ids, tagFilter)
   const folded = sectionId !== null && foldedIds(view).has(sectionId)
+  // A section the POS dropped says nothing to finish, so nothing narrows it.
+  const kind = folded ? null : narrowed
+  const kinds = folded ? [] : finishKinds(view, ids, languages.slice(1), kind)
+  // The narrowed list keeps the stored order.
+  const visible = kind === null ? ids : ids.filter((id) => isKind(view, id, kind))
+  const names = sectionId === null || folded ? undefined : view.sections[sectionId]?.names
+  const untitled = names
+    ? languages.filter((locale) => !names.own[locale] && !names.pos[locale])
+    : []
+  const lacking =
+    canEdit && sectionId !== null && languages.length > 1 && untitled.length > 0
+      ? { locales: untitled, open: () => openNames(sectionId) }
+      : null
+  // A row that left the narrowed list with the focus in it: the line takes the focus.
+  const shown = visible.join(' ')
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `shown` is when a row can leave
+  useEffect(() => {
+    if (kind === null || document.activeElement !== document.body) return
+    const next = line.current?.querySelector<HTMLElement>('[aria-pressed="true"]') ?? line.current
+    next?.focus()
+  }, [shown, kind])
   return (
     <>
-      <ItemToolbar visibleIds={visible} totalCount={ids.length} />
+      <FinishLine
+        lineRef={line}
+        total={ids.length}
+        kinds={kinds.map((entry) => ({ kind: entry.kind, count: entry.ids.length }))}
+        narrowed={kind}
+        onNarrow={setNarrowed}
+        lacking={lacking}
+      />
+      {kind !== null ? (
+        <div
+          className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground"
+          data-testid="finish-showing"
+        >
+          <span role="status">
+            {t('toolbar.showing', { shown: visible.length, total: ids.length })}
+          </span>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="phone:min-h-11"
+            onClick={() => {
+              // This button goes: its link in the line takes the focus.
+              line.current?.querySelector<HTMLElement>(`[data-kind="${kind}"]`)?.focus()
+              setNarrowed(null)
+            }}
+            data-testid="finish-clear"
+          >
+            <XIcon aria-hidden />
+            {t('toolbar.clearFilter')}
+          </Button>
+        </div>
+      ) : null}
+      <ItemToolbar visibleIds={visible} />
       <Droppable droppableId={`items:${sectionId ?? UNSORTED_KEY}`} type="ITEM">
         {(provided, snapshot) => (
           <div
@@ -111,17 +165,13 @@ function ItemList({ sectionId, ids }: { sectionId: NodeId | null; ids: readonly 
                 ))}
               </ul>
             ) : ids.length > 0 ? (
-              <Empty className="min-h-40" data-testid="filter-empty">
+              <Empty className="min-h-40" data-testid="finish-done">
                 <EmptyHeader>
                   <EmptyMedia variant="icon">
-                    <FilterXIcon aria-hidden />
+                    <ListChecksIcon aria-hidden />
                   </EmptyMedia>
-                  <EmptyTitle>{t('empty.noMatches.title')}</EmptyTitle>
-                  <EmptyDescription>{t('empty.noMatches.description')}</EmptyDescription>
+                  <EmptyDescription>{t('todo.allDone')}</EmptyDescription>
                 </EmptyHeader>
-                <Button type="button" variant="outline" size="sm" onClick={clearTagFilter}>
-                  {t('toolbar.clearFilter')}
-                </Button>
               </Empty>
             ) : (
               <Empty className="min-h-40" data-testid="item-list-empty">
@@ -173,7 +223,6 @@ function SectionHeader({ sectionId }: { sectionId: NodeId }) {
   const section = view.sections[sectionId]
   if (!section) return null
   const title = sectionTitle(view, sectionId, t('untitledSection'))
-  const count = view.placements[sectionId]?.length ?? 0
   const horizontal = section.layout === 'horizontal'
   const shownSwitch = sectionSwitch(view, sectionId)
   return (
@@ -213,7 +262,6 @@ function SectionHeader({ sectionId }: { sectionId: NodeId }) {
           {section.nameFromTill ? <NameFromTillBadge target="section" readOnly={!canEdit} /> : null}
           {section.hidden ? <HiddenBadge hiddenBy="status" /> : null}
           <IssuesBadge issues={section.issues} />
-          <span className="text-sm text-muted-foreground">{t('itemCount', { count })}</span>
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-2">
@@ -325,10 +373,7 @@ export function ItemPane() {
             <h2 className="text-lg font-semibold tracking-tight" data-testid="pane-title">
               {t('unsorted')}
             </h2>
-            <p className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-              <Badge variant="secondary">
-                {t('itemCount', { count: view.unsortedIds.length })}
-              </Badge>
+            <p className="text-sm text-muted-foreground">
               {/* A member has no drag or "Move to…": only what the list is. */}
               {t(canEdit ? 'unsortedHint' : 'unsortedHintReadOnly')}
             </p>

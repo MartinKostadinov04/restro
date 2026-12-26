@@ -366,7 +366,7 @@ describe('renaming in place', () => {
 })
 
 describe('"Overrides to review" (V12)', () => {
-  it('is a badge on the item with a stale override, and none on the others', () => {
+  it('is one kind on the line over the list, counting the items with a stale override', async () => {
     const state = venue('till')
     const lager = state.view.items[state.ids.lager]
     if (!lager) throw new Error('the test view has Lager')
@@ -376,11 +376,10 @@ describe('"Overrides to review" (V12)', () => {
     }
     state.selection = state.ids.beer
     inComposer(state, <ItemPane />)
-    expect(within(rowOf(state.ids.stout)).queryByTestId('review-badge')).toBeNull()
-    const badges = screen.getAllByTestId('review-badge')
-    expect(badges).toHaveLength(1)
-    expect(badges[0]?.getAttribute('data-count')).toBe('2')
-    expect(badges[0]?.textContent).toBe('2 overrides to review')
+    const link = screen.getByTestId('finish-kind')
+    expect(link.textContent).toBe('1 with text changed in barsy')
+    await userEvent.click(link)
+    expect(state.setNarrowed).toHaveBeenCalledWith('changed')
   })
 })
 
@@ -426,16 +425,16 @@ describe('Move up and Move down in the "…" menu (WCAG 2.5.7)', () => {
     expect(screen.queryByTestId('item-move-down')).toBeNull()
   })
 
-  it('a list filtered by tag has none either, as it cannot be dragged', async () => {
+  it('a narrowed list has none either, as it cannot be dragged', async () => {
     const state = venue('till')
     state.selection = state.ids.beer
-    state.tagFilter = new Set([state.ids.signature])
+    state.narrowed = 'changed'
     for (const id of [state.ids.lager, state.ids.stout]) {
       const item = state.view.items[id]
       if (!item) throw new Error('the test view has Lager and Stout')
       ;(state.view.items as Record<string, typeof item>)[id] = {
         ...item,
-        tags: [state.ids.signature],
+        reviewFields: ['name'],
       }
     }
     await openItemMenu(state, state.ids.stout)
