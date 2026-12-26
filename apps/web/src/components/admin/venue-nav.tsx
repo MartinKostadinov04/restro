@@ -48,7 +48,7 @@ import {
 } from '@/components/ui/sidebar'
 
 import { NewVenueDialog } from './new-venue-dialog'
-import { SETTINGS_PATH } from './settings-sections'
+import { isOrganizationSettingsPath, SETTINGS_PATH } from './settings-sections'
 import { isVenueEntryOpen, type VenueNavEntry, venueEntryHref, venueNavOf } from './venue-nav-defs'
 import { settingsModuleOfScreen } from './workspace-tab-defs'
 
@@ -363,7 +363,7 @@ function SettingsMenu({ pages, current, open, onOpenChange, onTap }: SettingsMen
       <span>{t('settings')}</span>
       <ChevronRightIcon
         aria-hidden
-        className={`ml-auto transition-transform group-data-[collapsible=icon]:hidden${open ? ' rotate-90' : ''}`}
+        className={`ml-auto group-data-[collapsible=icon]:hidden${open ? ' rotate-90' : ''}`}
       />
     </SidebarMenuButton>
   )
@@ -446,16 +446,18 @@ function VenueMenu({
 }: VenueMenuProps) {
   const t = useTranslations()
   const pathname = usePathname()
-  const onOrganization = pathname === SETTINGS_PATH || pathname.startsWith(`${SETTINGS_PATH}/`)
-  // The entry tapped shows as open at once, while the page is on its way (the path catches up).
-  const [tapped, setTapped] = useState<{ key: string; from: VenueScreen | null } | null>(null)
-  const pending = tapped !== null && tapped.from === screen ? tapped.key : null
+  const onOrganization = isOrganizationSettingsPath(pathname)
+  // The entry tapped shows as open at once, while the page is on its way; forgotten as soon as the
+  // path moves, so that going back does not light it again.
+  const [tapped, setTapped] = useState<{ key: string; at: string } | null>(null)
+  if (tapped !== null && tapped.at !== pathname) setTapped(null)
+  const pending = tapped?.at === pathname ? tapped.key : null
   const isOpen = (entry: VenueNavEntry) =>
     pending !== null ? pending === entry.key : isVenueEntryOpen(entry, screen)
   const tap = (key: string, event: MouseEvent) => {
     // A modified or middle click opens another browser tab: this one stays put.
     if (opensElsewhere(event)) return
-    setTapped({ key, from: screen })
+    setTapped({ key, at: pathname })
     onNavigate()
   }
 

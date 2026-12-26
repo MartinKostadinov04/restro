@@ -27,7 +27,7 @@ import {
 } from '@/components/ui/sidebar'
 
 import { type OrganizationOption, OrganizationSwitcher } from './organization-switcher'
-import { SETTINGS_PATH } from './settings-sections'
+import { isOrganizationSettingsPath } from './settings-sections'
 import { UserMenu } from './user-menu'
 import { openVenueOf, VenueNav, type VenueOption, VenueSwitcher } from './venue-nav'
 import { settingsModuleOfScreen } from './workspace-tab-defs'
@@ -63,8 +63,7 @@ export function AppSidebar({
   const openVenue = openVenueOf(pathname, venues)
   const screen = venueScreenOfPath(pathname)?.screen ?? null
   const inSettings =
-    pathname === SETTINGS_PATH ||
-    pathname.startsWith(`${SETTINGS_PATH}/`) ||
+    isOrganizationSettingsPath(pathname) ||
     (screen !== null && settingsModuleOfScreen(screen) !== null)
   // "Settings" opens by itself on one of its pages, and otherwise stays as the person left it.
   // Kept here, above the phone's sheet, whose content goes when it closes.

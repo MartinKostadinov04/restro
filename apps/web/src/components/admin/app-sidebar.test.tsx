@@ -64,7 +64,7 @@ interface Options {
   locale?: 'bg' | 'en'
 }
 
-function renderSidebar({
+function sidebarUi({
   pathname = '/venues',
   search = '',
   collapsed = false,
@@ -73,11 +73,10 @@ function renderSidebar({
   organizationSettings = true,
   organizations = ONE_ORGANIZATION,
   restroTeam,
-  locale = 'en',
 }: Options = {}) {
   navigation.pathname = pathname
   navigation.search = search
-  return renderWithIntl(
+  return (
     <SidebarProvider defaultOpen={!collapsed}>
       <AppSidebar
         venues={VENUES}
@@ -89,10 +88,13 @@ function renderSidebar({
         restroTeam={restroTeam}
         user={{ name: 'Maria Petrova', email: 'maria@example.com' }}
       />
-    </SidebarProvider>,
-    { locale },
+    </SidebarProvider>
   )
 }
+
+/** The sidebar of one path, in one interface language. */
+const renderSidebar = (options: Options = {}) =>
+  renderWithIntl(sidebarUi(options), { locale: options.locale ?? 'en' })
 
 const venueItems = () => screen.getAllByTestId('venue-nav-item')
 /** What a venue item reads: the initial in its mark, then the name. */
@@ -487,6 +489,16 @@ describe('the organisation’s page in "Settings"', () => {
     // A staff-only sign-in opens no Settings page at all: there is no "Settings".
     renderSidebar({ pathname: '/venues', staffOnly: true, organizationSettings: false })
     expect(toggle()).toBeNull()
+  })
+
+  it('does not stay marked after the person leaves its page', async () => {
+    const { rerender } = renderSidebar()
+    await userEvent.click(screen.getByTestId('nav-settings-toggle'))
+    await userEvent.click(screen.getByTestId('nav-settings'))
+    for (const pathname of ['/settings/general', '/venues']) {
+      rerender(sidebarUi({ pathname }))
+    }
+    expect(screen.getByTestId('nav-settings').getAttribute('aria-current')).toBeNull()
   })
 
   it('lights it on every settings page of the organisation, "Settings" open', () => {

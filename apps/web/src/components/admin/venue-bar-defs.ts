@@ -23,7 +23,7 @@ export const BAR_SCREEN_ORDER: readonly VenueScreen[] = [
   'studio',
 ]
 
-/** The order of what the bar lacks, which the menu behind More lists. */
+/** What the bar may lack, in order: any of it left off the bar is what More is there for. */
 const MORE_SCREEN_ORDER: readonly VenueScreen[] = [
   'tables',
   'settings',
