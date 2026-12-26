@@ -34,6 +34,7 @@ vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 // The page opens on the Style, where My styles is (D159: `?part=style`).
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), refresh }),
+  usePathname: () => '/venues/vn_1/design',
   useSearchParams: () => new URLSearchParams('part=style'),
 }))
 

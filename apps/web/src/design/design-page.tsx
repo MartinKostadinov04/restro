@@ -12,7 +12,7 @@
 // saves the whole design through `saveDesignAction` (D129, rule 1) from the revision the page loaded.
 // Someone else's save in between refuses it: the page says so and takes the saved design. The design
 // reaches guests on the next publish; nothing here writes a published file. The header carries the
-// venue header's Publish bar (#1039, `publishBar`), reading the same publish state: while the draft
+// Studio's title, the open menu's name (#1367), and the venue header's Publish bar (#1039, `publishBar`), reading the same publish state: while the draft
 // has changes it shows where the venue stands with no Publish, so Done is the only action; Publish
 // appears once the draft is saved.
 //
@@ -61,6 +61,8 @@ import {
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { studioPath } from '@/composer/design-path'
+import { type HoldMenu, type MenuChoice, MenuName } from '@/composer/menu-bar'
+import { StudioHeading } from '@/composer/studio-heading'
 import { resolveAdminLocale } from '@/i18n/locales'
 import { useLeaveWarning } from '@/lib/use-leave-warning'
 import { cn } from '@/lib/utils'
@@ -265,6 +267,8 @@ export function DesignPage({
   initial,
   myStyles,
   menuId,
+  menus = [],
+  fillHref,
   publishBar,
 }: {
   venueId: string
@@ -274,10 +278,14 @@ export function DesignPage({
   myStyles: MyStylesData
   /** The menu the preview draws: the one the Studio had open, else the live one. */
   menuId: string | null
+  /** The venue's menus in use, for the menu's name in the title. */
+  menus?: readonly MenuChoice[]
+  fillHref?: string
   /** The venue header's Publish bar (`PagePublishBar`), drawn by the page's server side. */
   publishBar?: ReactNode
 }) {
   const t = useTranslations('design')
+  const tabs = useTranslations('workspace.tabs')
   const router = useRouter()
   // One radio group for Restro's tiles and My styles', so exactly one tile is ever ticked.
   const styleGroup = useId()
@@ -291,7 +299,13 @@ export function DesignPage({
   // The revision this page started from; a save names it (D129).
   const [revision, setRevision] = useState(initial.revision)
   const [saving, startSaving] = useTransition()
-  const [leaving, setLeaving] = useState(false)
+  // The way out that waits for the answer to the leave question; from the menu's name or ‹ Back.
+  const [leaving, setLeaving] = useState<{
+    go: () => void
+    fromMenu: boolean
+    /** The page stays, so the draft is thrown away first. */
+    discard: boolean
+  } | null>(null)
   // Simple or Advanced, and the part open in the panel (the address's `?part=`, D159). Both levels
   // look at the one draft.
   const requested = useSearchParams().get(PART_PARAM)
@@ -305,7 +319,11 @@ export function DesignPage({
   // Where the focus goes once the next view is drawn: the open part's title, or the row it left.
   const focusNext = useRef<{ readonly title: true } | { readonly row: string } | null>(null)
   // The page's own step back is on its way, and the part to name once it lands (null: the list).
-  const stepping = useRef<{ readonly next: PartId | null } | null>(null)
+  const stepping = useRef<{ readonly next: PartId | null; readonly after?: () => void } | null>(
+    null,
+  )
+  const askedFromMenu = useRef(false)
+  if (leaving !== null) askedFromMenu.current = leaving.fromMenu
   const panelBox = useRef<HTMLDivElement>(null)
   const partTitleId = useId()
   // Each view is drawn anew (the pane is keyed by it) and starts at its top; the focus goes to the
@@ -507,6 +525,7 @@ export function DesignPage({
       if (own !== null) {
         stepping.current = null
         if (own.next !== null) pushPart(own.next)
+        own.after?.()
         return
       }
       const was = current.current
@@ -550,6 +569,32 @@ export function DesignPage({
     addressTo(null)
     focusNext.current = { row: part }
     setPanel({ mode, part: null, enter: 'back' })
+  }
+
+  /**
+   * Another menu on this page: an open part is left first, so that Back does not return to a step
+   * that still names the old menu.
+   */
+  function switchMenu(go: () => void) {
+    if (part === null) return go()
+    addressTo(null)
+    setPanel({ mode, part: null, enter: 'back' })
+    if (stepping.current !== null) stepping.current = { next: null, after: go }
+    else go()
+  }
+
+  const holdMenu: HoldMenu = (go, kind) => {
+    if (canEdit && dirty) {
+      setLeaving(
+        kind === 'leave'
+          ? { go, fromMenu: true, discard: false }
+          : { go: () => switchMenu(go), fromMenu: true, discard: true },
+      )
+      return true
+    }
+    if (kind === 'leave') return false
+    switchMenu(go)
+    return true
   }
 
   /** The level switch keeps the open part where the other level has it; else the list. */
@@ -740,7 +785,7 @@ export function DesignPage({
             onClick={(event) => {
               if (canEdit && dirty) {
                 event.preventDefault()
-                setLeaving(true)
+                setLeaving({ fromMenu: false, discard: false, go: () => router.push(backHref) })
               }
             }}
           >
@@ -748,9 +793,26 @@ export function DesignPage({
             {t('back')}
           </Link>
         </Button>
-        <h1 className="min-w-0 truncate text-sm font-semibold">
-          {t('title')} <span className="font-normal text-muted-foreground">· {venueName}</span>
-        </h1>
+        <div className="grid min-w-0 flex-1 basis-56">
+          <StudioHeading title={tabs('studio')}>
+            {menuId === null ? undefined : (
+              <MenuName
+                venueId={venueId}
+                venueName={venueName}
+                menus={menus}
+                currentId={menuId}
+                fillHref={fillHref}
+                hold={holdMenu}
+              />
+            )}
+          </StudioHeading>
+          {/* This page has no sidebar: the venue stays in sight where the menu has its own name. */}
+          {menuId !== null && menus.find((menu) => menu.id === menuId)?.name === null ? null : (
+            <p className="truncate text-xs text-muted-foreground" data-testid="design-venue">
+              {venueName}
+            </p>
+          )}
+        </div>
         {publishBar === undefined ? null : (
           <div className="ml-auto max-w-full" data-testid="design-publish">
             {/* While the draft has changes Done is the only action: Publish would put live the saved
@@ -925,21 +987,32 @@ export function DesignPage({
         </div>
       </div>
 
-      <Dialog open={leaving} onOpenChange={setLeaving}>
-        <DialogContent data-testid="design-leave">
+      <Dialog open={leaving !== null} onOpenChange={(open) => (open ? null : setLeaving(null))}>
+        <DialogContent
+          data-testid="design-leave"
+          onCloseAutoFocus={(event) => {
+            // Asked from the menu's name, whose list is closed by now: the focus goes back to it.
+            const name = document.querySelector<HTMLElement>('[data-testid="menu-switcher"]')
+            if (name === null || !askedFromMenu.current) return
+            event.preventDefault()
+            name.focus()
+          }}
+        >
           <DialogHeader>
             <DialogTitle>{t('leave.title')}</DialogTitle>
             <DialogDescription>{t('leave.description')}</DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setLeaving(false)}>
+            <Button type="button" variant="outline" onClick={() => setLeaving(null)}>
               {t('leave.keep')}
             </Button>
             <Button
               type="button"
               onClick={() => {
-                setLeaving(false)
-                router.push(backHref)
+                setLeaving(null)
+                // Not while Done is on its way: what it saves stays the draft.
+                if (leaving?.discard && !saving) onCancel()
+                leaving?.go()
               }}
             >
               {t('leave.leave')}

@@ -937,8 +937,7 @@
       "design": "Design"
     },
     "menuBar": {
-      "label": "Menu",
-      "menu": "Menu",
+      "menus": "Menus",
       "live": "Opens by default",
       "manage": "Manage menus"
     },

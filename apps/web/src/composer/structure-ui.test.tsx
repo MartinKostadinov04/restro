@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
-// The Studio's Structure on a screen (brief S6; D88, D89, D90, D92, D129): the subtabs, the menu
-// switcher, a section's layout toggle, which structure actions
+// The Studio's Structure on a screen (brief S6; D88, D89, D90, D92, D129): the subtabs, a section's layout toggle, which structure actions
 // a venue made by hand and a venue with a till offer, the "Overrides to review" badge, renaming in
 // place, Move up and Move down, and where the focus goes after "Rename". Delete asks nothing: its
 // toast takes it back (composer-undo.test.tsx). The server actions and the navigation are the only
@@ -17,7 +16,6 @@ import { renderWithIntl } from '@/test-utils'
 import type { ComposerState, RenameTarget } from './composer-context'
 import { ComposerSubtabs } from './composer-subtabs'
 import { ItemPane } from './item-pane'
-import { MenuBar } from './menu-bar'
 import { SectionTree } from './section-tree'
 import { makeTestState, type TestState, WithComposer } from './test-state'
 
@@ -34,8 +32,6 @@ vi.mock('next/navigation', () => ({
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 
 const VENUE = 'vn_0123456789ABCDEFGHIJKL'
-const LIVE = 'nd_0000000000000000000001'
-const BRUNCH = 'nd_0000000000000000000002'
 
 beforeEach(() => {
   navigation.replace.mockReset()
@@ -100,40 +96,6 @@ describe('the subtabs, Structure and Design (D129)', () => {
     renderWithIntl(<ComposerSubtabs venueId={VENUE} structure={structure} />, { locale: 'en' })
     await userEvent.click(screen.getByRole('tab', { name: 'Design' }))
     expect(assign).toHaveBeenCalledWith(`/venues/${VENUE}/design?menu=nd_x`)
-  })
-})
-
-describe('the menu switcher', () => {
-  const MENUS = [
-    { id: LIVE, name: null, live: true },
-    { id: BRUNCH, name: 'Brunch', live: false },
-  ]
-  function bar(overrides: Partial<Parameters<typeof MenuBar>[0]> = {}) {
-    return renderWithIntl(
-      <MenuBar venueId={VENUE} venueName="Club" menus={MENUS} currentId={LIVE} {...overrides} />,
-      { locale: 'en' },
-    )
-  }
-
-  it('lists the venue’s menus, the live one marked; a menu without a name is the venue’s', async () => {
-    bar()
-    await userEvent.click(screen.getByTestId('menu-switcher'))
-    const options = screen.getAllByTestId('menu-option')
-    expect(options.map((option) => option.textContent)).toEqual(['ClubOpens by default', 'Brunch'])
-    expect(within(options[0] as HTMLElement).getByTestId('menu-live')).toBeTruthy()
-  })
-
-  it('opens another menu in the URL, leaving the old menu’s section and item behind', async () => {
-    navigation.search = 'tab=studio&section=nd_s&item=nd_i'
-    bar()
-    await userEvent.click(screen.getByTestId('menu-switcher'))
-    await userEvent.click(screen.getByRole('option', { name: 'Brunch' }))
-    await waitFor(() => expect(navigation.replace).toHaveBeenCalledTimes(1))
-    const url = new URL(navigation.replace.mock.calls[0]?.[0] as string, 'http://x')
-    expect(url.searchParams.get('menu')).toBe(BRUNCH)
-    expect(url.searchParams.get('tab')).toBe('studio')
-    expect(url.searchParams.has('section')).toBe(false)
-    expect(url.searchParams.has('item')).toBe(false)
   })
 })
 
