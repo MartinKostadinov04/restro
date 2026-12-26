@@ -523,9 +523,14 @@ describe.skipIf(!hasDatabase)(
           'select 1 from restro.payment_accounts where venue_id = $1 for no key update',
           [world.venueId],
         )
-        const reading = observe(stray.prepayment, [
-          { ref: 're_stray_2', amountMinor: 700, rf: newId('rf') },
-        ])
+        // The worker reads again after `busy`, which a wait of two seconds ends in on a slow machine.
+        const refunds = [{ ref: 're_stray_2', amountMinor: 700, rf: newId('rf') }]
+        const reading = (async () => {
+          for (;;) {
+            const result = await observe(stray.prepayment, refunds)
+            if (result.status !== 'refused' || result.code !== 'busy') return result
+          }
+        })()
         await expect
           .poll(
             async () =>

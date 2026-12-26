@@ -6,7 +6,8 @@ import { createHash, randomUUID } from 'node:crypto'
 
 import type { ReadTx } from '@restro/db'
 import { sql } from 'drizzle-orm'
-import { afterAll, beforeEach, describe, expect, it } from 'vitest'
+import pg from 'pg'
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { hasDatabase } from '../apply/test-database'
 import { archiveVenue, CardPaymentOpenError } from '../apply/venue-lifecycle'
@@ -25,6 +26,31 @@ function gate() {
     open = resolve
   })
   return { passed, open }
+}
+
+/**
+ * Stops the next transaction that is about to commit, everything it wrote stored and its locks
+ * held. No statement of its own waits meanwhile, so the service's lock timeout can't end it on a
+ * slow machine. `pid` is its connection.
+ */
+function holdNextCommit() {
+  const query = pg.Client.prototype.query as (...args: unknown[]) => unknown
+  const go = gate()
+  let stopped!: (pid: number) => void
+  const pid = new Promise<number>((resolve) => {
+    stopped = resolve
+  })
+  const spy = vi.spyOn(pg.Client.prototype, 'query').mockImplementation(function (
+    this: pg.Client & { processID?: number },
+    ...args: unknown[]
+  ) {
+    const text = typeof args[0] === 'string' ? args[0] : (args[0] as { text?: string }).text
+    if (text !== 'commit') return query.apply(this, args)
+    spy.mockRestore()
+    stopped(this.processID ?? 0)
+    return go.passed.then(() => query.apply(this, args))
+  } as never)
+  return { pid, commit: go.open, restore: () => spy.mockRestore() }
 }
 
 describe.skipIf(!hasDatabase)('a venue’s open card payments (as the restro_app role)', () => {
@@ -159,7 +185,13 @@ describe.skipIf(!hasDatabase)('a venue’s open card payments (as the restro_app
       await midway.passed
       return open
     })
-    const paying = pay()
+    // A phone asks again after `busy`, which a wait of two seconds ends in on a slow machine.
+    const paying = (async () => {
+      for (;;) {
+        const result = await pay()
+        if (result.status !== 'refused' || result.code !== 'busy') return result
+      }
+    })()
     await waitingBehind(await pid, 1)
     midway.open()
     expect(await removing).toMatchObject({ changed: true })
@@ -170,26 +202,21 @@ describe.skipIf(!hasDatabase)('a venue’s open card payments (as the restro_app
 
   it('the payment goes first: the delete that comes meanwhile waits, then is refused for it', async () => {
     const pay = await songToPay()
-    const holder = await world.owner.connect()
+    const held = holdNextCommit()
     try {
-      const { rows } = await holder.query<{ pid: number }>('select pg_backend_pid() as pid')
-      const pid = rows[0]?.pid ?? 0
-      await holder.query('begin')
-      // Stops the guest's command where it stores its payment, with the venue's row already locked.
-      await holder.query('lock table restro.payments in share row exclusive mode')
       const paying = pay()
-      await waitingBehind(pid, 1)
+      const pid = await held.pid
       const removing = remove().then(
         () => 'deleted',
         (error: unknown) => (error instanceof CardPaymentOpenError ? error.open : error),
       )
-      await waitingBehind(pid, 2)
-      await holder.query('commit')
+      await waitingBehind(pid, 1)
+      held.commit()
       expect(await paying).toMatchObject({ status: 'accepted' })
       expect(await removing).toEqual({ what: 'song_request' })
     } finally {
-      await holder.query('rollback')
-      holder.release()
+      held.commit()
+      held.restore()
     }
     expect(await paymentStates()).toHaveLength(1)
     expect(await isDeleted()).toBe(false)
