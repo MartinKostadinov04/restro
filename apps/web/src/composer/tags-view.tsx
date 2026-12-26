@@ -385,7 +385,7 @@ export function TagsView({
         canEdit={canSwitchFilter}
         onTry={() => setTrying(true)}
       />
-      <div className="grid min-w-0 gap-6 md:grid-cols-[18rem_minmax(0,1fr)]">
+      <div className="grid min-w-0 gap-6 lg:grid-cols-[18rem_minmax(0,1fr)]">
         <div ref={listColumn} className="min-w-0">
           <TagList
             tags={data.tags}

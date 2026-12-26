@@ -111,7 +111,7 @@ export function TagList({
         </p>
       ) : (
         <>
-          <div className="min-w-0 md:hidden">
+          <div className="min-w-0 lg:hidden">
             <Select value={selected ?? ''} onValueChange={(value) => onSelect(value as TagId)}>
               <SelectTrigger
                 // A long name is cut with "…", never wider than the phone.
@@ -143,7 +143,7 @@ export function TagList({
               </SelectContent>
             </Select>
           </div>
-          <div className="hidden gap-3 md:grid">
+          <div className="hidden gap-3 lg:grid">
             <DragDropContext onDragEnd={onDragEnd} dragHandleUsageInstructions={t('dragHint')}>
               <Droppable droppableId="tags" type="TAG">
                 {(provided, snapshot) => (

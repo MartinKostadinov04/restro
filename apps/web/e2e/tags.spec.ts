@@ -251,7 +251,8 @@ test('an archived tag keeps its items; restoring brings it back', async () => {
 test('on a touch tablet the drag handle covers none of a tag’s own button', async ({ browser }) => {
   const context = await browser.newContext({
     storageState: await page.context().storageState(),
-    viewport: { width: 820, height: 1180 },
+    // Held sideways: the rows are drawn from 1024 px.
+    viewport: { width: 1180, height: 820 },
     hasTouch: true,
   })
   try {
@@ -289,6 +290,22 @@ test('at 320 px a long tag name is cut in the picker and the page has no sideway
       longer: element.scrollWidth > element.clientWidth,
     }))
     expect(cut).toEqual({ ellipsis: 'ellipsis', longer: true })
+  } finally {
+    await page.setViewportSize(size)
+  }
+})
+
+test('on a tablet held upright the tags are one picker, not a column of rows', async () => {
+  const size = page.viewportSize()
+  if (!size) throw new Error('no viewport')
+  try {
+    await page.setViewportSize({ width: 768, height: 1024 })
+    await expect(page.getByTestId('tag-select')).toContainText(LONG_BG)
+    await expect(page.getByTestId('tag-row').first()).toBeHidden()
+    const sideways = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    )
+    expect(sideways).toBeLessThanOrEqual(0)
   } finally {
     await page.setViewportSize(size)
   }
