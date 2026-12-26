@@ -8,10 +8,10 @@ import type { ResolvedField, ResolvedMenu, ResolvedSection } from './types'
 /**
  * True if some language of the resolved name takes its text from the till. A name is the till's
  * own, standing in for a missing public one (D75), when two things hold: the stored name was
- * mapped from a record with no public name (the connector knows), and this. A name typed here is
- * an override, so its language no longer reads `till` and the warning goes, while a translation in
- * a language the till has no text for takes nothing away: the till's own name is still shown in
- * the language it has.
+ * mapped from a record with no public name (the connector knows), and this. A name typed here wins
+ * over the till's (#1381), so its language no longer reads `till` and the warning goes, while a
+ * translation in a language the till has no text for takes nothing away: the till's own name is
+ * still shown in the language it has.
  */
 export function tillTextShown(field: Pick<ResolvedField, 'locales'> | undefined): boolean {
   return Object.values(field?.locales ?? {}).some((locale) => locale.provenance === 'till')

@@ -183,6 +183,38 @@ export const SHARE_HOLD_STATES = [
   'outcome_unknown',
 ] as const
 
+/**
+ * How a guest's money stands when card payments stopped before their payment was settled (#1290),
+ * as the server says it: `checking` while nobody can say that nothing was charged; `uncharged` once
+ * Restro will never charge it; `uncharged_held` the same where a hold was made, which the bank may
+ * still show as pending. An answer without one leaves the phone's screens as they are.
+ */
+export const PAYMENT_STOPS = ['checking', 'uncharged', 'uncharged_held'] as const
+
+/** One way a stopped payment stands. */
+export type PaymentStop = (typeof PAYMENT_STOPS)[number]
+
+/** The same for one guest's part of a group payment: `charged` was taken before the rest stopped. */
+export const SHARE_HOLD_STOPS = [...PAYMENT_STOPS, 'charged'] as const
+
+/** One way a guest's part of a stopped group payment stands. */
+export type ShareHoldStop = (typeof SHARE_HOLD_STOPS)[number]
+
+/** The same for the whole table, which names nobody's card. */
+export const SHARE_STOPS = ['checking', 'uncharged'] as const
+
+/** One way a stopped group payment stands for the whole table. */
+export type ShareStop = (typeof SHARE_STOPS)[number]
+
+/**
+ * The same for a booking's prepayment, which waits until card payments work again (D214): not
+ * confirmed yet, held and not taken, or being checked. Never "nothing was charged".
+ */
+export const PREPAYMENT_STOPS = ['paused', 'held', 'checking'] as const
+
+/** One way a booking's prepayment stands while card payments are stopped. */
+export type PrepaymentStop = (typeof PREPAYMENT_STOPS)[number]
+
 /** One state of a hold. */
 export type ShareHoldState = (typeof SHARE_HOLD_STATES)[number]
 
@@ -192,8 +224,8 @@ export type ShareHoldState = (typeof SHARE_HOLD_STATES)[number]
  * part back, or the bill changed under it, each with nothing charged; or (`refunded`, D202, #1068)
  * it ended after some cards were taken, and each is being refunded in full; or (`not_charged`,
  * D213) Restro lost access to the venue's payment account before the card was charged; or
- * (`refund_failed`, #1290) this guest's own card was charged and could not be refunded. `other`
- * carries no reason of its own.
+ * (`refund_failed`, #1290) this guest's own card was charged and could not be refunded; or
+ * (`paying_paused`, #1290) card payments stopped first. `other` carries no reason of its own.
  */
 export const SHARE_ENDS = [
   'expired',
@@ -203,6 +235,7 @@ export const SHARE_ENDS = [
   'refunded',
   'refund_failed',
   'not_charged',
+  'paying_paused',
   'other',
 ] as const
 

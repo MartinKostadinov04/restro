@@ -18,6 +18,7 @@ import {
   type GuestLinkBooking,
   guestLinkPrepaymentAmount,
   type Locale,
+  prepaymentStopText,
   stringsFor,
 } from '@restro/shell'
 import { useEffect, useId, useRef, useState } from 'react'
@@ -77,6 +78,15 @@ export function GuestLinkBody({
   const refusal = link.refusal === null ? null : words.refusals[link.refusal]
   const open = booking.state === 'requested' || booking.state === 'confirmed'
   const pay = link.pay
+  // While card payments are stopped this line stands in the pay step's place (#1290).
+  const stopped =
+    booking.prepaymentStopped === undefined
+      ? null
+      : prepaymentStopText(
+          booking.prepaymentStopped.state,
+          guestLinkPrepaymentAmount(booking.prepaymentStopped, locale),
+          stringsFor(locale).booking,
+        )
   // The receipt by email: one tick above the Pay button, only where the venue can send one.
   const offersReceiptEmail = booking.prepayment?.receiptEmail === true
   return (
@@ -107,7 +117,12 @@ export function GuestLinkBody({
             : stringsFor(locale).booking.prepayment.notCharged}
         </p>
       )}
-      {booking.prepayment === null ? null : (
+      {stopped === null ? null : (
+        <p className="bk-link-note" data-part="booking.prepayment">
+          {stopped}
+        </p>
+      )}
+      {booking.prepayment === null || stopped !== null ? null : (
         <section
           className="bk-prepayment"
           data-part="booking.prepayment"

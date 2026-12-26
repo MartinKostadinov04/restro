@@ -12,7 +12,6 @@ import {
   type IssueSeverity,
   isId,
   isTillSource,
-  LOCALES,
   type Locale,
   type LocalizedText,
   type MenuDocument,
@@ -33,6 +32,7 @@ import {
 } from '@restro/core'
 import { pickLocalized } from '@/fields/localized'
 import { layerView } from '@/server/item-sheet/layers'
+import { ourText } from '@/server/item-sheet/plan'
 
 /** One finding of the resolver about a node, for the Issues badge and its list. */
 export interface ComposerIssue {
@@ -277,20 +277,10 @@ function ownNameLocales(
     .map(([locale]) => locale as Locale)
 }
 
-/** A title in each language: what the owner wrote (ours), and the POS's own text. */
+/** A title in each language: what the owner wrote (ours, which guests get), and the POS's own text. */
 function namesOf(doc: MenuDocument, nodeId: NodeId, venueScope: Scope): ComposerNames {
   const layers = layerView(doc, nodeId, 'title', venueScope)
-  const textOf = (value: unknown) => (value ?? {}) as LocalizedText
-  const pos = textOf(layers.till?.value)
-  const manual = textOf(layers.manual?.value)
-  const override = textOf(layers.override?.value)
-  const own: LocalizedText = {}
-  for (const locale of LOCALES) {
-    // Guests get the override, then the POS's text, then ours (`source_first`).
-    const text = override[locale] ?? (pos[locale] === undefined ? manual[locale] : undefined)
-    if (text !== undefined) own[locale] = text
-  }
-  return { own, pos }
+  return { own: ourText(layers), pos: (layers.till?.value ?? {}) as LocalizedText }
 }
 
 /** What `buildComposerView` reads: the document (unplaced items merged in), its resolution. */

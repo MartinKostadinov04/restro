@@ -25,16 +25,25 @@ describe('unlinkCopy: what the manual layer keeps when the till rows go', () => 
     ).toEqual({ value: { value: 250, unit: 'ml' } })
   })
 
-  it('merges localized text per locale: till’s locales win, ours are kept', () => {
+  it('merges localized text per locale: ours stays, the till’s fills the rest', () => {
     expect(
       unlinkCopy(field('item', 'name'), {
         till: [{ bg_BG: 'Негрони', en_US: 'Negroni' }],
         manual: { de_DE: 'Negroni (DE)', en_US: 'old' },
       }),
-    ).toEqual({ value: { de_DE: 'Negroni (DE)', en_US: 'Negroni', bg_BG: 'Негрони' } })
+    ).toEqual({ value: { de_DE: 'Negroni (DE)', en_US: 'old', bg_BG: 'Негрони' } })
   })
 
-  it('treats the till as the fallback of builder-owned fields', () => {
+  it('copies the till’s text into a language where ours is blank: guests read the till’s there', () => {
+    expect(
+      unlinkCopy(field('item', 'name'), {
+        till: [{ bg_BG: 'Негрони', en_US: 'Negroni' }],
+        manual: { bg_BG: ' ', en_US: 'Ours' },
+      }),
+    ).toEqual({ value: { bg_BG: 'Негрони', en_US: 'Ours' } })
+  })
+
+  it('treats the till as the fallback of descriptions and builder-owned fields', () => {
     const description = field('item', 'description')
     expect(
       unlinkCopy(description, { till: [{ en_US: 'From the till' }], manual: { en_US: 'Ours' } }),

@@ -170,6 +170,8 @@ describe('the services client', () => {
       Authorization: 'Table table-code-123',
       // The page knows a night that is not open at all (#1338).
       'X-Restro-Night': 'not_open',
+      // And what card payments that stopped mean for a payment (#1290).
+      'X-Restro-Stops': '1',
     })
     expect(first?.init.referrerPolicy).toBe('no-referrer')
     expect(h.client.getState().order).toEqual({ lines: [], removed: [], earlier: null })
@@ -1601,6 +1603,63 @@ describe('paying (#110, #114, D127)', () => {
     expect(h.client.getState().payment?.state).toBe('captured')
     h.client.dismissPayment()
     expect(mem.store.has(payHandleKey(CODE))).toBe(false)
+  })
+
+  describe('while card payments are stopped (#1290, D214 number 7)', () => {
+    const RELEASING = { state: 'cancelling', reason: 'paying_paused', form: null } as const
+
+    /** A phone that comes back to its payment, and reads each of these answers in turn. */
+    async function reading(...answers: ReturnType<typeof payment>[]) {
+      const last = answers.at(-1) ?? payment()
+      const mem = local(HANDLE)
+      const h = harness(server({ payment: () => json(200, answers.shift() ?? last) }), {
+        durable: mem,
+      })
+      h.client.start()
+      // The payment's own read goes first; the table's is still waiting.
+      await h.tick()
+      return { h, mem }
+    }
+
+    it('names itself as a page that knows the stop, and keeps what the server says of it', async () => {
+      const { h } = await reading(
+        payment({ ...RELEASING, stopped: 'uncharged_held', next: 10_000 }),
+      )
+      const read = h.calls.find((call) => call.url.endsWith('/payment'))
+      expect(headerOf(read?.init, 'X-Restro-Stops')).toBe('1')
+      expect(h.client.getState().payment?.stopped).toBe('uncharged_held')
+      // The payment is still open, so it is read on, at the server's slower pace.
+      expect(h.nextWait()).toBe(10_000)
+    })
+
+    it('stays away once the guest went back to the bill, and is forgotten when the card is let go', async () => {
+      const { h, mem } = await reading(
+        payment({ ...RELEASING, stopped: 'uncharged_held', next: 10_000 }),
+        payment({ ...RELEASING, stopped: 'uncharged_held', next: 10_000 }),
+        payment({ state: 'released', reason: 'paying_paused', form: null }),
+      )
+      h.client.dismissPayment()
+      expect(h.client.getState().payment).toBeNull()
+      expect(mem.store.has(payHandleKey(CODE))).toBe(true)
+      await h.tick()
+      expect(h.client.getState().payment).toBeNull()
+      await h.tick()
+      expect(h.client.getState().payment).toBeNull()
+      expect(mem.store.has(payHandleKey(CODE))).toBe(false)
+    })
+
+    it('comes back to the guest when a later answer says something else', async () => {
+      const { h } = await reading(
+        payment({ ...RELEASING, stopped: 'uncharged_held', next: 10_000 }),
+        payment({ state: 'unconfirmed', form: null, stopped: 'checking' }),
+      )
+      h.client.dismissPayment()
+      await h.tick()
+      expect(h.client.getState().payment).toMatchObject({
+        state: 'unconfirmed',
+        stopped: 'checking',
+      })
+    })
   })
 
   it('keeps the return marker and the location pass in the tab, not in local storage', async () => {

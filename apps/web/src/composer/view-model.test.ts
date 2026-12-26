@@ -160,6 +160,30 @@ describe('buildComposerView', () => {
     ])
   })
 
+  it('gives a title’s own text in the language barsy has one too: what guests read (#1381)', () => {
+    const withOurs: MenuDocument = {
+      ...document,
+      values: [
+        ...document.values,
+        row(ids.barsySection, 'title', 'manual', { en_US: 'House cocktails', de_DE: 'Cocktails' }),
+        row(ids.barsySection, 'title', 'override', { bg_BG: 'Нашите коктейли' }),
+      ],
+    }
+    const resolved = resolve(VENUE_MENU_TEMPLATE, withOurs, {
+      venueScope: `venue:${venueId}`,
+      locales: ['bg_BG', 'en_US'],
+      now: '2026-10-09T12:00:00+03:00',
+    })
+    const view = buildComposerView({ doc: withOurs, resolved, displayLocale: 'en_US' })
+    expect(view.sections[ids.barsySection]).toMatchObject({
+      title: 'House cocktails',
+      names: {
+        own: { bg_BG: 'Нашите коктейли', en_US: 'House cocktails', de_DE: 'Cocktails' },
+        pos: { bg_BG: 'Коктейли', en_US: 'Cocktails' },
+      },
+    })
+  })
+
   it('shows names and titles in the interface language, with barsy’s price', () => {
     expect(build('bg_BG').items[ids.normal]).toMatchObject({
       name: 'Негрони',

@@ -67,6 +67,32 @@ export function openOwnerPool(): pg.Pool {
   return new pg.Pool({ connectionString: ownerUrl, max: 2 })
 }
 
+/**
+ * Runs `read` with `change` committed between two of its queries: after its first `after` ones.
+ * `changed` is false where the read had no more queries than that, so a caller that counts up from
+ * zero until then has put the change at every point of the read.
+ */
+export async function changedDuring<T>(
+  after: number,
+  change: () => Promise<unknown>,
+  read: () => Promise<T>,
+): Promise<{ readonly answer: T; readonly changed: boolean }> {
+  const query = pg.Client.prototype.query as (...args: unknown[]) => unknown
+  let left = after
+  let changed = false
+  const between = function (this: pg.Client, ...args: unknown[]): unknown {
+    if (changed || left-- > 0) return query.apply(this, args)
+    changed = true
+    return change().then(() => query.apply(this, args))
+  }
+  pg.Client.prototype.query = between as typeof pg.Client.prototype.query
+  try {
+    return { answer: await read(), changed }
+  } finally {
+    pg.Client.prototype.query = query as typeof pg.Client.prototype.query
+  }
+}
+
 /** Points the server code at the test database with a throwaway secret, before its first use. */
 export function useTestServerEnvironment(): void {
   process.env.DATABASE_URL = appDatabaseUrl()

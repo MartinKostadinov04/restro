@@ -4,8 +4,8 @@
 //
 // The item sheet's planner (`../item-sheet/plan`) decides which layer a value goes to; this file
 // decides whether the file's value is used at all. "There now" is what the item shows, whichever
-// layer holds it. Only `description`, `portion` and `image` can ever be written, and nothing is
-// cleared but our portion over the POS's, when the file says what the POS says.
+// layer holds it. Only `description`, `portion` and `image` can ever be written, and nothing of
+// ours is taken away but a portion or a text in one language, when the file says what the POS says.
 import {
   type AssetId,
   combineField,
@@ -26,7 +26,7 @@ import {
 
 import { FILL_LIMITS, type FillCell, type FillKey, type FillRow } from '@/fill/rows'
 import { type LayerView, layerMap, layerView } from '../item-sheet/layers'
-import { type Plan, type PlannedWrite, planFieldSave, planTranslation } from '../item-sheet/plan'
+import { type Plan, type PlannedWrite, planFieldSave } from '../item-sheet/plan'
 import { parsePortion, portionText } from './portion'
 
 /** The fields a file can fill in. */
@@ -208,18 +208,12 @@ function planDescription(item: FillItem, row: FillRow, options: FillOptions): Fi
   const { linkedToTill } = item
   const shown = (shownIn(item, 'description').value ?? {}) as LocalizedText
   const { answers, used } = planTexts(row, 'description', shown, options)
-  // Each language is planned over the one before it, so the last write holds them all.
-  let layers = item.layers.description
-  let writes: readonly PlannedWrite[] = []
-  for (const [locale, text] of used) {
-    writes = writesOf(planTranslation({ definition, linkedToTill, layers }, locale, text))
-    for (const write of writes) {
-      if (write.kind === 'clear') continue
-      const manual = { basis: null, scope: 'master', observedAt: '', value: write.value } as const
-      layers = { ...layers, manual }
-    }
-  }
-  return { answers, writes }
+  if (used.length === 0) return { answers, writes: [] }
+  // The whole text as it will show: the planner writes only the languages that differ, each where
+  // it belongs, over the POS's text or beside it (#1381).
+  const context = { definition, linkedToTill, layers: item.layers.description }
+  const next: LocalizedText = { ...shown, ...Object.fromEntries(used) }
+  return { answers, writes: writesOf(planFieldSave(context, next)) }
 }
 
 function planPortion(item: FillItem, row: FillRow, options: FillOptions): FieldPlan {
