@@ -147,6 +147,41 @@ describe('the delete dialog', () => {
     expect(screen.getByTestId('delete-venue-dialog')).toBeTruthy()
   })
 
+  const table = { what: 'table', label: '7', numbered: true }
+  const named = { what: 'table', label: 'Terrace', numbered: false }
+  it.each([
+    ['en', table, 'Table 7'],
+    ['en', named, 'Terrace'],
+    ['en', { what: 'prepayment' }, 'a prepayment for a booking'],
+    ['en', { what: 'song_request' }, 'a song request'],
+    ['en', { what: 'refund' }, 'a refund'],
+    ['bg', table, 'Маса 7'],
+    ['bg', named, 'Terrace'],
+    ['bg', { what: 'prepayment' }, 'предплащане за резервация'],
+    ['bg', { what: 'song_request' }, 'музикална заявка'],
+    ['bg', { what: 'refund' }, 'връщане на сума'],
+  ] as const)(
+    'names the card money still open (%s, %o) and stays open (#1290)',
+    async (locale, open_, what) => {
+      vi.mocked(deleteVenueAction).mockResolvedValue({
+        ok: false,
+        error: 'card_payment_open',
+        open: open_,
+      } as never)
+      const user = locale === 'bg' ? zone('bg') : zone()
+      await user.click(open())
+      await user.type(typed(), NAME)
+      await user.click(confirm())
+      expect((await screen.findByTestId('delete-venue-error')).textContent).toBe(
+        locale === 'bg'
+          ? `В това заведение има незавършено плащане с карта: ${what}. То трябва да приключи, преди заведението да може да бъде изтрито.`
+          : `A card payment at this venue is still open: ${what}. It has to end before the venue can be deleted.`,
+      )
+      expect(router.push).not.toHaveBeenCalled()
+      expect(screen.getByTestId('delete-venue-dialog')).toBeTruthy()
+    },
+  )
+
   it('shows "failed" when the call itself breaks', async () => {
     vi.mocked(deleteVenueAction).mockRejectedValue(new Error('network'))
     const user = zone()

@@ -1482,6 +1482,51 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
     expect(await refundRows(id)).toEqual([])
   })
 
+  /** What the venue gave back on the provider's page, on each card and on the payment. */
+  const givenBack = async (id: string) => {
+    const [payment] = await query<{ captured: string | null; refunded: string }>(
+      'select captured_minor as captured, refunded_minor as refunded from restro.payments where id = $1',
+      [id],
+    )
+    const cards = await query<{ refunded: string }>(
+      'select refunded_minor as refunded from restro.payment_holds where payment_id = $1 order by created_at, id',
+      [id],
+    )
+    return { ...payment, cards: cards.map((card) => card.refunded) }
+  }
+
+  it('the venue refunds a charged card while the share still waits for another: kept on that card, and on the payment once it has taken its money (#1290)', async () => {
+    const id = await shared()
+    await holding(id, 6_000)
+    const second = await holding(id, 'rest')
+    await refusedForGood(id)
+    await venueRefunds(id, second.holdId, 4_000)
+    expect(await givenBack(id)).toEqual({ captured: null, refunded: '0', cards: ['0', '4000'] })
+    const page = [
+      {
+        origin: 'provider',
+        hold_id: second.holdId,
+        amount_minor: '4000',
+        sent: true,
+        failed: false,
+      },
+    ]
+    expect(await refundRows(id)).toEqual(page)
+    // Another guest's card pays the rest, and the bill closes: the money that went back counts once.
+    await holding(id, 'rest')
+    expect(await drive(id)).toMatchObject({ state: 'captured', captured_minor: '10000' })
+    expect(await givenBack(id)).toEqual({
+      captured: '10000',
+      refunded: '4000',
+      cards: ['0', '4000', '0'],
+    })
+    expect(await refundRows(id)).toEqual(page)
+    // The provider's list is read again: nothing is counted twice.
+    await venueRefunds(id, second.holdId, 4_000)
+    expect(await givenBack(id)).toMatchObject({ refunded: '4000', cards: ['0', '4000', '0'] })
+    expect(await refundRows(id)).toEqual(page)
+  })
+
   const MINUTE = 60_000
   const teamAlerts = (id: string) =>
     query<{ kind: string; audience: string; details: Record<string, unknown> }>(
@@ -3126,6 +3171,40 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
     })
   })
 
+  it('a card’s whole refund, read back: on its own night once and ended, and on no later night (#1290)', async () => {
+    const id = await shared()
+    await holding(id, 6_000)
+    const second = await holding(id, 'rest')
+    await refusedForGood(id)
+    await overdue(id)
+    await drive(id, 3)
+    await refunds()
+    await refunds()
+    const [own] = await query<{ id: string; day: string }>(
+      'select id, service_date::text as day from restro.payment_refunds where payment_id = $1',
+      [id],
+    )
+    if (own === undefined) throw new Error('no refund')
+    const input = { tenantId, venueId: demo.venueId, actor: staff().actor }
+    const listed = async (day?: string) => {
+      const night = await readNightPayments(pool, day === undefined ? input : { ...input, day })
+      if (!night.ok) throw new Error(night.code)
+      return (night.payments.money?.refunds ?? []).filter((one) => one.refundId === own.id)
+    }
+    const ended = { sending: false, failed: false, noReceipt: true, amountMinor: 4_000 }
+    expect(await listed()).toMatchObject([{ ...ended, earlier: false }])
+    // Tomorrow it is still that night's, ended, and nothing of it is carried over.
+    await refundMoved(own.id, -1)
+    expect(await listed()).toEqual([])
+    const before = new Date(`${own.day}T00:00:00Z`)
+    before.setUTCDate(before.getUTCDate() - 1)
+    expect(await listed(before.toISOString().slice(0, 10))).toMatchObject([ended])
+    const sheet = await readPaymentDetail(pool, { ...input, paymentId: id })
+    if (!sheet.ok) throw new Error(sheet.code)
+    expect(sheet.detail?.refunds).toMatchObject([{ amountMinor: 4_000, confirmed: true }])
+    expect(second.holdId).toBe((await refundRows(id))[0]?.hold_id)
+  })
+
   it('the venue refunds a card while its share gives it back: no storno either (#1290)', async () => {
     const id = await shared()
     await holding(id, 6_000)
@@ -3669,6 +3748,31 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
       expect(await refundRows(id)).toEqual([])
       expect(calls('closeBill')).toBe(0)
       await noNewCard(id)
+    })
+
+    it('a card refunded by the venue before the payment ended with it: what went back is the payment’s too (#1290)', async () => {
+      const id = await shared()
+      const first = await holding(id, 6_000)
+      await holding(id, 'rest')
+      await runUntil(id, 'capture:done', async () => {
+        await asWorker({
+          type: 'share.hold_captured',
+          paymentId: id,
+          holdId: first.holdId,
+          outcome: 'captured',
+          capturedMinor: 6_000,
+          code: null,
+        })
+        await venueRefunds(id, first.holdId, 6_000)
+        expect(await stop(id)).toMatchObject(accepted)
+      })
+      await drive(id, 8)
+      expect(await stored(id)).toMatchObject({ state: 'unconfirmed', captured_minor: '6000' })
+      expect(await givenBack(id)).toEqual({
+        captured: '6000',
+        refunded: '6000',
+        cards: ['6000', '0'],
+      })
     })
 
     it('a charged card with a tip: its own amount and tip, and the tip kept from who never sees tips', async () => {
@@ -4857,6 +4961,23 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
         expect.objectContaining({ amountMinor: 6_000, holdId: first?.id }),
       ])
       expect(calls('closeBill')).toBe(0)
+    })
+
+    it('the bill closed already, the charged card refunded by the venue, the other refused: what went back is the payment’s too', async () => {
+      const id = await closedOnTheTill()
+      const [, second] = await holdsOf(id)
+      engine.fault('capture', { kind: 'refuse' })
+      await drive(id, 1)
+      expect(await cardStates(id)).toEqual(['held', 'captured'])
+      await venueRefunds(id, second?.id ?? '', 4_000)
+      expect(await givenBack(id)).toEqual({ captured: null, refunded: '0', cards: ['0', '4000'] })
+      await removed()
+      expect(await drive(id)).toMatchObject({ state: 'capture_failed', captured_minor: '4000' })
+      expect(await givenBack(id)).toEqual({
+        captured: '4000',
+        refunded: '4000',
+        cards: ['0', '4000'],
+      })
     })
 
     // The bill is closed, so no new card is asked for. Its first attempt could still land, so the

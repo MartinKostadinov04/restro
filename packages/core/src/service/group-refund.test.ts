@@ -601,4 +601,98 @@ describe.skipIf(!hasDatabase)('"Not served" on a group payment (as the restro_ap
       ),
     ).toMatchObject({ status: 'refused', code: 'payment_mismatch' })
   })
+
+  // One card of a share can be charged, and refunded on the provider's own page, before the payment
+  // has a captured amount: another card is still being charged, or the captures never ended well.
+  describe('a card refunded before its payment has a captured amount (#1290)', () => {
+    /** A share with one card charged for €50, the other not charged yet, in `state`. */
+    async function notAllCharged(state: string, reason: string | null) {
+      const bill = await sharedBill([5_000, 5_000])
+      const [charged, other] = bill.cards as [Card, Card]
+      const settled = ['unconfirmed', 'capture_failed'].includes(state)
+      await world.owner.query(
+        `update restro.payments
+            set state = $2, reason = $3, captured_minor = null,
+                settled_at = case when $4 then now() end
+          where id = $1`,
+        [bill.id, state, reason, settled],
+      )
+      await world.owner.query(
+        `update restro.payment_holds
+            set state = 'held', captured_minor = null, settled_at = null where id = $1`,
+        [other.id],
+      )
+      return { id: bill.id, charged }
+    }
+    const refundAlerts = async (paymentId: string) =>
+      (
+        await world.owner.query<{ details: { refundId?: string; amountMinor?: number } }>(
+          `select details from restro.alerts
+            where venue_id = $1 and kind = 'payment_refunded' and subject_id = $2`,
+          [world.venueId, paymentId],
+        )
+      ).rows.map((row) => row.details)
+
+    it.each([
+      ['checked', 'share_short'],
+      ['closed', null],
+      ['unconfirmed', 'close_refused'],
+      ['capture_failed', 'capture_refused'],
+    ])('while it is %s: recorded at once, on the card, once', async (state, reason) => {
+      const { id, charged } = await notAllCharged(state, reason)
+      const listed = [{ ref: `re_early_${state}`, amountMinor: 700 }]
+      expect(await observe(id, charged, listed)).toMatchObject({
+        status: 'accepted',
+        details: { refundsAdded: 1 },
+      })
+      const rows = await rowsOf(id)
+      expect(rows).toMatchObject([
+        { hold_id: charged.id, line_position: null, amount_minor: '700' },
+      ])
+      // The payment took nothing yet, so nothing of it went back yet: the card carries the amount.
+      const refunded = await refundedOf(id)
+      expect(refunded.cards.get(charged.id)).toBe(700)
+      expect(refunded.payment).toBe(0)
+      expect(await refundAlerts(id)).toMatchObject([{ refundId: rows[0]?.id }])
+      // Read again, nothing is added.
+      expect(await observe(id, charged, listed)).toMatchObject({
+        status: 'accepted',
+        details: { changed: false },
+      })
+      expect(await rowsOf(id)).toHaveLength(1)
+      expect(await refundAlerts(id)).toHaveLength(1)
+    })
+
+    it('one made with Restro’s key that Restro never asked for switches refunds off at once', async () => {
+      const routeOff = async () =>
+        (
+          await world.owner.query<{ off: boolean }>(
+            'select refund_route_off_at is not null as off from restro.payment_accounts where venue_id = $1',
+            [world.venueId],
+          )
+        ).rows[0]?.off
+      expect(await routeOff()).toBe(false)
+      const { id, charged } = await notAllCharged('checked', 'share_short')
+      try {
+        expect(
+          await observe(id, charged, [
+            { ref: 're_early_stray', amountMinor: 900, rf: newId('rf') },
+          ]),
+        ).toMatchObject({ status: 'accepted', details: { refundsStray: 1 } })
+        expect(await routeOff()).toBe(true)
+        const told = await world.owner.query(
+          `select 1 from restro.alerts
+            where venue_id = $1 and kind = 'payment_refund_route_off' and subject_id = $2`,
+          [world.venueId, id],
+        )
+        expect(told.rows).toHaveLength(1)
+        expect(await refundAlerts(id)).toHaveLength(1)
+      } finally {
+        await world.owner.query(
+          'update restro.payment_accounts set refund_route_off_at = null, refund_route_off_reason = null where venue_id = $1',
+          [world.venueId],
+        )
+      }
+    })
+  })
 })
