@@ -15,7 +15,7 @@ import {
   restoreVenue,
   setCatalogueRoot,
 } from '@restro/core/apply'
-import { hasOpenPrepayment } from '@restro/core/service'
+import { openCardPayment } from '@restro/core/service'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 // Test-only reach into barsy's mapping test data: the category tree of catalogue 72 (the same
@@ -33,7 +33,7 @@ import { createFakeBarsy, fixtureJson } from './fake-barsy'
 import { createWorld, DEMO_BID, type World } from './world'
 
 /** The deletion asks the real question about prepayments, as the action does (#582). */
-const archiveChecks = { openPrepayments: hasOpenPrepayment }
+const archiveChecks = { openCardPayment }
 
 type Json = Record<string, unknown>
 

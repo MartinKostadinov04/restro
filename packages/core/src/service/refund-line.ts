@@ -55,6 +55,7 @@ import {
   paymentLines,
   paymentRefunds,
   payments,
+  venues,
   withSystem,
   withTenant,
 } from '@restro/db'
@@ -92,14 +93,19 @@ import {
   closeAlertRows,
   insertRefundAlert,
   lockRefundRoute,
-  OWN_REFUND_ORIGINS,
-  ownRefund,
   type RefundPayment,
   type RefundRow,
   refundPlaceOf,
 } from './payment-refunds'
 import { advanceBill, advanceBillOn, advancePrepaymentOf, refundBillIdSql } from './refund-advance'
-import { refundAccessRefusalsSql, refundAttemptedSql, refundKey } from './refund-steps'
+import { OWN_REFUND_ORIGINS, ownRefund } from './refund-origins'
+import {
+  refundAccessRefusalsSql,
+  refundAttemptedSql,
+  refundKey,
+  refundRestsSql,
+  refundUnreadUntoldSql,
+} from './refund-steps'
 import { refundAlarm } from './refund-tripwire'
 import { accepted, refused } from './results'
 
@@ -1370,6 +1376,11 @@ export interface PendingRefund {
    * `REFUND_READ_FIRST_AFTER_MS`. Any other first call needs no read.
    */
   readonly readFirst: boolean
+  /**
+   * Sent a day ago or more and never read back, and Restro's team not told of it yet
+   * (`payment.refund_unread`).
+   */
+  readonly unreadForADay: boolean
 }
 
 /**
@@ -1381,52 +1392,123 @@ export interface PendingRefund {
  */
 export const REFUND_READ_FIRST_AFTER_MS = 60 * 60_000
 
+/** Where a run over the pending refunds stood: after this refund, in the order they are read. */
+export interface RefundPlace {
+  readonly tenantId: string
+  /** When the refund was asked for, as the database writes it (its microseconds decide the order). */
+  readonly seenAt: string
+  readonly refundId: string
+}
+
+/** Why a refund of ours can be neither sent nor read back, whatever the provider says. */
+export type RefundBlocked = 'no_account_or_payment' | 'venue_deleted'
+
+/** One refund that is not final, or one that nothing can be asked about. */
+export type PendingRefundEntry = { readonly place: RefundPlace } & (
+  | { readonly refund: PendingRefund }
+  | { readonly blocked: RefundBlocked }
+)
+
+/** How many refunds one read takes: what a run holds in memory. */
+const REFUND_PAGE = 100
+
 /**
  * The refunds Restro sent that are not final: not yet asked of the provider (`providerRefundRef`
- * null) or asked and not yet read back, oldest first. Each tenant is read in turn, as the floor tick
- * does. A failed row, and one read back, are done.
+ * null) or asked and not yet read back. A failed row, and one read back, are done; one that rests
+ * between two refusals of access (`refundRestsSql`) is left out until its next try. One that can't be
+ * asked about at all is named as such, never left out in silence.
+ *
+ * Every one of them comes up, once, whoever waits before it (#1290): each organisation's refunds
+ * oldest first, a page at a time, starting after `from` and going on from the beginning until `from`
+ * is reached again. A caller that stops early goes on from the last `place` next time. A refund asked
+ * for after the start is for the next run, so a new try is never made in the run that failed.
  */
-export async function pendingRefunds(pool: DbPool): Promise<readonly PendingRefund[]> {
+export async function* pendingRefunds(
+  pool: DbPool,
+  options: { readonly from?: RefundPlace | null; readonly pageSize?: number } = {},
+): AsyncGenerator<PendingRefundEntry> {
+  const { from = null, pageSize = REFUND_PAGE } = options
   const organisations = await withSystem(pool, (tx) =>
-    tx.select({ id: authOrganization.id }).from(authOrganization),
+    tx
+      .select({ id: authOrganization.id, startedAt: sql<string>`now()::text` })
+      .from(authOrganization),
   )
-  const found: PendingRefund[] = []
-  for (const organisation of organisations) {
-    const rows = await withTenant(pool, organisation.id, (tx) =>
-      tx
-        .select({
-          venueId: paymentRefunds.venueId,
-          refundId: paymentRefunds.id,
-          paymentId: paymentRefunds.paymentId,
-          origin: paymentRefunds.origin,
-          holdId: paymentRefunds.holdId,
-          providerKind: payments.providerKind,
-          // Where the card was charged: the venue's account may be another by now (D213 §1). Its
-          // account now is only for a payment from before its own was recorded.
-          accountRef: sql<
-            string | null
-          >`coalesce(${paymentHolds.providerAccountRef}, ${payments.providerAccountRef}, ${paymentAccounts.accountRef})`,
-          // A card of a group payment (#546): its own provider payment, state and amounts.
-          providerPaymentRef: sql<
-            string | null
-          >`case when ${paymentRefunds.holdId} is null then ${payments.providerPaymentRef} else ${paymentHolds.providerPaymentRef} end`,
-          providerRefundRef: paymentRefunds.providerRefundRef,
-          amountMinor: paymentRefunds.amountMinor,
-          state: sql<string>`case when ${paymentRefunds.holdId} is null then ${payments.state}
+  // One order in every process, not the database's collation: `from` was compared by it before.
+  const ids = organisations.map(({ id }) => id).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+  const until = organisations[0]?.startedAt
+  if (until === undefined) return
+  const tenants: { id: string; after?: RefundPlace; upTo?: RefundPlace }[] = []
+  if (from === null) tenants.push(...ids.map((id) => ({ id })))
+  else {
+    const there = ids.includes(from.tenantId)
+    if (there) tenants.push({ id: from.tenantId, after: from })
+    tenants.push(...ids.filter((id) => id > from.tenantId).map((id) => ({ id })))
+    tenants.push(...ids.filter((id) => id < from.tenantId).map((id) => ({ id })))
+    if (there) tenants.push({ id: from.tenantId, upTo: from })
+  }
+  for (const { id, after, upTo } of tenants) {
+    let last = after
+    for (;;) {
+      const page = await pendingRefundPage(pool, id, { after: last, upTo, until, pageSize })
+      yield* page
+      last = page.at(-1)?.place
+      if (last === undefined || page.length < pageSize) break
+    }
+  }
+}
+
+/** One page of an organisation's pending refunds, oldest first. */
+async function pendingRefundPage(
+  pool: DbPool,
+  tenantId: string,
+  bounds: {
+    readonly after: RefundPlace | undefined
+    readonly upTo: RefundPlace | undefined
+    readonly until: string
+    readonly pageSize: number
+  },
+): Promise<readonly PendingRefundEntry[]> {
+  const { after, upTo } = bounds
+  const order = sql`(${paymentRefunds.seenAt}, ${paymentRefunds.id})`
+  const at = (place: RefundPlace) => sql`(${place.seenAt}::timestamptz, ${place.refundId}::text)`
+  const rows = await withTenant(pool, tenantId, (tx) =>
+    tx
+      .select({
+        seenAt: sql<string>`${paymentRefunds.seenAt}::text`,
+        venueDeleted: sql<boolean>`${venues.archivedAt} is not null`,
+        unreadForADay: refundUnreadUntoldSql,
+        venueId: paymentRefunds.venueId,
+        refundId: paymentRefunds.id,
+        paymentId: paymentRefunds.paymentId,
+        origin: paymentRefunds.origin,
+        holdId: paymentRefunds.holdId,
+        providerKind: payments.providerKind,
+        // Where the card was charged: the venue's account may be another by now (D213 §1). Its
+        // account now is only for a payment from before its own was recorded.
+        accountRef: sql<
+          string | null
+        >`coalesce(${paymentHolds.providerAccountRef}, ${payments.providerAccountRef}, ${paymentAccounts.accountRef})`,
+        // A card of a group payment (#546): its own provider payment, state and amounts.
+        providerPaymentRef: sql<
+          string | null
+        >`case when ${paymentRefunds.holdId} is null then ${payments.providerPaymentRef} else ${paymentHolds.providerPaymentRef} end`,
+        providerRefundRef: paymentRefunds.providerRefundRef,
+        amountMinor: paymentRefunds.amountMinor,
+        state: sql<string>`case when ${paymentRefunds.holdId} is null then ${payments.state}
             when ${moneyTakenSql()} and ${paymentHolds.state} = 'captured' then 'captured'
             else coalesce(${paymentHolds.state}, 'missing') end`,
-          capturedMinor: sql<
-            string | null
-          >`case when ${paymentRefunds.holdId} is null then ${payments.capturedMinor} else ${paymentHolds.capturedMinor} end`,
-          refundedMinor: sql<string>`case when ${paymentRefunds.holdId} is null then ${payments.refundedMinor} else ${paymentHolds.refundedMinor} end`,
-          // A booking's prepayment's part of a bill's line (D181): the bill's night and line.
-          serviceDate: sql<string>`coalesce(${advanceBill.serviceDate}, ${payments.serviceDate})`,
-          refundServiceDate: paymentRefunds.serviceDate,
-          closedMinor: paymentLines.closedMinor,
-          closedQuantity: paymentLines.closedQuantity,
-          // On one card, as before: Restro's refunds the provider has no id of yet. On a card of a
-          // group payment: its refunds not read back yet, which its listed total does not hold.
-          unsentMinor: sql<string>`case when ${paymentRefunds.holdId} is null then
+        capturedMinor: sql<
+          string | null
+        >`case when ${paymentRefunds.holdId} is null then ${payments.capturedMinor} else ${paymentHolds.capturedMinor} end`,
+        refundedMinor: sql<string>`case when ${paymentRefunds.holdId} is null then ${payments.refundedMinor} else ${paymentHolds.refundedMinor} end`,
+        // A booking's prepayment's part of a bill's line (D181): the bill's night and line.
+        serviceDate: sql<string>`coalesce(${advanceBill.serviceDate}, ${payments.serviceDate})`,
+        refundServiceDate: paymentRefunds.serviceDate,
+        closedMinor: paymentLines.closedMinor,
+        closedQuantity: paymentLines.closedQuantity,
+        // On one card, as before: Restro's refunds the provider has no id of yet. On a card of a
+        // group payment: its refunds not read back yet, which its listed total does not hold.
+        unsentMinor: sql<string>`case when ${paymentRefunds.holdId} is null then
             coalesce((select sum(r.amount_minor) from ${paymentRefunds} r
               where r.payment_id = ${paymentRefunds.paymentId} and r.origin = 'line'
                 and r.failed_at is null and r.provider_refund_ref is null), 0)
@@ -1434,46 +1516,54 @@ export async function pendingRefunds(pool: DbPool): Promise<readonly PendingRefu
               where r.payment_id = ${paymentRefunds.paymentId} and r.hold_id = ${paymentRefunds.holdId}
                 and r.origin in ('line', 'share_ended') and r.failed_at is null
                 and r.confirmed_at is null), 0) end`,
-          accessRefusals: refundAccessRefusalsSql,
-          attempted: refundAttemptedSql,
-          old: sql<boolean>`${paymentRefunds.seenAt} <= now() - ${REFUND_READ_FIRST_AFTER_MS} * interval '1 millisecond'`,
-        })
-        .from(paymentRefunds)
-        .innerJoin(payments, eq(payments.id, paymentRefunds.paymentId))
-        .leftJoin(paymentHolds, eq(paymentHolds.id, paymentRefunds.holdId))
-        .leftJoin(advanceBill, advanceBillOn(payments))
-        .innerJoin(
-          paymentAccounts,
-          and(
-            eq(paymentAccounts.venueId, paymentRefunds.venueId),
-            eq(paymentAccounts.providerKind, payments.providerKind),
-          ),
-        )
-        // A card's whole refund (`share_ended`) names no line.
-        .leftJoin(
-          paymentLines,
-          and(
-            eq(
-              paymentLines.paymentId,
-              sql`coalesce(${advanceBill.id}, ${paymentRefunds.paymentId})`,
-            ),
-            eq(paymentLines.position, paymentRefunds.linePosition),
-          ),
-        )
-        .where(
-          and(
-            inArray(paymentRefunds.origin, [...OWN_REFUND_ORIGINS]),
-            isNull(paymentRefunds.failedAt),
-            isNull(paymentRefunds.confirmedAt),
-          ),
-        )
-        .orderBy(asc(paymentRefunds.seenAt), asc(paymentRefunds.id))
-        .limit(200),
-    )
-    for (const row of rows) {
-      if (row.accountRef === null || row.providerPaymentRef === null) continue
-      found.push({
-        tenantId: organisation.id,
+        accessRefusals: refundAccessRefusalsSql,
+        attempted: refundAttemptedSql,
+        old: sql<boolean>`${paymentRefunds.seenAt} <= now() - ${REFUND_READ_FIRST_AFTER_MS} * interval '1 millisecond'`,
+      })
+      .from(paymentRefunds)
+      .innerJoin(payments, eq(payments.id, paymentRefunds.paymentId))
+      .innerJoin(venues, eq(venues.id, paymentRefunds.venueId))
+      .leftJoin(paymentHolds, eq(paymentHolds.id, paymentRefunds.holdId))
+      .leftJoin(advanceBill, advanceBillOn(payments))
+      .leftJoin(
+        paymentAccounts,
+        and(
+          eq(paymentAccounts.venueId, paymentRefunds.venueId),
+          eq(paymentAccounts.providerKind, payments.providerKind),
+        ),
+      )
+      // A card's whole refund (`share_ended`) names no line.
+      .leftJoin(
+        paymentLines,
+        and(
+          eq(paymentLines.paymentId, sql`coalesce(${advanceBill.id}, ${paymentRefunds.paymentId})`),
+          eq(paymentLines.position, paymentRefunds.linePosition),
+        ),
+      )
+      .where(
+        and(
+          inArray(paymentRefunds.origin, [...OWN_REFUND_ORIGINS]),
+          isNull(paymentRefunds.failedAt),
+          isNull(paymentRefunds.confirmedAt),
+          sql`${paymentRefunds.seenAt} <= ${bounds.until}::timestamptz`,
+          sql`not ${refundRestsSql}`,
+          after === undefined ? undefined : sql`${order} > ${at(after)}`,
+          upTo === undefined ? undefined : sql`${order} <= ${at(upTo)}`,
+        ),
+      )
+      .orderBy(asc(paymentRefunds.seenAt), asc(paymentRefunds.id))
+      .limit(bounds.pageSize),
+  )
+  return rows.map((row): PendingRefundEntry => {
+    const place = { tenantId, seenAt: row.seenAt, refundId: row.refundId }
+    if (row.venueDeleted) return { place, blocked: 'venue_deleted' }
+    if (row.accountRef === null || row.providerPaymentRef === null) {
+      return { place, blocked: 'no_account_or_payment' }
+    }
+    return {
+      place,
+      refund: {
+        tenantId,
         venueId: row.venueId,
         refundId: row.refundId,
         paymentId: row.paymentId,
@@ -1494,8 +1584,8 @@ export async function pendingRefunds(pool: DbPool): Promise<readonly PendingRefu
         unsentMinor: Number(row.unsentMinor),
         idempotencyKey: refundKey(row.refundId, row.accessRefusals),
         readFirst: row.attempted || row.old,
-      })
+        unreadForADay: row.unreadForADay,
+      },
     }
-  }
-  return found
+  })
 }

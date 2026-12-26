@@ -38,7 +38,7 @@ import {
   venueTables,
   withTenant,
 } from '@restro/db'
-import { and, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { newId } from '../ids'
@@ -61,6 +61,7 @@ import { PAYMENT_ACCOUNT_LOST_KIND } from './alert-rules'
 import { stopLivePayments } from './capture-stop-rule'
 import type { ServiceTx } from './definition'
 import { tableIsNotGone } from './guest-tables'
+import { openPaymentWhere } from './open-payments'
 import { endRefusedPause, lockPauseAlerts, TOLD_AT_LIFT } from './pause-alerts'
 import { accepted, refused, type ServiceResult } from './results'
 import { readVenueCapabilities } from './table-capabilities'
@@ -507,8 +508,8 @@ export const DisconnectSchema = z.strictObject({ type: z.literal('payment_accoun
 
 /**
  * `payment_account.disconnect`: the owner stops Restro using the account. Refused while any
- * payment of the venue is not final (D125 2.4: wait until no guest is mid-payment), or is
- * `unconfirmed`: settled, but its card is still held until a manager's answer ends it. The account
+ * payment of the venue is open (`openPaymentWhere`; D125 2.4: wait until no guest is mid-payment).
+ * A refund still on its way doesn't hold it back: the worker sends and reads it after. The account
  * stays the venue's own at the provider; Restro keeps its reference so a later refund or dispute
  * notice still finds the venue. A pause because the provider refuses this account ends with it.
  */
@@ -521,18 +522,7 @@ export async function disconnectAccount(stx: ServiceTx): Promise<ServiceResult> 
   const [open] = await stx.tx
     .select({ id: payments.id })
     .from(payments)
-    .where(
-      and(
-        eq(payments.venueId, stx.venueId),
-        // A reservation's prepayment still held (#582) is money in flight too, on purpose. One an
-        // owner closed as unresolved (#661, `unconfirmed`) is not: its owner checks it in the
-        // provider's dashboard, and only a table's unconfirmed close still waits for an answer.
-        or(
-          isNull(payments.settledAt),
-          and(eq(payments.state, 'unconfirmed'), ne(payments.kind, 'prepayment')),
-        ),
-      ),
-    )
+    .where(openPaymentWhere(stx.tx, stx.venueId))
     .limit(1)
   if (open !== undefined) return refused(null, 'payment_in_flight')
   await stx.tx

@@ -38,7 +38,7 @@ import {
   reservationSettings,
   reservations,
 } from '@restro/db'
-import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
+import { and, eq, inArray, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { captureUnanswered } from '../../capture-answers'
 import { idSchema, newId } from '../../ids'
@@ -140,30 +140,6 @@ function lostAccessRefusal(payment: {
   const ending = accessLostEnding(payment.state)
   if (ending === null) return null
   return ending === 'outcome_unknown' ? 'prepayment_unknown' : 'prepayment_not_charged'
-}
-
-/**
- * True while a booking's prepayment at this venue is still open, held or unsettled: the venue may
- * not be deleted then, as every service write is refused for a deleted venue, so a hold on a
- * guest's card could be neither taken nor let go. `archiveVenue` is handed this read and runs it
- * under the venue's row lock, so no request asks for a new one meanwhile.
- */
-export async function hasOpenPrepayment(
-  tx: Pick<ReadTx, 'select'>,
-  venueId: string,
-): Promise<boolean> {
-  const [open] = await tx
-    .select({ id: payments.id })
-    .from(payments)
-    .where(
-      and(
-        eq(payments.venueId, venueId),
-        eq(payments.kind, 'prepayment'),
-        isNull(payments.settledAt),
-      ),
-    )
-    .limit(1)
-  return open !== undefined
 }
 
 /** True where a command recorded that this prepayment is to be taken (`markCaptureDue`). */
@@ -1351,7 +1327,7 @@ export const PrepaymentCloseUnresolvedSchema = z.strictObject({
  * deadline, in Restro only. Nothing is sent to the provider: that person checks the payment in the
  * provider's dashboard (the sheet and its confirmation say so). The prepayment settles
  * `unconfirmed`, reason `closed_unresolved`, so it no longer holds the venue's archive or delete
- * (`hasOpenPrepayment`) nor the provider's disconnect (`payment_in_flight`), and the recovery
+ * (`openCardPayment`) nor the provider's disconnect (`payment_in_flight`), and the recovery
  * leaves it alone. Nobody knows whether it was taken, so the booking never reads let go: its
  * `prepay_state` stays as it was, the guest gets no email, and the money is asked for again neither
  * by link nor in cash (`prepaymentLife` reads `unknown`, D214).

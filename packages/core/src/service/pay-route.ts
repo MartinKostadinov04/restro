@@ -108,6 +108,7 @@ import { orderingPaused } from './pause-scope'
 import {
   billClosedUntaken,
   captureAttempted,
+  chargedAfterLetGo,
   closeAttempted,
   closePaymentAlert,
   endPayFirstBeforePos,
@@ -316,7 +317,27 @@ const turnLease = (key: string): LeaseKey => ({ scope: 'order_slot', key })
 // ---------------------------------------------------------------------------------------------
 // Writes
 
-/** Moves the payment to `state` (with more columns), logs it, and touches the table. */
+/**
+ * What went back so far to the cards a group payment's bill took: the same cards its captured amount
+ * counts, never one let go and charged all the same (`chargedAfterLetGo`). A venue can refund a card
+ * at its provider before Restro has recorded the whole charge; each such refund waits on its card
+ * (`payment.observe`), and the payment's total takes them in with its captured amount (#1290).
+ */
+async function refundedOfTaken(stx: ServiceTx, paymentId: string): Promise<number> {
+  const holds = await stx.tx
+    .select()
+    .from(paymentHolds)
+    .where(eq(paymentHolds.paymentId, paymentId))
+  return holds
+    .filter((hold) => hold.state === 'captured' && !chargedAfterLetGo(hold))
+    .reduce((total, hold) => addMinor(total, hold.refundedMinor), 0)
+}
+
+/**
+ * Moves the payment to `state` (with more columns), logs it, and touches the table. A group
+ * payment's captured amount is written here only, and its refunded total with it
+ * (`refundedOfTaken`).
+ */
 export async function move(
   stx: ServiceTx,
   locked: Locked,
@@ -327,10 +348,15 @@ export async function move(
   const { payment } = locked
   const final = isFinalPaymentState(state)
   const settles = final && payment.settledAt === null
+  const refundedMinor =
+    typeof set.capturedMinor === 'number' && payment.sharedMinor !== null
+      ? await refundedOfTaken(stx, payment.id)
+      : undefined
   await stx.tx
     .update(payments)
     .set({
       state,
+      ...(refundedMinor === undefined ? {} : { refundedMinor }),
       ...(settles
         ? { settledAt: sql`now()`, retainUntil: recordRetainUntil(await stx.dbNow()) }
         : {}),

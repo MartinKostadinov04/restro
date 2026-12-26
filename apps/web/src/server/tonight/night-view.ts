@@ -706,9 +706,15 @@ export function logLineView(
                   : // A payment's alert with no table is a song request's (#796) where the line names
                     // the request, else a booking's prepayment (#657, #661).
                     line.paymentId !== null && line.table === null
-                    ? typeof line.songRequestId === 'string'
-                      ? { songRequestId: line.songRequestId }
-                      : { booking: true }
+                    ? {
+                        ...(typeof line.songRequestId === 'string'
+                          ? { songRequestId: line.songRequestId }
+                          : { booking: true }),
+                        // One about a refund says so, whoever's payment it is (#1290).
+                        ...(line.alertSaid?.step === undefined
+                          ? {}
+                          : { step: line.alertSaid.step }),
+                      }
                     : // A floor alert's count of tables (#960).
                       typeof line.alertCount === 'number'
                       ? { count: line.alertCount }

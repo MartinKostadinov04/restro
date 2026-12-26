@@ -446,7 +446,7 @@ describe.skipIf(!hasDatabase)('rename, delete and restore a venue (as the restro
         await numbered.pay('on_bill', 'held')
         await refusedFor(numbered, { what: 'table', label: '7', numbered: true })
         const named = await openVenue('Held Booth', { number: '8', name: 'Booth' })
-        await named.pay('on_bill', 'capturing')
+        await named.pay('on_bill', 'checked')
         await refusedFor(named, { what: 'table', label: 'Booth', numbered: false })
       })
 

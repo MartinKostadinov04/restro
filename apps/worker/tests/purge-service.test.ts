@@ -1226,7 +1226,7 @@ describe.skipIf(!hasPurge)('the service purge (as the restro_purge role)', () =>
   })
 
   it('keeps what Restro’s team changed for 18 months (D211)', async () => {
-    const checks = { openPrepayments: async () => false }
+    const checks = { openCardPayment: async () => null }
     const kinds = [
       'restro.venue_created',
       'restro.changed',

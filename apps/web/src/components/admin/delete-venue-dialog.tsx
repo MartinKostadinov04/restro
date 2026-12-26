@@ -22,8 +22,9 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { useTablesCalled } from '@/reservations/plan-words'
 import { deleteVenueAction } from '@/server/venues-actions'
-import type { DeleteVenueError } from '@/server/venues-result'
+import type { DeleteVenueResult } from '@/server/venues-result'
 import { useSignInAgain } from '@/service/use-settings-run'
 
 const VENUES_PATH = '/venues'
@@ -54,10 +55,19 @@ function DeleteVenueForm({ onOpenChange, venueId, venueName, hasTill }: DeleteVe
   const [pending, startTransition] = useTransition()
   const again = useSignInAgain(() => submit())
   const [typed, setTyped] = useState('')
-  const [error, setError] = useState<DeleteVenueError | null>(null)
+  const tablesCalled = useTablesCalled()
+  const [error, setError] = useState<string | null>(null)
 
   // The server compares the trimmed text with the venue's name; the button waits for the same.
   const matches = typed.trim() === venueName
+
+  /** The refusal in words; for card money still open (#1290), with the one thing that holds it. */
+  function refusalText(refused: Exclude<DeleteVenueResult, { readonly ok: true }>): string {
+    if (refused.error !== 'card_payment_open') return t(`errors.${refused.error}`)
+    const { open } = refused
+    const what = open.what === 'table' ? tablesCalled([open]) : t(`openPayment.${open.what}`)
+    return t('errors.card_payment_open', { what })
+  }
 
   function submit(event?: FormEvent) {
     event?.preventDefault()
@@ -72,7 +82,7 @@ function DeleteVenueForm({ onOpenChange, venueId, venueName, hasTill }: DeleteVe
           again.ask()
           return
         }
-        setError(result.error)
+        setError(refusalText(result))
         return
       }
       onOpenChange(false)
@@ -122,7 +132,7 @@ function DeleteVenueForm({ onOpenChange, venueId, venueName, hasTill }: DeleteVe
 
         {error !== null ? (
           <p className="text-sm text-destructive" role="alert" data-testid="delete-venue-error">
-            {t(`errors.${error}`)}
+            {error}
           </p>
         ) : null}
 

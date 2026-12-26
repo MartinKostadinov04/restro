@@ -909,7 +909,7 @@ describe.skipIf(!hasDatabase)('paying tables (migration 0030)', () => {
     }
   })
 
-  it('lets a refund that Restro made be confirmed, a card’s whole refund too, never the venue’s own (migration 0098)', async () => {
+  it('lets a refund that Restro made be confirmed, a card’s whole refund too, never the venue’s own (migration 0096)', async () => {
     const holdId = testId('ph')
     await withTenantWrite(app, a.tenantId, (tx) =>
       tx.insert(paymentHolds).values(holdRow(a, { id: holdId })),

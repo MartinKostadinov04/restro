@@ -145,18 +145,36 @@ export interface ArchivedVenue {
 /** What a deletion asks of the service side, which apply reads no table of. */
 export interface ArchiveChecks {
   /**
-   * True while a booking's prepayment at the venue is still open (#582): core/service's
-   * `hasOpenPrepayment`, which the deleting action hands in. Run under the venue's row lock.
+   * The first thing that still holds card money at the venue, or null (#1290): core/service's
+   * `openCardPayment`, which the deleting action hands in. Run under the venue's row lock.
    */
-  readonly openPrepayments: (tx: WriteTx, venueId: string) => Promise<boolean>
+  readonly openCardPayment: (tx: WriteTx, venueId: string) => Promise<OpenCardPayment | null>
+}
+
+/** What still holds card money at a venue: never an amount, never an internal id. */
+export type OpenCardPayment =
+  /** A payment at a table: the table's name, or its number (`numbered`) where it has none. */
+  | { readonly what: 'table'; readonly label: string; readonly numbered: boolean }
+  | { readonly what: 'prepayment' }
+  | { readonly what: 'song_request' }
+  | { readonly what: 'refund' }
+
+/** A deletion refused for card money still open (`card_payment_open`), with what is open. */
+export class CardPaymentOpenError extends ProvisionError {
+  readonly open: OpenCardPayment
+
+  constructor(venueId: string, open: OpenCardPayment) {
+    super('card_payment_open', `the venue ${venueId} has a card payment open: ${open.what}`)
+    this.open = open
+  }
 }
 
 /**
  * Deletes a venue by archiving it (see the header): sets `archived_at`, releases the till link and
  * reports the table tokens, all in one transaction, so a failure rolls all of it back. Archiving an
  * archived venue changes nothing. Refuses a venue the tenant does not have (`venue_missing`), and
- * one with a booking's prepayment still open (`prepayments_open`, #582): every service write is
- * refused for a deleted venue, so a hold on a guest's card could be neither taken nor let go.
+ * one with card money still open (`card_payment_open`, #1290): every service write is refused for a
+ * deleted venue, so a guest's card could be neither charged nor let go, and no refund recorded.
  */
 export async function archiveVenue(
   pool: DbPool,
@@ -180,9 +198,8 @@ export async function archiveVenue(
         tableTokens: [],
       }
     }
-    if (await checks.openPrepayments(tx, venueId)) {
-      throw new ProvisionError('prepayments_open', `the venue ${venueId} has open prepayments`)
-    }
+    const open = await checks.openCardPayment(tx, venueId)
+    if (open !== null) throw new CardPaymentOpenError(venueId, open)
     const tableTokens = await tableTokensOf(tx, venueId)
 
     const [archived] = await tx

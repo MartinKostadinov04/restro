@@ -25,7 +25,7 @@ import { applyService } from '@restro/core/service'
 import { createPool, type DbPool } from '@restro/db'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
-import { runPaymentRefunds } from '../src/jobs/payment-refunds'
+import { type RefundProgress, runPaymentRefunds } from '../src/jobs/payment-refunds'
 import { createLogger } from '../src/logger'
 import {
   allowSlowSetup,
@@ -2021,6 +2021,43 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
         expect(await unreadAlertsOf(target.paymentId)).toHaveLength(1)
       })
 
+      it('stops when its time is up, and the next run goes on with the next refund', async () => {
+        const first = await asked()
+        const second = await asked()
+        const third = await asked()
+        answers = [noAccess(), noAccess(), noAccess(), noAccess()]
+        const progress: RefundProgress = { after: null }
+        const oneAtATime = () =>
+          runPaymentRefunds(
+            { pool, log, jobId: `refund-test-${randomUUID()}` },
+            { providers: new Map([[KIND, provider()]]) },
+            progress,
+            0,
+          )
+        const after: (string | undefined)[] = []
+        for (let runs = 0; runs < 4; runs += 1) {
+          await oneAtATime()
+          after.push(progress.after?.refundId)
+        }
+        const inTurn = [first.refundId, second.refundId, third.refundId, first.refundId]
+        expect(requests.map(({ refundId }) => refundId)).toEqual(inTurn)
+        expect(after).toEqual(inTurn)
+        // With time enough a run goes through all of them, and the one after it begins at the oldest.
+        answers = [noAccess(), noAccess(), noAccess()]
+        requests.length = 0
+        await runPaymentRefunds(
+          { pool, log, jobId: `refund-test-${randomUUID()}` },
+          { providers: new Map([[KIND, provider()]]) },
+          progress,
+        )
+        expect(requests.map(({ refundId }) => refundId)).toEqual([
+          second.refundId,
+          third.refundId,
+          first.refundId,
+        ])
+        expect(progress.after).toBeNull()
+      })
+
       it('tells of a refund whose own provider has no adapter here', async () => {
         const target = await asked()
         await sentAndNeverListed(target, 1_200)
@@ -2042,7 +2079,7 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
         expect(requests.map(({ refundId }) => refundId)).toEqual([other.refundId])
         expect(entries.filter(({ msg }) => msg === 'refunds that can’t be sent or read')).toEqual([
           expect.objectContaining({
-            level: 'warn',
+            level: 40,
             reason: 'no_account_or_payment',
             count: 1,
             refundIds: [target.refundId],
@@ -2060,7 +2097,7 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
           expect(entries.filter(({ msg }) => msg === 'refunds that can’t be sent or read')).toEqual(
             [
               expect.objectContaining({
-                level: 'warn',
+                level: 40,
                 reason: 'venue_deleted',
                 count: 1,
                 refundIds: [target.refundId],
@@ -2079,8 +2116,8 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
              (tenant_id, venue_id, payment_id, step, outcome, answer, idempotency_key,
               source, actor, job_id)
            select $1, $2, $3, 'refundLine', 'refused', 'access_lost',
-                  $4 || case when n = 0 then '' else ':' || n end, 'worker', 'system', 'test-seed'
-             from generate_series(0, 30) n`,
+                  $4 || case when n = 1 then '' else ':' || n end, 'worker', 'system', 'test-seed'
+             from generate_series(1, 31) n`,
           [tenantId, venueId, target.paymentId, target.refundId],
         )
         answers = [noAccess()]
@@ -2093,11 +2130,11 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
         await run()
         await run()
         expect(requests.map(({ idempotencyKey }) => idempotencyKey)).toEqual([
-          `${target.refundId}:31`,
+          `${target.refundId}:32`,
         ])
         expect((await callsOf(target.refundId)).slice(before.length)).toContainEqual({
           outcome: 'refused',
-          key: `${target.refundId}:31`,
+          key: `${target.refundId}:32`,
         })
       })
     })
