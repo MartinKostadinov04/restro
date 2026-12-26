@@ -242,6 +242,23 @@ describe.skipIf(!hasDatabase)('changing a venue’s languages (as the restro_app
     })
   })
 
+  it('keeps the language the venue was created with, from the first change of the main one on', async () => {
+    const venueId = await newVenue()
+    const home = async () => (await rowOf(venueId))?.settings.home_language
+    await change(venueId, { kind: 'add', language: 'de_DE' })
+    expect(await home()).toBeUndefined()
+    const first = await change(venueId, { kind: 'main', language: 'en_US' })
+    expect(await home()).toBe('bg_BG')
+    await change(venueId, { kind: 'main', language: 'de_DE' })
+    expect(await home()).toBe('bg_BG')
+    await change(venueId, { kind: 'main', language: 'en_US' })
+    const again = await change(venueId, { kind: 'main', language: 'bg_BG' })
+    await change(venueId, again.undo!)
+    expect((await rowOf(venueId))?.defaultLocale).toBe('en_US')
+    expect(await home()).toBe('bg_BG')
+    expect(first.undo).toEqual({ kind: 'undo_main', language: 'en_US' })
+  })
+
   it('refuses what the list does not allow, and writes nothing', async () => {
     const venueId = await newVenue()
     await recordLanguageReport(app, tenant, venueId, readOf({ bg_BG: 50, en_US: 50, de_DE: 1 }))

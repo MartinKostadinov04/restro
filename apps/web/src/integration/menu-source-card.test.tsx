@@ -214,6 +214,29 @@ describe('the Menu source card of a POS venue: the common part', () => {
   })
 })
 
+// Both labels are wider than the card on a 320 px phone, and a button neither shrinks nor wraps by
+// itself, so either one made the whole Settings page scroll sideways (#1373). The browser test
+// measures the page; a venue it opens has no runs, so the second button is held here.
+describe('the buttons of the Menu source card on a 320 px phone', () => {
+  it.each([
+    'Синхронизирай това заведение',
+    'Покажи последните 2 изпълнения',
+  ])('"%s" wraps in its column and stays 44 px high', (name) => {
+    card(
+      linkedMenuSource({
+        runs: [run({ kind: 'places_read' }), run({ id: 'jb_b', kind: 'floor_read' })],
+      }),
+      'bg',
+    )
+    const classes = screen.getByRole('button', { name }).className.split(' ')
+    expect(classes).toEqual(
+      expect.arrayContaining(['shrink', 'max-w-full', 'whitespace-normal', 'phone:min-h-11']),
+    )
+    expect(classes).not.toContain('phone:h-11')
+    expect(classes).not.toContain('whitespace-nowrap')
+  })
+})
+
 describe('the Menu source card of a POS venue: the connector’s part (barsy: the price shown)', () => {
   it('shows the price the venue shows, Base by default', () => {
     card(linkedMenuSource())

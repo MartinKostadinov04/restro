@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 
 import {
   changedLanguages,
+  HOME_LANGUAGE_KEY,
+  homeLanguage,
   LANGUAGE_COVERAGE_THRESHOLD,
   LANGUAGE_REPORT_KEY,
   type LanguageChange,
@@ -34,9 +36,9 @@ function change(
   const step = changedLanguages(venue, asked)
   if (!step.ok) throw new Error(`refused: ${step.refused}`)
   if (step.next === null) return { venue, undo: step.undo }
-  const { choice, ...columns } = step.next
+  const { settings, ...columns } = step.next
   return {
-    venue: { ...columns, settings: { ...venue.settings, [MENU_LANGUAGES_KEY]: choice } },
+    venue: { ...columns, settings: { ...venue.settings, ...settings } },
     undo: step.undo,
   }
 }
@@ -309,6 +311,37 @@ describe('Undo of a new main language', () => {
   it('works once', () => {
     const back = change(made.venue, made.undo!).venue
     expect(refusal(back, made.undo!)).toBe('undo_gone')
+  })
+})
+
+describe('the home language: what everything outside the menu follows', () => {
+  it('is the main language of a venue that never changed it, whatever else it changed', () => {
+    expect(homeLanguage({ defaultLocale: 'en_US' })).toBe('en_US')
+    const without = change(byHand, { kind: 'remove', language: 'en_US' }).venue
+    expect(homeLanguage(change(without, { kind: 'add', language: 'de_DE' }).venue)).toBe('bg_BG')
+    expect(without.settings).not.toHaveProperty(HOME_LANGUAGE_KEY)
+  })
+
+  it('stays the language the venue was created with, however often the main one changes', () => {
+    const english = change(byHand, { kind: 'main', language: 'en_US' })
+    expect(homeLanguage(english.venue)).toBe('bg_BG')
+    const german = change(change(english.venue, { kind: 'add', language: 'de_DE' }).venue, {
+      kind: 'main',
+      language: 'de_DE',
+    })
+    expect(venueLanguages(german.venue).main).toBe('de_DE')
+    expect(homeLanguage(german.venue)).toBe('bg_BG')
+    // The Undo of either change leaves it where it is.
+    expect(homeLanguage(change(german.venue, german.undo!).venue)).toBe('bg_BG')
+    expect(homeLanguage(change(english.venue, english.undo!).venue)).toBe('bg_BG')
+  })
+
+  it('a stored value that is no language reads as none, and the next change stores a good one', () => {
+    for (const value of ['', 'xx_XX', 7, null, { of: 'bg_BG' }]) {
+      const broken = { ...byHand, settings: { ...byHand.settings, [HOME_LANGUAGE_KEY]: value } }
+      expect(homeLanguage(broken)).toBe('bg_BG')
+      expect(homeLanguage(change(broken, { kind: 'main', language: 'en_US' }).venue)).toBe('bg_BG')
+    }
   })
 })
 

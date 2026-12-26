@@ -23,7 +23,6 @@ import {
   type LanguageReport,
   LanguageReportSchema,
   languagesAfterReport,
-  MENU_LANGUAGES_KEY,
   type VenueLanguages,
   venueLanguages,
 } from '../languages'
@@ -269,8 +268,8 @@ export async function changeVenueLanguages(
         missing,
       )
     }
-    const { defaultLocale, enabledLocales, choice } = step.next
-    const patch = JSON.stringify({ [MENU_LANGUAGES_KEY]: choice })
+    const { defaultLocale, enabledLocales, settings } = step.next
+    const patch = JSON.stringify(settings)
     const [row] = await tx
       .update(venues)
       .set({

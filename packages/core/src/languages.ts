@@ -8,7 +8,11 @@
 // - `shown`: the languages guests see. The publisher, the guest page, every reminder of a missing
 //   text.
 //
-// The facts are stored in three places of the venue's row:
+// The main language is a menu setting: it moves nothing outside the menu. What everything else
+// follows, the country a typed phone number is read in and the language Restro writes to staff in,
+// is the venue's home language (`homeLanguage`): the one it was created with.
+//
+// The facts are stored in four places of the venue's row:
 // - `default_locale`, the main language, and `enabled_locales`, the languages people chose (at
 //   creation, by hand in the settings) and the main one, which the database keeps in that list;
 // - `settings.languages_report`: which languages the POS offers and how many guest-facing texts
@@ -17,7 +21,9 @@
 //   filled. The switch of a language from the POS is decided once, by the coverage rule (D77),
 //   when the POS first fills it; after that only a person changes it (D218). A venue from before
 //   the choice was stored has none: the rule in force until then answers for it, and the first
-//   write of any kind stores that answer before it changes anything.
+//   write of any kind stores that answer before it changes anything;
+// - `settings.home_language`: the main language the venue was created with, stored by the first
+//   change of the main one and never written again. A venue that never changed it has none.
 //
 // The language of a POS's untagged text is not decided here: it is the connector instance's
 // setting (D82).
@@ -36,6 +42,9 @@ export const LANGUAGE_REPORT_KEY = 'languages_report'
 
 /** The key of the venue's own choice in `venues.settings` (D218). */
 export const MENU_LANGUAGES_KEY = 'menu_languages'
+
+/** The key of the language the venue was created with, in `venues.settings` (D218). */
+export const HOME_LANGUAGE_KEY = 'home_language'
 
 /**
  * What a connector reports after a complete full read (D77): the languages the till offers, as
@@ -74,7 +83,7 @@ export type MenuLanguages = z.output<typeof MenuLanguagesSchema>
 export interface VenueLanguageFacts {
   readonly defaultLocale: string
   readonly enabledLocales: readonly string[]
-  /** `venues.settings`; only the connector's report and the venue's choice are read from it. */
+  /** `venues.settings`; only the three keys above are read from it. */
   readonly settings?: Readonly<Record<string, unknown>> | null | undefined
 }
 
@@ -111,6 +120,22 @@ function settingOf<T>(settings: unknown, key: string, schema: z.ZodType<T>): T |
 /** The connector's report held in a venue's settings, or null when there is none or it is unreadable. */
 export function languageReportOf(settings: unknown): LanguageReport | null {
   return settingOf(settings, LANGUAGE_REPORT_KEY, LanguageReportSchema)
+}
+
+/** The stored home language, or null when the main one never changed or the value is unreadable. */
+function storedHomeOf(settings: unknown): Locale | null {
+  return settingOf(settings, HOME_LANGUAGE_KEY, LocaleSchema)
+}
+
+/**
+ * The language of everything that is not the menu: the country a typed phone number is read in,
+ * and what Restro writes to staff (alerts, reminders, the night report, a note at the POS). The
+ * language the venue was created with, whatever became the menu's main one since (D218).
+ */
+export function homeLanguage(
+  venue: Pick<VenueLanguageFacts, 'defaultLocale' | 'settings'>,
+): string {
+  return storedHomeOf(venue.settings) ?? venue.defaultLocale
 }
 
 /** The share of all texts that are filled in a language, 0 to 1. */
@@ -221,11 +246,11 @@ export type LanguageRefusal =
   /** An Undo whose change no longer stands: somebody changed the same language, or the main one, since. */
   | 'undo_gone'
 
-/** The columns and the setting a change leaves behind. */
+/** The columns a change leaves behind, and the settings it replaces: the rest stay as they are. */
 export interface LanguageState {
   readonly defaultLocale: Locale
   readonly enabledLocales: Locale[]
-  readonly choice: MenuLanguages
+  readonly settings: Readonly<Record<string, unknown>>
 }
 
 export type LanguageStep =
@@ -244,9 +269,24 @@ export function changedLanguages(venue: VenueLanguageFacts, change: LanguageChan
   const chosen = inLocaleOrder([main, ...venue.enabledLocales.filter(isLocale)])
   const isListed = listed.includes(language)
   const isShown = shown.includes(language)
-  const next = (over: Partial<LanguageState>, undo: LanguageChange | null): LanguageStep => ({
+  const next = (
+    over: {
+      readonly defaultLocale?: Locale
+      readonly enabledLocales?: Locale[]
+      readonly choice: MenuLanguages
+      readonly home?: Locale
+    },
+    undo: LanguageChange | null,
+  ): LanguageStep => ({
     ok: true,
-    next: { defaultLocale: main, enabledLocales: chosen, choice, ...over },
+    next: {
+      defaultLocale: over.defaultLocale ?? main,
+      enabledLocales: over.enabledLocales ?? chosen,
+      settings: {
+        [MENU_LANGUAGES_KEY]: over.choice,
+        ...(over.home === undefined ? {} : { [HOME_LANGUAGE_KEY]: over.home }),
+      },
+    },
     undo,
   })
   const switched = (locale: Locale, on: boolean) => ({ ...choice.shown, [locale]: on })
@@ -298,6 +338,8 @@ export function changedLanguages(venue: VenueLanguageFacts, change: LanguageChan
             shown: switched(language, true),
             main_before: { of: language, main, shown: isShown },
           },
+          // The first change keeps the language the venue was created with; no later one moves it.
+          ...(storedHomeOf(venue.settings) === null ? { home: main } : {}),
         },
         { kind: 'undo_main', language },
       )
