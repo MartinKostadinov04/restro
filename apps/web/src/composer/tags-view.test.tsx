@@ -163,8 +163,8 @@ describe('the list of tags', () => {
     await user.click(within(screen.getByTestId('tag-archived-row')).getByTestId('tag-pick'))
     expect(within(detail()).getByText(/guests don't see it/)).toBeTruthy()
     expect(screen.queryByTestId('tag-add-items')).toBeNull()
-    // Its items are kept, and can still be taken off.
-    expect(within(detail()).getByRole('button', { name: /Remove the tag/ })).toBeTruthy()
+    // Its items are kept, and none can be taken off: the Undo of that would be refused.
+    expect(within(detail()).queryByRole('button', { name: /Remove the tag/ })).toBeNull()
     expect(within(detail()).getByTestId('tag-items-heading').textContent).toBe(
       'Items with this tag (1)',
     )
@@ -342,6 +342,60 @@ describe('"Add items"', () => {
     await user.click(within(sheet).getByRole('button', { name: 'Cancel' }))
     expect(actions.setTagItemsAction).not.toHaveBeenCalled()
     await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('tag-add-items')))
+  })
+
+  it('offers Save only once something changed, and says it is unsaved', async () => {
+    const { user } = setup()
+    const sheet = await open(user)
+    const save = within(sheet).getByTestId('add-items-save')
+    expect(save.hasAttribute('disabled')).toBe(true)
+    expect(within(sheet).queryByText('Unsaved')).toBeNull()
+    await user.click(box(sheet, 'Lager'))
+    expect(save.hasAttribute('disabled')).toBe(false)
+    expect(within(sheet).getByText('Unsaved')).toBeTruthy()
+    // Ticked back: nothing to save again.
+    await user.click(box(sheet, 'Lager'))
+    expect(save.hasAttribute('disabled')).toBe(true)
+  })
+
+  it.each([
+    ['Escape', async (user: ReturnType<typeof userEvent.setup>) => user.keyboard('{Escape}')],
+    [
+      'the X',
+      async (user: ReturnType<typeof userEvent.setup>) =>
+        user.click(
+          within(screen.getByTestId('add-items-sheet')).getByRole('button', { name: 'Close' }),
+        ),
+    ],
+  ])('asks before %s loses the ticks', async (_, close) => {
+    const { user } = setup()
+    const sheet = await open(user)
+    await user.click(box(sheet, 'Lager'))
+    await close(user)
+    const ask = await screen.findByTestId('add-items-leave')
+    expect(ask.textContent).toContain('Leave without saving?')
+    expect(ask.textContent).toContain('What you typed here is lost.')
+    await user.click(within(ask).getByRole('button', { name: 'Keep editing' }))
+    expect(box(screen.getByTestId('add-items-sheet'), 'Lager').getAttribute('aria-checked')).toBe(
+      'true',
+    )
+    await close(user)
+    await user.click(
+      within(await screen.findByTestId('add-items-leave')).getByRole('button', {
+        name: 'Leave without saving',
+      }),
+    )
+    await waitFor(() => expect(screen.queryByTestId('add-items-sheet')).toBeNull())
+    expect(actions.setTagItemsAction).not.toHaveBeenCalled()
+  })
+
+  it('has the page’s own leave warning while there are ticks to lose', async () => {
+    const { user } = setup()
+    const sheet = await open(user)
+    const leaving = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
+    expect(leaving()).toBe(false)
+    await user.click(box(sheet, 'Lager'))
+    expect(leaving()).toBe(true)
   })
 
   it('keeps the ticks when the save fails', async () => {

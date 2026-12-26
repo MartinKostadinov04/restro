@@ -17,6 +17,8 @@ const TAG_BG = `Фирмено ${stamp}`
 const TAG_EN = `Signature ${stamp}`
 const SECOND_BG = `Местно ${stamp}`
 const SECOND_EN = `Local ${stamp}`
+// About 35 letters: wider than a phone's picker.
+const LONG_BG = `Препоръчано от нашия барман ${stamp}`
 
 let page: Page
 
@@ -242,6 +244,36 @@ test('an archived tag keeps its items; restoring brings it back', async () => {
   await page.getByTestId('tag-restore').click()
   await settle()
   await expect(tagRow(SECOND_BG)).toContainText('1 артикул')
+})
+
+test('at 320 px a long tag name is cut in the picker and the page has no sideways scroll', async () => {
+  const size = page.viewportSize()
+  if (!size) throw new Error('no viewport')
+  await openTags()
+  await page.getByTestId('tag-new').click()
+  await page.getByRole('textbox', { name: 'Име на тага' }).fill(LONG_BG)
+  await page.getByTestId('tag-add').click()
+  await expect(tagRow(LONG_BG)).toHaveCount(1)
+  await settle()
+  try {
+    await page.setViewportSize({ width: 320, height: 800 })
+    const value = page.getByTestId('tag-select').locator('[data-slot="select-value"]')
+    await expect(value).toContainText(LONG_BG)
+    const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth)
+    expect(scrollWidth).toBeLessThanOrEqual(320)
+    const cut = await value.evaluate((element) => ({
+      ellipsis: getComputedStyle(element).textOverflow,
+      longer: element.scrollWidth > element.clientWidth,
+    }))
+    expect(cut).toEqual({ ellipsis: 'ellipsis', longer: true })
+  } finally {
+    await page.setViewportSize(size)
+  }
+  // Archived again, as the other tags are at the end.
+  await tagRow(LONG_BG).getByTestId('tag-menu').click()
+  await page.getByTestId('tag-archive').click()
+  await expect(tagRow(LONG_BG)).toHaveCount(0)
+  await settle()
 })
 
 test('cleans up: takes the tags off the items and archives them', async () => {

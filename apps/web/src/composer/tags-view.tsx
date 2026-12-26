@@ -512,7 +512,8 @@ export function TagsView({
             <TaggedItems
               data={data}
               tag={selected}
-              canEdit={canEdit}
+              // An archived tag's items stay as they are: taking one off could not be undone.
+              canEdit={canEdit && !selected.archived}
               addRef={addButton}
               onAdd={() => setAdding(true)}
               onRemove={(itemId, itemName) => untag(selected, itemId, itemName)}
@@ -687,7 +688,7 @@ function TaggedItems({
         <h3 className="text-sm font-semibold" data-testid="tag-items-heading">
           {t('itemsWithTag', { n: items.length })}
         </h3>
-        {canEdit && !tag.archived ? (
+        {canEdit ? (
           <Button
             ref={addRef}
             type="button"

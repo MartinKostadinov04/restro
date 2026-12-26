@@ -110,10 +110,11 @@ export function TagList({
         </p>
       ) : (
         <>
-          <div className="md:hidden">
+          <div className="min-w-0 md:hidden">
             <Select value={selected ?? ''} onValueChange={(value) => onSelect(value as TagId)}>
               <SelectTrigger
-                className="w-full min-w-0"
+                // A long name is cut with "…", never wider than the phone.
+                className="w-full min-w-0 *:data-[slot=select-value]:block *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:truncate *:data-[slot=select-value]:text-left"
                 aria-label={view('chooseTag')}
                 data-testid="tag-select"
               >

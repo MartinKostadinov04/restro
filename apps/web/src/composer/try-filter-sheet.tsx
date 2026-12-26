@@ -174,6 +174,9 @@ export function TryFilterSheet({
           </div>
         ) : view === null ? null : (
           <div className="grid gap-5">
+            {view.filters.tags.length === 0 && view.filters.dietary.length === 0 ? (
+              <p className="text-sm text-muted-foreground">{t('noneOffered')}</p>
+            ) : null}
             {group(
               words('title'),
               t('tagsAny'),

@@ -3,14 +3,25 @@
 // "Add items" of a tag (D217): the sections of the menus with a tick for a whole section, a tick
 // per item and one Save that adds and removes in one change. The search only narrows what is
 // drawn: a section's tick takes all its items, the hidden ones too. A save that fails keeps the
-// ticks.
+// ticks, and closing the sheet over changed ticks asks first; its own Cancel does not (as
+// names-panel.tsx).
 import type { NodeId, TagId } from '@restro/core'
 import { useTranslations } from 'next-intl'
-import { useId, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { useIsMobile } from '@/hooks/use-mobile'
+import { useLeaveWarning } from '@/lib/use-leave-warning'
 
 import { ResponsiveSheet } from './responsive-sheet'
 import type { TagsData } from './tags-data'
@@ -32,6 +43,9 @@ export function AddItemsSheet({
   const t = useTranslations('composer.tagsView')
   const words = useTranslations('composer.tags')
   const rename = useTranslations('composer.rename')
+  const owner = useTranslations('ownerSettings')
+  const leave = useTranslations('reservations')
+  const phone = useIsMobile()
   const id = useId()
   // What the sheet opened with: the difference from it is what Save writes.
   const [opened] = useState(
@@ -45,6 +59,14 @@ export function AddItemsSheet({
   const [ticked, setTicked] = useState<ReadonlySet<NodeId>>(opened)
   const [query, setQuery] = useState('')
   const [busy, setBusy] = useState(false)
+  const [leaving, setLeaving] = useState(false)
+  // A drawer dragged down stays where the finger left it: it is drawn anew on "Keep editing".
+  const [drawing, setDrawing] = useState(0)
+  const lastTick = useRef<string | null>(null)
+  const add = [...ticked].filter((item) => !opened.has(item))
+  const remove = [...opened].filter((item) => !ticked.has(item))
+  const dirty = add.length > 0 || remove.length > 0
+  useLeaveWarning(dirty)
   const needle = query.trim().toLocaleLowerCase()
   const manyMenus = new Set(data.places.map((place) => place.menu)).size > 1
 
@@ -59,13 +81,12 @@ export function AddItemsSheet({
     })
   }
 
+  function keepEditing() {
+    setLeaving(false)
+    if (phone) setDrawing((count) => count + 1)
+  }
+
   async function save() {
-    const add = [...ticked].filter((item) => !opened.has(item))
-    const remove = [...opened].filter((item) => !ticked.has(item))
-    if (add.length === 0 && remove.length === 0) {
-      onClose()
-      return
-    }
     setBusy(true)
     try {
       if (await onSave(add, remove)) onClose()
@@ -76,9 +97,12 @@ export function AddItemsSheet({
 
   return (
     <ResponsiveSheet
+      key={drawing}
       open
       onOpenChange={(open) => {
-        if (!open && !busy) onClose()
+        if (open || busy) return
+        if (dirty) setLeaving(true)
+        else onClose()
       }}
       testId="add-items-sheet"
       sheetClassName="sm:max-w-md"
@@ -115,6 +139,9 @@ export function AddItemsSheet({
                 >
                   <Checkbox
                     id={`${id}-${place.key}`}
+                    onFocus={(event) => {
+                      lastTick.current = event.target.id
+                    }}
                     checked={all ? true : count > 0 ? 'indeterminate' : false}
                     onCheckedChange={() => set(place.itemIds, !all)}
                   />
@@ -132,6 +159,9 @@ export function AddItemsSheet({
                       >
                         <Checkbox
                           id={`${id}-${place.key}-${item}`}
+                          onFocus={(event) => {
+                            lastTick.current = event.target.id
+                          }}
                           checked={ticked.has(item)}
                           onCheckedChange={(next) => set([item], next === true)}
                         />
@@ -145,19 +175,59 @@ export function AddItemsSheet({
           })}
         </div>
       </div>
-      <div className="flex justify-end gap-2 border-t p-4">
+      <div className="flex flex-wrap items-center justify-end gap-2 border-t p-4">
+        {dirty ? (
+          <span className="mr-auto text-sm text-muted-foreground">{owner('pa_unsaved')}</span>
+        ) : null}
         <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
           {rename('cancel')}
         </Button>
         <Button
           type="button"
-          disabled={busy}
+          disabled={!dirty || busy}
           onClick={() => void save()}
           data-testid="add-items-save"
         >
           {words('save')}
         </Button>
       </div>
+      {leaving ? (
+        <Dialog open onOpenChange={(open) => !open && keepEditing()}>
+          <DialogContent
+            className="max-w-md"
+            data-testid="add-items-leave"
+            onCloseAutoFocus={(event) => {
+              const tick = lastTick.current && document.getElementById(lastTick.current)
+              if (!tick) return
+              event.preventDefault()
+              tick.focus()
+            }}
+          >
+            <DialogHeader>
+              <DialogTitle>{leave('bk_leave_t')}</DialogTitle>
+              <DialogDescription>{leave('bk_leave_b')}</DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                className="h-auto min-h-11 whitespace-normal"
+                onClick={onClose}
+              >
+                {leave('bk_leave_do')}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                className="h-auto min-h-11 whitespace-normal"
+                onClick={keepEditing}
+              >
+                {leave('bk_leave_keep')}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      ) : null}
     </ResponsiveSheet>
   )
 }

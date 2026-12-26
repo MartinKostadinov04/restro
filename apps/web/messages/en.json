@@ -919,6 +919,7 @@
       "diet": "Diet",
       "dietAll": "an item must match all you pick",
       "noMatches": "Nothing on the menu matches these filters.",
+      "noneOffered": "No item guests can see has a tag or a diet.",
       "clear": "Clear filters"
     },
     "menuFilters": {

@@ -89,6 +89,19 @@ describe('the try-it sheet and the guest page', () => {
     expect(document.activeElement?.hasAttribute('data-filter-choice')).toBe(true)
   })
 
+  it('says when no item guests can see has a tag or a diet', async () => {
+    const items = Object.fromEntries(
+      Object.entries(snapshot.items).map(([id, item]) => [id, { ...item, tags: [], dietary: [] }]),
+    )
+    actions.previewDraftAction.mockResolvedValue({
+      ok: true,
+      snapshot: { ...snapshot, items },
+      overlay,
+    })
+    const { sheet } = await inSheet([])
+    expect(within(sheet).getByText('No item guests can see has a tag or a diet.')).toBeTruthy()
+  })
+
   it('offers to try again when the menu cannot be built', async () => {
     actions.previewDraftAction.mockResolvedValue({ ok: false, error: 'failed' })
     renderWithIntl(
