@@ -60,6 +60,11 @@ describe('the scrolling row of views', () => {
     expect([edge('before'), edge('after')]).toEqual(['false', 'false'])
   })
 
+  it('keeps each view its own width, so a narrow row scrolls instead of squeezing', () => {
+    row()
+    expect(screen.getByRole('tablist').className).toContain('*:flex-none')
+  })
+
   it('the arrow keys move between the views', async () => {
     row()
     const tabs = screen.getAllByRole('tab')

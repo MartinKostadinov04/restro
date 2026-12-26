@@ -15,7 +15,6 @@ import {
   itemHiddenIs,
   itemMoveKind,
   itemMoveStands,
-  nextActiveTag,
   restoredSections,
   sectionMoveStands,
 } from './undo'
@@ -389,16 +388,5 @@ describe('delete', () => {
       placements: water.placements,
     })
     expect(waterBack.unsortedIds).toEqual([ids.water])
-  })
-})
-
-describe('tags', () => {
-  it('names the active tag that follows, or null for the last', () => {
-    const { view, ids } = makeTestView()
-    expect(nextActiveTag(view, ids.signature)).toBe(ids.spicy)
-    expect(nextActiveTag(view, ids.spicy)).toBe(ids.local)
-    // The archived tag after Local does not count.
-    expect(nextActiveTag(view, ids.local)).toBeNull()
-    expect(nextActiveTag(view, ids.old)).toBeNull()
   })
 })

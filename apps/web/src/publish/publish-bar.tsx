@@ -174,7 +174,7 @@ export function PublishBar({
 
   return (
     <div
-      className="grid max-w-full grid-cols-[minmax(0,1fr)] justify-items-start gap-1.5 sm:justify-items-end"
+      className="grid max-w-full grid-cols-[minmax(0,1fr)] justify-items-start gap-1.5 sm:ml-auto sm:shrink-0 sm:justify-items-end"
       data-testid="publish-bar"
     >
       <div className="flex max-w-full flex-wrap items-center gap-2">
@@ -282,7 +282,7 @@ export function PublishBar({
       {offerReason ? (
         <p
           id={reasonId}
-          className="text-xs text-muted-foreground"
+          className="text-xs text-muted-foreground sm:max-w-xs sm:text-right"
           data-testid="publish-block-reason"
           data-block={block ?? 'none'}
         >
@@ -292,7 +292,7 @@ export function PublishBar({
       {guestHint !== null && !onlyWhatWorks ? (
         <p
           id={`${reasonId}-guest`}
-          className="text-xs text-muted-foreground"
+          className="text-xs text-muted-foreground sm:max-w-xs sm:text-right"
           data-testid="guest-link-hint"
         >
           {guestHint}

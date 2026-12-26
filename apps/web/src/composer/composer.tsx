@@ -32,7 +32,7 @@ import {
   type SectionLayout,
   type TagId,
 } from '@restro/core'
-import { PlusIcon, TagsIcon } from 'lucide-react'
+import { PlusIcon } from 'lucide-react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
 import { useEffect, useMemo, useOptimistic, useRef, useState, useTransition } from 'react'
@@ -108,14 +108,7 @@ import { SelectionBar } from './selection-bar'
 import { setItemsSoldOutAction } from './sold-out-actions'
 import { SoldOutChip } from './sold-out-chip'
 import { InTabRow } from './tab-row'
-import {
-  createTagAction,
-  moveTagAction,
-  setItemTagsAction,
-  setTagArchivedAction,
-  updateTagAction,
-} from './tag-actions'
-import { TagsPanel } from './tags-panel'
+import { createTagAction } from './tag-actions'
 import type { FinishKind } from './to-finish'
 import { childIdsOf } from './tree'
 import { goneRows, itemSwitch, listedSections, shownChildIds, storedIndex } from './truth'
@@ -128,7 +121,6 @@ import {
   itemHiddenIs,
   itemMoveKind,
   itemMoveStands,
-  nextActiveTag,
   restoredSections,
   type SectionMove,
   sectionMoveStands,
@@ -235,7 +227,6 @@ export function Composer({
   // The section whose name in every language is open in the panel.
   const [naming, setNaming] = useState<NodeId | null>(null)
   const namesOpener = useRef<HTMLElement | null>(null)
-  const [tagsOpen, setTagsOpen] = useState(false)
   // The name being edited in place.
   const [renaming, setRenaming] = useState<RenameTarget | null>(null)
   // A rename writes the language the composer shows; one the venue does not use is its main one.
@@ -773,46 +764,6 @@ export function Composer({
       mutate({ type: 'upsertTag', tag: tagOf(id, draft, false) }, () =>
         createTagAction({ venueId, id, label: draft.label, color: draft.color }),
       ),
-    updateTag: (id, draft) => {
-      const current = view.tags[id]
-      if (!current) return Promise.resolve(false)
-      const next = tagOf(
-        id,
-        { label: draft.label ?? current.label, color: draft.color ?? current.color },
-        current.archived,
-      )
-      return mutate({ type: 'upsertTag', tag: next }, () =>
-        updateTagAction({ venueId, id, ...draft }),
-      )
-    },
-    moveTag: (id, beforeId) => {
-      // Undo puts the tag before the one that followed it.
-      const wasBefore = nextActiveTag(view, id)
-      void mutate(
-        { type: 'moveTag', tagId: id, beforeId },
-        () => moveTagAction({ venueId, id, beforeId }),
-        {
-          id: `move:${id}`,
-          text: t('undo.reordered'),
-          stillCurrent: (now) => nextActiveTag(now, id) === beforeId,
-          op: { type: 'moveTag', tagId: id, beforeId: wasBefore },
-          write: () => moveTagAction({ venueId, id, beforeId: wasBefore }),
-        },
-      )
-    },
-    setTagArchived: (id, archived) => {
-      const current = view.tags[id]
-      if (!current) return
-      void mutate({ type: 'upsertTag', tag: { ...current, archived } }, () =>
-        setTagArchivedAction({ venueId, id, archived }),
-      )
-    },
-    setItemTags: (itemIds, add, remove) => {
-      void mutate({ type: 'setItemTags', itemIds, add, remove }, () =>
-        setItemTagsAction({ venueId, itemIds: [...itemIds], add: [...add], remove: [...remove] }),
-      )
-    },
-    openTagsPanel: () => setTagsOpen(true),
 
     setPaymentMode: (itemIds, mode) => {
       if (payFirstDefault === null || itemIds.length === 0) return
@@ -1131,24 +1082,6 @@ export function Composer({
                 ) : null}
               </div>
 
-              {/* The Tags panel adds, renames, orders and archives tags: an edit, owners and admins. */}
-              {canEdit ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="justify-start"
-                  onClick={() => setTagsOpen(true)}
-                  data-testid="open-tags"
-                >
-                  <TagsIcon aria-hidden />
-                  {t('tags.open')}
-                  <span className="ml-auto text-muted-foreground" data-testid="tag-count">
-                    {view.tagIds.filter((id) => view.tags[id]?.archived === false).length}
-                  </span>
-                </Button>
-              ) : null}
-
               {/* Small screens: a picker instead of the tree (its drops need room). */}
               <div className="lg:hidden">
                 <Select
@@ -1222,14 +1155,6 @@ export function Composer({
             onClose={() => setNaming(null)}
           />
         ) : null}
-        {/* Outside the drag-and-drop context above: the panel has a list of its own to reorder. */}
-        <TagsPanel
-          open={tagsOpen}
-          onOpenChange={setTagsOpen}
-          defaultLocale={defaultLocale}
-          enabledLocales={enabledLocales}
-        />
-
         {openItemId ? (
           <ItemSheet
             key={openItemId}

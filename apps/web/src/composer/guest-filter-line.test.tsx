@@ -1,9 +1,7 @@
 // @vitest-environment jsdom
-// The Studio's "Menu filters" card (brief SH-05b, D71; #462): the filters switch, the allergen line
-// that has no switch (R6), the switch that saves at once with Undo and no Save button, the refusal
-// that puts the switch back and shows the error toast that stays, the read-only view
-// for a person who may not change the venue, and that the services at the table are no longer here
-// (they are Settings › Ordering's "For guests" card).
+// The guests' filter line on top of the Tags view (D217): the switch that saves at once with Undo,
+// what it does now, the allergen line that has no switch (R6), the refusal that puts the switch back
+// and the read-only view.
 
 import type { GuestFeatures } from '@restro/core'
 import { screen, waitFor, within } from '@testing-library/react'
@@ -14,12 +12,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { saveGuestFeaturesAction } from '@/server/composer/guest-features-actions'
 import { renderWithIntl } from '@/test-utils'
 
-import { MenuFiltersCard } from './menu-filters-card'
+import { GuestFilterLine } from './guest-filter-line'
 
 vi.mock('@/server/composer/guest-features-actions', () => ({
   saveGuestFeaturesAction: vi.fn(),
 }))
-vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), dismiss: vi.fn() } }))
 
 const VENUE = 'vn_0123456789ABCDEFGHIJKL'
 
@@ -32,6 +30,8 @@ const FEATURES: GuestFeatures = {
   pay: false,
 }
 
+const onTry = vi.fn()
+
 function setup({
   features = FEATURES,
   canEdit = true,
@@ -41,12 +41,14 @@ function setup({
   canEdit?: boolean
   locale?: 'en' | 'bg'
 } = {}) {
-  renderWithIntl(<MenuFiltersCard venueId={VENUE} features={features} canEdit={canEdit} />, {
-    locale,
-  })
+  renderWithIntl(
+    <GuestFilterLine venueId={VENUE} features={features} canEdit={canEdit} onTry={onTry} />,
+    { locale },
+  )
 }
 
-const filters = () => screen.getByRole('switch', { name: 'Filters (diet and tags)' })
+const filters = () =>
+  screen.getByRole('switch', { name: 'Guests can filter the menu by tags and diet' })
 
 beforeEach(() => {
   vi.mocked(saveGuestFeaturesAction).mockReset()
@@ -55,13 +57,24 @@ beforeEach(() => {
   vi.mocked(toast.error).mockReset()
 })
 
-describe('the menu filters card', () => {
+describe('the guests’ filter line', () => {
   it('shows the saved switch, and the allergen line without a switch', () => {
     setup({ features: { ...FEATURES, filters: false } })
     expect(filters().getAttribute('aria-checked')).toBe('false')
     const allergens = screen.getByTestId('allergens-always')
     expect(allergens.textContent).toBe('Allergen information is always shown')
     expect(within(allergens).queryByRole('switch')).toBeNull()
+  })
+
+  it('offers to try the filter only while it is on, and says what off means', async () => {
+    setup({ features: { ...FEATURES, filters: false } })
+    expect(screen.queryByTestId('filter-try')).toBeNull()
+    expect(
+      screen.getByText('Off: guests see the tags next to items but get no filter.'),
+    ).toBeTruthy()
+    await userEvent.click(filters())
+    await userEvent.click(await screen.findByTestId('filter-try'))
+    expect(onTry).toHaveBeenCalledTimes(1)
   })
 
   it('keeps no copy of the services at the table: they are Ordering’s', () => {
@@ -109,7 +122,7 @@ describe('the menu filters card', () => {
     })
     await waitFor(() => expect(filters().getAttribute('aria-checked')).toBe('true'))
     await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(2))
-    expect(vi.mocked(toast.success).mock.calls[1]?.[1]).toBeUndefined()
+    expect(vi.mocked(toast.success).mock.calls[1]?.[1]?.action).toBeUndefined()
   })
 
   it('says why a save was refused in the error toast that stays, and puts the switch back', async () => {
@@ -135,7 +148,9 @@ describe('the menu filters card', () => {
 
   it('reads in Bulgarian', () => {
     setup({ locale: 'bg' })
-    expect(screen.getByRole('heading', { name: 'Филтри на менюто' })).toBeTruthy()
-    expect(screen.getByRole('switch', { name: 'Филтри (диета и етикети)' })).toBeTruthy()
+    expect(
+      screen.getByRole('switch', { name: 'Гостите могат да филтрират менюто по тагове и диета' }),
+    ).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Виж как изглежда за гостите' })).toBeTruthy()
   })
 })

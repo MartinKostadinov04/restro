@@ -4,6 +4,7 @@ import { Suspense } from 'react'
 import { VenueScreenFrame, venueScreenMetadata } from '@/components/admin/venue-screen-frame'
 import { ComposerSkeleton } from '@/composer/composer-skeleton'
 import { ComposerTab } from '@/composer/composer-tab'
+import { composerViewOf } from '@/composer/subtabs'
 import { keepScreenAddress, venuePageGuard } from '@/server/venue-page-guard'
 
 export function generateMetadata({ params }: PageProps<'/venues/[venueId]/studio'>) {
@@ -19,11 +20,13 @@ export default async function StudioPage({
   // The old Design subtab (`sub=design`) is sent on to the Design page, on the same menu (D129).
   keepScreenAddress(context, 'studio', query)
   const { organization, venue } = context
+  const view = composerViewOf(query.sub)
   return (
     <VenueScreenFrame
       context={context}
       screen="studio"
       menu={typeof query.menu === 'string' ? query.menu : undefined}
+      namesMenu={view !== 'tags'}
     >
       <Suspense fallback={<ComposerSkeleton />}>
         <ComposerTab
@@ -31,6 +34,7 @@ export default async function StudioPage({
           role={organization.role}
           venue={venue}
           menu={query.menu}
+          view={view}
         />
       </Suspense>
     </VenueScreenFrame>

@@ -42,6 +42,7 @@ export function ItemRow({
     view,
     locale,
     canEdit,
+    payFirstDefault,
     canMarkSoldOut,
     openItem,
     toggleItemHidden,
@@ -144,23 +145,26 @@ export function ItemRow({
           {/* Ticking leads only to bulk changes, and dragging is a change: neither for a member. */}
           {canEdit ? (
             <>
+              {/* Ticks are for one thing, how several items are paid (D217): none where that can't be set. */}
               {/* Shown on hover and focus (always on a touch screen, and once something is ticked). */}
               {/* A native checkbox takes no pseudo-element, so on a phone its label is the 44 px target (D123). */}
-              <label className="flex shrink-0 items-center justify-center phone:size-11">
-                <input
-                  type="checkbox"
-                  checked={isSelected}
-                  onChange={() => toggleSelected(itemId)}
-                  aria-label={t('selection.select', { name })}
-                  data-testid="item-select"
-                  className={cn(
-                    'size-4 shrink-0 accent-primary focus-visible:opacity-100',
-                    !isSelected &&
-                      !selecting &&
-                      'opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100',
-                  )}
-                />
-              </label>
+              {payFirstDefault === null ? null : (
+                <label className="flex shrink-0 items-center justify-center phone:size-11">
+                  <input
+                    type="checkbox"
+                    checked={isSelected}
+                    onChange={() => toggleSelected(itemId)}
+                    aria-label={t('selection.select', { name })}
+                    data-testid="item-select"
+                    className={cn(
+                      'size-4 shrink-0 accent-primary focus-visible:opacity-100',
+                      !isSelected &&
+                        !selecting &&
+                        'opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100',
+                    )}
+                  />
+                </label>
+              )}
               {folded ? null : (
                 // A div, not a button: the library does not start a drag from an interactive element.
                 // biome-ignore lint/a11y/useAriaPropsSupportedByRole: the handle props add role="button" and tabIndex

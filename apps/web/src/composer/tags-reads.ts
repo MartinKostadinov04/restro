@@ -1,0 +1,80 @@
+// The Tags view's reads (D217), server side: the venue's tags and every menu in use, each read and
+// resolved as Structure reads it, so the items and their names are the same ones.
+import {
+  type Locale,
+  liveEditions,
+  type NodeId,
+  resolve,
+  serviceDate,
+  VENUE_MENU_TEMPLATE,
+  venueLanguages,
+} from '@restro/core'
+import { listTags } from '@restro/core/apply'
+import type { Venue } from '@restro/db'
+import { getLocale, getTranslations } from 'next-intl/server'
+
+import { isAdminLocale, toDataLocale } from '@/i18n/locales'
+import { getPool } from '@/server/db'
+import { loadTillLabels, tillLabelOf } from '@/server/till-label'
+
+import { studioDocument, studioMenus } from './studio-reads'
+import { buildTagsData, type TagsData } from './tags-data'
+import { buildComposerView } from './view-model'
+
+export async function loadTagsData(
+  tenantId: string,
+  venue: Venue,
+  requested: unknown,
+): Promise<{ data: TagsData; menuId: NodeId | null; locales: readonly Locale[] }> {
+  const pool = getPool()
+  const [{ menus, current }, tags, tillLabels, uiLocale, t] = await Promise.all([
+    studioMenus(tenantId, venue.id, requested),
+    listTags(pool, tenantId, venue.id, { includeArchived: true }),
+    loadTillLabels(pool, tenantId),
+    getLocale(),
+    getTranslations('composer'),
+  ])
+  // Every listed language, also one guests do not see yet (D218 point 8); the main one first.
+  const locales = venueLanguages(venue).listed
+  const now = new Date()
+  const displayLocale = toDataLocale(isAdminLocale(uiLocale) ? uiLocale : 'bg')
+  const views = await Promise.all(
+    menus.map(async (menu) => {
+      const doc = await studioDocument(tenantId, menu.id as NodeId)
+      const resolved = resolve(VENUE_MENU_TEMPLATE, doc, {
+        venueScope: `venue:${venue.id}`,
+        edition: liveEditions(venue.id, serviceDate(now, venue.timezone, venue.serviceDayEndsAt)),
+        locales,
+        now: now.toISOString(),
+      })
+      return {
+        name: menu.name ?? venue.name,
+        view: buildComposerView({
+          doc,
+          resolved,
+          displayLocale,
+          heldNewIds: [],
+          tags,
+          tillLabel: tillLabelOf(doc.links, tillLabels),
+          nameFallbackIds: [],
+          venueScope: `venue:${venue.id}`,
+        }),
+      }
+    }),
+  )
+  const rows = tags.map((tag) => ({
+    id: tag.id,
+    label: tag.label,
+    color: tag.color,
+    archived: tag.archived,
+  }))
+  return {
+    data: buildTagsData(views, rows, {
+      unnamedItem: t('unnamedItem'),
+      untitledSection: t('untitledSection'),
+      unsorted: t('unsorted'),
+    }),
+    menuId: (current?.id as NodeId | undefined) ?? null,
+    locales,
+  }
+}

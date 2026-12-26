@@ -72,7 +72,7 @@ The same job looks the same on every screen (D107): one pattern per job, chosen 
 
 | Job | The pattern | Divergences today |
 |---|---|---|
-| A single reversible write (hide or show, sold out) | The control saves at once; the undo toast is the feedback (Undo, above). No Save button. | none: the Studio's Menu filters switch saves at once with the Undo toast (#1045). |
+| A single reversible write (hide or show, sold out) | The control saves at once; the undo toast is the feedback (Undo, above). No Save button. | none: the filter switch on the Studio's Tags view saves at once with the Undo toast (#1045). |
 | The Design page (the Style, colours, fonts, layout, every Advanced option; D129) | A draft on its own page: Undo steps back, **Done** saves the whole design, **Cancel** throws the draft away. My styles (save, update, delete) are the organisation's and save at once. | none |
 | Rename | A pencil opens the name in place; Enter saves, Escape cancels. | none |
 | Reorder | A drag handle with the keyboard alternative, plus "…" → Move up / Move down for one hand on a phone (WCAG 2.5.7). | Sections, items and tags have the handle and "…" → Move up / Move down (#481); a list of one, Unsorted and a list narrowed to what is left to finish have no Move up or Move down. |

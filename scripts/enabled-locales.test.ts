@@ -43,7 +43,6 @@ const RATCHET = new Set([
   'apps/web/src/composer/item-sheet.tsx',
   'apps/web/src/composer/new-item-dialog.tsx',
   'apps/web/src/composer/new-section-dialog.tsx',
-  'apps/web/src/composer/tags-panel.tsx',
   'apps/web/src/fields/environment.tsx',
   'apps/web/src/fields/item-fields-preview.tsx',
   'apps/web/src/fields/tag-form.tsx',
