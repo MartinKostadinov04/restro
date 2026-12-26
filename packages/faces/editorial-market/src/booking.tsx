@@ -20,14 +20,15 @@
 
 import {
   BOOKING_LIMITS,
+  type BookingBinding,
   type BookingForm,
   BookingFormSchema,
   type BookingHostProps,
-  type BookingPrepaymentState,
   type BookingPrepaymentView,
   type BookingSpotState,
   type BookingStrings,
   bookingNightText,
+  prepaymentStopText,
   stringsFor,
 } from '@restro/shell'
 import {
@@ -73,12 +74,28 @@ function PrepaymentTerms({
   )
 }
 
-/** How the prepayment stands after the request, in one line; null where there is none. */
-function prepaymentLine(
-  state: BookingPrepaymentState | null | undefined,
+/** What the prepayment reads while card payments are stopped (#1290); null while they work. */
+function stoppedLine(
+  binding: BookingBinding,
   prepayment: BookingPrepaymentView | null,
   words: BookingStrings,
 ): string | null {
+  if (binding.prepaymentStopped == null) return null
+  return prepaymentStopText(binding.prepaymentStopped, prepayment?.amount ?? null, words)
+}
+
+/**
+ * How the prepayment stands after the request, in one line; null where there is none. While card
+ * payments are stopped, that comes first (#1290).
+ */
+function prepaymentLine(
+  binding: BookingBinding,
+  prepayment: BookingPrepaymentView | null,
+  words: BookingStrings,
+): string | null {
+  const stopped = stoppedLine(binding, prepayment, words)
+  if (stopped !== null) return stopped
+  const state = binding.prepayment
   if (prepayment === null || state == null) return null
   switch (state) {
     case 'held':
@@ -196,7 +213,9 @@ export function EditorialMarketBooking(props: EditorialMarketBookingProps) {
   } else if (binding?.stage === 'paying') {
     // The club has the request; the card form holds the prepayment (#582). Never the request form
     // again, whatever the page's file says: it may be older than the club's settings (#1283).
-    const atForm = binding.prepayment === 'form'
+    // While card payments are stopped the form goes: a card typed into it would be refused (#1290).
+    const stopped = stoppedLine(binding, prepayment, words)
+    const atForm = stopped === null && binding.prepayment === 'form'
     body = (
       <section className="bk-answer" role="status" aria-labelledby={`${id}-paying`}>
         <h2 id={`${id}-paying`} ref={answer} tabIndex={-1}>
@@ -206,7 +225,11 @@ export function EditorialMarketBooking(props: EditorialMarketBookingProps) {
         {/* Always here too (D136): the request form the guest read may have been older, or none. */}
         {prepayment?.wording == null ? null : <p>{prepayment.wording}</p>}
         {prepayment?.refundWording == null ? null : <p>{prepayment.refundWording}</p>}
-        <p>{atForm ? words.prepayment.formText : words.prepayment.preparing}</p>
+        {stopped === null ? (
+          <p>{atForm ? words.prepayment.formText : words.prepayment.preparing}</p>
+        ) : (
+          <p data-part="booking.prepayment">{stopped}</p>
+        )}
         {atForm && prepayment !== null && binding.payForm !== undefined ? (
           <FormSlot
             slot={binding.payForm}
@@ -219,7 +242,7 @@ export function EditorialMarketBooking(props: EditorialMarketBookingProps) {
       </section>
     )
   } else if (binding?.stage === 'confirmed') {
-    const line = prepaymentLine(binding.prepayment, prepayment, words)
+    const line = prepaymentLine(binding, prepayment, words)
     body = (
       <section className="bk-answer" role="status" aria-labelledby={`${id}-confirmed`}>
         <h2 id={`${id}-confirmed`} ref={answer} tabIndex={-1}>
@@ -230,7 +253,7 @@ export function EditorialMarketBooking(props: EditorialMarketBookingProps) {
       </section>
     )
   } else if (binding?.stage === 'sent') {
-    const line = prepaymentLine(binding.prepayment, prepayment, words)
+    const line = prepaymentLine(binding, prepayment, words)
     body = (
       <section className="bk-answer" role="status" aria-labelledby={`${id}-sent`}>
         <h2 id={`${id}-sent`} ref={answer} tabIndex={-1}>

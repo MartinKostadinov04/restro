@@ -78,6 +78,8 @@ import {
   GUEST_PASS_HEADER,
   GUEST_PAYMENT_HEADER,
   GUEST_PHONE_HEADER,
+  GUEST_STOPS_HEADER,
+  GUEST_STOPS_KNOWN,
   type GuestActionAnswer,
   GuestActionAnswerSchema,
   type GuestApiView,
@@ -99,11 +101,13 @@ import {
   type PayingView,
   type PaymentView,
   paymentIsFinal,
+  payScreen,
   prepaidOffOf,
   type RequestView,
   type SentOrderView,
   type ServiceState,
   type ShareView,
+  shareScreen,
   TABLE_AUTH_SCHEME,
   type TableBillPartView,
   type TableBillView,
@@ -388,6 +392,7 @@ function paymentViewOf(answer: GuestPaymentAnswer, receiptEmail: string | null):
     receiptEmail,
     timeZone: answer.timeZone,
     form: answer.form === null ? null : { confirmSeconds: answer.form.confirmSeconds },
+    ...(answer.stopped === undefined ? {} : { stopped: answer.stopped }),
   }
 }
 
@@ -420,9 +425,50 @@ export function shareViewOf(answer: GuestTableShare): ShareView {
             amountMinor: mine.amountMinor,
             tipMinor: mine.tipMinor,
             form: mine.form === null ? null : { confirmSeconds: mine.form.confirmSeconds },
+            ...(mine.stopped === undefined ? {} : { stopped: mine.stopped }),
+            ...(mine.chargedMinor === undefined ? {} : { chargedMinor: mine.chargedMinor }),
           },
     timeZone: answer.timeZone,
+    ...(answer.stopped === undefined ? {} : { stopped: answer.stopped }),
   }
+}
+
+/** A screen the guest sent away: what it was of, how that stood, and the ending it showed. */
+interface Dismissed {
+  readonly id: string
+  readonly facts: string
+  readonly end: string | null
+  /** Card payments had stopped in the middle of it. */
+  readonly stopped: boolean
+}
+
+/** How a payment, or a share, stands as far as its screen goes. */
+function dismissed(
+  answer: { readonly id: string; readonly state: string; readonly stopped?: string | undefined },
+  screen: { readonly kind: string; readonly end?: string },
+  mine?: string,
+): Dismissed {
+  return {
+    id: answer.id,
+    facts: [answer.state, answer.stopped ?? '', mine ?? ''].join('|'),
+    end: screen.kind === 'ended' ? (screen.end ?? null) : null,
+    stopped: answer.stopped !== undefined || mine !== undefined,
+  }
+}
+
+/**
+ * The screen the guest sent away has nothing new to say: nothing moved, or a stopped payment only
+ * finished letting go of the card and would read the same ending again (#1290).
+ */
+function saysNothingNew(before: Dismissed | null, now: Dismissed): boolean {
+  if (before === null || before.id !== now.id) return false
+  if (before.facts === now.facts) return true
+  return before.stopped && before.end !== null && before.end === now.end
+}
+
+/** Card payments stopped and this money is let go (#1290): only the bank's release is left. */
+function letGo(stopped: string | undefined): boolean {
+  return stopped === 'uncharged' || stopped === 'uncharged_held'
 }
 
 /** The kinds drawn before the server answers. */
@@ -636,8 +682,8 @@ export function createTableServices(deps: TableServicesDeps): TableServices {
   /** The address this phone gave with its payment, for the Paid screen's line (#186). */
   let receiptEmail: string | null =
     handle === null ? null : (durable?.get(payEmailKey(deps.code)) ?? null)
-  /** The state of an unconfirmed payment the guest sent away with "Back to the bill". */
-  let hidden: { readonly id: string; readonly state: string } | null = null
+  /** A payment not over yet whose screen the guest sent away with "Back to the bill". */
+  let hidden: Dismissed | null = null
   let payment: GuestPaymentAnswer | null = null
   let cancelPayTimer: (() => void) | null = null
   let payPolling = false
@@ -649,7 +695,7 @@ export function createTableServices(deps: TableServicesDeps): TableServices {
   /** Counts the share commands answered: a poll that went out before one knows nothing of it. */
   let shareCommands = 0
   /** The share the guest sent away with "Back to the bill", while it has not moved since. */
-  let shareHidden: { readonly id: string; readonly state: string } | null = null
+  let shareHidden: Dismissed | null = null
   let prompt: LocationView['prompt'] = 'none'
   /** The sent orders this phone's Sends made. */
   const mine = new Set<string>()
@@ -826,9 +872,14 @@ export function createTableServices(deps: TableServicesDeps): TableServices {
     )
   }
 
-  /** The payment is the unconfirmed one the guest sent away, and it has not moved since. */
+  /** How this phone's payment stands, for the screen the guest sent away. */
+  function paymentShown(answer: GuestPaymentAnswer): Dismissed {
+    return dismissed(answer, payScreen(paymentViewOf(answer, receiptEmail)))
+  }
+
+  /** The payment is the one the guest sent away, and it has nothing new to say since. */
   function isHidden(answer: GuestPaymentAnswer): boolean {
-    return hidden !== null && hidden.id === answer.id && hidden.state === answer.state
+    return saysNothingNew(hidden, paymentShown(answer))
   }
 
   function schedulePay(ms: number): void {
@@ -863,7 +914,14 @@ export function createTableServices(deps: TableServicesDeps): TableServices {
         failures = 0
         payment = answer
         noteRecent(answer)
-        if (paymentIsFinal(paymentViewOf(answer, receiptEmail))) schedule(0)
+        if (paymentIsFinal(paymentViewOf(answer, receiptEmail))) {
+          schedule(0)
+          // The guest already read this ending while the card was being let go (#1290): it is over.
+          if (isHidden(answer)) {
+            payment = null
+            keepHandle(null)
+          }
+        }
         // Unconfirmed is read on: a manager's answer moves it to captured or released.
         else wait = jitter(answer.next)
       }
@@ -900,11 +958,14 @@ export function createTableServices(deps: TableServicesDeps): TableServices {
     durable?.set(shareHandleKey(deps.code), `${next}|${deps.now() + seconds * 1000}`)
   }
 
-  /** The share is the one the guest sent away, and it has not moved since. */
+  /** How the table's share stands, for the screen the guest sent away. */
+  function shareShown(answer: GuestTableShare): Dismissed {
+    return dismissed(answer, shareScreen(shareViewOf(answer)), answer.mine?.stopped)
+  }
+
+  /** The share is the one the guest sent away, and it has nothing new to say since. */
   function isShareHidden(answer: GuestTableShare): boolean {
-    return (
-      shareHidden !== null && shareHidden.id === answer.id && shareHidden.state === answer.state
-    )
+    return saysNothingNew(shareHidden, shareShown(answer))
   }
 
   /** The table's share as a state answer carries it (#596): absent means the table has none. */
@@ -997,6 +1058,7 @@ export function createTableServices(deps: TableServicesDeps): TableServices {
     return {
       Authorization: `${TABLE_AUTH_SCHEME} ${deps.code}`,
       [GUEST_NIGHT_HEADER]: GUEST_NIGHT_KNOWN,
+      [GUEST_STOPS_HEADER]: GUEST_STOPS_KNOWN,
       ...(pass === null ? {} : { [GUEST_PASS_HEADER]: pass }),
     }
   }
@@ -1025,11 +1087,18 @@ export function createTableServices(deps: TableServicesDeps): TableServices {
    */
   function busy(): boolean {
     if (pending.length > 0) return true
-    if (payment !== null && !paymentIsFinal(paymentViewOf(payment, receiptEmail))) return true
+    if (
+      payment !== null &&
+      !letGo(payment.stopped) &&
+      !paymentIsFinal(paymentViewOf(payment, receiptEmail))
+    ) {
+      return true
+    }
     // A share's states are a payment's, and final where a payment's is.
     if (
       share !== null &&
       !isShareHidden(share) &&
+      !letGo(share.stopped) &&
       !paymentIsFinal({ state: share.state } as PaymentView)
     ) {
       return true
@@ -1479,9 +1548,15 @@ export function createTableServices(deps: TableServicesDeps): TableServices {
     },
     dismissPayment() {
       // "The venue is checking the payment" is not an end: the handle stays and the payment is read
-      // on, and its screen comes back when the manager's answer moves it.
-      if (payment !== null && payment.state === 'unconfirmed') {
-        hidden = { id: payment.id, state: payment.state }
+      // on, and its screen comes back when the manager's answer moves it. The same for a payment
+      // whose ending is said while its card is still being let go (#1290): a later truth must reach
+      // the phone.
+      if (
+        payment !== null &&
+        (payment.state === 'unconfirmed' ||
+          (payment.stopped !== undefined && !paymentIsFinal(paymentViewOf(payment, receiptEmail))))
+      ) {
+        hidden = paymentShown(payment)
         recompute()
         return
       }
@@ -1496,9 +1571,11 @@ export function createTableServices(deps: TableServicesDeps): TableServices {
       // when it moves (D72), and the polls go on, so the one another phone starts still shows.
       // A share still taking parts is never hidden here: hidden, the guest could not come back to it
       // until it moved. The face sets it aside itself and keeps "Back to paying together" on the bill as the
-      // way back (#987 item 5).
-      if (share === null || share.state === 'awaiting_guest') return
-      shareHidden = { id: share.id, state: share.state }
+      // way back (#987 item 5). One whose card payments stopped takes no more parts (#1290).
+      if (share === null) return
+      const stopped = share.stopped !== undefined || share.mine?.stopped !== undefined
+      if (share.state === 'awaiting_guest' && !stopped) return
+      shareHidden = shareShown(share)
       recompute()
     },
     start() {

@@ -243,6 +243,28 @@ describe.skipIf(!hasDatabase)('a guest’s phone while card payments are stopped
     )
   }
 
+  /** Restro was removed from the account the payments were made at, and another is connected. */
+  async function accountReplaced() {
+    await owner.query(
+      `update restro.payment_accounts set account_ref = $2, checks = $3::jsonb where venue_id = $1`,
+      [
+        venueId,
+        `${ACCOUNT}_next`,
+        JSON.stringify({
+          earlierAccounts: [
+            { providerKind: 'sim-pay', accountRef: ACCOUNT, removedAt: new Date().toISOString() },
+          ],
+        }),
+      ],
+    )
+  }
+
+  const accountBack = () =>
+    owner.query(
+      "update restro.payment_accounts set account_ref = $2, checks = '{}'::jsonb where venue_id = $1",
+      [venueId, ACCOUNT],
+    )
+
   /** The pause as the worker makes it: it records the stop of every live payment it may. */
   async function pause() {
     const paused = await worker({ type: 'paying.breaker', action: 'pause', breaker: {} })
@@ -435,6 +457,16 @@ describe.skipIf(!hasDatabase)('a guest’s phone while card payments are stopped
     expect(paySaid(view)).toEqual(CHECKED)
   })
 
+  it('at an account that was removed and replaced, the phone reads that the payment is being checked', async () => {
+    const { handle } = await pay({ state: 'held', held: true })
+    await accountReplaced()
+    try {
+      expect(paySaid(await payment(handle))).toEqual(CHECKED)
+    } finally {
+      await accountBack()
+    }
+  })
+
   it('fault 4b: a capture with no answer reads "being checked", and the stop is not recorded for it', async () => {
     const { id, handle } = await pay({
       state: 'checked',
@@ -482,6 +514,19 @@ describe.skipIf(!hasDatabase)('a guest’s phone while card payments are stopped
     })
     await pause()
     expect(payScreen(await payment(handle)).kind).toBe('paid')
+  })
+
+  it('money taken before the till confirmed the bill reads the same with paying stopped', async () => {
+    const { handle } = await pay({
+      state: 'unconfirmed',
+      capturedMinor: 3000,
+      held: true,
+      captures: ['attempting', 'done'],
+    })
+    const before = await payment(handle)
+    await pause()
+    expect(before.stopped).toBeUndefined()
+    expect(await payment(handle)).toEqual(before)
   })
 
   it('a page loaded before this release still reads the payment, without the new fact', async () => {
@@ -552,6 +597,28 @@ describe.skipIf(!hasDatabase)('a guest’s phone while card payments are stopped
         expect(shareScreen(view)).toMatchObject({ kind: 'checking' })
         expect(shareSaid(view)).toEqual(CHECKED)
       }
+    })
+
+    it('a card with no answer is being checked whatever the record says', async () => {
+      const { id } = await pay({ state: 'checked', sharedMinor: 9000, record: true })
+      const { handle } = await card(id, 'held', ['attempting', 'unknown'])
+      expect(shareSaid(await share(handle))).toEqual(CHECKED)
+    })
+
+    it('the whole table counts as uncharged only while none of its cards was charged', async () => {
+      const { id } = await pay({ state: 'checked', sharedMinor: 9000 })
+      const refused = await card(id, 'not_charged')
+      await card(id, 'held')
+      await pause()
+      // What the stop says of the table is what every phone without a live card of its own reads.
+      const seen = { ...(await share(refused.handle)), mine: null }
+      expect(seen.stopped).toBe('uncharged')
+      expect(shareSaid(seen)).toEqual(PAUSED)
+
+      await card(id, 'captured', ['attempting', 'done'])
+      const charged = { ...(await share(refused.handle)), mine: null }
+      expect(charged.stopped).toBe('checking')
+      for (const locale of LOCALES) expect(shareSaid(charged)[locale]).not.toMatch(SAYS_UNCHARGED)
     })
 
     it('a guest whose card was never held reads nothing about a pending amount', async () => {

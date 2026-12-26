@@ -110,6 +110,28 @@ describe.skipIf(!hasDatabase)('songs and bookings while card payments are stoppe
       since,
     ])
 
+  /** Restro was removed from the account the payments were made at, and another is connected. */
+  async function accountReplaced() {
+    await owner.query(
+      `update restro.payment_accounts set account_ref = $2, checks = $3::jsonb where venue_id = $1`,
+      [
+        venueId,
+        `${ACCOUNT}_next`,
+        JSON.stringify({
+          earlierAccounts: [
+            { providerKind: 'sim-pay', accountRef: ACCOUNT, removedAt: new Date().toISOString() },
+          ],
+        }),
+      ],
+    )
+  }
+
+  const accountBack = () =>
+    owner.query(
+      "update restro.payment_accounts set account_ref = $2, checks = '{}'::jsonb where venue_id = $1",
+      [venueId, ACCOUNT],
+    )
+
   /** The pause as the worker makes it: it records the stop of every live payment it may. */
   async function pause() {
     const made = await applyService(
@@ -363,6 +385,28 @@ describe.skipIf(!hasDatabase)('songs and bookings while card payments are stoppe
     it('asked for with no answer, is being checked', async () => {
       const { paymentId, link, page } = await booking('held')
       await unansweredCapture(paymentId)
+      await pause()
+      expect((await page()).stopped).toBe('checking')
+      expect((await link()).prepaymentStopped?.state).toBe('checking')
+    })
+
+    it('held at an account that was removed and replaced, is being checked: it can no longer be taken', async () => {
+      const { link, page } = await booking('held')
+      await accountReplaced()
+      try {
+        expect((await page()).stopped).toBe('checking')
+        expect((await link()).prepaymentStopped?.state).toBe('checking')
+      } finally {
+        await accountBack()
+      }
+    })
+
+    it("held past the hold's own deadline, is being checked", async () => {
+      const { paymentId, link, page } = await booking('held')
+      await owner.query(
+        "update restro.payments set capture_before = now() - interval '1 minute' where id = $1",
+        [paymentId],
+      )
       await pause()
       expect((await page()).stopped).toBe('checking')
       expect((await link()).prepaymentStopped?.state).toBe('checking')

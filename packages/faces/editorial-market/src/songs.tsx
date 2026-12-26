@@ -856,7 +856,7 @@ function greetingLine(
 ): string | null {
   if (request.kind !== 'greeting' || stage.kind === 'card') return null
   // Over, however it ended: the money line says it, and nothing was read out.
-  if (stage.kind === 'ended') return null
+  if (stage.kind === 'ended' || stage.kind === 'checking') return null
   if (stage.kind === 'played') {
     // A paid greeting's money line replaces the headline (#762); a free one keeps it.
     const { outcome } = stage
@@ -1371,7 +1371,7 @@ function Mine({
       note === null ? (
         <HoldRule words={words} minutes={state.releaseMinutes} greeting={onItsOwn} />
       ) : null}
-      {stage.kind === 'ended' ? (
+      {stage.kind === 'ended' && stage.outcome !== null ? (
         <div>
           <p className="sg-place">
             {endedMoneyWord(
