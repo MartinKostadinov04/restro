@@ -81,7 +81,7 @@ Status: **firm** (agreed), **applied** (done or in force), **pending** (stated o
 | [D74](decisions/D74.md) | The sidebar lists the venues and the organisation's Settings | superseded by D161 (off a venue it keeps this list) |
 | [D75](decisions/D75.md) | When barsy has no public name for an item, option or category, Restro shows barsy's… | firm |
 | [D76](decisions/D76.md) | Deleting a venue (owners, after typing its name) archives it | firm |
-| [D77](decisions/D77.md) | A venue's menu languages come from one core function every workflow calls | firm |
+| [D77](decisions/D77.md) | A venue's menu languages come from one core function every workflow calls | firm; refined by D217 |
 | [D78](decisions/D78.md) | Superseded by D87: a venue's source never changes | superseded by D87 |
 | [D79](decisions/D79.md) | The pilot's till is Mistral / Zamboo | firm |
 | [D80](decisions/D80.md) | Custom domains (owner self-service, subdomains only, guest menu and table codes only) | firm |
@@ -133,7 +133,7 @@ Status: **firm** (agreed), **applied** (done or in force), **pending** (stated o
 | [D126](decisions/D126.md) | Stripe is the first payment provider; the pretend till stays for tables and bills | firm; refines D98 and D122; refined by D125 and D148 |
 | [D127](decisions/D127.md) | How the guest page pays: the commands, the route with its failure rules, Stripe's notices, tips only on the same receipt, the smallest card payment, the bank's check on every payment, where each call runs | firm; refines D98, D121, D122 and D125; its order (close, then capture; 3.1, with 3.5, 3.10 and 3.14) is reversed by D202: the money is taken first, the receipt after |
 | [D128](decisions/D128.md) | One renderer draws every guest menu from one option list; a Style is a preset of it | firm; supersedes D69 in part and D105's "how a template is made"; revises D92's "no presets" |
-| [D129](decisions/D129.md) | The Studio: one design per venue, Simple and Advanced, Done saves the whole design | firm; refines D128; revises D92; refines D122; refined by D159 |
+| [D129](decisions/D129.md) | The Studio: one design per venue, Simple and Advanced, Done saves the whole design | firm; refines D128; revises D92; refines D122; refined by D159; refined by D217 |
 | [D130](decisions/D130.md) | The design option set: 48 options on 14 pages, and the never-list | firm; refines D128 and D129; refined by D159 |
 | [D131](decisions/D131.md) | Sold-out and unavailable items are hidden; scheduled items are out of scope | firm; supersedes D22 |
 | [D132](decisions/D132.md) | Three wordings settled: a stamped new bill is never resent, a payment's return address, refunds are read and never made | firm; refines D112, D116 and D127 |
@@ -160,12 +160,12 @@ Status: **firm** (agreed), **applied** (done or in force), **pending** (stated o
 | [D153](decisions/D153.md) | A bar tablet is paired with a one-time code, not with an account | firm; refines D141; refined by D212 (the code becomes the only way) |
 | [D154](decisions/D154.md) | A bill move between tables is the staff’s, at the POS, and a close carries our reference and nothing about the guest | §1 withdrawn by Martin 11-24; §2 firm on the lead’s side; refines D122 and D127; §1’s “settling on its own” refined by D160 |
 | [D155](decisions/D155.md) | Ordering, reservations and song requests are modules, switched on per venue | firm; who switches them: D210 |
-| [D156](decisions/D156.md) | Each module has its own Settings | firm; refines D97 |
+| [D156](decisions/D156.md) | Each module has its own Settings | firm; refines D97; refined by D217 |
 | [D157](decisions/D157.md) | A person opens only what their role at that venue works | firm; refines D141 and D97 |
 | [D158](decisions/D158.md) | Restro opens inside the venue | firm; extends D141 |
 | [D159](decisions/D159.md) | The Design panel opens on a list of parts, and an option's picture draws the part alone | firm; refines D129 and D130 |
 | [D160](decisions/D160.md) | A party’s tables can be paid in one payment, and guests can share a bill by amount, settling together | firm; refines D139 (13.13), D154 §1 and D127; part payment waits on Mistral; 2.1 and 2.9/2.14 reversed by D202: every hold is captured before the one close |
-| [D161](decisions/D161.md) | The admin is organised around the open venue | firm; supersedes D74; refines D97 |
+| [D161](decisions/D161.md) | The admin is organised around the open venue | firm; supersedes D74; refines D97; refined by D217 |
 | [D162](decisions/D162.md) | A song request has one price the venue sets, and no amounts are shown to anyone | firm; supersedes D99's bidding model (ordering by amount, visible amounts, backers, boosts, the minimum paid request) |
 | [D163](decisions/D163.md) | The guest's money is held when he asks and taken only when the DJ marks the song played | firm; supersedes D99's capture on accept and its night-end-only release |
 | [D164](decisions/D164.md) | One timestamped queue, and the few in front of the DJ have no order among them | firm; supersedes D99's lock window |
@@ -224,3 +224,4 @@ Status: **firm** (agreed), **applied** (done or in force), **pending** (stated o
 | [D214](decisions/D214.md) | What happens to a payment when the provider can't be reached, or nobody knows how it ended | firm (Martin 12-24, "Yes, start"); refines D213 and D202: a booking's prepayment nobody knows the outcome of is never asked for again, and nine more choices, most not built yet; number 10 of the spec is not approved |
 | [D215](decisions/D215.md) | Prefer free tools until the first production | firm as a preference, not a rule (Martin 12-24, "not strict rule but a preference if only situation allows it"); refines D43 and D103: the free option first, a paid one where the situation does not allow it; Supabase stays on the free plan for now, and Pro before money flows is unchanged; refined by D216 (staging leaves Supabase) |
 | [D216](decisions/D216.md) | Staging's database is our own Postgres, on staging's server | firm (Martin 12-24, "yes and copy the data"); refines D43, D54, D172 and D215 for staging only: a private database service, its updates run in every deploy, the data copied once; production is not part of it |
+| [D217](decisions/D217.md) | The Studio's Structure shows what guests see, with Tags beside it and one Settings entry in the side menu | firm (Martin 12-26, "Approve the draft"); refines D129 (a third view, Tags, holds the guests' filter), D156 and D161 (one Settings entry in the side menu) and D77 (the owner may add and remove languages) |
