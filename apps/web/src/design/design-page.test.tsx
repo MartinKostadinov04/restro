@@ -29,6 +29,7 @@ const actions = vi.hoisted(() => ({
   setStyleStatusAction: vi.fn(),
 }))
 const push = vi.hoisted(() => vi.fn())
+const replace = vi.hoisted(() => vi.fn())
 /** What the address's `?part=` says when the page loads. */
 const address = vi.hoisted(() => ({ part: null as string | null }))
 const uploadImage = vi.hoisted(() => vi.fn())
@@ -49,7 +50,8 @@ vi.mock('@/server/publish/actions', () => ({
 }))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 vi.mock('next/navigation', () => ({
-  useRouter: () => ({ push, refresh: vi.fn() }),
+  useRouter: () => ({ push, replace, refresh: vi.fn() }),
+  usePathname: () => `/venues/${VENUE}/design`,
   useSearchParams: () => new URLSearchParams(address.part === null ? '' : `part=${address.part}`),
 }))
 
@@ -71,6 +73,12 @@ const SAVED: DesignView = {
   canEdit: true,
 }
 
+const BRUNCH = 'nd_1123456789ABCDEFGHIJKL'
+const MENUS = [
+  { id: MENU, name: null, live: true },
+  { id: BRUNCH, name: 'Brunch', live: false },
+]
+
 function setup(initial: Partial<DesignView> = {}, bar?: PublishBarView) {
   return renderWithIntl(
     <DesignPage
@@ -79,6 +87,7 @@ function setup(initial: Partial<DesignView> = {}, bar?: PublishBarView) {
       initial={{ ...SAVED, ...initial }}
       myStyles={{ saved: [], venues: [] }}
       menuId={MENU}
+      menus={MENUS}
       publishBar={bar === undefined ? undefined : <PublishBar view={bar} />}
     />,
     { locale: 'en' },
@@ -994,5 +1003,84 @@ describe('the list of parts (D159)', () => {
     expect(openPart()).toBe('layout')
     act(() => window.history.back())
     await waitFor(() => expect(openPart()).toBeNull())
+  })
+})
+
+describe('the menu’s name in the title (#1367)', () => {
+  const name = () => screen.getByTestId('menu-switcher')
+  const choose = async (role: 'menuitemradio' | 'menuitem', label: string) => {
+    await userEvent.click(name())
+    await userEvent.click(screen.getByRole(role, { name: label }))
+  }
+  const goneTo = () => new URL(replace.mock.calls.at(-1)?.[0] as string, 'http://x')
+
+  beforeEach(() => {
+    replace.mockReset()
+  })
+
+  it('stands as on Structure, with the venue in sight', () => {
+    setup()
+    expect(screen.getByRole('heading', { level: 1, name: 'Studio' })).toBeTruthy()
+    expect(name().textContent).toBe('Demo Club')
+    // The unnamed menu already carries the venue's name.
+    expect(screen.queryByTestId('design-venue')).toBeNull()
+  })
+
+  it('switches menu at once when nothing is unsaved', async () => {
+    setup()
+    await choose('menuitemradio', 'Brunch')
+    await waitFor(() => expect(replace).toHaveBeenCalledTimes(1))
+    expect(goneTo().searchParams.get('menu')).toBe(BRUNCH)
+    expect(screen.queryByTestId('design-leave')).toBeNull()
+  })
+
+  it('asks first with unsaved edits; keeping stays, with the focus on the name', async () => {
+    setup()
+    type(brand(), '#16a34a')
+    await choose('menuitemradio', 'Brunch')
+    const dialog = within(screen.getByTestId('design-leave'))
+    expect(dialog.getByText('Leave without saving?')).toBeTruthy()
+    expect(replace).not.toHaveBeenCalled()
+    await userEvent.click(dialog.getByRole('button', { name: 'Keep editing' }))
+    await waitFor(() => expect(screen.queryByTestId('design-leave')).toBeNull())
+    expect(replace).not.toHaveBeenCalled()
+    expect(brand().value).toBe('#16a34a')
+    expect(document.activeElement).toBe(name())
+  })
+
+  it('drops the edits and switches once the person leaves them', async () => {
+    setup()
+    const before = brand().value
+    type(brand(), '#16a34a')
+    await choose('menuitemradio', 'Brunch')
+    await userEvent.click(
+      within(screen.getByTestId('design-leave')).getByRole('button', { name: 'Leave' }),
+    )
+    await waitFor(() => expect(replace).toHaveBeenCalledTimes(1))
+    expect(goneTo().searchParams.get('menu')).toBe(BRUNCH)
+    expect(screen.queryByTestId('design-unsaved')).toBeNull()
+    expect(brand().value).toBe(before)
+  })
+
+  it('leaves an open part first, so that Back cannot return to the old menu', async () => {
+    window.history.replaceState(null, '', `/venues/${VENUE}/design?menu=${MENU}`)
+    address.part = 'fonts'
+    setup()
+    await choose('menuitemradio', 'Brunch')
+    await waitFor(() => expect(replace).toHaveBeenCalledTimes(1))
+    expect(goneTo().searchParams.get('menu')).toBe(BRUNCH)
+    expect(goneTo().searchParams.has('part')).toBe(false)
+    expect(screen.queryByTestId('design-part-page')).toBeNull()
+  })
+
+  it('asks the same before "Manage menus" leaves the page', async () => {
+    setup()
+    type(brand(), '#16a34a')
+    await choose('menuitem', 'Manage menus')
+    expect(push).not.toHaveBeenCalled()
+    await userEvent.click(
+      within(screen.getByTestId('design-leave')).getByRole('button', { name: 'Leave' }),
+    )
+    expect(push).toHaveBeenCalledWith(`/venues/${VENUE}/settings`)
   })
 })

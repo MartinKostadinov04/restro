@@ -20,7 +20,11 @@ export default async function StudioPage({
   keepScreenAddress(context, 'studio', query)
   const { organization, venue } = context
   return (
-    <VenueScreenFrame context={context} screen="studio">
+    <VenueScreenFrame
+      context={context}
+      screen="studio"
+      menu={typeof query.menu === 'string' ? query.menu : undefined}
+    >
       <Suspense fallback={<ComposerSkeleton />}>
         <ComposerTab
           tenantId={organization.id}

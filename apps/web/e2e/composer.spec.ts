@@ -212,11 +212,11 @@ test('a menu’s ">" in Settings opens it in the Studio, named in the URL', asyn
   await open.click()
   await expect(page).toHaveURL(new RegExp(`[?&]menu=${menuId}`))
   await expect(page.getByTestId('composer')).toBeVisible()
-  // The switcher lists the venue's menus, the live one marked.
+  // The menu's name lists the venue's menus, the live one marked.
   await page.getByTestId('menu-switcher').click()
   const options = page.getByTestId('menu-option')
   await expect(options.first()).toContainText('Demo Club Sofia')
-  await expect(page.getByRole('listbox').getByTestId('menu-live')).toHaveCount(1)
+  await expect(page.getByRole('menu').getByTestId('menu-live')).toHaveCount(1)
   await page.keyboard.press('Escape')
   expect((await topSections()).slice(0, 4)).toEqual(SECTIONS)
 })
@@ -535,13 +535,12 @@ test('at 320 px nothing covers a row’s controls, and a section is named in eve
   }
 })
 
-test('a long menu name wraps beside its live mark at phone width, never cut (#787)', async () => {
+test('a long menu name is cut on a phone and read out whole; title, views and Publish fit (#1367)', async () => {
   const size = page.viewportSize()
   if (!size) throw new Error('no viewport')
   const venue = venuePath()
-  // The live menu's name, set in Settings (the rename in the menus card): long enough to need a
-  // second line at 320 px, so the wrap itself is measured and not only the lack of an ellipsis.
-  const LONG_NAME = 'Club Biad — Friday night cocktail menu'
+  // The live menu's name, set in Settings (the rename in the menus card): sixty characters.
+  const LONG_NAME = 'Friday and Saturday late night cocktails and bottles for all'
   async function renameLiveMenu(name: string) {
     await page.goto(`${venue}/settings`)
     const row = page
@@ -561,45 +560,29 @@ test('a long menu name wraps beside its live mark at phone width, never cut (#78
     await expect(page.getByTestId('composer')).toBeVisible()
     for (const width of [375, 320]) {
       await page.setViewportSize({ width, height: 800 })
-      const trigger = page.getByTestId('menu-switcher')
-      const value = trigger.locator('[data-slot=select-value]')
-      const name = value.locator('span').first()
-      await expect(name).toHaveText(LONG_NAME)
-      // Nothing is clipped: the name is whole, never ellipsised, and its box holds all its text.
-      const measured = await name.evaluate((element) => {
-        const box = element as HTMLElement
-        const style = getComputedStyle(box)
-        const lineHeight =
-          Number.parseFloat(style.lineHeight) || Number.parseFloat(style.fontSize) * 1.5
-        return {
-          ellipsis: style.textOverflow === 'ellipsis',
-          wide: box.scrollWidth > box.clientWidth + 1,
-          valueClamp: getComputedStyle(box.parentElement as HTMLElement).webkitLineClamp,
-          lines: Math.round(box.getBoundingClientRect().height / lineHeight),
-        }
-      })
-      expect({ ...measured, lines: undefined }).toEqual({
-        ellipsis: false,
-        wide: false,
-        valueClamp: 'none',
-        lines: undefined,
-      })
-      // At 320 px the name really took a second line: the wrap path ran, nothing was cut.
-      if (width === 320) expect(measured.lines).toBeGreaterThan(1)
-      // The mark sits beside the name or below it, never over it; the trigger holds both.
-      const live = value.locator('[data-slot=badge]')
-      await expect(live).toBeVisible()
-      const nameBox = await name.boundingBox()
-      const liveBox = await live.boundingBox()
-      if (!nameBox || !liveBox) throw new Error('no boxes')
-      expect(
-        liveBox.x >= nameBox.x + nameBox.width - 1 || liveBox.y >= nameBox.y + nameBox.height - 1,
-      ).toBe(true)
-      const overflow = await trigger.evaluate(
-        (element) => element.scrollWidth - element.clientWidth,
+      const button = page.getByRole('button', { name: LONG_NAME })
+      await expect(button).toBeVisible()
+      expect((await button.boundingBox())?.height).toBeGreaterThanOrEqual(44)
+      const cut = await button.locator('span').evaluate((element) => ({
+        ellipsis: getComputedStyle(element).textOverflow,
+        longer: element.scrollWidth > element.clientWidth,
+      }))
+      expect(cut).toEqual({ ellipsis: 'ellipsis', longer: true })
+      await expect(page.getByRole('tab', { name: 'Структура' })).toBeVisible()
+      await expect(page.getByTestId('publish-button')).toBeVisible()
+      const sideways = await page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
       )
-      expect(overflow).toBeLessThanOrEqual(0)
+      expect(sideways, `${width}px`).toBeLessThanOrEqual(0)
     }
+    // The same title on Design.
+    await page.getByRole('tab', { name: 'Дизайн' }).click()
+    await expect(page.getByTestId('design-panel')).toBeVisible()
+    await expect(page.getByRole('button', { name: LONG_NAME })).toBeVisible()
+    const sideways = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    )
+    expect(sideways).toBeLessThanOrEqual(0)
   } finally {
     await page.setViewportSize(size)
     // Back to no name of its own: the menu reads as the venue again, as the later tests expect.
