@@ -237,7 +237,9 @@ interface ObserveCommand {
  * payment's, captured for the amount the provider says. Its refunds are matched to its own rows
  * (Restro's refund of a line to that card, or the venue's own in its dashboard), its total kept on
  * the card, and the payment's total is the sum over the cards it took (none, where the share ended with
- * refunds). A dispute on one card is refused: a hold has nowhere to keep one yet.
+ * refunds). While the payment has no captured amount yet, its total waits: the refund is on record on
+ * the card, and the write that records what the bill took brings the total up with it (`move`,
+ * #1290). A dispute on one card is refused: a hold has nowhere to keep one yet.
  */
 async function observeCard(stx: ServiceTx, locked: Locked, command: ObserveCommand) {
   const { payment } = locked
@@ -292,17 +294,20 @@ async function observeCard(stx: ServiceTx, locked: Locked, command: ObserveComma
     .set({ refundedMinor, ...stx.provenance, updatedAt: sql`now()` })
     .where(and(eq(paymentHolds.id, hold.id), eq(paymentHolds.paymentId, payment.id)))
   // A card whose money no receipt covers is no part of what the payment took, nor is its refund:
-  // what went back is kept on the card alone (#1290).
-  const paymentRefundedMinor = holds
-    .filter((row) => !noReceiptFor(payment, row))
-    .reduce(
-      (total, row) => addMinor(total, row.id === hold.id ? refundedMinor : row.refundedMinor),
-      0,
-    )
-  await stx.tx
-    .update(payments)
-    .set({ refundedMinor: paymentRefundedMinor, ...stx.provenance, updatedAt: sql`now()` })
-    .where(eq(payments.id, payment.id))
+  // what went back is kept on the card alone (#1290). So is every refund until the payment has a
+  // captured amount: `move` brings the total up with it.
+  if (payment.capturedMinor !== null) {
+    const paymentRefundedMinor = holds
+      .filter((row) => !noReceiptFor(payment, row))
+      .reduce(
+        (total, row) => addMinor(total, row.id === hold.id ? refundedMinor : row.refundedMinor),
+        0,
+      )
+    await stx.tx
+      .update(payments)
+      .set({ refundedMinor: paymentRefundedMinor, ...stx.provenance, updatedAt: sql`now()` })
+      .where(eq(payments.id, payment.id))
+  }
   return accepted(null, {
     details: {
       changed: true,

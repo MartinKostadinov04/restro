@@ -765,6 +765,65 @@ describe('a refund with no answer for 30 minutes (#1290)', () => {
   })
 })
 
+describe('a sent refund that was never read back for a day (#1290)', () => {
+  const text = (
+    locale: AlertLocale,
+    more: Record<string, unknown> = {},
+    provider: string | null = 'Stripe',
+  ) =>
+    alertMessage(
+      {
+        kind: 'payment_stuck',
+        details: {
+          paymentId: 'py_1',
+          step: 'refundRead',
+          refundId: 'rf_1',
+          providerKind: 'stripe',
+          // Half past midnight in Sofia: the day of the venue's own clock.
+          sentAt: '2026-12-24T22:30:00.000Z',
+          ...more,
+        },
+      },
+      { ...context(locale), timeZone: 'Europe/Sofia', provider },
+      'new',
+    )
+
+  it('says when the refund was sent and that its record was never read back', () => {
+    expect(text('en')).toMatchObject({
+      title: 'Club Nova: a refund isn’t confirmed after a day',
+      body: 'Payment py_1, refund sent 25 Dec 2026, 00:30. The record of it at Stripe was never read back.',
+    })
+    expect(text('bg')).toMatchObject({
+      title: 'Club Nova: връщане без потвърждение повече от ден',
+      body: 'Плащане py_1, връщането е изпратено на 25.12.2026, 00:30. Записът за него в Stripe така и не е прочетен.',
+    })
+  })
+
+  it('names the payment provider where its name isn’t known', () => {
+    expect(text('en', {}, null).body).toContain(
+      'The record of it at the payment provider was never read back.',
+    )
+    expect(text('bg', {}, null).body).toContain(
+      'Записът за него в доставчика на плащания така и не е прочетен.',
+    )
+  })
+
+  it('says the same of a refund of a booking’s prepayment, and of a song request', () => {
+    for (const place of [{ reservationId: 'rv_1' }, { songRequestId: 'sq_1' }]) {
+      expect(text('en', { tableId: null, ...place }).title).toBe(
+        'Club Nova: a refund isn’t confirmed after a day',
+      )
+    }
+  })
+
+  it('has the same title in the Log, which keeps no times', () => {
+    const logged = { kind: 'payment_stuck', details: { step: 'refundRead' } }
+    expect(alertMessage(logged, context('en'), 'new').title).toBe(
+      'Club Nova: a refund isn’t confirmed after a day',
+    )
+  })
+})
+
 describe('the refund and dispute alerts (#222)', () => {
   const refunded = {
     kind: 'payment_refunded',

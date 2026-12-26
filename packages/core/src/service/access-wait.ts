@@ -14,7 +14,7 @@
 // settled (the next one keeps it). Either way the provider's refunds are read before the next call,
 // and it is made only where they do not hold this one.
 
-import { alerts, paymentAccounts, paymentHolds, paymentSteps } from '@restro/db'
+import { alerts, paymentAccounts, paymentHolds, paymentRefunds, paymentSteps } from '@restro/db'
 import { and, eq, isNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
@@ -31,8 +31,16 @@ import {
   type RefundPayment,
   refundPlaceOf,
 } from './payment-refunds'
-import { REFUND_LINE_STEP, refundKey, STUCK_REFUND_STEP, toldOfWait } from './refund-steps'
-import { accepted } from './results'
+import {
+  REFUND_LINE_STEP,
+  refundKey,
+  refundSentAtSql,
+  refundUnreadUntoldSql,
+  STUCK_REFUND_STEP,
+  toldOfWait,
+  UNREAD_REFUND_STEP,
+} from './refund-steps'
+import { accepted, refused } from './results'
 
 /** How long something waits for access, or for an answer, before Restro's team is told. */
 export const ACCESS_WAIT_ALERT_MS = 30 * 60_000
@@ -93,6 +101,21 @@ async function tellTeam(
   const { payment } = locked
   const about = details.step === STUCK_REFUND_STEP ? 'refund' : 'payment'
   if (await toldOfWait(stx, payment.id, kind, about, since)) return false
+  await raiseForTeam(stx, payment, kind, details)
+  return true
+}
+
+/**
+ * Raises the alert and writes its line in the Log, under the payment. `said`: what the line keeps of
+ * the details, so that it says the same as the alert.
+ */
+async function raiseForTeam(
+  stx: ServiceTx,
+  payment: RefundPayment,
+  kind: typeof PAYMENT_ACCESS_WAITING_KIND | typeof PAYMENT_STUCK_KIND,
+  details: Record<string, string>,
+  said: Record<string, string> = {},
+): Promise<void> {
   const { sittingId, ...place } = refundPlaceOf(payment)
   const id = newId('al')
   await stx.tx.insert(alerts).values({
@@ -114,9 +137,8 @@ async function tellTeam(
     ...place,
     ...(sittingId === undefined ? {} : { sittingId }),
     reason: kind,
-    details: { alertId: id },
+    details: { alertId: id, ...said },
   })
-  return true
 }
 
 /** The words of `payment_access_waiting`: the step, whose provider, and its request where known. */
@@ -251,10 +273,56 @@ export function paymentChargeRefused() {
   })
 }
 
+/**
+ * `payment.refund_unread` (the worker): a refund was sent, and a day later Restro has not read it back
+ * from the provider. Restro's team is told, once per refund for good, and the payment's Log says so.
+ * It only tells: the refund goes on being read, and no state and no amount changes.
+ */
+export function paymentRefundUnread() {
+  return defineCommand({
+    schema: z.strictObject({ type: z.literal('payment.refund_unread'), refundId: idSchema('rf') }),
+    origins: ['worker'],
+    permission: null,
+    idempotency: 'by_state',
+    async handle(stx, command) {
+      const own = and(
+        eq(paymentRefunds.id, command.refundId),
+        eq(paymentRefunds.venueId, stx.venueId),
+      )
+      const [found] = await stx.tx
+        .select({ paymentId: paymentRefunds.paymentId })
+        .from(paymentRefunds)
+        .where(own)
+      if (found === undefined) return refused(null, 'refund_missing')
+      const locked = await lockRefundRoute(stx, found.paymentId, [PAYMENT_STUCK_KIND])
+      if (refusedLock(locked)) return locked
+      const [row] = await stx.tx
+        .select({
+          due: refundUnreadUntoldSql,
+          sentAt: refundSentAtSql.mapWith(paymentRefunds.seenAt),
+        })
+        .from(paymentRefunds)
+        .where(own)
+      if (row?.due !== true) return accepted(null, { details: { changed: false } })
+      const { payment } = locked
+      const said = { step: UNREAD_REFUND_STEP, providerKind: payment.providerKind }
+      await raiseForTeam(
+        stx,
+        payment,
+        PAYMENT_STUCK_KIND,
+        { ...said, refundId: command.refundId, sentAt: row.sentAt.toISOString() },
+        said,
+      )
+      return accepted(null, { details: { changed: true } })
+    },
+  })
+}
+
 /** This file's commands, for the registry. */
 export const ACCESS_WAIT_COMMANDS = {
   'payment.access_waiting': paymentAccessWaiting(),
   'payment.charge_refused': paymentChargeRefused(),
+  'payment.refund_unread': paymentRefundUnread(),
 } as const
 
 // ---------------------------------------------------------------------------------------------

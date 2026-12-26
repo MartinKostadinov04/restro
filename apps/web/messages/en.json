@@ -1060,11 +1060,17 @@
           "deleted": "{name} was deleted.",
           "deletedLate": "{name} was deleted, but its guest page could not be switched off just now. Restore it from Settings › Deleted venues and delete it again in a moment.",
           "seeDeleted": "Deleted venues",
+          "openPayment": {
+            "prepayment": "a prepayment for a booking",
+            "song_request": "a song request",
+            "refund": "a refund",
+            "releasing": "{table}, a card hold is still being released"
+          },
           "errors": {
             "not_allowed": "Only an owner can delete a venue.",
             "invalid": "This venue could not be found.",
             "name_mismatch": "The name does not match. Type it exactly as shown.",
-            "prepayments_open": "Some bookings still hold a prepayment. Answer or cancel them first.",
+            "card_payment_open": "A card payment at this venue is still open: {what}. It has to end before the venue can be deleted.",
             "venue_archived": "This venue was deleted.",
             "failed": "Restro couldn't delete the venue. Nothing changed; try again."
           }
@@ -4056,7 +4062,7 @@
     "pa_dc_ok": "Disconnect",
     "pa_dc_keep": "Keep connected",
     "pa_dc_toast": "{provider} disconnected",
-    "pa_err_inflight": "A guest is paying right now. Disconnect once the payment ends, in a few minutes.",
+    "pa_err_inflight": "A card payment at this venue is still open: {what}. Disconnect once it has ended.",
     "pa_err_connect": "Couldn't open {provider}. Check the connection and press it again.",
     "pa_err_off": "Card payments are not switched on in this environment.",
     "pa_min": "Smallest card payment",

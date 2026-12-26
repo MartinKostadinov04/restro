@@ -36,7 +36,7 @@ import {
 import {
   applyService,
   forbiddenPaths,
-  hasOpenPrepayment,
+  openCardPayment,
   type ServiceCommand,
   type ServiceContext,
 } from '@restro/core/service'
@@ -447,8 +447,19 @@ describe.skipIf(!hasDatabase)("the venue's song queue file (q/<venue id>.json)",
     await runQueueJob(newId('tn'))
     expect(await readFile(filePath(), 'utf8')).toContain('Мартин')
 
+    // While a guest's card is still held for a song the venue can't be deleted (#1290), so the
+    // payments of the tests before end first.
+    await expect(archiveVenue(pool, tenantId, venueId, { openCardPayment })).rejects.toThrow(
+      'song_request',
+    )
+    await query(
+      `update restro.payments set state = 'released', settled_at = now()
+        where venue_id = $1 and settled_at is null`,
+      [venueId],
+    )
+
     // Deleted (archived, D76): the delete action queues this job, and the file goes.
-    await archiveVenue(pool, tenantId, venueId, { openPrepayments: hasOpenPrepayment })
+    await archiveVenue(pool, tenantId, venueId, { openCardPayment })
     await runQueueJob()
     expect(await store.get(songQueuePath(venueId))).toBeNull()
     // Run again (the night's sweep queues it too): nothing is written back.

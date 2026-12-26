@@ -23,7 +23,7 @@ import {
   upsertBarsyVenues,
 } from '@restro/core/apply'
 import { sealKeyId } from '@restro/core/seal'
-import { applyService, hasOpenPrepayment } from '@restro/core/service'
+import { applyService, openCardPayment } from '@restro/core/service'
 import {
   barsyVenues,
   createPool,
@@ -61,7 +61,7 @@ import {
 import type { InstanceView, LinkedMenuSource, MenuSourceView } from './view'
 
 /** The deletion asks the real question about prepayments, as the action does (#582). */
-const archiveChecks = { openPrepayments: hasOpenPrepayment }
+const archiveChecks = { openCardPayment }
 
 const keys = generateKeyPairSync('x25519')
 const PUBLIC_KEY = keys.publicKey.export({ type: 'spki', format: 'der' }).toString('base64url')

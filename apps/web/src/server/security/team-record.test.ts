@@ -31,6 +31,7 @@ import { type AskedPerson, asked, refusingFetch, seen } from './attack-session'
 import { ATTACKS, type Attack } from './attack-table'
 import {
   changedTables,
+  endOpenPayments,
   fingerprint,
   openTheVenues,
   removeOrgs,
@@ -293,6 +294,7 @@ describe.skipIf(!hasDatabase)('what a person of Restro’s team changes', () => 
       seen.reset()
       const team = `operator:${org.ownerId}`
       const account = `user:${org.ownerId}`
+      if (entry.needsNoOpenPayment === true) await endOpenPayments(owner, org.tenantId)
       const before = await fingerprint(owner, org.tenantId)
       const accountBefore = await rowsActedBy(owner, org.tenantId, account)
       let answer: unknown
@@ -443,6 +445,7 @@ describe.skipIf(!hasDatabase)('what a person of Restro’s team changes', () => 
 
     /** Deletes the venue and asks for its purge; what the server's log kept of the second. */
     const purge = async (venue: { readonly id: string; readonly name: string }) => {
+      await endOpenPayments(owner, org.tenantId)
       const input = { venueId: venue.id, confirmName: venue.name }
       expect(await venues.deleteVenueAction(input)).toMatchObject({ ok: true })
       seen.reset()

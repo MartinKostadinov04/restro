@@ -61,6 +61,11 @@ export interface Attack {
    * test opens them), so a check behind the gate is reached at all.
    */
   readonly opensPrepayment?: true
+  /**
+   * The action is refused while a card payment of the venue is open, and the seeded venue has one.
+   * A test that asks what the action does for somebody who may ends it first (`endOpenPayments`).
+   */
+  readonly needsNoOpenPayment?: true
   /** The one refusal the action must answer with (`{ ok: false, error }`), where it is known. */
   readonly refusal?: string
 }
@@ -1915,6 +1920,9 @@ export const ATTACKS: readonly Attack[] = [
   },
   {
     action: 'deleteVenueAction',
+    needsNoOpenPayment: true,
+    // Not "a payment is open": that answer would say something about the victim's venue.
+    refusal: 'invalid',
     call: (v) => {
       const x = v.venues[0]
       return venues.deleteVenueAction({ venueId: x.id, confirmName: x.name })

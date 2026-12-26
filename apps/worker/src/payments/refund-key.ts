@@ -8,8 +8,10 @@
 // - else the control read is made with that same key. Refused, and a refund was refused in the
 //   run: Restro's team is told, once while it lasts, on the venue whose refund showed it;
 // - good, or refused only for want of the right to make that read (a key that is no longer taken
-//   does not get that far), and no refund was refused in the run: the alert closes, saying so.
-//   While refunds are still refused it stays open: the read doesn't show that the key may refund;
+//   does not get that far), and no refund waits because access was refused: the alert closes,
+//   saying so. While one does it stays open, because the read doesn't show that the key may refund:
+//   a refund refused in the run, one the run's time didn't reach, and one that rests between two
+//   refusals and was not asked (`refundsWaitForAccess`). A refund that only waits raises nothing;
 // - no answer: nothing. The refunds' own refusals stay in the log.
 
 import { randomUUID } from 'node:crypto'
@@ -19,6 +21,7 @@ import {
   applyService,
   PAYMENT_REFUND_KEY_REFUSED_KIND,
   type PendingRefund,
+  refundsWaitForAccess,
   type ServiceCommand,
 } from '@restro/core/service'
 import { alerts, authOrganization, type DbPool, withSystem, withTenant } from '@restro/db'
@@ -65,7 +68,11 @@ export async function settleRefundKeys(
       const read = await provider.readRefundAccess()
       const known =
         read.answer === 'good' || (read.answer === 'refused' && read.why === 'permission')
-      taken = known && refusedAt === undefined
+      taken =
+        known &&
+        refusedAt === undefined &&
+        alerted.length > 0 &&
+        !(await refundsWaitForAccess(env.pool, kind))
       if (read.answer === 'refused' && read.why === 'access') {
         env.log.warn(
           { provider: kind, code: read.code, requestId: read.requestId },

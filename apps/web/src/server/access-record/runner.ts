@@ -6,11 +6,12 @@
 //   DATABASE_URL_OWNER=… pnpm vitest run --project apps/web apps/web/src/server/access-record -u
 import { fileURLToPath } from 'node:url'
 
-import type pg from 'pg'
+import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { getPool } from '../db'
 import { asked, seen } from '../security/attack-session'
+import { endOpenPayments } from '../security/tests/attack-world'
 import { hasDatabase, openOwnerPool, useTestServerEnvironment } from '../test-database'
 import { type Outcome, outcomeOf, outcomeOfError, sectionOf } from './answer'
 import { browser, openPrepayments, useRecordEnvironment } from './fakes'
@@ -52,6 +53,11 @@ async function ask(
   Reflect.deleteProperty(globalThis, '__restroPinGuard')
   try {
     return await one.takeBack(async () => {
+      // Taken back with the rest: the next question finds the payment open again. A pool made here
+      // is the one transaction's, like the app's own, and opens no connection.
+      if (question.needsNoOpenPayment === true) {
+        await endOpenPayments(new pg.Pool(), person.world.tenantId)
+      }
       try {
         return await outcomeOf(await question.call(person))
       } catch (error) {

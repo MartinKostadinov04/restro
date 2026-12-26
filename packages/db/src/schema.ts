@@ -3601,8 +3601,9 @@ export const paymentRefunds = restro.table(
     /** The payment line (`payment_lines.position`) a `line` refund is for; null otherwise. */
     linePosition: integer('line_position'),
     /**
-     * When Restro read a `line` refund back in the provider's list and it had not failed: the guest's
-     * bill says "refunded" only from then (D72). Null for a `provider` row, which is read by definition.
+     * When Restro read a refund of its own (`line`, `share_ended`) back in the provider's list and it
+     * had not failed: the guest's bill says "refunded" only from then (D72). Null for a `provider`
+     * row, which is read by definition.
      */
     confirmedAt: timestamp('confirmed_at', { withTimezone: true }),
     /**
@@ -3642,7 +3643,7 @@ export const paymentRefunds = restro.table(
     ),
     check(
       'payment_refunds_line',
-      sql`(${t.origin} = 'line') = (${t.linePosition} is not null) and (${t.linePosition} is null or ${t.linePosition} >= 1) and (${t.confirmedAt} is null or ${t.origin} = 'line')`,
+      sql`(${t.origin} = 'line') = (${t.linePosition} is not null) and (${t.linePosition} is null or ${t.linePosition} >= 1) and (${t.confirmedAt} is null or ${t.origin} in ('line', 'share_ended'))`,
     ),
     venueFk('payment_refunds', t),
     foreignKey({

@@ -179,7 +179,7 @@ export const AMOUNT_BEFORE_DETAIL = 'amountBeforeMinor'
 export const TIP_BEFORE_DETAIL = 'tipBeforeMinor'
 
 /** The details of a payment's alert that choose its words (`alertMessage`), kept on the Log's line. */
-export const ALERT_SAID = ['reason', 'outcome', 'billClosed'] as const
+export const ALERT_SAID = ['reason', 'outcome', 'billClosed', 'step'] as const
 
 /** What a writer logs; the appender adds the venue, the day, the time and the provenance. */
 export const LogEntryInputSchema = z.strictObject({
