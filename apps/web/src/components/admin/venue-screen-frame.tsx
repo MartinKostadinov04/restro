@@ -85,7 +85,13 @@ export async function VenueScreenFrame({
   // and Reservations where it may): its title stays the venue's name.
   const title =
     screen === 'studio' ? (
-      <StudioTitle tenantId={organization.id} role={organization.role} venue={venue} menu={menu} />
+      <StudioTitle
+        tenantId={organization.id}
+        role={organization.role}
+        venueId={venue.id}
+        venueName={venue.name}
+        menu={menu}
+      />
     ) : (
       <>
         <h1
