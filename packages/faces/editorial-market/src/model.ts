@@ -4,8 +4,10 @@
 
 import {
   type DesignValues,
+  type Filters,
   fontFamilyOf,
   type Locale,
+  matchesFilters,
   type ViewBadge,
   type ViewImage,
   type ViewItem,
@@ -13,6 +15,9 @@ import {
   type ViewText,
   type ViewTheme,
 } from '@restro/shell'
+
+// The filter rule is the shell's, one function for the guest page and the Studio (D217).
+export { type Filters, matchesFilters }
 
 /** `bg_BG` to the BCP 47 tag the `lang` attribute wants (`bg-BG`). */
 export function bcp47(locale: Locale): string {
@@ -141,30 +146,12 @@ export function isStrip(section: ViewSection): boolean {
  * Filters
  * ------------------------------------------------------------------------------------------- */
 
-/** What the guest has switched on in the filter sheet. */
-export interface Filters {
-  readonly dietary: ReadonlySet<string>
-  readonly tags: ReadonlySet<string>
-}
-
 /** No filter at all. */
 export const NO_FILTERS: Filters = { dietary: new Set(), tags: new Set() }
 
 /** True when any filter is on. */
 export function isFiltering(filters: Filters): boolean {
   return filters.dietary.size > 0 || filters.tags.size > 0
-}
-
-/**
- * Whether an item passes the filters. Dietary labels are requirements (a vegan and gluten-free
- * choice needs both); tags are alternatives (an item with any chosen tag passes).
- */
-export function matchesFilters(item: ViewItem, filters: Filters): boolean {
-  for (const code of filters.dietary) {
-    if (!item.dietary.some((label) => label.code === code)) return false
-  }
-  if (filters.tags.size > 0 && !item.tags.some((tag) => filters.tags.has(tag.id))) return false
-  return true
 }
 
 /** True when the section, or a sub-section of it, still has an item that passes the filters. */

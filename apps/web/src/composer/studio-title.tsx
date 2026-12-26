@@ -19,10 +19,13 @@ interface StudioTitleProps {
   readonly venueName: string
   /** `?menu=`: the menu that is open (else the live one). */
   readonly menu: string | undefined
+  /** False on a view that is about the venue, not one menu (Tags, D217): the screen's name alone. */
+  readonly namesMenu?: boolean
 }
 
 export async function StudioTitle(props: StudioTitleProps) {
   const title = (await getTranslations('workspace.tabs'))('studio')
+  if (props.namesMenu === false) return <StudioHeading title={title} />
   return (
     <Suspense
       fallback={

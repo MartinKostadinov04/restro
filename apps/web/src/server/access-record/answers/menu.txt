@@ -516,18 +516,6 @@ every module off | owner | ok
 every module off | DJ, staff, marked | not_allowed
 ordering off | staff without reservations.tonight | not_allowed
 
-## setItemTagsAction
-own sign-in | owner, admin, Restro's team, Restro's team as member | ok
-own sign-in | member, venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere | not_allowed
-own sign-in | left, nobody | sent to /login
-own sign-in | Restro's team before entering | sent to /organizations
-own sign-in | another organisation | not_found
-tablet, nobody named | marked, paired | not_allowed
-tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | not_allowed
-every module off | owner | ok
-every module off | DJ, staff, marked | not_allowed
-ordering off | staff without reservations.tonight | not_allowed
-
 ## setItemsSoldOutAction
 own sign-in | owner, admin, Restro's team, Restro's team as member | ok
 own sign-in | member, venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere | not_allowed
@@ -577,6 +565,18 @@ every module off | DJ, staff, marked | not_allowed
 ordering off | staff without reservations.tonight | not_allowed
 
 ## setTagArchivedAction
+own sign-in | owner, admin, Restro's team, Restro's team as member | ok
+own sign-in | member, venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere | not_allowed
+own sign-in | left, nobody | sent to /login
+own sign-in | Restro's team before entering | sent to /organizations
+own sign-in | another organisation | not_found
+tablet, nobody named | marked, paired | not_allowed
+tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | not_allowed
+every module off | owner | ok
+every module off | DJ, staff, marked | not_allowed
+ordering off | staff without reservations.tonight | not_allowed
+
+## setTagItemsAction
 own sign-in | owner, admin, Restro's team, Restro's team as member | ok
 own sign-in | member, venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere | not_allowed
 own sign-in | left, nobody | sent to /login

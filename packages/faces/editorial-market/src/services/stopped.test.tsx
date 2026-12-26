@@ -86,6 +86,8 @@ describe.each(LANGUAGES)('card payments stopped in the middle, in $locale', (wor
       state: 'captured',
       form: null,
       stopped: 'charged',
+      amountMinor: 4_250,
+      tipMinor: 250,
       chargedMinor: 4_250,
     })
     expect(charged).toContain(words.charged)

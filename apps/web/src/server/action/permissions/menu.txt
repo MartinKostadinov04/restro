@@ -1,1 +1,2 @@
 saveGuestFeaturesAction | venue.features | src/server/composer/guest-features-actions.ts
+setTagItemsAction | menu.item_tags | src/composer/tag-actions.ts

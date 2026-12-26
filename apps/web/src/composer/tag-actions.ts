@@ -4,8 +4,8 @@
 // checks who is asking (requireTenant), that their role may edit the menu (owners and admins,
 // `canEditMenu`; RR-70), that the venue is theirs, parses its input with Zod and
 // hands it to core: the tag list through the writers in `@restro/core/apply` (a venue's side
-// table), the assignment of tags to items through `setItemTags`, which builds one atomic change
-// set for `apply()` (rule 1). Then it revalidates the venue page so the client gets the fresh
+// table), the assignment of tags to items through `setTagItems`, which builds one
+// atomic change set for `apply()` (rule 1). Then it revalidates the venue page so the client gets the fresh
 // view in the same round trip.
 import { idSchema, TagColorSchema, TagLabelSchema } from '@restro/core'
 import {
@@ -16,11 +16,12 @@ import {
   moveTag,
   restoreTag,
   SetItemTagsError,
-  setItemTags,
+  setTagItems,
   type TagWriteResult,
   updateTag,
 } from '@restro/core/apply'
 import { z } from 'zod'
+import { action, type Refusal } from '@/server/action'
 import { getPool } from '@/server/db'
 import { logError } from '@/server/log'
 import { type PersonRecord, personRecord } from '@/server/restro-record'
@@ -55,11 +56,11 @@ const MoveTagInput = z.strictObject({
   beforeId: tagId.nullable(),
 })
 const ArchiveTagInput = z.strictObject({ venueId, id: tagId, archived: z.boolean() })
-const SetItemTagsInput = z.strictObject({
+const SetTagItemsInput = z.strictObject({
   venueId,
-  itemIds: z.array(nodeId).min(1).max(1000),
-  add: z.array(tagId).max(50),
-  remove: z.array(tagId).max(50),
+  tagId,
+  add: z.array(nodeId).max(1000),
+  remove: z.array(nodeId).max(1000),
 })
 
 const INVALID: ActionResult = { ok: false, error: 'invalid' }
@@ -154,25 +155,40 @@ export async function setTagArchivedAction(input: unknown): Promise<ActionResult
   )
 }
 
+/** What the "Add items" write is refused with: the answers of the actions above. */
+function refusedTagItems(why: readonly Refusal[]): ActionResult {
+  if (why.includes('failed')) return { ok: false, error: 'failed' }
+  if (why.includes('invalid')) return INVALID
+  if (why.every((reason) => reason === 'venue_missing')) return NOT_FOUND
+  return { ok: false, error: 'not_allowed' }
+}
+
 /**
- * Adds tags to and removes tags from a selection of items: one atomic change set, so either every
- * item changes or none does.
+ * One tag given to some items and taken from others ("Add items", D217): one atomic change, for
+ * who may put tags on an item.
  */
-export async function setItemTagsAction(input: unknown): Promise<ActionResult> {
-  const parsed = SetItemTagsInput.safeParse(input)
-  if (!parsed.success) return INVALID
-  const { venueId: venue, ...change } = parsed.data
-  return perform(venue, async ({ tenantId, actor, venueId: id }) => {
+export const setTagItemsAction = action(
+  {
+    permission: 'menu.item_tags',
+    input: SetTagItemsInput,
+    venue: (input) => input.venueId,
+    refused: refusedTagItems,
+    event: 'composer_tag_action_failed',
+  },
+  async ({ input, person }): Promise<ActionResult> => {
+    const tenantId = person.organization.id
+    const { venueId: id, ...change } = input
+    const itemIds = [...change.add, ...change.remove]
     // Only this venue's items (RR-72; screen review 11-18, S29), as the sold-out action checks.
-    const ours = await itemsOfVenue(getPool(), tenantId, id, change.itemIds)
-    if (change.itemIds.some((itemId) => !ours.has(itemId))) return NOT_FOUND
+    const ours = await itemsOfVenue(getPool(), tenantId, id, itemIds)
+    if (itemIds.some((itemId) => !ours.has(itemId))) return NOT_FOUND
+    const { actor } = await personRecord({
+      tenantId,
+      userId: person.user.id,
+      sessionId: person.sessionId,
+    })
     try {
-      await setItemTags(getPool(), tenantId, {
-        venueId: id,
-        ...change,
-        actor,
-      })
-      return { ok: true }
+      await setTagItems(getPool(), tenantId, { venueId: id, ...change, actor })
     } catch (error) {
       if (error instanceof ApplyError && error.code === 'change_set_rejected') {
         const codes = error.rejected.map((rejection) => rejection.code).join(',')
@@ -182,5 +198,7 @@ export async function setItemTagsAction(input: unknown): Promise<ActionResult> {
       if (error instanceof ApplyError || error instanceof SetItemTagsError) return INVALID
       throw error
     }
-  })
-}
+    revalidateVenueScreens(id)
+    return { ok: true }
+  },
+)

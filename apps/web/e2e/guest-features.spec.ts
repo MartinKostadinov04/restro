@@ -4,9 +4,9 @@ import { addressOfVenue } from './menu-path'
 import { signInAs } from './sign-in'
 import { ADMIN_EMAIL, GUEST_SLUG, VENUE_NAME } from './support'
 
-// The Studio's "Menu filters" card (brief SH-05b, D71; the services at the table moved to Settings ›
+// The guests' filter line of the Studio's Tags view (brief SH-05b, D71, D217; the services at the table moved to Settings ›
 // Ordering's "For guests" card, #462) on a production build, with the REAL
-// worker beside it, in English. The demo venue's "Filters (diet and tags)" switch is turned off and
+// worker beside it, in English. The demo venue's filter switch is turned off and
 // saved, the menu is published the real way with the Publish button, and a fresh browser then finds
 // no filter control on the guest page (data-slot="menu.filters"). The switch goes back on and is
 // published again, so the specs that read the demo menu afterwards find it as they left it.
@@ -15,7 +15,7 @@ test.setTimeout(120_000)
 
 const WORKER_WAIT = { timeout: 45_000 }
 const SAVED = 'Saved. Guests see it after the next publish'
-const FILTERS = 'Filters (diet and tags)'
+const FILTERS = 'Guests can filter the menu by tags and diet'
 
 let page: Page
 let venueId = ''
@@ -34,10 +34,10 @@ async function guestFilterControls(browser: Browser): Promise<number> {
   }
 }
 
-/** Sets the filters switch in the Menu filters card (the Studio, under Structure): it saves at once. */
+/** Sets the filter switch on top of the Studio's Tags view: it saves at once. */
 async function saveFiltersSwitch(on: boolean) {
-  await page.goto(`/venues/${venueId}/studio`)
-  const panel = page.getByTestId('menu-filters-card')
+  await page.goto(`/venues/${venueId}/studio?sub=tags`)
+  const panel = page.getByTestId('guest-filter-line')
   await expect(panel).toBeVisible()
   const filters = panel.getByRole('switch', { name: FILTERS })
   if ((await filters.getAttribute('aria-checked')) !== String(on)) await filters.click()
@@ -84,7 +84,7 @@ test('before any change, the guest page of the demo menu has its filter control'
   expect(await guestFilterControls(browser)).toBe(1)
 })
 
-test('Filters off in the Menu filters card, saved', async () => {
+test('the filter switched off in the Tags view, saved', async () => {
   await saveFiltersSwitch(false)
 })
 
