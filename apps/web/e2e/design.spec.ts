@@ -161,6 +161,8 @@ test('the Studio’s Design subtab opens a page of its own; Settings holds no Ap
   await page.getByTestId('design-back').click()
   await expect(page).toHaveURL(new RegExp(`/venues/${venueId}/studio(\\?|$)`))
 
+  // Design has a layout of its own, so the side menu is mounted again, "Settings" shut.
+  await openSettingsList(page)
   await page.locator('[data-nav="settings-venue"]').click()
   await expect(page.getByText('Europe/Sofia')).toBeVisible()
   await expect(page.getByTestId('appearance-card')).toHaveCount(0)
