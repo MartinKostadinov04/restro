@@ -91,7 +91,11 @@ function unfinished() {
 
 function screenOf(
   view: ComposerView,
-  { canEdit = true, locales = LOCALES }: { canEdit?: boolean; locales?: readonly Locale[] } = {},
+  {
+    canEdit = true,
+    locales = LOCALES,
+    hasTill = true,
+  }: { canEdit?: boolean; locales?: readonly Locale[]; hasTill?: boolean } = {},
 ) {
   return (
     <Composer
@@ -104,7 +108,7 @@ function screenOf(
       canEdit={canEdit}
       canMarkSoldOut={canEdit}
       canCreateItem={false}
-      hasTill
+      hasTill={hasTill}
       canDelete={canEdit}
       payFirstDefault={null}
     />
@@ -477,5 +481,44 @@ describe('a section’s name in every language', () => {
     await openSection(ids.stirred)
     expect(screen.queryByTestId('finish-line')).toBeNull()
     expect(screen.queryByTestId('finish-title')).toBeNull()
+  })
+})
+
+describe('renaming a hand-made item from its row', () => {
+  function byHand() {
+    const { view, ids } = makeTestView()
+    return { ids, view: withItem(view, ids.negroni, { origin: 'owned' }) }
+  }
+  const row = () => screen.getAllByTestId('item-row')[0] as HTMLElement
+  const more = () => within(row()).getByTestId('item-menu')
+
+  async function renameFromMenu() {
+    await userEvent.click(more())
+    await userEvent.click(await screen.findByTestId('item-rename'))
+    return (await screen.findByTestId('item-rename-field-input')) as HTMLInputElement
+  }
+
+  it('has no pencil on a phone, and “…” still offers Rename', async () => {
+    phone.on = true
+    show(byHand().view, { hasTill: false })
+    expect(within(row()).queryByTestId('item-rename-start')).toBeNull()
+    await userEvent.click(more())
+    expect(await screen.findByTestId('item-rename')).toBeTruthy()
+  })
+
+  it('keeps the pencil on a computer', () => {
+    show(byHand().view, { hasTill: false })
+    expect(within(row()).getByTestId('item-rename-start')).toBeTruthy()
+  })
+
+  it.each([
+    ['saved', 'Americano{Enter}'],
+    ['cancelled', '{Escape}'],
+  ])('gives the focus back to “…” on a phone after the name is %s', async (_, keys) => {
+    phone.on = true
+    show(byHand().view, { hasTill: false })
+    await userEvent.type(await renameFromMenu(), keys)
+    await waitFor(() => expect(screen.queryByTestId('item-rename-field')).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(more()))
   })
 })

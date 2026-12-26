@@ -19,7 +19,7 @@ import {
   Undo2Icon,
 } from 'lucide-react'
 import { useTranslations } from 'next-intl'
-import { useRef } from 'react'
+import { type Ref, useRef } from 'react'
 
 import { Button } from '@/components/ui/button'
 import {
@@ -46,7 +46,16 @@ function Indent({ depth, children }: { depth: number; children: React.ReactNode 
 }
 
 /** Actions of one item row. `sectionId` is the section whose list the row is in (`null` = Unsorted). */
-export function ItemMenu({ itemId, sectionId }: { itemId: NodeId; sectionId: NodeId | null }) {
+export function ItemMenu({
+  itemId,
+  sectionId,
+  triggerRef,
+}: {
+  itemId: NodeId
+  sectionId: NodeId | null
+  /** The "…" button, for the row that hands it the focus after a rename. */
+  triggerRef?: Ref<HTMLButtonElement> | undefined
+}) {
   const t = useTranslations('composer')
   const {
     view,
@@ -97,6 +106,7 @@ export function ItemMenu({ itemId, sectionId }: { itemId: NodeId; sectionId: Nod
           className="size-8 shrink-0"
           aria-label={t('actions.more', { name })}
           data-testid="item-menu"
+          ref={triggerRef}
         >
           <MoreHorizontalIcon aria-hidden />
         </Button>

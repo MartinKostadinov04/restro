@@ -224,7 +224,8 @@ export function ItemRow({
                     </span>
                   ) : null}
                 </button>
-                {renamable ? (
+                {/* Not on a phone: it would leave the name no room. "…" has Rename. */}
+                {renamable && !phone ? (
                   <Button
                     type="button"
                     variant="ghost"
@@ -264,7 +265,12 @@ export function ItemRow({
           />
 
           {/* For a member it only opens the item, and marks sold out with that right. */}
-          <ItemMenu itemId={itemId} sectionId={sectionId} />
+          <ItemMenu
+            itemId={itemId}
+            sectionId={sectionId}
+            // Where there is no pencil, a rename gives the focus back to "…".
+            triggerRef={phone ? pencil : undefined}
+          />
           {phone ? reasonLine : null}
         </li>
       )}
