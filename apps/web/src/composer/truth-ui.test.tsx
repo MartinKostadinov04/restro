@@ -221,6 +221,17 @@ describe('the sections the till dropped', () => {
     expect(switchOf(ids.negroni)).toHaveProperty('disabled', true)
   })
 
+  it('can still be moved themselves, and take nothing new', async () => {
+    const { view, ids } = cocktailsGone()
+    show(view)
+    await userEvent.click(screen.getByTestId('gone-fold'))
+    const [first] = screen.getAllByTestId('gone-section')
+    await userEvent.click(within(first as HTMLElement).getByTestId('section-menu'))
+    expect(await screen.findByText('Move to…')).toBeTruthy()
+    expect(screen.queryByText('New section inside')).toBeNull()
+    expect(screen.queryByTestId('section-move-down')).toBeNull()
+  })
+
   it('are not offered to move an item to', async () => {
     const { view, ids } = cocktailsGone()
     show(view)

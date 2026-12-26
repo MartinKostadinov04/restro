@@ -714,7 +714,7 @@
     "sections": "Sections",
     "newSection": "New section",
     "unsorted": "Unsorted",
-    "unsortedHint": "Items here are in no section, so guests don’t see them. Move them into a section to show them.",
+    "unsortedHint": "Items here are in no section, so guests don't see them. Move them into a section to show them.",
     "unsortedHintReadOnly": "Items that are in no section yet.",
     "itemCount": "{count, plural, one {# item} other {# items}}",
     "chooseSection": "Choose a section",
@@ -738,9 +738,9 @@
         "action": "Create a section"
       },
       "noItems": {
-        "title": "No items in this section",
+        "title": "No items here yet",
         "description": "Create an item with New item, or drag items here from another section or from Unsorted.",
-        "descriptionTill": "Items come from {source}. Drag them here from Unsorted or another section; photos, descriptions and tags are added here.",
+        "descriptionTill": "Use “Move to…” on an item in another section.",
         "descriptionReadOnly": "Drag items here from another section or from Unsorted.",
         "descriptionMember": "An owner or admin puts items in this section."
       },
@@ -794,7 +794,7 @@
       "hideSection": "Hide section",
       "showSection": "Show section",
       "sectionParentHidden": "Hidden from guests because “{section}” is hidden. Show that section first.",
-      "sectionGone": "Nothing in this section is in {source} any more, so guests don’t see it. If {source} lists the items again, they come back by themselves."
+      "sectionGone": "Nothing in this section is in {source} any more, so guests don't see it. If {source} lists the items again, they come back by themselves."
     },
     "actions": {
       "open": "Open {name}",

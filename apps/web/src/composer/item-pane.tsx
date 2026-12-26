@@ -176,7 +176,6 @@ function SectionHeader({ sectionId }: { sectionId: NodeId }) {
   const count = view.placements[sectionId]?.length ?? 0
   const horizontal = section.layout === 'horizontal'
   const shownSwitch = sectionSwitch(view, sectionId)
-  const folded = shownSwitch.line?.kind === 'gone'
   return (
     <header className="flex flex-wrap items-start justify-between gap-3">
       <div className="grid min-w-0 gap-1.5">
@@ -242,10 +241,7 @@ function SectionHeader({ sectionId }: { sectionId: NodeId }) {
                 holds one switch, not two that look alike. */}
             <label
               htmlFor={layoutId}
-              className={cn(
-                'hidden items-center gap-2 text-sm text-muted-foreground sm:flex',
-                folded && 'sm:hidden',
-              )}
+              className="hidden items-center gap-2 text-sm text-muted-foreground sm:flex"
             >
               <Switch
                 id={layoutId}

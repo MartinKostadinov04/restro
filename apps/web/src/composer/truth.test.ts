@@ -259,4 +259,15 @@ describe('a section head’s switch', () => {
       line: { kind: 'parentHidden', sectionId: ids.hidden },
     })
   })
+
+  it('asks to show the one above only where it was the owner who hid it', () => {
+    const { view } = viewOf()
+    const above = view.sections[ids.hidden]
+    if (!above) throw new Error('no section')
+    const notOurs = {
+      ...view,
+      sections: { ...view.sections, [ids.hidden]: { ...above, hidden: false, ownShown: false } },
+    }
+    expect(sectionSwitch(notOurs, ids.inside).line).toEqual({ kind: 'lockedOther' })
+  })
 })

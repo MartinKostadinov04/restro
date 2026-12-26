@@ -404,7 +404,7 @@ test('creates a section of our own, nests it under another and hides it', async 
 
   await expect(page.getByTestId('pane-title')).toHaveText(newSectionName)
   await expect(page.getByTestId('origin-badge')).toHaveText('Създадено тук')
-  await expect(page.getByTestId('item-list-empty')).toContainText('В тази секция няма артикули')
+  await expect(page.getByTestId('item-list-empty')).toContainText('Тук още няма артикули')
   await settle()
   await page.reload()
   await expect(page.getByTestId('pane-title')).toHaveText(newSectionName)

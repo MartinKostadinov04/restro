@@ -75,7 +75,8 @@ const subtreeOf = (view: ComposerView, sectionId: NodeId) => [
  * it has an item the POS still lists. An empty, new or hidden section is not one.
  */
 export function isGone(view: ComposerView, sectionId: NodeId): boolean {
-  if (view.sections[sectionId]?.origin !== 'till') return false
+  const section = view.sections[sectionId]
+  if (section?.origin !== 'till' || section.hidden) return false
   const itemIds = subtreeOf(view, sectionId).flatMap((id) =>
     (view.placements[id] ?? []).map((placement) => placement.itemId),
   )
@@ -172,7 +173,14 @@ export function sectionSwitch(view: ComposerView, sectionId: NodeId): SectionSwi
   if (foldedIds(view).has(sectionId)) return off({ kind: 'gone' })
   if (dropped(section.issues)) return off({ kind: 'noLonger' })
   const parent = above.find((id) => view.sections[id]?.ownShown === false)
-  if (parent !== undefined) return off({ kind: 'parentHidden', sectionId: parent })
+  // "Show that section first" only where it can be shown: the owner's own hide.
+  if (parent !== undefined) {
+    return off(
+      view.sections[parent]?.hidden
+        ? { kind: 'parentHidden', sectionId: parent }
+        : { kind: 'lockedOther' },
+    )
+  }
   const issue = section.issues.find((candidate) => candidate.severity === 'block_node')
   if (issue) return off({ kind: 'issue', issue })
   if (section.hidden) return { on: false, blocked: false, line: { kind: 'hidden' } }

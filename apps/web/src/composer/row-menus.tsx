@@ -262,23 +262,23 @@ export function SectionMenu({ sectionId }: { sectionId: NodeId }) {
           <PencilIcon aria-hidden />
           {t('actions.rename')}
         </DropdownMenuItem>
+        {canToggle ? (
+          <DropdownMenuItem onSelect={() => toggleSectionHidden(sectionId)}>
+            {section.hidden ? <EyeIcon aria-hidden /> : <EyeOffIcon aria-hidden />}
+            {section.hidden ? t('visibility.showSection') : t('visibility.hideSection')}
+          </DropdownMenuItem>
+        ) : null}
+        <DropdownMenuCheckboxItem
+          checked={section.layout === 'horizontal'}
+          onCheckedChange={(checked) =>
+            setSectionLayout(sectionId, checked === true ? 'horizontal' : 'vertical')
+          }
+          data-testid="section-layout-item"
+        >
+          {t('layout.horizontal')}
+        </DropdownMenuCheckboxItem>
         {gone ? null : (
           <>
-            {canToggle ? (
-              <DropdownMenuItem onSelect={() => toggleSectionHidden(sectionId)}>
-                {section.hidden ? <EyeIcon aria-hidden /> : <EyeOffIcon aria-hidden />}
-                {section.hidden ? t('visibility.showSection') : t('visibility.hideSection')}
-              </DropdownMenuItem>
-            ) : null}
-            <DropdownMenuCheckboxItem
-              checked={section.layout === 'horizontal'}
-              onCheckedChange={(checked) =>
-                setSectionLayout(sectionId, checked === true ? 'horizontal' : 'vertical')
-              }
-              data-testid="section-layout-item"
-            >
-              {t('layout.horizontal')}
-            </DropdownMenuCheckboxItem>
             <DropdownMenuItem
               disabled={depthOf(view, sectionId) >= MAX_SECTION_DEPTH}
               onSelect={() => newSection(sectionId)}
@@ -303,28 +303,28 @@ export function SectionMenu({ sectionId }: { sectionId: NodeId }) {
                 {t('actions.moveDown')}
               </DropdownMenuItem>
             ) : null}
-            <DropdownMenuSub>
-              <DropdownMenuSubTrigger disabled={targets.length === 0}>
-                {t('actions.moveTo')}
-              </DropdownMenuSubTrigger>
-              <DropdownMenuSubContent className="max-h-80 min-w-52 overflow-y-auto">
-                {targets.map(({ id, depth }) => (
-                  <DropdownMenuItem
-                    key={id ?? 'top'}
-                    data-testid="move-target"
-                    onSelect={() => moveSectionTo(sectionId, id)}
-                  >
-                    <Indent depth={depth + 1}>
-                      {id === null
-                        ? t('actions.topLevel')
-                        : sectionTitle(view, id, t('untitledSection'))}
-                    </Indent>
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuSubContent>
-            </DropdownMenuSub>
           </>
         )}
+        <DropdownMenuSub>
+          <DropdownMenuSubTrigger disabled={targets.length === 0}>
+            {t('actions.moveTo')}
+          </DropdownMenuSubTrigger>
+          <DropdownMenuSubContent className="max-h-80 min-w-52 overflow-y-auto">
+            {targets.map(({ id, depth }) => (
+              <DropdownMenuItem
+                key={id ?? 'top'}
+                data-testid="move-target"
+                onSelect={() => moveSectionTo(sectionId, id)}
+              >
+                <Indent depth={depth + 1}>
+                  {id === null
+                    ? t('actions.topLevel')
+                    : sectionTitle(view, id, t('untitledSection'))}
+                </Indent>
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
         {canDelete && canDeleteSection(view, sectionId) ? (
           <>
             <DropdownMenuSeparator />

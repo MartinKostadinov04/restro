@@ -44,6 +44,11 @@ describe('isGone', () => {
       sections: { ...gone.sections, [ids.beer]: { ...beer, origin: 'owned' as const } },
     }
     expect(isGone(own, ids.beer)).toBe(false)
+    const hidden = {
+      ...gone,
+      sections: { ...gone.sections, [ids.beer]: { ...beer, hidden: true } },
+    }
+    expect(isGone(hidden, ids.beer)).toBe(false)
   })
 })
 
