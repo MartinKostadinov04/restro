@@ -440,6 +440,9 @@ test('on a narrow phone "Върни в продажба" stays clear of the swit
       await page.setViewportSize({ width, height: 844 })
       await openComposer()
       const row = rowOf(page, 'Негрони')
+      // The server draws the wide row; the phone's replaces the line and its button once the
+      // browser has answered. Measure that one, never the button on its way out.
+      await expect(row.getByTestId('item-reason')).toHaveClass(/order-last/)
       const button = await row.getByTestId('item-back-on-sale').boundingBox()
       expect(button?.height).toBeGreaterThanOrEqual(44)
       for (const id of ['item-visible', 'item-menu']) {
