@@ -160,7 +160,7 @@ export async function cleanUp(owner: pg.Pool, tenantIds: readonly string[]): Pro
 }
 
 /**
- * `archiveVenue`'s prepayment check for these venues, which take no booking: apply's tests reach no
- * service table, so the real question (core/service's `hasOpenPrepayment`) is asked elsewhere.
+ * `archiveVenue`'s check of open card payments for these venues, which take none: apply's tests reach no
+ * service table, so the real question (core/service's `openCardPayment`) is asked elsewhere.
  */
-export const NO_OPEN_PREPAYMENTS = { openPrepayments: async (): Promise<boolean> => false }
+export const NO_OPEN_PAYMENTS = { openCardPayment: async (): Promise<null> => null }

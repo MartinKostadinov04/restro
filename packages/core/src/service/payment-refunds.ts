@@ -37,6 +37,7 @@ import { defineCommand, type ServiceTx } from './definition'
 import { type Locked, lockAccountRow, lockRoute, refusedLock } from './pay-route'
 import { prepaymentOf, songPaymentOf, tablePaymentOf } from './payment-kind'
 import { advancePrepaymentOf } from './refund-advance'
+import { OWN_REFUND_ORIGINS, ownRefund } from './refund-origins'
 import { noReceiptFor } from './refund-receipt'
 import { advanceHeld } from './reservations/money'
 import { accepted, refused, type ServiceResult } from './results'
@@ -438,18 +439,6 @@ async function markRefundFailed(
     },
   })
   await afterRefundFailed(stx, locked, row, refundedMinor)
-}
-
-/**
- * The origins of the refunds Restro sends itself (D148): a line not served, and a card's whole
- * capture given back when its group payment ended before the close (`share_ended`, D202, #1068).
- * Every other row is one the venue made in its own dashboard, read back.
- */
-export const OWN_REFUND_ORIGINS: readonly string[] = ['line', 'share_ended']
-
-/** True for a refund Restro sends itself (`OWN_REFUND_ORIGINS`). */
-export function ownRefund(row: { readonly origin: string }): boolean {
-  return OWN_REFUND_ORIGINS.includes(row.origin)
 }
 
 /** The card of a group payment a refund went to, for the Log's details; nothing on one card. */

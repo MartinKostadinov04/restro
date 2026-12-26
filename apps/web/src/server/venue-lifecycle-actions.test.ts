@@ -313,36 +313,201 @@ describe.skipIf(!hasDatabase)('rename, delete and restore a venue (as the restro
       expect(queue.jobs[1]?.data.retired).toEqual([])
     })
 
-    it('refuses a venue whose booking still holds a prepayment, and deletes nothing (#582)', async () => {
-      const { venue } = await makeVenue(tenant, 'Holds Money')
-      const booking = `rv_${randomUUID().replaceAll('-', '')}`
-      await owner.query(
-        `insert into restro.reservations
-           (id, tenant_id, venue_id, service_date, starts_at, kind, status, party_size, party_label,
-            source, actor, job_id)
-         values ($1, $2, $3, '2030-01-05', '2030-01-05T20:00:00Z', 'booking', 'requested', 4,
-                 'Maria', 'restro', 'system', 'test-seed')`,
-        [booking, tenant, venue.id],
-      )
-      await owner.query(
-        `insert into restro.payments
-           (id, tenant_id, venue_id, reservation_id, service_date, kind, state, handle_hash,
-            amount_minor, tip_minor, currency, provider_kind, source, actor, job_id)
-         values ($1, $2, $3, $4, '2030-01-05', 'prepayment', 'held', $5, 3000, 0, 'EUR', 'sim',
-                 'guest', 'guest', 'test-seed')`,
-        [`py_${randomUUID().replaceAll('-', '')}`, tenant, venue.id, booking, 'a'.repeat(64)],
-      )
-      try {
-        expect(await deleteVenueAction({ venueId: venue.id, confirmName: 'Holds Money' })).toEqual({
-          ok: false,
-          error: 'prepayments_open',
-        })
-        expect((await rowOf(venue.id))?.archived_at).toBeNull()
-        expect(queue.jobs).toEqual([])
-      } finally {
-        await owner.query('delete from restro.payments where venue_id = $1', [venue.id])
-        await owner.query('delete from restro.reservations where venue_id = $1', [venue.id])
+    describe('while card money is open (#1290)', () => {
+      const SEED = ['restro', 'system', 'test-seed']
+      const NIGHT = '2030-01-05'
+
+      /** A venue with a table named `table` (a number, or a name of its own), a booking and a song. */
+      async function openVenue(name: string, table: { number?: string; name?: string } = {}) {
+        const { venue } = await makeVenue(tenant, name)
+        const area = newId('ar')
+        const tableId = newId('tb')
+        const sitting = newId('st')
+        const booking = newId('rv')
+        const price = newId('pl')
+        const song = newId('sq')
+        const at = [tenant, venue.id]
+        await owner.query(
+          "insert into restro.areas (id, tenant_id, venue_id, name, sort_key) values ($1, $2, $3, 'Hall', 'a0')",
+          [area, ...at],
+        )
+        await owner.query(
+          `insert into restro.tables (id, tenant_id, venue_id, area_id, number, name, sort_key)
+           values ($1, $2, $3, $4, $5, $6, 'a0')`,
+          [tableId, ...at, area, table.number ?? null, table.name ?? null],
+        )
+        await owner.query(
+          `insert into restro.sittings
+             (id, tenant_id, venue_id, table_id, service_date, opened_how, source, actor, job_id)
+           values ($1, $2, $3, $4, $5, 'one', $6, $7, $8)`,
+          [sitting, ...at, tableId, NIGHT, ...SEED],
+        )
+        await owner.query(
+          `insert into restro.reservations
+             (id, tenant_id, venue_id, service_date, starts_at, kind, status, party_size, party_label,
+              source, actor, job_id)
+           values ($1, $2, $3, $4, '2030-01-05T20:00:00Z', 'booking', 'requested', 4, 'Maria', $5, $6, $7)`,
+          [booking, ...at, NIGHT, ...SEED],
+        )
+        await owner.query(
+          `insert into restro.song_prices
+             (id, tenant_id, venue_id, request_minor, greeting_minor, currency, source, actor, job_id)
+           values ($1, $2, $3, 500, 300, 'EUR', $4, $5, $6)`,
+          [price, ...at, ...SEED],
+        )
+        await owner.query(
+          `insert into restro.song_requests
+             (id, tenant_id, venue_id, service_date, kind, greeting_text, guest_session_hash, status,
+              is_free, amount_minor, price_id, currency, supporters, asked_at, release_by, source,
+              actor, job_id)
+           values ($1, $2, $3, $4, 'greeting', 'Hello', $5, 'waiting', false, 300, $6, 'EUR', 1, now(),
+                   now() + interval '1 hour', $7, $8, $9)`,
+          [song, ...at, NIGHT, 'b'.repeat(64), price, ...SEED],
+        )
+        /** A payment as stored; one that has ended carries when, and a captured one its amount. */
+        const pay = async (kind: 'on_bill' | 'prepayment' | 'song_request', state: string) => {
+          const id = newId('py')
+          const ended = ['captured', 'released', 'unconfirmed', 'outcome_unknown'].includes(state)
+          const onTable = kind === 'on_bill'
+          await owner.query(
+            `insert into restro.payments
+               (id, tenant_id, venue_id, service_date, kind, state, table_id, sitting_id,
+                reservation_id, song_request_id, handle_hash, amount_minor, tip_minor, captured_minor,
+                currency, provider_kind, settled_at, source, actor, job_id)
+             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 3000, 0, $12, 'EUR', 'sim-pay', $13,
+                     $14, $15, $16)`,
+            [
+              id,
+              ...at,
+              NIGHT,
+              kind,
+              state,
+              onTable ? tableId : null,
+              onTable ? sitting : null,
+              kind === 'prepayment' ? booking : null,
+              kind === 'song_request' ? song : null,
+              randomUUID().replaceAll('-', '').repeat(2),
+              state === 'captured' ? 3000 : null,
+              ended ? new Date() : null,
+              ...SEED,
+            ],
+          )
+          return id
+        }
+        /** Restro's own refund of a dish on `paymentId`, on its way unless `ended` says otherwise. */
+        const refund = async (paymentId: string, ended?: 'failed' | 'confirmed') =>
+          owner.query(
+            `insert into restro.payment_refunds
+               (id, tenant_id, venue_id, payment_id, origin, line_position, amount_minor, service_date,
+                failed_at, confirmed_at, provider_refund_ref, source, actor, job_id)
+             values ($1, $2, $3, $4, 'line', 1, 500, $5, $6, $7, $8, $9, $10, $11)`,
+            [
+              newId('rf'),
+              ...at,
+              paymentId,
+              NIGHT,
+              ended === 'failed' ? new Date() : null,
+              ended === 'confirmed' ? new Date() : null,
+              ended === 'confirmed' ? `re_${randomUUID().replaceAll('-', '')}` : null,
+              ...SEED,
+            ],
+          )
+        const settle = (paymentId: string) =>
+          owner.query(
+            "update restro.payments set state = 'released', settled_at = now() where id = $1",
+            [paymentId],
+          )
+        return { venueId: venue.id, name, pay, refund, settle }
       }
+      type OpenVenue = Awaited<ReturnType<typeof openVenue>>
+      const remove = (venue: OpenVenue) =>
+        deleteVenueAction({ venueId: venue.venueId, confirmName: venue.name })
+      const refusedFor = async (venue: OpenVenue, open: Record<string, unknown>) => {
+        expect(await remove(venue)).toEqual({ ok: false, error: 'card_payment_open', open })
+        expect((await rowOf(venue.venueId))?.archived_at).toBeNull()
+        expect(queue.jobs).toEqual([])
+      }
+
+      afterAll(async () => {
+        for (const table of [
+          'payment_refunds',
+          'payments',
+          'song_requests',
+          'song_prices',
+          'reservations',
+          'sittings',
+        ]) {
+          await owner.query(`delete from restro.${table} where tenant_id = $1`, [tenant])
+        }
+      })
+
+      it('refuses for a payment held at a table, and names the table by its number or its name', async () => {
+        const numbered = await openVenue('Held Table', { number: '7' })
+        await numbered.pay('on_bill', 'held')
+        await refusedFor(numbered, { what: 'table', label: '7', numbered: true })
+        const named = await openVenue('Held Booth', { number: '8', name: 'Booth' })
+        await named.pay('on_bill', 'checked')
+        await refusedFor(named, { what: 'table', label: 'Booth', numbered: false })
+      })
+
+      it('refuses for a song’s payment being let go', async () => {
+        const venue = await openVenue('Song Club', { number: '1' })
+        await venue.pay('song_request', 'cancelling')
+        await refusedFor(venue, { what: 'song_request' })
+      })
+
+      it('refuses a venue whose booking still holds a prepayment, and deletes nothing (#582)', async () => {
+        const venue = await openVenue('Holds Money', { number: '1' })
+        await venue.pay('prepayment', 'held')
+        await refusedFor(venue, { what: 'prepayment' })
+      })
+
+      it('refuses for a refund still to be sent or read back', async () => {
+        const venue = await openVenue('Refunding', { number: '1' })
+        await venue.refund(await venue.pay('on_bill', 'captured'))
+        await refusedFor(venue, { what: 'refund' })
+      })
+
+      it('refuses for a payment not confirmed in time, whose card may still be charged', async () => {
+        const venue = await openVenue('Unconfirmed', { number: '3' })
+        await venue.pay('on_bill', 'unconfirmed')
+        await refusedFor(venue, { what: 'table', label: '3', numbered: true })
+      })
+
+      it('names one open thing: the table first, then the booking, the song and the refund', async () => {
+        const venue = await openVenue('All At Once', { number: '5' })
+        await venue.refund(await venue.pay('on_bill', 'captured'))
+        const song = await venue.pay('song_request', 'held')
+        const booking = await venue.pay('prepayment', 'held')
+        const table = await venue.pay('on_bill', 'held')
+        await refusedFor(venue, { what: 'table', label: '5', numbered: true })
+        await venue.settle(table)
+        await refusedFor(venue, { what: 'prepayment' })
+        await venue.settle(booking)
+        await refusedFor(venue, { what: 'song_request' })
+        await venue.settle(song)
+        await refusedFor(venue, { what: 'refund' })
+      })
+
+      it('deletes a venue whose payments have all ended, one nobody knows the end of included', async () => {
+        const venue = await openVenue('Settled Club', { number: '1' })
+        await venue.pay('on_bill', 'outcome_unknown')
+        await venue.pay('song_request', 'released')
+        // A prepayment closed as unresolved is not waited for (D136).
+        await venue.pay('prepayment', 'unconfirmed')
+        const paid = await venue.pay('on_bill', 'captured')
+        await venue.refund(paid, 'failed')
+        await venue.refund(paid, 'confirmed')
+        expect(await remove(venue)).toEqual({ ok: true, filesQueued: true })
+        expect((await rowOf(venue.venueId))?.archived_at).not.toBeNull()
+      })
+
+      it('is not held up by another venue’s open payment', async () => {
+        const other = await openVenue('Next Door', { number: '1' })
+        await other.pay('on_bill', 'held')
+        const venue = await openVenue('Quiet Club', { number: '1' })
+        expect(await remove(venue)).toEqual({ ok: true, filesQueued: true })
+      })
     })
 
     it('refuses a wrong name (also a different case or part of it), and deletes nothing', async () => {

@@ -14,7 +14,7 @@ import {
   provisionVenue,
   recordOrganizationSlug,
 } from '@restro/core/apply'
-import { hasOpenPrepayment } from '@restro/core/service'
+import { openCardPayment } from '@restro/core/service'
 import type pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -25,7 +25,7 @@ import { updateOrganizationAction } from './organization-actions'
 import { hasDatabase, openOwnerPool, testSlug, useTestServerEnvironment } from './test-database'
 
 /** The deletion asks the real question about prepayments, as the action does (#582). */
-const archiveChecks = { openPrepayments: hasOpenPrepayment }
+const archiveChecks = { openCardPayment }
 
 const asked = vi.hoisted(() => ({
   tenantId: '',

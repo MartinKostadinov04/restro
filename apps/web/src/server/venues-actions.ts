@@ -27,6 +27,7 @@ import {
 import {
   addVenueFromTillVenue,
   archiveVenue,
+  CardPaymentOpenError,
   type ChangeTrace,
   MAX_VENUE_NAME_LENGTH,
   ProvisionError,
@@ -37,7 +38,7 @@ import {
   restoreVenue,
   unpublishVenue,
 } from '@restro/core/apply'
-import { hasOpenPrepayment } from '@restro/core/service'
+import { openCardPayment } from '@restro/core/service'
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
 import { suggestSlug } from '@/lib/slug'
@@ -410,15 +411,7 @@ export async function deleteVenueAction(input: unknown): Promise<DeleteVenueResu
       userId: user.id,
       sessionId,
     })
-    const archived = await archiveVenue(
-      pool,
-      organization.id,
-      venueId,
-      {
-        openPrepayments: hasOpenPrepayment,
-      },
-      trace,
-    )
+    const archived = await archiveVenue(pool, organization.id, venueId, { openCardPayment }, trace)
     // A deleted venue's Log can no longer be opened, so the server's log says who did it too.
     if (actor.startsWith('operator:')) {
       logInfo('venue_delete_by_restro_team', { actor, tenantId: organization.id, venueId })
@@ -451,9 +444,11 @@ export async function deleteVenueAction(input: unknown): Promise<DeleteVenueResu
     return { ok: true, filesQueued }
   } catch (error) {
     if (error instanceof Error && 'digest' in error) throw error
+    if (error instanceof CardPaymentOpenError) {
+      return { ok: false, error: 'card_payment_open', open: error.open }
+    }
     if (error instanceof ProvisionError) {
       if (error.code === 'venue_archived') return { ok: false, error: 'venue_archived' }
-      if (error.code === 'prepayments_open') return { ok: false, error: 'prepayments_open' }
       if (error.code === 'invalid_input' || error.code === 'venue_missing') {
         return { ok: false, error: 'invalid' }
       }

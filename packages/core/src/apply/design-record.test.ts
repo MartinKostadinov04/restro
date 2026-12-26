@@ -28,7 +28,7 @@ import {
   appDatabaseUrl,
   cleanUp,
   hasDatabase,
-  NO_OPEN_PREPAYMENTS,
+  NO_OPEN_PAYMENTS,
   openOwnerPool,
   testSlug,
 } from './test-database'
@@ -172,7 +172,7 @@ describe.skipIf(!hasDatabase)('the design record (as the restro_app role)', () =
     ).id as `vn_${string}`
     archivedVenueId = (await provisionVenue(app, tenant, { name: 'Gone', slug: testSlug('gone') }))
       .id as `vn_${string}`
-    await archiveVenue(app, tenant, archivedVenueId, NO_OPEN_PREPAYMENTS)
+    await archiveVenue(app, tenant, archivedVenueId, NO_OPEN_PAYMENTS)
     menu = await provisionMenu(app, tenant, venueId)
     const section = newId('nd') as NodeId
     const item = newId('nd') as NodeId

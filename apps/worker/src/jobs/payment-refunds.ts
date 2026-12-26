@@ -26,6 +26,12 @@
 // made with Restro's key that has no row of ours) does that; a row already written is sent even
 // then. Nothing here logs an amount, a provider id or a key.
 //
+// A refund that has to wait holds back no other (#1290): a run goes through all of them a page at a
+// time, for at most `RUN_BUDGET_MS`, and the next run goes on where it stopped (`RefundProgress`).
+// One that was sent and is still not read back after a day is told to Restro's team once
+// (`payment.refund_unread`), and goes on being read. One that nothing can be asked about is counted
+// and logged.
+//
 // One run at a time per worker (`retryLimit: 0`, ticks do not overlap for long): two runs asking
 // for one row at the same moment use the same key, and the provider refunds once; one that asks later
 // is told of the other's call before it makes its own (`mayCall`).
@@ -41,6 +47,8 @@ import {
   applyService,
   type PendingRefund,
   pendingRefunds,
+  type RefundBlocked,
+  type RefundPlace,
   refundBoundsProblem,
   wholeCardRefundProblem,
 } from '@restro/core/service'
@@ -56,13 +64,25 @@ export interface PaymentRefundDeps {
   readonly providers: ReadonlyMap<string, PaymentProvider>
 }
 
-/** What one run did, for the log. */
-export interface RefundRunResult {
-  readonly sent: number
-  readonly failed: number
-  readonly readBack: number
-  readonly waiting: number
+/**
+ * Where the last run stopped: after this refund, or null where it came through all of them. Kept in
+ * the worker's memory only: after a restart the first run begins with the oldest again.
+ */
+export interface RefundProgress {
+  after: RefundPlace | null
 }
+
+/**
+ * How long a run goes on to a next refund. Well under the queue's 120 seconds, so that the calls of
+ * the last one still fit; one refund is always handled, however slow the run before it was.
+ */
+const RUN_BUDGET_MS = 45_000
+
+/** How many refunds that nothing can be asked about a run's log line names. */
+const BLOCKED_NAMED = 10
+
+/** What one run did, for the log. */
+export type RefundRunResult = Readonly<Record<'sent' | 'failed' | 'readBack' | 'waiting', number>>
 
 interface Env {
   readonly pool: DbPool
@@ -161,13 +181,6 @@ async function readBack(
     env.log.warn({ refundId: row.refundId }, 'a refund could not be read back: refunds unread')
     return null
   }
-  const made = refunds.value.find((refund) => refund.restroRefundId === row.refundId)
-  if (row.origin === 'share_ended' && row.providerRefundRef === null && made?.failed === false) {
-    // A whole card's refund can't be confirmed yet (#1290: `payment_refunds_line` keeps
-    // `confirmed_at` for a line's), so the reading below is not recorded for it. Its name is, as the
-    // lost answer would have done.
-    return { recorded: await recordSent(env, row, made.ref.provider), listed: true }
-  }
   const { result } = await applyService(
     env.pool,
     {
@@ -189,7 +202,7 @@ async function readBack(
   )
   return {
     recorded: result.status === 'accepted',
-    listed: made !== undefined,
+    listed: refunds.value.some((refund) => refund.restroRefundId === row.refundId),
   }
 }
 
@@ -213,167 +226,221 @@ async function lookFor(
   }
 }
 
-/** One run over every refund of ours that is not final. Never throws for what a provider causes. */
+/**
+ * Tells Restro's team that a refund sent a day ago was never read back. Asked after the refund's own
+ * reading, whatever came of it: core looks again, and says nothing of one that is on record by now.
+ */
+async function sayUnread(env: Env, row: PendingRefund): Promise<void> {
+  try {
+    await applyService(
+      env.pool,
+      { type: 'payment.refund_unread', refundId: row.refundId },
+      as(row, env),
+    )
+  } catch (error) {
+    env.log.error(
+      { refundId: row.refundId, err: describeError(error) },
+      'a refund that was never read back could not be told of',
+    )
+  }
+}
+
+/** Sends one refund, where it is not sent, and reads it back. Counts in `did` what came of it. */
+async function runOne(
+  env: Env,
+  provider: PaymentProvider,
+  row: PendingRefund,
+  keyAnswers: RefundKeyAnswers,
+  did: Record<keyof RefundRunResult, number>,
+): Promise<void> {
+  let current = row
+  if (row.providerRefundRef === null) {
+    // Before the bounds too: a refund that may have been made is not failed unread.
+    if (row.readFirst) {
+      const read = await lookFor(env, provider, row)
+      if (read === null) {
+        if (await recordNotSent(env, row, { outcome: 'unread' })) did.failed += 1
+        else did.waiting += 1
+        return
+      }
+      if (read.listed) {
+        if (read.recorded) did.readBack += 1
+        else {
+          await recordNotSent(env, row, { outcome: 'listed' })
+          did.waiting += 1
+        }
+        return
+      }
+    }
+    // Restro's own bounds, once more, in one place. The row's own amount is in the unsent total.
+    const card = {
+      state: row.state,
+      providerPaymentRef: row.providerPaymentRef,
+      capturedMinor: row.capturedMinor,
+      refundedMinor: row.refundedMinor,
+      serviceDate: row.serviceDate,
+    }
+    const unsentMinor = Math.max(0, row.unsentMinor - row.amountMinor)
+    const problem =
+      row.origin === 'share_ended'
+        ? // A card's whole capture given back before any close (D202, #1068): no line.
+          wholeCardRefundProblem({
+            card,
+            amountMinor: row.amountMinor,
+            unsentMinor,
+            serviceDate: row.refundServiceDate,
+          })
+        : refundBoundsProblem({
+            payment: card,
+            line: { closedMinor: row.closedMinor, closedQuantity: row.closedQuantity },
+            amountMinor: row.amountMinor,
+            unsentMinor,
+            // The day the staff tapped: a refund confirmed is never held back by the clock.
+            serviceDate: row.refundServiceDate,
+          })
+    if (problem !== null) {
+      env.log.warn({ refundId: row.refundId, problem }, 'a refund is outside its bounds')
+      if (await recordNotSent(env, row, { outcome: 'failed', code: problem })) did.failed += 1
+      return
+    }
+    if (!provider.capabilities.lineRefund) {
+      env.log.warn(
+        { refundId: row.refundId, code: 'not_supported' },
+        'the provider offers no line refund here',
+      )
+      if (await recordNotSent(env, row, { outcome: 'failed', code: 'not_supported' })) {
+        did.failed += 1
+      }
+      return
+    }
+    if (!(await mayCall(env, row))) {
+      did.waiting += 1
+      return
+    }
+    const answer = await provider
+      .refundLine({
+        accountRef: providerRef(row.accountRef),
+        paymentRef: providerRef(row.providerPaymentRef),
+        paymentId: PaymentIdSchema.parse(row.paymentId),
+        refundId: idSchema('rf').parse(row.refundId),
+        amountMinor: row.amountMinor,
+        idempotencyKey: row.idempotencyKey,
+      })
+      .catch((error: unknown) => {
+        // A call that threw may have landed, as one that got no answer.
+        env.log.warn({ refundId: row.refundId, err: describeError(error) }, 'the refund call threw')
+        return { kind: 'unknown' as const }
+      })
+    if (answer.kind === 'unknown') {
+      // No answer is not "no": the same key asks again next run, and the provider refunds once.
+      env.log.warn({ refundId: row.refundId }, 'a refund got no final answer; asked again next run')
+      await recordNotSent(env, row, { outcome: 'unanswered' })
+      did.waiting += 1
+      return
+    }
+    if (answer.kind === 'refused') {
+      env.log.warn(
+        { refundId: row.refundId, ...refusalFields(answer.refusal) },
+        'the provider refused a refund',
+      )
+      if (answer.refusal.code === 'amount_above_remaining') {
+        // Something went back that Restro did not know of: read it first, so that the next try
+        // asks for what is left. The list may also show this very refund.
+        const read = await lookFor(env, provider, row)
+        if (read?.listed && read.recorded) {
+          did.readBack += 1
+          return
+        }
+        if (read === null || read.listed) {
+          // What is left is not known yet (`unanswered`), or the refund is there and could not be
+          // recorded (`listed`): the key stays, and the wait's clock runs.
+          await recordNotSent(env, row, { outcome: read === null ? 'unanswered' : 'listed' })
+          did.waiting += 1
+          return
+        }
+      }
+      const { code, trace } = answer.refusal
+      if (code === 'access_lost') keyAnswers.refusedOne(row)
+      const requestId = trace?.requestId ?? null
+      if (await recordNotSent(env, row, { outcome: 'failed', code, requestId })) did.failed += 1
+      else did.waiting += 1
+      return
+    }
+    keyAnswers.tookOne(row)
+    if (!(await recordSent(env, row, answer.result.ref.provider))) {
+      did.waiting += 1
+      return
+    }
+    did.sent += 1
+    current = { ...row, providerRefundRef: answer.result.ref.provider }
+  }
+  if ((await readBack(env, provider, current))?.recorded === true) did.readBack += 1
+  else did.waiting += 1
+}
+
+/**
+ * One run over the refunds of ours that are not final. Never throws for what a provider causes.
+ * `progress` carries on from the last run; `budgetMs` is how long this one goes on to a next refund.
+ */
 export async function runPaymentRefunds(
   env: Env,
   deps: PaymentRefundDeps,
+  progress: RefundProgress = { after: null },
+  budgetMs: number = RUN_BUDGET_MS,
 ): Promise<RefundRunResult> {
-  let sent = 0
-  let failed = 0
-  let readBackCount = 0
-  let waiting = 0
+  const did = { sent: 0, failed: 0, readBack: 0, waiting: 0 }
   const keyAnswers = new RefundKeyAnswers()
-  for (const row of await pendingRefunds(env.pool)) {
-    const provider = deps.providers.get(row.providerKind)
-    if (provider === undefined) {
-      waiting += 1
-      continue
-    }
-    try {
-      let current = row
-      if (row.providerRefundRef === null) {
-        // Before the bounds too: a refund that may have been made is not failed unread.
-        if (row.readFirst) {
-          const read = await lookFor(env, provider, row)
-          if (read === null) {
-            if (await recordNotSent(env, row, { outcome: 'unread' })) failed += 1
-            else waiting += 1
-            continue
-          }
-          if (read.listed) {
-            if (read.recorded) readBackCount += 1
-            else {
-              await recordNotSent(env, row, { outcome: 'listed' })
-              waiting += 1
-            }
-            continue
-          }
-        }
-        // Restro's own bounds, once more, in one place. The row's own amount is in the unsent total.
-        const card = {
-          state: row.state,
-          providerPaymentRef: row.providerPaymentRef,
-          capturedMinor: row.capturedMinor,
-          refundedMinor: row.refundedMinor,
-          serviceDate: row.serviceDate,
-        }
-        const unsentMinor = Math.max(0, row.unsentMinor - row.amountMinor)
-        const problem =
-          row.origin === 'share_ended'
-            ? // A card's whole capture given back before any close (D202, #1068): no line.
-              wholeCardRefundProblem({
-                card,
-                amountMinor: row.amountMinor,
-                unsentMinor,
-                serviceDate: row.refundServiceDate,
-              })
-            : refundBoundsProblem({
-                payment: card,
-                line: { closedMinor: row.closedMinor, closedQuantity: row.closedQuantity },
-                amountMinor: row.amountMinor,
-                unsentMinor,
-                // The day the staff tapped: a refund confirmed is never held back by the clock.
-                serviceDate: row.refundServiceDate,
-              })
-        if (problem !== null) {
-          env.log.warn({ refundId: row.refundId, problem }, 'a refund is outside its bounds')
-          if (await recordNotSent(env, row, { outcome: 'failed', code: problem })) failed += 1
-          continue
-        }
-        if (!provider.capabilities.lineRefund) {
+  const blocked = new Map<RefundBlocked | 'no_adapter', { count: number; refundIds: string[] }>()
+  const cantAsk = (reason: RefundBlocked | 'no_adapter', refundId: string) => {
+    did.waiting += 1
+    const said = blocked.get(reason) ?? { count: 0, refundIds: [] }
+    said.count += 1
+    if (said.refundIds.length < BLOCKED_NAMED) said.refundIds.push(refundId)
+    blocked.set(reason, said)
+  }
+  const startedAt = performance.now()
+  let stopped = false
+  for await (const entry of pendingRefunds(env.pool, { from: progress.after })) {
+    if ('blocked' in entry) {
+      cantAsk(entry.blocked, entry.place.refundId)
+    } else {
+      const row = entry.refund
+      const provider = deps.providers.get(row.providerKind)
+      if (provider === undefined) cantAsk('no_adapter', row.refundId)
+      else {
+        try {
+          await runOne(env, provider, row, keyAnswers, did)
+        } catch (error) {
           env.log.warn(
-            { refundId: row.refundId, code: 'not_supported' },
-            'the provider offers no line refund here',
+            { refundId: row.refundId, err: describeError(error) },
+            'a refund step failed',
           )
-          if (await recordNotSent(env, row, { outcome: 'failed', code: 'not_supported' })) {
-            failed += 1
-          }
-          continue
+          did.waiting += 1
         }
-        if (!(await mayCall(env, row))) {
-          waiting += 1
-          continue
-        }
-        const answer = await provider
-          .refundLine({
-            accountRef: providerRef(row.accountRef),
-            paymentRef: providerRef(row.providerPaymentRef),
-            paymentId: PaymentIdSchema.parse(row.paymentId),
-            refundId: idSchema('rf').parse(row.refundId),
-            amountMinor: row.amountMinor,
-            idempotencyKey: row.idempotencyKey,
-          })
-          .catch((error: unknown) => {
-            // A call that threw may have landed, as one that got no answer.
-            env.log.warn(
-              { refundId: row.refundId, err: describeError(error) },
-              'the refund call threw',
-            )
-            return { kind: 'unknown' as const }
-          })
-        if (answer.kind === 'unknown') {
-          // No answer is not "no": the same key asks again next run, and the provider refunds once.
-          env.log.warn(
-            { refundId: row.refundId },
-            'a refund got no final answer; asked again next run',
-          )
-          await recordNotSent(env, row, { outcome: 'unanswered' })
-          waiting += 1
-          continue
-        }
-        if (answer.kind === 'refused') {
-          env.log.warn(
-            { refundId: row.refundId, ...refusalFields(answer.refusal) },
-            'the provider refused a refund',
-          )
-          if (answer.refusal.code === 'amount_above_remaining') {
-            // Something went back that Restro did not know of: read it first, so that the next try
-            // asks for what is left. The list may also show this very refund.
-            const read = await lookFor(env, provider, row)
-            if (read?.listed && read.recorded) {
-              readBackCount += 1
-              continue
-            }
-            if (read === null || read.listed) {
-              // What is left is not known yet (`unanswered`), or the refund is there and could not be
-              // recorded (`listed`): the key stays, and the wait's clock runs.
-              await recordNotSent(env, row, { outcome: read === null ? 'unanswered' : 'listed' })
-              waiting += 1
-              continue
-            }
-          }
-          const { code, trace } = answer.refusal
-          if (code === 'access_lost') keyAnswers.refusedOne(row)
-          const requestId = trace?.requestId ?? null
-          if (await recordNotSent(env, row, { outcome: 'failed', code, requestId })) failed += 1
-          else waiting += 1
-          continue
-        }
-        keyAnswers.tookOne(row)
-        if (!(await recordSent(env, row, answer.result.ref.provider))) {
-          waiting += 1
-          continue
-        }
-        sent += 1
-        current = { ...row, providerRefundRef: answer.result.ref.provider }
       }
-      if ((await readBack(env, provider, current))?.recorded === true) readBackCount += 1
-      else waiting += 1
-    } catch (error) {
-      env.log.warn({ refundId: row.refundId, err: describeError(error) }, 'a refund step failed')
-      waiting += 1
+      if (row.unreadForADay) await sayUnread(env, row)
     }
+    progress.after = entry.place
+    if (performance.now() - startedAt >= budgetMs) {
+      stopped = true
+      break
+    }
+  }
+  if (!stopped) progress.after = null
+  for (const [reason, said] of blocked) {
+    env.log.warn({ reason, ...said }, 'refunds that can’t be sent or read')
   }
   try {
     await settleRefundKeys(env, deps.providers, keyAnswers)
   } catch (error) {
     env.log.error({ err: describeError(error) }, 'the refund key’s alert could not be settled')
   }
-  return { sent, failed, readBack: readBackCount, waiting }
+  return did
 }
 
 /** `payment-refund-tick`: sends and reads back Restro's own refunds, every minute. */
 export function createPaymentRefundJob(deps: PaymentRefundDeps): JobDefinition {
+  const progress: RefundProgress = { after: null }
   return defineJob({
     name: JOB_NAMES.paymentRefundTick,
     schedule: { cron: '* * * * *', tz: 'Europe/Sofia' },
@@ -387,7 +454,8 @@ export function createPaymentRefundJob(deps: PaymentRefundDeps): JobDefinition {
     },
     async handler(jobs, context) {
       const jobId = `payment-refund-${jobs[0]?.id ?? context.workerId}`
-      const result = await runPaymentRefunds({ pool: context.pool, log: context.log, jobId }, deps)
+      const env = { pool: context.pool, log: context.log, jobId }
+      const result = await runPaymentRefunds(env, deps, progress)
       context.log.debug({ ...result }, JOB_NAMES.paymentRefundTick)
     },
   })

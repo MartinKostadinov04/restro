@@ -187,6 +187,9 @@ interface Strings {
   readonly refundUnansweredBody: (provider: string, paymentId: string) => string
   /** The provider holds the refund, and Restro could not record it (#1290). */
   readonly refundUnsavedBody: (provider: string, paymentId: string) => string
+  /** A sent refund that was never read back for a day, for Restro's team (#1290): no amount. */
+  readonly refundUnread: (venue: string) => string
+  readonly refundUnreadBody: (provider: string, paymentId: string, sentAt: string) => string
   readonly prepaymentCaptureFailed: (venue: string) => string
   readonly prepaymentCaptureFailedBody: string
   readonly prepaymentStuck: (venue: string) => string
@@ -451,6 +454,9 @@ const EN: Strings = {
     `There is no final answer from ${provider}, so it isn’t known if the money went back. Restro keeps asking. Payment ${paymentId}.`,
   refundUnsavedBody: (provider, paymentId) =>
     `The refund is on record at ${provider}, but Restro can’t save it. Restro keeps trying. Payment ${paymentId}.`,
+  refundUnread: (venue) => `${venue}: a refund isn’t confirmed after a day`,
+  refundUnreadBody: (provider, paymentId, sentAt) =>
+    `Payment ${paymentId}, refund sent ${sentAt}. The record of it at ${provider} was never read back.`,
   paymentOutcomeUnknown: (venue, table) =>
     `${venue}: not known if a card payment was charged (${table})`,
   songOutcomeUnknown: (venue) => `${venue}: not known if a song request’s payment was charged`,
@@ -725,6 +731,9 @@ const BG: Strings = {
     `Няма окончателен отговор от ${provider}, затова не е ясно дали сумата е върната. Restro продължава да пита. Плащане ${paymentId}.`,
   refundUnsavedBody: (provider, paymentId) =>
     `Връщането е отбелязано при ${provider}, но Restro не успява да го запише. Restro продължава да опитва. Плащане ${paymentId}.`,
+  refundUnread: (venue) => `${venue}: връщане без потвърждение повече от ден`,
+  refundUnreadBody: (provider, paymentId, sentAt) =>
+    `Плащане ${paymentId}, връщането е изпратено на ${sentAt}. Записът за него в ${provider} така и не е прочетен.`,
   paymentOutcomeUnknown: (venue, table) =>
     `${venue}: не е ясно дали плащане с карта е таксувано (${table})`,
   songOutcomeUnknown: (venue) => `${venue}: не е ясно дали плащане за музикална заявка е таксувано`,
@@ -910,6 +919,15 @@ function itemsOf(details: Readonly<Record<string, unknown>>): string {
 function clockOf(at: Date, timeZone: string): string {
   const { hour, minute } = wallClock(at, timeZone)
   return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`
+}
+
+/** `25 Dec 2026, 00:30` on the venue's clocks, or null where the details hold no such time. */
+function dayAndClockOf(value: unknown, words: Strings, context: MessageContext): string | null {
+  const at = typeof value === 'string' ? new Date(value) : null
+  if (at === null || Number.isNaN(at.getTime()) || context.timeZone === undefined) return null
+  const { year, month, day } = wallClock(at, context.timeZone)
+  const date = [String(year), ...[month, day].map((n) => String(n).padStart(2, '0'))].join('-')
+  return `${words.day(date)}, ${clockOf(at, context.timeZone)}`
 }
 
 /**
@@ -1183,6 +1201,17 @@ export function alertMessage(
       }
     }
     case 'payment_stuck':
+      if (alert.details.step === 'refundRead') {
+        const sentAt = dayAndClockOf(alert.details.sentAt, words, context)
+        return {
+          title: words.refundUnread(venueName),
+          // The Log's line keeps no time, and its title says enough.
+          body:
+            sentAt === null
+              ? ''
+              : words.refundUnreadBody(provider, asText(alert.details.paymentId) ?? '', sentAt),
+        }
+      }
       // About its refund, whoever's payment it is; an older alert names no provider.
       if (alert.details.step === 'refund' && asText(alert.details.providerKind) !== null) {
         const paymentId = asText(alert.details.paymentId) ?? ''

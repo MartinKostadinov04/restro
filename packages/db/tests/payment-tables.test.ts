@@ -909,6 +909,37 @@ describe.skipIf(!hasDatabase)('paying tables (migration 0030)', () => {
     }
   })
 
+  it('lets a refund that Restro made be confirmed, a card’s whole refund too, never the venue’s own (migration 0096)', async () => {
+    const holdId = testId('ph')
+    await withTenantWrite(app, a.tenantId, (tx) =>
+      tx.insert(paymentHolds).values(holdRow(a, { id: holdId })),
+    )
+    const refund = (fields: Partial<typeof paymentRefunds.$inferInsert>) =>
+      withTenantWrite(app, a.tenantId, (tx) =>
+        tx.insert(paymentRefunds).values({
+          tenantId: a.tenantId,
+          venueId: a.venueId,
+          id: testId('rf'),
+          paymentId: a.paymentId,
+          amountMinor: 100,
+          serviceDate: DAY,
+          ...PROVENANCE,
+          ...fields,
+        }),
+      )
+    await refund({ origin: 'share_ended', holdId, confirmedAt: new Date() })
+    await refund({ origin: 'line', linePosition: 7, confirmedAt: new Date() })
+    for (const fields of [
+      { origin: 'provider', confirmedAt: new Date() },
+      { origin: 'share_ended', holdId, linePosition: 1 },
+      { origin: 'line' },
+    ] as const) {
+      expect(await databaseError(refund(fields)), JSON.stringify(fields)).toMatch(
+        /payment_refunds_line/,
+      )
+    }
+  })
+
   it("keeps a group payment's holds within the route's shape (migration 0058)", async () => {
     const hold = (patch: Partial<typeof paymentHolds.$inferInsert>) =>
       withTenantWrite(app, a.tenantId, (tx) => tx.insert(paymentHolds).values(holdRow(a, patch)))
