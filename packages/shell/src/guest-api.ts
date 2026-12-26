@@ -215,6 +215,7 @@ const ShareFields = {
     .strictObject({
       state: z.enum(SHARE_HOLD_STATES),
       reason: z.string().max(64).nullable(),
+      /** What the card is asked for: the part with its tip already in it. */
       amountMinor: minor,
       tipMinor: minor,
       form: z
