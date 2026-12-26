@@ -1209,7 +1209,8 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
       expect(await keyAlerts()).toHaveLength(1)
     })
 
-    it('the refund key is refused at a second club while its alert stands at the first: no second alert', async () => {
+    /** The alert, standing at another club of another organisation; and where it is open. */
+    async function alertAtAnotherClub() {
       await forgetKeyAlerts()
       const first = newId('tn')
       await provisionTenant(pool, { tenantId: first, name: 'First club' })
@@ -1237,6 +1238,11 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
           `select venue_id from restro.alerts
             where kind = 'payment_refund_key_refused' and done_at is null`,
         )
+      return { firstVenue, open }
+    }
+
+    it('the refund key is refused at a second club while its alert stands at the first: no second alert', async () => {
+      const { firstVenue, open } = await alertAtAnotherClub()
       const target = await asked()
       answers = [noAccess()]
       refundAccess = KEY_REFUSED
@@ -1348,6 +1354,25 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
       await run()
       expect(requests).toEqual([])
       expect(await keyAlerts()).toEqual([])
+    })
+
+    it('a refund refused at a venue deleted since doesn’t keep the alert open: nothing asks for it any more', async () => {
+      const { firstVenue, open } = await alertAtAnotherClub()
+      await asked()
+      answers = [noAccess()]
+      refundAccess = KEY_REFUSED
+      await run()
+      expect(await open()).toEqual([{ venue_id: firstVenue }])
+      requests.length = 0
+      await query('update restro.venues set archived_at = now() where id = $1', [venueId])
+      try {
+        refundAccess = KEY_TAKEN
+        await run()
+        expect(requests).toEqual([])
+        expect(await open()).toEqual([])
+      } finally {
+        await query('update restro.venues set archived_at = null where id = $1', [venueId])
+      }
     })
 
     it('a run whose time is up before it reaches the refused refund leaves the alert open', async () => {
