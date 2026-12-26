@@ -102,7 +102,11 @@ export async function saveFillRows(
     const { outcome } = answer
     if (outcome.kind === 'left_out') leftOut(outcome.reason)
     else if (outcome.kind === 'unchanged') results.push({ kind: 'unchanged', itemId })
-    else results.push({ kind: 'saved', itemId, written: outcome.changes.flatMap(cellsOf) })
+    else {
+      // One text may have left two layers of ours at once: its cell is named once.
+      const written = [...new Set(outcome.changes.flatMap(cellsOf))]
+      results.push({ kind: 'saved', itemId, written })
+    }
   }
   return { ok: true, rows: results }
 }

@@ -429,10 +429,54 @@ describe('ItemSheet', () => {
     await screen.findByTestId('item-sheet-title')
     await userEvent.click(screen.getByRole('button', { name: /revert allergens/i }))
     await waitFor(() =>
-      expect(A.revertItemFieldAction).toHaveBeenCalledWith('vn_x', ITEM, 'allergens'),
+      expect(A.revertItemFieldAction).toHaveBeenCalledWith('vn_x', ITEM, 'allergens', undefined, {
+        manual: null,
+        override: null,
+        till: null,
+      }),
     )
     await waitFor(() =>
       expect(screen.queryByRole('button', { name: /revert allergens/i })).toBeNull(),
+    )
+  })
+
+  it('keeps ours, and takes the text of the POS, for one language: the values seen go along (#1381)', async () => {
+    const loaded = {
+      manual: { de_DE: 'Haus-Negroni', fr_FR: 'Negroni maison' },
+      override: null,
+      till: { bg_BG: 'Негрони', de_DE: 'Negroni 80', fr_FR: 'Negroni 80 ml' },
+    }
+    A.loadItemSheetAction.mockResolvedValue(
+      sheetData({
+        fields: {
+          name: {
+            value: { bg_BG: 'Негрони', ...loaded.manual },
+            provenance: 'stale',
+            canRevert: true,
+            canKeep: true,
+            tillValue: loaded.till,
+            loaded,
+            overTill: [
+              { locale: 'de_DE', tillText: 'Negroni 80', stale: true, canKeep: true },
+              { locale: 'fr_FR', tillText: 'Negroni 80 ml', stale: true, canKeep: true },
+            ],
+          },
+        },
+      }),
+    )
+    A.keepItemOverrideAction.mockResolvedValue({ ok: false, error: 'stale_value' })
+    A.revertItemFieldAction.mockResolvedValue({ ok: false, error: 'stale_value' })
+    renderWithIntl(<ItemSheet itemId={ITEM} venueId="vn_x" />)
+    await screen.findByTestId('item-sheet-title')
+    await userEvent.click(screen.getByRole('button', { name: 'Keep my value for Name (German)' }))
+    await waitFor(() =>
+      expect(A.keepItemOverrideAction).toHaveBeenCalledWith('vn_x', ITEM, 'name', 'de_DE', loaded),
+    )
+    await userEvent.click(
+      await screen.findByRole('button', { name: "Take barsy's value for Name (French)" }),
+    )
+    await waitFor(() =>
+      expect(A.revertItemFieldAction).toHaveBeenCalledWith('vn_x', ITEM, 'name', 'fr_FR', loaded),
     )
   })
 

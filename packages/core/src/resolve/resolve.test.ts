@@ -100,7 +100,7 @@ describe('ownership matrix (Item)', () => {
       'name',
       'override',
       { en_US: 'Classic Negroni' },
-      { basis: { bg_BG: 'Старо', en_US: 'Negroni' } },
+      { basis: { bg_BG: 'Негрони', en_US: 'Negroni (old)' } },
     )
     const menu = run(stale)
     expect(item(menu).fields.name?.locales?.en_US?.provenance).toBe('stale')
@@ -108,14 +108,38 @@ describe('ownership matrix (Item)', () => {
     expect(menu.issues).toContainEqual({ code: 'V12', severity: 'warning' })
   })
 
-  it("description: builder copy wins, the till's text only a fallback", () => {
+  it('name: not stale when the till changes a language ours does not cover (#1381)', () => {
+    const builder = oneItemMenu().set(
+      ITEM,
+      'name',
+      'override',
+      { en_US: 'Classic Negroni' },
+      { basis: { bg_BG: 'Старо', en_US: 'Negroni' } },
+    )
+    const menu = run(builder)
+    expect(item(menu).fields.name?.value).toEqual({ bg_BG: 'Негрони', en_US: 'Classic Negroni' })
+    expect(item(menu).issues).toEqual([])
+    expect(menu.issues).toEqual([])
+  })
+
+  it('name: a translation of ours stays, marked, when the till has its own (#1381)', () => {
+    const builder = oneItemMenu().set(ITEM, 'name', 'manual', { en_US: 'Classic Negroni' })
+    const menu = run(builder)
+    expect(item(menu).fields.name?.value).toEqual({ bg_BG: 'Негрони', en_US: 'Classic Negroni' })
+    expect(codes(item(menu).issues)).toEqual(['stale_override'])
+    expect(menu.issues).toContainEqual({ code: 'V12', severity: 'warning' })
+  })
+
+  it("description: ours wins per language, marked where the till's differs", () => {
     const builder = oneItemMenu()
       .set(ITEM, 'description', 'till', { bg_BG: 'till', en_US: 'till' })
       .set(ITEM, 'description', 'manual', { en_US: 'Gin, Campari, vermouth' })
-    expect(item(run(builder)).fields.description?.value).toEqual({
+    const negroni = item(run(builder))
+    expect(negroni.fields.description?.value).toEqual({
       bg_BG: 'till',
       en_US: 'Gin, Campari, vermouth',
     })
+    expect(codes(negroni.issues)).toEqual(['stale_override'])
   })
 
   it('price: locked to the till on a linked item; a manual price there is ignored and reported', () => {
