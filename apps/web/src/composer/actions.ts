@@ -14,6 +14,7 @@
 // its own sections, renames over the till's text, and never creates or deletes an item or deletes
 // a section of the till (`till_venue`, `till_section`).
 import {
+  type Actor,
   type ChangeSet,
   type ChangeSetOp,
   CurrencySchema,
@@ -30,6 +31,8 @@ import {
 import {
   ApplyError,
   apply,
+  HELD_NEW_ACTOR,
+  heldNewItemOps,
   itemsOfVenue,
   loadMenuDocument,
   loadUnplacedItems,
@@ -98,7 +101,13 @@ const CreateItemInput = z.strictObject({
   price: z.string().max(12).optional(),
   sortKey: SortKeySchema,
 })
-const SetItemHiddenInput = z.strictObject({ ...Scope, itemId: nodeId, hidden: z.boolean() })
+const SetItemHiddenInput = z.strictObject({
+  ...Scope,
+  itemId: nodeId,
+  hidden: z.boolean(),
+  /** Hide it again as new from the POS and not shown yet (the Undo of showing such an item). */
+  held: z.literal(true).optional(),
+})
 const SetSectionHiddenInput = z.strictObject({ ...Scope, sectionId: nodeId, hidden: z.boolean() })
 /** Languages whose own text goes (the Undo of a rename that added one), none of them also in the text. */
 const ClearLocales = z.array(LocaleSchema).max(8).optional()
@@ -167,6 +176,8 @@ async function perform(
   build: (
     context: Context,
   ) => Promise<ChangeSetOp[] | ActionResult | null> | ChangeSetOp[] | ActionResult | null,
+  /** Who the change set names instead of the signed-in person. */
+  as?: Actor,
 ): Promise<ActionResult> {
   try {
     const { organization, user, sessionId } = await requireTenant()
@@ -197,7 +208,7 @@ async function perform(
       id: newId('cs'),
       source: 'manual',
       jobId: newId('jb'),
-      actor,
+      actor: as ?? actor,
       observedAt: new Date().toISOString(),
       ops,
     }
@@ -358,13 +369,21 @@ export async function createItemAction(input: unknown): Promise<ActionResult> {
 export async function setItemHiddenAction(input: unknown): Promise<ActionResult> {
   const parsed = SetItemHiddenInput.safeParse(input)
   if (!parsed.success) return INVALID
-  const { venueId, menuId, itemId, hidden } = parsed.data
-  return perform({ venueId, menuId }, async (context) => {
-    const node = await getNodeBasics(context.tenantId, itemId)
-    if (node?.type !== 'item' || node.status === 'archived') return null
-    if (!(await ofVenue(context, itemId))) return NOT_FOUND
-    return setItemHiddenOps({ itemId, hidden, status: node.status })
-  })
+  const { venueId, menuId, itemId, hidden, held } = parsed.data
+  const asNew = hidden && held === true
+  return perform(
+    { venueId, menuId },
+    async (context) => {
+      const node = await getNodeBasics(context.tenantId, itemId)
+      if (node?.type !== 'item' || node.status === 'archived') return null
+      if (!(await ofVenue(context, itemId))) return NOT_FOUND
+      // The hide as the sync writes it: who wrote it is what marks the item as new (D75).
+      return asNew
+        ? heldNewItemOps([itemId])
+        : setItemHiddenOps({ itemId, hidden, status: node.status })
+    },
+    asNew ? HELD_NEW_ACTOR : undefined,
+  )
 }
 
 /** Hides or shows a section (its status). */

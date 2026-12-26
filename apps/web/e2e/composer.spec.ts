@@ -221,6 +221,8 @@ test('the item barsy hides cannot be shown from the composer', async () => {
   await expect(row).toHaveAttribute('data-hidden-by', 'till')
   await expect(row.getByTestId('hidden-badge')).toHaveText('Скрито от barsy')
   await expect(row.getByTestId('item-visible')).toBeDisabled()
+  // The switch shows what guests see, not only the owner's own choice (#1365).
+  await expect(row.getByTestId('item-visible')).not.toBeChecked()
   await expect(row).toContainText('Скрито в barsy. Показвайте го там.')
   await row.getByTestId('item-visible').click({ force: true })
   await settle()
@@ -402,7 +404,7 @@ test('creates a section of our own, nests it under another and hides it', async 
 
   await expect(page.getByTestId('pane-title')).toHaveText(newSectionName)
   await expect(page.getByTestId('origin-badge')).toHaveText('Създадено тук')
-  await expect(page.getByTestId('item-list-empty')).toContainText('В тази секция няма артикули')
+  await expect(page.getByTestId('item-list-empty')).toContainText('Тук още няма артикули')
   await settle()
   await page.reload()
   await expect(page.getByTestId('pane-title')).toHaveText(newSectionName)
@@ -461,7 +463,9 @@ test('creates a section of our own, nests it under another and hides it', async 
   await page.getByTestId('section-delete').click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(treeRow(renamed)).toHaveCount(0)
-  const toast = page.locator('[data-sonner-toast]').filter({ hasText: 'Секцията е изтрита' })
+  const toast = page
+    .locator('[data-sonner-toast]')
+    .filter({ hasText: 'артикулите ѝ са в „Неподредени“' })
   await expect(toast).toBeVisible()
   await toast.getByRole('button', { name: 'Отмяна' }).click()
   await expect(treeRow(renamed)).toHaveCount(1)

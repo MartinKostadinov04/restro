@@ -42,7 +42,9 @@ import { Button } from '@/components/ui/button'
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
@@ -102,6 +104,8 @@ import { type ComposerOp, reduceView } from './reducer'
 import { SectionTree } from './section-tree'
 import { SelectionBar } from './selection-bar'
 import { setItemsSoldOutAction } from './sold-out-actions'
+import { SoldOutChip } from './sold-out-chip'
+import { InTabRow } from './tab-row'
 import {
   createTagAction,
   moveTagAction,
@@ -110,7 +114,8 @@ import {
   updateTagAction,
 } from './tag-actions'
 import { TagsPanel } from './tags-panel'
-import { childIdsOf, flattenSections } from './tree'
+import { childIdsOf } from './tree'
+import { goneRows, itemSwitch, listedSections, shownChildIds, storedIndex } from './truth'
 import {
   deletedItemOf,
   deletedSectionOf,
@@ -157,11 +162,14 @@ interface ComposerProps {
   readonly payFirstDefault: PaymentMode | null
 }
 
-/** The section to open first: the one in the URL, else the first one, else Unsorted. */
+/**
+ * The section to open first: the one in the URL, else the first one still in the list, else
+ * Unsorted. With every section dropped by the POS and nothing unsorted, none: the fold opens.
+ */
 function initialSelection(view: ComposerView, requested: string | null): Selection | null {
   if (requested === UNSORTED_KEY) return UNSORTED_KEY
   if (requested !== null && isId('nd', requested) && view.sections[requested]) return requested
-  return view.rootIds[0] ?? (view.unsortedIds.length > 0 ? UNSORTED_KEY : null)
+  return shownChildIds(view, null)[0] ?? (view.unsortedIds.length > 0 ? UNSORTED_KEY : null)
 }
 
 export function Composer({
@@ -337,6 +345,7 @@ export function Composer({
                 : toSectionId === null
                   ? t('undo.movedUnsorted')
                   : t('undo.movedTo', {
+                      name: itemName(view, itemId, t('unnamedItem')),
                       section: sectionTitle(view, toSectionId, t('untitledSection')),
                     }),
             stillCurrent: (now) => itemMoveStands(now, move),
@@ -358,10 +367,20 @@ export function Composer({
     const others: KeyedId<NodeId>[] = childIdsOf(view, parentId)
       .filter((id) => id !== sectionId)
       .map((id) => ({ id, key: view.sections[id]?.sortKey ?? '' }))
+    // `index` counts the sections a person sees; the folded ones keep their places between them.
     const keys =
       index === undefined
         ? [{ id: sectionId, key: keyAtEnd(others) }]
-        : planKeys(others, sectionId, index)
+        : planKeys(
+            others,
+            sectionId,
+            storedIndex(
+              childIdsOf(view, parentId),
+              shownChildIds(view, parentId),
+              sectionId,
+              index,
+            ),
+          )
     const move: SectionMove = { sectionId, parentId, keys }
     const inverse = inverseSectionMove(view, move)
     const reordered = view.sections[sectionId]?.parentId === parentId
@@ -377,6 +396,7 @@ export function Composer({
               : parentId === null
                 ? t('undo.movedTop')
                 : t('undo.movedTo', {
+                    name: sectionTitle(view, sectionId, t('untitledSection')),
                     section: sectionTitle(view, parentId, t('untitledSection')),
                   }),
             stillCurrent: (now) => sectionMoveStands(now, move),
@@ -396,7 +416,7 @@ export function Composer({
   /** One step up or down among the sections of the same parent. */
   function stepSection(sectionId: NodeId, step: -1 | 1) {
     const parentId = view.sections[sectionId]?.parentId ?? null
-    const siblings = childIdsOf(view, parentId)
+    const siblings = shownChildIds(view, parentId)
     const at = siblings.indexOf(sectionId)
     if (at < 0 || at + step < 0 || at + step >= siblings.length) return
     moveSection(sectionId, parentId, at + step)
@@ -416,6 +436,7 @@ export function Composer({
       origin: 'owned',
       hidden: false,
       shown: false,
+      ownShown: true,
       sortKey,
       childIds: [],
       issues: [],
@@ -476,6 +497,7 @@ export function Composer({
       origin: 'owned',
       hiddenBy: null,
       shown: false,
+      ownShown: true,
       issues,
       tags: [],
       dietary: [],
@@ -511,17 +533,20 @@ export function Composer({
     toggleItemHidden: (itemId) => {
       const item = view.items[itemId]
       // The till's hide (and any other layer's) is not ours to undo (rule 5).
-      if (!item || item.hiddenBy === 'till' || item.hiddenBy === 'other') return
+      if (!item || itemSwitch(item).blocked) return
       const hidden = item.hiddenBy === null
+      const name = itemName(view, itemId, t('unnamedItem'))
+      // Undo of showing a new item puts it back as new, not as hidden by a person.
+      const held = item.hiddenBy === 'new_from_till' ? { held: true } : {}
       mutate(
         { type: 'setItemHidden', itemId, hidden },
         () => setItemHiddenAction({ venueId, menuId, itemId, hidden }),
         {
           id: `hide:${itemId}`,
-          text: t(hidden ? 'undo.hidden' : 'undo.shown'),
+          text: t(hidden ? 'undo.hidden' : 'undo.shown', { name }),
           stillCurrent: (now) => itemHiddenIs(now, itemId, hidden),
-          op: { type: 'setItemHidden', itemId, hidden: !hidden },
-          write: () => setItemHiddenAction({ venueId, menuId, itemId, hidden: !hidden }),
+          op: { type: 'setItemHidden', itemId, hidden: !hidden, ...held },
+          write: () => setItemHiddenAction({ venueId, menuId, itemId, hidden: !hidden, ...held }),
         },
       )
     },
@@ -534,7 +559,9 @@ export function Composer({
         () => setSectionHiddenAction({ venueId, menuId, sectionId, hidden }),
         {
           id: `hide:${sectionId}`,
-          text: t(hidden ? 'undo.hidden' : 'undo.shown'),
+          text: t(hidden ? 'undo.hidden' : 'undo.shown', {
+            name: sectionTitle(view, sectionId, t('untitledSection')),
+          }),
           stillCurrent: (now) => now.sections[sectionId]?.hidden === hidden,
           op: { type: 'setSectionHidden', sectionId, hidden: !hidden },
           write: () => setSectionHiddenAction({ venueId, menuId, sectionId, hidden: !hidden }),
@@ -610,7 +637,9 @@ export function Composer({
         () => deleteSectionAction({ venueId, menuId, sectionId }),
         {
           id: `delete:${sectionId}`,
-          text: t('undo.deletedSection'),
+          text: t('undo.deletedSection', {
+            name: sectionTitle(view, sectionId, t('untitledSection')),
+          }),
           stillCurrent: (now) => now.sections[sectionId] === undefined,
           op: {
             type: 'restoreSection',
@@ -754,7 +783,10 @@ export function Composer({
           ? undefined
           : {
               id: `sold_out:${changed.join(',')}`,
-              text: t(soldOut ? 'undo.soldOut' : 'undo.backOnSale', { count: changed.length }),
+              text: t(soldOut ? 'undo.soldOut' : 'undo.backOnSale', {
+                count: changed.length,
+                name: itemName(view, changed[0] as NodeId, t('unnamedItem')),
+              }),
               stillCurrent: (now) =>
                 changed.every((id) => now.items[id]?.soldOutTonight === soldOut),
               op: { type: 'setSoldOut', itemIds: changed, soldOut: !soldOut },
@@ -817,7 +849,7 @@ export function Composer({
         : (view.placements[items.sectionId]?.length ?? 0)
     }
     const list = parseSectionList(droppableId)
-    return list ? childIdsOf(view, list.parentId).length : 0
+    return list ? shownChildIds(view, list.parentId).length : 0
   }
 
   // While an item is dragged with a mouse or a finger, follow the pointer: a tree row can only be
@@ -926,7 +958,7 @@ export function Composer({
         t('dnd.dropped', {
           name,
           position: intent.index + 1,
-          total: childIdsOf(view, intent.parentId).length,
+          total: shownChildIds(view, intent.parentId).length,
         }),
       )
       return
@@ -949,7 +981,8 @@ export function Composer({
     }
   }
 
-  const sectionOptions = flattenSections(view)
+  const sectionOptions = listedSections(view)
+  const goneOptions = goneRows(view)
 
   return (
     <TillLabelProvider label={view.tillLabel}>
@@ -1054,16 +1087,30 @@ export function Composer({
                     </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
-                    {sectionOptions.map(({ id, depth }) => (
-                      <SelectItem key={id} value={id}>
-                        <span style={{ paddingInlineStart: `${(depth - 1) * 0.75}rem` }}>
-                          {sectionTitle(view, id, t('untitledSection'))}
-                        </span>
+                    <SelectGroup>
+                      {sectionOptions.map(({ id, depth }) => (
+                        <SelectItem key={id} value={id}>
+                          <span style={{ paddingInlineStart: `${(depth - 1) * 0.75}rem` }}>
+                            {sectionTitle(view, id, t('untitledSection'))}
+                          </span>
+                        </SelectItem>
+                      ))}
+                      <SelectItem value={UNSORTED_KEY}>
+                        {t('unsorted')} ({view.unsortedIds.length})
                       </SelectItem>
-                    ))}
-                    <SelectItem value={UNSORTED_KEY}>
-                      {t('unsorted')} ({view.unsortedIds.length})
-                    </SelectItem>
+                    </SelectGroup>
+                    {goneOptions.length > 0 ? (
+                      <SelectGroup>
+                        <SelectLabel>{t('goneFold', { source: view.tillLabel })}</SelectLabel>
+                        {goneOptions.map(({ id, depth }) => (
+                          <SelectItem key={id} value={id}>
+                            <span style={{ paddingInlineStart: `${depth * 0.75}rem` }}>
+                              {sectionTitle(view, id, t('untitledSection'))}
+                            </span>
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    ) : null}
                   </SelectContent>
                 </Select>
               </div>
@@ -1075,6 +1122,11 @@ export function Composer({
             <ItemPane />
           </div>
         </DragDropContext>
+
+        {/* The sold-out button sits beside Structure and Design, for the whole menu. */}
+        <InTabRow>
+          <SoldOutChip />
+        </InTabRow>
 
         <SelectionBar />
         {/* Outside the drag-and-drop context above: the panel has a list of its own to reorder. */}

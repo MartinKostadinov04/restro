@@ -7,7 +7,6 @@ import { screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
-import { SAMPLE_TILL_LABEL } from '@/fields/samples'
 import { renderWithIntl } from '@/test-utils'
 
 import { ItemPane } from './item-pane'
@@ -158,8 +157,7 @@ describe('where the New item buttons are', () => {
     expect(screen.queryByTestId('new-item')).toBeNull()
     expect(screen.queryByTestId('new-item-empty')).toBeNull()
     const empty = screen.getByTestId('item-list-empty').textContent ?? ''
-    expect(empty).toContain(`Items come from ${SAMPLE_TILL_LABEL}`)
-    expect(empty).toContain('photos, descriptions and tags are added here')
+    expect(empty).toContain('Use “Move to…” on an item in another section.')
     expect(empty).not.toContain('New item')
   })
 

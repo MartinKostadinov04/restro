@@ -104,7 +104,7 @@ beforeEach(() => {
 })
 
 describe('hide and show', () => {
-  it('says "Hidden from guests" with Undo, and Undo shows the item again', async () => {
+  it('says it is hidden from the next publish, with Undo, and Undo shows the item again', async () => {
     const { view, ids } = handMade()
     const screen_ = renderWithIntl(screenOf(view, ids.menu), { locale: 'en' })
     await userEvent.click(within(rowOf(ids.negroni)).getByTestId('item-visible'))
@@ -114,7 +114,7 @@ describe('hide and show', () => {
       itemId: ids.negroni,
       hidden: true,
     })
-    const undo = undoOf('Hidden from guests')
+    const undo = undoOf('“Negroni” is hidden from the next publish')
     // One toast per thing and kind of change: a second tap updates it, never stacks another.
     expect(undo.id).toBe(`hide:${ids.negroni}`)
 
@@ -138,7 +138,7 @@ describe('hide and show', () => {
     const { view, ids } = handMade()
     renderWithIntl(screenOf(view, ids.menu), { locale: 'en' })
     await userEvent.click(within(rowOf(ids.negroni)).getByTestId('item-visible'))
-    const undo = undoOf('Hidden from guests')
+    const undo = undoOf('“Negroni” is hidden from the next publish')
     // The view still shows it as shown: someone showed it again meanwhile.
     vi.mocked(actions.setItemHiddenAction).mockClear()
     await undo.press()
@@ -149,7 +149,7 @@ describe('hide and show', () => {
     )
   })
 
-  it('a section: "Hidden from guests" and Undo shows it again', async () => {
+  it('a section: says it is hidden from the next publish, and Undo shows it again', async () => {
     const { view, ids } = handMade()
     const rendered = renderWithIntl(screenOf(view, ids.menu), { locale: 'en' })
     await userEvent.click(screen.getByTestId('section-visible'))
@@ -159,7 +159,7 @@ describe('hide and show', () => {
       sectionId: ids.cocktails,
       hidden: true,
     })
-    const undo = undoOf('Hidden from guests')
+    const undo = undoOf('“Section a0” is hidden from the next publish')
     expect(undo.id).toBe(`hide:${ids.cocktails}`)
     rendered.rerender(
       screenOf(
@@ -254,7 +254,7 @@ describe('reordering', () => {
         toSectionId: ids.beer,
       }),
     )
-    const undo = undoOf('Moved to “Section a1”')
+    const undo = undoOf('“Negroni” moved to “Section a1”')
     expect(undo.id).toBe(`move:${ids.negroni}`)
   })
 })
@@ -404,7 +404,7 @@ describe('delete asks nothing and can be taken back', () => {
     })
   })
 
-  it('a section: "Section deleted", and Undo restores it with its sections and placements', async () => {
+  it('a section: says where its items went, and Undo restores it with its sections and placements', async () => {
     const { view, ids } = handMade()
     const rendered = renderWithIntl(screenOf(view, ids.menu), { locale: 'en' })
     const node = screen
@@ -418,7 +418,7 @@ describe('delete asks nothing and can be taken back', () => {
       menuId: ids.menu,
       sectionId: ids.cocktails,
     })
-    const undo = undoOf('Section deleted')
+    const undo = undoOf('“Section a0” deleted, its items are in Unsorted')
     const {
       [ids.cocktails]: _a,
       [ids.classics]: _b,
@@ -458,7 +458,7 @@ describe('sold out', () => {
       itemIds: [ids.negroni],
       soldOut: true,
     })
-    const undo = undoOf('Item marked sold out tonight')
+    const undo = undoOf('“Negroni” is off the guest menu within about 15 seconds')
     rendered.rerender(
       screenOf(
         {

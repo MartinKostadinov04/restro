@@ -1,6 +1,6 @@
 'use client'
 
-// The "Sold out (N)" chip in the header of the item pane (brief S3-08, D46) and the quick list it
+// The "Sold out (N)" button beside the Structure and Design tabs (brief S3-08, D46) and the quick list it
 // opens: every item a manager marked sold out tonight, across the whole menu, each with a
 // "Back on sale" button that takes OUR mark off (rule 5: it can never put back on sale an item
 // the till has off sale, and such items are not in the list at all). The chip is there for everyone

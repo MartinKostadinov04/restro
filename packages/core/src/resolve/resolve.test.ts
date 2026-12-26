@@ -54,6 +54,7 @@ describe('a complete till item', () => {
         children: [],
         itemIds: [ITEM],
         visible: true,
+        ownShown: true,
         issues: [],
       },
     ])

@@ -267,9 +267,7 @@ describe('what each kind of venue may do (D89, D90, D92)', () => {
     // no section menu, switch, rename, tick, "New", or drag.
     for (const testId of [
       'section-menu',
-      'section-visible',
       'section-layout',
-      'item-visible',
       'section-rename-start',
       'item-rename-start',
       'item-select',
@@ -279,7 +277,10 @@ describe('what each kind of venue may do (D89, D90, D92)', () => {
     ]) {
       expect(screen.queryAllByTestId(testId), testId).toHaveLength(0)
     }
-    expect(screen.queryAllByRole('switch')).toHaveLength(0)
+    // The switches that say what guests see are there, and cannot be pressed (#1365).
+    for (const control of screen.getAllByRole('switch')) {
+      expect(control).toHaveProperty('disabled', true)
+    }
     expect(screen.queryAllByRole('checkbox')).toHaveLength(0)
     expect(container.querySelectorAll('[data-rfd-drag-handle-draggable-id]')).toHaveLength(0)
     // The item's "…" menu only opens it (the sold-out mark is a right of its own).

@@ -141,6 +141,11 @@ export interface ResolvedItem {
   readonly computed: ComputedItemFields
   /** True if the item appears on the guest menu (see `resolve`). */
   readonly visible: boolean
+  /**
+   * True if the item's own data lets it be shown (status, links, `visible`, `order_mode`, no
+   * blocking issue), wherever it is placed. Sold out and off sale are `for_sale`, not this.
+   */
+  readonly ownShown: boolean
   /** Its modifier groups (ordered by id: the document carries no order for them yet). */
   readonly modifierGroupIds: readonly NodeId[]
   readonly issues: readonly Issue[]
@@ -155,6 +160,8 @@ export interface ResolvedSection {
   readonly itemIds: readonly NodeId[]
   /** True if the section appears on the guest menu (it and its parents shown, V9 passed). */
   readonly visible: boolean
+  /** True if the section's own data lets it be shown, its parents and its items aside. */
+  readonly ownShown: boolean
   readonly issues: readonly Issue[]
 }
 

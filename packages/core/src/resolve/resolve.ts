@@ -419,6 +419,7 @@ export function resolve(
       .map(buildSection),
     itemIds: itemsIn(section.id),
     visible: sectionVisible.get(section.id) === true,
+    ownShown: dataShown(section),
     issues: book.of(section.id),
   })
   const resolvedItems: Record<NodeId, ResolvedItem> = {}
@@ -428,6 +429,7 @@ export function resolve(
       fields: fieldsOf(item.id).fields,
       computed: computedOf.get(item.id) ?? { orderable: false, priceFrom: null, badges: [] },
       visible: itemVisible.get(item.id) === true,
+      ownShown: itemDataShown.get(item.id) === true,
       modifierGroupIds: childrenOfType(item.id, 'modifier_group').map((group) => group.id),
       issues: book.of(item.id),
     }

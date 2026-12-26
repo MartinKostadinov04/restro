@@ -264,6 +264,9 @@ test('a manager marks a drink: badge and chip at once, guests within 20 s, no ne
     'Изчерпано тази вечер',
   )
   await expect(page.getByTestId('sold-out-chip')).toHaveText('Изчерпани (1)')
+  // The row's switch is off with the way back beside it (#1365).
+  await expect(rowOf(page, 'Негрони').getByTestId('item-visible')).toBeDisabled()
+  await expect(rowOf(page, 'Негрони').getByTestId('item-back-on-sale')).toBeVisible()
   await page.screenshot({ path: shotPath('bg-light-desktop-marked') })
 
   // Within 20 s the drink is off the guest page (D131): the worker rewrote live.json, nothing else.
@@ -421,6 +424,36 @@ test('on a phone: the row menu marks, the chip and its list fit the screen', asy
   })
   await shoot(browser, 'bg-dark-desktop-marked', { scheme: 'dark' })
   // Back to a clean evening for the next test.
+  await openComposer()
+  await unmarkFromChip(page)
+})
+
+test('on a narrow phone "Върни в продажба" stays clear of the switch and the menu', async () => {
+  await openComposer()
+  await markFromRowMenu(page, 'Негрони')
+  const size = page.viewportSize()
+  try {
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 844 })
+      await openComposer()
+      const row = rowOf(page, 'Негрони')
+      const button = await row.getByTestId('item-back-on-sale').boundingBox()
+      expect(button?.height).toBeGreaterThanOrEqual(44)
+      for (const id of ['item-visible', 'item-menu']) {
+        const other = await row.getByTestId(id).boundingBox()
+        const apart =
+          !!button &&
+          !!other &&
+          (button.x + button.width <= other.x ||
+            other.x + other.width <= button.x ||
+            button.y + button.height <= other.y ||
+            other.y + other.height <= button.y)
+        expect(apart, `${id} at ${width}`).toBe(true)
+      }
+    }
+  } finally {
+    if (size) await page.setViewportSize(size)
+  }
   await openComposer()
   await unmarkFromChip(page)
 })
