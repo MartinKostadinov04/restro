@@ -14,7 +14,7 @@ export function ItemToolbar({
   visibleIds: readonly NodeId[]
 }) {
   const t = useTranslations('composer.toolbar')
-  const { canEdit, selected, selectItems } = useComposer()
+  const { canEdit, payFirstDefault, selected, selectItems } = useComposer()
   const checkbox = useRef<HTMLInputElement>(null)
   const tickedHere = visibleIds.filter((id) => selected.has(id)).length
   const all = visibleIds.length > 0 && tickedHere === visibleIds.length
@@ -24,8 +24,9 @@ export function ItemToolbar({
     if (checkbox.current) checkbox.current.indeterminate = tickedHere > 0 && !all
   }, [tickedHere, all])
 
-  // Ticking leads only to bulk changes: not for a member, who changes nothing (RR-70).
-  if (!canEdit) return null
+  // Ticking leads only to setting how several items are paid (D217): not for a member, who changes
+  // nothing (RR-70), nor where that can't be set.
+  if (!canEdit || payFirstDefault === null) return null
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2" data-testid="item-toolbar">
       <label className="flex items-center gap-2 text-sm text-muted-foreground phone:gap-0">

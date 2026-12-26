@@ -20,8 +20,7 @@
     "createTagAction",
     "updateTagAction",
     "moveTagAction",
-    "setTagArchivedAction",
-    "setItemTagsAction"
+    "setTagArchivedAction"
   ],
   "src/connectors/sim-pay/onboarding-actions.ts": ["finishSimPayFormAction"],
   "src/music/actions.ts": ["searchSongsAction"],

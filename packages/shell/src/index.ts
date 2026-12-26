@@ -159,6 +159,7 @@ export {
   formatField,
   type SnapshotFieldType,
 } from './fields'
+export { type FilterableItem, type Filters, matchesFilters } from './filters'
 export {
   GUEST_API_MAX_BYTES,
   GUEST_API_VIEWS,

@@ -63,18 +63,6 @@ export interface ComposerActions {
   // --- tags (D60) ---------------------------------------------------------------------------
   /** Adds a tag to the venue's list under the id the caller made; true when it was saved. */
   readonly createTag: (id: TagId, draft: TagDraft) => Promise<boolean>
-  /** Renames and/or recolours a tag; true when it was saved. */
-  readonly updateTag: (id: TagId, draft: Partial<TagDraft>) => Promise<boolean>
-  /** Moves a tag before another tag (`null` = to the end). */
-  readonly moveTag: (id: TagId, beforeId: TagId | null) => void
-  readonly setTagArchived: (id: TagId, archived: boolean) => void
-  /** Adds and removes tags on a selection of items in one atomic change. */
-  readonly setItemTags: (
-    itemIds: readonly NodeId[],
-    add: readonly TagId[],
-    remove: readonly TagId[],
-  ) => void
-  readonly openTagsPanel: () => void
 
   // --- payment mode (D113, #218) -----------------------------------------------------------------
   /** Sets the payment mode of a selection of items (`null` = same as the venue), one atomic change. */

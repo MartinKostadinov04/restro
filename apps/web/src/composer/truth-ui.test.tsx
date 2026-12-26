@@ -308,7 +308,7 @@ describe('a section under a hidden one', () => {
 
 describe('sold out, beside the tabs', () => {
   const inTabs = (view: ComposerView) =>
-    renderWithIntl(<ComposerSubtabs venueId={VENUE} structure={screenOf(view)} />, {
+    renderWithIntl(<ComposerSubtabs venueId={VENUE} view="structure" content={screenOf(view)} />, {
       locale: 'en',
     })
 

@@ -162,7 +162,8 @@ export function VenueHeader({
       <div className="grid gap-4">
         {/* min-w-0: the grid's track would otherwise grow to a long menu name (#1367). */}
         <div className="flex min-w-0 flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-          <div className="min-w-0">{title}</div>
+          {/* The title gives way first: a long menu name is cut, the buttons stay (#1368). */}
+          <div className="min-w-0 sm:flex-1">{title}</div>
           {offerPublish ? (
             <Suspense fallback={<BarSkeleton />}>
               <HeaderBar

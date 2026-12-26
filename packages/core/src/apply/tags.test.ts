@@ -15,7 +15,7 @@ import { ApplyError, apply } from './apply'
 import * as applyEntry from './index'
 import { type ProvisionedMenu, provisionMenu, provisionTenant, provisionVenue } from './provision'
 import { loadCurrentSnapshot, publishMenu } from './publish'
-import { listTags, setItemTags } from './tags'
+import { listTags, setItemTags, setTagItems } from './tags'
 import { appDatabaseUrl, cleanUp, hasDatabase, openOwnerPool, testSlug } from './test-database'
 
 /** A pool that is never used: the input checks run before any query. */
@@ -32,6 +32,7 @@ describe('module boundary', () => {
         'restoreTag',
         'listTags',
         'setItemTags',
+        'setTagItems',
         'loadTagVocabulary',
       ]),
     )
@@ -547,6 +548,39 @@ describe.skipIf(!hasDatabase)('tags against Postgres (as the restro_app role)', 
     it('refuses an id that is not an item', async () => {
       const error = await run([section], [ids.signature]).catch((e: unknown) => e)
       expect(error).toMatchObject({ code: 'change_set_rejected' })
+    })
+  })
+
+  describe('setTagItems', () => {
+    const run = (add: readonly string[], remove: readonly string[], tagId: string) =>
+      setTagItems(app, tenant, {
+        venueId,
+        tagId: tagId as TagId,
+        add: [...add] as NodeId[],
+        remove: [...remove] as NodeId[],
+        actor: 'user:us_test',
+      })
+
+    it('gives the tag to some items and takes it from others in one change set', async () => {
+      await run([items[3]], [], ids.vegan)
+      const result = await run([items[4]], [items[3]], ids.vegan)
+      expect(result).toMatchObject({ applied: 2, rejected: [] })
+      expect(await tagsOf(items[4])).toContain(ids.vegan)
+      expect((await tagsOf(items[3])) ?? []).not.toContain(ids.vegan)
+    })
+
+    it('is atomic: a refused item refuses the removals too', async () => {
+      const before = await tagsOf(items[4])
+      const error = await run([secondVenueItem], [items[4]], ids.vegan).catch((e: unknown) => e)
+      expect(error).toMatchObject({ code: 'change_set_rejected' })
+      expect(await tagsOf(items[4])).toEqual(before)
+    })
+
+    it('refuses an item in both lists, and nothing to do', async () => {
+      await expect(run([items[0]], [items[0]], ids.vegan)).rejects.toMatchObject({
+        code: 'invalid_input',
+      })
+      await expect(run([], [], ids.vegan)).rejects.toMatchObject({ code: 'invalid_input' })
     })
   })
 

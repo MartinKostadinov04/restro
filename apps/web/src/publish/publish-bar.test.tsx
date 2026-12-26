@@ -551,3 +551,16 @@ describe('the "…" with Unpublish (#1041)', () => {
     await waitFor(() => expect(document.activeElement).toBe(more()))
   })
 })
+
+describe('the bar beside a long menu name (#1368)', () => {
+  it('keeps its buttons on one line from `sm` up, and never gives way to the title', () => {
+    render(barView())
+    const bar = screen.getByTestId('publish-bar')
+    expect(bar.className).toContain('sm:shrink-0')
+    expect(screen.getByTestId('publish-button').parentElement?.className).toContain(
+      'sm:flex-nowrap',
+    )
+    // Its sentences wrap under the buttons instead of widening the bar.
+    expect(screen.getByTestId('publish-block-reason').className).toContain('sm:max-w-xs')
+  })
+})

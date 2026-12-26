@@ -310,8 +310,6 @@ async function checkPublishDialog(page: Page, floorPx: number = FLOOR) {
 
 /** The Studio's Structure, what opens over it, and the Design page, on the screen's own controls. */
 async function walkComposer(page: Page) {
-  // The menu filters card is on Structure, under the menu.
-  await expect(page.getByTestId('menu-filters-card')).toBeVisible()
   await expectFloor(page, 'Structure, top to bottom', 20)
   // The pickers and menus that open over the screen.
   await page.getByTestId('section-picker').click()
@@ -320,15 +318,18 @@ async function walkComposer(page: Page) {
   await page.getByTestId('item-menu').first().click()
   await expectFloor(page, 'item menu open', 3)
   await page.keyboard.press('Escape')
-  // The row checkboxes and the selection bar they bring up.
-  await page.getByTestId('item-row').first().getByRole('checkbox').click()
-  // The bar covers the foot of the list while it is up (it is fixed), so only its own controls
-  // are measured here; the rows were measured above.
-  await expectFloor(page, 'one item selected', 2, '[data-testid="selection-bar"]')
-  await page.getByTestId('clear-selection').click()
+  // No ticks where how items are paid cannot be set (D217); the selection bar is measured at the
+  // venue that has them (pay-first-items.spec.ts).
+  await expect(page.getByTestId('item-select')).toHaveCount(0)
   // The item sheet and the Publish dialog, over Structure.
   await checkItemSheet(page)
   await checkPublishDialog(page)
+  // The Tags view (D217).
+  const studio = page.url()
+  await page.getByRole('tab', { name: 'Тагове' }).click()
+  await expect(page.getByTestId('tags-view')).toBeVisible()
+  await expectFloor(page, 'the Tags view', 2, '[data-testid="tags-view"]')
+  await page.goto(studio)
   // The Design page, and the guest template in its preview. The template is measured once it is
   // mounted, in its own document at the frame's width (RR-87): the real screen, not the moment before.
   const venueId = /\/venues\/(vn_[0-9A-Za-z]+)/.exec(page.url())?.[1]
@@ -537,12 +538,9 @@ async function walkTonight(page: Page, where: string) {
   }
 }
 
-// The phone's bottom bar (#464): each place and More hold the floor; the menu More opens too; the
-// Studio's selection bar sits above the bar (K9); and what takes focus is not left under the bar
+// The phone's bottom bar (#464): each place and More hold the floor; the menu More opens too; and what takes focus is not left under the bar
 // (WCAG 2.4.11, focus not obscured). On a laptop there is no bar.
-test('the bottom bar: a 44 px hit area, the selection bar above it, focus clear of it (#464)', async ({
-  browser,
-}) => {
+test('the bottom bar: a 44 px hit area, focus clear of it (#464)', async ({ browser }) => {
   const context = await browser.newContext(phone)
   const page = await context.newPage()
   try {
@@ -570,16 +568,8 @@ test('the bottom bar: a 44 px hit area, the selection bar above it, focus clear 
     await expect(sheet).toHaveCount(0)
     await expect(page.getByTestId('venue-bar-more')).toBeFocused()
 
-    // The selection bar lifts above the bar, never over it.
-    await page.getByTestId('item-row').first().getByRole('checkbox').click()
-    const selection = await page.getByTestId('selection-bar').boundingBox()
-    const barBox = await bar.boundingBox()
-    if (selection === null || barBox === null) throw new Error('a bar is not drawn')
-    expect(
-      selection.y + selection.height,
-      'selection bar ends above the bottom bar',
-    ).toBeLessThanOrEqual(barBox.y)
-    await page.getByTestId('clear-selection').click()
+    const height = (await bar.boundingBox())?.height ?? 0
+    expect(height, 'the bar is drawn').toBeGreaterThan(0)
 
     // Nothing is left under the bar: the page ends with a spacer as tall as the bar, and what takes
     // focus is scrolled clear of it (`scroll-padding-bottom`, WCAG 2.4.11).
@@ -591,9 +581,9 @@ test('the bottom bar: a 44 px hit area, the selection bar above it, focus clear 
         padding: Number.parseFloat(getComputedStyle(document.documentElement).scrollPaddingBottom),
       }
     })
-    expect(spacer, 'the spacer under the page').toBeGreaterThanOrEqual(barBox.height - 1)
+    expect(spacer, 'the spacer under the page').toBeGreaterThanOrEqual(height - 1)
     expect(padding, 'scroll padding keeps focus clear of the bar').toBeGreaterThanOrEqual(
-      barBox.height - 1,
+      height - 1,
     )
   } finally {
     await context.close().catch(() => undefined)

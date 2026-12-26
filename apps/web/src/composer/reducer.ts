@@ -7,7 +7,7 @@
 // The reducer never decides what is allowed: the UI only offers legal moves (./tree.ts) and
 // `apply()` refuses the rest. It only has to show a legal move correctly.
 
-import type { Locale, LocalizedText, NodeId, SectionLayout, TagId } from '@restro/core'
+import type { Locale, LocalizedText, NodeId, SectionLayout } from '@restro/core'
 
 import type { KeyedId } from './plan'
 import type {
@@ -59,17 +59,8 @@ export type ComposerOp =
       readonly sortKey: string
       readonly locale: Locale
     }
-  /** Tags added to and removed from a selection of items (the bulk bar and the item sheet). */
-  | {
-      readonly type: 'setItemTags'
-      readonly itemIds: readonly NodeId[]
-      readonly add: readonly TagId[]
-      readonly remove: readonly TagId[]
-    }
-  /** A tag is created (appended to the list) or changed (name, colour, archived) in place. */
+  /** A tag is created (appended to the list) or changed in place. */
   | { readonly type: 'upsertTag'; readonly tag: ComposerTag }
-  /** A tag moves before another tag (`null` = to the end). */
-  | { readonly type: 'moveTag'; readonly tagId: TagId; readonly beforeId: TagId | null }
   /** Items are marked sold out tonight, or the mark is taken off (D46). */
   | {
       readonly type: 'setSoldOut'
@@ -287,18 +278,6 @@ function addItem(view: ComposerView, op: Extract<ComposerOp, { type: 'addItem' }
   return { ...view, items, unsortedIds }
 }
 
-function setItemTags(view: ComposerView, op: Extract<ComposerOp, { type: 'setItemTags' }>) {
-  const removed = new Set<TagId>(op.remove)
-  const items: Record<NodeId, ComposerItem> = { ...view.items }
-  for (const id of op.itemIds) {
-    const item = items[id]
-    if (!item) continue
-    const next = [...new Set([...item.tags.filter((tag) => !removed.has(tag)), ...op.add])]
-    items[id] = { ...item, tags: next }
-  }
-  return { ...view, items }
-}
-
 function upsertTag(view: ComposerView, op: Extract<ComposerOp, { type: 'upsertTag' }>) {
   const known = view.tags[op.tag.id] !== undefined
   return {
@@ -306,13 +285,6 @@ function upsertTag(view: ComposerView, op: Extract<ComposerOp, { type: 'upsertTa
     tagIds: known ? view.tagIds : [...view.tagIds, op.tag.id],
     tags: { ...view.tags, [op.tag.id]: op.tag },
   }
-}
-
-function moveTag(view: ComposerView, op: Extract<ComposerOp, { type: 'moveTag' }>) {
-  const rest = view.tagIds.filter((id) => id !== op.tagId)
-  const at = op.beforeId === null ? -1 : rest.indexOf(op.beforeId)
-  const tagIds = at < 0 ? [...rest, op.tagId] : [...rest.slice(0, at), op.tagId, ...rest.slice(at)]
-  return { ...view, tagIds }
 }
 
 function setSoldOut(view: ComposerView, op: Extract<ComposerOp, { type: 'setSoldOut' }>) {
@@ -541,12 +513,8 @@ export function reduceView(view: ComposerView, op: ComposerOp): ComposerView {
       return restoreSection(view, op)
     case 'setSoldOut':
       return setSoldOut(view, op)
-    case 'setItemTags':
-      return setItemTags(view, op)
     case 'upsertTag':
       return upsertTag(view, op)
-    case 'moveTag':
-      return moveTag(view, op)
     case 'placeItem':
       return placeItem(view, op)
     case 'moveSection':

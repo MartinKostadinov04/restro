@@ -2,7 +2,7 @@
 
 // "Everything about one thing" (docs/guides/operational-screens.md, Patterns): a side sheet on a
 // wide screen, a bottom drawer on a phone, chosen the way the field editor chooses (`useIsMobile`,
-// fields/field-editor-sheet.tsx). The composer's item sheet and Tags panel share it; the content
+// fields/field-editor-sheet.tsx). The composer's item sheet, names panel and "Add items" share it; the content
 // scrolls inside, so every tab and action stays reachable in either.
 import { XIcon } from 'lucide-react'
 import { useTranslations } from 'next-intl'
