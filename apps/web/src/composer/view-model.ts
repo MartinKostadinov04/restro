@@ -55,6 +55,8 @@ export interface ComposerSection {
   readonly hidden: boolean
   /** Guests would see it (it and its parents are shown and it holds a shown item). */
   readonly shown: boolean
+  /** Its own data lets guests see it, its parents and items aside (the resolver's `ownShown`). */
+  readonly ownShown: boolean
   readonly sortKey: string
   /** Child sections in order. */
   readonly childIds: readonly NodeId[]
@@ -107,6 +109,8 @@ export interface ComposerItem {
   readonly hiddenBy: ItemHiddenBy | null
   /** Guests would see it (resolver: shown, and placed in a shown section). */
   readonly shown: boolean
+  /** Its own data lets guests see it, wherever it is placed (the resolver's `ownShown`). */
+  readonly ownShown: boolean
   readonly issues: readonly ComposerIssue[]
   /** The tag ids the item holds (the union of its layers); resolve them with `ComposerView.tags`. */
   readonly tags: readonly TagId[]
@@ -328,6 +332,7 @@ export function buildComposerView({
       origin: originOf(section.id),
       hidden: node?.status === 'hidden',
       shown: section.visible,
+      ownShown: section.ownShown,
       sortKey: node?.sortKey ?? '',
       childIds: section.children.map((child) => child.id),
       issues: issuesOf(section.issues),
@@ -380,6 +385,7 @@ export function buildComposerView({
         heldNew.has(id),
       ),
       shown: item.visible,
+      ownShown: item.ownShown,
       issues: issuesOf(item.issues),
       tags: listOf(item.fields.tags).filter((tag): tag is TagId => isId('tg', tag)),
       dietary: listOf(item.fields.dietary),

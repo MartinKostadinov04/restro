@@ -7,6 +7,7 @@ import {
   apply,
   createMenu,
   deleteMenu,
+  loadHeldNewItemIds,
   provisionMenu,
   provisionTenant,
   provisionVenue,
@@ -30,6 +31,7 @@ import {
   renameSectionAction,
   restoreItemAction,
   restoreSectionAction,
+  setItemHiddenAction,
   setSectionLayoutAction,
 } from './actions'
 
@@ -297,6 +299,20 @@ describe.skipIf(!hasDatabase)('the structure actions of S6 (as the restro_app ro
           layout: 'horizontal',
         }),
       ).toEqual({ ok: false, error: 'invalid' })
+    })
+  })
+
+  describe('the Undo of showing a new item from the till (#1365)', () => {
+    it('writes the sync’s own hide again, so the item reads as new and not as hidden by us', async () => {
+      const item = { venueId: till, menuId: tillMenu, itemId: ids.tillItem }
+      expect(await setItemHiddenAction({ ...item, hidden: false })).toEqual({ ok: true })
+      expect(await setItemHiddenAction({ ...item, hidden: true, held: true })).toEqual({ ok: true })
+      expect([...(await loadHeldNewItemIds(getPool(), tenant))]).toEqual([ids.tillItem])
+      // A plain hide is the owner's own.
+      expect(await setItemHiddenAction({ ...item, hidden: false })).toEqual({ ok: true })
+      expect(await setItemHiddenAction({ ...item, hidden: true })).toEqual({ ok: true })
+      expect([...(await loadHeldNewItemIds(getPool(), tenant))]).toEqual([])
+      expect(await setItemHiddenAction({ ...item, hidden: false })).toEqual({ ok: true })
     })
   })
 

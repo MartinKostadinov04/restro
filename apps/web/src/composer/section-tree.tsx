@@ -22,6 +22,7 @@ import {
   GripVerticalIcon,
 } from 'lucide-react'
 import { useTranslations } from 'next-intl'
+import { useState } from 'react'
 
 import { cn } from '@/lib/utils'
 
@@ -30,6 +31,7 @@ import { DROP_TARGET_ATTR, UNSORTED_KEY } from './dnd'
 import { sectionTitle } from './labels'
 import { SectionMenu } from './row-menus'
 import { ROOT_KEY } from './tree'
+import { goneRows, shownChildIds } from './truth'
 
 function Count({ value }: { value: number }) {
   return <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{value}</span>
@@ -41,7 +43,8 @@ function SectionNode({ id, index }: { id: NodeId; index: number }) {
   const section = view.sections[id]
   if (!section) return null
   const title = sectionTitle(view, id, t('untitledSection'))
-  const hasChildren = section.childIds.length > 0
+  const childIds = shownChildIds(view, id)
+  const hasChildren = childIds.length > 0
   const open = expanded.has(id)
   const selected = selection === id
 
@@ -146,7 +149,7 @@ function SectionNode({ id, index }: { id: NodeId; index: number }) {
               </div>
             )}
           </Droppable>
-          {hasChildren && open ? <SectionList parentId={id} ids={section.childIds} /> : null}
+          {hasChildren && open ? <SectionList parentId={id} ids={childIds} /> : null}
         </li>
       )}
     </Draggable>
@@ -214,15 +217,89 @@ function UnsortedRow() {
   )
 }
 
+/**
+ * A row in the fold: a section the POS dropped, or one inside it. It can be chosen and renamed;
+ * no drag handle, no expand arrow, and nothing can be dropped on it.
+ */
+function GoneNode({ id, depth }: { id: NodeId; depth: number }) {
+  const t = useTranslations('composer')
+  const { view, selection, select, canEdit } = useComposer()
+  const title = sectionTitle(view, id, t('untitledSection'))
+  const selected = selection === id
+  return (
+    <li
+      data-testid="gone-section"
+      data-section-id={id}
+      className={cn(
+        'flex items-center gap-0.5 rounded-md py-0.5 pr-0.5 pl-2 text-sm',
+        selected ? 'bg-accent text-accent-foreground' : 'hover:bg-accent/50',
+      )}
+      style={{ marginInlineStart: `${depth * 0.875}rem` }}
+    >
+      <button
+        type="button"
+        onClick={() => select(id)}
+        aria-current={selected ? 'true' : undefined}
+        className="min-w-0 flex-1 truncate rounded-sm py-1 text-left font-medium text-muted-foreground focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:outline-none phone:min-h-11"
+        data-testid="section-select"
+      >
+        {title}
+      </button>
+      <Count value={view.placements[id]?.length ?? 0} />
+      {canEdit ? <SectionMenu sectionId={id} /> : null}
+    </li>
+  )
+}
+
+/** The sections the POS dropped, closed until asked for. */
+function GoneFold() {
+  const t = useTranslations('composer')
+  const { view, selection } = useComposer()
+  const [chosen, setChosen] = useState<boolean | null>(null)
+  const rows = goneRows(view)
+  if (rows.length === 0) return null
+  // Open by itself where it holds what is on screen, or everything there is.
+  const open =
+    chosen ??
+    (rows.some((row) => row.id === selection) ||
+      (shownChildIds(view, null).length === 0 && view.unsortedIds.length === 0))
+  return (
+    <div className="border-t pt-2">
+      <button
+        type="button"
+        onClick={() => setChosen(!open)}
+        aria-expanded={open}
+        className="flex w-full items-center gap-1 rounded-md py-1.5 pr-1 pl-0.5 text-left text-sm text-muted-foreground hover:bg-accent/50 focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:outline-none phone:min-h-11"
+        data-testid="gone-fold"
+      >
+        <ChevronRightIcon
+          className={cn('size-4 shrink-0 transition-transform', open && 'rotate-90')}
+          aria-hidden
+        />
+        <span className="min-w-0 flex-1">{t('goneFold', { source: view.tillLabel })}</span>
+        <Count value={rows.length} />
+      </button>
+      {open ? (
+        <ul className="grid gap-0.5">
+          {rows.map((row) => (
+            <GoneNode key={row.id} id={row.id} depth={row.depth} />
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  )
+}
+
 export function SectionTree() {
   const t = useTranslations('composer')
   const { view } = useComposer()
   return (
     <nav aria-label={t('treeLabel')} className="grid gap-2" data-testid="section-tree">
-      <SectionList parentId={null} ids={view.rootIds} />
+      <SectionList parentId={null} ids={shownChildIds(view, null)} />
       <div className="border-t pt-2">
         <UnsortedRow />
       </div>
+      <GoneFold />
     </nav>
   )
 }

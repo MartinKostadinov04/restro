@@ -7,13 +7,14 @@
 // fires for it too.
 import { useSearchParams } from 'next/navigation'
 import { useTranslations } from 'next-intl'
-import type { ReactNode } from 'react'
+import { type ReactNode, useState } from 'react'
 
 import { UrlTabs } from '@/components/admin/workspace-tabs'
 
 import { designPagePath } from './design-path'
 import { MENU_PARAM } from './menu-bar'
 import { COMPOSER_SUBTAB_DEFS } from './subtabs'
+import { TabRowProvider } from './tab-row'
 
 export function ComposerSubtabs({
   venueId,
@@ -25,6 +26,8 @@ export function ComposerSubtabs({
 }) {
   const t = useTranslations('composer.subtabs')
   const menu = useSearchParams().get(MENU_PARAM)
+  // Where the open tab puts its own control beside the tabs (./tab-row.tsx).
+  const [row, setRow] = useState<HTMLElement | null>(null)
   return (
     <div data-testid="composer-subtabs">
       <UrlTabs
@@ -33,8 +36,9 @@ export function ComposerSubtabs({
         select={(value) => {
           if (value === 'design') window.location.assign(designPagePath(venueId, menu))
         }}
-        contents={{ structure }}
+        contents={{ structure: <TabRowProvider value={row}>{structure}</TabRowProvider> }}
         label={t('label')}
+        beside={<div ref={setRow} className="flex shrink-0 items-center" />}
       />
     </div>
   )

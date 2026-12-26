@@ -714,7 +714,7 @@
     "sections": "Sections",
     "newSection": "New section",
     "unsorted": "Unsorted",
-    "unsortedHint": "Items that are in no section yet. Drag one onto a section, or use “Move to…”.",
+    "unsortedHint": "Items here are in no section, so guests don’t see them. Move them into a section to show them.",
     "unsortedHintReadOnly": "Items that are in no section yet.",
     "itemCount": "{count, plural, one {# item} other {# items}}",
     "chooseSection": "Choose a section",
@@ -790,9 +790,11 @@
       "toggleSection": "Section shown to guests",
       "lockedByTill": "Hidden in {source}. Show it there.",
       "lockedOther": "Hidden by another setting. Change it in the item.",
-      "sectionHidden": "This section is hidden from guests.",
+      "sectionHidden": "Hidden from guests. The items below keep their own settings.",
       "hideSection": "Hide section",
-      "showSection": "Show section"
+      "showSection": "Show section",
+      "sectionParentHidden": "Hidden from guests because “{section}” is hidden. Show that section first.",
+      "sectionGone": "Nothing in this section is in {source} any more, so guests don’t see it. If {source} lists the items again, they come back by themselves."
     },
     "actions": {
       "open": "Open {name}",
@@ -967,18 +969,23 @@
       "itemLabel": "Name of {name}"
     },
     "undo": {
-      "hidden": "Hidden from guests",
-      "shown": "Shown to guests",
+      "hidden": "“{name}” is hidden from the next publish",
+      "shown": "“{name}” is shown from the next publish",
       "renamed": "Renamed to “{name}”",
       "reordered": "Order changed",
-      "movedTo": "Moved to “{section}”",
+      "movedTo": "“{name}” moved to “{section}”",
       "movedTop": "Moved to the top level",
       "movedUnsorted": "Moved to Unsorted",
-      "deletedSection": "Section deleted",
+      "deletedSection": "“{name}” deleted, its items are in Unsorted",
       "deletedItem": "Item deleted",
-      "soldOut": "{count, plural, one {Item marked sold out tonight} other {# items marked sold out tonight}}",
-      "backOnSale": "{count, plural, one {Item back on sale} other {# items back on sale}}"
-    }
+      "soldOut": "{count, plural, one {“{name}” is off the guest menu within about 15 seconds} other {# items marked sold out tonight}}",
+      "backOnSale": "{count, plural, one {“{name}” is back within about 15 seconds} other {# items back on sale}}"
+    },
+    "reasons": {
+      "gone": "No longer in {source}",
+      "noPrice": "No price in {source}. Add it there."
+    },
+    "goneFold": "No longer in {source}"
   },
   "workspace": {
     "switchTab": "Switch tab",

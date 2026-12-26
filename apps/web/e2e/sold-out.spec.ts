@@ -264,6 +264,9 @@ test('a manager marks a drink: badge and chip at once, guests within 20 s, no ne
     'Изчерпано тази вечер',
   )
   await expect(page.getByTestId('sold-out-chip')).toHaveText('Изчерпани (1)')
+  // The row's switch is off with the way back beside it (#1365).
+  await expect(rowOf(page, 'Негрони').getByTestId('item-visible')).toBeDisabled()
+  await expect(rowOf(page, 'Негрони').getByTestId('item-back-on-sale')).toBeVisible()
   await page.screenshot({ path: shotPath('bg-light-desktop-marked') })
 
   // Within 20 s the drink is off the guest page (D131): the worker rewrote live.json, nothing else.

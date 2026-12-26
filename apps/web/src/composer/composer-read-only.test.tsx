@@ -56,14 +56,16 @@ describe('the Composer for a member (RR-70)', () => {
       'open-tags',
       'new-item',
       'section-menu',
-      'section-visible',
-      'item-visible',
       'item-select',
       'select-all',
     ]) {
       expect(screen.queryAllByTestId(testId), testId).toHaveLength(0)
     }
-    expect(screen.queryAllByRole('switch')).toHaveLength(0)
+    // The switches show the same truth as to an editor, and cannot be pressed (#1365).
+    const switches = screen.getAllByRole('switch')
+    expect(switches.map((control) => control.dataset.testid)).toContain('section-visible')
+    expect(switches.map((control) => control.dataset.testid)).toContain('item-visible')
+    for (const control of switches) expect(control).toHaveProperty('disabled', true)
     expect(screen.queryAllByRole('checkbox')).toHaveLength(0)
     expect(container.querySelectorAll('[data-rfd-drag-handle-draggable-id]')).toHaveLength(0)
   })

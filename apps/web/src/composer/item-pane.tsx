@@ -35,10 +35,11 @@ import { UNSORTED_KEY } from './dnd'
 import { ItemRow } from './item-row'
 import { ItemToolbar } from './item-toolbar'
 import { sectionTitle } from './labels'
+import { useSectionLineText } from './reason-text'
 import { RenameField, useFocusAfterRename } from './rename-field'
 import { SectionMenu } from './row-menus'
-import { SoldOutChip } from './sold-out-chip'
 import { filterByTags } from './tag-filter'
+import { foldedIds, sectionSwitch } from './truth'
 
 /** "New item" for a section (`null` = Unsorted); nothing for a person who may not create items. */
 function NewItemButton({
@@ -85,6 +86,7 @@ function ItemList({ sectionId, ids }: { sectionId: NodeId | null; ids: readonly 
             : 'empty.noItems.descriptionReadOnly'
   // The tag filter shows only some of the items; the order is the list's.
   const visible = filterByTags(view, ids, tagFilter)
+  const folded = sectionId !== null && foldedIds(view).has(sectionId)
   return (
     <>
       <ItemToolbar visibleIds={visible} totalCount={ids.length} />
@@ -99,7 +101,13 @@ function ItemList({ sectionId, ids }: { sectionId: NodeId | null; ids: readonly 
             {visible.length > 0 ? (
               <ul>
                 {visible.map((id, index) => (
-                  <ItemRow key={id} itemId={id} sectionId={sectionId} index={index} />
+                  <ItemRow
+                    key={id}
+                    itemId={id}
+                    sectionId={sectionId}
+                    index={index}
+                    folded={folded}
+                  />
                 ))}
               </ul>
             ) : ids.length > 0 ? (
@@ -160,11 +168,15 @@ function SectionHeader({ sectionId }: { sectionId: NodeId }) {
   } = useComposer()
   const editing = canEdit && renaming?.kind === 'section' && renaming.id === sectionId
   const pencil = useFocusAfterRename(editing)
+  const lineText = useSectionLineText()
+  const lineId = useId()
   const section = view.sections[sectionId]
   if (!section) return null
   const title = sectionTitle(view, sectionId, t('untitledSection'))
   const count = view.placements[sectionId]?.length ?? 0
   const horizontal = section.layout === 'horizontal'
+  const shownSwitch = sectionSwitch(view, sectionId)
+  const folded = shownSwitch.line?.kind === 'gone'
   return (
     <header className="flex flex-wrap items-start justify-between gap-3">
       <div className="grid min-w-0 gap-1.5">
@@ -207,29 +219,33 @@ function SectionHeader({ sectionId }: { sectionId: NodeId }) {
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <NewItemButton sectionId={sectionId} testId="new-item" />
-        <SoldOutChip />
+        {/* Every switch keeps its words in sight, on a phone too (WCAG 3.3.2); the words are its label. */}
+        <label
+          htmlFor={visibleId}
+          className="flex items-center gap-2 text-sm text-muted-foreground"
+        >
+          <Switch
+            id={visibleId}
+            checked={shownSwitch.on}
+            disabled={!canEdit || shownSwitch.blocked}
+            onCheckedChange={() => toggleSectionHidden(sectionId)}
+            aria-label={t('visibility.toggleSection')}
+            aria-describedby={shownSwitch.line ? lineId : undefined}
+            data-testid="section-visible"
+          />
+          <span>{t('visibility.toggleSection')}</span>
+        </label>
         {canEdit ? (
           <>
-            {/* Every switch keeps its words in sight, on a phone too (WCAG 3.3.2); the words are its label. */}
-            <label
-              htmlFor={visibleId}
-              className="flex items-center gap-2 text-sm text-muted-foreground"
-            >
-              <Switch
-                id={visibleId}
-                checked={!section.hidden}
-                onCheckedChange={() => toggleSectionHidden(sectionId)}
-                aria-label={t('visibility.toggleSection')}
-                data-testid="section-visible"
-              />
-              <span>{t('visibility.toggleSection')}</span>
-            </label>
             {/* D92: a horizontal section is a row guests scroll sideways (the guest page's strip).
                 Not on a phone: there it is "Horizontal row" in the section's "…" menu, so the header
                 holds one switch, not two that look alike. */}
             <label
               htmlFor={layoutId}
-              className="hidden items-center gap-2 text-sm text-muted-foreground sm:flex"
+              className={cn(
+                'hidden items-center gap-2 text-sm text-muted-foreground sm:flex',
+                folded && 'sm:hidden',
+              )}
             >
               <Switch
                 id={layoutId}
@@ -246,6 +262,11 @@ function SectionHeader({ sectionId }: { sectionId: NodeId }) {
           </>
         ) : null}
       </div>
+      {shownSwitch.line ? (
+        <p id={lineId} className="w-full text-sm text-muted-foreground" data-testid="section-line">
+          {lineText(shownSwitch.line)}
+        </p>
+      ) : null}
     </header>
   )
 }
@@ -318,7 +339,6 @@ export function ItemPane() {
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <NewItemButton sectionId={null} testId="new-item" />
-            <SoldOutChip />
           </div>
         </header>
         <ItemList sectionId={null} ids={view.unsortedIds} />

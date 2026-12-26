@@ -229,10 +229,9 @@ describe('the "Sold out (N)" chip and its list', () => {
     expect(soldOutTonightIds(state.view)).toEqual([state.ids.negroni])
   })
 
-  it('is in the header of the open section', () => {
-    const state = marked('negroni')
-    pane(state)
-    expect(screen.getByTestId('sold-out-chip').textContent).toBe('Sold out (1)')
+  it('is not in the head of a section: it sits beside the tabs, for the whole menu', () => {
+    pane(marked('negroni'))
+    expect(screen.queryByTestId('sold-out-chip')).toBeNull()
   })
 })
 

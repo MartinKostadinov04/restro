@@ -28,7 +28,8 @@ import {
 } from '@/components/ui/select'
 
 import { sectionTitle } from './labels'
-import { depthOf, flattenSections } from './tree'
+import { depthOf } from './tree'
+import { listedSections } from './truth'
 import type { ComposerView } from './view-model'
 
 const TOP = '__top__'
@@ -73,7 +74,7 @@ function NewSectionForm({
     languageNames.of(locale.split('_')[0] ?? locale) ?? locale
 
   // A new section sits one level below its parent: parents already at the deepest level are out.
-  const parents = flattenSections(view).filter(({ id }) => depthOf(view, id) < MAX_SECTION_DEPTH)
+  const parents = listedSections(view).filter(({ id }) => depthOf(view, id) < MAX_SECTION_DEPTH)
   const defaultMissing = (names[defaultLocale] ?? '').trim() === ''
 
   function submit(event: FormEvent) {

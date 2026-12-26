@@ -2,11 +2,13 @@
 
 import { Draggable } from '@hello-pangea/dnd'
 // One item in a section's list (or in Unsorted): a drag handle, the name (opens the item sheet),
-// its badges, the price, the shown-to-guests switch and the "more" menu. The switch follows
-// rule 5: an item the till hides cannot be shown from here, and the row says so.
+// its badges, the price, the shown-to-guests switch and the "more" menu. The switch shows whether
+// guests see the item now (./truth.ts); when something other than the owner's own choice keeps it
+// off it cannot be pressed, and one line under the name says why.
 import { formatMoney, type NodeId } from '@restro/core'
 import { GripVerticalIcon, PencilIcon } from 'lucide-react'
 import { useTranslations } from 'next-intl'
+import { useId } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
@@ -23,34 +25,33 @@ import {
 import { useComposer } from './composer-context'
 import { ItemChips } from './item-chips'
 import { itemName } from './labels'
+import { useReasonText } from './reason-text'
 import { RenameField, useFocusAfterRename } from './rename-field'
 import { ItemMenu } from './row-menus'
-import type { ComposerItem } from './view-model'
-
-/** The sentence under a locked switch, or null when the switch works. */
-function lockedReason(item: ComposerItem): 'lockedByTill' | 'lockedOther' | null {
-  if (item.hiddenBy === 'till') return 'lockedByTill'
-  if (item.hiddenBy === 'other') return 'lockedOther'
-  return null
-}
+import { itemSwitch } from './truth'
 
 export function ItemRow({
   itemId,
   sectionId,
   index,
+  folded = false,
 }: {
   itemId: NodeId
   /** The section whose list this row is in; `null` in Unsorted. */
   sectionId: NodeId | null
   index: number
+  /** The row is in a section the POS dropped: the head says why, once, and nothing is dragged. */
+  folded?: boolean
 }) {
   const t = useTranslations('composer')
   const {
     view,
     locale,
     canEdit,
+    canMarkSoldOut,
     openItem,
     toggleItemHidden,
+    setSoldOut,
     selected,
     toggleSelected,
     tagFilter,
@@ -60,12 +61,13 @@ export function ItemRow({
     renameItem,
   } = useComposer()
   const pencil = useFocusAfterRename(renaming?.kind === 'item' && renaming.id === itemId)
+  const reasonText = useReasonText()
+  const reasonId = useId()
   const item = view.items[itemId]
   if (!item) return null
   const name = itemName(view, itemId, t('unnamedItem'))
-  const locked = lockedReason(item)
-  const source = view.tillLabel
-  const hidden = item.hiddenBy !== null
+  const shownSwitch = itemSwitch(item)
+  const reason = folded ? null : shownSwitch.reason
   const isSelected = selected.has(itemId)
   const selecting = selected.size > 0
   // Items made by hand are renamed in place (D89); a till's item is named in its sheet.
@@ -78,7 +80,7 @@ export function ItemRow({
     <Draggable
       draggableId={`item:${itemId}`}
       index={index}
-      isDragDisabled={!canEdit || tagFilter.size > 0}
+      isDragDisabled={!canEdit || folded || tagFilter.size > 0}
     >
       {(drag, snapshot) => (
         <li
@@ -114,22 +116,24 @@ export function ItemRow({
                   )}
                 />
               </label>
-              {/* A div, not a button: the library does not start a drag from an interactive element. */}
-              {/* biome-ignore lint/a11y/useAriaPropsSupportedByRole: the handle props add role="button" and tabIndex */}
-              <div
-                {...drag.dragHandleProps}
-                aria-label={t('actions.dragItem', { name })}
-                className="flex size-8 shrink-0 cursor-grab items-center justify-center rounded-md phone:size-11 text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:outline-none active:cursor-grabbing"
-              >
-                <GripVerticalIcon className="size-4" aria-hidden />
-              </div>
+              {folded ? null : (
+                // A div, not a button: the library does not start a drag from an interactive element.
+                // biome-ignore lint/a11y/useAriaPropsSupportedByRole: the handle props add role="button" and tabIndex
+                <div
+                  {...drag.dragHandleProps}
+                  aria-label={t('actions.dragItem', { name })}
+                  className="flex size-8 shrink-0 cursor-grab items-center justify-center rounded-md phone:size-11 text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:outline-none active:cursor-grabbing"
+                >
+                  <GripVerticalIcon className="size-4" aria-hidden />
+                </div>
+              )}
             </>
           ) : null}
 
           <div
             className={cn(
               'grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)] gap-1',
-              hidden && 'opacity-70',
+              !shownSwitch.on && 'opacity-70',
             )}
           >
             {editing ? (
@@ -166,6 +170,29 @@ export function ItemRow({
                 ) : null}
               </div>
             )}
+            {reason ? (
+              <div
+                className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs break-words text-muted-foreground"
+                data-testid="item-reason"
+              >
+                <span id={reasonId} className="min-w-0">
+                  {reasonText(reason, item)}
+                </span>
+                {reason.kind === 'soldOut' && canMarkSoldOut ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-7 phone:h-11"
+                    onClick={() => setSoldOut([itemId], false)}
+                    aria-label={t('soldOut.unmarkFor', { name })}
+                    data-testid="item-back-on-sale"
+                  >
+                    {t('soldOut.unmark')}
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
             {/* A badge may wrap its own words, or the widest one sets the row's width (S1, 320 px). */}
             <div className="flex min-w-0 flex-wrap items-center gap-1.5 [&_[data-slot=badge]]:max-w-full [&_[data-slot=badge]]:shrink [&_[data-slot=badge]]:whitespace-normal">
               <OriginBadge origin={item.origin} />
@@ -186,25 +213,16 @@ export function ItemRow({
               : t('noPrice')}
           </span>
 
-          {/* A member reads whether it is hidden from the badge; the switch is an edit. */}
-          {canEdit ? (
-            <>
-              <div className="flex shrink-0 flex-col items-end gap-0.5">
-                <Switch
-                  checked={!hidden}
-                  disabled={locked !== null}
-                  onCheckedChange={() => toggleItemHidden(itemId)}
-                  aria-label={t('visibility.toggleItem', { name })}
-                  data-testid="item-visible"
-                />
-                {locked ? (
-                  <span className="max-w-32 text-right text-[11px] leading-tight text-muted-foreground">
-                    {t(`visibility.${locked}`, { source })}
-                  </span>
-                ) : null}
-              </div>
-            </>
-          ) : null}
+          {/* A person who may not edit reads the same truth and cannot press it. */}
+          <Switch
+            className="shrink-0"
+            checked={shownSwitch.on}
+            disabled={!canEdit || shownSwitch.blocked}
+            onCheckedChange={() => toggleItemHidden(itemId)}
+            aria-label={t('visibility.toggleItem', { name })}
+            aria-describedby={reason ? reasonId : undefined}
+            data-testid="item-visible"
+          />
 
           {/* For a member it only opens the item, and marks sold out with that right. */}
           <ItemMenu itemId={itemId} sectionId={sectionId} />
