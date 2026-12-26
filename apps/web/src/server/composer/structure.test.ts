@@ -87,7 +87,6 @@ const rename = (nodeId: NodeId, text: Record<string, string>, nodeType = 'sectio
     nodeType,
     venueId: VENUE,
     text,
-    defaultLocale: 'bg_BG',
     languages: ['bg_BG', 'en_US'],
   })
 
@@ -204,7 +203,6 @@ describe('taking a rename back (the Undo puts back what was stored, not what was
       venueId: VENUE,
       text,
       ...(clear === undefined ? {} : { clear }),
-      defaultLocale: 'bg_BG',
       languages: ['bg_BG', 'en_US'],
     })
 
@@ -358,11 +356,89 @@ describe('taking a rename back (the Undo puts back what was stored, not what was
     })
   })
 
-  it('refuses a clear that leaves the venue’s main language without a name, or names a language twice', () => {
+  it('refuses a clear that leaves no name in any language, or names a language twice', () => {
     expect(planFor(document(), MOJITO, 'item', {}, ['bg_BG'])).toEqual({ ok: false })
     expect(planFor(withEnglishMojito(), MOJITO, 'item', { en_US: 'X' }, ['en_US'])).toEqual({
       ok: false,
     })
     expect(planFor(document(), MOJITO, 'item', {}, [])).toEqual({ ok: false })
+  })
+})
+
+describe('a name that is missing in the main language (#1373, D218)', () => {
+  /** What the main language is changes nothing here: Bulgarian is it, and the names say English. */
+  const planFor = (
+    doc: MenuDocument,
+    nodeId: NodeId,
+    nodeType: 'section' | 'item',
+    text: Record<string, string>,
+    clear?: readonly ('bg_BG' | 'en_US')[],
+  ) =>
+    renamePlan({
+      doc,
+      nodeId,
+      nodeType,
+      venueId: VENUE,
+      text,
+      ...(clear === undefined ? {} : { clear }),
+      languages: ['bg_BG', 'en_US'],
+    })
+
+  /** Drinks and Mojito by hand and Beer from the POS, each named in the languages given. */
+  const named = (ours: Record<string, string>): MenuDocument => ({
+    ...document(),
+    values: [
+      value(DRINKS, 'title', 'manual', ours),
+      value(MOJITO, 'name', 'manual', ours),
+      value(BEER, 'title', 'till', { en_US: 'Beer' }),
+    ],
+  })
+  const written = (nodeId: NodeId, fieldKey: 'title' | 'name', text: Record<string, string>) => ({
+    ok: true,
+    ops: [
+      {
+        op: 'setField',
+        node: { id: nodeId },
+        fieldKey,
+        layer: 'manual',
+        scope: 'master',
+        value: text,
+      },
+    ],
+  })
+
+  it('is corrected in the one language it has', () => {
+    const doc = named({ en_US: 'Drikns' })
+    expect(planFor(doc, DRINKS, 'section', { en_US: 'Drinks' })).toEqual(
+      written(DRINKS, 'title', { en_US: 'Drinks' }),
+    )
+    expect(planFor(doc, MOJITO, 'item', { en_US: 'Mojito' })).toEqual(
+      written(MOJITO, 'name', { en_US: 'Mojito' }),
+    )
+  })
+
+  it('is corrected over the POS’s own, which has none in the main language either', () => {
+    expect(planFor(named({}), BEER, 'section', { en_US: 'Beers' })).toMatchObject({
+      ok: true,
+      ops: [{ op: 'setField', layer: 'override', value: { en_US: 'Beers' } }],
+    })
+  })
+
+  it('is added, and the Undo takes it out again', () => {
+    expect(planFor(named({ en_US: 'Drinks' }), DRINKS, 'section', { bg_BG: 'Напитки' })).toEqual(
+      written(DRINKS, 'title', { bg_BG: 'Напитки', en_US: 'Drinks' }),
+    )
+    const added = named({ bg_BG: 'Напитки', en_US: 'Drinks' })
+    expect(planFor(added, DRINKS, 'section', {}, ['bg_BG'])).toEqual(
+      written(DRINKS, 'title', { en_US: 'Drinks' }),
+    )
+  })
+
+  it('refuses to empty the last name, in whichever language it is', () => {
+    expect(planFor(named({ en_US: 'Drinks' }), DRINKS, 'section', {}, ['en_US'])).toEqual({
+      ok: false,
+    })
+    const both = named({ bg_BG: 'Напитки', en_US: 'Drinks' })
+    expect(planFor(both, DRINKS, 'section', {}, ['bg_BG', 'en_US'])).toEqual({ ok: false })
   })
 })

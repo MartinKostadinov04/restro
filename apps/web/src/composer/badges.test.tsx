@@ -1,10 +1,18 @@
 // @vitest-environment jsdom
-import { screen, waitFor } from '@testing-library/react'
+import type { Locale } from '@restro/core'
+import { cleanup, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 
 import { renderWithIntl } from '@/test-utils'
-import { HiddenBadge, NameFromTillBadge, NameFromTillNotice, OriginBadge } from './badges'
+import {
+  HiddenBadge,
+  IssuesBadge,
+  NameFromTillBadge,
+  NameFromTillNotice,
+  OriginBadge,
+} from './badges'
+import type { ComposerIssue } from './view-model'
 
 describe('HiddenBadge: new items the sync held for review (S3-04)', () => {
   it('says "New from barsy, hidden until you show it" in English', () => {
@@ -43,6 +51,41 @@ describe('the badges name the till the menu comes from, whichever connector it i
     unmount()
     renderWithIntl(<HiddenBadge hiddenBy="till" />, { locale: 'bg', tillLabel: 'Kasa 2' })
     expect(screen.getByTestId('hidden-badge').textContent).toBe('Скрито от Kasa 2')
+  })
+})
+
+describe('IssuesBadge: what a section’s reminders say (D218)', () => {
+  const open = async (locale: 'bg' | 'en', issues: readonly ComposerIssue[]) => {
+    renderWithIntl(<IssuesBadge issues={issues} mainLocale="bg_BG" />, { locale })
+    await userEvent.click(screen.getByTestId('issues-badge'))
+    return (await screen.findByRole('dialog')).textContent
+  }
+  const without = (fieldKey: string, locale: Locale): ComposerIssue => ({
+    code: 'V7',
+    severity: 'warning',
+    fieldKey,
+    locale,
+  })
+
+  it('says the name is missing in the main language, in both languages', async () => {
+    expect(await open('en', [without('title', 'bg_BG')])).toBe('No name in Bulgarian.')
+    cleanup()
+    expect(await open('bg', [without('name', 'bg_BG')])).toBe('Няма име на български.')
+  })
+
+  it('keeps the translation’s words for another language, and for another text', async () => {
+    expect(await open('en', [without('title', 'de_DE')])).toBe('Not translated into German.')
+    cleanup()
+    expect(await open('en', [without('description', 'bg_BG')])).toBe(
+      'Not translated into Bulgarian.',
+    )
+  })
+
+  it('says there is no name in any language when that keeps it off the menu', async () => {
+    const nameless: ComposerIssue = { code: 'V3', severity: 'block_node', fieldKey: 'title' }
+    expect(await open('en', [nameless])).toBe('No name in any language.')
+    cleanup()
+    expect(await open('bg', [nameless])).toBe('Няма име на нито един език.')
   })
 })
 

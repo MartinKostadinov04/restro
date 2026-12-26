@@ -61,6 +61,9 @@ export function NamesPanel({
   const dirty = changedNames(opened, typed).length > 0
   useLeaveWarning(dirty)
   const mainName = (main && (typed[main]?.trim() || posNames[main])) || ''
+  // A main name of ours is never emptied by accident. One that is missing holds nothing up: the
+  // names the section does have are saved without it (D218).
+  const keepsMain = main !== undefined && Boolean(opened[main]?.trim()) && !posNames[main]
 
   function keepEditing() {
     setLeaving(false)
@@ -115,9 +118,8 @@ export function NamesPanel({
                 lang={locale.split('_')[0]}
                 autoComplete="off"
                 maxLength={120}
-                // The main name is what keeps the section on the menu: never saved empty.
-                required={locale === main && !posNames[locale]}
-                pattern={locale === main && !posNames[locale] ? '.*\\S.*' : undefined}
+                required={keepsMain && locale === main}
+                pattern={keepsMain && locale === main ? '.*\\S.*' : undefined}
                 className="phone:min-h-11"
                 value={typed[locale] ?? ''}
                 placeholder={posNames[locale]}

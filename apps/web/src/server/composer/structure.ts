@@ -105,16 +105,15 @@ export interface RenameInput {
    * goes, so what shows is what the till says, or nothing of ours. Never together with `text`.
    */
   readonly clear?: readonly Locale[]
-  /** The venue's main language: a name keeps a text in it (check V3). */
-  readonly defaultLocale: string
   /** The venue's languages: a name is only written in them. */
   readonly languages: readonly string[]
 }
 
 /**
  * The ops that rename a section or an item in the languages given. Refused for a node that is
- * not of that type in the document, a language the venue has not enabled, a blank text, or a
- * name left without the venue's main language (check V3).
+ * not of that type in the document, a language the venue does not list, a blank text, or a name
+ * left with no text in any language (check V3). One with none in the main language is only
+ * reminded about (D218): the name it has can be corrected, and a main name taken back again.
  */
 export function renamePlan(input: RenameInput): RenamePlan {
   const { doc, nodeId, nodeType, text } = input
@@ -140,7 +139,7 @@ export function renamePlan(input: RenameInput): RenamePlan {
     const wanted = Object.hasOwn(text, locale) ? text[locale]?.trim() : shown[locale]
     if (filled(wanted)) edited[locale] = wanted
   }
-  if (!filled(edited[input.defaultLocale as Locale])) return { ok: false }
+  if (Object.keys(edited).length === 0) return { ok: false }
 
   const plan = planFieldSave(
     { definition, linkedToTill: isTillLinked(doc, nodeId), layers },

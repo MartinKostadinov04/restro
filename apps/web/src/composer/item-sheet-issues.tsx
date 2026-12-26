@@ -14,6 +14,7 @@ import { isAdminLocale, toDataLocale } from '@/i18n/locales'
 import type { ItemSheetData, SheetIssue } from '@/server/item-sheet/types'
 
 import { languageName } from './item-sheet-support'
+import { lacksMainName } from './names'
 
 /** How many findings show before "Show more". */
 const VISIBLE_AT_FIRST = 4
@@ -54,7 +55,11 @@ export function ItemSheetIssues({ data }: { data: ItemSheetData }) {
     const field = definition ? (pickLocalized(definition.label, dataLocale) ?? definition.key) : ''
     const language = issue.locale ? languageName(issue.locale, uiLanguage) : ''
     return KNOWN_CODES.has(issue.code)
-      ? t(issue.code, { field, language, source: data.tillLabel })
+      ? t(lacksMainName(issue, data.defaultLocale) ? 'noMainName' : issue.code, {
+          field,
+          language,
+          source: data.tillLabel,
+        })
       : t('unknown', { code: issue.code })
   }
 

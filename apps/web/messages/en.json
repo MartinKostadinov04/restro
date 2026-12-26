@@ -238,11 +238,12 @@
       "showMore": "Show {count} more",
       "showLess": "Show fewer",
       "unknown": "Finding {code}.",
-      "V3": "The name is missing in the default language, so the item stays off the guest menu.",
+      "V3": "There is no name in any language, so it stays off the guest menu.",
       "V4": "Allergens are not filled in.",
       "V5": "{source} and this venue disagree about {field}. Choose the right value.",
       "V6": "There is no price, so the item stays off the guest menu.",
       "V7": "{field} has no text in {language}.",
+      "noMainName": "There is no name in {language}. Guests see the name in another language.",
       "stale_override": "{source} changed {field} after you replaced it here.",
       "link_missing": "{source} no longer lists this item, so guests do not see it.",
       "link_deleted": "This item was deleted in {source}, so guests do not see it.",
@@ -858,11 +859,12 @@
     },
     "issues": {
       "fallback": "Needs attention.",
-      "V3": "Missing name in the main language.",
+      "V3": "No name in any language.",
       "V4": "Allergens are not filled in.",
       "V5": "The sources disagree about a value.",
       "V6": "Missing price.",
       "V7": "Not translated into {language}.",
+      "noMainName": "No name in {language}.",
       "V9": "This section has nothing to show yet.",
       "stale_override": "{source}’s value changed since you overrode it.",
       "link_missing": "Not found in {source} any more.",
@@ -1005,13 +1007,11 @@
     },
     "settings": {
       "title": "Venue settings",
-      "description": "How this venue keeps time, which languages and which currency it uses.",
+      "description": "How this venue keeps time and which currency it uses.",
       "name": "Name",
       "address": "Menu address",
       "timezone": "Time zone",
       "serviceDayEnd": "Service day ends at",
-      "languages": "Languages",
-      "defaultLanguage": "default",
       "currency": "Currency",
       "readOnly": "The other settings cannot be changed here.",
       "rename": {
@@ -1073,6 +1073,28 @@
           "taken": "Another venue of yours already has this address name. Choose another one.",
           "failed": "Restro couldn't change the address. Nothing changed; try again."
         }
+      }
+    },
+    "menuLanguages": {
+      "title": "Menu languages",
+      "description": "Guests read all your menus in the languages that are on. The menu opens in the main one and the guest can pick another.",
+      "add": "Add a language",
+      "main": "Main",
+      "byYou": "Added by you",
+      "shows": "Guests see {language}",
+      "on": "On",
+      "off": "Off",
+      "more": "More for {language}",
+      "makeMain": "Make main",
+      "missing": "{count, plural, one {# name is missing. Add it in the Studio.} other {# names are missing. Add them in the Studio.}}",
+      "undoStale": "This can no longer be undone: the languages have changed since.",
+      "foot": "Where a translation is missing, guests see the text in another language. To add many at once, go to Studio: the menu's name → “Fill in from a file”.",
+      "done": {
+        "added": "{language} added. Switch it on when the translation is ready.",
+        "on": "{count, plural, =0 {{language} is on. Guests see it after the next publish.} one {{language} is on. # name is missing; guests see it in another language.} other {{language} is on. # names are missing; guests see them in another language.}}",
+        "off": "{language} is off. Guests stop seeing it after the next publish. Its texts are kept.",
+        "removed": "{language} removed. Its texts are kept and return if you add it again.",
+        "main": "{language} is now the main language"
       }
     }
   },
@@ -3099,6 +3121,7 @@
     "lg_w_table_link": "the {source} table a table stands for",
     "lg_w_tables_removed": "gone tables removed",
     "lg_w_tables_archived": "gone tables removed automatically",
+    "lg_w_menu_languages": "menu languages",
     "lg_rt_changed": "Restro's team changed: {what}",
     "lg_rt_entered": "Restro's team entered the organisation",
     "lg_rt_venue_created": "Restro's team created the venue",

@@ -2,7 +2,7 @@
 // What is left to finish and a section's name in every language (#1366, D217): the line under a
 // section's head and the narrowing, the panel and its Undo, and where the focus goes when a
 // control removes itself. The server actions and the navigation are the only fakes.
-import type { Locale, NodeId } from '@restro/core'
+import type { Locale, LocalizedText, NodeId } from '@restro/core'
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { toast } from 'sonner'
@@ -94,8 +94,14 @@ function screenOf(
   {
     canEdit = true,
     locales = LOCALES,
+    shownLocales = locales,
     hasTill = true,
-  }: { canEdit?: boolean; locales?: readonly Locale[]; hasTill?: boolean } = {},
+  }: {
+    canEdit?: boolean
+    locales?: readonly Locale[]
+    shownLocales?: readonly Locale[]
+    hasTill?: boolean
+  } = {},
 ) {
   return (
     <Composer
@@ -104,6 +110,7 @@ function screenOf(
       view={view}
       defaultLocale="en_US"
       enabledLocales={locales}
+      shownLocales={shownLocales}
       currency="EUR"
       canEdit={canEdit}
       canMarkSoldOut={canEdit}
@@ -150,6 +157,16 @@ describe('the line under a section’s head', () => {
     expect(links().map((node) => node.textContent)).toEqual([
       `1 with text changed in ${view.tillLabel}`,
       '1 without allergens',
+      '1 without German',
+    ])
+  })
+
+  it('counts the items with no name in the main language, first among the languages (D218)', () => {
+    const { view, ids } = unfinished()
+    show(withItem(view, ids.negroni, { issues: [untranslated('en_US')] }))
+    expect(links().map((node) => node.textContent)).toEqual([
+      `1 with text changed in ${view.tillLabel}`,
+      '1 without English',
       '1 without German',
     ])
   })
@@ -430,6 +447,47 @@ describe('a section’s name in every language', () => {
     expect(options).not.toHaveProperty('action')
   })
 
+  it('saves a title that has no main name, and gives the main name added an Undo (#1373)', async () => {
+    const { view, ids } = handMade()
+    const names = (own: LocalizedText) =>
+      withSection(view, ids.cocktails, { names: { own, pos: {} } })
+    const shown = show(names({ bg_BG: 'Коктели' }))
+    await openFromMenu()
+    // The one name it has is corrected in place: the empty main field stops nothing.
+    await userEvent.type(field(/Bulgarian/), '{Backspace}{Backspace}йли')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() =>
+      expect(renameSectionAction).toHaveBeenLastCalledWith(
+        expect.objectContaining({ title: { bg_BG: 'Коктейли' } }),
+      ),
+    )
+    await waitFor(() => expect(screen.queryByTestId('names-panel')).toBeNull())
+
+    shown.rerender(screenOf(names({ bg_BG: 'Коктейли' })))
+    vi.mocked(toast.success).mockClear()
+    await openFromMenu()
+    await userEvent.type(field(/English/), 'Cocktails')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(toast.success).toHaveBeenCalled())
+    shown.rerender(screenOf(names({ bg_BG: 'Коктейли', en_US: 'Cocktails' })))
+    const [, options] = vi.mocked(toast.success).mock.calls[0] as unknown as [
+      string,
+      { action: { label: string; onClick: () => void } },
+    ]
+    expect(options.action.label).toBe('Undo')
+    vi.mocked(renameSectionAction).mockClear()
+    options.action.onClick()
+    await waitFor(() =>
+      expect(renameSectionAction).toHaveBeenCalledWith({
+        venueId: VENUE,
+        menuId: view.menuId,
+        sectionId: ids.cocktails,
+        title: {},
+        clear: ['en_US'],
+      }),
+    )
+  })
+
   it('ends the line with the languages that have no title, and opens the same panel', async () => {
     const { view, ids } = handMade()
     const shown = show(view)
@@ -450,6 +508,14 @@ describe('a section’s name in every language', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
     // The link went with the language filled in: the focus is on the section's "…".
     await waitFor(() => expect(document.activeElement).toBe(sectionMenu()))
+  })
+
+  it('asks for no title in a language guests do not see, and still offers its field (D218)', async () => {
+    const { view } = handMade()
+    show(view, { shownLocales: ['en_US', 'bg_BG'] })
+    expect(screen.getByTestId('finish-title').textContent).toBe('Title without Bulgarian')
+    await openFromMenu()
+    expect(field(/German/).value).toBe('')
   })
 
   it('gives the focus back to the link when the panel it opened is cancelled', async () => {

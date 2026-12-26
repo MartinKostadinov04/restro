@@ -381,6 +381,26 @@ describe('the Details tab', () => {
     expect(items[2]?.textContent).toBe('Finding SOMETHING_NEW.')
   })
 
+  it('says where a name is missing: in the main language, or in every one (D218)', () => {
+    setup(
+      sheetData({
+        issues: [
+          { code: 'V3', severity: 'block_node', fieldKey: 'name' },
+          { code: 'V7', severity: 'warning', fieldKey: 'name', locale: 'bg_BG' },
+          { code: 'V7', severity: 'warning', fieldKey: 'description', locale: 'bg_BG' },
+        ],
+      }),
+    )
+    const lines = within(screen.getByTestId('item-sheet-issues')).getAllByRole('listitem')
+    expect(lines[0]?.textContent).toContain(
+      'There is no name in any language, so it stays off the guest menu.',
+    )
+    expect(lines[1]?.textContent).toBe(
+      'There is no name in Bulgarian. Guests see the name in another language.',
+    )
+    expect(lines[2]?.textContent).toBe('Description has no text in Bulgarian.')
+  })
+
   it('shows no findings block when there are none', () => {
     setup()
     expect(screen.queryByTestId('item-sheet-issues')).toBeNull()

@@ -12,6 +12,7 @@ import { Badge } from '@/components/ui/badge'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { useTillLabel } from '@/fields/till-label'
 
+import { lacksMainName } from './names'
 import type { ComposerIssue, ComposerOrigin, ItemHiddenBy } from './view-model'
 
 /** From {source} (mirrors an object of the till) or Owned here (made in the composer). */
@@ -146,7 +147,7 @@ const KNOWN_ISSUES = new Set([
 ])
 
 /** The sentence for one issue, in the interface language. */
-export function useIssueText(): (issue: ComposerIssue) => string {
+export function useIssueText(mainLocale?: Locale): (issue: ComposerIssue) => string {
   const t = useTranslations('composer.issues')
   const source = useTillLabel()
   const uiLocale = useLocale()
@@ -155,7 +156,10 @@ export function useIssueText(): (issue: ComposerIssue) => string {
     locale === undefined ? '' : (names.of(locale.split('_')[0] ?? locale) ?? locale)
   return (issue) =>
     KNOWN_ISSUES.has(issue.code)
-      ? t(issue.code, { language: languageName(issue.locale), source })
+      ? t(lacksMainName(issue, mainLocale) ? 'noMainName' : issue.code, {
+          language: languageName(issue.locale),
+          source,
+        })
       : t('fallback')
 }
 
@@ -163,9 +167,15 @@ export function useIssueText(): (issue: ComposerIssue) => string {
  * The number of problems on a row; a tap, a click or Enter lists them. Warnings are amber, a problem that
  * keeps the item off the guest menu is red. Renders nothing when there are none.
  */
-export function IssuesBadge({ issues }: { issues: readonly ComposerIssue[] }) {
+export function IssuesBadge({
+  issues,
+  mainLocale,
+}: {
+  issues: readonly ComposerIssue[]
+  mainLocale: Locale | undefined
+}) {
   const t = useTranslations('composer.badges')
-  const issueText = useIssueText()
+  const issueText = useIssueText(mainLocale)
   if (issues.length === 0) return null
   const blocking = issues.some((issue) => issue.severity === 'block_node')
   return (

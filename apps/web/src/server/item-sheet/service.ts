@@ -31,7 +31,9 @@ import {
   resolve,
   saleStateOf,
   serviceDate,
+  tillTextShown,
   VENUE_MENU_TEMPLATE,
+  venueLanguages,
 } from '@restro/core'
 import {
   ApplyError,
@@ -45,7 +47,6 @@ import { assets, type DbPool, events, venues, withTenant } from '@restro/db'
 import { and, desc, eq, isNull, lt } from 'drizzle-orm'
 
 import { readNameFallbackNodeIds } from '@/connectors/sync-reads'
-import { tillTextShown } from '@/fields/name-fallback'
 import { liveMenuOf, menuInUse } from '@/server/composer/menu'
 import { logError } from '../log'
 import { loadTillLabels, tillLabelOf } from '../till-label'
@@ -121,7 +122,10 @@ function textOf(value: unknown): LocalizedText {
 interface ItemState {
   readonly venue: typeof venues.$inferSelect
   readonly venueScope: `venue:${string}`
+  /** Every listed language, the main one first: what the sheet edits in (D218). */
   readonly locales: readonly Locale[]
+  /** The languages guests see, the main one first: what a missing text is reported for. */
+  readonly shownLocales: readonly Locale[]
   readonly doc: Awaited<ReturnType<typeof loadItemDocument>>
   readonly item: ResolvedItem
   /** The item has a till link (source `till:<integration>`), in any state. */
@@ -132,13 +136,6 @@ interface ItemState {
   /** The name shown is the till's own, standing in for a missing public one (D75). */
   readonly nameFromTill: boolean
   readonly revision: number
-}
-
-/** The venue's languages, its default first. */
-function venueLocales(venue: typeof venues.$inferSelect): Locale[] {
-  const enabled = venue.enabledLocales.filter(isLocale)
-  const first = isLocale(venue.defaultLocale) ? venue.defaultLocale : (enabled[0] ?? 'bg_BG')
-  return [first, ...enabled.filter((locale) => locale !== first)]
 }
 
 async function readState(scope: SheetScope): Promise<ItemState | null> {
@@ -164,13 +161,13 @@ async function readState(scope: SheetScope): Promise<ItemState | null> {
     throw error
   }
   const venueScope = `venue:${venue.id}` as const
-  const locales = venueLocales(venue)
+  const languages = venueLanguages(venue)
   const now = new Date()
   const resolved = resolve(VENUE_MENU_TEMPLATE, doc, {
     venueScope,
     // Tonight's sold-out marks count, and no earlier evening's (D46): the editions of the live menu.
     edition: liveEditions(venue.id, serviceDate(now, venue.timezone, venue.serviceDayEndsAt)),
-    locales,
+    locales: languages.shown,
     now: now.toISOString(),
   })
   const item = resolved.items[itemId as keyof typeof resolved.items]
@@ -190,7 +187,8 @@ async function readState(scope: SheetScope): Promise<ItemState | null> {
   return {
     venue,
     venueScope,
-    locales,
+    locales: languages.listed,
+    shownLocales: languages.shown,
     doc,
     item,
     linked: tillLinks.length > 0,
@@ -224,7 +222,7 @@ function resolvedFieldOf(
     definition,
     layers,
     linkedToTill: state.linked,
-    locales: state.locales,
+    locales: state.shownLocales,
   }).field
 }
 

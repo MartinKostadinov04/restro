@@ -60,7 +60,7 @@ export interface FillMenuItem extends FillCandidate {
 export interface FillMenu {
   readonly doc: MenuDocument
   readonly venueScope: `venue:${string}`
-  /** The languages the venue has switched on, its main one first. */
+  /** The languages on the venue's list, its main one first. */
   readonly languages: readonly Locale[]
   /** Every item once: section by section in the menu's order, then those in no section by name. */
   readonly items: readonly FillMenuItem[]
@@ -92,9 +92,9 @@ export async function readFillMenu(scope: FillScope): Promise<FillMenu | null> {
   ])
   const doc = mergeDocumentParts(placed, unplaced)
   const venueScope = `venue:${venueId}` as const
-  // The owner's own switches, as the item sheet's: the languages a person may write here.
-  const { main, owned } = venueLanguages(venue)
-  const languages = [main, ...owned.filter((locale) => locale !== main)]
+  // Every language on the venue's list (D218): a translation is filled in before guests see it.
+  const { main, listed } = venueLanguages(venue)
+  const languages = [...listed]
   const resolved = resolve(VENUE_MENU_TEMPLATE, doc, {
     venueScope,
     locales: languages,
@@ -132,7 +132,7 @@ export async function readFillMenu(scope: FillScope): Promise<FillMenu | null> {
   return { doc, venueScope, languages, items: [...shown, ...loose] }
 }
 
-/** A text per language as the list's cells, in the languages the venue has switched on. */
+/** A text per language as the list's cells, in the languages on the venue's list. */
 function textCells(
   prefix: 'description' | 'alt',
   text: LocalizedText,
