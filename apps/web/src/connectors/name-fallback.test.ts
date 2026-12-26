@@ -9,7 +9,8 @@ import { createPool, type DbPool, withTenant } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-import { loadItemSheet, type SheetScope, saveField } from '../server/item-sheet/service'
+import { loadItemSheet, type SheetScope } from '../server/item-sheet/service'
+import { saveField } from '../server/item-sheet/test-saves'
 import { appDatabaseUrl, hasDatabase, openOwnerPool, testSlug } from '../server/test-database'
 import { readNameFallbackNodeIds } from './sync-reads'
 

@@ -4,7 +4,7 @@
 // in, take the tenant from their organisation (never from the request), check every argument
 // with Zod, and call the service. Every write is a change set through `apply()` (U4); after one,
 // the venue page is revalidated so the composer behind the sheet shows the new values.
-import { FIELD_KEY_PATTERN, isId, LOCALES, LocalizedTextSchema, type VenueId } from '@restro/core'
+import { FIELD_KEY_PATTERN, isId, LOCALES, LocalizedTextSchema } from '@restro/core'
 import { itemsOfVenue } from '@restro/core/apply'
 import { authMember, authUser } from '@restro/db'
 import { and, eq, inArray } from 'drizzle-orm'
@@ -13,30 +13,31 @@ import { revalidateVenueScreens } from '@/server/revalidate-venue'
 
 import { getAssetStore } from '../assets'
 import { getAuthDb, getPool } from '../db'
-import { enqueueJob } from '../jobs'
 import { logError } from '../log'
 import { personRecord } from '../restro-record'
 import { canEditMenu, canMarkSoldOut } from '../roles'
 import { requireTenant } from '../session'
-import { markSoldOutInStudio } from '../sold-out/studio'
 import { onSharedDevice } from '../staff/shared-device'
 import { mayOpenVenueScreen, venuePersonOf } from '../venue-viewer'
 import {
-  confirmTranslation,
-  keepOverride,
   loadHistory,
   loadItemSheet,
   removeImage,
-  revertField,
   type SheetActor,
   type SheetScope,
   type SheetServices,
-  saveField,
-  saveTranslation,
+  saveItem,
   setImage,
-  type TillChoice,
+  undoItemSave,
 } from './service'
-import type { HistoryPage, ItemSheetData, SheetErrorCode, SheetResult, SheetTarget } from './types'
+import type {
+  HistoryPage,
+  ItemSheetData,
+  ItemUndoStep,
+  SaveItemInput,
+  SheetResult,
+  SheetTarget,
+} from './types'
 
 const Ids = z.object({
   venueId: z.string().refine((id) => isId('vn', id), 'expected a venue id'),
@@ -69,8 +70,6 @@ interface Session {
   readonly scope: SheetScope
   readonly services: SheetServices
   readonly actor: SheetActor
-  /** The session the person signed in with: the sold-out mark's Log entry names it (#516). */
-  readonly sessionId: string
 }
 
 /** Names of the organisation's people by user id, for the history. */
@@ -121,7 +120,6 @@ async function session(
       userNames: (userIds) => userNames(organization.id, userIds),
     },
     actor: { userId: user.id, account: actor },
-    sessionId,
   }
 }
 
@@ -173,125 +171,62 @@ export async function loadItemHistoryAction(
   return loadHistory(opened.scope, opened.services, cursor.data)
 }
 
-/** Saves the whole value of a field from the field editor (`null` = cleared). */
-export async function saveItemFieldAction(
-  target: SheetTarget,
-  itemId: string,
-  fieldKey: string,
-  value: unknown,
-  loaded?: unknown,
-): Promise<SheetResult> {
-  const ids = idsOf(target, itemId)
-  const key = FieldKey.safeParse(fieldKey)
-  const basedOn = Loaded.safeParse(loaded)
-  if (!ids.success || !key.success || !basedOn.success) return BAD_REQUEST
-  return save(ids.data, ({ scope, services, actor }) =>
-    saveField(scope, services, actor, {
-      fieldKey: key.data,
-      value: value ?? null,
-      ...(basedOn.data === undefined ? {} : { loaded: basedOn.data }),
-    }),
-  )
-}
+const Key = { fieldKey: FieldKey }
+const Edit = z.discriminatedUnion('kind', [
+  z.strictObject({ ...Key, kind: z.literal('value'), value: z.json() }),
+  z.strictObject({
+    ...Key,
+    kind: z.literal('text'),
+    locale: LocaleKey,
+    text: z.string().max(5000).nullable(),
+  }),
+  z.strictObject({ ...Key, kind: z.enum(['keep', 'take']), locale: LocaleKey.optional() }),
+  z.strictObject({ ...Key, kind: z.literal('confirm'), locale: LocaleKey, text: z.string() }),
+])
 
-// What a person keeps or gives up: a field, or one language of a text (#1381), as the sheet showed it.
-const Choice = z.object({
-  fieldKey: FieldKey,
-  locale: LocaleKey.optional(),
-  loaded: Loaded,
+const Save = z.strictObject({
+  edits: z.array(Edit).min(1).max(200),
+  loaded: z.record(FieldKey, Loaded),
 })
 
-/** The parsed choice, without the parts that were not sent. */
-function choiceOf({ fieldKey, locale, loaded }: z.infer<typeof Choice>): TillChoice {
-  return {
-    fieldKey,
-    ...(locale === undefined ? {} : { locale }),
-    ...(loaded === undefined ? {} : { loaded }),
-  }
-}
-
-/** Removes ours where it is in force over the till: revert, or take the till's value instead. */
-export async function revertItemFieldAction(
-  target: SheetTarget,
-  itemId: string,
-  fieldKey: string,
-  locale?: string,
-  loaded?: unknown,
-): Promise<SheetResult> {
-  const ids = idsOf(target, itemId)
-  const choice = Choice.safeParse({ fieldKey, locale, loaded })
-  if (!ids.success || !choice.success) return BAD_REQUEST
-  return save(ids.data, ({ scope, services, actor }) =>
-    revertField(scope, services, actor, choiceOf(choice.data)),
-  )
-}
-
-/** Keeps ours although the till changed since. */
-export async function keepItemOverrideAction(
-  target: SheetTarget,
-  itemId: string,
-  fieldKey: string,
-  locale?: string,
-  loaded?: unknown,
-): Promise<SheetResult> {
-  const ids = idsOf(target, itemId)
-  const choice = Choice.safeParse({ fieldKey, locale, loaded })
-  if (!ids.success || !choice.success) return BAD_REQUEST
-  return save(ids.data, ({ scope, services, actor }) =>
-    keepOverride(scope, services, actor, choiceOf(choice.data)),
-  )
-}
-
-const TranslationIntent = z.enum(['save', 'confirm'])
-
-/**
- * Saves one language of a localized field from the Translations grid, or, with `intent`
- * `confirm`, confirms that our translation flagged for review is still right (#828): `text` is
- * then the text the person saw, and nothing changes but the flag.
- */
-export async function saveItemTranslationAction(
-  target: SheetTarget,
-  itemId: string,
-  fieldKey: string,
-  locale: string,
-  text: string | null,
-  intent: 'save' | 'confirm' = 'save',
-  loaded?: unknown,
-): Promise<SheetResult> {
-  const ids = idsOf(target, itemId)
-  const key = FieldKey.safeParse(fieldKey)
-  const language = LocaleKey.safeParse(locale)
-  const value = z.string().max(5000).nullable().safeParse(text)
-  const mode = TranslationIntent.safeParse(intent)
-  const basedOn = Loaded.safeParse(loaded)
-  if (
-    !ids.success ||
-    !key.success ||
-    !language.success ||
-    !value.success ||
-    !mode.success ||
-    !basedOn.success
-  ) {
-    return BAD_REQUEST
-  }
-  if (mode.data === 'confirm') {
-    const confirmed = value.data
-    if (confirmed === null) return BAD_REQUEST
-    return save(ids.data, ({ scope, services, actor }) =>
-      confirmTranslation(scope, services, actor, {
-        fieldKey: key.data,
-        locale: language.data,
-        text: confirmed,
-      }),
-    )
-  }
-  return save(ids.data, ({ scope, services, actor }) =>
-    saveTranslation(scope, services, actor, {
-      fieldKey: key.data,
-      locale: language.data,
-      text: value.data,
-      ...(basedOn.data === undefined ? {} : { loaded: basedOn.data }),
+const UndoSteps = z
+  .array(
+    z.strictObject({
+      fieldKey: FieldKey,
+      layer: z.enum(['manual', 'override']),
+      before: z.json(),
+      beforeBasis: z.json(),
+      after: z.json(),
     }),
+  )
+  .min(1)
+  .max(50)
+
+/** One Save of the item panel: everything changed, as one change set (#1369). */
+export async function saveItemAction(
+  target: SheetTarget,
+  itemId: string,
+  input: SaveItemInput,
+): Promise<SheetResult> {
+  const ids = idsOf(target, itemId)
+  const parsed = Save.safeParse(input)
+  if (!ids.success || !parsed.success) return BAD_REQUEST
+  return save(ids.data, ({ scope, services, actor }) =>
+    saveItem(scope, services, actor, parsed.data as SaveItemInput),
+  )
+}
+
+/** Undo of one Save: the values it replaced, written back as one change set. */
+export async function undoItemSaveAction(
+  target: SheetTarget,
+  itemId: string,
+  steps: readonly ItemUndoStep[],
+): Promise<SheetResult> {
+  const ids = idsOf(target, itemId)
+  const parsed = UndoSteps.safeParse(steps)
+  if (!ids.success || !parsed.success) return BAD_REQUEST
+  return save(ids.data, ({ scope, services, actor }) =>
+    undoItemSave(scope, services, actor, parsed.data),
   )
 }
 
@@ -314,47 +249,6 @@ export async function setItemImageAction(
   return save(ids.data, ({ scope, services, actor }) =>
     setImage(scope, services, actor, { assetId: asset.data, alt: altText.data, focal: point.data }),
   )
-}
-
-/**
- * Marks the item sold out tonight (`soldOut`), or takes OUR mark off (owner or admin, D46). There
- * is no way to put an item back on sale that the till has off sale: "back on sale" removes the mark
- * and nothing else (rule 5). The sheet comes back refreshed.
- */
-export async function setItemSoldOutAction(
-  target: SheetTarget,
-  itemId: string,
-  soldOut: boolean,
-): Promise<SheetResult> {
-  const ids = idsOf(target, itemId)
-  const flag = z.boolean().safeParse(soldOut)
-  if (!ids.success || !flag.success) return BAD_REQUEST
-  return save(ids.data, async ({ scope, services, actor, sessionId }) => {
-    const outcome = await markSoldOutInStudio(
-      {
-        pool: scope.pool,
-        tenantId: scope.tenantId,
-        venueId: scope.venueId as VenueId,
-        userId: actor.userId,
-        account: actor.account,
-        sessionId,
-        canMark: scope.canMarkSoldOut === true,
-      },
-      { enqueue: enqueueJob },
-      { itemIds: [scope.itemId], soldOut: flag.data },
-    )
-    if (!outcome.ok) {
-      const error: SheetErrorCode =
-        outcome.error === 'not_allowed' || outcome.error === 'not_found'
-          ? outcome.error
-          : outcome.error === 'rejected'
-            ? 'refused'
-            : 'failed'
-      return { ok: false, error }
-    }
-    const data = await loadItemSheet(scope, services)
-    return data ? { ok: true, data } : { ok: false, error: 'not_found' }
-  })
 }
 
 /** Takes our own picture off the item. */

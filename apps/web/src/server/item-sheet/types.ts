@@ -247,7 +247,54 @@ export type SheetErrorCode =
   | 'refused'
   | 'failed'
 
+/**
+ * One thing the person changed on the item panel, saved together with the rest (#1369): a field's
+ * value, one language of a text, a choice between ours and the till's, or a translation confirmed.
+ */
+export type ItemEdit =
+  | { readonly kind: 'value'; readonly fieldKey: string; readonly value: unknown | null }
+  | {
+      readonly kind: 'text'
+      readonly fieldKey: string
+      readonly locale: string
+      readonly text: string | null
+    }
+  /** Keep ours although the till changed, or take the till's: a whole value, or one language. */
+  | { readonly kind: 'keep' | 'take'; readonly fieldKey: string; readonly locale?: string }
+  | {
+      readonly kind: 'confirm'
+      readonly fieldKey: string
+      readonly locale: string
+      /** The translation the person saw. */
+      readonly text: string
+    }
+
+/** Everything one Save sends. */
+export interface SaveItemInput {
+  readonly edits: readonly ItemEdit[]
+  /** Per changed field, `SheetField.loaded` as it was when the person first changed it. */
+  readonly loaded?: Readonly<Record<string, SheetLoadedValues | undefined>>
+}
+
+/** What Undo of one Save writes back to one layer of one field. */
+export interface ItemUndoStep {
+  readonly fieldKey: string
+  readonly layer: 'manual' | 'override'
+  /** The value before the save; null = the layer held none. */
+  readonly before: unknown | null
+  /** An override's basis before the save. */
+  readonly beforeBasis: unknown | null
+  /** The value the save left; null = it cleared the layer. */
+  readonly after: unknown | null
+}
+
 /** The result of a save: the refreshed sheet, or the reason nothing changed. */
 export type SheetResult =
-  | { readonly ok: true; readonly data: ItemSheetData }
-  | { readonly ok: false; readonly error: SheetErrorCode; readonly detail?: string }
+  | { readonly ok: true; readonly data: ItemSheetData; readonly undo?: readonly ItemUndoStep[] }
+  | {
+      readonly ok: false
+      readonly error: SheetErrorCode
+      readonly detail?: string
+      /** The field the refusal is about, when one is. */
+      readonly fieldKey?: string
+    }

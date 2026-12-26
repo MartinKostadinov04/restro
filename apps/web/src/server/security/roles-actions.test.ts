@@ -100,10 +100,9 @@ const ITEM_WRITES_ACROSS_VENUES = [
   'placeItemAction',
   'moveSectionAction',
   'setItemHiddenAction',
-  'saveItemFieldAction',
-  'saveItemTranslationAction',
+  'saveItemAction',
+  'undoItemSaveAction',
   'setItemsSoldOutAction',
-  'setItemSoldOutAction',
   'setTagItemsAction',
   'startFillRunAction',
   'finishFillRunAction',
@@ -289,7 +288,7 @@ describe.skipIf(!hasDatabase)('roles (as restro_app)', () => {
     }
 
     // A fresh organisation each: an earlier write on the same item hid that the next action had no
-    // check of its own (`setItemSoldOutAction`).
+    // check of its own.
     for (const entry of MIXED.filter((attack) =>
       (ITEM_WRITES_ACROSS_VENUES as readonly string[]).includes(attack.action),
     )) {

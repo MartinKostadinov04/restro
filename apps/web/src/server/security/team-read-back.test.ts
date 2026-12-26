@@ -25,7 +25,7 @@ import {
 import {
   loadItemHistoryAction,
   loadItemSheetAction,
-  saveItemFieldAction,
+  saveItemAction,
 } from '@/server/item-sheet/actions'
 import {
   previewDraftAction,
@@ -62,6 +62,13 @@ const VALUES = structuredClone(DEFAULT_DESIGN.values)
 VALUES.general.corners = 'extra'
 const DESIGN = { ...DEFAULT_DESIGN, values: VALUES, colors: COLOURS }
 const noStore = async () => ({ getUrl: async () => '' })
+
+/** The item's Bulgarian name, saved as the item panel saves it. */
+const saveName = (menu: { venueId: string; menuId: string }, itemId: string, text: string) =>
+  saveItemAction(menu, itemId, {
+    edits: [{ kind: 'text', fieldKey: 'name', locale: 'bg_BG', text }],
+    loaded: {},
+  })
 
 describe.skipIf(!hasDatabase)('what Restro’s team saves reads back as saved', () => {
   let owner: pg.Pool
@@ -182,7 +189,7 @@ describe.skipIf(!hasDatabase)('what Restro’s team saves reads back as saved', 
   it('an item’s value and its history', async () => {
     const menu = { venueId: one.id, menuId: one.menu }
     const name = { bg_BG: 'Името от екипа' }
-    expect(await saveItemFieldAction(menu, one.item, 'name', name)).toMatchObject({ ok: true })
+    expect(await saveName(menu, one.item, name.bg_BG)).toMatchObject({ ok: true })
     const sheet = await loadItemSheetAction(menu, one.item)
     expect(sheet).toMatchObject({ title: name.bg_BG })
     const history = await loadItemHistoryAction(menu, one.item)
@@ -244,9 +251,7 @@ describe.skipIf(!hasDatabase)('what Restro’s team saves reads back as saved', 
     expect((await versionsOf(two.id))?.liveVersion?.actor).toEqual({ kind: 'restro_team' })
 
     const menu = { venueId: two.id, menuId: two.menu }
-    expect(await saveItemFieldAction(menu, two.item, 'name', { bg_BG: 'Второ име' })).toMatchObject(
-      { ok: true },
-    )
+    expect(await saveName(menu, two.item, 'Второ име')).toMatchObject({ ok: true })
     expect(await publishNowAction(two.id, two.menu)).toMatchObject({ ok: true })
     expect((await runQueuedPublish()).status).toBe('published')
 
