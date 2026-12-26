@@ -374,6 +374,36 @@ describe.skipIf(!hasDatabase)('the structure actions of S6 (as the restro_app ro
       ])
     })
 
+    it('corrects a title with no main name, takes the main name and its Undo, never the last one (#1373)', async () => {
+      const write = async (title: object, clear?: string[]) =>
+        renameSectionAction({
+          venueId: hand,
+          menuId: menu,
+          sectionId: ids.food,
+          title,
+          ...(clear === undefined ? {} : { clear }),
+        })
+      const stored = async () => (await values(ids.food, 'title'))[0]?.value
+      // What a main language chosen later leaves behind: a title that says English only.
+      await apply(getPool(), tenant, {
+        id: newId('cs'),
+        source: 'manual',
+        jobId: newId('jb'),
+        actor: 'system',
+        observedAt: new Date().toISOString(),
+        ops: [manual(ids.food, 'title', { en_US: 'Fod' })],
+      } as ChangeSet)
+      expect(await write({ en_US: 'Food' })).toEqual({ ok: true })
+      expect(await stored()).toEqual({ en_US: 'Food' })
+      expect(await write({ bg_BG: 'Храна' })).toEqual({ ok: true })
+      expect(await stored()).toEqual({ bg_BG: 'Храна', en_US: 'Food' })
+      expect(await write({}, ['bg_BG'])).toEqual({ ok: true })
+      expect(await stored()).toEqual({ en_US: 'Food' })
+      expect(await write({}, ['en_US'])).toEqual({ ok: false, error: 'invalid' })
+      expect(await stored()).toEqual({ en_US: 'Food' })
+      expect(await write({ bg_BG: 'Храна' })).toEqual({ ok: true })
+    })
+
     it('puts our name over the till’s for a section of the till (the dictionary, D90)', async () => {
       expect(
         await renameSectionAction({

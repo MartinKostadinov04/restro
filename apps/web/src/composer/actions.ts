@@ -438,7 +438,6 @@ export async function renameSectionAction(input: unknown): Promise<ActionResult>
       venueId: context.venueId,
       text: title as LocalizedText,
       ...(clear === undefined ? {} : { clear }),
-      defaultLocale: context.defaultLocale,
       languages: context.enabledLocales,
     })
     if (!plan.ok) return null
@@ -498,7 +497,6 @@ export async function renameItemAction(input: unknown): Promise<ActionResult> {
       venueId: context.venueId,
       text: name as LocalizedText,
       ...(clear === undefined ? {} : { clear }),
-      defaultLocale: context.defaultLocale,
       languages: context.enabledLocales,
     })
     if (!plan.ok) return null

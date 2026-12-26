@@ -337,10 +337,9 @@ export function Composer({
     })
     const { op, write } = change(own)
     const id = `names:${sectionId}`
-    // A first main name has no Undo: the server refuses a rename that takes the main name away.
-    const firstMain =
-      changed.includes(defaultLocale) && !names.own[defaultLocale] && !names.pos[defaultLocale]
-    if (firstMain) {
+    // A section's first name has no Undo: the server refuses a rename that leaves it with none.
+    const unnamed = [names.own, names.pos].every((texts) => Object.values(texts).every((v) => !v))
+    if (unnamed) {
       return mutate(op, write).then((saved) => {
         if (saved) toast.success(owner('st_saved'), { id })
         return saved

@@ -2,7 +2,7 @@
 // What is left to finish and a section's name in every language (#1366, D217): the line under a
 // section's head and the narrowing, the panel and its Undo, and where the focus goes when a
 // control removes itself. The server actions and the navigation are the only fakes.
-import type { Locale, NodeId } from '@restro/core'
+import type { Locale, LocalizedText, NodeId } from '@restro/core'
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { toast } from 'sonner'
@@ -445,6 +445,47 @@ describe('a section’s name in every language', () => {
     const [text, options] = vi.mocked(toast.success).mock.calls.at(-1) as [string, object]
     expect(text).toBe('Saved')
     expect(options).not.toHaveProperty('action')
+  })
+
+  it('saves a title that has no main name, and gives the main name added an Undo (#1373)', async () => {
+    const { view, ids } = handMade()
+    const names = (own: LocalizedText) =>
+      withSection(view, ids.cocktails, { names: { own, pos: {} } })
+    const shown = show(names({ bg_BG: 'Коктели' }))
+    await openFromMenu()
+    // The one name it has is corrected in place: the empty main field stops nothing.
+    await userEvent.type(field(/Bulgarian/), '{Backspace}{Backspace}йли')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() =>
+      expect(renameSectionAction).toHaveBeenLastCalledWith(
+        expect.objectContaining({ title: { bg_BG: 'Коктейли' } }),
+      ),
+    )
+    await waitFor(() => expect(screen.queryByTestId('names-panel')).toBeNull())
+
+    shown.rerender(screenOf(names({ bg_BG: 'Коктейли' })))
+    vi.mocked(toast.success).mockClear()
+    await openFromMenu()
+    await userEvent.type(field(/English/), 'Cocktails')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(toast.success).toHaveBeenCalled())
+    shown.rerender(screenOf(names({ bg_BG: 'Коктейли', en_US: 'Cocktails' })))
+    const [, options] = vi.mocked(toast.success).mock.calls[0] as unknown as [
+      string,
+      { action: { label: string; onClick: () => void } },
+    ]
+    expect(options.action.label).toBe('Undo')
+    vi.mocked(renameSectionAction).mockClear()
+    options.action.onClick()
+    await waitFor(() =>
+      expect(renameSectionAction).toHaveBeenCalledWith({
+        venueId: VENUE,
+        menuId: view.menuId,
+        sectionId: ids.cocktails,
+        title: {},
+        clear: ['en_US'],
+      }),
+    )
   })
 
   it('ends the line with the languages that have no title, and opens the same panel', async () => {
