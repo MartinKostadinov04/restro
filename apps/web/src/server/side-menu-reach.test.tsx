@@ -2,7 +2,8 @@
 // Which pages the side menu of a venue leads each person to (#1372): the list the menu's
 // rearranging had to keep equal, written on the old menu first. A role is what a person's
 // permissions say, never its name, so the rows are the default roles' permission sets, the
-// organisation's owner and a role holding one permission only.
+// organisation's owner and a role holding one permission only. It lives beside the page guard's
+// rules, which say what each of them opens: only server code reads the permissions.
 import { type VenueModules, venuePath } from '@restro/core'
 import {
   DEFAULT_ROLE_PERMISSIONS,
@@ -15,15 +16,10 @@ import { cleanup, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { AppSidebar } from '@/components/admin/app-sidebar'
 import { SidebarProvider } from '@/components/ui/sidebar'
-import {
-  opensOrganizationSettings,
-  type VenueViewer,
-  venueScreensOf,
-} from '@/server/venue-screen-rules'
 import { renderWithIntl } from '@/test-utils'
-
-import { AppSidebar } from './app-sidebar'
+import { opensOrganizationSettings, type VenueViewer, venueScreensOf } from './venue-screen-rules'
 
 const navigation = vi.hoisted(() => ({ pathname: '/venues/vn_1/studio' }))
 vi.mock('next/navigation', () => ({
@@ -69,7 +65,15 @@ async function reach(held: readonly Permission[], everyVenue = false, pathname?:
         // As the layout does: a venue with no screen to open is not listed.
         venues={
           screens.length > 0
-            ? [{ id: 'vn_1', name: 'Club', reservations: viewer.reservations, modules: ALL_ON, screens }]
+            ? [
+                {
+                  id: 'vn_1',
+                  name: 'Club',
+                  reservations: viewer.reservations,
+                  modules: ALL_ON,
+                  screens,
+                },
+              ]
             : []
         }
         organizations={[{ id: 'tn_1', name: 'Group' }]}

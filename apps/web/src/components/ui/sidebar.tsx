@@ -160,6 +160,9 @@ function Sidebar({
 }) {
   const { isMobile, state, openMobile, setOpenMobile } = useSidebar()
   const t = useTranslations('ui')
+  // What the sheet was opened from (☰, the bottom bar's More), to give the focus back to it: the
+  // sheet has no trigger of its own, so Radix would leave the focus on the page's body.
+  const opener = React.useRef<HTMLElement | null>(null)
 
   if (collapsible === 'none') {
     return (
@@ -190,6 +193,15 @@ function Sidebar({
             } as React.CSSProperties
           }
           side={side}
+          onOpenAutoFocus={() => {
+            opener.current =
+              document.activeElement instanceof HTMLElement ? document.activeElement : null
+          }}
+          onCloseAutoFocus={(event) => {
+            if (!opener.current?.isConnected) return
+            event.preventDefault()
+            opener.current.focus()
+          }}
         >
           <SheetHeader className="sr-only">
             <SheetTitle>{t('sidebar')}</SheetTitle>
@@ -254,6 +266,7 @@ function SidebarTrigger({ className, onClick, ...props }: React.ComponentProps<t
   const t = useTranslations('ui')
 
   // On a phone the sidebar is a sheet opened from ☰ (D161); on a desktop it folds beside the page.
+  const label = isMobile ? 'openMenu' : open ? 'foldMenu' : 'unfoldMenu'
   return (
     <Button
       aria-expanded={isMobile ? openMobile : open}
@@ -269,23 +282,24 @@ function SidebarTrigger({ className, onClick, ...props }: React.ComponentProps<t
       {...props}
     >
       {isMobile ? <MenuIcon /> : <PanelLeftIcon />}
-      <span className="sr-only">{t('toggleSidebar')}</span>
+      <span className="sr-only">{t(label)}</span>
     </Button>
   )
 }
 
 function SidebarRail({ className, ...props }: React.ComponentProps<'button'>) {
-  const { toggleSidebar } = useSidebar()
+  const { toggleSidebar, open } = useSidebar()
   const t = useTranslations('ui')
+  const label = t(open ? 'foldMenu' : 'unfoldMenu')
 
   return (
     <button
       data-sidebar="rail"
       data-slot="sidebar-rail"
-      aria-label={t('toggleSidebar')}
+      aria-label={label}
       tabIndex={-1}
       onClick={toggleSidebar}
-      title={t('toggleSidebar')}
+      title={label}
       className={cn(
         'absolute inset-y-0 z-20 hidden w-4 -translate-x-1/2 transition-all ease-linear group-data-[side=left]:-right-4 group-data-[side=right]:left-0 after:absolute after:inset-y-0 after:left-1/2 after:w-[2px] hover:after:bg-sidebar-border sm:flex phone:hidden',
         'in-data-[side=left]:cursor-w-resize in-data-[side=right]:cursor-e-resize',

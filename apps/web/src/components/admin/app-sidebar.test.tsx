@@ -1,19 +1,20 @@
 // @vitest-environment jsdom
 // The admin sidebar. Off a venue's page (D74): the organisation's venues as items of their own,
-// "All venues", "New venue" for owners and admins only. On a venue's page (D161): the venue
-// switcher and the venue's menu grouped by module, each module with its own Settings (D156).
-// Always: the organisation's Settings, and in the footer the organisation (a switcher only for a
-// person who belongs to several).
+// "All venues", "New venue" for owners and admins only. On a venue's page (D161, D217): the venue
+// switcher, the places people work in, and one "Settings" that opens in place. Always: "Settings"
+// holds the organisation's page for whoever opens it, and the footer the organisation (a switcher
+// only for a person who belongs to several).
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { SidebarProvider } from '@/components/ui/sidebar'
+import { SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar'
 import { switchOrganization } from '@/server/actions'
 import { createVenueAction, loadNewVenueSourcesAction } from '@/server/venues-actions'
 import { renderWithIntl } from '@/test-utils'
 
 import { AppSidebar } from './app-sidebar'
+import { VenueBottomBar } from './venue-bottom-bar'
 import { sortVenuesByName } from './venue-nav'
 
 // The sidebar reads the URL through next/navigation: replace it with a small fake.
@@ -209,27 +210,78 @@ describe('on a venue’s page (D161)', () => {
     if (!found) throw new Error(`no entry ${key}`)
     return found
   }
+  const toggle = () => screen.getByTestId('nav-settings-toggle')
+  /** Opens "Settings" where it is shut; on one of its pages it is open already. */
+  const openSettings = async () => {
+    if (toggle().getAttribute('aria-expanded') !== 'true') await userEvent.click(toggle())
+  }
+  const current = () =>
+    [...document.querySelectorAll('[data-nav][aria-current="page"]')].map((link) =>
+      link.getAttribute('data-nav'),
+    )
 
-  it('draws the venue’s menu by module instead of the venues list', () => {
+  it('draws the venue’s places, without headings, instead of the venues list', async () => {
     renderSidebar({ pathname: '/venues/vn_beta/tonight' })
-    expect(groupLabels()).toEqual(['Menu', 'Ordering', 'Reservations', 'Venue', 'Organisation'])
+    expect(groupLabels()).toEqual([])
     expect(screen.queryAllByTestId('venue-nav-item')).toHaveLength(0)
+    const places = [...document.querySelectorAll('[data-nav]')].map((link) => link.textContent)
+    expect(places).toEqual(['Studio', 'Table manager', 'Tonight', 'Reservations'])
     expect(entry('studio').getAttribute('href')).toBe('/venues/vn_beta/studio')
     expect(entry('tables').getAttribute('href')).toBe('/venues/vn_beta/tables')
     expect(entry('tonight').getAttribute('href')).toBe('/venues/vn_beta/tonight')
     expect(entry('reservations').getAttribute('href')).toBe('/venues/vn_beta/reservations')
-    expect(entry('settings-ordering').getAttribute('href')).toBe(
-      '/venues/vn_beta/ordering/settings',
-    )
-    expect(entry('settings-reservations').getAttribute('href')).toBe(
-      '/venues/vn_beta/reservations/settings',
-    )
-    expect(entry('settings-venue').getAttribute('href')).toBe('/venues/vn_beta/settings')
+    expect(toggle().textContent).toBe('Settings')
+    expect(toggle().getAttribute('aria-expanded')).toBe('false')
+
+    await openSettings()
+    const list = screen.getByRole('list', { name: 'Settings' })
+    expect(
+      within(list)
+        .getAllByRole('link')
+        .map((link) => [link.textContent, link.getAttribute('href')]),
+    ).toEqual([
+      ['Venue', '/venues/vn_beta/settings'],
+      ['Orders', '/venues/vn_beta/ordering/settings'],
+      ['Reservations', '/venues/vn_beta/reservations/settings'],
+      ['Organisation', '/settings'],
+    ])
+  })
+
+  it('names the venue with its organisation under it (D217)', () => {
+    renderSidebar({ pathname: '/venues/vn_beta/studio' })
+    expect(screen.getByTestId('venue-switcher').textContent).toContain('Beta Bar Night Group')
+  })
+
+  it('opens "Settings" by itself on one of its pages, and stays open as the person goes on', () => {
+    for (const pathname of ['/venues/vn_beta/settings', '/venues/vn_beta/ordering/settings']) {
+      const { unmount } = renderSidebar({ pathname })
+      expect(toggle().getAttribute('aria-expanded'), pathname).toBe('true')
+      unmount()
+    }
+  })
+
+  it('marks the closed "Settings" as the current one when the person closes it on its page', async () => {
+    renderSidebar({ pathname: '/venues/vn_beta/settings' })
+    expect(toggle().getAttribute('aria-current')).toBeNull()
+    await userEvent.click(toggle())
+    expect(toggle().getAttribute('aria-expanded')).toBe('false')
+    expect(toggle().getAttribute('aria-current')).toBe('true')
+    expect(toggle().getAttribute('data-active')).toBe('true')
+  })
+
+  it('opens with Enter, from the keyboard', async () => {
+    renderSidebar({ pathname: '/venues/vn_beta/studio' })
+    toggle().focus()
+    await userEvent.keyboard('{Enter}')
+    expect(toggle().getAttribute('aria-expanded')).toBe('true')
+    await userEvent.tab()
+    expect(document.activeElement).toBe(entry('settings-venue'))
   })
 
   it('marks the open screen, and only it', () => {
     for (const [pathname, search, open] of [
       ['/venues/vn_beta/studio', 'menu=mn_1', 'studio'],
+      ['/venues/vn_beta/design', 'menu=mn_1', 'studio'],
       ['/venues/vn_beta/tonight', 'view=log', 'tonight'],
       ['/venues/vn_beta/ordering/settings', 'section=alerts', 'settings-ordering'],
       ['/venues/vn_beta/reservations/settings', '', 'settings-reservations'],
@@ -237,10 +289,7 @@ describe('on a venue’s page (D161)', () => {
       ['/venues/vn_beta/settings', '', 'settings-venue'],
     ] as const) {
       const { unmount } = renderSidebar({ pathname, search })
-      const current = [...document.querySelectorAll('[data-nav][aria-current="page"]')].map(
-        (link) => link.getAttribute('data-nav'),
-      )
-      expect(current, pathname).toEqual([open])
+      expect(current(), pathname).toEqual([open])
       unmount()
     }
   })
@@ -250,20 +299,18 @@ describe('on a venue’s page (D161)', () => {
     // right from the first paint.
     navigation.suspendSearch = true
     renderSidebar({ pathname: '/venues/vn_beta/settings', search: 'section=staff' })
-    const current = [...document.querySelectorAll('[data-nav][aria-current="page"]')].map((link) =>
-      link.getAttribute('data-nav'),
-    )
-    expect(current).toEqual(['settings-venue'])
+    expect(current()).toEqual(['settings-venue'])
   })
 
   it('marks no entry open on the venue’s own address, which sends on to a screen', () => {
     renderSidebar({ pathname: '/venues/vn_beta' })
     expect(entry('studio')).toBeTruthy()
-    expect(document.querySelectorAll('[data-nav][aria-current="page"]')).toHaveLength(0)
+    expect(current()).toHaveLength(0)
   })
 
   it('marks a tapped entry at once, before the page has answered', async () => {
     renderSidebar({ pathname: '/venues/vn_beta/studio' })
+    await openSettings()
     await userEvent.click(entry('settings-ordering'))
     expect(entry('settings-ordering').getAttribute('aria-current')).toBe('page')
     expect(entry('studio').getAttribute('aria-current')).toBeNull()
@@ -272,6 +319,7 @@ describe('on a venue’s page (D161)', () => {
   it('leaves the mark alone on a click that opens another browser tab', async () => {
     renderSidebar({ pathname: '/venues/vn_beta/studio' })
     const user = userEvent.setup()
+    await openSettings()
     await user.keyboard('{Control>}')
     await user.click(entry('settings-ordering'))
     await user.keyboard('{/Control}')
@@ -279,60 +327,78 @@ describe('on a venue’s page (D161)', () => {
     expect(entry('studio').getAttribute('aria-current')).toBe('page')
   })
 
-  it('shows each Settings as its own full name, so no two items read alike (#790)', () => {
-    renderSidebar({ pathname: '/venues/vn_beta' })
-    expect(entry('settings-ordering').textContent).toBe('Ordering settings')
-    expect(entry('settings-reservations').textContent).toBe('Reservation settings')
-    expect(entry('settings-venue').textContent).toBe('Venue settings')
-    expect(screen.getByRole('link', { name: 'Ordering settings' })).toBe(entry('settings-ordering'))
-    // The visible name is the accessible name: no aria-label repeats it.
-    for (const key of ['settings-ordering', 'settings-reservations', 'settings-venue']) {
-      expect(entry(key).getAttribute('aria-label')).toBeNull()
+  it('lists each Settings by whose it is, in Bulgarian too', async () => {
+    for (const [locale, name, pages] of [
+      ['en', 'Settings', ['Venue', 'Orders', 'Reservations', 'Organisation']],
+      ['bg', 'Настройки', ['Заведение', 'Поръчки', 'Резервации', 'Организация']],
+    ] as const) {
+      const { unmount } = renderSidebar({ pathname: '/venues/vn_beta/settings', locale })
+      const list = screen.getByRole('list', { name })
+      expect(
+        within(list)
+          .getAllByRole('link')
+          .map((link) => link.textContent),
+      ).toEqual([...pages])
+      // The visible name is the accessible name: no aria-label repeats it.
+      for (const link of within(list).getAllByRole('link')) {
+        expect(link.getAttribute('aria-label')).toBeNull()
+      }
+      unmount()
     }
-    const texts = screen
-      .getAllByRole('link')
-      .filter((link) => link.closest('[data-sidebar="sidebar"]') !== null)
-      .map((link) => link.textContent)
-    expect(new Set(texts).size).toBe(texts.length)
   })
 
-  it('shows each Settings as its own full name in Bulgarian too, all four apart (#790)', () => {
-    renderSidebar({ pathname: '/venues/vn_beta', locale: 'bg' })
-    expect(entry('settings-ordering').textContent).toBe('Настройки на поръчките')
-    expect(entry('settings-reservations').textContent).toBe('Настройки на резервациите')
-    expect(entry('settings-venue').textContent).toBe('Настройки на заведението')
-    expect(screen.getByTestId('nav-settings').textContent).toBe('Настройки на организацията')
-    const settings = ['settings-ordering', 'settings-reservations', 'settings-venue']
-      .map((key) => entry(key).textContent)
-      .concat(screen.getByTestId('nav-settings').textContent)
-    expect(new Set(settings).size).toBe(4)
+  it('wraps a long label instead of cutting it', async () => {
+    renderSidebar({ pathname: '/venues/vn_beta/settings' })
+    for (const key of ['studio', 'settings-ordering']) {
+      expect(entry(key).querySelector('span')?.className).toContain('whitespace-normal!')
+    }
   })
 
-  it('wraps a Settings label instead of cutting it', () => {
-    renderSidebar({ pathname: '/venues/vn_beta' })
-    const label = entry('settings-ordering').querySelector('span')
-    expect(label?.className).toContain('whitespace-normal!')
-  })
-
-  it('keeps a tooltip per Settings, naming it, when collapsed to icons', async () => {
+  it('names every icon when folded, on hover', async () => {
     // One render per entry: in jsdom a closing tooltip keeps the pointer's grace area, so a second
     // hover in the same render never opens the next one.
-    for (const [key, name] of [
-      ['settings-ordering', 'Ordering settings'],
-      ['settings-reservations', 'Reservation settings'],
-      ['settings-venue', 'Venue settings'],
+    for (const [find, name] of [
+      [() => entry('tonight'), 'Tonight'],
+      [toggle, 'Settings'],
+      [() => screen.getByTestId('user-menu'), 'Maria Petrova'],
     ] as const) {
       const { unmount } = renderSidebar({ pathname: '/venues/vn_beta', collapsed: true })
-      await userEvent.hover(entry(key))
+      await userEvent.hover(find())
       expect((await screen.findByRole('tooltip')).textContent).toBe(name)
       unmount()
     }
   })
 
+  it('opens "Settings" as a small menu when folded, which leaves the side menu folded', async () => {
+    renderSidebar({ pathname: '/venues/vn_beta/settings', collapsed: true })
+    // Marked, since its pages are out of sight.
+    expect(toggle().getAttribute('aria-current')).toBe('true')
+    expect(screen.queryByRole('menu')).toBeNull()
+    await userEvent.click(toggle())
+    const items = within(await screen.findByRole('menu')).getAllByRole('menuitem')
+    expect(items.map((item) => item.textContent)).toEqual([
+      'Venue',
+      'Orders',
+      'Reservations',
+      'Organisation',
+    ])
+    expect(items[0]?.getAttribute('aria-current')).toBe('page')
+    expect(document.querySelector('[data-slot="sidebar"]')?.getAttribute('data-state')).toBe(
+      'collapsed',
+    )
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
+    expect(document.activeElement).toBe(toggle())
+  })
+
   it('lists the night’s reservations only where the person works them (#326)', () => {
     renderSidebar({ pathname: '/venues/vn_alpha' })
     expect(document.querySelector('[data-nav="reservations"]')).toBeNull()
-    // The module keeps its Settings, read-only where the role lacks the right.
+  })
+
+  it('keeps the module’s Settings for them, read-only where the role lacks the right', async () => {
+    renderSidebar({ pathname: '/venues/vn_alpha' })
+    await openSettings()
     expect(entry('settings-reservations')).toBeTruthy()
   })
 
@@ -342,7 +408,9 @@ describe('on a venue’s page (D161)', () => {
       search: 'section=alerts&view=log',
     })
     const switcher = screen.getByTestId('venue-switcher')
-    expect(screen.getByRole('button', { name: 'Alpha Club, Switch venue' })).toBe(switcher)
+    expect(screen.getByRole('button', { name: 'Alpha Club Night Group, Switch venue' })).toBe(
+      switcher,
+    )
     await userEvent.click(switcher)
     const items = await screen.findAllByTestId('venue-nav-item')
     expect(items.map((item) => item.getAttribute('data-venue-id'))).toEqual([
@@ -403,35 +471,46 @@ describe('on a venue’s page (D161)', () => {
   })
 })
 
-describe('the Organisation group', () => {
-  it('has one item, Settings, that opens /settings', () => {
+describe('the organisation’s page in "Settings"', () => {
+  const toggle = () => screen.queryByTestId('nav-settings-toggle')
+
+  it('opens /settings, the only page listed off a venue’s page', async () => {
     renderSidebar()
-    expect(
-      screen.getByText('Organisation', { selector: '[data-sidebar="group-label"]' }),
-    ).toBeTruthy()
-    // The visible text is its full name, which is also its accessible name (#790).
-    const settings = screen.getByRole('link', { name: 'Organisation settings' })
-    expect(settings.textContent).toBe('Organisation settings')
-    expect(settings.getAttribute('aria-label')).toBeNull()
+    await userEvent.click(screen.getByTestId('nav-settings-toggle'))
+    const settings = screen.getByRole('link', { name: 'Organisation' })
+    expect(settings.textContent).toBe('Organisation')
     expect(settings.getAttribute('href')).toBe('/settings')
     expect(settings.getAttribute('aria-current')).toBeNull()
   })
 
-  it('is not drawn for a person the organisation’s Settings refuse (D157)', () => {
-    renderSidebar({ pathname: '/venues/vn_alpha', staffOnly: true, organizationSettings: false })
-    expect(screen.queryByTestId('nav-settings')).toBeNull()
-    expect(
-      screen.queryByText('Organisation', { selector: '[data-sidebar="group-label"]' }),
-    ).toBeNull()
+  it('is not listed for a person the organisation’s Settings refuse (D157)', () => {
+    // A staff-only sign-in opens no Settings page at all: there is no "Settings".
+    renderSidebar({ pathname: '/venues', staffOnly: true, organizationSettings: false })
+    expect(toggle()).toBeNull()
   })
 
-  it('lights Settings on every settings page', () => {
+  it('lights it on every settings page of the organisation, "Settings" open', () => {
     renderSidebar({ pathname: '/settings/integrations' })
+    expect(toggle()?.getAttribute('aria-expanded')).toBe('true')
     expect(screen.getByTestId('nav-settings').getAttribute('aria-current')).toBe('page')
     expect(venueItems().every((link) => link.getAttribute('aria-current') === null)).toBe(true)
   })
 
   it('speaks Bulgarian first-class', () => {
+    renderSidebar({ pathname: '/settings', locale: 'bg' })
+    expect(screen.getByText('Заведения', { selector: '[data-sidebar="group-label"]' })).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Всички заведения' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Ново заведение' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Настройки' })).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Организация' })).toBeTruthy()
+  })
+})
+
+describe('on a phone (D217)', () => {
+  const draw = () => {
+    const original = window.matchMedia
+    window.matchMedia = (query: string) => ({ ...original(query), matches: true })
+    navigation.pathname = '/venues/vn_beta/tonight'
     renderWithIntl(
       <SidebarProvider>
         <AppSidebar
@@ -443,16 +522,31 @@ describe('the Organisation group', () => {
           organizationSettings
           user={{ name: 'Maria Petrova', email: 'maria@example.com' }}
         />
+        <SidebarTrigger />
+        <VenueBottomBar venues={[{ id: 'vn_beta', screens: ['tonight', 'studio', 'settings'] }]} />
       </SidebarProvider>,
-      { locale: 'bg' },
     )
-    expect(screen.getByText('Заведения', { selector: '[data-sidebar="group-label"]' })).toBeTruthy()
-    expect(screen.getByRole('link', { name: 'Всички заведения' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Ново заведение' })).toBeTruthy()
-    expect(
-      screen.getByText('Организация', { selector: '[data-sidebar="group-label"]' }),
-    ).toBeTruthy()
-    expect(screen.getByRole('link', { name: 'Настройки на организацията' })).toBeTruthy()
+    return () => {
+      window.matchMedia = original
+    }
+  }
+
+  it('☰ and More open the same menu, and Escape gives the focus back', async () => {
+    const restore = draw()
+    try {
+      for (const name of ['Open the menu', 'More']) {
+        const opener = screen.getByRole('button', { name })
+        await userEvent.click(opener)
+        const sheet = await screen.findByRole('dialog')
+        expect(within(sheet).getByTestId('venue-switcher')).toBeTruthy()
+        expect(within(sheet).getByTestId('nav-settings-toggle')).toBeTruthy()
+        await userEvent.keyboard('{Escape}')
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+        await waitFor(() => expect(document.activeElement).toBe(opener))
+      }
+    } finally {
+      restore()
+    }
   })
 })
 
@@ -501,8 +595,8 @@ describe('the sidebar collapsed to icons', () => {
 
   it('names the other items too', async () => {
     renderSidebar({ collapsed: true })
-    await userEvent.hover(screen.getByTestId('nav-settings'))
-    expect((await screen.findByRole('tooltip')).textContent).toBe('Organisation settings')
+    await userEvent.hover(screen.getByTestId('nav-settings-toggle'))
+    expect((await screen.findByRole('tooltip')).textContent).toBe('Settings')
   })
 
   it('shows no tooltip while the sidebar is open: the names are in view', async () => {
