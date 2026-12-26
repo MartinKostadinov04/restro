@@ -57,6 +57,8 @@ export function ItemRow({
   const pencil = useFocusAfterRename(renaming?.kind === 'item' && renaming.id === itemId)
   const reasonText = useReasonText()
   const reasonId = useId()
+  const nameId = useId()
+  const priceId = useId()
   const phone = useIsMobile()
   // The row "Back on sale" was pressed in: the button goes with the mark, and takes focus with it.
   const pressedIn = useRef<Element | null>(null)
@@ -197,10 +199,17 @@ export function ItemRow({
                     phone ? 'flex min-h-11 flex-1 flex-col justify-center' : 'hover:underline',
                   )}
                   data-testid="item-open"
+                  // On a phone the price stands inside: the button keeps the name, and the price
+                  // describes it.
+                  aria-labelledby={phone ? nameId : undefined}
+                  aria-describedby={phone ? priceId : undefined}
                 >
-                  <span className="block w-full truncate">{name}</span>
+                  <span id={nameId} className="block w-full truncate">
+                    {name}
+                  </span>
                   {phone ? (
                     <span
+                      id={priceId}
                       className="block font-normal tabular-nums text-muted-foreground"
                       data-testid="item-price"
                     >

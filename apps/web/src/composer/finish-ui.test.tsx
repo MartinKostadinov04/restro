@@ -246,6 +246,10 @@ describe('the price on a phone', () => {
     show(view)
     const open = screen.getAllByTestId('item-open')[0] as HTMLElement
     expect(within(open).getByTestId('item-price').textContent).toBe('€8.50')
+    // The button is still called by the item's name; the price describes it.
+    const labelled = open.getAttribute('aria-labelledby') as string
+    expect(document.getElementById(labelled)?.textContent).toBe('Negroni')
+    expect(screen.getByRole('button', { name: 'Negroni' })).toBe(open)
   })
 })
 
