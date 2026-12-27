@@ -5,7 +5,7 @@
 // Undo that sends the same PIN back, and a dispute's evidence opening on the payment's sheet. Also
 // the money of a cancelled or deleted booking nobody answered for (#584): "Record money…", answer
 // only.
-import { screen, waitFor } from '@testing-library/react'
+import { cleanup, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -144,12 +144,27 @@ const failed: ActionRow = {
   refundFailed: {
     refundId: 'rf_2',
     paymentId: 'py_1',
+    paymentNumber: 'AB3CD',
     amountMinor: 700,
     wholeCard: false,
+    stornoMade: true,
     booking: null,
+    serviceDate: '2026-10-28',
+    provider: 'Stripe',
     recorded: null,
   },
 }
+/** The same row with another payment, title or record. */
+const failedAs = (more: Partial<NonNullable<ActionRow['refundFailed']>>): ActionRow => ({
+  ...failed,
+  refundFailed: { ...(failed.refundFailed as NonNullable<ActionRow['refundFailed']>), ...more },
+})
+const recordedByMira = {
+  by: { who: { kind: 'person' as const, name: 'Mira' }, telegram: false },
+  time: '13:05',
+}
+const refundRecorded =
+  /^Not refunded · recorded by Mira, 13:05\. The guest still has to get the money back\.$/
 
 function draw(row: ActionRow, view: ActionRowView) {
   renderWithIntl(
@@ -470,25 +485,8 @@ describe('the refund whose result nobody knows (#1290)', () => {
   })
 
   it('says who recorded that it wasn’t refunded where the storno was already made', () => {
-    const recorded = {
-      by: { who: { kind: 'person' as const, name: 'Mira' }, telegram: false },
-      time: '13:05',
-    }
-    draw(
-      {
-        ...failed,
-        refundFailed: {
-          ...(failed.refundFailed as NonNullable<ActionRow['refundFailed']>),
-          recorded,
-        },
-      },
-      manager,
-    )
-    expect(
-      screen.getByText(
-        /^Not refunded · recorded by Mira, 13:05\. The guest still has to get the money back\.$/,
-      ),
-    ).toBeTruthy()
+    draw(failedAs({ recorded: recordedByMira }), manager)
+    expect(screen.getByText(refundRecorded)).toBeTruthy()
   })
 })
 
@@ -614,17 +612,50 @@ describe('the refund that did not go through', () => {
     expect(button.getAttribute('data-variant')).toBe('outline')
   })
 
-  const wholeCard: ActionRow = {
-    ...failed,
-    refundFailed: {
-      refundId: 'rf_2',
-      paymentId: 'py_1',
-      amountMinor: 700,
-      wholeCard: true,
-      booking: null,
-      recorded: null,
+  // A person recorded that it wasn't refunded and nobody made a storno (#1290).
+  const notMade = failedAs({ stornoMade: false, recorded: recordedByMira })
+  const notMadeTitle = /^A refund of .*7\.00.* didn't go through at Stripe\.$/
+
+  it('says only that it did not go through where no storno was made, then who recorded it (#1290)', () => {
+    draw(notMade, manager)
+    expect(screen.getByText(notMadeTitle)).toBeTruthy()
+    expect(screen.getByText(refundRecorded)).toBeTruthy()
+    expect(screen.queryByText(/storno/i)).toBeNull()
+    expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Got it'])
+  })
+
+  it('puts the title and the record in the PIN sheet on the tablet (#1290)', async () => {
+    draw(notMade, tablet)
+    await userEvent.click(screen.getByRole('button', { name: 'Got it' }))
+    expect(
+      screen.getByText(
+        /^A refund of .*7\.00.* didn't go through at Stripe\. Not refunded · recorded by Mira, 13:05\./,
+      ),
+    ).toBeTruthy()
+  })
+
+  it.each([
+    ['whose storno was made', {}],
+    ['a person recorded as not made', { stornoMade: false, recorded: recordedByMira }],
+    ['of a whole card', { wholeCard: true, stornoMade: false }],
+  ])(
+    'names the table or the booking, the payment and its night on a refund %s (#1290)',
+    (_, more) => {
+      draw(failedAs(more), manager)
+      expect(screen.getByText(/^Table 7 · .*AB3CD.* · 28 October$/)).toBeTruthy()
+      cleanup()
+      draw({ ...failedAs({ ...more, booking: 'Ivan' }), tableId: '', table: '' }, manager)
+      expect(screen.getByText(/^.*Ivan.* · .*AB3CD.* · 28 October$/)).toBeTruthy()
+      expect(screen.queryByText(/Table/)).toBeNull()
     },
-  }
+  )
+
+  it('names the provider the card was charged at, whatever the venue uses now (#1290)', () => {
+    draw(notMade, base({ provider: null }))
+    expect(screen.getByText(notMadeTitle)).toBeTruthy()
+  })
+
+  const wholeCard = failedAs({ wholeCard: true, stornoMade: false })
   const byHand =
     /^A refund of .*7\.00.* didn't go through at Stripe\. Refund it by hand in Stripe's dashboard\.$/
 

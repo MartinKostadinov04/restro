@@ -19,7 +19,7 @@ import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import type { ServiceActor, ServiceContext } from './context'
 import { applyService, readPaymentDetail, type ServiceCommand } from './index'
 import { REFUND_CARD_TRIES } from './payment-refunds'
-import { refundsToDo } from './payment-todos'
+import { refundsFailedAfterStorno, refundsToDo } from './payment-todos'
 import { refundKey } from './refund-steps'
 
 describe.skipIf(!hasDatabase)('"Not served" on a group payment (as the restro_app role)', () => {
@@ -758,6 +758,47 @@ describe.skipIf(!hasDatabase)('"Not served" on a group payment (as the restro_ap
       const [row, ...more] = await rowsOf(whole.bill.id)
       expect(row?.failed_at).not.toBeNull()
       expect(more).toEqual([])
+    })
+
+    it('one card’s money asked back again: the other card’s refund is still on Tonight', async () => {
+      const { bill, first, second, two } = await asked()
+      const day = Date.now() - 86_400_000
+      const listed = async () =>
+        (
+          await withTenant(world.app, world.tenantId, (tx) =>
+            refundsFailedAfterStorno(tx, world.venueId, new Date(day)),
+          )
+        )
+          .filter((row) => row.paymentId === bill.id)
+          .map((row) => row.refundId)
+          .sort()
+      const both = [first.id, second.id]
+      for (const refundId of both) await nobodyKnows(refundId)
+      for (const refundId of both) {
+        expect(
+          await run(
+            { type: 'payment.refund_answer', refundId, answer: 'not_refunded' },
+            context(user(managerId)),
+          ),
+        ).toMatchObject({ status: 'accepted' })
+      }
+      expect(await listed()).toEqual([...both].sort())
+      // A new refund of the same line, to the second card alone.
+      await world.owner.query(
+        `insert into restro.payment_refunds
+           (id, tenant_id, venue_id, payment_id, origin, line_position, hold_id, amount_minor,
+            seen_at, service_date, source, actor, job_id)
+         select $1, tenant_id, venue_id, payment_id, 'line', line_position, $3, amount_minor,
+                now(), service_date, 'restro', 'system', 'test-seed'
+           from restro.payment_refunds where id = $2`,
+        [newId('rf'), second.id, two.id],
+      )
+      expect(await listed()).toEqual([first.id])
+      const gotIt = (refundId: string) =>
+        run({ type: 'payment.refund_failed_seen', refundId }, context(user(managerId)))
+      expect(await gotIt(second.id)).toMatchObject({ status: 'refused', code: 'invalid_command' })
+      expect(await gotIt(first.id)).toMatchObject({ status: 'accepted' })
+      expect(await listed()).toEqual([])
     })
 
     it('"Storno done" for the other card does not answer for it', async () => {

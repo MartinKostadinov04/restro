@@ -859,6 +859,30 @@ describe('the refund and dispute alerts (#222)', () => {
     )
   })
 
+  // Restro didn't know of a receipt when the alert was raised: the storno depends on one (#1290).
+  it('asks for the storno only if a receipt was printed, where Restro did not know of one (#1290)', () => {
+    const say = (locale: AlertLocale, details: object, tableLabel: string | null) =>
+      alertMessage(
+        { ...refunded, details: { ...refunded.details, ...details } },
+        { ...context(locale), tableLabel, provider: 'Stripe' },
+        'new',
+      ).title
+    const table = { receiptNotKnown: true }
+    const booking = { receiptNotKnown: true, reservationId: 'rv_1', tableId: null }
+    expect(say('en', table, 'Table 7')).toBe(
+      'Table 7: a refund was made in Stripe. If a receipt was printed for the payment, make the storno in barsy.',
+    )
+    expect(say('bg', table, 'Маса 7')).toBe(
+      'Маса 7: направено е връщане в Stripe. Ако за плащането е отпечатана касова бележка, направете сторно в barsy.',
+    )
+    expect(say('en', booking, null)).toBe(
+      'A booking’s prepayment was refunded in Stripe. If a receipt was printed for it, make the storno in barsy.',
+    )
+    expect(say('bg', booking, null)).toBe(
+      'Предплащане по резервация е върнато в Stripe. Ако за него е отпечатана касова бележка, направете сторно в barsy.',
+    )
+  })
+
   it('words a song request’s payment refund and dispute without a table or a storno (#796)', () => {
     const details = {
       paymentId: 'py_1',
@@ -970,6 +994,15 @@ describe('a refund outside Restro reaches the owners (#503)', () => {
     expect(bg.body).toBe('Ако никой в обекта не го е направил, кажете на Restro.')
     for (const message of [push, bg]) {
       expect(`${message.title} ${message.body}`).not.toMatch(/fraud|измам/i)
+    }
+  })
+
+  it('says the same to the owners where Restro did not know of a receipt (#1290)', () => {
+    const unknown = { ...outside, details: { ...outside.details, receiptNotKnown: true } }
+    for (const locale of ['en', 'bg'] as const) {
+      expect(alertMessage(unknown, sofia(locale), 'new', 'push')).toEqual(
+        alertMessage(outside, sofia(locale), 'new', 'push'),
+      )
     }
   })
 

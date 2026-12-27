@@ -379,7 +379,10 @@ describe('Needs you, in the order of what costs most to leave', () => {
           {
             refundId: 'rf_C',
             paymentId: 'py_1',
+            paymentNumber: 'AB3CD',
             wholeCard: false,
+            stornoMade: true,
+            providerKind: 'stripe',
             tableId: 'tb_000000000000000000001',
             name: null,
             number: '1',
@@ -445,9 +448,13 @@ describe('Needs you, in the order of what costs most to leave', () => {
     expect(rows[3]?.refundFailed).toEqual({
       refundId: 'rf_C',
       paymentId: 'py_1',
+      paymentNumber: 'AB3CD',
       amountMinor: 700,
       wholeCard: false,
+      stornoMade: true,
       booking: null,
+      serviceDate: '2026-10-26',
+      provider: 'Stripe',
       recorded: null,
     })
     // None of them turns a tile red, and a waiter's own phone is given none.
@@ -485,7 +492,10 @@ describe('Needs you, in the order of what costs most to leave', () => {
             {
               refundId: 'rf_C',
               paymentId: 'py_1',
+              paymentNumber: 'AB3CD',
               wholeCard: false,
+              stornoMade: false,
+              providerKind: 'stripe',
               tableId: 'tb_000000000000000000001',
               name: null,
               number: '1',
@@ -522,6 +532,7 @@ describe('Needs you, in the order of what costs most to leave', () => {
       serviceDate: '2026-10-26',
       provider: 'Stripe',
     })
+    expect(rows[1]?.refundFailed?.stornoMade).toBe(false)
     expect(rows[1]?.refundFailed?.recorded).toMatchObject({
       by: { who: { kind: 'person', name: 'Mira' } },
       time: '23:25',

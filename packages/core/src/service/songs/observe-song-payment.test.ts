@@ -16,7 +16,7 @@ import { openServiceWorld, type ServiceWorld } from '../../testing/service-world
 import { applyService } from '../apply-service'
 import type { ServiceContext } from '../context'
 import { readNightPayments } from '../night-payments'
-import { refundsToDo } from '../payment-todos'
+import { refundsFailedAfterStorno, refundsToDo } from '../payment-todos'
 
 const sessionOf = (name: string) => createHash('sha256').update(`session-${name}`).digest('hex')
 const handleOf = (name: string) =>
@@ -350,6 +350,31 @@ describe.skipIf(!hasDatabase)("a provider's notice on a captured song request's 
     expect(row.storno_at).toBeNull()
     // The refund's own alert and its Log entry stay as they were.
     expect(await alertsOf(target.id, 'payment_refunded')).toHaveLength(1)
+  })
+
+  // No refund of Restro's own exists for a song today; the row and its command must still say no.
+  it('keeps a refund a person said wasn’t made off Tonight, and refuses "Got it" on it (#1290)', async () => {
+    const target = await capturedSongPayment()
+    const refundId = newId('rf')
+    await world.owner.query(
+      `insert into restro.payment_refunds
+         (id, tenant_id, venue_id, payment_id, origin, line_position, amount_minor, seen_at,
+          service_date, unknown_at, answer, answered_at, answered_by, failed_at, source, actor, job_id)
+       select $1, tenant_id, venue_id, id, 'line', 1, 100, now(), service_date, now(),
+              'not_refunded', now(), 'user:' || $3, now(), 'restro', 'system', 'test-seed'
+         from restro.payments where id = $2`,
+      [refundId, target.id, ownerId],
+    )
+    const failed = await withTenant(world.app, world.tenantId, (tx) =>
+      refundsFailedAfterStorno(tx, world.venueId, new Date(Date.now() - 86_400_000)),
+    )
+    expect(failed.some((row) => row.refundId === refundId)).toBe(false)
+    const { result } = await applyService(
+      world.app,
+      { type: 'payment.refund_failed_seen', refundId },
+      person(ownerId),
+    )
+    expect(result).toMatchObject({ status: 'refused', code: 'invalid_command' })
   })
 
   it('refuses a reading for another amount, and changes nothing', async () => {
