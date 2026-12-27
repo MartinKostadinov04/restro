@@ -29,6 +29,7 @@ import {
   venueTables,
 } from '@restro/db'
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, not, or, sql } from 'drizzle-orm'
+import { alias } from 'drizzle-orm/pg-core'
 
 import { addMinor } from '../money'
 import { paymentNumberOf } from './payment-number'
@@ -456,20 +457,28 @@ export const failedRefundSeen = sql<boolean>`coalesce((select l.to_state from ${
     and l.details ->> 'refundId' = ${paymentRefunds.id}
   order by l.seq desc limit 1), '') = 'seen'`
 
+/** Another refund, read beside the one a query is about: its table is `r` in the SQL. */
+const otherRefund = alias(paymentRefunds, 'r')
+
 /**
- * A refund a person recorded as not made (#1290): the guest still has to get the money back. It ends
- * when another refund of the same line and card (the scope of `earlierUnknownSql`) is asked for,
- * however that one ends: from then on that one speaks. The Tonight list and "Got it" both read this,
- * for a refund no storno was made for; one with its storno is listed without it. For a card's whole
+ * A refund a person recorded as not made (#1290): the guest still has to get the money back. Another
+ * refund of the same payment, line and card ends it only while that one speaks for the money itself:
+ * it is under way, made or not known, or it is newer and failed with a row of its own (a person
+ * recorded it as not made too, or its storno was made). A newer one that failed without a row, as
+ * when the provider declines it, changes nothing, however many there are: the newest refund with a
+ * row of its own is the one that stands. The Tonight list and "Got it" both read this, for a
+ * refund no storno was made for; one with its storno is listed without it. For a card's whole
  * refund it says what `wholeCardRanOut` says of its last try.
  */
-export const refundNotMadeStanding = sql<boolean>`(${refundSaidNotMadeSql}
+export const refundNotMadeStanding = sql<boolean>`(${refundSaidNotMadeSql()}
   and not exists (select 1 from ${paymentRefunds} r
     where r.payment_id = ${paymentRefunds.paymentId}
       and r.line_position is not distinct from ${paymentRefunds.linePosition}
       and r.hold_id is not distinct from ${paymentRefunds.holdId}
       and r.id <> ${paymentRefunds.id}
-      and (r.failed_at is null or (r.seen_at, r.id) > (${paymentRefunds.seenAt}, ${paymentRefunds.id}))))`
+      and (r.failed_at is null
+        or ((r.seen_at, r.id) > (${paymentRefunds.seenAt}, ${paymentRefunds.id})
+          and (r.storno_at is not null or ${refundSaidNotMadeSql(otherRefund)})))))`
 
 /**
  * The refunds that did not go through and still ask for a person, failed after `failedFrom` whatever
