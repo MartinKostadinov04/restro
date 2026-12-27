@@ -561,7 +561,8 @@ describe.skipIf(!hasDatabase)('a night’s counts stay whole (as the restro_app 
       await seedReservation(world, day, 'booking', 'finished', 4)
       await closeNight(day)
       await world.saveTogether([() => remove(a), () => remove(b)])
-      // The second waits for the night's own locks before it counts, so it counts the first's change.
+      // The second waits before it counts, so it counts the first's change. Either the night's own
+      // locks or the counts lock is enough here; the two tests above that wait prove the counts lock.
       expect(await totalsOf(day)).toMatchObject({ resBookings: 1, resCoversBooked: 4 })
     }, 30_000)
   })

@@ -274,6 +274,8 @@ export async function openServiceWorld(name: string): Promise<ServiceWorld> {
       const holder = await owner.connect()
       let holdCommits = false
       let stopped = 0
+      let held = 0
+      const failed: unknown[] = []
       let letGo = () => {}
       const open = new Promise<void>((resolve) => {
         letGo = resolve
@@ -289,12 +291,20 @@ export async function openServiceWorld(name: string): Promise<ServiceWorld> {
             const ended = () => {
               stopped += 1
             }
-            settled = Promise.all(saves.map((save) => save.then(ended, ended)))
-            const pids = await untilWaitingBehind(owner, holder, starts.length)
+            const failing = (error: unknown) => {
+              failed.push(error)
+              ended()
+            }
+            settled = Promise.all(saves.map((save) => save.then(ended, failing)))
+            const pids = await untilWaitingBehind(owner, holder, starts.length, failed)
             holdCommits = true
             // Not `commit`, which is held back from here on; the holder changed nothing.
             await holder.query('rollback')
             await untilNoneCanGoOn(owner, pids, () => stopped)
+            // Otherwise a commit sent in another form would pass by, and the saves meet by luck.
+            if (held === 0 && failed.length === 0) {
+              throw new Error('no save was held at its commit, so nothing made them meet')
+            }
             letGo()
             return await Promise.all(saves)
           } finally {
@@ -308,6 +318,7 @@ export async function openServiceWorld(name: string): Promise<ServiceWorld> {
         (text) => {
           if (!holdCommits || text !== 'commit') return null
           stopped += 1
+          held += 1
           return open
         },
       )

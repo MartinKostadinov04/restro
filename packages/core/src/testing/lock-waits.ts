@@ -7,13 +7,21 @@ import type { Pool, PoolClient } from 'pg'
  */
 const WAIT_MS = 10_000
 
-/** Asks `met` until it answers null; past the deadline, what it answered last is the error. */
-async function until(met: () => Promise<string | null>): Promise<void> {
+/**
+ * Asks `met` until it answers null; past the deadline, what it answered last is the error, with the
+ * first of `failed` as its cause.
+ */
+async function until(
+  met: () => Promise<string | null>,
+  failed: readonly unknown[] = [],
+): Promise<void> {
   const deadline = Date.now() + WAIT_MS
   for (;;) {
     const missing = await met()
     if (missing === null) return
-    if (Date.now() > deadline) throw new Error(missing)
+    if (Date.now() > deadline) {
+      throw new Error(missing, failed.length > 0 ? { cause: failed[0] } : undefined)
+    }
     await new Promise((resolve) => setTimeout(resolve, 20))
   }
 }
@@ -23,11 +31,13 @@ async function until(met: () => Promise<string | null>): Promise<void> {
  * another (the second in a queue is blocked by the first, not by the holder). Core's test files run
  * side by side on one database, so a count of every waiting lock there would take another file's
  * wait for this test's own and let the holder go early. Returns the connections that wait.
+ * `failed` holds the errors of commands that ended instead: a wait that times out names the first.
  */
 export async function untilWaitingBehind(
   owner: Pool,
   holder: PoolClient,
   count: number,
+  failed: readonly unknown[] = [],
 ): Promise<number[]> {
   const { rows: own } = await holder.query<{ pid: number }>('select pg_backend_pid() as pid')
   let waiting: number[] = []
@@ -43,7 +53,7 @@ export async function untilWaitingBehind(
     waiting = rows.map((row) => row.pid)
     if (waiting.length >= count) return null
     return `${waiting.length} of ${count} connections waited for the held lock`
-  })
+  }, failed)
   return waiting
 }
 
@@ -83,13 +93,14 @@ export async function startedBehind<T>(
   meanwhile: (holder: PoolClient) => Promise<unknown>,
 ): Promise<T> {
   const holder = await owner.connect()
+  const failed: unknown[] = []
   let settled: Promise<unknown> = Promise.resolve()
   try {
     await holder.query('begin')
     await holder.query(lock, values)
     const running = start()
-    settled = running.catch(() => undefined)
-    await untilWaitingBehind(owner, holder, 1)
+    settled = running.catch((error: unknown) => failed.push(error))
+    await untilWaitingBehind(owner, holder, 1, failed)
     await meanwhile(holder)
     await holder.query('commit')
     return await running

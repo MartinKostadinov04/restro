@@ -1042,7 +1042,8 @@ describe.skipIf(!hasDatabase)('a paid request and the DJ (D207, as the restro_ap
         )
       )[0]?.n
 
-    // Proves the night's lock: without it both holds take the set's one free place.
+    // Proves the night's lock: without it both holds go for the set's one free place, and the second
+    // fails on the set's unique entry number.
     it('never fills the set above its size when two holds land together', async () => {
       await setSize(1)
       const one = await ask('ana', await freshSong(), 'paid')
