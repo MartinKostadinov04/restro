@@ -106,6 +106,8 @@ function Content({
   const [reach, setReach] = useState(entry)
   /** The same line until the page has shown it. */
   const [target, setTarget] = useState(entry)
+  /** The line a "Why" led to, marked until the person moves on: a tap draws no focus ring. */
+  const [ledTo, setLedTo] = useState<number | null>(null)
   const day = initial.day
 
   const feed = useLiveFeed<LogView>({
@@ -141,8 +143,14 @@ function Content({
     if (row === null) return
     row.scrollIntoView({ block: 'center' })
     row.focus({ preventScroll: true })
+    setLedTo(target)
     setTarget(null)
   }, [target, shown])
+
+  // A Log that could not load takes the lines away with no blur: the mark goes with them.
+  useEffect(() => {
+    if (feed.failed) setLedTo(null)
+  }, [feed.failed])
 
   /** Shows a line of the night on the screen: whatever hides it is cleared first. */
   const showEntry = (seq: number) => {
@@ -205,7 +213,11 @@ function Content({
           ])}
       </span>
     )
-    /** Why a payment ended, leading to the line that ended it, on that line's own night. */
+    /**
+     * Why a payment ended, leading to the line that ended it, on that line's own night. It starts
+     * inside the row's bottom padding (`indent` pulls it up by as much), so it reads as part of
+     * the row and still has a full target.
+     */
     const why = (line: LogLineView, indent: string) => {
       const words = whyText(line, say)
       if (line.why === undefined || words === null) return null
@@ -218,7 +230,7 @@ function Content({
             entry: String(seq),
           })}
           scroll={false}
-          className={`flex min-h-11 items-center pr-3 text-sm text-muted-foreground underline underline-offset-2 outline-none [overflow-wrap:anywhere] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring ${indent}`}
+          className={`relative flex min-h-11 pt-1 pr-3 pb-3 text-sm text-muted-foreground underline underline-offset-2 outline-none [overflow-wrap:anywhere] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring ${indent}`}
           data-testid="log-why"
           onClick={(event) => {
             // Another night is another page; so is a new tab asked for with a key.
@@ -284,7 +296,8 @@ function Content({
       ) : (
         <button
           type="button"
-          className={`flex min-h-11 w-full min-w-0 flex-1 items-start gap-3 text-left outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring ${indent}`}
+          data-row
+          className={`flex min-h-11 w-full min-w-0 flex-1 items-start gap-3 text-left outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring in-data-with-why:focus-visible:ring-0 ${indent}`}
           onClick={() => (line.sentOrderId === null ? setPayment(opens) : setOpen(opens))}
         >
           {content}
@@ -317,30 +330,45 @@ function Content({
                 key={line.seq}
                 id={rowId(line.seq)}
                 tabIndex={-1}
-                className="outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="outline-none focus-visible:ring-2 focus-visible:ring-ring data-led-to:ring-2 data-led-to:ring-ring"
                 data-testid="log-line"
                 data-kind={line.kind}
+                data-led-to={ledTo === line.seq || undefined}
+                onBlur={(event) => {
+                  // Still the page's focused element when only the window lost the keyboard.
+                  if (document.activeElement !== event.currentTarget) setLedTo(null)
+                }}
               >
-                {folds === null ? (
-                  row
-                ) : (
-                  <div className="flex items-start">
-                    {row}
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      className="m-0.5 size-11 shrink-0"
-                      aria-expanded={expanded}
-                      aria-label={t(expanded ? 'lg_steps_hide' : 'lg_steps_show')}
-                      data-testid="log-steps-toggle"
-                      onClick={() => toggle(folds)}
-                    >
-                      {expanded ? <ChevronUpIcon aria-hidden /> : <ChevronDownIcon aria-hidden />}
-                    </Button>
-                  </div>
-                )}
-                {why(line, 'pl-18')}
+                {/* A row with a "Why" is grey, and has the keyboard's ring, as one: its "Why" included. */}
+                <div
+                  data-with-why={line.why === undefined ? undefined : true}
+                  className={
+                    line.why === undefined
+                      ? undefined
+                      : 'transition-colors has-[[data-row]:focus-visible]:ring-2 has-[[data-row]:focus-visible]:ring-ring [@media(hover:hover)]:has-[[data-row]:hover]:bg-accent'
+                  }
+                >
+                  {folds === null ? (
+                    row
+                  ) : (
+                    <div className="flex items-start">
+                      {row}
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="m-0.5 size-11 shrink-0"
+                        aria-expanded={expanded}
+                        aria-label={t(expanded ? 'lg_steps_hide' : 'lg_steps_show')}
+                        data-testid="log-steps-toggle"
+                        onClick={() => toggle(folds)}
+                      >
+                        {expanded ? <ChevronUpIcon aria-hidden /> : <ChevronDownIcon aria-hidden />}
+                      </Button>
+                    </div>
+                  )}
+                  {why(line, '-mt-3 pl-18')}
+                </div>
                 {expanded && steps.length > 0 ? (
                   <ul className="border-t bg-muted/40" data-testid="log-steps">
                     {steps.map((step) => (
@@ -356,7 +384,7 @@ function Content({
                             {meta(step)}
                           </span>
                         </div>
-                        {why(step, 'pl-21')}
+                        {why(step, '-mt-2 pl-21')}
                       </li>
                     ))}
                   </ul>

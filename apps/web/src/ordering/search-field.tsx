@@ -35,7 +35,7 @@ export function SearchField({
     if (window.innerWidth >= FOCUS_MIN_WIDTH) ref.current?.focus()
   }, [])
   return (
-    <div className="relative min-w-0 flex-1">
+    <div className="relative min-w-full flex-1 sm:min-w-0">
       <SearchIcon
         aria-hidden
         className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
