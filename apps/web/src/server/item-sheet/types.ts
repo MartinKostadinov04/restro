@@ -28,7 +28,7 @@ export type ReadOnlyReason =
 export type FieldAccess =
   /** With the field editor sheet, saved through `apply()`. */
   | { readonly kind: 'edit' }
-  /** On the Media tab (the image field). */
+  /** The photo, with its own control (the image field). */
   | { readonly kind: 'media' }
   /** Its editor is not built: the value is shown, with no pencil and no note. */
   | { readonly kind: 'display' }
@@ -125,7 +125,7 @@ export interface TranslationRow {
 }
 
 /** The item's picture, with a link for the admin's browser (never stored in a field value). */
-export interface SheetImage {
+export interface SheetPicture {
   readonly assetId: string
   /** Presigned or signed for an hour; null when the stored file could not be linked. */
   readonly url: string | null
@@ -134,9 +134,14 @@ export interface SheetImage {
   readonly contentType: string | null
   readonly alt: LocalizedText
   readonly focal: { readonly x: number; readonly y: number } | null
+}
+
+export interface SheetImage extends SheetPicture {
   readonly provenance: SheetProvenance
   /** True if our own (manual) image is set, so "Remove" shows what is under it. */
   readonly canRemove: boolean
+  /** The POS's photo under ours, which removing shows; absent or null where there is none. */
+  readonly under?: SheetPicture | null
 }
 
 /** Where the item stands on sale (brief S3-08, D46), for the control on the Details tab. */

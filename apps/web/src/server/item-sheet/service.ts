@@ -83,6 +83,7 @@ import type {
   SheetErrorCode,
   SheetField,
   SheetImage,
+  SheetPicture,
   SheetLoadedValues,
   SheetProvenance,
   SheetResult,
@@ -90,6 +91,13 @@ import type {
   TranslationCell,
   TranslationRow,
 } from './types'
+
+/** The stored value of a photo field. */
+interface PictureValue {
+  readonly asset_id: string
+  readonly alt: LocalizedText
+  readonly focal: { readonly x: number; readonly y: number } | null
+}
 
 /** Which item of which venue, for which tenant. */
 export interface SheetScope {
@@ -332,19 +340,12 @@ function buildTranslations(
     })
 }
 
-async function buildImage(
-  state: ItemState,
-  itemId: string,
-  fields: readonly SheetField[],
+/** One photo value as the panel shows it: the stored file's facts and a link to it. */
+async function pictureOf(
+  value: PictureValue,
   scope: SheetScope,
   services: SheetServices,
-): Promise<SheetImage | null> {
-  const field = fields.find((candidate) => candidate.definition.type === 'image')
-  const value = field?.value as
-    | { asset_id: string; alt: LocalizedText; focal: { x: number; y: number } | null }
-    | null
-    | undefined
-  if (!field || !value) return null
+): Promise<SheetPicture> {
   const [row] = await withTenant(scope.pool, scope.tenantId, (tx) =>
     tx.select().from(assets).where(eq(assets.id, value.asset_id)),
   )
@@ -356,7 +357,6 @@ async function buildImage(
       logError('asset_url_failed', error)
     }
   }
-  const view = layerView(state.doc, itemId, field.key, state.venueScope)
   return {
     assetId: value.asset_id,
     url,
@@ -365,8 +365,28 @@ async function buildImage(
     contentType: row?.contentType ?? null,
     alt: value.alt,
     focal: value.focal,
+  }
+}
+
+async function buildImage(
+  state: ItemState,
+  itemId: string,
+  fields: readonly SheetField[],
+  scope: SheetScope,
+  services: SheetServices,
+): Promise<SheetImage | null> {
+  const field = fields.find((candidate) => candidate.definition.type === 'image')
+  const value = field?.value as PictureValue | null | undefined
+  if (!field || !value) return null
+  const view = layerView(state.doc, itemId, field.key, state.venueScope)
+  const canRemove = view.manual !== undefined
+  // The POS's own photo under ours: what "remove" shows, before anything is saved.
+  const under = canRemove ? (view.till?.value as PictureValue | undefined) : undefined
+  return {
+    ...(await pictureOf(value, scope, services)),
     provenance: field.provenance,
-    canRemove: view.manual !== undefined,
+    canRemove,
+    under: under ? await pictureOf(under, scope, services) : null,
   }
 }
 
@@ -562,13 +582,6 @@ async function commit(
   return { ok: true, data, ...(undo === undefined ? {} : { undo }) }
 }
 
-async function definitionAndContext(scope: SheetScope, fieldKey: string) {
-  const state = await readState(scope)
-  const definition = ITEM_FIELDS.find((candidate) => candidate.key === fieldKey)
-  if (!state || !definition) return null
-  return { state, definition, context: contextFor(state, scope.itemId, definition) }
-}
-
 /**
  * True if the till's value is no longer the one the sheet showed, so a plan over it would answer
  * something the person never saw (#1165). With `locale` only that language's text is compared: a
@@ -699,6 +712,97 @@ async function payModeRefused(scope: SheetScope, fieldKey: string): Promise<bool
   )
 }
 
+/** The longest description of a photo in one language: what the panel's box takes. */
+const PHOTO_ALT_MAX = 300
+
+/**
+ * The photo's part of a Save (#1371). The browser is trusted with none of it: the value has the
+ * field's shape (so the focus lies inside the picture), the file is one of this tenant's and is
+ * stored, and no description is longer than the box that types it.
+ */
+async function planPhoto(
+  scope: SheetScope,
+  state: ItemState,
+  definition: FieldDefinition,
+  edit: ItemEdit | undefined,
+  loaded: SheetLoadedValues | undefined,
+): Promise<{ ops: ChangeSet['ops']; undo: ItemUndoStep[] } | SheetResult> {
+  const refused = (error: SheetErrorCode) => failed(error, undefined, definition.key)
+  if (edit?.kind !== 'value') return refused('read_only')
+  let value: PictureValue | undefined
+  if (edit.value !== null) {
+    if (!FIELD_TYPES.image.validate(edit.value, definition).ok) return refused('invalid_value')
+    const sent = edit.value as unknown as PictureValue
+    const alt: LocalizedText = {}
+    for (const locale of LOCALES) {
+      const text = sent.alt[locale]?.trim()
+      if (!text) continue
+      if (text.length > PHOTO_ALT_MAX) return refused('invalid_value')
+      alt[locale] = text
+    }
+    const [asset] = await withTenant(scope.pool, scope.tenantId, (tx) =>
+      tx.select({ status: assets.status }).from(assets).where(eq(assets.id, sent.asset_id)),
+    )
+    if (asset?.status !== 'stored') return refused('asset_not_found')
+    value = { asset_id: sent.asset_id, alt, focal: sent.focal }
+  }
+  const plan = planFieldSave(contextFor(state, scope.itemId, definition), value)
+  if (!plan.ok) return refused(refusalToError(plan))
+  const before = masterValue(state.doc, scope.itemId, definition.key, 'manual')
+  // The same photo again is no write, and no line of history.
+  const writes = plan.writes.filter(
+    (write) =>
+      write.kind === 'clear' ||
+      before === null ||
+      !sameFieldValue(definition, before, write.value),
+  )
+  return {
+    ops: opsFor(scope.itemId, definition.key, writes, loaded),
+    undo: writes.map((write) => ({
+      fieldKey: definition.key,
+      layer: write.layer,
+      before,
+      beforeBasis: null,
+      after: write.kind === 'set' ? write.value : null,
+    })),
+  }
+}
+
+/**
+ * Why an Undo may not write this photo step, or null. The step comes back from the browser, so it
+ * is taken only when it is, value for value, the photo's last write: nothing else can be put on
+ * the item through Undo.
+ */
+async function photoUndoRefusal(
+  scope: SheetScope,
+  state: ItemState,
+  step: ItemUndoStep,
+): Promise<SheetErrorCode | null> {
+  if (step.layer !== 'manual' || step.beforeBasis !== null) return 'read_only'
+  const held = masterValue(state.doc, scope.itemId, step.fieldKey, 'manual')
+  if (canonicalJson(held) !== canonicalJson(step.after)) return 'stale_value'
+  const [last] = await withTenant(scope.pool, scope.tenantId, (tx) =>
+    tx
+      .select({ before: events.oldValue, after: events.newValue })
+      .from(events)
+      .where(
+        and(
+          eq(events.nodeId, scope.itemId),
+          eq(events.fieldKey, step.fieldKey),
+          eq(events.layer, 'manual'),
+          eq(events.scope, 'master'),
+        ),
+      )
+      .orderBy(desc(events.seq))
+      .limit(1),
+  )
+  const written =
+    last !== undefined &&
+    canonicalJson(last.before ?? null) === canonicalJson(step.before) &&
+    canonicalJson(last.after ?? null) === canonicalJson(step.after)
+  return written ? null : 'read_only'
+}
+
 /**
  * One Save of the item panel (#1369): everything the person changed, planned field by field and
  * applied as one change set, all of it or nothing. Refused when a layer it writes, or the till's
@@ -717,17 +821,13 @@ export async function saveItem(
   for (const fieldKey of new Set(input.edits.map((edit) => edit.fieldKey))) {
     const definition = ITEM_FIELDS.find((candidate) => candidate.key === fieldKey)
     if (!definition) return failed('not_found', undefined, fieldKey)
-    // An image has a file behind it: it is attached and saved with the photo.
-    if (definition.type === 'image' || (await payModeRefused(scope, fieldKey))) {
-      return failed('read_only', undefined, fieldKey)
-    }
-    const planned = planFieldEdits(
-      state,
-      scope.itemId,
-      definition,
-      input.edits.filter((edit) => edit.fieldKey === fieldKey),
-      input.loaded?.[fieldKey],
-    )
+    if (await payModeRefused(scope, fieldKey)) return failed('read_only', undefined, fieldKey)
+    const edits = input.edits.filter((edit) => edit.fieldKey === fieldKey)
+    const loaded = input.loaded?.[fieldKey]
+    const planned =
+      definition.type === 'image'
+        ? await planPhoto(scope, state, definition, edits.at(-1), loaded)
+        : planFieldEdits(state, scope.itemId, definition, edits, loaded)
     if ('ok' in planned) return planned
     ops.push(...planned.ops)
     undo.push(...planned.undo)
@@ -806,12 +906,12 @@ export async function undoItemSave(
     const definition = ITEM_FIELDS.find((candidate) => candidate.key === fieldKey)
     if (!definition) return failed('not_found', undefined, fieldKey)
     const context = contextFor(state, scope.itemId, definition)
-    if (
-      definition.type === 'image' ||
-      refusalFor(context) !== null ||
-      (await payModeRefused(scope, fieldKey))
-    ) {
+    if (refusalFor(context) !== null || (await payModeRefused(scope, fieldKey))) {
       return failed('read_only', undefined, fieldKey)
+    }
+    if (definition.type === 'image') {
+      const refusal = await photoUndoRefusal(scope, state, step)
+      if (refusal) return failed(refusal, undefined, fieldKey)
     }
     const planned = undoOps(
       definition,
@@ -823,66 +923,6 @@ export async function undoItemSave(
     ops.push(...planned)
   }
   return commit(scope, services, actor, ops)
-}
-
-/** Attaches an uploaded asset to the item as its picture (or updates its alt text and focal point). */
-export async function setImage(
-  scope: SheetScope,
-  services: SheetServices,
-  actor: SheetActor,
-  input: {
-    readonly assetId: string
-    readonly alt: LocalizedText
-    readonly focal: { readonly x: number; readonly y: number } | null
-  },
-): Promise<SheetResult> {
-  const found = await definitionAndContext(scope, 'image')
-  if (!found) return failed('not_found')
-  const [asset] = await withTenant(scope.pool, scope.tenantId, (tx) =>
-    tx.select({ status: assets.status }).from(assets).where(eq(assets.id, input.assetId)),
-  )
-  if (asset?.status !== 'stored') return failed('asset_not_found')
-  const alt: LocalizedText = {}
-  for (const locale of LOCALES) {
-    const text = input.alt[locale]?.trim()
-    if (text) alt[locale] = text
-  }
-  const value = {
-    asset_id: input.assetId,
-    alt,
-    focal: input.focal === null ? null : { x: input.focal.x, y: input.focal.y },
-  }
-  if (!FIELD_TYPES.image.validate(value, found.definition).ok) return failed('invalid_value')
-  return saveImage(scope, services, actor, found.definition, planFieldSave(found.context, value))
-}
-
-/** Takes our own picture off the item (the till's photo, if there is one, shows again). */
-export async function removeImage(
-  scope: SheetScope,
-  services: SheetServices,
-  actor: SheetActor,
-): Promise<SheetResult> {
-  const found = await definitionAndContext(scope, 'image')
-  if (!found) return failed('not_found')
-  const plan = planFieldSave(found.context, undefined)
-  return saveImage(scope, services, actor, found.definition, plan)
-}
-
-async function saveImage(
-  scope: SheetScope,
-  services: SheetServices,
-  actor: SheetActor,
-  definition: FieldDefinition,
-  plan: Plan,
-): Promise<SheetResult> {
-  if (!plan.ok) return failed(refusalToError(plan))
-  if (!plannedValuesAreValid(definition, plan.writes)) return failed('invalid_value')
-  return commit(
-    scope,
-    services,
-    actor,
-    opsFor(scope.itemId, definition.key, plan.writes, undefined),
-  )
 }
 
 // --- history -----------------------------------------------------------------------------------

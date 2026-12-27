@@ -49,9 +49,7 @@
   ],
   "src/server/item-sheet/actions.ts": [
     "loadItemSheetAction",
-    "loadItemHistoryAction",
-    "setItemImageAction",
-    "removeItemImageAction"
+    "loadItemHistoryAction"
   ],
   "src/server/menus-actions.ts": [
     "createMenuAction",
