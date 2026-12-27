@@ -22,7 +22,7 @@ import { useComposer } from './composer-context'
 import { ItemSheet, type ItemSheetProps } from './item-sheet'
 import { itemName, sectionTitle } from './labels'
 import { useReasonText } from './reason-text'
-import { finishGaps } from './to-finish'
+import { finishGaps, languageOfKind } from './to-finish'
 import { itemSwitch, listedSections } from './truth'
 import type { ComposerView } from './view-model'
 
@@ -176,11 +176,14 @@ export function ComposerItemSheet({
   ...props
 }: Omit<
   ItemSheetProps,
-  'itemId' | 'place' | 'now' | 'menu' | 'onReopen' | 'toFinish' | 'jumpTo'
+  'itemId' | 'place' | 'now' | 'menu' | 'onReopen' | 'toFinish' | 'jumpTo' | 'jumpGaps'
 > & { itemId: NodeId }) {
   const t = useTranslations('composer')
   const { view, openItem, shownLanguages, narrowed } = useComposer()
   const chain = chainOf(view, sectionOf(view, itemId))
+  // The list may be narrowed by a language guests do not see (#1374): the panel opens on its field
+  // and says nothing more about that language.
+  const sought = narrowed === null ? null : languageOfKind(narrowed)
   const place =
     chain.length === 0
       ? t('unsorted')
@@ -196,6 +199,7 @@ export function ComposerItemSheet({
       onReopen={() => openItem(itemId)}
       toFinish={finishGaps(view, itemId, shownLanguages)}
       jumpTo={narrowed}
+      jumpGaps={finishGaps(view, itemId, sought ? [...shownLanguages, sought] : shownLanguages)}
     />
   )
 }

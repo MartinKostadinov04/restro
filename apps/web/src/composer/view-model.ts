@@ -126,6 +126,11 @@ export interface ComposerItem {
   /** Its own data lets guests see it, wherever it is placed (the resolver's `ownShown`). */
   readonly ownShown: boolean
   readonly issues: readonly ComposerIssue[]
+  /**
+   * The missing texts in languages guests do not see (D218). Not in `issues`, so no badge and no
+   * reminder reads them; only finishing such a language does (#1374).
+   */
+  readonly hiddenGaps?: readonly ComposerIssue[]
   /** The tag ids the item holds (the union of its layers); resolve them with `ComposerView.tags`. */
   readonly tags: readonly TagId[]
   /** The dietary label codes of the fixed list (`vegan`, `gluten_free`, …). */
@@ -300,6 +305,11 @@ export interface BuildViewInput {
    */
   readonly displayLocale: Locale
   /**
+   * The languages guests see, where `resolved` was made with more: the missing texts of the others
+   * are kept apart (`ComposerItem.hiddenGaps`). Default: every language it was made with.
+   */
+  readonly shownLocales?: readonly Locale[]
+  /**
    * Items the sync hid for review (`loadHeldNewItemIds`): their manual hide was written by the
    * sync, not by a person. Default: none.
    */
@@ -334,7 +344,16 @@ export function buildComposerView({
   tillLabel = '',
   nameFallbackIds = [],
   venueScope = 'master',
+  shownLocales,
 }: BuildViewInput): ComposerView {
+  const seen = shownLocales && new Set(shownLocales)
+  const unseen = (issue: ComposerIssue) =>
+    seen !== undefined &&
+    issue.code === 'V7' &&
+    issue.locale !== undefined &&
+    !seen.has(issue.locale)
+  const shownIssues = (issues: readonly ComposerIssue[]) =>
+    issuesOf(issues.filter((issue) => !unseen(issue)))
   const heldNew = new Set<NodeId>(heldNewIds)
   const ownNames = new Set<NodeId>(nameFallbackIds)
   const nodes = new Map(doc.nodes.map((node) => [node.id, node]))
@@ -360,7 +379,7 @@ export function buildComposerView({
       ownShown: section.ownShown,
       sortKey: node?.sortKey ?? '',
       childIds: section.children.map((child) => child.id),
-      issues: issuesOf(section.issues),
+      issues: shownIssues(section.issues),
       nameFromTill: ownNameShown(section.id, ownNames, section.fields.title),
       nameFromTillIn: ownNameLocales(section.id, ownNames, section.fields.title),
       names: {
@@ -419,7 +438,8 @@ export function buildComposerView({
         : {}),
       shown: item.visible,
       ownShown: item.ownShown,
-      issues: issuesOf(item.issues),
+      issues: shownIssues(item.issues),
+      ...(item.issues.some(unseen) ? { hiddenGaps: issuesOf(item.issues.filter(unseen)) } : {}),
       tags: listOf(item.fields.tags).filter((tag): tag is TagId => isId('tg', tag)),
       dietary: listOf(item.fields.dietary),
       ...saleStateOf(item.fields.for_sale),

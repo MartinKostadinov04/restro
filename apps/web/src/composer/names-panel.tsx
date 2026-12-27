@@ -47,6 +47,7 @@ export function NamesPanel({
   posNames,
   saved = { own: values, pos: posNames },
   hints,
+  focusLocale,
   onSave,
   onClose,
 }: {
@@ -62,6 +63,8 @@ export function NamesPanel({
    */
   saved?: { own: LocalizedText; pos: LocalizedText }
   hints?: NameHints
+  /** The language whose field has the focus as the panel opens. */
+  focusLocale?: Locale
   /**
    * Saves the languages typed over; true when it did. `loaded` is what the fields were typed
    * over; `onStale` is called where that changed meanwhile and nothing was saved (#1370).
@@ -265,6 +268,7 @@ export function NamesPanel({
               </Label>
               <Input
                 id={`${id}-${locale}`}
+                autoFocus={locale === focusLocale}
                 onFocus={(event) => {
                   lastField.current = event.target.id
                 }}

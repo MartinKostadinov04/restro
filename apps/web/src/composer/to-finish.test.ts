@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import { makeTestView } from './test-view'
-import { coveredByFinish, type FinishGap, finishGaps, finishKinds, isKind } from './to-finish'
-import type { ComposerIssue, ComposerItem, ComposerView } from './view-model'
+import {
+  coveredByFinish,
+  type FinishGap,
+  finishGaps,
+  finishKinds,
+  isKind,
+  untitledIn,
+} from './to-finish'
+import type { ComposerIssue, ComposerItem, ComposerSection, ComposerView } from './view-model'
 
 const { view, ids } = makeTestView()
 const list = [ids.negroni, ids.spritz, ids.daiquiri]
@@ -35,7 +42,8 @@ describe('finishKinds', () => {
       ['changed', [ids.spritz]],
       ['allergens', [ids.negroni]],
       ['translation:en_US', [ids.spritz]],
-      ['translation:de_DE', [ids.negroni, ids.spritz]],
+      // Not Negroni: guests read the POS's own name for it, and the last line has it (#1374).
+      ['translation:de_DE', [ids.spritz]],
       ['ownname', [ids.negroni]],
     ])
   })
@@ -75,8 +83,7 @@ describe('finishGaps, the item panel’s lines (#1371)', () => {
       'changed description',
       'changed portion',
       'allergens allergens',
-      'translation:en_US name',
-      'translation:de_DE name',
+      // Guests read the POS's own name, so no name is missing: the "ownname" line has it (#1374).
       'translation:de_DE description',
       'ownname name',
     ])
@@ -98,7 +105,6 @@ describe('coveredByFinish (#1371)', () => {
     { kind: 'allergens', field: 'allergens' },
     { kind: 'changed', field: 'name' },
     { kind: 'translation:de_DE', field: 'name' },
-    { kind: 'ownname', field: 'name' },
   ]
 
   it('is true for a finding a line says, by its kind, field and language', () => {
@@ -114,5 +120,48 @@ describe('coveredByFinish (#1371)', () => {
     expect(coveredByFinish({ code: 'translation_review', fieldKey: 'name' }, gaps)).toBe(false)
     expect(coveredByFinish({ code: 'V3', fieldKey: 'name' }, gaps)).toBe(false)
     expect(coveredByFinish(allergens, [])).toBe(false)
+  })
+})
+
+describe('the rule the settings count with (#1374)', () => {
+  it('counts no missing name for an item guests read under the POS own name (D75)', () => {
+    const now = patched({
+      [ids.negroni]: { nameFromTill: true, issues: [missing('en_US')] },
+      [ids.spritz]: { issues: [missing('en_US')] },
+    })
+    expect(found(now)).toEqual([
+      ['translation:en_US', [ids.spritz]],
+      ['ownname', [ids.negroni]],
+    ])
+    // A description is still missing for it, and "Things to check" does not say the name again.
+    const described = patched({
+      [ids.negroni]: {
+        nameFromTill: true,
+        issues: [{ ...missing('en_US'), fieldKey: 'description' }, missing('en_US')],
+      },
+    })
+    expect(isKind(described, ids.negroni, 'translation:en_US')).toBe(true)
+    expect(finishGaps(described, ids.negroni, ['en_US']).map((gap) => gap.field)).toEqual([
+      'description',
+      'name',
+    ])
+    expect(coveredByFinish(missing('en_US'), finishGaps(now, ids.negroni, ['en_US']))).toBe(true)
+  })
+
+  it('counts the gaps of a language guests do not see only when asked for it', () => {
+    const now = patched({ [ids.negroni]: { issues: [], hiddenGaps: [missing('de_DE')] } })
+    expect(isKind(now, ids.negroni, 'translation:de_DE')).toBe(true)
+    expect(finishKinds(now, list, ['en_US'])).toEqual([])
+    expect(finishGaps(now, ids.negroni, ['en_US'])).toEqual([])
+    expect(finishGaps(now, ids.negroni, ['de_DE'])).toEqual([
+      { kind: 'translation:de_DE', field: 'name' },
+    ])
+  })
+
+  it('says in which languages a section has no title, ours or the POS one', () => {
+    const section = view.sections[ids.beer] as ComposerSection
+    const named = { ...section, names: { own: { en_US: 'Beer' }, pos: { bg_BG: 'Бира' } } }
+    expect(untitledIn(named, ['bg_BG', 'en_US', 'de_DE'])).toEqual(['de_DE'])
+    expect(untitledIn(section, ['de_DE'])).toEqual([])
   })
 })

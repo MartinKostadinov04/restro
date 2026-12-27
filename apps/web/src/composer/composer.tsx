@@ -93,8 +93,10 @@ import {
   clearOpenItem,
   ITEM_PARAM,
   itemIdFromParam,
+  NAMES_PARAM,
   replaceSearchParams,
   SECTION_PARAM,
+  UNTRANSLATED_PARAM,
 } from './item-param'
 import { itemName, sectionTitle } from './labels'
 import { changedNames, namesAfter, namesWrite, sameNames } from './names'
@@ -232,6 +234,8 @@ export function Composer({
   const [narrow, setNarrow] = useState<{ at: Selection | null; kind: FinishKind } | null>(null)
   // The section whose name in every language is open in the panel.
   const [naming, setNaming] = useState<NodeId | null>(null)
+  /** The language whose field the panel opens on, where "Translate" opened it (#1374). */
+  const [namingIn, setNamingIn] = useState<Locale>()
   const namesOpener = useRef<HTMLElement | null>(null)
   // The name being edited in place.
   const [renaming, setRenaming] = useState<RenameTarget | null>(null)
@@ -255,6 +259,29 @@ export function Composer({
     () => new Set([...ticked].filter((id) => view.items[id] !== undefined)),
     [ticked, view.items],
   )
+
+  // "Translate" in the venue's settings (#1374): the section narrowed to what lacks the language,
+  // or its names on that language's field. Once: the address drops what it asked, so neither a
+  // reload nor Back does it again.
+  const arriving = searchParams.get(UNTRANSLATED_PARAM)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: what arrived, not what has moved since
+  useEffect(() => {
+    if (arriving === null) return
+    const names = searchParams.has(NAMES_PARAM)
+    const named = searchParams.get(SECTION_PARAM)
+    const at = initialSelection(view, named)
+    replaceSearchParams({ [UNTRANSLATED_PARAM]: null, [NAMES_PARAM]: null })
+    const language = enabledLocales.find((one) => one === arriving)
+    // A section that is gone: the one shown in its place was not asked for.
+    if (language === undefined || (named !== null && named !== at)) return
+    setRequested(at)
+    if (!names) {
+      setNarrow({ at, kind: `translation:${language}` })
+    } else if (canEdit && at !== null && at !== UNSORTED_KEY) {
+      setNamingIn(language)
+      setNaming(at)
+    }
+  }, [arriving])
 
   // The view as it is now, for an Undo pressed some seconds after the change it takes back.
   const latestView = useRef(view)
@@ -966,6 +993,7 @@ export function Composer({
     setNarrowed: (kind) => setNarrow(kind === null ? null : { at: selection, kind }),
     openNames: (sectionId) => {
       namesOpener.current = document.activeElement as HTMLElement | null
+      setNamingIn(undefined)
       setNaming(sectionId)
     },
   }
@@ -1268,6 +1296,7 @@ export function Composer({
           <NamesPanel
             key={named.id}
             locales={languages}
+            focusLocale={namingIn}
             values={named.names.own}
             posNames={named.names.pos}
             saved={serverView.sections[named.id]?.names ?? named.names}

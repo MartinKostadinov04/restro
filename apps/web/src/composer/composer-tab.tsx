@@ -106,8 +106,9 @@ async function StructureSubtab({ tenantId, role, venue, menu: requested }: Compo
     venueScope: `venue:${venue.id}`,
     // Tonight's sold-out marks count, and no earlier evening's (D46): the editions of the live menu.
     edition: liveEditions(venue.id, serviceDate(now, venue.timezone, venue.serviceDayEndsAt)),
-    // A missing text is a reminder in the languages guests see (D218).
-    locales: languages.shown,
+    // Every listed language is read, so "Translate" can narrow by one guests do not see (#1374);
+    // what is said of a missing text stays with those they do (D218, `shownLocales` below).
+    locales: languages.listed,
     now: now.toISOString(),
   })
 
@@ -122,6 +123,7 @@ async function StructureSubtab({ tenantId, role, venue, menu: requested }: Compo
     tillLabel: tillLabelOf(merged.links, tillLabels),
     nameFallbackIds,
     venueScope: `venue:${venue.id}`,
+    shownLocales: languages.shown,
   })
 
   return (

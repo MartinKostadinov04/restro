@@ -3,13 +3,32 @@
 import type { Locale, NodeId } from '@restro/core'
 
 import { isDropped } from './truth'
-import type { ComposerItem, ComposerView } from './view-model'
+import type { ComposerIssue, ComposerItem, ComposerSection, ComposerView } from './view-model'
 
 export type FinishKind = 'changed' | 'allergens' | 'ownname' | `translation:${Locale}`
 
 /** The language of a translation kind. */
 export const languageOfKind = (kind: FinishKind): Locale | null =>
   kind.startsWith('translation:') ? (kind.slice('translation:'.length) as Locale) : null
+
+/**
+ * What the item lacks in a language, whether or not guests see it. An item guests read under the
+ * POS's own name misses no name in any language (D75): it has its own line.
+ */
+function missingIn(item: ComposerItem, locale: Locale | null): ComposerIssue[] {
+  return [...item.issues, ...(item.hiddenGaps ?? [])].filter(
+    (issue) =>
+      issue.code === 'V7' &&
+      issue.locale === locale &&
+      !(item.nameFromTill && (issue.fieldKey ?? 'name') === 'name'),
+  )
+}
+
+/** The languages in which a section has no title, neither ours nor the POS's. */
+export function untitledIn(section: ComposerSection, locales: readonly Locale[]): Locale[] {
+  const { names } = section
+  return names ? locales.filter((locale) => !names.own[locale] && !names.pos[locale]) : []
+}
 
 function holds(item: ComposerItem, kind: FinishKind): boolean {
   if (isDropped(item.issues)) return false
@@ -18,8 +37,7 @@ function holds(item: ComposerItem, kind: FinishKind): boolean {
   if (kind === 'allergens') return item.issues.some((issue) => issue.code === 'V4')
   // The POS has no guest name for it, so guests read its own (D75).
   if (kind === 'ownname') return item.nameFromTill
-  const locale = languageOfKind(kind)
-  return item.issues.some((issue) => issue.code === 'V7' && issue.locale === locale)
+  return missingIn(item, languageOfKind(kind)).length > 0
 }
 
 export function isKind(view: ComposerView, itemId: NodeId, kind: FinishKind): boolean {
@@ -62,13 +80,10 @@ const rank = (field: string) => {
 function fieldsOf(item: ComposerItem, kind: FinishKind): string[] {
   if (kind === 'allergens') return ['allergens']
   if (kind === 'ownname') return ['name']
-  const locale = languageOfKind(kind)
   const fields =
     kind === 'changed'
       ? item.reviewFields
-      : item.issues
-          .filter((issue) => issue.code === 'V7' && issue.locale === locale)
-          .map((issue) => issue.fieldKey ?? 'name')
+      : missingIn(item, languageOfKind(kind)).map((issue) => issue.fieldKey ?? 'name')
   return [...new Set(fields)].sort((a, b) => rank(a) - rank(b))
 }
 
@@ -83,7 +98,11 @@ export function coveredByFinish(
   const said = (kind: FinishKind, field: string | undefined) =>
     gaps.some((gap) => gap.kind === kind && gap.field === field)
   if (issue.code === 'V4') return said('allergens', issue.fieldKey)
-  if (issue.code === 'V7') return said(`translation:${issue.locale as Locale}`, issue.fieldKey)
+  if (issue.code === 'V7') {
+    // Guests read the POS's own name: the "no name for guests" line says what there is to say.
+    if (issue.fieldKey === 'name' && said('ownname', 'name')) return true
+    return said(`translation:${issue.locale as Locale}`, issue.fieldKey)
+  }
   if (issue.code === 'stale_override') return said('changed', issue.fieldKey)
   return false
 }
