@@ -724,6 +724,27 @@ describe.skipIf(!hasDatabase)('refunds nobody knows the end of (as the restro_ap
         },
       )
 
+      // Neither has a call on record that is still open: the row itself says the money went back.
+      it.each(['the provider named it', 'a person answered that it was refunded'])(
+        'the new one went through (%s): it is left as it is',
+        async (how) => {
+          const scene = await askedAgain()
+          if (how === 'the provider named it') await sent(scene.next, 're_second')
+          else {
+            await unread(scene.next)
+            await removed()
+            expect(await unread(scene.next)).toMatchObject({ details: { unknown: true } })
+            expect(await answer(scene.next, 'refunded')).toMatchObject({ status: 'accepted' })
+          }
+          expect(await turnsUp(scene)).toMatchObject({
+            status: 'accepted',
+            details: { refundsUnmatched: 1 },
+          })
+          expect((await rowOf(scene.payment.id, scene.next)).failed_at).toBeNull()
+          expect((await rowOf(scene.payment.id, scene.refundId)).failed_at).not.toBeNull()
+        },
+      )
+
       it('the storno was entered for the new one: it is the first one’s, and not asked for again', async () => {
         const scene = await askedAgain()
         expect(await storno(scene.next)).toMatchObject({ details: { changed: true } })
