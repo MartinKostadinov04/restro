@@ -659,6 +659,8 @@ describe.skipIf(!hasDatabase)('a guest’s phone while card payments are stopped
         const view = await share(handle)
         expect(shareScreen(view)).toEqual({ kind: 'checking' })
         expect(shareSaid(view)).toEqual(VENUE_CHECKS)
+        // Nor is the page told that a bill this card paid was refunded (#1388): it paid none.
+        expect(view.mine).not.toHaveProperty('refundedInFull')
       }
       const staysCharged = async (handle: string) => {
         const said = shareSaid(await share(handle))

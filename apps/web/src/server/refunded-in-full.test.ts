@@ -632,6 +632,18 @@ describe.skipIf(!hasDatabase)('a card refunded in full (#1388)', () => {
     expect(await mine.raw(THIS_PAGE)).not.toMatch(/refundedInFull/)
   })
 
+  it('a card let go and charged all the same follows the table once it is refunded', async () => {
+    const { mine } = await sharedBill()
+    await owner.query(`update restro.payment_holds set reason = 'expired' where id = $1`, [
+      mine.holdId,
+    ])
+    expect(await mine.read()).toEqual({ kind: 'releasing' })
+    await refundsRead(mine, [{ amountMinor: 3000 }])
+    // The others paid the bill, so this phone's card was never part of it.
+    expect(await mine.read()).toEqual({ kind: 'settled' })
+    expect(await mine.raw(THIS_PAGE)).not.toMatch(/refundedInFull/)
+  })
+
   it('a payment taken and not confirmed on the bill reads the refund too', async () => {
     const card = await oneCard({ state: 'unconfirmed', reason: 'close_unknown' })
     expect(await card.read()).toEqual({ kind: 'paid' })
