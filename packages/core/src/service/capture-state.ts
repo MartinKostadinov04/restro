@@ -59,11 +59,7 @@ export function isFinalPaymentState(state: string): boolean {
 }
 
 /** The outcomes of the payment's steps called `name`, oldest first, by card (null: its own). */
-export async function stepsNamed(
-  stx: StepReads,
-  id: string,
-  name: string,
-): Promise<{ holdId: string | null; outcome: string; answer: string | null }[]> {
+export async function stepsNamed(stx: StepReads, id: string, name: string): Promise<StepAnswer[]> {
   return await stx.tx
     .select({
       holdId: paymentSteps.holdId,
@@ -91,8 +87,39 @@ export async function captureAnswers(
   readonly released: ReadonlySet<string | null>
 }> {
   const captures = await stepsNamed(stx, payment.id, 'capture')
+  const releases = await stepsNamed(stx, payment.id, 'release')
+  const holds =
+    payment.sharedMinor === null
+      ? []
+      : await stx.tx
+          .select({ id: paymentHolds.id, state: paymentHolds.state })
+          .from(paymentHolds)
+          .where(eq(paymentHolds.paymentId, payment.id))
+  return answersIn({ captures, releases, holds })
+}
+
+/** One recorded step of a payment, as far as its answer goes. */
+export interface StepAnswer {
+  readonly holdId: string | null
+  readonly outcome: string
+  readonly answer: string | null
+}
+
+/** `captureAnswers` of rows already read: one payment's captures, releases and shared cards. */
+export function answersIn({
+  captures,
+  releases,
+  holds,
+}: {
+  readonly captures: readonly StepAnswer[]
+  readonly releases: readonly StepAnswer[]
+  readonly holds: readonly { readonly id: string; readonly state: string }[]
+}): {
+  readonly unanswered: ReadonlySet<string | null>
+  readonly released: ReadonlySet<string | null>
+} {
   const released = new Set<string | null>()
-  for (const row of await stepsNamed(stx, payment.id, 'release')) {
+  for (const row of releases) {
     const landed = row.outcome === 'unknown' && row.answer === 'landed'
     if (row.outcome === 'done' || landed) released.add(row.holdId)
   }
@@ -100,14 +127,8 @@ export async function captureAnswers(
   for (const row of captures) {
     if (row.outcome === 'unknown' && row.answer === 'gone') over.add(row.holdId)
   }
-  if (payment.sharedMinor !== null) {
-    const holds = await stx.tx
-      .select({ id: paymentHolds.id, state: paymentHolds.state })
-      .from(paymentHolds)
-      .where(eq(paymentHolds.paymentId, payment.id))
-    for (const hold of holds) {
-      if (hold.state === 'captured' || hold.state === 'released') over.add(hold.id)
-    }
+  for (const hold of holds) {
+    if (hold.state === 'captured' || hold.state === 'released') over.add(hold.id)
   }
   const asked = [...new Set(captures.map((row) => row.holdId))]
   const unanswered = asked.filter(

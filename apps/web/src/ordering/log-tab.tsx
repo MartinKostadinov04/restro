@@ -252,7 +252,7 @@ function Content({
                 data-testid="log-stop-ended"
               >
                 <span className="block">{ended.count}</span>
-                {ended.parts === null ? null : <span className="block">{ended.parts}</span>}
+                <span className="block">{ended.parts}</span>
               </span>
             )}
             {line.stop?.payingPaused === true ? (

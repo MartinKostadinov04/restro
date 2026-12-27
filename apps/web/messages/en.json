@@ -2697,6 +2697,7 @@
     "lg_stop_count": "Because of this, {n, plural, one {# payment was} other {# payments were}} closed by Restro, not by anyone at the venue.",
     "lg_stop_not_charged": "not charged: {a}",
     "lg_stop_unknown": "not known if charged: {b}",
+    "lg_stop_charged": "charged after all: {c}",
     "lg_why_access_removed": "Why: Restro's access was removed, {when}",
     "lg_why_account_closed": "Why: the account at {provider} was closed, {when}",
     "lg_why_restricted": "Why: the account at {provider} couldn't take card payments, {when}",

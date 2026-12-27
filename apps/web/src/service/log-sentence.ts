@@ -663,16 +663,17 @@ function songText(line: LogLineView, c: SentenceContext): string {
 export function endedText(
   line: LogLineView,
   say: Say,
-): { readonly count: string; readonly parts: string | null } | null {
+): { readonly count: string; readonly parts: string } | null {
   const ended = line.stop?.ended ?? null
   if (ended === null) return null
   const parts = [
     ended.notCharged === 0 ? [] : say('lg_stop_not_charged', { a: ended.notCharged }),
     ended.unknown === 0 ? [] : say('lg_stop_unknown', { b: ended.unknown }),
+    ended.charged === 0 ? [] : say('lg_stop_charged', { c: ended.charged }),
   ].flat()
   return {
     count: say('lg_stop_count', { n: ended.total }),
-    parts: parts.length === 0 ? null : parts.join(' · '),
+    parts: parts.join(' · '),
   }
 }
 
@@ -693,7 +694,7 @@ export function whyText(line: LogLineView, say: Say): string | null {
 export function logUnder(line: LogLineView, say: Say): readonly string[] {
   const ended = endedText(line, say)
   return [
-    ended === null ? [] : [ended.count, ended.parts ?? []].flat(),
+    ended === null ? [] : [ended.count, ended.parts],
     line.stop?.payingPaused === true ? say('lg_stop_paused') : [],
     whyText(line, say) ?? [],
   ].flat()

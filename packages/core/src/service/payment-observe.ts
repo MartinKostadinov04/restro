@@ -148,7 +148,7 @@ export function paymentObserve() {
       ) {
         return refused(null, 'payment_mismatch', { reason: 'another_provider_payment' })
       }
-      if (payment.capturedMinor === null) return notCaptured(stx, payment.id, command)
+      if (payment.capturedMinor === null) return notCaptured(stx, payment.id, null, command)
       const refundedMinor =
         command.refunds === null ? payment.refundedMinor : refundTotalMinor(command.refunds)
       if (
@@ -224,10 +224,16 @@ export function paymentObserve() {
 /**
  * Refused: Restro has no record of the money, so the notice waits. Where the payment had already
  * ended, the provider's word that it was charged is kept in the Log all the same (#1290).
+ * `holdId`: the card of a group payment it is about; null for any other payment.
  */
-function notCaptured(stx: ServiceTx, id: string, command: { readonly capturedMinor: number }) {
+function notCaptured(
+  stx: ServiceTx,
+  id: string,
+  holdId: string | null,
+  command: { readonly capturedMinor: number },
+) {
   if (command.capturedMinor > 0) {
-    stx.keepOnRefusal(() => logLateAnswer(stx, id, 'charged'))
+    stx.keepOnRefusal(() => logLateAnswer(stx, id, holdId, 'charged'))
   }
   return refused(null, 'payment_not_captured')
 }
@@ -271,7 +277,7 @@ async function observeCard(stx: ServiceTx, locked: Locked, command: ObserveComma
   if (command.dispute !== null) {
     return refused(null, 'payment_mismatch', { reason: 'card_dispute' })
   }
-  if (hold.capturedMinor === null) return notCaptured(stx, payment.id, command)
+  if (hold.capturedMinor === null) return notCaptured(stx, payment.id, hold.id, command)
   const refundedMinor =
     command.refunds === null ? hold.refundedMinor : refundTotalMinor(command.refunds)
   if (hold.capturedMinor !== command.capturedMinor || refundedMinor > hold.capturedMinor) {
@@ -354,7 +360,7 @@ async function observeOffTable(stx: ServiceTx, locked: RefundLocked, command: Ob
   ) {
     return refused(null, 'payment_mismatch', { reason: 'another_provider_payment' })
   }
-  if (payment.capturedMinor === null) return notCaptured(stx, payment.id, command)
+  if (payment.capturedMinor === null) return notCaptured(stx, payment.id, null, command)
   const refundedMinor =
     command.refunds === null ? payment.refundedMinor : refundTotalMinor(command.refunds)
   if (payment.capturedMinor !== command.capturedMinor || refundedMinor > payment.capturedMinor) {

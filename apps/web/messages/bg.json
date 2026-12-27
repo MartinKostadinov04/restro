@@ -2697,6 +2697,7 @@
     "lg_stop_count": "Заради това {n, plural, one {# плащане беше затворено} other {# плащания бяха затворени}} от Restro, а не от човек в заведението.",
     "lg_stop_not_charged": "не е таксувано: {a}",
     "lg_stop_unknown": "не е ясно дали е таксувано: {b}",
+    "lg_stop_charged": "все пак е таксувано: {c}",
     "lg_why_access_removed": "Причина: достъпът на Restro е премахнат, {when}",
     "lg_why_account_closed": "Причина: сметката в {provider} е закрита, {when}",
     "lg_why_restricted": "Причина: сметката в {provider} не можеше да приема плащания с карта, {when}",
