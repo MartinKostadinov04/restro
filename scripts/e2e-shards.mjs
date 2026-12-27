@@ -34,7 +34,7 @@
 //
 // Refreshing the numbers, when the shards drift apart (each shard's CI log prints its expected time
 // next to the real one): download the `playwright-blob-*` artifacts of two or three green runs
-// (`gh run download <run> -n playwright-blob-<n>`), put each shard's zip in a folder of its own, and
+// (`gh run download <run> -n playwright-blob-<n>-<attempt>`), put each shard's zip in a folder of its own, and
 // make one JSON report of each folder
 //   pnpm --filter @restro/web exec playwright merge-reports --reporter json <folder> > shard-1.json
 // then pass all the JSON files to `timings` and paste its output over e2e-shard-timings.json. One
