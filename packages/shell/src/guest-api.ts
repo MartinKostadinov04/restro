@@ -230,7 +230,7 @@ const ShareFields = {
       stopped: z.enum(SHARE_HOLD_STOPS).optional(),
       /** What this guest's card was charged, tip included: only while `stopped` is `charged`. */
       chargedMinor: minor.optional(),
-      /** The bill was paid, and all of what this guest's card was charged is refunded (#1388). */
+      /** This guest's card was charged, and all of it is refunded, bill paid or not (#1388). */
       refundedInFull: z.literal(true).optional(),
     })
     .nullable(),

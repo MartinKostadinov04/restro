@@ -518,8 +518,8 @@ export interface PayingStrings {
   readonly waiting: string
   readonly paid: string
   /**
-   * This guest's own card, refunded in full after the bill was paid (#1388): the whole screen, in
-   * the place of "Paid" and all that stands under it.
+   * This guest's own card was charged, and all of it is refunded, whether or not the bill is paid
+   * yet (#1388): the whole screen, in the place of "Paid" and all that stands under it.
    */
   readonly refundedInFull: string
   readonly paidNumber: string

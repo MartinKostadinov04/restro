@@ -765,7 +765,7 @@ export interface ShareHoldView {
   readonly stopped?: ShareHoldStop
   /** What this guest's card was charged, tip included: only while `stopped` is `charged`. */
   readonly chargedMinor?: number
-  /** The bill was paid, and all of what this guest's card was charged is refunded (#1388). */
+  /** This guest's card was charged, and all of it is refunded, bill paid or not (#1388). */
   readonly refundedInFull?: true
 }
 

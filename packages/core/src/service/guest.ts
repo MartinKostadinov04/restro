@@ -2392,8 +2392,8 @@ export interface GuestTableShare {
     /** What their card was charged, tip included; only while `stopped` is `charged`. */
     readonly chargedMinor?: number
     /**
-     * The bill was paid, and all of what this guest's card was charged is refunded since (#1388).
-     * Their own phone's fact only: another guest's phone never learns it.
+     * This guest's card was charged, and all of it is refunded, whether or not the bill is paid yet
+     * (#1388). Their own phone's fact only: another guest's phone never learns it.
      */
     readonly refundedInFull?: true
   } | null

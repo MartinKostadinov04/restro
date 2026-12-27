@@ -87,6 +87,8 @@ describe.skipIf(!hasDatabase)('a card refunded in full (#1388)', () => {
   let tableId = ''
   let sitting = ''
   let priceId = ''
+  /** The venue's owner, who answers what became of a refund nobody knows the end of. */
+  const ownerId = `refunded-owner-${randomUUID()}`
   const songId = newId('sg')
   const code = `code${randomUUID().replaceAll('-', '')}`
 
@@ -133,6 +135,20 @@ describe.skipIf(!hasDatabase)('a card refunded in full (#1388)', () => {
        values ($1, $2, true, true, $3, $4, $5)`,
       [tenantId, venueId, ...SEED],
     )
+    await owner.query('insert into restro.auth_organization (id, name, slug) values ($1, $2, $3)', [
+      tenantId,
+      'Refunded in full',
+      tenantId.toLowerCase().replaceAll('_', '-'),
+    ])
+    await owner.query('insert into restro.auth_user (id, name, email) values ($1, $2, $3)', [
+      ownerId,
+      'Owner',
+      `${ownerId}@example.test`,
+    ])
+    await owner.query(
+      'insert into restro.auth_member (id, organization_id, user_id, role) values ($1, $2, $3, $4)',
+      [`m-${ownerId}`, tenantId, ownerId, 'owner'],
+    )
     priceId = newId('pl')
     await owner.query(
       `insert into restro.song_prices
@@ -160,6 +176,9 @@ describe.skipIf(!hasDatabase)('a card refunded in full (#1388)', () => {
       for (const { name } of rows) {
         await client.query(`delete from restro."${name}" where tenant_id = $1`, [tenantId])
       }
+      await client.query('delete from restro.auth_member where user_id = $1', [ownerId])
+      await client.query('delete from restro.auth_user where id = $1', [ownerId])
+      await client.query('delete from restro.auth_organization where id = $1', [tenantId])
       await client.query('delete from restro.tenants where id = $1', [tenantId])
       await client.query('delete from restro.songs where id = $1', [songId])
     } finally {
@@ -217,12 +236,16 @@ describe.skipIf(!hasDatabase)('a card refunded in full (#1388)', () => {
     readonly kind: 'on_bill' | 'song_request' | 'prepayment'
     readonly state?: string
     readonly reason?: string
-    readonly capturedMinor: number
+    /** What was taken; null while a shared bill is still short of a card. */
+    readonly capturedMinor: number | null
     /** The song request or the booking it pays for. */
     readonly of?: string
     /** What the cards share, for a shared bill. */
     readonly sharedMinor?: number
   }
+
+  /** The states a payment's row is still open in: it has no `settled_at` yet. */
+  const OPEN = ['checked']
 
   /** A payment whose money was taken, with the handle its phone keeps. */
   async function payment(paid: Paid) {
@@ -237,7 +260,7 @@ describe.skipIf(!hasDatabase)('a card refunded in full (#1388)', () => {
           captured_minor, currency, provider_kind, provider_account_ref, provider_payment_ref,
           settled_at, source, actor, job_id)
        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 0, $14, $15, 'EUR',
-               'sim-pay', $16, $17, now(), $18, $19, $20)`,
+               'sim-pay', $16, $17, case when $21 then null else now() end, $18, $19, $20)`,
       [
         id,
         tenantId,
@@ -257,6 +280,7 @@ describe.skipIf(!hasDatabase)('a card refunded in full (#1388)', () => {
         ACCOUNT,
         shared === null ? `simpay_${id}` : null,
         ...SEED,
+        OPEN.includes(paid.state ?? 'captured'),
       ],
     )
     return { id, handle }
@@ -339,17 +363,18 @@ describe.skipIf(!hasDatabase)('a card refunded in full (#1388)', () => {
 
   type Card = Charged & { readonly view: () => Promise<ShareView> }
 
-  /** One guest's charged card of a shared bill. */
-  async function cardOf(paymentId: string): Promise<Card> {
+  /** One guest's card of a shared bill: charged, or refused and let go with nothing taken. */
+  async function cardOf(paymentId: string, card: 'charged' | 'refused' = 'charged'): Promise<Card> {
+    const charged = card === 'charged'
     const id = newId('ph')
     const handle = randomBytes(16).toString('base64url')
     await owner.query(
       `insert into restro.payment_holds
          (id, tenant_id, venue_id, payment_id, state, handle_hash, amount_minor, tip_minor,
           captured_minor, currency, provider_kind, provider_account_ref, provider_payment_ref,
-          settled_at, source, actor, job_id)
-       values ($1, $2, $3, $4, 'captured', $5, 3000, 0, 3000, 'EUR', 'sim-pay', $6, $7, now(),
-               $8, $9, $10)`,
+          settled_at, source, actor, job_id, reason)
+       values ($1, $2, $3, $4, $11, $5, 3000, 0, $12, 'EUR', 'sim-pay', $6, $7, now(),
+               $8, $9, $10, $13)`,
       [
         id,
         tenantId,
@@ -359,6 +384,9 @@ describe.skipIf(!hasDatabase)('a card refunded in full (#1388)', () => {
         ACCOUNT,
         `simpay_${id}`,
         ...SEED,
+        charged ? 'captured' : 'released',
+        charged ? 3000 : null,
+        charged ? null : 'card_declined',
       ],
     )
     const view = async () => {
@@ -388,6 +416,22 @@ describe.skipIf(!hasDatabase)('a card refunded in full (#1388)', () => {
       ...more,
     })
     return { mine: await cardOf(id), theirs: await cardOf(id) }
+  }
+
+  /** A bill still short of one guest's card: `mine` is charged, `theirs` was refused (D202). */
+  async function shortBill() {
+    const { id } = await payment({
+      kind: 'on_bill',
+      sharedMinor: 6000,
+      capturedMinor: null,
+      state: 'checked',
+      reason: 'share_short',
+    })
+    await owner.query(
+      `update restro.payments set gathering_ends_at = now() + interval '10 minutes' where id = $1`,
+      [id],
+    )
+    return { mine: await cardOf(id), theirs: await cardOf(id, 'refused') }
   }
 
   /** A song that was played, or a greeting that was read out, and this guest paid for. */
@@ -603,6 +647,28 @@ describe.skipIf(!hasDatabase)('a card refunded in full (#1388)', () => {
       expect(await card.read()).toEqual(paid)
     })
 
+    it('a person’s answer that it wasn’t refunded keeps it paid', async () => {
+      const card = await charge()
+      const refund = await askedByRestro(card)
+      await owner.query('update restro.payment_refunds set unknown_at = now() where id = $1', [
+        refund,
+      ])
+      const answered = await applyService(
+        app,
+        { type: 'payment.refund_answer', refundId: refund, answer: 'not_refunded' },
+        {
+          tenantId,
+          venueId,
+          origin: 'staff',
+          actor: { kind: 'user', userId: ownerId, sessionId: `s-${ownerId}` },
+          jobId: `test-${randomUUID()}`,
+        },
+      )
+      expect(answered.result).toMatchObject({ status: 'accepted', details: { changed: true } })
+      expect(await card.read()).toEqual(paid)
+      expect(await card.raw(THIS_PAGE)).not.toMatch(/refundedInFull|prepaymentRefunded/)
+    })
+
     it('a page of this release is told, and one loaded before it gets no new fact', async () => {
       const card = await charge()
       await refundsRead(card, [{ amountMinor: card.capturedMinor }])
@@ -621,6 +687,17 @@ describe.skipIf(!hasDatabase)('a card refunded in full (#1388)', () => {
     await refundsRead(mine, [{ amountMinor: 3000 }])
     expect(await theirs.view()).toEqual(before)
     expect(shareScreen({ ...(await mine.view()), mine: null })).toEqual(table)
+  })
+
+  it('a card refunded while the bill is still short reads it, and the other phone stays', async () => {
+    const { mine, theirs } = await shortBill()
+    const before = await theirs.view()
+    expect(shareScreen(before)).toEqual({ kind: 'open' })
+    expect(before.leftMinor).toBe(3000)
+    expect(await mine.read()).toEqual({ kind: 'paid' })
+    await refundsRead(mine, [{ amountMinor: 3000 }])
+    expect(await mine.read()).toEqual({ kind: 'refunded' })
+    expect(await theirs.view()).toEqual(before)
   })
 
   it('a shared bill that ended unpaid keeps its own words for the refund Restro made', async () => {
@@ -642,6 +719,14 @@ describe.skipIf(!hasDatabase)('a card refunded in full (#1388)', () => {
     // The others paid the bill, so this phone's card was never part of it.
     expect(await mine.read()).toEqual({ kind: 'settled' })
     expect(await mine.raw(THIS_PAGE)).not.toMatch(/refundedInFull/)
+  })
+
+  it('a card charged and refunded before the bill is closed is still waiting, with no new fact', async () => {
+    const card = await oneCard({ state: 'checked' })
+    expect(await card.read()).toEqual({ kind: 'waiting' })
+    await refundsRead(card, [{ amountMinor: 3000 }])
+    expect(await card.read()).toEqual({ kind: 'waiting' })
+    expect(await card.raw(THIS_PAGE)).not.toMatch(/refundedInFull/)
   })
 
   it('a payment taken and not confirmed on the bill reads the refund too', async () => {

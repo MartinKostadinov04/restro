@@ -256,7 +256,7 @@ export type ShareScreen =
   | { readonly kind: 'closing' }
   /** This phone's part was taken: paid. */
   | { readonly kind: 'paid' }
-  /** This phone's part paid the bill and is refunded in full since (#1388): one sentence. */
+  /** This phone's card was charged, and all of it is refunded, bill paid or not (#1388). */
   | { readonly kind: 'refunded' }
   /** The table paid, on a phone that took no part of its own. */
   | { readonly kind: 'settled' }
