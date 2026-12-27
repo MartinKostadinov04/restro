@@ -605,7 +605,7 @@ From lowest to highest: schema default → `barsy` → `manual` → `override` �
 | `portion` | barsy | `source_first` | Yes | Override marked stale → review |
 | visibility | both | `all_true` | Builder can hide, never unhide | Barsy hiding wins at once |
 | for sale | both | `all_true` (Barsy venue flag, builder schedule, today's sold-out) | Builder can mark sold out, never back on sale | Barsy taking it off sale wins at once |
-| placement and sort | builder; the section map is generated from the Barsy category tree, then editable per venue | `builder_first` | n/a | New Items go to the end of their section |
+| placement and sort | builder; the section map is generated from the Barsy category tree, then editable per venue | `builder_first` | n/a | New Items go to the end of their section. An Item a person moved to Unsorted stays there on later reads, for as long as the change log keeps the removal (two months, D96) |
 
 The rule behind the asymmetry: the builder can always make the menu more conservative (hide, sold out) but never less safe than the till. Anything a guest could be charged for or harmed by follows Barsy unless a person explicitly resolves it.
 

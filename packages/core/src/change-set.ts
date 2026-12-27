@@ -260,8 +260,10 @@ export const CreateNodeSchema = z
  * placement in a section of the same menu before this change set started, so a re-sync never
  * re-adds an item the manager moved and never reorders their arrangement (D20: a new item lands
  * at the end of its section). Placements made earlier in the same change set do not count, so a
- * new item still reaches every section its source categories map to. Known edge: an item the
- * manager took out of every section counts as unplaced, so the next sync places it again.
+ * new item still reaches every section its source categories map to. It is skipped too when a
+ * person took the item out of that menu and nothing placed it there since, so an item moved to
+ * Unsorted stays there; items left without a section because theirs was deleted are placed again
+ * (#824). Restro remembers a removal for as long as the change log keeps it (two months, D96).
  */
 export const SetPlacementSchema = z.strictObject({
   op: z.literal('setPlacement'),
