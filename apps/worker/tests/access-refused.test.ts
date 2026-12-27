@@ -45,6 +45,7 @@ import {
   testSlug,
   withOwnerClient,
 } from './database'
+import { middayZone } from './midday-zone'
 
 allowSlowSetup()
 
@@ -137,8 +138,16 @@ describe.skipIf(!hasDatabase)("the provider refuses Restro's access (#1290)", ()
     const name = `Club ${newId('vn').slice(3, 9)}`
     const venue = await provisionVenue(pool, tenantId, { name, slug: testSlug('access') })
     await query(
-      `update restro.venues set settings = jsonb_set(settings, '{ordering}', $2::jsonb) where id = $1`,
-      [venue.id, JSON.stringify({ ...DEFAULT_ORDERING_SETTINGS, serviceHours: HOURS })],
+      // Midday whenever the test runs: `listening` moves its clock on, and past an opening those who
+      // were told of a pause are told that it still stands.
+      `update restro.venues
+          set settings = jsonb_set(settings, '{ordering}', $2::jsonb), timezone = $3
+        where id = $1`,
+      [
+        venue.id,
+        JSON.stringify({ ...DEFAULT_ORDERING_SETTINGS, serviceHours: HOURS }),
+        middayZone(new Date()),
+      ],
     )
     const [row] = await query<{ timezone: string; ends_at: string }>(
       'select timezone, service_day_ends_at::text as ends_at from restro.venues where id = $1',
