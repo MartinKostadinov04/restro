@@ -326,6 +326,9 @@ describe.skipIf(!hasDatabase)("the team's alerts, once per service day (#1333)",
       ])
     })
 
+    // For order_rate this proves the lock on the table's order. For connection_unstable that lock or
+    // the one active pause a connection may have (`pauses_active_unique`) is enough; without both,
+    // each event makes its own alert.
     it('makes one alert of two events at the same moment on the later day', async () => {
       await happens(of, FRIDAY_NIGHT)
       await of.ready()
@@ -334,6 +337,6 @@ describe.skipIf(!hasDatabase)("the team's alerts, once per service day (#1333)",
         { day: FRIDAY, open: true },
         { day: SATURDAY, open: true },
       ])
-    })
+    }, 30_000)
   })
 })

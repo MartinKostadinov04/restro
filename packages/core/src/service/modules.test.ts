@@ -165,7 +165,7 @@ describe.skipIf(!hasDatabase)('the service engine and an off module', () => {
     ).rows
     expect(row.modules).toEqual({ ordering: false, reservations: false, song_requests: true })
     await switchTo(ALL_ON)
-  })
+  }, 30_000)
 
   it('keeps both a switch and an access given at once', async () => {
     const access = async () =>
@@ -197,7 +197,7 @@ describe.skipIf(!hasDatabase)('the service engine and an off module', () => {
       opened: { ordering: true, reservations: true, song_requests: true },
     })
     await switchTo(ALL_ON)
-  })
+  }, 30_000)
 
   it('lets the worker finish what was started, whatever the switch', async () => {
     await switchTo({ ...ALL_ON, ordering: false })

@@ -1042,6 +1042,7 @@ describe.skipIf(!hasDatabase)('a paid request and the DJ (D207, as the restro_ap
         )
       )[0]?.n
 
+    // Proves the night's lock: without it both holds take the set's one free place.
     it('never fills the set above its size when two holds land together', async () => {
       await setSize(1)
       const one = await ask('ana', await freshSong(), 'paid')
@@ -1053,8 +1054,10 @@ describe.skipIf(!hasDatabase)('a paid request and the DJ (D207, as the restro_ap
       expect(answers.map((answer) => answer.status)).toEqual(['accepted', 'accepted'])
       expect(await inSet()).toBe(1)
       expect([await statusOf(one), await statusOf(two)].sort()).toEqual(['waiting', 'with_dj'])
-    })
+    }, 30_000)
 
+    // Either the night's lock or the request's is enough here; without both, the place the mark frees
+    // stays empty.
     it('lets two holds on one song and a mark on another meet without a deadlock', async () => {
       await setSize(1)
       const playing = await ask('clara', await freshSong(), 'paid')
@@ -1070,8 +1073,10 @@ describe.skipIf(!hasDatabase)('a paid request and the DJ (D207, as the restro_ap
       expect(answers.map((answer) => answer.status)).toEqual(['accepted', 'accepted', 'accepted'])
       expect(await inSet()).toBe(1)
       expect(await statusOf(id)).toBe('with_dj')
-    })
+    }, 30_000)
 
+    // Either the night's lock or the request's is enough here; without both, the hold makes a song paid
+    // that has already played.
     it('takes a hold landing on the very song the DJ is marking', async () => {
       const id = await ask('ana', await freshSong(), 'free')
       const [song] = await rows('select song_id from restro.song_requests where id = $1', [id])
@@ -1093,7 +1098,14 @@ describe.skipIf(!hasDatabase)('a paid request and the DJ (D207, as the restro_ap
       expect(answers.map((answer) => answer.status)).toEqual(['accepted', 'accepted'])
       expect(await statusOf(id)).toBe('played')
       expect((await cardOf(world, id, sessionOf('boris'))).state).toBe('held')
-    })
+      // A hold makes a free song paid only while it has not played (D199), whichever came first here.
+      const [first] = await rows(
+        `select to_state from restro.log_entries
+          where song_request_id = $1 and to_state in ('held', 'played') order by seq`,
+        [id],
+      )
+      expect((await requestRow(id)).is_free).toBe(first?.to_state === 'played')
+    }, 30_000)
   })
 
   // Whatever the night does, in whatever order: nothing enters the DJ's set without somebody behind

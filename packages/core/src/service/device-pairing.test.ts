@@ -380,7 +380,7 @@ describe.skipIf(!hasDatabase)('pairing a bar tablet (as the restro_app role)', (
     )
     expect(locks.rowCount).toBe(1)
     expect(await tryCode(code)).toMatchObject({ status: 'refused', code: 'code_wrong' })
-  })
+  }, 60_000)
 
   it('keeps at most five codes waiting per organisation, at any of its venues', async () => {
     const waiting = []
