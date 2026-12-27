@@ -10,7 +10,7 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "db:generate": "drizzle-kit generate",
+    "db:generate": "node scripts/generate.ts",
     "db:migrate": "node scripts/migrate.ts",
     "db:roles": "node scripts/roles.ts"
   },
