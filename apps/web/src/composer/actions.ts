@@ -41,7 +41,12 @@ import {
 import { z } from 'zod'
 import { parseMoneyInput } from '@/fields/money-input'
 import { menuInUse } from '@/server/composer/menu'
-import { deleteSectionPlan, isTillLinked, renamePlan } from '@/server/composer/structure'
+import {
+  deleteSectionPlan,
+  isTillLinked,
+  type NodeNames,
+  renamePlan,
+} from '@/server/composer/structure'
 import { getPool } from '@/server/db'
 import { logError } from '@/server/log'
 import { getNodeBasics, isNodeInMenu } from '@/server/menus'
@@ -69,6 +74,9 @@ const venueIdSchema = idSchema('vn')
 const Keys = z.array(z.strictObject({ id: nodeId, key: SortKeySchema })).max(2000)
 /** Text per language, as a person types it: a title or a name. */
 const Text = z.partialRecord(LocaleSchema, z.string().trim().min(1).max(120))
+
+/** Names as they are stored: compared, never written. */
+const StoredNames = z.partialRecord(LocaleSchema, z.string())
 
 /** Every composer write names the venue and the menu it works on. */
 const Scope = { venueId: venueIdSchema, menuId: nodeId }
@@ -119,6 +127,8 @@ const RenameSectionInput = z.strictObject({
   sectionId: nodeId,
   title: Text,
   clear: ClearLocales,
+  /** The names as the person's screen showed them (#1370). */
+  loaded: z.strictObject({ own: StoredNames, pos: StoredNames }).optional(),
 })
 const SectionInput = z.strictObject({ ...Scope, sectionId: nodeId })
 const SetSectionLayoutInput = z.strictObject({
@@ -166,6 +176,12 @@ const TILL_VENUE: ActionResult = { ok: false, error: 'till_venue' }
 const TILL_SECTION: ActionResult = { ok: false, error: 'till_section' }
 /** Nothing to change: the request is fine and the menu already says so. */
 const UNCHANGED: ActionResult = { ok: true }
+
+/** The answer for a write over something changed since it was loaded (#1370). */
+function stale(venueId: string): ActionResult {
+  revalidateVenueScreens(venueId)
+  return { ok: false, error: 'stale' }
+}
 
 /**
  * Runs one composer intent: checks the venue and its menu, builds the ops, applies them as one
@@ -221,6 +237,10 @@ async function perform(
     } catch (error) {
       if (error instanceof ApplyError) {
         if (error.code === 'change_set_rejected') {
+          // Changed between this action's read and its write (#1370).
+          if (error.rejected.every((rejection) => rejection.code === 'stale_value')) {
+            return stale(venue.id)
+          }
           const codes = error.rejected.map((rejection) => rejection.code).join(',')
           logError('composer_change_rejected', new Error(`rejected: ${codes}`))
           return { ok: false, error: 'rejected' }
@@ -455,7 +475,7 @@ export async function setSectionLayoutAction(input: unknown): Promise<ActionResu
 export async function renameSectionAction(input: unknown): Promise<ActionResult> {
   const parsed = RenameSectionInput.safeParse(input)
   if (!parsed.success) return INVALID
-  const { venueId, menuId, sectionId, title, clear } = parsed.data
+  const { venueId, menuId, sectionId, title, clear, loaded } = parsed.data
   return perform({ venueId, menuId }, async (context) => {
     if (!(await liveSection(context, sectionId))) return null
     const plan = renamePlan({
@@ -465,8 +485,11 @@ export async function renameSectionAction(input: unknown): Promise<ActionResult>
       venueId: context.venueId,
       text: title as LocalizedText,
       ...(clear === undefined ? {} : { clear }),
+      ...(loaded === undefined ? {} : { loaded: loaded as NodeNames }),
       languages: context.enabledLocales,
     })
+    // The page is read again, so the person sees what is there now.
+    if (!plan.ok && plan.stale) return stale(context.venueId)
     if (!plan.ok) return null
     return plan.ops.length === 0 ? UNCHANGED : plan.ops
   })

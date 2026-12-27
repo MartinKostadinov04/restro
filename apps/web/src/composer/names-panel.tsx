@@ -39,31 +39,56 @@ export function NamesPanel({
   values: LocalizedText
   /** The POS's own name per language: what guests get where our field is empty. */
   posNames: LocalizedText
-  /** Saves the languages typed over; true when it did. */
-  onSave: (next: LocalizedText, changed: Locale[]) => Promise<boolean>
+  /**
+   * Saves the languages typed over; true when it did. `loaded` is what the fields were typed
+   * over; `onStale` is called where that changed meanwhile and nothing was saved (#1370).
+   */
+  onSave: (
+    next: LocalizedText,
+    changed: Locale[],
+    loaded: { own: LocalizedText; pos: LocalizedText },
+    onStale: () => void,
+  ) => Promise<boolean>
   onClose: () => void
 }) {
   const t = useTranslations('composer')
+  const itemPanel = useTranslations('itemSheet.panel')
   const owner = useTranslations('ownerSettings')
   const leave = useTranslations('reservations')
   const phone = useIsMobile()
   const uiLanguage = useLocale()
   const id = useId()
   // What the panel opened with: the screen's own values move on while a save runs.
-  const [opened] = useState(values)
+  const [opened, setOpened] = useState({ own: values, pos: posNames })
   const [typed, setTyped] = useState(values)
+  /** A save was refused: the names changed meanwhile. */
+  const [stale, setStale] = useState(false)
   const [busy, setBusy] = useState(false)
+  /** The languages typed in: what a rebase keeps. */
+  const [touched, setTouched] = useState<ReadonlySet<Locale>>(new Set())
+  // Refused, and the new names are here: they are what is typed over now. A field nobody typed
+  // in shows the new name; the rest keep what was typed, to save over it.
+  if (
+    stale &&
+    !busy &&
+    JSON.stringify([opened.own, opened.pos]) !== JSON.stringify([values, posNames])
+  ) {
+    const next: LocalizedText = { ...values }
+    for (const locale of touched) next[locale] = typed[locale] ?? ''
+    setTyped(next)
+    setOpened({ own: values, pos: posNames })
+  }
   const [leaving, setLeaving] = useState(false)
   // A drawer dragged down stays where the finger left it: it is drawn anew on "Keep editing".
   const [drawing, setDrawing] = useState(0)
   const lastField = useRef<string | null>(null)
   const main = locales[0]
-  const dirty = changedNames(opened, typed).length > 0
+  const dirty = changedNames(opened.own, typed).length > 0
   useLeaveWarning(dirty)
   const mainName = (main && (typed[main]?.trim() || posNames[main])) || ''
   // A main name of ours is never emptied by accident. One that is missing holds nothing up: the
   // names the section does have are saved without it (D218).
-  const keepsMain = main !== undefined && Boolean(opened[main]?.trim()) && !posNames[main]
+  const keepsMain = main !== undefined && Boolean(opened.own[main]?.trim()) && !posNames[main]
 
   function keepEditing() {
     setLeaving(false)
@@ -74,7 +99,8 @@ export function NamesPanel({
     event.preventDefault()
     setBusy(true)
     try {
-      if (await onSave(typed, changedNames(opened, typed))) onClose()
+      if (await onSave(typed, changedNames(opened.own, typed), opened, () => setStale(true)))
+        onClose()
     } finally {
       setBusy(false)
     }
@@ -123,7 +149,10 @@ export function NamesPanel({
                 className="phone:min-h-11"
                 value={typed[locale] ?? ''}
                 placeholder={posNames[locale]}
-                onChange={(event) => setTyped({ ...typed, [locale]: event.target.value })}
+                onChange={(event) => {
+                  setTouched((before) => new Set(before).add(locale))
+                  setTyped({ ...typed, [locale]: event.target.value })
+                }}
               />
             </div>
           ))}
@@ -139,7 +168,7 @@ export function NamesPanel({
             disabled={busy}
             onClick={onClose}
           >
-            {t('rename.cancel')}
+            {stale ? itemPanel('discard') : t('rename.cancel')}
           </Button>
           <Button type="submit" className="phone:min-h-11" disabled={!dirty || busy}>
             {t('tags.save')}

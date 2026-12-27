@@ -1,6 +1,8 @@
 // A name in every language (#1366): what a save of the panel writes. Pure.
 import type { Locale, LocalizedText } from '@restro/core'
 
+import type { NodeNames } from '@/server/composer/structure'
+
 import type { ComposerIssue } from './view-model'
 
 const textIn = (names: LocalizedText, locale: Locale) => names[locale]?.trim() ?? ''
@@ -14,6 +16,13 @@ export const lacksMainName = (
   main !== undefined &&
   issue.locale === main &&
   (issue.fieldKey === 'name' || issue.fieldKey === 'title')
+
+/** The stored names once `title` is written in `locale`: the POS's own text stores none (D64). */
+export function namesAfter(names: NodeNames, locale: Locale, title: string): NodeNames {
+  const { [locale]: _before, ...rest } = names.own
+  const text = title.trim()
+  return { own: text === names.pos[locale] ? rest : { ...rest, [locale]: text }, pos: names.pos }
+}
 
 /** The languages in which `next` differs from our own stored names. */
 export function changedNames(before: LocalizedText, next: LocalizedText): Locale[] {

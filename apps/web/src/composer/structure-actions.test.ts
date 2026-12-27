@@ -382,6 +382,28 @@ describe.skipIf(!hasDatabase)('the structure actions of S6 (as the restro_app ro
   })
 
   describe('renameSectionAction', () => {
+    it('refuses to write over a name changed since it was loaded (#1370)', async () => {
+      await apply(getPool(), tenant, {
+        id: newId('cs'),
+        source: 'manual',
+        jobId: newId('jb'),
+        actor: 'system',
+        observedAt: new Date().toISOString(),
+        ops: [manual(ids.food, 'title', { bg_BG: 'Храна', en_US: 'Theirs' })],
+      } as ChangeSet)
+      const save = (own: object) =>
+        renameSectionAction({
+          venueId: hand,
+          menuId: menu,
+          sectionId: ids.food,
+          title: { en_US: 'Mine' },
+          loaded: { own, pos: {} },
+        })
+      expect(await save({ bg_BG: 'Храна', en_US: 'Food' })).toEqual({ ok: false, error: 'stale' })
+      expect((await values(ids.food, 'title'))[0]?.value).toMatchObject({ en_US: 'Theirs' })
+      expect(await save({ bg_BG: 'Храна', en_US: 'Theirs' })).toEqual({ ok: true })
+    })
+
     it('renames a section of the venue’s own in the language given, keeping the others', async () => {
       await apply(getPool(), tenant, {
         id: newId('cs'),

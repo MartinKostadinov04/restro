@@ -19,11 +19,12 @@ import {
   type LocalizedText,
   type MenuDocument,
   type NodeId,
+  type Scope,
   VENUE_MENU_TEMPLATE,
 } from '@restro/core'
 
 import { layerView } from '@/server/item-sheet/layers'
-import { planFieldSave, shownText } from '@/server/item-sheet/plan'
+import { ourText, planFieldSave, shownText } from '@/server/item-sheet/plan'
 
 /** True when the node mirrors an object of a till (a till link, in any state). */
 export function isTillLinked(doc: MenuDocument, nodeId: NodeId): boolean {
@@ -88,8 +89,29 @@ const definitionOf = (type: 'section' | 'item', key: string): FieldDefinition | 
 const filled = (text: string | undefined): text is string =>
   text !== undefined && text.trim() !== ''
 
-/** What renaming writes, or `null` when it is refused. An empty list: nothing changes. */
-export type RenamePlan = { readonly ok: true; readonly ops: ChangeSetOp[] } | { readonly ok: false }
+/** A node's names in each language: what the owner wrote (ours), and the POS's own text. */
+export interface NodeNames {
+  readonly own: LocalizedText
+  readonly pos: LocalizedText
+}
+
+export function namesOf(
+  doc: MenuDocument,
+  nodeId: NodeId,
+  venueScope: Scope,
+  fieldKey: 'title' | 'name' = 'title',
+): NodeNames {
+  const layers = layerView(doc, nodeId, fieldKey, venueScope)
+  return { own: ourText(layers), pos: (layers.till?.value ?? {}) as LocalizedText }
+}
+
+/**
+ * What renaming writes, or `ok: false` when it is refused: `stale` when the names changed since
+ * they were loaded. An empty list: nothing changes.
+ */
+export type RenamePlan =
+  | { readonly ok: true; readonly ops: ChangeSetOp[] }
+  | { readonly ok: false; readonly stale?: true }
 
 /** What a rename needs to know. */
 export interface RenameInput {
@@ -107,6 +129,11 @@ export interface RenameInput {
   readonly clear?: readonly Locale[]
   /** The venue's languages: a name is only written in them. */
   readonly languages: readonly string[]
+  /**
+   * The names as the person's screen showed them. A language written here that somebody else or a
+   * POS read changed since is not written over (#1370).
+   */
+  readonly loaded?: NodeNames
 }
 
 /**
@@ -131,6 +158,15 @@ export function renamePlan(input: RenameInput): RenamePlan {
   }
   if (languages.some((locale) => !filled(text[locale]))) return { ok: false }
 
+  const { loaded } = input
+  if (loaded !== undefined) {
+    const now = namesOf(doc, nodeId, `venue:${input.venueId}`, fieldKey)
+    const moved = [...languages, ...clear].some(
+      (locale) => now.own[locale] !== loaded.own[locale] || now.pos[locale] !== loaded.pos[locale],
+    )
+    if (moved) return { ok: false, stale: true }
+  }
+
   const layers = layerView(doc, nodeId, fieldKey, `venue:${input.venueId}`)
   const shown = shownText(layers)
   const edited: LocalizedText = {}
@@ -148,8 +184,22 @@ export function renamePlan(input: RenameInput): RenamePlan {
   if (!plan.ok) return { ok: false }
   const ops: ChangeSetOp[] = plan.writes.map((write) => {
     const target = { id: nodeId }
+    // What apply() must still find in the slot, so nothing written between this read and its
+    // write is lost. An override over a text the POS has dropped is not checked: apply() would
+    // refuse it for having no POS value at all.
+    const expected =
+      loaded === undefined || (write.layer === 'override' && layers.till === undefined)
+        ? {}
+        : { expected: (layers[write.layer]?.value ?? null) as never }
     if (write.kind === 'clear') {
-      return { op: 'clearField', node: target, fieldKey, layer: write.layer, scope: 'master' }
+      return {
+        op: 'clearField',
+        node: target,
+        fieldKey,
+        layer: write.layer,
+        scope: 'master',
+        ...expected,
+      }
     }
     return write.layer === 'override'
       ? {
@@ -160,6 +210,7 @@ export function renamePlan(input: RenameInput): RenamePlan {
           scope: 'master',
           value: write.value as LocalizedText,
           basis: write.basis as LocalizedText,
+          ...expected,
           ...(write.basisLocales === undefined ? {} : { basisLocales: [...write.basisLocales] }),
         }
       : {
@@ -169,6 +220,7 @@ export function renamePlan(input: RenameInput): RenamePlan {
           layer: 'manual',
           scope: 'master',
           value: write.value as LocalizedText,
+          ...expected,
         }
   })
   return { ok: true, ops }

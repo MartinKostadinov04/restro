@@ -31,8 +31,8 @@ import {
   tillTextShown,
 } from '@restro/core'
 import { pickLocalized } from '@/fields/localized'
+import { type NodeNames, namesOf } from '@/server/composer/structure'
 import { layerView } from '@/server/item-sheet/layers'
-import { ourText } from '@/server/item-sheet/plan'
 
 /** One finding of the resolver about a node, for the Issues badge and its list. */
 export interface ComposerIssue {
@@ -45,10 +45,7 @@ export interface ComposerIssue {
 /** Where a node's content comes from: mirrored from the till, or made here (display only). */
 export type ComposerOrigin = 'till' | 'owned'
 
-export interface ComposerNames {
-  readonly own: LocalizedText
-  readonly pos: LocalizedText
-}
+export type ComposerNames = NodeNames
 
 /** A section as the composer shows it. */
 export interface ComposerSection {
@@ -280,12 +277,6 @@ function ownNameLocales(
   return Object.entries(field?.locales ?? {})
     .filter(([, locale]) => locale?.provenance === 'till')
     .map(([locale]) => locale as Locale)
-}
-
-/** A title in each language: what the owner wrote (ours, which guests get), and the POS's own text. */
-function namesOf(doc: MenuDocument, nodeId: NodeId, venueScope: Scope): ComposerNames {
-  const layers = layerView(doc, nodeId, 'title', venueScope)
-  return { own: ourText(layers), pos: (layers.till?.value ?? {}) as LocalizedText }
 }
 
 /** What `buildComposerView` reads: the document (unplaced items merged in), its resolution. */
