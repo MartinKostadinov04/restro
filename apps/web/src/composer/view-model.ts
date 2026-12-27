@@ -96,7 +96,9 @@ export type ItemHiddenBy =
   | 'new_from_till'
   /** The item's status is `hidden` (held back): showing makes it active. */
   | 'status'
-  /** Another layer or setting hides it (an edition, the ordering mode): not changed here. */
+  /** Only its ordering setting "hidden" hides it (#1370): showing clears that. */
+  | 'setting'
+  /** Another layer hides it (an edition, the till's own setting): not changed here. */
   | 'other'
 
 /**
@@ -116,6 +118,8 @@ export interface ComposerItem {
   readonly price: Money | null
   readonly origin: ComposerOrigin
   readonly hiddenBy: ItemHiddenBy | null
+  /** Its ordering setting "hidden" hides it as well: showing it clears that too (#1370). */
+  readonly hiddenBySetting?: true
   /** Guests would see it (resolver: shown, and placed in a shown section). */
   readonly shown: boolean
   /** Its own data lets guests see it, wherever it is placed (the resolver's `ownShown`). */
@@ -221,7 +225,8 @@ function hiddenByOf(
     return 'other'
   }
   if (status === 'hidden') return 'status'
-  if (orderMode?.value === 'hidden') return 'other'
+  // Our own ordering setting is ours to clear; the same from any other layer is not.
+  if (orderMode?.value === 'hidden') return orderMode.layer === 'manual' ? 'setting' : 'other'
   return null
 }
 
@@ -403,6 +408,9 @@ export function buildComposerView({
         item.fields.order_mode,
         heldNew.has(id),
       ),
+      ...(item.fields.order_mode?.value === 'hidden' && item.fields.order_mode.layer === 'manual'
+        ? { hiddenBySetting: true as const }
+        : {}),
       shown: item.visible,
       ownShown: item.ownShown,
       issues: issuesOf(item.issues),

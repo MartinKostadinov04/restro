@@ -23,7 +23,12 @@ function keyIn(view: ComposerView, sectionId: NodeId, itemId: NodeId): string | 
 
 /** True when the item is hidden by us (the builder's switch, or its status), not by the till. */
 export function hiddenByUs(hiddenBy: ComposerItem['hiddenBy']): boolean {
-  return hiddenBy === 'builder' || hiddenBy === 'status' || hiddenBy === 'new_from_till'
+  return (
+    hiddenBy === 'builder' ||
+    hiddenBy === 'setting' ||
+    hiddenBy === 'status' ||
+    hiddenBy === 'new_from_till'
+  )
 }
 
 /** True while the item stands as a hide or show left it. */

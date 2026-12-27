@@ -49,7 +49,7 @@ export function HiddenBadge({ hiddenBy }: { hiddenBy: ItemHiddenBy | 'section' }
   }
   return (
     <Badge variant="secondary" data-testid="hidden-badge" data-hidden-by={hiddenBy}>
-      {hiddenBy === 'other' ? t('hiddenOther') : t('hidden')}
+      {hiddenBy === 'other' || hiddenBy === 'setting' ? t('hiddenOther') : t('hidden')}
     </Badge>
   )
 }

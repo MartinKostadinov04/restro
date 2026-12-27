@@ -318,6 +318,36 @@ describe.skipIf(!hasDatabase)('the structure actions of S6 (as the restro_app ro
     })
   })
 
+  describe('an item hidden by its ordering setting (#1370)', () => {
+    const stored = async (fieldKey: string) =>
+      (await values(ids.mojito, fieldKey)).map((row) => [row.layer, row.value])
+
+    it('shows with one change that clears the setting; Undo writes back just what was there', async () => {
+      const target = { venueId: hand, menuId: menu, itemId: ids.mojito }
+      await change('manual', [manual(ids.mojito, 'order_mode', 'hidden')])
+
+      expect(await setItemHiddenAction({ ...target, hidden: false })).toEqual({ ok: true })
+      expect(await stored('order_mode')).toEqual([])
+      expect(await stored('visible')).toEqual([])
+
+      expect(await setItemHiddenAction({ ...target, hidden: true, setting: 'alone' })).toEqual({
+        ok: true,
+      })
+      expect(await stored('order_mode')).toEqual([['manual', 'hidden']])
+      expect(await stored('visible')).toEqual([])
+
+      // Beside a hide of our own: both go with the show, both come back with its Undo.
+      await change('manual', [manual(ids.mojito, 'visible', false)])
+      expect(await setItemHiddenAction({ ...target, hidden: false })).toEqual({ ok: true })
+      expect(await setItemHiddenAction({ ...target, hidden: true, setting: 'also' })).toEqual({
+        ok: true,
+      })
+      expect(await stored('order_mode')).toEqual([['manual', 'hidden']])
+      expect(await stored('visible')).toEqual([['manual', false]])
+      await setItemHiddenAction({ ...target, hidden: false })
+    })
+  })
+
   describe('setSectionLayoutAction (D92)', () => {
     it('writes the layout as ours, on a section of the venue’s own and on one of the till', async () => {
       const cases = [

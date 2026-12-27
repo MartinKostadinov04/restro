@@ -108,6 +108,8 @@ const SetItemHiddenInput = z.strictObject({
   hidden: z.boolean(),
   /** Hide it again as new from the POS and not shown yet (the Undo of showing such an item). */
   held: z.literal(true).optional(),
+  /** Hide it again by its ordering setting (the Undo of showing it, #1370). */
+  setting: z.enum(['alone', 'also']).optional(),
 })
 const SetSectionHiddenInput = z.strictObject({ ...Scope, sectionId: nodeId, hidden: z.boolean() })
 /** Languages whose own text goes (the Undo of a rename that added one), none of them also in the text. */
@@ -369,7 +371,7 @@ export async function createItemAction(input: unknown): Promise<ActionResult> {
 export async function setItemHiddenAction(input: unknown): Promise<ActionResult> {
   const parsed = SetItemHiddenInput.safeParse(input)
   if (!parsed.success) return INVALID
-  const { venueId, menuId, itemId, hidden, held } = parsed.data
+  const { venueId, menuId, itemId, hidden, held, setting } = parsed.data
   const asNew = hidden && held === true
   return perform(
     { venueId, menuId },
@@ -378,9 +380,34 @@ export async function setItemHiddenAction(input: unknown): Promise<ActionResult>
       if (node?.type !== 'item' || node.status === 'archived') return null
       if (!(await ofVenue(context, itemId))) return NOT_FOUND
       // The hide as the sync writes it: who wrote it is what marks the item as new (D75).
-      return asNew
-        ? heldNewItemOps([itemId])
-        : setItemHiddenOps({ itemId, hidden, status: node.status })
+      if (asNew) {
+        return [
+          ...heldNewItemOps([itemId]),
+          ...(setting
+            ? setItemHiddenOps({ itemId, hidden, status: node.status, setting: 'alone' })
+            : []),
+        ]
+      }
+      // Showing clears a stored "hidden" ordering setting with the rest (#1370): read here, never
+      // taken from the screen.
+      const settingScopes = hidden
+        ? []
+        : (await loadMenuDocument(getPool(), context.tenantId, context.menuId)).values
+            .filter(
+              (row) =>
+                row.nodeId === itemId &&
+                row.fieldKey === 'order_mode' &&
+                row.layer === 'manual' &&
+                row.value === 'hidden',
+            )
+            .map((row) => row.scope)
+      return setItemHiddenOps({
+        itemId,
+        hidden,
+        status: node.status,
+        settingScopes,
+        ...(setting ? { setting } : {}),
+      })
     },
     asNew ? HELD_NEW_ACTOR : undefined,
   )

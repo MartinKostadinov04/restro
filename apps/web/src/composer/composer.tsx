@@ -611,15 +611,22 @@ export function Composer({
       const name = itemName(view, itemId, t('unnamedItem'))
       // Undo of showing a new item puts it back as new, not as hidden by a person.
       const held = item.hiddenBy === 'new_from_till' ? { held: true } : {}
+      // Nor does it lose the ordering setting that hid it, or a hide beside it (#1370).
+      const setting = item.hiddenBySetting
+        ? { setting: item.hiddenBy === 'setting' ? ('alone' as const) : ('also' as const) }
+        : {}
       mutate(
         { type: 'setItemHidden', itemId, hidden },
         () => setItemHiddenAction({ venueId, menuId, itemId, hidden }),
         {
           id: `hide:${itemId}`,
           text: t(hidden ? 'undo.hidden' : 'undo.shown', { name }),
-          stillCurrent: (now) => itemHiddenIs(now, itemId, hidden),
-          op: { type: 'setItemHidden', itemId, hidden: !hidden, ...held },
-          write: () => setItemHiddenAction({ venueId, menuId, itemId, hidden: !hidden, ...held }),
+          // A show would clear a setting somebody chose since our hide.
+          stillCurrent: (now) =>
+            itemHiddenIs(now, itemId, hidden) && !(hidden && now.items[itemId]?.hiddenBySetting),
+          op: { type: 'setItemHidden', itemId, hidden: !hidden, ...held, ...setting },
+          write: () =>
+            setItemHiddenAction({ venueId, menuId, itemId, hidden: !hidden, ...held, ...setting }),
         },
       )
     },

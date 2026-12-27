@@ -906,7 +906,6 @@ function OrderingAndPaying(props: Props & { open: boolean; onFold: (fold: Fold) 
               detail: t('askWaiterHint'),
               testId: 'order-mode-ask_waiter',
             },
-            { value: 'hidden', title: modes('hidden'), testId: 'order-mode-hidden' },
           ]}
         />
         <Beside {...rest} fieldKey="order_mode" />

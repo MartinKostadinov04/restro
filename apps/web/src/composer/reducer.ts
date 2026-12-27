@@ -45,6 +45,8 @@ export type ComposerOp =
       readonly hidden: boolean
       /** Put back as new from the POS and not shown yet (the Undo of showing such an item). */
       readonly held?: boolean
+      /** Put back hidden by its ordering setting, alone or with our hide (#1370). */
+      readonly setting?: 'alone' | 'also'
     }
   | { readonly type: 'setSectionHidden'; readonly sectionId: NodeId; readonly hidden: boolean }
   | { readonly type: 'addSection'; readonly section: ComposerSection }
@@ -211,9 +213,17 @@ function setItemHidden(view: ComposerView, op: Extract<ComposerOp, { type: 'setI
   // The till's hide is not ours to change (rule 5): the base view keeps it.
   if (item.hiddenBy === 'till' || item.hiddenBy === 'other') return view
   const dataShown = !item.issues.some((issue) => issue.severity === 'block_node')
+  const { hiddenBySetting: _, ...rest } = item
+  const hiddenBy = op.setting === 'alone' ? 'setting' : op.held ? 'new_from_till' : 'builder'
   const next: ComposerItem = op.hidden
-    ? { ...item, hiddenBy: op.held ? 'new_from_till' : 'builder', shown: false, ownShown: false }
-    : { ...item, hiddenBy: null, shown: dataShown, ownShown: dataShown }
+    ? {
+        ...rest,
+        hiddenBy,
+        ...(op.setting ? { hiddenBySetting: true as const } : {}),
+        shown: false,
+        ownShown: false,
+      }
+    : { ...rest, hiddenBy: null, shown: dataShown, ownShown: dataShown }
   return { ...view, items: { ...view.items, [op.itemId]: next } }
 }
 
