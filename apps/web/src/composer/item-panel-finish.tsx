@@ -41,8 +41,8 @@ export function ItemPanelFinish({
       const language = languageName(locale, uiLanguage)
       return t(field === 'description' ? 'noDescription' : 'noName', { language })
     }
-    if (field === 'name') return t('nameChanged', { till })
-    if (field === 'description') return t('descriptionChanged', { till })
+    if (field === 'name') return t('nameChanged', { source: till })
+    if (field === 'description') return t('descriptionChanged', { source: till })
     // Another field the POS changed under ours: the sentence "Things to check" has for it.
     const definition = data.fields.find((candidate) => candidate.key === field)?.definition
     const label = definition ? (pickLocalized(definition.label, dataLocale) ?? field) : field

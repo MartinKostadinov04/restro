@@ -48,6 +48,8 @@ export function finishKinds(
 export interface FinishGap {
   readonly kind: FinishKind
   readonly field: string
+  /** For "no name for guests": the languages whose name is still the POS's own. */
+  readonly locales?: readonly Locale[]
 }
 
 /** The name first, then the description, then the rest as the resolver found them. */
@@ -79,6 +81,8 @@ export function finishGaps(
   const item = view.items[itemId]
   if (!item) return []
   return finishKinds(view, [itemId], shownLocales).flatMap(({ kind }) =>
-    fieldsOf(item, kind).map((field) => ({ kind, field })),
+    fieldsOf(item, kind).map((field) =>
+      kind === 'ownname' ? { kind, field, locales: item.nameFromTillIn } : { kind, field },
+    ),
   )
 }

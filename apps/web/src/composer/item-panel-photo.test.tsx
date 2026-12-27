@@ -161,12 +161,19 @@ describe('the photo waits for the panel’s Save (#1371)', () => {
     })
     await open()
     pick(png())
+    const given = vi.spyOn(window.history, 'back')
     await press('Save')
     expect(await screen.findByText('Uploading…')).toBeTruthy()
+    // The Back guard stands while the file goes up.
+    expect(given).not.toHaveBeenCalled()
     expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true)
     await userEvent.click(
       within(screen.getByTestId('item-sheet')).getByRole('button', { name: 'Close' }),
     )
+    expect(screen.queryByTestId('item-panel-leave')).toBeNull()
+    expect(screen.getByTestId('item-sheet')).toBeTruthy()
+    act(() => window.history.back())
+    await new Promise((resolve) => setTimeout(resolve, 20))
     expect(screen.queryByTestId('item-panel-leave')).toBeNull()
     expect(screen.getByTestId('item-sheet')).toBeTruthy()
     act(() => finish({ ok: true, assetId: NEW }))
@@ -228,6 +235,15 @@ describe('the photo waits for the panel’s Save (#1371)', () => {
     await waitFor(() =>
       expect(sentImage()).toEqual({ kind: 'value', fieldKey: 'image', value: null }),
     )
+  })
+
+  it('the POS’s photo that comes back reads only until the removal is saved', async () => {
+    await open({ ...image, under: { ...image, assetId: 'as_pos', alt: { en_US: 'From the POS' } } })
+    await press('Remove')
+    await details()
+    const box = screen.getByRole('textbox', { name: 'Photo description English' })
+    expect((box as HTMLInputElement).readOnly).toBe(true)
+    expect(screen.queryByTestId('focal-picker')).toBeNull()
   })
 
   it('offers no Remove for the POS’s photo', async () => {

@@ -309,10 +309,12 @@ export function choosePhoto(data: ItemSheetData, draft: Draft, file: File): Draf
 }
 
 export function removePhoto(data: ItemSheetData, draft: Draft): Draft {
-  // Nothing of ours is stored: the file that was waiting is let go, and that is all.
-  if (!data.image?.canRemove) {
-    const { photo: _, ...rest } = draft
-    return rest
+  // A file waiting is let go by itself, with the focus set on it: what was stored stands as it did.
+  if (draft.photo?.file) {
+    const { file: _, assetId: __, focal: ___, ...rest } = draft.photo
+    if (rest.alt || rest.removed) return withPhoto(data, draft, rest)
+    const { photo: ____, ...without } = draft
+    return without
   }
   return withPhoto(data, draft, { removed: true })
 }
@@ -349,6 +351,8 @@ export function forgetUpload(draft: Draft): Draft {
 function photoEdit(data: ItemSheetData, draft: Draft): ItemEdit | undefined {
   const photo = draft.photo
   if (!photo) return undefined
+  // Removing ours says nothing about the POS's photo that shows again.
+  if (photo.removed && !photo.file) return { kind: 'value', fieldKey: 'image', value: null }
   const base = photoBase(data, photo)
   const focal = photoFocal(data, draft)
   const alt: Partial<Record<Locale, string>> = {}
@@ -366,20 +370,24 @@ function photoEdit(data: ItemSheetData, draft: Draft): ItemEdit | undefined {
   // A file not uploaded yet has no id: the panel counts it, and Save fills the id in.
   if (photo.file) return edit(value(photo.assetId ?? ''))
   if (base && retouched) return edit(value(base.assetId))
-  return photo.removed ? edit(null) : undefined
+  return undefined
 }
 
 // --- what is left to finish -----------------------------------------------------------------
 
 /** True while what waits for Save deals with this line of "to finish" (#1371). */
-export function gapSettled(data: ItemSheetData, draft: Draft, { kind, field }: FinishGap): boolean {
+export function gapSettled(data: ItemSheetData, draft: Draft, gap: FinishGap): boolean {
+  const { kind, field } = gap
   if (kind === 'allergens') return codesOf(data, draft, 'allergens') !== null
   const retyped = (locale: Locale) => {
     const text = draft.texts[field]?.[locale]
     return text !== undefined && text !== originalText(data, field, locale)
   }
   if (kind === 'ownname') {
-    return LOCALES.some((locale) => retyped(locale) && draft.texts[field]?.[locale]?.trim())
+    const without = (gap.locales ?? []).filter((locale) => data.enabledLocales.includes(locale))
+    return (without.length > 0 ? without : [data.defaultLocale]).every(
+      (locale) => retyped(locale) && draft.texts[field]?.[locale]?.trim(),
+    )
   }
   const language = languageOfKind(kind)
   if (language) return shownText(data, draft, field, language).trim() !== ''

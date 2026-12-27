@@ -242,7 +242,9 @@ export function ItemSheet({
   // back and then refreshing reloads the whole page (Next 16). So the entry is given up while
   // `busy`, every save waits for that, and a refused save takes it again. The switch, sold out and
   // a new tag run from that entry: tried in a browser, they reload nothing and keep the draft.
-  const release = useBackGuard(changed && !busy, () => setAsking(true))
+  const release = useBackGuard(changed && (!busy || progress !== null), () => {
+    if (!busy) setAsking(true)
+  })
 
   const setData = useCallback(
     (next: ItemSheetData) => setLoaded({ status: 'ready', data: next }),
@@ -312,7 +314,6 @@ export function ItemSheet({
     const paymentOnly = changes.edits.every((edit) => edit.fieldKey === 'payment_mode')
     setBusy(true)
     try {
-      await release()
       let { input } = changes
       const { file, assetId } = draft.photo ?? {}
       if (file && !assetId) {
@@ -328,6 +329,8 @@ export function ItemSheet({
         setDraft((current) => keepUpload(current, file, sent.assetId))
         input = changesOf(data, keepUpload(draft, file, sent.assetId)).input
       }
+      // After the upload, so the browser's Back stays held while the file goes up.
+      await release()
       const result = await saveItemAction({ target, itemId, input })
       if (result.ok) {
         clearFailure()
@@ -401,12 +404,17 @@ export function ItemSheet({
   }, [focus, busy, folds])
 
   /** A line of "to finish": the language it is about, then its field. */
-  function jump({ kind, field }: FinishGap) {
+  function jump(gap: FinishGap) {
+    const { kind, field } = gap
     if (!data) return
     const stale = fieldOf(data, field)?.overTill?.find((text) => text.stale)
     const locale =
       languageOfKind(kind) ??
-      (kind === 'ownname' ? data.defaultLocale : kind === 'changed' ? stale?.locale : undefined)
+      (kind === 'ownname'
+        ? (gap.locales?.[0] ?? data.defaultLocale)
+        : kind === 'changed'
+          ? stale?.locale
+          : undefined)
     if (locale) setLanguage(locale)
     setFocus(field)
   }

@@ -105,6 +105,8 @@ export function ItemPanelPhoto({
   const alt = photoAlt(data, draft, language)
   const shownAlt = photoAlt(data, draft, data.defaultLocale) || alt || (present ? t('noAlt') : '')
   const removable = file !== null || (data.image?.canRemove === true && !draft.photo?.removed)
+  // While a removal waits, the POS's photo under ours is only shown: it is not ours to describe.
+  const fixed = readOnly || (draft.photo?.removed === true && !file)
   // The stored picture as it is, not a change waiting for Save.
   const stored = !file && !draft.photo?.removed ? data.image : null
   const badge = stored ? badgeProvenance(stored.provenance) : null
@@ -158,6 +160,25 @@ export function ItemPanelPhoto({
       data-panel-field="image"
       data-testid="item-sheet-media"
     >
+      {progress !== null ? (
+        <div className="grid gap-1" role="status" aria-live="polite">
+          <div className="h-2 overflow-hidden rounded-full bg-muted">
+            <div
+              className="h-full bg-primary transition-[width]"
+              style={{ width: `${Math.round(progress * 100)}%` }}
+            />
+          </div>
+          <span className="text-xs text-muted-foreground">
+            {progress >= 1 ? t('saving') : t('uploading')}
+          </span>
+        </div>
+      ) : null}
+      {failure ? (
+        <p role="alert" data-testid="upload-error" className="text-sm text-destructive">
+          {t(`errors.${failure}`)}
+        </p>
+      ) : null}
+
       {present ? (
         <>
           {url ? (
@@ -242,25 +263,6 @@ export function ItemPanelPhoto({
         </label>
       )}
 
-      {progress !== null ? (
-        <div className="grid gap-1" role="status" aria-live="polite">
-          <div className="h-2 overflow-hidden rounded-full bg-muted">
-            <div
-              className="h-full bg-primary transition-[width]"
-              style={{ width: `${Math.round(progress * 100)}%` }}
-            />
-          </div>
-          <span className="text-xs text-muted-foreground">
-            {progress >= 1 ? t('saving') : t('uploading')}
-          </span>
-        </div>
-      ) : null}
-      {failure ? (
-        <p role="alert" data-testid="upload-error" className="text-sm text-destructive">
-          {t(`errors.${failure}`)}
-        </p>
-      ) : null}
-
       {present ? (
         <Folded fold="photo" title={t('detailsTitle')} summary="" open={open} onFold={onToggle}>
           <div className="grid min-w-0 gap-1.5" data-testid="image-details">
@@ -273,7 +275,7 @@ export function ItemPanelPhoto({
               className="min-h-11"
               value={alt}
               maxLength={300}
-              readOnly={readOnly}
+              readOnly={fixed}
               disabled={busy}
               aria-describedby={`${id}-alt-hint`}
               onChange={(event) =>
@@ -294,7 +296,7 @@ export function ItemPanelPhoto({
                   alt=""
                   className="block max-h-64 w-auto max-w-full rounded-md object-contain"
                 />
-                {readOnly ? null : (
+                {fixed ? null : (
                   // A button covers the photo: a press sets the focal point, and the arrow keys
                   // move it for people who do not use a pointer.
                   <button
@@ -333,7 +335,7 @@ export function ItemPanelPhoto({
               <span className="sr-only" role="status" data-testid="focal-said">
                 {said}
               </span>
-              {focal && !readOnly ? (
+              {focal && !fixed ? (
                 <Button
                   type="button"
                   variant="ghost"

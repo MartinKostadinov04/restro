@@ -9,6 +9,7 @@ import {
   codesOf,
   EMPTY_DRAFT,
   forgetLoaded,
+  gapSettled,
   keepUpload,
   languageMark,
   photoAlt,
@@ -217,6 +218,34 @@ describe('the photo in the draft (#1371)', () => {
     const draft = removePhoto(before, choosePhoto(before, EMPTY_DRAFT, file))
     expect(photoShown(before, draft).picture).toBeNull()
     expect(sent(before, draft)).toEqual([])
+  })
+
+  it('Remove on a file waiting lets only that file go, and keeps what was typed', () => {
+    const before = withPhoto()
+    let draft = setPhotoAlt(before, EMPTY_DRAFT, 'en_US', 'A glass')
+    draft = removePhoto(before, choosePhoto(before, draft, file))
+    expect(photoShown(before, draft).picture?.assetId).toBe('as_stored')
+    expect(photoFocal(before, draft)).toEqual({ x: 0.2, y: 0.3 })
+    expect(photoAlt(before, draft, 'en_US')).toBe('A glass')
+    // A removal asked for before the file was chosen still stands.
+    const removed = removePhoto(before, EMPTY_DRAFT)
+    const again = removePhoto(before, choosePhoto(before, removed, file))
+    expect(sent(before, again)).toEqual([{ kind: 'value', fieldKey: 'image', value: null }])
+  })
+
+  it('never writes ours over the POS’s photo while a removal waits', () => {
+    const before = withPhoto(pos)
+    const draft = setPhotoAlt(before, removePhoto(before, EMPTY_DRAFT), 'bg_BG', 'Друго')
+    expect(sent(before, draft)).toEqual([{ kind: 'value', fieldKey: 'image', value: null }])
+  })
+
+  it('ticks "no name for guests" only when every language without one has its own', () => {
+    const before = data()
+    const gap = { kind: 'ownname', field: 'name', locales: ['bg_BG', 'en_US'] } as const
+    let draft = setText(before, EMPTY_DRAFT, 'name', 'bg_BG', 'Мохито')
+    expect(gapSettled(before, draft, gap)).toBe(false)
+    draft = setText(before, draft, 'name', 'en_US', 'Mojito cubano')
+    expect(gapSettled(before, draft, gap)).toBe(true)
   })
 
   it('sends a description or a focus only while it differs from what is stored', () => {
