@@ -571,6 +571,15 @@ describe('ItemSheet', () => {
     })
   })
 
+  it('reads again when the switch changed what is stored, keeping what was typed (#1370)', async () => {
+    const view = await open(item(), { storedKey: 'true' })
+    await userEvent.type(screen.getByRole('textbox', { name: 'Name English' }), ' Grande')
+    view.rerender(<ItemSheet itemId={ITEM} venueId="vn_x" storedKey="false" />)
+    await waitFor(() => expect(A.loadItemSheetAction).toHaveBeenCalledTimes(2))
+    const box = screen.getByRole('textbox', { name: 'Name English' }) as HTMLInputElement
+    expect(box.value).toBe('Negroni Grande')
+  })
+
   it('confirms a translation inside Save', async () => {
     await open(
       item({
