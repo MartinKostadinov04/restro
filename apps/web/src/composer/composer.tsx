@@ -268,10 +268,12 @@ export function Composer({
   useEffect(() => {
     if (arriving === null) return
     const names = searchParams.has(NAMES_PARAM)
-    const at = initialSelection(view, searchParams.get(SECTION_PARAM))
+    const named = searchParams.get(SECTION_PARAM)
+    const at = initialSelection(view, named)
     replaceSearchParams({ [UNTRANSLATED_PARAM]: null, [NAMES_PARAM]: null })
     const language = enabledLocales.find((one) => one === arriving)
-    if (language === undefined) return
+    // A section that is gone: the one shown in its place was not asked for.
+    if (language === undefined || (named !== null && named !== at)) return
     setRequested(at)
     if (!names) {
       setNarrow({ at, kind: `translation:${language}` })

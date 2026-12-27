@@ -973,4 +973,32 @@ describe('arriving from "Translate" in the venue’s settings (#1374)', () => {
     show(view, shownOnly)
     expect(screen.queryByTestId('finish-showing')).toBeNull()
   })
+
+  // The composer shows the first section for one that is gone. Nothing asked for that one.
+  const GONE = 'nd_0000000000000000000000'
+
+  it('opens no names panel for a section that is gone, and uses the address once', () => {
+    const { view } = hiddenGerman()
+    arrive(`section=${GONE}&names=1&untranslated=de_DE`)
+    show(view, shownOnly)
+    expect(screen.queryByTestId('names-panel')).toBeNull()
+    expect(window.location.search).toBe(`?section=${GONE}`)
+  })
+
+  it('does not narrow the list for a section that is gone', () => {
+    const { view } = hiddenGerman()
+    arrive(`section=${GONE}&untranslated=de_DE`)
+    show(view, shownOnly)
+    expect(screen.queryByTestId('finish-showing')).toBeNull()
+    expect(window.location.search).toBe(`?section=${GONE}`)
+  })
+
+  it('narrows the items in no section when the address names them', () => {
+    const { view, ids } = hiddenGerman()
+    arrive('section=unsorted&untranslated=de_DE')
+    show(withItem(view, ids.water, { hiddenGaps: [untranslated('de_DE')] }), shownOnly)
+    expect(rows()).toEqual([ids.water])
+    expect(screen.getByTestId('finish-showing').textContent).toContain('without German')
+    expect(window.location.search).toBe('?section=unsorted')
+  })
 })
