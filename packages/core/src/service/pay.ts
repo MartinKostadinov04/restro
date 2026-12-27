@@ -48,6 +48,7 @@ import { idSchema, newId } from '../ids'
 import { addMinor, percentOfMinor, subtractMinor, sumSignedMinor } from '../money'
 import { readPayFirstSettings } from '../pay-first-settings'
 import { readPayingSettings } from '../paying-settings'
+import { RefusalRequestIdSchema } from '../provider-request-id'
 import { DecimalQuantitySchema } from '../quantity'
 import type { RecordedServiceCapabilities } from '../service-capabilities-config'
 import { orderFromRow, releaseHeldLines } from '../table-order'
@@ -79,7 +80,7 @@ import {
 } from './reservations/prepaid-credit'
 import { type Advance, advanceOf, deductionOn } from './reservations/prepayment-deduction'
 import { accepted, refused, type ServiceResult } from './results'
-import { causeOfEnding } from './stop-cause'
+import { whyEnded } from './stop-cause'
 import { readTableCapabilities } from './table-capabilities'
 
 export {
@@ -522,15 +523,11 @@ export async function logPayment(
   to: string,
   reason: string | null = null,
   details?: Readonly<Record<string, string | number | boolean | null>>,
+  /** True only where a stop, and not the POS, leaves the bill `unconfirmed`. */
+  byStop = false,
 ): Promise<void> {
-  const cause = await causeOfEnding(stx, {
-    paymentId: payment.id,
-    from: payment.state,
-    to,
-    reason,
-    kept: payment,
-    since: payment.updatedAt,
-  })
+  const ending = { paymentId: payment.id, from: payment.state, to, reason, kept: payment }
+  const why = await whyEnded(stx, { ...ending, since: payment.updatedAt, byStop }, details)
   await stx.log({
     kind: 'payment.state',
     paymentId: payment.id,
@@ -539,8 +536,8 @@ export async function logPayment(
     fromState: payment.state,
     toState: to,
     ...(reason === null ? {} : { reason }),
-    ...cause,
-    ...(details === undefined ? {} : { details: { ...details } }),
+    ...(why.causeSeq === undefined ? {} : { causeSeq: why.causeSeq }),
+    ...(why.details === undefined ? {} : { details: { ...why.details } }),
   })
 }
 
@@ -1594,6 +1591,12 @@ export function paymentStep() {
         idempotencyKey: ProviderRefTextSchema,
         lines: PaymentStepLinesSchema.nullable().default(null),
         /**
+         * The provider's own id of the call this step answers (#1290): backend only, for its support.
+         * None before the call, and none where no answer came. One in another shape is left out: the
+         * step matters more.
+         */
+        requestId: RefusalRequestIdSchema.nullable().catch(null).default(null),
+        /**
          * The provider account the hold is about to be asked at (#1287), kept on the payment, and on
          * the guest's own hold in a group payment (#1290). Backend only (rule 3): no refusal, Log
          * line or answer names it.
@@ -1727,6 +1730,7 @@ export function paymentStep() {
         step: command.step,
         outcome: command.outcome,
         answer: command.answer,
+        requestId: command.outcome === 'attempting' ? null : command.requestId,
         idempotencyKey: command.idempotencyKey,
         lines: command.lines,
         ...stx.provenance,

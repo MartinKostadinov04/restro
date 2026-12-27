@@ -151,6 +151,8 @@ export function queueSongQueueJobs(
   const owedJobs = queueOwedJobs(queue)
   return async (result, db, owed) => {
     await owedJobs(result, db, owed)
+    // A payment that could not be ended moved nothing (`payment.not_ended`, #1290).
+    if (result.details?.notEnded !== undefined) return
     const file = prepareJob(JOB_NAMES.publishSongQueue, {
       tenantId: venue.tenantId as TenantId,
       venueId: venue.venueId as VenueId,

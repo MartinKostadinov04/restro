@@ -332,15 +332,17 @@ describe.skipIf(!hasDatabase)('the cause of a stop (as the restro_app role)', ()
         'earlier',
       ])
       expect(await apply({ type: 'payment.account_gone', paymentId: current })).toMatchObject({
-        status: 'refused',
+        status: 'accepted',
+        details: { changed: false, notEnded: 'account_not_removed' },
       })
       expect(
         (
-          await world.owner.query('select 1 from restro.log_entries where payment_id = $1', [
-            current,
-          ])
+          await world.owner.query(
+            'select kind, reason, cause_seq from restro.log_entries where payment_id = $1',
+            [current],
+          )
         ).rows,
-      ).toEqual([])
+      ).toEqual([{ kind: 'payment.not_ended', reason: 'account_not_removed', cause_seq: null }])
     })
 
     it.each(['current', 'disconnected', 'earlier'])(

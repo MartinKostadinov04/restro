@@ -15,6 +15,15 @@ import { CAPTURE_STOPPED_STEP } from './capture-state'
 import type { ServiceTx } from './definition'
 import { accessPauseCause } from './pause-alerts'
 
+/** Who paused what a payment waited for, where its ending has no entry to point at: `details.pausedBy`. */
+export const PAUSED_BY = [
+  /** Restro paused paying, before a pause kept which entry it is. */
+  'paying',
+  /** Ordering was paused: `details.pauseId` is the pause, which keeps who began it. */
+  'ordering',
+] as const
+export type PausedBy = (typeof PAUSED_BY)[number]
+
 /** The account a payment, or one card of a group payment, was asked at. */
 export interface KeptAt {
   readonly providerKind: string
@@ -104,6 +113,28 @@ export async function standingCause(
   return account === undefined ? null : causeAt(account, kept, refused)
 }
 
+/**
+ * The Log entry of the removal of the account a payment is kept at, or null where none is known. With
+ * no account recorded it can only have been the venue's own of that provider.
+ */
+export async function removalOf(stx: ServiceTx, kept: KeptAt): Promise<number | null> {
+  const [account] = await stx.tx
+    .select({
+      providerKind: paymentAccounts.providerKind,
+      accountRef: paymentAccounts.accountRef,
+      checks: paymentAccounts.checks,
+    })
+    .from(paymentAccounts)
+    .where(eq(paymentAccounts.venueId, stx.venueId))
+  if (account === undefined) return null
+  const { providerKind, providerAccountRef: ref } = kept
+  const checks = readAccountChecks(account.checks)
+  if (account.providerKind !== providerKind || (ref !== null && ref !== account.accountRef)) {
+    return ref === null ? null : earlierRemovalSeq(checks, { providerKind, accountRef: ref })
+  }
+  return goneReason(checks.lostReason) === null ? null : checks.lostSeq
+}
+
 /** What the payment's "capture stopped" record says, or null while there is none. */
 async function stopRecord(
   stx: ServiceTx,
@@ -123,17 +154,17 @@ async function stopRecord(
 }
 
 /**
- * What the entry that began this ending points at, a payment's own or one card's of it: null where
- * it points at nothing, undefined where the ending began with no entry.
+ * The entry that began this ending, a payment's own or one card's of it, with what it points at:
+ * undefined where the ending began with no entry.
  */
 async function beganBy(
   stx: ServiceTx,
   paymentId: string,
   from: string,
   holdId: string | null,
-): Promise<number | null | undefined> {
+): Promise<{ readonly causeSeq: number | null; readonly details: unknown } | undefined> {
   const [entry] = await stx.tx
-    .select({ causeSeq: logEntries.causeSeq })
+    .select({ causeSeq: logEntries.causeSeq, details: logEntries.details })
     .from(logEntries)
     .where(
       and(
@@ -150,7 +181,7 @@ async function beganBy(
     )
     .orderBy(desc(logEntries.seq))
     .limit(1)
-  return entry?.causeSeq
+  return entry
 }
 
 /** One move of a payment, or of one card of it, as its Log entry says it. */
@@ -169,6 +200,48 @@ export interface Ending {
    * end with no entry (`payment.check` past its deadline), so only its writer gives it.
    */
   readonly since?: Date
+  /**
+   * True only on the road where a stop leaves a bill `unconfirmed` (`endPartlyCharged`). That state
+   * is not among `ENDED_STATES`: the POS brings a payment there too, and then no stop caused it.
+   */
+  readonly byStop?: boolean
+}
+
+/** The details of a Log entry. */
+type Details = Readonly<Record<string, string | number | boolean | null>>
+
+/** What a stored entry says of the pause that began an ending, or null. */
+function pausedOf(details: unknown): Details | null {
+  const { pausedBy, pauseId } = (details ?? {}) as Record<string, unknown>
+  if (!(PAUSED_BY as readonly unknown[]).includes(pausedBy)) return null
+  return { pausedBy: String(pausedBy), ...(typeof pauseId === 'string' ? { pauseId } : {}) }
+}
+
+/**
+ * What the entry of a table payment's move says of why it ended: the cause it points at, or, where a
+ * pause has no entry to point at, who paused (`PAUSED_BY`). Only the writer that saw the pause names
+ * it (`payment.claim_table`), and the entries after it repeat what the first one said: a pause that
+ * began since ended nothing. Where neither is known it says nothing.
+ */
+export async function whyEnded(
+  stx: ServiceTx,
+  ending: Ending,
+  details: Details | undefined,
+): Promise<{ readonly causeSeq?: number; readonly details?: Details }> {
+  const { paymentId, from, to, reason } = ending
+  if (from !== null && ENDING_STATES.includes(from) && from !== to) {
+    const began =
+      ENDED_STATES.includes(to) && PAUSED_REASONS.includes(reason ?? '')
+        ? pausedOf((await beganBy(stx, paymentId, from, null))?.details)
+        : null
+    if (began !== null) return { details: { ...details, ...began } }
+  }
+  if (details?.pausedBy === 'ordering') return { details }
+  const cause = await causeOfEnding(stx, ending)
+  if (details === undefined) return cause
+  if (cause.causeSeq === undefined) return { details }
+  const { pausedBy: _linked, ...rest } = details
+  return { ...cause, details: rest }
 }
 
 /**
@@ -181,7 +254,7 @@ export async function causeOfEnding(
   ending: Ending,
 ): Promise<{ readonly causeSeq?: number }> {
   const { paymentId, from, to } = ending
-  if (from === to || !ENDED_STATES.includes(to)) return {}
+  if (from === to || !(ENDED_STATES.includes(to) || ending.byStop === true)) return {}
   const seq = await causeOf(stx, { ...ending, reason: ending.reason ?? '' }, async () => {
     if (ending.kept !== undefined) return ending.kept
     const [row] = await stx.tx
@@ -207,11 +280,11 @@ async function causeOf(
   const refused = reason === REFUSED_REASON
   const stops = removed || refused || PAUSED_REASONS.includes(reason)
   if (from !== null && ENDING_STATES.includes(from)) {
-    const began = await beganBy(stx, paymentId, from, ending.holdId ?? null)
-    if (typeof began === 'number') return began
+    const entry = await beganBy(stx, paymentId, from, ending.holdId ?? null)
+    if (typeof entry?.causeSeq === 'number') return entry.causeSeq
     if (!stops) {
       // Begun with no entry: the record says what stopped it, if it was there before the ending.
-      if (began === null || since === undefined) return null
+      if (entry !== undefined || since === undefined) return null
       const before = await stopRecord(stx, paymentId)
       return before !== null && before.at < since ? before.causeSeq : null
     }

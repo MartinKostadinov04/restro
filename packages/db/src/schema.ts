@@ -3994,6 +3994,12 @@ export const paymentSteps = restro.table(
      * no entry said why. No foreign key: that entry may be erased by age before this row is.
      */
     causeSeq: bigint('cause_seq', { mode: 'number' }),
+    /**
+     * *Backend*: the provider's own id of the call this row is the answer to (#1290), so that the
+     * provider's support can find it. Null on an `attempting` row, on a POS's or Restro's own step,
+     * and where the call got no answer. No screen, file, alert or log line carries it.
+     */
+    requestId: text('request_id'),
     at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
     ...serviceProvenance(),
   },
@@ -4033,6 +4039,11 @@ export const paymentSteps = restro.table(
           then jsonb_array_length(${t.lines}) between 1 and 500
             and not jsonb_path_exists(${t.lines}, ${PAYMENT_STEP_LINE_INVALID})
           else false end)`,
+    ),
+    // An answer's id, never one of a call still being made.
+    check(
+      'payment_steps_request_id',
+      sql`${t.requestId} is null or (${t.outcome} <> 'attempting' and ${t.requestId} ~ '^req_[A-Za-z0-9]{1,64}$')`,
     ),
     ...provenanceChecks('payment_steps', t),
   ],

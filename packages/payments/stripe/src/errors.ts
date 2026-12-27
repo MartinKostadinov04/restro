@@ -216,13 +216,30 @@ export function classify(step: WriteStep, error: unknown): Classified {
   return refused(step === 'capture' ? 'capture_refused' : 'not_supported', error)
 }
 
-/** A classified failure as a write outcome (an `already_released` is the caller's to answer). */
+/**
+ * A classified failure as a write outcome (an `already_released` is the caller's to answer).
+ * `error` is what was classified: an `unknown` keeps Stripe's id of the call from it, if Stripe
+ * answered at all; a refusal has it in its trace.
+ */
 export function failedWrite<R>(
   classified: Exclude<Classified, { kind: 'already_released' }>,
+  error: unknown,
 ): PaymentWriteOutcome<R> {
   return classified.kind === 'refused'
     ? { kind: 'refused', refusal: classified.refusal }
-    : { kind: 'unknown', reason: classified.reason }
+    : { kind: 'unknown', reason: classified.reason, ...callId(traceOf(error).requestId) }
+}
+
+/** Stripe's id of a write's own call, as its outcome carries it: absent where there is none. */
+export function callId(requestId: string | null): { requestId?: string } {
+  return requestId === null ? {} : { requestId }
+}
+
+/** Stripe's id of a request that worked (`lastResponse` of stripe-node), when it has the shape. */
+export function requestIdOf(answer: unknown): string | null {
+  const last = (answer as { lastResponse?: { requestId?: unknown } } | null)?.lastResponse
+  const id = RefusalRequestIdSchema.safeParse(last?.requestId)
+  return id.success ? id.data : null
 }
 
 /**

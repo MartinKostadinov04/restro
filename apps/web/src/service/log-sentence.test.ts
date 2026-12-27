@@ -130,18 +130,26 @@ const TEAM_PARTS = [
   'features',
 ] as const satisfies readonly NonNullable<LogLineView['changed']>[]
 
+/** The kinds no screen shows. The last two get their words with the rest of #1290. */
+const HIDDEN = [
+  'lease.taken_over',
+  'payment.hold_unread',
+  'payment.hold',
+  'payment.not_ended',
+  'payment.team_told',
+] as const satisfies readonly LogLineView['kind'][]
+
+type ShownKind = Exclude<LogLineView['kind'], (typeof HIDDEN)[number]>
+
 const SHOWN = (Object.keys(SENTENCES) as LogLineView['kind'][]).filter(
-  (kind) =>
-    kind !== 'lease.taken_over' && kind !== 'payment.hold_unread' && kind !== 'payment.hold',
+  (kind): kind is ShownKind => !(HIDDEN as readonly string[]).includes(kind),
 )
 
 describe("the Log's sentences", () => {
   // That the table covers every kind of `LOG_KINDS` is pinned in the server's tests
   // (server/tonight/log-kinds.test.ts), which may import core's service entry.
   it('has one for every shown kind, and the lease and the failed hold reads alone have none', () => {
-    expect(SENTENCES['lease.taken_over']).toBeNull()
-    expect(SENTENCES['payment.hold_unread']).toBeNull()
-    expect(SENTENCES['payment.hold']).toBeNull()
+    for (const kind of HIDDEN) expect(SENTENCES[kind], kind).toBeNull()
     for (const kind of SHOWN) {
       expect(SENTENCES[kind], kind).toBeTypeOf('function')
     }

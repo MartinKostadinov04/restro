@@ -2076,6 +2076,8 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
         songRequestId: requestId,
         state: 'cancelling',
         code: 'not_released',
+        lastCall: 'release',
+        lastAnswer: 'access_lost',
       })
 
       // Once per payment, a closed alert included, while the recovery goes on asking.
@@ -2120,7 +2122,14 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
         expect.objectContaining({
           kind: 'payment_stuck',
           audience: 'restro',
-          details: { paymentId, songRequestId: requestId, state: 'held', code: 'not_released' },
+          details: {
+            paymentId,
+            songRequestId: requestId,
+            state: 'held',
+            code: 'not_released',
+            lastCall: 'release',
+            lastAnswer: 'access_lost',
+          },
         }),
       ])
       expect(await preparePayment(env(), target(paymentId), deps())).toEqual({
@@ -2186,7 +2195,14 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
         await recover()
         await recover()
         expect((await alertsOf(paymentId)).map((alert) => alert.details)).toEqual([
-          { paymentId, songRequestId: requestId, state: 'held', code: 'not_released' },
+          {
+            paymentId,
+            songRequestId: requestId,
+            state: 'held',
+            code: 'not_released',
+            lastCall: 'release',
+            lastAnswer: 'access_lost',
+          },
         ])
         expect(await preparePayment(env(), target(paymentId), deps())).toEqual({
           kind: 'at',
@@ -2584,7 +2600,14 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
           await untouchedFor(paymentId, 11)
           await recover()
           expect((await alertsOf(paymentId)).map((alert) => alert.details)).toEqual([
-            { paymentId, songRequestId: requestId, state: 'cancelling', code: 'not_released' },
+            {
+              paymentId,
+              songRequestId: requestId,
+              state: 'cancelling',
+              code: 'not_released',
+              lastCall: 'createHold',
+              lastAnswer: 'attempting',
+            },
           ])
         })
         // The account is back: it is found and let go.
@@ -2847,9 +2870,12 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
         paymentId,
       ])
       await access.noticeOfRemoval(accountRef)
+      sent.length = 0
       await run(paymentId)
       // The job itself said so.
       expect(await notEnded(paymentId)).toEqual(['account_not_removed', 'account_unrecorded'])
+      // Nothing moved in the song queue, so its file is not written again.
+      expect(sent.map((job) => job.name)).not.toContain('publish-song-queue')
       expect(await gone(paymentId)).toMatchObject({
         details: { changed: false, notEnded: 'account_unrecorded' },
       })
@@ -2966,12 +2992,22 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
     }
 
     it.each([
-      ['a hold that stands', toLetGo, 'held'],
-      ['a hold whose call had no answer', unanswered, 'awaiting_guest'],
-      ['an unanswered hold the worker had not cancelled', unansweredAndPriced, 'awaiting_guest'],
+      ['a hold that stands', toLetGo, 'held', ['release', 'access_lost']],
+      [
+        'a hold whose call had no answer',
+        unanswered,
+        'awaiting_guest',
+        ['findByPaymentId', 'incomplete'],
+      ],
+      [
+        'an unanswered hold the worker had not cancelled',
+        unansweredAndPriced,
+        'awaiting_guest',
+        ['findByPaymentId', 'incomplete'],
+      ],
     ])(
       'never writes %s released when Restro’s access to its account is gone, and tells the team',
-      async (what, begin, status) => {
+      async (what, begin, status, [lastCall, lastAnswer]) => {
         await movedOn(
           () => begin(`Access gone, ${what}`),
           async ({ requestId, paymentId }, first, second) => {
@@ -3007,6 +3043,8 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
                   songRequestId: requestId,
                   state: now?.state,
                   code: 'not_released',
+                  lastCall,
+                  lastAnswer,
                 },
               }),
             ])
@@ -3158,6 +3196,8 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
                   songRequestId: requestId,
                   state: 'awaiting_guest',
                   code: 'not_released',
+                  lastCall: 'createHold',
+                  lastAnswer: 'done',
                 },
               },
             ])
@@ -3258,11 +3298,17 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
         query('update restro.payments set provider_account_ref = null where id = $1', [paymentId])
 
       it.each([
-        ['a hold that stands', toLetGo, 'held', 'held'],
-        ['a hold whose call had no answer', unanswered, 'cancelling', 'awaiting_guest'],
+        ['a hold that stands', toLetGo, 'held', 'held', ['release', 'not_found']],
+        [
+          'a hold whose call had no answer',
+          unanswered,
+          'cancelling',
+          'awaiting_guest',
+          ['findByPaymentId', 'done'],
+        ],
       ])(
         'takes “not found” at the venue’s account as no proof for %s',
-        async (what, begin, state, status) => {
+        async (what, begin, state, status, [lastCall, lastAnswer]) => {
           await movedOn(
             () => begin(`No account kept, ${what}`),
             async ({ requestId, paymentId }, first, second) => {
@@ -3281,7 +3327,14 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
               )
               await recover()
               expect((await alertsOf(paymentId)).map((alert) => alert.details)).toEqual([
-                { paymentId, songRequestId: requestId, state, code: 'not_released' },
+                {
+                  paymentId,
+                  songRequestId: requestId,
+                  state,
+                  code: 'not_released',
+                  lastCall,
+                  lastAnswer,
+                },
               ])
             },
           )
@@ -3430,6 +3483,8 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
         songRequestId: requestId,
         state: 'held',
         code: 'not_taken',
+        lastCall: 'capture',
+        lastAnswer: 'not_landed',
       })
 
       // Once per payment, a closed alert included, while the recovery goes on asking.

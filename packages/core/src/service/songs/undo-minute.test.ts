@@ -630,6 +630,14 @@ describe.skipIf(!hasDatabase)('the minute after a play-mark (D209, as the restro
       const why = async () =>
         (await traceOf(card.id, 'payment.not_ended')).map((entry) => entry.reason)
       const same = { state: 'held', changed: false }
+      const before = await world.owner.query(
+        'select state, account_ref, checks from restro.payment_accounts where venue_id = $1',
+        [world.venueId],
+      )
+      await world.owner.query(
+        'update restro.payments set provider_account_ref = $2 where id = $1',
+        [card.id, before.rows[0]?.account_ref],
+      )
       expect(await gone()).toMatchObject({
         status: 'accepted',
         details: { ...same, notEnded: 'account_not_removed' },
@@ -637,24 +645,10 @@ describe.skipIf(!hasDatabase)('the minute after a play-mark (D209, as the restro
       expect(await why()).toEqual(['account_not_removed'])
 
       // The account is removed while an ask for the money has no answer, and the song is not played.
-      const accounts = await world.owner.query(
-        `select provider_kind, provider_account_ref as ref from restro.payments where id = $1`,
-        [card.id],
-      )
-      const before = await world.owner.query(
-        'select id, state, account_ref, provider_kind, checks from restro.payment_accounts where venue_id = $1',
-        [world.venueId],
-      )
-      await world.owner.query(
-        `update restro.payments set provider_account_ref = coalesce(provider_account_ref, $2)
-          where id = $1`,
-        [card.id, before.rows[0]?.account_ref ?? 'acct_songs_gone'],
-      )
-      expect(accounts.rows).toHaveLength(1)
       await world.owner.query(
         `insert into restro.payment_steps
            (tenant_id, venue_id, payment_id, step, outcome, source, actor, job_id)
-         values ($1, $2, $3, 'capture', 'unknown', 'restro', 'system', 'test-seed')`,
+         values ($1, $2, $3, 'capture', 'attempting', 'restro', 'system', 'test-seed')`,
         [world.tenantId, world.venueId, card.id],
       )
       try {
@@ -676,8 +670,8 @@ describe.skipIf(!hasDatabase)('the minute after a play-mark (D209, as the restro
       } finally {
         for (const row of before.rows) {
           await world.owner.query(
-            'update restro.payment_accounts set state = $2, checks = $3::jsonb where id = $1',
-            [row.id, row.state, JSON.stringify(row.checks)],
+            'update restro.payment_accounts set state = $2, checks = $3::jsonb where venue_id = $1',
+            [world.venueId, row.state, JSON.stringify(row.checks)],
           )
         }
       }

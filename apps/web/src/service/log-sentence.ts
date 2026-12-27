@@ -608,6 +608,9 @@ export const SENTENCES = {
   'lease.taken_over': null,
   'payment.hold_unread': null,
   'payment.hold': null,
+  // Why a payment could not be ended, and that Restro's team was told (#1290): no words yet.
+  'payment.not_ended': null,
+  'payment.team_told': null,
 } as const satisfies Record<LogKind, Sentence | null>
 
 /** At most this many item names in one sold-out line; the rest read "and N more". */

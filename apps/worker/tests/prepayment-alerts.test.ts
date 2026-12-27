@@ -429,7 +429,14 @@ describe.skipIf(!hasDatabase)("a booking's prepayment that goes wrong (#657, #66
       await expect(check(paymentId)).rejects.toThrow(PaymentStepRetry)
       const raised = await alertsOf(paymentId, 'payment_stuck')
       expect(raised.map((alert) => alert.details)).toEqual([
-        { paymentId, reservationId, tableId: null, state: 'awaiting_guest' },
+        {
+          paymentId,
+          reservationId,
+          tableId: null,
+          state: 'awaiting_guest',
+          lastCall: 'createHold',
+          lastAnswer: 'done',
+        },
       ])
       expect(await stored(paymentId)).toMatchObject({ state: 'awaiting_guest' })
 

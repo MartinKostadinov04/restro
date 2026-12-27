@@ -451,7 +451,7 @@ describe.skipIf(!hasDatabase)('what a payment keeps of why it stopped (restro_ap
         step: 'release',
         outcome: 'done',
         answer: null,
-        idempotencyKey: null,
+        idempotencyKey: 'release:1',
         ...more,
       })
     const requestIds = async (id: string) =>
@@ -519,11 +519,14 @@ describe.skipIf(!hasDatabase)('what a payment keeps of why it stopped (restro_ap
       expect(stored.rows.map((row) => row.kind)).toEqual(
         expect.arrayContaining([NOT_ENDED, TEAM_TOLD]),
       )
-      const all = JSON.stringify([reads, await alertsOf(id), stored.rows])
+      const told = JSON.stringify([await alertsOf(id), stored.rows])
+      const all = JSON.stringify(reads) + told
       expect(all).toContain(id)
-      for (const secret of ['req_hidden', account, 'simpay_secret_ref', NOTICE.eventId]) {
+      for (const secret of ['req_hidden', account, NOTICE.eventId]) {
         expect(all).not.toContain(secret)
       }
+      // The payment's own screen has always named the provider's payment; what is new here does not.
+      expect(told).not.toContain('simpay_secret_ref')
       // Their words come with the screens: until then the venue's Log leaves both kinds out.
       expect(JSON.stringify(reads)).not.toContain(NOT_ENDED)
       expect(JSON.stringify(reads)).not.toContain(TEAM_TOLD)

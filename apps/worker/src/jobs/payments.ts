@@ -200,7 +200,9 @@ import { toOrderLine } from './order-send'
 import {
   type AccountToAsk,
   accountToAsk,
+  accountUnrecorded,
   type CaptureWaitKit,
+  callIdOf,
   captureRefused,
   captureWaits,
   type StepRecorded,
@@ -618,8 +620,9 @@ async function accountGone(
 
 /**
  * Ends a table's payment whose account is gone (`accountGone`), or takes it one step on where its
- * lines have to go back first. The command judges it all again under its locks. False where nothing
- * was written: the payment goes on as it did, and stays open and visible while it can't end.
+ * lines have to go back first. The command judges it all again under its locks. False where the
+ * payment did not move: it goes on as it did, and stays open and visible while it can't end; core
+ * keeps why on it (#1290), money already taken and an account never written down included.
  */
 async function endAtRemovedAccount(
   env: PaymentEnvironment,
@@ -627,8 +630,16 @@ async function endAtRemovedAccount(
   payment: PaymentRow,
 ): Promise<boolean> {
   const ended = isFinalPaymentState(payment.state) && !billClosedUntaken(payment)
-  if (ended || payment.capturedMinor !== null) return false
-  if (!(await accountGone(env, target, payment))) return false
+  if (ended) return false
+  const unrecorded = () =>
+    accountUnrecorded(
+      {
+        account: () => accountOf(env, target),
+        latestStep: (step) => latestStep(env, target, step),
+      },
+      payment,
+    )
+  if (!(await accountGone(env, target, payment)) && !(await unrecorded())) return false
   const gone = await apply(env, target, {
     type: 'payment.account_gone',
     paymentId: target.paymentId,
@@ -787,6 +798,8 @@ function recordStep(
   return async (
     outcome: 'attempting' | 'done' | 'refused' | 'unknown',
     answer: string | null = null,
+    /** The provider's own id of the call, where it answered it (`callIdOf`, #1290). */
+    requestId: string | null = null,
   ): Promise<StepRecorded> => {
     const recorded = await apply(env, target, {
       type: 'payment.step',
@@ -797,6 +810,7 @@ function recordStep(
       idempotencyKey,
       lines: outcome === 'attempting' ? lines : null,
       providerAccountRef: outcome === 'attempting' ? providerAccountRef : null,
+      requestId: outcome === 'attempting' ? null : requestId,
     })
     // A capture that must not be made: the call is not made (core's `payment.step`, #1290).
     const refusedCapture = captureRefused(recorded.code)
@@ -1152,7 +1166,7 @@ async function hold(
     outcome = { kind: 'unknown', reason: 'threw' }
   }
   if (outcome.kind === 'unknown') {
-    await step('unknown', outcome.reason === 'threw' ? 'threw' : 'unknown')
+    await step('unknown', outcome.reason === 'threw' ? 'threw' : 'unknown', callIdOf(outcome))
     await apply(env, target, { type: 'payment.hold_unknown', paymentId: target.paymentId })
     return
   }
@@ -1162,11 +1176,11 @@ async function hold(
       { paymentId: payment.id, ...refusalFields(outcome.refusal) },
       'the provider refused to make a hold',
     )
-    await step('refused', code)
+    await step('refused', code, callIdOf(outcome))
     await settle(holdRefusalReason(code), code)
     return
   }
-  await step('done')
+  await step('done', null, callIdOf(outcome))
   const made = await apply(env, target, {
     type: 'payment.hold_created',
     paymentId: target.paymentId,
@@ -1250,10 +1264,10 @@ async function cancel(
     await find('attempting')
     const found = await provider.findByPaymentId(accountRef, PaymentIdSchema.parse(payment.id))
     if (!found.complete) {
-      await find('unknown', 'incomplete')
+      await find('unknown', 'incomplete', callIdOf(found))
       throw new PaymentStepRetry('the provider could not say whether a hold was made')
     }
-    await find('done', found.value === null ? 'none' : 'found')
+    await find('done', found.value === null ? 'none' : 'found', callIdOf(found))
     if (found.value === null && !(await notFoundEnds())) {
       throw new PaymentStepRetry('the hold was not found, which does not prove there is none')
     }
@@ -1315,7 +1329,7 @@ async function cancel(
     // Read back (#111): released is done; still held, or open for a card, is tried again with a new
     // key.
     const answer = releaseAnswer(await provider.readPayment(accountRef, providerRef(paymentRef)))
-    await step('unknown', answer)
+    await step('unknown', answer, callIdOf(outcome))
     if (answer === 'landed') {
       await settle()
       return
@@ -1323,7 +1337,7 @@ async function cancel(
     throw new PaymentStepRetry('the release has an unknown outcome')
   }
   if (outcome.kind === 'refused') {
-    await step('refused', outcome.refusal.code)
+    await step('refused', outcome.refusal.code, callIdOf(outcome))
     if (outcome.refusal.code === 'not_found') {
       if (!(await notFoundEnds())) {
         throw new PaymentStepRetry('the hold was not found, which does not prove there is none')
@@ -1357,7 +1371,7 @@ async function cancel(
     }
     return
   }
-  await step('done')
+  await step('done', null, callIdOf(outcome))
   await settle()
 }
 
@@ -2957,14 +2971,17 @@ async function letGoAfterRefusal(
   await step('attempting')
   const outcome = await askRelease(env, target, asked, paymentRef, idempotencyKey)
   if (outcome.kind === 'done') {
-    await step('done')
+    await step('done', null, callIdOf(outcome))
     return 'released'
   }
   const refusal = outcome.kind === 'refused' ? outcome.refusal : null
-  if (refusal !== null) await step('refused', refusal.code)
+  if (refusal !== null) await step('refused', refusal.code, callIdOf(outcome))
   const reading = await asked.provider.readPayment(asked.accountRef, paymentRef)
   const answer = releaseAnswer(reading)
-  if (refusal === null || answer === 'landed') await step('unknown', answer)
+  // A refusal's id stands on its own row above: this one is Restro's reading of the hold.
+  if (refusal === null || answer === 'landed') {
+    await step('unknown', answer, refusal === null ? callIdOf(outcome) : null)
+  }
   if (answer === 'landed') return 'released'
   if (reading.complete && reading.value.status === 'captured') return reading.value
   if (refusal !== null && isAccountRefusal(refusal.code)) {
@@ -3213,7 +3230,7 @@ const captureStep: RouteStep = async (env, target, payment, deps) => {
   }
   const taken = (capturedMinor: number | null) => recordTaken(env, target, capturedMinor)
   if (outcome.kind === 'done') {
-    await step('done')
+    await step('done', null, callIdOf(outcome))
     return taken(outcome.result.capturedMinor)
   }
   if (outcome.kind === 'refused' && outcome.refusal.code !== 'already_captured') {
@@ -3221,7 +3238,7 @@ const captureStep: RouteStep = async (env, target, payment, deps) => {
       { paymentId: payment.id, ...refusalFields(outcome.refusal) },
       'the provider refused a capture',
     )
-    await step('refused', outcome.refusal.code)
+    await step('refused', outcome.refusal.code, callIdOf(outcome))
     if (captureUnanswered(await captureSteps(env, target))) {
       const reading = await provider.readPayment(accountRef, paymentRef)
       if (reading.complete && reading.value.status === 'captured') {
@@ -3268,6 +3285,7 @@ const captureStep: RouteStep = async (env, target, payment, deps) => {
   await step(
     outcome.kind === 'refused' ? 'refused' : 'unknown',
     outcome.kind === 'refused' ? outcome.refusal.code : answer,
+    callIdOf(outcome),
   )
   if (reading.complete && reading.value.status === 'captured') {
     return taken(reading.value.capturedMinor)
@@ -3733,6 +3751,8 @@ function recordHoldStep(
   return async (
     outcome: 'attempting' | 'done' | 'refused' | 'unknown',
     answer: string | null = null,
+    /** The provider's own id of the call, where it answered it (`callIdOf`, #1290). */
+    requestId: string | null = null,
   ): Promise<StepRecorded | 'not_requested'> => {
     const recorded = await apply(env, target, {
       type: 'payment.step',
@@ -3744,6 +3764,7 @@ function recordHoldStep(
       idempotencyKey,
       lines: null,
       providerAccountRef: outcome === 'attempting' ? providerAccountRef : null,
+      requestId: outcome === 'attempting' ? null : requestId,
     })
     // A hold let go before its call: the call is never made (core's `payment.step`).
     if (recorded.code === 'hold_not_requested') return 'not_requested'
@@ -3888,7 +3909,7 @@ async function createShareHold(
     outcome = { kind: 'unknown', reason: 'threw' }
   }
   if (outcome.kind === 'unknown') {
-    await step('unknown', outcome.reason === 'threw' ? 'threw' : 'unknown')
+    await step('unknown', outcome.reason === 'threw' ? 'threw' : 'unknown', callIdOf(outcome))
     await apply(env, target, {
       type: 'share.hold_unknown',
       paymentId: target.paymentId,
@@ -3901,12 +3922,12 @@ async function createShareHold(
       { paymentId: payment.id, holdId: hold.id, ...refusalFields(outcome.refusal) },
       'the provider refused to make a hold',
     )
-    await step('refused', outcome.refusal.code)
+    await step('refused', outcome.refusal.code, callIdOf(outcome))
     const code = outcome.refusal.code
     await settleHold(env, target, hold, holdRefusalReason(code), code)
     return
   }
-  await step('done')
+  await step('done', null, callIdOf(outcome))
   await apply(env, target, {
     type: 'share.hold_created',
     paymentId: target.paymentId,
@@ -3965,10 +3986,10 @@ async function releaseShareHold(
       PaymentHoldIdSchema.parse(hold.id),
     )
     if (!found.complete) {
-      await find('unknown', 'incomplete')
+      await find('unknown', 'incomplete', callIdOf(found))
       throw new PaymentStepRetry('the provider could not say whether a hold was made')
     }
-    await find('done', found.value === null ? 'none' : 'found')
+    await find('done', found.value === null ? 'none' : 'found', callIdOf(found))
     if (found.value === null && !(await notFoundEnds())) {
       throw new PaymentStepRetry('the hold was not found, which does not prove there is none')
     }
@@ -4024,7 +4045,7 @@ async function releaseShareHold(
   if (outcome.kind === 'unknown') {
     const read = await provider.readPayment(accountRef, providerRef(paymentRef))
     const answer = releaseAnswer(read)
-    await step('unknown', answer)
+    await step('unknown', answer, callIdOf(outcome))
     if (answer === 'landed') {
       await settleHold(env, target, hold, reason)
       return
@@ -4036,7 +4057,7 @@ async function releaseShareHold(
     throw new PaymentStepRetry("a hold's release has an unknown outcome")
   }
   if (outcome.kind === 'refused') {
-    await step('refused', outcome.refusal.code)
+    await step('refused', outcome.refusal.code, callIdOf(outcome))
     const read =
       outcome.refusal.code === 'not_found'
         ? null
@@ -4063,7 +4084,7 @@ async function releaseShareHold(
     }
     return
   }
-  await step('done')
+  await step('done', null, callIdOf(outcome))
   await settleHold(env, target, hold, reason)
 }
 
@@ -4551,7 +4572,7 @@ async function captureShare(
       outcome = { kind: 'unknown', reason: 'threw' }
     }
     if (outcome.kind === 'done') {
-      await step('done')
+      await step('done', null, callIdOf(outcome))
       await captured(hold, 'captured', outcome.result.capturedMinor, null)
       continue
     }
@@ -4560,7 +4581,7 @@ async function captureShare(
         { paymentId: payment.id, holdId: hold.id, ...refusalFields(outcome.refusal) },
         'the provider refused a hold’s capture',
       )
-      await step('refused', outcome.refusal.code)
+      await step('refused', outcome.refusal.code, callIdOf(outcome))
       const steps = await holdSteps(env, target, hold.id, 'capture')
       const access = isAccountRefusal(outcome.refusal.code)
       let gone = false
@@ -4618,6 +4639,7 @@ async function captureShare(
     await step(
       outcome.kind === 'refused' ? 'refused' : 'unknown',
       outcome.kind === 'refused' ? outcome.refusal.code : answer,
+      callIdOf(outcome),
     )
     if (reading.complete && reading.value.status === 'captured') {
       await captured(hold, 'captured', reading.value.capturedMinor, null)

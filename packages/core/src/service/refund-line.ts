@@ -1157,7 +1157,7 @@ export function paymentRefundSent() {
         .string()
         .regex(/^rf_[A-Za-z0-9_-]+(:[0-9]{1,6})?$/)
         .optional(),
-      /** The provider's name for the call it refused, for its support; null where it gave none. */
+      /** The provider's own id of the call, for its support; null where it gave none. */
       requestId: RefusalRequestIdSchema.nullable().optional(),
     }),
     origins: ['worker'],
@@ -1331,7 +1331,9 @@ function refundWaitOf(command: {
   readonly code?: string | undefined
   readonly requestId?: string | null | undefined
 }): RefundWait | null {
-  if (command.outcome === 'unanswered') return { kind: 'unanswered' }
+  if (command.outcome === 'unanswered') {
+    return { kind: 'unanswered', requestId: command.requestId ?? null }
+  }
   if (command.outcome === 'listed') return { kind: 'listed' }
   if (command.outcome === 'unread') return { kind: 'unread' }
   return command.code !== undefined && isAccountRefusal(command.code)

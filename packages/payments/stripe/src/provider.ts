@@ -39,7 +39,6 @@ import {
   type ProviderRefund,
   providerRef,
   type Reading,
-  RefusalRequestIdSchema,
   ReleaseRequestSchema,
   StartConnectionRequestSchema,
   type StartConnectionResult,
@@ -65,11 +64,13 @@ import { checkStripePlatformKey, checkStripeRefundKey, withoutSecrets } from './
 import {
   accessRefusal,
   accessRefusalReason,
+  callId,
   classify,
   detailOf,
   failedWrite,
   isMissing,
   readRefusal,
+  requestIdOf,
   traceOf,
   type WriteStep,
 } from './errors'
@@ -169,13 +170,6 @@ type Got<T> =
 
 /** What several reads came to; `error` as in `Got`, of the one that failed. */
 type Pieced<T> = Mapped<T> | { ok: false; reason: string; error: unknown }
-
-/** Stripe's id of a request that worked (`lastResponse` of stripe-node), when it has the shape. */
-function requestIdOf(answer: unknown): string | null {
-  const last = (answer as { lastResponse?: { requestId?: unknown } } | null)?.lastResponse
-  const id = RefusalRequestIdSchema.safeParse(last?.requestId)
-  return id.success ? id.data : null
-}
 
 /** Who hears a paying step's calls, if anybody does. */
 type Heard = ProviderCallListener | undefined
@@ -415,16 +409,21 @@ export function createStripeProvider(options: StripeProviderOptions): PaymentPro
     accountRef: ProviderRef,
     answer: unknown,
   ): Promise<PaymentWriteOutcome<ProviderPayment>> {
+    // Of the write itself, not of the reads that map its answer.
+    const call = callId(requestIdOf(answer))
     const intent = PaymentIntentSchema.safeParse(answer)
-    if (!intent.success) return { kind: 'unknown', reason: 'Stripe answered an unreadable payment' }
+    if (!intent.success) {
+      return { kind: 'unknown', reason: 'Stripe answered an unreadable payment', ...call }
+    }
     const payment = await paymentOf(heard, accountRef, intent.data)
     if (!payment.ok) {
       return {
         kind: 'unknown',
         reason: withoutSecrets(`done, but ${payment.reason}`).slice(0, 500),
+        ...call,
       }
     }
-    return { kind: 'done', result: payment.value }
+    return { kind: 'done', result: payment.value, ...call }
   }
 
   /** A failed write of a payment step, as an outcome. */
@@ -435,11 +434,14 @@ export function createStripeProvider(options: StripeProviderOptions): PaymentPro
     error: unknown,
   ): Promise<PaymentWriteOutcome<ProviderPayment>> {
     const classified = classify(step, error)
-    if (classified.kind !== 'already_released') return failedWrite(classified)
+    if (classified.kind !== 'already_released') return failedWrite(classified, error)
     // Releasing an intent that is already cancelled reaches the goal: answer it as it is now.
     const read = await readIntent(heard, accountRef, classified.intent.id)
-    if (!read.ok) return { kind: 'unknown', reason: `released, but ${read.reason}`.slice(0, 500) }
-    return { kind: 'done', result: read.value }
+    const call = callId(traceOf(error).requestId)
+    if (!read.ok) {
+      return { kind: 'unknown', reason: `released, but ${read.reason}`.slice(0, 500), ...call }
+    }
+    return { kind: 'done', result: read.value, ...call }
   }
 
   /**
@@ -574,7 +576,7 @@ export function createStripeProvider(options: StripeProviderOptions): PaymentPro
             return { kind: 'unknown', reason: 'Stripe answered an unreadable account' }
           accountId = created.data.id
         } catch (error) {
-          return failedWrite(withoutReleased(classify('startConnection', error)))
+          return failedWrite(withoutReleased(classify('startConnection', error)), error)
         }
       }
       // POST /v2/core/account_links: Stripe's hosted onboarding, everything the account will need
@@ -603,7 +605,7 @@ export function createStripeProvider(options: StripeProviderOptions): PaymentPro
           result: { redirectUrl: link.data.url, accountRef: providerRef(link.data.account) },
         }
       } catch (error) {
-        return failedWrite(withoutReleased(classify('startConnection', error)))
+        return failedWrite(withoutReleased(classify('startConnection', error)), error)
       }
     },
 
@@ -668,7 +670,7 @@ export function createStripeProvider(options: StripeProviderOptions): PaymentPro
           return { kind: 'unknown', reason: 'Stripe answered an unreadable domain' }
         return { kind: 'done', result: {} }
       } catch (error) {
-        return failedWrite(withoutReleased(classify('prepareDomain', error)))
+        return failedWrite(withoutReleased(classify('prepareDomain', error)), error)
       }
     },
 
@@ -719,11 +721,12 @@ export function createStripeProvider(options: StripeProviderOptions): PaymentPro
           ),
         )
       } catch (error) {
-        return failedWrite(withoutReleased(classify('createHold', error)))
+        return failedWrite(withoutReleased(classify('createHold', error)), error)
       }
+      const call = callId(requestIdOf(answer))
       const intent = PaymentIntentSchema.safeParse(answer)
       if (!intent.success || !intent.data.client_secret) {
-        return { kind: 'unknown', reason: 'Stripe answered an unreadable payment' }
+        return { kind: 'unknown', reason: 'Stripe answered an unreadable payment', ...call }
       }
       // What Stripe.js needs to mount the card form for a direct charge: the client secret and
       // the account it is initialised with (`stripeAccount`)
@@ -732,7 +735,7 @@ export function createStripeProvider(options: StripeProviderOptions): PaymentPro
         clientSecret: intent.data.client_secret,
         account: req.accountRef.provider,
       })
-      return { kind: 'done', result: { paymentRef: providerRef(intent.data.id), form } }
+      return { kind: 'done', result: { paymentRef: providerRef(intent.data.id), form }, ...call }
     },
 
     // With `holdId`, the one intent of that hold of a group payment (#543). Without it, more than

@@ -170,6 +170,8 @@ interface Strings {
   readonly payingPausedBody: (source: string) => string
   readonly payingUnstable: (venue: string) => string
   readonly paymentStuck: (venue: string, table: string) => string
+  /** The payment's last call and its answer, as codes, for Restro's team (#1290). */
+  readonly lastCall: (call: string, answer: string) => string
   /** A payment nobody knows the end of, for Restro's team (D213): no amount, and no song's name. */
   readonly paymentOutcomeUnknown: (venue: string, table: string) => string
   readonly songOutcomeUnknown: (venue: string) => string
@@ -447,6 +449,7 @@ const EN: Strings = {
     `The payment provider is not answering. Ordering goes on; take payments in ${source}.`,
   payingUnstable: (venue) => `${venue}: card payments in the app are unstable`,
   paymentStuck: (venue, table) => `${venue}: a card payment is not moving on (${table})`,
+  lastCall: (call, answer) => `Last call: ${call}, answer: ${answer}.`,
   accessWaiting: (venue, step) =>
     `${venue}: ${
       {
@@ -731,6 +734,7 @@ const BG: Strings = {
     `Доставчикът на плащания не отговаря. Поръчките продължават; приемайте плащания в ${source}.`,
   payingUnstable: (venue) => `${venue}: плащането с карта в приложението е нестабилно`,
   paymentStuck: (venue, table) => `${venue}: плащане с карта не продължава (${table})`,
+  lastCall: (call, answer) => `Последна заявка: ${call}, отговор: ${answer}.`,
   accessWaiting: (venue, step) =>
     `${venue}: ${
       {
@@ -1031,6 +1035,13 @@ function refusedAccess(
   }
 }
 
+/** The last call for a payment that is not moving on, or nothing where the alert names none. */
+function lastCallBody(details: AlertWords['details'], words: Strings): string {
+  const call = asText(details.lastCall)
+  const answer = asText(details.lastAnswer)
+  return call === null || answer === null ? '' : words.lastCall(call, answer)
+}
+
 /** True where the alert is about a song request's payment, which has no table (#796). */
 function aboutSong(alert: AlertWords, context: MessageContext): boolean {
   return context.tableLabel === null && typeof alert.details.songRequestId === 'string'
@@ -1248,8 +1259,12 @@ export function alertMessage(
               : words.refundUnansweredBody(provider, paymentId),
         }
       }
-      if (aboutBooking(alert, context)) return { title: words.prepaymentStuck(venueName), body: '' }
-      return { title: words.paymentStuck(venueName, table), body: '' }
+      return {
+        title: aboutBooking(alert, context)
+          ? words.prepaymentStuck(venueName)
+          : words.paymentStuck(venueName, table),
+        body: lastCallBody(alert.details, words),
+      }
     case 'payment_access_waiting':
       return {
         title: words.accessWaiting(venueName, accessWaitStep(alert.details.step)),
