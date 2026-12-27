@@ -1053,6 +1053,16 @@ export function PaymentScreen({
           </StatePanel>
         </Screen>
       )
+    // One sentence in the place of "Paid" and all that stands under it (#1388).
+    case 'refunded':
+      return (
+        <Screen kind="refunded">
+          <StatePanel tone="plain" title={w.refundedInFull}>
+            {call}
+            {back}
+          </StatePanel>
+        </Screen>
+      )
     case 'checking': {
       const { title, body } = checkingText(w, screen)
       return (

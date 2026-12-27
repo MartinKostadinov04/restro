@@ -862,6 +862,7 @@ function greetingLine(
     const { outcome } = stage
     return outcome === 'settling' ||
       outcome === 'taken' ||
+      outcome === 'playedRefunded' ||
       outcome === 'playedNotTaken' ||
       outcome === 'playedUnconfirmed'
       ? words.greetingMoney[outcome]

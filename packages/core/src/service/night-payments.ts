@@ -93,6 +93,7 @@ import {
   type RefundAnswer,
   type RefundResultRow,
   refundAnswerColumns,
+  refundedInFull,
   refundNotKnown,
   refundUnderWay,
   standingAnswer,
@@ -554,15 +555,6 @@ export function problemOf(row: {
   if (row.state === 'released' && row.reason === 'expired') return 'expired'
   if (row.state === 'captured' && row.receiptNumber === null) return 'no_receipt'
   return null
-}
-
-/** Money taken before a close not proven, and all of it given back since (D202, D148). */
-function refundedInFull(row: {
-  readonly capturedMinor?: number | null
-  readonly refundedMinor?: number
-}): boolean {
-  const captured = row.capturedMinor ?? null
-  return captured !== null && captured > 0 && (row.refundedMinor ?? 0) >= captured
 }
 
 /** A person pressed Done on the payment's alert of that kind (a day's close clearing it is not). */

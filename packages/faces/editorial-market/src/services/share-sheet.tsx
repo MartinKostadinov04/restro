@@ -487,6 +487,16 @@ export function ShareSheet({
           </StatePanel>
         </Screen>
       )
+    // One sentence in the place of "Paid" and all that stands under it (#1388).
+    case 'refunded':
+      return (
+        <Screen kind="refunded">
+          <StatePanel tone="plain" title={w.refundedInFull}>
+            <CallWaiter />
+            {back}
+          </StatePanel>
+        </Screen>
+      )
     case 'settled':
       return (
         <Screen kind="settled">

@@ -56,6 +56,7 @@ import { isFinalPaymentState } from '../capture-state'
 import type { ServiceOptions } from '../engine'
 import { hashPaymentHandle, type QueuePayment } from '../guest'
 import { type GuestStop, paymentStop } from '../guest-stopped'
+import { refundedInFull } from '../refund-result'
 import type { ServiceResult } from '../results'
 import { queueOrder, requestStands, songPaymentAccountOf } from './rows'
 
@@ -363,6 +364,8 @@ export interface GuestSongRequest {
   readonly canReport: boolean
   /** Paying stopped before their own payment was settled: how its money stands (#1290). */
   readonly stopped?: GuestStop
+  /** All of what their own card was charged is refunded (#1388). */
+  readonly refundedInFull?: true
 }
 
 /** What a guest's phone reads about song requests at one venue. */
@@ -551,12 +554,13 @@ export async function readGuestSongs(
               withdrawnAt: songSupports.withdrawnAt,
               moneyState: payments.state,
               moneyReason: payments.reason,
-              // Read for the stop alone (#1290): none of these leaves this function.
+              // Read for the stop (#1290) and the full refund (#1388): none leaves this function.
               payment: {
                 id: payments.id,
                 providerKind: payments.providerKind,
                 providerAccountRef: payments.providerAccountRef,
                 capturedMinor: payments.capturedMinor,
+                refundedMinor: payments.refundedMinor,
                 sharedMinor: payments.sharedMinor,
               },
               // The Log is the only record that the hold ever stood (#770): the same transaction that
@@ -738,6 +742,9 @@ export async function readGuestSongs(
           // refused (`request_missing`, `report_open`), so the screen offers nothing it cannot do.
           canReport: row.ownAsk && report === null,
           ...(stopped === undefined ? {} : { stopped }),
+          ...(row.moneyState === 'captured' && row.payment !== null && refundedInFull(row.payment)
+            ? { refundedInFull: true as const }
+            : {}),
         }
       }),
     }

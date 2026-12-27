@@ -15,6 +15,7 @@ import { captureAnswers, captureStopped, isFinalPaymentState } from './capture-s
 import { payingStoppedAt } from './capture-stop-rule'
 import { SHARE_REFUNDED } from './group-payment'
 import { chargedAfterLetGo } from './pay'
+import { refundedInFull } from './refund-result'
 
 /**
  * How one guest's money stands at a payment that is stopped:
@@ -175,7 +176,7 @@ export async function shareStop(
     }
     if (mine.state === 'captured') {
       if (ended) return undefined
-      if (mine.capturedMinor !== null && mine.refundedMinor >= mine.capturedMinor) return 'refunded'
+      if (refundedInFull(mine)) return 'refunded'
       return recorded ? 'charged' : undefined
     }
     if (unanswered.has(mine.id)) return 'checking'

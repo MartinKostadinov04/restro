@@ -294,10 +294,11 @@ export interface ServiceStrings {
  * What the guest is told about the money of a song request (#523; D163, decision log row 1.18).
  *
  * The one promise these words keep: **a release is not a refund**. Nothing was ever taken from the
- * card, so no line here may say money is coming back — the guest is told that nothing was taken.
+ * card, so no release may say money is coming back — the guest is told that nothing was taken.
  * The refund words of the bill (`paidRefundSending`, `paidRefunded`, `paidRefundFailed`) are for
  * money that did leave the card and is on its way back; a song that did not play never reaches
- * them, and `song-money.test.ts` holds the two sets apart in both languages.
+ * them, and `song-money.test.ts` holds the two sets apart in both languages. `playedRefunded` alone
+ * says refunded: the song played, its payment was taken, and all of it was given back (#1388).
  *
  * SR-4 (#524) owns the song screen and where each of these lines sits on it; this ticket owns the
  * words themselves, because its releases are what the guest reads.
@@ -312,6 +313,8 @@ export interface SongMoneyStrings {
   readonly settling: string
   /** The one path that takes the money (D163): the DJ marked the song played. */
   readonly taken: string
+  /** The song played, and all of what this guest's card was charged is refunded since (#1388). */
+  readonly playedRefunded: string
   /** The song played and the money never moved: no reason given, there is nothing he can do. */
   readonly playedNotTaken: string
   /** The DJ marked it not played, or refused it: nothing was taken. */
@@ -514,6 +517,11 @@ export interface PayingStrings {
   readonly payLater: string
   readonly waiting: string
   readonly paid: string
+  /**
+   * This guest's own card, refunded in full after the bill was paid (#1388): the whole screen, in
+   * the place of "Paid" and all that stands under it.
+   */
+  readonly refundedInFull: string
   readonly paidNumber: string
   readonly paidReceipt: string
   /** The pay screen's optional email field (#186): "Receipt by email (optional)". */
@@ -758,6 +766,8 @@ export interface SongStrings {
     readonly greetingMoney: {
       readonly settling: string
       readonly taken: string
+      /** Read out, and all of what the card was charged is refunded since (#1388). */
+      readonly playedRefunded: string
       readonly playedNotTaken: string
       /** Read out, and nobody can say whether the payment was taken (#1290). */
       readonly playedUnconfirmed: string
@@ -1006,6 +1016,8 @@ export interface BookingStrings {
     readonly formFailed: string
     readonly held: (amount: string) => string
     readonly taken: (amount: string) => string
+    /** All of what was taken is refunded (#1388): in the place of `taken`, and on the guest's link. */
+    readonly refunded: (amount: string) => string
     readonly released: string
     readonly notTaken: string
     /** Restro lost access to the club's payment account (D213): nothing was taken. */
@@ -1409,6 +1421,7 @@ const EN: Strings = {
       held: 'Held until your song plays · nothing taken yet',
       settling: 'Played · the payment is being processed',
       taken: 'Played · paid',
+      playedRefunded: 'Played · refunded in full',
       playedNotTaken: 'Played · nothing was taken',
       notPlayed: 'Not played · nothing was taken',
       withdrawn: 'You took it back · nothing was taken',
@@ -1472,6 +1485,8 @@ const EN: Strings = {
       payLater: 'Pay later',
       waiting: 'Processing your payment…',
       paid: 'Paid',
+      refundedInFull:
+        'Your card was refunded in full. If there is still something to pay, the staff will tell you.',
       paidNumber: 'Payment number',
       paidReceipt: 'Show this number to your waiter. Your waiter brings your receipt.',
       receiptEmail: 'Receipt by email (optional)',
@@ -1618,6 +1633,8 @@ const EN: Strings = {
       formFailed: 'The card form didn’t load. Try again in a moment.',
       held: (amount) => `Your card holds ${amount}. It is taken only when the club confirms.`,
       taken: (amount) => `The prepayment of ${amount} is taken.`,
+      refunded: (amount) =>
+        `The prepayment of ${amount} was refunded in full. Call the club if you need to.`,
       released: 'Nothing was taken from your card.',
       notTaken: 'The prepayment was not taken. The club will write to you.',
       notCharged:
@@ -1787,6 +1804,7 @@ const EN: Strings = {
       greetingMoney: {
         settling: 'Read out · the payment is being processed',
         taken: 'Read out · paid',
+        playedRefunded: 'Read out · refunded in full',
         playedNotTaken: 'Read out · nothing was taken',
         playedUnconfirmed: 'Read out · we couldn’t confirm whether the payment was taken',
       },
@@ -2197,6 +2215,7 @@ const BG: Strings = {
       held: 'Запазена сума · още нищо не е взето',
       settling: 'Пусната · плащането се обработва',
       taken: 'Пусната · платено',
+      playedRefunded: 'Пусната · сумата е върната изцяло',
       playedNotTaken: 'Пусната · нищо не е взето',
       notPlayed: 'Не е пусната · нищо не е взето',
       withdrawn: 'Оттеглихте заявката · нищо не е взето',
@@ -2262,6 +2281,8 @@ const BG: Strings = {
       payLater: 'Плати по-късно',
       waiting: 'Обработваме плащането…',
       paid: 'Платено',
+      refundedInFull:
+        'Цялата сума е върната на картата ви. Ако остава нещо за плащане, персоналът ще ви каже.',
       paidNumber: 'Номер на плащането',
       paidReceipt: 'Покажете този номер на сервитьора. Сервитьорът ще ви донесе касовата бележка.',
       receiptEmail: 'Касова бележка по имейл (по желание)',
@@ -2411,6 +2432,8 @@ const BG: Strings = {
       held: (amount) =>
         `По картата ви са задържани ${amount}. Сумата се взема само когато клубът потвърди.`,
       taken: (amount) => `Предплащането от ${amount} е взето.`,
+      refunded: (amount) =>
+        `Предплащането от ${amount} е върнато изцяло. Обадете се на клуба, ако е нужно.`,
       released: 'Нищо не е взето от картата ви.',
       notTaken: 'Предплащането не беше взето. Клубът ще ви пише.',
       notCharged:
@@ -2586,6 +2609,7 @@ const BG: Strings = {
       greetingMoney: {
         settling: 'Прочетен · плащането се обработва',
         taken: 'Прочетен · платено',
+        playedRefunded: 'Прочетен · сумата е върната изцяло',
         playedNotTaken: 'Прочетен · нищо не е взето',
         playedUnconfirmed: 'Прочетен · не успяхме да потвърдим дали плащането е взето',
       },

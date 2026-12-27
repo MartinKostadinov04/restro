@@ -227,6 +227,8 @@ export const BookingPaymentReplySchema = z.strictObject({
     .nullable(),
   /** Card payments are stopped at the venue: how this prepayment stands until they work (#1290). */
   stopped: z.enum(PREPAYMENT_STOPS).optional(),
+  /** All of what was taken is refunded (#1388). */
+  refundedInFull: z.literal(true).optional(),
 })
 
 export type BookingPaymentReply = z.output<typeof BookingPaymentReplySchema>
@@ -460,6 +462,8 @@ export interface BookingBinding {
    * place of the card form and of `prepayment`'s own line.
    */
   readonly prepaymentStopped?: PrepaymentStop | null
+  /** True once all of what the prepayment took is refunded (#1388): `taken` no longer says it. */
+  readonly prepaymentRefunded?: boolean
   /**
    * The card form's slot (#582), as the table's pay screen has it (`ServiceBinding.payForm`): the
    * face puts an empty element where the form belongs while `prepayment` is `form`, and the page
@@ -525,6 +529,13 @@ export const GuestLinkBookingSchema = z.strictObject({
   prepaymentStopped: z
     .strictObject({
       state: z.enum(PREPAYMENT_STOPS),
+      amountMinor: z.int().min(1).max(Number.MAX_SAFE_INTEGER),
+      currency: z.enum(CURRENCIES),
+    })
+    .optional(),
+  /** Set only once all of what the prepayment took is refunded (#1388): what it had taken. */
+  prepaymentRefunded: z
+    .strictObject({
       amountMinor: z.int().min(1).max(Number.MAX_SAFE_INTEGER),
       currency: z.enum(CURRENCIES),
     })
