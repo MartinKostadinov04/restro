@@ -67,6 +67,12 @@ describe('the History tab', () => {
     expect(within(line).getByText('Owned here')).toBeTruthy()
   })
 
+  it('says "just now" for a change under a minute old (#1371)', async () => {
+    setup([{ entries: [entry(1, { at: new Date().toISOString() })], nextBefore: null }], 'bg')
+    const line = await screen.findByTestId('history-entry')
+    expect(line.querySelector('time')?.textContent).toBe('току-що')
+  })
+
   it('words structural events by their op, in both languages', async () => {
     const structural = (seq: number, op: string): HistoryEntry =>
       entry(seq, {

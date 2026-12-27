@@ -43,3 +43,62 @@ export function finishKinds(
     .map((kind) => ({ kind, ids: ids.filter((id) => isKind(view, id, kind)) }))
     .filter((entry) => entry.ids.length > 0)
 }
+
+/** One thing left to finish on one item: the kind, and the field a press lands on. */
+export interface FinishGap {
+  readonly kind: FinishKind
+  readonly field: string
+  /** For "no name for guests": the languages whose name is still the POS's own. */
+  readonly locales?: readonly Locale[]
+}
+
+/** The name first, then the description, then the rest as the resolver found them. */
+const FIELD_ORDER = ['name', 'description']
+const rank = (field: string) => {
+  const at = FIELD_ORDER.indexOf(field)
+  return at < 0 ? FIELD_ORDER.length : at
+}
+
+function fieldsOf(item: ComposerItem, kind: FinishKind): string[] {
+  if (kind === 'allergens') return ['allergens']
+  if (kind === 'ownname') return ['name']
+  const locale = languageOfKind(kind)
+  const fields =
+    kind === 'changed'
+      ? item.reviewFields
+      : item.issues
+          .filter((issue) => issue.code === 'V7' && issue.locale === locale)
+          .map((issue) => issue.fieldKey ?? 'name')
+  return [...new Set(fields)].sort((a, b) => rank(a) - rank(b))
+}
+
+/**
+ * True for a finding of the resolver that one of the item's "to finish" lines already says (#1371):
+ * the panel does not say it a second time.
+ */
+export function coveredByFinish(
+  issue: { readonly code: string; readonly fieldKey?: string; readonly locale?: Locale },
+  gaps: readonly FinishGap[],
+): boolean {
+  const said = (kind: FinishKind, field: string | undefined) =>
+    gaps.some((gap) => gap.kind === kind && gap.field === field)
+  if (issue.code === 'V4') return said('allergens', issue.fieldKey)
+  if (issue.code === 'V7') return said(`translation:${issue.locale as Locale}`, issue.fieldKey)
+  if (issue.code === 'stale_override') return said('changed', issue.fieldKey)
+  return false
+}
+
+/** The item panel's lines (#1371): the kinds `finishKinds` counts the item under, field by field. */
+export function finishGaps(
+  view: ComposerView,
+  itemId: NodeId,
+  shownLocales: readonly Locale[],
+): FinishGap[] {
+  const item = view.items[itemId]
+  if (!item) return []
+  return finishKinds(view, [itemId], shownLocales).flatMap(({ kind }) =>
+    fieldsOf(item, kind).map((field) =>
+      kind === 'ownname' ? { kind, field, locales: item.nameFromTillIn } : { kind, field },
+    ),
+  )
+}

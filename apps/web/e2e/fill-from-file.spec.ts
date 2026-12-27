@@ -101,6 +101,12 @@ async function field(page: Page, item: string, key: 'description' | 'portion') {
   return value
 }
 
+/** The sheet has loaded and holds no photo. */
+async function expectNoPhoto(photo: Locator) {
+  await expect(photo).toBeVisible()
+  await expect(photo.getByTestId('item-image')).toHaveCount(0)
+}
+
 /** The photo of one item's sheet, opened by its address. */
 async function media(page: Page, item: string) {
   await page.goto(studio(item))
@@ -165,7 +171,7 @@ test('puts a list and pictures on the menu, shows them, and takes them back', as
   await expect(await field(sheet, TARATOR, 'description')).not.toHaveValue(new RegExp(NEW_TARATOR))
   await expect(await field(sheet, TARATOR, 'portion')).not.toContainText('250')
   for (const item of [TARATOR, CAKE, AYRAN]) {
-    await expect(await media(sheet, item)).toContainText('Още няма снимка')
+    await expectNoPhoto(await media(sheet, item))
   }
   await sheet.close()
 })
@@ -196,7 +202,7 @@ test('takes pictures with no list, and sends none it has already', async ({ page
   await expect((await media(sheet, CAKE)).getByTestId('item-image')).toBeVisible()
   await page.getByRole('button', { name: 'Върни' }).click()
   await expect(page.getByText('1 артикул е върнат както беше.')).toBeVisible()
-  await expect(await media(sheet, CAKE)).toContainText('Още няма снимка')
+  await expectNoPhoto(await media(sheet, CAKE))
   await sheet.close()
 })
 

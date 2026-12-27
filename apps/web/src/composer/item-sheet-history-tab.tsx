@@ -120,11 +120,15 @@ function EntryLine({ entry, last }: { entry: HistoryEntry; last: boolean }) {
     from: <EntryValue entry={entry} value={entry.oldValue} />,
     to: <EntryValue entry={entry} value={entry.newValue} />,
   }
-  const when = new Intl.DateTimeFormat(bcp47(environment), {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-    timeZone: environment.timezone,
-  }).format(new Date(entry.at))
+  const at = new Date(entry.at)
+  const when =
+    Date.now() - at.getTime() < 60_000
+      ? t('justNow')
+      : new Intl.DateTimeFormat(bcp47(environment), {
+          dateStyle: 'medium',
+          timeStyle: 'short',
+          timeZone: environment.timezone,
+        }).format(at)
 
   return (
     <li data-testid="history-entry" data-field={entry.fieldKey} data-kind={entry.kind}>
@@ -138,7 +142,7 @@ function EntryLine({ entry, last }: { entry: HistoryEntry; last: boolean }) {
         <span className="relative flex size-8 shrink-0 items-center justify-center rounded-full bg-foreground text-background ring-4 ring-background">
           <Icon className="size-4" aria-hidden />
         </span>
-        <div className="grid min-w-0 flex-1 gap-1.5 pt-1">
+        <div className="grid min-w-0 flex-1 grid-cols-1 gap-1.5 pt-1">
           <div className="text-sm leading-7 text-muted-foreground" data-testid="history-sentence">
             {splitMarks(
               entry.kind === 'structure'
@@ -235,7 +239,7 @@ export function ItemSheetHistoryTab({
     )
   }
   return (
-    <div className="grid gap-2" data-testid="item-sheet-history">
+    <div className="grid min-w-0 grid-cols-1 gap-2" data-testid="item-sheet-history">
       <ol>
         {entries.map((entry, index) => (
           <EntryLine
@@ -249,8 +253,7 @@ export function ItemSheetHistoryTab({
         <Button
           type="button"
           variant="outline"
-          size="sm"
-          className="justify-self-center"
+          className="min-h-11 justify-self-center"
           disabled={more}
           onClick={() => void loadMore()}
         >

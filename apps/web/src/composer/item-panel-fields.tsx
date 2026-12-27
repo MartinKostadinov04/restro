@@ -60,7 +60,7 @@ import { paymentChoiceOf } from './item-sheet-payment-mode'
 import { badgeProvenance, languageName } from './item-sheet-support'
 import { NameBeside } from './name-beside'
 
-export type Fold = 'portion' | 'ordering' | 'note'
+export type Fold = 'photo' | 'portion' | 'ordering' | 'note'
 
 /** The fold a field stands in, when it stands in one. */
 export const FOLD_OF: Readonly<Record<string, Fold>> = {
@@ -86,7 +86,7 @@ export interface ItemPanelFieldsProps {
   errors: Readonly<Record<string, string | undefined>>
   folds: ReadonlySet<Fold>
   onFold: (fold: Fold) => void
-  /** The photo, which keeps its own Save. */
+  /** The photo, part of the same draft. */
   photo: ReactNode
 }
 
@@ -673,7 +673,7 @@ function Tags(props: Props) {
 
 // --- the folded lines -----------------------------------------------------------------------
 
-function Folded({
+export function Folded({
   fold,
   title,
   summary,

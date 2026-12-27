@@ -17,8 +17,6 @@ vi.mock('@/server/item-sheet/actions', () => ({
   loadItemHistoryAction: vi.fn(),
   saveItemAction: vi.fn(),
   undoItemSaveAction: vi.fn(),
-  setItemImageAction: vi.fn(),
-  removeItemImageAction: vi.fn(),
 }))
 vi.mock('next/navigation', () => ({ useParams: () => ({ venueId: 'vn_fromroute' }) }))
 

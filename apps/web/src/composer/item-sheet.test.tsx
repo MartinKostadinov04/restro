@@ -18,8 +18,6 @@ vi.mock('@/server/item-sheet/actions', () => ({
   loadItemHistoryAction: vi.fn(),
   saveItemAction: vi.fn(),
   undoItemSaveAction: vi.fn(),
-  setItemImageAction: vi.fn(),
-  removeItemImageAction: vi.fn(),
 }))
 vi.mock('sonner', () => ({
   toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), dismiss: vi.fn() }),
@@ -403,29 +401,6 @@ describe('ItemSheet', () => {
     await screen.findByTestId('item-panel-leave')
   })
 
-  it('counts a photo description not yet saved as unsaved, and Save keeps it separate', async () => {
-    const data = item({
-      image: {
-        assetId: 'as_0123456789ABCDEFGHIJKL',
-        url: 'https://assets.test/photo.png',
-        alt: {},
-        focal: null,
-        width: 800,
-        height: 600,
-        contentType: 'image/png',
-        provenance: 'owned',
-        canRemove: true,
-      },
-    })
-    A.loadItemSheetAction.mockResolvedValue(data)
-    renderWithIntl(<Host />)
-    await screen.findByTestId('item-panel')
-    await userEvent.type(screen.getByRole('textbox', { name: /Alt text, English/ }), 'A glass')
-    expect(bar()).toBeNull()
-    await closeKey()
-    expect(screen.getByTestId('item-panel-leave')).toBeTruthy()
-  })
-
   it('takes the text of the POS and keeps ours per language, in the same Save (#1381)', async () => {
     const loaded = {
       manual: { bg_BG: 'Наш', en_US: 'Ours' },
@@ -614,6 +589,33 @@ describe('ItemSheet', () => {
     expect(bar()).toBeNull()
   })
 
+  it('a Save from the history that is refused lands on the field, on the page (#1371)', async () => {
+    await open()
+    A.saveItemAction.mockResolvedValue({ ok: false, error: 'invalid_value', fieldKey: 'abv' })
+    await fold(/Portion and alcohol/)
+    await userEvent.type(screen.getByRole('textbox', { name: 'Alcohol, %' }), '30')
+    await userEvent.click(screen.getByTestId('item-panel-menu'))
+    await userEvent.click(screen.getByRole('menuitem', { name: 'History' }))
+    // jsdom lays nothing out: the order of the scroll restore and of the landing is what counts.
+    const log: string[] = []
+    Object.defineProperty(screen.getByTestId('item-panel'), 'scrollTop', {
+      configurable: true,
+      get: () => 0,
+      set: () => log.push('restore'),
+    })
+    HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) {
+      log.push(this.closest('[hidden]') ? 'land hidden' : 'land')
+    }
+    try {
+      await save()
+      const box = await screen.findByRole('textbox', { name: 'Alcohol, %' })
+      await waitFor(() => expect(document.activeElement).toBe(box))
+      expect(log).toEqual(['restore', 'land'])
+    } finally {
+      Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView')
+    }
+  })
+
   it('reads the history behind "…", and comes back to what was typed', async () => {
     await open()
     await userEvent.type(screen.getByRole('textbox', { name: 'Name English' }), ' Grande')
@@ -649,6 +651,34 @@ describe('ItemSheet', () => {
 
     it('is not there when there is nothing to check', async () => {
       await open()
+      expect(screen.queryByTestId('item-sheet-issues')).toBeNull()
+    })
+
+    it('does not say again what a "to finish" line says (#1371)', async () => {
+      await open(
+        item({
+          issues: [
+            { code: 'V4', severity: 'block_node', fieldKey: 'allergens' },
+            { code: 'V7', severity: 'warning', fieldKey: 'name', locale: 'en_US' },
+            { code: 'V7', severity: 'warning', fieldKey: 'name', locale: 'bg_BG' },
+          ],
+        }),
+        {
+          toFinish: [
+            { kind: 'allergens', field: 'allergens' },
+            { kind: 'translation:en_US', field: 'name' },
+          ],
+        },
+      )
+      expect(lines().map((line) => line.textContent)).toEqual([
+        'There is no name in Bulgarian. Guests see the name in another language.',
+      ])
+    })
+
+    it('is not there when the "to finish" lines say all of it (#1371)', async () => {
+      await open(item({ issues: [{ code: 'V4', severity: 'warning', fieldKey: 'allergens' }] }), {
+        toFinish: [{ kind: 'allergens', field: 'allergens' }],
+      })
       expect(screen.queryByTestId('item-sheet-issues')).toBeNull()
     })
 

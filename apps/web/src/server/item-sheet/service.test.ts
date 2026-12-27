@@ -28,11 +28,9 @@ import { tillLabelOfKind } from '../till-label'
 import {
   loadHistory,
   loadItemSheet,
-  removeImage,
   type SheetScope,
   type SheetServices,
   saveItem,
-  setImage,
   undoItemSave,
 } from './service'
 import {
@@ -89,6 +87,7 @@ describe.skipIf(!hasDatabase)('the item sheet against Postgres (as the restro_ap
   const linked = newId('nd')
   const handMade = newId('nd')
   const busy = newId('nd')
+  const pictured = newId('nd')
 
   const scopeOf = (itemId: string, overrides: Partial<SheetScope> = {}): SheetScope => ({
     pool: app,
@@ -198,6 +197,7 @@ describe.skipIf(!hasDatabase)('the item sheet against Postgres (as the restro_ap
         { op: 'setPlacement', item: { id: linked }, section: { id: section }, sortKey: 'end' },
         { op: 'createNode', id: handMade, nodeType: 'item', parent: null, status: 'active' },
         { op: 'createNode', id: busy, nodeType: 'item', parent: null, status: 'active' },
+        { op: 'createNode', id: pictured, nodeType: 'item', parent: null, status: 'active' },
       ]),
     )
   })
@@ -531,12 +531,15 @@ describe.skipIf(!hasDatabase)('the item sheet against Postgres (as the restro_ap
       )
     })
 
-    it('refuses what is not edited from the sheet: the flags and the picture', async () => {
-      for (const fieldKey of ['visible', 'for_sale', 'image']) {
+    it('refuses what is not edited from the sheet (the flags), and a photo that is none', async () => {
+      for (const fieldKey of ['visible', 'for_sale']) {
         expect(
           await saveField(scopeOf(linked), services, actor, { fieldKey, value: false }),
         ).toEqual({ ok: false, error: 'read_only' })
       }
+      expect(
+        await saveField(scopeOf(linked), services, actor, { fieldKey: 'image', value: false }),
+      ).toEqual({ ok: false, error: 'invalid_value' })
     })
 
     it('refuses a value of the wrong shape without keeping a rejected row', async () => {
@@ -1210,88 +1213,171 @@ describe.skipIf(!hasDatabase)('the item sheet against Postgres (as the restro_ap
     })
   })
 
-  describe('the picture', () => {
-    it('attaches an uploaded asset by id, with alt text per language; the value holds no URL', async () => {
-      const stored = await storeImage({
-        pool: app,
-        tenantId: tenant,
-        store,
-        bytes: makePng(64, 48),
+  describe('the picture, saved with the rest (#1371)', () => {
+    type Picture = {
+      asset_id: string
+      alt: Record<string, string>
+      focal: { x: number; y: number } | null
+    }
+    const upload = async (tenantId: `tn_${string}` = tenant, width = 64) =>
+      (await storeImage({ pool: app, tenantId, store, bytes: makePng(width, 48) })).assetId
+    const picture = (asset_id: string, extra: Partial<Picture> = {}): Picture => ({
+      asset_id,
+      alt: {},
+      focal: null,
+      ...extra,
+    })
+    /** One Save as the panel sends it: each field with the layers the panel loaded. */
+    const send = async (itemId: string, edits: SaveItemInput['edits'], scope = scopeOf(itemId)) => {
+      const data = await sheet(itemId)
+      return saveItem(scope, services, actor, {
+        edits,
+        loaded: Object.fromEntries(
+          edits.map(({ fieldKey }) => [fieldKey, field(data, fieldKey).loaded]),
+        ),
       })
-      const data = okData(
-        await setImage(scopeOf(linked), services, actor, {
-          assetId: stored.assetId,
-          alt: { bg_BG: ' Чаша Негрони ', en_US: 'A glass of Negroni', de_DE: '   ' },
-          focal: { x: 0.25, y: 0.75 },
-        }),
-      )
+    }
+    const image = (value: unknown) => ({ kind: 'value', fieldKey: 'image', value }) as const
+    const undoOf = (result: SheetResult) => {
+      if (!result.ok || !result.undo) throw new Error('nothing to undo')
+      return result.undo
+    }
+    /** What our two layers hold for the three fields one Save touches. */
+    const ours = async (itemId: string) => {
+      const held: Record<string, unknown> = {}
+      for (const key of ['image', 'name', 'description']) {
+        for (const layer of ['manual', 'override']) {
+          const row = await storedRow(itemId, key, layer)
+          held[`${key}.${layer}`] = row ? { value: row.value, basis: row.basis } : 'nothing'
+        }
+      }
+      return held
+    }
+
+    it('saves photo, description, focus and name as one change, and one Undo takes it all back', async () => {
+      const first = await upload()
+      const second = await upload()
+      okData(await send(handMade, [image(picture(first, { alt: { en_US: 'Old glass' } }))]))
+      const before = await ours(handMade)
+
+      const result = await send(handMade, [
+        { kind: 'text', fieldKey: 'name', locale: 'en_US', text: 'Spritz' },
+        { kind: 'text', fieldKey: 'description', locale: 'en_US', text: 'Bitter and long' },
+        image(
+          picture(second, {
+            alt: { bg_BG: ' Чаша ', en_US: 'A glass', de_DE: '   ' },
+            focal: { x: 0.25, y: 0.75 },
+          }),
+        ),
+      ])
+      const data = okData(result)
       expect(data.image).toMatchObject({
-        assetId: stored.assetId,
-        width: 64,
-        height: 48,
-        contentType: 'image/png',
-        provenance: 'owned',
-        alt: { bg_BG: 'Чаша Негрони', en_US: 'A glass of Negroni' },
+        assetId: second,
+        alt: { bg_BG: 'Чаша', en_US: 'A glass' },
         focal: { x: 0.25, y: 0.75 },
         canRemove: true,
       })
-      expect(data.image?.url).toMatch(/^memory:\/\/tenants\/tn_.+\/original\.png\?ttl=3600$/)
-      const row = await storedRow(linked, 'image', 'manual')
-      expect(row?.value).toEqual({
-        asset_id: stored.assetId,
-        alt: { bg_BG: 'Чаша Негрони', en_US: 'A glass of Negroni' },
-        focal: { x: 0.25, y: 0.75 },
-      })
-      expect(JSON.stringify(row?.value)).not.toContain('memory://')
-    })
-
-    it('updates the alt text of the same picture', async () => {
-      const current = (await sheet(linked)).image
-      const data = okData(
-        await setImage(scopeOf(linked), services, actor, {
-          assetId: current?.assetId ?? '',
-          alt: { bg_BG: 'Негрони' },
-          focal: null,
-        }),
+      expect(JSON.stringify((await storedRow(handMade, 'image', 'manual'))?.value)).not.toContain(
+        'memory://',
       )
-      expect(data.image).toMatchObject({ alt: { bg_BG: 'Негрони' }, focal: null })
+
+      okData(await undoItemSave(scopeOf(handMade), services, actor, undoOf(result)))
+      expect(await ours(handMade)).toEqual(before)
     })
 
-    it('refuses an asset that does not exist or belongs to another tenant, and a bad focal point', async () => {
-      expect(
-        await setImage(scopeOf(linked), services, actor, {
-          assetId: newId('as'),
-          alt: {},
-          focal: null,
-        }),
-      ).toEqual({ ok: false, error: 'asset_not_found' })
-      const foreign = await storeImage({
-        pool: app,
-        tenantId: otherTenant,
-        store,
-        bytes: makePng(8, 8),
+    it('Undo of a first photo leaves nothing where there was nothing', async () => {
+      const before = await ours(pictured)
+      const result = await send(pictured, [
+        image(picture(await upload(), { alt: { bg_BG: 'Чаша' } })),
+        { kind: 'text', fieldKey: 'description', locale: 'bg_BG', text: 'Горчиво' },
+      ])
+      okData(result)
+      okData(await undoItemSave(scopeOf(pictured), services, actor, undoOf(result)))
+      expect(await ours(pictured)).toEqual(before)
+    })
+
+    it('removing takes the photo off, and Undo brings back the same photo, description and focus', async () => {
+      const assetId = await upload()
+      const stored = picture(assetId, { alt: { bg_BG: 'Чаша' }, focal: { x: 0.1, y: 0.2 } })
+      okData(await send(pictured, [image(stored)]))
+
+      const removed = await send(pictured, [image(null)])
+      expect(okData(removed).image).toBeNull()
+      expect(await storedRow(pictured, 'image', 'manual')).toBeUndefined()
+
+      const back = okData(await undoItemSave(scopeOf(pictured), services, actor, undoOf(removed)))
+      expect(back.image).toMatchObject({ assetId, alt: stored.alt, focal: stored.focal })
+    })
+
+    it.each([
+      ['an asset that does not exist', async () => picture(newId('as')), 'asset_not_found'],
+      ["another tenant's asset", async () => picture(await upload(otherTenant)), 'asset_not_found'],
+      [
+        'a focus outside the picture',
+        async () => picture(await upload(), { focal: { x: 1.5, y: 0 } }),
+        'invalid_value',
+      ],
+      [
+        'a description that is too long',
+        async () => picture(await upload(), { alt: { bg_BG: 'а'.repeat(301) } }),
+        'invalid_value',
+      ],
+    ] as const)('refuses %s, and writes nothing of the Save', async (_, value, error) => {
+      const before = await ours(handMade)
+      const result = await send(handMade, [
+        { kind: 'text', fieldKey: 'name', locale: 'en_US', text: 'Never written' },
+        image(await value()),
+      ])
+      expect(result).toMatchObject({ ok: false, error, fieldKey: 'image' })
+      expect(await ours(handMade)).toEqual(before)
+    })
+
+    it('refuses a photo somebody else changed since the panel loaded it', async () => {
+      const loaded = field(await sheet(handMade), 'image').loaded
+      okData(await send(handMade, [image(picture(await upload()))]))
+      const result = await saveItem(scopeOf(handMade), services, actor, {
+        edits: [image(picture(await upload()))],
+        loaded: { image: loaded },
       })
-      expect(
-        await setImage(scopeOf(linked), services, actor, {
-          assetId: foreign.assetId,
-          alt: {},
-          focal: null,
-        }),
-      ).toEqual({ ok: false, error: 'asset_not_found' })
-      const current = (await sheet(linked)).image
-      expect(
-        await setImage(scopeOf(linked), services, actor, {
-          assetId: current?.assetId ?? '',
-          alt: {},
-          focal: { x: 1.5, y: 0 },
-        }),
-      ).toEqual({ ok: false, error: 'invalid_value' })
+      expect(result).toMatchObject({ ok: false, error: 'stale_value' })
     })
 
-    it('removing our picture leaves the item without one', async () => {
-      const data = okData(await removeImage(scopeOf(linked), services, actor))
-      expect(data.image).toBeNull()
-      expect(await storedRow(linked, 'image', 'manual')).toBeUndefined()
+    it('Undo only puts back the photo the Save replaced, never one the browser chooses', async () => {
+      const result = await send(handMade, [image(picture(await upload()))])
+      const [step] = undoOf(result)
+      if (!step) throw new Error('no step')
+      const current = await storedRow(handMade, 'image', 'manual')
+      const chosen = picture(await upload(), { alt: { bg_BG: 'чужда' } })
+      for (const forged of [
+        { ...step, before: chosen },
+        { ...step, after: chosen },
+        { ...step, layer: 'override' as const },
+      ]) {
+        expect(await undoItemSave(scopeOf(handMade), services, actor, [forged])).toMatchObject({
+          ok: false,
+        })
+      }
+      expect((await storedRow(handMade, 'image', 'manual'))?.value).toEqual(current?.value)
+    })
+
+    it("goes over the POS's photo, and removing ours shows the POS's again", async () => {
+      const till = await upload(tenant, 32)
+      const mine = await upload()
+      const pulled = await barsyChanges('image', picture(till))
+      expect(pulled.rejected).toEqual([])
+      expect((await sheet(linked)).image).toMatchObject({ assetId: till, canRemove: false })
+
+      const data = okData(await send(linked, [image(picture(mine))]))
+      expect(data.image).toMatchObject({
+        assetId: mine,
+        canRemove: true,
+        under: { assetId: till, width: 32 },
+      })
+      expect(okData(await send(linked, [image(null)])).image).toMatchObject({
+        assetId: till,
+        canRemove: false,
+      })
+      expect(await storedRow(linked, 'image', 'till')).toBeDefined()
     })
   })
 

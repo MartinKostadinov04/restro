@@ -4,7 +4,7 @@
 // in, take the tenant from their organisation (never from the request), check every argument
 // with Zod, and call the service. Every write is a change set through `apply()` (U4); after one,
 // the venue page is revalidated so the composer behind the sheet shows the new values.
-import { FIELD_KEY_PATTERN, isId, LOCALES, LocalizedTextSchema } from '@restro/core'
+import { FIELD_KEY_PATTERN, isId, LOCALES } from '@restro/core'
 import { itemsOfVenue } from '@restro/core/apply'
 import { authMember, authUser } from '@restro/db'
 import { and, eq, inArray } from 'drizzle-orm'
@@ -23,12 +23,10 @@ import { mayOpenVenueScreen, venuePersonOf } from '../venue-viewer'
 import {
   loadHistory,
   loadItemSheet,
-  removeImage,
   type SheetActor,
   type SheetScope,
   type SheetServices,
   saveItem,
-  setImage,
   undoItemSave,
 } from './service'
 import type { HistoryPage, ItemSheetData, SaveItemInput, SheetResult, SheetTarget } from './types'
@@ -51,9 +49,6 @@ function idsOf(target: SheetTarget, itemId: string) {
 const FieldKey = z.string().regex(FIELD_KEY_PATTERN)
 // A language of the 11 barsy keys; whether the venue enabled it is checked by the service.
 const LocaleKey = z.enum(LOCALES)
-const Focal = z
-  .strictObject({ x: z.number().min(0).max(1), y: z.number().min(0).max(1) })
-  .nullable()
 
 // The field's layers as the sheet loaded them (`SheetField.loaded`): what a save was based on.
 const Loaded = z.strictObject({ manual: z.json(), override: z.json(), till: z.json() }).optional()
@@ -254,34 +249,3 @@ export const undoItemSaveAction = action(
     )
   },
 )
-
-/** Attaches an uploaded asset as the item's picture, or updates its alt text and focal point. */
-export async function setItemImageAction(
-  target: SheetTarget,
-  itemId: string,
-  assetId: string,
-  alt: unknown,
-  focal: unknown,
-): Promise<SheetResult> {
-  const ids = idsOf(target, itemId)
-  const asset = z
-    .string()
-    .refine((id) => isId('as', id))
-    .safeParse(assetId)
-  const altText = LocalizedTextSchema.safeParse(alt ?? {})
-  const point = Focal.safeParse(focal ?? null)
-  if (!ids.success || !asset.success || !altText.success || !point.success) return BAD_REQUEST
-  return save(ids.data, ({ scope, services, actor }) =>
-    setImage(scope, services, actor, { assetId: asset.data, alt: altText.data, focal: point.data }),
-  )
-}
-
-/** Takes our own picture off the item. */
-export async function removeItemImageAction(
-  target: SheetTarget,
-  itemId: string,
-): Promise<SheetResult> {
-  const ids = idsOf(target, itemId)
-  if (!ids.success) return BAD_REQUEST
-  return save(ids.data, ({ scope, services, actor }) => removeImage(scope, services, actor))
-}
