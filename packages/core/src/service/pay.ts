@@ -31,7 +31,6 @@
 import {
   alerts,
   billReadings,
-  PAYMENT_FINAL_STATES,
   PAYMENT_HOLD_FINAL_STATES,
   paymentHolds,
   paymentLines,
@@ -49,13 +48,17 @@ import { idSchema, newId } from '../ids'
 import { addMinor, percentOfMinor, subtractMinor, sumSignedMinor } from '../money'
 import { readPayFirstSettings } from '../pay-first-settings'
 import { readPayingSettings } from '../paying-settings'
+import { RefusalRequestIdSchema } from '../provider-request-id'
 import { DecimalQuantitySchema } from '../quantity'
 import type { RecordedServiceCapabilities } from '../service-capabilities-config'
 import { orderFromRow, releaseHeldLines } from '../table-order'
 import { PAYMENT_RELEASE_REFUSED_KIND } from './alert-rules'
 import { parseStoredBills, paymentLineName, type StoredBill, type StoredBillLine } from './bill'
+import { captureStopped, closeAttempted } from './capture-state'
+import { payingStoppedAt, stopHeldWhilePaused, stoppedWhy } from './capture-stop-rule'
 import { defineCommand, type ServiceTx } from './definition'
 import { groupPaysAcross, lockPaymentTables, touchPaymentTables } from './group-pay'
+import { logLateStep } from './late-answer'
 import { recordRetainUntil } from './log'
 import { writeOrder } from './order'
 import { orderingPaused } from './pause-scope'
@@ -77,7 +80,16 @@ import {
 } from './reservations/prepaid-credit'
 import { type Advance, advanceOf, deductionOn } from './reservations/prepayment-deduction'
 import { accepted, refused, type ServiceResult } from './results'
+import { whyEnded } from './stop-cause'
 import { readTableCapabilities } from './table-capabilities'
+
+export {
+  billClosedUntaken,
+  CAPTURE_STOPPED_STEP,
+  captureStopped,
+  closeAttempted,
+  isFinalPaymentState,
+} from './capture-state'
 
 /** Why a guest's pay command was refused (design §3; the template words each, #45). */
 export const PAY_REFUSALS = [
@@ -366,6 +378,8 @@ export async function release(
   payment: PaymentRow,
   reason: string,
   state: 'released' | 'stranded' = 'released',
+  /** The provider's refusal that ended it, where one did, kept in the Log beside the reason. */
+  code?: string,
 ): Promise<void> {
   if (payment.sharedMinor !== null) await releaseShareHolds(stx, payment.id, reason)
   await stx.tx
@@ -382,7 +396,7 @@ export async function release(
     .where(eq(payments.id, payment.id))
   // Its lines ungrey on every table it covers, its own among them (#542).
   await touchPaymentTables(stx, payment)
-  await logPayment(stx, payment, state, reason)
+  await logPayment(stx, payment, state, reason, code === undefined ? undefined : { code })
   await recordPayFinished(stx, payment, state)
   if (payment.kind === 'pay_first') await endPayFirstBeforePos(stx, payment, reason)
 }
@@ -433,6 +447,20 @@ async function releaseShareHolds(stx: ServiceTx, id: string, reason: string): Pr
  */
 export function isAccessLostHold(state: string): boolean {
   return state === 'not_charged' || state === 'outcome_unknown'
+}
+
+/**
+ * True for a group payment's card that was let go and charged all the same (#1290): the charge
+ * landed late, or by hand on the provider's own page. Its guest was told that they get their part
+ * back, and someone else may have paid it since, so it is never part of what the bill took: it is
+ * recorded and given back in full. A hold keeps why it was let go in `reason`; a card charged for
+ * the bill has none.
+ */
+export function chargedAfterLetGo(hold: {
+  readonly state: string
+  readonly reason: string | null
+}): boolean {
+  return hold.state === 'captured' && hold.reason !== null
 }
 
 /** True for a group payment's hold in a final state (`PAYMENT_HOLD_FINAL_STATES`). */
@@ -488,11 +516,18 @@ export async function recordPayFinished(
 /** The Log's line of a payment's step on its route (#111): a money record, kept 18 months. */
 export async function logPayment(
   stx: ServiceTx,
-  payment: Pick<PaymentRow, 'id' | 'tableId' | 'sittingId' | 'state'>,
+  payment: Pick<
+    PaymentRow,
+    'id' | 'tableId' | 'sittingId' | 'state' | 'providerKind' | 'providerAccountRef' | 'updatedAt'
+  >,
   to: string,
   reason: string | null = null,
   details?: Readonly<Record<string, string | number | boolean | null>>,
+  /** True only where a stop, and not the POS, leaves the bill `unconfirmed`. */
+  byStop = false,
 ): Promise<void> {
+  const ending = { paymentId: payment.id, from: payment.state, to, reason, kept: payment }
+  const why = await whyEnded(stx, { ...ending, since: payment.updatedAt, byStop }, details)
   await stx.log({
     kind: 'payment.state',
     paymentId: payment.id,
@@ -501,7 +536,8 @@ export async function logPayment(
     fromState: payment.state,
     toState: to,
     ...(reason === null ? {} : { reason }),
-    ...(details === undefined ? {} : { details: { ...details } }),
+    ...(why.causeSeq === undefined ? {} : { causeSeq: why.causeSeq }),
+    ...(why.details === undefined ? {} : { details: { ...why.details } }),
   })
 }
 
@@ -1191,7 +1227,8 @@ export function paymentPrice() {
 /**
  * `payment.hold_created`: the provider made the hold. `priced` → `awaiting_guest` with the form's
  * values and the deadlines; a payment the guest cancelled meanwhile keeps only the provider's
- * reference, for the worker to release it.
+ * reference, for the worker to release it. So does one whose capture was stopped meanwhile (#1290):
+ * its card form never opens, since the card would never be charged.
  */
 export function paymentHoldCreated() {
   return defineCommand({
@@ -1214,6 +1251,20 @@ export function paymentHoldCreated() {
         payment.providerPaymentRef !== command.providerPaymentRef
       ) {
         return refused(null, 'payment_mismatch', { reason: 'another_provider_payment' })
+      }
+      const stopped = payment.state === 'priced' ? await stoppedWhy(stx, payment.id) : null
+      if (stopped !== null) {
+        await stx.tx
+          .update(payments)
+          .set({
+            state: 'cancelling',
+            reason: stopped,
+            providerPaymentRef: command.providerPaymentRef,
+            ...stx.provenance,
+            updatedAt: sql`now()`,
+          })
+          .where(eq(payments.id, payment.id))
+        return at(command, payment, 'cancelling', true)
       }
       if (payment.state === 'priced') {
         const now = (await stx.dbNow()).getTime()
@@ -1251,7 +1302,8 @@ export function paymentHoldCreated() {
  * `payment.check`: the provider's reading of the payment, after `pay.returned` or a notice. A hold
  * for exactly the amount → `held`. A payment the provider cancelled → released. Past the deadline
  * → `cancelling`. Anything else stays: whichever of the notice and `pay.returned` comes second
- * finds the payment held and changes nothing.
+ * finds the payment held and changes nothing. A hold that lands while paying is stopped is never to
+ * be charged (#1290, D214), recorded here so that no capture can come between.
  */
 export function paymentCheck() {
   return defineCommand({
@@ -1306,6 +1358,7 @@ export function paymentCheck() {
           })
           .where(eq(payments.id, payment.id))
         await logPayment(stx, payment, 'held')
+        await stopHeldWhilePaused(stx, payment, payment)
         return at(command, payment, 'held', true)
       }
       if (read.status === 'released') {
@@ -1359,6 +1412,8 @@ export function paymentSettle() {
       paymentId,
       from: z.enum(['priced', 'cancelling']),
       reason: CodeSchema,
+      /** The provider's refusal to make the hold, kept in the Log beside the reason. */
+      code: CodeSchema.optional(),
     }),
     origins: ['worker'],
     permission: null,
@@ -1386,7 +1441,7 @@ export function paymentSettle() {
         return refused(null, 'holds_pending')
       }
       const state = reason === 'stranded' ? 'stranded' : 'released'
-      await release(stx, payment, reason, state)
+      await release(stx, payment, reason, state, command.code)
       if (openAlertId !== null) await closePaymentAlert(stx, openAlertId)
       return at(command, payment, state, true)
     },
@@ -1479,16 +1534,6 @@ export async function shareHoldsPending(stx: ServiceTx, id: string): Promise<boo
   )
 }
 
-/** True once a close of the payment's bill was attempted: from then on it is never undone (#111). */
-export async function closeAttempted(stx: ServiceTx, id: string): Promise<boolean> {
-  const [step] = await stx.tx
-    .select({ seq: paymentSteps.seq })
-    .from(paymentSteps)
-    .where(and(eq(paymentSteps.paymentId, id), eq(paymentSteps.step, 'payAndClose')))
-    .limit(1)
-  return step !== undefined
-}
-
 /**
  * True once the payment's money is the venue's: `captured`, or taken before a close that is not
  * proven (D202: `unconfirmed` with what was taken), which a manager may refund (D148) as any other.
@@ -1526,6 +1571,11 @@ export async function captureAttempted(stx: ServiceTx, id: string): Promise<bool
  * form's values never go here. A move back's `attempting` row carries the lines it moves (#153); a
  * close's `attempting` row carries, as its answer, the POS reference of the bill it closes, so a
  * closed bill can later be told for this close's (D127's third proof, backend only: rule 3).
+ *
+ * No capture is attempted while paying is stopped at the card's account (`paying_stopped`, #1290,
+ * D214), again under the same key included: a pause that lands between the worker's look at the
+ * account and this step lets no charge through. The worker then records the payment as never to be
+ * charged, or waits where it may not be (a bill closed on the POS, a booking).
  */
 export function paymentStep() {
   return defineCommand({
@@ -1540,6 +1590,12 @@ export function paymentStep() {
         answer: PosRefSchema.nullable(),
         idempotencyKey: ProviderRefTextSchema,
         lines: PaymentStepLinesSchema.nullable().default(null),
+        /**
+         * The provider's own id of the call this step answers (#1290): backend only, for its support.
+         * None before the call, and none where no answer came. One in another shape is left out: the
+         * step matters more.
+         */
+        requestId: RefusalRequestIdSchema.nullable().catch(null).default(null),
         /**
          * The provider account the hold is about to be asked at (#1287), kept on the payment, and on
          * the guest's own hold in a group payment (#1290). Backend only (rule 3): no refusal, Log
@@ -1572,11 +1628,21 @@ export function paymentStep() {
     async handle(stx, command) {
       // Locked: two runs that both try to start a close or an entry are taken one at a time.
       const [payment] = await stx.tx
-        .select({ id: payments.id, providerAccountRef: payments.providerAccountRef })
+        .select({
+          id: payments.id,
+          providerKind: payments.providerKind,
+          providerAccountRef: payments.providerAccountRef,
+        })
         .from(payments)
         .where(and(eq(payments.id, command.paymentId), eq(payments.venueId, stx.venueId)))
         .for('update')
       if (payment === undefined) return refused(null, 'payment_missing')
+      // The attempt and the record that forbids it (`payment.stop_capture`) are written under this
+      // one lock, so exactly one of them comes first (#1290).
+      const charging = command.step === 'capture' && command.outcome === 'attempting'
+      if (charging && (await captureStopped(stx, payment.id))) {
+        return refused(null, 'capture_stopped')
+      }
       // One payment keeps to one account: a hold asked at another would leave the first out of sight.
       if (
         command.providerAccountRef !== null &&
@@ -1585,12 +1651,18 @@ export function paymentStep() {
       ) {
         return refused(null, 'provider_account_differs')
       }
+      // Where the card is held: a group payment keeps each guest's own.
+      let cardAccountRef = payment.providerAccountRef
       if (command.holdId !== null) {
         const [hold] = await stx.tx
-          .select({ state: paymentHolds.state })
+          .select({
+            state: paymentHolds.state,
+            providerAccountRef: paymentHolds.providerAccountRef,
+          })
           .from(paymentHolds)
           .where(and(eq(paymentHolds.id, command.holdId), eq(paymentHolds.paymentId, payment.id)))
         if (hold === undefined) return refused(null, 'payment_missing', { reason: 'hold_missing' })
+        cardAccountRef = hold.providerAccountRef ?? cardAccountRef
         // A hold is asked of the provider only while it is still asked for: a hold withdrawn or
         // let go before the call is never made, so it holds nothing (#543).
         if (
@@ -1600,6 +1672,15 @@ export function paymentStep() {
         ) {
           return refused(null, 'hold_not_requested', { state: hold.state })
         }
+      }
+      if (
+        charging &&
+        (await payingStoppedAt(stx, {
+          providerKind: payment.providerKind,
+          providerAccountRef: cardAccountRef,
+        }))
+      ) {
+        return refused(null, 'paying_stopped')
       }
       if (command.outcome === 'attempting' && ONCE_STEPS.includes(command.step)) {
         // A close is sent once, a prepayment's receipt sale once even after a refusal (#585: the
@@ -1649,10 +1730,12 @@ export function paymentStep() {
         step: command.step,
         outcome: command.outcome,
         answer: command.answer,
+        requestId: command.outcome === 'attempting' ? null : command.requestId,
         idempotencyKey: command.idempotencyKey,
         lines: command.lines,
         ...stx.provenance,
       })
+      await logLateStep(stx, payment.id, command)
       return accepted(null, { details: { paymentId: payment.id } })
     },
   })
@@ -1666,9 +1749,4 @@ async function holdAsked(stx: ServiceTx, id: string): Promise<boolean> {
     .where(and(eq(paymentSteps.paymentId, id), eq(paymentSteps.step, 'createHold')))
     .limit(1)
   return asked !== undefined
-}
-
-/** True for a payment in a final state (`PAYMENT_FINAL_STATES`). */
-export function isFinalPaymentState(state: string): boolean {
-  return (PAYMENT_FINAL_STATES as readonly string[]).includes(state)
 }

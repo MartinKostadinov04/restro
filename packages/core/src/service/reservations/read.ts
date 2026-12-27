@@ -299,7 +299,8 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/
 
 /**
  * The sheet's prepayment, from the reservation's `prepay_` columns and its payment: the payment says
- * what is held, and a capture the provider refused reads as not taken (`prepaymentNotTaken`).
+ * what is held, and a capture the provider refused reads as not taken (`prepaymentNotTaken`),
+ * or as being checked while its hold still stands past the payment's deadline (#1290).
  */
 async function prepaymentOfRow(
   tx: ReadTx,
@@ -340,11 +341,13 @@ async function prepaymentOfRow(
           )
   const life = prepaymentLife({ ...row, payment: payment ?? null }, now)
   const lost = payment === undefined ? null : accessLostEnding(payment.state)
+  // Past its deadline a refused capture's hold is still being let go: nothing is called over yet.
+  const checked = payment?.state === 'cancelling' && life === 'checking'
   const state = cash
     ? 'cash'
     : lost !== null
       ? lost
-      : payment !== undefined && prepaymentNotTaken(payment)
+      : payment !== undefined && prepaymentNotTaken(payment) && !checked
         ? 'not_taken'
         : payment !== undefined && prepaymentUnresolved(payment)
           ? 'unresolved'

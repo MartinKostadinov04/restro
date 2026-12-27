@@ -7,6 +7,7 @@
 import type { CsvRow } from '@restro/core/service'
 
 import { PAYMENT_STATE_WORDS, releaseReasonWord } from '@/service/payment-state-words'
+import { refundStateText } from '@/service/refund-state'
 
 import type { NightView, SentRowView, WhoView } from './night-view'
 import type { MoneySectionsView, PaymentRowView } from './payment-view'
@@ -81,7 +82,12 @@ export function paymentCsvRow(row: PaymentRowView, say: Say): CsvRow {
  */
 export function moneyCsvRows(
   money: MoneySectionsView,
-  input: { readonly say: Say; readonly provider: string | null },
+  input: {
+    readonly say: Say
+    readonly provider: string | null
+    /** An amount inside a sentence, as the screens write money (rule 8). */
+    readonly amount: (minor: number, currency: string) => string
+  },
 ): CsvRow[] {
   const { say } = input
   const provider = input.provider ?? say('pb_provider_none')
@@ -92,19 +98,14 @@ export function moneyCsvRows(
       table: tableText(say, refund.table, refund.numbered),
       reference: refund.paymentId,
       what: 'refund',
-      state: refund.failed
-        ? refund.seen === null
-          ? say('py_refund_failed', { provider })
-          : `${say('py_refund_failed', { provider })} · ${say('lg_pay_refund_seen')} · ${whoText(say, refund.seen.by)}, ${refund.seen.time}`
-        : refund.sending === true
-          ? say('py_refund_sending')
-          : refund.storno !== null
-            ? say('st_ok')
-            : // A song payment's refund has no storno to wait for (#869), nor a card's whole
-              // capture given back before any receipt (D202, #1068).
-              refund.song != null || refund.wholeCard === true
-              ? ''
-              : say('nt_fix_storno'),
+      state: refundStateText(refund, {
+        say,
+        who: (by) => whoText(say, by),
+        provider,
+        amt: input.amount(refund.amountMinor, refund.currency),
+        short: true,
+        stornoInColumns: true,
+      }),
       // A refund Restro sent for a line marked "Not served" names who asked (148), as the page does.
       ...(refund.requestedBy === null || refund.requestedBy === undefined
         ? {}
@@ -149,7 +150,11 @@ export function nightCsvRows(
     readonly timezone: string
     readonly payments?: readonly PaymentRowView[]
     /** Sections 5 and 6, for managers and owners (#222). */
-    readonly money?: { readonly sections: MoneySectionsView; readonly provider: string | null }
+    readonly money?: {
+      readonly sections: MoneySectionsView
+      readonly provider: string | null
+      readonly amount: (minor: number, currency: string) => string
+    }
   },
 ): CsvRow[] {
   const { say, source } = input
@@ -194,7 +199,7 @@ export function nightCsvRows(
   for (const row of sent) rows.push(sentCsvRow(row, { say, source }))
   for (const row of input.payments ?? []) rows.push(paymentCsvRow(row, say))
   if (input.money !== undefined) {
-    rows.push(...moneyCsvRows(input.money.sections, { say, provider: input.money.provider }))
+    rows.push(...moneyCsvRows(input.money.sections, { say, ...input.money }))
   }
 
   const totals = night.totals

@@ -14,6 +14,7 @@ import { asked, refusingFetch, seen } from './attack-session'
 import { ATTACKS, MIXED } from './attack-table'
 import {
   changedTables,
+  endOpenPayments,
   fingerprint,
   removeOrgs,
   type SeededOrg,
@@ -78,6 +79,7 @@ describe.skipIf(!hasDatabase)("the attack calls, on the caller's own ids", () =>
           sessionId: `s-${org.ownerId}`,
         }
         seen.reset()
+        if (entry.needsNoOpenPayment === true) await endOpenPayments(owner, org.tenantId)
         const before = await fingerprint(owner, org.tenantId)
         let answer: unknown
         try {

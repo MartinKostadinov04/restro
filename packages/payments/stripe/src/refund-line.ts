@@ -7,6 +7,9 @@
 //   - a payment that is not Restro's (no payment id of ours on it, or another one's);
 //   - a payment that is not captured;
 //   - an amount above what is left of the payment to refund.
+// A read of the payment that Stripe refuses for access is answered as that refusal, as the refund
+// itself would be: Restro then says the refund waits for access. Any other failed read is `unknown`.
+// Neither sends a refund.
 // A retry of the same refund row repeats the same idempotency key, so Stripe refunds once. The
 // refund is stamped with our refund row (`restro_refund`), so a refund made with this key without
 // Restro's own code can be told from the venue's own, made in its dashboard.
@@ -15,6 +18,7 @@
 // step uses the platform's key, which has no refund right (`createStripeProvider`).
 
 import {
+  type PaymentRefusal,
   type PaymentWriteOutcome,
   type ProviderPayment,
   type ProviderRef,
@@ -28,8 +32,13 @@ import type Stripe from 'stripe'
 
 import { RefundSchema } from './api'
 import { withoutSecrets } from './config'
-import { classify, failedWrite } from './errors'
+import { callId, classify, failedWrite, requestIdOf, traceOf } from './errors'
 import { providerRefund, REFUND_METADATA_KEY } from './mapping'
+
+/** The payment as it was read, or why not: `accessRefusal` when Stripe refused the read for access. */
+export type RefundPaymentRead =
+  | Reading<ProviderPayment | null>
+  | { readonly complete: false; readonly reason: string; readonly accessRefusal: PaymentRefusal }
 
 export interface RefundLineDeps {
   /** A client built with the refund-only restricted key. */
@@ -41,7 +50,7 @@ export interface RefundLineDeps {
   readonly readPayment: (
     accountRef: ProviderRef,
     paymentRef: ProviderRef,
-  ) => Promise<Reading<ProviderPayment | null>>
+  ) => Promise<RefundPaymentRead>
 }
 
 function refusedBy(code: 'not_eligible' | 'amount_above_remaining', detail: string) {
@@ -58,6 +67,7 @@ export async function refundLine(
   const req = RefundLineRequestSchema.parse(request)
   const read = await deps.readPayment(req.accountRef, req.paymentRef)
   if (!read.complete) {
+    if ('accessRefusal' in read) return { kind: 'refused', refusal: read.accessRefusal }
     return { kind: 'unknown', reason: withoutSecrets(read.reason).slice(0, 500) }
   }
   const payment = read.value
@@ -87,13 +97,20 @@ export async function refundLine(
   } catch (error) {
     const classified = classify('refundLine', error)
     if (classified.kind === 'already_released') {
-      return { kind: 'unknown', reason: 'Stripe answered an unexpected state' }
+      return {
+        kind: 'unknown',
+        reason: 'Stripe answered an unexpected state',
+        ...callId(traceOf(error).requestId),
+      }
     }
-    return failedWrite(classified)
+    return failedWrite(classified, error)
   }
+  const call = callId(requestIdOf(answer))
   const refund = RefundSchema.safeParse(answer)
-  if (!refund.success) return { kind: 'unknown', reason: 'Stripe answered an unreadable refund' }
+  if (!refund.success) {
+    return { kind: 'unknown', reason: 'Stripe answered an unreadable refund', ...call }
+  }
   const mapped = providerRefund(refund.data)
-  if (!mapped.ok) return { kind: 'unknown', reason: mapped.reason.slice(0, 500) }
-  return { kind: 'done', result: mapped.value }
+  if (!mapped.ok) return { kind: 'unknown', reason: mapped.reason.slice(0, 500), ...call }
+  return { kind: 'done', result: mapped.value, ...call }
 }

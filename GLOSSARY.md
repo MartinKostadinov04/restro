@@ -26,7 +26,7 @@ A venue with no POS, whose menus Restro's users build and fully control. "By han
 _Avoid_: by-hand venue, Restro venue, manual venue
 
 **Module**:
-A part of what a venue does that it can have or not: Ordering, Reservations, Song requests (D155). Each has its own group in the venue's sidebar, its screens, its own Settings and its rights (D161, D156). The menu is not a module: every venue has it. A venue has **access** to a module (Restro's team gives it), and a module it has access to is **on** or **off** (the organisation's owner switches it), both in Venue › Settings › Модули (D210; `venues.settings.modules_opened`, written by `setOpenedModules`, and `venues.settings.modules`, written by `setModules`). Off means not shown and refused, and deletes nothing. A venue from before the switch reads with Ordering and Reservations on; a new venue starts with access to none. Interface: "Модул / Module"; code: `module`.
+A part of what a venue does that it can have or not: Ordering, Reservations, Song requests (D155). Each has its screens, its entries in the venue's side menu (D217), its own Settings and its rights (D161, D156). The menu is not a module: every venue has it. A venue has **access** to a module (Restro's team gives it), and a module it has access to is **on** or **off** (the organisation's owner switches it), both in Venue › Settings › Модули (D210; `venues.settings.modules_opened`, written by `setOpenedModules`, and `venues.settings.modules`, written by `setModules`). Off means not shown and refused, and deletes nothing. A venue from before the switch reads with Ordering and Reservations on; a new venue starts with access to none. Interface: "Модул / Module"; code: `module`.
 _Avoid_: feature base, add-on, feature (clashes with Guest feature); for access: open, unlocked, enabled
 
 **Screen**:
@@ -150,11 +150,14 @@ An item or section guests do not see at all.
 ## Publishing and design
 
 **Studio**:
-The admin tab where a venue's menus are arranged (Structure) and styled (Design).
+The admin tab where a venue's menus are arranged (Structure), styled (Design) and its tags kept (Tags).
 _Avoid_: composer (its old name, still in code), editor, builder
 
 **Structure**:
 The part of the Studio where a venue arranges its menus: sections, items, order, hiding, sold out.
+
+**Tags**:
+The part of the Studio where a venue keeps its tags: their names, colours and order, which items hold each, and whether guests can filter by tags and diet.
 
 **Design**:
 The part of the Studio where a venue styles its menus: the Style, the colours and fonts, and in Advanced every component of the guest page.

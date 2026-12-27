@@ -82,27 +82,35 @@ async function addFiles(
 }
 
 const chooseFiles = (page: Page) => page.getByRole('button', { name: 'Избери файлове' })
-const fillLink = (page: Page) => page.getByRole('link', { name: 'Попълни от файл' })
-
-/** The item sheet of one item, opened by its address, and the text of one of its fields. */
-async function field(page: Page, item: string, key: 'description' | 'portion') {
-  await page.goto(studio(item))
-  const row = page.getByTestId('item-sheet').locator(`[data-field-key="${key}"]`)
-  await expect(row).toBeVisible()
-  return row
+/** "Fill in from a file" from the Studio: the menu's name, then the entry (#1367). */
+async function openFill(page: Page, press = (target: Locator) => target.click()) {
+  await press(page.getByTestId('menu-switcher'))
+  await press(page.getByRole('menuitem', { name: 'Попълни от файл' }))
 }
 
-/** The Media tab of one item's sheet, opened by its address. */
-async function media(page: Page, item: string) {
+/** The item sheet of one item, opened by its address, and one of its values. */
+async function field(page: Page, item: string, key: 'description' | 'portion') {
   await page.goto(studio(item))
   const sheet = page.getByTestId('item-sheet')
-  const tab = sheet.getByRole('tab', { name: 'Медия' })
-  // The tab may be drawn before it listens: press until it is the open one.
-  await expect(async () => {
-    await tab.click()
-    await expect(tab).toHaveAttribute('aria-selected', 'true', { timeout: 1_000 })
-  }).toPass()
-  return sheet.getByTestId('item-sheet-media')
+  // The description is a box on the page; the portion shows on its folded line.
+  const value =
+    key === 'description'
+      ? sheet.locator('[data-field-key="description"] textarea')
+      : sheet.locator('[data-fold="portion"]')
+  await expect(value).toBeVisible()
+  return value
+}
+
+/** The sheet has loaded and holds no photo. */
+async function expectNoPhoto(photo: Locator) {
+  await expect(photo).toBeVisible()
+  await expect(photo.getByTestId('item-image')).toHaveCount(0)
+}
+
+/** The photo of one item's sheet, opened by its address. */
+async function media(page: Page, item: string) {
+  await page.goto(studio(item))
+  return page.getByTestId('item-sheet').getByTestId('item-sheet-media')
 }
 
 test('puts a list and pictures on the menu, shows them, and takes them back', async ({
@@ -115,7 +123,7 @@ test('puts a list and pictures on the menu, shows them, and takes them back', as
   await page.goto(studio())
   taps = 0
 
-  await tap(fillLink(page))
+  await openFill(page, tap)
   await expect(page.getByTestId('venue-screen-title')).toHaveText('Попълване от файл')
   const pictures = [NAMED, OWN_NAME, BY_HAND]
   await addFiles(page, () => tap(chooseFiles(page)), LIST_WITH_PICTURES, pictures)
@@ -146,12 +154,12 @@ test('puts a list and pictures on the menu, shows them, and takes them back', as
   await tap(page.getByRole('button', { name: 'Запази' }))
   await expect(page.getByText('Записано. Попълнени артикули: 3')).toBeVisible({ timeout: 60_000 })
   // 4 for the whole upload, and 2 for each of the three that were wrong.
-  expect(taps).toBe(10)
+  expect(taps).toBe(11)
 
   const sheet = await context.newPage()
-  await expect(await field(sheet, TARATOR, 'description')).toContainText(NEW_TARATOR)
+  await expect(await field(sheet, TARATOR, 'description')).toHaveValue(new RegExp(NEW_TARATOR))
   await expect(await field(sheet, TARATOR, 'portion')).toContainText('250')
-  await expect(await field(sheet, LEMONADE, 'description')).toContainText(AS_BEFORE)
+  await expect(await field(sheet, LEMONADE, 'description')).toHaveValue(new RegExp(AS_BEFORE))
   for (const item of [TARATOR, CAKE, AYRAN]) {
     await expect((await media(sheet, item)).getByTestId('item-image')).toBeVisible()
   }
@@ -160,10 +168,10 @@ test('puts a list and pictures on the menu, shows them, and takes them back', as
   await tap(page.getByRole('button', { name: 'Върни' }))
   await expect(page.getByText('3 артикула са върнати както бяха.')).toBeVisible()
   expect(taps).toBe(1)
-  await expect(await field(sheet, TARATOR, 'description')).not.toContainText(NEW_TARATOR)
+  await expect(await field(sheet, TARATOR, 'description')).not.toHaveValue(new RegExp(NEW_TARATOR))
   await expect(await field(sheet, TARATOR, 'portion')).not.toContainText('250')
   for (const item of [TARATOR, CAKE, AYRAN]) {
-    await expect(await media(sheet, item)).toContainText('Още няма снимка')
+    await expectNoPhoto(await media(sheet, item))
   }
   await sheet.close()
 })
@@ -177,7 +185,7 @@ test('takes pictures with no list, and sends none it has already', async ({ page
   })
   taps = 0
 
-  await tap(fillLink(page))
+  await openFill(page, tap)
   // The same bytes as before: the store has them.
   await addFiles(page, () => tap(chooseFiles(page)), null, [OWN_NAME])
   await expect(page.getByTestId('fill-pictures')).toBeVisible()
@@ -187,21 +195,21 @@ test('takes pictures with no list, and sends none it has already', async ({ page
   await expect(page.getByRole('checkbox', { name: 'Торта' })).toBeChecked()
   await tap(page.getByRole('button', { name: 'Запази' }))
   await expect(page.getByText('Записано. Попълнени артикули: 1')).toBeVisible({ timeout: 60_000 })
-  expect(taps).toBe(4)
+  expect(taps).toBe(5)
   expect(sent).toEqual([])
 
   const sheet = await context.newPage()
   await expect((await media(sheet, CAKE)).getByTestId('item-image')).toBeVisible()
   await page.getByRole('button', { name: 'Върни' }).click()
   await expect(page.getByText('1 артикул е върнат както беше.')).toBeVisible()
-  await expect(await media(sheet, CAKE)).toContainText('Още няма снимка')
+  await expectNoPhoto(await media(sheet, CAKE))
   await sheet.close()
 })
 
 test('takes an Excel list, and takes it back later from the earlier ones', async ({ page }) => {
   await signInAs(page, OWNER_EMAIL)
   await page.goto(studio())
-  await fillLink(page).click()
+  await openFill(page)
   await addFiles(
     page,
     () => chooseFiles(page).click(),
@@ -218,18 +226,18 @@ test('takes an Excel list, and takes it back later from the earlier ones', async
   await page.getByRole('link', { name: 'Към студиото' }).click()
 
   taps = 0
-  await tap(fillLink(page))
+  await openFill(page, tap)
   const uploads = page.getByTestId('fill-uploads')
   await tap(uploads.getByRole('button', { name: 'Върни' }))
   await expect(uploads.getByText('1 артикул е върнат както беше.')).toBeVisible()
-  expect(taps).toBe(2)
+  expect(taps).toBe(3)
 })
 
 test('gives the list of the menu', async ({ page }) => {
   await signInAs(page, OWNER_EMAIL)
   await page.goto(studio())
   taps = 0
-  await tap(fillLink(page))
+  await openFill(page, tap)
   const download = page.waitForEvent('download')
   await tap(page.getByRole('button', { name: 'Изтегли за Excel (CSV)' }))
   const file = await download
@@ -237,7 +245,7 @@ test('gives the list of the menu', async ({ page }) => {
   const text = await readFile(await file.path(), 'utf8')
   expect(text).toContain('Име [name]')
   expect(text).toContain(AS_BEFORE)
-  expect(taps).toBe(2)
+  expect(taps).toBe(3)
 })
 
 /** Nothing on the page scrolls sideways. */

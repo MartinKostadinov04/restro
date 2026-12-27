@@ -320,6 +320,8 @@ describe('screenAddressRedirect: one address per screen (C1, C9)', () => {
     ['tables', 'view=log', everything, '/venues/vn_1/tables'],
     ['tonight', 'view=log', everything, null],
     ['tonight', 'view=log&day=2026-11-18', everything, null],
+    // The line a payment's "Why" opens (#1290).
+    ['tonight', 'view=log&day=2026-11-18&entry=12', everything, null],
     ['tonight', 'section=hours', everything, '/venues/vn_1/tonight'],
     ['reservations', 'view=plan&guest=gs_1', everything, null],
     ['reservations', 'menu=mn_1', everything, '/venues/vn_1/reservations'],

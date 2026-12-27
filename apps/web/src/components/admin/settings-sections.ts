@@ -32,6 +32,11 @@ export const SETTINGS_SECTIONS = [
 /** The address of the Settings area; `/settings` redirects to the first section. */
 export const SETTINGS_PATH = '/settings'
 
+/** Whether a path is one of the organisation's Settings pages. */
+export function isOrganizationSettingsPath(pathname: string): boolean {
+  return pathname === SETTINGS_PATH || pathname.startsWith(`${SETTINGS_PATH}/`)
+}
+
 /** The address of one section. */
 export function settingsSectionPath(section: SettingsSectionDef): string {
   return `${SETTINGS_PATH}/${section.value}`

@@ -16,7 +16,7 @@ import {
   appDatabaseUrl,
   cleanUp,
   hasDatabase,
-  NO_OPEN_PREPAYMENTS,
+  NO_OPEN_PAYMENTS,
   openOwnerPool,
   testSlug,
 } from './test-database'
@@ -141,7 +141,7 @@ describe.skipIf(!hasDatabase)('unpublishVenue (as the restro_app role)', () => {
 
   it('refuses a deleted venue and one the tenant does not have', async () => {
     const { venueId } = await publishedVenue('Gone')
-    await archiveVenue(app, tenant, venueId, NO_OPEN_PREPAYMENTS)
+    await archiveVenue(app, tenant, venueId, NO_OPEN_PAYMENTS)
     await expect(unpublishVenue(app, tenant, venueId)).rejects.toMatchObject({
       code: 'venue_archived',
     })

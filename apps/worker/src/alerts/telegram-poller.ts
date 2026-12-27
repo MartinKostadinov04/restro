@@ -14,6 +14,7 @@
 
 import { randomUUID } from 'node:crypto'
 
+import { homeLanguage } from '@restro/core'
 import {
   type AlertLocale,
   alertLocale,
@@ -69,7 +70,12 @@ export async function venueOfChat(pool: DbPool, chatId: string): Promise<VenueOf
   for (const organisation of organisations) {
     const [venue] = await withTenant(pool, organisation.id, (tx) =>
       tx
-        .select({ id: venues.id, timezone: venues.timezone, defaultLocale: venues.defaultLocale })
+        .select({
+          id: venues.id,
+          timezone: venues.timezone,
+          defaultLocale: venues.defaultLocale,
+          settings: venues.settings,
+        })
         .from(venues)
         .where(
           and(
@@ -83,7 +89,7 @@ export async function venueOfChat(pool: DbPool, chatId: string): Promise<VenueOf
         tenantId: organisation.id,
         venueId: venue.id,
         timezone: venue.timezone,
-        locale: alertLocale(venue.defaultLocale),
+        locale: alertLocale(homeLanguage(venue)),
       }
     }
   }

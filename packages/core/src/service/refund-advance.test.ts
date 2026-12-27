@@ -18,6 +18,7 @@ import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import type { ServiceActor, ServiceContext } from './context'
 import {
   applyService,
+  type PendingRefund,
   pendingRefunds,
   readPaymentDetail,
   refundBoundsProblem,
@@ -416,9 +417,12 @@ describe.skipIf(!hasDatabase)(
       expect(await rowsOf(ivan.prepayment.id)).toHaveLength(1)
 
       // The worker finds both, each against the bill's line and night, and its bounds hold.
-      const pending = (await pendingRefunds(world.app)).filter(
-        (row) => row.refundId === card[0]?.id || row.refundId === booking[0]?.id,
-      )
+      const pending: PendingRefund[] = []
+      for await (const entry of pendingRefunds(world.app)) {
+        if (!('refund' in entry)) continue
+        const { refundId } = entry.refund
+        if (refundId === card[0]?.id || refundId === booking[0]?.id) pending.push(entry.refund)
+      }
       expect(pending).toHaveLength(2)
       const prepaymentPart = pending.find((row) => row.paymentId === ivan.prepayment.id)
       expect(prepaymentPart).toMatchObject({
@@ -506,6 +510,53 @@ describe.skipIf(!hasDatabase)(
       expect(await alertsOf('prepayment_refunded_while_deducted', stray.bill.id)).toHaveLength(1)
       await account()
     })
+
+    it('takes the venue’s account before the payment for a stray refund of a payment with no table (#1290)', async () => {
+      // As every other step does (`lockAccountRow`): the other way round the two could block each
+      // other, and the stop after a stray refund would be lost with the reading.
+      const stray = await advanced({ table: 14 })
+      const holder = await world.owner.connect()
+      try {
+        await holder.query('begin')
+        const { rows } = await holder.query<{ pid: number }>('select pg_backend_pid() as pid')
+        await holder.query(
+          'select 1 from restro.payment_accounts where venue_id = $1 for no key update',
+          [world.venueId],
+        )
+        // The worker reads again after `busy`, which a wait of two seconds ends in on a slow machine.
+        const refunds = [{ ref: 're_stray_2', amountMinor: 700, rf: newId('rf') }]
+        const reading = (async () => {
+          for (;;) {
+            const result = await observe(stray.prepayment, refunds)
+            if (result.status !== 'refused' || result.code !== 'busy') return result
+          }
+        })()
+        await expect
+          .poll(
+            async () =>
+              (
+                await world.owner.query<{ n: number }>(
+                  `select count(*)::int as n from pg_stat_activity
+                    where $1::int = any(pg_blocking_pids(pid))`,
+                  [rows[0]?.pid],
+                )
+              ).rows[0]?.n,
+            { timeout: 20_000 },
+          )
+          .toBe(1)
+        // The reading waits for the account and holds no payment yet.
+        await holder.query('select 1 from restro.payments where id = $1 for update nowait', [
+          stray.prepayment.id,
+        ])
+        await holder.query('commit')
+        expect(await reading).toMatchObject({ status: 'accepted', details: { refundsStray: 1 } })
+        expect(await routeOff()).toBe(true)
+      } finally {
+        await holder.query('rollback')
+        holder.release()
+        await account()
+      }
+    }, 60_000)
 
     it('takes a second bottle wholly off the prepayment once the card has nothing left', async () => {
       const ivan = await advanced({ table: 4, lines: [3_000, 3_000, 15_000] })
@@ -668,6 +719,23 @@ describe.skipIf(!hasDatabase)(
         [group.cards[1]?.holdId, '400'],
       ])
       expect((await rowsOf(group.prepayment.id)).map((row) => row.amount_minor)).toEqual(['2000'])
+    })
+
+    it('leaves out a card that was let go and charged all the same (#1290)', async () => {
+      const group = await advanced({ table: 9, shared: [600, 400, 500] })
+      // Its guest took their part back, and it is given back whole: it paid nothing of the bill.
+      await world.owner.query(
+        `update restro.payment_holds set reason = 'withdrawn' where id = $1`,
+        [group.cards[2]?.holdId],
+      )
+      expect(await tap(group.bill.id)).toMatchObject({
+        status: 'accepted',
+        details: { amountMinor: 3_000, cards: 2, prepaymentMinor: 2_000 },
+      })
+      expect((await rowsOf(group.bill.id)).map((row) => [row.hold_id, row.amount_minor])).toEqual([
+        [group.cards[0]?.holdId, '600'],
+        [group.cards[1]?.holdId, '400'],
+      ])
     })
   },
 )

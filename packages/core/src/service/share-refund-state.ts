@@ -4,8 +4,10 @@
 //
 // The lines go back once every captured card's refund has ended: sent to the provider, or failed
 // on its last try (`REFUND_CARD_TRIES`). A card whose tries ran out is the venue's to refund itself:
-// Tonight lists it for a manager ("Needs you", `refundsFailedAfterStorno`), and keeping the lines
+// Tonight lists it for a manager ("Needs you", `refundsFailed`), and keeping the lines
 // on the payment table would only hold the open bill away from its table.
+
+import { refundNotKnown } from './refund-result'
 
 /**
  * How many times one card's refund of a group payment's line is asked of the provider, the first
@@ -21,6 +23,8 @@ export interface ShareRefundCard {
   readonly id: string
   readonly state: string
   readonly capturedMinor: number | null
+  /** What the provider's reading says went back to the card, the venue's own refunds included. */
+  readonly refundedMinor: number
 }
 
 /** One `share_ended` refund row, as the rule reads it. */
@@ -28,11 +32,18 @@ export interface ShareRefundTry {
   readonly holdId: string | null
   readonly failedAt: Date | null
   readonly providerRefundRef: string | null
+  readonly confirmedAt: Date | null
+  /** When Restro said that nobody knows whether it went through (#1290); null for any other. */
+  readonly unknownAt: Date | null
+  /** What a person recorded since (`REFUND_ANSWERS`). */
+  readonly answer: string | null
 }
 
 /**
  * True once every captured card's whole refund has ended: one try sent (the provider gave it an id,
- * and it did not fail), or every try failed and they ran out. True where no card was captured.
+ * and it did not fail), or every try failed and they ran out, or nothing is left to give back (the
+ * venue refunded the card itself, #1290). One whose result isn't known has ended as well, whatever a
+ * person answers: Restro sends that card nothing more. True where no card was captured.
  */
 export function shareRefundsEnded(
   cards: readonly ShareRefundCard[],
@@ -43,6 +54,39 @@ export function shareRefundsEnded(
     .every((card) => {
       const mine = tries.filter((row) => row.holdId === card.id)
       if (mine.some((row) => row.failedAt === null && row.providerRefundRef !== null)) return true
-      return mine.length >= REFUND_CARD_TRIES && mine.every((row) => row.failedAt !== null)
+      if (mine.some((row) => row.unknownAt !== null)) return true
+      const nothingLeft = card.refundedMinor >= (card.capturedMinor ?? 0)
+      return (
+        mine.length >= (nothingLeft ? 1 : REFUND_CARD_TRIES) &&
+        mine.every((row) => row.failedAt !== null)
+      )
     })
+}
+
+/**
+ * True while the card is charged and Restro gives nothing of it back any more: its tries ran out, or
+ * a person recorded that the last one did not go through, and the venue has not refunded it in full
+ * itself. The guest who paid with it is told so (#1290).
+ */
+export function cardRefundFailed(card: ShareRefundCard, tries: readonly ShareRefundTry[]): boolean {
+  const captured = card.capturedMinor ?? 0
+  if (card.state !== 'captured' || captured <= 0 || card.refundedMinor >= captured) return false
+  const mine = tries.filter((row) => row.holdId === card.id)
+  return (
+    mine.every((row) => row.failedAt !== null) &&
+    (mine.length >= REFUND_CARD_TRIES || mine.some((row) => row.unknownAt !== null))
+  )
+}
+
+/**
+ * True while the card is charged and nobody knows whether it was given back (#1290): the guest who
+ * paid with it is told so, and to ask the staff.
+ */
+export function cardRefundNotKnown(
+  card: ShareRefundCard,
+  tries: readonly ShareRefundTry[],
+): boolean {
+  const captured = card.capturedMinor ?? 0
+  if (card.state !== 'captured' || captured <= 0 || card.refundedMinor >= captured) return false
+  return tries.some((row) => row.holdId === card.id && refundNotKnown(row))
 }

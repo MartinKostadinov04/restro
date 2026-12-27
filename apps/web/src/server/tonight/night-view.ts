@@ -15,7 +15,9 @@ import { CHANGED_PARTS, type ChangedPart } from '@restro/core/apply'
 import {
   type AlertLocale,
   alertMessage,
+  type EndedCount,
   type FailureView,
+  type LogEnded,
   type LogItemName,
   type LogKind,
   type LogLine,
@@ -27,13 +29,16 @@ import {
   type SentOrderDetail,
   type SentOrderPage,
   type SentOrderRow,
+  type StopKind,
   tableLabel,
-  type Who,
 } from '@restro/core/service'
 
 import { providerDisplayName } from '@/connectors/notices'
 
 import type { ActionRow, Can } from './view'
+import { type WhoView, whoView } from './who'
+
+export { type WhoView, whoView }
 
 /** The venue's own time, `HH:mm`, whatever the server's zone is (the CLAUDE.md time rule). */
 export function clockIn(timezone: string): (value: Date | string | null) => string | null {
@@ -125,12 +130,6 @@ export const REASON_WORD_CODES: readonly string[] = [
 
 // ──────────────────────────────── who did it ────────────────────────────────
 
-/** Who did a step: a name, Restro, or a guest's phone; `telegram` when it came from Telegram. */
-export interface WhoView {
-  readonly who: Who
-  readonly telegram: boolean
-}
-
 /** A manager's answers to a payment, as the Log keeps them (`payment.answer`). */
 export const PAYMENT_ANSWER_CODES = [
   'receipt_printed',
@@ -147,11 +146,6 @@ const answerCodeOf = (value: string | null): PaymentAnswerCode | null =>
   (PAYMENT_ANSWER_CODES as readonly (string | null)[]).includes(value)
     ? (value as PaymentAnswerCode)
     : null
-
-export const whoView = (who: Who, via: string | null): WhoView => ({
-  who,
-  telegram: via === 'telegram',
-})
 
 // ───────────────────────────────── sent orders ─────────────────────────────────
 
@@ -402,6 +396,7 @@ export type SettingWord =
   | 'paying'
   | 'payments'
   | 'refunds'
+  | 'menu_languages'
   | 'setting'
 
 /** The part of the ordering settings each key belongs to, as Settings groups them. */
@@ -441,6 +436,8 @@ const SETTING_REASON_WORDS: Readonly<Record<string, SettingWord>> = {
   payments_lost: 'payments',
   // An owner switching Restro's own refunds back on after the tripwire stopped them (#451).
   refund_route: 'refunds',
+  // The languages guests read the menus in (D218).
+  languages: 'menu_languages',
 }
 
 /**
@@ -519,6 +516,11 @@ export interface LogLineView {
    * table freed after the charge, or the hold's release refused. Null for every other line.
    */
   readonly paymentReason: 'table_freed' | 'release_refused' | null
+  /**
+   * The step where a payment ended because its provider refused Restro's access (#1290): recorded
+   * only once it is certain the card is never charged. `provider` names who refused.
+   */
+  readonly accessRefused: boolean
   /** The answer a manager gave, by its own words: never a receipt word for a till answer. */
   readonly paymentAnswer: PaymentAnswerCode | null
   /** The payment a line is about, for its sheet. */
@@ -537,6 +539,10 @@ export interface LogLineView {
    * to the provider, confirmed by its list, or did not go through. Only on those entries.
    */
   readonly refundStep?: 'requested' | 'sent' | 'confirmed' | 'failed'
+  /** A `payment.refund_answered` line (#1290): what the person recorded, or `undone`. */
+  readonly refundAnswer?: 'refunded' | 'not_refunded' | 'undone'
+  /** A `payment.no_receipt` line taken back by Undo (#1290). */
+  readonly noReceiptUndone?: boolean
   readonly sentOrdersOfDay: number | null
   /** The bills still open when the night ended (#332); null for any other entry. */
   readonly openBills: number | null
@@ -563,6 +569,13 @@ export interface LogLineView {
    * sentence names. A fixed code and never a note; null for every other line.
    */
   readonly songReason: string | null
+  /** For `paying.stopped` only (#1290): Restro's own key was refused, not the venue's account. */
+  readonly restroKey?: boolean
+  /**
+   * For `payment_account.removed` only (#1290): the venue's account at the provider was closed, or
+   * only Restro's access to it removed; and whether it is an account the venue used before.
+   */
+  readonly accountRemoved?: { readonly closed: boolean; readonly earlier: boolean }
   /** A waiter call entry's kinds (#180): the one asked for, or all of a call that ended. */
   readonly callKinds: readonly string[]
   /** The Undo of "Handled" (RR-58): a `waiter_call.done` line that opens the call again. */
@@ -588,6 +601,37 @@ export interface LogLineView {
    * time, its fixed codes for Restro's team only. Absent where none was kept.
    */
   readonly failure?: FailureView
+  /**
+   * A line that stopped payments (#1290): what kind of stop it was, whether card payments in the
+   * app were on and stopped with it, and how many payments it ended, counted when it was read.
+   * Null `ended` is a stop that ended none.
+   */
+  readonly stop?: {
+    readonly kind: StopKind
+    readonly payingPaused: boolean
+    readonly ended: EndedCount | null
+  }
+  /** A line where a payment ended because of a stop (#1290): which one, and where it is read. */
+  readonly why?: {
+    readonly seq: number
+    readonly kind: StopKind
+    readonly provider: string | null
+    /** The stop's own service day, and when it came: with its date where this line's day differs. */
+    readonly day: string
+    readonly when: string
+  }
+  /**
+   * A `payment.late_answer` line (#1290): what the provider said after the payment had ended, and
+   * what the payment was for. A song request is named as its money rows name it.
+   */
+  readonly lateAnswer?: {
+    readonly charged: boolean
+    readonly of: 'table' | 'song' | 'booking'
+    readonly song: { readonly title: string | null; readonly artist: string | null } | null
+    readonly paymentNumber: string
+  }
+  /** The night a line is of, as a date: only on a payment listed under a stop of another night. */
+  readonly date?: string
 }
 
 /**
@@ -603,6 +647,29 @@ export function menuTextIn(locale: AlertLocale, item: LogItemName | null): strin
   const own = entries.find(([key]) => key === locale || key.startsWith(`${locale}_`))
   const fallback = entries.find(([key]) => key === item.defaultLocale)
   return (own ?? fallback ?? entries[0])?.[1] ?? null
+}
+
+/** `26 October` / `26 октомври` for a service day. */
+function dateIn(locale: AlertLocale, day: string): string {
+  return new Intl.DateTimeFormat(locale === 'bg' ? 'bg-BG' : 'en-GB', {
+    day: 'numeric',
+    month: 'long',
+    timeZone: 'UTC',
+  }).format(new Date(`${day}T00:00:00Z`))
+}
+
+/** The stops whose own line already says that card payments in the app stopped. */
+const SAYS_PAYING_STOPPED: ReadonlySet<StopKind> = new Set(['restro_key', 'outage'])
+
+/** What a payment's late answer was about, by the request or the table its line names. */
+function lateAnswerOf(line: LogLine): LogLineView['lateAnswer'] {
+  const song = line.song ?? null
+  return {
+    charged: line.toState === 'charged',
+    of: song !== null ? 'song' : line.table !== null ? 'table' : 'booking',
+    song: song === null ? null : { title: song.title, artist: song.artist },
+    paymentNumber: line.paymentId === null ? '' : paymentNumberOf(line.paymentId),
+  }
 }
 
 /** The Log's day as the screen draws it. */
@@ -699,13 +766,19 @@ export function logLineView(
                   : // A payment's alert with no table is a song request's (#796) where the line names
                     // the request, else a booking's prepayment (#657, #661).
                     line.paymentId !== null && line.table === null
-                    ? typeof line.songRequestId === 'string'
-                      ? { songRequestId: line.songRequestId }
-                      : { booking: true }
+                    ? {
+                        ...(typeof line.songRequestId === 'string'
+                          ? { songRequestId: line.songRequestId }
+                          : { booking: true }),
+                        // One about a refund says so, whoever's payment it is (#1290).
+                        ...(line.alertSaid?.step === undefined
+                          ? {}
+                          : { step: line.alertSaid.step }),
+                      }
                     : // A floor alert's count of tables (#960).
                       typeof line.alertCount === 'number'
                       ? { count: line.alertCount }
-                      : {},
+                      : (line.alertSaid ?? {}),
           },
           {
             locale: input.locale,
@@ -739,6 +812,7 @@ export function logLineView(
       (line.reason === 'table_freed' || line.reason === 'release_refused')
         ? line.reason
         : null,
+    accessRefused: line.kind === 'payment.state' && line.cause === 'access_refused',
     paymentAnswer: line.kind === 'payment.answered' ? answerCodeOf(line.toState) : null,
     paymentId: line.paymentId,
     provider: providerDisplayName(line.providerKind),
@@ -759,6 +833,15 @@ export function logLineView(
               : ('requested' as const),
         }
       : {}),
+    ...(line.kind === 'payment.refund_answered'
+      ? {
+          refundAnswer:
+            line.toState === 'refunded' || line.toState === 'not_refunded'
+              ? line.toState
+              : ('undone' as const),
+        }
+      : {}),
+    ...(line.kind === 'payment.no_receipt' ? { noReceiptUndone: line.toState === 'open' } : {}),
     sentOrdersOfDay: line.sentOrdersOfDay,
     openBills: line.openBills,
     endedEarly: line.kind === 'night.closed' && line.reason === 'ended_early',
@@ -766,6 +849,15 @@ export function logLineView(
     songStatus: SONG_KINDS.has(line.kind) ? line.toState : null,
     songGreeting: (line.songKind ?? null) === null ? null : line.songKind === 'greeting',
     songReason: line.kind === 'song_request.report' ? line.reason : null,
+    ...(line.kind === 'paying.stopped' ? { restroKey: line.reason === 'restro_key' } : {}),
+    ...(line.kind === 'payment_account.removed'
+      ? {
+          accountRemoved: {
+            closed: line.reason === 'account_closed',
+            earlier: line.earlierAccount === true,
+          },
+        }
+      : {}),
     callKinds: line.callKinds,
     callUndone: line.kind === 'waiter_call.done' && line.toState === 'open',
     ...(line.kind === 'receipt.brought'
@@ -786,7 +878,53 @@ export function logLineView(
           },
         }
       : {}),
+    ...(line.stop === undefined
+      ? {}
+      : {
+          stop: {
+            kind: line.stop.kind,
+            payingPaused: line.stop.payingStopped && !SAYS_PAYING_STOPPED.has(line.stop.kind),
+            ended: line.stop.ended,
+          },
+        }),
+    ...(line.why === undefined
+      ? {}
+      : {
+          why: {
+            seq: line.why.seq,
+            kind: line.why.kind,
+            provider: providerDisplayName(line.why.providerKind),
+            day: line.why.day,
+            when:
+              line.why.day === line.day
+                ? (input.clock(line.why.at) ?? '')
+                : `${dateIn(input.locale, line.why.day)}, ${input.clock(line.why.at) ?? ''}`,
+          },
+        }),
+    ...(line.kind === 'payment.late_answer' ? { lateAnswer: lateAnswerOf(line) } : {}),
   }
+}
+
+/**
+ * The payments a stop ended (#1290), each as its line in the Log. A payment that ended on another
+ * night than the stop says which; none says why again, under the stop itself.
+ */
+export function logEndedView(
+  ended: LogEnded,
+  input: {
+    readonly timezone: string
+    readonly locale: AlertLocale
+    readonly source: string
+    readonly venueName: string
+  },
+): readonly LogLineView[] {
+  const { timezone, ...rest } = input
+  const clock = clockIn(timezone)
+  return ended.rows.map((line) => {
+    const { why: _why, ...view } = logLineView(line, { clock, ...rest })
+    const day = line.day ?? null
+    return day === null || day === ended.day ? view : { ...view, date: dateIn(input.locale, day) }
+  })
 }
 
 export function logView(

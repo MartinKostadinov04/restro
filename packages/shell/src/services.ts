@@ -50,8 +50,11 @@ import type { ViewMoney } from './money'
 import type {
   BillLineStatus,
   PaymentState,
+  PaymentStop,
   RequestStatus,
   ShareHoldState,
+  ShareHoldStop,
+  ShareStop,
 } from './service-vocabulary'
 import type { ViewText } from './text'
 
@@ -725,6 +728,10 @@ export interface PaymentView {
   readonly timeZone: string
   /** The card form is ready for the guest (the state is `awaiting_guest`); the slot is filled. */
   readonly form: { readonly confirmSeconds: number } | null
+  /** Card payments stopped before it was settled: how its money stands (#1290). */
+  readonly stopped?: PaymentStop
+  /** All of what was taken is refunded (#1388): it no longer reads paid. */
+  readonly refundedInFull?: true
 }
 
 /** One line of the shared amount of a group payment: what the table is settling together. */
@@ -743,13 +750,23 @@ export interface ShareLineView {
 export interface ShareHoldView {
   /** Where the hold stands; `captured` once the bill closed and the hold was taken (D160 2.15). */
   readonly state: ShareHoldState
-  /** Why it ended or is ending (`expired`, `withdrawn`, `bill_changed`…), or null. */
+  /**
+   * Why it ended or is ending (`expired`, `withdrawn`, `bill_changed`…), or null. `refund_failed`
+   * while this phone's card is charged and could not be refunded, `refund_unknown` while nobody
+   * knows whether it was (#1290).
+   */
   readonly reason: string | null
-  /** This phone's part of the shared amount, without the tip. */
+  /** What this phone's card is asked for: its part with the tip already in it. */
   readonly amountMinor: number
   readonly tipMinor: number
   /** The card form is ready for this guest; the slot is filled. */
   readonly form: { readonly confirmSeconds: number } | null
+  /** Card payments stopped before the bill was paid: how this guest's money stands (#1290). */
+  readonly stopped?: ShareHoldStop
+  /** What this guest's card was charged, tip included: only while `stopped` is `charged`. */
+  readonly chargedMinor?: number
+  /** This guest's card was charged, and all of it is refunded, bill paid or not (#1388). */
+  readonly refundedInFull?: true
 }
 
 /**
@@ -790,6 +807,8 @@ export interface ShareView {
   readonly lines: readonly ShareLineView[]
   /** This phone's own part, or null while it has taken none. */
   readonly mine: ShareHoldView | null
+  /** Card payments stopped before the bill was paid: how it stands for the whole table (#1290). */
+  readonly stopped?: ShareStop
   /** The venue's time zone (IANA). */
   readonly timeZone: string
 }

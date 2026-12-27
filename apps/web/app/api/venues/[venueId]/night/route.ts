@@ -5,10 +5,11 @@
 // (managers and owners) gets a file: staff see the page without tips and have no CSV (decision log
 // 3.4), so they get 403. The file is UTF-8 with a byte-order mark so Excel opens Cyrillic, and
 // holds our ids only (rule 3).
-import { CURRENCIES, type Currency, idSchema, readModules } from '@restro/core'
+import { CURRENCIES, type Currency, formatMoney, idSchema, readModules } from '@restro/core'
 import { nightCsv, nightCsvName } from '@restro/core/service'
-import { getTranslations } from 'next-intl/server'
+import { getLocale, getTranslations } from 'next-intl/server'
 
+import { resolveAdminLocale, toDataLocale } from '@/i18n/locales'
 import { logError } from '@/server/log'
 import { getAccess } from '@/server/session'
 import { signedInActor } from '@/server/staff/acting'
@@ -16,6 +17,9 @@ import { nightCsvRows } from '@/server/tonight/night-csv'
 import { loadNight, loadSentOrders } from '@/server/tonight/night-load'
 import { loadNightPayments } from '@/server/tonight/payment-load'
 import { getVenue } from '@/server/venues'
+
+const currencyOf = (currency: string): Currency =>
+  (CURRENCIES as readonly string[]).includes(currency) ? (currency as Currency) : 'EUR'
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/
 
@@ -57,18 +61,23 @@ export async function GET(
     const paid = await loadNightPayments(scope, { day: night.night.day, all: 2000 })
     if (!paid.ok) return new Response('Forbidden', { status: 403 })
     const t = await getTranslations('tonight')
+    const locale = toDataLocale(resolveAdminLocale(await getLocale()))
     const rows = nightCsvRows(night.night, sent.list.rows, {
       payments: paid.payments.rows,
       ...(paid.payments.money === null
         ? {}
-        : { money: { sections: paid.payments.money, provider: paid.payments.provider } }),
+        : {
+            money: {
+              sections: paid.payments.money,
+              provider: paid.payments.provider,
+              amount: (minor, currency) => formatMoney(minor, currencyOf(currency), locale),
+            },
+          }),
       say: (key, values) => t(key as never, values as never),
       source: night.frame.source,
       timezone: night.frame.timezone,
     })
-    const currency = (CURRENCIES as readonly string[]).includes(night.frame.currency)
-      ? (night.frame.currency as Currency)
-      : 'EUR'
+    const currency = currencyOf(night.frame.currency)
     return new Response(nightCsv(rows, currency), {
       headers: {
         'Content-Type': 'text/csv; charset=utf-8',

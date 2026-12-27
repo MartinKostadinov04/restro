@@ -276,6 +276,38 @@ describe('hiding and showing', () => {
     for (const op of ops) expect(JSON.stringify(op)).not.toContain('till')
   })
 
+  it('shows an item its ordering setting hides by clearing that setting too (#1370)', () => {
+    const ops = asManualSet(
+      setItemHiddenOps({
+        itemId: item,
+        hidden: false,
+        status: 'active',
+        settingScopes: ['master'],
+      }),
+    )
+    expect(ops.map((op) => [op.op, 'fieldKey' in op ? op.fieldKey : null])).toEqual([
+      ['clearField', 'visible'],
+      ['clearField', 'order_mode'],
+    ])
+  })
+
+  it('puts the setting back for Undo, alone or with a hide of our own', () => {
+    const setting = {
+      op: 'setField',
+      node: { id: item },
+      fieldKey: 'order_mode',
+      layer: 'manual',
+      scope: 'master',
+      value: 'hidden',
+    }
+    const hide = { itemId: item, hidden: true, status: 'active' } as const
+    expect(asManualSet(setItemHiddenOps({ ...hide, setting: 'alone' }))).toEqual([setting])
+    expect(asManualSet(setItemHiddenOps({ ...hide, setting: 'also' }))).toEqual([
+      expect.objectContaining({ fieldKey: 'visible', value: false }),
+      setting,
+    ])
+  })
+
   it('also makes a held-back item active when it is shown', () => {
     const ops = asManualSet(setItemHiddenOps({ itemId: item, hidden: false, status: 'hidden' }))
     expect(ops.map((op) => op.op)).toEqual(['clearField', 'setNodeStatus'])

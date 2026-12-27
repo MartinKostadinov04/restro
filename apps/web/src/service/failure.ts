@@ -9,6 +9,20 @@ import { useCallback } from 'react'
 
 import { PAYMENT_ANSWER_WORDS } from './payment-state-words'
 
+/** What a person recorded of a refund nobody knew the end of (#1290), as its button says it. */
+const REFUND_ANSWER_WORDS: Readonly<Record<string, string | undefined>> = {
+  refunded: 'ru_yes',
+  not_refunded: 'ru_no',
+}
+
+/** The question left the screen before the answer (#1290): the provider's word or a receipt came. */
+const REFUND_MOVED: ReadonlySet<string> = new Set([
+  'receipt_known',
+  'refund_failed',
+  'refund_not_asked',
+  'refund_settled',
+])
+
 export function useFailureText(source?: string) {
   const t = useTranslations('tonight')
   return useCallback(
@@ -27,6 +41,13 @@ export function useFailureText(source?: string) {
       if (error === 'payment_not_unconfirmed') return t('m_err_moved')
       // The storno was answered first (#222): the second answer is refused, in the same words.
       if (error === 'storno_answered') return t('m_err_answered', { answer: t('st_ok') })
+      // So are a second answer about a refund nobody knew the end of and about its receipt (#1290).
+      if (error === 'refund_answered') {
+        const word = REFUND_ANSWER_WORDS[String(details?.answer)]
+        return word === undefined ? t('errors.failed') : t('m_err_answered', { answer: t(word) })
+      }
+      if (error === 'no_receipt_answered') return t('m_err_answered', { answer: t('nr_ok') })
+      if (REFUND_MOVED.has(error)) return t('m_err_moved')
       return t.has(key) ? t(key) : t('errors.failed')
     },
     [t, source],

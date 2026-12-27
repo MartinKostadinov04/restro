@@ -1,19 +1,19 @@
 // @vitest-environment jsdom
-// The phone's bottom bar as drawn (#464): its places and More, the open one marked, nothing off a
+// The phone's bottom bar as drawn (#464, D217): its places and More, the open one marked, nothing off a
 // venue's page, nothing with fewer than two destinations.
 import type { VenueScreen } from '@restro/core'
 import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { SidebarProvider, useSidebar } from '@/components/ui/sidebar'
 import { renderWithIntl } from '@/test-utils'
 
 import { VenueBottomBar } from './venue-bottom-bar'
 
-const navigation = vi.hoisted(() => ({ pathname: '/venues/vn_a/tonight', search: '' }))
+const navigation = vi.hoisted(() => ({ pathname: '/venues/vn_a/tonight' }))
 vi.mock('next/navigation', () => ({
   usePathname: () => navigation.pathname,
-  useSearchParams: () => new URLSearchParams(navigation.search),
 }))
 
 const ALL: readonly VenueScreen[] = [
@@ -27,15 +27,24 @@ const ALL: readonly VenueScreen[] = [
   'settings',
 ]
 
+/** Whether the side menu's sheet was asked to open (the sidebar itself is app-sidebar.test's). */
+function SheetState() {
+  return <output>{useSidebar().openMobile ? 'menu open' : 'menu shut'}</output>
+}
+
 const draw = (screens: readonly VenueScreen[] = ALL) =>
-  renderWithIntl(<VenueBottomBar venues={[{ id: 'vn_a', screens }]} />)
+  renderWithIntl(
+    <SidebarProvider>
+      <VenueBottomBar venues={[{ id: 'vn_a', screens }]} />
+      <SheetState />
+    </SidebarProvider>,
+  )
 
 const barLinks = () =>
   within(screen.getByRole('navigation', { name: 'Venue screens' })).getAllByRole('link')
 
 beforeEach(() => {
   navigation.pathname = '/venues/vn_a/tonight'
-  navigation.search = ''
 })
 
 describe('the bottom bar', () => {
@@ -52,36 +61,28 @@ describe('the bottom bar', () => {
     expect(screen.getByRole('button', { name: 'More' })).toBeTruthy()
   })
 
-  it('More lists only what the bar lacks, each Settings by whose it is (K7, K17)', async () => {
+  it('More opens the whole side menu, and draws no menu of its own (D217)', async () => {
     draw()
-    await userEvent.click(screen.getByRole('button', { name: 'More' }))
-    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
-      'Table manager',
-      'Design',
-      'Ordering settings',
-      'Reservation settings',
-      'Venue settings',
-    ])
-    expect(screen.getByRole('menuitem', { name: 'Design' }).getAttribute('href')).toBe(
-      '/venues/vn_a/design',
-    )
+    const more = screen.getByRole('button', { name: 'More' })
+    expect(more.getAttribute('aria-haspopup')).toBe('dialog')
+    expect(screen.getByRole('status').textContent).toBe('menu shut')
+    await userEvent.click(more)
+    expect(screen.getByRole('status').textContent).toBe('menu open')
+    expect(screen.queryByRole('menu')).toBeNull()
   })
 
-  it('marks More when the open screen is one of its', () => {
+  it('marks More when the open screen is one the bar lacks', () => {
     navigation.pathname = '/venues/vn_a/settings'
     draw()
     expect(screen.getByRole('button', { name: 'More' }).getAttribute('aria-current')).toBe('page')
     for (const link of barLinks()) expect(link.getAttribute('aria-current')).toBeNull()
   })
 
-  it('carries the Studio’s open menu to the Design page', async () => {
-    navigation.pathname = '/venues/vn_a/studio'
-    navigation.search = 'menu=mn_1'
+  it('marks Studio on Design, which is one of its views (D129)', () => {
+    navigation.pathname = '/venues/vn_a/design'
     draw()
-    await userEvent.click(screen.getByRole('button', { name: 'More' }))
-    expect(screen.getByRole('menuitem', { name: 'Design' }).getAttribute('href')).toBe(
-      '/venues/vn_a/design?menu=mn_1',
-    )
+    const current = barLinks().filter((link) => link.getAttribute('aria-current') === 'page')
+    expect(current.map((link) => link.textContent)).toEqual(['Studio'])
   })
 
   it('has no More where the bar lacks nothing', () => {

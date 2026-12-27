@@ -17,7 +17,7 @@ import { describe, expect, it } from 'vitest'
 
 import en from '../../../messages/en.json'
 import { nightCsvRows } from './night-csv'
-
+import * as nightViews from './night-view'
 import {
   clockIn,
   logLineView,
@@ -31,8 +31,146 @@ import {
   stateWord,
   unknownReasons,
 } from './night-view'
+import { paymentDetailView, paymentsView } from './payment-view'
 
 const repo = (path: string) => fileURLToPath(new URL(`../../../../../${path}`, import.meta.url))
+
+describe('the Payments page’s money rows (#1290)', () => {
+  const view = (fix: object, alert: object, refunds: readonly object[] = []) =>
+    paymentsView(
+      {
+        fix: [
+          {
+            problem: 'unconfirmed',
+            question: 'paid',
+            chargeMinor: null,
+            earlier: null,
+            alert: null,
+            payment: {
+              id: 'py_1',
+              table: '12',
+              numbered: true,
+              at: new Date(),
+              captureBefore: null,
+            },
+            ...fix,
+          },
+        ],
+        money: {
+          alerts: [
+            {
+              alertId: 'al_1',
+              kind: 'payment_capture_failed',
+              table: '12',
+              answer: null,
+              ...alert,
+            },
+          ],
+          refunds,
+          disputes: { rows: [], openCount: 0 },
+        },
+        notBrought: [],
+        unknown: [],
+        stornoFix: [],
+        rows: [],
+        prepayments: [],
+        songPayments: [],
+        providerKind: null,
+      } as never,
+      'Europe/Sofia',
+    )
+
+  it('keep that the bill is still open, and what the table still owes', () => {
+    const open = view({ problem: 'capture_failed', billOpen: true }, { billOpen: true })
+    expect(open.fix[0]?.money).toMatchObject({ variant: 'capture_failed', billOpen: true })
+    expect(open.money?.alerts[0]).toMatchObject({ billOpen: true })
+    expect(view({ toCollectMinor: 4000 }, {}).fix[0]?.money).toMatchObject({ toCollectMinor: 4000 })
+  })
+
+  it('keep that no receipt covers a refund’s money, on the page and on the payment’s sheet', () => {
+    const refund = {
+      refundId: 'rf_1',
+      booking: null,
+      song: null,
+      amountMinor: 500,
+      failed: false,
+      requestedBy: null,
+      storno: null,
+      seen: null,
+      seenAt: new Date('2026-12-24T22:00:00Z'),
+      origin: 'provider',
+      unknown: false,
+      answer: null,
+      receiptUnknown: false,
+      noReceiptSaid: null,
+    }
+    for (const noReceipt of [true, false]) {
+      const refunds = [{ ...refund, noReceipt }]
+      expect(view({}, {}, refunds).money?.refunds).toMatchObject([{ noReceipt }])
+      const sheet = paymentDetailView(
+        {
+          payment: { at: null },
+          number: 1,
+          lines: [],
+          refundRouteOff: false,
+          steps: [],
+          providerKind: null,
+          refunds,
+          dispute: null,
+          evidence: null,
+        } as never,
+        'Europe/Sofia',
+      )
+      expect(sheet.refunds).toMatchObject([{ noReceipt }])
+    }
+  })
+
+  it('keep a refund whose result isn’t known, and what a person recorded about it (#1290)', () => {
+    const who = { kind: 'person', name: 'Мира' }
+    const at = new Date('2026-12-24T22:05:00Z')
+    const refund = {
+      refundId: 'rf_1',
+      booking: null,
+      song: null,
+      amountMinor: 500,
+      failed: false,
+      requestedBy: null,
+      storno: null,
+      seen: null,
+      seenAt: new Date('2026-12-24T22:00:00Z'),
+      origin: 'line',
+      noReceipt: false,
+      unknown: true,
+      answer: null,
+      receiptUnknown: false,
+      noReceiptSaid: null,
+    }
+    const said = { by: { who, telegram: false }, time: '00:05' }
+    const refunds = [
+      refund,
+      { ...refund, unknown: false, answer: { who, at, value: 'refunded' } },
+      { ...refund, unknown: false, receiptUnknown: true, noReceiptSaid: { who, at } },
+    ]
+    expect(view({}, {}, refunds).money?.refunds).toMatchObject([
+      { unknown: true, answer: null, receiptUnknown: false, noReceiptSaid: null },
+      { unknown: false, answer: { value: 'refunded', ...said } },
+      { receiptUnknown: true, noReceiptSaid: said },
+    ])
+  })
+
+  it('keep that only a part of the bill was paid by card', () => {
+    const part = view({}, { kind: 'payment_unconfirmed', partPaid: true })
+    expect(part.money?.alerts[0]).toMatchObject({ variant: 'question', partPaid: true })
+  })
+
+  it('say neither where core did not', () => {
+    const plain = view({}, {})
+    expect(plain.fix[0]?.money).not.toHaveProperty('billOpen')
+    expect(plain.fix[0]?.money).not.toHaveProperty('toCollectMinor')
+    expect(plain.money?.alerts[0]).not.toHaveProperty('billOpen')
+    expect(plain.money?.alerts[0]).not.toHaveProperty('partPaid')
+  })
+})
 
 describe('the reason words of a sent order', () => {
   it('words the codes the plan names', () => {
@@ -240,6 +378,139 @@ describe('a Log line', () => {
     expect(
       logLineView(line({ kind: 'alert.raised', reason: 'ordering_paused' }), input).alertTitle,
     ).toBe('Ordering is paused at Club Nova')
+  })
+
+  it('tells a stop of card payments by Restro’s own key from one by the venue’s account (#1290)', () => {
+    const keyOf = (kind: LogLine['kind'], reason: string) =>
+      logLineView(line({ kind, reason }), input).restroKey
+    expect(keyOf('paying.stopped', 'restro_key')).toBe(true)
+    expect(keyOf('paying.stopped', 'access_refused')).toBe(false)
+    expect(keyOf('alert.raised', 'restro_key')).toBeUndefined()
+  })
+
+  it('tells a removed account from a closed one, and an earlier account from the current (#1290)', () => {
+    const removed = (over: Partial<LogLine>) => logLineView(line(over), input).accountRemoved
+    const kind = 'payment_account.removed'
+    expect(removed({ kind, reason: 'access_removed', earlierAccount: false })).toEqual({
+      closed: false,
+      earlier: false,
+    })
+    expect(removed({ kind, reason: 'account_closed', earlierAccount: true })).toEqual({
+      closed: true,
+      earlier: true,
+    })
+    expect(removed({ kind: 'settings.changed', reason: 'payments_disconnect' })).toBeUndefined()
+  })
+
+  it('says what a stop ended, and that paying stopped unless its own line says so (#1290)', () => {
+    const stop = (over: Partial<LogLine>) => logLineView(line(over), input).stop
+    const ended = { total: 4, notCharged: 2, unknown: 1, charged: 1 }
+    const kind = 'payment_account.removed'
+    expect(stop({ kind, stop: { kind: 'access_removed', payingStopped: true, ended } })).toEqual({
+      kind: 'access_removed',
+      payingPaused: true,
+      ended,
+    })
+    expect(
+      stop({ kind, stop: { kind: 'access_removed', payingStopped: false, ended: null } }),
+    ).toEqual({ kind: 'access_removed', payingPaused: false, ended: null })
+    for (const said of ['restro_key', 'outage'] as const) {
+      const stopped = { kind: said, payingStopped: true, ended }
+      expect(stop({ kind: 'paying.stopped', stop: stopped })?.payingPaused).toBe(false)
+    }
+    expect(stop({ kind })).toBeUndefined()
+  })
+
+  it('says why a payment ended: the clock on its own night, with the date on another (#1290)', () => {
+    const cause = {
+      seq: 7,
+      kind: 'access_removed' as const,
+      providerKind: 'stripe',
+      day: '2026-10-26',
+      at: new Date('2026-10-26T21:05:00Z'),
+    }
+    const why = (day: string, locale: 'en' | 'bg' = 'en') =>
+      logLineView(line({ kind: 'payment.state', day, why: cause }), { ...input, locale }).why
+    expect(why('2026-10-26')).toEqual({
+      seq: 7,
+      kind: 'access_removed',
+      provider: 'Stripe',
+      day: '2026-10-26',
+      when: '23:05',
+    })
+    expect(why('2026-10-27')?.when).toBe('26 October, 23:05')
+    expect(why('2026-10-27', 'bg')?.when).toBe('26 октомври, 23:05')
+  })
+
+  it('says what a late answer was about: a table, a song or a booking (#1290)', () => {
+    const late = (over: Partial<LogLine>) =>
+      logLineView(
+        line({ kind: 'payment.late_answer', toState: 'charged', paymentId: 'py_AB12CD', ...over }),
+        input,
+      ).lateAnswer
+    expect(late({})).toMatchObject({ charged: true, of: 'table', song: null })
+    expect(late({ toState: 'not_charged' })).toMatchObject({ charged: false })
+    expect(late({ tableId: null, table: null })).toMatchObject({ of: 'booking', song: null })
+    const song = { songRequestId: 'sq_1', greeting: false, title: 'Alpha', artist: 'A Band' }
+    expect(late({ tableId: null, table: null, songRequestId: 'sq_1', song })).toMatchObject({
+      of: 'song',
+      song: { title: 'Alpha', artist: 'A Band' },
+    })
+  })
+
+  it('lists the payments a stop ended, with the date of one that ended on another night (#1290)', () => {
+    const cause = {
+      seq: 7,
+      kind: 'access_removed' as const,
+      providerKind: 'stripe',
+      day: '2026-10-26',
+      at: new Date('2026-10-26T21:05:00Z'),
+    }
+    const ending = (seq: number, day: string) =>
+      line({ kind: 'payment.state', toState: 'not_charged', seq, day, why: cause })
+    const { clock: _clock, ...rest } = input
+    const rows = nightViews.logEndedView(
+      { day: '2026-10-26', rows: [ending(9, '2026-10-27'), ending(8, '2026-10-26')] },
+      { ...rest, timezone: 'Europe/Sofia' },
+    )
+    expect(rows.map((row) => [row.seq, row.date])).toEqual([
+      [9, '27 October'],
+      [8, undefined],
+    ])
+    // Under the stop itself, no line says again what stopped it.
+    expect(rows.every((row) => row.why === undefined)).toBe(true)
+  })
+
+  it('titles an alert with what it was about when it was raised (#1290)', () => {
+    const titled = (alertSaid?: LogLine['alertSaid']) =>
+      logLineView(
+        line({
+          kind: 'alert.raised',
+          reason: 'payment_capture_failed',
+          table: '7',
+          numbered: true,
+          ...(alertSaid === undefined ? {} : { alertSaid }),
+        }),
+        input,
+      ).alertTitle
+    expect(titled({ outcome: 'unknown' })).toMatch(/not known/i)
+    expect(titled()).not.toMatch(/not known/i)
+  })
+
+  it('carries what was recorded about a refund, and what was taken back (#1290)', () => {
+    const answered = (toState: string) =>
+      logLineView(line({ kind: 'payment.refund_answered', toState }), input).refundAnswer
+    expect(['refunded', 'not_refunded', 'open'].map(answered)).toEqual([
+      'refunded',
+      'not_refunded',
+      'undone',
+    ])
+    const noReceipt = (toState: string) =>
+      logLineView(line({ kind: 'payment.no_receipt', toState }), input).noReceiptUndone
+    expect(['done', 'open'].map(noReceipt)).toEqual([false, true])
+    expect(
+      logLineView(line({ kind: 'payment.refund_unknown', toState: 'unknown' }), input),
+    ).not.toHaveProperty('refundAnswer')
   })
 
   it('names the alert’s table when it has one', () => {
@@ -663,6 +934,8 @@ describe('the screen review Log lines (S15, S20)', () => {
     expect(changed('tables_removed')).toEqual(['tables_removed'])
     expect(changed('tables_archived')).toEqual(['tables_archived'])
     expect(changed('pay_first')).toEqual(['pay_rule'])
+    // The menu languages (#1373): the entry keeps no setting keys, only its reason.
+    expect(changed('languages')).toEqual(['menu_languages'])
     expect(changed('refund_route')).toEqual(['refunds'])
     expect(changed('telegram_linked')).toEqual(['telegram'])
     expect(changed('ordering')).toEqual(['setting'])
@@ -686,6 +959,15 @@ describe('the screen review Log lines (S15, S20)', () => {
     expect(step('table_freed')).toBe('table_freed')
     expect(step('release_refused')).toBe('release_refused')
     expect(step(null)).toBeNull()
+  })
+
+  // The cause is written only with "capture stopped" recorded, so the words may say "not charged".
+  it('marks the line where a payment ended because the provider refused Restro’s access (#1290)', () => {
+    const step = (kind: LogLine['kind'], cause: string | null) =>
+      logLineView(line({ kind, toState: 'isolated', cause }), input)
+    expect(step('payment.state', 'access_refused')).toMatchObject({ accessRefused: true })
+    expect(step('payment.state', 'expired')).toMatchObject({ accessRefused: false })
+    expect(step('sent_order.state', 'access_refused')).toMatchObject({ accessRefused: false })
   })
 })
 

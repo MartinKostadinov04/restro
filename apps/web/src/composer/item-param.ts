@@ -6,6 +6,13 @@ import { isId, type NodeId } from '@restro/core'
 
 export const ITEM_PARAM = 'item'
 export const SECTION_PARAM = 'section'
+/**
+ * The landing from "Translate" in the venue's settings (#1374): the language to finish, and either
+ * the section's names panel (`names`) or a tag (`tag`). Used once: the screen takes them out.
+ */
+export const UNTRANSLATED_PARAM = 'untranslated'
+export const NAMES_PARAM = 'names'
+export const TAG_PARAM = 'tag'
 
 /** Sets (a string) or removes (`null`) query parameters of the current page, without navigating. */
 export function replaceSearchParams(updates: Readonly<Record<string, string | null>>): void {

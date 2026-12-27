@@ -9,7 +9,7 @@
 
 import { randomUUID } from 'node:crypto'
 
-import { idSchema } from '@restro/core'
+import { homeLanguage, idSchema } from '@restro/core'
 import {
   alertLocale,
   applyService,
@@ -143,7 +143,11 @@ export function createTelegramApi(
   async function test(request: TelegramRequest): Promise<TelegramApiAnswer> {
     const [venue] = await withTenant(deps.pool, request.tenantId, (tx) =>
       tx
-        .select({ name: venues.name, locale: venues.defaultLocale, settings: venues.settings })
+        .select({
+          name: venues.name,
+          defaultLocale: venues.defaultLocale,
+          settings: venues.settings,
+        })
         .from(venues)
         .where(eq(venues.id, request.venueId)),
     )
@@ -155,7 +159,7 @@ export function createTelegramApi(
     }
     await deps.telegram.sendMessage(
       chatId,
-      telegramLinkText(alertLocale(venue.locale), 'test', venue.name),
+      telegramLinkText(alertLocale(homeLanguage(venue)), 'test', venue.name),
     )
     return { status: 'accepted' }
   }

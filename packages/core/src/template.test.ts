@@ -55,7 +55,7 @@ describe('venue-menu@1', () => {
       [FieldDefinition['type'], FieldDefinition['owner'], FieldDefinition['combinator']]
     > = {
       name: ['localized_text', 'till', 'source_first'],
-      description: ['localized_text', 'builder', 'builder_first'],
+      description: ['localized_text', 'till', 'source_first'],
       price: ['money', 'till', 'locked'],
       image: ['image', 'builder', 'builder_first'],
       allergens: ['enum_set', 'till', 'must_agree'],

@@ -182,6 +182,25 @@ describe('ChangeSetSchema', () => {
     expect(issuesOf(manualSet([{ ...describeWrite, basis: { en_US: 'x' } }]))).toContain('basis')
   })
 
+  it('takes the languages a save changed on overrides only, each a locale (#1378)', () => {
+    const override = {
+      ...describeWrite,
+      fieldKey: 'name',
+      layer: 'override',
+      basis: { en_US: 'Mojito' },
+    }
+    for (const basisLocales of [['en_US'], []]) {
+      const parsed = parseChangeSet(manualSet([{ ...override, basisLocales }]))
+      expect(parsed.ok, basisLocales.join()).toBe(true)
+    }
+    expect(issuesOf(manualSet([{ ...override, basisLocales: ['english'] }]))).toContain(
+      'basisLocales',
+    )
+    expect(issuesOf(manualSet([{ ...describeWrite, basisLocales: ['en_US'] }]))).toContain(
+      'basisLocales',
+    )
+  })
+
   it("keeps venue scope to till values, with our venue id (never the till's own)", () => {
     expect(issuesOf(manualSet([{ ...describeWrite, scope: `venue:${venueId}` }]))).toContain(
       'venue-scoped',

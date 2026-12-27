@@ -47,8 +47,17 @@ export const ALL_OWNER_TICKS = [...OWNER_TICKS, ...OWNER_NOTE_TICKS] as const
 export type AnyOwnerTick = (typeof ALL_OWNER_TICKS)[number]
 
 /** Why a venue's account that once took payments does not now (D125 2.4). */
-export const LOST_REASONS = ['access_removed', 'account_restricted'] as const
+export const LOST_REASONS = ['access_removed', 'account_closed', 'account_restricted'] as const
 export type LostReason = (typeof LOST_REASONS)[number]
+
+/** The reasons that end an account for good (D213, D214): only a new account takes payments again. */
+export const GONE_REASONS = ['access_removed', 'account_closed'] as const
+export type GoneReason = (typeof GONE_REASONS)[number]
+
+/** `reason` when it ends the account for good, or null: a restricted account can come back. */
+export function goneReason(reason: LostReason | null): GoneReason | null {
+  return reason === 'access_removed' || reason === 'account_closed' ? reason : null
+}
 
 /**
  * Who ticked a check and when: the actor as the provenance columns write it. The stored shapes are
@@ -72,11 +81,13 @@ const NO_TICKS = { cardTypeInTill: null, receiptEmailsOff: null, publicDetails: 
 /**
  * An account the venue used before the one its row names now (D213 §3). `removedAt` is when the
  * provider said the venue took Restro's access to it away, or null while that was never said.
+ * `removedSeq` is that removal's Log entry (#1290), null for one from before the link existed.
  */
 export const EarlierAccountSchema = z.looseObject({
   providerKind: z.string().min(1).max(32),
   accountRef: z.string().min(1).max(255),
   removedAt: z.iso.datetime({ offset: true }).nullable().default(null).catch(null),
+  removedSeq: z.number().int().positive().nullable().default(null).catch(null),
 })
 export type EarlierAccount = z.output<typeof EarlierAccountSchema>
 
@@ -88,6 +99,11 @@ export const AccountChecksSchema = z.looseObject({
   missing: z.array(z.string().min(1).max(200)).max(100).default([]).catch([]),
   /** Set while the account is `lost_access`: whether it can come back by itself. */
   lostReason: z.enum(LOST_REASONS).nullable().default(null).catch(null),
+  /**
+   * The Log entry of that loss (#1290), which every payment it stopped or ended points at. Set and
+   * cleared with `lostReason`; null for a loss from before the link existed.
+   */
+  lostSeq: z.number().int().positive().nullable().default(null).catch(null),
   /** The guest page's host the venue's wallets should work on (D125 3.6), as the web app named it. */
   guestHost: z.string().min(1).max(253).nullable().default(null).catch(null),
   /** The host registered for wallets on the account so far, or null. */
@@ -99,21 +115,28 @@ export const AccountChecksSchema = z.looseObject({
    */
   connectAttempt: z.string().min(1).max(64).nullable().default(null).catch(null),
   /**
+   * Restro's own account at the provider when this account was connected (#1290): a key that now
+   * answers as another one is a fault at Restro. Null until read; then nothing is compared.
+   */
+  platformRef: z.string().min(1).max(255).nullable().default(null).catch(null),
+  /**
+   * The slow watch (#1290): when the account last answered a paying call, or was last looked at
+   * because none did for a day. A new connection starts without it.
+   */
+  accessCheckedAt: z.iso.datetime({ offset: true }).nullable().default(null).catch(null),
+  /**
    * The accounts left behind by a new connection, oldest first, each with its own removal: a
    * payment still open at one is judged by that account, never by the venue's account now.
-   * Backend only (rule 3): no view, Log line or answer names one. An entry that cannot be read
-   * drops alone: a payment at an account whose mark is lost would never close.
+   * Backend only (rule 3): no view, Log line or answer names one.
+   *
+   * Kept here as stored and never cleaned, so whoever writes the checks writes back an entry nobody
+   * can read, too: it may be the only mark that a payment's account is gone (#1290).
+   * `readEarlierAccounts` reads it.
    */
   earlierAccounts: z
-    .array(z.unknown())
-    .default([])
-    .catch([])
-    .transform((entries) =>
-      entries.flatMap((entry) => {
-        const read = EarlierAccountSchema.safeParse(entry)
-        return read.success ? [read.data] : []
-      }),
-    ),
+    .unknown()
+    .optional()
+    .transform((stored) => stored ?? []),
   ticks: z
     .looseObject({
       cardTypeInTill: StoredTick,
@@ -131,9 +154,12 @@ export const NO_CHECKS: AccountChecks = {
   cardPayments: false,
   missing: [],
   lostReason: null,
+  lostSeq: null,
   guestHost: null,
   domainHost: null,
   connectAttempt: null,
+  platformRef: null,
+  accessCheckedAt: null,
   earlierAccounts: [],
   ticks: { ...NO_TICKS },
 }
@@ -144,6 +170,33 @@ export function readAccountChecks(stored: unknown): AccountChecks {
   return parsed.success ? parsed.data : NO_CHECKS
 }
 
+/** The earlier accounts as stored, one by one: a list that is no list is one unreadable entry. */
+export function storedEarlierAccounts(checks: AccountChecks): readonly unknown[] {
+  const stored = checks.earlierAccounts
+  return Array.isArray(stored) ? stored : [stored]
+}
+
+/** One stored earlier account, or null when it cannot be read. */
+export function readEarlierAccount(entry: unknown): EarlierAccount | null {
+  const read = EarlierAccountSchema.safeParse(entry)
+  return read.success ? read.data : null
+}
+
+/**
+ * The accounts the venue used before that can be read. An entry that can't is left out alone, and
+ * `unreadable` says there is one: Restro's team is told, and the record stays as it is (#1290).
+ */
+export function readEarlierAccounts(checks: AccountChecks): {
+  readonly accounts: readonly EarlierAccount[]
+  readonly unreadable: boolean
+} {
+  const read = storedEarlierAccounts(checks).map(readEarlierAccount)
+  return {
+    accounts: read.filter((earlier) => earlier !== null),
+    unreadable: read.includes(null),
+  }
+}
+
 /** The venue's account row, as far as "which account" goes. */
 export interface AccountRowRef {
   readonly providerKind: string
@@ -152,9 +205,9 @@ export interface AccountRowRef {
 }
 
 /**
- * True when the provider said the venue removed Restro from this very account (D213 §3): the
- * account the row names now, or one the venue used before. Anything else (a 401, a 403, an outage,
- * an account the row never knew) is not a removal.
+ * True when the provider said this very account is over for Restro: the venue removed Restro from
+ * it (D213 §3) or closed it (D214): the account the row names now, or one the venue used before.
+ * Anything else (a 401, a 403, an outage, an account the row never knew) is not a removal.
  */
 export function accessRemovedAt(
   row: AccountRowRef | null,
@@ -163,18 +216,42 @@ export function accessRemovedAt(
   if (row === null) return false
   const checks = readAccountChecks(row.checks)
   if (row.providerKind === account.providerKind && row.accountRef === account.accountRef) {
-    return checks.lostReason === 'access_removed'
+    return goneReason(checks.lostReason) !== null
   }
-  return checks.earlierAccounts.some(
+  return removedEarlier(checks, account) !== undefined
+}
+
+/** The earlier account of that name the provider said is over, or none. */
+const removedEarlier = (
+  checks: AccountChecks,
+  account: { readonly providerKind: string; readonly accountRef: string },
+) =>
+  readEarlierAccounts(checks).accounts.find(
     (earlier) =>
       earlier.providerKind === account.providerKind &&
       earlier.accountRef === account.accountRef &&
       earlier.removedAt !== null,
   )
+
+/** The Log entry of the removal of an earlier account, or null where there is none to name (#1290). */
+export function earlierRemovalSeq(
+  checks: AccountChecks,
+  account: { readonly providerKind: string; readonly accountRef: string },
+): number | null {
+  return removedEarlier(checks, account)?.removedSeq ?? null
 }
 
 /** The states of `payment_accounts.state` (`PAYMENT_ACCOUNT_STATES` in `@restro/db`). */
 export type AccountState = 'connecting' | 'connected' | 'lost_access' | 'disconnected'
+
+/**
+ * Paying is stopped at the venue: Restro lost the account, or the breaker paused it (#112). One
+ * definition, for core's refusal of a capture and for the worker's wait.
+ */
+export const payingStopped = (account: {
+  readonly state: string
+  readonly payingPausedAt: Date | null
+}): boolean => account.state === 'lost_access' || account.payingPausedAt !== null
 
 /** What the venue's tables say about "payment tables are marked". */
 export interface PaymentTableFacts {

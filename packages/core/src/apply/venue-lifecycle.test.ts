@@ -23,7 +23,7 @@ import {
   appDatabaseUrl,
   cleanUp,
   hasDatabase,
-  NO_OPEN_PREPAYMENTS,
+  NO_OPEN_PAYMENTS,
   openOwnerPool,
   testSlug,
 } from './test-database'
@@ -66,7 +66,7 @@ describe('input checks (no database needed)', () => {
     [
       'archiveVenue',
       (pool: DbPool, tenantId: string, venueId: string) =>
-        archiveVenue(pool, tenantId, venueId, NO_OPEN_PREPAYMENTS),
+        archiveVenue(pool, tenantId, venueId, NO_OPEN_PAYMENTS),
     ],
     ['restoreVenue', restoreVenue],
   ])('%s refuses a malformed id', async (_label, run) => {
@@ -217,7 +217,7 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
 
     it('refuses a deleted venue', async () => {
       const { venueId } = await liveVenue('Gone')
-      await archiveVenue(app, tenant, venueId, NO_OPEN_PREPAYMENTS)
+      await archiveVenue(app, tenant, venueId, NO_OPEN_PAYMENTS)
       const error = await renameVenue(app, tenant, venueId, 'Still here?').catch((e) => e)
       expect(error).toBeInstanceOf(ProvisionError)
       expect(error.code).toBe('venue_archived')
@@ -242,7 +242,7 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
       const before = await rowOf(venueId)
       expect(before?.archived_at).toBeNull()
 
-      const result = await archiveVenue(app, tenant, venueId, NO_OPEN_PREPAYMENTS)
+      const result = await archiveVenue(app, tenant, venueId, NO_OPEN_PAYMENTS)
       expect(result.changed).toBe(true)
       expect(result.releasedTill).toBe(true)
       expect(result.tableTokens).toEqual([...codes].sort())
@@ -271,15 +271,15 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
 
     it('archives a venue without a till link, and reports nothing to release', async () => {
       const { venueId } = await liveVenue('No till')
-      const result = await archiveVenue(app, tenant, venueId, NO_OPEN_PREPAYMENTS)
+      const result = await archiveVenue(app, tenant, venueId, NO_OPEN_PAYMENTS)
       expect(result).toMatchObject({ changed: true, releasedTill: false, tableTokens: [] })
     })
 
     it('is idempotent: a second delete changes nothing and keeps the first time', async () => {
       const { venueId } = await liveVenue('Twice')
-      const first = await archiveVenue(app, tenant, venueId, NO_OPEN_PREPAYMENTS)
+      const first = await archiveVenue(app, tenant, venueId, NO_OPEN_PAYMENTS)
       const stored = await rowOf(venueId)
-      const second = await archiveVenue(app, tenant, venueId, NO_OPEN_PREPAYMENTS)
+      const second = await archiveVenue(app, tenant, venueId, NO_OPEN_PAYMENTS)
       expect(second).toMatchObject({ changed: false, releasedTill: false, tableTokens: [] })
       expect(second.archivedAt).toEqual(first.archivedAt)
       // The row was not written: updated_at is what the first delete left.
@@ -288,13 +288,11 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
 
     it('leaves another tenant\'s venue alone ("missing"), and so does a made-up id', async () => {
       await expect(
-        archiveVenue(app, tenant, otherTenantVenue, NO_OPEN_PREPAYMENTS),
+        archiveVenue(app, tenant, otherTenantVenue, NO_OPEN_PAYMENTS),
       ).rejects.toMatchObject({
         code: 'venue_missing',
       })
-      await expect(
-        archiveVenue(app, tenant, newId('vn'), NO_OPEN_PREPAYMENTS),
-      ).rejects.toMatchObject({
+      await expect(archiveVenue(app, tenant, newId('vn'), NO_OPEN_PAYMENTS)).rejects.toMatchObject({
         code: 'venue_missing',
       })
       expect((await rowOf(otherTenantVenue))?.archived_at).toBeNull()
@@ -317,7 +315,7 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
          execute function restro.${name}()`,
       )
       try {
-        await expect(archiveVenue(app, tenant, venueId, NO_OPEN_PREPAYMENTS)).rejects.toThrow()
+        await expect(archiveVenue(app, tenant, venueId, NO_OPEN_PAYMENTS)).rejects.toThrow()
         // Neither half happened.
         expect((await rowOf(venueId))?.archived_at).toBeNull()
         expect((await linkOf(till))?.venueId).toBe(venueId)
@@ -326,7 +324,7 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
         await owner.query(`drop function restro.${name}()`)
       }
       // With the obstacle gone the same call works.
-      await expect(archiveVenue(app, tenant, venueId, NO_OPEN_PREPAYMENTS)).resolves.toMatchObject({
+      await expect(archiveVenue(app, tenant, venueId, NO_OPEN_PAYMENTS)).resolves.toMatchObject({
         changed: true,
         releasedTill: true,
       })
@@ -335,7 +333,7 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
     it('frees the till venue for another venue, which does not touch the deleted one', async () => {
       const first = await liveVenue('First owner')
       const till = await linkTill(first.venueId)
-      await archiveVenue(app, tenant, first.venueId, NO_OPEN_PREPAYMENTS)
+      await archiveVenue(app, tenant, first.venueId, NO_OPEN_PAYMENTS)
       const second = await liveVenue('Second owner')
       expect(await mapBarsyVenue(app, tenant, integrationId, till, second.venueId)).toMatchObject({
         ok: true,
@@ -343,7 +341,7 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
       expect((await linkOf(till))?.venueId).toBe(second.venueId)
       // The deleted venue cannot take it back.
       const third = await liveVenue('Third')
-      await archiveVenue(app, tenant, third.venueId, NO_OPEN_PREPAYMENTS)
+      await archiveVenue(app, tenant, third.venueId, NO_OPEN_PAYMENTS)
       expect(await mapBarsyVenue(app, tenant, integrationId, till, third.venueId)).toEqual({
         ok: false,
         error: 'venue_archived',
@@ -369,7 +367,7 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
       const [table] = await listVenueTables(app, tenant, venueId)
       const issued = await issueTableToken(app, tenant, table?.id ?? '', publicKey)
       if (!issued.ok) throw new Error(issued.reason)
-      await archiveVenue(app, tenant, venueId, NO_OPEN_PREPAYMENTS)
+      await archiveVenue(app, tenant, venueId, NO_OPEN_PAYMENTS)
       // The delete released the till venue and remembered it (adjustments V1).
       expect((await linkOf(till))?.venueId).toBeNull()
       expect((await settingsOf(venueId))?.till_before_delete).toEqual({
@@ -399,7 +397,7 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
     it('is refused, and changes nothing, when another venue serves the till venue now', async () => {
       const { venueId } = await liveVenue('First owner')
       const till = await linkTill(venueId)
-      await archiveVenue(app, tenant, venueId, NO_OPEN_PREPAYMENTS)
+      await archiveVenue(app, tenant, venueId, NO_OPEN_PAYMENTS)
       const holder = await liveVenue('Holder of the till')
       expect(await mapBarsyVenue(app, tenant, integrationId, till, holder.venueId)).toMatchObject({
         ok: true,
@@ -420,7 +418,7 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
     it('comes back without a link when the till venue it served is not listed any more', async () => {
       const { venueId } = await liveVenue('Till gone')
       const till = await linkTill(venueId)
-      await archiveVenue(app, tenant, venueId, NO_OPEN_PREPAYMENTS)
+      await archiveVenue(app, tenant, venueId, NO_OPEN_PAYMENTS)
       await owner.query('delete from restro.barsy_venues where integration_id = $1 and bid = $2', [
         integrationId,
         till,
@@ -443,7 +441,7 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
       await upsertBarsyVenues(app, tenant, removed, [{ bid: till, name: `Till ${till}` }])
       const { venueId } = await liveVenue('Instance gone')
       expect(await mapBarsyVenue(app, tenant, removed, till, venueId)).toMatchObject({ ok: true })
-      await archiveVenue(app, tenant, venueId, NO_OPEN_PREPAYMENTS)
+      await archiveVenue(app, tenant, venueId, NO_OPEN_PAYMENTS)
       expect(await removeIntegration(app, tenant, removed)).toEqual({ ok: true })
 
       expect(await restoreVenue(app, tenant, venueId)).toEqual({
@@ -521,7 +519,7 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
 
     it('refuses a deleted venue, and what the tenant does not have', async () => {
       const { venueId } = await liveVenue('Deleted first')
-      await archiveVenue(app, tenant, venueId, NO_OPEN_PREPAYMENTS)
+      await archiveVenue(app, tenant, venueId, NO_OPEN_PAYMENTS)
       await expect(unpublishVenue(app, tenant, venueId)).rejects.toMatchObject({
         code: 'venue_archived',
       })
@@ -776,7 +774,7 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
 
     it("does not take a venue's lock away from the reader of its published scopes", async () => {
       const { venueId } = await liveVenue('Scopes')
-      await archiveVenue(app, tenant, venueId, NO_OPEN_PREPAYMENTS)
+      await archiveVenue(app, tenant, venueId, NO_OPEN_PAYMENTS)
       const scopes = await applyEntry.listPublishedScopes(app, tenant)
       expect(scopes.map((scope) => scope.venueId)).not.toContain(venueId)
     })
@@ -806,7 +804,7 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
       )
       expect(setup.rejected).toEqual([])
 
-      await archiveVenue(app, tenant, venueId, NO_OPEN_PREPAYMENTS)
+      await archiveVenue(app, tenant, venueId, NO_OPEN_PAYMENTS)
 
       const section2 = newId('nd')
       const result = await apply(
@@ -941,7 +939,7 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
       })
       await locked
 
-      const deleting = archiveVenue(app, tenant, venueId, NO_OPEN_PREPAYMENTS)
+      const deleting = archiveVenue(app, tenant, venueId, NO_OPEN_PAYMENTS)
       const deletion = deleting.catch((error) => error)
       expect(await pending(deletion)).toBe(true)
       expect((await rowOf(venueId))?.archived_at).toBeNull()

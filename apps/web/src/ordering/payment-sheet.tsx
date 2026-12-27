@@ -39,6 +39,7 @@ import {
   releaseReasonWord,
 } from '@/service/payment-state-words'
 import { readAttempt, readFailed } from '@/service/read-attempt'
+import { refundStateText } from '@/service/refund-state'
 import { FailedBlock, ReadFailed } from '@/service/tab-parts'
 import { useWho } from '@/service/who'
 import { DisputeEvidence } from './dispute-evidence'
@@ -71,15 +72,32 @@ function NotServed({
 }) {
   const t = useTranslations('tonight')
   const money = useMoney()
+  const who = useWho()
   const runner = useOptionalTonightRun()
   const [confirming, setConfirming] = useState(false)
   const { refund, position, closedMinor } = line
-  if (refund?.state === 'sending')
-    return <span className="text-muted-foreground">{t('py_refund_sending')}</span>
-  if (refund?.state === 'refunded') {
+  if (refund?.state === 'sending') {
     return (
       <span className="text-muted-foreground">
-        {t('py_refund_done', { amt: money(refund.amountMinor, frame.currency) })}
+        {refund.waitsForAccess === true
+          ? t('py_refund_waiting', { provider: detail.provider ?? t('pb_provider_none') })
+          : t('py_refund_sending')}
+      </span>
+    )
+  }
+  // Nobody knows whether the money went back: said so, and nothing here sends it again (#1290).
+  if (refund?.state === 'unknown') {
+    return <span className="text-muted-foreground">{t('ru_short')}</span>
+  }
+  const answer = refund?.answer ?? null
+  const recorded = answer === null ? null : { who: who(answer.by), time: answer.time }
+  if (refund?.state === 'refunded') {
+    const amt = money(refund.amountMinor, frame.currency)
+    return (
+      <span className="text-muted-foreground">
+        {recorded === null || answer?.value !== 'refunded'
+          ? t('py_refund_done', { amt })
+          : t('ru_said_yes', { amt, ...recorded })}
       </span>
     )
   }
@@ -93,6 +111,10 @@ function NotServed({
         {t('py_refund_done', { amt: money(partly.refundedMinor ?? 0, frame.currency) })}
       </span>
     )
+  const failedText =
+    recorded === null || answer?.value !== 'not_refunded'
+      ? t('py_refund_none')
+      : t('ru_said_no', recorded)
   const offered =
     runner !== null &&
     frame.can?.answer === true &&
@@ -105,7 +127,7 @@ function NotServed({
     return failed ? (
       <span className="flex flex-wrap items-center justify-end gap-2">
         {refundedText}
-        <span className="text-destructive">{t('py_refund_none')}</span>
+        <span className="text-destructive">{failedText}</span>
       </span>
     ) : null
   }
@@ -141,7 +163,7 @@ function NotServed({
   return (
     <span className="flex flex-wrap items-center justify-end gap-2">
       {refundedText}
-      {failed ? <span className="text-destructive">{t('py_refund_none')}</span> : null}
+      {failed ? <span className="text-destructive">{failedText}</span> : null}
       {confirming && frame.device !== true ? (
         <>
           <Button
@@ -187,9 +209,11 @@ function Body({
   const dateText = useDateText()
   const { row } = detail
   const provider = detail.provider ?? t('pb_provider_none')
-  // What the venue refunded at the provider, not counting a refund that did not go through.
+  // What the venue refunded at the provider, not counting a refund that did not go through, nor one
+  // nobody knows the end of (#1290).
   const refundedMinor = detail.refunds.reduce(
-    (total, refund) => (refund.failed ? total : total + refund.amountMinor),
+    (total, refund) =>
+      refund.failed || refund.unknown === true ? total : total + refund.amountMinor,
     0,
   )
   const say = (key: string, values?: Record<string, string | number>) => t(key, values)
@@ -262,17 +286,13 @@ function Body({
                 {' · '}
                 {money(refund.amountMinor, row.currency)}
                 {' · '}
-                {refund.failed
-                  ? t('py_refund_failed', { provider })
-                  : refund.sending
-                    ? t('py_refund_sending')
-                    : refund.storno === null
-                      ? // A card's whole capture given back before any receipt owes no storno
-                        // (D202, #1068).
-                        refund.wholeCard === true
-                        ? ''
-                        : t('nt_fix_storno')
-                      : t('py_storno', { who: who(refund.storno.by), time: refund.storno.time })}
+                {refundStateText(refund, {
+                  say,
+                  who,
+                  provider,
+                  amt: money(refund.amountMinor, row.currency),
+                  short: true,
+                })}
                 {refund.requestedBy === null || refund.requestedBy === undefined
                   ? null
                   : ` · ${t('py_not_served')}: ${who(refund.requestedBy)}`}

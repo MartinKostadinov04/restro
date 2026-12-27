@@ -61,7 +61,7 @@ export interface PayingView {
   /** True only when the account is connected and every check passes. */
   readonly payingOn: boolean
   /** Why paying is paused on a lost account: "Reconnect" is offered. */
-  readonly lostReason: 'access_removed' | 'account_restricted' | null
+  readonly lostReason: 'access_removed' | 'account_closed' | 'account_restricted' | null
   /** True when the signed-in person holds `settings.connect_payments`: otherwise read-only. */
   readonly canConnect: boolean
   /** The smallest card payment the owner chose (#104), minor units, or null for the provider's. */

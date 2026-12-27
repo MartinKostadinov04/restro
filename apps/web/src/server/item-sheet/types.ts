@@ -28,11 +28,26 @@ export type ReadOnlyReason =
 export type FieldAccess =
   /** With the field editor sheet, saved through `apply()`. */
   | { readonly kind: 'edit' }
-  /** On the Media tab (the image field). */
+  /** The photo, with its own control (the image field). */
   | { readonly kind: 'media' }
   /** Its editor is not built: the value is shown, with no pencil and no note. */
   | { readonly kind: 'display' }
   | { readonly kind: 'readonly'; readonly reason: ReadOnlyReason }
+
+/**
+ * One language of a text where ours is in force over the till, or could be: our text replaced the
+ * till's there, or we typed one before the till had its own and the two differ (#1381). The person
+ * keeps ours or takes the till's for this language alone.
+ */
+export interface TextOverTill {
+  readonly locale: Locale
+  /** The till's text in this language now; null when it holds none any more. */
+  readonly tillText: string | null
+  /** The till's text changed, or appeared, since a person last chose ours. */
+  readonly stale: boolean
+  /** True if ours can be kept: the till still holds a value to record as its basis. */
+  readonly canKeep: boolean
+}
 
 /** One field of the item as the Details tab shows it, in template order. */
 export interface SheetField {
@@ -40,6 +55,7 @@ export interface SheetField {
   readonly definition: FieldDefinition
   /** The resolved value; null = none. */
   readonly value: unknown | null
+  /** For a text, `stale` as soon as one of its languages is. */
   readonly provenance: SheetProvenance
   /** The layer the value came from, or `default`, or null. */
   readonly layer: string | null
@@ -48,10 +64,18 @@ export interface SheetField {
   /** `localized_text` only: provenance per language, when it is known. */
   readonly localeProvenance?: Readonly<Partial<Record<Locale, SheetProvenance>>>
   readonly access: FieldAccess
-  /** True if our override can be removed (the value is ours over the till's). */
+  /** True if the till's value can be taken instead of ours (for a text, in some language). */
   readonly canRevert: boolean
-  /** True if a stale override can be kept: the till still holds a value to record as its basis. */
+  /**
+   * True if ours, marked because the till changed, can be kept: the till still holds a value to
+   * record as its basis (for a text, in some language).
+   */
   readonly canKeep: boolean
+  /**
+   * `localized_text` only: the languages the two choices above are about, those of the venue
+   * first. A language the venue does not offer is listed too, or its mark could never be cleared.
+   */
+  readonly overTill?: readonly TextOverTill[]
   /** The till's current value, shown beside an override; null when the till holds none. */
   readonly tillValue: unknown | null
   /**
@@ -80,16 +104,16 @@ export interface SheetIssue {
 
 /** One language of one localized field in the Translations grid. */
 export interface TranslationCell {
-  /** The text that shows today (the till's, an override's or ours); null = none. */
+  /** The text that shows today (ours, or the till's where nobody typed one); null = none. */
   readonly text: string | null
   readonly provenance: SheetProvenance
-  /** Our own text for this language (the manual layer); null = none. This is what the cell edits. */
+  /** Our own text for this language, over the till's or beside it; null = none. The cell edits it. */
   readonly ourText: string | null
-  /** False where the till holds this language of a till-owned field: it is read-only there. */
+  /** False where the name that shows is the till's own: it is read-only here, renamed in Details. */
   readonly editable: boolean
   /** No text in this language at all (the V7 gap). */
   readonly missing: boolean
-  /** The till's text changed after our translation was written (D24); our text stays live. */
+  /** The till's text changed after we translated it into a language it lacks (D24); ours stays live. */
   readonly review: boolean
 }
 
@@ -101,7 +125,7 @@ export interface TranslationRow {
 }
 
 /** The item's picture, with a link for the admin's browser (never stored in a field value). */
-export interface SheetImage {
+export interface SheetPicture {
   readonly assetId: string
   /** Presigned or signed for an hour; null when the stored file could not be linked. */
   readonly url: string | null
@@ -110,9 +134,14 @@ export interface SheetImage {
   readonly contentType: string | null
   readonly alt: LocalizedText
   readonly focal: { readonly x: number; readonly y: number } | null
+}
+
+export interface SheetImage extends SheetPicture {
   readonly provenance: SheetProvenance
   /** True if our own (manual) image is set, so "Remove" shows what is under it. */
   readonly canRemove: boolean
+  /** The POS's photo under ours, which removing shows; absent or null where there is none. */
+  readonly under?: SheetPicture | null
 }
 
 /** Where the item stands on sale (brief S3-08, D46), for the control on the Details tab. */
@@ -145,6 +174,7 @@ export interface ItemSheetData {
   /** Goes up with each saved change: a key for things that must reload after one. */
   readonly revision: number
   readonly defaultLocale: Locale
+  /** Every listed language, the main one first; guests may see fewer (D218). */
   readonly enabledLocales: readonly Locale[]
   readonly currency: string
   readonly timezone: string
@@ -222,7 +252,54 @@ export type SheetErrorCode =
   | 'refused'
   | 'failed'
 
+/**
+ * One thing the person changed on the item panel, saved together with the rest (#1369): a field's
+ * value, one language of a text, a choice between ours and the till's, or a translation confirmed.
+ */
+export type ItemEdit =
+  | { readonly kind: 'value'; readonly fieldKey: string; readonly value: unknown | null }
+  | {
+      readonly kind: 'text'
+      readonly fieldKey: string
+      readonly locale: string
+      readonly text: string | null
+    }
+  /** Keep ours although the till changed, or take the till's: a whole value, or one language. */
+  | { readonly kind: 'keep' | 'take'; readonly fieldKey: string; readonly locale?: string }
+  | {
+      readonly kind: 'confirm'
+      readonly fieldKey: string
+      readonly locale: string
+      /** The translation the person saw. */
+      readonly text: string
+    }
+
+/** Everything one Save sends. */
+export interface SaveItemInput {
+  readonly edits: readonly ItemEdit[]
+  /** Per changed field, `SheetField.loaded` as it was when the person first changed it. */
+  readonly loaded?: Readonly<Record<string, SheetLoadedValues | undefined>>
+}
+
+/** What Undo of one Save writes back to one layer of one field. */
+export interface ItemUndoStep {
+  readonly fieldKey: string
+  readonly layer: 'manual' | 'override'
+  /** The value before the save; null = the layer held none. */
+  readonly before: unknown | null
+  /** An override's basis before the save. */
+  readonly beforeBasis: unknown | null
+  /** The value the save left; null = it cleared the layer. */
+  readonly after: unknown | null
+}
+
 /** The result of a save: the refreshed sheet, or the reason nothing changed. */
 export type SheetResult =
-  | { readonly ok: true; readonly data: ItemSheetData }
-  | { readonly ok: false; readonly error: SheetErrorCode; readonly detail?: string }
+  | { readonly ok: true; readonly data: ItemSheetData; readonly undo?: readonly ItemUndoStep[] }
+  | {
+      readonly ok: false
+      readonly error: SheetErrorCode
+      readonly detail?: string
+      /** The field the refusal is about, when one is. */
+      readonly fieldKey?: string
+    }

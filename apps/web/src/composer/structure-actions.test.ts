@@ -5,11 +5,14 @@
 import { type ChangeSet, newId } from '@restro/core'
 import {
   apply,
+  changeVenueLanguages,
   createMenu,
   deleteMenu,
+  loadHeldNewItemIds,
   provisionMenu,
   provisionTenant,
   provisionVenue,
+  recordLanguageReport,
 } from '@restro/core/apply'
 import type pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -30,15 +33,22 @@ import {
   renameSectionAction,
   restoreItemAction,
   restoreSectionAction,
+  setItemHiddenAction,
   setSectionLayoutAction,
+  undoSectionNamesAction,
 } from './actions'
 
-const asked = vi.hoisted(() => ({ tenantId: '', role: 'owner' }))
+const asked = vi.hoisted(() => ({
+  tenantId: '',
+  role: 'owner',
+  // The account an action of the wrapper reads its standing for (its owner's membership row).
+  userId: `us_s6-${Math.random().toString(36).slice(2)}`,
+}))
 const revalidated = vi.hoisted(() => [] as string[])
 
 vi.mock('@/server/session', () => ({
   requireTenant: async () => ({
-    user: { id: 'us_s6tester', name: 'Tester', email: 'tester@example.test' },
+    user: { id: asked.userId, name: 'Tester', email: 'tester@example.test' },
     sessionId: 'tester-session',
     organizations: [],
     organization: { id: asked.tenantId, name: 'S6 club', slug: 's6-club', role: asked.role },
@@ -136,6 +146,21 @@ describe.skipIf(!hasDatabase)('the structure actions of S6 (as the restro_app ro
     const pool = getPool()
     await provisionTenant(pool, { tenantId: tenant, name: 'S6 club' })
     asked.tenantId = tenant
+    // The wrapped action asks the database who the person is, not the session's word.
+    await owner.query('insert into restro.auth_organization (id, name, slug) values ($1, $2, $3)', [
+      tenant,
+      'S6 club',
+      tenant.toLowerCase().replaceAll('_', '-'),
+    ])
+    await owner.query('insert into restro.auth_user (id, name, email) values ($1, $2, $3)', [
+      asked.userId,
+      'Tester',
+      `${asked.userId}@example.test`,
+    ])
+    await owner.query(
+      'insert into restro.auth_member (id, organization_id, user_id, role) values ($1, $2, $3, $4)',
+      [`mb-${asked.userId}`, tenant, asked.userId, 'owner'],
+    )
 
     hand = (await provisionVenue(pool, tenant, { name: 'By hand', slug: testSlug('hand') })).id
     menu = (await provisionMenu(pool, tenant, hand)).id
@@ -232,6 +257,9 @@ describe.skipIf(!hasDatabase)('the structure actions of S6 (as the restro_app ro
 
   afterAll(async () => {
     if (owner) {
+      await owner.query('delete from restro.auth_member where user_id = $1', [asked.userId])
+      await owner.query('delete from restro.auth_user where id = $1', [asked.userId])
+      await owner.query('delete from restro.auth_organization where id = $1', [tenant])
       for (const table of [
         'barsy_venues',
         'events',
@@ -301,6 +329,50 @@ describe.skipIf(!hasDatabase)('the structure actions of S6 (as the restro_app ro
     })
   })
 
+  describe('the Undo of showing a new item from the till (#1365)', () => {
+    it('writes the sync’s own hide again, so the item reads as new and not as hidden by us', async () => {
+      const item = { venueId: till, menuId: tillMenu, itemId: ids.tillItem }
+      expect(await setItemHiddenAction({ ...item, hidden: false })).toEqual({ ok: true })
+      expect(await setItemHiddenAction({ ...item, hidden: true, held: true })).toEqual({ ok: true })
+      expect([...(await loadHeldNewItemIds(getPool(), tenant))]).toEqual([ids.tillItem])
+      // A plain hide is the owner's own.
+      expect(await setItemHiddenAction({ ...item, hidden: false })).toEqual({ ok: true })
+      expect(await setItemHiddenAction({ ...item, hidden: true })).toEqual({ ok: true })
+      expect([...(await loadHeldNewItemIds(getPool(), tenant))]).toEqual([])
+      expect(await setItemHiddenAction({ ...item, hidden: false })).toEqual({ ok: true })
+    })
+  })
+
+  describe('an item hidden by its ordering setting (#1370)', () => {
+    const stored = async (fieldKey: string) =>
+      (await values(ids.mojito, fieldKey)).map((row) => [row.layer, row.value])
+
+    it('shows with one change that clears the setting; Undo writes back just what was there', async () => {
+      const target = { venueId: hand, menuId: menu, itemId: ids.mojito }
+      await change('manual', [manual(ids.mojito, 'order_mode', 'hidden')])
+
+      expect(await setItemHiddenAction({ ...target, hidden: false })).toEqual({ ok: true })
+      expect(await stored('order_mode')).toEqual([])
+      expect(await stored('visible')).toEqual([])
+
+      expect(await setItemHiddenAction({ ...target, hidden: true, setting: 'alone' })).toEqual({
+        ok: true,
+      })
+      expect(await stored('order_mode')).toEqual([['manual', 'hidden']])
+      expect(await stored('visible')).toEqual([])
+
+      // Beside a hide of our own: both go with the show, both come back with its Undo.
+      await change('manual', [manual(ids.mojito, 'visible', false)])
+      expect(await setItemHiddenAction({ ...target, hidden: false })).toEqual({ ok: true })
+      expect(await setItemHiddenAction({ ...target, hidden: true, setting: 'also' })).toEqual({
+        ok: true,
+      })
+      expect(await stored('order_mode')).toEqual([['manual', 'hidden']])
+      expect(await stored('visible')).toEqual([['manual', false]])
+      await setItemHiddenAction({ ...target, hidden: false })
+    })
+  })
+
   describe('setSectionLayoutAction (D92)', () => {
     it('writes the layout as ours, on a section of the venue’s own and on one of the till', async () => {
       const cases = [
@@ -335,6 +407,28 @@ describe.skipIf(!hasDatabase)('the structure actions of S6 (as the restro_app ro
   })
 
   describe('renameSectionAction', () => {
+    it('refuses to write over a name changed since it was loaded (#1370)', async () => {
+      await apply(getPool(), tenant, {
+        id: newId('cs'),
+        source: 'manual',
+        jobId: newId('jb'),
+        actor: 'system',
+        observedAt: new Date().toISOString(),
+        ops: [manual(ids.food, 'title', { bg_BG: 'Храна', en_US: 'Theirs' })],
+      } as ChangeSet)
+      const save = (own: object) =>
+        renameSectionAction({
+          venueId: hand,
+          menuId: menu,
+          sectionId: ids.food,
+          title: { en_US: 'Mine' },
+          loaded: { own, pos: {} },
+        })
+      expect(await save({ bg_BG: 'Храна', en_US: 'Food' })).toEqual({ ok: false, error: 'stale' })
+      expect((await values(ids.food, 'title'))[0]?.value).toMatchObject({ en_US: 'Theirs' })
+      expect(await save({ bg_BG: 'Храна', en_US: 'Theirs' })).toEqual({ ok: true })
+    })
+
     it('renames a section of the venue’s own in the language given, keeping the others', async () => {
       await apply(getPool(), tenant, {
         id: newId('cs'),
@@ -357,6 +451,36 @@ describe.skipIf(!hasDatabase)('the structure actions of S6 (as the restro_app ro
       ])
     })
 
+    it('corrects a title with no main name, takes the main name and its Undo, never the last one (#1373)', async () => {
+      const write = async (title: object, clear?: string[]) =>
+        renameSectionAction({
+          venueId: hand,
+          menuId: menu,
+          sectionId: ids.food,
+          title,
+          ...(clear === undefined ? {} : { clear }),
+        })
+      const stored = async () => (await values(ids.food, 'title'))[0]?.value
+      // What a main language chosen later leaves behind: a title that says English only.
+      await apply(getPool(), tenant, {
+        id: newId('cs'),
+        source: 'manual',
+        jobId: newId('jb'),
+        actor: 'system',
+        observedAt: new Date().toISOString(),
+        ops: [manual(ids.food, 'title', { en_US: 'Fod' })],
+      } as ChangeSet)
+      expect(await write({ en_US: 'Food' })).toEqual({ ok: true })
+      expect(await stored()).toEqual({ en_US: 'Food' })
+      expect(await write({ bg_BG: 'Храна' })).toEqual({ ok: true })
+      expect(await stored()).toEqual({ bg_BG: 'Храна', en_US: 'Food' })
+      expect(await write({}, ['bg_BG'])).toEqual({ ok: true })
+      expect(await stored()).toEqual({ en_US: 'Food' })
+      expect(await write({}, ['en_US'])).toEqual({ ok: false, error: 'invalid' })
+      expect(await stored()).toEqual({ en_US: 'Food' })
+      expect(await write({ bg_BG: 'Храна' })).toEqual({ ok: true })
+    })
+
     it('puts our name over the till’s for a section of the till (the dictionary, D90)', async () => {
       expect(
         await renameSectionAction({
@@ -374,6 +498,86 @@ describe.skipIf(!hasDatabase)('the structure actions of S6 (as the restro_app ro
       })
       // The till's own title is untouched.
       expect(rows.find((row) => row.layer === 'till')?.value).toEqual({ bg_BG: 'Бира' })
+    })
+
+    it('answers a changed POS name, and its Undo brings the reference back too (#1370)', async () => {
+      const section = { venueId: till, menuId: tillMenu, sectionId: ids.tillSection }
+      const tillSays = (title: string) =>
+        change(`till:${integration}`, [
+          {
+            op: 'setField',
+            node: { id: ids.tillSection },
+            fieldKey: 'title',
+            layer: 'till',
+            scope: 'master',
+            value: { bg_BG: title },
+            sourceRecordId: record,
+            mappingVersion: 1,
+          },
+        ])
+      const ours = async () =>
+        (await values(ids.tillSection, 'title')).find((row) => row.layer === 'override')
+      expect(await renameSectionAction({ ...section, title: { bg_BG: 'Наливна бира' } })).toEqual({
+        ok: true,
+      })
+      await tillSays('Бири')
+      const before = await ours()
+      expect(before?.basis).toEqual({ bg_BG: 'Бира' })
+
+      for (const [answer, after] of [
+        ['keep', { layer: 'override', value: { bg_BG: 'Наливна бира' }, basis: { bg_BG: 'Бири' } }],
+        ['take', undefined],
+      ] as const) {
+        const result = await renameSectionAction({
+          ...section,
+          title: {},
+          [answer]: ['bg_BG'],
+          loaded: { own: { bg_BG: 'Наливна бира' }, pos: { bg_BG: 'Бири' } },
+        })
+        expect(result).toMatchObject({ ok: true })
+        expect(await ours()).toEqual(after)
+        const steps = result.ok ? result.undo : undefined
+        expect(await undoSectionNamesAction({ ...section, steps })).toEqual({ ok: true })
+        expect(await ours()).toEqual(before)
+      }
+
+      // The POS renamed it again after the page was loaded: neither answer is taken.
+      await tillSays('Пиво')
+      for (const answer of ['keep', 'take']) {
+        expect(
+          await renameSectionAction({
+            ...section,
+            title: {},
+            [answer]: ['bg_BG'],
+            loaded: { own: { bg_BG: 'Наливна бира' }, pos: { bg_BG: 'Бири' } },
+          }),
+        ).toEqual({ ok: false, error: 'stale' })
+      }
+      await tillSays('Бира')
+    })
+
+    it('takes every listed language: the POS’s too, and one guests do not see yet (D218)', async () => {
+      const rename = (language: string, text: string) =>
+        renameSectionAction({
+          venueId: till,
+          menuId: tillMenu,
+          sectionId: ids.ownSection,
+          title: { [language]: text },
+        })
+      expect(await rename('de_DE', 'Unser')).toEqual({ ok: false, error: 'invalid' })
+      await recordLanguageReport(getPool(), tenant, till, {
+        reported_at: '2026-10-13T18:00:00.000Z',
+        offered: ['bg_BG', 'de_DE'],
+        filled: { bg_BG: 100, de_DE: 1 },
+        total: 100,
+      })
+      expect(await rename('de_DE', 'Unser')).toEqual({ ok: true })
+      await changeVenueLanguages(getPool(), tenant, {
+        venueId: till,
+        change: { kind: 'add', language: 'it_IT' },
+      })
+      expect(await rename('it_IT', 'Nostro')).toEqual({ ok: true })
+      expect(await rename('fr_FR', 'Notre')).toEqual({ ok: false, error: 'invalid' })
     })
 
     it('the Undo of a rename on a section of the till leaves no override of ours (D75, D87)', async () => {
@@ -437,6 +641,81 @@ describe.skipIf(!hasDatabase)('the structure actions of S6 (as the restro_app ro
           JSON.stringify(title),
         ).toEqual({ ok: false, error: 'invalid' })
       }
+    })
+
+    describe('a section whose title the POS changed since we renamed it (#1378)', () => {
+      const posTitle = (id: string, value: object) => ({
+        op: 'setField',
+        node: { id },
+        fieldKey: 'title',
+        layer: 'till',
+        scope: 'master',
+        value,
+        sourceRecordId: record,
+        mappingVersion: 1,
+      })
+      const rename = async (sectionId: string, title: object) =>
+        expect(
+          await renameSectionAction({ venueId: till, menuId: tillMenu, sectionId, title }),
+        ).toEqual({ ok: true })
+      const ours = async (id: string) => {
+        const row = (await values(id, 'title')).find((candidate) => candidate.layer === 'override')
+        return { value: row?.value, basis: row?.basis }
+      }
+
+      /** A category renamed by us in both languages; then the POS changes its title. */
+      async function renamedSection(posNow: object): Promise<string> {
+        const id = newId('nd')
+        await change(`till:${integration}`, [
+          {
+            op: 'createNode',
+            id,
+            nodeType: 'section',
+            parent: { id: tillMenu },
+            status: 'active',
+          },
+          {
+            op: 'linkSource',
+            node: { id },
+            link: { integration, externalType: 'category', externalId: id },
+          },
+          posTitle(id, { bg_BG: 'Вино', en_US: 'Wine' }),
+        ])
+        await rename(id, { bg_BG: 'Нашите вина', en_US: 'Our wines' })
+        await change(`till:${integration}`, [posTitle(id, posNow)])
+        return id
+      }
+
+      it('renaming it in the row keeps the POS change of the other language unseen', async () => {
+        const id = await renamedSection({ bg_BG: 'Вино', en_US: 'Wine by the glass' })
+        await rename(id, { bg_BG: 'Вината ни' })
+        // The reference is still the English title we renamed, so the change stays marked.
+        expect(await ours(id)).toEqual({
+          value: { bg_BG: 'Вината ни', en_US: 'Our wines' },
+          basis: { bg_BG: 'Вино', en_US: 'Wine' },
+        })
+
+        await rename(id, { en_US: 'Wines by the glass' })
+        expect(await ours(id)).toEqual({
+          value: { bg_BG: 'Вината ни', en_US: 'Wines by the glass' },
+          basis: { bg_BG: 'Вино', en_US: 'Wine by the glass' },
+        })
+      })
+
+      it('the names panel settles the languages typed in it, and only those', async () => {
+        const moved = { bg_BG: 'Вино на чаша', en_US: 'Wine by the glass' }
+        const one = await renamedSection(moved)
+        await rename(one, { en_US: 'Wines by the glass' })
+        // Bulgarian was not typed in, so its POS change is still unseen.
+        expect((await ours(one)).basis).toEqual({ bg_BG: 'Вино', en_US: 'Wine by the glass' })
+
+        const both = await renamedSection(moved)
+        await rename(both, { bg_BG: 'Вина на чаша', en_US: 'Wines by the glass' })
+        expect(await ours(both)).toEqual({
+          value: { bg_BG: 'Вина на чаша', en_US: 'Wines by the glass' },
+          basis: moved,
+        })
+      })
     })
   })
 

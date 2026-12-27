@@ -99,9 +99,9 @@ async function keyboardDrag(handleName: string, key: 'ArrowUp' | 'ArrowDown', ti
 
 /** Drags an item by its handle with the mouse onto the row of a section in the tree. */
 async function mouseDragItemToSection(itemName: string, sectionName: string) {
-  // The mouse only acts on what is on screen, so both ends of the drag must be in view at once. The
-  // Menu filters card makes the page long enough that scrolling to a low row can take the tree off
-  // the top, so the window is as tall as the page for the drag.
+  // The mouse only acts on what is on screen, so both ends of the drag must be in view at once: a long
+  // page can put the tree off the top when a low row is scrolled to, so the window is as tall as the
+  // page for the drag.
   const size = page.viewportSize()
   if (!size) throw new Error('no viewport')
   const height = await page.evaluate(() => document.documentElement.scrollHeight)
@@ -140,7 +140,7 @@ async function snapshot(fileName: string, target: Page = page) {
 const venuePath = () => /^\/venues\/vn_[^/?]+/.exec(new URL(page.url()).pathname)?.[0] ?? ''
 
 // --- tests -----------------------------------------------------------------------------------
-test('opens on the Studio tab with the demo menu: sections, items, badges', async () => {
+test('opens on the Studio tab with the demo menu: sections, items, what is left to finish', async () => {
   // D92: the Studio opens on its Structure subtab, on the venue's live menu.
   await expect(page.getByRole('tab', { name: 'Структура' })).toHaveAttribute(
     'aria-selected',
@@ -151,16 +151,22 @@ test('opens on the Studio tab with the demo menu: sections, items, badges', asyn
   await expect(page.getByTestId('pane-title')).toHaveText('Коктейли')
   expect((await itemNames()).slice(0, 2)).toEqual(['Негрони', 'Аперол Шприц'])
   await expect(page.getByTestId('item-row')).toHaveCount(7)
-  await expect(itemRow('Негрони').getByTestId('origin-badge')).toHaveText('От barsy')
-  // Items without allergens or an English name carry an issues badge.
-  await expect(itemRow('Мохито').getByTestId('issues-badge')).toBeVisible()
-  await expect(itemRow('Негрони').getByTestId('issues-badge')).toHaveCount(0)
+  // Rows carry no badge (#1366): the line over the list says what is left, and narrows the list.
+  await expect(itemRow('Мохито').locator('[data-slot=badge]')).toHaveCount(0)
+  const noEnglish = page.locator('[data-testid=finish-kind][data-kind="translation:en_US"]')
+  await noEnglish.click()
+  await expect(noEnglish).toHaveAttribute('aria-pressed', 'true')
+  await expect(itemRow('Мохито')).toBeVisible()
+  await expect(itemRow('Негрони')).toHaveCount(0)
+  await page.getByTestId('finish-clear').click()
+  await expect(noEnglish).toBeFocused()
+  await expect(page.getByTestId('item-row')).toHaveCount(7)
   // The open section is in the URL.
   await expect(page.getByTestId('section-row').first()).toHaveAttribute('data-selected', 'true')
   await snapshot('composer-bg-light-desktop.png')
 })
 
-test('the Studio holds Structure and the menu filters; Design is a page of its own; old links land there', async () => {
+test('the Studio holds Structure and Tags; Design is a page of its own; old links land there', async () => {
   // The venue's sidebar has no Design entry (D92, D129, D161): Design is the Studio's second subtab.
   const venueNav = page.getByRole('navigation', { name: 'Навигация в заведението' })
   await expect(venueNav.getByRole('link', { name: 'Студио' })).toBeVisible()
@@ -173,7 +179,12 @@ test('the Studio holds Structure and the menu filters; Design is a page of its o
     'true',
   )
   await expect(page.getByTestId('composer')).toBeVisible()
-  await expect(page.getByTestId('menu-filters-card')).toBeVisible()
+  // The guests' filter is on top of the Tags view (D217), and nowhere on Structure.
+  await expect(page.getByTestId('guest-filter-line')).toHaveCount(0)
+  await page.getByRole('tab', { name: 'Тагове' }).click()
+  await expect(page.getByTestId('guest-filter-line')).toBeVisible()
+  await page.goBack()
+  await expect(page.getByTestId('composer')).toBeVisible()
   // The services at the table are Ordering's "For guests" card (#462): the Studio keeps no copy.
   await expect(page.getByTestId('guest-features-card')).toHaveCount(0)
   await page.getByRole('tab', { name: 'Дизайн' }).click()
@@ -206,11 +217,11 @@ test('a menu’s ">" in Settings opens it in the Studio, named in the URL', asyn
   await open.click()
   await expect(page).toHaveURL(new RegExp(`[?&]menu=${menuId}`))
   await expect(page.getByTestId('composer')).toBeVisible()
-  // The switcher lists the venue's menus, the live one marked.
+  // The menu's name lists the venue's menus, the live one marked.
   await page.getByTestId('menu-switcher').click()
   const options = page.getByTestId('menu-option')
   await expect(options.first()).toContainText('Demo Club Sofia')
-  await expect(page.getByRole('listbox').getByTestId('menu-live')).toHaveCount(1)
+  await expect(page.getByRole('menu').getByTestId('menu-live')).toHaveCount(1)
   await page.keyboard.press('Escape')
   expect((await topSections()).slice(0, 4)).toEqual(SECTIONS)
 })
@@ -219,8 +230,9 @@ test('the item barsy hides cannot be shown from the composer', async () => {
   await openSection('Бира')
   const row = itemRow('Гинес 440 мл')
   await expect(row).toHaveAttribute('data-hidden-by', 'till')
-  await expect(row.getByTestId('hidden-badge')).toHaveText('Скрито от barsy')
   await expect(row.getByTestId('item-visible')).toBeDisabled()
+  // The switch shows what guests see, not only the owner's own choice (#1365).
+  await expect(row.getByTestId('item-visible')).not.toBeChecked()
   await expect(row).toContainText('Скрито в barsy. Показвайте го там.')
   await row.getByTestId('item-visible').click({ force: true })
   await settle()
@@ -235,7 +247,7 @@ test('hides an item and shows it again; the choice survives a reload', async () 
   await expect(row).not.toHaveAttribute('data-hidden-by', /.+/)
   await row.getByTestId('item-visible').click()
   await expect(row).toHaveAttribute('data-hidden-by', 'builder')
-  await expect(row.getByTestId('hidden-badge')).toHaveText('Скрито')
+  await expect(row.getByTestId('item-visible')).not.toBeChecked()
   await settle()
 
   await page.reload()
@@ -313,11 +325,6 @@ test('Unsorted holds the items in no section, one of them made here', async () =
   await openUnsorted()
   const names = await itemNames()
   expect(names).toEqual(expect.arrayContaining(['Лимонада на къщата', 'Текила шот']))
-  await expect(itemRow('Лимонада на къщата').getByTestId('origin-badge')).toHaveText(
-    'Създадено тук',
-  )
-  await expect(itemRow('Текила шот').getByTestId('origin-badge')).toHaveText('От barsy')
-
   // Drop one into a section, then take it out again.
   await mouseDragItemToSection('Текила шот', 'Безалкохолни')
   await expect(itemRow('Текила шот')).toHaveCount(0)
@@ -402,7 +409,7 @@ test('creates a section of our own, nests it under another and hides it', async 
 
   await expect(page.getByTestId('pane-title')).toHaveText(newSectionName)
   await expect(page.getByTestId('origin-badge')).toHaveText('Създадено тук')
-  await expect(page.getByTestId('item-list-empty')).toContainText('В тази секция няма артикули')
+  await expect(page.getByTestId('item-list-empty')).toContainText('Тук още няма артикули')
   await settle()
   await page.reload()
   await expect(page.getByTestId('pane-title')).toHaveText(newSectionName)
@@ -461,7 +468,9 @@ test('creates a section of our own, nests it under another and hides it', async 
   await page.getByTestId('section-delete').click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(treeRow(renamed)).toHaveCount(0)
-  const toast = page.locator('[data-sonner-toast]').filter({ hasText: 'Секцията е изтрита' })
+  const toast = page
+    .locator('[data-sonner-toast]')
+    .filter({ hasText: 'артикулите ѝ са в „Неподредени“' })
   await expect(toast).toBeVisible()
   await toast.getByRole('button', { name: 'Отмяна' }).click()
   await expect(treeRow(renamed)).toHaveCount(1)
@@ -477,13 +486,66 @@ test('creates a section of our own, nests it under another and hides it', async 
   expect(await topSections()).not.toContain(renamed)
 })
 
-test('a long menu name wraps beside its live mark at phone width, never cut (#787)', async () => {
+test('at 320 px nothing covers a row’s controls, and a section is named in every language', async () => {
+  const size = page.viewportSize()
+  if (!size) throw new Error('no viewport')
+  await page.setViewportSize({ width: 320, height: 800 })
+  try {
+    await page.goto(`${venuePath()}/studio`)
+    await expect(page.getByTestId('composer')).toBeVisible()
+    await expect(page.getByTestId('finish-line')).toBeVisible()
+    const row = itemRow('Негрони')
+    // The price stands under the name; the switch and "…" keep 44 px and nothing lies over them.
+    await expect(row.getByTestId('item-open').getByTestId('item-price')).toBeVisible()
+    for (const testId of ['item-visible', 'item-menu']) {
+      const control = row.getByTestId(testId)
+      await control.scrollIntoViewIfNeeded()
+      const uncovered = await control.evaluate((element) => {
+        const box = element.getBoundingClientRect()
+        const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)
+        return hit !== null && element.contains(hit) && box.right <= window.innerWidth
+      })
+      expect(uncovered, testId).toBe(true)
+    }
+    const sideways = () =>
+      page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      )
+    expect(await sideways()).toBeLessThanOrEqual(0)
+
+    await page.getByTestId('item-pane').getByTestId('section-menu').click()
+    await page.getByTestId('section-names').click()
+    const panel = page.getByTestId('names-panel')
+    const save = panel.getByRole('button', { name: 'Запази', exact: true })
+    await expect(save).toBeDisabled()
+    const english = panel.locator('input[lang=en]')
+    const before = await english.inputValue()
+    await english.fill('Signature cocktails')
+    await save.click()
+    await expect(panel).toBeHidden()
+    await expect(page.getByTestId('item-pane').getByTestId('section-menu')).toBeFocused()
+    await settle()
+    await page.reload()
+    await page.getByTestId('item-pane').getByTestId('section-menu').click()
+    await page.getByTestId('section-names').click()
+    await expect(english).toHaveValue('Signature cocktails')
+    // Back as it was, for the tests after this one.
+    await english.fill(before)
+    await save.click()
+    await expect(panel).toBeHidden()
+    await settle()
+    expect(await sideways()).toBeLessThanOrEqual(0)
+  } finally {
+    await page.setViewportSize(size)
+  }
+})
+
+test('a long menu name is cut on a phone and read out whole; title, views and Publish fit (#1367)', async () => {
   const size = page.viewportSize()
   if (!size) throw new Error('no viewport')
   const venue = venuePath()
-  // The live menu's name, set in Settings (the rename in the menus card): long enough to need a
-  // second line at 320 px, so the wrap itself is measured and not only the lack of an ellipsis.
-  const LONG_NAME = 'Club Biad — Friday night cocktail menu'
+  // The live menu's name, set in Settings (the rename in the menus card): wider than a phone, in Bulgarian.
+  const LONG_NAME = 'Лятно меню за терасата и градината'
   async function renameLiveMenu(name: string) {
     await page.goto(`${venue}/settings`)
     const row = page
@@ -497,50 +559,38 @@ test('a long menu name wraps beside its live mark at phone width, never cut (#78
     await saved
     await settle()
   }
+  /** No sideways scroll, and Publish wholly on the screen. */
+  async function expectFits(width: number) {
+    await expect(page.getByTestId('publish-button')).toBeVisible()
+    const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth)
+    expect(scrollWidth, `${width}px`).toBeLessThanOrEqual(width)
+    const publish = await page.getByTestId('publish-button').boundingBox()
+    expect((publish?.x ?? 0) + (publish?.width ?? width + 1)).toBeLessThanOrEqual(width)
+  }
   await renameLiveMenu(LONG_NAME)
   try {
     await page.goto(`${venue}/studio`)
     await expect(page.getByTestId('composer')).toBeVisible()
-    for (const width of [375, 320]) {
+    for (const width of [390, 320]) {
       await page.setViewportSize({ width, height: 800 })
-      const trigger = page.getByTestId('menu-switcher')
-      const value = trigger.locator('[data-slot=select-value]')
-      const name = value.locator('span').first()
-      await expect(name).toHaveText(LONG_NAME)
-      // Nothing is clipped: the name is whole, never ellipsised, and its box holds all its text.
-      const measured = await name.evaluate((element) => {
-        const box = element as HTMLElement
-        const style = getComputedStyle(box)
-        const lineHeight =
-          Number.parseFloat(style.lineHeight) || Number.parseFloat(style.fontSize) * 1.5
-        return {
-          ellipsis: style.textOverflow === 'ellipsis',
-          wide: box.scrollWidth > box.clientWidth + 1,
-          valueClamp: getComputedStyle(box.parentElement as HTMLElement).webkitLineClamp,
-          lines: Math.round(box.getBoundingClientRect().height / lineHeight),
-        }
-      })
-      expect({ ...measured, lines: undefined }).toEqual({
-        ellipsis: false,
-        wide: false,
-        valueClamp: 'none',
-        lines: undefined,
-      })
-      // At 320 px the name really took a second line: the wrap path ran, nothing was cut.
-      if (width === 320) expect(measured.lines).toBeGreaterThan(1)
-      // The mark sits beside the name or below it, never over it; the trigger holds both.
-      const live = value.locator('[data-slot=badge]')
-      await expect(live).toBeVisible()
-      const nameBox = await name.boundingBox()
-      const liveBox = await live.boundingBox()
-      if (!nameBox || !liveBox) throw new Error('no boxes')
-      expect(
-        liveBox.x >= nameBox.x + nameBox.width - 1 || liveBox.y >= nameBox.y + nameBox.height - 1,
-      ).toBe(true)
-      const overflow = await trigger.evaluate(
-        (element) => element.scrollWidth - element.clientWidth,
-      )
-      expect(overflow).toBeLessThanOrEqual(0)
+      const button = page.getByRole('button', { name: LONG_NAME })
+      await expect(button).toBeVisible()
+      expect((await button.boundingBox())?.height).toBeGreaterThanOrEqual(44)
+      const cut = await button.locator('span').evaluate((element) => ({
+        ellipsis: getComputedStyle(element).textOverflow,
+        longer: element.scrollWidth > element.clientWidth,
+      }))
+      expect(cut).toEqual({ ellipsis: 'ellipsis', longer: true })
+      await expect(page.getByRole('tab', { name: 'Структура' })).toBeVisible()
+      await expectFits(width)
+    }
+    // The same title on Design.
+    await page.getByRole('tab', { name: 'Дизайн' }).click()
+    await expect(page.getByTestId('design-panel')).toBeVisible()
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 800 })
+      await expect(page.getByRole('button', { name: LONG_NAME })).toBeVisible()
+      await expectFits(width)
     }
   } finally {
     await page.setViewportSize(size)

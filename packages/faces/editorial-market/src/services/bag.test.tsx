@@ -6,7 +6,7 @@
 // `order.restore` and `order.send`. No local success: nothing is drawn that the host's state does
 // not hold, and a Send is pending, then whatever the host says.
 
-import { ANSWER_LOST_CODE, stringsFor, type ViewModel } from '@restro/shell'
+import { ANSWER_LOST_CODE, type CommandResult, stringsFor, type ViewModel } from '@restro/shell'
 import { fixture } from '@restro/shell/testing'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -355,6 +355,154 @@ describe('putting a dish on the table’s order', () => {
     )
     const note = await screen.findByRole('alert')
     expect(note.textContent).toBe(W.offline)
+  })
+})
+
+describe('the answer after "Allow location" (#1343)', () => {
+  const asking = {
+    state: 'needed',
+    prompt: 'consent',
+    consent: 'unknown',
+    venueName: 'Club X',
+    privacyUrl: null,
+  } as const
+
+  const answer = (actionId: string, changes: Partial<CommandResult> = {}): CommandResult => ({
+    actionId,
+    status: 'rejected',
+    message: null,
+    ref: null,
+    code: 'ordering_paused',
+    ...changes,
+  })
+
+  const allow = () =>
+    act(async () => {
+      fireEvent.click(
+        within(screen.getByRole('dialog', { name: W.locationAllowAgain })).getByRole('button', {
+          name: W.locationAllow,
+        }),
+      )
+    })
+
+  /** A "+" the host keeps for the location check; returns its actionId. */
+  async function waitingAdd(host: ReturnType<typeof orderHost>): Promise<string> {
+    fireEvent.click(quickAdd('Mojito'))
+    await waitFor(() => expect(host.of('order.add')).toHaveLength(1))
+    const call = host.of('order.add')[0]
+    await act(async () => call?.answer({ status: 'rejected', code: 'location_needed' }))
+    return call?.command.actionId ?? ''
+  }
+
+  /** A Send the host keeps for the location check, from the open bag. */
+  async function waitingSend(
+    changes: Parameters<typeof orderHost>[0] = {},
+    line = orderLine(hummus),
+  ) {
+    const host = orderHost({ order: orderOf([line]), ...changes })
+    const page = drawFace(host)
+    // The bag first, then the question over it, as after a tap on Send.
+    const sheet = openBag()
+    fireEvent.click(within(sheet).getByRole('button', { name: /^Send/ }))
+    await waitFor(() => expect(host.of('order.send')).toHaveLength(1))
+    page.update({ location: asking })
+    const call = host.of('order.send')[0]
+    await act(async () => call?.answer({ status: 'rejected', code: 'location_needed' }))
+    return { host, page, sheet, actionId: call?.command.actionId ?? '' }
+  }
+
+  it('words a waiting add’s refusal as the first answer would have been', async () => {
+    const host = orderHost({ location: asking })
+    drawFace(host)
+    host.allowAnswers(answer(await waitingAdd(host)))
+    await allow()
+    expect(screen.getByRole('alert').textContent).toBe(W.refusals.ordering_paused)
+  })
+
+  it('says the refusal line for a waiting add when Allow throws', async () => {
+    const host = orderHost({ location: asking })
+    drawFace(host)
+    await waitingAdd(host)
+    host.allowAnswers(new Error('no'))
+    await allow()
+    expect(screen.getByRole('alert').textContent).toBe(W.refusedOther)
+  })
+
+  it('words a waiting Send’s refusal in the bag', async () => {
+    const { host, sheet, actionId } = await waitingSend()
+    host.allowAnswers(answer(actionId))
+    await allow()
+    expect(sheet.querySelector('[data-order-notice]')?.textContent ?? '').toContain(
+      W.refusals.ordering_paused,
+    )
+  })
+
+  it('asks the duplicate question for a waiting Send', async () => {
+    const { host, sheet, actionId } = await waitingSend({
+      sentOrders: [sentOrderOf('so_1', 'added', [{ item: hummus, qty: 1 }], { minutesAgo: 2 })],
+    })
+    host.allowAnswers(answer(actionId, { code: 'duplicate_order', subjectId: 'so_1' }))
+    await allow()
+    expect(sheet.querySelector('[data-duplicate-check]')).not.toBeNull()
+  })
+
+  it('says the pay-first part was refused when the waiting Send went without it', async () => {
+    const { host, sheet, actionId } = await waitingSend({
+      ordering: { state: 'on', notesAndOptions: true, payFirst: 'on' },
+      order: orderOf([orderLine(hummus), orderLine(mojito, 1, { mode: 'pay_first' })]),
+    })
+    host.allowAnswers(
+      answer(actionId, { status: 'accepted', code: null, payFirstRefused: 'rate_limited' }),
+    )
+    await allow()
+    expect(sheet.querySelector('[data-slot="pay.first.refused"]')).not.toBeNull()
+  })
+
+  it.each(['location_failed', 'location_needed'])(
+    'says nothing of its own for %s after Allow: the sheet has its screens',
+    async (code) => {
+      const host = orderHost({ location: asking })
+      const page = drawFace(host)
+      host.allowAnswers(answer(await waitingAdd(host), { code }))
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: W.locationAllow }))
+        // The host's screen changes before its answer is back, as the client's does.
+        if (code === 'location_failed') page.update({ location: { ...asking, prompt: 'failed' } })
+      })
+      expect(host.located).toEqual(['allow'])
+      // The failed screen is an alert of its own: the menu's refusal line is what must be absent.
+      expect(document.querySelector('[data-order-notice]')).toBeNull()
+    },
+  )
+
+  it.each([
+    ['an accepted tap', (id: string) => answer(id, { status: 'accepted', code: null })],
+    ['another command’s answer', () => answer('00000000-0000-4000-8000-000000000000')],
+    ['no answer', () => null],
+  ])('says nothing for %s', async (_name, result) => {
+    const host = orderHost({ location: asking })
+    drawFace(host)
+    host.allowAnswers(result(await waitingAdd(host)))
+    await allow()
+    expect(host.located).toEqual(['allow'])
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('says nothing when no tap is waiting', async () => {
+    const host = orderHost({ location: asking })
+    drawFace(host)
+    host.allowAnswers(answer('00000000-0000-4000-8000-000000000000'))
+    await allow()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('forgets the waiting tap on Not now', async () => {
+    const host = orderHost({ location: asking })
+    drawFace(host)
+    host.allowAnswers(answer(await waitingAdd(host)))
+    fireEvent.click(screen.getByRole('button', { name: W.locationNotNow }))
+    await allow()
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 })
 

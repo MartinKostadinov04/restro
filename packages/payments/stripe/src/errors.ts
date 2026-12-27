@@ -1,11 +1,13 @@
 // What a failed Stripe call means for a write: a definite "no" with its reach, or `unknown`.
 // Only answers Stripe's docs call final are refusals; everything else (a timeout, a lost
-// connection, a 5xx, a 409, a rate limit, a lock timeout) is `unknown`, and the platform reads the
+// connection, a 5xx, a 409, a 424, a rate limit, a lock timeout) is `unknown`, and the platform reads the
 // payment back (D125 3.9).
 //
 // Sources:
 //   https://docs.stripe.com/error-low-level.md (HTTP codes; 5xx and 409 are not final; a 500
 //     stored for an idempotency key is replayed for it, with `Idempotent-Replayed: true`)
+//   https://docs.stripe.com/api/errors.md (424 "External Dependency Failed": a failure outside
+//     Stripe; the docs don't say whether the request took effect, so it is never read as a refusal)
 //   https://docs.stripe.com/api/errors.md (error types; `payment_intent` on a PaymentIntent error)
 //   https://docs.stripe.com/error-codes.md (`payment_intent_unexpected_state`, `amount_too_large`,
 //     `amount_too_small`, `charge_expired_for_capture`, `resource_missing`, `account_invalid`, ...)
@@ -15,6 +17,7 @@
 //   https://docs.stripe.com/api/idempotent_requests.md (a key reused with other parameters)
 
 import {
+  type AccessRefusalReason,
   type PaymentRefusal,
   type PaymentRefusalCode,
   type PaymentRefusalTrace,
@@ -112,7 +115,8 @@ function refused(code: PaymentRefusalCode, error: unknown): Classified {
 /** True when the failure says nothing final: the call may or may not have landed. */
 function isUnknown(e: StripeErrorLike): boolean {
   if (e.statusCode === undefined) return true // no answer: a timeout or a lost connection
-  if (e.statusCode >= 500 || e.statusCode === 409 || e.statusCode === 429) return true
+  if (e.statusCode >= 500) return true
+  if (e.statusCode === 409 || e.statusCode === 424 || e.statusCode === 429) return true
   return e.code === 'lock_timeout' || e.code === 'rate_limit' || e.code === 'idempotency_key_in_use'
 }
 
@@ -212,13 +216,82 @@ export function classify(step: WriteStep, error: unknown): Classified {
   return refused(step === 'capture' ? 'capture_refused' : 'not_supported', error)
 }
 
-/** A classified failure as a write outcome (an `already_released` is the caller's to answer). */
+/**
+ * A classified failure as a write outcome (an `already_released` is the caller's to answer).
+ * `error` is what was classified: an `unknown` keeps Stripe's id of the call from it, if Stripe
+ * answered at all; a refusal has it in its trace.
+ */
 export function failedWrite<R>(
   classified: Exclude<Classified, { kind: 'already_released' }>,
+  error: unknown,
 ): PaymentWriteOutcome<R> {
   return classified.kind === 'refused'
     ? { kind: 'refused', refusal: classified.refusal }
-    : { kind: 'unknown', reason: classified.reason }
+    : { kind: 'unknown', reason: classified.reason, ...callId(traceOf(error).requestId) }
+}
+
+/** Stripe's id of a write's own call, as its outcome carries it: absent where there is none. */
+export function callId(requestId: string | null): { requestId?: string } {
+  return requestId === null ? {} : { requestId }
+}
+
+/** Stripe's id of a request that worked (`lastResponse` of stripe-node), when it has the shape. */
+export function requestIdOf(answer: unknown): string | null {
+  const last = (answer as { lastResponse?: { requestId?: unknown } } | null)?.lastResponse
+  const id = RefusalRequestIdSchema.safeParse(last?.requestId)
+  return id.success ? id.data : null
+}
+
+/**
+ * Error codes that say the account is there and may not take card payments (#1290). Both are quoted
+ * from https://docs.stripe.com/error-codes.md, read 12-25:
+ * - `capability_not_active`: "Your account is missing the active capabilities required to access
+ *   this endpoint."
+ * - `testmode_charges_only`: "You can only make test charges."
+ */
+const ACCOUNT_RESTRICTED = new Set(['capability_not_active', 'testmode_charges_only'])
+
+/**
+ * What a restricted key without the permission is answered: the sandbox, 12-24 (`GET /v1/balance`,
+ * 403). It is not on the error-codes page, so a permission refused with another code reads as `access`.
+ */
+const PERMISSION_MISSING = 'more_permissions_required'
+
+/**
+ * Why Stripe refused a read of an account, in the seam's words (`ACCESS_REFUSAL_REASONS`, #1290);
+ * null when the failure says nothing about access. It is for the two access reads only: what a
+ * payment step's refusal means is `classify`'s.
+ */
+export function accessRefusalReason(error: unknown): AccessRefusalReason | null {
+  const e = asError(error)
+  if (isUnknown(e)) return null
+  if (e.code === PERMISSION_MISSING) return 'permission'
+  if (e.code !== undefined && ACCOUNT_RESTRICTED.has(e.code)) return 'restricted'
+  if (e.statusCode === 401 || e.statusCode === 403 || e.code === 'account_invalid') return 'access'
+  return null
+}
+
+/**
+ * The refusal a failed read carries (`PaymentReading`), without Stripe's words: the message of an
+ * access refusal names the key's ending. Null when Stripe gave no definite "no".
+ */
+export function readRefusal(error: unknown): (PaymentRefusal & { detail: null }) | null {
+  const e = asError(error)
+  if (isUnknown(e)) return null
+  const trace = traceOf(error)
+  if (e.statusCode === 401 || e.statusCode === 403 || e.code === 'account_invalid') {
+    return { code: 'access_lost', scope: 'account', detail: null, trace }
+  }
+  if (isMissing(error)) return { code: 'not_found', scope: 'payment', detail: null, trace }
+  return null
+}
+
+/** The refusal of a read `step` makes first, when Stripe refused it for access; null for any other failure. */
+export function accessRefusal(step: WriteStep, error: unknown): PaymentRefusal | null {
+  const classified = classify(step, error)
+  return classified.kind === 'refused' && classified.refusal.scope === 'account'
+    ? classified.refusal
+    : null
 }
 
 /** True for a read that found nothing: the object is not on this account, or does not exist. */

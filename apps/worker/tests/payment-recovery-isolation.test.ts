@@ -79,7 +79,7 @@ vi.mock('@restro/db', async (original) => {
             then: (resolve: (value: unknown) => unknown, reject: (error: unknown) => unknown) =>
               answer().then(resolve, reject),
           }
-          for (const step of ['from', 'where', 'orderBy', 'leftJoin', 'limit']) {
+          for (const step of ['from', 'where', 'orderBy', 'leftJoin', 'innerJoin', 'limit']) {
             chain[step] = () => chain
           }
           return chain

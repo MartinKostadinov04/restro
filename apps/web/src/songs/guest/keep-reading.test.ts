@@ -51,6 +51,11 @@ describe('readsFor', () => {
     expect(readsFor(request(FREE))).toBe(NO_LIMIT)
   })
 
+  it('is limited for a request whose stop is recorded, so a later truth still arrives (#1290)', () => {
+    expect(readsFor(request({ stopped: 'uncharged_held' }))).toBe(MONEY_READS)
+    expect(readsFor(request({ stopped: 'checking' }))).toBe(NO_LIMIT)
+  })
+
   it('waits out the undo of a free song marked played', () => {
     expect(readsFor(played(FREE))).toBe(FREE_PLAYED_READS)
   })

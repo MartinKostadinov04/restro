@@ -1,0 +1,236 @@
+// "Restro will never charge this payment" (#1290): one row in the payment's own steps, `stopCapture`
+// (`CAPTURE_STOPPED_STEP`), never taken back. For a group payment it is one fact for every card.
+//
+// The row and a capture's `attempting` row are both written under the payment's row lock, and the
+// attempt is refused once the row stands (`payment.step`: `capture_stopped`). So whichever comes
+// first wins: money that may have been asked for is never called uncharged, and money called
+// uncharged is never asked for. The row's answer is why Restro stopped (`StoppedReason`).
+//
+// Two commands: `payment.stop_capture` records it, and `payment.end_stopped` ends such a payment,
+// by the roads that already let a hold go.
+
+import { payments } from '@restro/db'
+import { and, eq } from 'drizzle-orm'
+import { z } from 'zod'
+
+import { idSchema } from '../ids'
+import { subtractMinor, sumSignedMinor } from '../money'
+import {
+  PAYMENT_CHECK_FAILED_KIND,
+  PAYMENT_STRANDED_KIND,
+  PAYMENT_UNCONFIRMED_KIND,
+} from './alert-rules'
+import { accessRefused, captureStopped, stepsNamed } from './capture-state'
+import {
+  ACCESS_REFUSED_REASON,
+  PAUSED_REASON,
+  recordStopped,
+  stoppedWhy,
+  stopRefusal,
+} from './capture-stop-rule'
+import { defineCommand, type ServiceTx } from './definition'
+import { endShareBeforeClose, holdsOf, letGo } from './group-payment'
+import { AMOUNT_BEFORE_DETAIL, TIP_BEFORE_DETAIL } from './log'
+import { chargedAfterLetGo, enterAttempted, type PaymentRow } from './pay'
+import {
+  at,
+  type Locked,
+  lockRoute,
+  move,
+  PAID_NOT_CLOSED,
+  raise,
+  raiseInstead,
+  refusedLock,
+  UNDONE_REASONS,
+} from './pay-route'
+import { refused } from './results'
+import { standingCause } from './stop-cause'
+
+/**
+ * Why Restro will never charge a payment: the provider refuses Restro's access, or paying is paused.
+ * Either way its guest is told that paying is paused.
+ */
+const STOPPED_REASONS = [ACCESS_REFUSED_REASON, PAUSED_REASON] as const
+type StoppedReason = (typeof STOPPED_REASONS)[number]
+
+/** Why Restro stopped, as the record says it: every ending says the same, whoever carries it out. */
+async function stoppedReason(stx: ServiceTx, id: string): Promise<StoppedReason> {
+  const why = await stoppedWhy(stx, id)
+  return STOPPED_REASONS.find((reason) => reason === why) ?? PAUSED_REASON
+}
+
+/**
+ * `payment.stop_capture`: Restro will never charge the payment, and why. Said again, it changes
+ * nothing: the first reason stays.
+ *
+ * Refused where that is not so, or can't be known, by the one rule for it (`stopRefusal`), and:
+ * - `payment_missing`: there is no such payment;
+ * - `payment_mismatch`, for `access_refused` where no capture was refused for access.
+ */
+function paymentStopCapture() {
+  return defineCommand({
+    schema: z.strictObject({
+      type: z.literal('payment.stop_capture'),
+      paymentId: idSchema('py'),
+      reason: z.enum(STOPPED_REASONS),
+    }),
+    origins: ['worker'],
+    permission: null,
+    idempotency: 'by_state',
+    async handle(stx, command) {
+      // Not `lockRoute`: a song request's payment has no table to lock.
+      const [payment] = await stx.tx
+        .select()
+        .from(payments)
+        .where(and(eq(payments.id, command.paymentId), eq(payments.venueId, stx.venueId)))
+        .for('update')
+      if (payment === undefined) return refused(null, 'payment_missing')
+      if (await captureStopped(stx, payment.id)) return at(payment, payment.state, false)
+      const refusal = await stopRefusal(stx, payment)
+      if (refusal !== null) return refused(null, refusal.code, refusal.details)
+      if (command.reason === ACCESS_REFUSED_REASON && !(await accessRefused(stx, payment.id))) {
+        return refused(null, 'payment_mismatch', { reason: 'stop_reason' })
+      }
+      const refusedAccess = command.reason === ACCESS_REFUSED_REASON
+      const cause = await standingCause(stx, payment, refusedAccess)
+      await recordStopped(stx, payment.id, command.reason, cause)
+      return at(payment, payment.state, true)
+    },
+  })
+}
+
+/** True where nothing of the payment ever moved on the POS: its items are where they were. */
+async function untouchedOnPos(stx: ServiceTx, payment: PaymentRow): Promise<boolean> {
+  return payment.kind === 'pay_first'
+    ? !(await enterAttempted(stx, payment.id))
+    : (await stepsNamed(stx, payment.id, 'isolateLines')).length === 0
+}
+
+/**
+ * A group payment with a card charged (D214 number 3): the charged money stays taken and is never
+ * given back by itself, so the bill can't be closed by Restro and is a manager's, "Paid by card, not
+ * closed on the till". The other holds are let go, and no new card is asked for.
+ *
+ * The payment's amount and tip become the charged cards' own, as a covered share's are its paying
+ * cards' (`coverIfHeld`): what was let go was never paid, so no screen may say it was.
+ * `sharedMinor` stays: the shared amount less the charged cards' parts is still to collect, and the
+ * alert carries it. The Log's line keeps the amounts as they were, for the payment's lines before it,
+ * and the stop as its cause: the only road on which an `unconfirmed` bill has one (#1290).
+ */
+async function endPartlyCharged(
+  stx: ServiceTx,
+  locked: Locked,
+  capturedMinor: number,
+  why: StoppedReason,
+): Promise<'unconfirmed'> {
+  const holds = await holdsOf(stx, locked.payment.id)
+  for (const hold of holds) await letGo(stx, locked.payment, hold, why)
+  const charged = holds.filter((hold) => hold.state === 'captured' && !chargedAfterLetGo(hold))
+  const tips = sumSignedMinor(charged.map((hold) => hold.tipMinor))
+  const paid = { amountMinor: capturedMinor, tipMinor: Math.min(tips, capturedMinor) }
+  const own = { ...locked, payment: { ...locked.payment, ...paid } }
+  const details = {
+    code: 'capture_stopped',
+    why,
+    [AMOUNT_BEFORE_DETAIL]: locked.payment.amountMinor,
+    [TIP_BEFORE_DETAIL]: locked.payment.tipMinor,
+  }
+  const set = { reason: 'close_refused', capturedMinor, ...paid }
+  await move(stx, own, 'unconfirmed', set, details, true)
+  const parts = subtractMinor(paid.amountMinor, paid.tipMinor)
+  const shared = locked.payment.sharedMinor ?? parts
+  // Never the words or the amounts of a question left open from before.
+  await raiseInstead(stx, own, PAYMENT_UNCONFIRMED_KIND, 'money.follow_up', {
+    question: PAID_NOT_CLOSED,
+    toCollectMinor: shared > parts ? subtractMinor(shared, parts) : 0,
+  })
+  return 'unconfirmed'
+}
+
+/**
+ * `payment.end_stopped`: a table's payment that Restro will never charge ends on the road that lets
+ * its hold go. The provider's release, or the move back of the items, is the worker's next step.
+ *
+ * - Nothing moved on the POS yet: `cancelling`, and the holds are released.
+ * - A bill's items on the payment table: they go back first, as after a failed last check
+ *   (`isolated`, `paying_paused`, or `access_refused` where the provider refused Restro's access),
+ *   and then the holds are released.
+ * - A pay-first order on the till: the order stands and staff take the payment there, so the hold is
+ *   released (`no_receipt`) and staff are told the items stand on the payment table. Never
+ *   `payment.captured`'s refusal, which ends `capture_failed` and leaves the hold standing.
+ * - A group payment with a card charged: `endPartlyCharged`.
+ *
+ * It changes nothing while the items may be on their way to the payment table, or on their way back.
+ */
+function paymentEndStopped() {
+  return defineCommand({
+    schema: z.strictObject({ type: z.literal('payment.end_stopped'), paymentId: idSchema('py') }),
+    origins: ['worker'],
+    permission: null,
+    idempotency: 'by_state',
+    async handle(stx, command) {
+      const locked = await lockRoute(stx, command.paymentId, {
+        alertKinds: [PAYMENT_CHECK_FAILED_KIND, PAYMENT_STRANDED_KIND, PAYMENT_UNCONFIRMED_KIND],
+      })
+      if (refusedLock(locked)) return locked
+      const { payment } = locked
+      if (!(await captureStopped(stx, payment.id))) return refused(null, 'capture_not_stopped')
+      const group = payment.sharedMinor !== null
+      const why = await stoppedReason(stx, payment.id)
+      // An order's alert says why, and only now, with the record written: the card was not charged.
+      const refusedAccess = why === ACCESS_REFUSED_REASON
+      // The provider as it was then, which the alert and the Log's line name.
+      const provider: Record<string, string> = refusedAccess
+        ? { providerKind: payment.providerKind }
+        : {}
+      const said: Record<string, string> = refusedAccess ? { reason: why, ...provider } : {}
+      const logged = { cause: why, ...provider }
+
+      if (['awaiting_guest', 'held', 'queued'].includes(payment.state)) {
+        if (!(await untouchedOnPos(stx, payment))) return at(payment, payment.state, false)
+        if (group) {
+          const holds = await holdsOf(stx, payment.id)
+          for (const hold of holds) await letGo(stx, payment, hold, why)
+        }
+        await move(stx, locked, 'cancelling', { reason: why, formValues: null }, logged)
+        return at(payment, 'cancelling', true)
+      }
+
+      const undoing = payment.state === 'isolated' && UNDONE_REASONS.includes(payment.reason ?? '')
+      const away = ['isolated', 'entered', 'checked'].includes(payment.state)
+      if (!away || undoing || payment.capturedMinor !== null) {
+        return at(payment, payment.state, false)
+      }
+
+      if (payment.kind === 'pay_first') {
+        await move(stx, locked, 'cancelling', { reason: 'no_receipt' }, logged)
+        if (payment.paymentTableId !== null) {
+          await raise(stx, locked, PAYMENT_STRANDED_KIND, 'alerts.answer', said)
+        }
+        return at(payment, 'cancelling', true)
+      }
+
+      if (group) {
+        const holds = await holdsOf(stx, payment.id)
+        const paying = holds.filter((hold) => !chargedAfterLetGo(hold))
+        const capturedMinor = sumSignedMinor(paying.map((hold) => hold.capturedMinor ?? 0))
+        if (capturedMinor > 0) {
+          return at(payment, await endPartlyCharged(stx, locked, capturedMinor, why), true)
+        }
+        await endShareBeforeClose(stx, locked, why, provider)
+      } else {
+        await move(stx, locked, 'isolated', { reason: why }, logged)
+      }
+      // Always, a refused access too: whoever serves the table is told what happened to it, and
+      // whoever follows up on money hears of the venue's pause (#1290).
+      await raise(stx, locked, PAYMENT_CHECK_FAILED_KIND, 'alerts.answer', said)
+      return at(payment, 'isolated', true)
+    },
+  })
+}
+
+/** Commands about a payment that is never charged (#1290), registered in `./commands.ts`. */
+export const CAPTURE_STOPPED_COMMANDS = {
+  'payment.stop_capture': paymentStopCapture(),
+  'payment.end_stopped': paymentEndStopped(),
+} as const

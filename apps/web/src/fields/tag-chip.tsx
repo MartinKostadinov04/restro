@@ -43,28 +43,3 @@ export function TagChip({
     </span>
   )
 }
-
-/** A dietary label (vegan, gluten-free, …): the fixed list, drawn quietly. */
-export function DietaryChip({ children }: { children: React.ReactNode }) {
-  return (
-    <span
-      className={cn(CHIP, 'border-dashed border-border bg-transparent text-muted-foreground')}
-      data-testid="dietary-chip"
-    >
-      {children}
-    </span>
-  )
-}
-
-/** The "+N" that stands for the labels a row has no room for; `title` lists them. */
-export function MoreChip({ count, title }: { count: number; title: string }) {
-  return (
-    <span
-      className={cn(CHIP, 'border-border bg-secondary text-secondary-foreground')}
-      data-testid="more-chip"
-      title={title}
-    >
-      +{count}
-    </span>
-  )
-}

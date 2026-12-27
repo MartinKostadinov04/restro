@@ -9,9 +9,10 @@
 // checks the POS for it. Both commands are `money.follow_up`: a manager's PIN on the shared tablet,
 // one tap on a manager's own session.
 //
-// A refund that did not go through after its storno stays on Tonight for three days. "Got it"
-// (`payment.refund_failed_seen`, same right) clears it earlier: the Log entry is the whole record,
-// the reads leave out a refund whose newest such entry says `seen`, and the Undo writes `open`.
+// A refund that did not go through after its storno, or that a person recorded as not made (#1290),
+// stays on Tonight for three days. "Got it" (`payment.refund_failed_seen`, same right) clears it
+// earlier: the Log is the whole record, the reads leave out a refund whose newest such entry says
+// `seen`, the Undo writes `open`, and a new answer makes it news again (`failedRefundSeen`).
 //
 // Locks: the payment's route locks (`lockRoute`: the table's order, the refund alert, the payment),
 // then the refund rows of the payment. A booking's prepayment has no table and no route (#584):
@@ -19,17 +20,29 @@
 // where a reading touches it, comes after (`recordPrepaymentRefund`). A song request's payment has
 // none either (#796) and is locked the same way.
 
-import { alerts, logEntries, paymentRefunds, payments, TABLE_PAYMENT_KINDS } from '@restro/db'
-import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
+import {
+  alerts,
+  logEntries,
+  paymentHolds,
+  paymentRefunds,
+  payments,
+  TABLE_PAYMENT_KINDS,
+} from '@restro/db'
+import { and, asc, eq, inArray, isNotNull, isNull, ne, not, or, type SQL, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { idSchema, newId } from '../ids'
 import { addMinor, subtractMinor } from '../money'
 import { PAYMENT_REFUNDED_KIND } from './alert-rules'
 import { defineCommand, type ServiceTx } from './definition'
-import { type Locked, lockRoute, refusedLock } from './pay-route'
+import { type Locked, lockAccountRow, lockRoute, refusedLock } from './pay-route'
 import { prepaymentOf, songPaymentOf, tablePaymentOf } from './payment-kind'
+import { failedRefundSeen, failedRefundStanding } from './payment-todos'
 import { advancePrepaymentOf } from './refund-advance'
+import { OWN_REFUND_ORIGINS, ownRefund } from './refund-origins'
+import { noReceiptFor, receiptNotKnown } from './refund-receipt'
+import { refundNotKnown, refundNotKnownSql, standingAnswer } from './refund-result'
+import { refundCallOpenSql } from './refund-steps'
 import { advanceHeld } from './reservations/money'
 import { accepted, refused, type ServiceResult } from './results'
 import { REFUND_CARD_TRIES } from './share-refund-state'
@@ -73,23 +86,50 @@ export function refundPlaceOf(
 }
 
 /**
+ * True where a reading of the payment may show a stray refund (`reconcileRefunds`), which switches
+ * the refund route off on the account's row. Asked before any lock, so it says yes too for Restro's
+ * own refund whose answer was lost. A no stays a no under the lock: a row keeps the refund's id.
+ */
+export async function mayBeStray(
+  stx: ServiceTx,
+  paymentId: string,
+  refunds: readonly ObservedRefund[] | null,
+): Promise<boolean> {
+  const stamped = (refunds ?? []).filter((r) => !r.failed && r.restroRefundId !== undefined)
+  if (stamped.length === 0) return false
+  const refs = stamped.map((refund) => refund.ref)
+  const rows = await stx.tx
+    .select({ ref: paymentRefunds.providerRefundRef })
+    .from(paymentRefunds)
+    .where(
+      and(eq(paymentRefunds.paymentId, paymentId), inArray(paymentRefunds.providerRefundRef, refs)),
+    )
+  const known = new Set(rows.map((row) => row.ref))
+  return refs.some((ref) => !known.has(ref))
+}
+
+/**
  * Locks a payment for its refunds (`payment.observe`, the storno and "Got it"): a table's payment
  * takes its whole route (`lockRoute`); a payment with no table (a booking's prepayment, #584, or a
  * song request's, #796) its refund alerts and then itself, in the same fixed order. `alertsAlsoOf`
  * names other payments whose alerts of these kinds are locked in the same sorted claim (#704).
+ * `account`: the venue's payment account too, before the payment (`lockAccountRow`).
  */
 export async function lockRefundRoute(
   stx: ServiceTx,
   id: string,
   alertKinds: readonly string[] = [],
   alertsAlsoOf: readonly string[] = [],
+  account = false,
 ): Promise<RefundLocked | ServiceResult> {
   const [row] = await stx.tx
     .select({ kind: payments.kind })
     .from(payments)
     .where(and(eq(payments.id, id), eq(payments.venueId, stx.venueId)))
   if (row === undefined) return refused(null, 'payment_missing')
-  if (isTableKind(row.kind)) return lockRoute(stx, id, { alertKinds, alertsAlsoOf })
+  if (isTableKind(row.kind)) {
+    return lockRoute(stx, id, { alertKinds, alertsAlsoOf, account })
+  }
   const open = new Map<string, { readonly id: string; readonly doneAt: Date | null }>()
   if (alertKinds.length > 0) {
     const subjects = [...new Set([id, ...alertsAlsoOf])]
@@ -113,6 +153,7 @@ export async function lockRefundRoute(
       if (!open.has(found.kind) || found.doneAt === null) open.set(found.kind, found)
     }
   }
+  if (account) await lockAccountRow(stx)
   stx.rows.claim('payment', [id])
   const [payment] = await stx.tx.select().from(payments).where(eq(payments.id, id)).for('update')
   if (payment === undefined || isTableKind(payment.kind)) return refused(null, 'payment_missing')
@@ -283,6 +324,9 @@ export async function reconcileRefunds(
       .where(eq(paymentRefunds.id, row.id))
     row.providerRefundRef = refund.ref
     byRef.set(refund.ref, row)
+    // Named now, it is one of the provider's refunds: counted with them, and taken off below where
+    // the provider says that it failed.
+    if (row.failedAt === null) rowsMinor = addMinor(rowsMinor, row.amountMinor)
     named += 1
   }
   const unnamed = rows.filter(
@@ -310,6 +354,7 @@ export async function reconcileRefunds(
   let confirmed = 0
   let stray = 0
   const strayRows: { refundId: string; amountMinor: number }[] = []
+  const notThrough: RefundRow[] = []
   for (const refund of refunds) {
     const row = byRef.get(refund.ref)
     if (row === undefined) {
@@ -326,7 +371,7 @@ export async function reconcileRefunds(
       rowsMinor = addMinor(rowsMinor, refund.amountMinor)
       added += 1
     } else if (refund.failed && row.failedAt === null) {
-      await markRefundFailed(stx, locked, row)
+      notThrough.push(row)
       rowsMinor = subtractMinor(rowsMinor, row.amountMinor)
       failed += 1
     } else if (
@@ -342,11 +387,130 @@ export async function reconcileRefunds(
       // Back after failing: not documented, and the row stays marked. The total counts it, so it
       // must not count as `recorded` for a later refund.
       recorded = lessMinor(recorded, refund.amountMinor)
-      unmatched += 1
+      // Except where nobody knew how it ended (#1290): the provider does.
+      if (await reviveNotRefunded(stx, payment, row, refund.ref)) {
+        await confirmRefund(stx, locked, row)
+        rowsMinor = addMinor(rowsMinor, row.amountMinor)
+        confirmed += 1
+      } else {
+        unmatched += 1
+      }
     }
   }
+  // Last, once every other row stands as the list says: the next try's amount is worked out from
+  // what this reading leaves of the card (`nextTryMinor`).
+  for (const row of notThrough) await markRefundFailed(stx, locked, row, totalMinor)
   if (rowsMinor > totalMinor) unmatched += 1
   return { added, failed, named, unmatched, confirmed, stray, strayRows }
+}
+
+/**
+ * A person recorded "It wasn't refunded", and the provider says that the refund was made (#1290): the
+ * row no longer counts as failed, so its money is in every total again. The answer and who gave it
+ * stay on the row. Two rows of one line or card can't both stand (the unique indexes): where the money
+ * was asked back again meanwhile, the new refund ends unsent (`endRepeat`), whoever ended this one.
+ * Where the new one may have gone through, both stay as they are, told as any refund back after
+ * failing. True where the row stands again. The caller locked it.
+ */
+export async function reviveNotRefunded(
+  stx: ServiceTx,
+  payment: RefundPayment,
+  row: RefundRow,
+  /** *Backend*: the provider's id of the refund, which names the row from now on. */
+  providerRefundRef: string,
+): Promise<boolean> {
+  if (row.unknownAt === null) return false
+  const repeat = await askedAgain(stx, payment, row)
+  if (repeat === null) {
+    if (standingAnswer(row) !== 'not_refunded') return false
+  } else if (!(await endRepeat(stx, payment, row, repeat))) {
+    return false
+  }
+  await stx.tx
+    .update(paymentRefunds)
+    .set({ failedAt: null, providerRefundRef, ...stx.provenance, updatedAt: sql`now()` })
+    .where(eq(paymentRefunds.id, row.id))
+  row.failedAt = null
+  // Only now: on a line of several parts the alert stays open while this one stands.
+  if (repeat !== null) await closeRefundAlert(stx, payment, repeat)
+  return true
+}
+
+/**
+ * Ends a refund asked for again, because the first one did go through after all (#1290): it is not
+ * sent, and not tried again. A storno already recorded on it was for this money, so it moves to the
+ * first; where that one has its own, it stays, and the manager is told that one is too many
+ * (`refundsFailed`). False, and nothing changed, where the provider may have it: it was
+ * sent, or a call of it is open. The caller holds the payment's lock, which `attempting` takes too, so
+ * no call can begin meanwhile.
+ */
+async function endRepeat(
+  stx: ServiceTx,
+  payment: RefundPayment,
+  first: RefundRow,
+  repeat: RefundRow,
+): Promise<boolean> {
+  if (repeat.providerRefundRef !== null || repeat.answer !== null) return false
+  const [call] = await stx.tx
+    .select({ open: refundCallOpenSql })
+    .from(paymentRefunds)
+    .where(eq(paymentRefunds.id, repeat.id))
+  if (call?.open !== false) return false
+  const moves = repeat.stornoAt !== null && first.stornoAt === null
+  await stx.tx
+    .update(paymentRefunds)
+    .set({
+      failedAt: sql`now()`,
+      ...(moves ? { stornoAt: null, stornoBy: null } : {}),
+      ...stx.provenance,
+      updatedAt: sql`now()`,
+    })
+    .where(eq(paymentRefunds.id, repeat.id))
+  if (moves) {
+    await stx.tx
+      .update(paymentRefunds)
+      .set({ stornoAt: repeat.stornoAt, stornoBy: repeat.stornoBy })
+      .where(eq(paymentRefunds.id, first.id))
+  }
+  await stx.log({
+    kind: 'payment.refund_sent',
+    paymentId: payment.id,
+    ...refundPlaceOf(payment),
+    toState: 'failed',
+    reason: 'already_refunded',
+    details: {
+      refundId: repeat.id,
+      amountMinor: repeat.amountMinor,
+      providerKind: payment.providerKind,
+      ...cardOf(repeat),
+    },
+  })
+  return true
+}
+
+/** The other refund of the same line or card that stands, or null: the money was asked back again. */
+export async function askedAgain(
+  stx: ServiceTx,
+  payment: RefundPayment,
+  row: RefundRow,
+): Promise<RefundRow | null> {
+  const [other] = await stx.tx
+    .select()
+    .from(paymentRefunds)
+    .where(
+      and(
+        eq(paymentRefunds.paymentId, payment.id),
+        eq(paymentRefunds.origin, row.origin),
+        row.linePosition === null
+          ? isNull(paymentRefunds.linePosition)
+          : eq(paymentRefunds.linePosition, row.linePosition),
+        row.holdId === null ? isNull(paymentRefunds.holdId) : eq(paymentRefunds.holdId, row.holdId),
+        isNull(paymentRefunds.failedAt),
+        ne(paymentRefunds.id, row.id),
+      ),
+    )
+    .limit(1)
+  return other ?? null
 }
 
 /** A refund Restro sent, read back in the provider's list and not failed: its row is confirmed. */
@@ -378,6 +542,7 @@ async function markRefundFailed(
   stx: ServiceTx,
   locked: RefundLocked,
   row: RefundRow,
+  refundedMinor: number,
 ): Promise<void> {
   const { payment } = locked
   await stx.tx
@@ -396,19 +561,7 @@ async function markRefundFailed(
       ...cardOf(row),
     },
   })
-  await afterRefundFailed(stx, locked, row)
-}
-
-/**
- * The origins of the refunds Restro sends itself (D148): a line not served, and a card's whole
- * capture given back when its group payment ended before the close (`share_ended`, D202, #1068).
- * Every other row is one the venue made in its own dashboard, read back.
- */
-export const OWN_REFUND_ORIGINS: readonly string[] = ['line', 'share_ended']
-
-/** True for a refund Restro sends itself (`OWN_REFUND_ORIGINS`). */
-export function ownRefund(row: { readonly origin: string }): boolean {
-  return OWN_REFUND_ORIGINS.includes(row.origin)
+  await afterRefundFailed(stx, locked, row, refundedMinor)
 }
 
 /** The card of a group payment a refund went to, for the Log's details; nothing on one card. */
@@ -446,23 +599,69 @@ export async function advanceLinePayments(
 }
 
 /**
+ * What the next try of a refund that did not go through asks for (#1290): as much as the failed row,
+ * and never above what the card still holds: what was captured, less what went back (the venue's own
+ * refunds in its provider's dashboard included), less Restro's other refunds of it that are not read
+ * back yet. Nothing once nothing is left.
+ */
+async function nextTryMinor(
+  stx: ServiceTx,
+  payment: RefundPayment,
+  row: RefundRow,
+  refundedMinor?: number,
+): Promise<number> {
+  const [hold] =
+    row.holdId === null
+      ? []
+      : await stx.tx
+          .select({
+            capturedMinor: paymentHolds.capturedMinor,
+            refundedMinor: paymentHolds.refundedMinor,
+          })
+          .from(paymentHolds)
+          .where(eq(paymentHolds.id, row.holdId))
+  const card = row.holdId === null ? payment : hold
+  const standing = await stx.tx
+    .select({ amountMinor: paymentRefunds.amountMinor })
+    .from(paymentRefunds)
+    .where(
+      and(
+        eq(paymentRefunds.paymentId, payment.id),
+        row.holdId === null ? isNull(paymentRefunds.holdId) : eq(paymentRefunds.holdId, row.holdId),
+        inArray(paymentRefunds.origin, [...OWN_REFUND_ORIGINS]),
+        isNull(paymentRefunds.failedAt),
+        isNull(paymentRefunds.confirmedAt),
+        ne(paymentRefunds.id, row.id),
+      ),
+    )
+  let left = lessMinor(card?.capturedMinor ?? 0, refundedMinor ?? card?.refundedMinor ?? 0)
+  for (const other of standing) left = lessMinor(left, other.amountMinor)
+  return Math.min(left, row.amountMinor)
+}
+
+/**
  * After a refund row did not go through. One card's refund of a group payment's line, and one part
  * of a line's refund on a bill that used a party's prepayment (D181: the card's or the prepayment's),
- * is tried again, as a new row of the same payment with the same amount and the day the staff
- * tapped, until its tries run out; the line reads "refund being sent" meanwhile (D72). The alert
- * about the refund closes only once no row of the line stands any more; on a payment with one card,
- * at once, as before.
+ * is tried again, as a new row of the same payment with the day the staff tapped, until its tries
+ * run out; the line reads "refund being sent" meanwhile (D72). The new row asks for as much as the
+ * failed one, or for what is left of the card where that is less (`nextTryMinor`); with nothing left
+ * there is no new try. One whose result was not known for a while (`unknown_at`, #1290) is never
+ * tried again by itself: a person may have given that money back meanwhile. The alert about the
+ * refund closes only once no row of the line stands any more; on a payment with one card, at once.
  */
 export async function afterRefundFailed(
   stx: ServiceTx,
   locked: RefundLocked,
   row: RefundRow,
+  /** What a reading just showed as refunded of the card; left out, what is stored. */
+  refundedMinor?: number,
 ): Promise<void> {
   const { payment } = locked
+  if (row.unknownAt !== null) return closeRefundAlert(stx, payment, row)
   // A card's whole refund of a group payment that ended before its close (D202, #1068) is tried
   // again, as a new row with its own key, until its tries run out; the lines go back only once it
   // is sent or its last try failed (`payment.undone`), and Tonight lists that last try for a
-  // manager (`refundsFailedAfterStorno`).
+  // manager (`refundsFailed`).
   if (row.origin === 'share_ended' && row.holdId !== null) {
     const tries = await stx.tx
       .select({ id: paymentRefunds.id })
@@ -475,6 +674,9 @@ export async function afterRefundFailed(
         ),
       )
     if (tries.length >= REFUND_CARD_TRIES) return
+    const amountMinor = await nextTryMinor(stx, payment, row, refundedMinor)
+    // The venue gave the rest back itself: nothing is left to try (`shareRefundsEnded`).
+    if (amountMinor === 0) return
     const id = newId('rf')
     await stx.tx.insert(paymentRefunds).values({
       id,
@@ -483,7 +685,7 @@ export async function afterRefundFailed(
       paymentId: payment.id,
       origin: 'share_ended',
       holdId: row.holdId,
-      amountMinor: row.amountMinor,
+      amountMinor,
       seenAt: await stx.dbNow(),
       serviceDate: row.serviceDate,
       ...stx.provenance,
@@ -497,42 +699,21 @@ export async function afterRefundFailed(
       details: {
         refundId: id,
         retryOf: row.id,
-        amountMinor: row.amountMinor,
+        amountMinor,
         ...cardOf(row),
         providerKind: payment.providerKind,
       },
     })
     return
   }
-  const shared =
-    row.origin === 'line' && row.linePosition !== null
-      ? row.holdId !== null
-        ? [payment.id]
-        : await advanceLinePayments(stx, payment)
-      : null
-  if (shared === null || row.linePosition === null) {
-    await closeAlertRows(stx, await openAlertsOf(stx, payment.id, PAYMENT_REFUNDED_KIND, row.id))
-    return
-  }
-  const lineRows = await stx.tx
-    .select({
-      id: paymentRefunds.id,
-      paymentId: paymentRefunds.paymentId,
-      holdId: paymentRefunds.holdId,
-      failedAt: paymentRefunds.failedAt,
-    })
-    .from(paymentRefunds)
-    .where(
-      and(
-        inArray(paymentRefunds.paymentId, [...shared]),
-        eq(paymentRefunds.origin, 'line'),
-        eq(paymentRefunds.linePosition, row.linePosition),
-      ),
-    )
+  const lineRows = await sharedLineRows(stx, payment, row)
+  if (lineRows === null) return closeRefundAlert(stx, payment, row)
   const tries = lineRows.filter(
     (other) => other.paymentId === payment.id && other.holdId === row.holdId,
   ).length
-  if (tries < REFUND_CARD_TRIES) {
+  const amountMinor =
+    tries < REFUND_CARD_TRIES ? await nextTryMinor(stx, payment, row, refundedMinor) : 0
+  if (amountMinor > 0) {
     const id = newId('rf')
     await stx.tx.insert(paymentRefunds).values({
       id,
@@ -542,7 +723,7 @@ export async function afterRefundFailed(
       origin: 'line',
       linePosition: row.linePosition,
       holdId: row.holdId,
-      amountMinor: row.amountMinor,
+      amountMinor,
       seenAt: await stx.dbNow(),
       serviceDate: row.serviceDate,
       ...stx.provenance,
@@ -556,7 +737,7 @@ export async function afterRefundFailed(
       details: {
         refundId: id,
         retryOf: row.id,
-        amountMinor: row.amountMinor,
+        amountMinor,
         line: row.linePosition,
         ...cardOf(row),
         providerKind: payment.providerKind,
@@ -564,8 +745,57 @@ export async function afterRefundFailed(
     })
     return
   }
-  // The part's tries ran out: the Log and the end of the night show it did not go through (148).
-  if (lineRows.some((other) => other.failedAt === null && other.id !== row.id)) return
+  // The part's tries ran out, or nothing is left to give back: the Log and the end of the night show
+  // it did not go through (148).
+  await closeRefundAlert(stx, payment, row)
+}
+
+/**
+ * The refund rows of the line a refund is a part of, itself included: every card's of a group payment,
+ * both payments' of a bill that used a party's prepayment. Null for a refund that is on its own.
+ */
+async function sharedLineRows(
+  stx: ServiceTx,
+  payment: RefundPayment,
+  row: RefundRow,
+): Promise<readonly RefundRow[] | null> {
+  if (row.origin !== 'line' || row.linePosition === null) return null
+  const shared = row.holdId !== null ? [payment.id] : await advanceLinePayments(stx, payment)
+  if (shared === null) return null
+  return stx.tx
+    .select()
+    .from(paymentRefunds)
+    .where(
+      and(
+        inArray(paymentRefunds.paymentId, [...shared]),
+        eq(paymentRefunds.origin, 'line'),
+        eq(paymentRefunds.linePosition, row.linePosition),
+      ),
+    )
+}
+
+/**
+ * The alert about a refund that ended with no storno to ask for now closes: it did not go through, or
+ * its result isn't known (#1290). One that shares its line with other parts closes only once none of
+ * them stands. The caller locked the alerts of every payment of the line.
+ */
+export async function closeRefundAlert(
+  stx: ServiceTx,
+  payment: RefundPayment,
+  row: RefundRow,
+): Promise<void> {
+  const lineRows = await sharedLineRows(stx, payment, row)
+  if (lineRows === null) {
+    await closeAlertRows(stx, await openAlertsOf(stx, payment.id, PAYMENT_REFUNDED_KIND, row.id))
+    return
+  }
+  if (
+    lineRows.some(
+      (other) => other.id !== row.id && other.failedAt === null && !refundNotKnown(other),
+    )
+  ) {
+    return
+  }
   for (const other of lineRows) {
     await closeAlertRows(
       stx,
@@ -616,18 +846,35 @@ async function addRefundRow(
   await insertRefundAlert(stx, payment, id, {
     amountMinor: refund.amountMinor,
     seenAt,
+    noReceipt: await noReceiptOf(stx, payment, holdId),
     ...(found === undefined ? {} : { found }),
   })
   return id
 }
 
-/** What the owners' push about a refund outside Restro says (#503). */
+/** `noReceiptFor` the card of a refund; false for a refund of no card. */
+export async function noReceiptOf(
+  stx: ServiceTx,
+  payment: RefundPayment,
+  holdId: string | null,
+): Promise<boolean> {
+  if (holdId === null) return false
+  const [hold] = await stx.tx
+    .select({ state: paymentHolds.state, reason: paymentHolds.reason })
+    .from(paymentHolds)
+    .where(and(eq(paymentHolds.id, holdId), eq(paymentHolds.paymentId, payment.id)))
+  return hold !== undefined && noReceiptFor(payment, hold)
+}
+
+/** What the alert about a refund outside Restro says beyond Restro's own (#503). */
 export interface OutsideRefund {
   readonly amountMinor: number
   /** When Restro saw it: the time the push names. */
   readonly seenAt: Date
   /** Found by the nightly backup read rather than by a notice. */
   readonly found?: 'nightly'
+  /** No receipt covers the card's money (#1290): the venue's group is asked for no storno. */
+  readonly noReceipt: boolean
 }
 
 /**
@@ -635,7 +882,10 @@ export interface OutsideRefund {
  * 5.8): the storno itself is the to-do read from the refund row. A refund outside Restro (`outside`)
  * also carries its amount, currency and time for the owners' push (#503), which only a push reads;
  * Restro's own refunds (`refundLine`'s rows, written first) carry none and push nothing. The
- * payment's table may be none (a prepayment): the details then hold null, and no word assumes one.
+ * payment's table may be none (a prepayment): the details then hold null, and no word assumes one. The
+ * group is not told of a refund that owes no storno (`noReceipt`): its words ask for one. Where nobody
+ * knows whether a receipt was printed (`receiptNotKnown`, #1290), the details say so, as it stood when
+ * the refund was seen: the words then ask for the storno only if there was one, on a resend too.
  */
 export async function insertRefundAlert(
   stx: ServiceTx,
@@ -666,6 +916,7 @@ export async function insertRefundAlert(
       ...(payment.songRequestId === null ? {} : { songRequestId: payment.songRequestId }),
       paymentDate: bill?.paymentDate ?? payment.serviceDate,
       providerKind: payment.providerKind,
+      ...(receiptNotKnown(payment) ? { receiptNotKnown: true } : {}),
       ...(outside === undefined
         ? {}
         : {
@@ -674,6 +925,7 @@ export async function insertRefundAlert(
             currency: payment.currency,
             seenAt: outside.seenAt.toISOString(),
             ...(outside.found === undefined ? {} : { found: outside.found }),
+            ...(outside.noReceipt ? { noReceipt: true } : {}),
           }),
     },
     ...stx.provenance,
@@ -712,12 +964,20 @@ async function markStorno(
   if (payment.songRequestId !== null) return refused(null, 'invalid_command')
   if (refund.failedAt !== null) return refused(null, 'refund_failed')
   if (done) {
+    // No receipt covers the card's money (#1290): there is no storno to record.
+    if (await noReceiptOf(stx, payment, refund.holdId)) return refused(null, 'invalid_command')
     // A second answer is refused: the first person's is kept (decision log 5.4).
     if (refund.stornoAt !== null) return refused(null, 'storno_answered')
+    // Someone recorded that no receipt was printed, and nobody knows of one since (#1290).
+    if (refund.noReceiptAt !== null && receiptNotKnown(payment)) {
+      return refused(null, 'no_receipt_answered')
+    }
   } else if (refund.stornoAt === null) {
     return accepted(null, { details: { refundId: refund.id, done, changed: false } })
   }
-  // A group payment's line: every card's row of it answered by now in the same way (#1068).
+  // A group payment's line: every card's row of it answered by now in the same way (#1068). Not a card
+  // whose refund nobody knows the end of (#1290): this storno may not cover it, and once a person
+  // records that it was refunded, its own is asked for.
   const ids =
     refund.origin === 'line' && refund.holdId !== null && refund.linePosition !== null
       ? (
@@ -731,6 +991,7 @@ async function markStorno(
                 eq(paymentRefunds.linePosition, refund.linePosition),
                 isNotNull(paymentRefunds.holdId),
                 isNull(paymentRefunds.failedAt),
+                or(eq(paymentRefunds.id, refund.id), not(refundNotKnownSql)),
                 done
                   ? isNull(paymentRefunds.stornoAt)
                   : // Taken back: the rows this very answer marked, at its one moment.
@@ -847,28 +1108,22 @@ async function markFailedSeen(
   if (refund === undefined) return refused(null, 'refund_missing')
   // Only a refund that did not go through can be seen as such.
   if (refund.failedAt === null) return refused(null, 'refund_not_failed')
-  // Tonight lists only a refund that failed after its storno was made (`refundsFailedAfterStorno`),
-  // or a card's whole refund whose tries ran out, which never owed one (D202, #1068).
-  if (refund.stornoAt === null && refund.origin !== 'share_ended') {
-    return refused(null, 'invalid_command')
-  }
-  const [latest] = await stx.tx
-    .select({ toState: logEntries.toState })
-    .from(logEntries)
-    .where(
-      and(
-        eq(logEntries.venueId, stx.venueId),
-        eq(logEntries.kind, 'payment.refund_failed_seen'),
-        sql`${logEntries.details} ->> 'refundId' = ${refund.id}`,
-      ),
-    )
-    .orderBy(desc(logEntries.seq))
-    .limit(1)
-  // A second answer changes nothing: the first person's is kept, and no Undo is offered for it.
-  if ((latest?.toState === 'seen') === seen) {
-    return accepted(null, { details: { refundId: refund.id, seen, changed: false } })
+  const is = async (rule: SQL<boolean>): Promise<boolean> => {
+    const rows = await stx.tx
+      .select({ id: paymentRefunds.id })
+      .from(paymentRefunds)
+      .where(and(eq(paymentRefunds.id, refund.id), rule))
+    return rows.length > 0
   }
   const { payment } = locked
+  // And only one that has its row on Tonight (`refundsFailed`), which a song request's payment never
+  // has (#869).
+  const listed = payment.songRequestId === null && (await is(failedRefundStanding))
+  if (!listed) return refused(null, 'invalid_command')
+  // A second answer changes nothing: the first person's is kept, and no Undo is offered for it.
+  if ((await is(failedRefundSeen)) === seen) {
+    return accepted(null, { details: { refundId: refund.id, seen, changed: false } })
+  }
   await stx.log({
     kind: 'payment.refund_failed_seen',
     paymentId: payment.id,

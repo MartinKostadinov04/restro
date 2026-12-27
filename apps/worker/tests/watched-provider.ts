@@ -4,9 +4,16 @@
 
 import type { PaymentProvider, ProviderRef } from '@restro/core'
 
+const PROOF_READS: ReadonlySet<string | symbol> = new Set([
+  'readPlatform',
+  'readAccess',
+  'readConnection',
+  'readRefundAccess',
+])
+
 export interface WatchedCaptures {
-  /** Called just before each capture reaches the provider, with the card payment it names. */
-  readonly before?: (paymentRef: string) => void
+  /** Called, and waited for, just before each capture reaches the provider, with its card payment. */
+  readonly before?: (paymentRef: string) => unknown
   /** The account a capture is made at instead of the one it names: every one's, or by card payment. */
   readonly at?: ProviderRef | ((paymentRef: string) => ProviderRef | undefined)
   /** The card payments whose reads tell nothing, from the first capture on. */
@@ -15,7 +22,8 @@ export interface WatchedCaptures {
 
 /**
  * `provider`, watched: `calls` names every method called, the first capture and after, and
- * `captured` the card payment of each capture.
+ * `captured` the card payment of each capture. The reads that prove a refused access (#1290) are
+ * no part of the payment's own steps and run beside them, so `calls` leaves them out.
  */
 export function watchedProvider(provider: PaymentProvider, captures: WatchedCaptures = {}) {
   const calls: string[] = []
@@ -29,7 +37,7 @@ export function watchedProvider(provider: PaymentProvider, captures: WatchedCapt
           const paymentRef = request.paymentRef.provider
           calls.push('capture')
           captured.push(paymentRef)
-          captures.before?.(paymentRef)
+          await captures.before?.(paymentRef)
           const at = typeof captures.at === 'function' ? captures.at(paymentRef) : captures.at
           return provider.capture(at === undefined ? request : { ...request, accountRef: at })
         }
@@ -45,7 +53,7 @@ export function watchedProvider(provider: PaymentProvider, captures: WatchedCapt
         }
       }
       return (...args: unknown[]) => {
-        if (calls.length > 0) calls.push(String(name))
+        if (calls.length > 0 && !PROOF_READS.has(name)) calls.push(String(name))
         return value.apply(target, args)
       }
     },

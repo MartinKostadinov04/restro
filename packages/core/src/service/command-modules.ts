@@ -15,11 +15,14 @@
 //   what was started before the switch (a sent order's way to the POS, a lapse, a night's end).
 
 import type { VenueModule } from '../modules'
+import { ACCESS_WAIT_COMMANDS } from './access-wait'
+import { CAPTURE_STOPPED_COMMANDS } from './capture-stopped'
 import type { ServiceCommandType } from './commands'
 import { SHARE_COMMANDS } from './group-payment'
 import { PAY_FIRST_COMMANDS } from './pay-first'
 import { PAY_ROUTE_COMMANDS } from './pay-route'
 import { ACCOUNT_GONE_COMMANDS } from './payment-account-gone'
+import { REFUND_ANSWER_COMMANDS } from './refund-answers'
 import { RESERVATION_COMMANDS } from './reservations/commands'
 import { PREPAYMENT_RECEIPT_COMMANDS } from './reservations/prepayment-receipt'
 import { SENT_ORDER_COMMANDS } from './sent-order'
@@ -93,6 +96,9 @@ export const COMMAND_MODULES = {
   'pause.transition': 'ordering',
   sweep: 'ordering',
   'paying.breaker': 'ordering',
+  'paying.permission_missing': null,
+  'paying.call_refused': null,
+  'paying.refund_key': null,
 
   // Reservations: the book, the door, the plan, the guests, prepayments, and their Settings.
   ...allIn(RESERVATION_COMMANDS, 'reservations'),
@@ -140,6 +146,8 @@ export const COMMAND_MODULES = {
   // The money already moving: never refused.
   ...allIn(PAY_ROUTE_COMMANDS, null),
   ...allIn(ACCOUNT_GONE_COMMANDS, null),
+  ...allIn(CAPTURE_STOPPED_COMMANDS, null),
+  ...allIn(ACCESS_WAIT_COMMANDS, null),
   ...allIn(PAY_FIRST_COMMANDS, null),
   // A captured prepayment's receipt (Tonight's till to-do or the POS's): its money has landed.
   ...allIn(PREPAYMENT_RECEIPT_COMMANDS, null),
@@ -147,6 +155,7 @@ export const COMMAND_MODULES = {
   'payment.storno_undo': null,
   'payment.refund_failed_seen': null,
   'payment.refund_failed_seen_undo': null,
+  ...allIn(REFUND_ANSWER_COMMANDS, null),
   'payment.refund_line': null,
   'payment.refund_sent': null,
   'payment.observe': null,
@@ -183,6 +192,8 @@ export const COMMAND_MODULES = {
   'payment_account.observed': null,
   'payment_account.lost': null,
   'payment_account.domain': null,
+  'payment_account.platform': null,
+  'payment_account.watched': null,
   'payment_account.refund_route_on': null,
   'role.copy': null,
   'role.update': null,

@@ -342,7 +342,9 @@ describe.skipIf(!hasDatabase)('the Undo window of Tonight (as the restro_app rol
         await sittingOf(0),
       ])
       expect(await undoAll(tokenOf(opened))).toMatchObject({ code: 'undo_stale' })
-      await world.owner.query('update restro.sittings set had_bill_lines = false')
+      await world.owner.query('update restro.sittings set had_bill_lines = false where id = $1', [
+        await sittingOf(0),
+      ])
 
       // A payment on the sitting.
       const paymentId = newId('py')

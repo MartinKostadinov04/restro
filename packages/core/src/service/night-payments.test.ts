@@ -400,6 +400,71 @@ describe.skipIf(!hasDatabase)('the payment reads of Tonight (as the restro_app r
     expect(night.night.money).toMatchObject({ paymentsUnconfirmed: 1, unconfirmedMinor: 3800 })
   })
 
+  // A group payment charged in part whose bill is still open (#1290): that money is taken, not held.
+  it('never counts money already charged as held on an unconfirmed payment', async () => {
+    const held = await readNight(world.app, input(user(managerUser)))
+    if (!held.ok) throw new Error(held.code)
+    await addPayment('chargedInPart', {
+      tableIndex: 3,
+      state: 'unconfirmed',
+      reason: 'close_refused',
+      amountMinor: 2500,
+      capturedMinor: 2500,
+    })
+    const read = await readNight(world.app, input(user(managerUser)))
+    if (!read.ok) throw new Error(read.code)
+    expect(read.night.money).toMatchObject({
+      // It is still a payment to answer for; only its money is not a hold.
+      paymentsUnconfirmed: (held.night.money?.paymentsUnconfirmed ?? 0) + 1,
+      unconfirmedMinor: held.night.money?.unconfirmedMinor,
+      capturedMinor: (held.night.money?.capturedMinor ?? 0) + 2500,
+    })
+  })
+
+  // The bill is still open on the POS (#1290): the rows say so, and what is still to collect.
+  it('tells an open bill from a closed one, and what a table still owes after a part was charged', async () => {
+    const open = await addPayment('failedBillOpen', { tableIndex: 1, state: 'capture_failed' })
+    const failed = await addAlert('payment_capture_failed', open.id, open.tableId, {
+      details: { billClosed: false },
+    })
+    const closed = await addPayment('failedBillClosed', { tableIndex: 1, state: 'capture_failed' })
+    const other = await addAlert('payment_capture_failed', closed.id, closed.tableId)
+    const part = await addPayment('partCharged', {
+      tableIndex: 2,
+      state: 'unconfirmed',
+      reason: 'close_refused',
+      amountMinor: 2500,
+      capturedMinor: 2500,
+    })
+    const owed = await addAlert('payment_unconfirmed', part.id, part.tableId, {
+      details: { question: 'paid', toCollectMinor: 1500 },
+    })
+    const whole = await addAlert('payment_unconfirmed', closed.id, closed.tableId, {
+      details: { question: 'paid', toCollectMinor: 0 },
+    })
+    const till = await addAlert('payment_unconfirmed', open.id, open.tableId, {
+      details: { question: 'till', toCollectMinor: 1500 },
+    })
+    const read = await readNightPayments(world.app, input(user(managerUser)))
+    if (!read.ok) throw new Error(read.code)
+    const fix = (id: string) => read.payments.fix.find((one) => one.payment.id === id)
+    expect(fix(open.id)).toMatchObject({ problem: 'capture_failed', billOpen: true })
+    expect(fix(closed.id)).toMatchObject({ problem: 'capture_failed' })
+    expect(fix(closed.id)).not.toHaveProperty('billOpen')
+    expect(fix(part.id)).toMatchObject({ problem: 'unconfirmed', toCollectMinor: 1500 })
+    expect(fix(part.id)).not.toHaveProperty('billOpen')
+    const alert = (id: string) => read.payments.money?.alerts.find((one) => one.alertId === id)
+    expect(alert(failed)).toMatchObject({ billOpen: true })
+    expect(alert(other)).toBeDefined()
+    expect(alert(other)).not.toHaveProperty('billOpen')
+    // Only a part was charged, and something is still to be collected.
+    expect(alert(owed)).toMatchObject({ partPaid: true })
+    for (const id of [whole, till, failed]) {
+      expect(alert(id)).toBeDefined()
+      expect(alert(id)).not.toHaveProperty('partPaid')
+    }
+  })
+
   it('reads one payment for its sheet, with its steps', async () => {
     const read = await readPaymentDetail(world.app, {
       ...input(user(managerUser)),
@@ -421,5 +486,52 @@ describe.skipIf(!hasDatabase)('the payment reads of Tonight (as the restro_app r
     })
     if (!missing.ok) throw new Error(missing.code)
     expect(missing.detail).toBeNull()
+  })
+
+  // Refused access (row 5 of the final words, #1290): the refund stands, and is sent once Restro
+  // has access again.
+  it('says which refund waits because the provider refuses Restro’s access', async () => {
+    const paid = await addPayment('refundWaits', {
+      tableIndex: 1,
+      state: 'captured',
+      capturedMinor: 3800,
+      receiptNumber: 'R-1009',
+    })
+    const refundId = `rf_${randomUUID().replaceAll('-', '')}`
+    await world.owner.query(
+      `insert into restro.payment_refunds
+         (id, tenant_id, venue_id, payment_id, amount_minor, service_date, origin, line_position,
+          source, actor, job_id)
+       values ($1, $2, $3, $4, 700, $5, 'line', 1, 'worker', 'system', 'test-seed')`,
+      [refundId, world.tenantId, world.venueId, paid.id, day],
+    )
+    const answered = (outcome: string, answer: string, key: string) =>
+      world.owner.query(
+        `insert into restro.payment_steps
+           (tenant_id, venue_id, payment_id, step, outcome, answer, idempotency_key,
+            source, actor, job_id)
+         values ($1, $2, $3, 'refundLine', $4, $5, $6, 'worker', 'system', 'test-seed')`,
+        [world.tenantId, world.venueId, paid.id, outcome, answer, key],
+      )
+    const waiting = async () => {
+      const night = await readNightPayments(world.app, input(user(managerUser)))
+      const sheet = await readPaymentDetail(world.app, {
+        ...input(user(managerUser)),
+        paymentId: paid.id,
+      })
+      if (!night.ok || !sheet.ok) throw new Error('not read')
+      return [
+        ...(night.payments.money?.refunds ?? []).filter((one) => one.refundId === refundId),
+        ...(sheet.detail?.refunds ?? []),
+      ].map((one) => (one as { waitsForAccess?: boolean }).waitsForAccess)
+    }
+    expect(await waiting()).toEqual([false, false])
+    await answered('refused', 'access_lost', refundId)
+    expect(await waiting()).toEqual([true, true])
+    // Asked again, and nobody knows what came of it: it is being sent, as any other.
+    await answered('unknown', 'timeout', `${refundId}:2`)
+    expect(await waiting()).toEqual([false, false])
+    await answered('refused', 'account_restricted', `${refundId}:2`)
+    expect(await waiting()).toEqual([true, true])
   })
 })

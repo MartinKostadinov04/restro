@@ -34,6 +34,9 @@
 //   `checked` with what was taken (`captured_minor`). Refused for good, nothing was charged: an
 //   on-bill payment's lines go back (`capture_refused`: the guest told nothing was charged); a
 //   pay-first sent order, already on the till, is `capture_failed` for the owners.
+// - A payment Restro recorded it will never charge (`payment.stop_capture`, #1290) is never
+//   captured: every capture's attempt reads the record under the payment's lock, and the payment
+//   ends by letting its hold go (`payment.end_stopped`, `capture-stopped.ts`).
 // - Once the money is taken it is never released, undone or refunded on its own: only a manager's
 //   refund (D148) gives it back. The close is sent once and read back; proven, the payment is
 //   `closed`, then `captured`. Unknown or refused, it is `unconfirmed` and a manager is asked
@@ -68,6 +71,7 @@ import {
 import { and, count, desc, eq, gt, inArray, isNull, lt, or, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
+import { isAccountRefusal } from '../account-refusals'
 import { idSchema, newId } from '../ids'
 import { addMinor, subtractMinor, sumSignedMinor } from '../money'
 import { DecimalQuantitySchema } from '../quantity'
@@ -84,6 +88,8 @@ import {
   PAYMENT_UNCONFIRMED_KIND,
   PREPAYMENT_DEDUCTION_UNPROVEN_KIND,
 } from './alert-rules'
+import { anyCaptureUnanswered } from './capture-state'
+import { ACCESS_REFUSED_REASON } from './capture-stop-rule'
 import { defineCommand, type ServiceTx } from './definition'
 import { lockPaymentTables, paymentTablesOf, touchPaymentTables } from './group-pay'
 import { tableIsNotGone } from './guest-tables'
@@ -97,10 +103,12 @@ import {
   takeLease,
   takePaymentTable,
 } from './leases'
-import { recordRetainUntil } from './log'
-import { orderingPaused } from './pause-scope'
+import { ALERT_SAID, recordRetainUntil } from './log'
+import { orderingPauseId } from './pause-scope'
 import {
+  billClosedUntaken,
   captureAttempted,
+  chargedAfterLetGo,
   closeAttempted,
   closePaymentAlert,
   endPayFirstBeforePos,
@@ -118,7 +126,10 @@ import {
 import { settlePayFirstSentOrder } from './pay-first-sent-order'
 import { payingPaused } from './paying-pause'
 import { isTablePaymentKind, tablePaymentOf, tablePaymentOnly } from './payment-kind'
+import { lastCallOf, logTeamTold } from './payment-trace'
 import type { Permission } from './permissions'
+import { refundResultColumns } from './refund-result'
+import { toldStuck } from './refund-steps'
 import { accepted, type ResultDetails, refused, type ServiceResult } from './results'
 import { BUDGET_WAIT_MS, LEASE_MARGIN_MS } from './send-timings'
 import { shareRefundsEnded } from './share-refund-state'
@@ -212,9 +223,23 @@ export interface Locked {
 }
 
 /**
+ * Locks the venue's payment account, before any payment: a stop of paying locks the account and
+ * then the venue's live payments (`stopLivePayments`, #1290), so a step that wrote the account
+ * under a payment's lock could wait for the stop while the stop waits for it.
+ */
+export async function lockAccountRow(stx: ServiceTx): Promise<void> {
+  stx.rows.claim('payment', [`account:${stx.venueId}`])
+  await stx.tx
+    .select({ venueId: paymentAccounts.venueId })
+    .from(paymentAccounts)
+    .where(eq(paymentAccounts.venueId, stx.venueId))
+    .for('update')
+}
+
+/**
  * Locks a payment and what its step may touch, in the fixed order: the table's order (sitting
- * share), a pay-first payment's sent order, the leases, the alerts it may raise or close, then the
- * payment.
+ * share), a pay-first payment's sent order, the leases, the alerts it may raise or close, the
+ * venue's payment account where the step may write it, then the payment.
  */
 export async function lockRoute(
   stx: ServiceTx,
@@ -231,6 +256,8 @@ export async function lockRoute(
      * the bill or of the prepayment, whichever of the two is locked.
      */
     readonly alertsAlsoOf?: readonly string[]
+    /** The step may write the venue's payment account (`lockAccountRow`). */
+    readonly account?: boolean
   } = {},
 ): Promise<Locked | ServiceResult> {
   // The table never changes on a payment; the payment table only under the payment's lock, so a
@@ -276,6 +303,7 @@ export async function lockRoute(
       if (!open.has(row.kind) || row.doneAt === null) open.set(row.kind, row)
     }
   }
+  if (touches.account === true) await lockAccountRow(stx)
   stx.rows.claim('payment', [id])
   const [payment] = await stx.tx.select().from(payments).where(eq(payments.id, id)).for('update')
   if (payment === undefined) return refused(null, 'payment_missing')
@@ -291,21 +319,48 @@ const turnLease = (key: string): LeaseKey => ({ scope: 'order_slot', key })
 // ---------------------------------------------------------------------------------------------
 // Writes
 
-/** Moves the payment to `state` (with more columns), logs it, and touches the table. */
+/**
+ * What went back so far to the cards a group payment's bill took: the same cards its captured amount
+ * counts, never one let go and charged all the same (`chargedAfterLetGo`). A venue can refund a card
+ * at its provider before Restro has recorded the whole charge; each such refund waits on its card
+ * (`payment.observe`), and the payment's total takes them in with its captured amount (#1290).
+ */
+async function refundedOfTaken(stx: ServiceTx, paymentId: string): Promise<number> {
+  const holds = await stx.tx
+    .select()
+    .from(paymentHolds)
+    .where(eq(paymentHolds.paymentId, paymentId))
+  return holds
+    .filter((hold) => hold.state === 'captured' && !chargedAfterLetGo(hold))
+    .reduce((total, hold) => addMinor(total, hold.refundedMinor), 0)
+}
+
+/**
+ * Moves the payment to `state` (with more columns), logs it, and touches the table. A group
+ * payment's captured amount is written here only, and its refunded total with it
+ * (`refundedOfTaken`).
+ */
 export async function move(
   stx: ServiceTx,
   locked: Locked,
   state: string,
   set: Partial<typeof payments.$inferInsert> = {},
   details?: Readonly<Record<string, string | number | boolean | null>>,
+  /** True only where a stop, and not the POS, leaves the bill `unconfirmed` (`logPayment`). */
+  byStop = false,
 ): Promise<void> {
   const { payment } = locked
   const final = isFinalPaymentState(state)
   const settles = final && payment.settledAt === null
+  const refundedMinor =
+    typeof set.capturedMinor === 'number' && payment.sharedMinor !== null
+      ? await refundedOfTaken(stx, payment.id)
+      : undefined
   await stx.tx
     .update(payments)
     .set({
       state,
+      ...(refundedMinor === undefined ? {} : { refundedMinor }),
       ...(settles
         ? { settledAt: sql`now()`, retainUntil: recordRetainUntil(await stx.dbNow()) }
         : {}),
@@ -317,7 +372,7 @@ export async function move(
     .where(eq(payments.id, payment.id))
   // It shows on every table it covers, its own among them (#542).
   await touchPaymentTables(stx, payment)
-  await logPayment(stx, payment, state, set.reason ?? payment.reason ?? null, details)
+  await logPayment(stx, payment, state, set.reason ?? payment.reason ?? null, details, byStop)
   // Paying ended (D142), recorded by the write that settles the payment and no other.
   if (settles) {
     await recordPayFinished(
@@ -359,7 +414,7 @@ export async function raise(
   locked: Locked,
   kind: string,
   permission: Permission,
-  more: Readonly<Record<string, string>> = {},
+  more: Readonly<Record<string, string | number | boolean>> = {},
   again = false,
 ): Promise<void> {
   const earlier = locked.alerts.get(kind)
@@ -396,7 +451,34 @@ export async function raise(
     tableId: payment.tableId,
     sittingId: payment.sittingId,
     reason: kind,
+    details: saidOf(more),
   })
+}
+
+/** What changes an alert's words, kept on the Log's line so that its title says the same (#1290). */
+function saidOf(
+  more: Readonly<Record<string, string | number | boolean>>,
+): Record<string, string | number | boolean> {
+  return Object.fromEntries(
+    Object.entries(more).filter(([key]) => (ALERT_SAID as readonly string[]).includes(key)),
+  )
+}
+
+/**
+ * Raises the alert in place of one of its kind that is still open, which is closed: what the open one
+ * says about the payment, its amounts or its words, is no longer so (#1290).
+ */
+export async function raiseInstead(
+  stx: ServiceTx,
+  locked: Locked,
+  kind: string,
+  permission: Permission,
+  more: Readonly<Record<string, string | number | boolean>> = {},
+): Promise<void> {
+  const earlier = locked.alerts.get(kind)
+  if (earlier !== undefined && earlier.doneAt === null) await closePaymentAlert(stx, earlier.id)
+  const others = new Map([...locked.alerts].filter(([other]) => other !== kind))
+  await raise(stx, { ...locked, alerts: others }, kind, permission, more)
 }
 
 /** The reference of a payment's sent order (a pay-first sent order), or null. */
@@ -465,8 +547,9 @@ export function paymentClaimTable() {
 
       const now = (await stx.dbNow()).getTime()
       const endsAt = payment.queueEndsAt ?? new Date(now + PAYMENT_QUEUE_MS)
-      const paused =
-        (await orderingPaused(stx, payment.tableId, payment.barId)) || (await payingPaused(stx))
+      const restroPaused = await payingPaused(stx)
+      const orderingPause = await orderingPauseId(stx, payment.tableId, payment.barId)
+      const paused = restroPaused || orderingPause !== null
       // The payments ahead in the same queue: waiting longer, with no table yet.
       const sameQueue =
         payment.barId === null ? isNull(payments.barId) : eq(payments.barId, payment.barId)
@@ -536,6 +619,12 @@ export function paymentClaimTable() {
           {
             waitedMs,
             longWait: waitedMs > PAYMENT_LONG_WAIT_MS,
+            // Which pause it was (`PAUSED_BY`); left out again where the ending points at its entry.
+            ...(restroPaused
+              ? { pausedBy: 'paying' }
+              : orderingPause !== null
+                ? { pausedBy: 'ordering', pauseId: orderingPause }
+                : {}),
           },
         )
         return at(payment, 'cancelling', true, { waitedMs })
@@ -591,7 +680,9 @@ export function paymentTableFreed() {
  * close (D202: the card was refused, the bill did not change, and the guest is told so). A group
  * payment short of one card that ran out of time or was cancelled (D202, #1068): `expired` or
  * `cancelled` where nothing was captured, `share_refunded` once every captured card's refund is
- * sent (`group-payment.ts`).
+ * sent (`group-payment.ts`). `paying_paused`: Restro will never charge the payment
+ * (`payment.end_stopped`, #1290). `access_refused`: the provider refused Restro's access when
+ * the money was asked for, and not the card (#1290).
  */
 export const UNDONE_REASONS: readonly string[] = [
   'check_failed',
@@ -599,6 +690,8 @@ export const UNDONE_REASONS: readonly string[] = [
   'expired',
   'cancelled',
   'share_refunded',
+  'paying_paused',
+  ACCESS_REFUSED_REASON,
 ]
 
 /**
@@ -613,14 +706,14 @@ export async function shareRefundsSent(stx: ServiceTx, id: string): Promise<bool
       id: paymentHolds.id,
       state: paymentHolds.state,
       capturedMinor: paymentHolds.capturedMinor,
+      refundedMinor: paymentHolds.refundedMinor,
     })
     .from(paymentHolds)
     .where(eq(paymentHolds.paymentId, id))
   const tries = await stx.tx
     .select({
       holdId: paymentRefunds.holdId,
-      failedAt: paymentRefunds.failedAt,
-      providerRefundRef: paymentRefunds.providerRefundRef,
+      ...refundResultColumns,
     })
     .from(paymentRefunds)
     .where(and(eq(paymentRefunds.paymentId, id), eq(paymentRefunds.origin, 'share_ended')))
@@ -1108,8 +1201,11 @@ export function paymentClosed() {
  * - From `checked` (the last check passed, nothing taken yet, no close attempted): captured, the
  *   payment stays `checked` with what was taken, for the close. Refused for good, nothing was
  *   charged and no receipt printed: an on-bill payment's lines go back to the real table, undone as
- *   after a failed check (`isolated`, `capture_refused`, why the provider's code); a pay-first sent order is on
- *   the payment table already, so it is `capture_failed` and the owners are told.
+ *   after a failed check (`isolated`, `capture_refused`, or `access_refused` where the provider refused
+ *   Restro's access and not the card; why, the provider's code); a pay-first sent order is on
+ *   the payment table already, so it is `capture_failed` and the owners are told. While an earlier
+ *   capture has no answer the refusal is not taken (`capture_unanswered`, #1290): that one could
+ *   still take the money, until a recorded step shows the hold gone or let go.
  * - From `closed` with the money already taken: the close is proven, and the payment is
  *   `captured`, with the receipt to bring unless the guest's electronic one went out (#200).
  * - A payment closed under D127's earlier order (close, then capture), still `closed` or answered
@@ -1187,25 +1283,31 @@ export function paymentCaptured() {
           )
           return at(payment, 'checked', true, { capturedMinor: captured })
         }
+        // Never called uncharged while an attempt may still take the money (#1290).
+        if (await anyCaptureUnanswered(stx, payment)) return refused(null, 'capture_unanswered')
         const why = command.code ?? 'capture_refused'
         if (payment.kind === 'on_bill') {
           // Nothing charged, no receipt: the lines go back and the hold is let go (`undoStep`). Its
           // own reason: the card was refused, the bill did not change. Staff's alert is the one for
-          // every stop before the close (a changed bill, a busy payment table, a refused card).
-          await move(stx, locked, 'isolated', { reason: 'capture_refused' }, { why })
-          await raise(stx, locked, PAYMENT_CHECK_FAILED_KIND, 'alerts.answer')
-          return at(payment, 'isolated', true, { reason: 'capture_refused', why })
+          // every stop before the close (a changed bill, a busy payment table, a refused card). A
+          // refused access blames no card: the alert says that the provider refused Restro. It
+          // stands beside the one about the venue's pause, which other people get (#1290).
+          const reason = isAccountRefusal(why) ? ACCESS_REFUSED_REASON : 'capture_refused'
+          await move(stx, locked, 'isolated', { reason }, { why })
+          const said: Record<string, string> =
+            reason === ACCESS_REFUSED_REASON ? { reason, providerKind: payment.providerKind } : {}
+          await raise(stx, locked, PAYMENT_CHECK_FAILED_KIND, 'alerts.answer', said)
+          return at(payment, 'isolated', true, { reason, why })
         }
         await move(stx, locked, 'capture_failed', { reason: why })
-        await raise(stx, locked, PAYMENT_CAPTURE_FAILED_KIND, 'money.follow_up')
+        // The order's bill is still open on the POS, and the alert's own words say it is closed.
+        await raise(stx, locked, PAYMENT_CAPTURE_FAILED_KIND, 'money.follow_up', {
+          billClosed: false,
+        })
         return at(payment, 'capture_failed', true)
       }
       // D127's earlier order: a bill closed before its capture (a payment in flight at the change).
-      const capturable =
-        payment.capturedMinor === null &&
-        (payment.state === 'closed' ||
-          (payment.state === 'unconfirmed' && payment.reason === 'receipt_printed'))
-      if (!capturable) return at(payment, payment.state, false)
+      if (!billClosedUntaken(payment)) return at(payment, payment.state, false)
       if (command.outcome === 'captured') {
         if (captured === null || !fits) {
           return refused(null, 'payment_mismatch', { reason: 'captured_amount' })
@@ -1670,7 +1772,8 @@ export function paymentStuck() {
           (payment.sharedMinor !== null && payment.reason === 'share_short') ||
           ((payment.state === 'held' || payment.state === 'queued') &&
             payment.paymentTableId === null)
-      if (waits || locked.alerts.has(PAYMENT_STUCK_KIND)) {
+      // A refund's own alert says nothing about the payment.
+      if (waits || (await toldStuck(stx, payment.id))) {
         return at(payment, payment.state, false)
       }
       const id = newId('al')
@@ -1684,7 +1787,12 @@ export function paymentStuck() {
         subjectId: payment.id,
         permission: null,
         // Counts and codes only: never an amount (the team's texts carry none).
-        details: { paymentId: payment.id, tableId: payment.tableId, state: payment.state },
+        details: {
+          paymentId: payment.id,
+          tableId: payment.tableId,
+          state: payment.state,
+          ...(await lastCallOf(stx, payment.id)),
+        },
         ...stx.provenance,
         updatedAt: sql`now()`,
       })
@@ -1695,6 +1803,7 @@ export function paymentStuck() {
         reason: PAYMENT_STUCK_KIND,
         details: { alertId: id },
       })
+      await logTeamTold(stx, payment, 'not_moving')
       return at(payment, payment.state, true)
     },
   })

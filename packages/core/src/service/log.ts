@@ -54,7 +54,17 @@ export const LOG_KINDS = {
   'lease.taken_over': 'night',
   'service_day.closed': 'night',
   'guard.tripped': 'record',
+  // The provider refused Restro's access and paying paused (#1290): the cause as the reason, and
+  // what the proof's reads answered.
+  'paying.stopped': 'record',
   'settings.changed': 'record',
+  /**
+   * The provider said, or a read proved, that Restro's access to an account of the venue is gone
+   * for good (#1290, D213): `access_removed`, or `account_closed`. One entry per removal, of the
+   * current account, a disconnected one or an earlier one (`account` in its details), and never
+   * the account's own reference (rule 3). The payments it ended point at it by `cause_seq`.
+   */
+  'payment_account.removed': 'record',
   'role.changed': 'record',
   'assignment.changed': 'record',
   'staff.changed': 'record',
@@ -67,11 +77,26 @@ export const LOG_KINDS = {
   // and the staff's answers to an unconfirmed close. Money records, kept with the payment.
   'payment.state': 'record',
   'payment.answered': 'record',
+  /**
+   * The provider's answer about a payment that had already ended (#1290, D213): `charged` or
+   * `not_charged`. The payment stays as it ended. One entry per payment and answer.
+   */
+  'payment.late_answer': 'record',
   // A hold the last check could not read (RR-18): the count that bounds its tries.
   'payment.hold_unread': 'record',
   // One guest's hold of a group payment (#543): asked, held, let go, captured or not. The money
   // record of each card under its payment; the payment's own steps are `payment.state`.
   'payment.hold': 'record',
+  /**
+   * Why Restro could not end a payment by itself after its account was removed (#1290): one of
+   * `NOT_ENDED_CODES` as its reason, once per payment, code and removal (`cause_seq`).
+   */
+  'payment.not_ended': 'record',
+  /**
+   * Restro's team was told of a payment (#1290): that it is not moving on, or that a card was charged
+   * and Restro could not record it (`TEAM_TOLD_REASONS`), with its state and the last call as codes.
+   */
+  'payment.team_told': 'record',
   // A refund the venue made in its provider's dashboard, read back (lg_pay_refund), its storno
   // done or put back (lg_pay_storno), and a dispute opened or closed (lg_pay_dispute) (#222).
   'payment.refund_seen': 'record',
@@ -81,6 +106,11 @@ export const LOG_KINDS = {
   'payment.storno': 'record',
   // A refund that did not go through, seen by a manager or owner, or put back (#234).
   'payment.refund_failed_seen': 'record',
+  // A refund whose result nobody knows (#1290): Restro says so, a person answers or takes it back,
+  // and a person says that no receipt was printed for money that went back.
+  'payment.refund_unknown': 'record',
+  'payment.refund_answered': 'record',
+  'payment.no_receipt': 'record',
   'payment.dispute': 'record',
   // Reservations (#323; D141: one Log for the night, readable by night and by reservation, and
   // never a guest's contact details). Tonight's own moves are the night's; what outlives the
@@ -167,6 +197,23 @@ const LogDetailsSchema = z.record(
   z.union([z.string().max(200), z.number(), z.boolean(), z.null()]),
 )
 
+/**
+ * What a payment's amount and tip were before the entry's own move changed them (#1290: a group
+ * payment stopped with some cards charged keeps only what was charged). The Log shows the payment's
+ * earlier entries with these amounts, as they were then.
+ */
+export const AMOUNT_BEFORE_DETAIL = 'amountBeforeMinor'
+export const TIP_BEFORE_DETAIL = 'tipBeforeMinor'
+
+/**
+ * On an entry of what stops paying (#1290): card payments were on until then, so they stopped because
+ * of it. Absent where they were already off, and on entries from before it was kept.
+ */
+export const PAYING_STOPPED_DETAIL = 'payingStopped'
+
+/** The details of a payment's alert that choose its words (`alertMessage`), kept on the Log's line. */
+export const ALERT_SAID = ['reason', 'outcome', 'billClosed', 'step'] as const
+
 /** What a writer logs; the appender adds the venue, the day, the time and the provenance. */
 export const LogEntryInputSchema = z.strictObject({
   kind: z.enum(Object.keys(LOG_KINDS) as [LogKind, ...LogKind[]]),
@@ -186,6 +233,8 @@ export const LogEntryInputSchema = z.strictObject({
   fromState: CodeSchema.optional(),
   toState: CodeSchema.optional(),
   reason: CodeSchema.optional(),
+  /** The entry of what stopped or ended this payment (#1290, `stop-cause.ts`): the same venue's. */
+  causeSeq: z.number().int().positive().optional(),
   details: LogDetailsSchema.optional(),
 })
 
@@ -279,6 +328,7 @@ async function insertEntry(
       fromState: entry.fromState ?? null,
       toState: entry.toState ?? null,
       reason: entry.reason ?? null,
+      causeSeq: entry.causeSeq ?? null,
       via: scope.via,
       details: entry.details ?? {},
       retention: retentionOf(entry.kind),

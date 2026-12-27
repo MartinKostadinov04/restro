@@ -27,11 +27,15 @@ export const LOG_KIND_GROUP = {
   'service_day.closed': 'orders',
   'payment.state': 'money',
   'payment.answered': 'money',
+  'payment.late_answer': 'money',
   'payment.refund_seen': 'money',
   'payment.refund_requested': 'money',
   'payment.refund_sent': 'money',
   'payment.storno': 'money',
   'payment.refund_failed_seen': 'money',
+  'payment.refund_unknown': 'money',
+  'payment.refund_answered': 'money',
+  'payment.no_receipt': 'money',
   'payment.dispute': 'money',
   'pause.started': 'pauses',
   'pause.lifted': 'pauses',
@@ -39,7 +43,10 @@ export const LOG_KIND_GROUP = {
   'alert.done': 'pauses',
   'alert.cleared': 'pauses',
   'guard.tripped': 'pauses',
+  'paying.stopped': 'pauses',
   'settings.changed': 'settings',
+  // Access to the venue's payment account gone (#1290), beside the connect and the disconnect.
+  'payment_account.removed': 'settings',
   'role.changed': 'settings',
   'assignment.changed': 'settings',
   'staff.changed': 'settings',
@@ -84,6 +91,10 @@ export const LOG_KIND_GROUP = {
   // A group payment's holds, one line per guest's card (#543): the payment's own steps say what the
   // table sees, and the guest screens' ticket words the holds where staff need them.
   'payment.hold': null,
+  // Why Restro could not end a payment, and that its team was told (#1290). They have no words yet,
+  // so nobody sees them: with their sentences they go under *money*, like the payment's own.
+  'payment.not_ended': null,
+  'payment.team_told': null,
   // Song requests (#521; D162 to D171). Every one of them is shown: a venue that takes money for a
   // song has to be able to read what was asked, what each guest paid and how it ended.
   //

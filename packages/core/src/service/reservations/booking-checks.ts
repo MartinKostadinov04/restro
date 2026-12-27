@@ -29,7 +29,7 @@ import { readOrderingSettings } from '../../ordering-settings'
 import { serviceHoursOn } from '../../service-hours'
 import type { ReadInput } from '../night-read'
 import { closedDatesOf } from './closed-dates'
-import { phoneKeyOf, regionOfLocale } from './guests'
+import { venuePhoneKey } from './guests'
 import { coveredBy, heldStretch, overlaps } from './overlap'
 import { holdsOfNight } from './plan-read'
 import { openReservations, type ReservationReadRefusal } from './read'
@@ -179,8 +179,7 @@ export async function readBookingChecks(
         : null
 
     // The same contact twice that night: by the phone's digits, or by the name as typed.
-    const phoneKey =
-      input.phone === null ? null : phoneKeyOf(input.phone, regionOfLocale(venue.defaultLocale))
+    const phoneKey = input.phone === null ? null : venuePhoneKey({ venue }, input.phone)
     const typed = input.name?.trim().toLowerCase() ?? ''
     let sameContact: SameContactCheck | null = null
     if (phoneKey !== null || typed !== '') {

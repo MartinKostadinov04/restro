@@ -7,6 +7,7 @@
 
 import { randomUUID } from 'node:crypto'
 
+import { homeLanguage } from '@restro/core'
 import {
   type AlertLocale,
   alertLocale,
@@ -52,6 +53,7 @@ async function venueById(pool: DbPool, venueId: string): Promise<FoundVenue | nu
           id: venues.id,
           name: venues.name,
           defaultLocale: venues.defaultLocale,
+          settings: venues.settings,
           archivedAt: venues.archivedAt,
         })
         .from(venues)
@@ -62,7 +64,7 @@ async function venueById(pool: DbPool, venueId: string): Promise<FoundVenue | nu
         tenantId: organisation.id,
         venueId: venue.id,
         name: venue.name,
-        locale: alertLocale(venue.defaultLocale),
+        locale: alertLocale(homeLanguage(venue)),
       }
     }
   }

@@ -30,6 +30,10 @@ const MONEY_ENDS: readonly string[] = ['captured', 'released', 'not_charged', 'o
 /** How many reads a request deserves while it stands as it is: no limit, a number, or none. */
 export function readsFor(request: SongGuestRequest): number {
   const stage = songStage(request)
+  // Card payments stopped before its payment was settled (#1290): how it ends is still to come.
+  if (request.stopped !== undefined && stage.kind !== 'waiting' && stage.kind !== 'with_dj') {
+    return MONEY_READS
+  }
   if (stage.kind === 'played') {
     if (request.ownFree) return FREE_PLAYED_READS
     return MONEY_ENDS.includes(request.moneyState ?? '') ? 0 : MONEY_READS
@@ -56,6 +60,7 @@ export function followReads(ledger: ReadLedger, requests: readonly SongGuestRequ
         request.reason,
         request.withdrawn,
         request.report?.state ?? null,
+        request.stopped ?? null,
       ])
       const kept = ledger.get(request.id)
       const spent = kept?.line === line ? kept.spent : 0

@@ -25,9 +25,11 @@ import { useMoney } from '@/service/money'
 import {
   PAYMENT_ANSWER_WORDS,
   PAYMENT_STATE_WORDS,
+  reconnectHelps,
   releaseReasonWord,
 } from '@/service/payment-state-words'
 import { readAttempt } from '@/service/read-attempt'
+import { refundStateText } from '@/service/refund-state'
 import { FailedBlock } from '@/service/tab-parts'
 import { useWho } from '@/service/who'
 import { ActionRowItem } from './action-rows'
@@ -154,7 +156,7 @@ export function NightPayFixRows({
               entry.booking === null
                 ? tableName(entry.table, entry.numbered)
                 : t('st_bk', { party: entry.booking }),
-            what: `${t('nt_fix_storno')} · ${t('py_number', { ref: entry.paymentNumber })}`,
+            what: `${t(entry.receiptUnknown === true ? 'nt_fix_storno_if' : 'nt_fix_storno')} · ${t('py_number', { ref: entry.paymentNumber })}`,
           })}
         </li>
       ))}
@@ -164,7 +166,7 @@ export function NightPayFixRows({
           data-testid="night-fix-paying"
         >
           <span className="min-w-0 [overflow-wrap:anywhere]">{t('nt_fix_paused')}</span>
-          {payments.paying !== 'paused' && frame.canConnect ? (
+          {reconnectHelps(payments.paying) && frame.canConnect ? (
             <Button asChild variant="outline" className={WRAPS}>
               <Link href={venuePath(frame.venueId, 'ordering-settings', { section: 'paying' })}>
                 {t('pb_reconnect')}
@@ -361,7 +363,7 @@ function useAnswerWord(source: string) {
   return (alert: MoneyAlertView, code: string) => {
     const key = PAYMENT_ANSWER_WORDS[code]
     if (key !== undefined) return t(key, { source })
-    if (alert.outcomeUnknown) return t('ms_unk_ok')
+    if (alert.variant === 'stuck' && alert.outcomeUnknown) return t('ms_unk_ok')
     return t(alert.variant === 'stuck' ? 'ms_ok' : alert.variant === 'stopped' ? 'mc_ok' : 'mf_ok')
   }
 }
@@ -382,7 +384,12 @@ export function NightMoneyAlerts({
   return (
     <ul className="divide-y rounded-lg border" data-testid="night-malerts-list">
       {alerts.map((alert) => {
-        const title = t(variantTitleKey(alert.variant, alert.linesNotBack))
+        // This list also shows answered alerts, so a part-paid bill's title says nothing of the rest.
+        const title = t(
+          alert.partPaid
+            ? 'm_part_night_t'
+            : variantTitleKey(alert.variant, alert.linesNotBack, alert),
+        )
         return (
           <li key={alert.alertId} className="space-y-0.5 p-3 text-sm">
             <span className="block [overflow-wrap:anywhere]">
@@ -440,21 +447,12 @@ export function NightRefunds({
       ) : null}
       <ul className="divide-y rounded-lg border" data-testid="night-refunds-list">
         {refunds.map((refund) => {
-          const failedText = t('py_refund_failed', { provider: provider ?? t('pb_provider_none') })
-          // A failed refund a manager saw says so, and who (#234), as "Storno done" does.
-          const base = refund.failed
-            ? refund.seen === null
-              ? failedText
-              : `${failedText} · ${t('lg_pay_refund_seen')} · ${who(refund.seen.by)}, ${refund.seen.time}`
-            : refund.sending
-              ? t('py_refund_sending')
-              : refund.storno !== null
-                ? t('py_storno', { who: who(refund.storno.by), time: refund.storno.time })
-                : // A song payment's refund has no storno to wait for (#869), nor a card's whole
-                  // capture given back before any receipt (D202, #1068): its row says nothing.
-                  refund.song != null || refund.wholeCard === true
-                  ? ''
-                  : t('nt_fix_storno')
+          const base = refundStateText(refund, {
+            say: t,
+            who,
+            provider: provider ?? t('pb_provider_none'),
+            amt: money(refund.amountMinor, refund.currency),
+          })
           // A refund Restro sent for a line marked "Not served" names who asked (148).
           const state =
             refund.requestedBy === null || refund.requestedBy === undefined

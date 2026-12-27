@@ -6,16 +6,18 @@
 // Its header carries the venue header's Publish bar (#1039): Done saves the design, Publish sends it.
 // The guard answers before anything streams, and the skeleton shows only after it (no `loading.tsx`,
 // which would send a 200 before a 404).
+import type { NodeId } from '@restro/core'
 import { getTranslations } from 'next-intl/server'
 import { type CSSProperties, Suspense } from 'react'
 
 import { DrawnOrganization } from '@/components/admin/drawn-organization'
 import { TeamBar } from '@/components/admin/team-bar'
+import { itemCountOf, studioDocument, studioMenus } from '@/composer/studio-reads'
 import { DesignPage } from '@/design/design-page'
 import { DesignSkeleton } from '@/design/design-skeleton'
+import { fillHrefOf } from '@/fill/entry'
 import { PagePublishBar } from '@/publish/venue-header'
 import { getAssetStore } from '@/server/assets'
-import { composerMenusOf } from '@/server/composer/menu'
 import { getPool } from '@/server/db'
 import { loadDesign } from '@/server/design/service'
 import { loadMyStyles } from '@/server/design/styles'
@@ -54,13 +56,15 @@ async function LoadedDesignPage({
   context: VenuePageContext
   menu: string | string[] | undefined
 }) {
-  const [{ restroTeam }, initial, myStyles, { current }, guestPath] = await Promise.all([
+  const [{ restroTeam }, initial, myStyles, { menus, current }, guestPath] = await Promise.all([
     requireTenant(),
     loadDesign(getPool(), organization.id, venue, getAssetStore, organization.role),
     loadMyStyles(getPool(), organization.id, venue.id),
-    composerMenusOf(organization.id, venue.id, menu),
+    studioMenus(organization.id, venue.id, menu),
     guestPathOf(getPool(), organization.id, venue.slug),
   ])
+  const items =
+    current === null ? 0 : itemCountOf(await studioDocument(organization.id, current.id as NodeId))
   const page = (
     <DesignPage
       venueId={venue.id}
@@ -68,6 +72,10 @@ async function LoadedDesignPage({
       initial={initial}
       myStyles={myStyles}
       menuId={current?.id ?? null}
+      menus={menus.map(({ id, name, live }) => ({ id, name, live }))}
+      fillHref={
+        current === null ? undefined : fillHrefOf(organization.role, venue.id, current.id, items)
+      }
       publishBar={
         // The venue header's Publish bar (#1039), so a saved design is published from here.
         <PagePublishBar

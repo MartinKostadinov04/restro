@@ -310,7 +310,14 @@ export function RunHistory({
           </p>
         )}
         <CollapsibleTrigger asChild>
-          <Button type="button" variant="outline" size="sm" data-testid="history-toggle">
+          {/* Wider than a 320 px phone's column in Bulgarian: the label wraps. */}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-auto min-h-8 max-w-full shrink py-1 whitespace-normal phone:h-auto phone:min-h-11"
+            data-testid="history-toggle"
+          >
             {open ? <ChevronDownIcon aria-hidden /> : <ChevronRightIcon aria-hidden />}
             {open ? t('hide') : t('show', { count: runs.length })}
           </Button>

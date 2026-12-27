@@ -30,6 +30,7 @@ export default async function TonightPage({
           viewer={viewer}
           view={typeof query.view === 'string' ? query.view : undefined}
           day={typeof query.day === 'string' ? query.day : undefined}
+          entry={typeof query.entry === 'string' ? query.entry : undefined}
         />
       </Suspense>
     </VenueScreenFrame>

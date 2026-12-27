@@ -14,11 +14,13 @@
 // its own sections, renames over the till's text, and never creates or deletes an item or deletes
 // a section of the till (`till_venue`, `till_section`).
 import {
+  type Actor,
   type ChangeSet,
   type ChangeSetOp,
   CurrencySchema,
   idSchema,
   isTillSource,
+  LOCALES,
   LocaleSchema,
   type LocalizedText,
   mergeDocumentParts,
@@ -26,19 +28,30 @@ import {
   newId,
   SECTION_LAYOUTS,
   SortKeySchema,
+  venueLanguages,
 } from '@restro/core'
 import {
   ApplyError,
   apply,
+  HELD_NEW_ACTOR,
+  heldNewItemOps,
   itemsOfVenue,
   loadMenuDocument,
   loadUnplacedItems,
 } from '@restro/core/apply'
 import { z } from 'zod'
 import { parseMoneyInput } from '@/fields/money-input'
+import { action, type Refusal } from '@/server/action'
 import { menuInUse } from '@/server/composer/menu'
-import { deleteSectionPlan, isTillLinked, renamePlan } from '@/server/composer/structure'
+import {
+  deleteSectionPlan,
+  isTillLinked,
+  type NodeNames,
+  renamePlan,
+  sectionUndoOps,
+} from '@/server/composer/structure'
 import { getPool } from '@/server/db'
+import type { UndoStep } from '@/server/item-sheet/plan'
 import { logError } from '@/server/log'
 import { getNodeBasics, isNodeInMenu } from '@/server/menus'
 import { personRecord } from '@/server/restro-record'
@@ -65,6 +78,9 @@ const venueIdSchema = idSchema('vn')
 const Keys = z.array(z.strictObject({ id: nodeId, key: SortKeySchema })).max(2000)
 /** Text per language, as a person types it: a title or a name. */
 const Text = z.partialRecord(LocaleSchema, z.string().trim().min(1).max(120))
+
+/** Names as they are stored: compared, never written. */
+const StoredNames = z.partialRecord(LocaleSchema, z.string())
 
 /** Every composer write names the venue and the menu it works on. */
 const Scope = { venueId: venueIdSchema, menuId: nodeId }
@@ -98,15 +114,45 @@ const CreateItemInput = z.strictObject({
   price: z.string().max(12).optional(),
   sortKey: SortKeySchema,
 })
-const SetItemHiddenInput = z.strictObject({ ...Scope, itemId: nodeId, hidden: z.boolean() })
+const SetItemHiddenInput = z.strictObject({
+  ...Scope,
+  itemId: nodeId,
+  hidden: z.boolean(),
+  /** Hide it again as new from the POS and not shown yet (the Undo of showing such an item). */
+  held: z.literal(true).optional(),
+  /** Hide it again by its ordering setting (the Undo of showing it, #1370). */
+  setting: z.enum(['alone', 'also']).optional(),
+})
 const SetSectionHiddenInput = z.strictObject({ ...Scope, sectionId: nodeId, hidden: z.boolean() })
 /** Languages whose own text goes (the Undo of a rename that added one), none of them also in the text. */
 const ClearLocales = z.array(LocaleSchema).max(8).optional()
+/** Any language we know: a mark in one the venue no longer lists is answered too. */
+const AnsweredLocales = z.array(LocaleSchema).max(LOCALES.length).optional()
 const RenameSectionInput = z.strictObject({
   ...Scope,
   sectionId: nodeId,
   title: Text,
   clear: ClearLocales,
+  /** The names as the person's screen showed them (#1370). */
+  loaded: z.strictObject({ own: StoredNames, pos: StoredNames }).optional(),
+  keep: AnsweredLocales,
+  take: AnsweredLocales,
+})
+const UndoSectionNamesInput = z.strictObject({
+  ...Scope,
+  sectionId: nodeId,
+  steps: z
+    .array(
+      z.strictObject({
+        fieldKey: z.literal('title'),
+        layer: z.enum(['manual', 'override']),
+        before: StoredNames.nullable(),
+        beforeBasis: StoredNames.nullable(),
+        after: StoredNames.nullable(),
+      }),
+    )
+    .min(1)
+    .max(2),
 })
 const SectionInput = z.strictObject({ ...Scope, sectionId: nodeId })
 const SetSectionLayoutInput = z.strictObject({
@@ -155,6 +201,19 @@ const TILL_SECTION: ActionResult = { ok: false, error: 'till_section' }
 /** Nothing to change: the request is fine and the menu already says so. */
 const UNCHANGED: ActionResult = { ok: true }
 
+/** What an intent builds: the ops to apply, perhaps with the steps that take them back. */
+type Built =
+  | ChangeSetOp[]
+  | { readonly ops: ChangeSetOp[]; readonly undo: readonly UndoStep[] }
+  | ActionResult
+  | null
+
+/** The answer for a write over something changed since it was loaded (#1370). */
+function stale(venueId: string): ActionResult {
+  revalidateVenueScreens(venueId)
+  return { ok: false, error: 'stale' }
+}
+
 /**
  * Runs one composer intent: checks the venue and its menu, builds the ops, applies them as one
  * atomic manual change set, and refreshes the page. `build` returns null for a request that makes
@@ -164,9 +223,9 @@ const UNCHANGED: ActionResult = { ok: true }
  */
 async function perform(
   scope: { readonly venueId: string; readonly menuId: string },
-  build: (
-    context: Context,
-  ) => Promise<ChangeSetOp[] | ActionResult | null> | ChangeSetOp[] | ActionResult | null,
+  build: (context: Context) => Promise<Built> | Built,
+  /** Who the change set names instead of the signed-in person. */
+  as?: Actor,
 ): Promise<ActionResult> {
   try {
     const { organization, user, sessionId } = await requireTenant()
@@ -179,17 +238,19 @@ async function perform(
     // venue's or another organisation's).
     const menuId = await menuInUse(organization.id, venue.id, scope.menuId)
     if (!menuId) return NOT_FOUND
+    const languages = venueLanguages(venue)
     const built = await build({
       tenantId: organization.id,
       venueId: venue.id,
       menuId,
-      defaultLocale: venue.defaultLocale,
-      enabledLocales: venue.enabledLocales,
+      defaultLocale: languages.main,
+      enabledLocales: languages.listed,
       currency: venue.currency,
     })
     if (built === null) return INVALID
-    if (!Array.isArray(built)) return built
-    const ops = built
+    if ('ok' in built) return built
+    const ops = Array.isArray(built) ? built : built.ops
+    const undo = Array.isArray(built) ? undefined : built.undo
     if (ops.length === 0) return INVALID
 
     const { actor } = await personRecord({ tenantId: organization.id, userId: user.id, sessionId })
@@ -197,7 +258,7 @@ async function perform(
       id: newId('cs'),
       source: 'manual',
       jobId: newId('jb'),
-      actor,
+      actor: as ?? actor,
       observedAt: new Date().toISOString(),
       ops,
     }
@@ -206,6 +267,10 @@ async function perform(
     } catch (error) {
       if (error instanceof ApplyError) {
         if (error.code === 'change_set_rejected') {
+          // Changed between this action's read and its write (#1370).
+          if (error.rejected.every((rejection) => rejection.code === 'stale_value')) {
+            return stale(venue.id)
+          }
           const codes = error.rejected.map((rejection) => rejection.code).join(',')
           logError('composer_change_rejected', new Error(`rejected: ${codes}`))
           return { ok: false, error: 'rejected' }
@@ -215,7 +280,7 @@ async function perform(
       throw error
     }
     revalidateVenueScreens(venue.id)
-    return { ok: true }
+    return { ok: true, ...(undo === undefined ? {} : { undo }) }
   } catch (error) {
     // redirect() and notFound() are control flow, not failures.
     if (error instanceof Error && 'digest' in error) throw error
@@ -295,8 +360,7 @@ export async function createSectionAction(input: unknown): Promise<ActionResult>
   const { venueId, menuId, ...section } = parsed.data
   return perform({ venueId, menuId }, async (context) => {
     const title = section.title as LocalizedText
-    // A section needs a title in the venue's default language (check V3), and only in languages
-    // the venue has enabled.
+    // A new section needs a title in the venue's main language, and only in listed languages.
     const keys = Object.keys(title)
     if (!title[context.defaultLocale as keyof LocalizedText]) return null
     if (keys.some((locale) => !context.enabledLocales.includes(locale))) return null
@@ -328,8 +392,7 @@ export async function createItemAction(input: unknown): Promise<ActionResult> {
     // createNode as done and go on to overwrite that node's name and price).
     if (await getNodeBasics(context.tenantId, item.id)) return null
     const name = item.name as LocalizedText
-    // An item needs a name in the venue's default language (check V3), and only in languages
-    // the venue has enabled.
+    // A new item needs a name in the venue's main language, and only in listed languages.
     if (!name[context.defaultLocale as keyof LocalizedText]) return null
     if (Object.keys(name).some((locale) => !context.enabledLocales.includes(locale))) return null
 
@@ -358,13 +421,46 @@ export async function createItemAction(input: unknown): Promise<ActionResult> {
 export async function setItemHiddenAction(input: unknown): Promise<ActionResult> {
   const parsed = SetItemHiddenInput.safeParse(input)
   if (!parsed.success) return INVALID
-  const { venueId, menuId, itemId, hidden } = parsed.data
-  return perform({ venueId, menuId }, async (context) => {
-    const node = await getNodeBasics(context.tenantId, itemId)
-    if (node?.type !== 'item' || node.status === 'archived') return null
-    if (!(await ofVenue(context, itemId))) return NOT_FOUND
-    return setItemHiddenOps({ itemId, hidden, status: node.status })
-  })
+  const { venueId, menuId, itemId, hidden, held, setting } = parsed.data
+  const asNew = hidden && held === true
+  return perform(
+    { venueId, menuId },
+    async (context) => {
+      const node = await getNodeBasics(context.tenantId, itemId)
+      if (node?.type !== 'item' || node.status === 'archived') return null
+      if (!(await ofVenue(context, itemId))) return NOT_FOUND
+      // The hide as the sync writes it: who wrote it is what marks the item as new (D75).
+      if (asNew) {
+        return [
+          ...heldNewItemOps([itemId]),
+          ...(setting
+            ? setItemHiddenOps({ itemId, hidden, status: node.status, setting: 'alone' })
+            : []),
+        ]
+      }
+      // Showing clears a stored "hidden" ordering setting with the rest (#1370): read here, never
+      // taken from the screen.
+      const settingScopes = hidden
+        ? []
+        : (await loadMenuDocument(getPool(), context.tenantId, context.menuId)).values
+            .filter(
+              (row) =>
+                row.nodeId === itemId &&
+                row.fieldKey === 'order_mode' &&
+                row.layer === 'manual' &&
+                row.value === 'hidden',
+            )
+            .map((row) => row.scope)
+      return setItemHiddenOps({
+        itemId,
+        hidden,
+        status: node.status,
+        settingScopes,
+        ...(setting ? { setting } : {}),
+      })
+    },
+    asNew ? HELD_NEW_ACTOR : undefined,
+  )
 }
 
 /** Hides or shows a section (its status). */
@@ -409,7 +505,7 @@ export async function setSectionLayoutAction(input: unknown): Promise<ActionResu
 export async function renameSectionAction(input: unknown): Promise<ActionResult> {
   const parsed = RenameSectionInput.safeParse(input)
   if (!parsed.success) return INVALID
-  const { venueId, menuId, sectionId, title, clear } = parsed.data
+  const { venueId, menuId, sectionId, title, clear, loaded, keep, take } = parsed.data
   return perform({ venueId, menuId }, async (context) => {
     if (!(await liveSection(context, sectionId))) return null
     const plan = renamePlan({
@@ -419,13 +515,45 @@ export async function renameSectionAction(input: unknown): Promise<ActionResult>
       venueId: context.venueId,
       text: title as LocalizedText,
       ...(clear === undefined ? {} : { clear }),
-      defaultLocale: context.defaultLocale,
+      ...(loaded === undefined ? {} : { loaded: loaded as NodeNames }),
+      ...(keep === undefined ? {} : { keep }),
+      ...(take === undefined ? {} : { take }),
       languages: context.enabledLocales,
     })
+    // The page is read again, so the person sees what is there now.
+    if (!plan.ok && plan.stale) return stale(context.venueId)
     if (!plan.ok) return null
-    return plan.ops.length === 0 ? UNCHANGED : plan.ops
+    if (plan.ops.length === 0) return UNCHANGED
+    return plan.undo === undefined ? plan.ops : { ops: plan.ops, undo: plan.undo }
   })
 }
+
+/** What the wrapper's refusals say in the composer's own answers. */
+function refused(why: readonly Refusal[]): ActionResult {
+  if (why.includes('failed')) return { ok: false, error: 'failed' }
+  if (why.includes('invalid')) return INVALID
+  if (why.every((reason) => reason === 'venue_missing')) return NOT_FOUND
+  return NOT_ALLOWED
+}
+
+/** Takes back the answers given about a section's names, with the references they had (#1370). */
+export const undoSectionNamesAction = action(
+  {
+    permission: 'menu.section_name',
+    input: UndoSectionNamesInput,
+    venue: (input) => input.venueId,
+    refused,
+    event: 'composer_action_failed',
+  },
+  async ({ input }): Promise<ActionResult> => {
+    const { venueId, menuId, sectionId, steps } = input
+    return perform({ venueId, menuId }, async (context) => {
+      if (!(await liveSection(context, sectionId))) return null
+      const doc = await loadMenuDocument(getPool(), context.tenantId, context.menuId)
+      return sectionUndoOps(doc, sectionId, `venue:${context.venueId}`, steps)
+    })
+  },
+)
 
 /**
  * Deletes a section (owner or admin): it and the sections under it leave the menu, and their
@@ -479,7 +607,6 @@ export async function renameItemAction(input: unknown): Promise<ActionResult> {
       venueId: context.venueId,
       text: name as LocalizedText,
       ...(clear === undefined ? {} : { clear }),
-      defaultLocale: context.defaultLocale,
       languages: context.enabledLocales,
     })
     if (!plan.ok) return null

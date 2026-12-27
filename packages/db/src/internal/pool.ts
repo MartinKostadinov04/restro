@@ -46,7 +46,7 @@ export class UnsafeDatabaseRoleError extends Error {
 
 /** Options for {@link createPool}. */
 export interface PoolOptions {
-  /** Most connections the pool opens. Keep the sum of all pools under the pooler's limit. */
+  /** Most connections the pool opens. Keep the sum of all pools under the database's limit. */
   readonly max?: number
   /** Shown in pg_stat_activity, e.g. 'restro-web' or 'restro-worker'. */
   readonly applicationName?: string
@@ -101,13 +101,15 @@ export type AccessMode = 'read only' | 'read write'
 /**
  * Runs `fn` in one transaction whose first statement sets the transaction-local tenant
  * (`''` = no tenant) and checks, in the same round trip, that the connected role is held to
- * row-level security. Commits when `fn` resolves, rolls back when it throws.
+ * row-level security. Commits when `fn` resolves, rolls back when it throws. With `oneMoment`
+ * every query of it reads the rows as they stood at the first one (REPEATABLE READ).
  */
 export async function runScoped<T>(
   handle: DbPool,
   tenantId: string,
   accessMode: AccessMode,
   fn: (tx: Transaction) => Promise<T>,
+  oneMoment = false,
 ): Promise<T> {
   const { db } = internalsOf(handle)
   return db.transaction(
@@ -125,7 +127,7 @@ export async function runScoped<T>(
       if (row?.unsafe !== false) throw new UnsafeDatabaseRoleError(row?.role ?? 'unknown')
       return fn(tx)
     },
-    { accessMode },
+    { accessMode, ...(oneMoment ? { isolationLevel: 'repeatable read' as const } : {}) },
   )
 }
 
@@ -135,9 +137,10 @@ export function runForTenant<T>(
   tenantId: string,
   accessMode: AccessMode,
   fn: (tx: Transaction) => Promise<T>,
+  oneMoment = false,
 ): Promise<T> {
   if (!isTenantId(tenantId)) return Promise.reject(new InvalidTenantIdError())
-  return runScoped(handle, tenantId, accessMode, fn)
+  return runScoped(handle, tenantId, accessMode, fn, oneMoment)
 }
 
 /** A Postgres session-level advisory lock, held on a connection of its own. */
@@ -156,8 +159,8 @@ export interface SessionLock {
  * Postgres drops the lock.
  *
  * Session locks live on a connection, so the connection must stay the same one for as long as the
- * lock is wanted: this works through a direct connection or a session-mode pooler (Supabase port
- * 5432), not a transaction-mode pooler. Takes no tenant and reads no table; for coordination
+ * lock is wanted: this works through a direct connection (staging's, D216) or a session-mode
+ * pooler, not a transaction-mode pooler. Takes no tenant and reads no table; for coordination
  * between workers only. `onError` hears of a connection that drops while the lock is held (the
  * lock is then gone with it).
  */

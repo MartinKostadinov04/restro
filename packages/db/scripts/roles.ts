@@ -19,7 +19,7 @@
 //   two holds any;
 // - every session of the role starts with its `statement_timeout` and
 //   `idle_in_transaction_session_timeout` (ALTER ROLE ... SET). They are set on the role rather
-//   than in the connection string because Supabase's session pooler ignores startup parameters
+//   than in the connection string because a session pooler such as Supabase's ignores startup parameters
 //   (T46), while Postgres applies a role's own settings itself when a session starts;
 // - it fails if a table exists in `restro` that TABLE_ACCESS does not list, so a new table
 //   cannot ship without someone deciding what each role may do with it;
@@ -139,8 +139,9 @@ function id(client: Client, name: string): string {
 /**
  * Creates the role, or brings an existing one back to the required attributes. An existing
  * role keeps its password unless `rotatePassword` is set: every ALTER ROLE … PASSWORD stores a
- * new SCRAM salt, and Supabase's pooler (Supavisor) keeps the old verifier cached, so re-setting
- * even the same password breaks pooled logins until its cache refreshes (seen on restro-staging).
+ * new SCRAM salt, and a pooler that caches the old verifier (Supabase's Supavisor does) then refuses
+ * logins until its cache refreshes, even when the password is the same. Staging has no pooler since
+ * D216; the opt-in stays so that a slip in a setting never locks the apps out.
  */
 async function upsertRole(
   client: Client,
@@ -167,7 +168,7 @@ async function upsertRole(
     )
     return 'created'
   }
-  // Name only the attributes that must change: a non-superuser owner (Supabase's `postgres`)
+  // Name only the attributes that must change: a non-superuser owner (staging's `restro_owner`, Supabase's `postgres`)
   // may not even mention SUPERUSER, REPLICATION or BYPASSRLS in ALTER ROLE.
   const fixes: string[] = []
   if (current.rolsuper) fixes.push('nosuperuser')

@@ -484,6 +484,39 @@ describe("a pay-first sent order's question (#113, #115)", () => {
     )
   })
 
+  it('says that only a part was paid by card where the rest is still to be collected (#1290)', () => {
+    const part = (toCollectMinor: unknown) => ({
+      kind: 'payment_unconfirmed',
+      details: { question: 'paid', toCollectMinor },
+    })
+    expect(alertMessage(part(1500), context('en'), 'new')).toEqual({
+      title: 'Table 7: part paid by card, the rest is still owed',
+      body: 'Take the rest if it isn’t paid yet, close the bill in barsy, then answer in Restro.',
+    })
+    expect(alertMessage(part(1500), context('bg'), 'new')).toEqual({
+      title: 'Маса 7: част е платена с карта, остатъкът още се дължи',
+      body: 'Приемете остатъка, ако още не е платен, приключете сметката в barsy и отговорете в Restro.',
+    })
+    // Nothing left to collect, or a question about something else: today's words.
+    for (const locale of ['en', 'bg'] as const) {
+      const today = alertMessage(
+        { kind: 'payment_unconfirmed', details: {} },
+        context(locale),
+        'new',
+      )
+      for (const left of [0, null, undefined]) {
+        expect(alertMessage(part(left), context(locale), 'new')).toEqual(today)
+      }
+      const till = (more: object) =>
+        alertMessage(
+          { kind: 'payment_unconfirmed', details: { question: 'till', ...more } },
+          context(locale),
+          'new',
+        )
+      expect(till({ toCollectMinor: 1500 })).toEqual(till({}))
+    }
+  })
+
   it('keeps the receipt question for a close', () => {
     const alert = { kind: 'payment_unconfirmed', details: {} }
     expect(alertMessage(alert, context('en'), 'new').body).toBe(
@@ -500,6 +533,70 @@ describe("a pay-first sent order's question (#113, #115)", () => {
       const message = alertMessage(alert, context(locale), 'new')
       expect(`${message.title}${message.body}`).not.toMatch(/38|2\.00|200/)
     }
+  })
+})
+
+const withProvider = (locale: AlertLocale) => ({ ...context(locale), provider: 'Stripe' })
+
+describe('a payment Restro stopped because the provider refused its access (#1290)', () => {
+  // Raised only once it is recorded that the card will never be charged: that is what lets it say so.
+  const refused = { kind: 'payment_check_failed', details: { reason: 'access_refused' } }
+
+  it('says who refused, that the card was not charged, and where to take the money', () => {
+    expect(alertMessage(refused, withProvider('en'), 'new')).toEqual({
+      title: 'Club Nova: a card payment wasn’t taken (Table 7)',
+      body: 'Restro’s access was refused by Stripe. The card was not charged. Take the payment in barsy.',
+    })
+    expect(alertMessage(refused, withProvider('bg'), 'new')).toEqual({
+      title: 'Club Nova: плащане с карта не е взето (Маса 7)',
+      body: 'Достъпът на Restro е отказан от Stripe. Картата не е таксувана. Приемете плащането в barsy.',
+    })
+  })
+
+  it('words the same payment left on its payment table the same way', () => {
+    const stuck = { ...refused, kind: 'payment_stranded' }
+    expect(alertMessage(stuck, withProvider('en'), 'new')).toEqual(
+      alertMessage(refused, withProvider('en'), 'new'),
+    )
+  })
+
+  it('keeps the words of a payment stopped for anything else', () => {
+    const other = { kind: 'payment_check_failed', details: { reason: 'paying_paused' } }
+    expect(alertMessage(other, withProvider('en'), 'new')).toEqual(
+      alertMessage({ kind: 'payment_check_failed', details: {} }, withProvider('en'), 'new'),
+    )
+  })
+})
+
+describe('a card payment that failed where "a closed bill" or "not charged" is not true (#1290)', () => {
+  const message = (details: Record<string, unknown>, locale: AlertLocale) =>
+    alertMessage({ kind: 'payment_capture_failed', details }, withProvider(locale), 'new')
+
+  it('says nothing of a closed bill for an order that is not closed', () => {
+    for (const locale of ['en', 'bg'] as const) {
+      const words = message({ billClosed: false }, locale)
+      expect(`${words.title} ${words.body}`).not.toMatch(/closed|приключен/)
+      expect(words).not.toEqual(message({}, locale))
+    }
+  })
+
+  it('says to take the payment of an order whose bill is open at the till', () => {
+    expect(message({ billClosed: false }, 'en')).toEqual({
+      title: 'Club Nova: an order’s card payment couldn’t be taken (Table 7)',
+      body: 'The card was not charged, and the order’s bill is still open in barsy. Take the payment there.',
+    })
+    expect(message({ billClosed: false }, 'bg').body).toBe(
+      'Картата не е таксувана, а сметката на поръчката е още отворена в barsy. Приемете плащането там.',
+    )
+  })
+
+  it('says it is not known if the card was charged, and where to check', () => {
+    expect(message({ outcome: 'unknown' }, 'en').body).toBe(
+      'It isn’t known if the card was charged. Check it in the account at Stripe that was used then, before anyone takes the money again.',
+    )
+    expect(message({ outcome: 'unknown' }, 'bg').body).toBe(
+      'Не е ясно дали картата е таксувана. Проверете в сметката в Stripe, използвана тогава, преди някой да приеме парите отново.',
+    )
   })
 })
 
@@ -527,6 +624,25 @@ describe("a booking's prepayment not taken or stuck (#657, #661)", () => {
     expect(alertMessage(stuck, noTable('bg'), 'new').title).toBe(
       'Club Nova: предплащане по резервация не продължава',
     )
+  })
+
+  it('ends with the last call to the provider or the POS and its answer, as their codes (#1290)', () => {
+    const table = { paymentId: 'py_1', tableId: 'tb_1', state: 'cancelling' }
+    const song = { paymentId: 'py_1', songRequestId: 'sr_1', state: 'held', code: 'not_released' }
+    const last = { lastCall: 'release', lastAnswer: 'access_lost' }
+    for (const about of [table, song, { ...booking, state: 'held' }]) {
+      const bodyOf = (details: Record<string, unknown>, locale: AlertLocale) =>
+        alertMessage({ kind: 'payment_stuck', details }, noTable(locale), 'new').body
+      expect(bodyOf({ ...about, ...last }, 'en')).toBe('Last call: release, answer: access_lost.')
+      expect(bodyOf({ ...about, ...last }, 'bg')).toBe(
+        'Последна заявка: release, отговор: access_lost.',
+      )
+      // No call yet, or one that is not whole: nothing is said of it.
+      for (const details of [about, { ...about, lastCall: 'release' }]) {
+        expect(bodyOf(details, 'en')).toBe('')
+        expect(bodyOf(details, 'bg')).toBe('')
+      }
+    }
   })
 
   // The code in the details is for Restro's team; no words are chosen by it (#1261).
@@ -557,6 +673,172 @@ describe("a booking's prepayment not taken or stuck (#657, #661)", () => {
     const logged = { kind: 'payment_stuck', details: { booking: true } }
     expect(alertMessage(logged, noTable('en'), 'new').title).toBe(
       'Club Nova: a booking’s prepayment is not moving on',
+    )
+  })
+})
+
+describe('a payment that has waited 30 minutes for access (#1290)', () => {
+  const waiting = (step: string, requestId?: string) => ({
+    kind: 'payment_access_waiting',
+    details: {
+      paymentId: 'py_1',
+      providerKind: 'stripe',
+      step,
+      ...(requestId === undefined ? {} : { requestId }),
+    },
+  })
+  const text = (locale: AlertLocale, step: string, requestId?: string, provider?: string) =>
+    alertMessage(
+      waiting(step, requestId),
+      { ...context(locale), provider: provider ?? null },
+      'new',
+    )
+
+  it.each([
+    ['hold', 'the hold', 'задържането'],
+    ['capture', 'the capture', 'вземането'],
+    ['release', 'the release', 'освобождаването'],
+    ['refund', 'the refund', 'връщането'],
+  ])('names the step: %s', (step, en, bg) => {
+    expect(text('en', step).title).toBe(`Club Nova: ${en} has waited 30 minutes`)
+    expect(text('bg', step).title).toBe(`Club Nova: ${bg} чака от 30 минути`)
+  })
+
+  it('names the provider, the payment and the provider’s request', () => {
+    expect(text('en', 'refund', 'req_9', 'Stripe').body).toBe(
+      'Restro’s access is still refused by Stripe. Payment py_1, last request req_9.',
+    )
+    expect(text('bg', 'refund', 'req_9', 'Stripe').body).toBe(
+      'Достъпът на Restro все още е отказан от Stripe. Плащане py_1, последна заявка req_9.',
+    )
+  })
+
+  it('leaves out only what is not there: the request, and the provider’s name', () => {
+    expect(text('en', 'refund').body).toBe(
+      'Restro’s access is still refused by the payment provider. Payment py_1.',
+    )
+    expect(text('bg', 'refund').body).toBe(
+      'Достъпът на Restro все още е отказан от доставчика на плащания. Плащане py_1.',
+    )
+  })
+})
+
+describe('a refund with no answer for 30 minutes (#1290)', () => {
+  const stuck = (details: Record<string, unknown>) => ({
+    kind: 'payment_stuck',
+    details: { paymentId: 'py_1', state: 'captured', ...details },
+  })
+  const text = (
+    locale: AlertLocale,
+    details: Record<string, unknown> = { step: 'refund', providerKind: 'stripe' },
+    provider: string | null = 'Stripe',
+  ) => alertMessage(stuck(details), { ...context(locale), provider }, 'new')
+
+  it('says that the refund waits, and that it isn’t known if the money went back', () => {
+    expect(text('en')).toMatchObject({
+      title: 'Club Nova: the refund has waited 30 minutes',
+      body: 'There is no final answer from Stripe, so it isn’t known if the money went back. Restro keeps asking. Payment py_1.',
+    })
+    expect(text('bg')).toMatchObject({
+      title: 'Club Nova: връщането чака от 30 минути',
+      body: 'Няма окончателен отговор от Stripe, затова не е ясно дали сумата е върната. Restro продължава да пита. Плащане py_1.',
+    })
+  })
+
+  it('says that the refund is on record there and can’t be saved, where that is why it waits', () => {
+    const details = { step: 'refund', providerKind: 'stripe', waitsFor: 'record' }
+    expect(text('en', details)).toMatchObject({
+      title: 'Club Nova: the refund has waited 30 minutes',
+      body: 'The refund is on record at Stripe, but Restro can’t save it. Restro keeps trying. Payment py_1.',
+    })
+    expect(text('bg', details)).toMatchObject({
+      title: 'Club Nova: връщането чака от 30 минути',
+      body: 'Връщането е отбелязано при Stripe, но Restro не успява да го запише. Restro продължава да опитва. Плащане py_1.',
+    })
+  })
+
+  it('keeps the words of a missing answer for every other case', () => {
+    for (const locale of ['en', 'bg'] as const) {
+      const details = { step: 'refund', providerKind: 'stripe', waitsFor: 'answer' }
+      expect(text(locale, details)).toEqual(text(locale))
+    }
+  })
+
+  it('says the same of a refund of a booking’s prepayment, and of a song request', () => {
+    for (const place of [{ reservationId: 'rv_1' }, { songRequestId: 'sq_1' }]) {
+      expect(
+        text('en', { step: 'refund', providerKind: 'stripe', tableId: null, ...place }).title,
+      ).toBe('Club Nova: the refund has waited 30 minutes')
+    }
+  })
+
+  it('keeps today’s title and no body for every other payment that is not moving on', () => {
+    const today = { en: text('en', {}, null), bg: text('bg', {}, null) }
+    expect(today.en.title).not.toContain('refund')
+    for (const locale of ['en', 'bg'] as const) {
+      expect(today[locale].body).toBe('')
+      // An alert stored before its details carried the step and the provider.
+      expect(text(locale, { step: 'refund' }).title).toBe(today[locale].title)
+      expect(text(locale, { providerKind: 'stripe' }).title).toBe(today[locale].title)
+    }
+  })
+})
+
+describe('a sent refund that was never read back for a day (#1290)', () => {
+  const text = (
+    locale: AlertLocale,
+    more: Record<string, unknown> = {},
+    provider: string | null = 'Stripe',
+  ) =>
+    alertMessage(
+      {
+        kind: 'payment_stuck',
+        details: {
+          paymentId: 'py_1',
+          step: 'refundRead',
+          refundId: 'rf_1',
+          providerKind: 'stripe',
+          // Half past midnight in Sofia: the day of the venue's own clock.
+          sentAt: '2026-12-24T22:30:00.000Z',
+          ...more,
+        },
+      },
+      { ...context(locale), timeZone: 'Europe/Sofia', provider },
+      'new',
+    )
+
+  it('says when the refund was sent and that its record was never read back', () => {
+    expect(text('en')).toMatchObject({
+      title: 'Club Nova: a refund isn’t confirmed after a day',
+      body: 'Payment py_1, refund sent 25 Dec 2026, 00:30. The record of it at Stripe was never read back.',
+    })
+    expect(text('bg')).toMatchObject({
+      title: 'Club Nova: връщане без потвърждение повече от ден',
+      body: 'Плащане py_1, връщането е изпратено на 25.12.2026, 00:30. Записът за него в Stripe така и не е прочетен.',
+    })
+  })
+
+  it('names the payment provider where its name isn’t known', () => {
+    expect(text('en', {}, null).body).toContain(
+      'The record of it at the payment provider was never read back.',
+    )
+    expect(text('bg', {}, null).body).toContain(
+      'Записът за него в доставчика на плащания така и не е прочетен.',
+    )
+  })
+
+  it('says the same of a refund of a booking’s prepayment, and of a song request', () => {
+    for (const place of [{ reservationId: 'rv_1' }, { songRequestId: 'sq_1' }]) {
+      expect(text('en', { tableId: null, ...place }).title).toBe(
+        'Club Nova: a refund isn’t confirmed after a day',
+      )
+    }
+  })
+
+  it('has the same title in the Log, which keeps no times', () => {
+    const logged = { kind: 'payment_stuck', details: { step: 'refundRead' } }
+    expect(alertMessage(logged, context('en'), 'new').title).toBe(
+      'Club Nova: a refund isn’t confirmed after a day',
     )
   })
 })
@@ -593,6 +875,30 @@ describe('the refund and dispute alerts (#222)', () => {
     )
     expect(alertMessage(prepayment, { ...noTable('bg'), provider: 'Stripe' }, 'new').title).toBe(
       'Предплащане по резервация е върнато в Stripe. Направете сторно в barsy.',
+    )
+  })
+
+  // Restro didn't know of a receipt when the alert was raised: the storno depends on one (#1290).
+  it('asks for the storno only if a receipt was printed, where Restro did not know of one (#1290)', () => {
+    const say = (locale: AlertLocale, details: object, tableLabel: string | null) =>
+      alertMessage(
+        { ...refunded, details: { ...refunded.details, ...details } },
+        { ...context(locale), tableLabel, provider: 'Stripe' },
+        'new',
+      ).title
+    const table = { receiptNotKnown: true }
+    const booking = { receiptNotKnown: true, reservationId: 'rv_1', tableId: null }
+    expect(say('en', table, 'Table 7')).toBe(
+      'Table 7: a refund was made in Stripe. If a receipt was printed for the payment, make the storno in barsy.',
+    )
+    expect(say('bg', table, 'Маса 7')).toBe(
+      'Маса 7: направено е връщане в Stripe. Ако за плащането е отпечатана касова бележка, направете сторно в barsy.',
+    )
+    expect(say('en', booking, null)).toBe(
+      'A booking’s prepayment was refunded in Stripe. If a receipt was printed for it, make the storno in barsy.',
+    )
+    expect(say('bg', booking, null)).toBe(
+      'Предплащане по резервация е върнато в Stripe. Ако за него е отпечатана касова бележка, направете сторно в barsy.',
     )
   })
 
@@ -707,6 +1013,15 @@ describe('a refund outside Restro reaches the owners (#503)', () => {
     expect(bg.body).toBe('Ако никой в обекта не го е направил, кажете на Restro.')
     for (const message of [push, bg]) {
       expect(`${message.title} ${message.body}`).not.toMatch(/fraud|измам/i)
+    }
+  })
+
+  it('says the same to the owners where Restro did not know of a receipt (#1290)', () => {
+    const unknown = { ...outside, details: { ...outside.details, receiptNotKnown: true } }
+    for (const locale of ['en', 'bg'] as const) {
+      expect(alertMessage(unknown, sofia(locale), 'new', 'push')).toEqual(
+        alertMessage(outside, sofia(locale), 'new', 'push'),
+      )
     }
   })
 
@@ -920,6 +1235,168 @@ describe('the team’s alert about venues on one POS that paused together (#920)
   })
 })
 
+describe("the provider refuses Restro's access (#1290)", () => {
+  const said = (
+    locale: 'en' | 'bg',
+    kind: string,
+    details: Record<string, unknown>,
+    step: 'new' | 'resolved' = 'new',
+  ) => alertMessage({ kind, details }, { ...context(locale), provider: 'Payco' }, step)
+  const facts = {
+    controlAnswer: '200',
+    controlRequestId: 'req_1',
+    actingAnswer: 'no_access',
+    actingRequestId: 'req_2',
+  }
+
+  it('tells the venue who refuses, that Restro looks into it, and that ordering goes on', () => {
+    const en = said('en', 'payment_access_refused', { providerKind: 'payco' })
+    expect(en.body).toMatch(/^Restro’s access to the venue’s account is refused by Payco\./)
+    expect(en.body).toContain('Ordering goes on; take payments in')
+    // No code and no request id in what the venue reads.
+    expect(en.body).not.toContain('req_')
+    expect(said('bg', 'payment_access_refused', {}).body).toMatch(
+      /^Достъпът на Restro до сметката на заведението е отказан от Payco\./,
+    )
+  })
+
+  it("gives the team both reads' answers with their request ids", () => {
+    expect(said('en', 'payment_access_refused_team', facts)).toEqual({
+      title: 'Club Nova: Payco refuses Restro, no removal message',
+      body: 'Card payments are paused here. Restro’s own account: 200 (req_1). The venue’s account: no_access (req_2).',
+    })
+    expect(said('en', 'payment_access_refused_team', {}).body).toContain('no answer')
+  })
+
+  it("names the venues Restro's own key stops, and says when there are more", () => {
+    const one = said('en', 'payment_key_refused', {
+      venueCount: 1,
+      venues: ['Club Nova'],
+      requestId: 'req_1',
+    })
+    expect(one).toEqual({
+      title: 'Restro’s key is refused by Payco',
+      body: 'Card payments are paused at 1 venue: Club Nova. Request req_1.',
+    })
+    expect(
+      said('en', 'payment_key_refused', { venueCount: 3, venues: ['A', 'B'], requestId: null })
+        .body,
+    ).toBe('Card payments are paused at 3 venues: A, B, ….')
+  })
+
+  it('says once that Restro’s key is accepted again, whatever became of the venue that carried it', () => {
+    expect(said('en', 'payment_key_refused', {}, 'resolved')).toEqual({
+      title: 'Restro’s key is accepted by Payco again',
+      body: 'Card payments come back by themselves, venue by venue. A venue with a problem in its own Payco account stays paused.',
+    })
+    expect(said('bg', 'payment_key_refused', {}, 'resolved')).toEqual({
+      title: 'Ключът на Restro отново се приема от Payco',
+      body: 'Плащането с карта се пуска само, заведение по заведение. Заведение с проблем в сметката си в Payco остава спряно.',
+    })
+  })
+
+  it('names the call refused three times running, with its code and request id where there are any', () => {
+    const call = 'GET /v1/payment_intents/:id'
+    const all = { call, code: 'account_invalid', requestId: 'req_4' }
+    expect(said('en', 'payment_call_refused', all)).toEqual({
+      title: 'Club Nova: the same call was refused by Payco three times in a row',
+      body: 'Refused call: GET /v1/payment_intents/:id. Code account_invalid. Request req_4. No venue was paused.',
+    })
+    expect(said('bg', 'payment_call_refused', all)).toEqual({
+      title: 'Club Nova: една и съща заявка е отказана от Payco три пъти поред',
+      body: 'Отказана заявка: GET /v1/payment_intents/:id. Код account_invalid. Номер req_4. Нито едно заведение не е спряно.',
+    })
+    const bare = { call, code: null, requestId: null }
+    expect(said('en', 'payment_call_refused', bare).body).toBe(
+      'Refused call: GET /v1/payment_intents/:id. No venue was paused.',
+    )
+    expect(said('bg', 'payment_call_refused', bare).body).toBe(
+      'Отказана заявка: GET /v1/payment_intents/:id. Нито едно заведение не е спряно.',
+    )
+  })
+
+  it('says that the refund key is refused, that cards still work, and once that it is accepted', () => {
+    expect(said('en', 'payment_refund_key_refused', { requestId: 'req_5' })).toEqual({
+      title: 'Restro’s refund key is refused by Payco',
+      body: 'Refunds from Restro wait until the key is accepted again. Card payments use another key, so this doesn’t stop them. Seen at Club Nova. Request req_5.',
+    })
+    expect(said('bg', 'payment_refund_key_refused', { requestId: 'req_5' })).toEqual({
+      title: 'Ключът на Restro за връщания е отказан от Payco',
+      body: 'Връщанията от Restro чакат, докато ключът бъде приет отново. Плащането с карта ползва друг ключ и не спира заради това. Забелязано в Club Nova. Номер req_5.',
+    })
+    expect(said('en', 'payment_refund_key_refused', { requestId: null }).body).toMatch(
+      /Seen at Club Nova\.$/,
+    )
+    expect(said('bg', 'payment_refund_key_refused', { requestId: null }).body).toMatch(
+      /Забелязано в Club Nova\.$/,
+    )
+    expect(said('en', 'payment_refund_key_refused', {}, 'resolved')).toEqual({
+      title: 'Restro’s refund key is accepted by Payco again',
+      body: 'Refunds that waited for it are tried again by themselves.',
+    })
+    expect(said('bg', 'payment_refund_key_refused', {}, 'resolved')).toEqual({
+      title: 'Ключът на Restro за връщания отново се приема от Payco',
+      body: 'Връщанията, които го чакаха, се опитват отново сами.',
+    })
+  })
+
+  it('names the call a missing permission refused', () => {
+    expect(
+      said('en', 'payment_permission_missing', { call: 'GET /v1/balance', requestId: 'req_3' }),
+    ).toEqual({
+      title: 'Restro’s key at Payco lacks a permission',
+      body: 'Refused call: GET /v1/balance, at Club Nova. Request req_3. No venue was paused.',
+    })
+  })
+
+  it('says the record of an earlier account cannot be read, and that it is kept', () => {
+    expect(said('en', 'payment_record_unreadable', {})).toEqual({
+      title: 'Club Nova: Restro can’t read its record of an earlier payment account',
+      body: 'The record is kept as it was.',
+    })
+    expect(said('bg', 'payment_record_unreadable', {})).toEqual({
+      title: 'Club Nova: записът в Restro за предишна сметка за плащания не може да се прочете',
+      body: 'Записът е запазен, както е бил.',
+    })
+  })
+
+  it('says a closed account is closed, and how cards are taken again', () => {
+    const body = (locale: AlertLocale) =>
+      said(locale, 'payment_account_lost', { reason: 'account_closed' }).body
+    expect(body('en')).toMatch(
+      /^Card payments in the app are paused: the venue’s Payco account is closed\. Ordering goes on; take payments in .+\. To take cards again, open Settings, Paying, and choose Reconnect\.$/,
+    )
+    expect(body('bg')).toMatch(
+      /^Плащането с карта в приложението е спряно: сметката на заведението в Payco е закрита\. Поръчките продължават; приемайте плащания в .+\. За да приемате отново карти, отворете Настройки, Плащане, и изберете Свържи отново\.$/,
+    )
+  })
+
+  it('tells of a removal that card holds may still stand at the provider, and of nothing else', () => {
+    const body = (locale: AlertLocale, reason: string) =>
+      said(locale, 'payment_account_lost', { reason }).body
+    expect(body('en', 'access_removed')).toBe(
+      'Restro lost access to the venue’s payment account. Open Settings, Paying, and choose Reconnect. Card holds made through Restro may still stand in your account at Payco. Do not capture them there.',
+    )
+    expect(body('bg', 'access_removed')).toBe(
+      'Restro загуби достъп до платежната сметка на обекта. Отворете Настройки, Плащане, и изберете Свържи отново. В сметката ви в Payco може още да има суми, задържани по карти през Restro. Не ги вземайте оттам.',
+    )
+    for (const reason of ['account_closed', 'account_restricted']) {
+      expect(body('en', reason)).not.toContain('Card holds')
+      expect(body('bg', reason)).not.toContain('задържани')
+    }
+  })
+
+  it('tells the venue of a refusal without a word about payments in progress', () => {
+    // Nothing marks them yet, and nobody was told what became of them.
+    expect(said('en', 'payment_access_refused', {}).body).toMatch(
+      /^Restro’s access to the venue’s account is refused by Payco\. Restro’s team is looking into it\. Ordering goes on; take payments in [^.]+\.$/,
+    )
+    expect(said('bg', 'payment_access_refused', {}).body).toMatch(
+      /^Достъпът на Restro до сметката на заведението е отказан от Payco\. Екипът на Restro проверява\. Поръчките продължават; приемайте плащания в [^.]+\.$/,
+    )
+  })
+})
+
 describe('the resolved notice of an alert that closed by itself (#1060)', () => {
   const recovered = (locale: AlertLocale, details: Record<string, unknown>) =>
     alertMessage({ kind: 'payment_recovery_failing', details }, context(locale), 'resolved', 'team')
@@ -1023,8 +1500,12 @@ describe('the resolved notice of an alert that closed by itself (#1060)', () => 
     expect([...resolving].sort()).toEqual([
       'ordering_paused',
       'paying_paused',
+      'payment_access_refused',
+      'payment_access_refused_team',
       'payment_account_lost',
+      'payment_key_refused',
       'payment_recovery_failing',
+      'payment_refund_key_refused',
       'payment_refund_route_off',
       'payment_release_refused',
     ])
@@ -1036,7 +1517,9 @@ describe('the resolved notice of an alert that closed by itself (#1060)', () => 
       const resolved = alertMessage({ kind, details: {} }, context(locale), 'resolved')
       expect(resolved.title).not.toBe(opened.title)
       expect(resolved.title).not.toContain(kind)
-      expect(resolved.body).toBe('')
+      // The two keys' closing lines say what follows by itself (#1290); the others say it all above.
+      const isKey = kind === 'payment_key_refused' || kind === 'payment_refund_key_refused'
+      expect(resolved.body === '').toBe(!isKey)
     }
   })
 })

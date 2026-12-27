@@ -149,6 +149,71 @@ describe('buildSnapshot', () => {
     })
   })
 
+  it('carries no text in a language guests do not see, but keeps every name (D218)', () => {
+    const builder = barMenu()
+    // The same marker word stands in every German and Italian text, so one search finds any left.
+    const off = (text: string) => ({ de_DE: `AUS ${text}`, it_IT: `AUS ${text}` })
+    const group = nd('gin')
+    const option = nd('premium')
+    builder.set(NEGRONI, 'name', 'till', { bg_BG: 'Негрони', ...off('Negroni') })
+    builder.set(NEGRONI, 'description', 'till', { bg_BG: 'Джин', ...off('Gin') })
+    builder.set(SPRITZ, 'description', 'till', off('Nur auf Deutsch'))
+    builder.set(COCKTAILS, 'title', 'till', { bg_BG: 'Коктейли', ...off('Cocktails') })
+    builder.set(COCKTAILS, 'description', 'manual', off('Gerührt'))
+    builder.set(ROOT, 'intro', 'manual', off('Willkommen'))
+    builder.set(ROOT, 'title', 'manual', off('Karte'))
+    builder.set(NEGRONI, 'image', 'manual', { asset_id: PHOTO, alt: off('Foto'), focal: null })
+    builder.node(group, 'modifier_group', NEGRONI)
+    builder.set(group, 'name', 'till', { en_US: 'Gin', ...off('Gin') })
+    builder.set(group, 'min', 'till', 0)
+    builder.set(group, 'max', 'till', 1)
+    builder.node(option, 'option', group)
+    builder.set(option, 'name', 'till', { bg_BG: 'Премиум', ...off('Premium') })
+    const snapshot = snapshotOf(
+      builder,
+      context({
+        assets: { [PHOTO]: { w: 1600, h: 1200, variants: ASSET_VARIANT_WIDTHS } },
+        tagVocabulary: { [SIGNATURE]: { label: { bg_BG: 'Специалитет', ...off('Spezial') } } },
+        venueName: 'Бар',
+      }),
+    )
+    expect(JSON.stringify(snapshot)).not.toContain('AUS')
+    expect(snapshot.items[NEGRONI]).toMatchObject({
+      name: { bg_BG: 'Негрони' },
+      description: { bg_BG: 'Джин' },
+    })
+    expect(snapshot.items[SPRITZ]?.description).toEqual({})
+    expect(snapshot.menu.title).toEqual({ bg_BG: 'Бар' })
+    expect(snapshot.modifier_groups[group]?.name).toEqual({ en_US: 'Gin' })
+  })
+
+  it('a name guests can read in no language of theirs is shown in one other, alone (D218)', () => {
+    const only = { ru_RU: 'Негрони (ру)', de_DE: 'Negroni (de)' }
+    const german = { de_DE: 'Negroni (de)' }
+    const builder = barMenu()
+    const group = nd('gin')
+    const option = nd('premium')
+    builder.unset(COCKTAILS, 'title')
+    builder.set(NEGRONI, 'name', 'till', only)
+    builder.set(COCKTAILS, 'title', 'till', only)
+    builder.node(group, 'modifier_group', NEGRONI)
+    builder.set(group, 'name', 'till', only)
+    builder.set(group, 'min', 'till', 0)
+    builder.set(group, 'max', 'till', 1)
+    builder.node(option, 'option', group)
+    builder.set(option, 'name', 'till', only)
+    const snapshot = snapshotOf(
+      builder,
+      context({ tagVocabulary: { [SIGNATURE]: { label: only } } }),
+    )
+    expect(snapshot.items[NEGRONI]?.name).toEqual(german)
+    expect(snapshot.sections[COCKTAILS]?.title).toEqual(german)
+    expect(snapshot.modifier_groups[group]?.name).toEqual(german)
+    expect(snapshot.options[option]?.name).toEqual(german)
+    expect(snapshot.tags[SIGNATURE]?.label).toEqual(german)
+    expect(JSON.stringify(snapshot)).not.toContain('(ру)')
+  })
+
   it('marks an item that the till has off sale as sold out and never orderable', () => {
     // The till's own flag. A service-edition mark does not belong here any more (S3-08): the
     // publisher resolves a snapshot without the service edition, so tonight's marks reach guests

@@ -10,6 +10,7 @@ import { drizzle } from 'drizzle-orm/node-postgres'
 import { migrate } from 'drizzle-orm/node-postgres/migrator'
 import pg from 'pg'
 
+import { failurePlace } from './lib/connection.ts'
 import { assertSafeTarget, describeTarget, requireEnv } from './lib/target.ts'
 
 const MIGRATIONS_FOLDER = fileURLToPath(new URL('../migrations', import.meta.url))
@@ -51,5 +52,8 @@ async function main(): Promise<void> {
 
 main().catch((error: unknown) => {
   console.error(`db:migrate failed: ${error instanceof Error ? error.message : String(error)}`)
+  // Drizzle's message names the statement, not why Postgres refused it.
+  const place = failurePlace(error)
+  if (place !== '') console.error(`db:migrate failed at: ${place}`)
   process.exitCode = 1
 })

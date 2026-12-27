@@ -1,18 +1,17 @@
 // `pnpm db:seed:demo:staging`: the demo club of `pnpm db:seed:demo`, set up on the staging
 // database as a restaurant would run it (#700). Martin, 11-30: "i want a demo environment that has
 // setup everything like a restaurant would currently in the staging - all features set up". Run
-// only by the hand-started "Staging demo club" workflow (`.github/workflows/staging-demo-club.yml`),
-// which waits for his approval; never from a developer's machine.
+// only by `restro-demo-club` (docker/demo-club.sh), which a person starts in staging's web container
+// (docs/runbooks/staging-coolify.md §11); never from a developer's machine or GitHub (D216).
 //
 // The same run as the local seed (`lib/seed-demo-run.ts`) with staging's plan
 // (`lib/demo-seed-plan.ts`): the simulator by its service name, no simulated payment account, the
 // files left to the worker's publish job, the booking page open, and the night only on request.
 //
 // Its guard (`lib/staging-guard.ts`) is a second door beside the local one, which stays as it was
-// (D67): the staging project's pooler as the app role, under the workflow's flag, and nothing else.
-// The accounts' password is the `STAGING_DEMO_PASSWORD` secret; the run prints counts and the
-// made-up sign-in addresses, never the guest address (D68), an id or a secret, because the
-// repository is public and so is this log.
+// (D67): staging's own database as the app role, for a person who typed the word, and nothing else.
+// The accounts' password is typed there too; the run prints counts and the made-up sign-in
+// addresses, never the guest address (D68), an id or a secret.
 import { randomBytes } from 'node:crypto'
 
 import { venues, withTenant } from '@restro/db'
@@ -24,6 +23,7 @@ import { DEMO_PEOPLE } from './lib/demo-club'
 import { readSeedNight, stagingDemoSeedPlan, stagingSummary } from './lib/demo-seed-plan'
 import { runDemoSeed } from './lib/seed-demo-run'
 import {
+  assertStagingDatabaseIsPrivate,
   assertStagingDemoEnvironment,
   readStagingDemoPassword,
   redacted,
@@ -42,6 +42,7 @@ const REQUIRED_KEYS = [
 
 async function main(): Promise<void> {
   assertStagingDemoEnvironment(process.env, SCRIPT)
+  await assertStagingDatabaseIsPrivate(SCRIPT)
   const password = readStagingDemoPassword(process.env, SCRIPT)
   const missing = REQUIRED_KEYS.filter((name) => !process.env[name]?.trim())
   if (missing.length > 0) {

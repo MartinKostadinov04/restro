@@ -1,5 +1,5 @@
 // The frame of every screen of a venue in the admin (#460): the breadcrumb, the screen's title with
-// the guest address under it, the Publish bar and its warnings (D96, D97), a shared device's row of
+// the guest address under it (the Studio's title is its menu's name instead, #1367), the Publish bar and its warnings (D96, D97), a shared device's row of
 // screens (D122 §7), the screen, and Tonight's Publish part at its foot (RR-80). Each screen is
 // a page of its own (`/venues/<id>/<screen>`); this is what they share, so the screen's page only
 // says what it draws. It is drawn after `venuePageGuard`, which answers first.
@@ -11,6 +11,7 @@ import { getTranslations } from 'next-intl/server'
 import type { ReactNode } from 'react'
 
 import { AdminHeader } from '@/components/admin/admin-header'
+import { StudioTitle } from '@/composer/studio-title'
 import { TonightPublish, VenueHeader } from '@/publish/venue-header'
 import { getPool } from '@/server/db'
 import { guestPathOf } from '@/server/publish/summary'
@@ -53,12 +54,15 @@ export async function VenueScreenFrame({
   context,
   screen,
   menu,
+  namesMenu,
   children,
 }: {
   context: VenuePageContext
   screen: VenueScreen
-  /** The menu the address names, for a page under the Studio: its breadcrumb leads back to it. */
+  /** The menu the address names: the Studio's title, and a page under it leads back to it. */
   menu?: string
+  /** False where the Studio's view is about the venue, not one menu (Tags). */
+  namesMenu?: boolean
   /** The screen itself, in its own Suspense with its skeleton. */
   children: ReactNode
 }) {
@@ -82,24 +86,34 @@ export async function VenueScreenFrame({
   // The open screen's name (the venue is in the breadcrumb and the sidebar's switcher, D161) and
   // the guest address `/m/<organisation>/<venue>` (D84). A shared device has no sidebar (Tonight,
   // and Reservations where it may): its title stays the venue's name.
-  const title = (
-    <>
-      <h1
-        className="text-2xl font-semibold tracking-tight [overflow-wrap:anywhere]"
-        data-testid="venue-screen-title"
-      >
-        {sharedDevice ? venue.name : await screenNameOf(screen)}
-      </h1>
-      {guestPath === null ? null : (
-        <code
-          className="mt-2 inline-block max-w-full break-all rounded-md bg-muted px-2 py-1 font-mono text-xs text-muted-foreground ring-1 ring-border"
-          data-testid="venue-header-address"
+  const title =
+    screen === 'studio' ? (
+      <StudioTitle
+        tenantId={organization.id}
+        role={organization.role}
+        venueId={venue.id}
+        venueName={venue.name}
+        menu={menu}
+        {...(namesMenu === false ? { namesMenu } : {})}
+      />
+    ) : (
+      <>
+        <h1
+          className="text-2xl font-semibold tracking-tight [overflow-wrap:anywhere]"
+          data-testid="venue-screen-title"
         >
-          {guestPath}
-        </code>
-      )}
-    </>
-  )
+          {sharedDevice ? venue.name : await screenNameOf(screen)}
+        </h1>
+        {guestPath === null ? null : (
+          <code
+            className="mt-2 inline-block max-w-full break-all rounded-md bg-muted px-2 py-1 font-mono text-xs text-muted-foreground ring-1 ring-border"
+            data-testid="venue-header-address"
+          >
+            {guestPath}
+          </code>
+        )}
+      </>
+    )
 
   // A page under the Studio names it in its breadcrumb, as the way back (D208).
   const under =
@@ -128,11 +142,11 @@ export async function VenueScreenFrame({
           title={title}
         />
         {/* The DJ's screen is reached from Tonight (#526), for whoever holds the song queue where the
-            venue has song requests on. Since #885 the sidebar has a Song requests group as well,
+            venue has song requests on. The side menu has the DJ's entry as well (#885),
             and this link is kept beside it on purpose (Menu design, 12-04). */}
         {/* Not where the device's row offers them; and below 768 px not where the phone's bar does
             (#717). By what is offered, not by a breakpoint: a fifth bar screen would put the
-            songs under More, and the link then shows again. */}
+            songs behind More, and the link then shows again. */}
         {tonight && viewer.songs && songsOffer !== 'row' ? (
           <Link
             href={venuePath(venue.id, 'songs')}

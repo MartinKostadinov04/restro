@@ -3,7 +3,21 @@
 // night, as message keys of the `tonight` namespace (`ps_*`, `pr_*`). A state or reason code with no
 // word is never drawn raw: the Log words the step without a state (`lg_pay_plain`), and a test fails
 // on a code core writes that has no word.
+import type { TonightView } from '@/server/tonight/view'
+
 import type { Say } from './log-sentence'
+
+/** Why card payments are stopped, as the screens are told it. */
+type PayingProblem = Exclude<NonNullable<TonightView['paying']>['state'], 'setup'>
+
+/**
+ * Whether connecting again lets card payments back: not while the provider does not answer, nor
+ * when it refuses Restro (#1290: Restro's team looks into it). A closed account never opens again,
+ * but connecting after it makes a new one.
+ */
+export function reconnectHelps(problem: PayingProblem): boolean {
+  return problem === 'lost' || problem === 'restricted' || problem === 'closed'
+}
 
 /** Each payment state's word (`ps_*`), by the state code the Log keeps. */
 export const PAYMENT_STATE_WORDS: Readonly<Record<string, string>> = {
@@ -39,6 +53,8 @@ export const PAYMENT_RELEASE_REASONS: Readonly<Record<string, string>> = {
   hold_refused: 'pr_hold_refused',
   // D202: the capture refused before the close: the card was not approved.
   capture_refused: 'pr_hold_refused',
+  // The provider refused Restro, not the card (#1290).
+  access_refused: 'pr_access_refused',
   below_minimum: 'pr_below_minimum',
   // The lead's words, awaiting Martin 10-30 (paying plan, "Release reasons").
   bill_changed: 'pr_bill_changed',

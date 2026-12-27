@@ -160,6 +160,30 @@ describe('buildComposerView', () => {
     ])
   })
 
+  it('gives a title’s own text in the language barsy has one too: what guests read (#1381)', () => {
+    const withOurs: MenuDocument = {
+      ...document,
+      values: [
+        ...document.values,
+        row(ids.barsySection, 'title', 'manual', { en_US: 'House cocktails', de_DE: 'Cocktails' }),
+        row(ids.barsySection, 'title', 'override', { bg_BG: 'Нашите коктейли' }),
+      ],
+    }
+    const resolved = resolve(VENUE_MENU_TEMPLATE, withOurs, {
+      venueScope: `venue:${venueId}`,
+      locales: ['bg_BG', 'en_US'],
+      now: '2026-10-09T12:00:00+03:00',
+    })
+    const view = buildComposerView({ doc: withOurs, resolved, displayLocale: 'en_US' })
+    expect(view.sections[ids.barsySection]).toMatchObject({
+      title: 'House cocktails',
+      names: {
+        own: { bg_BG: 'Нашите коктейли', en_US: 'House cocktails', de_DE: 'Cocktails' },
+        pos: { bg_BG: 'Коктейли', en_US: 'Cocktails' },
+      },
+    })
+  })
+
   it('shows names and titles in the interface language, with barsy’s price', () => {
     expect(build('bg_BG').items[ids.normal]).toMatchObject({
       name: 'Негрони',
@@ -326,5 +350,34 @@ describe('buildComposerView', () => {
       expect(view.tagIds).toEqual([])
       expect(view.tags).toEqual({})
     })
+  })
+})
+
+describe('a language guests do not see (#1374, D218)', () => {
+  it('keeps its gaps apart, so no badge, line or count reads them', () => {
+    const resolved = resolve(VENUE_MENU_TEMPLATE, document, {
+      venueScope: `venue:${venueId}`,
+      locales: ['bg_BG', 'en_US', 'de_DE'],
+      now: '2026-10-09T12:00:00+03:00',
+    })
+    const view = buildComposerView({
+      doc: document,
+      resolved,
+      displayLocale: 'bg_BG',
+      shownLocales: ['bg_BG', 'en_US'],
+    })
+    const rows = [...Object.values(view.items), ...Object.values(view.sections)]
+    expect(rows.flatMap((one) => one.issues).filter((issue) => issue.locale === 'de_DE')).toEqual(
+      [],
+    )
+    expect(view.items[ids.normal]?.hiddenGaps).toEqual([
+      { code: 'V7', severity: 'warning', fieldKey: 'name', locale: 'de_DE' },
+    ])
+    // Exactly what a resolution of the shown languages alone gives: nothing else moved.
+    expect(rows.map((one) => one.issues)).toEqual(
+      [...Object.values(build().items), ...Object.values(build().sections)].map(
+        (one) => one.issues,
+      ),
+    )
   })
 })

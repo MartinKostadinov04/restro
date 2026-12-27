@@ -23,6 +23,7 @@ import {
   hoursConfigured,
   JOB_NAMES,
   type OrderingSettings,
+  outsideOpeningHolds,
   preOpeningCheckAt,
   readModules,
   readOrderingSettings,
@@ -65,13 +66,14 @@ export interface NightVenue {
   readonly modules: VenueModules
 }
 
+/** Every organisation's id: each one's venues are read inside it (`withTenant`). */
+export const organisationsOf = (pool: DbPool) =>
+  withSystem(pool, (tx) => tx.select({ id: authOrganization.id }).from(authOrganization))
+
 /** The live venues, in every organisation, that have service hours. */
 export async function venuesWithHours(pool: DbPool): Promise<NightVenue[]> {
-  const organisations = await withSystem(pool, (tx) =>
-    tx.select({ id: authOrganization.id }).from(authOrganization),
-  )
   const found: NightVenue[] = []
-  for (const organisation of organisations) {
+  for (const organisation of await organisationsOf(pool)) {
     const rows = await withTenant(pool, organisation.id, (tx) =>
       tx
         .select({
@@ -97,6 +99,46 @@ export async function venuesWithHours(pool: DbPool): Promise<NightVenue[]> {
     }
   }
   return found
+}
+
+/**
+ * The live venues of one organisation, with service hours or without, that have an open table staff
+ * opened by hand outside opening hours and that still holds (`outsideOpeningHolds`, #1338): its
+ * phones order whatever the hours say, so the idle check and the backup count the venue (#1346).
+ */
+export async function venuesWithHandOpenedTable(
+  pool: DbPool,
+  tenantId: string,
+  now: Date,
+): Promise<ReadonlySet<string>> {
+  const rows = await withTenant(pool, tenantId, (tx) =>
+    tx
+      .select({
+        venueId: venues.id,
+        timeZone: venues.timezone,
+        dayEndsAt: venues.serviceDayEndsAt,
+        stored: venues.settings,
+        openedOutsideHours: sittings.openedOutsideHours,
+        openedAt: sittings.openedAt,
+      })
+      .from(sittings)
+      .innerJoin(venues, eq(venues.id, sittings.venueId))
+      .where(
+        and(
+          isNull(sittings.endedAt),
+          eq(sittings.openedOutsideHours, true),
+          isNull(venues.archivedAt),
+        ),
+      ),
+  )
+  const holding = rows.filter((row) =>
+    outsideOpeningHolds(row, now, {
+      timeZone: row.timeZone,
+      dayEndsAt: row.dayEndsAt,
+      hours: readOrderingSettings(row.stored).serviceHours,
+    }),
+  )
+  return new Set(holding.map((row) => row.venueId))
 }
 
 const clockOf = (venue: NightVenue) => ({

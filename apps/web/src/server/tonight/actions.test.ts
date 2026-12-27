@@ -6,6 +6,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const runTableCommand = vi.hoisted(() => vi.fn())
 const queuePaymentStep = vi.hoisted(() => vi.fn())
+/** What stands in the way of the actions made through the wrapper; nothing unless a test says so. */
+const inTheWay = vi.hoisted(() => ({ why: [] as string[], asked: [] as unknown[] }))
 const identifyAtSharedDevice = vi.hoisted(() => vi.fn())
 const personAtSharedDevice = vi.hoisted(() =>
   vi.fn(
@@ -19,6 +21,18 @@ const getVenue = vi.hoisted(() =>
 )
 
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
+vi.mock('@restro/core/service', async (original) => ({
+  ...(await original<object>()),
+  readStanding: async (_pool: unknown, who: { actor: unknown }) => ({
+    access: {
+      check: (key: string, where: { venueId: string }) => {
+        inTheWay.asked.push({ key, venueId: where.venueId, actor: who.actor })
+        return inTheWay.why.length === 0 ? { key, ...where } : null
+      },
+    },
+    whyNot: () => inTheWay.why,
+  }),
+}))
 vi.mock('../db', () => ({ getPool: () => ({}) }))
 vi.mock('../jobs', () => ({ enqueueJob: vi.fn(), enqueueJobIn: vi.fn() }))
 vi.mock('../log', () => ({ logError: vi.fn() }))
@@ -48,11 +62,15 @@ vi.mock('./tables', () => ({ runTableCommand, markPaymentTable: vi.fn(), endNigh
 
 import {
   answerPaymentAction,
+  answerRefundAction,
+  answerRefundUndoAction,
   closeAllTablesAction,
   closeTableAction,
   doneAlertAction,
   liftOrderingAction,
   liftRestroPauseAction,
+  noReceiptAction,
+  noReceiptUndoAction,
   notServedAction,
   openAllTablesAction,
   openTableAction,
@@ -240,6 +258,16 @@ describe('Not served on a paid line (#451)', () => {
       { type: 'payment.refund_line', paymentId: PAYMENT, position: 1, quantity: '1' },
       { type: 'payment.refund_line', paymentId: PAYMENT, position: 1, quantity: '0.5' },
     ])
+  })
+
+  it('tells the person when the money may already have gone back, and asks only once (#1290)', async () => {
+    // What the command answers while a refund's result isn't known (`refund-answers.test.ts`).
+    runTableCommand.mockResolvedValueOnce({ ok: false, error: 'refund_already' })
+    expect(await notServedAction({ venueId: VENUE, paymentId: PAYMENT, position: 1 })).toEqual({
+      ok: false,
+      error: 'refund_already',
+    })
+    expect(runTableCommand).toHaveBeenCalledTimes(1)
   })
 
   it('refuses a quantity that is not a decimal number, before any command', async () => {
@@ -430,6 +458,124 @@ describe('"Storno done" (#222)', () => {
       expect(await stornoDoneAction(input)).toEqual({ ok: false, error: 'invalid' })
     }
     expect(runTableCommand).not.toHaveBeenCalled()
+  })
+})
+
+describe('answers about a refund (#1290)', () => {
+  const REFUND = 'rf_0123456789ABCDEFGHIJKL'
+  const STAFF = 'sf_0123456789ABCDEFGHIJKL'
+  const undo = { entry: 4821 }
+  const on = { venueId: VENUE, refundId: REFUND }
+  const sent = () => runTableCommand.mock.calls.map((call) => call[1])
+
+  afterEach(() => {
+    inTheWay.why = []
+    inTheWay.asked = []
+  })
+
+  it('sends each answer, each Undo with its token, and never a refund', async () => {
+    runTableCommand.mockResolvedValue({ ok: true, details: { refundId: REFUND } })
+    await answerRefundAction({ ...on, answer: 'refunded' })
+    await answerRefundAction({ ...on, answer: 'not_refunded' })
+    await answerRefundUndoAction({ ...on, undo })
+    await noReceiptAction(on)
+    await noReceiptUndoAction({ ...on, undo })
+    expect(sent()).toEqual([
+      { type: 'payment.refund_answer', refundId: REFUND, answer: 'refunded' },
+      { type: 'payment.refund_answer', refundId: REFUND, answer: 'not_refunded' },
+      { type: 'payment.refund_answer_undo', refundId: REFUND, undo },
+      { type: 'payment.no_receipt', refundId: REFUND },
+      { type: 'payment.no_receipt_undo', refundId: REFUND, undo },
+    ])
+    // Nothing goes to the provider: neither the payment worker nor the refund job is queued.
+    expect(queuePaymentStep).not.toHaveBeenCalled()
+    const actor = { kind: 'user', userId: 'us_1', sessionId: 'sess-1' }
+    expect(inTheWay.asked).toEqual(
+      sent().map(() => ({ key: 'payments.answer', venueId: VENUE, actor })),
+    )
+  })
+
+  it('refuses a wrong id, no answer, an answer nobody knows or a missing token', async () => {
+    const refused = { ok: false, error: 'invalid' }
+    expect(await answerRefundAction(on)).toEqual(refused)
+    for (const wrong of [
+      { ...on, answer: 'maybe' },
+      { ...on, refundId: PAYMENT, answer: 'refunded' },
+      { ...on, answer: 'refunded', amountMinor: 100 },
+      { ...on, answer: 'refunded', pin: '12' },
+    ]) {
+      expect(await answerRefundAction(wrong)).toEqual(refused)
+    }
+    expect(await answerRefundUndoAction(on)).toEqual(refused)
+    expect(await noReceiptAction({ ...on, refundId: PAYMENT })).toEqual(refused)
+    expect(await noReceiptUndoAction(on)).toEqual(refused)
+    expect(runTableCommand).not.toHaveBeenCalled()
+  })
+
+  it('tells the second person what the first one recorded', async () => {
+    const answered = { ok: false, error: 'refund_answered', details: { answer: 'refunded' } }
+    runTableCommand.mockResolvedValueOnce(answered)
+    expect(await answerRefundAction({ ...on, answer: 'not_refunded' })).toEqual(answered)
+  })
+
+  it.each([
+    [['not_allowed'], 'permission_denied'],
+    [['not_allowed', 'pin_required'], 'pin_required'],
+    [['venue_missing', 'not_allowed'], 'venue_missing'],
+    [['actor_unknown'], 'actor_unknown'],
+  ])('sends nothing when %j stands in the way', async (why, error) => {
+    inTheWay.why = why
+    const refused = { ok: false, error }
+    expect(await answerRefundAction({ ...on, answer: 'refunded' })).toEqual(refused)
+    expect(await answerRefundUndoAction({ ...on, undo })).toEqual(refused)
+    expect(await noReceiptAction(on)).toEqual(refused)
+    expect(await noReceiptUndoAction({ ...on, undo })).toEqual(refused)
+    expect(runTableCommand).not.toHaveBeenCalled()
+  })
+
+  it('takes the person a PIN names, and passes on what is wrong with the PIN', async () => {
+    runTableCommand.mockResolvedValue({ ok: true, details: { refundId: REFUND } })
+    const input = { ...on, answer: 'refunded', pin: '1234' }
+    identifyAtSharedDevice.mockResolvedValueOnce({ ok: true, staffMemberId: STAFF, name: 'Mira' })
+    // The shared tablet's line says who it was recorded as.
+    expect(await answerRefundAction(input)).toEqual({
+      ok: true,
+      details: { refundId: REFUND, who: 'Mira' },
+    })
+    const actor = { kind: 'staff', staffMemberId: STAFF, sessionId: 'sess-1' }
+    expect(inTheWay.asked).toEqual([{ key: 'payments.answer', venueId: VENUE, actor }])
+    expect(runTableCommand.mock.calls[0]?.[0]).toMatchObject({ actor })
+
+    identifyAtSharedDevice.mockResolvedValueOnce({ ok: false, code: 'pin_wrong' })
+    expect(await answerRefundAction(input)).toEqual({ ok: false, error: 'pin_wrong' })
+    identifyAtSharedDevice.mockResolvedValueOnce({
+      ok: false,
+      code: 'device_waiting',
+      retryAfterSeconds: 40,
+    })
+    expect(await answerRefundAction(input)).toEqual({
+      ok: false,
+      error: 'device_waiting',
+      retryAfterSeconds: 40,
+    })
+    expect(runTableCommand).toHaveBeenCalledTimes(1)
+  })
+
+  it('names the person a shared tablet remembers, and nobody on a person’s own session', async () => {
+    runTableCommand.mockResolvedValue({ ok: true, details: { refundId: REFUND } })
+    expect(await noReceiptAction(on)).toEqual({ ok: true, details: { refundId: REFUND } })
+    personAtSharedDevice.mockResolvedValue({
+      deviceId: 'dv_1',
+      staffMemberId: STAFF,
+      name: 'Maria',
+    })
+    expect(await noReceiptAction(on)).toEqual({
+      ok: true,
+      details: { refundId: REFUND, who: 'Maria' },
+    })
+    // A refusal carries no name.
+    runTableCommand.mockResolvedValue({ ok: false, error: 'refund_answered' })
+    expect(await noReceiptAction(on)).toEqual({ ok: false, error: 'refund_answered' })
   })
 })
 

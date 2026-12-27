@@ -11,6 +11,7 @@ import {
   endpointHashOf,
   PushSubscribeSchema,
   paymentWorkerJob,
+  REFUND_ANSWERS,
   ReceiptNumberSchema,
   readNightEndPreview,
   readTablesTonight,
@@ -19,6 +20,7 @@ import {
 import { z } from 'zod'
 import { revalidateVenueScreens } from '@/server/revalidate-venue'
 
+import { type Allowed, action, type Refusal, type RefusalDetail } from '../action'
 import { getPool } from '../db'
 import { queuePaymentStep } from '../guest-api'
 import { enqueueJob, enqueueJobIn } from '../jobs'
@@ -743,6 +745,121 @@ export async function refundFailedUnseenAction(input: unknown): Promise<TonightR
     command(scope, { type: 'payment.refund_failed_seen_undo', refundId, undo: token }),
   )
 }
+
+const AnswerRefund = OnRefund.extend({ answer: z.enum(REFUND_ANSWERS) })
+const REFUND_ANSWER_FAILED = 'tonight_refund_answer_failed'
+
+/** What an answer about a refund says when the permission check stands in its way. */
+function refundRefused(why: readonly Refusal[], detail: RefusalDetail = {}): TonightResult {
+  const first = (
+    [
+      'failed',
+      'invalid',
+      'venue_missing',
+      'device_waiting',
+      'pin_wrong',
+      'not_shared_device',
+      'actor_unknown',
+      'pin_required',
+    ] as const
+  ).find((reason) => why.includes(reason))
+  return { ok: false, error: first ?? 'permission_denied', ...detail }
+}
+
+/** Runs one answer about a refund as whoever the check let through, then refreshes the pages. */
+async function onRefund(
+  { input, person, actor, named }: Allowed<'payments.answer', { readonly venueId: string }>,
+  value: TableCommand,
+): Promise<TonightResult> {
+  const tenantId = person.organization.id
+  const { sessionId, signedInAt } = person
+  const { actor: account } = await personRecord({ tenantId, userId: person.user.id, sessionId })
+  const scope = { pool: getPool(), tenantId, venueId: input.venueId, actor, account, signedInAt }
+  const result = await command(scope, value)
+  if (result.ok) revalidateVenueScreens(input.venueId)
+  // As in `perform`: the toast names whom the PIN named.
+  return result.ok && named !== null
+    ? { ...result, details: { ...result.details, who: named } }
+    : result
+}
+
+/**
+ * "It was refunded" or "It wasn't refunded" (#1290, D214): what a person found at the provider about
+ * a refund Restro lost sight of. It never sends or repeats a refund, and it is not the provider's own
+ * confirmation. A second answer is refused with the first (`refund_answered`).
+ */
+export const answerRefundAction = action(
+  {
+    permission: 'payments.answer',
+    input: AnswerRefund,
+    venue: (input) => input.venueId,
+    pinPerson: true,
+    pin: (input) => input.pin,
+    refused: refundRefused,
+    event: REFUND_ANSWER_FAILED,
+  },
+  (allowed) =>
+    onRefund(allowed, {
+      type: 'payment.refund_answer',
+      refundId: allowed.input.refundId,
+      answer: allowed.input.answer,
+    }),
+)
+
+/** Undo of the answer: nobody knows again. It needs the token the answer was given with. */
+export const answerRefundUndoAction = action(
+  {
+    permission: 'payments.answer',
+    input: OnRefundUndo,
+    venue: (input) => input.venueId,
+    pinPerson: true,
+    pin: (input) => input.pin,
+    refused: refundRefused,
+    event: REFUND_ANSWER_FAILED,
+  },
+  (allowed) =>
+    onRefund(allowed, {
+      type: 'payment.refund_answer_undo',
+      refundId: allowed.input.refundId,
+      undo: allowed.input.undo,
+    }),
+)
+
+/**
+ * "No receipt was printed" (#1290, D214): money went back before anybody knew whether the till had
+ * printed a receipt, and a person says none was. No storno is asked for, unless a receipt turns up.
+ */
+export const noReceiptAction = action(
+  {
+    permission: 'payments.answer',
+    input: OnRefund,
+    venue: (input) => input.venueId,
+    pinPerson: true,
+    pin: (input) => input.pin,
+    refused: refundRefused,
+    event: REFUND_ANSWER_FAILED,
+  },
+  (allowed) => onRefund(allowed, { type: 'payment.no_receipt', refundId: allowed.input.refundId }),
+)
+
+/** Undo of "No receipt was printed": the storno is asked about again. */
+export const noReceiptUndoAction = action(
+  {
+    permission: 'payments.answer',
+    input: OnRefundUndo,
+    venue: (input) => input.venueId,
+    pinPerson: true,
+    pin: (input) => input.pin,
+    refused: refundRefused,
+    event: REFUND_ANSWER_FAILED,
+  },
+  (allowed) =>
+    onRefund(allowed, {
+      type: 'payment.no_receipt_undo',
+      refundId: allowed.input.refundId,
+      undo: allowed.input.undo,
+    }),
+)
 
 const OnAlert = z.strictObject({ venueId, alertId: idSchema('al'), pin })
 const OnPayment = z.strictObject({

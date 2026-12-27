@@ -3,8 +3,9 @@
 // The acceptance line this file answers: **a release and a refund give the guest different words.**
 // A refund is money that left the card and is coming back (the bill's `paidRefund*` lines); a
 // release is a hold that was never a charge, and the guest is told that nothing was taken. No
-// line about a song may borrow the refund words, in either language, and no release may say that
-// money is on its way back.
+// release may borrow the refund words, in either language, or say that money is on its way back.
+// One line does say refunded: a song that played, its payment taken and all of it given back since
+// (#1388).
 import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 
@@ -65,6 +66,14 @@ describe("the words for a song request's money", () => {
 })
 
 describe('which line is true for a song request', () => {
+  it('says refunded only of a payment that was taken (#1388)', () => {
+    const request = { status: 'played', reason: null, refundedInFull: true } as const
+    expect(songMoneyOutcome({ ...request, moneyState: 'captured' })).toBe('playedRefunded')
+    for (const moneyState of ['held', 'capturing', 'released', 'capture_failed']) {
+      expect(songMoneyOutcome({ ...request, moneyState }), moneyState).not.toBe('playedRefunded')
+    }
+  })
+
   const held = { status: 'with_dj', moneyState: 'held', reason: null }
 
   it('says the money is only held while the song waits', () => {

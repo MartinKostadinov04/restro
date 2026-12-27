@@ -9,7 +9,10 @@
 // - `readAccount`: reads the provider's account back and records it (`payment_account.observed`).
 //   The owner's return, an `account.updated` notice and the lost-access check all come here: a
 //   notice is a nudge, the reading is the fact (D125 3.8). When card payments are allowed and the
-//   guest page's host is not registered for wallets, it is registered now (D125 3.6).
+//   guest page's host is not registered for wallets, it is registered now (D125 3.6). The first
+//   reading of a connected account also stores which account of Restro's own connected it (#1290),
+//   so a key put in place for another account of ours is told apart later. An account that reads as
+//   closed takes the removal's path: it never comes back (D214).
 // - `recordLostAccess`: the provider says the venue took Restro's access away (D125 2.4); paying
 //   pauses at once, with no reading in the way.
 //
@@ -18,7 +21,7 @@
 
 import { randomUUID } from 'node:crypto'
 
-import { type PaymentProvider, providerRef, readAccountChecks } from '@restro/core'
+import { type GoneReason, type PaymentProvider, providerRef, readAccountChecks } from '@restro/core'
 import { applyService, type ServiceContext } from '@restro/core/service'
 import { type DbPool, paymentAccounts, withTenant } from '@restro/db'
 import { eq } from 'drizzle-orm'
@@ -29,7 +32,7 @@ import { refusalFields } from './refusal-log'
 /** What the connection steps need of a provider. */
 export type ConnectionProvider = Pick<
   PaymentProvider,
-  'kind' | 'startConnection' | 'readConnection' | 'prepareDomain'
+  'kind' | 'startConnection' | 'readConnection' | 'readPlatform' | 'prepareDomain'
 >
 
 export interface ConnectionEnv {
@@ -194,6 +197,14 @@ export async function readAccount(
     )
     return { kind: 'unreadable' }
   }
+  if (reading.value.closed === true) {
+    const outcome = await recordLostAccess(env, target, account.accountRef, 'account_closed')
+    if (outcome === 'lost') return { kind: 'read', state: 'lost_access' }
+    return {
+      kind: 'refused',
+      code: outcome === 'unknown_account' ? outcome : outcome.refused,
+    }
+  }
 
   const { result } = await applyService(
     env.pool,
@@ -214,7 +225,37 @@ export async function readAccount(
   if (state === 'connected' && reading.value.canTakePayments) {
     await registerDomain(env, target, provider, account.accountRef)
   }
+  if (state === 'connected') await rememberPlatform(env, target, provider, account)
   return { kind: 'read', state }
+}
+
+/**
+ * Stores which account of Restro's own the key belongs to, once per connected account (#1290). A
+ * read that did not answer leaves it for the next reading, or for the first proof.
+ */
+async function rememberPlatform(
+  env: ConnectionEnv,
+  target: { readonly tenantId: string; readonly venueId: string },
+  provider: ConnectionProvider,
+  account: AccountRow,
+): Promise<void> {
+  if (account.accountRef === null) return
+  if (readAccountChecks(account.checks).platformRef !== null) return
+  try {
+    const control = await provider.readPlatform()
+    if (control.answer !== 'good') return
+    await applyService(
+      env.pool,
+      {
+        type: 'payment_account.platform',
+        accountRef: account.accountRef,
+        platformRef: control.platformRef.provider,
+      },
+      asWorker(env, target),
+    )
+  } catch (error) {
+    env.log.warn({ venueId: target.venueId, err: error }, "Restro's own account was not recorded")
+  }
 }
 
 /** What a registration attempt came to. */
@@ -304,25 +345,48 @@ async function registerDomain(
   }
 }
 
-export type LostOutcome = 'lost' | 'unknown_account'
+/**
+ * What recording a removal came to. `unknown_account` only where the venue has, and had, no such
+ * account. Any other refusal recorded nothing and is given by its code, never taken for either:
+ * `busy` (a lock held elsewhere), `venue_archived` (a deleted venue, which can be restored).
+ */
+export type LostOutcome = 'lost' | 'unknown_account' | { readonly refused: string }
+
+/** The provider's message that says it, for the Log (#1290): times as ISO strings. */
+export interface LostNotice {
+  readonly eventId: string
+  readonly providerAt: string | null
+  readonly receivedAt: string
+}
 
 /**
  * The provider says the venue took Restro's access away (D125 2.4): paying pauses at once and
- * owners and managers are alerted, whatever a reading of the account would say. The notice is
+ * the venue is alerted, whatever a reading of the account would say. The notice is
  * signature-checked and stored once by its event id, and `payment_account.lost` is idempotent. No
  * read-back gates it: what a provider's read of an account answers after the venue disconnects is
  * not documented (docs/deliverables/2026-10-22-stripe-knowledge.md, Open), so a read that works
  * proves nothing about access.
+ *
+ * `reason` is `account_closed` where a reading said the venue closed the account. `notice` is the
+ * message that proved it, absent where a reading did.
  */
 export async function recordLostAccess(
   env: ConnectionEnv,
   target: { readonly tenantId: string; readonly venueId: string },
   accountRef: string,
+  reason: GoneReason = 'access_removed',
+  notice?: LostNotice,
 ): Promise<LostOutcome> {
   const { result } = await applyService(
     env.pool,
-    { type: 'payment_account.lost', accountRef },
+    {
+      type: 'payment_account.lost',
+      accountRef,
+      reason,
+      ...(notice === undefined ? {} : { notice }),
+    },
     asWorker(env, target),
   )
-  return result.status === 'accepted' ? 'lost' : 'unknown_account'
+  if (result.status === 'accepted') return 'lost'
+  return result.code === 'account_unknown' ? 'unknown_account' : { refused: result.code }
 }

@@ -53,6 +53,12 @@ const OPTIONS: FillOptions = { languages: ['bg_BG', 'en_US'], replace: false, as
 const plan = (on: FillItem, row: FillRow, options: Partial<FillOptions> = {}) =>
   planFill(on, row, { ...OPTIONS, ...options })
 const manual = (value: unknown): PlannedWrite => ({ kind: 'set', layer: 'manual', value })
+const over = (basis: unknown, value: unknown): PlannedWrite => ({
+  kind: 'set',
+  layer: 'override',
+  value,
+  basis,
+})
 
 describe('descriptions, one language at a time', () => {
   const POS = { description: { till: entry({ bg_BG: 'От касата' }) } }
@@ -78,8 +84,53 @@ describe('descriptions, one language at a time', () => {
     expect(plan(item(POS), row)).toEqual({ cells: [{ ...both, answer: 'kept' }], fields: [] })
     expect(plan(item(POS), row, { replace: true })).toEqual({
       cells: [{ ...both, answer: 'replaces' }],
-      fields: [{ fieldKey: 'description', writes: [manual({ bg_BG: 'Наше' })] }],
+      fields: [
+        { fieldKey: 'description', writes: [over({ bg_BG: 'От касата' }, { bg_BG: 'Наше' })] },
+      ],
     })
+  })
+
+  it('goes over the text of the POS where it has one, and beside it where it has none (#1381)', () => {
+    const row = { 'description.bg_BG': 'Наше', 'description.en_US': 'Ours' }
+    expect(plan(item(POS), row, { replace: true }).fields).toEqual([
+      {
+        fieldKey: 'description',
+        writes: [over({ bg_BG: 'От касата' }, { bg_BG: 'Наше' }), manual({ en_US: 'Ours' })],
+      },
+    ])
+  })
+
+  it('replaces our text in a language the POS has since, and leaves the older one where it is (#1381)', () => {
+    const till = { bg_BG: 'От касата', en_US: 'From the POS' }
+    const ours = { en_US: 'Fresh', de_DE: 'Frisch' }
+    const on = item({ description: { till: entry(till), manual: entry(ours) } })
+    const row = { 'description.en_US': 'Crisp' }
+    expect(plan(on, row, { replace: true })).toEqual({
+      cells: [{ cell: 'description.en_US', answer: 'replaces', now: 'Fresh', after: 'Crisp' }],
+      fields: [{ fieldKey: 'description', writes: [over(till, { en_US: 'Crisp' })] }],
+    })
+  })
+
+  it('that says what the POS says takes our own away, in that language only (#1381)', () => {
+    const till = { bg_BG: 'От касата', en_US: 'From the POS' }
+    const ours = { bg_BG: 'Наше', en_US: 'Fresh' }
+    const on = item({ description: { till: entry(till), manual: entry(ours) } })
+    const row = { 'description.en_US': 'From the POS' }
+    expect(plan(on, row, { replace: true }).fields).toEqual([
+      { fieldKey: 'description', writes: [manual({ bg_BG: 'Наше' })] },
+    ])
+  })
+
+  it('moves an override left over from before the POS link ended into our own layer (#1381)', () => {
+    const left = entry({ bg_BG: 'Наше', en_US: 'Ours' }, { bg_BG: 'От касата' })
+    const on = item({ description: { override: left } }, false)
+    const row = { 'description.en_US': 'Crisp' }
+    expect(plan(on, row, { replace: true }).fields).toEqual([
+      {
+        fieldKey: 'description',
+        writes: [{ kind: 'clear', layer: 'override' }, manual({ bg_BG: 'Наше', en_US: 'Crisp' })],
+      },
+    ])
   })
 
   it('has nothing to do for the text the item shows, whoever holds it', () => {
@@ -356,7 +407,14 @@ describe('whatever the item and the row hold', () => {
   const items: fc.Arbitrary<FillItem> = fc
     .record({
       linkedToTill: fc.boolean(),
-      description: fc.record({ till: layer(localized), manual: layer(localized) }),
+      description: fc.record({
+        till: layer(localized),
+        manual: layer(localized),
+        override: fc.option(
+          fc.tuple(localized, localized).map(([value, basis]) => entry(value, basis)),
+          { nil: undefined },
+        ),
+      }),
       portion: fc.record({
         till: layer(portionValue),
         manual: layer(portionValue),
@@ -454,14 +512,24 @@ describe('whatever the item and the row hold', () => {
           for (const write of writes) {
             expect(['manual', 'override']).toContain(write.layer)
             if (write.kind === 'clear') {
-              // The one clear there is: our portion over the POS's, when the file says the POS's.
-              expect([fieldKey, write.layer]).toEqual(['portion', 'override'])
-              expect(on.layers.portion.till).toBeDefined()
+              // The clears there are: ours, when the file says what the POS says, or when a text of
+              // an override left over from before the POS link ended moves beside it.
+              if (fieldKey === 'portion') {
+                expect(write.layer).toBe('override')
+                expect(on.layers.portion.till).toBeDefined()
+              } else {
+                expect(fieldKey).toBe('description')
+                expect(on.layers.description[write.layer]).toBeDefined()
+              }
             } else {
               expect(FIELD_TYPES[definition.type].validate(write.value, definition).ok).toBe(true)
               if (write.layer === 'override') {
-                expect(fieldKey).toBe('portion')
-                expect(write.basis).toEqual(on.layers.portion.till?.value)
+                expect(['description', 'portion']).toContain(fieldKey)
+                expect(on.linkedToTill).toBe(true)
+                const { till, override } = on.layers[fieldKey]
+                // Without a value of the POS there is nothing new to compare with.
+                expect(write.basis).toEqual(till === undefined ? override?.basis : till.value)
+                if (till === undefined) expect(write.basisLocales).toEqual([])
               }
             }
           }

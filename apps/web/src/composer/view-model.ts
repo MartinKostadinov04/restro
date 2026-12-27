@@ -21,16 +21,17 @@ import {
   type ResolvedField,
   type ResolvedMenu,
   type ResolvedSection,
+  type Scope,
   SECTION_LAYOUTS,
   type SectionLayout,
   saleStateOf,
   type Tag,
   type TagColor,
   type TagId,
+  tillTextShown,
 } from '@restro/core'
-
 import { pickLocalized } from '@/fields/localized'
-import { tillTextShown } from '@/fields/name-fallback'
+import { type NodeNames, namesOf } from '@/server/composer/structure'
 
 /** One finding of the resolver about a node, for the Issues badge and its list. */
 export interface ComposerIssue {
@@ -42,6 +43,13 @@ export interface ComposerIssue {
 
 /** Where a node's content comes from: mirrored from the till, or made here (display only). */
 export type ComposerOrigin = 'till' | 'owned'
+
+export type ComposerNames = NodeNames & {
+  /** The languages where the POS changed its name after ours was written (#1370). */
+  readonly stale?: readonly Locale[]
+  /** The POS has no guest name for it (D75). */
+  readonly noGuestName?: boolean
+}
 
 /** A section as the composer shows it. */
 export interface ComposerSection {
@@ -55,6 +63,8 @@ export interface ComposerSection {
   readonly hidden: boolean
   /** Guests would see it (it and its parents are shown and it holds a shown item). */
   readonly shown: boolean
+  /** Its own data lets guests see it, its parents and items aside (the resolver's `ownShown`). */
+  readonly ownShown: boolean
   readonly sortKey: string
   /** Child sections in order. */
   readonly childIds: readonly NodeId[]
@@ -63,6 +73,8 @@ export interface ComposerSection {
   readonly nameFromTill: boolean
   /** The languages whose title is still the till's own (D75); a rename takes its language out. */
   readonly nameFromTillIn?: readonly Locale[]
+  /** The title per language as stored, for the "every language" panel (#1366). */
+  readonly names?: ComposerNames
   /**
    * The title shown is another language's: none is stored in the interface language. Set only
    * when true. A rename's Undo then clears the language instead of writing the shown text.
@@ -85,7 +97,9 @@ export type ItemHiddenBy =
   | 'new_from_till'
   /** The item's status is `hidden` (held back): showing makes it active. */
   | 'status'
-  /** Another layer or setting hides it (an edition, the ordering mode): not changed here. */
+  /** Only its ordering setting "hidden" hides it (#1370): showing clears that. */
+  | 'setting'
+  /** Another layer hides it (an edition, the till's own setting): not changed here. */
   | 'other'
 
 /**
@@ -105,9 +119,18 @@ export interface ComposerItem {
   readonly price: Money | null
   readonly origin: ComposerOrigin
   readonly hiddenBy: ItemHiddenBy | null
+  /** Its ordering setting "hidden" hides it as well: showing it clears that too (#1370). */
+  readonly hiddenBySetting?: true
   /** Guests would see it (resolver: shown, and placed in a shown section). */
   readonly shown: boolean
+  /** Its own data lets guests see it, wherever it is placed (the resolver's `ownShown`). */
+  readonly ownShown: boolean
   readonly issues: readonly ComposerIssue[]
+  /**
+   * The missing texts in languages guests do not see (D218). Not in `issues`, so no badge and no
+   * reminder reads them; only finishing such a language does (#1374).
+   */
+  readonly hiddenGaps?: readonly ComposerIssue[]
   /** The tag ids the item holds (the union of its layers); resolve them with `ComposerView.tags`. */
   readonly tags: readonly TagId[]
   /** The dietary label codes of the fixed list (`vegan`, `gluten_free`, …). */
@@ -138,7 +161,7 @@ export interface ComposerTag {
   /** The name per language, for the edit form. */
   readonly label: LocalizedText
   readonly color: TagColor
-  /** Archived tags are hidden from pickers; the Tags panel lists them to restore. */
+  /** Archived tags are hidden from pickers; the Tags view lists them to restore. */
   readonly archived: boolean
 }
 
@@ -208,7 +231,8 @@ function hiddenByOf(
     return 'other'
   }
   if (status === 'hidden') return 'status'
-  if (orderMode?.value === 'hidden') return 'other'
+  // Our own ordering setting is ours to clear; the same from any other layer is not.
+  if (orderMode?.value === 'hidden') return orderMode.layer === 'manual' ? 'setting' : 'other'
   return null
 }
 
@@ -264,6 +288,13 @@ function ownNameLocales(
     .map(([locale]) => locale as Locale)
 }
 
+/** The languages in which the POS's text changed after ours was written. */
+function staleLocales(field: ResolvedField | undefined): Locale[] {
+  return Object.entries(field?.locales ?? {})
+    .filter(([, locale]) => locale?.provenance === 'stale')
+    .map(([locale]) => locale as Locale)
+}
+
 /** What `buildComposerView` reads: the document (unplaced items merged in), its resolution. */
 export interface BuildViewInput {
   readonly doc: MenuDocument
@@ -274,10 +305,17 @@ export interface BuildViewInput {
    */
   readonly displayLocale: Locale
   /**
+   * The languages guests see, where `resolved` was made with more: the missing texts of the others
+   * are kept apart (`ComposerItem.hiddenGaps`). Default: every language it was made with.
+   */
+  readonly shownLocales?: readonly Locale[]
+  /**
    * Items the sync hid for review (`loadHeldNewItemIds`): their manual hide was written by the
    * sync, not by a person. Default: none.
    */
   readonly heldNewIds?: readonly NodeId[]
+  /** The venue's scope (`venue:vn_…`), for the stored names. Default: `master`. */
+  readonly venueScope?: Scope
   /** The venue's tags in order, archived ones included (`listTags`). Default: none. */
   readonly tags?: readonly Tag[]
   /** The name of the till the menu's linked nodes come from (`tillLabelOf`). Default: ''. */
@@ -305,7 +343,17 @@ export function buildComposerView({
   tags: venueTags = [],
   tillLabel = '',
   nameFallbackIds = [],
+  venueScope = 'master',
+  shownLocales,
 }: BuildViewInput): ComposerView {
+  const seen = shownLocales && new Set(shownLocales)
+  const unseen = (issue: ComposerIssue) =>
+    seen !== undefined &&
+    issue.code === 'V7' &&
+    issue.locale !== undefined &&
+    !seen.has(issue.locale)
+  const shownIssues = (issues: readonly ComposerIssue[]) =>
+    issuesOf(issues.filter((issue) => !unseen(issue)))
   const heldNew = new Set<NodeId>(heldNewIds)
   const ownNames = new Set<NodeId>(nameFallbackIds)
   const nodes = new Map(doc.nodes.map((node) => [node.id, node]))
@@ -328,11 +376,17 @@ export function buildComposerView({
       origin: originOf(section.id),
       hidden: node?.status === 'hidden',
       shown: section.visible,
+      ownShown: section.ownShown,
       sortKey: node?.sortKey ?? '',
       childIds: section.children.map((child) => child.id),
-      issues: issuesOf(section.issues),
+      issues: shownIssues(section.issues),
       nameFromTill: ownNameShown(section.id, ownNames, section.fields.title),
       nameFromTillIn: ownNameLocales(section.id, ownNames, section.fields.title),
+      names: {
+        ...namesOf(doc, section.id, venueScope),
+        stale: staleLocales(section.fields.title),
+        noGuestName: ownNames.has(section.id),
+      },
       layout: layoutOf(section.fields.layout),
     }
     for (const child of section.children) addSection(child, section.id)
@@ -379,8 +433,13 @@ export function buildComposerView({
         item.fields.order_mode,
         heldNew.has(id),
       ),
+      ...(item.fields.order_mode?.value === 'hidden' && item.fields.order_mode.layer === 'manual'
+        ? { hiddenBySetting: true as const }
+        : {}),
       shown: item.visible,
-      issues: issuesOf(item.issues),
+      ownShown: item.ownShown,
+      issues: shownIssues(item.issues),
+      ...(item.issues.some(unseen) ? { hiddenGaps: issuesOf(item.issues.filter(unseen)) } : {}),
       tags: listOf(item.fields.tags).filter((tag): tag is TagId => isId('tg', tag)),
       dietary: listOf(item.fields.dietary),
       ...saleStateOf(item.fields.for_sale),

@@ -69,7 +69,7 @@ describe.skipIf(!hasDatabase)('the app role restro_app', () => {
 
   it('starts every session with statement_timeout 30s and idle_in_transaction_session_timeout 60s', async () => {
     // The connection string above carries no startup parameters, so these come from the role
-    // itself (ALTER ROLE ... SET in db:roles), which is what Supabase's session pooler honours.
+    // itself (ALTER ROLE ... SET in db:roles), which a session pooler such as Supabase's honours.
     const { rows } = await app.query(
       `select current_setting('statement_timeout') as statement_timeout,
               current_setting('idle_in_transaction_session_timeout') as idle_in_transaction`,

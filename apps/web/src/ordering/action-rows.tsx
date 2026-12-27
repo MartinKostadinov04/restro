@@ -44,7 +44,11 @@ import { useIsMobile } from '@/hooks/use-mobile'
 import { WRAPS_WIDE } from '@/lib/wrapping'
 import { recordReservationMoneyAction } from '@/server/reservations/actions'
 import {
+  answerRefundAction,
+  answerRefundUndoAction,
   handleWaiterCallAction,
+  noReceiptAction,
+  noReceiptUndoAction,
   receiptBroughtAction,
   receiptUnbroughtAction,
   refundFailedSeenAction,
@@ -65,6 +69,7 @@ import { useMoney } from '@/service/money'
 import { PinSheet } from '@/service/pin-sheet'
 import { RecordMoneyDialog } from '@/service/reservation-money-dialog'
 import { CLOSE_44 } from '@/service/tab-parts'
+import { useWho } from '@/service/who'
 import { MONEY_ICONS, type MoneyFrame, useMoneyRowParts } from './money-rows'
 import { PaymentSheet } from './payment-sheet'
 import { PrepayReceiptAnswer, usePrepayReceiptTitle } from './prepay-receipt-row'
@@ -82,6 +87,7 @@ const ICONS = {
   storno: RotateCcwIcon,
   dispute: ShieldAlertIcon,
   refund_failed: TriangleAlertIcon,
+  refund_unknown: SearchCheckIcon,
   night_end: MoonIcon,
   prepay_receipt: ReceiptTextIcon,
   money_answer: BanknoteIcon,
@@ -107,6 +113,16 @@ export function useAgo(now: string) {
 /** What a row of "Needs you" needs of the screen: the same on the end-of-night page (#86). */
 export type ActionRowView = MoneyFrame
 
+/**
+ * The words of a refund that did not go through, for the row and its announcement: a card's whole
+ * refund owed no storno and is made by hand (D202, #1068); one whose storno was made asks for the
+ * accountant; the rest say only that it wasn't made (#1290).
+ */
+export function refundFailedTitleKey(refund: NonNullable<ActionRow['refundFailed']>): string {
+  if (refund.wholeCard) return 'rf_card_t'
+  return refund.stornoMade ? 'rf_fail_t' : 'rf_none_t'
+}
+
 /** One row of "Needs you". `primary` is true only for the first. */
 export function ActionRowItem({
   row,
@@ -126,6 +142,7 @@ export function ActionRowItem({
   const { run, busy } = useTonightRun()
   const tableName = useTableName()
   const songName = useSongName()
+  const who = useWho()
   const [evidence, setEvidence] = useState(false)
   const [answering, setAnswering] = useState(false)
   const [askingPin, setAskingPin] = useState(false)
@@ -137,6 +154,20 @@ export function ActionRowItem({
   const prepayReceiptTitle = usePrepayReceiptTitle()
   const variant = primary ? 'default' : 'outline'
   const button = WRAPS_WIDE
+  /** Whose refund a row is about: the table or the booking, the payment and its night (#1290). */
+  const refundPlace = (refund: {
+    readonly booking: string | null
+    readonly paymentNumber: string
+    readonly serviceDate: string
+  }) => (
+    <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
+      {[
+        refund.booking === null ? name : t('st_bk', { party: refund.booking }),
+        t('py_number', { ref: refund.paymentNumber }),
+        dateText(refund.serviceDate),
+      ].join(' · ')}
+    </p>
+  )
 
   let title: string
   let body: ReactNode = null
@@ -259,7 +290,9 @@ export function ActionRowItem({
             party: storno.booking,
             date: dateText(storno.serviceDate),
           })
-    title = t('st_t', { source: view.source })
+    // Nobody knows whether a receipt was printed (#1290): a storno only if one was, and the person
+    // who looked may say that none was.
+    title = t(storno.receiptUnknown ? 'nr_t' : 'st_t', { source: view.source })
     // A group payment's line is one storno for all its cards (#1068): each card and what it gets
     // back, a card whose refund did not go through kept in the list.
     const cards = storno.cards ?? []
@@ -276,6 +309,7 @@ export function ActionRowItem({
                   n: card.card,
                   amt: money(card.amountMinor, view.currency),
                 })}
+                {card.unknown ? ` · ${t('ru_short')}` : ''}
               </li>
             ))}
           </ul>
@@ -321,6 +355,110 @@ export function ActionRowItem({
           {t('st_ok')}
         </Button>
       )
+      // The other answer, only while nobody knows (#1290): none was printed, so no storno is owed.
+      // Should a receipt turn up, the storno is asked for again.
+      if (storno.receiptUnknown) {
+        answer = (
+          <>
+            {answer}
+            <Button
+              type="button"
+              variant="outline"
+              className={button}
+              disabled={busy}
+              onClick={() =>
+                run({
+                  id: `no_receipt:${storno.refundId}`,
+                  ...(view.device
+                    ? {
+                        pin: {
+                          level: 'manager' as const,
+                          title: t('nr_ok'),
+                          body: `${stornoText(storno.chargeMinor)} ${t('nr_t', { source: view.source })}`,
+                          confirm: true,
+                        },
+                      }
+                    : {}),
+                  act: (pin) =>
+                    noReceiptAction({ venueId: view.venueId, refundId: storno.refundId, pin }),
+                  done: t('lg_nr'),
+                  undo: (_, undo, pin) =>
+                    noReceiptUndoAction({
+                      venueId: view.venueId,
+                      refundId: storno.refundId,
+                      undo,
+                      pin,
+                    }),
+                  undoWhen: wroteSomething,
+                })
+              }
+            >
+              {t('nr_ok')}
+            </Button>
+          </>
+        )
+      }
+    }
+  } else if (row.kind === 'refund_unknown' && row.refundUnknown !== undefined) {
+    // Nobody knows whether this refund went through (#1290, D214): a manager looks at the provider
+    // and records what they saw. Two answers at equal weight, and nothing here sends it again.
+    const asked = row.refundUnknown
+    const unknownText = (amountMinor: number) =>
+      t('ru_t', {
+        amt: money(amountMinor, view.currency),
+        provider: asked.provider ?? t('pb_provider_none'),
+      })
+    title = unknownText(asked.amountMinor)
+    body = refundPlace(asked)
+    if (view.can.followUp || view.device) {
+      const answers = [
+        { value: 'refunded', label: t('ru_yes'), said: 'lg_ref_said_yes' },
+        { value: 'not_refunded', label: t('ru_no'), said: 'lg_ref_said_no' },
+      ] as const
+      answer = answers.map(({ value, label, said }) => (
+        <Button
+          key={value}
+          type="button"
+          variant="outline"
+          className={button}
+          disabled={busy}
+          onClick={() =>
+            run({
+              id: `refund_unknown:${asked.refundId}`,
+              ...(view.device
+                ? {
+                    // The sheet states the money and what to check, so it opens even when the
+                    // device remembers the person.
+                    pin: {
+                      level: 'manager' as const,
+                      title: label,
+                      body: unknownText(asked.chargeMinor),
+                      confirm: true,
+                    },
+                  }
+                : {}),
+              act: (pin) =>
+                answerRefundAction({
+                  venueId: view.venueId,
+                  refundId: asked.refundId,
+                  answer: value,
+                  pin,
+                }),
+              done: t(said, { amt: money(asked.amountMinor, view.currency) }),
+              undo: (_, undo, pin) =>
+                answerRefundUndoAction({
+                  venueId: view.venueId,
+                  refundId: asked.refundId,
+                  undo,
+                  pin,
+                }),
+              undoWhen: wroteSomething,
+            })
+          }
+        >
+          {label}
+        </Button>
+      ))
     }
   } else if (row.kind === 'money_answer' && row.moneyAnswer !== undefined) {
     const owed = row.moneyAnswer
@@ -472,16 +610,30 @@ export function ActionRowItem({
       )
     }
   } else if (row.kind === 'refund_failed' && row.refundFailed !== undefined) {
-    // The storno was made, then the refund did not go through: ask the accountant. "Got it" clears
-    // the row early (#234; it leaves by itself after three days): a manager's PIN on the shared
-    // tablet, one tap on a manager's own session; the Undo gets the same PIN.
+    // A refund that did not go through and still asks for a person. "Got it" clears the row early
+    // (#234; it leaves by itself after three days): a manager's PIN on the shared tablet, one tap on a
+    // manager's own session; the Undo gets the same PIN. The PIN sheet's body is the title's words.
     const { refundFailed } = row
-    // A card's whole refund whose tries ran out (D202, #1068) owed no storno: its row asks for the
-    // refund by hand instead. The PIN sheet's body is the same words.
-    title = t(refundFailed.wholeCard ? 'rf_card_t' : 'rf_fail_t', {
+    title = t(refundFailedTitleKey(refundFailed), {
       amt: money(refundFailed.amountMinor, view.currency),
-      provider,
+      provider: refundFailed.provider ?? t('pb_provider_none'),
     })
+    // A person looked and recorded that it wasn't refunded (#1290): who and when, under the payment.
+    const recorded =
+      refundFailed.recorded === null
+        ? null
+        : t('ru_said_no', {
+            who: who(refundFailed.recorded.by),
+            time: refundFailed.recorded.time,
+          })
+    body = (
+      <>
+        {refundPlace(refundFailed)}
+        {recorded === null ? null : (
+          <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">{recorded}</p>
+        )}
+      </>
+    )
     if (view.can.followUp || view.device) {
       answer = (
         <Button
@@ -499,7 +651,7 @@ export function ActionRowItem({
                     pin: {
                       level: 'manager' as const,
                       title: t('rf_ok'),
-                      body: title,
+                      body: recorded === null ? title : `${title} ${recorded}`,
                       confirm: true,
                     },
                   }

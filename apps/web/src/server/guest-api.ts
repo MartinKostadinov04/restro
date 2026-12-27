@@ -69,6 +69,7 @@ import {
   GuestShareAnswerSchema,
   GuestStateAnswerSchema,
   GuestStateQuerySchema,
+  type GuestTableShare,
   type GuestTableState,
   PAYMENT_HANDLE_PATTERN,
   TABLE_AUTH_SCHEME,
@@ -76,6 +77,7 @@ import {
 
 import { clientAddressFrom, serverEnv } from './env'
 import { type BadCodeLimiter, clientNetwork, guestApiBadCodes } from './guard/bad-codes'
+import { paymentFor, shareFor } from './guest-stops'
 import { enqueueJob } from './jobs'
 import { logError, logInfo, logWarn } from './log'
 import { turnstileCheck } from './turnstile'
@@ -154,8 +156,17 @@ function stateFor(request: Request, state: GuestTableState): GuestTableState {
   const { night } = state.ordering
   return {
     ...state,
+    ...sharePart(request, state),
     ordering: { ...state.ordering, night: { ...night, state: nightFor(request, night.state) } },
   }
+}
+
+/** The share an answer carries, as this page can read it (#1290); nothing where it carries none. */
+function sharePart(
+  request: Request,
+  answer: { readonly share?: GuestTableShare | undefined },
+): { readonly share?: GuestTableShare } {
+  return answer.share === undefined ? {} : { share: shareFor(request, answer.share) }
 }
 
 /** The queue as core takes it: a job that can't be queued is logged, never a failed command. */
@@ -279,7 +290,11 @@ export async function handleGuestState(request: Request, deps: GuestApiDeps): Pr
     const answer = GuestStateAnswerSchema.parse(read.answer)
     return json(
       answer.unchanged
-        ? { ...answer, night: nightFor(request, answer.night) }
+        ? {
+            ...answer,
+            night: nightFor(request, answer.night),
+            ...sharePart(request, answer),
+          }
         : stateFor(request, answer),
     )
   } catch (error) {
@@ -399,7 +414,7 @@ export async function handleGuestPayment(request: Request, deps: GuestApiDeps): 
         ? refuse('unknown_payment', 404)
         : stateless(read, request, deps)
     }
-    return json(GuestPaymentAnswerSchema.parse(read.answer))
+    return json(paymentFor(request, GuestPaymentAnswerSchema.parse(read.answer)))
   } catch (error) {
     return failed('guest_payment_failed', error)
   }
@@ -425,7 +440,8 @@ export async function handleGuestShare(request: Request, deps: GuestApiDeps): Pr
         ? refuse('unknown_payment', 404)
         : stateless(read, request, deps)
     }
-    return json(read.answer === null ? null : GuestShareAnswerSchema.parse(read.answer))
+    const share = read.answer === null ? null : GuestShareAnswerSchema.parse(read.answer)
+    return json(share === null ? null : shareFor(request, share))
   } catch (error) {
     return failed('guest_share_failed', error)
   }

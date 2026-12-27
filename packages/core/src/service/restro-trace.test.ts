@@ -326,7 +326,7 @@ describe.skipIf(!hasDatabase)('what Restro’s team changed (as the restro_app r
     const venueId = added.answer.id
     const venue = [{ venueId, what: 'venue' }]
     expect(added.told).toEqual([{ venueId, what: 'venue_created' }])
-    const checks = { openPrepayments: async () => false }
+    const checks = { openCardPayment: async () => null }
     const rename = (t: ChangeTrace) => renameVenue(app, tenantId, venueId, 'Renamed', t)
     expect((await change(rename)).told).toEqual(venue)
     await silent(rename)
@@ -395,7 +395,7 @@ describe.skipIf(!hasDatabase)('what Restro’s team changed (as the restro_app r
 
     it('one in every venue’s Log for a change of the organisation, but a deleted venue’s', async () => {
       const { app, tenantId } = world
-      const checks = { openPrepayments: async () => false }
+      const checks = { openCardPayment: async () => null }
       const gone = await provisionVenue(app, tenantId, { name: 'Gone', slug: testSlug('trace') })
       await archiveVenue(app, tenantId, gone.id, checks)
       const jobId = newId('jb')
@@ -480,7 +480,7 @@ describe.skipIf(!hasDatabase)('what Restro’s team changed (as the restro_app r
 
     it('a venue made, deleted and brought back, in its own Log', async () => {
       const { app, tenantId } = world
-      const checks = { openPrepayments: async () => false }
+      const checks = { openCardPayment: async () => null }
       const jobId = newId('jb')
       const trace = restroTrace({ userId: teamId, sessionId: 'sess-team', jobId })
       const input = { name: 'Off', slug: testSlug('trace') }

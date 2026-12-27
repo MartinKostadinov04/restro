@@ -87,26 +87,28 @@ function provenanceOfLayer(layer: Layer): Provenance {
   return 'owned'
 }
 
-function isBlank(text: string | undefined): boolean {
-  return text === undefined || text.trim().length === 0
+/** The text a localized value holds in one language; a blank one counts as none. */
+function textIn(value: unknown, locale: Locale): string | undefined {
+  const text = (value as LocalizedText | null | undefined)?.[locale]
+  return text === undefined || text.trim().length === 0 ? undefined : text
 }
 
 /**
- * `localized_text`, one locale at a time (D24): each locale takes its text from the first entry
- * that has it, so the till's text wins where the till holds the locale and ours fills the rest. The
- * field's own provenance is that of the first enabled locale with text (the default first).
+ * `localized_text`, one locale at a time (D24): each locale takes its text from the first of its
+ * entries that has it. The field's own provenance is that of the first enabled locale with text
+ * (the default first).
  */
 function firstPerLocale(
-  entries: readonly Entry[],
+  entriesIn: (locale: Locale) => readonly Entry[],
   emptyProvenance: Provenance,
   locales: readonly Locale[],
 ): ResolvedField {
   const value: LocalizedText = {}
   const byLocale: Partial<Record<Locale, ResolvedLocale>> = {}
   for (const locale of LOCALES) {
-    for (const entry of entries) {
-      const text = (entry.value as LocalizedText)[locale]
-      if (text === undefined || isBlank(text)) continue
+    for (const entry of entriesIn(locale)) {
+      const text = textIn(entry.value, locale)
+      if (text === undefined) continue
       value[locale] = text
       byLocale[locale] = { provenance: entry.provenance, layer: entry.layer }
       break
@@ -126,7 +128,7 @@ function firstNonEmpty(
 ): ResolvedField {
   const { definition } = input
   if (definition.type === 'localized_text') {
-    return firstPerLocale(entries, emptyProvenance, input.locales)
+    return firstPerLocale(() => entries, emptyProvenance, input.locales)
   }
   for (const entry of entries) {
     if (!isEmptyValue(definition, entry.value)) {
@@ -143,10 +145,11 @@ interface OverrideState {
 }
 
 /**
- * Staleness (doc "Overrides and staleness"): an override is stale when its basis differs from
- * the till's current value, including when the till no longer holds one or the basis is unknown.
- * The definition's policy then applies: `drop` lets the till take over (the override is not used),
- * `review` and `keep` keep it in force (only `review` raises an issue).
+ * Staleness of a field without languages (doc "Overrides and staleness"; a text with languages:
+ * `changedInTill`): an override is stale when its basis differs from the till's current value,
+ * including when the till no longer holds one or the basis is unknown. The definition's policy
+ * then applies: `drop` lets the till take over (the override is not used), `review` and `keep`
+ * keep it in force (only `review` raises an issue).
  */
 function overrideState(input: FieldInput): OverrideState {
   const override = input.layers.get('override')
@@ -160,8 +163,8 @@ function overrideState(input: FieldInput): OverrideState {
   return { override, stale }
 }
 
-function staleIssues(input: FieldInput, state: OverrideState): FieldIssue[] {
-  return state.stale && input.definition.stalePolicy === 'review'
+function staleIssues(input: FieldInput, stale: boolean): FieldIssue[] {
+  return stale && input.definition.stalePolicy === 'review'
     ? [{ code: 'stale_override', severity: 'warning' }]
     : []
 }
@@ -186,7 +189,8 @@ function isAfter(a: string, b: string): boolean {
 /**
  * D24: our own translation of a till text (a locale the till does not hold, filled from the
  * manual layer) is flagged for review when the till's text changed after it was written. It
- * stays live meanwhile.
+ * stays live meanwhile. In a language the till holds, the two texts themselves are compared
+ * (`changedInTill`).
  */
 function translationReviews(input: FieldInput, field: ResolvedField): FieldIssue[] {
   const till = input.layers.get('till')
@@ -197,6 +201,7 @@ function translationReviews(input: FieldInput, field: ResolvedField): FieldIssue
     if (source === undefined || source.provenance !== 'owned' || source.layer === 'default') {
       continue
     }
+    if (textIn(till.value, locale) !== undefined) continue
     const ours = input.layers.get(source.layer)
     if (ours !== undefined && isAfter(till.observedAt, ours.observedAt)) {
       issues.push({ code: 'translation_review', severity: 'warning', locale })
@@ -205,8 +210,53 @@ function translationReviews(input: FieldInput, field: ResolvedField): FieldIssue
   return issues
 }
 
-/** `source_first`: override → till → manual → default (first non-empty). */
+/**
+ * Whether our text in one language waits for a person, who keeps it or takes the till's (doc
+ * "Overrides and staleness", #1381). The reference is what the till said when a person last chose
+ * ours:
+ * - an override carries it, its basis: the till's text in this language changed since, unless it
+ *   became the very text we show. An unknown basis and a till without any text always wait;
+ * - a manual text has none: nobody has seen it beside a till text, so it waits as soon as the till
+ *   holds a different text in this language.
+ * The other languages of the till never count: ours does not stand over them.
+ */
+function changedInTill(input: FieldInput, entry: Entry, locale: Locale): boolean {
+  const till = input.layers.get('till')
+  const theirs = textIn(till?.value, locale)
+  const same = theirs === textIn(entry.value, locale)
+  if (entry.layer === 'manual') return theirs !== undefined && !same
+  if (entry.layer !== 'override') return false
+  const basis = input.layers.get('override')?.basis ?? null
+  if (basis === null || till === undefined) return true
+  return !same && theirs !== textIn(basis, locale)
+}
+
+/**
+ * `source_first` for `localized_text`, one language at a time: override → manual → till → default.
+ * A text typed by staff stays when the till sends its own (#1381), marked where the two differ
+ * (`changedInTill`; policy `drop` lets the till take over in that language alone); a language
+ * nobody typed follows the till.
+ */
+function localizedSourceFirst(input: FieldInput): FieldOutcome {
+  const entries = present([
+    entryOf(input, 'override', 'overridden'),
+    entryOf(input, 'manual', 'owned'),
+    entryOf(input, 'till', 'till'),
+    defaultEntry(input.definition),
+  ])
+  const entriesIn = (locale: Locale) =>
+    entries.flatMap((entry): Entry[] => {
+      if (!changedInTill(input, entry, locale)) return [entry]
+      return input.definition.stalePolicy === 'drop' ? [] : [{ ...entry, provenance: 'stale' }]
+    })
+  const field = firstPerLocale(entriesIn, 'none', input.locales)
+  const stale = Object.values(field.locales ?? {}).some((text) => text.provenance === 'stale')
+  return { field, issues: [...staleIssues(input, stale), ...translationReviews(input, field)] }
+}
+
+/** `source_first`: override → till → manual → default (first non-empty); texts with languages apart. */
 function sourceFirst(input: FieldInput): FieldOutcome {
+  if (input.definition.type === 'localized_text') return localizedSourceFirst(input)
   const state = overrideState(input)
   const entries = present([
     overrideEntry(state),
@@ -214,8 +264,7 @@ function sourceFirst(input: FieldInput): FieldOutcome {
     entryOf(input, 'manual', 'owned'),
     defaultEntry(input.definition),
   ])
-  const field = firstNonEmpty(input, entries, 'none')
-  return { field, issues: [...staleIssues(input, state), ...translationReviews(input, field)] }
+  return { field: firstNonEmpty(input, entries, 'none'), issues: staleIssues(input, state.stale) }
 }
 
 /** `builder_first`: manual → till → default (the till's value is only a fallback). */
@@ -366,7 +415,7 @@ function mustAgree(input: FieldInput): FieldOutcome {
         layer: 'override',
         conflict: true,
       },
-      issues: [...staleIssues(input, state), conflictIssue(definition)],
+      issues: [...staleIssues(input, state.stale), conflictIssue(definition)],
     }
   }
   const first = sources[0]

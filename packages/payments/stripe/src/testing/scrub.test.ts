@@ -26,6 +26,7 @@ describe('the scrubbing of recordings (#107)', () => {
       },
       url: 'https://connect.stripe.com/setup/s/acct_1UUjd8H6CXJeKV2v/Tok3nV4lue',
       contact_email: 'owner@venue.bg',
+      business_profile: { support_phone: '+359888654321' },
       note: 'write to owner@venue.bg, webhook whsec_abc123DEF',
     }
     const text = JSON.stringify(answer)
@@ -38,6 +39,7 @@ describe('the scrubbing of recordings (#107)', () => {
       'guest@',
       'owner@',
       '+359888123456',
+      '+359888654321',
       'CAcaFwoV',
       'Xq3k9LmNoP',
       'Tok3nV4lue',
@@ -54,6 +56,25 @@ describe('the scrubbing of recordings (#107)', () => {
 
   it('scrubs a body that is not JSON as text', () => {
     expect(scrubBody(`oops ${SECRET_KEY} ${CLIENT_SECRET}`)).toBe('oops [key] [client secret]')
+  })
+
+  it('removes a key Stripe shows in part, as its answer about a missing permission does (#1290)', () => {
+    const dotted = `rk_test_${'.'.repeat(3)}Ab12`
+    const starred = `rk_test_${'*'.repeat(12)}Cd34`
+    const text = JSON.stringify({
+      error: {
+        code: 'more_permissions_required',
+        message: `The provided key '${dotted}' does not have the required permissions; ${starred} too.`,
+      },
+    })
+    for (const message of [dotted, starred]) {
+      expect(unscrubbed(JSON.stringify({ message }))).toEqual(['a key'])
+    }
+    const scrubbed = scrubBody(text)
+    expect(scrubbed).not.toContain('Ab12')
+    expect(scrubbed).not.toContain('Cd34')
+    expect(scrubbed).not.toContain('rk_test_')
+    expect(unscrubbed(scrubbed)).toEqual([])
   })
 
   it('finds nothing secret or personal in any committed recording', () => {

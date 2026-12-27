@@ -34,17 +34,13 @@ const ALLOWED = new Set([
 
 /** Readers from before `venueLanguages`, to be moved to it (the list only shrinks). */
 const RATCHET = new Set([
-  'apps/web/src/components/admin/venue-settings.tsx',
   'apps/web/src/composer/actions.ts',
   'apps/web/src/composer/composer-tab.tsx',
   'apps/web/src/composer/composer.tsx',
-  'apps/web/src/composer/item-sheet-media-tab.tsx',
   'apps/web/src/composer/item-sheet-test-data.ts',
-  'apps/web/src/composer/item-sheet-translations-tab.tsx',
   'apps/web/src/composer/item-sheet.tsx',
   'apps/web/src/composer/new-item-dialog.tsx',
   'apps/web/src/composer/new-section-dialog.tsx',
-  'apps/web/src/composer/tags-panel.tsx',
   'apps/web/src/fields/environment.tsx',
   'apps/web/src/fields/item-fields-preview.tsx',
   'apps/web/src/fields/tag-form.tsx',

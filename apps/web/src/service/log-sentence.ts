@@ -328,14 +328,36 @@ export const SENTENCES = {
       ? c.say('lg_receipt_unbrought', { who: c.who(l.by), n: l.receipt.paymentNumber ?? '' })
       : c.say('lg_receipt_brought', { table: c.table(l) }),
   'service_day.closed': (l, c) => c.say('lg_day_closed', { n: l.sentOrdersOfDay ?? 0 }),
+  // The provider refused Restro's access and paying paused (#1290): the venue's account, or
+  // Restro's own key.
+  'paying.stopped': (l, c) =>
+    l.restroKey === true
+      ? c.say('lg_paying_key')
+      : c.say('lg_paying_refused', { provider: l.provider ?? c.say('pb_provider_none') }),
+  // Restro's access to an account is gone (#1290): removed or closed at the provider, now or at an
+  // account the venue used before. Never a Disconnect, which a person does in Restro.
+  'payment_account.removed': (l, c) =>
+    c.say(
+      l.accountRemoved?.closed === true
+        ? l.accountRemoved.earlier
+          ? 'lg_account_closed_earlier'
+          : 'lg_account_closed'
+        : l.accountRemoved?.earlier === true
+          ? 'lg_account_removed_earlier'
+          : 'lg_account_removed',
+      { provider: l.provider ?? c.say('pb_provider_none') },
+    ),
   'guard.tripped': (l, c) => c.say('lg_guard', { what: c.say(`lg_g_${l.guard ?? 'other'}`) }),
   // Which settings changed, by their part of Settings (S15): "Settings changed: ordering hours".
+  // The one that is no person's doing is the venue's account losing card payments (#1290).
   'settings.changed': (l, c) =>
-    c.say('lg_settings', {
-      what: (l.setting.length === 0 ? ['setting'] : l.setting)
-        .map((word) => c.say(`lg_w_${word}`, { source: c.source }))
-        .join(', '),
-    }),
+    l.stop?.kind === 'restricted'
+      ? c.say('lg_account_restricted', { provider: l.provider ?? c.say('pb_provider_none') })
+      : c.say('lg_settings', {
+          what: (l.setting.length === 0 ? ['setting'] : l.setting)
+            .map((word) => c.say(`lg_w_${word}`, { source: c.source }))
+            .join(', '),
+        }),
   // A role change names the role and how many abilities it holds now (#366): a default role the
   // venue ticked is read in the Log like any other, and the keys themselves are in the entry.
   'role.changed': (l, c) => {
@@ -362,7 +384,12 @@ export const SENTENCES = {
         table: c.table(l),
       })
     }
-    const word = l.paymentState === null ? undefined : c.paymentStates[l.paymentState]
+    const word = l.accessRefused
+      ? // Written only with "capture stopped" recorded, so it may say "not charged" (#1290).
+        c.say('lg_pay_access_refused', { provider: l.provider ?? c.say('pb_provider_none') })
+      : l.paymentState === null
+        ? undefined
+        : c.paymentStates[l.paymentState]
     return word === undefined || l.amountMinor === null
       ? c.say('lg_pay_plain', { table: c.table(l) })
       : c.say('lg_pay_state', { table: c.table(l), amount: c.money(l.amountMinor), state: word })
@@ -374,6 +401,22 @@ export const SENTENCES = {
         source: c.source,
       }),
     }),
+  // What the provider said after a payment had ended (#1290): the ending above it stays.
+  'payment.late_answer': (l, c) => {
+    const provider = l.provider ?? c.say('pb_provider_none')
+    const late = l.lateAnswer
+    if (late?.of === 'booking') {
+      return c.say(late.charged ? 'lg_rv_prepay_late_taken' : 'lg_rv_prepay_late_not_taken', {
+        provider,
+      })
+    }
+    const answer = c.say(late?.charged === true ? 'lg_late_charged' : 'lg_late_not_charged', {
+      provider,
+    })
+    return late?.of === 'song'
+      ? `${c.say('sq_bk', { song: songText(l, c) })} · ${answer}`
+      : c.say('lg_pay_answer', { table: c.table(l), answer })
+  },
   // A refund the venue made at its provider (#222). A refund that did not go through says so, in
   // the sheet's words; the storno taken back by Undo has the lead's words, awaiting Martin.
   'payment.refund_seen': (l, c) => {
@@ -407,6 +450,19 @@ export const SENTENCES = {
   'payment.refund_failed_seen': (l, c) =>
     c.say(l.refundSeenUndone ? 'lg_pay_refund_seen_undone' : 'lg_pay_refund_seen'),
   'payment.storno': (l, c) => c.say(l.stornoUndone ? 'lg_pay_storno_undone' : 'lg_pay_storno'),
+  // A refund whose result nobody knows (#1290, D214): Restro says so, a person records what they
+  // found or takes it back, and a person says that no receipt was printed.
+  'payment.refund_unknown': (l, c) => c.say('lg_ref_unknown', { amt: c.money(l.amountMinor ?? 0) }),
+  'payment.refund_answered': (l, c) =>
+    c.say(
+      l.refundAnswer === 'refunded'
+        ? 'lg_ref_said_yes'
+        : l.refundAnswer === 'not_refunded'
+          ? 'lg_ref_said_no'
+          : 'lg_ref_said_undone',
+      { amt: c.money(l.amountMinor ?? 0) },
+    ),
+  'payment.no_receipt': (l, c) => c.say(l.noReceiptUndone === true ? 'lg_nr_undone' : 'lg_nr'),
   'payment.dispute': (l, c) =>
     c.say('lg_pay_dispute', {
       state: c.say(
@@ -552,6 +608,9 @@ export const SENTENCES = {
   'lease.taken_over': null,
   'payment.hold_unread': null,
   'payment.hold': null,
+  // Why a payment could not be ended, and that Restro's team was told (#1290): no words yet.
+  'payment.not_ended': null,
+  'payment.team_told': null,
 } as const satisfies Record<LogKind, Sentence | null>
 
 /** At most this many item names in one sold-out line; the rest read "and N more". */
@@ -589,6 +648,59 @@ function soldOutText(line: LogLineView, c: SentenceContext, done: 'marked' | 'cl
   return c.say(withItems, {
     items: more === 0 ? names : c.say('lg_sold_out_more', { names, n: more }),
   })
+}
+
+/** A song request as its money rows name it (`ordering/song-name.ts`). */
+function songText(line: LogLineView, c: SentenceContext): string {
+  const song = line.lateAnswer?.song ?? null
+  if (line.songGreeting === true) return c.say('sq_name_gr')
+  if (song === null || song.title === null) {
+    return c.say('sq_name_none', { n: line.lateAnswer?.paymentNumber ?? '' })
+  }
+  return song.artist === null || song.artist === ''
+    ? c.say('sq_name_title', { title: song.title })
+    : c.say('sq_name', { title: song.title, artist: song.artist })
+}
+
+/** How many payments a stop ended and how each kind ended (#1290); null where it ended none. */
+export function endedText(
+  line: LogLineView,
+  say: Say,
+): { readonly count: string; readonly parts: string } | null {
+  const ended = line.stop?.ended ?? null
+  if (ended === null) return null
+  const parts = [
+    ended.notCharged === 0 ? [] : say('lg_stop_not_charged', { a: ended.notCharged }),
+    ended.unknown === 0 ? [] : say('lg_stop_unknown', { b: ended.unknown }),
+    ended.charged === 0 ? [] : say('lg_stop_charged', { c: ended.charged }),
+  ].flat()
+  return {
+    count: say('lg_stop_count', { n: ended.total }),
+    parts: parts.join(' · '),
+  }
+}
+
+/** Why a payment ended, on its own line (#1290); null where nothing stopped it. */
+export function whyText(line: LogLineView, say: Say): string | null {
+  const why = line.why
+  if (why === undefined) return null
+  return say(`lg_why_${why.kind}`, {
+    provider: why.provider ?? say('pb_provider_none'),
+    when: why.when,
+  })
+}
+
+/**
+ * What the Log says under a line's sentence (#1290), in reading order: what a stop did to the
+ * payments and to paying in the app, or why a payment ended. Empty for any other line.
+ */
+export function logUnder(line: LogLineView, say: Say): readonly string[] {
+  const ended = endedText(line, say)
+  return [
+    ended === null ? [] : [ended.count, ended.parts],
+    line.stop?.payingPaused === true ? say('lg_stop_paused') : [],
+    whyText(line, say) ?? [],
+  ].flat()
 }
 
 /** The sentence of a line; null for the kind that never shows. */

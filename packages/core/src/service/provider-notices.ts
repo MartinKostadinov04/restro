@@ -7,14 +7,28 @@ import {
   authOrganization,
   type DbPool,
   type PROVIDER_NOTICE_KINDS,
+  type ProviderNoticeOutcome,
   paymentAccounts,
   providerNotices,
   venues,
   withSystem,
   withTenant,
 } from '@restro/db'
-import { and, asc, eq, gt, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
-import { readAccountChecks } from '../payment-connection'
+import {
+  and,
+  asc,
+  eq,
+  gt,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  notInArray,
+  or,
+  type SQL,
+  sql,
+} from 'drizzle-orm'
+import { readAccountChecks, readEarlierAccounts } from '../payment-connection'
 
 /** A notice's kind in the platform's words, which picks the worker's handler. */
 export type StoredNoticeKind = (typeof PROVIDER_NOTICE_KINDS)[number]
@@ -29,6 +43,8 @@ export interface StoredProviderNotice {
   readonly type: string
   readonly kind: StoredNoticeKind
   readonly objectRef: string | null
+  /** When it happened by the provider's clock; null on a notice stored before it was kept. */
+  readonly providerAt: Date | null
   readonly receivedAt: Date
 }
 
@@ -62,6 +78,7 @@ export async function unhandledProviderNotices(
         type: providerNotices.type,
         kind: providerNotices.kind,
         objectRef: providerNotices.objectRef,
+        providerAt: providerNotices.providerAt,
         receivedAt: providerNotices.receivedAt,
       })
       .from(providerNotices)
@@ -80,16 +97,112 @@ export async function unhandledProviderNotices(
   return rows.map((row) => ({ ...row, kind: row.kind as StoredNoticeKind }))
 }
 
-/** Marks a notice handled; false when it was handled already (by another run). */
-export async function markProviderNoticeHandled(pool: DbPool, seq: number): Promise<boolean> {
+/**
+ * Marks a notice handled, with what handling it came to in the same write; false when it was
+ * handled already (by another run), whose outcome stays.
+ */
+export async function markProviderNoticeHandled(
+  pool: DbPool,
+  seq: number,
+  outcome: ProviderNoticeOutcome,
+): Promise<boolean> {
   const updated = await withSystem(pool, (tx) =>
     tx
       .update(providerNotices)
-      .set({ handledAt: sql`now()` })
+      .set({ handledAt: sql`now()`, outcome })
       .where(and(eq(providerNotices.seq, seq), isNull(providerNotices.handledAt)))
       .returning({ seq: providerNotices.seq }),
   )
   return updated.length > 0
+}
+
+/** A notice Restro's team is still to be told of. */
+export interface UntoldNotice {
+  readonly seq: number
+  readonly providerKind: string
+  /** A removal at an account no venue has, or a notice still not handled after a day. */
+  readonly why: 'no_venue' | 'late'
+}
+
+/**
+ * The notices Restro's team was not told of yet (#1290), in the order stored: a removal that
+ * matched no venue, and any still not handled that was received before `lateBefore`, whichever
+ * provider it is from. A notice handled before outcomes were kept has none, so it is never told. Nor
+ * is a removal at a deleted venue while the venue stays deleted: it waits only for a restore.
+ */
+export async function untoldProviderNotices(
+  pool: DbPool,
+  options: { readonly lateBefore: Date; readonly limit: number },
+): Promise<UntoldNotice[]> {
+  const late = and(
+    isNull(providerNotices.handledAt),
+    lt(providerNotices.receivedAt, options.lateBefore),
+  )
+  const deleted = await removalsAtDeletedVenues(pool, late)
+  const rows = await withSystem(pool, (tx) =>
+    tx
+      .select({
+        seq: providerNotices.seq,
+        providerKind: providerNotices.providerKind,
+        handledAt: providerNotices.handledAt,
+      })
+      .from(providerNotices)
+      .where(
+        and(
+          isNull(providerNotices.teamToldAt),
+          or(
+            and(
+              eq(providerNotices.kind, 'access_lost'),
+              eq(providerNotices.outcome, 'unknown_account'),
+            ),
+            and(late, deleted.length === 0 ? undefined : notInArray(providerNotices.seq, deleted)),
+          ),
+        ),
+      )
+      .orderBy(asc(providerNotices.seq))
+      .limit(options.limit),
+  )
+  return rows.map(({ handledAt, ...row }) => ({
+    ...row,
+    why: handledAt === null ? 'late' : 'no_venue',
+  }))
+}
+
+/** Of the late notices nobody was told of: the removals at an account of a deleted venue, by `seq`. */
+async function removalsAtDeletedVenues(pool: DbPool, late: SQL | undefined): Promise<number[]> {
+  const removals = await withSystem(pool, (tx) =>
+    tx
+      .select({
+        seq: providerNotices.seq,
+        providerKind: providerNotices.providerKind,
+        accountRef: providerNotices.accountRef,
+      })
+      .from(providerNotices)
+      .where(
+        and(isNull(providerNotices.teamToldAt), eq(providerNotices.kind, 'access_lost'), late),
+      ),
+  )
+  const found: number[] = []
+  for (const kind of new Set(removals.map((notice) => notice.providerKind))) {
+    const all = await paymentAccountVenues(pool, kind, { earlier: true })
+    const live = await paymentAccountVenues(pool, kind, { earlier: true, liveOnly: true })
+    for (const { seq, providerKind, accountRef } of removals) {
+      if (providerKind !== kind || accountRef === null) continue
+      const venue = all.get(accountRef)
+      if (venue !== undefined && live.get(accountRef)?.venueId !== venue.venueId) found.push(seq)
+    }
+  }
+  return found
+}
+
+/** Keeps that Restro's team was told of a notice, once the message went out. */
+export async function markProviderNoticeTold(pool: DbPool, seq: number): Promise<void> {
+  await withSystem(pool, (tx) =>
+    tx
+      .update(providerNotices)
+      .set({ teamToldAt: sql`now()` })
+      .where(and(eq(providerNotices.seq, seq), isNull(providerNotices.teamToldAt))),
+  )
 }
 
 /** Where a provider account belongs: one venue of one tenant (`payment_accounts_account_unique`). */
@@ -145,7 +258,7 @@ export async function paymentAccountVenues(
         byAccount.set(row.accountRef, venue)
       }
       if (options.earlier !== true) continue
-      for (const earlier of readAccountChecks(row.checks).earlierAccounts) {
+      for (const earlier of readEarlierAccounts(readAccountChecks(row.checks)).accounts) {
         if (earlier.providerKind === providerKind && !byAccount.has(earlier.accountRef)) {
           byAccount.set(earlier.accountRef, venue)
         }

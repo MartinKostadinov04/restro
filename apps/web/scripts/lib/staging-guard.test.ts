@@ -1,113 +1,77 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  assertStagingDatabaseIsPrivate,
   assertStagingDemoEnvironment,
   readStagingDemoPassword,
   redacted,
   stagingSecretsOf,
-  stagingTargetOf,
 } from './staging-guard'
 
 const SCRIPT = 'db:seed:demo:staging'
-const REF = 'abcdefghijklmnopqrst'
-const HOST = 'aws-0-eu-central-1.pooler.supabase.com'
-const TAIL = '/postgres?sslmode=verify-full&sslrootcert=/home/runner/work/_temp/supabase-ca.crt'
 const appUrl = (over: { user?: string; host?: string; port?: string; tail?: string } = {}) =>
-  `postgresql://${over.user ?? `restro_app.${REF}`}:not-a-real-password@${over.host ?? HOST}:${over.port ?? '5432'}${over.tail ?? TAIL}`
+  `postgres://${over.user ?? 'restro_app'}:not-a-real-password@${over.host ?? 'restro-db'}${over.port ?? ':5432'}${over.tail ?? '/restro'}`
 
 const staging = {
   RESTRO_DEMO_TARGET: 'staging',
-  GITHUB_ACTIONS: 'true',
-  GITHUB_REF_NAME: 'staging',
-  STAGING_DB_POOLER_HOST: HOST,
-  STAGING_DB_PROJECT_REF: REF,
+  PAYMENTS_ENV: 'staging',
+  BARSY_ENV: 'staging',
+  NODE_ENV: 'production',
   DATABASE_URL: appUrl(),
 }
 
-describe('the staging target, from the owner connection string', () => {
-  it('hands on the pooler host and the project ref', () => {
-    expect(stagingTargetOf(`postgresql://postgres.${REF}:x@${HOST}:5432${TAIL}`, SCRIPT)).toEqual({
-      poolerHost: HOST,
-      projectRef: REF,
-    })
-  })
-
-  it.each([
-    [undefined, /not set/],
-    ['not a url', /not a valid URL/],
-    [`mysql://postgres.${REF}:x@${HOST}:5432/postgres`, /not a Postgres/],
-    [`postgresql://postgres.${REF}:x@db.${REF}.supabase.co:5432/postgres`, /session pooler/],
-    [`postgresql://postgres.${REF}:x@localhost:5432/postgres`, /session pooler/],
-    [`postgresql://postgres:x@${HOST}:5432/postgres`, /postgres\.<project ref>/],
-    [`postgresql://restro_app.${REF}:x@${HOST}:5432/postgres`, /postgres\.<project ref>/],
-    [`postgresql://postgres.${REF}:x@${HOST}:5432/postgres?host=localhost`, /second host/],
-  ])('refuses %j', (url, message) => {
-    expect(() => stagingTargetOf(url, SCRIPT)).toThrow(message)
-  })
-
-  it('never puts the connection string in its message', () => {
-    const url = `postgresql://postgres:secret-value@${HOST}:5432/postgres`
-    expect(() => stagingTargetOf(url, SCRIPT)).toThrow(
-      expect.objectContaining({ message: expect.not.stringContaining('secret-value') }),
-    )
-  })
-})
-
 describe('db:seed:demo:staging refusals', () => {
-  it('runs as the app role on the staging pooler, under the workflow', () => {
-    expect(assertStagingDemoEnvironment(staging, SCRIPT)).toEqual({
-      poolerHost: HOST,
-      projectRef: REF,
-    })
-    expect(() =>
-      assertStagingDemoEnvironment(
-        { ...staging, DATABASE_URL: appUrl().replace('postgresql:', 'postgres:') },
-        SCRIPT,
-      ),
-    ).not.toThrow()
+  it("runs as the app role on staging's own database, once a person has typed the word", () => {
+    expect(() => assertStagingDemoEnvironment(staging, SCRIPT)).not.toThrow()
   })
 
   it.each([
-    ['without the flag', { RESTRO_DEMO_TARGET: undefined }, /RESTRO_DEMO_TARGET/],
-    ['with another flag value', { RESTRO_DEMO_TARGET: 'production' }, /RESTRO_DEMO_TARGET/],
-    ['outside GitHub Actions', { GITHUB_ACTIONS: undefined }, /workflow/],
-    ['from another branch', { GITHUB_REF_NAME: 'main' }, /staging branch/],
+    ['without the word', { RESTRO_DEMO_TARGET: undefined }, /RESTRO_DEMO_TARGET/],
+    ['with another word', { RESTRO_DEMO_TARGET: 'production' }, /RESTRO_DEMO_TARGET/],
+    ['from GitHub', { GITHUB_ACTIONS: 'true' }, /never from GitHub/],
+    ['from any CI', { CI: 'true' }, /never from GitHub/],
     ['with production payments', { PAYMENTS_ENV: 'production' }, /PAYMENTS_ENV/],
+    ['without a payments label', { PAYMENTS_ENV: undefined }, /PAYMENTS_ENV/],
+    ['in a production deployment', { BARSY_ENV: 'production' }, /BARSY_ENV/],
+    ['without a deployment label', { BARSY_ENV: undefined }, /BARSY_ENV/],
     ['under NODE_ENV development', { NODE_ENV: 'development' }, /NODE_ENV/],
-    ['without the expected host', { STAGING_DB_POOLER_HOST: undefined }, /POOLER_HOST/],
-    ['with localhost as the expected host', { STAGING_DB_POOLER_HOST: 'localhost' }, /POOLER_HOST/],
-    ['without the expected ref', { STAGING_DB_PROJECT_REF: '' }, /PROJECT_REF/],
     ['without a database', { DATABASE_URL: undefined }, /DATABASE_URL is not set/],
+    ['with words for a database', { DATABASE_URL: 'not a url' }, /not a valid URL/],
+    ['with another kind of database', { DATABASE_URL: 'mysql://restro-db/restro' }, /Postgres/],
   ])('refuses %s', (_name, over, message) => {
     expect(() => assertStagingDemoEnvironment({ ...staging, ...over }, SCRIPT)).toThrow(message)
   })
 
   it.each([
-    ['a local database', appUrl({ host: 'localhost', port: '54329' }), /this machine/],
-    ['127.0.0.1', appUrl({ host: '127.0.0.1' }), /this machine/],
-    ['a private host', appUrl({ host: 'postgres.railway.internal' }), /this machine/],
-    ['the direct host', appUrl({ host: `db.${REF}.supabase.co` }), /not the staging pooler/],
+    ['a local database', appUrl({ host: 'localhost', port: ':54329' }), /own database/],
+    ['127.0.0.1', appUrl({ host: '127.0.0.1' }), /own database/],
+    ['the database by its address', appUrl({ host: '172.20.0.2' }), /own database/],
+    ['another private host', appUrl({ host: 'postgres.internal' }), /own database/],
+    ['a name that only starts alike', appUrl({ host: 'restro-db.example.com' }), /own database/],
     [
-      'another pooler (production lives in another project or region)',
-      appUrl({ host: 'aws-1-eu-central-1.pooler.supabase.com' }),
-      /not the staging pooler/,
+      'two hosts',
+      'postgres://restro_app:x@restro-db,other.example.com:5432/restro',
+      /DATABASE_URL/,
     ],
-    ['the transaction pooler', appUrl({ port: '6543' }), /port/],
     [
-      'another database',
-      appUrl({ tail: TAIL.replace('/postgres', '/restro') }),
-      /postgres database/,
+      'the old hosted staging',
+      appUrl({
+        user: 'restro_app.abcdefghijklmnopqrst',
+        host: 'aws-0-eu-central-1.pooler.supabase.com',
+        tail: '/postgres?sslmode=verify-full&sslrootcert=/tmp/supabase-ca.crt',
+      }),
+      /own database/,
     ],
-    ['the owner role', appUrl({ user: `postgres.${REF}` }), /app role/],
-    ['the purge role', appUrl({ user: `restro_purge.${REF}` }), /app role/],
-    [
-      'the app role of another project',
-      appUrl({ user: 'restro_app.zzzzzzzzzzzzzzzzzzzz' }),
-      /app role/,
-    ],
-    ['the app role without a ref', appUrl({ user: 'restro_app' }), /app role/],
-    ['no certificate check', appUrl({ tail: '/postgres?sslmode=require' }), /certificate/],
-    ['a second host', appUrl({ tail: `${TAIL}&host=localhost` }), /second host/],
+    ['another port', appUrl({ port: ':6543' }), /port/],
+    ['no port', appUrl({ port: '' }), /port/],
+    ['another database', appUrl({ tail: '/postgres' }), /restro database/],
+    ['a half-made copy', appUrl({ tail: '/restro_incoming' }), /restro database/],
+    ['the owner role', appUrl({ user: 'restro_owner' }), /app role/],
+    ['the superuser', appUrl({ user: 'postgres' }), /app role/],
+    ['the purge role', appUrl({ user: 'restro_purge' }), /app role/],
+    ['the backup role', appUrl({ user: 'restro_backup' }), /app role/],
+    ['a second host', appUrl({ tail: '/restro?host=other.example.com' }), /after the database/],
+    ['another role after it', appUrl({ tail: '/restro?user=postgres' }), /after the database/],
   ])('refuses %s', (_name, url, message) => {
     expect(() => assertStagingDemoEnvironment({ ...staging, DATABASE_URL: url }, SCRIPT)).toThrow(
       message,
@@ -115,12 +79,44 @@ describe('db:seed:demo:staging refusals', () => {
   })
 
   it('names settings in its refusals, never their values', () => {
-    const env = { ...staging, DATABASE_URL: appUrl({ user: `postgres.${REF}` }) }
+    const env = { ...staging, DATABASE_URL: appUrl({ user: 'some_owner' }) }
     expect(() => assertStagingDemoEnvironment(env, SCRIPT)).toThrow(
       expect.objectContaining({
-        message: expect.not.stringMatching(/not-a-real-password|abcdefgh/),
+        message: expect.not.stringMatching(/not-a-real-password|some_owner/),
       }),
     )
+  })
+})
+
+describe("where staging's database name leads", () => {
+  const at =
+    (...addresses: string[]) =>
+    () =>
+      Promise.resolve(
+        addresses.map((address) => ({ address, family: address.includes(':') ? 6 : 4 })),
+      )
+
+  it.each(['10.0.3.4', '172.18.0.5', '192.168.1.2', 'fd00::5'])('accepts %s', async (address) => {
+    await expect(assertStagingDatabaseIsPrivate(SCRIPT, at(address))).resolves.toBeUndefined()
+  })
+
+  it.each([
+    ['a public address', ['203.0.113.7']],
+    ['this machine', ['127.0.0.1']],
+    ['a public address behind a private one', ['10.0.3.4', '203.0.113.7']],
+    ['a public IPv6 address', ['2001:db8::1']],
+    ['an address just outside the private range', ['172.32.0.1']],
+  ])('refuses %s', async (_name, addresses) => {
+    await expect(assertStagingDatabaseIsPrivate(SCRIPT, at(...addresses))).rejects.toThrow(
+      /outside this deployment/,
+    )
+  })
+
+  it('refuses where the name leads nowhere', async () => {
+    await expect(assertStagingDatabaseIsPrivate(SCRIPT, at())).rejects.toThrow(/no restro-db here/)
+    await expect(
+      assertStagingDatabaseIsPrivate(SCRIPT, () => Promise.reject(new Error('ENOTFOUND'))),
+    ).rejects.toThrow(/no restro-db here/)
   })
 })
 
@@ -149,19 +145,19 @@ describe('the staging demo password', () => {
   })
 })
 
-describe('a failure message for the public log', () => {
+describe('a failure message for the log', () => {
   it('cuts out the connection string, its parts and the secrets', () => {
     const env = {
       ...staging,
       STAGING_DEMO_PASSWORD: 'demo-password-for-tests',
       STAFF_PIN_PEPPER: 'pepper-for-tests-only',
     }
-    const message = `connect failed for ${env.DATABASE_URL}; user restro_app.${REF} at ${HOST}; password not-a-real-password; demo-password-for-tests; pepper-for-tests-only`
+    const message = `connect failed for ${env.DATABASE_URL}; user restro_app at restro-db; password not-a-real-password; demo-password-for-tests; pepper-for-tests-only`
     const out = redacted(message, stagingSecretsOf(env))
     for (const value of [
       'not-a-real-password',
-      REF,
-      HOST,
+      'restro_app',
+      'restro-db',
       'demo-password-for-tests',
       'pepper-for-tests-only',
     ]) {

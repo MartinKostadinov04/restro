@@ -18,7 +18,7 @@ import {
   updateIntegration,
   upsertBarsyVenues,
 } from '@restro/core/apply'
-import { hasOpenPrepayment } from '@restro/core/service'
+import { openCardPayment } from '@restro/core/service'
 import pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -28,7 +28,7 @@ import { listVenueCards } from './venues'
 import { unpublishVenueAction } from './venues-actions'
 
 /** The deletion asks the real question about prepayments, as the action does (#582). */
-const archiveChecks = { openPrepayments: hasOpenPrepayment }
+const archiveChecks = { openCardPayment }
 
 const asked = vi.hoisted(() => ({ tenantId: '', role: 'owner' }))
 const queue = vi.hoisted(() => ({

@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
-// The Studio's Structure on a screen (brief S6; D88, D89, D90, D92, D129): the subtabs, the menu
-// switcher, a section's layout toggle, which structure actions
+// The Studio's Structure on a screen (brief S6; D88, D89, D90, D92, D129): the subtabs, a section's layout toggle, which structure actions
 // a venue made by hand and a venue with a till offer, the "Overrides to review" badge, renaming in
 // place, Move up and Move down, and where the focus goes after "Rename". Delete asks nothing: its
 // toast takes it back (composer-undo.test.tsx). The server actions and the navigation are the only
@@ -17,7 +16,6 @@ import { renderWithIntl } from '@/test-utils'
 import type { ComposerState, RenameTarget } from './composer-context'
 import { ComposerSubtabs } from './composer-subtabs'
 import { ItemPane } from './item-pane'
-import { MenuBar } from './menu-bar'
 import { SectionTree } from './section-tree'
 import { makeTestState, type TestState, WithComposer } from './test-state'
 
@@ -31,11 +29,9 @@ vi.mock('next/navigation', () => ({
   usePathname: () => navigation.pathname,
   useSearchParams: () => new URLSearchParams(navigation.search),
 }))
-vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), dismiss: vi.fn() } }))
 
 const VENUE = 'vn_0123456789ABCDEFGHIJKL'
-const LIVE = 'nd_0000000000000000000001'
-const BRUNCH = 'nd_0000000000000000000002'
 
 beforeEach(() => {
   navigation.replace.mockReset()
@@ -88,7 +84,9 @@ describe('the subtabs, Structure and Design (D129)', () => {
   })
 
   it('shows Structure', () => {
-    renderWithIntl(<ComposerSubtabs venueId={VENUE} structure={structure} />, { locale: 'en' })
+    renderWithIntl(<ComposerSubtabs venueId={VENUE} view="structure" content={structure} />, {
+      locale: 'en',
+    })
     expect(screen.getByRole('tab', { name: 'Structure' }).getAttribute('aria-selected')).toBe(
       'true',
     )
@@ -97,43 +95,11 @@ describe('the subtabs, Structure and Design (D129)', () => {
 
   it('opens the Design page from the Design subtab, with the open menu', async () => {
     navigation.search = 'tab=studio&menu=nd_x'
-    renderWithIntl(<ComposerSubtabs venueId={VENUE} structure={structure} />, { locale: 'en' })
+    renderWithIntl(<ComposerSubtabs venueId={VENUE} view="structure" content={structure} />, {
+      locale: 'en',
+    })
     await userEvent.click(screen.getByRole('tab', { name: 'Design' }))
     expect(assign).toHaveBeenCalledWith(`/venues/${VENUE}/design?menu=nd_x`)
-  })
-})
-
-describe('the menu switcher', () => {
-  const MENUS = [
-    { id: LIVE, name: null, live: true },
-    { id: BRUNCH, name: 'Brunch', live: false },
-  ]
-  function bar(overrides: Partial<Parameters<typeof MenuBar>[0]> = {}) {
-    return renderWithIntl(
-      <MenuBar venueId={VENUE} venueName="Club" menus={MENUS} currentId={LIVE} {...overrides} />,
-      { locale: 'en' },
-    )
-  }
-
-  it('lists the venue’s menus, the live one marked; a menu without a name is the venue’s', async () => {
-    bar()
-    await userEvent.click(screen.getByTestId('menu-switcher'))
-    const options = screen.getAllByTestId('menu-option')
-    expect(options.map((option) => option.textContent)).toEqual(['ClubOpens by default', 'Brunch'])
-    expect(within(options[0] as HTMLElement).getByTestId('menu-live')).toBeTruthy()
-  })
-
-  it('opens another menu in the URL, leaving the old menu’s section and item behind', async () => {
-    navigation.search = 'tab=studio&section=nd_s&item=nd_i'
-    bar()
-    await userEvent.click(screen.getByTestId('menu-switcher'))
-    await userEvent.click(screen.getByRole('option', { name: 'Brunch' }))
-    await waitFor(() => expect(navigation.replace).toHaveBeenCalledTimes(1))
-    const url = new URL(navigation.replace.mock.calls[0]?.[0] as string, 'http://x')
-    expect(url.searchParams.get('menu')).toBe(BRUNCH)
-    expect(url.searchParams.get('tab')).toBe('studio')
-    expect(url.searchParams.has('section')).toBe(false)
-    expect(url.searchParams.has('item')).toBe(false)
   })
 })
 
@@ -267,9 +233,7 @@ describe('what each kind of venue may do (D89, D90, D92)', () => {
     // no section menu, switch, rename, tick, "New", or drag.
     for (const testId of [
       'section-menu',
-      'section-visible',
       'section-layout',
-      'item-visible',
       'section-rename-start',
       'item-rename-start',
       'item-select',
@@ -279,7 +243,10 @@ describe('what each kind of venue may do (D89, D90, D92)', () => {
     ]) {
       expect(screen.queryAllByTestId(testId), testId).toHaveLength(0)
     }
-    expect(screen.queryAllByRole('switch')).toHaveLength(0)
+    // The switches that say what guests see are there, and cannot be pressed (#1365).
+    for (const control of screen.getAllByRole('switch')) {
+      expect(control).toHaveProperty('disabled', true)
+    }
     expect(screen.queryAllByRole('checkbox')).toHaveLength(0)
     expect(container.querySelectorAll('[data-rfd-drag-handle-draggable-id]')).toHaveLength(0)
     // The item's "…" menu only opens it (the sold-out mark is a right of its own).
@@ -365,7 +332,7 @@ describe('renaming in place', () => {
 })
 
 describe('"Overrides to review" (V12)', () => {
-  it('is a badge on the item with a stale override, and none on the others', () => {
+  it('is one kind on the line over the list, counting the items with a stale override', async () => {
     const state = venue('till')
     const lager = state.view.items[state.ids.lager]
     if (!lager) throw new Error('the test view has Lager')
@@ -375,11 +342,10 @@ describe('"Overrides to review" (V12)', () => {
     }
     state.selection = state.ids.beer
     inComposer(state, <ItemPane />)
-    expect(within(rowOf(state.ids.stout)).queryByTestId('review-badge')).toBeNull()
-    const badges = screen.getAllByTestId('review-badge')
-    expect(badges).toHaveLength(1)
-    expect(badges[0]?.getAttribute('data-count')).toBe('2')
-    expect(badges[0]?.textContent).toBe('2 overrides to review')
+    const link = screen.getByTestId('finish-kind')
+    expect(link.textContent).toBe('1 with text changed in barsy')
+    await userEvent.click(link)
+    expect(state.setNarrowed).toHaveBeenCalledWith('changed')
   })
 })
 
@@ -425,16 +391,16 @@ describe('Move up and Move down in the "…" menu (WCAG 2.5.7)', () => {
     expect(screen.queryByTestId('item-move-down')).toBeNull()
   })
 
-  it('a list filtered by tag has none either, as it cannot be dragged', async () => {
+  it('a narrowed list has none either, as it cannot be dragged', async () => {
     const state = venue('till')
     state.selection = state.ids.beer
-    state.tagFilter = new Set([state.ids.signature])
+    state.narrowed = 'changed'
     for (const id of [state.ids.lager, state.ids.stout]) {
       const item = state.view.items[id]
       if (!item) throw new Error('the test view has Lager and Stout')
       ;(state.view.items as Record<string, typeof item>)[id] = {
         ...item,
-        tags: [state.ids.signature],
+        reviewFields: ['name'],
       }
     }
     await openItemMenu(state, state.ids.stout)

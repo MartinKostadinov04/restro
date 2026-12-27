@@ -92,20 +92,23 @@ import {
   payFirstState,
   payingOffer,
 } from './pay-first'
-import { payingPausedAt } from './paying-pause'
+import { type PayingProblem, payingProblemAt } from './paying-problem'
 import { loadPayingConnection } from './payment-connection'
 import {
   type DisputeToDo,
   disputesToDo,
-  type RefundFailedAfterStorno,
+  type RefundFailed,
+  type RefundNotKnown,
   type RefundToDo,
   refundShownMinor,
-  refundsFailedAfterStorno,
+  refundsFailed,
+  refundsNotKnown,
   refundsToDo,
 } from './payment-todos'
 import type { Permission } from './permissions'
 import { type ReceiptToBring, receiptsToBring } from './receipt-rows'
 import { advanceLineRefunds } from './refund-advance'
+import { refundResultColumns } from './refund-result'
 import {
   byCodeUnits,
   groupHasUnreadTable,
@@ -603,8 +606,7 @@ async function sittingBills(
             position: paymentRefunds.linePosition,
             holdId: paymentRefunds.holdId,
             amountMinor: paymentRefunds.amountMinor,
-            failedAt: paymentRefunds.failedAt,
-            confirmedAt: paymentRefunds.confirmedAt,
+            ...refundResultColumns,
             actor: paymentRefunds.actor,
           })
           .from(paymentRefunds)
@@ -626,10 +628,13 @@ async function sittingBills(
   ]
   // A group payment's line has one row per card (#546), a line that used the prepayment one per
   // payment: "refunded" once every one is confirmed.
-  const refundOf = (paymentId: string, position: number): LineRefundState | null =>
-    lineRefundStanding(
+  // One whose result nobody knows is told as one that did not go through (#1290): see the bar.
+  const refundOf = (paymentId: string, position: number): LineRefundState | null => {
+    const state = lineRefundStanding(
       lineRows.filter((r) => r.billPaymentId === paymentId && r.position === position),
-    )?.state ?? null
+    )?.state
+    return state === 'unknown' ? 'failed' : (state ?? null)
+  }
   const read = new Map<string, SittingBill>()
   for (const table of input.tables) {
     const reading = readings.get(table.tableId)
@@ -1293,10 +1298,9 @@ export interface Tonight {
   }[]
   /**
    * Why card payments in the app are stopped at the venue, or null while they flow (or were never
-   * offered): the provider's breaker (`paused`), access to the account lost (`lost`) or the account
-   * unable to take card payments (`restricted`). Every role that sees Tonight reads it (#115).
+   * offered). Every role that sees Tonight reads it (#115).
    */
-  readonly paying: 'paused' | 'lost' | 'restricted' | null
+  readonly paying: PayingProblem | null
   /**
    * The first thing the Paying setup still misses, while the account is connected but card payments
    * are not on yet (RR-O1); null once they are on, and while there is no connected account.
@@ -1329,12 +1333,13 @@ export interface Tonight {
   readonly shares?: readonly GatheringShare[]
   /**
    * Refunds the venue made in its provider's dashboard that still wait for a storno (#222), the
-   * ones that did not go through after their storno was made (tonight's only), and the disputes
-   * still open: for managers and owners (`money.follow_up`) and a shared device, null otherwise.
+   * ones that did not go through and still ask for a person (for three days), the ones nobody knows
+   * the end of (#1290), and the disputes still open: for managers and owners (`money.follow_up`) and a shared device, null otherwise.
    */
   readonly refunds?: {
     readonly storno: readonly RefundToDo[]
-    readonly failed: readonly RefundFailedAfterStorno[]
+    readonly unknown: readonly RefundNotKnown[]
+    readonly failed: readonly RefundFailed[]
     readonly disputes: readonly DisputeToDo[]
   } | null
   /**
@@ -1635,15 +1640,16 @@ export async function readTonight(
     const followsUp = held.has('money.follow_up') || grants.device === true
     const refundTodos = followsUp
       ? await (async () => {
-          // One after the other: all three run on this transaction's one connection (#572).
+          // One after the other: all four run on this transaction's one connection (#572).
           const reads = [
             await refundsToDo(tx, venue.id),
-            await refundsFailedAfterStorno(
+            await refundsFailed(
               tx,
               venue.id,
               new Date((input.now ?? new Date()).getTime() - 3 * 24 * 60 * 60 * 1000),
             ),
             await disputesToDo(tx, venue.id),
+            await refundsNotKnown(tx, venue.id),
           ] as const
           const readsTips = held.has('night.view_full') && grants.device !== true
           // The rows show at most the payment less its tip to those who read no tips; the true
@@ -1662,7 +1668,8 @@ export async function readTonight(
                 }
           return {
             storno: reads[0].map(shown),
-            // A refund that failed after its storno stays for three days, whatever the night.
+            unknown: reads[3].map(shown),
+            // A refund that failed and still asks for a person stays for three days, whatever the night.
             failed: reads[1].map(shown),
             disputes: readsTips
               ? reads[2]
@@ -1794,14 +1801,7 @@ export async function readTonight(
 
     // Why paying is stopped, for every role (the guest's phone already says "Ask your waiter").
     const connection = await loadPayingConnection(tx, venue.id)
-    const paying: Tonight['paying'] =
-      connection.state === 'lost_access'
-        ? connection.checks.lostReason === 'account_restricted'
-          ? 'restricted'
-          : 'lost'
-        : connection.state === 'connected' && (await payingPausedAt(tx, venue.id))
-          ? 'paused'
-          : null
+    const paying = await payingProblemAt(tx, venue.id, connection)
 
     const tonight: Tonight = {
       serviceDate: day,

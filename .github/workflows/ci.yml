@@ -313,10 +313,10 @@ jobs:
   # Migrations under an owner shaped like the hosted one (RR-O9, RR-43). The other jobs migrate as
   # the service container's superuser, so a migration that works only for a superuser would pass
   # them and fail on the hosted database (RR-44, RR-45). Here the database is owned by
-  # `restro_owner`, which has what staging's `postgres` has (query 7 of
-  # docs/runbooks/supabase-setup.md, run on staging by Martin 11-07: rolsuper false,
-  # rolbypassrls true): LOGIN, CREATEROLE, CREATEDB and BYPASSRLS, no SUPERUSER. Every migration
-  # and `db:roles` run as that owner; the catalog tests then read what it built, using the
+  # `restro_owner`, shaped like the owner of staging's own database
+  # (docker/database/init.sh, D216) and like Supabase's `postgres` (query 7 of
+  # docs/runbooks/supabase-setup.md, Martin 11-07: rolsuper false, rolbypassrls true): LOGIN,
+  # CREATEROLE, CREATEDB and BYPASSRLS, no SUPERUSER. Every migration and `db:roles` run as that owner; the catalog tests then read what it built, using the
   # superuser for their own set-up (tests/database.ts requires one). Tests that insert rows are
   # not run here (they run in `unit`).
   migrations-hosted-owner:

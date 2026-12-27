@@ -11,7 +11,7 @@
 
 import { canonicalJson } from '../hash'
 import type { NodeId } from '../ids'
-import type { Locale } from '../locales'
+import { isLocale, LOCALES, type Locale } from '../locales'
 import { compareVisibility } from '../resolve/compare-visibility'
 import type { MenuSnapshot, SnapshotItem } from './schema'
 
@@ -69,6 +69,26 @@ const EMPTY: SnapshotDiff = {
 }
 
 const same = (a: unknown, b: unknown) => canonicalJson(a) === canonicalJson(b)
+
+/**
+ * A snapshot with each of its texts only in `locales`, the languages guests see on both menus, so
+ * that switching a language on or off reads as one change and not as one for every item with a text
+ * in it (D218). A text in none of them stays as the first one it has: that is what guests read.
+ */
+function readIn<T>(value: T, locales: ReadonlySet<Locale>): T {
+  if (Array.isArray(value)) return value.map((entry) => readIn(entry, locales)) as T
+  if (value === null || typeof value !== 'object') return value
+  const keys = Object.keys(value)
+  if (keys.length > 0 && keys.every(isLocale)) {
+    const written = LOCALES.filter((locale) => Object.hasOwn(value, locale))
+    const read = written.filter((locale) => locales.has(locale))
+    const kept = read.length > 0 ? read : written.slice(0, 1)
+    return Object.fromEntries(kept.map((locale) => [locale, value[locale as keyof T]])) as T
+  }
+  return Object.fromEntries(
+    Object.entries(value).map(([key, entry]) => [key, readIn(entry, locales)]),
+  ) as T
+}
 
 /** The name to sort and show by: the default language, else any language. */
 function sortName(name: SnapshotItem['name'], preferred: Locale): string {
@@ -176,20 +196,26 @@ export function diffSnapshots(live: MenuSnapshot | null, next: MenuSnapshot): Sn
     .map((id) => ({ id, name: next.items[id]?.name ?? {} }))
     .sort(sorted)
 
+  const onBoth = new Set(
+    live.locales.available.filter((locale) => next.locales.available.includes(locale)),
+  )
+  const was = readIn(live, onBoth)
+  const will = readIn(next, onBoth)
+
   const priceChanged: DiffPrice[] = []
   const renamed: DiffRename[] = []
   const otherChanged: DiffItem[] = []
   for (const id of common) {
-    const before = live.items[id]
-    const after = next.items[id]
+    const before = was.items[id]
+    const after = will.items[id]
     if (before === undefined || after === undefined || same(before, after)) continue
+    const from = live.items[id]?.name ?? {}
+    const to = next.items[id]?.name ?? {}
     if (!same(before.price, after.price) || !same(before.price_from, after.price_from)) {
-      priceChanged.push({ id, name: after.name, from: before.price, to: after.price })
+      priceChanged.push({ id, name: to, from: before.price, to: after.price })
     }
-    if (!same(before.name, after.name)) renamed.push({ id, from: before.name, to: after.name })
-    if (!same(restOf(live, before), restOf(next, after))) {
-      otherChanged.push({ id, name: after.name })
-    }
+    if (!same(before.name, after.name)) renamed.push({ id, from, to })
+    if (!same(restOf(was, before), restOf(will, after))) otherChanged.push({ id, name: to })
   }
   priceChanged.sort(sorted)
   otherChanged.sort(sorted)
@@ -200,25 +226,25 @@ export function diffSnapshots(live: MenuSnapshot | null, next: MenuSnapshot): Sn
     // published before the design carried (D69).
     look: () =>
       !same(
-        [live.theme, live.design ?? null, live.presentation ?? null],
-        [next.theme, next.design ?? null, next.presentation ?? null],
+        [was.theme, was.design ?? null, was.presentation ?? null],
+        [will.theme, will.design ?? null, will.presentation ?? null],
       ),
     sections: () =>
-      !same(sectionsView(live, common, commonSections), sectionsView(next, common, commonSections)),
+      !same(sectionsView(was, common, commonSections), sectionsView(will, common, commonSections)),
     // The menu's own texts.
     menu: () =>
       !same(
-        [live.menu.title, live.menu.intro, live.menu.availability],
-        [next.menu.title, next.menu.intro, next.menu.availability],
+        [was.menu.title, was.menu.intro, was.menu.availability],
+        [will.menu.title, will.menu.intro, will.menu.availability],
       ),
     // The guest services the menu offers (D71).
-    features: () => !same(live.features ?? null, next.features ?? null),
+    features: () => !same(was.features ?? null, will.features ?? null),
     languages: () =>
       !same(
-        [live.locales, live.currency, live.field_types],
-        [next.locales, next.currency, next.field_types],
+        [was.locales, was.currency, was.field_types],
+        [will.locales, will.currency, will.field_types],
       ),
-    tags: () => !same(tagsView(live, common), tagsView(next, common)),
+    tags: () => !same(tagsView(was, common), tagsView(will, common)),
   }
   const areas = DIFF_AREAS.filter((area) => differs[area]())
 

@@ -81,7 +81,13 @@ function SyncBlock({ venueId, view }: { venueId: string; view: LinkedMenuSource 
         </Alert>
       ) : null}
       <div className="flex flex-wrap items-center gap-3">
-        <Button type="button" onClick={press} disabled={!gate.enabled || pending}>
+        {/* Wider than a 320 px phone's column in Bulgarian: the label wraps, the page never scrolls. */}
+        <Button
+          type="button"
+          className="h-auto min-h-9 max-w-full shrink whitespace-normal phone:h-auto phone:min-h-11"
+          onClick={press}
+          disabled={!gate.enabled || pending}
+        >
           <RefreshCwIcon aria-hidden className={pending ? 'animate-spin' : undefined} />
           {pending ? t('starting') : t('button')}
         </Button>

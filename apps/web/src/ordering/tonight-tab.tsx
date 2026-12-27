@@ -32,6 +32,11 @@ import { TonightPanel } from './tonight-panel'
 import { TonightTabs } from './tonight-tabs'
 import { isTonightView, TONIGHT_VIEW_NAMES, type TonightViewName } from './tonight-views'
 
+/** The number of a Log line in an address, or null for anything that is not one. */
+function entrySeq(entry: string | undefined): number | null {
+  return entry !== undefined && /^[1-9]\d{0,14}$/.test(entry) ? Number(entry) : null
+}
+
 export async function TonightTab({
   tenantId,
   venue,
@@ -40,6 +45,7 @@ export async function TonightTab({
   sessionId,
   view,
   day,
+  entry,
   viewer,
 }: {
   /** The page guard's facts about the person, for the screen's mark (#1203). */
@@ -54,6 +60,8 @@ export async function TonightTab({
   view?: string | undefined
   /** `?day=`: the night of the Log and the end of the night. */
   day?: string | undefined
+  /** `?entry=`: the line of the Log a payment's "Why" opens (#1290), by its number. */
+  entry?: string | undefined
 }) {
   const t = await getTranslations('tonight')
   // On a shared device, whether the person who typed a PIN a moment ago is still on it: the
@@ -123,12 +131,20 @@ export async function TonightTab({
       <FailedBlock text={t('so_fail')} />
     )
   } else if (open === 'log') {
+    const seq = entrySeq(entry)
     const result = await loadLog(scope, {
       locale: (await getLocale()) === 'en' ? 'en' : 'bg',
       ...(day === undefined ? {} : { day }),
+      ...(seq === null ? {} : { reach: seq }),
     })
     content = result.ok ? (
-      <LogTab key={result.log.day} initial={result.log} frame={result.frame} mark={mark} />
+      <LogTab
+        key={`${result.log.day} ${seq ?? ''}`}
+        initial={result.log}
+        frame={result.frame}
+        mark={mark}
+        entry={seq}
+      />
     ) : (
       <FailedBlock text={t('lg_fail')} />
     )

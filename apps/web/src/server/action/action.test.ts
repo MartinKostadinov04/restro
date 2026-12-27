@@ -1,5 +1,6 @@
 // The wrapper every server action and route is made through, against a real Postgres as the
 // restro_app role. The session is the only fake.
+import { createHmac } from 'node:crypto'
 import { newId } from '@restro/core'
 import { roleRows } from '@restro/core/role-rows-testing'
 import type pg from 'pg'
@@ -20,6 +21,9 @@ vi.mock('next/headers', async () => (await import('../security/attack-session'))
 vi.mock('next-intl/server', async () => (await import('../security/attack-session')).intlModule)
 vi.mock('@/server/jobs', async () => (await import('../security/attack-session')).jobsModule)
 vi.mock('@/server/log', async () => (await import('../security/attack-session')).logModule)
+
+/** Made for this file: what a person's PIN is looked up with. */
+const PEPPER = 'a-test-pepper-of-at-least-32-characters'
 
 const refused = (why: readonly Refusal[]) => ({ ok: false as const, why })
 const AtVenue = z.strictObject({ venueId: z.string() })
@@ -48,6 +52,7 @@ describe.skipIf(!hasDatabase)('the wrapper (as the restro_app role)', () => {
 
   beforeAll(async () => {
     useTestServerEnvironment()
+    process.env.STAFF_PIN_PEPPER = PEPPER
     owner = openOwnerPool()
     org = await seedOrg(getPool(), owner, 'WRAPPER')
     other = await seedOrg(getPool(), owner, 'WRAPPED')
@@ -164,6 +169,65 @@ describe.skipIf(!hasDatabase)('the wrapper (as the restro_app role)', () => {
     expect(await made()(here())).toEqual(refused(['not_allowed']))
     await name(null)
     expect(await made(true)(here())).toEqual(refused(['not_allowed']))
+  })
+
+  it('asks the person the PIN typed with the action names, and nobody else (#1290)', async () => {
+    const [{ id: venueId, staff, role }] = org.venues
+    const answer = action(
+      {
+        permission: 'payments.answer',
+        input: z.strictObject({ venueId: z.string(), pin: z.string().optional() }),
+        venue: (input) => input.venueId,
+        pinPerson: true,
+        pin: (input) => input.pin,
+        refused: (why, detail) => ({ ok: false as const, why, ...detail }),
+        event: 'test_failed',
+      },
+      async ({ actor }) => ({ ok: true as const, actor }),
+    )
+    const allow = (permissions: readonly string[]) =>
+      owner.query('update restro.venue_roles set permissions = $2::jsonb where id = $1', [
+        role,
+        JSON.stringify(permissions),
+      ])
+    const { rows } = await owner.query('select permissions from restro.venue_roles where id = $1', [
+      role,
+    ])
+    await owner.query(
+      'update restro.staff_members set pin_hmac = $2, pin_sealed = $3, pin_set_at = now() where id = $1',
+      [
+        staff,
+        createHmac('sha256', PEPPER).update(`${org.tenantId}|4821`).digest('hex'),
+        'not used',
+      ],
+    )
+    await owner.query(
+      `update restro.shared_devices set person_staff_member_id = null, person_at = null
+        where session_id = $1`,
+      [tablet],
+    )
+    await allow(['night.view', 'money.follow_up'])
+
+    // On a person's own sign-in a PIN means nothing.
+    expect(await answer({ venueId, pin: '4821' })).toEqual(refused(['not_shared_device']))
+    asOwner({ sessionId: tablet })
+    expect(await answer({ venueId, pin: '0000' })).toEqual(refused(['pin_wrong']))
+    const actor = { kind: 'staff', staffMemberId: staff, sessionId: tablet }
+    expect(await answer({ venueId, pin: '4821' })).toEqual({ ok: true, actor })
+    // The tablet remembers them now. Once they may not, somebody else's PIN is asked for, and their
+    // own changes nothing.
+    expect(await answer({ venueId })).toEqual({ ok: true, actor })
+    await allow(['night.view'])
+    expect(await answer({ venueId })).toEqual(refused(['not_allowed', 'pin_required']))
+    expect(await answer({ venueId, pin: '4821' })).toEqual(refused(['not_allowed']))
+    // Four more wrong ones, and the tablet waits.
+    for (let n = 0; n < 4; n += 1) await answer({ venueId, pin: '0000' })
+    expect(await answer({ venueId, pin: '4821' })).toEqual({
+      ok: false,
+      why: ['device_waiting'],
+      retryAfterSeconds: expect.any(Number),
+    })
+    await allow(rows[0].permissions)
   })
 
   it('does not know a tablet of another venue, as before the wrapper', async () => {

@@ -28,7 +28,7 @@ Status: **firm** (agreed), **applied** (done or in force), **pending** (stated o
 | [D21](decisions/D21.md) | New barsy items publish automatically | firm; see D50 |
 | [D22](decisions/D22.md) | Sold-out items are greyed out with no order button | firm; source is D46; superseded by D131 (sold-out items are hidden) |
 | [D23](decisions/D23.md) | TypeScript end to end | firm |
-| [D24](decisions/D24.md) | A missing language is added by hand in the translations tab | firm |
+| [D24](decisions/D24.md) | A missing language is added by hand in the translations tab | firm; refined by D218 |
 | [D25](decisions/D25.md) | Legal checks per country | firm |
 | [D26](decisions/D26.md) | A venue may opt in to push our translations into barsy, only if the API allows it | pending (wanted); back-office write, needs its own decision (D110) |
 | [D27](decisions/D27.md) | Table access in v0: the QR token only | superseded by D118 |
@@ -47,7 +47,7 @@ Status: **firm** (agreed), **applied** (done or in force), **pending** (stated o
 | [D40](decisions/D40.md) | Build the doc's document model plus a generic shell/face contract | firm |
 | [D41](decisions/D41.md) | barsy freshness by polling | firm; refined by D110 and D125 (POS webhooks only) |
 | [D42](decisions/D42.md) | Allergens are a plain EU-14 enum_set attribute | firm |
-| [D43](decisions/D43.md) | Supabase Postgres only, free plan, restro-staging and restro-prod, Data API off | refined by D54; staging refined by D172 |
+| [D43](decisions/D43.md) | Supabase Postgres only, free plan, restro-staging and restro-prod, Data API off | refined by D54 and D215; staging refined by D172 and D216 |
 | [D44](decisions/D44.md) | E:\Restro is the repo | firm |
 | [D45](decisions/D45.md) | Service day ends 07:00 local, per venue | firm |
 | [D46](decisions/D46.md) | Sold out: barsy's for-sale flag is the source | firm |
@@ -58,7 +58,7 @@ Status: **firm** (agreed), **applied** (done or in force), **pending** (stated o
 | [D51](decisions/D51.md) | Platform code and patterns may be reused, ported to TypeScript | firm |
 | [D52](decisions/D52.md) | pnpm 10.34.6 and Node 24.21.0 pinned per repo via use-node-version | applied |
 | [D53](decisions/D53.md) | Local Postgres without Docker | applied |
-| [D54](decisions/D54.md) | restro-staging is in West EU | applied |
+| [D54](decisions/D54.md) | restro-staging is in West EU | applied; refined by D216 |
 | [D55](decisions/D55.md) | Stage 2 plan approved | firm |
 | [D56](decisions/D56.md) | Read public catalogue data only | firm; refined by D88 (a venue's menus are barsy's designated roots) |
 | [D57](decisions/D57.md) | Menu photos in private R2 bucket restro-assets-staging | applied |
@@ -81,7 +81,7 @@ Status: **firm** (agreed), **applied** (done or in force), **pending** (stated o
 | [D74](decisions/D74.md) | The sidebar lists the venues and the organisation's Settings | superseded by D161 (off a venue it keeps this list) |
 | [D75](decisions/D75.md) | When barsy has no public name for an item, option or category, Restro shows barsy's… | firm |
 | [D76](decisions/D76.md) | Deleting a venue (owners, after typing its name) archives it | firm |
-| [D77](decisions/D77.md) | A venue's menu languages come from one core function every workflow calls | firm |
+| [D77](decisions/D77.md) | A venue's menu languages come from one core function every workflow calls | firm; refined by D217 and D218 |
 | [D78](decisions/D78.md) | Superseded by D87: a venue's source never changes | superseded by D87 |
 | [D79](decisions/D79.md) | The pilot's till is Mistral / Zamboo | firm |
 | [D80](decisions/D80.md) | Custom domains (owner self-service, subdomains only, guest menu and table codes only) | firm |
@@ -107,7 +107,7 @@ Status: **firm** (agreed), **applied** (done or in force), **pending** (stated o
 | [D100](decisions/D100.md) | A guest feature declares whether it needs a table code | firm; refines D71; refined by D170 (song requests declare no, and the way in is the venue's menu) |
 | [D101](decisions/D101.md) | Reservations become a module of the platform on Areas and Tables, hosted page first | direction; after ordering from the menu (T83) |
 | [D102](decisions/D102.md) | The night promise: the menu never goes down; everything else degrades to paused and alerts | firm; refined by D120 (push alerts, the outside watchdog) |
-| [D103](decisions/D103.md) | Keep the D43 hosting split through 10 clubs; agent time goes into portability, not moves | firm; staging refined by D172 |
+| [D103](decisions/D103.md) | Keep the D43 hosting split through 10 clubs; agent time goes into portability, not moves | firm; staging refined by D172; refined by D215; amended by D219 (no split into separate schemas) |
 | [D104](decisions/D104.md) | Fable plans the heavy zone; "I don't know" gets a higher model's proposal | firm; refines D58; refined by D108 and D133 |
 | [D105](decisions/D105.md) | Templates are designed by agents in the repo, from the menu functionality file | firm; supersedes D63; refines D69; refined by D128 (a template is a Style preset; how a Style is made) |
 | [D106](decisions/D106.md) | The design-skill set in force: frontend-design vendored for templates, Vercel rules pinned, UI UX Pro Max rejected | firm; refined by D109, D123, D146 |
@@ -133,7 +133,7 @@ Status: **firm** (agreed), **applied** (done or in force), **pending** (stated o
 | [D126](decisions/D126.md) | Stripe is the first payment provider; the pretend till stays for tables and bills | firm; refines D98 and D122; refined by D125 and D148 |
 | [D127](decisions/D127.md) | How the guest page pays: the commands, the route with its failure rules, Stripe's notices, tips only on the same receipt, the smallest card payment, the bank's check on every payment, where each call runs | firm; refines D98, D121, D122 and D125; its order (close, then capture; 3.1, with 3.5, 3.10 and 3.14) is reversed by D202: the money is taken first, the receipt after |
 | [D128](decisions/D128.md) | One renderer draws every guest menu from one option list; a Style is a preset of it | firm; supersedes D69 in part and D105's "how a template is made"; revises D92's "no presets" |
-| [D129](decisions/D129.md) | The Studio: one design per venue, Simple and Advanced, Done saves the whole design | firm; refines D128; revises D92; refines D122; refined by D159 |
+| [D129](decisions/D129.md) | The Studio: one design per venue, Simple and Advanced, Done saves the whole design | firm; refines D128; revises D92; refines D122; refined by D159; refined by D217 |
 | [D130](decisions/D130.md) | The design option set: 48 options on 14 pages, and the never-list | firm; refines D128 and D129; refined by D159 |
 | [D131](decisions/D131.md) | Sold-out and unavailable items are hidden; scheduled items are out of scope | firm; supersedes D22 |
 | [D132](decisions/D132.md) | Three wordings settled: a stamped new bill is never resent, a payment's return address, refunds are read and never made | firm; refines D112, D116 and D127 |
@@ -160,12 +160,12 @@ Status: **firm** (agreed), **applied** (done or in force), **pending** (stated o
 | [D153](decisions/D153.md) | A bar tablet is paired with a one-time code, not with an account | firm; refines D141; refined by D212 (the code becomes the only way) |
 | [D154](decisions/D154.md) | A bill move between tables is the staff’s, at the POS, and a close carries our reference and nothing about the guest | §1 withdrawn by Martin 11-24; §2 firm on the lead’s side; refines D122 and D127; §1’s “settling on its own” refined by D160 |
 | [D155](decisions/D155.md) | Ordering, reservations and song requests are modules, switched on per venue | firm; who switches them: D210 |
-| [D156](decisions/D156.md) | Each module has its own Settings | firm; refines D97 |
+| [D156](decisions/D156.md) | Each module has its own Settings | firm; refines D97; refined by D217 |
 | [D157](decisions/D157.md) | A person opens only what their role at that venue works | firm; refines D141 and D97 |
 | [D158](decisions/D158.md) | Restro opens inside the venue | firm; extends D141 |
 | [D159](decisions/D159.md) | The Design panel opens on a list of parts, and an option's picture draws the part alone | firm; refines D129 and D130 |
 | [D160](decisions/D160.md) | A party’s tables can be paid in one payment, and guests can share a bill by amount, settling together | firm; refines D139 (13.13), D154 §1 and D127; part payment waits on Mistral; 2.1 and 2.9/2.14 reversed by D202: every hold is captured before the one close |
-| [D161](decisions/D161.md) | The admin is organised around the open venue | firm; supersedes D74; refines D97 |
+| [D161](decisions/D161.md) | The admin is organised around the open venue | firm; supersedes D74; refines D97; refined by D217 |
 | [D162](decisions/D162.md) | A song request has one price the venue sets, and no amounts are shown to anyone | firm; supersedes D99's bidding model (ordering by amount, visible amounts, backers, boosts, the minimum paid request) |
 | [D163](decisions/D163.md) | The guest's money is held when he asks and taken only when the DJ marks the song played | firm; supersedes D99's capture on accept and its night-end-only release |
 | [D164](decisions/D164.md) | One timestamped queue, and the few in front of the DJ have no order among them | firm; supersedes D99's lock window |
@@ -176,7 +176,7 @@ Status: **firm** (agreed), **applied** (done or in force), **pending** (stated o
 | [D169](decisions/D169.md) | Paid greetings come in two kinds, are approved or refused with no revision loop, and settle on their song's marker | firm |
 | [D170](decisions/D170.md) | A song request carries no table, and the way in is the venue's own menu | firm; refines D100; closes D99's and D100's deferral of the entry point (T81) |
 | [D171](decisions/D171.md) | The venue's settings for song requests, and the defaults an owner never has to think about | firm; supersedes D99's venue settings; refined by D209 (a same-song pause of 0 still waits one minute) |
-| [D172](decisions/D172.md) | Staging runs on Coolify on Martin's own server; production's host stays open | firm; refines D43 and D103 for staging only; refined by D179 |
+| [D172](decisions/D172.md) | Staging runs on Coolify on Martin's own server; production's host stays open | firm; refines D43 and D103 for staging only; refined by D179; refined by D216 |
 | [D173](decisions/D173.md) | A cache of an outside system's own objects is written by one narrow writer beside the two write paths | firm; refines rule 1 and D122 §9 by naming the third kind of data; replaces the lead's provisional ruling of 11-25 on #520 |
 | [D174](decisions/D174.md) | A song row is kept only while something refers to it and refreshed by its id before its thirty days are up | firm; settles #522's retention and source, replacing "keeps songs permanently"; the imported catalogue becomes #567 |
 | [D175](decisions/D175.md) | A prepayment's receipt is due when the money is taken: the POS issues it, emailed where it can, and the till to-do is the fallback | firm (Martin 11-28); refines D136; refined by D181 (the one advance discount at an in-app close) |
@@ -198,7 +198,7 @@ Status: **firm** (agreed), **applied** (done or in force), **pending** (stated o
 | [D191](decisions/D191.md) | A complete menu read is adopted, and a big change raises a notification instead of a hold | firm (Martin 12-05); amends D96 and D21 (the >30% hold on an automatic publish) and the absence hold of a menu read (T62); rule 6 and the floor's 30% rule unchanged; built by #922 |
 | [D192](decisions/D192.md) | A quiet POS connection is checked about once a minute during service hours | firm (Martin 12-05); amends D120 ("No checks during the night"); the pre-opening check and the breaker's rules unchanged; built by #925 |
 | [D193](decisions/D193.md) | What limits a single guest's song requests, and what orders the queue | firm (Martin 12-06); adds the eleventh setting to D171 and extends D163's release to free requests; amends D162 and D166: the queue is ordered by the total amount paid, the earlier ask breaking a tie; the code change is #946 |
-| [D194](decisions/D194.md) | The Table manager: each POS table is tagged Not assigned, Guest or Payment, and a complete floor read is adopted | firm (Martin 12-06); amends D95, D191 §5, D122 §7, D125 2.3; staff's part-bill tables stay Not assigned; only Guest tables count for paying, Tonight and the table picker |
+| [D194](decisions/D194.md) | The Table manager: each POS table is tagged Not assigned, Guest or Payment, and a complete floor read is adopted | firm (Martin 12-06); amends D95, D191 §5, D122 §7, D125 2.3; staff's part-bill tables stay Not assigned; only Guest tables count for paying, Tonight and the table picker; amended by D219 (no scanning to relink a table) |
 | [D195](decisions/D195.md) | A table gone from the POS is kept in the background, then archived | firm (Martin 12-06); amends D194 points 10–11: a gone table counts nowhere and is hidden, comes back if listed again, Remove now from one grouped notification, archived after 7 days and 3 complete reads |
 | [D196](decisions/D196.md) | The venue's price decides, and a free request is a door the venue opens | firm (Martin 12-07); completes D162 and D171 for the venue with no price; builds D162's free-request setting and D169's greeting switches rather than amending them; overturns the guard that refused turning requests on with no price; D193's limits and the two queue blocks unchanged; #982 and its three follow-on tickets; its open question — whether the free door may be used on a song that already has a live paid request — was answered in #992 on 12-07, "Yes to both", and D199 holds the record |
 | [D197](decisions/D197.md) | A join takes tonight's price | firm (Martin 12-09); restores D166's one price to the price D162 set; D162 point 4 and D196's "already waiting keep the price they were asked at" are untouched, since both govern the first asker; fixes the queue line and the decide line, which named the venue's price while the charge was the row's; no per-row amount published; #1012, #992 |
@@ -222,3 +222,8 @@ Status: **firm** (agreed), **applied** (done or in force), **pending** (stated o
 | [D212](decisions/D212.md) | Fine permissions for the whole product, in roles that belong to the organisation | firm (Martin 12-23, "do it now"); replaces the roles part of D122 §7: one person may have several roles, every permission is visible in groups with search, and the check sits inside the write; refines D141 and D153; needs D211; the passkey on phones and the order of the build are the lead's calls |
 | [D213](decisions/D213.md) | How a payment ends when a club removes Restro at Stripe | firm (Martin 12-23, "stopped by restro not by the people inside"); refines D127 and D181: it closes by itself with a trace in the Log, and by hand only where Stripe's message never came, by Restro's team; the two endings, when the bill's items go free and the account rule are the payments area's calls; refined by D214 (a booking's prepayment with no answer ends at once too) |
 | [D214](decisions/D214.md) | What happens to a payment when the provider can't be reached, or nobody knows how it ended | firm (Martin 12-24, "Yes, start"); refines D213 and D202: a booking's prepayment nobody knows the outcome of is never asked for again, and nine more choices, most not built yet; number 10 of the spec is not approved |
+| [D215](decisions/D215.md) | Prefer free tools until the first production | firm as a preference, not a rule (Martin 12-24, "not strict rule but a preference if only situation allows it"); refines D43 and D103: the free option first, a paid one where the situation does not allow it; Supabase stays on the free plan for now, and Pro before money flows is unchanged; refined by D216 (staging leaves Supabase) |
+| [D216](decisions/D216.md) | Staging's database is our own Postgres, on staging's server | firm (Martin 12-24, "yes and copy the data"); refines D43, D54, D172 and D215 for staging only: a private database service, its updates run in every deploy, the data copied once; production is not part of it |
+| [D217](decisions/D217.md) | The Studio's Structure shows what guests see, with Tags beside it and one Settings entry in the side menu | firm (Martin 12-26, "Approve the draft"); refines D129 (a third view, Tags, holds the guests' filter), D156 and D161 (one Settings entry in the side menu) and D77 (the owner may add and remove languages); refined by D218 |
+| [D218](decisions/D218.md) | The venue chooses which languages guests see, and staff translations stay | firm (Martin 12-26, "Build it this way"); refines D217 (its line on the menu's languages), D77 (the coverage rule decides once, then a person does) and D24 (a translation typed by staff wins over a later one from the POS) |
+| [D219](decisions/D219.md) | One database schema, with every table's area in a list; and no scanning to relink a table | firm (Martin 12-27, "go on with everything"); amends D103 (the split into separate Postgres schemas is no longer planned) and D194 point 9 (a table is relinked from the list, not by scanning its code) |

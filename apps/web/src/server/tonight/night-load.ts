@@ -5,6 +5,7 @@ import {
   type ActorFacts,
   type NightAccess,
   readLog,
+  readLogEnded,
   readNight,
   readNightAccess,
   readSentOrderDetail,
@@ -19,7 +20,9 @@ import { tillLabelOfVenue } from '../tables/service'
 import {
   type Frame,
   frameOf,
+  type LogLineView,
   type LogView,
+  logEndedView,
   logView,
   type NightView,
   nightView,
@@ -151,6 +154,8 @@ export async function loadLog(
     readonly search?: string
     readonly group?: string
     readonly limit?: number
+    /** A line to read down to, whatever the limit (#1290): the stop a payment's "Why" opens. */
+    readonly reach?: number
   },
 ): Promise<NightResult<{ log: LogView }>> {
   const { locale, ...rest } = query
@@ -176,6 +181,37 @@ export async function loadLog(
     log: logView(read.page, {
       timezone: read.access.venue.timezone,
       locale,
+      source,
+      venueName: read.access.venue.name,
+    }),
+  }
+}
+
+/** The payments one line of the Log ended (#1290), each as its own line, whatever night it ended on. */
+export async function loadLogEnded(
+  scope: NightScope,
+  query: { readonly locale: 'bg' | 'en'; readonly seq: number },
+): Promise<NightResult<{ rows: readonly LogLineView[] }>> {
+  const read = await readLogEnded(getPool(), {
+    tenantId: scope.tenantId,
+    venueId: scope.venue.id,
+    actor: scope.actor,
+    ...(scope.now === undefined ? {} : { now: scope.now }),
+    seq: query.seq,
+  })
+  if (!read.ok) return read
+  const source = await sourceOf(scope, read.access)
+  return {
+    ok: true,
+    frame: frameOf(read.access, {
+      venueId: scope.venue.id,
+      source,
+      now: scope.now ?? new Date(),
+      remembered: scope.remembered === true,
+    }),
+    rows: logEndedView(read.ended, {
+      timezone: read.access.venue.timezone,
+      locale: query.locale,
       source,
       venueName: read.access.venue.name,
     }),

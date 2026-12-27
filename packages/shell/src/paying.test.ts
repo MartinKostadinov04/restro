@@ -597,6 +597,8 @@ describe("the payment's screens (#110, D127)", () => {
     expect(ended('bill_changed')).toEqual({ kind: 'ended', end: 'check_failed', again: true })
     expect(ended('expired')).toEqual({ kind: 'ended', end: 'expired', again: true })
     expect(ended('paying_paused')).toEqual({ kind: 'ended', end: 'paying_paused', again: false })
+    // The provider refuses Restro's access, not the card: another card can't pay either (D214).
+    expect(ended('access_refused')).toEqual({ kind: 'ended', end: 'paying_paused', again: false })
     expect(ended('isolate_refused')).toEqual({
       kind: 'ended',
       end: 'isolate_refused',

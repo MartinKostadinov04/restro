@@ -14,12 +14,15 @@ import {
   type PaymentDetail,
   type PaymentSong,
   paymentNumberOf,
+  type RefundAnswer,
+  type RefundRecord,
 } from '@restro/core/service'
 
 import { providerDisplayName } from '@/connectors/notices'
 
-import { clockIn, type WhoView, whoView } from './night-view'
+import { clockIn } from './night-view'
 import { type ActionRow, holdOf, MONEY_VARIANT, type MoneyVariant } from './view'
+import { type WhoView, whoView } from './who'
 
 /** One payment of the night as section 3 draws it. */
 export interface PaymentRowView {
@@ -112,8 +115,12 @@ export interface MoneyAlertView {
   readonly variant: MoneyVariant
   /** The second question (items not back) has its own title. */
   readonly linesNotBack: boolean
-  /** Items left on a payment table by a payment nobody knows the end of (D213): its own answer. */
+  /** A payment nobody knows the end of (D213): items left on a payment table have their own answer. */
   readonly outcomeUnknown?: true
+  /** A capture that failed with the bill still open on the POS (#1290). */
+  readonly billOpen?: true
+  /** Only some of the cards were charged, and something was still to be collected (#1290). */
+  readonly partPaid?: true
   readonly table: string
   readonly numbered: boolean
   readonly answer: {
@@ -151,8 +158,51 @@ export interface MoneySectionsView {
   readonly openDisputes: number
 }
 
+/** What a person recorded of a refund nobody knew the end of, and of its receipt (#1290, D214). */
+export interface RefundRecordView {
+  /** Nobody knows whether it went through: never "failed", never "being sent". */
+  readonly unknown?: boolean
+  /** A person's answer, kept apart from the provider's own word. */
+  readonly answer?: RefundAnswerView | null
+  /** Nobody knows whether a receipt was printed: the storno is asked for only if one was. */
+  readonly receiptUnknown?: boolean
+  /** Who recorded that none was printed; null once a receipt is known. */
+  readonly noReceiptSaid?: { readonly by: WhoView; readonly time: string } | null
+}
+
+/** What a person recorded about a refund, and when. */
+export interface RefundAnswerView {
+  readonly value: RefundAnswer
+  readonly by: WhoView
+  readonly time: string
+}
+
+const answerView = (
+  answer: RefundRecord['answer'],
+  clock: ReturnType<typeof clockIn>,
+): RefundAnswerView | null =>
+  answer === null
+    ? null
+    : { value: answer.value, by: whoView(answer.who, null), time: clock(answer.at) ?? '' }
+
+const recordView = (
+  refund: RefundRecord,
+  clock: ReturnType<typeof clockIn>,
+): Required<RefundRecordView> => ({
+  unknown: refund.unknown,
+  answer: answerView(refund.answer, clock),
+  receiptUnknown: refund.receiptUnknown,
+  noReceiptSaid:
+    refund.noReceiptSaid === null
+      ? null
+      : {
+          by: whoView(refund.noReceiptSaid.who, null),
+          time: clock(refund.noReceiptSaid.at) ?? '',
+        },
+})
+
 /** One refund of section 5. */
-export interface RefundRowView {
+export interface RefundRowView extends RefundRecordView {
   readonly refundId: string
   readonly paymentId: string
   readonly paymentNumber: string
@@ -175,8 +225,10 @@ export interface RefundRowView {
   readonly requestedBy?: WhoView | null
   /** Restro sent it and the provider's list does not show it yet. */
   readonly sending?: boolean
-  /** A card's whole capture given back before any receipt (D202, #1068): no storno owed. */
-  readonly wholeCard?: boolean
+  /** Not sent: the provider refuses Restro's access, and it goes once access is back (#1290). */
+  readonly waitsForAccess?: boolean
+  /** No receipt covers the card's money (D202, #1068, #1290): no storno owed. */
+  readonly noReceipt?: boolean
 }
 
 /** The payments of one night as the page draws them. */
@@ -214,6 +266,8 @@ export interface PaymentsView {
     readonly numbered: boolean
     /** The party of a booking whose prepayment was refunded (#584); null for a table's payment. */
     readonly booking: string | null
+    /** Nobody knows whether a receipt was printed: a storno only if one was (#1290). */
+    readonly receiptUnknown?: boolean
   }[]
   readonly rows: readonly PaymentRowView[]
   /** The night's bookings' prepayments, named by their booking (#690). */
@@ -264,6 +318,8 @@ function payFixRow(fix: NightPayFix, timezone: string): ActionRow | null {
       holdAt: variant === 'question' ? (payment.captureBefore?.getTime() ?? null) : null,
       earlier: fix.earlier,
       charged: false,
+      ...(fix.billOpen ? { billOpen: true } : {}),
+      ...(fix.toCollectMinor === undefined ? {} : { toCollectMinor: fix.toCollectMinor }),
     },
   }
 }
@@ -300,6 +356,7 @@ export function paymentsView(read: NightPayments, timezone: string): PaymentsVie
       table: fix.table,
       numbered: fix.numbered,
       booking: fix.booking,
+      receiptUnknown: fix.receiptUnknown,
     })),
     rows: read.rows.map((row) => paymentRowView(row, clock)),
     prepayments: read.prepayments.map((prepayment) => ({
@@ -337,6 +394,8 @@ export function paymentsView(read: NightPayments, timezone: string): PaymentsVie
                   variant,
                   linesNotBack: alert.kind === 'payment_lines_not_back',
                   ...(alert.outcomeUnknown ? { outcomeUnknown: true } : {}),
+                  ...(alert.billOpen ? { billOpen: true } : {}),
+                  ...(alert.partPaid ? { partPaid: true } : {}),
                   table: alert.table,
                   numbered: alert.numbered,
                   answer:
@@ -368,7 +427,9 @@ export function paymentsView(read: NightPayments, timezone: string): PaymentsVie
                 failed: refund.failed,
                 requestedBy: refund.requestedBy === null ? null : whoView(refund.requestedBy, null),
                 sending: refund.sending,
-                wholeCard: refund.wholeCard,
+                waitsForAccess: refund.waitsForAccess,
+                noReceipt: refund.noReceipt,
+                ...recordView(refund, clock),
                 storno:
                   refund.storno === null
                     ? null
@@ -438,10 +499,15 @@ export interface PaymentDetailView {
      * got back (#987 item 2): "Not served" sends that part again.
      */
     readonly refund?: {
-      readonly state: 'sending' | 'refunded' | 'failed'
+      /** `unknown`: nobody knows whether it went through, so it is never sent again (#1290). */
+      readonly state: 'sending' | 'refunded' | 'failed' | 'unknown'
       readonly amountMinor: number
       readonly refundedMinor?: number
+      /** Not sent: the provider refuses Restro's access, and it goes once access is back (#1290). */
+      readonly waitsForAccess?: boolean
       readonly by: WhoView
+      /** A person's answer about it (#1290); null where none stands. */
+      readonly answer?: RefundAnswerView | null
     } | null
   }[]
   /** Restro's own refunds are switched off at the venue (the tripwire, 148). */
@@ -456,7 +522,7 @@ export interface PaymentDetailView {
   /** The payment provider's name for `{provider}`, or null where it is not known. */
   readonly provider: string | null
   /** The refunds the venue made at the provider, oldest first (#222). */
-  readonly refunds: readonly {
+  readonly refunds: readonly (RefundRecordView & {
     readonly amountMinor: number
     readonly time: string
     readonly failed: boolean
@@ -464,10 +530,12 @@ export interface PaymentDetailView {
     readonly requestedBy?: WhoView | null
     /** Restro sent it and the provider's list does not show it yet. */
     readonly sending?: boolean
-    /** A card's whole capture given back before any receipt (D202, #1068): no storno owed. */
-    readonly wholeCard?: boolean
+    /** Not sent: the provider refuses Restro's access, and it goes once access is back (#1290). */
+    readonly waitsForAccess?: boolean
+    /** No receipt covers the card's money (D202, #1068, #1290): no storno owed. */
+    readonly noReceipt?: boolean
     readonly storno: { readonly by: WhoView; readonly time: string } | null
-  }[]
+  })[]
   /** Where a dispute stands (#222); null for none. */
   readonly dispute: {
     readonly state: string
@@ -503,7 +571,9 @@ export function paymentDetailView(detail: PaymentDetail, timezone: string): Paym
               state: line.refund.state,
               amountMinor: line.refund.amountMinor,
               refundedMinor: line.refund.refundedMinor,
+              waitsForAccess: line.refund.waitsForAccess,
               by: whoView(line.refund.by, null),
+              answer: answerView(line.refund.answer, clock),
             },
     })),
     refundRouteOff: detail.refundRouteOff,
@@ -520,8 +590,15 @@ export function paymentDetailView(detail: PaymentDetail, timezone: string): Paym
       time: clock(refund.seenAt) ?? '',
       failed: refund.failed,
       requestedBy: refund.requestedBy === null ? null : whoView(refund.requestedBy, null),
-      sending: refund.origin !== 'provider' && !refund.failed && !refund.confirmed,
-      wholeCard: refund.origin === 'share_ended',
+      sending:
+        refund.origin !== 'provider' &&
+        !refund.failed &&
+        !refund.confirmed &&
+        !refund.unknown &&
+        refund.answer === null,
+      waitsForAccess: refund.waitsForAccess,
+      noReceipt: refund.noReceipt,
+      ...recordView(refund, clock),
       storno:
         refund.storno === null
           ? null

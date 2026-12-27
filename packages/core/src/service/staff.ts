@@ -346,7 +346,10 @@ async function removableWithoutRole(stx: ServiceTx, member: Member): Promise<Ser
 
 /** Appends a Log entry at another venue of the tenant (its own service day). */
 async function logAt(stx: ServiceTx, venueId: string, entry: LogEntryInput): Promise<void> {
-  if (venueId === stx.venueId) return stx.log(entry)
+  if (venueId === stx.venueId) {
+    await stx.log(entry)
+    return
+  }
   const [venue] = await stx.tx
     .select({ timezone: venues.timezone, serviceDayEndsAt: venues.serviceDayEndsAt })
     .from(venues)

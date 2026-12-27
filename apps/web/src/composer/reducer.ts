@@ -7,7 +7,7 @@
 // The reducer never decides what is allowed: the UI only offers legal moves (./tree.ts) and
 // `apply()` refuses the rest. It only has to show a legal move correctly.
 
-import type { Locale, NodeId, SectionLayout, TagId } from '@restro/core'
+import type { Locale, LocalizedText, NodeId, SectionLayout } from '@restro/core'
 
 import type { KeyedId } from './plan'
 import type {
@@ -39,7 +39,15 @@ export type ComposerOp =
       readonly parentId: NodeId | null
       readonly keys: readonly KeyedId<NodeId>[]
     }
-  | { readonly type: 'setItemHidden'; readonly itemId: NodeId; readonly hidden: boolean }
+  | {
+      readonly type: 'setItemHidden'
+      readonly itemId: NodeId
+      readonly hidden: boolean
+      /** Put back as new from the POS and not shown yet (the Undo of showing such an item). */
+      readonly held?: boolean
+      /** Put back hidden by its ordering setting, alone or with our hide (#1370). */
+      readonly setting?: 'alone' | 'also'
+    }
   | { readonly type: 'setSectionHidden'; readonly sectionId: NodeId; readonly hidden: boolean }
   | { readonly type: 'addSection'; readonly section: ComposerSection }
   /**
@@ -53,17 +61,8 @@ export type ComposerOp =
       readonly sortKey: string
       readonly locale: Locale
     }
-  /** Tags added to and removed from a selection of items (the bulk bar and the item sheet). */
-  | {
-      readonly type: 'setItemTags'
-      readonly itemIds: readonly NodeId[]
-      readonly add: readonly TagId[]
-      readonly remove: readonly TagId[]
-    }
-  /** A tag is created (appended to the list) or changed (name, colour, archived) in place. */
+  /** A tag is created (appended to the list) or changed in place. */
   | { readonly type: 'upsertTag'; readonly tag: ComposerTag }
-  /** A tag moves before another tag (`null` = to the end). */
-  | { readonly type: 'moveTag'; readonly tagId: TagId; readonly beforeId: TagId | null }
   /** Items are marked sold out tonight, or the mark is taken off (D46). */
   | {
       readonly type: 'setSoldOut'
@@ -83,6 +82,18 @@ export type ComposerOp =
       readonly title: string
       /** The language the title is written in. */
       readonly locale: Locale
+    }
+  /** A section's title per language changes (the "every language" panel, #1366). */
+  | {
+      readonly type: 'setSectionNames'
+      readonly sectionId: NodeId
+      /** Our own title per language after the save. */
+      readonly own: LocalizedText
+      /** The languages whose own title the save changed. */
+      readonly changed: readonly Locale[]
+      /** The interface language and the menu's main one, for the title shown. */
+      readonly locale: Locale
+      readonly mainLocale: Locale
     }
   /** An item's name in the interface language changes. */
   | {
@@ -201,13 +212,18 @@ function setItemHidden(view: ComposerView, op: Extract<ComposerOp, { type: 'setI
   if (!item) return view
   // The till's hide is not ours to change (rule 5): the base view keeps it.
   if (item.hiddenBy === 'till' || item.hiddenBy === 'other') return view
+  const dataShown = !item.issues.some((issue) => issue.severity === 'block_node')
+  const { hiddenBySetting: _, ...rest } = item
+  const hiddenBy = op.setting === 'alone' ? 'setting' : op.held ? 'new_from_till' : 'builder'
   const next: ComposerItem = op.hidden
-    ? { ...item, hiddenBy: 'builder', shown: false }
-    : {
-        ...item,
-        hiddenBy: null,
-        shown: !item.issues.some((issue) => issue.severity === 'block_node'),
+    ? {
+        ...rest,
+        hiddenBy,
+        ...(op.setting ? { hiddenBySetting: true as const } : {}),
+        shown: false,
+        ownShown: false,
       }
+    : { ...rest, hiddenBy: null, shown: dataShown, ownShown: dataShown }
   return { ...view, items: { ...view.items, [op.itemId]: next } }
 }
 
@@ -220,6 +236,7 @@ function setSectionHidden(
   const next: ComposerSection = {
     ...section,
     hidden: op.hidden,
+    ownShown: !op.hidden && !section.issues.some((issue) => issue.severity === 'block_node'),
     shown: op.hidden ? false : section.shown || (view.placements[section.id]?.length ?? 0) > 0,
   }
   return { ...view, sections: { ...view.sections, [op.sectionId]: next } }
@@ -271,18 +288,6 @@ function addItem(view: ComposerView, op: Extract<ComposerOp, { type: 'addItem' }
   return { ...view, items, unsortedIds }
 }
 
-function setItemTags(view: ComposerView, op: Extract<ComposerOp, { type: 'setItemTags' }>) {
-  const removed = new Set<TagId>(op.remove)
-  const items: Record<NodeId, ComposerItem> = { ...view.items }
-  for (const id of op.itemIds) {
-    const item = items[id]
-    if (!item) continue
-    const next = [...new Set([...item.tags.filter((tag) => !removed.has(tag)), ...op.add])]
-    items[id] = { ...item, tags: next }
-  }
-  return { ...view, items }
-}
-
 function upsertTag(view: ComposerView, op: Extract<ComposerOp, { type: 'upsertTag' }>) {
   const known = view.tags[op.tag.id] !== undefined
   return {
@@ -290,13 +295,6 @@ function upsertTag(view: ComposerView, op: Extract<ComposerOp, { type: 'upsertTa
     tagIds: known ? view.tagIds : [...view.tagIds, op.tag.id],
     tags: { ...view.tags, [op.tag.id]: op.tag },
   }
-}
-
-function moveTag(view: ComposerView, op: Extract<ComposerOp, { type: 'moveTag' }>) {
-  const rest = view.tagIds.filter((id) => id !== op.tagId)
-  const at = op.beforeId === null ? -1 : rest.indexOf(op.beforeId)
-  const tagIds = at < 0 ? [...rest, op.tagId] : [...rest.slice(0, at), op.tagId, ...rest.slice(at)]
-  return { ...view, tagIds }
 }
 
 function setSoldOut(view: ComposerView, op: Extract<ComposerOp, { type: 'setSoldOut' }>) {
@@ -337,7 +335,34 @@ function namedOver(
 function renameSection(view: ComposerView, op: Extract<ComposerOp, { type: 'renameSection' }>) {
   const section = view.sections[op.sectionId]
   if (!section) return view
-  const next: ComposerSection = { ...section, title: op.title, ...namedOver(section, op.locale) }
+  const names = section.names && {
+    ...section.names,
+    own: { ...section.names.own, [op.locale]: op.title },
+  }
+  const next: ComposerSection = {
+    ...section,
+    title: op.title,
+    ...(names === undefined ? {} : { names }),
+    ...namedOver(section, op.locale),
+  }
+  return { ...view, sections: { ...view.sections, [op.sectionId]: next } }
+}
+
+function setSectionNames(view: ComposerView, op: Extract<ComposerOp, { type: 'setSectionNames' }>) {
+  const section = view.sections[op.sectionId]
+  if (!section?.names) return view
+  const names = { ...section.names, own: op.own }
+  const at = (locale: Locale) => names.own[locale] ?? names.pos[locale]
+  const shown = at(op.locale)
+  let next: ComposerSection = {
+    ...section,
+    names,
+    title: shown ?? at(op.mainLocale) ?? '',
+    titleFromOtherLanguage: shown === undefined,
+  }
+  for (const locale of op.changed) {
+    if (op.own[locale] !== undefined) next = { ...next, ...namedOver(next, locale) }
+  }
   return { ...view, sections: { ...view.sections, [op.sectionId]: next } }
 }
 
@@ -486,6 +511,8 @@ export function reduceView(view: ComposerView, op: ComposerOp): ComposerView {
       return renameSection(view, op)
     case 'renameItem':
       return renameItem(view, op)
+    case 'setSectionNames':
+      return setSectionNames(view, op)
     case 'deleteSection':
       return deleteSection(view, op)
     case 'deleteItem':
@@ -496,12 +523,8 @@ export function reduceView(view: ComposerView, op: ComposerOp): ComposerView {
       return restoreSection(view, op)
     case 'setSoldOut':
       return setSoldOut(view, op)
-    case 'setItemTags':
-      return setItemTags(view, op)
     case 'upsertTag':
       return upsertTag(view, op)
-    case 'moveTag':
-      return moveTag(view, op)
     case 'placeItem':
       return placeItem(view, op)
     case 'moveSection':

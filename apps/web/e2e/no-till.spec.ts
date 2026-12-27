@@ -101,8 +101,13 @@ test('venue with no till: create the venue from the list', async () => {
 
   // The page shows the guest address of D84, `/m/<organisation>/<venue>`; the address of before,
   // the slug and a random code of 12 characters, still opens the menu.
+  // The Studio's title names the menu, not the address (#1367): the settings show it.
   const address = page.getByTestId('venue-header-address')
+  await expect(address).toHaveCount(0)
+  const studio = page.url()
+  await page.goto(studio.replace(/studio$/, 'settings'))
   await expect(address).toHaveText(`/m/no-till-club/${SLUG}`)
+  await page.goto(studio)
   const venueId = /\/venues\/(vn_[0-9A-Za-z]+)/.exec(venueUrl)?.[1] ?? ''
   guestPath = (await addressOfVenue({ venueId })).path
   expect(guestPath).toMatch(new RegExp(`^/m/${SLUG}-[a-z0-9]{12}$`))
@@ -134,6 +139,7 @@ test('venue with no till: create the venue from the list', async () => {
   await page.getByTestId('new-venue-submit').click()
   await expect(page).toHaveURL(/\/venues\/vn_[0-9A-Za-z]{22}\/studio$/)
   await expect(page.getByTestId('venue-switcher')).toContainText('Same address again')
+  await page.goto(page.url().replace(/studio$/, 'settings'))
   await expect(page.getByTestId('venue-header-address')).toHaveText(`/m/no-till-club/${SLUG}-2`)
 })
 
@@ -161,22 +167,20 @@ test('venue with no till: a section, an item with a price, allergens in the item
   const sheet = page.getByTestId('item-sheet')
   // The sheet is titled in the venue's main language.
   await expect(sheet.getByTestId('item-sheet-title')).toHaveText('Мохито', { timeout: 30_000 })
-  await expect(sheet.getByTestId('item-sheet-details')).toBeVisible()
+  await expect(sheet.getByTestId('item-panel')).toBeVisible()
   const price = sheet.locator('[data-field-key="price"]')
-  await expect(price).toContainText('4.50')
+  await expect(price.getByRole('textbox')).toHaveValue('4.50')
   await expect(price).toContainText('Owned here')
 
-  // Allergens are required: set them to "none" (toggle one on and off, then save).
+  // Allergens are required: one tap says there are none, then Save.
   const allergens = sheet.locator('[data-field-key="allergens"]')
-  await expect(allergens).toContainText('No value set')
-  await allergens.getByRole('button', { name: 'Set Allergens' }).click()
-  const editor = page.getByTestId('field-editor-sheet')
-  await editor.getByRole('button', { name: 'Milk' }).click()
-  await editor.getByRole('button', { name: 'Milk' }).click()
-  await expect(editor).toContainText('None selected')
-  await editor.getByRole('button', { name: 'Save' }).click()
-  await expect(allergens).toContainText('None')
-  await expect(allergens).not.toContainText('No value set')
+  await expect(allergens).toContainText('Not filled in yet')
+  const none = allergens.getByRole('button', { name: 'No allergens' })
+  await none.click()
+  await sheet.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(sheet.getByTestId('item-panel-bar')).toHaveCount(0)
+  await expect(none).toHaveAttribute('aria-pressed', 'true')
+  await expect(allergens).not.toContainText('Not filled in yet')
 
   // Closing the sheet refreshes the list: the item is still there, no longer missing allergens.
   await page.keyboard.press('Escape')

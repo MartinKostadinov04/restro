@@ -42,3 +42,9 @@ export const LocalizedTextSchema = z.partialRecord(LocaleSchema, z.string().min(
 
 /** Text per locale, e.g. `{ bg_BG: 'Негрони', en_US: 'Negroni' }`. */
 export type LocalizedText = z.output<typeof LocalizedTextSchema>
+
+/** Whether a field's value has something to read in the language: blank text is none. */
+export function hasTextIn(value: unknown, locale: Locale): boolean {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
+  return ((value as LocalizedText)[locale] ?? '').trim().length > 0
+}

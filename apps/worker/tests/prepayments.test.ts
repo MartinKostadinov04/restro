@@ -23,7 +23,7 @@ import {
   applyService,
   cancelGuestBooking,
   guestLinkToken,
-  hasOpenPrepayment,
+  openCardPayment,
   readBookingPrepayment,
   requestBooking,
   type ServiceCommand,
@@ -43,6 +43,8 @@ import { RELEASE_READ_BACK_SECONDS, recoverPayments } from '../src/jobs/payment-
 import { checkPayment, type PaymentJobDeps, preparePayment } from '../src/jobs/payments'
 import type { JobQueue } from '../src/jobs/types'
 import { createLogger } from '../src/logger'
+import { accessWatch } from './access-watch'
+import { captureStops } from './capture-stopped'
 import {
   allowSlowSetup,
   createTestDatabase,
@@ -52,7 +54,10 @@ import {
   testSlug,
   withOwnerClient,
 } from './database'
+import { namingCalls, notEndedOf, requestIdsOf } from './payment-trace'
 import { removedAccess } from './removed-access'
+import { STOPPED_BY, stopCauses } from './stop-cause'
+import { watchedProvider } from './watched-provider'
 
 allowSlowSetup()
 
@@ -89,6 +94,9 @@ describe.skipIf(!hasDatabase)("a booking's prepayment at the provider (#582)", (
     values: unknown[] = [],
   ) =>
     withOwnerClient(db.ownerUrl, async (client) => (await client.query(sql, values)).rows as Row[])
+  const causesOf = stopCauses(query)
+  const notEnded = notEndedOf(query)
+  const requestIds = requestIdsOf(query)
 
   const staff = (): ServiceContext => ({
     tenantId,
@@ -113,7 +121,12 @@ describe.skipIf(!hasDatabase)("a booking's prepayment at the provider (#582)", (
     queue,
     jobId: `payment-${randomUUID()}`,
   })
+  const watch = accessWatch(
+    (sql, values) => query(sql, values),
+    () => venueId,
+  )
   const deps = (): PaymentJobDeps => ({
+    ...watch.deps(),
     sim: { env: 'test', allowHosts: [] },
     providers: new Map([[SIM_PAY_KIND, provider]]),
     prepaymentsAllowed: true,
@@ -231,7 +244,10 @@ describe.skipIf(!hasDatabase)("a booking's prepayment at the provider (#582)", (
     return { reservationId, paymentId, ref }
   }
 
-  afterEach(() => engine.clearFaults())
+  afterEach(async () => {
+    engine.clearFaults()
+    await watch.fresh()
+  })
 
   beforeAll(async () => {
     db = await createTestDatabase()
@@ -523,6 +539,40 @@ describe.skipIf(!hasDatabase)("a booking's prepayment at the provider (#582)", (
     expect(atProvider(paymentId)).toMatchObject({ status: 'released', heldMinor: 0 })
   })
 
+  it('tells Restro’s team once when a release has waited 30 minutes for access (#1290)', async () => {
+    const { reservationId, paymentId } = await heldBooking()
+    await decline(reservationId)
+    const waited = async (minutes: number) => {
+      await query(
+        `update restro.payment_steps set at = at - make_interval(mins => $2) where payment_id = $1`,
+        [paymentId, minutes],
+      )
+      engine.fault('release', { kind: 'refuse', code: 'access_lost' })
+      expect(await run(paymentId)).toEqual({ kind: 'at', state: 'cancelling' })
+      return query<{ kind: string; details: Record<string, unknown> }>(
+        `select kind, details from restro.alerts where subject_id = $1 and audience = 'restro'`,
+        [paymentId],
+      )
+    }
+    expect(await waited(0)).toEqual([])
+    expect(await waited(29)).toEqual([])
+    const told = [
+      {
+        kind: 'payment_access_waiting',
+        details: expect.objectContaining({
+          paymentId,
+          providerKind: SIM_PAY_KIND,
+          step: 'release',
+        }),
+      },
+    ]
+    expect(await waited(2)).toEqual(told)
+    expect(await waited(2)).toEqual(told)
+
+    engine.clearFaults()
+    expect(await run(paymentId)).toEqual({ kind: 'at', state: 'released' })
+  })
+
   it.each([
     ['landed', 'land_then_timeout'],
     ['never landed', 'timeout_before'],
@@ -780,6 +830,19 @@ describe.skipIf(!hasDatabase)("a booking's prepayment at the provider (#582)", (
 
   // --- The venue's account changed under a hold (#1287) ------------------------------------------
 
+  it('keeps the provider’s own id of the capture and of the release (#1290)', async () => {
+    const naming = namingCalls(provider)
+    const paid = { ...deps(), providers: new Map([[SIM_PAY_KIND, naming.provider]]) }
+    const taken = await heldBooking()
+    await confirm(taken.reservationId)
+    await preparePayment(env(), target(taken.paymentId), paid)
+    expect(await requestIds(taken.paymentId)).toEqual(['capture:done:req_Call1'])
+    const declined = await heldBooking()
+    await decline(declined.reservationId)
+    await preparePayment(env(), target(declined.paymentId), paid)
+    expect(await requestIds(declined.paymentId)).toEqual(['release:done:req_Call2'])
+  })
+
   describe('the venue removed Restro at the provider (D213, #1290)', () => {
     const access = removedAccess({
       pool: () => pool,
@@ -812,6 +875,7 @@ describe.skipIf(!hasDatabase)("a booking's prepayment at the provider (#582)", (
         captured_minor: null,
       })
       expect(await settled(paymentId)).toEqual({ settled: true, form: false })
+      expect(await causesOf(paymentId)).toEqual([`reservation.prepayment > ${STOPPED_BY.removal}`])
       expect(await reservation(reservationId)).toMatchObject({
         status: 'requested',
         prepay_state: 'released',
@@ -831,7 +895,11 @@ describe.skipIf(!hasDatabase)("a booking's prepayment at the provider (#582)", (
       await run(paymentId).catch(() => undefined)
       expect(
         (await access.asWorker({ type: 'prepayment.account_gone', paymentId })).result,
-      ).toMatchObject({ status: 'refused', code: 'capture_unanswered' })
+      ).toMatchObject({
+        status: 'accepted',
+        details: { state: 'held', changed: false, notEnded: 'capture_unanswered' },
+      })
+      expect(await notEnded(paymentId)).toEqual(['capture_unanswered'])
       expect([await stored(paymentId), await reservation(reservationId)]).toEqual(before)
       expect(await settled(paymentId)).toMatchObject({ settled: false })
 
@@ -861,7 +929,21 @@ describe.skipIf(!hasDatabase)("a booking's prepayment at the provider (#582)", (
       await run(paymentId).catch(() => undefined)
       expect(
         (await access.asWorker({ type: 'prepayment.account_gone', paymentId })).result,
-      ).toMatchObject({ code: 'account_not_removed' })
+      ).toMatchObject({ details: { changed: false, notEnded: 'account_not_removed' } })
+      expect(await settled(paymentId)).toMatchObject({ settled: false })
+    })
+
+    it('no recorded account: stays open, and the job itself keeps why, once', async () => {
+      const { reservationId, paymentId } = await heldBooking()
+      await query('update restro.payments set provider_account_ref = null where id = $1', [
+        paymentId,
+      ])
+      await access.noticeOfRemoval(accountRef)
+      const before = [await stored(paymentId), await reservation(reservationId)]
+      await run(paymentId).catch(() => undefined)
+      await run(paymentId).catch(() => undefined)
+      expect(await notEnded(paymentId)).toEqual(['account_unrecorded'])
+      expect([await stored(paymentId), await reservation(reservationId)]).toEqual(before)
       expect(await settled(paymentId)).toMatchObject({ settled: false })
     })
   })
@@ -1232,13 +1314,130 @@ describe.skipIf(!hasDatabase)("a booking's prepayment at the provider (#582)", (
     )
   })
 
+  describe('a prepayment to take while paying is stopped (D214, #1290)', () => {
+    const { stop, attempt, records, pausePaying, liftPaying, beforeItsWrite } = captureStops({
+      pool: () => pool,
+      venue: () => ({ tenantId, venueId }),
+      ownerUrl: () => db.ownerUrl,
+    })
+    const captures = async (id: string) =>
+      (await steps(id)).filter((step) => step.startsWith('capture:'))
+    const account = (state: string, pausedAt: Date | null) =>
+      query(
+        'update restro.payment_accounts set state = $2, paying_paused_at = $3 where venue_id = $1',
+        [venueId, state, pausedAt],
+      )
+    afterEach(async () => {
+      await account('connected', null)
+      await query("update restro.payment_accounts set breaker = '{}'::jsonb where venue_id = $1", [
+        venueId,
+      ])
+    })
+
+    it('is never stopped for good: the club may still take what it confirmed', async () => {
+      const { paymentId } = await heldBooking()
+      expect(await stop(paymentId)).toMatchObject({ status: 'refused', code: 'payment_mismatch' })
+      expect(await records(paymentId)).toBe(0)
+    })
+
+    it('the pause itself never records it, and its attempt is refused while it stands', async () => {
+      const { reservationId, paymentId } = await heldBooking()
+      await confirm(reservationId)
+      await pausePaying()
+      expect(await records(paymentId)).toBe(0)
+      expect(await attempt(paymentId)).toMatchObject({ status: 'refused', code: 'paying_stopped' })
+      expect(await captures(paymentId)).toEqual([])
+      await liftPaying()
+      expect(await run(paymentId)).toEqual({ kind: 'at', state: 'captured' })
+      expect(await captures(paymentId)).toEqual(['capture:attempting', 'capture:done'])
+    })
+
+    it('a pause between the look at the account and the attempt: it waits, and is taken once after', async () => {
+      const { reservationId, paymentId } = await heldBooking()
+      await confirm(reservationId)
+      const { provider: watched, captured } = watchedProvider(provider, {})
+      const queued: unknown[] = []
+      const waiting = {
+        ...env(),
+        queue: {
+          ...queue,
+          send: async (...job: unknown[]) => {
+            queued.push(job)
+            return null
+          },
+        },
+      }
+      const watching = { ...deps(), providers: new Map([[SIM_PAY_KIND, watched]]) }
+      expect(
+        await beforeItsWrite(
+          paymentId,
+          () => preparePayment(waiting, target(paymentId), watching),
+          pausePaying,
+        ),
+      ).toEqual({ kind: 'at', state: 'held' })
+      expect(captured).toEqual([])
+      expect(await captures(paymentId)).toEqual([])
+      expect(await records(paymentId)).toBe(0)
+      expect(queued).toEqual([])
+      expect(await query('select 1 from restro.alerts where subject_id = $1', [paymentId])).toEqual(
+        [],
+      )
+      await liftPaying()
+      expect(await run(paymentId)).toEqual({ kind: 'at', state: 'captured' })
+      expect(await captures(paymentId)).toEqual(['capture:attempting', 'capture:done'])
+    })
+
+    it.each([
+      ['a pause', 'connected', new Date()],
+      ['access refused', 'lost_access', null],
+    ] as const)(
+      'with %s: no capture is tried, and it is taken once when paying is back',
+      async (_name, state, pausedAt) => {
+        const { reservationId, paymentId } = await heldBooking()
+        await confirm(reservationId)
+        const { provider: watched, captured } = watchedProvider(provider, {})
+        const queued: unknown[] = []
+        const pass = () =>
+          preparePayment(
+            {
+              ...env(),
+              queue: {
+                ...queue,
+                send: async (...job: unknown[]) => {
+                  queued.push(job)
+                  return null
+                },
+              },
+            },
+            target(paymentId),
+            { ...deps(), providers: new Map([[SIM_PAY_KIND, watched]]) },
+          )
+        await account(state, pausedAt)
+        for (let run = 0; run < 3; run += 1) {
+          expect(await pass()).toEqual({ kind: 'at', state: 'held' })
+        }
+        expect(await captures(paymentId)).toEqual([])
+        expect(captured).toEqual([])
+        expect(queued).toEqual([])
+
+        await account('connected', null)
+        expect(await pass()).toEqual({ kind: 'at', state: 'captured' })
+        expect(await captures(paymentId)).toEqual(['capture:attempting', 'capture:done'])
+        expect(captured).toHaveLength(1)
+        expect(await stored(paymentId)).toMatchObject({
+          state: 'captured',
+          captured_minor: String(AMOUNT_MINOR),
+        })
+      },
+    )
+  })
+
   // Last: without the refusal it deletes the venue every other case uses.
   it('refuses to delete a venue while a prepayment is held', async () => {
     await heldBooking()
-    await expect(
-      archiveVenue(pool, tenantId, venueId, { openPrepayments: hasOpenPrepayment }),
-    ).rejects.toMatchObject({
-      code: 'prepayments_open',
+    await expect(archiveVenue(pool, tenantId, venueId, { openCardPayment })).rejects.toMatchObject({
+      code: 'card_payment_open',
+      open: { what: 'prepayment' },
     })
   })
 })

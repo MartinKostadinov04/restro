@@ -50,7 +50,7 @@ describe('the staging plan', () => {
     expect(stagingDemoSeedPlan({ seedNight: true }).recordBills).toBe(false)
   })
 
-  it('reads seed_night as the workflow passes it', () => {
+  it('reads SEED_NIGHT as restro-demo-club passes it', () => {
     expect(readSeedNight({}, SCRIPT)).toBe(false)
     expect(readSeedNight({ SEED_NIGHT: 'false' }, SCRIPT)).toBe(false)
     expect(readSeedNight({ SEED_NIGHT: 'true' }, SCRIPT)).toBe(true)

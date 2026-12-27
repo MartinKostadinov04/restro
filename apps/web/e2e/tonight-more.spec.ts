@@ -411,6 +411,118 @@ test.describe('the Log', () => {
     await expect(page.getByTestId('day-button')).not.toContainText('Tonight')
   })
 
+  test('says what a stop ended and why a payment ended, and leads from one to the other by keyboard (#1290)', async () => {
+    const { page } = owner
+    await open(page, 'stopped', 'log')
+    const lines = page.getByTestId('log-line')
+    const stops = page.locator('[data-testid="log-line"][data-kind="payment_account.removed"]')
+    await expect(stops).toHaveCount(2)
+    // Newest first: the second removal ended nothing, so it has no count and nothing to unfold.
+    await expect(stops.first().getByTestId('log-stop-ended')).toHaveCount(0)
+    await expect(stops.first().getByTestId('log-steps-toggle')).toHaveCount(0)
+    const stop = stops.nth(1)
+    await expect(stop.getByTestId('log-stop-ended')).toHaveText(
+      'Because of this, 3 payments were closed by Restro, not by anyone at the venue.not charged: 2 · not known if charged: 1',
+    )
+    await expect(stop).toContainText('Card payments in the app were paused because of this')
+
+    // The payments it ended, and one of them opened: keys alone.
+    await stop.getByRole('button', { name: 'Show the steps' }).press('Enter')
+    await expect(stop.getByTestId('log-ended-line')).toHaveCount(3)
+    await expect(stop.getByTestId('log-ended-list')).toContainText('Table 3')
+    await stop.getByTestId('log-ended-line').first().getByRole('button').press('Enter')
+    await expect(page.getByTestId('payment-sheet')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('payment-sheet')).toHaveCount(0)
+    await stop.getByRole('button', { name: 'Hide the steps' }).press('Enter')
+    await expect(stop.getByTestId('log-ended-list')).toHaveCount(0)
+
+    // Why, on the same night: the stop's line has the keyboard, with its payments open.
+    const paymentAt = (number: string) =>
+      page
+        .locator('[data-testid="log-line"][data-kind="payment.state"]')
+        .filter({ hasText: `Table ${number}` })
+    const why = paymentAt('1').getByTestId('log-why')
+    await expect(why).toContainText("Why: Restro's access was removed")
+    expect((await why.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44)
+    // It reads as part of its row: no gap above it, and room under it where it wraps on a phone.
+    for (const size of [TABLET, PHONE]) {
+      await page.setViewportSize(size)
+      const room = await why.evaluate((el) => {
+        const words = document.createRange()
+        words.selectNodeContents(el)
+        const text = words.getBoundingClientRect()
+        const row = el.closest('li') as HTMLElement
+        const above = row.querySelector('button')?.children[1] as HTMLElement
+        return {
+          above: text.top - above.getBoundingClientRect().bottom,
+          under: row.getBoundingClientRect().bottom - text.bottom,
+        }
+      })
+      expect(room.above).toBeGreaterThanOrEqual(0)
+      expect(room.above).toBeLessThanOrEqual(10)
+      expect(room.under).toBeGreaterThanOrEqual(8)
+    }
+    await page.setViewportSize(TABLET)
+    await why.press('Enter')
+    await expect(stop).toBeFocused()
+    await expect(stop).toHaveAttribute('data-led-to', 'true')
+    await expect(stop.getByTestId('log-ended-line')).toHaveCount(3)
+    // Under the pointer the row is grey as one, with its "Why".
+    await paymentAt('1').getByRole('button').first().hover()
+    const grey = () =>
+      why.evaluate((el) => getComputedStyle(el.parentElement as HTMLElement).backgroundColor)
+    await expect.poll(grey).not.toBe('rgba(0, 0, 0, 0)')
+    // The keyboard's ring goes around it as one too, never through the words of its "Why".
+    await why.focus()
+    await page.keyboard.press('Shift+Tab')
+    const ringed = paymentAt('1').getByRole('button').first()
+    await expect(ringed).toBeFocused()
+    const ring = (el: Element) => /0px 0px 0px 2px/.test(getComputedStyle(el).boxShadow)
+    expect(await ringed.evaluate(ring)).toBe(false)
+    expect(await why.locator('..').evaluate(ring)).toBe(true)
+    // A tap leaves a mark on the line it leads to, which goes once the person moves on.
+    await stop.getByRole('button', { name: 'Hide the steps' }).click()
+    await expect(stop).not.toHaveAttribute('data-led-to')
+    await why.click()
+    await expect(stop).toHaveAttribute('data-led-to', 'true')
+    expect(await stop.evaluate((el) => getComputedStyle(el).boxShadow)).not.toBe('none')
+    await expect(stop.getByTestId('log-ended-line')).toHaveCount(3)
+    // A Log that could not load takes the mark away too: it is not there when the lines are back.
+    await page.context().setOffline(true)
+    await expect(stop).toHaveCount(0, { timeout: 15_000 })
+    await page.context().setOffline(false)
+    await expect(stop).toBeVisible({ timeout: 15_000 })
+    await expect(stop).not.toHaveAttribute('data-led-to')
+    // Unfolded on a phone, nothing goes past the screen's edge.
+    await page.setViewportSize(PHONE)
+    await expect(stop.getByTestId('log-ended-list')).toBeVisible()
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth),
+    ).toBe(false)
+    // The search has a line of its own there, so what it searches by can be read.
+    const search = await page.getByTestId('tonight-log').getByRole('searchbox').boundingBox()
+    expect(search?.width ?? 0).toBeGreaterThan(300)
+    await page.setViewportSize(TABLET)
+
+    // Why, on another night: that night opens on the stop, and so does its address by itself.
+    const earlier = paymentAt('4').getByTestId('log-why')
+    await expect(earlier).toContainText('Why: the account at Sim Pay was closed')
+    await earlier.press('Enter')
+    await expect(page).toHaveURL(/view=log&day=\d{4}-\d\d-\d\d&entry=\d+/)
+    for (const reload of [false, true]) {
+      if (reload) await page.reload()
+      await expect(lines).toHaveCount(1)
+      await expect(lines.first()).toBeFocused()
+      await expect(lines.first().getByTestId('log-ended-line')).toHaveCount(1)
+      await expect(lines.first().getByTestId('log-ended-list')).toContainText('Table 4')
+    }
+    // A night picked by hand asks for no line any more.
+    await page.getByTestId('day-button').click()
+    await page.locator('[data-testid^="day-2"]').first().click()
+    await expect(page).not.toHaveURL(/entry=/)
+  })
+
   test('says so when nothing was logged on a night', async () => {
     const { page } = owner
     await open(page, 'empty', 'log')

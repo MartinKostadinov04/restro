@@ -12,12 +12,14 @@
 // draws no code of its own and loads no library for one.
 
 import {
+  checkingText,
   type Locale,
   lineNameText,
   NO_TIP,
   offersTakeBack,
   type PayingStrings,
   payMoney,
+  pendingText,
   refusalText,
   type ServiceStrings,
   SHARE_REST,
@@ -25,6 +27,7 @@ import {
   type SharePartChoice,
   type ShareView,
   shareBlock,
+  shareChargedText,
   shareEndText,
   shareHoldCommand,
   sharePart,
@@ -422,14 +425,14 @@ export function ShareSheet({
             <>
               <div className="ro-sum is-big">
                 <span>{w.total}</span>
-                <b>{money(share.mine.amountMinor + share.mine.tipMinor)}</b>
+                <b>{money(share.mine.amountMinor)}</b>
               </div>
               <p className="ro-allergy">{w.legalPrices}</p>
               {paying === null ? null : <LegalBlock paying={paying} w={w} />}
               {binding.payForm === undefined ? null : (
                 <FormSlot
                   slot={binding.payForm}
-                  label={w.confirmX(money(share.mine.amountMinor + share.mine.tipMinor))}
+                  label={w.confirmX(money(share.mine.amountMinor))}
                   buttonClass={SERVICES_PAY_BUTTON}
                   locale={locale}
                   failedText={w.cardFormFailed}
@@ -476,10 +479,20 @@ export function ShareSheet({
             {share.mine === null ? null : (
               <div className="ro-sum is-big">
                 <span>{w.total}</span>
-                <b>{money(share.mine.amountMinor + share.mine.tipMinor)}</b>
+                <b>{money(share.mine.amountMinor)}</b>
               </div>
             )}
             <p data-slot="share.receipt.line">{w.paidReceipt}</p>
+            {back}
+          </StatePanel>
+        </Screen>
+      )
+    // One sentence in the place of "Paid" and all that stands under it (#1388).
+    case 'refunded':
+      return (
+        <Screen kind="refunded">
+          <StatePanel tone="plain" title={w.refundedInFull}>
+            <CallWaiter />
             {back}
           </StatePanel>
         </Screen>
@@ -492,10 +505,21 @@ export function ShareSheet({
           </StatePanel>
         </Screen>
       )
-    case 'checking':
+    case 'checking': {
+      const { title, body } = checkingText(w, screen)
       return (
         <Screen kind="checking">
-          <StatePanel tone="plain" title={w.checkingTitle} hint={w.checkingBody}>
+          <StatePanel tone="plain" title={title} hint={body}>
+            <CallWaiter />
+            {back}
+          </StatePanel>
+        </Screen>
+      )
+    }
+    case 'charged':
+      return (
+        <Screen kind="charged">
+          <StatePanel tone="plain" title={shareChargedText(w, screen, share, locale)}>
             <CallWaiter />
             {back}
           </StatePanel>
@@ -504,7 +528,11 @@ export function ShareSheet({
     case 'ended':
       return (
         <Screen kind="ended" end={screen.end}>
-          <StatePanel tone="bad" title={shareEndText(w, screen.end)}>
+          <StatePanel
+            tone="bad"
+            title={shareEndText(w, screen.end)}
+            hint={pendingText(w, screen) ?? undefined}
+          >
             {screen.again ? (
               <button
                 type="button"

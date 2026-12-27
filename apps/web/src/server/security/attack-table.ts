@@ -20,6 +20,7 @@ import * as design from '@/server/design/actions'
 import * as fill from '@/server/fill/actions'
 import * as integration from '@/server/integration/actions'
 import * as sheet from '@/server/item-sheet/actions'
+import * as languages from '@/server/languages-actions'
 import * as menus from '@/server/menus-actions'
 import * as organization from '@/server/organization-actions'
 import * as publish from '@/server/publish/actions'
@@ -60,6 +61,11 @@ export interface Attack {
    * test opens them), so a check behind the gate is reached at all.
    */
   readonly opensPrepayment?: true
+  /**
+   * The action is refused while a card payment of the venue is open, and the seeded venue has one.
+   * A test that asks what the action does for somebody who may ends it first (`endOpenPayments`).
+   */
+  readonly needsNoOpenPayment?: true
   /** The one refusal the action must answer with (`{ ok: false, error }`), where it is known. */
   readonly refusal?: string
 }
@@ -214,6 +220,26 @@ export const ATTACKS: readonly Attack[] = [
     },
   },
   {
+    action: 'undoSectionNamesAction',
+    call: (v) => {
+      const x = v.venues[0]
+      return composer.undoSectionNamesAction({
+        venueId: x.id,
+        menuId: x.menu,
+        sectionId: x.section,
+        steps: [
+          {
+            fieldKey: 'title',
+            layer: 'manual',
+            before: { bg_BG: 'attack' },
+            beforeBasis: null,
+            after: { bg_BG: 'attack' },
+          },
+        ],
+      })
+    },
+  },
+  {
     action: 'deleteSectionAction',
     call: (v) => {
       const x = v.venues[0]
@@ -310,10 +336,10 @@ export const ATTACKS: readonly Attack[] = [
     },
   },
   {
-    action: 'setItemTagsAction',
+    action: 'setTagItemsAction',
     call: (v) => {
       const x = v.venues[0]
-      return tags.setItemTagsAction({ venueId: x.id, itemIds: [x.item], add: [x.tag], remove: [] })
+      return tags.setTagItemsAction({ venueId: x.id, tagId: x.tag, add: [x.item], remove: [] })
     },
   },
 
@@ -350,6 +376,14 @@ export const ATTACKS: readonly Attack[] = [
           ordering: false,
           pay: false,
         },
+      }),
+  },
+  {
+    action: 'changeLanguagesAction',
+    call: (v) =>
+      languages.changeLanguagesAction({
+        venueId: v.venues[0].id,
+        change: { kind: 'add', language: 'de_DE' },
       }),
   },
   {
@@ -452,66 +486,36 @@ export const ATTACKS: readonly Attack[] = [
     },
   },
   {
-    action: 'saveItemFieldAction',
+    action: 'saveItemAction',
     call: (v) => {
       const x = v.venues[0]
-      return sheet.saveItemFieldAction({ venueId: x.id, menuId: x.menu }, x.item, 'name', {
-        bg_BG: 'attack',
+      return sheet.saveItemAction({
+        target: { venueId: x.id, menuId: x.menu },
+        itemId: x.item,
+        input: {
+          edits: [{ kind: 'text', fieldKey: 'name', locale: 'bg_BG', text: 'attack' }],
+          loaded: {},
+        },
       })
     },
   },
   {
-    action: 'revertItemFieldAction',
+    action: 'undoItemSaveAction',
     call: (v) => {
       const x = v.venues[0]
-      return sheet.revertItemFieldAction({ venueId: x.id, menuId: x.menu }, x.item, 'name')
-    },
-  },
-  {
-    action: 'keepItemOverrideAction',
-    call: (v) => {
-      const x = v.venues[0]
-      return sheet.keepItemOverrideAction({ venueId: x.id, menuId: x.menu }, x.item, 'name')
-    },
-  },
-  {
-    action: 'saveItemTranslationAction',
-    call: (v) => {
-      const x = v.venues[0]
-      return sheet.saveItemTranslationAction(
-        { venueId: x.id, menuId: x.menu },
-        x.item,
-        'name',
-        'en_US',
-        'attack',
-      )
-    },
-  },
-  {
-    action: 'setItemImageAction',
-    call: (v) => {
-      const x = v.venues[0]
-      return sheet.setItemImageAction(
-        { venueId: x.id, menuId: x.menu },
-        x.item,
-        v.asset,
-        null,
-        null,
-      )
-    },
-  },
-  {
-    action: 'setItemSoldOutAction',
-    call: (v) => {
-      const x = v.venues[0]
-      return sheet.setItemSoldOutAction({ venueId: x.id, menuId: x.menu }, x.item, true)
-    },
-  },
-  {
-    action: 'removeItemImageAction',
-    call: (v) => {
-      const x = v.venues[0]
-      return sheet.removeItemImageAction({ venueId: x.id, menuId: x.menu }, x.item)
+      return sheet.undoItemSaveAction({
+        target: { venueId: x.id, menuId: x.menu },
+        itemId: x.item,
+        steps: [
+          {
+            fieldKey: 'name',
+            layer: 'manual',
+            before: { bg_BG: 'attack' },
+            beforeBasis: null,
+            after: { bg_BG: 'attack' },
+          },
+        ],
+      })
     },
   },
 
@@ -1357,6 +1361,38 @@ export const ATTACKS: readonly Attack[] = [
     },
   },
   {
+    action: 'answerRefundAction',
+    call: (v) => {
+      const x = v.venues[0]
+      return tonight.answerRefundAction({ venueId: x.id, refundId: x.refund, answer: 'refunded' })
+    },
+  },
+  {
+    action: 'answerRefundUndoAction',
+    call: (v) => {
+      const x = v.venues[0]
+      return tonight.answerRefundUndoAction({
+        venueId: x.id,
+        refundId: x.refund,
+        undo: { entry: 1 },
+      })
+    },
+  },
+  {
+    action: 'noReceiptAction',
+    call: (v) => {
+      const x = v.venues[0]
+      return tonight.noReceiptAction({ venueId: x.id, refundId: x.refund })
+    },
+  },
+  {
+    action: 'noReceiptUndoAction',
+    call: (v) => {
+      const x = v.venues[0]
+      return tonight.noReceiptUndoAction({ venueId: x.id, refundId: x.refund, undo: { entry: 1 } })
+    },
+  },
+  {
     action: 'refundFailedSeenAction',
     call: (v) => {
       const x = v.venues[0]
@@ -1411,6 +1447,10 @@ export const ATTACKS: readonly Attack[] = [
     },
   },
   { action: 'logAction', call: (v) => night.logAction({ venueId: v.venues[0].id }) },
+  {
+    action: 'logEndedAction',
+    call: (v) => night.logEndedAction({ venueId: v.venues[0].id, seq: 1 }),
+  },
   {
     action: 'nightPaymentsAction',
     call: (v) => paymentsRead.nightPaymentsAction({ venueId: v.venues[0].id, all: 10 }),
@@ -1906,6 +1946,9 @@ export const ATTACKS: readonly Attack[] = [
   },
   {
     action: 'deleteVenueAction',
+    needsNoOpenPayment: true,
+    // Not "a payment is open": that answer would say something about the victim's venue.
+    refusal: 'invalid',
     call: (v) => {
       const x = v.venues[0]
       return venues.deleteVenueAction({ venueId: x.id, confirmName: x.name })
@@ -2179,6 +2222,26 @@ export const MIXED: readonly Attack[] = [
     },
   },
   {
+    action: 'undoSectionNamesAction',
+    call: (v, a) => {
+      const m = a.venues[0]
+      return composer.undoSectionNamesAction({
+        venueId: m.id,
+        menuId: m.menu,
+        sectionId: v.venues[0].section,
+        steps: [
+          {
+            fieldKey: 'title',
+            layer: 'manual',
+            before: { bg_BG: 'attack' },
+            beforeBasis: null,
+            after: { bg_BG: 'attack' },
+          },
+        ],
+      })
+    },
+  },
+  {
     action: 'deleteSectionAction',
     call: (v, a) => {
       const m = a.venues[0]
@@ -2266,27 +2329,27 @@ export const MIXED: readonly Attack[] = [
       }),
   },
   {
-    action: 'setItemTagsAction',
+    action: 'setTagItemsAction',
     how: "victim's item, my tag",
     call: (v, a) => {
       const m = a.venues[0]
-      return tags.setItemTagsAction({
+      return tags.setTagItemsAction({
         venueId: m.id,
-        itemIds: [v.venues[0].item],
-        add: [m.tag],
+        tagId: m.tag,
+        add: [v.venues[0].item],
         remove: [],
       })
     },
   },
   {
-    action: 'setItemTagsAction',
+    action: 'setTagItemsAction',
     how: "my item, victim's tag",
     call: (v, a) => {
       const m = a.venues[0]
-      return tags.setItemTagsAction({
+      return tags.setTagItemsAction({
         venueId: m.id,
-        itemIds: [m.item],
-        add: [v.venues[0].tag],
+        tagId: v.venues[0].tag,
+        add: [m.item],
         remove: [],
       })
     },
@@ -2338,49 +2401,57 @@ export const MIXED: readonly Attack[] = [
     },
   },
   {
-    action: 'saveItemFieldAction',
+    action: 'saveItemAction',
     call: (v, a) => {
-      const m = a.venues[0]
-      return sheet.saveItemFieldAction(
-        { venueId: m.id, menuId: m.menu },
-        v.venues[0].item,
-        'name',
-        { bg_BG: 'attack' },
-      )
+      const x = a.venues[0]
+      return sheet.saveItemAction({
+        target: { venueId: x.id, menuId: x.menu },
+        itemId: v.venues[0].item,
+        input: {
+          edits: [{ kind: 'text', fieldKey: 'name', locale: 'bg_BG', text: 'attack' }],
+          loaded: {},
+        },
+      })
     },
   },
   {
-    action: 'saveItemTranslationAction',
+    action: 'undoItemSaveAction',
     call: (v, a) => {
-      const m = a.venues[0]
-      return sheet.saveItemTranslationAction(
-        { venueId: m.id, menuId: m.menu },
-        v.venues[0].item,
-        'name',
-        'en_US',
-        'attack',
-      )
+      const x = a.venues[0]
+      return sheet.undoItemSaveAction({
+        target: { venueId: x.id, menuId: x.menu },
+        itemId: v.venues[0].item,
+        steps: [
+          {
+            fieldKey: 'name',
+            layer: 'manual',
+            before: { bg_BG: 'attack' },
+            beforeBasis: null,
+            after: { bg_BG: 'attack' },
+          },
+        ],
+      })
     },
   },
   {
-    action: 'setItemImageAction',
+    action: 'saveItemAction',
     how: "my item, victim's asset",
     call: (v, a) => {
       const m = a.venues[0]
-      return sheet.setItemImageAction(
-        { venueId: m.id, menuId: m.menu },
-        m.item,
-        v.asset,
-        null,
-        null,
-      )
-    },
-  },
-  {
-    action: 'setItemSoldOutAction',
-    call: (v, a) => {
-      const m = a.venues[0]
-      return sheet.setItemSoldOutAction({ venueId: m.id, menuId: m.menu }, v.venues[0].item, true)
+      return sheet.saveItemAction({
+        target: { venueId: m.id, menuId: m.menu },
+        itemId: m.item,
+        input: {
+          edits: [
+            {
+              kind: 'value',
+              fieldKey: 'image',
+              value: { asset_id: v.asset, alt: {}, focal: null },
+            },
+          ],
+          loaded: {},
+        },
+      })
     },
   },
   {
@@ -2959,6 +3030,38 @@ export const MIXED: readonly Attack[] = [
     action: 'stornoDoneAction',
     call: (v, a) =>
       tonight.stornoDoneAction({ venueId: a.venues[0].id, refundId: v.venues[0].refund }),
+  },
+  {
+    action: 'answerRefundAction',
+    call: (v, a) =>
+      tonight.answerRefundAction({
+        venueId: a.venues[0].id,
+        refundId: v.venues[0].refund,
+        answer: 'refunded',
+      }),
+  },
+  {
+    action: 'answerRefundUndoAction',
+    call: (v, a) =>
+      tonight.answerRefundUndoAction({
+        venueId: a.venues[0].id,
+        refundId: v.venues[0].refund,
+        undo: { entry: 1 },
+      }),
+  },
+  {
+    action: 'noReceiptAction',
+    call: (v, a) =>
+      tonight.noReceiptAction({ venueId: a.venues[0].id, refundId: v.venues[0].refund }),
+  },
+  {
+    action: 'noReceiptUndoAction',
+    call: (v, a) =>
+      tonight.noReceiptUndoAction({
+        venueId: a.venues[0].id,
+        refundId: v.venues[0].refund,
+        undo: { entry: 1 },
+      }),
   },
   {
     action: 'refundFailedSeenAction',

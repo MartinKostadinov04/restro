@@ -19,6 +19,8 @@ export {
 } from '../pin-guard'
 export * from './access'
 export { oldPermissionsOfRoles } from './access/convert'
+export type { AccessFacts } from './access-facts'
+export { ACCESS_WAIT_ALERT_MS } from './access-wait'
 export { ACTION_RING_SIZE } from './action-ring'
 export {
   CLEARED_AT_DAY_CLOSE,
@@ -51,14 +53,19 @@ export {
   PAUSED_KIND,
   PAYING_PAUSED_KIND,
   PAYING_UNSTABLE_KIND,
+  PAYMENT_ACCESS_REFUSED_KIND,
+  PAYMENT_ACCESS_REFUSED_TEAM_KIND,
   PAYMENT_ACCOUNT_LOST_KIND,
+  PAYMENT_CALL_REFUSED_KIND,
   PAYMENT_CAPTURE_FAILED_KIND,
   PAYMENT_CHECK_FAILED_KIND,
   PAYMENT_DISPUTED_KIND,
   PAYMENT_HOLD_EXPIRED_KIND,
+  PAYMENT_KEY_REFUSED_KIND,
   PAYMENT_LINES_NOT_BACK_KIND,
   PAYMENT_RECOVERY_FAILING_KIND,
   PAYMENT_REFUND_ALARM_KIND,
+  PAYMENT_REFUND_KEY_REFUSED_KIND,
   PAYMENT_REFUND_ROUTE_OFF_KIND,
   PAYMENT_REFUNDED_KIND,
   PAYMENT_RELEASE_REFUSED_KIND,
@@ -309,6 +316,7 @@ export {
   inServiceHours,
   nextIdleCheckAt,
 } from './idle-check'
+export { languageTrace } from './language-trace'
 export {
   holdsLease,
   LEASE_SCOPES,
@@ -387,6 +395,8 @@ export {
   type PaymentStep,
   type PayQuestion,
   questionOf,
+  type RecordedBy,
+  type RefundRecord,
   readNightPayments,
   readNightPaymentsReport,
   readPaymentDetail,
@@ -394,10 +404,14 @@ export {
 export {
   ANSWER_REASONS,
   canReadNight,
+  type EndedCount,
   type ExportDays,
+  type LogEnded,
   type LogItemName,
   type LogLine,
   type LogPage,
+  type LogStop,
+  type LogWhy,
   MAX_EXPORT_DAYS,
   MAX_ROWS,
   type NightAccess,
@@ -411,6 +425,7 @@ export {
   PAGE_SIZE,
   readExportDays,
   readLog,
+  readLogEnded,
   readNight,
   readNightAccess,
   readNightReport,
@@ -420,11 +435,14 @@ export {
   type SentOrderPage,
   type SentOrderRow,
   type SentOrderStep,
+  type StopKind,
   type Who,
 } from './night-read'
 export type { NightUnknownPayment } from './night-unknown'
+export { openCardPayment } from './open-payments'
 export { ORDER_RATE_ALERT } from './order-rate'
 export * from './organization'
+export { ACCESS_PAUSE_CAUSES, type AccessPauseCause, accessPauseCause } from './pause-alerts'
 export {
   type DueGroup,
   GROUP_REASONS,
@@ -445,6 +463,9 @@ export {
   UNCONFIRMED_PAUSE_MS,
 } from './pauses'
 export {
+  billClosedUntaken,
+  CAPTURE_STOPPED_STEP,
+  chargedAfterLetGo,
   holdAmountMinor,
   isFinalPaymentState,
   PAY_REFUSALS,
@@ -490,6 +511,7 @@ export {
   UNDONE_REASONS,
 } from './pay-route'
 export { payingPaused } from './paying-pause'
+export type { PayingProblem } from './paying-problem'
 export {
   CONNECT_PERMISSION,
   loadPayingConnection,
@@ -521,10 +543,22 @@ export { PAYMENT_NUMBER_LENGTH, paymentNumberOf } from './payment-number'
 export type { PaymentSong } from './payment-song'
 export type {
   DisputeToDo,
-  RefundFailedAfterStorno,
+  RefundFailed,
+  RefundNotKnown,
   RefundToDo,
   RefundToDoCard,
 } from './payment-todos'
+export {
+  type LastCall,
+  NOT_ENDED_CODES,
+  NOT_ENDED_KIND,
+  type NotEndedCode,
+  TEAM_TOLD_CODES,
+  TEAM_TOLD_KIND,
+  TEAM_TOLD_REASONS,
+  type TeamToldCode,
+  type TeamToldReason,
+} from './payment-trace'
 export {
   DEFAULT_ROLE_KINDS,
   DEFAULT_ROLE_PERMISSIONS,
@@ -542,10 +576,13 @@ export { checkPinPepper, MIN_PIN_PEPPER_LENGTH } from './pins'
 export {
   type AccountVenue,
   markProviderNoticeHandled,
+  markProviderNoticeTold,
   paymentAccountVenues,
   type StoredProviderNotice,
   type UnhandledNoticesPage,
+  type UntoldNotice,
   unhandledProviderNotices,
+  untoldProviderNotices,
 } from './provider-notices'
 export {
   type LeaseView,
@@ -571,10 +608,14 @@ export {
 export { readReceiptsNotBrought, readReceiptsToBring } from './receipts'
 export {
   type PendingRefund,
+  type PendingRefundEntry,
   pendingRefunds,
   REFUND_LINE_PERMISSION,
+  type RefundBlocked,
+  type RefundPlace,
   refundAmountMinor,
   refundBoundsProblem,
+  refundsWaitForAccess,
   wholeCardRefundProblem,
 } from './refund-line'
 export {
@@ -585,6 +626,8 @@ export {
   nightlyReadDay,
   nightlyRefundReads,
 } from './refund-nightly'
+export { REFUND_ANSWERS, type RefundAnswer, refundResultColumns } from './refund-result'
+export { REFUND_LINE_STEP } from './refund-steps'
 export {
   REFUND_ALARM,
   type RefundNight,
@@ -745,7 +788,6 @@ export {
   spotStateOfNight,
 } from './reservations/plan-state'
 export {
-  hasOpenPrepayment,
   PREPAYMENT_FORM_MS,
   PREPAYMENT_OPEN_STATES,
   PREPAYMENT_UNRESOLVED_AFTER_MS,
@@ -996,6 +1038,7 @@ export {
   type VenueAccess,
 } from './staff-read'
 export { OUT_OF_STOCK_ALERT, type StockNotice } from './stock'
+export { PAUSED_BY, type PausedBy } from './stop-cause'
 export { readVenueServesOrders } from './table-capabilities'
 export { MAX_REVEALED_CODES } from './table-codes'
 export { type TelegramLinkSaying, telegramLinkText } from './telegram-link-text'

@@ -256,18 +256,31 @@ export type ShareScreen =
   | { readonly kind: 'closing' }
   /** This phone's part was taken: paid. */
   | { readonly kind: 'paid' }
+  /** This phone's card was charged, and all of it is refunded, bill paid or not (#1388). */
+  | { readonly kind: 'refunded' }
   /** The table paid, on a phone that took no part of its own. */
   | { readonly kind: 'settled' }
   /**
    * "The venue is checking the payment": a capture that did not go through, or nobody knows whether
-   * the card was charged (D213).
+   * the card was charged (D213). `stopped` while card payments are stopped and this guest's own
+   * card is what is open (#1290): `checkingText` words both.
    */
-  | { readonly kind: 'checking' }
+  | { readonly kind: 'checking'; readonly stopped?: true }
+  /**
+   * Card payments stopped after this phone's card was charged and before the bill was paid (#1290):
+   * the amount, to show the waiter (`shareChargedText`).
+   */
+  | { readonly kind: 'charged'; readonly amountMinor: number }
   /**
    * Ended before the bill was paid: with nothing charged, or (`refunded`) with each card taken
-   * being refunded in full; `again` offers "Start again".
+   * being refunded in full; `again` offers "Start again". `held` as for a payment (`pendingText`).
    */
-  | { readonly kind: 'ended'; readonly end: ShareEnd; readonly again: boolean }
+  | {
+      readonly kind: 'ended'
+      readonly end: ShareEnd
+      readonly again: boolean
+      readonly held?: true
+    }
 
 /** The end reasons the ticket words, and the one that offers "Start again". */
 const ENDS: Readonly<Record<string, { end: ShareEnd; again: boolean }>> = {
@@ -283,6 +296,10 @@ const ENDS: Readonly<Record<string, { end: ShareEnd; again: boolean }>> = {
 
 /** The share's reason once it ended after some cards were taken (core's `SHARE_REFUNDED`). */
 const SHARE_REFUNDED = 'share_refunded'
+/** This phone's own reason while its card is charged and could not be refunded (#1290). */
+const REFUND_FAILED = 'refund_failed'
+/** This phone's own reason while its card was charged and nobody knows if it was refunded (#1290). */
+const REFUND_UNKNOWN = 'refund_unknown'
 /** The share's reason while it waits for one guest's new card (core's `SHARE_SHORT`). */
 const SHARE_SHORT = 'share_short'
 
@@ -342,6 +359,36 @@ function shareOnly(share: ShareView): ShareScreen {
   }
 }
 
+/** The states of a part that no longer, or not yet, speak for this phone's card. */
+const NO_CARD_OF_ITS_OWN: readonly (ShareHoldState | undefined)[] = [undefined, 'released']
+
+/**
+ * The screen of a group payment that card payments stopped under (#1290), or null where the stop
+ * says nothing to this phone. Each guest reads what happened to their own card; a phone with no
+ * card in it reads the table's, in words that name no payment of its own.
+ */
+function stoppedShareScreen(share: ShareView): ShareScreen | null {
+  const mine = share.mine
+  switch (mine?.stopped) {
+    case 'checking':
+      return { kind: 'checking', stopped: true }
+    case 'charged':
+      return mine?.chargedMinor === undefined
+        ? { kind: 'checking', stopped: true }
+        : { kind: 'charged', amountMinor: mine.chargedMinor }
+    case 'uncharged_held':
+      return { kind: 'ended', end: 'paying_paused', again: false, held: true }
+    case 'uncharged':
+      return { kind: 'ended', end: 'paying_paused', again: false }
+    case undefined:
+      break
+  }
+  if (share.stopped === undefined || !NO_CARD_OF_ITS_OWN.includes(mine?.state)) return null
+  return share.stopped === 'checking'
+    ? { kind: 'checking' }
+    : { kind: 'ended', end: 'paying_paused', again: false }
+}
+
 /**
  * The one screen this phone draws for a group payment. A phone with no part of its own follows the
  * share; a phone with one follows its own hold, because that is what its card did. Only `captured`
@@ -349,10 +396,19 @@ function shareOnly(share: ShareView): ShareScreen {
  * (refunded, or D213's two endings). A part that was let go (the guest took it back, or the card never
  * held) no longer speaks for this phone: it follows the share like a phone with no part, so the
  * guest sees the share still gathering, the bill paid by the others, or the share's own ending,
- * "The bill changed" with "Start again" included (#987 item 6).
+ * "The bill changed" with "Start again" included (#987 item 6). A part whose card was charged and
+ * could not be refunded says so before anything else, wherever the share stands (#1290), and then
+ * comes what is true while card payments are stopped (`stoppedShareScreen`).
  */
 export function shareScreen(share: ShareView): ShareScreen {
   const mine = share.mine
+  if (mine?.state === 'releasing' || mine?.state === 'captured') {
+    if (mine.reason === REFUND_FAILED || mine.reason === REFUND_UNKNOWN) {
+      return { kind: 'ended', end: mine.reason, again: false }
+    }
+  }
+  const stopped = stoppedShareScreen(share)
+  if (stopped !== null) return stopped
   if (mine === null) return shareOnly(share)
   switch (mine.state) {
     case 'requested':
@@ -373,7 +429,7 @@ export function shareScreen(share: ShareView): ShareScreen {
       if (share.state === 'not_charged' || share.state === 'outcome_unknown') {
         return { kind: 'checking' }
       }
-      return { kind: 'paid' }
+      return mine.refundedInFull === true ? { kind: 'refunded' } : { kind: 'paid' }
     case 'capture_failed':
       return { kind: 'checking' }
     // This guest's own card, whatever the others' cards and the whole payment ended as (D213): "Nothing was
@@ -393,6 +449,8 @@ export function offersTakeBack(share: ShareView): boolean {
   const mine = share.mine
   return (
     mine !== null &&
+    // Stopped, there is nothing to take back: Restro lets the holds go by itself (#1290).
+    mine.stopped === undefined &&
     shareGathering(share) &&
     (mine.state === 'awaiting_guest' || mine.state === 'held')
   )
@@ -403,9 +461,22 @@ export function shareEndText(words: PayingStrings, end: ShareEnd): string {
   if (end === 'bill_changed') return words.share.billChanged
   if (end === 'expired') return words.share.expired
   if (end === 'refunded') return words.share.refunded
+  if (end === REFUND_FAILED) return words.share.refundFailed
+  if (end === REFUND_UNKNOWN) return words.share.refundUnknown
   // One line for a bill and for a group payment (D213).
   if (end === 'not_charged') return words.ended.no_receipt
+  if (end === 'paying_paused') return words.ended.paying_paused
   return words.share.nothingCharged
+}
+
+/** What a guest reads whose card was charged before card payments stopped (#1290). */
+export function shareChargedText(
+  words: PayingStrings,
+  screen: Extract<ShareScreen, { kind: 'charged' }>,
+  share: Pick<ShareView, 'currency'>,
+  locale: Locale,
+): string {
+  return words.stopped.charged(payMoney(screen.amountMinor, share.currency, locale))
 }
 
 /**

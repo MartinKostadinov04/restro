@@ -36,6 +36,7 @@ import {
 } from '../src/jobs/provider-notices'
 import { retryWalletDomains } from '../src/jobs/wallet-domain'
 import { createLogger } from '../src/logger'
+import { readAccount } from '../src/payments/connection'
 import {
   type ConnectionApiAnswer,
   type ConnectionRequest,
@@ -48,6 +49,7 @@ import {
   roleRowsBy,
   type TestDatabase,
   testSlug,
+  whileAccountIsLocked,
   withOwnerClient,
 } from './database'
 
@@ -546,6 +548,40 @@ describe.skipIf(!hasDatabase)('connecting a venue’s payment account (simulated
     await notice(engine.announceAccountUpdated(lastAccount()))
     expect((await account())?.state).toBe('connected')
     expect((await alertRows())[0]?.done_at).not.toBeNull()
+  })
+
+  it('a reading that says the account is closed takes the removal’s path (#1290)', async () => {
+    await connectedTakingCards()
+    // The provider's message about the access has not come: the reading alone says it.
+    engine.closeAccount(lastAccount())
+    await notice(engine.announceAccountUpdated(lastAccount()))
+    expect((await account())?.state).toBe('lost_access')
+    expect(readAccountChecks((await account())?.checks).lostReason).toBe('account_closed')
+    expect(await alertRows()).toMatchObject([
+      { details: { reason: 'account_closed', providerKind: SIM_PAY_KIND }, done_at: null },
+    ])
+  })
+
+  it('a reading that finds the venue busy records nothing, and says so to whoever asked (#1290)', async () => {
+    await connectedTakingCards()
+    const locked = <T>(work: () => Promise<T>) => whileAccountIsLocked(db.ownerUrl, venueId, work)
+    const connection = { pool, log, jobId: `busy-${randomUUID()}` }
+    const asked = { afterReturn: false, guestHost: null }
+    const read = () => readAccount(connection, { tenantId, venueId }, providers, asked)
+    const waiting = { waiting: 1, refused: 0, connection: 0 }
+
+    // Of an account that takes cards, and of one the venue closed.
+    await store(engine.announceAccountUpdated(lastAccount()))
+    expect(await locked(() => runNotices())).toMatchObject(waiting)
+    engine.closeAccount(lastAccount())
+    expect(await locked(() => runNotices())).toMatchObject(waiting)
+    expect(await locked(read)).toEqual({ kind: 'refused', code: 'busy' })
+    expect((await account())?.state).toBe('connected')
+    expect(await alertRows()).toEqual([])
+
+    expect(await runNotices()).toMatchObject({ waiting: 0, connection: 1 })
+    expect((await account())?.state).toBe('lost_access')
+    expect(await alertRows()).toHaveLength(1)
   })
 
   it('pauses paying at once when the venue takes access away, and one alert says so', async () => {

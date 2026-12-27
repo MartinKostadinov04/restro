@@ -18,7 +18,7 @@ export interface ResolveContext {
    * applying all of them is the cautious reading); `[]` = none.
    */
   readonly edition?: readonly string[]
-  /** The menu's enabled languages; the first is the default language (V3). */
+  /** The languages guests see (`venueLanguages`), the main one first; a missing text in one is V7. */
   readonly locales: readonly Locale[]
   /**
    * The resolution time (ISO 8601 with offset). It is checked for validity, but no rule reads
@@ -30,8 +30,9 @@ export interface ResolveContext {
 /**
  * Who controls a resolved value, as the composer shows it: `till` (from the till, read-only),
  * `owned` (set here, in the manual layer), `overridden` (our override of a till value), `stale`
- * (an override whose basis no longer matches the till), `locked` (till-owned and not changeable
- * here: "Change this in the till"), `none` (no layer holds a value).
+ * (ours, in force over a till value nobody has compared it with: an override whose basis no longer
+ * matches, or a text of the manual layer the till now has its own of), `locked` (till-owned and not
+ * changeable here: "Change this in the till"), `none` (no layer holds a value).
  */
 export type Provenance = 'till' | 'owned' | 'overridden' | 'stale' | 'locked' | 'none'
 
@@ -67,7 +68,8 @@ export type IssueSeverity = 'block_node' | 'warning' | 'block_menu'
 /**
  * Issue codes: the doc's node and menu checks V3–V12 (V8 needs asset sizes and V11 the previous
  * resolution, so the resolver never emits them; see `compareVisibility`), plus:
- * - `stale_override`: an override's basis differs from the till's current value (policy `review`);
+ * - `stale_override`: a value of ours stands over a till value that changed, or appeared, since a
+ *   person last chose ours (policy `review`; one per field, whichever languages it is about);
  * - `link_missing` / `link_deleted`: the node's source link is missing or deleted (rule 6);
  * - `invalid_value`: a stored row is rejected or no longer valid for its definition; ignored;
  * - `ignored_value`: a row sits in a layer this field never reads (a manual price on a linked
@@ -75,7 +77,8 @@ export type IssueSeverity = 'block_node' | 'warning' | 'block_menu'
  * - `required_missing`: a required field has no value (V3, V4 and V6 have their own codes);
  * - `group_min_max`: a modifier group's minimum is above its maximum;
  * - `required_group_unsatisfiable`: a required modifier group has too few available options;
- * - `translation_review`: the till's text changed after our translation of it (D24);
+ * - `translation_review`: the till's text changed after our translation of it into a language the
+ *   till does not hold (D24);
  * - `price_not_venue_scoped`: the till's price for a linked item is not stored for this venue;
  * - `unplaced_item`: an otherwise visible item is in no section;
  * - `orphan_node`: a node whose parent is missing or cannot hold it;
@@ -141,6 +144,11 @@ export interface ResolvedItem {
   readonly computed: ComputedItemFields
   /** True if the item appears on the guest menu (see `resolve`). */
   readonly visible: boolean
+  /**
+   * True if the item's own data lets it be shown (status, links, `visible`, `order_mode`, no
+   * blocking issue), wherever it is placed. Sold out and off sale are `for_sale`, not this.
+   */
+  readonly ownShown: boolean
   /** Its modifier groups (ordered by id: the document carries no order for them yet). */
   readonly modifierGroupIds: readonly NodeId[]
   readonly issues: readonly Issue[]
@@ -155,6 +163,8 @@ export interface ResolvedSection {
   readonly itemIds: readonly NodeId[]
   /** True if the section appears on the guest menu (it and its parents shown, V9 passed). */
   readonly visible: boolean
+  /** True if the section's own data lets it be shown, its parents and its items aside. */
+  readonly ownShown: boolean
   readonly issues: readonly Issue[]
 }
 

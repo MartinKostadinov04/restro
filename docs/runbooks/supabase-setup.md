@@ -1,19 +1,25 @@
-# Runbook: roles and migrations on Supabase `restro-staging`
+# Runbook: roles and migrations on Supabase
 
-For the lead agent. Brings an empty Supabase project to the state the code expects: schema `restro` with forced row-level security, schema `pgboss`, and the login role `restro_app` the web app and worker use. The same steps later apply to `restro-prod`.
+> **Staging no longer uses this (D216).** Its database is our own Postgres on the staging server:
+> `staging-coolify.md` §5–§7, and `staging-database-move.md` for the one-time move. Keep the old
+> project `restro-staging` untouched until that runbook says it may go. What follows is for
+> production's project, `restro-prod` (D43), which does not exist yet. The runner that updates its
+> database is not built and is decided with production's host (D172).
+
+For the lead agent. Brings an empty Supabase project to the state the code expects: schema `restro` with forced row-level security, schema `pgboss`, and the login role `restro_app` the web app and worker use.
 
 What the code expects is defined in `packages/db`: migrations in `packages/db/migrations/`, the app role's privileges in `packages/db/src/table-access.ts`, and the two owner scripts `pnpm db:migrate` and `pnpm db:roles`.
 
 ## 0. Ground rules
 
-- **Not from a local machine.** CLAUDE.md forbids running migrations against staging or production from a laptop. The scripts enforce it: they refuse any non-local database unless `RESTRO_DB_ALLOW_REMOTE=1` is set. The runner is a manually started GitHub Actions workflow (step 6). Running the first bootstrap from the lead's machine instead needs Martin's explicit OK in chat, once.
-- **No secret in chat, in the repo, or in a log.** Database passwords live in GitHub environment secrets (and later Railway variables). `pnpm db:roles` sends the app password to Postgres only as a SCRAM verifier, so it never appears in Supabase's logs.
+- **Not from a local machine.** CLAUDE.md forbids running migrations against staging or production from a laptop. The scripts enforce it: they refuse any non-local database unless `RESTRO_DB_ALLOW_REMOTE=1` is set. The runner is step 6. Running the first bootstrap from the lead's machine instead needs Martin's explicit OK in chat, once.
+- **No secret in chat, in the repo, or in a log.** Database passwords live in the settings of the host and of the runner. `pnpm db:roles` sends the app password to Postgres only as a SCRAM verifier, so it never appears in Supabase's logs.
 - **We never use** the Data API (PostgREST), the `anon` / `authenticated` / `service_role` roles, Supabase keys, or `drizzle-kit push` (push would drop our hand-written policies).
 - **The owner connection never reaches the apps.** `DATABASE_URL_OWNER` exists only in the migration runner. The web app and the worker get `DATABASE_URL` (restro_app) and refuse to start their scoped transactions as any role that could bypass row-level security.
 
 ## 1. Before you start
 
-Martin has done T37 (`docs/owner-actions.md`): organisation "Restro", project `restro-staging` in Central EU (Frankfurt), and sent the **project ref**. The database password (the `postgres` role's) is in his password manager, not in chat.
+Martin has created the project in the organisation "Restro", in West EU (Ireland) (D54), the way T37 did for staging (`docs/owner-actions.md`), and sent the **project ref**. The database password (the `postgres` role's) is in their password manager, not in chat.
 
 ## 2. Switch off the Data API
 
@@ -27,13 +33,13 @@ Our schemas are protected even if it were on: nobody but `postgres` and `restro_
 
 1. Open `https://supabase.com/dashboard/project/<project-ref>/database/settings`, section **SSL Configuration**.
 2. Turn on **Enforce SSL on incoming connections** (the database restarts for a few seconds).
-3. **Download certificate** (`prod-ca-2021.crt`). It is a public CA certificate, not a secret; store its text as the GitHub environment secret `SUPABASE_CA_CERT` so the runner can write it to a file.
+3. **Download certificate** (`prod-ca-2021.crt`). It is a public CA certificate, not a secret; its text is the setting `SUPABASE_CA_CERT`, from which the runner and the apps' containers write the file.
 
 Connection strings use `sslmode=verify-full&sslrootcert=<path to the certificate>`. With node-postgres, `sslmode=require` alone is treated as `verify-full` and fails with "self-signed certificate in certificate chain" unless `sslrootcert` is given.
 
 ## 4. Connection strings (session pooler)
 
-Free projects have an IPv6-only direct host (`db.<ref>.supabase.co`); GitHub runners and Railway need IPv4, so we use **Supavisor's session pooler** (port **5432**). Copy the pooler host from the dashboard's **Connect** dialog (it looks like `aws-<n>-eu-central-1.pooler.supabase.com`; it cannot be derived from the region). The database name on Supabase is `postgres`; our schemas live inside it.
+Free projects have an IPv6-only direct host (`db.<ref>.supabase.co`); GitHub runners and many hosts need IPv4, so we use **Supavisor's session pooler** (port **5432**). Copy the pooler host from the dashboard's **Connect** dialog (it looks like `aws-<n>-eu-central-1.pooler.supabase.com`; it cannot be derived from the region). The database name on Supabase is `postgres`; our schemas live inside it.
 
 | Variable | Role | Format |
 |---|---|---|
@@ -58,7 +64,7 @@ On any trusted machine (this generates a value, it touches no database):
 node -e "console.log(require('node:crypto').randomBytes(24).toString('base64url'))"
 ```
 
-32 characters, printable ASCII without spaces (what `db:roles` requires: at least 16). Store it as the GitHub environment secret `STAGING_DATABASE_APP_PASSWORD`, and build `STAGING_DATABASE_URL` and `STAGING_DATABASE_URL_OWNER` from step 4 as secrets too. Generate a second one the same way for the purge role (`STAGING_DATABASE_PURGE_PASSWORD`, and `STAGING_DATABASE_URL_PURGE` for the worker). Never paste any of them in chat.
+32 characters, printable ASCII without spaces (what `db:roles` requires: at least 16). It is `DATABASE_APP_PASSWORD`; build `DATABASE_URL` from step 4 with it. Generate a second one the same way for the purge role (`DATABASE_PURGE_PASSWORD` and `DATABASE_URL_PURGE`) and a third for the backup role (`DATABASE_BACKUP_PASSWORD`). Never paste any of them in chat.
 
 ## 6. Apply migrations and roles
 
@@ -67,28 +73,16 @@ Everything below runs **as `postgres`** (the owner connection):
 - `pnpm db:migrate`: creates schemas `restro`, `pgboss` and `drizzle` (the migration journal), the four tables, `restro.enable_tenant_rls()`, the forced RLS policies, the templates policies and the `updated_at` trigger. Pending migrations run in one transaction under an advisory lock.
 - `pnpm db:roles`: creates or updates `restro_app` and `restro_purge` (LOGIN, NOINHERIT, no SUPERUSER / BYPASSRLS / CREATEROLE / CREATEDB / REPLICATION), grants CONNECT, `USAGE` on `restro` (and `USAGE, CREATE` on `pgboss` to `restro_app` only), exactly the table privileges in `src/table-access.ts` (`app` and `purge` lists), revokes everything else, and checks the result before committing. On Supabase `postgres` is not a superuser, so the script only names role attributes that actually need changing.
 
-Runner: `.github/workflows/db-migrate-staging.yml` ("DB migrate (staging)"), started by hand from the Actions tab (**Run workflow**, from the `staging` branch). It runs `pnpm db:migrate && pnpm db:roles` with `RESTRO_DB_ALLOW_REMOTE=1`, then logs in as `restro_app` through the pooler. Its `staging` environment (repository Settings → Environments) holds the secrets, lets only the `staging` branch run it, and waits for Martin's approval as required reviewer.
+Runner: for production, still to be built. It must set `RESTRO_DB_ALLOW_REMOTE=1`, be the only thing that holds `DATABASE_URL_OWNER`, and run `pnpm db:migrate && pnpm db:roles` before the new version starts, as staging's `database-update` service does (`packages/db/scripts/update-database.ts`).
 
-| Environment secret | Value |
-|---|---|
-| `SUPABASE_CA_CERT` | the whole text of `prod-ca-2021.crt` (step 3) |
-| `STAGING_DATABASE_URL_OWNER` | `DATABASE_URL_OWNER` from step 4 |
-| `STAGING_DATABASE_URL` | `DATABASE_URL` from step 4 |
-| `STAGING_DATABASE_APP_PASSWORD` | `restro_app`'s password (step 5), the one already in `STAGING_DATABASE_URL` |
-| `STAGING_DATABASE_PURGE_PASSWORD` | `restro_purge`'s password (step 5) |
-
-A password with `@ : / # ? %` must be percent-encoded inside a connection string; the generated ones (step 5) never need it. An existing role keeps its password unless the run's **rotate** box for it is ticked (step 8); tick it only after changing that secret.
-
-In the secrets, `sslrootcert` is `/home/runner/work/_temp/supabase-ca.crt` (the runner's `$RUNNER_TEMP`). Expected output:
+A password with `@ : / # ? %` must be percent-encoded inside a connection string; the generated ones (step 5) never need it. An existing role keeps its password unless the role's `…_ROTATE` setting is `1` (step 8). Expected output, with today's counts:
 
 ```
-db:migrate: postgres.<ref>@<pooler host>:5432/postgres is up to date (2 migrations applied).
-db:roles: restro_app created on postgres.<ref>@<pooler host>:5432/postgres; privileges match src/table-access.ts (4 tables).
- current_user | rows_without_tenant
- restro_app   |                   0
+db:migrate: postgres.<ref>@<pooler host>:5432/postgres is up to date (<n> migrations applied).
+db:roles: restro_app created on postgres.<ref>@<pooler host>:5432/postgres; privileges match src/table-access.ts (<n> tables).
 ```
 
-Both scripts are idempotent: run the workflow again after every merge into `staging` that adds a migration (staging's containers never migrate the database: this workflow stays the only way, `docs/runbooks/staging-coolify.md` §7).
+Both scripts are idempotent, so they run at every deploy.
 
 ## 7. Verify
 
@@ -116,24 +110,24 @@ from pg_roles where rolname in ('anon', 'authenticated', 'service_role', 'authen
 select relname from pg_class
 where relnamespace = 'restro'::regnamespace and pg_has_role('restro_app', relowner, 'MEMBER');
 
--- 6. Migrations applied (expect 2 rows today).
+-- 6. Migrations applied (as many rows as files in packages/db/migrations).
 select id, hash, created_at from drizzle.__drizzle_migrations order by id;
 
 -- 7. For the record: what `postgres` is on this project.
 select rolsuper, rolbypassrls from pg_roles where rolname = 'postgres';
 ```
 
-Staging's answer (Martin 11-07): `rolsuper = false`, `rolbypassrls = true`, so `postgres` bypasses row-level security, the guest lookup `guest_table_by_code_hash` finds tables, and CI's `migrations-hosted-owner` job uses an owner shaped the same way (RR-43). If (7) ever shows `rolbypassrls = false`, then `postgres` too sees no tenant rows (FORCE RLS applies to the owner): a manual data fix as `postgres` must run `select set_config('app.tenant_id', '<tn_…>', true)` inside its transaction first.
+The answer on the old staging project (Martin 11-07): `rolsuper = false`, `rolbypassrls = true`, so `postgres` bypasses row-level security, the guest lookup `guest_table_by_code_hash` finds tables, and CI's `migrations-hosted-owner` job uses an owner shaped the same way (RR-43). If (7) ever shows `rolbypassrls = false`, then `postgres` too sees no tenant rows (FORCE RLS applies to the owner): a manual data fix as `postgres` must run `select set_config('app.tenant_id', '<tn_…>', true)` inside its transaction first.
 
 ## 8. Rotating the app password
 
-Generate a new one (step 5), update `STAGING_DATABASE_APP_PASSWORD` and `STAGING_DATABASE_URL`, rerun the workflow with its **rotate_app_password** box ticked, which sets `DATABASE_APP_PASSWORD_ROTATE=1` (only then does `db:roles` re-set the password of an existing role; routine runs keep it, because Supavisor caches the old SCRAM verifier and every re-set — even to the same password — breaks pooled logins until its cache refreshes), then update `DATABASE_URL` wherever the apps run and restart them.
+Generate a new one (step 5) and run step 6 once with `DATABASE_APP_PASSWORD_ROTATE=1` (only then does `db:roles` re-set the password of an existing role; routine runs keep it, because Supavisor caches the old SCRAM verifier and every re-set, even to the same password, breaks pooled logins until its cache refreshes). Then update `DATABASE_URL` wherever the apps run and restart them.
 
 ## 9. Troubleshooting
 
 | Message | Cause and fix |
 |---|---|
-| `db:migrate refuses to run against …: it is not a local database` | Working as intended outside the runner. Only the workflow sets `RESTRO_DB_ALLOW_REMOTE=1`. |
+| `db:migrate refuses to run against …: it is not a local database` | Working as intended outside the runner. Only the runner sets `RESTRO_DB_ALLOW_REMOTE=1`. |
 | `self-signed certificate in certificate chain` | `sslrootcert` missing or wrong path in the URL. |
 | `Tenant or user not found` (from the pooler) | User name lacks the project ref: use `postgres.<ref>` / `restro_app.<ref>`. |
 | `permission denied to alter role` / `Only roles with the SUPERUSER attribute may …` | `restro_app` has gained an attribute only a superuser can remove. Stop; it needs Supabase support. Do not work around it. |
@@ -143,4 +137,4 @@ Generate a new one (step 5), update `STAGING_DATABASE_APP_PASSWORD` and `STAGING
 
 ## 10. Free-plan notes
 
-Free projects pause after about a week without activity; the worker's 5-minute polling keeps staging awake once it runs. There are no downloadable backups on the free plan; our own `pg_dump` to R2 is the backup (Stack tab).
+Free projects pause after about a week without activity; the worker's 5-minute polling keeps it awake once it runs. There are no downloadable backups on the free plan; our own `pg_dump` to R2 is the backup (Stack tab).

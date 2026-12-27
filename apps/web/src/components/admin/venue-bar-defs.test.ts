@@ -37,8 +37,9 @@ describe('what the bar shows', () => {
   it('an owner with both modules on: Reservations, Tonight, Studio, then More', () => {
     expect(shown(OWNER)).toEqual({
       bar: ['reservations', 'tonight', 'studio'],
-      // What the bar lacks: Table manager, Design and every Settings (K7, K17).
-      more: ['tables', 'design', 'settings-ordering', 'settings-reservations', 'settings-venue'],
+      // What the bar lacks: Table manager and every Settings. Design is a view of the Studio,
+      // reached from the Studio itself (D217).
+      more: ['tables', 'settings-venue', 'settings-ordering', 'settings-reservations'],
     })
   })
 
@@ -54,16 +55,15 @@ describe('what the bar shows', () => {
     // Neither on: the Studio alone on the bar, with More beside it, so still a bar of two.
     expect(shown({ ...OWNER, modules: modules({}) })).toEqual({
       bar: ['studio'],
-      more: ['tables', 'design', 'settings-venue'],
+      more: ['tables', 'settings-venue'],
     })
   })
 
   it('an off module takes its Settings from More too', () => {
     expect(shown({ ...OWNER, modules: modules({ ordering: true }) })?.more).toEqual([
       'tables',
-      'design',
-      'settings-ordering',
       'settings-venue',
+      'settings-ordering',
     ])
   })
 
@@ -82,9 +82,8 @@ describe('what the bar shows', () => {
     ])
   })
 
-  // #885 gave song requests their own Settings; More lists it after Reservations', as every
-  // module's is listed there (K17). The bar's own entries are unchanged.
-  it('lists the song requests’ Settings under More, after the other two', () => {
+  // #885 gave song requests their own Settings, which the bar lacks like every module's (K17).
+  it('lacks the song requests’ Settings, listed after the other two', () => {
     const songs = {
       ...OWNER,
       songs: true,
@@ -94,11 +93,10 @@ describe('what the bar shows', () => {
       bar: ['reservations', 'tonight', 'songs', 'studio'],
       more: [
         'tables',
-        'design',
+        'settings-venue',
         'settings-ordering',
         'settings-reservations',
         'settings-songs',
-        'settings-venue',
       ],
     })
   })
@@ -136,8 +134,8 @@ describe('how many destinations make a bar (K10)', () => {
 
   it('five: four on the bar, and what does not fit leads More', () => {
     const bar = venueBarOf(
-      ['reservations', 'tonight', 'tables', 'studio', 'design', 'settings'],
-      ['reservations', 'tonight', 'tables', 'studio', 'design'],
+      ['reservations', 'tonight', 'tables', 'studio', 'songs', 'settings'],
+      ['reservations', 'tonight', 'tables', 'studio', 'songs'],
     )
     expect(bar?.bar).toHaveLength(MAX_BEFORE_MORE)
     expect(bar?.bar.map((entry) => entry.key)).toEqual([
@@ -146,8 +144,8 @@ describe('how many destinations make a bar (K10)', () => {
       'tables',
       'studio',
     ])
-    // Design is listed once, though it is both in the overflow and in More's own list.
-    expect(bar?.more.map((entry) => entry.key)).toEqual(['design', 'settings-venue'])
+    // What did not fit comes first, and is listed once.
+    expect(bar?.more.map((entry) => entry.key)).toEqual(['songs', 'settings-venue'])
   })
 })
 

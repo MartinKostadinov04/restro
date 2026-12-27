@@ -53,6 +53,7 @@ import {
   guestTableByCodeHash,
   paymentHolds,
   paymentLines,
+  paymentRefunds,
   paymentSteps,
   payments,
   type ReadTx,
@@ -61,6 +62,7 @@ import {
   tableOrders,
   venues,
   withTenant,
+  withTenantAtOneMoment,
 } from '@restro/db'
 import { withTenantWrite } from '@restro/db/write'
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, or } from 'drizzle-orm'
@@ -97,15 +99,23 @@ import {
   wantsFreshReading,
 } from './bill'
 import type { ServiceContext } from './context'
-import { claimedOf, partOf, SHARE_ACTIVE_HOLD_STATES, shareShort } from './group-payment'
+import {
+  claimedOf,
+  partOf,
+  pays,
+  SHARE_ACTIVE_HOLD_STATES,
+  SHARE_REFUNDED,
+  shareShort,
+} from './group-payment'
 import { GuestLimiter, type GuestLimitName, type LimitAnswer } from './guest-limits'
+import { type GuestHoldStop, type GuestStop, paymentStop, shareStop } from './guest-stopped'
 import {
   type LocationPassClaims,
   openLocationPass,
   passHolds,
   sealLocationPass,
 } from './location-pass'
-import { isFinalPaymentState, moneyTaken, type PAY_REFUSALS } from './pay'
+import { chargedAfterLetGo, isFinalPaymentState, moneyTaken, type PAY_REFUSALS } from './pay'
 import { type PayFirstState, type PayingState, payingStateOf } from './pay-first'
 import { loadPayingConnection } from './payment-connection'
 import { tablePaymentOnly } from './payment-kind'
@@ -117,8 +127,10 @@ import {
   type TableStateRead,
   type TableStateUnchanged,
 } from './read'
+import { refundedInFull, refundResultColumns, standingAnswer } from './refund-result'
 import type { Refused, ServiceResult } from './results'
 import { loadSendMenu } from './send-menu'
+import { cardRefundFailed, cardRefundNotKnown } from './share-refund-state'
 import { readTableCapabilities } from './table-capabilities'
 
 /** The screens a phone polls from (design §6): the menu polls slower than the order and the bill. */
@@ -1034,7 +1046,8 @@ export async function guestState(
 /**
  * The answer with the table's share, where it has one: left out otherwise, never null. A share not
  * yet final keeps the phone on the fast poll, on any screen; an `unconfirmed` one is not final to a
- * phone, as a manager's answer still moves it (D127 3.5).
+ * phone, as a manager's answer still moves it (D127 3.5). One no card of which will be charged any
+ * more (#1290) has said its last to every phone, so the screen's own pace is enough.
  */
 function withShare<T extends GuestTableState | GuestUnchanged>(
   answer: T,
@@ -1042,7 +1055,7 @@ function withShare<T extends GuestTableState | GuestUnchanged>(
 ): T {
   if (share === null) return answer
   const ended = isFinalPaymentState(share.state) && share.state !== 'unconfirmed'
-  const next = ended ? answer.next : GUEST_POLL_MS.fast
+  const next = ended || share.stopped === 'uncharged' ? answer.next : GUEST_POLL_MS.fast
   return { ...answer, next, share }
 }
 
@@ -1777,6 +1790,12 @@ const HANDLE_PATTERN = /^[A-Za-z0-9_-]{22}$/
 /** How long the paying phone waits between polls of its payment. */
 const PAYMENT_POLL_MS = 2_000
 
+/**
+ * The same once Restro will never charge it (#1290): the phone already says so, and only the hold's
+ * release is still to come, which a provider that refuses Restro's access can put off for long.
+ */
+const LET_GO_POLL_MS = 10_000
+
 /** The payment a `pay.start` with this action id made at this table, or null. */
 async function paymentByAction(
   pool: DbPool,
@@ -2094,6 +2113,10 @@ export interface GuestPaymentView {
     readonly values: Readonly<Record<string, string>>
     readonly confirmSeconds: number
   } | null
+  /** Paying stopped before this payment was settled: how its money stands (#1290). */
+  readonly stopped?: GuestStop
+  /** All of what was taken is refunded (#1388): it no longer reads paid. */
+  readonly refundedInFull?: true
   readonly next: number
 }
 
@@ -2168,7 +2191,7 @@ export async function guestPayment(
   if (!HANDLE_PATTERN.test(input.handle)) return { ok: false, code: 'unknown_payment' }
   const handleHash = hashPaymentHandle(input.handle)
 
-  const found = await withTenant(pool, target.tenantId, async (tx) => {
+  const found = await withTenantAtOneMoment(pool, target.tenantId, async (tx) => {
     const [payment] = await tx
       .select()
       .from(payments)
@@ -2213,6 +2236,7 @@ export async function guestPayment(
       payment: tablePaymentOnly(payment),
       lines,
       receiptStep,
+      stop: await paymentStop({ tx, venueId: target.venueId }, payment),
       now: new Date(),
       bills: reading?.bills,
       timeZone: venue?.timezone ?? 'Europe/Sofia',
@@ -2295,7 +2319,9 @@ export async function guestPayment(
             ),
           }
         : null,
-    next: PAYMENT_POLL_MS,
+    ...(found.stop === undefined ? {} : { stopped: found.stop }),
+    ...(moneyTaken(payment) && refundedInFull(payment) ? { refundedInFull: true as const } : {}),
+    next: found.stop === undefined || found.stop === 'checking' ? PAYMENT_POLL_MS : LET_GO_POLL_MS,
   }
   // Every value of the bill and the payment that is the backend's, the provider's reference and
   // the form's values among them: none may appear outside the form (rule 3).
@@ -2346,6 +2372,11 @@ export interface GuestTableShare {
   /** This phone's own hold, named by its handle; null without one. */
   readonly mine: {
     readonly state: string
+    /**
+     * Why it ended, or `refund_failed` while the card is charged and its refund did not go through
+     * (`cardRefundFailed`), until the venue has given the money back; or `refund_unknown` while
+     * nobody knows whether it did (`cardRefundNotKnown`).
+     */
     readonly reason: string | null
     /** The part with its tip. */
     readonly amountMinor: number
@@ -2356,7 +2387,18 @@ export interface GuestTableShare {
       readonly values: Readonly<Record<string, string>>
       readonly confirmSeconds: number
     } | null
+    /** Paying stopped before this guest's part was settled: how their own money stands (#1290). */
+    readonly stopped?: GuestHoldStop
+    /** What their card was charged, tip included; only while `stopped` is `charged`. */
+    readonly chargedMinor?: number
+    /**
+     * This guest's card was charged, and all of it is refunded, whether or not the bill is paid yet
+     * (#1388). Their own phone's fact only: another guest's phone never learns it.
+     */
+    readonly refundedInFull?: true
   } | null
+  /** Paying stopped before the bill was paid: how its money stands for the whole table (#1290). */
+  readonly stopped?: 'checking' | 'uncharged'
   /** The venue's time zone (IANA). */
   readonly timeZone: string
 }
@@ -2444,7 +2486,7 @@ async function readShare(
   const { handleHash } = input
   const now = new Date()
 
-  const found = await withTenant(pool, target.tenantId, async (tx) => {
+  const found = await withTenantAtOneMoment(pool, target.tenantId, async (tx) => {
     const [payment] = await tx
       .select()
       .from(payments)
@@ -2500,13 +2542,50 @@ async function readShare(
       .select({ timezone: venues.timezone, settings: venues.settings })
       .from(venues)
       .where(eq(venues.id, target.venueId))
-    return { payment, holds, lines, bills: reading?.bills, venue }
+    const mine =
+      handleHash === null ? null : (holds.find((hold) => hold.handleHash === handleHash) ?? null)
+    // Only a card that is given back in full has such a refund: one charged after it was let go, or
+    // one of a share that ended after some cards were charged.
+    const refunds =
+      mine === null ||
+      !(chargedAfterLetGo(mine) || (mine.state === 'captured' && payment.reason === SHARE_REFUNDED))
+        ? []
+        : await tx
+            .select({
+              holdId: paymentRefunds.holdId,
+              ...refundResultColumns,
+            })
+            .from(paymentRefunds)
+            .where(
+              and(eq(paymentRefunds.holdId, mine.id), eq(paymentRefunds.origin, 'share_ended')),
+            )
+    const givenBack =
+      mine !== null &&
+      (refunds.some(
+        (row) =>
+          row.failedAt === null &&
+          (row.providerRefundRef !== null || standingAnswer(row) === 'refunded'),
+      ) ||
+        refundedInFull(mine))
+    const refundFailed = mine !== null && cardRefundFailed(mine, refunds)
+    const refundUnknown = mine !== null && cardRefundNotKnown(mine, refunds)
+    const stop = await shareStop({ tx, venueId: target.venueId }, payment, holds, mine)
+    return {
+      payment,
+      holds,
+      mine,
+      givenBack,
+      refundFailed,
+      refundUnknown,
+      stop,
+      lines,
+      bills: reading?.bills,
+      venue,
+    }
   })
   if (found === null) return null
-  const { payment, holds, lines } = found
+  const { payment, holds, mine, lines } = found
   const sharedMinor = payment.sharedMinor ?? 0
-  const mine =
-    handleHash === null ? null : (holds.find((hold) => hold.handleHash === handleHash) ?? null)
 
   // The worker's next step, queued again where a job was lost: a hold to ask for or let go is the
   // prepare step's; a deadline passed is the check's.
@@ -2534,9 +2613,7 @@ async function readShare(
   const active = holds.filter((hold) => SHARE_ACTIVE_HOLD_STATES.includes(hold.state))
   // A captured card's part stays claimed: it is paid (D202).
   const claimedMinor = claimedOf(holds)
-  const heldMinor = sumSignedMinor(
-    holds.filter((hold) => hold.state === 'held' || hold.state === 'captured').map(partOf),
-  )
+  const heldMinor = sumSignedMinor(holds.filter(pays).map(partOf))
   const values: Record<string, string> = {}
   for (const [key, value] of Object.entries(mine?.formValues ?? {})) {
     if (typeof value === 'string') values[key] = value
@@ -2566,8 +2643,25 @@ async function readShare(
       mine === null
         ? null
         : {
-            state: mine.state,
-            reason: mine.reason,
+            // Charged after it was let go: it is being given back until its refund is sent, or the
+            // venue has refunded it itself. A
+            // share whose end says nothing was charged is not this guest's: their own phone says
+            // the venue is checking (`outcome_unknown`), as for any card that was charged (#1290).
+            // One charged and refunded in full while paying is stopped reads the same.
+            state: !chargedAfterLetGo(mine)
+              ? found.stop.mineRefunded === true
+                ? 'outcome_unknown'
+                : mine.state
+              : !found.givenBack
+                ? 'releasing'
+                : saysUncharged(payment)
+                  ? 'outcome_unknown'
+                  : 'released',
+            reason: found.refundFailed
+              ? 'refund_failed'
+              : found.refundUnknown
+                ? 'refund_unknown'
+                : mine.reason,
             amountMinor: mine.amountMinor,
             tipMinor: mine.tipMinor,
             form:
@@ -2580,7 +2674,21 @@ async function readShare(
                     ),
                   }
                 : null,
+            ...(found.stop.mine === undefined ? {} : { stopped: found.stop.mine }),
+            ...(found.stop.mine === 'charged' && mine.capturedMinor !== null
+              ? { chargedMinor: mine.capturedMinor }
+              : {}),
+            // A share that ended unpaid says itself that its cards are refunded (D202), and one
+            // stopped says what became of the bill (#1290): those words stay.
+            ...(mine.state === 'captured' &&
+            !chargedAfterLetGo(mine) &&
+            found.stop.mineRefunded !== true &&
+            payment.reason !== SHARE_REFUNDED &&
+            refundedInFull(mine)
+              ? { refundedInFull: true as const }
+              : {}),
           },
+    ...(found.stop.share === undefined ? {} : { stopped: found.stop.share }),
     timeZone: found.venue?.timezone ?? 'Europe/Sofia',
   }
   // Every backend value of the bill, the share and its holds, the provider's references and the
@@ -2596,6 +2704,13 @@ async function readShare(
   )
   if (paths.length > 0) throw new ForbiddenValueError(paths)
   return answer
+}
+
+/** Whether a phone that follows this group payment is told that nothing was charged. */
+function saysUncharged(payment: { readonly state: string; readonly reason: string | null }) {
+  if (payment.state === 'not_charged') return true
+  const ending = payment.state === 'cancelling' || payment.state === 'released'
+  return ending && payment.reason !== SHARE_REFUNDED
 }
 
 // ---------------------------------------------------------------------------------------------

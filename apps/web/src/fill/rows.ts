@@ -92,7 +92,7 @@ export interface FillStoredPicture {
 
 /** The list of one menu: every item once, in the menu's order. */
 export interface FillList {
-  /** The languages the venue has switched on, its main one first: the list's text columns. */
+  /** Every language on the venue's list, its main one first (D218): the list's text columns. */
   readonly languages: readonly Locale[]
   readonly items: readonly FillListItem[]
 }

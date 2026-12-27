@@ -176,7 +176,10 @@ describe.skipIf(!hasDatabase)('the song-request rows (as the restro_app role)', 
       person(ownerId),
     )
     await accepted({ type: 'songs.open_door' }, person(ownerId))
-    const [opened] = await rows('select service_date::text as day from restro.song_nights')
+    const [opened] = await rows(
+      'select service_date::text as day from restro.song_nights where venue_id = $1',
+      [world.venueId],
+    )
     night = opened?.day as string
     expect(night).toMatch(/^\d{4}-\d{2}-\d{2}$/)
 

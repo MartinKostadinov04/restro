@@ -16,17 +16,23 @@ import {
 } from '@restro/core'
 import {
   holdsStaffRightsOnly,
+  type PayingProblem,
   type PaymentSong,
   PREPAYMENT_WARN_BEFORE_MS,
   type Tonight,
 } from '@restro/core/service'
+
+import { providerDisplayName } from '@/connectors/notices'
+
+import { type WhoView, whoView } from './who'
 
 /**
  * The rows of "Needs you", most costly to leave first (plan §4; paying plan 2026-10-29): a payment
  * question, a card not charged after the bill closed, items stuck on a payment table, then part 1's
  * sent order to check, approval, paused table and waiter call, and last a payment stopped before
  * closing (shown under "Later"). The to-dos come last of the rows that need a person now: a
- * receipt to bring (#200), the storno of a refund and an open card dispute (#222), the bills the
+ * receipt to bring (#200), the storno of a refund and an open card dispute (#222), a refund nobody
+ * knows the end of (#1290), the bills the
  * night's end found still open (#332), a booking whose card hold ends in 48 hours (#583), the
  * money of a cancelled or deleted booking nobody answered for (#584), and a prepayment's receipt
  * the till owes (#585).
@@ -43,6 +49,7 @@ export const ROW_RANK = {
   storno: 5,
   dispute: 5,
   refund_failed: 5,
+  refund_unknown: 5,
   night_end: 5,
   prepay_receipt: 5,
   money_answer: 5,
@@ -112,6 +119,11 @@ export interface ActionRow {
     readonly chargeMinor: number
     /** The payment's service day, `YYYY-MM-DD`. */
     readonly serviceDate: string
+    /**
+     * Nobody knows whether a receipt was printed for the payment (#1290, D214): a storno only if one
+     * was, and staff may answer that none was.
+     */
+    readonly receiptUnknown: boolean
     /** What the storno at the till asks for; null where the POS gave none. */
     readonly receiptNumber: string | null
     /** The receipt's day and time in the venue's zone, `YYYY-MM-DD HH:mm`. */
@@ -119,13 +131,32 @@ export interface ActionRow {
     readonly fiscalMemoryNumber: string | null
     /**
      * A group payment's line (#1068): each card by its place, what it gets back, and whether its
-     * refund did not go through. Absent or empty for a payment with one card.
+     * refund did not go through or nobody knows if it did (#1290). Absent or empty for a payment
+     * with one card.
      */
     readonly cards?: readonly {
       readonly card: number
       readonly amountMinor: number
       readonly failed: boolean
+      readonly unknown: boolean
     }[]
+  }
+  /**
+   * A refund nobody knows the end of (#1290, D214): Restro lost access to the payment account before
+   * it could look. A person looks there and records what they saw; nothing sends it again.
+   */
+  readonly refundUnknown?: {
+    readonly refundId: string
+    readonly paymentId: string
+    readonly paymentNumber: string
+    /** As `storno.booking`: the party of a booking's prepayment, else null. */
+    readonly booking: string | null
+    readonly amountMinor: number
+    /** The refund's true amount: the manager's PIN sheet alone shows it. */
+    readonly chargeMinor: number
+    readonly serviceDate: string
+    /** The provider the card was charged at, for `{provider}`; null where it has no name. */
+    readonly provider: string | null
   }
   /** A card dispute still open (#222). */
   readonly dispute?: {
@@ -140,18 +171,29 @@ export interface ActionRow {
     /** The provider's answer-by date, in the venue's zone; null where it gave none. */
     readonly due: { readonly date: string; readonly time: string } | null
   }
-  /** A refund that did not go through after its storno was made: the accountant is asked (#222). */
+  /**
+   * A refund that did not go through and still asks for a person: after its storno was made, the
+   * accountant (#222); one a person recorded as not made (#1290), the guest's money.
+   */
   readonly refundFailed?: {
     readonly refundId: string
     readonly paymentId: string
+    readonly paymentNumber: string
     readonly amountMinor: number
     /**
      * A card's whole refund after a group payment ended before its close, its tries run out (D202,
      * #1068): no storno was made, so the row does not say one was.
      */
     readonly wholeCard: boolean
+    /** Whether its storno was made: only then does the row send to the accountant (#1290). */
+    readonly stornoMade: boolean
     /** As `storno.booking`: the party of a booking's prepayment, else null (#584). */
     readonly booking: string | null
+    readonly serviceDate: string
+    /** As `refundUnknown.provider`. */
+    readonly provider: string | null
+    /** The person who recorded that it wasn't refunded (#1290), `HH:mm`; null for the provider's word. */
+    readonly recorded: { readonly by: WhoView; readonly time: string } | null
   }
   /** A waiter call's requests (#180), in the venue's list order. */
   readonly callKinds?: readonly CallWaiterKind[]
@@ -240,8 +282,17 @@ export interface MoneyRow {
   readonly earlier: string | null
   /** A refused release of a card that was charged after all. */
   readonly charged: boolean
-  /** Items left on a payment table by a payment nobody knows the end of (D213): its own words. */
+  /**
+   * A payment nobody knows the end of (D213): its items left on a payment table, or its bill closed
+   * (#1290). Its own words, which never say "not charged".
+   */
   readonly outcomeUnknown?: true
+  /** The payment's own provider, where its row names one: the venue may have moved on since. */
+  readonly provider?: string
+  /** A capture that failed before the close (D202): its bill is still open on the POS (#1290). */
+  readonly billOpen?: true
+  /** What the table still owes of a group payment only some of whose cards were charged (#1290). */
+  readonly toCollectMinor?: number
   /**
    * The booking a prepayment's alert is about (#657): it has no table, so the row names the party
    * (null where it has no name or the reader may not see it) and opens the booking's night.
@@ -456,7 +507,7 @@ export interface TonightView {
    * Restro's own connection pause shows (a venue pause already stops paying, D120).
    */
   readonly paying: {
-    readonly state: 'paused' | 'lost' | 'restricted' | 'setup'
+    readonly state: PayingProblem | 'setup'
     /** The person holds `settings.connect_payments`: "Reconnect" is offered. */
     readonly canReconnect: boolean
     /** For `setup`: the first Paying setup check still open (RR-O1); absent otherwise. */
@@ -541,6 +592,11 @@ function moneyRowOf(
   const before = typeof details.captureBefore === 'string' ? new Date(details.captureBefore) : null
   const hold = holdOf(before, timezone)
   const amount = details.amountMinor
+  // Only its own words name a provider; an alert from before the kind was kept names none.
+  const provider =
+    variant === 'capture_failed' && details.outcome === 'unknown'
+      ? providerDisplayName(text(details.providerKind) || null)
+      : null
   return {
     variant,
     alertId: alert.id,
@@ -563,7 +619,14 @@ function moneyRowOf(
     holdAt: variant === 'question' && before !== null ? before.getTime() : null,
     earlier: alert.serviceDate === tonight ? null : alert.serviceDate,
     charged: details.code === 'already_captured',
-    ...(variant === 'stuck' && details.outcome === 'unknown' ? { outcomeUnknown: true } : {}),
+    ...((variant === 'stuck' || variant === 'capture_failed') && details.outcome === 'unknown'
+      ? { outcomeUnknown: true }
+      : {}),
+    ...(provider === null ? {} : { provider }),
+    ...(variant === 'capture_failed' && details.billClosed === false ? { billOpen: true } : {}),
+    ...(details.question === 'paid' && typeof details.toCollectMinor === 'number'
+      ? { toCollectMinor: details.toCollectMinor }
+      : {}),
     ...(alert.booking === undefined
       ? {}
       : {
@@ -869,10 +932,31 @@ export function buildTonightView(input: {
         amountMinor: refund.amountMinor,
         chargeMinor: refund.chargeMinor,
         serviceDate: refund.serviceDate,
+        receiptUnknown: refund.receiptUnknown,
         receiptNumber: refund.receiptNumber,
         receiptTime: stamp,
         fiscalMemoryNumber: refund.fiscalMemoryNumber,
         ...(refund.cards.length > 0 ? { cards: refund.cards } : {}),
+      },
+    })
+  }
+  for (const refund of tonight.refunds?.unknown ?? []) {
+    rows.push({
+      id: `refund_unknown:${refund.refundId}`,
+      kind: 'refund_unknown',
+      tableId: refund.tableId ?? '',
+      table: refund.name ?? refund.number ?? '',
+      numbered: refund.name === null && refund.number !== null,
+      at: refund.seenAt.toISOString(),
+      refundUnknown: {
+        refundId: refund.refundId,
+        paymentId: refund.paymentId,
+        paymentNumber: refund.paymentNumber,
+        booking: refund.booking?.partyLabel ?? null,
+        amountMinor: refund.amountMinor,
+        chargeMinor: refund.chargeMinor,
+        serviceDate: refund.serviceDate,
+        provider: providerDisplayName(refund.providerKind),
       },
     })
   }
@@ -887,9 +971,20 @@ export function buildTonightView(input: {
       refundFailed: {
         refundId: refund.refundId,
         paymentId: refund.paymentId,
+        paymentNumber: refund.paymentNumber,
         amountMinor: refund.amountMinor,
         wholeCard: refund.wholeCard,
+        stornoMade: refund.stornoMade,
         booking: refund.booking?.partyLabel ?? null,
+        serviceDate: refund.serviceDate,
+        provider: providerDisplayName(refund.providerKind),
+        recorded:
+          refund.recorded === null
+            ? null
+            : {
+                by: whoView(refund.recorded.who, null),
+                time: clock(refund.recorded.at) ?? '',
+              },
       },
     })
   }

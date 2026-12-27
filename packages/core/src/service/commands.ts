@@ -24,6 +24,8 @@ import { z } from 'zod'
 import { idSchema } from '../ids'
 import { ORDER_EDIT_MAX_AGE_MS, ORDER_LIMITS } from '../table-order'
 import { CALL_WAITER_KINDS } from '../theme'
+import { payingCallRefused, payingRefundKey } from './access-alerts'
+import { ACCESS_WAIT_COMMANDS } from './access-wait'
 import {
   AlertDeliveredSchema,
   AlertSuppressedSchema,
@@ -38,6 +40,7 @@ import {
   pushSubscribe,
   syncPauseAlerts,
 } from './alerts'
+import { CAPTURE_STOPPED_COMMANDS } from './capture-stopped'
 import { closeAtClosingHour } from './closing-hour'
 import {
   type CommandDefinition,
@@ -87,13 +90,14 @@ import {
 import { PAY_FIRST_COMMANDS } from './pay-first'
 import { payFirstPermissionOf, SetPayFirstSchema, setPayFirst } from './pay-first-settings'
 import { PAY_ROUTE_COMMANDS } from './pay-route'
-import { payingBreaker } from './paying-pause'
+import { payingBreaker, payingPermissionMissing } from './paying-pause'
 import { SetPayingSchema, setPayingChoices } from './paying-settings'
 import { ACCOUNT_GONE_COMMANDS } from './payment-account-gone'
 import {
   accountLost,
   accountObserved,
   accountStarted,
+  accountWatched,
   CONNECT_PERMISSION,
   ConnectSchema,
   connectAccount,
@@ -103,11 +107,14 @@ import {
   domainRegistered,
   LostSchema,
   ObservedSchema,
+  PlatformSchema,
+  platformRecorded,
   ReturnSchema,
   returnFromProvider,
   StartedSchema,
   TickCheckSchema,
   tickCheck,
+  WatchedSchema,
 } from './payment-connection'
 import { paymentObserve } from './payment-observe'
 import { PAYMENT_RECOVERY_ALERT_COMMANDS } from './payment-recovery-alert'
@@ -120,6 +127,7 @@ import {
 import { preOpeningAlert } from './pre-opening'
 import { recordReading } from './readings'
 import { receiptBrought, receiptUnbrought } from './receipt-brought'
+import { REFUND_ANSWER_COMMANDS } from './refund-answers'
 import { paymentRefundLine, paymentRefundRouteOn, paymentRefundSent } from './refund-line'
 import { RESERVATION_COMMANDS } from './reservations/commands'
 import { PREPAYMENT_RECEIPT_COMMANDS } from './reservations/prepayment-receipt'
@@ -810,11 +818,20 @@ export const SERVICE_COMMANDS = {
   'payment.hold_unknown': paymentHoldUnknown(),
   // #112: the payment provider's breaker pauses paying in the app at a venue, never ordering.
   'paying.breaker': payingBreaker(),
+  'paying.permission_missing': payingPermissionMissing(),
+  'paying.call_refused': payingCallRefused(),
+  'paying.refund_key': payingRefundKey(),
   'payment.step': paymentStep(),
   // #111: the route after the hold: the queue, the turn, the move, the last check, the close, the
   // capture, the undo, and a manager's answer to an unconfirmed close.
   ...PAY_ROUTE_COMMANDS,
   ...ACCOUNT_GONE_COMMANDS,
+  ...CAPTURE_STOPPED_COMMANDS,
+  // #1290: what waits for the provider's access, and whom Restro tells after 30 minutes.
+  ...ACCESS_WAIT_COMMANDS,
+  // #1290: what a person records about a refund nobody knew the end of, and that no receipt was
+  // printed for money that went back (each with its Undo within the window).
+  ...REFUND_ANSWER_COMMANDS,
   // #113: a pay-first sent order entered on a payment table, and its check before the close.
   ...PAY_FIRST_COMMANDS,
   // #543: a group payment's holds (the guests' and staff's commands, and the worker's steps).
@@ -852,6 +869,21 @@ export const SERVICE_COMMANDS = {
     permission: null,
     idempotency: 'by_state',
     handle: domainRegistered,
+  }),
+  'payment_account.platform': defineCommand({
+    schema: PlatformSchema,
+    origins: ['worker'],
+    permission: null,
+    idempotency: 'by_state',
+    handle: platformRecorded,
+  }),
+  // #1290: the daily look at a quiet account, or the last good call that made one needless.
+  'payment_account.watched': defineCommand({
+    schema: WatchedSchema,
+    origins: ['worker'],
+    permission: null,
+    idempotency: 'by_state',
+    handle: accountWatched,
   }),
   // #87: the Telegram poller heard the bot added to a group by the owner's link, removed from it,
   // or a person pressing Start on theirs. The signed link is the authority, checked by the worker.

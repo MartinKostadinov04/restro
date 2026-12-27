@@ -8,6 +8,7 @@ import { createContext, type ReactNode, useContext } from 'react'
 
 import type { TagDraft } from '@/fields/environment'
 
+import type { FinishKind } from './to-finish'
 import type { ComposerView } from './view-model'
 
 /** The open section: a section id, or `'unsorted'`. */
@@ -15,7 +16,8 @@ export type Selection = NodeId | 'unsorted'
 
 /** The section or item whose name is being edited in place. */
 export type RenameTarget =
-  | { readonly kind: 'section'; readonly id: NodeId }
+  // `typed`: a rename refused because the name changed meanwhile, to press Save on again (#1370).
+  | { readonly kind: 'section'; readonly id: NodeId; readonly typed?: string }
   | { readonly kind: 'item'; readonly id: NodeId }
 
 export type { TagDraft }
@@ -62,18 +64,6 @@ export interface ComposerActions {
   // --- tags (D60) ---------------------------------------------------------------------------
   /** Adds a tag to the venue's list under the id the caller made; true when it was saved. */
   readonly createTag: (id: TagId, draft: TagDraft) => Promise<boolean>
-  /** Renames and/or recolours a tag; true when it was saved. */
-  readonly updateTag: (id: TagId, draft: Partial<TagDraft>) => Promise<boolean>
-  /** Moves a tag before another tag (`null` = to the end). */
-  readonly moveTag: (id: TagId, beforeId: TagId | null) => void
-  readonly setTagArchived: (id: TagId, archived: boolean) => void
-  /** Adds and removes tags on a selection of items in one atomic change. */
-  readonly setItemTags: (
-    itemIds: readonly NodeId[],
-    add: readonly TagId[],
-    remove: readonly TagId[],
-  ) => void
-  readonly openTagsPanel: () => void
 
   // --- payment mode (D113, #218) -----------------------------------------------------------------
   /** Sets the payment mode of a selection of items (`null` = same as the venue), one atomic change. */
@@ -92,8 +82,10 @@ export interface ComposerActions {
   /** Selects (or unselects) these items, the ones the list shows right now. */
   readonly selectItems: (itemIds: readonly NodeId[], selected: boolean) => void
   readonly clearSelection: () => void
-  readonly toggleTagFilter: (tagId: TagId) => void
-  readonly clearTagFilter: () => void
+  /** Narrows the open list to the items of a kind; null shows all of it. */
+  readonly setNarrowed: (kind: FinishKind | null) => void
+  /** Opens the panel with a section's name in every language. */
+  readonly openNames: (sectionId: NodeId) => void
 }
 
 /** The composer's shared state. */
@@ -107,8 +99,12 @@ export interface ComposerState extends ComposerActions {
   readonly overTarget: string | null
   /** The items ticked for a bulk change. */
   readonly selected: ReadonlySet<NodeId>
-  /** The tags the list is filtered by (an item with any of them shows); empty = no filter. */
-  readonly tagFilter: ReadonlySet<TagId>
+  /** The kind of unfinished thing the open list is narrowed to (#1366); null = all of it. */
+  readonly narrowed: FinishKind | null
+  /** Every listed language of the venue, the main one first: what a name is written in. */
+  readonly languages: readonly Locale[]
+  /** The languages guests see, the main one first: what a missing text is reported for (D218). */
+  readonly shownLanguages: readonly Locale[]
   /**
    * The person may change the menu here (owner or admin, `canEditMenu`; RR-70). Without it the
    * Structure is read-only: no drag handle, switch, section "…" menu, rename, ticking or "New" is

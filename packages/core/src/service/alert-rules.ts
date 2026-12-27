@@ -61,6 +61,14 @@ export const OUT_OF_STOCK_KIND = 'item_out_of_stock'
 /** A card payment's close could not be confirmed (#111): a manager or owner answers it. */
 export const PAYMENT_UNCONFIRMED_KIND = 'payment_unconfirmed'
 /**
+ * True where such an alert is about a bill that only some of the cards paid, with something still to
+ * be collected (#1290): its details carry how much (`toCollectMinor`).
+ */
+export function somethingToCollect(details: Readonly<Record<string, unknown>>): boolean {
+  const { question, toCollectMinor } = details
+  return question === 'paid' && typeof toCollectMinor === 'number' && toCollectMinor > 0
+}
+/**
  * After "No receipt", a card payment's items are not back on its table (#153): the bill may have
  * closed after all, and a manager or owner checks the till again.
  */
@@ -107,6 +115,12 @@ export const PAYMENT_STUCK_KIND = 'payment_stuck'
  * payment reads this alert: its row on the venue's list stays when the alert is done.
  */
 export const PAYMENT_OUTCOME_UNKNOWN_KIND = 'payment_outcome_unknown'
+/**
+ * A capture, a release or a refund has waited `ACCESS_WAIT_ALERT_MS` because the provider refuses
+ * Restro's access (#1290). Told to Restro's team, once per payment. It only tells: it pauses no
+ * paying, feeds no breaker, and says nothing about the venue's connection.
+ */
+export const PAYMENT_ACCESS_WAITING_KIND = 'payment_access_waiting'
 /**
  * How long a payment may stay where it should not before that alert. The recovery reads it to find
  * the payment, and `songs.hold_stuck` judges a song's money again by it, under its locks (#1261), as
@@ -179,6 +193,43 @@ export type RecoveryPhase = (typeof RECOVERY_PHASES)[number]
 export const PAYMENT_ACCOUNT_LOST_KIND = 'payment_account_lost'
 
 /**
+ * The provider refuses Restro's access to the venue's account, and three reads showed that the
+ * refusal is that account's (#1290): paying is paused. Told to those at the venue who follow up
+ * money; it closes by itself when the access works again.
+ */
+export const PAYMENT_ACCESS_REFUSED_KIND = 'payment_access_refused'
+/** The same, to Restro's team, with what the reads answered. Audience `restro`; closes with it. */
+export const PAYMENT_ACCESS_REFUSED_TEAM_KIND = 'payment_access_refused_team'
+/**
+ * The provider refuses Restro's own key, or answers it as another account of Restro's (#1290):
+ * paying is paused at every venue of that provider. One alert for all of them, to Restro's team
+ * (audience `restro`), on the venue whose refusal showed it; the venues are told nothing.
+ */
+export const PAYMENT_KEY_REFUSED_KIND = 'payment_key_refused'
+/**
+ * Restro's key may not make one kind of call (#1290): it pauses nothing, and Restro's team is told
+ * which call. Audience `restro`, one open per venue, call and service day.
+ */
+export const PAYMENT_PERMISSION_MISSING_KIND = 'payment_permission_missing'
+/**
+ * The stored record of an account a venue used before cannot be read (#1290): a removal there would
+ * find no venue. Audience `restro`, once per venue; the record itself is kept as it is.
+ */
+export const PAYMENT_RECORD_UNREADABLE_KIND = 'payment_record_unreadable'
+/**
+ * The provider refused the same call three times running at one account, while Restro's key and the
+ * account both answered (#1290): it pauses nothing. Audience `restro`; closes with no message at
+ * the next good answer to that call.
+ */
+export const PAYMENT_CALL_REFUSED_KIND = 'payment_call_refused'
+/**
+ * The provider refuses the key Restro refunds with (#1290): refunds wait, and paying uses another
+ * key. One alert per provider, on the venue whose refund showed it. Audience `restro`; closes,
+ * saying so, when the key is taken again.
+ */
+export const PAYMENT_REFUND_KEY_REFUSED_KIND = 'payment_refund_key_refused'
+
+/**
  * A refund the provider shows (#222; decision log 5.3, 5.8): the group is told once, with the table
  * and no amount. The storno itself is a to-do read from the refund rows, not this alert; it closes
  * when that to-do is answered or the refund did not go through. A refund with no row of ours (made
@@ -246,6 +297,13 @@ export const TEAM_ALERT_KINDS = [
   TABLE_CODE_BLOCK_KIND,
   PAYMENT_STUCK_KIND,
   PAYMENT_OUTCOME_UNKNOWN_KIND,
+  PAYMENT_ACCESS_WAITING_KIND,
+  PAYMENT_ACCESS_REFUSED_TEAM_KIND,
+  PAYMENT_KEY_REFUSED_KIND,
+  PAYMENT_PERMISSION_MISSING_KIND,
+  PAYMENT_RECORD_UNREADABLE_KIND,
+  PAYMENT_CALL_REFUSED_KIND,
+  PAYMENT_REFUND_KEY_REFUSED_KIND,
   SONG_HOLD_EMAIL_REFUSED_KIND,
   PAYMENT_RECOVERY_FAILING_KIND,
 ] as const
@@ -473,6 +531,13 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
     team: { firstDelayMs: 0, minGapMs: 0, reminder: null },
     outsideServiceHours: true,
   },
+  // Money that waits for the provider to accept Restro's access again (#1290): at once and at any
+  // hour, once per payment, with no reminder. The 30 minutes have passed before it is raised.
+  [PAYMENT_ACCESS_WAITING_KIND]: {
+    ...NOBODY,
+    team: { firstDelayMs: 0, minGapMs: 0, reminder: null },
+    outsideServiceHours: true,
+  },
   // A hold the provider refused over the guest's email (#915). No address our own boundary accepts
   // was refused when the provider's sandbox was measured with fifteen of them (#898), so this
   // should not happen at all; one occurrence means something changed where nobody would see it,
@@ -549,7 +614,8 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
   // is answered or the dispute closes; the day's close may clear one nobody closed, since the to-do
   // itself is read from the payment records (#162). A refund outside Restro is also pushed once to
   // the owners, with its amount, at any hour (#503): a refund nobody at the venue made must not wait
-  // for the next opening. Which alert pushes is the alert's own (`quietReceivers`).
+  // for the next opening. Which alert pushes, and which tells the group, is the alert's own
+  // (`quietReceivers`).
   [PAYMENT_REFUNDED_KIND]: {
     ...NOBODY,
     outsideServiceHours: true,
@@ -593,25 +659,83 @@ export const ALERT_RULES: Readonly<Record<string, KindRule>> = {
     venueTelegram: venueGroup,
     team: { firstDelayMs: 0, minGapMs: 0, reminder: null },
   },
+  // A refused access (#1290): the venue is told as for a lost account. The team has its own alert,
+  // with the reads' answers, so this one does not reach it. Both end when the access works again.
+  [PAYMENT_ACCESS_REFUSED_KIND]: {
+    ...NOBODY,
+    closesItself: true,
+    push: staffPush({ afterMs: 60 * MINUTE, max: 1, ownersOnly: true }),
+    venueTelegram: venueGroup,
+  },
+  // At once and at any hour: a booking's payment is refused by day too, while the venue is closed.
+  [PAYMENT_ACCESS_REFUSED_TEAM_KIND]: {
+    ...NOBODY,
+    closesItself: true,
+    team: { firstDelayMs: 0, minGapMs: 0, reminder: null },
+    outsideServiceHours: true,
+  },
+  [PAYMENT_KEY_REFUSED_KIND]: {
+    ...NOBODY,
+    closesItself: true,
+    team: { firstDelayMs: 0, minGapMs: 0, reminder: null },
+    outsideServiceHours: true,
+  },
+  // Nothing is paused and nothing here can see it mended, so the day's close clears it.
+  [PAYMENT_PERMISSION_MISSING_KIND]: {
+    ...NOBODY,
+    team: { firstDelayMs: 0, minGapMs: 0, reminder: null },
+    outsideServiceHours: true,
+  },
+  // Nothing here can mend the record, so the day's close clears it.
+  [PAYMENT_RECORD_UNREADABLE_KIND]: {
+    ...NOBODY,
+    team: { firstDelayMs: 0, minGapMs: 0, reminder: null },
+    outsideServiceHours: true,
+  },
+  // Nothing is paused: a good answer to the call closes it with no message, the day's close too.
+  [PAYMENT_CALL_REFUSED_KIND]: {
+    ...NOBODY,
+    team: { firstDelayMs: 0, minGapMs: 0, reminder: null },
+    outsideServiceHours: true,
+  },
+  // Open until the key is taken again, whatever the day: refunds wait for it.
+  [PAYMENT_REFUND_KEY_REFUSED_KIND]: {
+    ...NOBODY,
+    closesItself: true,
+    team: { firstDelayMs: 0, minGapMs: 0, reminder: null },
+    outsideServiceHours: true,
+  },
 }
 
 /**
  * The receivers one alert is kept from although its kind's rule names them (#503): a refund's push
  * goes to the owners only for a refund outside Restro (`outsideRestro`), and not when another alert
  * already told them of it (`ownersToldBy`: the stray refund's stop, so the owners get one alert, not
- * two). Restro's own refunds stay silent there, as before. A pause is kept from the people of a venue
- * whose Ordering is off now (#1339), "back" included, and never from Restro's team. Every other alert
- * keeps its kind's rule.
+ * two). Restro's own refunds stay silent there, as before. The venue's group, whose
+ * words ask for a storno, is not told of a refund that owes none (`noReceipt`, #1290). A pause is
+ * kept from the people of a venue whose Ordering is off now (#1339), "back" included, and never from
+ * Restro's team. An alert that closed because nothing works again (`closedQuietly`: the account its
+ * pause was about is over, or takes no cards; #1290) is kept from everyone, so no "back" goes out.
+ * One whose end another alert tells some receivers (`quietFor`, #1290) is kept from those.
+ * Every other alert keeps its kind's rule.
  */
 export function quietReceivers(
   kind: string,
   details: Readonly<Record<string, unknown>>,
   modules: Pick<VenueModules, 'ordering'>,
 ): readonly ('push' | 'venueTelegram' | 'team')[] {
+  if (details.closedQuietly === true) return ['push', 'venueTelegram', 'team']
+  const { quietFor } = details
+  if (Array.isArray(quietFor) && quietFor.length > 0) {
+    return (['push', 'venueTelegram', 'team'] as const).filter((to) => quietFor.includes(to))
+  }
   if (kind === PAUSED_KIND) return modules.ordering ? [] : ['push', 'venueTelegram']
   if (kind !== PAYMENT_REFUNDED_KIND) return []
   const pushed = details.outsideRestro === true && details.ownersToldBy === undefined
-  return pushed ? [] : ['push']
+  return [
+    ...(pushed ? [] : (['push'] as const)),
+    ...(details.noReceipt === true ? (['venueTelegram'] as const) : []),
+  ]
 }
 
 /** The rule of a kind; one this ticket does not know follows its audience (venue, or Restro's team). */

@@ -633,10 +633,33 @@ function Decide({
   // money. **Not on a song that has a live paid request**: there the guest sees today's paid form
   // with no choice and no line about why, because a line saying somebody paid would tell a guest
   // about another guest's money (D162). The absence of the choice is the design.
-  const offerChoice =
+  //
+  // **Where the venue cannot take a payment** there is nothing to choose between: the free request
+  // stands alone, as a free greeting does (#1142). On a song with a live paid request neither can
+  // be had, so the step says that paying is not available and offers no send.
+  const freeDoor =
     price !== null && state.freeRequests && !state.livePaid.includes(picked.providerRef)
-  const chosenFree = offerChoice && freeFor === picked.providerRef
+  const offerChoice = freeDoor && state.canPay
+  const freeOnly = freeDoor && !state.canPay
+  const chosenFree = freeOnly || (offerChoice && freeFor === picked.providerRef)
   const free = price === null || chosenFree
+  if (price !== null && !state.canPay && !freeDoor) {
+    return (
+      <Panel label={words.decide.title}>
+        <h2 className="sg-chosen" ref={heading} tabIndex={-1}>
+          {picked.title}
+        </h2>
+        <p className="sg-artist">{picked.artist}</p>
+        <button type="button" className="sg-quiet" onClick={() => songs.pick(null)}>
+          {words.decide.change}
+        </button>
+        <p role="status" className="sg-note">
+          {words.refusal.paying_unavailable}
+        </p>
+        <SongMark words={words} />
+      </Panel>
+    )
+  }
   // Money is integer minor units (rule 8). The song is all this step asks for: a greeting is its
   // own order at its own price (D203), so nothing is added to this one.
   const total = free || price === null ? 0 : songTotalMinor(price, 'song')
@@ -685,11 +708,12 @@ function Decide({
         </fieldset>
       ) : (
         <p className="sg-price">
-          {price === null
+          {price === null || freeOnly
             ? words.decide.free
             : words.decide.price(songAmountText(price.requestMinor, price.currency, locale))}
         </p>
       )}
+      {freeOnly ? <p className="sg-hint">{words.decide.kindFreeHint}</p> : null}
       {state.showNames ? (
         <div className="sg-field">
           <label className="sg-label" htmlFor={`${id}-name`}>
@@ -856,12 +880,13 @@ function greetingLine(
 ): string | null {
   if (request.kind !== 'greeting' || stage.kind === 'card') return null
   // Over, however it ended: the money line says it, and nothing was read out.
-  if (stage.kind === 'ended') return null
+  if (stage.kind === 'ended' || stage.kind === 'checking') return null
   if (stage.kind === 'played') {
     // A paid greeting's money line replaces the headline (#762); a free one keeps it.
     const { outcome } = stage
     return outcome === 'settling' ||
       outcome === 'taken' ||
+      outcome === 'playedRefunded' ||
       outcome === 'playedNotTaken' ||
       outcome === 'playedUnconfirmed'
       ? words.greetingMoney[outcome]
@@ -1371,7 +1396,7 @@ function Mine({
       note === null ? (
         <HoldRule words={words} minutes={state.releaseMinutes} greeting={onItsOwn} />
       ) : null}
-      {stage.kind === 'ended' ? (
+      {stage.kind === 'ended' && stage.outcome !== null ? (
         <div>
           <p className="sg-place">
             {endedMoneyWord(
@@ -1457,8 +1482,10 @@ export function EditorialMarketSongs(props: EditorialMarketSongsProps) {
   const open = state?.door === 'open'
   // **A venue that has set no price takes every request free** (D196), so the step needs no card
   // and no payment account: `canPay` is asked only where there is an amount to take. With a price
-  // set, nothing changes — a venue that cannot take a payment takes no paid request.
-  const canAsk = state !== null && open && (state.price === null || state.canPay)
+  // set, a venue that cannot take a payment takes no paid request.
+  const paysOrFree = state !== null && open && (state.price === null || state.canPay)
+  // The free door takes no money either, so it stays open without a payment account.
+  const canAsk = paysOrFree || (state !== null && open && state.freeRequests)
   // A greeting on its own is sent from its own panel, which shows where the venue takes greetings
   // and either prices one or gives that kind away (D196); the refused line's button follows the
   // same condition (D169). The greeting's own price is the one asked, never the song's: the order
@@ -1517,8 +1544,9 @@ export function EditorialMarketSongs(props: EditorialMarketSongsProps) {
             </Panel>
           ) : null}
           {/* No notice where the venue has set no price: that venue takes every request free
-              (D196), and the screen behind this line is the one a guest can use. */}
-          {open && state.price !== null && !state.canPay ? (
+              (D196), and the screen behind this line is the one a guest can use. Nor where the free
+              door is open: the line says requests cannot be taken, and free ones can. */}
+          {open && state.price !== null && !state.canPay && !state.freeRequests ? (
             <p role="status" className="sg-note">
               {words.cannotPay}
             </p>
@@ -1563,7 +1591,13 @@ export function EditorialMarketSongs(props: EditorialMarketSongsProps) {
           {/* The room's own list, and the one button that adds an ask to a song already asked for
               (#528). Not drawn while he is deciding on a song: that screen is his alone. */}
           {state.door !== 'off' && songs.picked === null ? (
-            <Queue songs={songs} state={state} words={words} locale={locale} canSupport={canAsk} />
+            <Queue
+              songs={songs}
+              state={state}
+              words={words}
+              locale={locale}
+              canSupport={paysOrFree}
+            />
           ) : null}
         </div>
       </>

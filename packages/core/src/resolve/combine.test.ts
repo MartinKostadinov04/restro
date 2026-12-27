@@ -164,22 +164,24 @@ describe('overrides and staleness', () => {
 })
 
 describe('localized_text resolves per locale (D24)', () => {
-  it("uses till's text where till holds the locale and ours where it does not", () => {
+  it("uses our text where we typed one and till's in every other language", () => {
     const outcome = combineField(
       input(name, {
-        till: { value: { bg_BG: 'Негрони' } },
-        manual: { value: { bg_BG: 'Ръчно', en_US: 'Negroni' } },
+        till: { value: { bg_BG: 'Негрони', de_DE: 'Negroni (Kasse)' } },
+        manual: { value: { en_US: 'Negroni', de_DE: 'Negroni klassisch' } },
       }),
     )
     expect(outcome.field).toEqual({
-      value: { bg_BG: 'Негрони', en_US: 'Negroni' },
+      value: { bg_BG: 'Негрони', en_US: 'Negroni', de_DE: 'Negroni klassisch' },
       provenance: 'till',
       layer: 'till',
       locales: {
         bg_BG: { provenance: 'till', layer: 'till' },
         en_US: { provenance: 'owned', layer: 'manual' },
+        de_DE: { provenance: 'stale', layer: 'manual' },
       },
     })
+    expect(outcome.issues).toEqual([{ code: 'stale_override', severity: 'warning' }])
   })
 
   it('an override of one locale replaces only that locale', () => {
@@ -195,7 +197,7 @@ describe('localized_text resolves per locale (D24)', () => {
     expect(outcome.field.provenance).toBe('till')
   })
 
-  it('builder_first copy wins per locale and falls back to till per locale', () => {
+  it('our description wins per locale, falls back to till per locale, and is marked where they differ', () => {
     const outcome = combineField(
       input(description, {
         till: { value: { bg_BG: 'От till', en_US: 'From till' } },
@@ -204,7 +206,7 @@ describe('localized_text resolves per locale (D24)', () => {
     )
     expect(outcome.field.value).toEqual({ bg_BG: 'От till', en_US: 'Our copy' })
     expect(outcome.field.provenance).toBe('till')
-    expect(outcome.field.locales?.en_US?.provenance).toBe('owned')
+    expect(outcome.field.locales?.en_US?.provenance).toBe('stale')
   })
 
   it('takes the field provenance from the default language when it has text', () => {
@@ -235,6 +237,170 @@ describe('localized_text resolves per locale (D24)', () => {
       }),
     )
     expect(earlier.issues).toEqual([])
+  })
+})
+
+describe('a text typed by staff stays when the till sends its own (#1381)', () => {
+  const texts = [
+    ['item name', name],
+    ['item description', description],
+    ['section title', def('section', 'title')],
+    ['section description', def('section', 'description')],
+    ['choice group name', def('modifier_group', 'name')],
+    ['option name', def('option', 'name')],
+  ] as const
+  const STALE = [{ code: 'stale_override', severity: 'warning' }]
+  const german = (text: string) => ({ bg_BG: 'Супа', de_DE: text })
+
+  it.each(texts)('%s: ours is shown and marked', (_label, definition) => {
+    const outcome = combineField(
+      input(definition, {
+        till: { value: german('Suppe') },
+        manual: { value: { de_DE: 'Tagessuppe' } },
+      }),
+    )
+    expect(outcome.field.value).toEqual(german('Tagessuppe'))
+    expect(outcome.field.locales?.de_DE).toEqual({ provenance: 'stale', layer: 'manual' })
+    expect(outcome.field.locales?.bg_BG).toEqual({ provenance: 'till', layer: 'till' })
+    expect(outcome.issues).toEqual(STALE)
+  })
+
+  it.each(texts)(
+    '%s: ours kept over the text the till has now is not marked',
+    (_label, definition) => {
+      const outcome = combineField(
+        input(definition, {
+          override: { value: { de_DE: 'Tagessuppe' }, basis: german('Suppe') },
+          till: { value: german('Suppe') },
+          manual: { value: { de_DE: 'Tagessuppe' } },
+        }),
+      )
+      expect(outcome.field.value).toEqual(german('Tagessuppe'))
+      expect(outcome.field.locales?.de_DE).toEqual({ provenance: 'overridden', layer: 'override' })
+      expect(outcome.issues).toEqual([])
+    },
+  )
+
+  it('is not marked when both texts are the same', () => {
+    const outcome = combineField(
+      input(name, {
+        till: { value: german('Suppe') },
+        manual: { value: { de_DE: 'Suppe' } },
+      }),
+    )
+    expect(outcome.field.locales?.de_DE).toEqual({ provenance: 'owned', layer: 'manual' })
+    expect(outcome.issues).toEqual([])
+  })
+
+  it('a mark raises no translation review for the same language (D24 is for languages the till lacks)', () => {
+    const outcome = combineField(
+      input(name, {
+        till: { value: german('Suppe'), observedAt: '2026-10-05T10:00:00+03:00' },
+        manual: {
+          value: { de_DE: 'Tagessuppe', en_US: 'Soup' },
+          observedAt: '2026-10-02T10:00:00+03:00',
+        },
+      }),
+    )
+    expect(outcome.issues).toEqual([
+      ...STALE,
+      { code: 'translation_review', severity: 'warning', locale: 'en_US' },
+    ])
+    const same = combineField(
+      input(name, {
+        till: { value: german('Suppe'), observedAt: '2026-10-05T10:00:00+03:00' },
+        manual: { value: { de_DE: 'Suppe' }, observedAt: '2026-10-02T10:00:00+03:00' },
+      }),
+    )
+    expect(same.issues).toEqual([])
+  })
+})
+
+describe('the mark looks only at the languages our text covers (#1381)', () => {
+  const basis = { bg_BG: 'Супа', en_US: 'Soup' }
+  const ours = { bg_BG: 'Супа на деня' }
+
+  it('is not marked when the till changes a language we did not replace, which guests then read', () => {
+    const outcome = combineField(
+      input(def('section', 'title'), {
+        override: { value: ours, basis },
+        till: { value: { bg_BG: 'Супа', en_US: 'Soups' } },
+      }),
+    )
+    expect(outcome.field.value).toEqual({ bg_BG: 'Супа на деня', en_US: 'Soups' })
+    expect(outcome.field.provenance).toBe('overridden')
+    expect(outcome.issues).toEqual([])
+  })
+
+  it('is marked, in that language alone, when the till changes a language we replaced', () => {
+    const outcome = combineField(
+      input(name, {
+        override: { value: { ...ours, en_US: 'Our soup' }, basis },
+        till: { value: { bg_BG: 'Супи', en_US: 'Soup' } },
+      }),
+    )
+    expect(outcome.field.locales).toEqual({
+      bg_BG: { provenance: 'stale', layer: 'override' },
+      en_US: { provenance: 'overridden', layer: 'override' },
+    })
+    expect(outcome.issues).toEqual([{ code: 'stale_override', severity: 'warning' }])
+  })
+
+  it('is not marked once the till sends the very text we show', () => {
+    const outcome = combineField(
+      input(name, { override: { value: ours, basis }, till: { value: { ...basis, ...ours } } }),
+    )
+    expect(outcome.field.locales?.bg_BG?.provenance).toBe('overridden')
+    expect(outcome.issues).toEqual([])
+  })
+
+  it.each([
+    ['the reference is unknown', { basis: null, till: basis }],
+    ['the till no longer has any text', { basis, till: undefined }],
+    ['the till no longer has a text in that language', { basis, till: { en_US: 'Soup' } }],
+  ])('stays marked when %s', (_label, { basis: reference, till }) => {
+    const outcome = combineField(
+      input(name, {
+        override: { value: ours, basis: reference },
+        ...(till === undefined ? {} : { till: { value: till } }),
+      }),
+    )
+    expect(outcome.field.value).toMatchObject(ours)
+    expect(outcome.field.locales?.bg_BG).toEqual({ provenance: 'stale', layer: 'override' })
+    expect(outcome.issues).toEqual([{ code: 'stale_override', severity: 'warning' }])
+  })
+
+  it('follows the stale policy per language: keep raises no issue, drop lets the till take over', () => {
+    const layers = {
+      override: { value: { ...ours, en_US: 'Our soup' }, basis },
+      till: { value: { bg_BG: 'Супи', en_US: 'Soup' } },
+    }
+    const keep = combineField(input(def('item', 'name', { stalePolicy: 'keep' }), layers))
+    expect(keep.field.locales?.bg_BG?.provenance).toBe('stale')
+    expect(keep.issues).toEqual([])
+    const drop = combineField(input(def('item', 'name', { stalePolicy: 'drop' }), layers))
+    expect(drop.field.value).toEqual({ bg_BG: 'Супи', en_US: 'Our soup' })
+    expect(drop.issues).toEqual([])
+  })
+})
+
+describe('only texts with languages take ours first (#1381, rule 5)', () => {
+  it('a field without languages keeps override, till, manual', () => {
+    const outcome = combineField(
+      input(portion, { till: { value: ml(20) }, manual: { value: ml(30) } }),
+    )
+    expect(outcome.field).toEqual({ value: ml(20), provenance: 'till', layer: 'till' })
+    expect(outcome.issues).toEqual([])
+  })
+
+  it("the till's price, availability and allergens are read as before", () => {
+    const priced = { till: { value: eur(1250) }, manual: { value: eur(1) } }
+    expect(combineField(input(price, priced)).field.value).toEqual(eur(1250))
+    const off = { till: { value: false }, manual: { value: true } }
+    expect(combineField(input(forSale, off)).field.value).toBe(false)
+    expect(combineField(input(visible, off)).field.value).toBe(false)
+    const claims = { till: { value: ['milk'] }, manual: { value: ['gluten'] } }
+    expect(combineField(input(allergens, claims)).field.value).toEqual(['gluten', 'milk'])
   })
 })
 
@@ -427,7 +593,7 @@ describe('must_agree (allergens)', () => {
   })
 })
 
-describe('builder_first (description, image, order_mode)', () => {
+describe('builder_first (image, order_mode)', () => {
   it('prefers manual, then the till, then the default', () => {
     expect(combineField(input(orderMode, {})).field).toEqual({
       value: 'orderable',
@@ -446,8 +612,8 @@ describe('builder_first (description, image, order_mode)', () => {
   })
 
   it('never reads overrides or editions', () => {
-    expect(readsLayer(description, true, 'override')).toBe(false)
-    expect(readsLayer(description, true, 'edition:tonight')).toBe(false)
-    expect(readsLayer(description, true, 'till')).toBe(true)
+    expect(readsLayer(orderMode, true, 'override')).toBe(false)
+    expect(readsLayer(orderMode, true, 'edition:tonight')).toBe(false)
+    expect(readsLayer(orderMode, true, 'till')).toBe(true)
   })
 })

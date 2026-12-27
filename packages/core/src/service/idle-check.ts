@@ -1,4 +1,4 @@
-// The idle check of a quiet POS connection (D192, #925): during a venue's service hours, a
+// The idle check of a quiet POS connection (D192, #925): while a venue is in service, a
 // connection nothing has called successfully for about a minute is asked the connector's read-only
 // probe, so a POS that went down is found before a guest sends. Pure: the clock and the random
 // source are inputs. The worker (`apps/worker/src/jobs/idle-check.ts`) runs it and feeds each
@@ -9,7 +9,8 @@
 // - Skipped while another call succeeded within the last 60 s, and while the connection is paused
 //   or the breaker probes it itself (a pause, the watch after a lift, the hold after a timed-out
 //   write): those probes are the breaker's.
-// - Only between the venue's opening and closing, in its zone (`serviceNightAt`).
+// - Only between the venue's opening and closing, in its zone (`serviceNightAt`), or while a table
+//   staff opened by hand outside them is open (#1346).
 // - After a failed check the next comes 15–20 s later, so the breaker's "no success for 60 s, with
 //   at least 3 attempts" rule can decide (D120); one failed check never pauses. A check dropped
 //   while the connection is failing keeps that pace.
@@ -43,7 +44,10 @@ export function inServiceHours(now: Date, clock: ServiceClock): boolean {
 /** What the idle check knows of one connection at `now`. */
 export interface IdleCheckInput {
   readonly now: number
-  /** A venue the connection serves, with Ordering on, is between its opening and closing. */
+  /**
+   * A venue the connection serves, with Ordering on, is between its opening and closing or has a
+   * table staff opened by hand outside them.
+   */
   readonly inService: boolean
   /**
    * The connection is paused, or its breaker probes it itself: a pause, the watch after a lift, or
@@ -60,7 +64,7 @@ export interface IdleCheckInput {
 
 /** What to do with one connection now. */
 export type IdleCheckStep =
-  /** Nothing until the minute tick finds the connection quiet and in service hours again. */
+  /** Nothing until the minute tick finds the connection quiet and in service again. */
   | { readonly kind: 'stop'; readonly reason: 'outside_hours' | 'probing' }
   /** Not yet: look again at `at`. */
   | { readonly kind: 'wait'; readonly reason: 'not_due' | 'recent_call'; readonly at: number }

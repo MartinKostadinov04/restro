@@ -2284,6 +2284,15 @@ export const logEntries = restro.table(
     toState: text('to_state'),
     reason: text('reason'),
     via: text('via'),
+    /**
+     * What this entry came from: the `seq` of the entry of the same venue that says it (#1290,
+     * D213), such as a removal and each payment that ended by it. The kind and reason of that entry
+     * tell the causes apart; nothing here repeats them. Null when nothing caused it, or for an
+     * entry written before the link existed. No foreign key: entries are erased by age, a `night`
+     * one long before a `record` one, so a link may point at an entry that is gone. That means
+     * there was a cause and its entry was erased, never that there was none.
+     */
+    causeSeq: bigint('cause_seq', { mode: 'number' }),
     /** Checked with Zod in core; never a note, never guest data. */
     details: jsonb('details').$type<Record<string, unknown>>().notNull().default({}),
     retention: text('retention').notNull(),
@@ -2309,6 +2318,8 @@ export const logEntries = restro.table(
     index('log_entries_payment_id_idx')
       .on(t.paymentId, t.seq)
       .where(sql`${t.paymentId} is not null`),
+    // What one entry caused (#1290): every payment a removal or a pause ended.
+    index('log_entries_cause_seq_idx').on(t.causeSeq, t.seq).where(sql`${t.causeSeq} is not null`),
     // The organisation's own entries, newest first (D212): the purge asks for the old ones.
     index('log_entries_organization_at_idx')
       .on(t.tenantId, t.at.desc())
@@ -3215,6 +3226,24 @@ export const PROVIDER_NOTICE_KINDS = [
   'other',
 ] as const
 
+/**
+ * What handling a provider's notice came to (#1290): `recorded` and `queued` found work for a
+ * payment, `connection` was about the venue's account, `unchanged` said nothing new, `no_handler`
+ * is a kind nothing listens to, `unknown_account` matched no venue, `not_ours` is about something
+ * Restro didn't make, and `refused` was turned down by core.
+ */
+export const PROVIDER_NOTICE_OUTCOMES = [
+  'recorded',
+  'queued',
+  'connection',
+  'unchanged',
+  'no_handler',
+  'unknown_account',
+  'not_ours',
+  'refused',
+] as const
+export type ProviderNoticeOutcome = (typeof PROVIDER_NOTICE_OUTCOMES)[number]
+
 /** `'a', 'b'` for a SQL `in (...)` list of fixed words. */
 const sqlWords = (words: readonly string[]) =>
   sql.raw(`(${words.map((word) => `'${word}'`).join(', ')})`)
@@ -3628,8 +3657,9 @@ export const paymentRefunds = restro.table(
     /** The payment line (`payment_lines.position`) a `line` refund is for; null otherwise. */
     linePosition: integer('line_position'),
     /**
-     * When Restro read a `line` refund back in the provider's list and it had not failed: the guest's
-     * bill says "refunded" only from then (D72). Null for a `provider` row, which is read by definition.
+     * When Restro read a refund of its own (`line`, `share_ended`) back in the provider's list and it
+     * had not failed: the guest's bill says "refunded" only from then (D72). Null for a `provider`
+     * row, which is read by definition.
      */
     confirmedAt: timestamp('confirmed_at', { withTimezone: true }),
     /**
@@ -3637,6 +3667,29 @@ export const paymentRefunds = restro.table(
      * card, each its own idempotency key. Null on a payment with one card.
      */
     holdId: text('hold_id'),
+    /**
+     * When Restro recorded that nobody knows whether this refund of its own went through (#1290): a
+     * call of it had no answer, no list of the provider's was read after that call, and the
+     * provider then removed Restro's access to the account. Kept once set: what is known since is
+     * the person's answer below, or the provider's own word (`confirmed_at`, `failed_at`).
+     */
+    unknownAt: timestamp('unknown_at', { withTimezone: true }),
+    /**
+     * What a person found out about a refund whose result isn't known: `refunded` or
+     * `not_refunded`, when, and who. Never the provider's confirmation (`confirmed_at` stays null).
+     * `not_refunded` sets `failed_at` too, so the row stands as a refund that did not go through
+     * everywhere. Taken back, all three are null again; the Log keeps every step.
+     */
+    answer: text('answer'),
+    answeredAt: timestamp('answered_at', { withTimezone: true }),
+    answeredBy: text('answered_by'),
+    /**
+     * When a person said that no receipt was printed for the money given back, and who (#1290). It
+     * counts only while Restro itself doesn't know (`receiptNotKnown`): a receipt known later asks
+     * for the storno again.
+     */
+    noReceiptAt: timestamp('no_receipt_at', { withTimezone: true }),
+    noReceiptBy: text('no_receipt_by'),
     ...serviceProvenance(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -3669,7 +3722,7 @@ export const paymentRefunds = restro.table(
     ),
     check(
       'payment_refunds_line',
-      sql`(${t.origin} = 'line') = (${t.linePosition} is not null) and (${t.linePosition} is null or ${t.linePosition} >= 1) and (${t.confirmedAt} is null or ${t.origin} = 'line')`,
+      sql`(${t.origin} = 'line') = (${t.linePosition} is not null) and (${t.linePosition} is null or ${t.linePosition} >= 1) and (${t.confirmedAt} is null or ${t.origin} in ('line', 'share_ended'))`,
     ),
     venueFk('payment_refunds', t),
     foreignKey({
@@ -3696,6 +3749,21 @@ export const paymentRefunds = restro.table(
     check(
       'payment_refunds_storno',
       sql`(${t.stornoAt} is null) = (${t.stornoBy} is null) and (${t.stornoBy} is null or ${t.stornoBy} ~ ${SERVICE_ACTOR_PATTERN})`,
+    ),
+    // Only a refund of Restro's own can be not known: the venue's own are the provider's word.
+    check(
+      'payment_refunds_unknown',
+      sql`${t.unknownAt} is null or ${t.origin} in ('line', 'share_ended')`,
+    ),
+    // An answer only to a refund whose result isn't known, whole or not at all; "not refunded"
+    // stands as failed until the provider itself names the refund: then its word decides.
+    check(
+      'payment_refunds_answer',
+      sql`(${t.answer} is null) = (${t.answeredAt} is null) and (${t.answer} is null) = (${t.answeredBy} is null) and (${t.answer} is null or (${t.unknownAt} is not null and ${t.answer} in ('refunded', 'not_refunded') and ${t.answeredBy} ~ ${SERVICE_ACTOR_PATTERN})) and (${t.answer} is distinct from 'not_refunded' or ${t.failedAt} is not null or ${t.providerRefundRef} is not null)`,
+    ),
+    check(
+      'payment_refunds_no_receipt',
+      sql`(${t.noReceiptAt} is null) = (${t.noReceiptBy} is null) and (${t.noReceiptBy} is null or ${t.noReceiptBy} ~ ${SERVICE_ACTOR_PATTERN})`,
     ),
     ...provenanceChecks('payment_refunds', t),
   ],
@@ -3825,7 +3893,9 @@ export const paymentHolds = restro.table(
     capturedMinor: bigint('captured_minor', { mode: 'number' }),
     /**
      * What the provider lists as refunded on this card, as read back (`payment.observe`, #546):
-     * never above what was captured. The payment's `refunded_minor` is the sum over its cards.
+     * never above what was captured. The payment's `refunded_minor` is the sum over the cards that
+     * its receipt covers: not over one charged after it was let go, nor over any card of a share
+     * that ended without closing its bill (#1290).
      */
     refundedMinor: bigint('refunded_minor', { mode: 'number' }).notNull().default(0),
     /** ISO 4217, upper case: the payment's. */
@@ -3945,6 +4015,18 @@ export const paymentSteps = restro.table(
      * them back on the real table (#153). Null on every other row.
      */
     lines: jsonb('lines'),
+    /**
+     * On a `stopCapture` row, the Log entry (`log_entries.seq`) of what stopped the payment
+     * (#1290): the first cause, which its ending points at too. Null on every other row, and when
+     * no entry said why. No foreign key: that entry may be erased by age before this row is.
+     */
+    causeSeq: bigint('cause_seq', { mode: 'number' }),
+    /**
+     * *Backend*: the provider's own id of the call this row is the answer to (#1290), so that the
+     * provider's support can find it. Null on an `attempting` row, on a POS's or Restro's own step,
+     * and where the call got no answer. No screen, file, alert or log line carries it.
+     */
+    requestId: text('request_id'),
     at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
     ...serviceProvenance(),
   },
@@ -3961,6 +4043,10 @@ export const paymentSteps = restro.table(
       foreignColumns: [paymentHolds.tenantId, paymentHolds.id],
     }),
     index('payment_steps_payment_id_seq_idx').on(t.paymentId, t.seq.desc()),
+    // What one Log entry stopped (#1290).
+    index('payment_steps_cause_seq_idx')
+      .on(t.causeSeq, t.seq)
+      .where(sql`${t.causeSeq} is not null`),
     check('payment_steps_step', sql`${t.step} ~ ${NAME_PATTERN}`),
     check('payment_steps_outcome', sql`${t.outcome} in ${sqlWords(PAYMENT_STEP_OUTCOMES)}`),
     check(
@@ -3980,6 +4066,11 @@ export const paymentSteps = restro.table(
           then jsonb_array_length(${t.lines}) between 1 and 500
             and not jsonb_path_exists(${t.lines}, ${PAYMENT_STEP_LINE_INVALID})
           else false end)`,
+    ),
+    // An answer's id, never one of a call still being made.
+    check(
+      'payment_steps_request_id',
+      sql`${t.requestId} is null or (${t.outcome} <> 'attempting' and ${t.requestId} ~ '^req_[A-Za-z0-9]{1,64}$')`,
     ),
     ...provenanceChecks('payment_steps', t),
   ],
@@ -4013,6 +4104,13 @@ export const paymentAccounts = restro.table(
      * null while paying flows. Ordering never stops for it.
      */
     payingPausedAt: timestamp('paying_paused_at', { withTimezone: true }),
+    /**
+     * The Log entry (`log_entries.seq`) that says why paying is paused now (#1290), which each
+     * payment stopped by the pause points at; null for a pause that began before the link existed.
+     * Read only while `paying_paused_at` is set. A lost account's entry is kept with its reason, in
+     * `checks`.
+     */
+    payingPausedSeq: bigint('paying_paused_seq', { mode: 'number' }),
     /**
      * Since when Restro's own refunds ("Not served", `refundLine`) are stopped at the venue, or null
      * while they flow: a refund made with Restro's key that has no row of ours stopped them (a leaked
@@ -4084,13 +4182,25 @@ export const providerNotices = restro.table(
     kind: text('kind').notNull(),
     /** *Backend*: the object the event is about (a payment, a refund, a dispute), read back. */
     objectRef: text('object_ref'),
+    /** When the event happened, by the provider's own clock (#1290); null on an older row. */
+    providerAt: timestamp('provider_at', { withTimezone: true }),
     receivedAt: timestamp('received_at', { withTimezone: true }).notNull().defaultNow(),
     handledAt: timestamp('handled_at', { withTimezone: true }),
+    /** What handling it came to (`PROVIDER_NOTICE_OUTCOMES`), written with `handled_at` (#1290). */
+    outcome: text('outcome'),
+    /** When Restro's team was told of it: no venue has its account, or it waited over a day. */
+    teamToldAt: timestamp('team_told_at', { withTimezone: true }),
     ...serviceProvenance(),
   },
   (t) => [
     unique('provider_notices_event_unique').on(t.providerKind, t.eventId),
     index('provider_notices_unhandled_idx').on(t.receivedAt).where(sql`${t.handledAt} is null`),
+    // Removals that matched no venue and nobody was told of yet (#1290): the job asks each run.
+    index('provider_notices_untold_idx')
+      .on(t.seq)
+      .where(
+        sql`${t.teamToldAt} is null and ${t.kind} = 'access_lost' and ${t.outcome} = 'unknown_account'`,
+      ),
     check('provider_notices_provider_kind', sql`${t.providerKind} ~ ${PROVIDER_KIND_PATTERN}`),
     check('provider_notices_event_id', sql`${t.eventId} ~ ${PROVIDER_REF_PATTERN}`),
     check(
@@ -4106,6 +4216,10 @@ export const providerNotices = restro.table(
     check(
       'provider_notices_handled_after_received',
       sql`${t.handledAt} is null or ${t.handledAt} >= ${t.receivedAt}`,
+    ),
+    check(
+      'provider_notices_outcome',
+      sql`${t.outcome} is null or (${t.handledAt} is not null and ${t.outcome} in ${sqlWords(PROVIDER_NOTICE_OUTCOMES)})`,
     ),
     ...provenanceChecks('provider_notices', t),
   ],

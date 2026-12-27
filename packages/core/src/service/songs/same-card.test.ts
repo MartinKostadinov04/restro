@@ -216,7 +216,10 @@ describe.skipIf(!hasDatabase)('the same card behind one request (as the restro_a
       person(ownerId),
     )
     await accepted({ type: 'songs.open_door' }, person(ownerId))
-    const [opened] = await rows('select service_date::text as day from restro.song_nights')
+    const [opened] = await rows(
+      'select service_date::text as day from restro.song_nights where venue_id = $1',
+      [world.venueId],
+    )
     night = opened?.day as string
     await accepted({ type: 'songs.set_awaiting_size', awaitingSetSize: 1 }, person(ownerId))
     // One request parks in a set of one, so every request below stays `waiting`.

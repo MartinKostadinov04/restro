@@ -70,7 +70,7 @@ function field(spec: FieldSpec): FieldDefinition {
 
 /** Builder-owned, builder value first, never overridden (overrides are for source values). */
 const BUILDER = { owner: 'builder', overridable: 'never', combinator: 'builder_first' } as const
-/** Till-owned, display override allowed, override → till → manual. */
+/** Till-owned, display override allowed: ours over the till's for texts (per language, #1381). */
 const TILL_DISPLAY = { owner: 'till', overridable: 'always', combinator: 'source_first' } as const
 
 const itemFields: FieldDefinition[] = [
@@ -86,7 +86,7 @@ const itemFields: FieldDefinition[] = [
     key: 'description',
     type: 'localized_text',
     label: label('Описание', 'Description'),
-    ...BUILDER,
+    ...TILL_DISPLAY,
   }),
   field({
     key: 'price',
@@ -207,7 +207,7 @@ const sectionFields: FieldDefinition[] = [
     key: 'description',
     type: 'localized_text',
     label: label('Описание', 'Description'),
-    ...BUILDER,
+    ...TILL_DISPLAY,
   }),
   field({ key: 'image', type: 'image', label: label('Снимка', 'Image'), ...BUILDER }),
   // The doc's display "hints" ({ color, icon }) fit no single vocabulary type: two text fields.

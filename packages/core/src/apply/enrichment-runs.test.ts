@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { ChangeSet, ClearField, FieldWrite } from '../change-set'
 import { type NodeId, newId } from '../ids'
 import { CHANGE_LOG_DAYS } from '../purge'
+import { untilWaitingBehind } from '../testing/lock-waits'
 import { apply } from './apply'
 import {
   ENRICHMENT_UNDO_BATCH,
@@ -491,6 +492,20 @@ describe.skipIf(!hasDatabase)('filling in from a file: a run and its Undo (as re
       expect(await stored(gone, 'portion', 'override')).toBeUndefined()
     })
 
+    it('hides no POS change nobody has looked at: ours goes back over the value it was made over (#1378)', async () => {
+      const item = await newPosItem()
+      await edit([set(item, 'portion', ml(500), over(ml(330)))])
+      const runId = await start([item])
+      await write(runId, item, [set(item, 'portion', ml(250), over(ml(330)))])
+      // The POS moves after the upload: ours is now "changed in the POS".
+      await byPos([fromPos(item, 'portion', ml(400))])
+      expect(await undoAll(runId)).toEqual({ restored: 1, left: [] })
+      // Still over 330 while the POS holds 400, so the item is still marked.
+      const back = { value: ml(500), basis: ml(330) }
+      expect(await stored(item, 'portion', 'override')).toMatchObject(back)
+      expect((await stored(item, 'portion', 'till'))?.value).toEqual(ml(400))
+    })
+
     it('a value changed since is that, whether or not the POS has one today', async () => {
       const item = await newPosItem()
       const runId = await start([item])
@@ -622,14 +637,7 @@ describe.skipIf(!hasDatabase)('filling in from a file: a run and its Undo (as re
         const batch = write(runId, item, text(item, 'Swept')).finally(() => {
           done = true
         })
-        for (let i = 0; i < 400 && !done; i += 1) {
-          const { rows } = await owner.query(
-            `select 1 from pg_stat_activity
-             where wait_event_type = 'Lock' and query like '%job_runs%for share%'`,
-          )
-          if (rows.length > 0) break
-          await new Promise((resolve) => setTimeout(resolve, 25))
-        }
+        await untilWaitingBehind(owner, sweep, 1)
         expect(done).toBe(false)
         await sweep.query('commit')
         expect(await batch).toEqual(left('run_closed'))

@@ -800,6 +800,195 @@ describe.skipIf(!hasDatabase)('answering an unconfirmed close (as the restro_app
     })
   })
 
+  // A guest is asked for another card in place of a refused one only when nothing can still be taken
+  // from the first. Core judges it by that card's own rows, never by the worker's word (#1290).
+  describe('one card of a group payment, refused for good', () => {
+    type Row = readonly ['capture' | 'release', string, string | null]
+    const UNANSWERED: readonly Row[] = [
+      ['capture', 'attempting', null],
+      ['capture', 'unknown', 'not_landed'],
+      ['capture', 'attempting', null],
+      ['capture', 'refused', 'capture_refused'],
+    ]
+    /** A covered group payment before its close, with two cards held. */
+    async function twoCards() {
+      const id = await payment('checked')
+      await world.owner.query(
+        `update restro.payments
+            set shared_minor = 1450, amount_minor = null, tip_minor = 0, gathering_ends_at = now()
+          where id = $1`,
+        [id],
+      )
+      return { id, cards: [await card(id, 950), await card(id, 500)] as const }
+    }
+    async function card(paymentId: string, amountMinor: number) {
+      const id = newId('ph')
+      await world.owner.query(
+        `insert into restro.payment_holds
+           (id, tenant_id, venue_id, payment_id, state, handle_hash, amount_minor, currency,
+            provider_kind, provider_payment_ref, source, actor, job_id)
+         values ($1, $2, $3, $4, 'held', $5, $6, 'EUR', 'sim-pay', $1, 'restro', 'system', 'test-seed')`,
+        [
+          id,
+          world.tenantId,
+          world.venueId,
+          paymentId,
+          createHash('sha256').update(id).digest('hex'),
+          amountMinor,
+        ],
+      )
+      return id
+    }
+    async function record(paymentId: string, holdId: string, rows: readonly Row[]) {
+      for (const [step, outcome, answer] of rows) {
+        const { result } = await applyService(
+          world.app,
+          {
+            type: 'payment.step',
+            paymentId,
+            holdId,
+            step,
+            outcome,
+            answer,
+            idempotencyKey: `${holdId}:${step}`,
+            lines: null,
+            providerAccountRef: null,
+          } as Parameters<typeof applyService>[1],
+          worker(),
+        )
+        expect(result).toMatchObject({ status: 'accepted' })
+      }
+    }
+    const refuse = async (paymentId: string, holdId: string) =>
+      (
+        await applyService(
+          world.app,
+          {
+            type: 'share.hold_captured',
+            paymentId,
+            holdId,
+            outcome: 'refused',
+            capturedMinor: null,
+            code: 'capture_refused',
+          },
+          worker(),
+        )
+      ).result
+    const at = async (paymentId: string, holdId: string) =>
+      (
+        await world.owner.query(
+          `select p.state, p.reason, h.state as hold, h.reason as why
+             from restro.payments p join restro.payment_holds h on h.payment_id = p.id
+            where p.id = $1 and h.id = $2`,
+          [paymentId, holdId],
+        )
+      ).rows[0]
+
+    it.each<[string, readonly Row[], readonly Row[]]>([
+      ['nothing after it', [], []],
+      ['a release only asked for', [['release', 'attempting', null]], []],
+      [
+        'a release that was refused',
+        [
+          ['release', 'attempting', null],
+          ['release', 'refused', 'access_lost'],
+        ],
+        [],
+      ],
+      [
+        'a release that did not land',
+        [
+          ['release', 'attempting', null],
+          ['release', 'unknown', 'not_landed'],
+        ],
+        [],
+      ],
+      ["another card's hold gone", [], [...UNANSWERED, ['capture', 'unknown', 'gone']]],
+      [
+        "another card's hold released",
+        [],
+        [
+          ['release', 'attempting', null],
+          ['release', 'done', null],
+        ],
+      ],
+    ])(
+      'an attempt of it unanswered, and %s: no new card is asked for',
+      async (_what, own, others) => {
+        const { id, cards } = await twoCards()
+        await record(id, cards[0], [...UNANSWERED, ...own])
+        await record(id, cards[1], others)
+        expect(await refuse(id, cards[0])).toMatchObject({
+          status: 'refused',
+          code: 'capture_unanswered',
+        })
+        expect(await at(id, cards[0])).toEqual({
+          state: 'checked',
+          reason: null,
+          hold: 'held',
+          why: null,
+        })
+      },
+    )
+
+    it.each<[string, readonly Row[], string]>([
+      [
+        'its release confirmed',
+        [
+          ['release', 'attempting', null],
+          ['release', 'done', null],
+        ],
+        'released',
+      ],
+      [
+        'its release read back as landed',
+        [
+          ['release', 'attempting', null],
+          ['release', 'unknown', 'landed'],
+        ],
+        'released',
+      ],
+      // Gone covers a payment whose card form still takes a card (#1215): it is cancelled as ever.
+      ['its hold read as gone', [['capture', 'unknown', 'gone']], 'releasing'],
+    ])('an attempt of it unanswered, and %s: the refusal stands', async (_what, own, to) => {
+      const { id, cards } = await twoCards()
+      await record(id, cards[0], [...UNANSWERED, ...own])
+      expect(await refuse(id, cards[0])).toMatchObject({
+        status: 'accepted',
+        details: { holdState: to, reason: 'share_short' },
+      })
+      expect(await at(id, cards[0])).toEqual({
+        state: 'checked',
+        reason: 'share_short',
+        hold: to,
+        why: 'capture_refused',
+      })
+      const { rows } = await world.owner.query(
+        `select from_state, to_state, reason from restro.log_entries
+            where payment_id = $1 and kind = 'payment.hold' order by seq`,
+        [id],
+      )
+      // The Log says what is true: never "still to be let go" of a hold already let go.
+      expect(rows).toEqual([{ from_state: 'held', to_state: to, reason: 'capture_refused' }])
+    })
+
+    it('every attempt of it answered: the refusal stands, its hold still to be let go, whatever another card waits for', async () => {
+      const { id, cards } = await twoCards()
+      await record(id, cards[0], [
+        ['capture', 'attempting', null],
+        ['capture', 'refused', 'capture_refused'],
+      ])
+      await record(id, cards[1], UNANSWERED)
+      expect(await refuse(id, cards[0])).toMatchObject({ status: 'accepted' })
+      expect(await at(id, cards[0])).toEqual({
+        state: 'checked',
+        reason: 'share_short',
+        hold: 'releasing',
+        why: 'capture_refused',
+      })
+    })
+  })
+
   /** A payment in `state` with no lines, unsettled unless `settled`. */
   async function payment(state: string, reason: string | null = null): Promise<string> {
     const id = newId('py')
@@ -835,6 +1024,37 @@ describe.skipIf(!hasDatabase)('answering an unconfirmed close (as the restro_app
         [id],
       )
     ).rows.map((row) => row.kind)
+
+  // The way a refused access takes when "never to be charged" could not be recorded first (#1290).
+  it.each([
+    [
+      'a refused access blames no card',
+      'access_lost',
+      { reason: 'access_refused', providerKind: 'sim-pay' },
+    ],
+    ['a refused card says no more than that', 'card_declined', {}],
+  ] as const)(
+    'a capture refused before the close always tells the table: %s',
+    async (_what, code, said) => {
+      const id = await payment('checked')
+      const { result } = await applyService(
+        world.app,
+        { type: 'payment.captured', paymentId: id, outcome: 'refused', capturedMinor: null, code },
+        worker(),
+      )
+      expect(result).toMatchObject({
+        status: 'accepted',
+        details: { state: 'isolated', why: code },
+      })
+      expect(await openAlerts(id)).toEqual(['payment_check_failed'])
+      const { rows } = await world.owner.query(
+        `select details->>'reason' as reason, details->>'providerKind' as "providerKind"
+         from restro.alerts where subject_id = $1`,
+        [id],
+      )
+      expect(rows).toEqual([{ reason: null, providerKind: null, ...said }])
+    },
+  )
 
   it('settles an expired hold released, reason expired, closing both questions, and logs it', async () => {
     const { id } = await unconfirmed('lines_not_back')
@@ -1059,8 +1279,8 @@ describe.skipIf(!hasDatabase)('answering an unconfirmed close (as the restro_app
     })
     expect(await state()).toEqual({ paused: false, alerts: '0', pauses: pausesBefore })
     const log = await world.owner.query<{ kind: string }>(
-      `select kind from restro.log_entries where reason = $1 order by seq`,
-      [PAYING_PAUSED_KIND],
+      `select kind from restro.log_entries where venue_id = $1 and reason = $2 order by seq`,
+      [world.venueId, PAYING_PAUSED_KIND],
     )
     expect(log.rows.map((row) => row.kind)).toEqual(['alert.raised', 'alert.done'])
   })

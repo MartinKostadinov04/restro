@@ -1,18 +1,18 @@
 'use client'
 
-// The small status badges on every composer row: where it comes from (From {source} / Owned
+// The small status badges of the Structure (a section's head, the item's panel): where it comes from (From {source} / Owned
 // here), why it is hidden (Hidden by {source} / Hidden), whether the name shown is the till's own
 // for want of a public one (D75), and how many problems the resolver found.
 // `{source}` is the name of the till the menu comes from (`useTillLabel`, brief CF-03).
 import type { Locale } from '@restro/core'
-import { AlertTriangleIcon } from 'lucide-react'
 import { useLocale, useTranslations } from 'next-intl'
 
 import { Badge } from '@/components/ui/badge'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { useTillLabel } from '@/fields/till-label'
 
-import type { ComposerIssue, ComposerOrigin, ItemHiddenBy, ItemOffSale } from './view-model'
+import { lacksMainName } from './names'
+import type { ComposerIssue, ComposerOrigin, ItemHiddenBy } from './view-model'
 
 /** From {source} (mirrors an object of the till) or Owned here (made in the composer). */
 export function OriginBadge({ origin }: { origin: ComposerOrigin }) {
@@ -49,36 +49,7 @@ export function HiddenBadge({ hiddenBy }: { hiddenBy: ItemHiddenBy | 'section' }
   }
   return (
     <Badge variant="secondary" data-testid="hidden-badge" data-hidden-by={hiddenBy}>
-      {hiddenBy === 'other' ? t('hiddenOther') : t('hidden')}
-    </Badge>
-  )
-}
-
-/**
- * Where an item stands on sale (brief S3-08, D46): "Sold out tonight" for a manager's mark, "Not
- * on sale in {source}" when the till has it off sale (ours cannot undo that, rule 5). Renders
- * nothing for an item that is on sale.
- */
-export function SaleBadge({
-  soldOutTonight,
-  offSale,
-}: {
-  soldOutTonight: boolean
-  offSale: ItemOffSale | null
-}) {
-  const t = useTranslations('composer.badges')
-  const source = useTillLabel()
-  if (offSale !== null) {
-    return (
-      <Badge variant="warning" data-testid="off-sale-badge" data-off-sale={offSale}>
-        {offSale === 'till' ? t('offSaleTill', { source }) : t('offSaleOther')}
-      </Badge>
-    )
-  }
-  if (!soldOutTonight) return null
-  return (
-    <Badge variant="danger" data-testid="sold-out-badge">
-      {t('soldOutTonight')}
+      {hiddenBy === 'other' || hiddenBy === 'setting' ? t('hiddenOther') : t('hidden')}
     </Badge>
   )
 }
@@ -133,54 +104,6 @@ export function NameFromTillBadge({
   )
 }
 
-/** The same warning in full, with its help line, for the item sheet. */
-export function NameFromTillNotice({ readOnly = false }: { readOnly?: boolean }) {
-  const t = useTranslations('composer.badges')
-  const source = useTillLabel()
-  return (
-    <section
-      aria-label={t('nameFromTill', { source })}
-      data-testid="name-from-till-notice"
-      className="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning/10 p-3 text-sm"
-    >
-      <AlertTriangleIcon className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
-      <div className="grid gap-0.5">
-        <p className="font-medium">{t('nameFromTill', { source })}</p>
-        <p className="text-muted-foreground">{t(helpKey('item', readOnly), { source })}</p>
-      </div>
-    </section>
-  )
-}
-
-/**
- * "Overrides to review" (V12): the till changed a value we wrote over since we wrote it, and a
- * person should keep ours or take the till's (in the item's sheet). A tap, a click or Enter says so; to a
- * member (`readOnly`, RR-70), who has neither button, it says who decides.
- */
-export function ReviewBadge({ count, readOnly = false }: { count: number; readOnly?: boolean }) {
-  const t = useTranslations('composer.badges')
-  const source = useTillLabel()
-  return (
-    <Popover>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          className="rounded-full focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:outline-none"
-          data-testid="review-badge"
-          data-count={count}
-        >
-          <Badge variant="warning">{t('review', { count })}</Badge>
-        </button>
-      </PopoverTrigger>
-      <PopoverContent className="w-72 text-sm">
-        <p data-testid="review-help">
-          {t(readOnly ? 'reviewHelpReadOnly' : 'reviewHelp', { source })}
-        </p>
-      </PopoverContent>
-    </Popover>
-  )
-}
-
 /** Issue codes that have their own message; any other code gets the general one. */
 const KNOWN_ISSUES = new Set([
   'V3',
@@ -204,7 +127,7 @@ const KNOWN_ISSUES = new Set([
 ])
 
 /** The sentence for one issue, in the interface language. */
-export function useIssueText(): (issue: ComposerIssue) => string {
+export function useIssueText(mainLocale?: Locale): (issue: ComposerIssue) => string {
   const t = useTranslations('composer.issues')
   const source = useTillLabel()
   const uiLocale = useLocale()
@@ -213,7 +136,10 @@ export function useIssueText(): (issue: ComposerIssue) => string {
     locale === undefined ? '' : (names.of(locale.split('_')[0] ?? locale) ?? locale)
   return (issue) =>
     KNOWN_ISSUES.has(issue.code)
-      ? t(issue.code, { language: languageName(issue.locale), source })
+      ? t(lacksMainName(issue, mainLocale) ? 'noMainName' : issue.code, {
+          language: languageName(issue.locale),
+          source,
+        })
       : t('fallback')
 }
 
@@ -221,9 +147,15 @@ export function useIssueText(): (issue: ComposerIssue) => string {
  * The number of problems on a row; a tap, a click or Enter lists them. Warnings are amber, a problem that
  * keeps the item off the guest menu is red. Renders nothing when there are none.
  */
-export function IssuesBadge({ issues }: { issues: readonly ComposerIssue[] }) {
+export function IssuesBadge({
+  issues,
+  mainLocale,
+}: {
+  issues: readonly ComposerIssue[]
+  mainLocale: Locale | undefined
+}) {
   const t = useTranslations('composer.badges')
-  const issueText = useIssueText()
+  const issueText = useIssueText(mainLocale)
   if (issues.length === 0) return null
   const blocking = issues.some((issue) => issue.severity === 'block_node')
   return (

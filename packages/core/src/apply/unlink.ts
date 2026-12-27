@@ -7,10 +7,13 @@
 // - all_true (visible, for_sale): only a till `false` is carried over (absence already means
 //   true, and a builder layer may never say true: rule 5);
 // - union (tags, dietary): manual becomes manual ∪ till;
-// - builder_first (description, image): the till was only the fallback; it is copied where the
-//   manual layer has no value (per locale for localized text);
-// - source_first, locked (name, portion, price): the till ranked above manual, so the till's
-//   value replaces manual's (per locale for localized text: the till's locales win, ours are kept);
+// - a text with languages, whatever its combinator (name, title, description): our texts ranked
+//   above the till's, one language at a time (#1381), so the till's text is copied into the
+//   languages the manual layer lacks and ours stays;
+// - builder_first (image, order_mode): the till was only the fallback; it is copied where the
+//   manual layer has no value;
+// - source_first, locked (portion, price): the till ranked above manual, so the till's value
+//   replaces manual's;
 // - must_agree (allergens): manual becomes manual ∪ till when both hold a set (declaring more
 //   allergens is the cautious side), the till's value otherwise.
 // Till rows of several venue scopes collapse into one master value only when they agree (an
@@ -65,6 +68,12 @@ export function unlinkCopy(
   const unlessSame = (value: unknown) =>
     manual !== undefined && equal(value, manual) ? null : { value }
 
+  if (definition.localizable && isLocalized(till)) {
+    const ours: Localized = isLocalized(manual) ? manual : {}
+    const added = Object.entries(till).filter(([locale]) => !ours[locale]?.trim())
+    return added.length === 0 ? null : { value: { ...ours, ...Object.fromEntries(added) } }
+  }
+
   switch (definition.combinator) {
     case 'all_true':
       return unlessSame(false)
@@ -72,23 +81,14 @@ export function unlinkCopy(
       return Array.isArray(till)
         ? unlessSame(sortedUnion(Array.isArray(manual) ? manual : [], till))
         : null
-    case 'builder_first': {
-      if (definition.localizable && isLocalized(till)) {
-        const ours: Localized = isLocalized(manual) ? manual : {}
-        const added = Object.entries(till).filter(([locale]) => ours[locale] === undefined)
-        return added.length === 0 ? null : { value: { ...ours, ...Object.fromEntries(added) } }
-      }
+    case 'builder_first':
       return manual === undefined ? { value: till } : null
-    }
     case 'must_agree':
       return Array.isArray(till) && Array.isArray(manual)
         ? unlessSame(sortedUnion(manual, till))
         : unlessSame(till)
     case 'source_first':
     case 'locked':
-      if (definition.localizable && isLocalized(till)) {
-        return unlessSame({ ...(isLocalized(manual) ? manual : {}), ...till })
-      }
       return unlessSame(till)
   }
 }

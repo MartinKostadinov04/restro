@@ -80,7 +80,7 @@ export interface ReceiptStepKit {
   recordStep(
     step: StepName,
     idempotencyKey: string,
-  ): (outcome: StepOutcome, answer?: string | null) => Promise<void>
+  ): (outcome: StepOutcome, answer?: string | null) => Promise<unknown>
   latestStep(
     step: StepName,
   ): Promise<{ readonly outcome: string; readonly answer: string | null } | null>

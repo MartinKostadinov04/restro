@@ -11,7 +11,8 @@
 //   every amount of a payment is the amount without the tip, so total minus lines gives nothing
 //   away (#220).
 // - A payment nobody knows the end of (`outcome_unknown`, D213) is a list of its own
-//   (`night-unknown.ts`): from its state alone, with no answer, for owners and managers.
+//   (`night-unknown.ts`): from its state alone, with no answer, for `money.follow_up` and a
+//   shared device.
 // - On today's page the list of what to fix also holds the earlier nights' payments that still wait
 //   for a person (#220), each with its service day; a past night's page lists its own day only.
 // - Sections 4–6 (money alerts and their answers, refunds, disputes) are `night.view_full` only,
@@ -47,7 +48,7 @@ import {
   venueTables,
   withTenant,
 } from '@restro/db'
-import { and, asc, desc, eq, inArray, lt, ne, or, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNull, lt, ne, not, or, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 import { serviceDate } from '../service-day'
 import {
@@ -58,9 +59,10 @@ import {
   PAYMENT_REFUND_ALARM_KIND,
   PAYMENT_STRANDED_KIND,
   PAYMENT_UNCONFIRMED_KIND,
+  somethingToCollect,
 } from './alert-rules'
 import type { DisputeEvidenceInput, EvidenceWho } from './dispute-evidence'
-import { lineRefundStanding } from './line-refund-state'
+import { lineRefundStanding, type StaffLineRefundState } from './line-refund-state'
 import type { NightPayWhat } from './night-export'
 import {
   accessOf,
@@ -76,20 +78,96 @@ import {
 } from './night-read'
 import { type NightUnknownPayment, readUnknownPayments } from './night-unknown'
 import { PAYMENT_ANSWERS, PAYMENT_UNCONFIRMED_REASONS } from './pay-route'
-import { payingPausedAt } from './paying-pause'
+import { type PayingProblem, payingProblemAt } from './paying-problem'
 import { loadPayingConnection } from './payment-connection'
 import { foundByTable, isTablePaymentKind } from './payment-kind'
 import { paymentNumberOf } from './payment-number'
-import { ownRefund } from './payment-refunds'
 import { type PaymentSong, songColumns, songOf } from './payment-song'
-import { refundsToDo } from './payment-todos'
+import { FAILED_REFUND_SEEN_KINDS, noReceiptSaidSql, refundsToDo } from './payment-todos'
 import type { Permission } from './permissions'
 import { type ReceiptNotBrought, receiptsNotBrought } from './receipt-rows'
 import { advanceLineRefunds } from './refund-advance'
 import { refundAskers, UNKNOWN_ASKER } from './refund-asker'
+import { ownRefund } from './refund-origins'
+import { receiptNotKnownSql, refundHasNoReceipt } from './refund-receipt'
+import {
+  type RefundAnswer,
+  type RefundResultRow,
+  refundAnswerColumns,
+  refundedInFull,
+  refundNotKnown,
+  refundUnderWay,
+  standingAnswer,
+} from './refund-result'
+import { refundWaitsForAccessSql } from './refund-steps'
 import { withoutTipMinor } from './staff-amount'
 
 export { PAYMENT_ALERT_KINDS }
+
+/** Who recorded something, and when. */
+export interface RecordedBy {
+  readonly who: Who
+  readonly at: Date
+}
+
+/** What is recorded of a refund nobody knew the end of, and of its receipt (#1290, D214). */
+export interface RefundRecord {
+  /** Nobody knows whether it went through: a person looks at the provider and records it. */
+  readonly unknown: boolean
+  /** That person's answer; null while none stands, or once the provider's own word came. */
+  readonly answer: (RecordedBy & { readonly value: RefundAnswer }) | null
+  /** Nobody knows whether a receipt was printed: a storno only if one was (`receiptNotKnown`). */
+  readonly receiptUnknown: boolean
+  /** Who recorded that none was; null once a receipt is known, so a storno is asked for again. */
+  readonly noReceiptSaid: RecordedBy | null
+}
+
+interface AnsweredRow extends RefundResultRow {
+  readonly answeredAt: Date | null
+  readonly answeredBy: string | null
+}
+
+interface RecordRow extends AnsweredRow {
+  readonly noReceipt: boolean
+  readonly receiptUnknown: boolean
+  readonly noReceiptAt: Date | null
+  readonly noReceiptBy: string | null
+}
+
+/** What {@link refundRecordOf} needs of a refund whose payment is joined. */
+const recordColumns = {
+  ...refundAnswerColumns,
+  noReceiptAt: paymentRefunds.noReceiptAt,
+  noReceiptBy: paymentRefunds.noReceiptBy,
+  receiptUnknown: receiptNotKnownSql,
+} as const
+
+/** Whom these rows' answers are signed by, for one read of the names. */
+const answerActors = (
+  rows: readonly { readonly answeredBy: string | null; readonly noReceiptBy?: string | null }[],
+): readonly string[] =>
+  rows.flatMap((row) =>
+    [row.answeredBy, row.noReceiptBy].flatMap((actor) => (actor == null ? [] : [actor])),
+  )
+
+function answerOf(row: AnsweredRow, names: ReadonlyMap<string, Who>): RefundRecord['answer'] {
+  const value = standingAnswer(row)
+  if (value === null || row.answeredBy === null || row.answeredAt === null) return null
+  return { value, who: names.get(row.answeredBy) ?? RESTRO, at: row.answeredAt }
+}
+
+function refundRecordOf(row: RecordRow, names: ReadonlyMap<string, Who>): RefundRecord {
+  const receiptUnknown = row.receiptUnknown && !row.noReceipt
+  return {
+    unknown: refundNotKnown(row),
+    answer: answerOf(row, names),
+    receiptUnknown,
+    noReceiptSaid:
+      !receiptUnknown || row.noReceiptAt === null || row.noReceiptBy === null
+        ? null
+        : { who: names.get(row.noReceiptBy) ?? RESTRO, at: row.noReceiptAt },
+  }
+}
 
 /** What is wrong with a payment at the end of the night. */
 export type NightPayProblem =
@@ -180,6 +258,10 @@ export interface NightPayFix {
    * (the shared device): its confirmation tells what the card will bear. Null otherwise.
    */
   readonly chargeMinor: number | null
+  /** A capture that failed with the bill still open on the POS (#1290). */
+  readonly billOpen?: true
+  /** What the table still owes of a group payment only some of whose cards were charged (#1290). */
+  readonly toCollectMinor?: number
   readonly alert: {
     readonly id: string
     readonly kind: string
@@ -197,6 +279,10 @@ export interface NightMoneyAlert {
   readonly raisedAt: Date
   /** Items left on a payment table by a payment nobody knows the end of (D213): its own words. */
   readonly outcomeUnknown: boolean
+  /** A capture that failed with the bill still open on the POS (#1290). */
+  readonly billOpen?: true
+  /** Only some of the cards were charged, and something was still to be collected (#1290). */
+  readonly partPaid?: true
   /** Null while open. */
   readonly answer: {
     /** A payment answer's code, `seen` (an acknowledgement) or `expired` (the hold ran out). */
@@ -229,7 +315,7 @@ export interface NightMoneySections {
 }
 
 /** One refund of section 5. */
-export interface NightRefund {
+export interface NightRefund extends RefundRecord {
   readonly refundId: string
   readonly paymentId: string
   readonly paymentNumber: string
@@ -259,11 +345,13 @@ export interface NightRefund {
   readonly requestedBy: Who | null
   /** Restro sent it and the provider's list does not show it yet. */
   readonly sending: boolean
+  /** Not sent: the provider refuses Restro's access, and it goes once access is back (#1290). */
+  readonly waitsForAccess: boolean
   /**
-   * A card's whole capture given back because its group payment ended before the bill was paid
-   * (`share_ended`, D202, #1068): no receipt was printed, so no storno is owed.
+   * No receipt covers the card's money (`noReceiptFor`, D202, #1068, #1290), whoever gave it back: no
+   * storno is owed.
    */
-  readonly wholeCard: boolean
+  readonly noReceipt: boolean
   /** Who said the storno was made, and when; null while it waits. */
   readonly storno: { readonly who: Who; readonly via: string | null; readonly at: Date } | null
   /** Who saw a refund that did not go through ("Got it", #234), and when; null while unseen. */
@@ -304,7 +392,8 @@ export interface NightPayments {
   readonly fix: readonly NightPayFix[]
   /**
    * The payments nobody knows the end of (D213), from their state alone, with no alert to answer.
-   * For those who see a card not charged after close (owners and managers); empty for the rest.
+   * For those who see a card not charged after close (`money.follow_up`, or a shared device); empty
+   * for the rest.
    */
   readonly unknown: readonly NightUnknownPayment[]
   /** Paper receipts of the day never marked Brought (#200): table and payment number, no amount. */
@@ -323,6 +412,8 @@ export interface NightPayments {
     readonly booking: string | null
     /** The service day the refund was seen on. */
     readonly serviceDate: string
+    /** Nobody knows whether a receipt was printed (#1290): a storno only if one was. */
+    readonly receiptUnknown: boolean
   }[]
   /** The ones that did not end charged first; every payment after "Show all" (`all`). */
   readonly rows: readonly NightPaymentRow[]
@@ -332,7 +423,7 @@ export interface NightPayments {
   readonly songPayments: readonly NightSongPayment[]
   readonly hasMore: boolean
   /** Only today: why card payments in the app are still stopped. */
-  readonly paying: 'paused' | 'lost' | 'restricted' | null
+  readonly paying: PayingProblem | null
   /** The venue's payment provider (its kind), for the words that name it; null with no account. */
   readonly providerKind: string | null
   readonly money: NightMoneySections | null
@@ -468,15 +559,6 @@ export function problemOf(row: {
   return null
 }
 
-/** Money taken before a close not proven, and all of it given back since (D202, D148). */
-function refundedInFull(row: {
-  readonly capturedMinor?: number | null
-  readonly refundedMinor?: number
-}): boolean {
-  const captured = row.capturedMinor ?? null
-  return captured !== null && captured > 0 && (row.refundedMinor ?? 0) >= captured
-}
-
 /** A person pressed Done on the payment's alert of that kind (a day's close clearing it is not). */
 const doneByPerson = (kind: string) =>
   sql`exists (select 1 from ${alerts} a where a.subject_id = ${payments.id} and a.kind = ${kind}
@@ -545,8 +627,8 @@ export async function readNightPayments(
     const full = reader.held.has('night.view_full')
     const { venue } = reader
     const inDay = and(eq(payments.venueId, venue.id), eq(payments.serviceDate, day))
-    // A card not charged after close and a hold that ran out are the owners' and managers': the
-    // end of the night follows Tonight's rows (a waiter never sees them).
+    // A card not charged after close and a hold that ran out are for `money.follow_up`: the end of
+    // the night follows Tonight's rows.
     const sees = reader.held.has('money.follow_up') || reader.device
     // Today's page also lists the earlier nights' payments still waiting for a person (#220): those
     // with an alert still open, as Tonight lists them. The day's close clears some alerts, and a
@@ -601,6 +683,7 @@ export async function readNightPayments(
               subjectId: alerts.subjectId,
               raisedAt: alerts.raisedAt,
               doneAt: alerts.doneAt,
+              details: alerts.details,
             })
             .from(alerts)
             .where(
@@ -632,6 +715,10 @@ export async function readNightPayments(
           question: problem === 'unconfirmed' ? questionOf(row.reason) : null,
           earlier,
           chargeMinor: !full && sees ? row.amountMinor : null,
+          ...(alert?.details.billClosed === false ? { billOpen: true } : {}),
+          ...(problem === 'unconfirmed' && typeof alert?.details.toCollectMinor === 'number'
+            ? { toCollectMinor: alert.details.toCollectMinor }
+            : {}),
           alert:
             alert === undefined
               ? null
@@ -663,11 +750,13 @@ export async function readNightPayments(
             numbered: refund.name === null && refund.number !== null,
             booking: refund.booking?.partyLabel ?? null,
             serviceDate: refund.serviceDate,
+            receiptUnknown: refund.receiptUnknown,
           }))
         : []
     const money = full ? await moneySections(tx, venue, day) : null
-    const paying = day === reader.today ? await payingProblem(tx, venue.id) : null
-    const providerKind = (await loadPayingConnection(tx, venue.id)).providerKind
+    const connection = await loadPayingConnection(tx, venue.id)
+    const paying = day === reader.today ? await payingProblemAt(tx, venue.id, connection) : null
+    const { providerKind } = connection
 
     return {
       ok: true,
@@ -821,15 +910,6 @@ async function readSongPayments(
   })
 }
 
-/** Why card payments in the app are stopped at the venue now, or null. */
-async function payingProblem(tx: ReadTx, venueId: string): Promise<NightPayments['paying']> {
-  const connection = await loadPayingConnection(tx, venueId)
-  if (connection.state === 'lost_access') {
-    return connection.checks.lostReason === 'account_restricted' ? 'restricted' : 'lost'
-  }
-  return connection.state === 'connected' && (await payingPausedAt(tx, venueId)) ? 'paused' : null
-}
-
 async function moneySections(
   tx: ReadTx,
   venue: { readonly id: string; readonly timezone: string; readonly dayEndsAt: string },
@@ -905,6 +985,10 @@ async function moneySections(
       numbered: row.tableName === null && row.tableNumber !== null,
       raisedAt: row.raisedAt,
       outcomeUnknown: row.details.outcome === 'unknown',
+      ...(row.details.billClosed === false ? { billOpen: true as const } : {}),
+      ...(row.kind === PAYMENT_UNCONFIRMED_KIND && somethingToCollect(row.details)
+        ? { partPaid: true as const }
+        : {}),
     }
     if (row.doneAt === null) return { ...base, answer: null }
     const question =
@@ -945,7 +1029,8 @@ async function moneySections(
     }
   })
 
-  // Section 5: the refunds seen on the day, then every earlier one still waiting for a storno.
+  // Section 5: the refunds seen on the day, then every earlier one still waiting for a storno. One
+  // that owes none (`noReceipt`) stays listed only until Restro has sent it.
   const refundRows = await tx
     .select({
       refundId: paymentRefunds.id,
@@ -959,11 +1044,12 @@ async function moneySections(
       receiptNumber: payments.receiptNumber,
       serviceDate: paymentRefunds.serviceDate,
       seenAt: paymentRefunds.seenAt,
-      failedAt: paymentRefunds.failedAt,
+      ...recordColumns,
       stornoAt: paymentRefunds.stornoAt,
       stornoBy: paymentRefunds.stornoBy,
       origin: paymentRefunds.origin,
-      confirmedAt: paymentRefunds.confirmedAt,
+      waitsForAccess: refundWaitsForAccessSql,
+      noReceipt: refundHasNoReceipt(tx),
       stornoVia: sql<string | null>`(select l.via from ${logEntries} l
         where l.venue_id = ${paymentRefunds.venueId} and l.payment_id = ${paymentRefunds.paymentId}
           and l.kind = 'payment.storno'
@@ -988,6 +1074,13 @@ async function moneySections(
               and(
                 lt(paymentRefunds.serviceDate, day),
                 sql`${paymentRefunds.stornoAt} is null and ${paymentRefunds.failedAt} is null`,
+                // Of one whose end nobody knows (#1290): until a person answered, and then until its
+                // storno, unless a person recorded that no receipt was printed.
+                or(
+                  and(isNull(paymentRefunds.providerRefundRef), isNull(paymentRefunds.answer)),
+                  not(refundHasNoReceipt(tx)),
+                ),
+                not(noReceiptSaidSql),
               ),
             ),
           ),
@@ -1002,7 +1095,8 @@ async function moneySections(
     )
     .orderBy(asc(paymentRefunds.serviceDate), asc(paymentRefunds.seenAt), asc(paymentRefunds.id))
     .limit(PAYMENTS_MAX_ROWS)
-  // Who saw a refund that did not go through: its newest "Got it" entry, if it says `seen` (#234).
+  // Who saw a refund that did not go through: the newest entry about it, if it says `seen` (#234);
+  // a person's answer since makes it news again (#1290), as on Tonight.
   const failedIds = refundRows.flatMap((row) => (row.failedAt === null ? [] : [row.refundId]))
   const seenEntries =
     failedIds.length === 0
@@ -1019,7 +1113,7 @@ async function moneySections(
           .where(
             and(
               eq(logEntries.venueId, venue.id),
-              eq(logEntries.kind, 'payment.refund_failed_seen'),
+              inArray(logEntries.kind, [...FAILED_REFUND_SEEN_KINDS]),
               inArray(sql<string>`${logEntries.details} ->> 'refundId'`, failedIds),
             ),
           )
@@ -1038,6 +1132,7 @@ async function moneySections(
   )
   const stornoNames = await whoOf(tx, [
     ...refundRows.flatMap((row) => (row.stornoBy === null ? [] : [row.stornoBy])),
+    ...answerActors(refundRows),
     ...askers.values(),
     ...failedIds.flatMap((id) => seenOf(id)?.actor ?? []),
   ])
@@ -1118,12 +1213,14 @@ async function moneySections(
         earlier:
           row.reservationId === null && row.songRequestId === null && row.serviceDate !== day,
         failed: row.failedAt !== null,
+        ...refundRecordOf(row, stornoNames),
         requestedBy:
           row.origin === 'line'
             ? (stornoNames.get(askers.get(row.refundId) ?? UNKNOWN_ASKER) ?? RESTRO)
             : null,
-        sending: ownRefund(row) && row.failedAt === null && row.confirmedAt === null,
-        wholeCard: row.origin === 'share_ended',
+        sending: ownRefund(row) && refundUnderWay(row),
+        waitsForAccess: row.waitsForAccess,
+        noReceipt: row.noReceipt,
         storno:
           row.stornoAt === null || row.stornoBy === null
             ? null
@@ -1224,37 +1321,46 @@ export interface PaymentLineDetail {
   /**
    * Restro's own refund of the line, if one was asked (148): `sending` until the provider's list
    * shows it (D72), then `refunded`; `failed` when it did not go through, for every card or for
-   * one card of a group payment whose tries ran out (#987 item 2). `amountMinor` is what goes back,
-   * or, when `failed`, what did not go through; `refundedMinor` is what the provider confirmed.
+   * one card of a group payment whose tries ran out (#987 item 2); `unknown` while nobody knows how
+   * it ended (#1290), and nothing offers to send it again. `amountMinor` is what goes back, or what
+   * did not go through, or what nobody knows of; `refundedMinor` is what went back.
    */
   readonly refund: {
     readonly refundId: string
-    readonly state: 'sending' | 'refunded' | 'failed'
+    readonly state: StaffLineRefundState
     readonly amountMinor: number
     readonly refundedMinor: number
+    /** One card's or more is not sent: the provider refuses Restro's access (#1290). */
+    readonly waitsForAccess: boolean
     /** Who asked for the refund that stands first, from its request in the Log (#1211). */
     readonly by: Who
+    /** A person's answer about it (#1290), the newest of its cards'; null where none stands. */
+    readonly answer: RefundRecord['answer']
   } | null
 }
 
 /** One refund of a payment in its sheet. */
-export interface PaymentRefundLine {
+export interface PaymentRefundLine extends RefundRecord {
   readonly refundId: string
   readonly amountMinor: number
   readonly seenAt: Date
   readonly failed: boolean
   /**
    * Restro sent it for a line staff marked "Not served" (148), or gave a card's whole capture back
-   * when its group payment ended before the bill was paid (`share_ended`, D202, #1068: no storno
-   * owed); or the venue made it at the provider.
+   * when its group payment ended before the bill was paid (`share_ended`, D202, #1068); or the venue
+   * made it at the provider.
    */
   readonly origin: 'provider' | 'line' | 'share_ended'
+  /** No receipt covers the card's money, as `NightRefund.noReceipt` (#1290): no storno is owed. */
+  readonly noReceipt: boolean
   /**
    * For a refund Restro sent for a line: who asked for it, from its request in the Log, as
    * `NightRefund.requestedBy` (#1211), and whether the provider's list shows it yet.
    */
   readonly requestedBy: Who | null
   readonly confirmed: boolean
+  /** Not sent: the provider refuses Restro's access, and it goes once access is back (#1290). */
+  readonly waitsForAccess: boolean
   readonly storno: { readonly who: Who; readonly via: string | null; readonly at: Date } | null
 }
 
@@ -1305,12 +1411,13 @@ export async function readPaymentDetail(
           position: paymentRefunds.linePosition,
           holdId: paymentRefunds.holdId,
           amountMinor: paymentRefunds.amountMinor,
-          failedAt: paymentRefunds.failedAt,
-          confirmedAt: paymentRefunds.confirmedAt,
+          ...refundAnswerColumns,
+          waitsForAccess: refundWaitsForAccessSql,
           actor: paymentRefunds.actor,
           serviceDate: paymentRefunds.serviceDate,
         })
         .from(paymentRefunds)
+        .innerJoin(payments, eq(payments.id, paymentRefunds.paymentId))
         .where(and(eq(paymentRefunds.paymentId, row.id), eq(paymentRefunds.origin, 'line')))
         .orderBy(asc(paymentRefunds.seenAt), asc(paymentRefunds.id))),
       ...(await advanceLineRefunds(tx, [row.id])),
@@ -1356,14 +1463,16 @@ export async function readPaymentDetail(
             refundId: paymentRefunds.id,
             amountMinor: paymentRefunds.amountMinor,
             seenAt: paymentRefunds.seenAt,
-            failedAt: paymentRefunds.failedAt,
+            ...recordColumns,
             stornoAt: paymentRefunds.stornoAt,
             stornoBy: paymentRefunds.stornoBy,
             origin: paymentRefunds.origin,
-            confirmedAt: paymentRefunds.confirmedAt,
+            waitsForAccess: refundWaitsForAccessSql,
+            noReceipt: refundHasNoReceipt(tx),
             serviceDate: paymentRefunds.serviceDate,
           })
           .from(paymentRefunds)
+          .innerJoin(payments, eq(payments.id, paymentRefunds.paymentId))
           .where(eq(paymentRefunds.paymentId, row.id))
           .orderBy(asc(paymentRefunds.seenAt), asc(paymentRefunds.id))
       : []
@@ -1392,6 +1501,8 @@ export async function readPaymentDetail(
       ...askers.values(),
       ...steps.map((step) => step.actor),
       ...refundRows.flatMap((refund) => (refund.stornoBy === null ? [] : [refund.stornoBy])),
+      ...answerActors(refundRows),
+      ...answerActors(lineRefundRows),
     ])
     const stornoVias =
       refundRows.length === 0
@@ -1424,6 +1535,7 @@ export async function readPaymentDetail(
         amountMinor: refund.amountMinor,
         seenAt: refund.seenAt,
         failed: refund.failedAt !== null,
+        ...refundRecordOf(refund, names),
         origin:
           refund.origin === 'line' || refund.origin === 'share_ended' ? refund.origin : 'provider',
         requestedBy:
@@ -1431,6 +1543,8 @@ export async function readPaymentDetail(
             ? (names.get(askers.get(refund.refundId) ?? UNKNOWN_ASKER) ?? RESTRO)
             : null,
         confirmed: !ownRefund(refund) || refund.confirmedAt !== null,
+        waitsForAccess: refund.waitsForAccess,
+        noReceipt: refund.noReceipt,
         storno:
           refund.stornoAt === null || refund.stornoBy === null
             ? null
@@ -1444,9 +1558,8 @@ export async function readPaymentDetail(
     // A group payment's line has one row per card (#546), a line that used the prepayment one per
     // payment (D181): its amount over all of them, and "refunded" once every one is confirmed.
     const lines: PaymentLineDetail[] = lineRows.map((line) => {
-      const refund = lineRefundStanding(
-        lineRefundRows.filter((candidate) => candidate.position === line.position),
-      )
+      const rows = lineRefundRows.filter((candidate) => candidate.position === line.position)
+      const refund = lineRefundStanding(rows)
       return {
         ...line,
         refund:
@@ -1457,7 +1570,10 @@ export async function readPaymentDetail(
                 state: refund.state,
                 amountMinor: refund.amountMinor,
                 refundedMinor: refund.refundedMinor,
+                waitsForAccess: rows.some((one) => one.waitsForAccess),
                 by: names.get(askers.get(refund.first.refundId) ?? UNKNOWN_ASKER) ?? RESTRO,
+                answer:
+                  rows.map((one) => answerOf(one, names)).findLast((one) => one !== null) ?? null,
               },
       }
     })
@@ -1513,6 +1629,17 @@ export async function readPaymentDetail(
               amountMinor: refund.amountMinor,
               seenAt: refund.seenAt,
               failed: refund.failed,
+              noReceipt: refund.noReceipt,
+              unknown: refund.unknown,
+              recorded:
+                refund.answer?.value === 'refunded'
+                  ? { who: evidenceWho(refund.answer.who), at: refund.answer.at }
+                  : null,
+              receiptUnknown: refund.receiptUnknown,
+              noReceiptSaid:
+                refund.noReceiptSaid === null
+                  ? null
+                  : { who: evidenceWho(refund.noReceiptSaid.who), at: refund.noReceiptSaid.at },
               storno:
                 refund.storno === null
                   ? null
@@ -1607,7 +1734,9 @@ export async function readNightPaymentsReport(
         ...stornoNotDone.map((refund) => ({
           name: refund.name,
           number: refund.number,
-          what: 'storno_not_done' as const,
+          what: refund.receiptUnknown
+            ? ('storno_if_receipt' as const)
+            : ('storno_not_done' as const),
           ...(refund.booking !== null
             ? { booking: true, paymentNumber: refund.paymentNumber }
             : {}),

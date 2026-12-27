@@ -162,7 +162,7 @@ The venue draws its own floor plan, and the booking page wears the venue's Style
 | Web app (guest and venue screens) | Next.js 16, React 19 |
 | Interface | Tailwind CSS, shadcn/ui, next-intl (Bulgarian and English) |
 | Background worker | A separate Node.js process with a pg-boss job queue |
-| Database | PostgreSQL 17 on Supabase, Drizzle ORM |
+| Database | PostgreSQL 17 (staging runs its own; production is to use Supabase), Drizzle ORM |
 | Sign-in | Better Auth |
 | Files and published menus | Cloudflare R2 and CDN (staging serves them from its own server) |
 | Images | sharp |

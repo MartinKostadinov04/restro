@@ -244,9 +244,11 @@ describe('the screens', () => {
       const refunded = scenario.share.reason === 'share_refunded'
       // Nor is one taken in a payment that ended with Restro's access removed (D213).
       const accessGone = ['not_charged', 'outcome_unknown'].includes(scenario.share.state)
+      // Nor is one charged while card payments stopped before the bill was paid (#1290).
+      const stopped = scenario.share.mine?.stopped !== undefined
       const captured =
         scenario.share.mine?.state === 'captured' || scenario.share.state === 'captured'
-      expect(paid, scenario.name).toBe(captured && !refunded && !accessGone)
+      expect(paid, scenario.name).toBe(captured && !refunded && !accessGone && !stopped)
     }
   })
 
@@ -267,6 +269,36 @@ describe('the screens', () => {
       expect(['closing', 'settled', 'paid']).not.toContain(screen.kind)
     }
   })
+
+  it.each([
+    ['its refund failed', 'refund_failed'],
+    ['nobody knows how its refund ended', 'refund_unknown'],
+  ] as const)(
+    'tells the guest whose card was charged that %s, whatever the share says (#1290)',
+    (_, reason) => {
+      const screen = { kind: 'ended', end: reason, again: false }
+      for (const state of ['releasing', 'captured'] as const) {
+        const mine = shareHold({ state, reason, form: null })
+        for (const share of [
+          { state: 'released', reason: 'share_refunded' },
+          { state: 'isolated', reason: 'share_refunded' },
+          { state: 'released', reason: 'no_receipt' },
+          { state: 'captured', reason: null },
+        ] as const) {
+          expect(shareScreen(shareView({ ...share, mine })), `${state} ${share.state}`).toEqual(
+            screen,
+          )
+        }
+      }
+      // The money is back: nothing of that refund is left to say.
+      const back = shareHold({ state: 'released', reason, form: null })
+      expect(shareScreen(shareView({ state: 'captured', mine: back })).kind).toBe('settled')
+      // Another phone of that share: today's line.
+      expect(
+        shareScreen(shareView({ state: 'released', reason: 'share_refunded', mine: null })),
+      ).toEqual({ kind: 'ended', end: 'refunded', again: false })
+    },
+  )
 
   it('tells a guest who took their part back what became of the share (#987 item 6)', () => {
     const gaveBack = shareHold({ state: 'released', reason: 'withdrawn', form: null })

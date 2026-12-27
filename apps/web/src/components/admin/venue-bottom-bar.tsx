@@ -1,9 +1,9 @@
 'use client'
 
-// The phone's bottom bar (D161, #464): below 768 px, every page of a venue has the places the
+// The phone's bottom bar (D161, D217, #464): below 768 px, every page of a venue has the places the
 // person works from at the foot of the screen, one thumb away: the service screens of the modules
-// that are on, the Studio, and More for the rest (venue-bar-defs.ts decides which). The sidebar's
-// ☰ sheet keeps working beside it. A shared device is not given one: its own row of two screens
+// that are on, the Studio, and More, which opens the same sheet as ☰ (venue-bar-defs.ts decides
+// which). A shared device is not given one: its own row of two screens
 // (device-screen-row.tsx) is the same choice already, at every width.
 //
 // The bar is fixed to the window's foot, so the page ends with a spacer as tall as it, nothing is
@@ -12,21 +12,15 @@
 import { type VenueScreen, venuePath, venueScreenOfPath } from '@restro/core'
 import { EllipsisIcon } from 'lucide-react'
 import Link from 'next/link'
-import { usePathname, useSearchParams } from 'next/navigation'
+import { usePathname } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { useState } from 'react'
 
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
-import { designPagePath } from '@/composer/design-path'
+import { useSidebar } from '@/components/ui/sidebar'
 
-import { type VenueBar, venueBarOf } from './venue-bar-defs'
+import { venueBarOf } from './venue-bar-defs'
 import { openVenueId } from './venue-nav'
-import type { VenueNavEntry } from './venue-nav-defs'
+import { isVenueEntryOpen, type VenueNavEntry } from './venue-nav-defs'
 
 /** What the bar needs of a venue: its id and the screens the person opens there (D157). */
 export interface VenueBarVenue {
@@ -35,7 +29,7 @@ export interface VenueBarVenue {
 }
 
 const ITEM =
-  'relative before:absolute before:inset-x-4 before:top-0 before:h-0.5 before:bg-primary before:opacity-0 aria-[current=page]:before:opacity-100 flex min-h-14 min-w-0 flex-1 basis-0 flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-xs font-medium leading-tight text-muted-foreground outline-none transition-colors focus-visible:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:text-primary data-[state=open]:text-foreground [&_svg]:size-5 [&_svg]:shrink-0'
+  'relative before:absolute before:inset-x-4 before:top-0 before:h-0.5 before:bg-primary before:opacity-0 aria-[current=page]:before:opacity-100 flex min-h-14 min-w-0 flex-1 basis-0 flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-xs font-medium leading-tight text-muted-foreground outline-none transition-colors focus-visible:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:text-primary aria-expanded:text-foreground [&_svg]:size-5 [&_svg]:shrink-0'
 
 function BarLink({
   venueId,
@@ -68,56 +62,24 @@ function BarLink({
   )
 }
 
-function MoreMenu({
-  venueId,
-  more,
-  open,
-  menu,
-}: {
-  venueId: string
-  more: VenueBar['more']
-  /** The open screen is one of these. */
-  open: boolean
-  /** The Studio's open menu, which travels to the Design page (D129). */
-  menu: string | null
-}) {
+/** More opens the whole side menu as a sheet, the one ☰ opens (D217): one menu, not two. */
+function More({ open }: { /** The open screen is one the bar lacks. */ open: boolean }) {
   const t = useTranslations('nav')
-  const tAll = useTranslations()
+  const { openMobile, setOpenMobile } = useSidebar()
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        className={ITEM}
-        aria-current={open ? 'page' : undefined}
-        data-bar="more"
-        data-testid="venue-bar-more"
-      >
-        <EllipsisIcon aria-hidden />
-        <span className="max-w-full truncate">{t('more')}</span>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent side="top" align="end" className="min-w-56">
-        {more.map((entry) => {
-          // A Settings' label already says whose it is, as the sidebar's does.
-          const name = tAll(entry.labelKey)
-          return (
-            <DropdownMenuItem key={entry.key} asChild>
-              {entry.screen === 'design' ? (
-                // A whole page load, as from the Studio's own views (composer-subtabs.tsx): the
-                // browser's warning about unsaved edits fires for it.
-                <a href={designPagePath(venueId, menu)} data-bar={entry.key}>
-                  <entry.icon aria-hidden />
-                  {name}
-                </a>
-              ) : (
-                <Link href={venuePath(venueId, entry.screen)} data-bar={entry.key}>
-                  <entry.icon aria-hidden />
-                  {name}
-                </Link>
-              )}
-            </DropdownMenuItem>
-          )
-        })}
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <button
+      type="button"
+      className={ITEM}
+      aria-current={open ? 'page' : undefined}
+      aria-haspopup="dialog"
+      aria-expanded={openMobile}
+      data-bar="more"
+      data-testid="venue-bar-more"
+      onClick={() => setOpenMobile(true)}
+    >
+      <EllipsisIcon aria-hidden />
+      <span className="max-w-full truncate">{t('more')}</span>
+    </button>
   )
 }
 
@@ -125,7 +87,6 @@ function MoreMenu({
 export function VenueBottomBar({ venues }: { venues: readonly VenueBarVenue[] }) {
   const t = useTranslations('nav')
   const pathname = usePathname()
-  const search = useSearchParams()
   const venueId = openVenueId(pathname)
   const screen = venueScreenOfPath(pathname)?.screen ?? null
   // The entry tapped shows as open at once, while the page is on its way (the path catches up).
@@ -137,7 +98,7 @@ export function VenueBottomBar({ venues }: { venues: readonly VenueBarVenue[] })
 
   const pending = tapped !== null && tapped.from === screen ? tapped.key : null
   const isOpen = (entry: VenueNavEntry) =>
-    pending !== null ? pending === entry.key : entry.screen === screen
+    pending !== null ? pending === entry.key : isVenueEntryOpen(entry, screen)
   const moreOpen =
     pending !== null
       ? bar.more.some((entry) => entry.key === pending)
@@ -163,14 +124,7 @@ export function VenueBottomBar({ venues }: { venues: readonly VenueBarVenue[] })
               onTap={() => setTapped({ key: entry.key, from: screen })}
             />
           ))}
-          {bar.more.length > 0 ? (
-            <MoreMenu
-              venueId={venue.id}
-              more={bar.more}
-              open={moreOpen}
-              menu={search.get('menu')}
-            />
-          ) : null}
+          {bar.more.length > 0 ? <More open={moreOpen} /> : null}
         </div>
       </nav>
     </>

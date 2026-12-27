@@ -18,7 +18,9 @@ import {
   type VenueId,
 } from '@restro/core'
 import {
+  createArea,
   createIntegration,
+  createTable,
   mapBarsyVenue,
   provisionTenant,
   provisionVenue,
@@ -64,7 +66,7 @@ describe.skipIf(!hasDatabase)('the idle check of a quiet connection', () => {
   let pool: DbPool
   const tenantId = newId('tn')
   let log: Awaited<ReturnType<typeof createLogger>>
-  let demo: { venueId: VenueId; integrationId: IntegrationId }
+  let demo: { venueId: VenueId; integrationId: IntegrationId; tableId: string }
   let host = 0
 
   const query = <Row extends object = Record<string, unknown>>(
@@ -167,9 +169,22 @@ describe.skipIf(!hasDatabase)('the idle check of a quiet connection', () => {
       `update restro.venues set settings = jsonb_set(settings, '{ordering}', $2::jsonb) where id = $1`,
       [venue.id, JSON.stringify({ ...DEFAULT_ORDERING_SETTINGS, serviceHours: HOURS })],
     )
+    // Before the mapping: from then on the venue's areas and tables come from its till.
+    const area = await createArea(pool, tenantId, venue.id, 'Hall')
+    if (!area.ok) throw new Error(area.reason)
+    const table = await createTable(pool, tenantId, {
+      areaId: area.area.id,
+      name: null,
+      number: '1',
+    })
+    if (!table.ok) throw new Error(table.reason)
     await upsertBarsyVenues(pool, tenantId, integrationId, [{ bid: 1, name: 'Idle Bar' }])
     expect((await mapBarsyVenue(pool, tenantId, integrationId, 1, venue.id)).ok).toBe(true)
-    return { venueId: venue.id as VenueId, integrationId: integrationId as IntegrationId }
+    return {
+      venueId: venue.id as VenueId,
+      integrationId: integrationId as IntegrationId,
+      tableId: table.table.id,
+    }
   }
 
   beforeEach(async () => {
@@ -385,6 +400,106 @@ describe.skipIf(!hasDatabase)('the idle check of a quiet connection', () => {
       expect(await idleCheckTargets(env(), new Date(at), deps())).not.toContainEqual(ref())
     }
     expect(probes).toBe(0)
+  })
+
+  describe('with a table staff opened by hand outside opening hours (#1346)', () => {
+    // Friday 20:00 in Sofia, two hours before opening.
+    const BEFORE_OPENING = Date.parse('2026-10-23T17:00:00Z')
+    // Saturday 11:00 in Sofia, after the closing that followed it.
+    const NEXT_DAY = Date.parse('2026-10-24T08:00:00Z')
+
+    /** Opens the venue's table, with the mark unless the test says not. */
+    async function openTable(openedAt: number, mark = true) {
+      await query(
+        `insert into restro.sittings
+           (id, tenant_id, venue_id, table_id, service_date, opened_at, opened_how,
+            opened_outside_hours, source, actor, job_id)
+         values ($1, $2, $3, $4, '2026-10-23', $5, 'one', $6, 'restro', 'system', 'test-seed')`,
+        [newId('st'), tenantId, demo.venueId, demo.tableId, new Date(openedAt), mark],
+      )
+    }
+
+    const noHours = () =>
+      query(
+        `update restro.venues set settings = settings #- '{ordering,serviceHours}' where id = $1`,
+        [demo.venueId],
+      )
+
+    async function expectChecked() {
+      expect(await idleCheckTargets(env(), new Date(at), deps())).toContainEqual(ref())
+      expect(await runIdleCheck(env(), ref(), deps())).toEqual({ kind: 'checked', outcome: 'good' })
+      expect(probes).toBe(1)
+    }
+
+    async function expectNotChecked() {
+      expect(await idleCheckTargets(env(), new Date(at), deps())).not.toContainEqual(ref())
+      expect(await runIdleCheck(env(), ref(), deps())).toEqual({
+        kind: 'stopped',
+        reason: 'outside_hours',
+      })
+      expect(probes).toBe(0)
+    }
+
+    it('checks a quiet connection', async () => {
+      at = BEFORE_OPENING
+      await openTable(at - 60 * S)
+      await expectChecked()
+    })
+
+    it('checks a quiet connection of a venue with no opening hours', async () => {
+      at = BEFORE_OPENING
+      await noHours()
+      await openTable(at - 60 * S)
+      await expectChecked()
+    })
+
+    it('checks nothing once that table is closed', async () => {
+      at = BEFORE_OPENING
+      await openTable(at - 60 * S)
+      await query(
+        `update restro.sittings set ended_at = now(), end_reason = 'staff_closed' where venue_id = $1`,
+        [demo.venueId],
+      )
+      await expectNotChecked()
+    })
+
+    it('checks nothing when the table is only kept open for a payment past the next closing', async () => {
+      at = NEXT_DAY
+      await openTable(BEFORE_OPENING)
+      await expectNotChecked()
+    })
+
+    it('checks nothing for an open table without the mark', async () => {
+      at = BEFORE_OPENING
+      await openTable(at - 60 * S, false)
+      await expectNotChecked()
+    })
+
+    it('still needs Ordering on, and stops while the connection is paused', async () => {
+      at = BEFORE_OPENING
+      await openTable(at - 60 * S)
+      answer = {
+        kind: 'refused',
+        refusal: { code: 'credentials', scope: 'login', line: null, detail: null },
+      }
+      expect(await runIdleCheck(env(), ref(), deps())).toEqual({
+        kind: 'checked',
+        outcome: 'refused',
+      })
+      expect(await checkAtItsTime()).toEqual({ kind: 'stopped', reason: 'probing' })
+      expect(await idleCheckTargets(env(), new Date(at), deps())).not.toContainEqual(ref())
+      await query(
+        `update restro.venues set settings = jsonb_set(settings, '{modules}', $2::jsonb) where id = $1`,
+        [
+          demo.venueId,
+          JSON.stringify({ ordering: false, reservations: true, song_requests: false }),
+        ],
+      )
+      expect(await runIdleCheck(env(), ref(), deps())).toEqual({
+        kind: 'stopped',
+        reason: 'ordering_off',
+      })
+    })
   })
 
   it('checks nothing at a venue whose Ordering module is off', async () => {

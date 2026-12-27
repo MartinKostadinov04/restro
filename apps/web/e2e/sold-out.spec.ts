@@ -260,10 +260,13 @@ test('a manager marks a drink: badge and chip at once, guests within 20 s, no ne
   await expect(watched).toHaveAttribute('data-state', 'available')
 
   await markFromRowMenu(page, 'Негрони')
-  await expect(rowOf(page, 'Негрони').getByTestId('sold-out-badge')).toHaveText(
+  await expect(rowOf(page, 'Негрони').getByTestId('item-reason')).toContainText(
     'Изчерпано тази вечер',
   )
   await expect(page.getByTestId('sold-out-chip')).toHaveText('Изчерпани (1)')
+  // The row's switch is off with the way back beside it (#1365).
+  await expect(rowOf(page, 'Негрони').getByTestId('item-visible')).toBeDisabled()
+  await expect(rowOf(page, 'Негрони').getByTestId('item-back-on-sale')).toBeVisible()
   await page.screenshot({ path: shotPath('bg-light-desktop-marked') })
 
   // Within 20 s the drink is off the guest page (D131): the worker rewrote live.json, nothing else.
@@ -288,7 +291,9 @@ test('a manager marks a drink: badge and chip at once, guests within 20 s, no ne
 
   // A fresh load of the admin shows the mark from the database, not from memory.
   await page.reload()
-  await expect(rowOf(page, 'Негрони').getByTestId('sold-out-badge')).toBeVisible()
+  await expect(rowOf(page, 'Негрони').getByTestId('item-reason')).toContainText(
+    'Изчерпано тази вечер',
+  )
   const guest = await browser.newContext({
     viewport: { width: 390, height: 844 },
     deviceScaleFactor: 2,
@@ -315,9 +320,9 @@ test('the chip opens the list, and "Върни в продажба" puts the dri
   await page.screenshot({ path: shotPath('bg-light-desktop-list') })
 
   await list.getByTestId('sold-out-entry-unmark').click()
-  // The list empties and closes with its last entry; the row loses its badge.
+  // The list empties and closes with its last entry; the row loses its reason line.
   await expect(page.getByTestId('sold-out-chip')).toHaveCount(0)
-  await expect(rowOf(page, 'Негрони').getByTestId('sold-out-badge')).toHaveCount(0)
+  await expect(rowOf(page, 'Негрони').getByTestId('item-reason')).toHaveCount(0)
   await expect.poll(() => guestState(browser, 'Негрони'), GUEST_WAIT).toBe('available')
   expect(Object.keys(((await cdnJson(page, liveFile())) as { items: object }).items)).toHaveLength(
     1,
@@ -330,8 +335,7 @@ test('an item barsy has off sale says so and has no control, in the row and in t
 }) => {
   await openComposer()
   const campari = rowOf(page, 'Кампари')
-  await expect(campari.getByTestId('off-sale-badge')).toHaveText('Не се продава в barsy')
-  await expect(campari.getByTestId('sold-out-badge')).toHaveCount(0)
+  await expect(campari.getByTestId('item-reason')).toHaveText('Не се продава в barsy')
   await campari.getByTestId('item-menu').click()
   await expect(page.getByRole('menuitem', { name: /Отвори/ })).toBeVisible()
   await expect(page.getByTestId('item-mark-sold-out')).toHaveCount(0)
@@ -342,11 +346,12 @@ test('an item barsy has off sale says so and has no control, in the row and in t
   expect(await guestState(browser, 'Кампари')).toBe('gone')
 
   await campari.getByTestId('item-open').click()
-  const card = page.getByTestId('item-sheet-sale')
+  const card = page.getByTestId('panel-now')
   await expect(card).toBeVisible()
-  await expect(card).toHaveAttribute('data-state', 'off_till')
-  await expect(card.getByTestId('sale-state')).toHaveText('Не се продава в barsy')
-  await expect(card.getByRole('button')).toHaveCount(0)
+  await expect(card.getByTestId('panel-reason')).toHaveText('Не се продава в barsy')
+  await expect(card.getByTestId('panel-visible')).toBeDisabled()
+  await expect(card.getByTestId('sale-mark')).toHaveCount(0)
+  await expect(card.getByTestId('sale-unmark')).toHaveCount(0)
   await expect(page.getByText('Върни в продажба')).toHaveCount(0)
   await page.waitForTimeout(600)
   await page.screenshot({ path: shotPath('bg-light-desktop-sheet-barsy-off') })
@@ -356,23 +361,21 @@ test('an item barsy has off sale says so and has no control, in the row and in t
 test('the item sheet marks and unmarks too', async ({ browser }) => {
   await openComposer()
   await rowOf(page, 'Мохито').getByTestId('item-open').click()
-  const card = page.getByTestId('item-sheet-sale')
-  await expect(card).toHaveAttribute('data-state', 'on')
-  await expect(card.getByTestId('sale-state')).toHaveText('В продажба')
+  const card = page.getByTestId('panel-now')
+  await expect(card.getByTestId('sale-mark')).toHaveText('Изчерпано тази вечер')
   await card.getByTestId('sale-mark').click()
-  await expect(card).toHaveAttribute('data-state', 'tonight')
-  await expect(card.getByTestId('sale-state')).toHaveText('Изчерпано тази вечер')
+  await expect(card.getByTestId('sale-unmark')).toBeVisible()
   await expect(card.getByTestId('sale-mark')).toHaveCount(0)
   await page.waitForTimeout(600)
   await page.screenshot({ path: shotPath('bg-light-desktop-sheet-marked') })
   await expect.poll(() => guestState(browser, 'Мохито'), GUEST_WAIT).toBe('gone')
 
   await card.getByTestId('sale-unmark').click()
-  await expect(card).toHaveAttribute('data-state', 'on')
+  await expect(card.getByTestId('sale-mark')).toBeVisible()
   await expect.poll(() => guestState(browser, 'Мохито'), GUEST_WAIT).toBe('available')
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('item-sheet')).toHaveCount(0)
-  await expect(rowOf(page, 'Мохито').getByTestId('sold-out-badge')).toHaveCount(0)
+  await expect(rowOf(page, 'Мохито').getByTestId('item-reason')).toHaveCount(0)
 })
 
 test('a plain member sees the marks and the chip, and can change nothing', async ({ browser }) => {
@@ -384,7 +387,9 @@ test('a plain member sees the marks and the chip, and can change nothing', async
   try {
     const member = await context.newPage()
     await openComposer(member)
-    await expect(rowOf(member, 'Шприц').getByTestId('sold-out-badge')).toBeVisible()
+    await expect(rowOf(member, 'Шприц').getByTestId('item-reason')).toContainText(
+      'Изчерпано тази вечер',
+    )
     await member.getByTestId('sold-out-chip').click()
     await expect(member.getByTestId('sold-out-entry')).toHaveCount(1)
     await expect(member.getByTestId('sold-out-entry-unmark')).toHaveCount(0)
@@ -394,8 +399,10 @@ test('a plain member sees the marks and the chip, and can change nothing', async
     await expect(member.getByTestId('item-mark-sold-out')).toHaveCount(0)
     await member.keyboard.press('Escape')
     await rowOf(member, 'Мохито').getByTestId('item-open').click()
-    await expect(member.getByTestId('item-sheet-sale').getByRole('button')).toHaveCount(0)
-    await expect(member.getByTestId('sale-note')).toContainText('собственик или администратор')
+    await expect(member.getByTestId('panel-now')).toBeVisible()
+    await expect(member.getByTestId('panel-visible')).toBeDisabled()
+    await expect(member.getByTestId('sale-mark')).toHaveCount(0)
+    await expect(member.getByTestId('item-panel-bar')).toHaveCount(0)
     await member.waitForTimeout(600)
     await member.screenshot({ path: shotPath('bg-light-desktop-member-sheet') })
   } finally {
@@ -421,6 +428,39 @@ test('on a phone: the row menu marks, the chip and its list fit the screen', asy
   })
   await shoot(browser, 'bg-dark-desktop-marked', { scheme: 'dark' })
   // Back to a clean evening for the next test.
+  await openComposer()
+  await unmarkFromChip(page)
+})
+
+test('on a narrow phone "Върни в продажба" stays clear of the switch and the menu', async () => {
+  await openComposer()
+  await markFromRowMenu(page, 'Негрони')
+  const size = page.viewportSize()
+  try {
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 844 })
+      await openComposer()
+      const row = rowOf(page, 'Негрони')
+      // The server draws the wide row; the phone's replaces the line and its button once the
+      // browser has answered. Measure that one, never the button on its way out.
+      await expect(row.getByTestId('item-reason')).toHaveClass(/order-last/)
+      const button = await row.getByTestId('item-back-on-sale').boundingBox()
+      expect(button?.height).toBeGreaterThanOrEqual(44)
+      for (const id of ['item-visible', 'item-menu']) {
+        const other = await row.getByTestId(id).boundingBox()
+        const apart =
+          !!button &&
+          !!other &&
+          (button.x + button.width <= other.x ||
+            other.x + other.width <= button.x ||
+            button.y + button.height <= other.y ||
+            other.y + other.height <= button.y)
+        expect(apart, `${id} at ${width}`).toBe(true)
+      }
+    }
+  } finally {
+    if (size) await page.setViewportSize(size)
+  }
   await openComposer()
   await unmarkFromChip(page)
 })
@@ -459,7 +499,7 @@ test("the mark lapses with the service day: the real worker's tick remakes live.
   await expect.poll(() => guestState(browser, 'Негрони'), GUEST_WAIT).toBe('available')
   // The composer reads the same clock: yesterday's mark is out of context, the drink is on sale.
   await page.reload()
-  await expect(rowOf(page, 'Негрони').getByTestId('sold-out-badge')).toHaveCount(0)
+  await expect(rowOf(page, 'Негрони').getByTestId('item-reason')).toHaveCount(0)
   await expect(page.getByTestId('sold-out-chip')).toHaveCount(0)
   // And no snapshot was made on the way.
   expect(await snapshotRows()).toMatchObject([{ version: 1, status: 'published' }])

@@ -50,7 +50,7 @@ import {
   SimPayEngine,
 } from '@restro/sim-pay'
 import { createSimServer, ManualClock as SimPosClock, type SimServer } from '@restro/sim-pos'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { readFloorOf } from '../src/jobs/floor'
 import { PaymentBreakers, watchedProvider } from '../src/jobs/payment-breaker'
@@ -561,6 +561,68 @@ describe.skipIf(!hasDatabase)('the payment jobs', () => {
     ])
   })
 
+  it('asks a release refused for access again on each read back, and tells the owners once (#1290)', async () => {
+    const open = await cancelled()
+    engine.guest.pay(open.ref)
+    const reason = (await stored(open.id))?.reason ?? null
+    const alerts = async () =>
+      query<{ kind: string; open: boolean }>(
+        `select kind, done_at is null as open from restro.alerts where subject_id = $1`,
+        [open.id],
+      )
+    for (const code of ['access_lost', 'account_restricted'] as const) {
+      engine.fault('release', { kind: 'refuse', code })
+      expect(await preparePayment(env(), target(open.id), deps())).toEqual({
+        kind: 'at',
+        state: 'cancelling',
+      })
+      expect(await alerts()).toEqual([{ kind: 'payment_release_refused', open: true }])
+    }
+    // Access is back: the hold goes by the release itself, not days later by running out.
+    expect(await preparePayment(env(), target(open.id), deps())).toEqual({
+      kind: 'at',
+      state: 'released',
+    })
+    expect(await stored(open.id)).toMatchObject({ state: 'released', reason })
+    expect(engine.paymentsOf(providerRef(accountRef), open.id as never)).toEqual([
+      expect.objectContaining({ status: 'released' }),
+    ])
+    expect(await alerts()).toEqual([{ kind: 'payment_release_refused', open: false }])
+    expect(
+      (await steps(open.id))
+        .filter(([step, outcome]) => step === 'release' && outcome === 'attempting')
+        .map(([, , , key]) => key),
+    ).toEqual([`${open.id}:release`, `${open.id}:release:2`, `${open.id}:release:3`])
+  })
+
+  it('tells Restro’s team once when that release has waited 30 minutes for access (#1290)', async () => {
+    const open = await cancelled()
+    engine.guest.pay(open.ref)
+    const told = () =>
+      query<{ audience: string; details: Record<string, unknown> }>(
+        `select audience, details from restro.alerts
+          where subject_id = $1 and kind = 'payment_access_waiting'`,
+        [open.id],
+      )
+    for (const [minutes, count] of [
+      [0, 0],
+      [29, 0],
+      [2, 1],
+      [2, 1],
+    ] as const) {
+      await query(
+        `update restro.payment_steps set at = at - make_interval(mins => $2) where payment_id = $1`,
+        [open.id, minutes],
+      )
+      engine.fault('release', { kind: 'refuse', code: 'access_lost' })
+      await preparePayment(env(), target(open.id), deps())
+      expect(await told()).toHaveLength(count)
+    }
+    expect(await told()).toMatchObject([
+      { audience: 'restro', details: { paymentId: open.id, step: 'release' } },
+    ])
+  })
+
   // A declined payment is still open for another card at the provider, as one no card was tried on
   // is: only the provider's own `released` proves the cancel landed (#1215).
   describe('a cancel that fails while the card form is still open (#1215)', () => {
@@ -811,7 +873,34 @@ describe.skipIf(!hasDatabase)('the payment jobs', () => {
       ['createHold', 'attempting', null, `${id}:hold`],
       ['createHold', 'refused', 'account_restricted', `${id}:hold`],
     ])
+    // Paying paused and an account refused for good end the same: the Log keeps which one (#1290).
+    expect(
+      await query(
+        `select details->>'code' as code from restro.log_entries
+          where payment_id = $1 and kind = 'payment.state' and to_state = 'released'`,
+        [id],
+      ),
+    ).toEqual([{ code: 'account_restricted' }])
     expect((await lines()).every((line) => !line.beingPaid)).toBe(true)
+  })
+
+  it('the worker dies right after the refusal of a hold: the next run settles it with the same answer', async () => {
+    const { id } = await pay(0)
+    engine.fault('createHold', { kind: 'refuse', code: 'account_restricted' })
+    await expect(
+      preparePayment(killedAfter('createHold', 'refused'), target(id), deps()),
+    ).rejects.toThrow()
+    expect(await stored(id)).toMatchObject({ state: 'priced' })
+    await preparePayment(env(), target(id), deps())
+    expect(await stored(id)).toMatchObject({ state: 'released', reason: 'paying_paused' })
+    expect(await steps(id)).toHaveLength(2)
+    expect(
+      await query(
+        `select details->>'code' as code from restro.log_entries
+          where payment_id = $1 and kind = 'payment.state' and to_state = 'released'`,
+        [id],
+      ),
+    ).toEqual([{ code: 'account_restricted' }])
   })
 
   it('never asks again for a hold whose outcome was unknown: it finds it and releases it', async () => {
@@ -928,6 +1017,30 @@ describe.skipIf(!hasDatabase)('the payment jobs', () => {
         ).toEqual([])
       } finally {
         engine.clearFaults()
+        await query('update restro.payment_accounts set paying_paused_at = null, breaker = null')
+      }
+    })
+
+    it('an access the provider refuses for the account itself pauses it at the first refusal, and Pay says so (#1290)', async () => {
+      const breakers = new PaymentBreakers(() => 0.5)
+      try {
+        const { id } = await pay(0)
+        engine.refuseAccess(providerRef(accountRef))
+        await preparePayment(env(), target(id), deps({ breakers })).catch(() => undefined)
+        await vi.waitFor(async () => expect(await pausedAt(demo.venueId)).toBe(true), {
+          timeout: 8_000,
+          interval: 40,
+        })
+        await expect(pay(1)).rejects.toThrow('paying_paused')
+        expect(
+          await query(
+            `select state, breaker->'open'->>'cause' as cause from restro.payment_accounts
+              where venue_id = $1`,
+            [demo.venueId],
+          ),
+        ).toEqual([{ state: 'connected', cause: 'access_refused' }])
+      } finally {
+        engine.allowAccess(providerRef(accountRef))
         await query('update restro.payment_accounts set paying_paused_at = null, breaker = null')
       }
     })

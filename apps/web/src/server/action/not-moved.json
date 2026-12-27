@@ -20,8 +20,7 @@
     "createTagAction",
     "updateTagAction",
     "moveTagAction",
-    "setTagArchivedAction",
-    "setItemTagsAction"
+    "setTagArchivedAction"
   ],
   "src/connectors/sim-pay/onboarding-actions.ts": ["finishSimPayFormAction"],
   "src/music/actions.ts": ["searchSongsAction"],
@@ -48,17 +47,7 @@
     "saveVenueSourceAction",
     "syncNowAction"
   ],
-  "src/server/item-sheet/actions.ts": [
-    "loadItemSheetAction",
-    "loadItemHistoryAction",
-    "saveItemFieldAction",
-    "revertItemFieldAction",
-    "keepItemOverrideAction",
-    "saveItemTranslationAction",
-    "setItemImageAction",
-    "setItemSoldOutAction",
-    "removeItemImageAction"
-  ],
+  "src/server/item-sheet/actions.ts": ["loadItemSheetAction", "loadItemHistoryAction"],
   "src/server/menus-actions.ts": [
     "createMenuAction",
     "renameMenuAction",

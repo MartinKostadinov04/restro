@@ -1,6 +1,7 @@
 // The record a writer leaves in the Log when whoever called it owes one (D211, #1226). Most
 // writers of menus, tables, areas, venues, the organisation and its systems store no actor: for the
-// venue's own people nothing says who did it, and that stays as it is. A change by Restro's team
+// venue's own people nothing says who did it, and that stays as it is (a change of the menu
+// languages is the exception: `LanguageTrace` records everyone, D218). A change by Restro's team
 // has to be readable, so the caller hands the writer a trace, and the writer calls it inside its
 // own transaction once the change is made: the line is saved with the change or neither is.
 //

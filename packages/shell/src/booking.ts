@@ -37,6 +37,7 @@ import { z } from 'zod'
 export { BOOKING_SPOTS_PICKED_MAX }
 
 import type { VenueLegal } from './legal-links'
+import { PREPAYMENT_STOPS, type PrepaymentStop } from './service-vocabulary'
 import type { PayFormSlot } from './services'
 import { type BookingStrings, stringsFor } from './strings'
 import type { ViewModel } from './view-model'
@@ -179,9 +180,10 @@ export type BookingReply = z.output<typeof BookingReplySchema>
 // booking; Confirm takes it, Decline lets it go (D136). The page never decides an outcome (D72).
 
 /**
- * How a booking's prepayment stands, as the page shows it. Two are Restro losing access to the
- * club's payment account (D213): `not_charged`, nothing was taken, and `checking`, nobody here
- * knows. Neither changes any more: the club writes to the guest.
+ * How a booking's prepayment stands, as the page shows it. Two are endings the club writes to the
+ * guest about, and neither changes any more: `not_charged`, nothing was taken before the club's
+ * account removed Restro (D213), and `checking`, nobody here knows, for that reason or because the
+ * payment was closed with no answer (D214).
  */
 export const BOOKING_PREPAYMENT_STATES = [
   'preparing',
@@ -224,6 +226,10 @@ export const BookingPaymentReplySchema = z.strictObject({
       values: z.record(z.string(), z.string()),
     })
     .nullable(),
+  /** Card payments are stopped at the venue: how this prepayment stands until they work (#1290). */
+  stopped: z.enum(PREPAYMENT_STOPS).optional(),
+  /** All of what was taken is refunded (#1388). */
+  refundedInFull: z.literal(true).optional(),
 })
 
 export type BookingPaymentReply = z.output<typeof BookingPaymentReplySchema>
@@ -453,6 +459,13 @@ export interface BookingBinding {
    */
   readonly prepaymentTerms?: BookingPrepaymentView | null
   /**
+   * Set while card payments are stopped at the venue (#1290): `prepaymentStopText` words it, in
+   * place of the card form and of `prepayment`'s own line.
+   */
+  readonly prepaymentStopped?: PrepaymentStop | null
+  /** True once all of what the prepayment took is refunded (#1388): `taken` no longer says it. */
+  readonly prepaymentRefunded?: boolean
+  /**
    * The card form's slot (#582), as the table's pay screen has it (`ServiceBinding.payForm`): the
    * face puts an empty element where the form belongs while `prepayment` is `form`, and the page
    * fills it. Absent where the host has no form.
@@ -505,11 +518,29 @@ export const GuestLinkBookingSchema = z.strictObject({
     })
     .nullable(),
   /**
-   * Set only when the prepayment ended because Restro lost access to the venue's payment account
-   * (D213), as `BOOKING_PREPAYMENT_STATES` names the two: the page says so in the club's stead, and
-   * asks for nothing.
+   * Set only when the prepayment ended because the venue's payment account removed Restro (D213), or
+   * was closed with no answer (D214), as `BOOKING_PREPAYMENT_STATES` names the two: the page says so
+   * in the club's stead, and asks for nothing.
    */
   prepaymentEnded: z.enum(['not_charged', 'checking']).optional(),
+  /**
+   * Set only while card payments are stopped at the venue (#1290): how the prepayment stands until
+   * they work again, and its amount.
+   */
+  prepaymentStopped: z
+    .strictObject({
+      state: z.enum(PREPAYMENT_STOPS),
+      amountMinor: z.int().min(1).max(Number.MAX_SAFE_INTEGER),
+      currency: z.enum(CURRENCIES),
+    })
+    .optional(),
+  /** Set only once all of what the prepayment took is refunded (#1388): what it had taken. */
+  prepaymentRefunded: z
+    .strictObject({
+      amountMinor: z.int().min(1).max(Number.MAX_SAFE_INTEGER),
+      currency: z.enum(CURRENCIES),
+    })
+    .optional(),
 })
 
 export type GuestLinkBooking = z.output<typeof GuestLinkBookingSchema>
@@ -573,7 +604,7 @@ export type GuestPayReply = z.output<typeof GuestPayReplySchema>
 
 /** The amount a guest's link asks (#583), as the page writes money in the guest's language. */
 export function guestLinkPrepaymentAmount(
-  prepayment: NonNullable<GuestLinkBooking['prepayment']>,
+  prepayment: Pick<NonNullable<GuestLinkBooking['prepayment']>, 'amountMinor' | 'currency'>,
   locale: Locale,
 ): string {
   return formatMoney(prepayment.amountMinor, prepayment.currency, locale)
@@ -642,6 +673,26 @@ export interface BookingHostProps {
 /** The words of the booking page for a locale. */
 export function bookingStringsFor(locale: Locale): BookingStrings {
   return stringsFor(locale).booking
+}
+
+/**
+ * What a booking's prepayment reads while card payments are stopped (#1290). It never says that
+ * nothing was or will be charged: the prepayment waits, and is taken once they work again (D214).
+ * Null only for a held amount nobody told the page.
+ */
+export function prepaymentStopText(
+  stopped: PrepaymentStop,
+  amount: string | null,
+  words: BookingStrings,
+): string | null {
+  switch (stopped) {
+    case 'paused':
+      return words.prepayment.stopped.paused
+    case 'held':
+      return amount === null ? null : words.prepayment.stopped.held(amount)
+    case 'checking':
+      return words.prepayment.stopped.checking
+  }
 }
 
 /** Why a night cannot be booked, in words that name another way; null for an open night. */

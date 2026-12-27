@@ -19,7 +19,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { createItemAction, createSectionAction } from '@/composer/actions'
 import { setItemPaymentModeAction } from '@/composer/payment-mode-actions'
-import { setItemTagsAction } from '@/composer/tag-actions'
+import { setTagItemsAction } from '@/composer/tag-actions'
 import { loadItemHistoryAction, loadItemSheetAction } from '@/server/item-sheet/actions'
 import { tableBillAction } from '@/server/tonight/actions'
 import { sentOrderDetailAction, sentOrdersAction } from '@/server/tonight/night-actions'
@@ -101,11 +101,10 @@ const ITEM_WRITES_ACROSS_VENUES = [
   'placeItemAction',
   'moveSectionAction',
   'setItemHiddenAction',
-  'saveItemFieldAction',
-  'saveItemTranslationAction',
+  'saveItemAction',
+  'undoItemSaveAction',
   'setItemsSoldOutAction',
-  'setItemSoldOutAction',
-  'setItemTagsAction',
+  'setTagItemsAction',
   'startFillRunAction',
   'finishFillRunAction',
   'undoFillRunAction',
@@ -285,7 +284,7 @@ describe.skipIf(!hasDatabase)('roles (as restro_app)', () => {
     }
 
     // A fresh organisation each: an earlier write on the same item hid that the next action had no
-    // check of its own (`setItemSoldOutAction`).
+    // check of its own.
     for (const entry of MIXED.filter((attack) =>
       (ITEM_WRITES_ACROSS_VENUES as readonly string[]).includes(attack.action),
     )) {
@@ -366,10 +365,10 @@ describe.skipIf(!hasDatabase)('roles (as restro_app)', () => {
         [org.tenantId, org.integration, 'Till', pos.id],
       )
       const before = await fingerprint(owner, org.tenantId)
-      const tagged = await setItemTagsAction({
+      const tagged = await setTagItemsAction({
         venueId: pos.id,
-        itemIds: [item],
-        add: [pos.tag],
+        tagId: pos.tag,
+        add: [item],
         remove: [],
       })
       expect(tagged).toMatchObject({ ok: false, error: 'not_found' })
@@ -377,10 +376,10 @@ describe.skipIf(!hasDatabase)('roles (as restro_app)', () => {
       expect(refused(paid), `answered ${JSON.stringify(paid)}`).toBe(true)
       expect(changedTables(before, await fingerprint(owner, org.tenantId))).toEqual([])
       // The control: at the hand-made venue the same item takes that venue's tag.
-      const own = await setItemTagsAction({
+      const own = await setTagItemsAction({
         venueId: handMade.id,
-        itemIds: [item],
-        add: [handMade.tag],
+        tagId: handMade.tag,
+        add: [item],
         remove: [],
       })
       expect(own, JSON.stringify(own)).toMatchObject({ ok: true })

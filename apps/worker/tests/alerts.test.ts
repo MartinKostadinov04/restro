@@ -14,6 +14,7 @@ import { randomUUID } from 'node:crypto'
 
 import { DEFAULT_ORDERING_SETTINGS, newId } from '@restro/core'
 import {
+  changeVenueLanguages,
   createArea,
   createIntegration,
   createTable,
@@ -25,6 +26,7 @@ import { createPool, type DbPool } from '@restro/db'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import { deliverAlerts, doneByName } from '../src/alerts/deliver'
+import { sendNightReport } from '../src/alerts/night-report'
 import type { DeviceSubscription, PushOutcome, PushPayload, PushSender } from '../src/alerts/push'
 import type { MessageRef, TelegramClient } from '../src/alerts/telegram'
 import { handlePress } from '../src/alerts/telegram-poller'
@@ -37,20 +39,9 @@ import {
   testSlug,
   withOwnerClient,
 } from './database'
+import { middayZone } from './midday-zone'
 
 allowSlowSetup()
-
-/**
- * The fixed-offset zone (`Etc/GMT±n`, whole hours) in which it is between 11:30 and 12:30 at `at`.
- * The test's clock runs up to 70 minutes past the start, so the venue is open for the whole file
- * at any time of day; a real zone such as Europe/Sofia would be at 06:00–07:00 for an hour a day.
- */
-function middayZone(at: Date): string {
-  const utcHours = at.getUTCHours() + at.getUTCMinutes() / 60
-  const shift = Math.round(12 - utcHours) // hours east of UTC that make it noon: -12 to 12
-  if (shift === 0) return 'Etc/UTC'
-  return `Etc/GMT${shift > 0 ? '-' : '+'}${Math.abs(shift)}` // the sign of Etc/GMT is inverted
-}
 
 const VENUE_CHAT = '-100500'
 const TEAM_CHAT = '-100999'
@@ -311,6 +302,7 @@ describe.skipIf(!hasDatabase)('alerts reach people', () => {
     await addStaff('Maria', ['alerts.answer'], answererId, '555')
     await addStaff('Pavel', ['tables.open_close'], plainId, '777')
     await setOrdering({})
+    // The test's clock runs up to 70 minutes past the start: the venue is open for the whole file.
     await query('update restro.venues set timezone = $2 where id = $1', [
       venueId,
       middayZone(new Date()),
@@ -1468,6 +1460,73 @@ describe.skipIf(!hasDatabase)('alerts reach people', () => {
         'Вече е готово.',
       ])
       expect(edits[0]?.text).toMatch(/\n\nГотово от Maria, \d\d:\d\d$/)
+    })
+  })
+
+  describe('for a venue made in Bulgarian whose menu now opens in English (#1373, D218)', () => {
+    beforeEach(async () => {
+      await setLocale('bg_BG')
+      await changeVenueLanguages(pool, tenantId, {
+        venueId,
+        change: { kind: 'main', language: 'en_US' },
+      })
+      expect(
+        await query('select default_locale from restro.venues where id = $1', [venueId]),
+      ).toEqual([{ default_locale: 'en_US' }])
+    })
+    // The other tests set the main language by hand: nothing of this one's may stay behind.
+    afterEach(() =>
+      query(
+        `update restro.venues set settings = settings - 'home_language' - 'menu_languages' where id = $1`,
+        [venueId],
+      ),
+    )
+
+    it('words an alert, its reminder and the bot’s answer in Bulgarian', async () => {
+      const id = await seedAlert('order_unconfirmed')
+      await pass()
+      expect(pushed[0]?.payload).toMatchObject({
+        title: 'Маса 7: изпратена поръчка без потвърждение',
+        body: '2 × Gin tonic, номер K7Q. Проверете сметката в POS системата.',
+      })
+      expect(sent[0]?.doneLabel).toBe('Готово')
+      expect(sent.map((m) => m.text.split('\n')[0])).toEqual([
+        'Маса 7: изпратена поръчка без потвърждение',
+        'Club Nova: Маса 7: изпратена поръчка без потвърждение',
+      ])
+      pushed.length = 0
+      offsetMs = 11 * 60_000
+      await pass()
+      expect(pushed[0]?.payload.title).toBe('Напомняне: Маса 7: изпратена поръчка без потвърждение')
+      await handlePress(
+        { pool, telegram, log: quiet, now },
+        {
+          callbackId: `cb-${randomUUID()}`,
+          userId: '555',
+          chatId: VENUE_CHAT,
+          messageId: 100,
+          text: 'Маса 7: изпратена поръчка без потвърждение',
+          data: id,
+        },
+      )
+      expect(answers).toEqual(['Готово.'])
+    })
+
+    it('words the end-of-night message in Bulgarian', async () => {
+      const day = { tenantId, venueId, serviceDate: '2026-10-26' }
+      await query(
+        `insert into restro.service_days (tenant_id, venue_id, service_date, source, actor, job_id)
+         values ($1, $2, $3, 'restro', 'system', 'test-seed')`,
+        [tenantId, venueId, day.serviceDate],
+      )
+      expect(await sendNightReport({ pool, telegram, log: quiet }, day)).toBe(true)
+      expect(sent.map((m) => m.text)).toEqual([
+        [
+          'Club Nova · вечерта на 26 октомври',
+          'Поръчки: 0 (добавени 0, неизпратени 0, непотвърдени 0)',
+          'Няма нищо за оправяне.',
+        ].join('\n'),
+      ])
     })
   })
 

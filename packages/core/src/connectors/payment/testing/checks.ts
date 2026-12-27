@@ -360,6 +360,38 @@ export const connectionCheck = check(async (run) => {
 })
 
 /**
+ * The two access reads (#1290): Restro's own account and the harness account both answer, the
+ * account isn't said to be closed, and nothing moves.
+ */
+export const accessReadsCheck = check(async (run) => {
+  const before = await run.moved()
+  const control = run.parse('readPlatform', await run.h.provider.readPlatform())
+  run.expect(control.answer === 'good', `readPlatform answered ${control.answer}`)
+  const acting = run.parse('readAccess', await run.h.provider.readAccess(run.account))
+  run.expect(acting.answer === 'good', `readAccess answered ${acting.answer}`)
+  const status = run.complete(
+    'readConnection',
+    run.parse('readConnection', await run.h.provider.readConnection(run.account)),
+  )
+  run.expect(status.closed === undefined, 'an open account is said to be closed')
+  await run.expectMoved('reading the access', before)
+})
+
+/**
+ * The control read with the refund key (#1290). Where Restro may refund a line the key is taken:
+ * good, or refused only for want of the right to make that read, which a key made for refunds may
+ * lack; never refused for access. Where it has no refund key, it concludes nothing. Nothing moves.
+ */
+export const refundAccessCheck = check(async (run) => {
+  const before = await run.moved()
+  const read = run.parse('readRefundAccess', await run.h.provider.readRefundAccess())
+  const taken = read.answer === 'good' || (read.answer === 'refused' && read.why === 'permission')
+  const asWanted = run.h.provider.capabilities.lineRefund ? taken : read.answer === 'unknown'
+  run.expect(asWanted, `readRefundAccess answered ${read.answer}`)
+  await run.expectMoved('reading the refund key', before)
+})
+
+/**
  * An account that has not finished connecting gets a fresh link for the same account: the owner
  * who left the hosted form half-way must be able to come back to it.
  */

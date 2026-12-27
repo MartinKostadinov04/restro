@@ -14,12 +14,13 @@ import { guestPrivateNotes, guests, reservations } from '@restro/db'
 import { and, eq, sql } from 'drizzle-orm'
 
 import { newId } from '../../ids'
+import { homeLanguage } from '../../languages'
 import type { ServiceTx } from '../definition'
 import { accepted, refused, type ServiceResult } from '../results'
 import { lockGuest, lockGuestByPhone, readSettings, refuse, staffMemberOf } from './rows'
 
 /**
- * The country calling code of the region a venue's own locale names, for a number typed in its
+ * The country calling code of the region a venue's home language names, for a number typed in its
  * national form ("0888 123 456"). Only the regions Restro's venues are in: a venue elsewhere keeps
  * a national number's digits as typed, which still makes one key per way of writing it. A full
  * numbering plan would be a dependency (libphonenumber), which this ticket does not name (#333).
@@ -49,9 +50,13 @@ export function phoneKeyOf(phone: string, region: string | null = null): string 
   return key.length >= 6 && key.length <= 20 ? key : null
 }
 
-/** The key of a number typed at this venue (`phoneKeyOf` in the venue's own country). */
-export function venuePhoneKey(stx: ServiceTx, phone: string): string | null {
-  return phoneKeyOf(phone, regionOfLocale(stx.venue.defaultLocale))
+/**
+ * The key of a number typed at this venue (`phoneKeyOf` in the venue's own country): the country of
+ * the language it was created with, not of the menu's main one. A guest saved before the menu
+ * opened in another language is found by the same number after it (D218).
+ */
+export function venuePhoneKey(stx: Pick<ServiceTx, 'venue'>, phone: string): string | null {
+  return phoneKeyOf(phone, regionOfLocale(homeLanguage(stx.venue)))
 }
 
 /** What a guest record is saved with; a value left out keeps what the record had. */

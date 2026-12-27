@@ -2,6 +2,8 @@
 // `restoreVenueAction` answer. Lives outside venues-actions.ts because a 'use server' file may
 // export async functions only.
 
+import type { OpenCardPayment } from '@restro/core/apply'
+
 /** A new venue's time zone and currency: the dialog shows them, the action sends exactly these. */
 export const NEW_VENUE_TIMEZONE = 'Europe/Sofia'
 export const NEW_VENUE_CURRENCY = 'EUR'
@@ -126,8 +128,8 @@ export type RenameVenueResult =
  * - `name_mismatch`: the name typed to confirm is not the venue's name (checked here as well as
  *   in the dialog);
  * - `venue_archived`: the venue was deleted already (in another tab, say);
- * - `prepayments_open`: a booking's prepayment is still held or not settled (#582): the venue
- *   answers or cancels those bookings first;
+ * - `card_payment_open`: a card payment at the venue, or a refund of one, has not ended yet
+ *   (#1290); the answer names one of them (`open`);
  * - `failed`: something broke on the server (logged there).
  */
 export type DeleteVenueError =
@@ -135,7 +137,7 @@ export type DeleteVenueError =
   | 'invalid'
   | 'name_mismatch'
   | 'venue_archived'
-  | 'prepayments_open'
+  | 'card_payment_open'
   | 'failed'
   | 'sign_in_again'
 
@@ -147,7 +149,12 @@ export type DeleteVenueError =
  */
 export type DeleteVenueResult =
   | { readonly ok: true; readonly filesQueued: boolean }
-  | { readonly ok: false; readonly error: DeleteVenueError }
+  | { readonly ok: false; readonly error: Exclude<DeleteVenueError, 'card_payment_open'> }
+  | {
+      readonly ok: false
+      readonly error: 'card_payment_open'
+      readonly open: OpenCardPayment
+    }
 
 /**
  * What `restoreVenueAction` can refuse:

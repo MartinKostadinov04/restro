@@ -51,13 +51,19 @@ pay.returned | from guest | no permission
 pay.start | from guest | no permission
 pay_first.set | from staff | settings.connect_payments, or another by its content; a fresh sign-in
 paying.breaker | from worker | no permission
+paying.call_refused | from worker | no permission
+paying.permission_missing | from worker | no permission
+paying.refund_key | from worker | no permission
+payment.access_waiting | from worker | no permission
 payment.account_gone | from worker | no permission
 payment.answer | from staff | money.follow_up
 payment.captured | from worker | no permission
+payment.charge_refused | from worker | no permission
 payment.check | from worker | no permission
 payment.checked | from worker | no permission
 payment.claim_table | from worker | no permission
 payment.closed | from worker | no permission
+payment.end_stopped | from worker | no permission
 payment.entered | from worker | no permission
 payment.erase_receipt_email | from worker | no permission
 payment.expired | from worker | no permission
@@ -65,16 +71,22 @@ payment.hold_created | from worker | no permission
 payment.hold_unknown | from worker | no permission
 payment.hold_unread | from worker | no permission
 payment.isolated | from worker | no permission
+payment.no_receipt | from staff | money.follow_up
+payment.no_receipt_undo | from staff | money.follow_up
 payment.observe | from worker | no permission
 payment.pay_first_checked | from worker | no permission
 payment.price | from worker | no permission
+payment.refund_answer | from staff | money.follow_up
+payment.refund_answer_undo | from staff | money.follow_up
 payment.refund_failed_seen | from staff | money.follow_up
 payment.refund_failed_seen_undo | from staff | money.follow_up
 payment.refund_line | from staff | alerts.answer
 payment.refund_sent | from worker | no permission
+payment.refund_unread | from worker | no permission
 payment.release_refused | from worker | no permission
 payment.settle | from worker | no permission
 payment.step | from worker | no permission
+payment.stop_capture | from worker | no permission
 payment.storno_done | from staff | money.follow_up
 payment.storno_undo | from staff | money.follow_up
 payment.stuck | from worker | no permission
@@ -86,10 +98,12 @@ payment_account.disconnect | from staff | settings.connect_payments; a fresh sig
 payment_account.domain | from worker | no permission
 payment_account.lost | from worker | no permission
 payment_account.observed | from worker | no permission
+payment_account.platform | from worker | no permission
 payment_account.refund_route_on | from staff | settings.connect_payments
 payment_account.return | from staff | settings.connect_payments
 payment_account.started | from worker | no permission
 payment_account.tick | from staff | settings.connect_payments; a fresh sign-in
+payment_account.watched | from worker | no permission
 payment_recovery.failing | from worker | no permission
 payment_recovery.recovered | from worker | no permission
 pin.reset | from staff | settings.roles; a fresh sign-in

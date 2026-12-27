@@ -10,12 +10,14 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { ChangeSet } from '../change-set'
 import { type NodeId, newId, type TagId } from '../ids'
 import * as core from '../index'
+import type { LanguageChange } from '../languages'
+import type { LocalizedText } from '../locales'
 import { TAG_COLORS } from '../tags'
 import { ApplyError, apply } from './apply'
 import * as applyEntry from './index'
 import { type ProvisionedMenu, provisionMenu, provisionTenant, provisionVenue } from './provision'
 import { loadCurrentSnapshot, publishMenu } from './publish'
-import { listTags, setItemTags } from './tags'
+import { listTags, setItemTags, setTagItems } from './tags'
 import { appDatabaseUrl, cleanUp, hasDatabase, openOwnerPool, testSlug } from './test-database'
 
 /** A pool that is never used: the input checks run before any query. */
@@ -32,6 +34,7 @@ describe('module boundary', () => {
         'restoreTag',
         'listTags',
         'setItemTags',
+        'setTagItems',
         'loadTagVocabulary',
       ]),
     )
@@ -299,6 +302,44 @@ describe.skipIf(!hasDatabase)('tags against Postgres (as the restro_app role)', 
       ).resolves.toMatchObject({ ok: false, error: 'default_language_missing' })
     })
 
+    it('keeps a tag’s name in a language taken off the list, for when it is listed again (D218)', async () => {
+      const languages = (change: LanguageChange) =>
+        applyEntry.changeVenueLanguages(app, tenant, { venueId, change })
+      const update = (label: LocalizedText) =>
+        applyEntry.updateTag(app, tenant, { venueId, id: ids.spicy, label })
+      const spicy = async () =>
+        (await listTags(app, tenant, venueId)).find((tag) => tag.id === ids.spicy)?.label
+
+      await languages({ kind: 'remove', language: 'en_US' })
+      expect(await update({ bg_BG: 'Много люто' })).toMatchObject({ ok: true })
+      expect(await spicy()).toEqual({ bg_BG: 'Много люто', en_US: 'Hot' })
+
+      // Listed again, the English name is the person's to take out.
+      await languages({ kind: 'add', language: 'en_US', shown: true })
+      expect(await update({ bg_BG: 'Люто!' })).toMatchObject({ ok: true })
+      expect(await spicy()).toEqual({ bg_BG: 'Люто!' })
+      expect(await update({ bg_BG: 'Люто!', en_US: 'Hot' })).toMatchObject({ ok: true })
+    })
+
+    it('saves a tag’s name in a listed language guests do not see (D218)', async () => {
+      const languages = (change: LanguageChange) =>
+        applyEntry.changeVenueLanguages(app, tenant, { venueId, change })
+      const update = (label: LocalizedText) =>
+        applyEntry.updateTag(app, tenant, { venueId, id: ids.spicy, label })
+      const before = { bg_BG: 'Люто!', en_US: 'Hot' }
+
+      // A language added by hand starts off.
+      await languages({ kind: 'add', language: 'de_DE' })
+      expect(await update({ ...before, de_DE: 'Scharf' })).toMatchObject({ ok: true })
+      expect(
+        (await listTags(app, tenant, venueId)).find((tag) => tag.id === ids.spicy)?.label,
+      ).toEqual({ ...before, de_DE: 'Scharf' })
+
+      // As it was, for the tests after this one.
+      expect(await update(before)).toMatchObject({ ok: true })
+      await languages({ kind: 'remove', language: 'de_DE' })
+    })
+
     it('reorders: before another tag, and to the end; moving a tag before itself does nothing', async () => {
       // Now: Първо, Фирмено, Люто!, Местно, Веган
       expect(await names()).toEqual(['Първо', 'Фирмено', 'Люто!', 'Местно', 'Веган'])
@@ -547,6 +588,39 @@ describe.skipIf(!hasDatabase)('tags against Postgres (as the restro_app role)', 
     it('refuses an id that is not an item', async () => {
       const error = await run([section], [ids.signature]).catch((e: unknown) => e)
       expect(error).toMatchObject({ code: 'change_set_rejected' })
+    })
+  })
+
+  describe('setTagItems', () => {
+    const run = (add: readonly string[], remove: readonly string[], tagId: string) =>
+      setTagItems(app, tenant, {
+        venueId,
+        tagId: tagId as TagId,
+        add: [...add] as NodeId[],
+        remove: [...remove] as NodeId[],
+        actor: 'user:us_test',
+      })
+
+    it('gives the tag to some items and takes it from others in one change set', async () => {
+      await run([items[3]], [], ids.vegan)
+      const result = await run([items[4]], [items[3]], ids.vegan)
+      expect(result).toMatchObject({ applied: 2, rejected: [] })
+      expect(await tagsOf(items[4])).toContain(ids.vegan)
+      expect((await tagsOf(items[3])) ?? []).not.toContain(ids.vegan)
+    })
+
+    it('is atomic: a refused item refuses the removals too', async () => {
+      const before = await tagsOf(items[4])
+      const error = await run([secondVenueItem], [items[4]], ids.vegan).catch((e: unknown) => e)
+      expect(error).toMatchObject({ code: 'change_set_rejected' })
+      expect(await tagsOf(items[4])).toEqual(before)
+    })
+
+    it('refuses an item in both lists, and nothing to do', async () => {
+      await expect(run([items[0]], [items[0]], ids.vegan)).rejects.toMatchObject({
+        code: 'invalid_input',
+      })
+      await expect(run([], [], ids.vegan)).rejects.toMatchObject({ code: 'invalid_input' })
     })
   })
 

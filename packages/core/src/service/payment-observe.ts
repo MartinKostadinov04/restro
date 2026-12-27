@@ -44,12 +44,14 @@ import {
   PREPAYMENT_REFUNDED_WHILE_DEDUCTED_KIND,
 } from './alert-rules'
 import { defineCommand, type ServiceTx } from './definition'
+import { logLateAnswer } from './late-answer'
 import { type Locked, refusedLock } from './pay-route'
 import { prepaymentOf, songPaymentOf, tablePaymentOf, tablePaymentOnly } from './payment-kind'
 import {
   closeAlertRows,
   FOLLOW_UP_ALERT_PERMISSION,
   lockRefundRoute,
+  mayBeStray,
   openAlertsOf,
   REFUND_LIST_CAP,
   type RefundLocked,
@@ -58,6 +60,7 @@ import {
   refundTotalMinor,
 } from './payment-refunds'
 import { tripStrayRefund } from './refund-line'
+import { noReceiptFor } from './refund-receipt'
 import { recordPrepaymentRefund } from './reservations/money'
 import { alertWhileDeducted } from './reservations/prepayment-deduction'
 import { accepted, refused } from './results'
@@ -122,10 +125,13 @@ export function paymentObserve() {
     permission: null,
     idempotency: 'by_state',
     async handle(stx, command) {
-      const route = await lockRefundRoute(stx, command.paymentId, [
-        PAYMENT_REFUNDED_KIND,
-        PAYMENT_DISPUTED_KIND,
-      ])
+      const route = await lockRefundRoute(
+        stx,
+        command.paymentId,
+        [PAYMENT_REFUNDED_KIND, PAYMENT_DISPUTED_KIND],
+        [],
+        await mayBeStray(stx, command.paymentId, command.refunds),
+      )
       if (refusedLock(route)) return route
       // A payment with no table: a booking's prepayment or a song request's payment (#796).
       if (tablePaymentOf(route.payment) === null) return observeOffTable(stx, route, command)
@@ -142,7 +148,7 @@ export function paymentObserve() {
       ) {
         return refused(null, 'payment_mismatch', { reason: 'another_provider_payment' })
       }
-      if (payment.capturedMinor === null) return refused(null, 'payment_not_captured')
+      if (payment.capturedMinor === null) return notCaptured(stx, payment.id, null, command)
       const refundedMinor =
         command.refunds === null ? payment.refundedMinor : refundTotalMinor(command.refunds)
       if (
@@ -215,6 +221,23 @@ export function paymentObserve() {
   })
 }
 
+/**
+ * Refused: Restro has no record of the money, so the notice waits. Where the payment had already
+ * ended, the provider's word that it was charged is kept in the Log all the same (#1290).
+ * `holdId`: the card of a group payment it is about; null for any other payment.
+ */
+function notCaptured(
+  stx: ServiceTx,
+  id: string,
+  holdId: string | null,
+  command: { readonly capturedMinor: number },
+) {
+  if (command.capturedMinor > 0) {
+    stx.keepOnRefusal(() => logLateAnswer(stx, id, holdId, 'charged'))
+  }
+  return refused(null, 'payment_not_captured')
+}
+
 /** What `observeCard` reads of `payment.observe`'s reading. */
 interface ObserveCommand {
   readonly providerKind: string
@@ -231,8 +254,10 @@ interface ObserveCommand {
  * The provider's reading of one card of a group payment (#546): the card must be one of this
  * payment's, captured for the amount the provider says. Its refunds are matched to its own rows
  * (Restro's refund of a line to that card, or the venue's own in its dashboard), its total kept on
- * the card, and the payment's total is the sum over its cards. A dispute on one card is refused:
- * a hold has nowhere to keep one yet.
+ * the card, and the payment's total is the sum over the cards it took (none, where the share ended with
+ * refunds). While the payment has no captured amount yet, its total waits: the refund is on record on
+ * the card, and the write that records what the bill took brings the total up with it (`move`,
+ * #1290). A dispute on one card is refused: a hold has nowhere to keep one yet.
  */
 async function observeCard(stx: ServiceTx, locked: Locked, command: ObserveCommand) {
   const { payment } = locked
@@ -252,7 +277,7 @@ async function observeCard(stx: ServiceTx, locked: Locked, command: ObserveComma
   if (command.dispute !== null) {
     return refused(null, 'payment_mismatch', { reason: 'card_dispute' })
   }
-  if (hold.capturedMinor === null) return refused(null, 'payment_not_captured')
+  if (hold.capturedMinor === null) return notCaptured(stx, payment.id, hold.id, command)
   const refundedMinor =
     command.refunds === null ? hold.refundedMinor : refundTotalMinor(command.refunds)
   if (hold.capturedMinor !== command.capturedMinor || refundedMinor > hold.capturedMinor) {
@@ -286,14 +311,21 @@ async function observeCard(stx: ServiceTx, locked: Locked, command: ObserveComma
     .update(paymentHolds)
     .set({ refundedMinor, ...stx.provenance, updatedAt: sql`now()` })
     .where(and(eq(paymentHolds.id, hold.id), eq(paymentHolds.paymentId, payment.id)))
-  const paymentRefundedMinor = holds.reduce(
-    (total, row) => addMinor(total, row.id === hold.id ? refundedMinor : row.refundedMinor),
-    0,
-  )
-  await stx.tx
-    .update(payments)
-    .set({ refundedMinor: paymentRefundedMinor, ...stx.provenance, updatedAt: sql`now()` })
-    .where(eq(payments.id, payment.id))
+  // A card whose money no receipt covers is no part of what the payment took, nor is its refund:
+  // what went back is kept on the card alone (#1290). So is every refund until the payment has a
+  // captured amount: `move` brings the total up with it.
+  if (payment.capturedMinor !== null) {
+    const paymentRefundedMinor = holds
+      .filter((row) => !noReceiptFor(payment, row))
+      .reduce(
+        (total, row) => addMinor(total, row.id === hold.id ? refundedMinor : row.refundedMinor),
+        0,
+      )
+    await stx.tx
+      .update(payments)
+      .set({ refundedMinor: paymentRefundedMinor, ...stx.provenance, updatedAt: sql`now()` })
+      .where(eq(payments.id, payment.id))
+  }
   return accepted(null, {
     details: {
       changed: true,
@@ -328,7 +360,7 @@ async function observeOffTable(stx: ServiceTx, locked: RefundLocked, command: Ob
   ) {
     return refused(null, 'payment_mismatch', { reason: 'another_provider_payment' })
   }
-  if (payment.capturedMinor === null) return refused(null, 'payment_not_captured')
+  if (payment.capturedMinor === null) return notCaptured(stx, payment.id, null, command)
   const refundedMinor =
     command.refunds === null ? payment.refundedMinor : refundTotalMinor(command.refunds)
   if (payment.capturedMinor !== command.capturedMinor || refundedMinor > payment.capturedMinor) {

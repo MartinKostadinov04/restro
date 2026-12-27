@@ -6,7 +6,7 @@
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { settled, useGuestLinkBinding } from './booking-page'
+import { settled, useBookingBinding, useGuestLinkBinding } from './booking-page'
 
 const LOADED = {
   organizationId: 'tn_01J0000000000000000000000A',
@@ -41,6 +41,50 @@ describe('when the page stops asking about a prepayment', () => {
     }
     expect(settled('held', true)).toBe(false)
     expect(settled('held', false)).toBe(true)
+  })
+})
+
+describe('the guest’s own link while card payments are stopped (#1290, D214 number 11)', () => {
+  it('names itself as a page that knows the stop, and keeps what the server says of it', async () => {
+    const prepaymentStopped = { state: 'held', amountMinor: 2000, currency: 'EUR' }
+    const fetched = vi.fn(async (_url: string, _init?: RequestInit) =>
+      json({ ...BOOKING, prepayment: null, prepaymentStopped }),
+    )
+    vi.stubGlobal('fetch', fetched)
+    const { result } = renderHook(() => useGuestLinkBinding(LOADED, 'a-token', vi.fn()))
+    await waitFor(() =>
+      expect(result.current?.booking?.prepaymentStopped).toEqual(prepaymentStopped),
+    )
+    expect(fetched.mock.calls[0]?.[1]?.headers).toMatchObject({ 'X-Restro-Stops': '2' })
+  })
+})
+
+describe('a prepayment refunded in full (#1388)', () => {
+  const KEY = `restro.booking.prepayment.${LOADED?.venueId}`
+  const HANDLE = 'AbCdEfGhIjKlMnOpQrStUv'
+
+  afterEach(() => window.sessionStorage.clear())
+
+  /** The page after paying, whose prepayment the server says was taken. */
+  async function after(refund: object) {
+    window.sessionStorage.setItem(KEY, JSON.stringify({ handle: HANDLE, confirmed: true }))
+    vi.stubGlobal('fetch', async () => json({ state: 'taken', terms: null, form: null, ...refund }))
+    const { result } = renderHook(() => useBookingBinding(LOADED as never, null, 'en_US'))
+    await waitFor(() => expect(result.current?.prepayment).toBe('taken'))
+    return result.current
+  }
+
+  it('is told to the page after paying, and only when the server says so', async () => {
+    expect(await after({})).toMatchObject({ prepaymentRefunded: false })
+    cleanup()
+    expect(await after({ refundedInFull: true })).toMatchObject({ prepaymentRefunded: true })
+  })
+
+  it('is kept on the guest’s own link', async () => {
+    const prepaymentRefunded = { amountMinor: 2000, currency: 'EUR' }
+    vi.stubGlobal('fetch', async () => json({ ...BOOKING, prepayment: null, prepaymentRefunded }))
+    const { result } = renderHook(() => useGuestLinkBinding(LOADED, 'a-token', vi.fn()))
+    await waitFor(() => expect(result.current?.booking).toMatchObject({ prepaymentRefunded }))
   })
 })
 

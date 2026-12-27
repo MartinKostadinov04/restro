@@ -339,9 +339,13 @@ describe('taking a part', () => {
   })
 })
 
+/** One test each, so that a slow machine never runs all of them against one time limit. */
+const scenarios = () => shareScenarios().map((scenario) => [scenario.name, scenario] as const)
+
 describe('every state of the share', () => {
-  it('draws the one screen the ticket names, with the card form only while the card is awaited', () => {
-    for (const scenario of shareScenarios()) {
+  it.each(scenarios())(
+    'draws the one screen the ticket names, with the card form only while the card is awaited: %s',
+    (_name, scenario) => {
       resetPage()
       const host = fakeHost({ ...base(), share: scenario.share })
       const { sheet } = openPay(host)
@@ -362,9 +366,8 @@ describe('every state of the share', () => {
           scenario.again === true,
         )
       }
-      cleanup()
-    }
-  })
+    },
+  )
 
   it('says nothing was charged on every ending, and offers a fresh start only after a bill change', () => {
     const ended = (reason: string) =>
@@ -408,6 +411,42 @@ describe('every state of the share', () => {
     }
   })
 
+  it.each([
+    [
+      'failed',
+      'refund_failed',
+      'Your card was charged, and we couldn’t refund it. Please ask the staff to give the money back.',
+    ],
+    [
+      'has no known end',
+      'refund_unknown',
+      'Your card was charged. We couldn’t confirm whether it was refunded. Please ask the staff.',
+    ],
+  ])('tells only the guest whose refund %s to ask the staff (#1290)', (_, reason, failed) => {
+    for (const [state, share] of [
+      ['captured', { state: 'released', reason: 'share_refunded' }],
+      ['releasing', { state: 'released', reason: 'no_receipt' }],
+    ] as const) {
+      resetPage()
+      const mine = shareHold({ state, reason, form: null })
+      const { sheet } = openPay(fakeHost({ ...base(), share: shareView({ ...share, mine }) }))
+      expect(screenOf(sheet), state).toBe('ended')
+      expect(within(sheet).getByText(failed), state).toBeTruthy()
+      expect(within(sheet).getByRole('button', { name: 'Call a waiter' })).toBeTruthy()
+      expect(within(sheet).getByRole('button', { name: 'Back to the bill' })).toBeTruthy()
+      expect(within(sheet).queryByRole('button', { name: 'Start again' })).toBeNull()
+      expect(within(sheet).queryByText('Nothing was charged.')).toBeNull()
+      cleanup()
+    }
+    for (const mine of [null, shareHold({ state: 'captured', form: null })]) {
+      resetPage()
+      const share = shareView({ state: 'released', reason: 'share_refunded', mine })
+      const { sheet } = openPay(fakeHost({ ...base(), share }))
+      expect(within(sheet).queryByText(failed)).toBeNull()
+      cleanup()
+    }
+  })
+
   it('says one card did not go through while the share takes parts again (D202, #1068)', () => {
     resetPage()
     const short = fakeHost({ ...base(), share: shareView({ reason: 'share_short' }) })
@@ -427,7 +466,7 @@ describe('every state of the share', () => {
       ...base(),
       share: shareView({
         state: 'captured',
-        mine: shareHold({ state: 'captured', form: null, tipMinor: 250 }),
+        mine: shareHold({ state: 'captured', form: null, amountMinor: 4_250, tipMinor: 250 }),
       }),
     })
     const { sheet } = openPay(host)
@@ -474,21 +513,23 @@ describe('going back to the bill while the share gathers (#987 item 5)', () => {
 })
 
 describe('in Bulgarian', () => {
-  it('says every screen in Bulgarian, with nothing left in English', () => {
-    const said: Record<string, string> = {
-      open: bg.share.title,
-      preparing: bg.preparing,
-      card: bg.total,
-      waiting: bg.share.waiting,
-      releasing: bg.share.releasing,
-      closing: bg.share.closing,
-      paid: bg.paid,
-      settled: bg.share.settled,
-      checking: bg.checkingTitle,
-      ended: bg.share.nothingCharged,
-    }
-    for (const scenario of shareScenarios()) {
-      resetPage()
+  it.each(scenarios())(
+    'says every screen in Bulgarian, with nothing left in English: %s',
+    (_name, scenario) => {
+      const said: Record<string, string> = {
+        open: bg.share.title,
+        preparing: bg.preparing,
+        card: bg.total,
+        waiting: bg.share.waiting,
+        releasing: bg.share.releasing,
+        closing: bg.share.closing,
+        paid: bg.paid,
+        settled: bg.share.settled,
+        checking: bg.checkingTitle,
+        ended: bg.share.nothingCharged,
+        // €42.50, this guest's own charge with its tip (#1290).
+        charged: 'Картата ви е таксувана с 42,50',
+      }
       const host = fakeHost({ ...base(), share: scenario.share })
       const { sheet } = openPay(host, 'bg_BG')
       const text = sheet.textContent ?? ''
@@ -497,16 +538,23 @@ describe('in Bulgarian', () => {
           ? bg.share.billChanged
           : scenario.end === 'refunded'
             ? bg.share.refunded
-            : scenario.end === 'not_charged'
-              ? bg.ended.no_receipt
-              : said[scenario.screen]
+            : scenario.end === 'refund_failed'
+              ? bg.share.refundFailed
+              : scenario.end === 'refund_unknown'
+                ? bg.share.refundUnknown
+                : scenario.end === 'not_charged'
+                  ? bg.ended.no_receipt
+                  : scenario.end === 'paying_paused'
+                    ? bg.ended.paying_paused
+                    : scenario.share.mine?.stopped === 'checking'
+                      ? 'Плащането ви се проверява'
+                      : said[scenario.screen]
       expect(text, `${scenario.name}: ${want}`).toContain(want)
       // The share's own words are Bulgarian throughout: no English screen slipped in.
       expect(text, scenario.name).not.toContain('Paying together')
       expect(text, scenario.name).not.toContain('Nothing was charged')
-      cleanup()
-    }
-  })
+    },
+  )
 
   it('fits the longest Bulgarian words of the taking screen, the invite and every refusal', () => {
     vi.useFakeTimers()

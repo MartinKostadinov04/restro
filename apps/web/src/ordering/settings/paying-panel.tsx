@@ -20,6 +20,7 @@ import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
+import { OpenVenuePaymentSchema, useOpenPaymentWords } from '@/components/admin/open-payment-words'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -88,6 +89,7 @@ export function PayingPanel({
   // Paying's own address, with the provider's `connection` dropped once it is read.
   const payingPath = venuePath(venueId, 'ordering-settings', { section: 'paying' })
   const provider = { provider: view.provider }
+  const openPayment = useOpenPaymentWords()
   const [leaving, setLeaving] = useState(false)
   const [disconnecting, setDisconnecting] = useState(false)
   const [editingMin, setEditingMin] = useState(false)
@@ -100,8 +102,11 @@ export function PayingPanel({
   const [expiredSeen] = useState(connection === 'refresh')
 
   /** The words for the refusals this screen words itself (the others use the shared sentences). */
-  const words = (error: string): string | undefined => {
-    if (error === 'payment_in_flight') return t('pa_err_inflight')
+  const words = (error: string, details?: unknown): string | undefined => {
+    if (error === 'payment_in_flight') {
+      const open = OpenVenuePaymentSchema.safeParse(details)
+      return open.success ? t('pa_err_inflight', { what: openPayment(open.data) }) : undefined
+    }
     if (error === 'payments_off') return t('pa_err_off')
     if (CONNECT_ERRORS.includes(error)) return t('pa_err_connect', provider)
     return undefined
@@ -234,7 +239,9 @@ export function PayingPanel({
             <span>
               {view.lostReason === 'account_restricted'
                 ? t('pa_lost_restricted', provider)
-                : t('pa_lost_access', provider)}
+                : view.lostReason === 'account_closed'
+                  ? t('pa_lost_closed', provider)
+                  : t('pa_lost_access', provider)}
             </span>
             {can ? (
               <div>

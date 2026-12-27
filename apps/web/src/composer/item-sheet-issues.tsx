@@ -1,7 +1,8 @@
 'use client'
 
-// The resolver's findings about the item, as sentences at the top of the Details tab: what keeps
-// it off the guest menu (blocking) and what only deserves a look (warnings). The code decides the
+// The resolver's findings about the item, as sentences at the top of the item panel: what keeps
+// it off the guest menu (blocking) and what only deserves a look (warnings), less what the panel's
+// "to finish" lines already say. The code decides the
 // sentence; the field's label and the language come from the data, never from the code.
 import type { Locale } from '@restro/core'
 import { AlertTriangleIcon, OctagonAlertIcon } from 'lucide-react'
@@ -14,6 +15,8 @@ import { isAdminLocale, toDataLocale } from '@/i18n/locales'
 import type { ItemSheetData, SheetIssue } from '@/server/item-sheet/types'
 
 import { languageName } from './item-sheet-support'
+import { lacksMainName } from './names'
+import { coveredByFinish, type FinishGap } from './to-finish'
 
 /** How many findings show before "Show more". */
 const VISIBLE_AT_FIRST = 4
@@ -37,16 +40,23 @@ const KNOWN_CODES = new Set([
   'required_group_unsatisfiable',
 ])
 
-export function ItemSheetIssues({ data }: { data: ItemSheetData }) {
+export function ItemSheetIssues({
+  data,
+  said = [],
+}: {
+  data: ItemSheetData
+  /** The panel's "to finish" lines: what they say is not said here again. */
+  said?: readonly FinishGap[]
+}) {
   const t = useTranslations('itemSheet.issues')
   const uiLanguage = useLocale()
   const [expanded, setExpanded] = useState(false)
   const dataLocale: Locale = toDataLocale(isAdminLocale(uiLanguage) ? uiLanguage : 'bg')
 
-  if (data.issues.length === 0) return null
-  const ordered = [...data.issues].sort(
-    (a, b) => Number(b.severity === 'block_node') - Number(a.severity === 'block_node'),
-  )
+  const ordered = data.issues
+    .filter((issue) => !coveredByFinish(issue, said))
+    .sort((a, b) => Number(b.severity === 'block_node') - Number(a.severity === 'block_node'))
+  if (ordered.length === 0) return null
   const shown = expanded ? ordered : ordered.slice(0, VISIBLE_AT_FIRST)
 
   function sentence(issue: SheetIssue): string {
@@ -54,7 +64,11 @@ export function ItemSheetIssues({ data }: { data: ItemSheetData }) {
     const field = definition ? (pickLocalized(definition.label, dataLocale) ?? definition.key) : ''
     const language = issue.locale ? languageName(issue.locale, uiLanguage) : ''
     return KNOWN_CODES.has(issue.code)
-      ? t(issue.code, { field, language, source: data.tillLabel })
+      ? t(lacksMainName(issue, data.defaultLocale) ? 'noMainName' : issue.code, {
+          field,
+          language,
+          source: data.tillLabel,
+        })
       : t('unknown', { code: issue.code })
   }
 
@@ -94,7 +108,7 @@ export function ItemSheetIssues({ data }: { data: ItemSheetData }) {
           type="button"
           variant="link"
           size="sm"
-          className="h-auto justify-self-start p-0"
+          className="tap-area h-auto min-h-6 justify-self-start p-0"
           onClick={() => setExpanded((value) => !value)}
         >
           {expanded ? t('showLess') : t('showMore', { count: ordered.length - VISIBLE_AT_FIRST })}

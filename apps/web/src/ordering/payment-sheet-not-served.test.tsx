@@ -221,6 +221,96 @@ describe('the Not served control', () => {
     expect(screen.queryByTestId('not-served')).toBeNull()
   })
 
+  // Row 5 of the final words (#1290).
+  it('says the refund waits while the provider refuses Restro’s access, on the line and in the list', async () => {
+    const by = { who: { kind: 'person', name: 'Ivan' }, telegram: false } as never
+    const waits = { waitsForAccess: true }
+    await open(
+      detail({
+        lines: [line({ refund: { state: 'sending', amountMinor: 1200, by, ...waits } })],
+        refunds: [
+          {
+            amountMinor: 1200,
+            time: '10:00',
+            failed: false,
+            sending: true,
+            storno: null,
+            ...waits,
+          },
+        ],
+      }),
+    )
+    const said =
+      "Refund waiting: Stripe refuses Restro's access right now. Restro sends it when access is back."
+    expect(screen.getByTestId('payment-line-refund').textContent).toBe(said)
+    expect(screen.getByTestId('payment-refunds').textContent).toContain(said)
+    expect(screen.queryByTestId('not-served')).toBeNull()
+  })
+
+  // Rows A3, A4 and A6 of the final words (#1290, D214): nobody is offered to send it again.
+  describe('a refund whose result nobody knows (#1290)', () => {
+    const by = { who: { kind: 'person' as const, name: 'Ivan' }, telegram: false }
+    const mira = { who: { kind: 'person' as const, name: 'Mira' }, telegram: false }
+    const base = { amountMinor: 1200, time: '10:00', failed: false, storno: null }
+
+    it('says it isn’t known, on the line and in the list, with no "Not served" and no total', async () => {
+      await open(
+        detail({
+          lines: [line({ refund: { state: 'unknown', amountMinor: 1200, by } })],
+          refunds: [{ ...base, unknown: true }],
+        }),
+      )
+      expect(screen.getByTestId('payment-line-refund').textContent).toBe('not known if refunded')
+      expect(screen.getByTestId('payment-refunds').textContent).toContain('not known if refunded')
+      expect(screen.queryByTestId('not-served')).toBeNull()
+      const sheet = screen.getByTestId('payment-sheet').textContent ?? ''
+      expect(sheet).not.toMatch(/Refunded|didn't go through|Refund being sent/)
+    })
+
+    it('says who recorded that it was refunded, and offers nothing more', async () => {
+      const answer = { value: 'refunded' as const, by: mira, time: '13:05' }
+      await open(
+        detail({
+          lines: [line({ refund: { state: 'refunded', amountMinor: 1200, by, answer } })],
+          refunds: [{ ...base, answer }],
+        }),
+      )
+      const said = 'Refunded €12.00 · recorded by Mira, 13:05'
+      expect(screen.getByTestId('payment-line-refund').textContent).toBe(said)
+      expect(screen.getByTestId('payment-refunds').textContent).toContain(said)
+      expect(screen.queryByTestId('not-served')).toBeNull()
+    })
+
+    it('says who recorded that it wasn’t, and offers "Not served" as after a failed refund', async () => {
+      const answer = { value: 'not_refunded' as const, by: mira, time: '13:05' }
+      await open(
+        detail({
+          lines: [line({ refund: { state: 'failed', amountMinor: 1200, by, answer } })],
+          refunds: [{ ...base, failed: true, answer }],
+        }),
+      )
+      const said =
+        'Not refunded · recorded by Mira, 13:05. The guest still has to get the money back.'
+      expect(screen.getByTestId('payment-line-refund').textContent).toContain(said)
+      expect(screen.getByTestId('payment-refunds').textContent).toContain(said)
+      expect(screen.getByTestId('not-served')).toBeTruthy()
+    })
+
+    it('asks for the storno only if a receipt was printed, until a person says none was', async () => {
+      await open(
+        detail({
+          refunds: [
+            { ...base, receiptUnknown: true },
+            { ...base, receiptUnknown: true, noReceiptSaid: { by: mira, time: '13:05' } },
+          ],
+        }),
+      )
+      const list = screen.getByTestId('payment-refunds').textContent
+      expect(list).toContain('storno only if a receipt was printed')
+      expect(list).toContain('No receipt was printed, no storno needed · Mira, 13:05')
+    })
+  })
+
   it('says Refunded with the amount once confirmed', async () => {
     const by = { who: { kind: 'person', name: 'Ivan' }, telegram: false } as never
     await open(detail({ lines: [line({ refund: { state: 'refunded', amountMinor: 1200, by } })] }))

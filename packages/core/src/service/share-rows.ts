@@ -7,7 +7,7 @@
 // too, a card already taken counted as covered: "Cancel sharing" then gives every taken card back.
 
 import { paymentHolds, paymentLines, payments, type ReadTx } from '@restro/db'
-import { and, asc, eq, inArray, isNotNull, or } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNotNull, isNull, or } from 'drizzle-orm'
 
 import { subtractMinor, sumSignedMinor } from '../money'
 import { SHARE_SHORT } from './group-payment'
@@ -72,7 +72,12 @@ export async function gatheringShares(
     })
     .from(paymentHolds)
     .where(
-      and(inArray(paymentHolds.paymentId, ids), inArray(paymentHolds.state, ['held', 'captured'])),
+      and(
+        inArray(paymentHolds.paymentId, ids),
+        inArray(paymentHolds.state, ['held', 'captured']),
+        // Not a card let go and charged all the same: it is given back (`chargedAfterLetGo`).
+        isNull(paymentHolds.reason),
+      ),
     )
   const lines = await tx
     .selectDistinct({ paymentId: paymentLines.paymentId, tableId: paymentLines.tableId })

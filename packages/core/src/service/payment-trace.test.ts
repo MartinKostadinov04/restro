@@ -1,0 +1,655 @@
+// What each payment keeps of why it stopped (#1290, D213), on a real Postgres as the restro_app
+// role: why Restro could not end it by itself, that Restro's team was told of it and what the last
+// call was answered, the provider's own name for each call, and which pause ended it. Everything is
+// read back as it is stored. Skipped without a database.
+//
+// The songs' part is in `songs/undo-minute.test.ts`, a booking's in `reservations/money.test.ts`,
+// and the count of a stop in `stop-chain.test.ts`.
+import { randomUUID } from 'node:crypto'
+
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+
+import { hasDatabase } from '../apply/test-database'
+import { newId } from '../ids'
+import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
+import type { ServiceActor } from './context'
+import { applyService, type ServiceCommand } from './index'
+import { readNightPayments, readPaymentDetail } from './night-payments'
+import { readLog, readNight } from './night-read'
+
+const NOT_ENDED = 'payment.not_ended'
+const TEAM_TOLD = 'payment.team_told'
+const NOTICE = {
+  eventId: 'evt_trace_1',
+  providerAt: '2026-12-20T20:00:00.000Z',
+  receivedAt: '2026-12-20T20:00:05.000Z',
+}
+
+interface Entry {
+  readonly reason: string | null
+  readonly toState: string | null
+  readonly cause: string | null
+  readonly details: Record<string, unknown>
+  readonly retention: string
+}
+
+describe.skipIf(!hasDatabase)('what a payment keeps of why it stopped (restro_app role)', () => {
+  let world: ServiceWorld
+  let ownerId: string
+  let account: string
+
+  beforeAll(async () => {
+    world = await openServiceWorld('payment-trace')
+    ownerId = await world.addUser('owner')
+  })
+  afterAll(async () => {
+    await world?.close()
+  })
+
+  const owner = (): ServiceActor => ({
+    kind: 'user',
+    userId: ownerId,
+    sessionId: `sess-${randomUUID()}`,
+  })
+  const apply = async (command: Record<string, unknown>, origin: 'worker' | 'staff' = 'worker') => {
+    const { result } = await applyService(world.app, command as unknown as ServiceCommand, {
+      tenantId: world.tenantId,
+      venueId: world.venueId,
+      origin,
+      actor: origin === 'worker' ? { kind: 'system' } : owner(),
+      jobId: `job-${randomUUID()}`,
+      ...(origin === 'staff' ? { signedInAt: new Date() } : {}),
+    })
+    return result
+  }
+  const accepted = async (...args: Parameters<typeof apply>) => {
+    const result = await apply(...args)
+    expect(result, JSON.stringify(result)).toMatchObject({ status: 'accepted' })
+    return (result as { details?: Record<string, unknown> }).details ?? {}
+  }
+
+  const connect = async () => {
+    const ref = `acct_${randomUUID().slice(0, 8)}`
+    await accepted({ type: 'payment_account.connect', providerKind: 'sim-pay' }, 'staff')
+    await accepted({ type: 'payment_account.started', accountRef: ref, guestHost: null })
+    await accepted({
+      type: 'payment_account.observed',
+      accountRef: ref,
+      canTakePayments: true,
+      missing: [],
+      afterReturn: true,
+      guestHost: null,
+      displayName: null,
+    })
+    return ref
+  }
+  const removed = (ref = account) =>
+    accepted({ type: 'payment_account.lost', accountRef: ref, notice: NOTICE })
+  const lastRemoval = async () =>
+    (
+      await world.owner.query<{ seq: string }>(
+        `select max(seq) as seq from restro.log_entries
+          where venue_id = $1 and kind = 'payment_account.removed'`,
+        [world.venueId],
+      )
+    ).rows[0]?.seq ?? null
+
+  /** A table payment as it stands; its place is the world's second table. */
+  const seed = async (state = 'held', more: Record<string, unknown> = {}) => {
+    const tableId = world.tables[1] as string
+    const open = await world.owner.query<{ id: string }>(
+      'select id from restro.sittings where table_id = $1 and ended_at is null',
+      [tableId],
+    )
+    const row = {
+      id: newId('py'),
+      tenant_id: world.tenantId,
+      venue_id: world.venueId,
+      table_id: tableId,
+      sitting_id: open.rows[0]?.id ?? (await world.openSitting(tableId)),
+      service_date: '2026-12-20',
+      kind: 'on_bill',
+      state,
+      handle_hash: randomUUID().replaceAll('-', '').repeat(2),
+      currency: 'EUR',
+      provider_kind: 'sim-pay',
+      provider_account_ref: account as string | null,
+      amount_minor: 1000,
+      source: 'restro',
+      actor: 'system',
+      job_id: 'test-seed',
+      ...more,
+    }
+    const names = Object.keys(row)
+    await world.owner.query(
+      `insert into restro.payments (${names.join(', ')})
+       values (${names.map((_, index) => `$${index + 1}`).join(', ')})`,
+      Object.values(row),
+    )
+    return row.id
+  }
+  /** One recorded call of the payment, some minutes ago. */
+  const stepped = (
+    id: string,
+    step: string,
+    outcome: string,
+    answer: string | null = null,
+    { minutesAgo = 0, key = null as string | null } = {},
+  ) =>
+    world.owner.query(
+      `insert into restro.payment_steps
+         (tenant_id, venue_id, payment_id, step, outcome, answer, idempotency_key, at,
+          source, actor, job_id)
+       values ($1, $2, $3, $4, $5, $6, $7, now() - make_interval(mins => $8::int),
+               'restro', 'system', 'test-seed')`,
+      [world.tenantId, world.venueId, id, step, outcome, answer, key, minutesAgo],
+    )
+  const entries = async (id: string, kind: string) =>
+    (
+      await world.owner.query<Entry>(
+        `select reason, to_state as "toState", cause_seq as cause, details, retention
+           from restro.log_entries
+          where venue_id = $1 and payment_id = $2 and kind = $3 order by seq`,
+        [world.venueId, id, kind],
+      )
+    ).rows
+  const alertsOf = async (id: string) =>
+    (
+      await world.owner.query<{ kind: string; details: Record<string, unknown> }>(
+        `select kind, details from restro.alerts
+          where venue_id = $1 and subject_id = $2 order by raised_at, id`,
+        [world.venueId, id],
+      )
+    ).rows
+  const stateOf = async (id: string) =>
+    (
+      await world.owner.query<Record<string, unknown>>(
+        'select state, reason, settled_at from restro.payments where id = $1',
+        [id],
+      )
+    ).rows[0]
+
+  beforeEach(async () => {
+    account = await connect()
+  })
+  afterEach(async () => {
+    await world.owner.query(
+      `update restro.payments set state = 'released', reason = 'test', settled_at = now()
+        where venue_id = $1 and settled_at is null`,
+      [world.venueId],
+    )
+    await world.owner.query('delete from restro.alerts where venue_id = $1', [world.venueId])
+    await world.owner.query('delete from restro.payment_accounts where venue_id = $1', [
+      world.venueId,
+    ])
+    await world.owner.query(
+      "update restro.pauses set lifted_at = now(), lifted_by = 'system' where venue_id = $1",
+      [world.venueId],
+    )
+  })
+
+  describe('why Restro could not end it by itself', () => {
+    const gone = (paymentId: string) => accepted({ type: 'payment.account_gone', paymentId })
+
+    it('is kept once, with the provider’s kind, and the payment stays as it is', async () => {
+      const id = await seed()
+      const before = await stateOf(id)
+      expect(await gone(id)).toMatchObject({
+        state: 'held',
+        changed: false,
+        notEnded: 'account_not_removed',
+      })
+      expect(await gone(id)).toMatchObject({ changed: false, notEnded: 'account_not_removed' })
+      expect(await entries(id, NOT_ENDED)).toEqual([
+        {
+          reason: 'account_not_removed',
+          toState: null,
+          cause: null,
+          details: { providerKind: 'sim-pay' },
+          retention: 'record',
+        },
+      ])
+      expect(await stateOf(id)).toEqual(before)
+      expect(await alertsOf(id)).toEqual([])
+    })
+
+    it('says which one, and points at the removal', async () => {
+      const cases: [string, () => Promise<string>][] = [
+        ['account_unrecorded', () => seed('held', { provider_account_ref: null })],
+        ['payment_captured', () => seed('checked', { captured_minor: 1000 })],
+        [
+          'close_attempted',
+          async () => {
+            const id = await seed('checked')
+            await stepped(id, 'payAndClose', 'attempting', 'pos-bill-7')
+            return id
+          },
+        ],
+        [
+          'lines_moving',
+          async () => {
+            const id = await seed('queued')
+            await stepped(id, 'isolateLines', 'attempting')
+            return id
+          },
+        ],
+      ]
+      const seeded: [string, string][] = []
+      for (const [code, make] of cases) seeded.push([code, await make()])
+      await removed()
+      const cause = await lastRemoval()
+      expect(cause).not.toBeNull()
+      for (const [code, id] of seeded) {
+        expect(await gone(id), code).toMatchObject({ changed: false, notEnded: code })
+        expect(await entries(id, NOT_ENDED), code).toMatchObject([{ reason: code, cause }])
+      }
+      // The till's own name of the bill stays in the backend (rule 3).
+      expect(JSON.stringify(await entries(seeded[2]?.[1] ?? '', NOT_ENDED))).not.toContain(
+        'pos-bill',
+      )
+    })
+
+    it('writes one more for another reason, and one more for another removal', async () => {
+      const id = await seed('queued')
+      await stepped(id, 'isolateLines', 'attempting')
+      await gone(id)
+      await removed()
+      const first = await lastRemoval()
+      await gone(id)
+      await gone(id)
+      const said = async () =>
+        (await entries(id, NOT_ENDED)).map((entry) => [entry.reason, entry.cause])
+      expect(await said()).toEqual([
+        ['account_not_removed', null],
+        ['lines_moving', first],
+      ])
+      // The venue connects the same account again, and removes Restro again.
+      await world.owner.query('delete from restro.payment_accounts where venue_id = $1', [
+        world.venueId,
+      ])
+      const again = await connect()
+      await world.owner.query(
+        'update restro.payment_accounts set account_ref = $2 where venue_id = $1',
+        [world.venueId, account],
+      )
+      expect(again).not.toBe(account)
+      await removed()
+      const second = await lastRemoval()
+      expect(second).not.toBe(first)
+      await gone(id)
+      await gone(id)
+      expect(await said()).toEqual([
+        ['account_not_removed', null],
+        ['lines_moving', first],
+        ['lines_moving', second],
+      ])
+    })
+
+    it('is written once by looks at the same moment', async () => {
+      const id = await seed()
+      const answers = await Promise.all([gone(id), gone(id), gone(id), gone(id)])
+      expect(answers).toHaveLength(4)
+      expect(await entries(id, NOT_ENDED)).toHaveLength(1)
+    })
+
+    it('is not written for a payment that ends, nor for one that is over', async () => {
+      const ends = await seed()
+      const over = await seed('released', { settled_at: new Date() })
+      await removed()
+      expect(await gone(ends)).toMatchObject({ state: 'not_charged', changed: true })
+      expect(await gone(over)).toMatchObject({ state: 'released', changed: false })
+      expect(await entries(ends, NOT_ENDED)).toEqual([])
+      expect(await entries(over, NOT_ENDED)).toEqual([])
+    })
+  })
+
+  describe('that Restro’s team was told', () => {
+    const stuck = (paymentId: string) => accepted({ type: 'payment.stuck', paymentId })
+    const chargeRefused = (paymentId: string, holdId: string) =>
+      accepted({ type: 'payment.charge_refused', paymentId, holdId })
+    /** A charge of this card that Restro refused to record half an hour ago. */
+    const refusedCharge = async (id: string) => {
+      const holdId = newId('ph')
+      await stepped(id, 'chargeRefused', 'refused', 'payment_mismatch', {
+        minutesAgo: 31,
+        key: holdId,
+      })
+      return holdId
+    }
+
+    it('is on the payment that is not moving on: its state, the last call and its answer', async () => {
+      const id = await seed('cancelling', { reason: 'access_refused' })
+      await stepped(id, 'release', 'attempting')
+      await stepped(id, 'release', 'refused', 'access_lost')
+      expect(await stuck(id)).toMatchObject({ changed: true })
+      expect(await stuck(id)).toMatchObject({ changed: false })
+      expect(await entries(id, TEAM_TOLD)).toEqual([
+        {
+          reason: 'not_moving',
+          toState: 'cancelling',
+          cause: null,
+          details: {
+            providerKind: 'sim-pay',
+            stateReason: 'access_refused',
+            lastCall: 'release',
+            lastAnswer: 'access_lost',
+          },
+          retention: 'record',
+        },
+      ])
+      expect(await alertsOf(id)).toMatchObject([
+        {
+          kind: 'payment_stuck',
+          details: { state: 'cancelling', lastCall: 'release', lastAnswer: 'access_lost' },
+        },
+      ])
+    })
+
+    it('says nothing of a last call where none was made, and never the till’s bill', async () => {
+      const none = await seed('cancelling')
+      await stuck(none)
+      const [entry] = await entries(none, TEAM_TOLD)
+      expect(entry).toMatchObject({ reason: 'not_moving', details: { providerKind: 'sim-pay' } })
+      for (const said of [entry?.details, (await alertsOf(none))[0]?.details]) {
+        expect(said).toBeDefined()
+        expect(said).not.toHaveProperty('lastCall')
+        expect(said).not.toHaveProperty('lastAnswer')
+      }
+
+      const closing = await seed('checked')
+      await stepped(closing, 'payAndClose', 'attempting', 'posbill7')
+      await stuck(closing)
+      const told = { lastCall: 'payAndClose', lastAnswer: 'attempting' }
+      expect(await entries(closing, TEAM_TOLD)).toMatchObject([{ details: told }])
+      expect(await alertsOf(closing)).toMatchObject([{ details: told }])
+      const all = JSON.stringify([await entries(closing, TEAM_TOLD), await alertsOf(closing)])
+      expect(all).not.toContain('posbill7')
+    })
+
+    it('names the last call made, never Restro’s own record that it will not charge', async () => {
+      const id = await seed('cancelling', { reason: 'access_refused' })
+      await stepped(id, 'release', 'refused', 'access_lost', { minutesAgo: 1 })
+      await stepped(id, 'stopCapture', 'done', 'access_refused')
+      await stuck(id)
+      const told = { lastCall: 'release', lastAnswer: 'access_lost' }
+      expect(await entries(id, TEAM_TOLD)).toMatchObject([{ details: told }])
+      expect(await alertsOf(id)).toMatchObject([{ details: told }])
+    })
+
+    it('says that a card was charged and not recorded, in its own words’ code', async () => {
+      const id = await seed('held', { shared_minor: 1000 })
+      const hold = await refusedCharge(id)
+      expect(await chargeRefused(id, hold)).toMatchObject({ changed: true })
+      expect(await chargeRefused(id, hold)).toMatchObject({ changed: false })
+      expect(await alertsOf(id)).toHaveLength(1)
+      const told = await entries(id, TEAM_TOLD)
+      expect(told).toMatchObject([
+        {
+          reason: 'charge_not_recorded',
+          toState: 'held',
+          details: { providerKind: 'sim-pay', code: 'payment_mismatch' },
+        },
+      ])
+      expect(JSON.stringify(told)).not.toContain(hold)
+    })
+
+    it('not before Restro’s team is told: the first refusal alone says nothing', async () => {
+      const id = await seed('held', { shared_minor: 1000 })
+      await chargeRefused(id, newId('ph'))
+      expect(await entries(id, TEAM_TOLD)).toEqual([])
+      expect(await alertsOf(id)).toEqual([])
+    })
+
+    it('says so also while an earlier alert is open, which stays the only one', async () => {
+      const id = await seed('cancelling', { shared_minor: 1000 })
+      await stuck(id)
+      const hold = await refusedCharge(id)
+      expect(await alertsOf(id)).toHaveLength(1)
+      // Nobody new is alerted, and the worker's answer says what it said before.
+      const answers = await Promise.all([chargeRefused(id, hold), chargeRefused(id, hold)])
+      expect(answers).toMatchObject([{ changed: false }, { changed: false }])
+      expect(await alertsOf(id)).toHaveLength(1)
+      expect((await entries(id, TEAM_TOLD)).map((entry) => entry.reason)).toEqual([
+        'not_moving',
+        'charge_not_recorded',
+      ])
+    })
+
+    it('is on the payment whose capture or release waited for access, once per telling', async () => {
+      for (const step of ['capture', 'release']) {
+        const id = await seed(step === 'capture' ? 'closed' : 'cancelling')
+        await stepped(id, step, 'refused', 'access_lost', { minutesAgo: 40 })
+        const waits = { type: 'payment.access_waiting', paymentId: id, step, requestId: 'req_wait' }
+        expect(await accepted(waits)).toMatchObject({ changed: true })
+        expect(await accepted(waits)).toMatchObject({ changed: false })
+        const told = await entries(id, TEAM_TOLD)
+        expect(told).toMatchObject([
+          {
+            reason: 'not_moving',
+            details: { code: 'access_waiting', lastCall: step, lastAnswer: 'access_lost' },
+          },
+        ])
+        expect(JSON.stringify(told)).not.toContain('req_wait')
+      }
+    })
+
+    it('is not written for a refund: its payment is over', async () => {
+      const id = await seed('captured', { captured_minor: 1000, settled_at: new Date() })
+      const refundId = newId('rf')
+      await world.owner.query(
+        `insert into restro.payment_refunds
+           (id, tenant_id, venue_id, payment_id, provider_refund_ref, amount_minor, service_date,
+            seen_at, source, actor, job_id)
+         values ($1, $2, $3, $4, $5, 100, '2026-12-20', now() - interval '3 days',
+                 'restro', 'system', 'test-seed')`,
+        [refundId, world.tenantId, world.venueId, id, `simref_${refundId}`],
+      )
+      expect(await accepted({ type: 'payment.refund_unread', refundId })).toMatchObject({
+        changed: true,
+      })
+      expect(await alertsOf(id)).toHaveLength(1)
+      expect(await entries(id, TEAM_TOLD)).toEqual([])
+    })
+  })
+
+  describe('the provider’s own name for each call', () => {
+    const call = (paymentId: string, more: Record<string, unknown>) =>
+      accepted({
+        type: 'payment.step',
+        paymentId,
+        holdId: null,
+        step: 'release',
+        outcome: 'done',
+        answer: null,
+        idempotencyKey: 'release:1',
+        ...more,
+      })
+    const requestIds = async (id: string) =>
+      (
+        await world.owner.query<{ outcome: string; request_id: string | null }>(
+          'select outcome, request_id from restro.payment_steps where payment_id = $1 order by seq',
+          [id],
+        )
+      ).rows.map((row) => [row.outcome, row.request_id])
+
+    it('is stored with the answer, and never made up where there was none', async () => {
+      const id = await seed('cancelling')
+      await call(id, { outcome: 'attempting', requestId: 'req_early' })
+      await call(id, { outcome: 'refused', answer: 'access_lost', requestId: 'req_one' })
+      // No answer at all, and a server error the provider did answer and name.
+      await call(id, { outcome: 'unknown', answer: 'timeout' })
+      await call(id, { outcome: 'unknown', requestId: 'req_serverError' })
+      await call(id, { outcome: 'refused', answer: 'not_landed' })
+      // One it cannot read is no reason to lose the step itself.
+      await call(id, { outcome: 'refused', answer: 'declined', requestId: 'not a request id' })
+      await call(id, { requestId: 'req_two' })
+      expect(await requestIds(id)).toEqual([
+        ['attempting', null],
+        ['refused', 'req_one'],
+        ['unknown', null],
+        ['unknown', 'req_serverError'],
+        ['refused', null],
+        ['refused', null],
+        ['done', 'req_two'],
+      ])
+    })
+
+    it('the database itself keeps none for a call not answered yet', async () => {
+      const id = await seed()
+      await expect(
+        world.owner.query(
+          `insert into restro.payment_steps
+             (tenant_id, venue_id, payment_id, step, outcome, request_id, source, actor, job_id)
+           values ($1, $2, $3, 'release', 'attempting', 'req_x', 'restro', 'system', 'test-seed')`,
+          [world.tenantId, world.venueId, id],
+        ),
+      ).rejects.toThrow(/payment_steps_request_id/)
+    })
+
+    it('is in nothing a screen is given, no alert and no line of the Log', async () => {
+      const id = await seed('cancelling', { provider_payment_ref: 'simpay_secret_ref' })
+      await call(id, { outcome: 'refused', answer: 'access_lost', requestId: 'req_hidden' })
+      expect(await requestIds(id)).toEqual([['refused', 'req_hidden']])
+      await accepted({ type: 'payment.account_gone', paymentId: id })
+      await accepted({ type: 'payment.stuck', paymentId: id })
+      const asked = { tenantId: world.tenantId, venueId: world.venueId, actor: owner() }
+      const day = '2026-12-20'
+      const reads = [
+        await readPaymentDetail(world.app, { ...asked, paymentId: id }),
+        await readNightPayments(world.app, { ...asked, day }),
+        await readLog(world.app, { ...asked, limit: 500 }),
+        await readNight(world.app, asked),
+      ]
+      expect(reads.map((read) => read.ok)).toEqual([true, true, true, true])
+      const stored = await world.owner.query(
+        `select kind, reason, details from restro.log_entries
+          where venue_id = $1 and payment_id = $2`,
+        [world.venueId, id],
+      )
+      expect(stored.rows.map((row) => row.kind)).toEqual(
+        expect.arrayContaining([NOT_ENDED, TEAM_TOLD]),
+      )
+      const told = JSON.stringify([await alertsOf(id), stored.rows])
+      const all = JSON.stringify(reads) + told
+      expect(all).toContain(id)
+      for (const secret of ['req_hidden', account, NOTICE.eventId]) {
+        expect(all).not.toContain(secret)
+      }
+      // The payment's own screen has always named the provider's payment; what is new here does not.
+      expect(told).not.toContain('simpay_secret_ref')
+      // Their words come with the screens: until then the venue's Log leaves both kinds out.
+      expect(JSON.stringify(reads)).not.toContain(NOT_ENDED)
+      expect(JSON.stringify(reads)).not.toContain(TEAM_TOLD)
+    })
+  })
+
+  describe('which pause ended it, where no entry of the Log is linked', () => {
+    const waiting = (more: Record<string, unknown> = {}) =>
+      seed('queued', { queue_ends_at: new Date(Date.now() - 60_000), ...more })
+    const claim = (paymentId: string) =>
+      accepted({ type: 'payment.claim_table', paymentId, freeTables: [] })
+    const ending = async (id: string) =>
+      (await entries(id, 'payment.state')).filter((entry) => entry.toState === 'cancelling')
+    const pauseOrdering = async () => {
+      const id = newId('pa')
+      await world.owner.query(
+        `insert into restro.pauses
+           (id, tenant_id, venue_id, service_date, scope, target_id, cause, restro_started,
+            source, actor, job_id)
+         values ($1, $2, $3, '2026-12-20', 'venue', $3, 'staff', false, 'restro', $4, 'test-seed')`,
+        [id, world.tenantId, world.venueId, `user:${ownerId}`],
+      )
+      return id
+    }
+
+    const outage = (action: 'pause' | 'lift') =>
+      accepted({
+        type: 'paying.breaker',
+        action,
+        cause: 'provider_unreachable',
+        breaker: { open: { cause: 'provider_unreachable' } },
+      })
+    const lastOutage = async () =>
+      (
+        await world.owner.query<{ seq: string }>(
+          `select max(seq) as seq from restro.log_entries
+            where venue_id = $1 and kind = 'alert.raised' and reason = 'paying_paused'`,
+          [world.venueId],
+        )
+      ).rows[0]?.seq
+    const settle = (paymentId: string, from: string) =>
+      accepted({ type: 'payment.settle', paymentId, from, reason: 'paying_paused' })
+
+    it('ordering was paused: the pause itself, which keeps who began it', async () => {
+      const pauseId = await pauseOrdering()
+      const id = await waiting()
+      await claim(id)
+      expect(await ending(id)).toMatchObject([
+        { reason: 'paying_paused', cause: null, details: { pausedBy: 'ordering', pauseId } },
+      ])
+    })
+
+    it('Restro paused paying, before a pause said which entry it is', async () => {
+      await world.owner.query(
+        `update restro.payment_accounts
+            set paying_paused_at = now() - interval '1 minute', paying_paused_seq = null
+          where venue_id = $1`,
+        [world.venueId],
+      )
+      const id = await waiting()
+      await claim(id)
+      const [entry] = await ending(id)
+      expect(entry).toMatchObject({ reason: 'paying_paused', cause: null })
+      expect(entry?.details).toMatchObject({ pausedBy: 'paying' })
+      expect(entry?.details).not.toHaveProperty('pauseId')
+    })
+
+    it('a pause with its own entry is linked, and nothing more is said', async () => {
+      await outage('pause')
+      await pauseOrdering()
+      const id = await waiting()
+      await claim(id)
+      const [entry] = await ending(id)
+      expect(entry?.cause).not.toBeNull()
+      expect(entry?.details).not.toHaveProperty('pausedBy')
+    })
+
+    it('ordering’s pause ended it: an outage that began since is not said to have', async () => {
+      const pauseId = await pauseOrdering()
+      const id = await waiting()
+      await claim(id)
+      await outage('pause')
+      await settle(id, 'cancelling')
+      const [entry] = (await entries(id, 'payment.state')).slice(-1)
+      expect(entry).toMatchObject({
+        toState: 'released',
+        cause: null,
+        details: { pausedBy: 'ordering', pauseId },
+      })
+    })
+
+    it('an outage had already stopped it for good: the outage, not ordering’s pause after it', async () => {
+      const id = await waiting()
+      await outage('pause')
+      await outage('lift')
+      await pauseOrdering()
+      await claim(id)
+      await settle(id, 'cancelling')
+      const moves = (await entries(id, 'payment.state')).slice(-2)
+      expect(moves.map((entry) => entry.toState)).toEqual(['cancelling', 'released'])
+      for (const entry of moves) {
+        expect(entry.cause).toBe(await lastOutage())
+        expect(entry.details).not.toHaveProperty('pausedBy')
+        expect(entry.details).not.toHaveProperty('pauseId')
+      }
+    })
+
+    it('says nothing where it can not tell', async () => {
+      const id = await seed('priced')
+      await settle(id, 'priced')
+      const [entry] = (await entries(id, 'payment.state')).slice(-1)
+      expect(entry).toMatchObject({ reason: 'paying_paused', cause: null })
+      expect(entry?.details ?? {}).not.toHaveProperty('pausedBy')
+    })
+  })
+})

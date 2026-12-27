@@ -10,6 +10,7 @@ import {
   INTEGRATION_MEMBER_EMAIL,
   INTEGRATION_OWNER_EMAIL,
   INTEGRATION_VENUE_NAME,
+  openSettingsList,
 } from './support'
 
 // Settings -> Integrations, source-agnostic, and the venue's Menu source on a production build, in
@@ -111,7 +112,8 @@ test('nothing chosen yet: the picker and an empty state, and a hand-made venue s
   await expect(page).toHaveURL(/\/venues\/vn_[0-9A-Za-z]{22}/)
   venueUrl = /^\/venues\/vn_[^/?]+/.exec(new URL(page.url()).pathname)?.[0] ?? ''
   venueId = venueUrl.split('/').pop() ?? ''
-  await page.getByRole('link', { name: 'Настройки на заведението' }).click()
+  await openSettingsList(page)
+  await page.locator('[data-nav="settings-venue"]').click()
   await expect(page.getByTestId('venue-switcher')).toContainText(INTEGRATION_VENUE_NAME)
   await expect(
     page.getByRole('heading', { name: 'Настройки на заведението', level: 1 }),

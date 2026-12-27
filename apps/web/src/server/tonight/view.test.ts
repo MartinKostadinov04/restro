@@ -370,14 +370,19 @@ describe('Needs you, in the order of what costs most to leave', () => {
             receiptAt: new Date('2026-10-26T20:15:00Z'),
             fiscalMemoryNumber: 'FM-77881',
             seenAt: new Date('2026-10-27T21:10:00Z'),
+            receiptUnknown: false,
             cards: [],
           },
         ],
+        unknown: [],
         failed: [
           {
             refundId: 'rf_C',
             paymentId: 'py_1',
+            paymentNumber: 'AB3CD',
             wholeCard: false,
+            stornoMade: true,
+            providerKind: 'stripe',
             tableId: 'tb_000000000000000000001',
             name: null,
             number: '1',
@@ -389,6 +394,7 @@ describe('Needs you, in the order of what costs most to leave', () => {
             currency: 'EUR',
             failedAt: new Date('2026-10-27T21:25:00Z'),
             serviceDate: '2026-10-26',
+            recorded: null,
           },
         ],
         disputes: [
@@ -428,6 +434,7 @@ describe('Needs you, in the order of what costs most to leave', () => {
       // The receipt's day and time in the venue's own zone.
       receiptTime: '2026-10-26 22:15',
       fiscalMemoryNumber: 'FM-77881',
+      receiptUnknown: false,
     })
     expect(rows[1]?.dispute).toEqual({
       paymentId: 'py_9',
@@ -441,9 +448,14 @@ describe('Needs you, in the order of what costs most to leave', () => {
     expect(rows[3]?.refundFailed).toEqual({
       refundId: 'rf_C',
       paymentId: 'py_1',
+      paymentNumber: 'AB3CD',
       amountMinor: 700,
       wholeCard: false,
+      stornoMade: true,
       booking: null,
+      serviceDate: '2026-10-26',
+      provider: 'Stripe',
+      recorded: null,
     })
     // None of them turns a tile red, and a waiter's own phone is given none.
     expect(
@@ -452,6 +464,79 @@ describe('Needs you, in the order of what costs most to leave', () => {
         .map((x) => x.state),
     ).not.toContain('payment')
     expect(view(tonight({ refunds: null })).rows).toEqual([])
+  })
+
+  it('puts a refund nobody knows the end of beside them, with the provider it was charged at (#1290)', () => {
+    const refund = {
+      refundId: 'rf_U',
+      paymentId: 'py_1',
+      paymentNumber: 'AB3CD',
+      tableId: 'tb_000000000000000000001',
+      name: null,
+      number: '1',
+      booking: null,
+      amountMinor: 1200,
+      chargeMinor: 1200,
+      capturedMinor: 3800,
+      tipMinor: 200,
+      currency: 'EUR',
+      serviceDate: '2026-10-26',
+      seenAt: new Date('2026-10-27T21:10:00Z'),
+      providerKind: 'stripe',
+    }
+    const { rows } = view(
+      tonight({
+        refunds: {
+          storno: [],
+          failed: [
+            {
+              refundId: 'rf_C',
+              paymentId: 'py_1',
+              paymentNumber: 'AB3CD',
+              wholeCard: false,
+              stornoMade: false,
+              providerKind: 'stripe',
+              tableId: 'tb_000000000000000000001',
+              name: null,
+              number: '1',
+              booking: null,
+              amountMinor: 700,
+              chargeMinor: 700,
+              capturedMinor: 3800,
+              tipMinor: 200,
+              currency: 'EUR',
+              failedAt: new Date('2026-10-27T21:25:00Z'),
+              serviceDate: '2026-10-26',
+              // A person recorded that it wasn't refunded: who, and when in the venue's zone.
+              recorded: {
+                who: { kind: 'person', name: 'Mira' },
+                at: new Date('2026-10-27T21:25:00Z'),
+              },
+            },
+          ],
+          disputes: [],
+          unknown: [refund],
+        },
+      }),
+    )
+    expect(rows.map((row) => row.kind)).toEqual(['refund_unknown', 'refund_failed'])
+    expect(ROW_RANK.refund_unknown).toBe(5)
+    expect(rows[0]).toMatchObject({ tableId: refund.tableId, table: '1', numbered: true })
+    expect(rows[0]?.refundUnknown).toEqual({
+      refundId: 'rf_U',
+      paymentId: 'py_1',
+      paymentNumber: 'AB3CD',
+      booking: null,
+      amountMinor: 1200,
+      chargeMinor: 1200,
+      serviceDate: '2026-10-26',
+      provider: 'Stripe',
+    })
+    expect(rows[1]?.refundFailed?.stornoMade).toBe(false)
+    expect(rows[1]?.refundFailed?.recorded).toMatchObject({
+      by: { who: { kind: 'person', name: 'Mira' } },
+      time: '23:25',
+    })
   })
 
   it('orders calls of one rank oldest first', () => {
@@ -1057,6 +1142,80 @@ describe('the money rows of "Needs you" (#115)', () => {
     ])
   })
 
+  // A closed bill whose charge nobody knows, at an account Restro was removed from (#1290).
+  it('marks a closed bill’s payment nobody knows the end of, never "the card wasn’t charged"', () => {
+    const v = view(
+      tonight({
+        alerts: [
+          payAlert('al_failed', 'payment_capture_failed'),
+          payAlert('al_unknown', 'payment_capture_failed', { outcome: 'unknown' }),
+        ],
+      }),
+    )
+    expect(v.rows.map((row) => [row.id, row.money?.outcomeUnknown])).toEqual([
+      ['al_failed', undefined],
+      ['al_unknown', true],
+    ])
+  })
+
+  it('names the provider the payment was made with, where the alert keeps it (#1290)', () => {
+    const v = view(
+      tonight({
+        alerts: [
+          payAlert('al_kept', 'payment_capture_failed', {
+            outcome: 'unknown',
+            providerKind: 'stripe',
+          }),
+          payAlert('al_none', 'payment_capture_failed', { outcome: 'unknown' }),
+          payAlert('al_gone', 'payment_capture_failed', {
+            outcome: 'unknown',
+            providerKind: 'no-such-kind',
+          }),
+          // Its words name no provider.
+          payAlert('al_failed', 'payment_capture_failed', { providerKind: 'stripe' }),
+        ],
+      }),
+    )
+    expect(
+      Object.fromEntries(
+        v.rows.map((row) => [row.id, (row.money as { provider?: string }).provider]),
+      ),
+    ).toEqual({
+      al_kept: 'Stripe',
+      al_none: undefined,
+      al_gone: undefined,
+      al_failed: undefined,
+    })
+  })
+
+  it('marks a failed capture whose bill is not closed, so the row never says it is', () => {
+    const v = view(
+      tonight({
+        alerts: [
+          payAlert('al_closed', 'payment_capture_failed'),
+          payAlert('al_open', 'payment_capture_failed', { billClosed: false }),
+        ],
+      }),
+    )
+    const moneyOf = (id: string) => v.rows.find((row) => row.id === id)?.money
+    expect(moneyOf('al_open')).toMatchObject({ billOpen: true })
+    expect(moneyOf('al_closed')).not.toHaveProperty('billOpen', true)
+  })
+
+  it('carries what the table still owes of a group payment charged in part', () => {
+    const v = view(
+      tonight({
+        alerts: [
+          payAlert('al_part', 'payment_unconfirmed', { question: 'paid', toCollectMinor: 4000 }),
+          payAlert('al_whole', 'payment_unconfirmed', { question: 'paid' }),
+        ],
+      }),
+    )
+    const moneyOf = (id: string) => v.rows.find((row) => row.id === id)?.money
+    expect(moneyOf('al_part')).toMatchObject({ toCollectMinor: 4000 })
+    expect(moneyOf('al_whole')).not.toHaveProperty('toCollectMinor', expect.anything())
+  })
+
   it("puts a payment stopped before closing after part 1's rows, for Later", () => {
     const v = view(
       tonight({
@@ -1172,6 +1331,10 @@ describe('the paying banner (#115)', () => {
     expect(waiter.paying).toEqual({ state: 'lost', canReconnect: false })
     expect(view(tonight({ paying: 'paused' })).paying?.state).toBe('paused')
     expect(view(tonight({ paying: 'restricted' })).paying?.state).toBe('restricted')
+    // #1290: the provider refuses Restro, the venue closed its account, or Restro's own key fails.
+    expect(view(tonight({ paying: 'refused' })).paying?.state).toBe('refused')
+    expect(view(tonight({ paying: 'closed' })).paying?.state).toBe('closed')
+    expect(view(tonight({ paying: 'restro_key' })).paying?.state).toBe('restro_key')
   })
 
   it('names the open setup check, to the person who finishes the setup only (RR-O1)', () => {

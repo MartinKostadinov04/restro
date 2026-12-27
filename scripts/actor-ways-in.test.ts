@@ -82,7 +82,10 @@ const PLACES: Record<string, readonly string[]> = {
   'apps/worker/src/jobs/song-refresh.ts': ['system'],
   'apps/worker/src/jobs/stock.ts': ['integration'],
   'apps/worker/src/jobs/waiter-call-lapse.ts': ['system'],
+  'apps/worker/src/payments/access-proof.ts': ['system'],
+  'apps/worker/src/payments/access-watch.ts': ['system'],
   'apps/worker/src/payments/connection.ts': ['system'],
+  'apps/worker/src/payments/refund-key.ts': ['system'],
   'apps/worker/src/publish/after-sync.ts': ['integration'],
   'apps/worker/src/sync/catalogue.ts': ['integration', 'system', 'integration'],
   'apps/worker/src/sync/photos.ts': ['integration'],
@@ -106,10 +109,12 @@ const ONLY_NAMES: Record<string, { readonly places: number; readonly why: string
   'apps/web/src/server/publish/load.ts': { places: 1, why: 'who published a version' },
   'apps/web/src/server/tonight/view.ts': { places: 1, why: 'a pause made by staff, not Restro' },
   'packages/core/src/service/context.ts': { places: 4, why: 'the actor as a row stores it' },
-  'packages/core/src/service/night-read.ts': { places: 3, why: 'names in the night’s export' },
   'packages/core/src/service/read.ts': { places: 2, why: 'names on Tonight' },
   'packages/core/src/service/reservations/read.ts': { places: 4, why: 'names on a reservation' },
-  'packages/core/src/service/staff-names.ts': { places: 2, why: 'names of staff' },
+  'packages/core/src/service/staff-names.ts': {
+    places: 5,
+    why: 'names of staff, and names in the night’s export',
+  },
 }
 
 const isKind = (text: string): text is Kind => (KINDS as readonly string[]).includes(text)

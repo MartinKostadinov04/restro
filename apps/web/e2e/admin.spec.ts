@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 
 import { leaveRoomForSignIn, noteSignIn, signInAs } from './sign-in'
-import { ADMIN_EMAIL, ADMIN_PASSWORD, VENUE_NAME } from './support'
+import { ADMIN_EMAIL, ADMIN_PASSWORD, openSettingsList, VENUE_NAME } from './support'
 
 // The whole admin frame on a production build, in Bulgarian (the default language) and English:
 // sign in, venue grid, venue workspace with its URL-mirrored tabs, language switch, sign out.
@@ -60,7 +60,7 @@ test('sign in, open a venue, switch tabs (the URL follows), switch language, sig
   // --- open the venue ------------------------------------------------------------------------
   await cards.first().getByRole('link', { name: 'Отвори' }).click()
   await expect(page).toHaveURL(/\/venues\/vn_[0-9A-Za-z]{22}\/studio$/)
-  // The sidebar names the venue (its switcher) and lists its screens by module (D161); the page's
+  // The sidebar names the venue (its switcher) and lists its places (D161, D217); the page's
   // heading names the screen. The Studio is open by default (its own spec tests it in depth).
   await expect(page.getByTestId('venue-switcher')).toContainText(VENUE_NAME)
   await expect(page.getByRole('heading', { name: 'Студио', level: 1 })).toBeVisible()
@@ -75,7 +75,8 @@ test('sign in, open a venue, switch tabs (the URL follows), switch language, sig
   await expect(page.getByRole('link', { name: 'Публикуване', exact: true })).toHaveCount(0)
   await expect(page.getByTestId('publish-button')).toBeVisible()
 
-  await page.getByRole('link', { name: 'Настройки на заведението' }).click()
+  await openSettingsList(page)
+  await page.locator('[data-nav="settings-venue"]').click()
   await expect(page).toHaveURL(/\/venues\/vn_[0-9A-Za-z]{22}\/settings$/)
   await expect(page.getByText('Europe/Sofia')).toBeVisible()
   await expect(page.getByText('07:00')).toBeVisible()
@@ -94,7 +95,7 @@ test('sign in, open a venue, switch tabs (the URL follows), switch language, sig
   // --- language: the user menu switches it, the cookie keeps it -------------------------------
   await page.getByTestId('user-menu').click()
   await page.getByRole('menuitemradio', { name: 'English' }).click()
-  await expect(page.getByRole('link', { name: 'Venue settings' })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Venue', exact: true })).toBeVisible()
   await expect(page.locator('html')).toHaveAttribute('lang', 'en')
   await page.reload()
   await expect(page.getByRole('heading', { name: 'Venue settings', level: 1 })).toBeVisible()

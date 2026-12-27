@@ -691,13 +691,15 @@ describe.skipIf(!hasDatabase)('the organisation form (as the restro_app role)', 
     expect(results.find(({ status }) => status === 'refused')).toMatchObject({ code: 'last_owner' })
   }, 60_000)
 
-  // Removing a person locks every live venue, and so does ending a role, so these two already
-  // queue at the venues: this proves the answer of the second one, not the organisation's lock.
+  // Proves the venues' locks: ending a role and removing a person both take them first, so the two
+  // queue there. Without them the two deadlock at the organisation's row; without that row's lock
+  // too, both are accepted and no owner is left.
   it('refuses the second of two when a role is ended and the other person is removed', async () => {
     const { ana, anaId, boris, borisId } = await twoOwners()
-    const results = await withoutTimeLimits(() =>
-      world.saveTogether([() => remove(borisId, user(ana)), () => archive(anaId, user(boris))]),
-    )
+    const results = await bothBeforeEitherCommits<{ status: string }>([
+      () => remove(borisId, user(ana)),
+      () => archive(anaId, user(boris)),
+    ])
     expect(results.map(({ status }) => status).sort()).toEqual(['accepted', 'refused'])
     expect(results.map((result) => ('code' in result ? result.code : null))).not.toContain('busy')
     expect(await liveOwners()).toHaveLength(1)

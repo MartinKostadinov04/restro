@@ -353,6 +353,7 @@ export async function executeCommand(
             entry,
           )
           logged.push({ ...written, kind: entry.kind })
+          return written
         },
         recordEvents: async (tableId, events) => {
           await recordGuestEvents(

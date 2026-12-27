@@ -38,6 +38,7 @@ import {
   songs,
   venues,
   withTenant,
+  withTenantAtOneMoment,
 } from '@restro/db'
 import { and, asc, desc, eq, exists, inArray, isNull, sql } from 'drizzle-orm'
 
@@ -51,8 +52,11 @@ import {
 } from '../../song-report'
 import { SONG_REPORT_KIND } from '../alert-rules'
 import { applyService } from '../apply-service'
+import { isFinalPaymentState } from '../capture-state'
 import type { ServiceOptions } from '../engine'
 import { hashPaymentHandle, type QueuePayment } from '../guest'
+import { type GuestStop, paymentStop } from '../guest-stopped'
+import { refundedInFull } from '../refund-result'
 import type { ServiceResult } from '../results'
 import { queueOrder, requestStands, songPaymentAccountOf } from './rows'
 
@@ -358,6 +362,10 @@ export interface GuestSongRequest {
   } | null
   /** He may report this request: his own ask, and no report on it yet (the command refuses the rest). */
   readonly canReport: boolean
+  /** Paying stopped before their own payment was settled: how its money stands (#1290). */
+  readonly stopped?: GuestStop
+  /** All of what their own card was charged is refunded (#1388). */
+  readonly refundedInFull?: true
 }
 
 /** What a guest's phone reads about song requests at one venue. */
@@ -461,7 +469,7 @@ export async function readGuestSongs(
   },
 ): Promise<GuestSongsRead | null> {
   const now = input.now ?? new Date()
-  return withTenant(pool, input.tenantId, async (tx) => {
+  return withTenantAtOneMoment(pool, input.tenantId, async (tx) => {
     const [venue] = await tx
       .select({
         name: venues.name,
@@ -546,6 +554,15 @@ export async function readGuestSongs(
               withdrawnAt: songSupports.withdrawnAt,
               moneyState: payments.state,
               moneyReason: payments.reason,
+              // Read for the stop (#1290) and the full refund (#1388): none leaves this function.
+              payment: {
+                id: payments.id,
+                providerKind: payments.providerKind,
+                providerAccountRef: payments.providerAccountRef,
+                capturedMinor: payments.capturedMinor,
+                refundedMinor: payments.refundedMinor,
+                sharedMinor: payments.sharedMinor,
+              },
               // The Log is the only record that the hold ever stood (#770): the same transaction that
               // sets a payment to `held` writes this entry. Keyed on the request (its index) and on
               // this guest's own payment, so another guest's hold proves nothing here.
@@ -589,6 +606,15 @@ export async function readGuestSongs(
             )
             .orderBy(desc(songSupports.supportedAt))
             .limit(GUEST_SONG_REQUESTS_SHOWN)
+
+    // How each payment of theirs stands while paying is stopped (#1290). One that ended says so.
+    const stops = new Map<string, GuestStop>()
+    for (const { payment, moneyState, moneyReason } of mine) {
+      if (payment === null || moneyState === null || isFinalPaymentState(moneyState)) continue
+      const read = { ...payment, state: moneyState, reason: moneyReason }
+      const stop = await paymentStop({ tx, venueId: input.venueId }, read)
+      if (stop !== undefined) stops.set(payment.id, stop)
+    }
 
     // His own reports, from the alert each one is (#530, row 1.18), in this same transaction. Read
     // only for the requests he asked for himself: a report belongs to the guest who asked, so one
@@ -687,6 +713,7 @@ export async function readGuestSongs(
         const waitingNow = row.status === 'waiting' && !withdrawn
         // Their own ask only, so a guest reads neither the asker's report nor the venue's reply.
         const report = row.ownAsk ? (reportBySubject.get(row.id) ?? null) : null
+        const stopped = row.payment === null ? undefined : stops.get(row.payment.id)
         return {
           id: row.id,
           kind: row.kind === 'greeting' ? 'greeting' : 'song',
@@ -714,6 +741,10 @@ export async function readGuestSongs(
           // What the command itself allows: his own ask, and no report on it yet. Anything else is
           // refused (`request_missing`, `report_open`), so the screen offers nothing it cannot do.
           canReport: row.ownAsk && report === null,
+          ...(stopped === undefined ? {} : { stopped }),
+          ...(row.moneyState === 'captured' && row.payment !== null && refundedInFull(row.payment)
+            ? { refundedInFull: true as const }
+            : {}),
         }
       }),
     }

@@ -172,6 +172,58 @@ describe('diffSnapshots', () => {
     expect(diff.renamed).toEqual([])
   })
 
+  describe('a language guests see or no longer see (D218)', () => {
+    const bulgarian = context({ locales: { default: 'bg_BG', available: ['bg_BG'] } })
+
+    it('switched off or on is one change, not one for every translated item', () => {
+      const off = snapshotOf(bar(), bulgarian)
+      expect(diffSnapshots(live(), off)).toMatchObject({
+        renamed: [],
+        otherChanged: [],
+        areas: ['languages'],
+        total: 1,
+      })
+      expect(diffSnapshots(off, live())).toMatchObject({
+        renamed: [],
+        otherChanged: [],
+        areas: ['languages'],
+        total: 1,
+      })
+    })
+
+    it('keeps an item whose only name is in it off the list: guests read the same name', () => {
+      const englishOnly = () => bar((b) => b.set(MERLOT, 'name', 'manual', { en_US: 'Merlot' }))
+      const diff = diffSnapshots(snapshotOf(englishOnly()), snapshotOf(englishOnly(), bulgarian))
+      expect(diff.renamed).toEqual([])
+      expect(diff.total).toBe(1)
+    })
+
+    it('lists the item whose description was only in it: guests no longer read one', () => {
+      const described = () =>
+        bar((b) => b.set(MERLOT, 'description', 'manual', { en_US: 'A red wine' }))
+      const diff = diffSnapshots(snapshotOf(described()), snapshotOf(described(), bulgarian))
+      expect(diff.otherChanged.map((item) => item.id)).toEqual([MERLOT])
+      expect(diff.renamed).toEqual([])
+    })
+
+    it('still lists a rename made at the same time', () => {
+      const renamed = bar((b) => b.set(MERLOT, 'name', 'manual', { bg_BG: 'Мерло резерва' }))
+      const diff = diffSnapshots(live(), snapshotOf(renamed, bulgarian))
+      expect(diff.renamed.map((item) => item.id)).toEqual([MERLOT])
+      expect(diff.total).toBe(2)
+    })
+
+    it('texts published before in a language nobody sees are no change when they go', () => {
+      // What a menu published before D218 carries: the text is there, the language is not listed.
+      const before = live()
+      const published: MenuSnapshot = {
+        ...before,
+        locales: { default: 'bg_BG', available: ['bg_BG'] },
+      }
+      expect(diffSnapshots(published, snapshotOf(bar(), bulgarian)).total).toBe(0)
+    })
+  })
+
   it('a renamed section, a moved item and a new menu title are changes outside the items', () => {
     const renamedSection = snapshotOf(
       bar((b) => b.set(WINES, 'title', 'manual', { bg_BG: 'Вина', en_US: 'Wines' })),

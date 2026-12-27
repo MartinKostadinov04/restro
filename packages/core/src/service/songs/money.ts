@@ -70,9 +70,19 @@ import {
   PAYMENT_STUCK_MS,
   SONG_HOLD_EMAIL_REFUSED_KIND,
 } from '../alert-rules'
+import { captureStopped } from '../capture-state'
+import { stopHeldWhilePaused } from '../capture-stop-rule'
 import type { ServiceTx } from '../definition'
 import { recordRetainUntil } from '../log'
+import {
+  lastCallOf,
+  logChargeNotRecorded,
+  logNotEnded,
+  logTeamTold,
+  type NotEndedCode,
+} from '../payment-trace'
 import { accepted, refused, type ServiceResult } from '../results'
+import { causeOfEnding, removalOf } from '../stop-cause'
 import {
   clockNow,
   fillAwaitingSet,
@@ -236,6 +246,7 @@ export async function releaseSongHold(
     // Never `refunded`: nothing was taken, so there is nothing to give back (row 1.18).
     toState: 'released',
     reason: command.reason,
+    ...(await endingCause(stx, payment, 'released', command.reason)),
     details: {
       amountMinor: payment.amountMinor ?? 0,
       currency: payment.currency ?? request.currency,
@@ -254,6 +265,17 @@ export async function releaseSongHold(
   return accepted(null, { details: { state: 'released' } })
 }
 
+/** What a song payment's ending links to: the entry of what stopped it, or nothing (#1290). */
+const endingCause = (
+  stx: ServiceTx,
+  payment: Pick<
+    typeof payments.$inferSelect,
+    'id' | 'state' | 'providerKind' | 'providerAccountRef'
+  >,
+  to: string,
+  reason: string,
+) => causeOfEnding(stx, { paymentId: payment.id, from: payment.state, to, reason, kept: payment })
+
 /**
  * `songs.account_gone` (D213, #1290): the venue removed Restro at the account this payment was asked
  * at, so nothing can be read or let go there any more, and the payment ends by what is known.
@@ -262,8 +284,11 @@ export async function releaseSongHold(
  *
  * **`outcome_unknown` is written only on a request that is played.** Any payment ended outside the
  * standing states counts as over with nothing taken (`moneyIsOver`), so on another request it would
- * let the guest ask and pay again though their card may have been charged. Refused there
+ * let the guest ask and pay again though their card may have been charged. Not ended there
  * (`request_not_played`), never written as another ending: the payment stays open and visible.
+ *
+ * Where it is not ended the command is accepted, changes nothing on the payment, answers why
+ * (`notEnded`) and keeps it on the payment (`logNotEnded`): a refusal would leave no trace.
  */
 export async function songAccountGone(
   stx: ServiceTx,
@@ -275,16 +300,21 @@ export async function songAccountGone(
   if (payment.settledAt !== null) {
     return accepted(null, { details: { state: payment.state, changed: false } })
   }
-  if (payment.providerAccountRef === null) return refuse('account_unrecorded')
-  if (payment.capturedMinor !== null) return refuse('payment_captured')
+  const notEnded = async (code: NotEndedCode) => {
+    const traced = { ...payment, songRequestId: request.id }
+    await logNotEnded(stx, traced, code, await removalOf(stx, payment))
+    return accepted(null, { details: { state: payment.state, changed: false, notEnded: code } })
+  }
+  if (payment.providerAccountRef === null) return notEnded('account_unrecorded')
+  if (payment.capturedMinor !== null) return notEnded('payment_captured')
   const account = { providerKind: payment.providerKind, accountRef: payment.providerAccountRef }
-  if (!(await accountRemoved(stx, account))) return refuse('account_not_removed')
+  if (!(await accountRemoved(stx, account))) return notEnded('account_not_removed')
   const captures = await stx.tx
     .select({ outcome: paymentSteps.outcome, answer: paymentSteps.answer })
     .from(paymentSteps)
     .where(and(eq(paymentSteps.paymentId, payment.id), eq(paymentSteps.step, 'capture')))
   const unknown = captureUnanswered(captures)
-  if (unknown && request.status !== 'played') return refuse('request_not_played')
+  if (unknown && request.status !== 'played') return notEnded('request_not_played')
 
   const state = unknown ? 'outcome_unknown' : 'not_charged'
   // The phone tells a guest whose second hold was on the same card by this reason (#747), so it
@@ -298,6 +328,7 @@ export async function songAccountGone(
     fromState: payment.state,
     toState: state,
     reason: ACCESS_REMOVED_REASON,
+    ...(await endingCause(stx, payment, state, ACCESS_REMOVED_REASON)),
     details: {
       amountMinor: payment.amountMinor ?? 0,
       currency: payment.currency ?? request.currency,
@@ -471,6 +502,12 @@ const CANCELLING_FROM = {
   hold_unknown: ['priced', 'awaiting_guest'],
   capture_refused: ['held'],
   /**
+   * Restro will never charge this payment (`payment.stop_capture`, #1290), so its hold is let go
+   * instead of captured, and a card form still on its way or open is given up. Only with that
+   * record: without it the song's money is still to be taken.
+   */
+  paying_unavailable: ['priced', 'awaiting_guest', 'held'],
+  /**
    * The same card already stands behind this request (#747): the hold is read as held at the
    * provider, but it does not count, so it is only *asked* to end here and the release settles it.
    */
@@ -505,6 +542,7 @@ export const SONG_CANCELLING_REASONS = Object.keys(CANCELLING_FROM) as [
  * (#1213): it is decided in the same place, against the form's own clock, and asked for from outside
  * it would cancel a form the guest still has time on. `guest_withdrew` may be asked for, because the
  * command itself makes sure of it: it changes nothing while a guest's row names the payment (#1233).
+ * So may `paying_unavailable`: it changes nothing unless the payment's capture is stopped (#1290).
  * `satisfies` keeps the two lists honest.
  *
  * `songs.release_hold` keeps the full `SONG_MONEY_REASONS` on purpose, and that is not a gap: the
@@ -516,6 +554,7 @@ export const SONG_CANCELLING_ASKS = [
   'hold_unknown',
   'capture_refused',
   'guest_withdrew',
+  'paying_unavailable',
 ] as const satisfies readonly SongCancellingReason[]
 
 /** A hold that may still stand at the provider: it is found and let go. */
@@ -575,7 +614,8 @@ export function songReleaseReason(
 /**
  * `songs.hold_created`: the provider's hold is made and the guest's card form may open. A payment
  * already carrying another provider payment is a mismatch rather than an overwrite: two holds on
- * one guest's money is exactly what must never be written down as one.
+ * one guest's money is exactly what must never be written down as one. One whose capture was stopped
+ * meanwhile (#1290) opens no form: it goes to the release with the provider's reference.
  */
 export async function songHoldCreated(
   stx: ServiceTx,
@@ -589,6 +629,13 @@ export async function songHoldCreated(
     payment.providerPaymentRef !== command.providerPaymentRef
   ) {
     return refused(null, 'payment_mismatch', { reason: 'another_provider_payment' })
+  }
+  if (payment.state === 'priced' && (await captureStopped(stx, payment.id))) {
+    await stx.tx
+      .update(payments)
+      .set({ providerPaymentRef: command.providerPaymentRef, ...stx.provenance })
+      .where(eq(payments.id, payment.id))
+    return await songHoldUnknown(stx, { paymentId: payment.id, reason: 'paying_unavailable' })
   }
   if (payment.state === 'priced') {
     const ends = new Date((await stx.dbNow()).getTime() + SONG_FORM_MS)
@@ -650,6 +697,8 @@ export async function songHoldCreated(
  *   "never confuse a pending release with money already back").
  * - **At the card form, with no guest's row naming the payment** (#1233): it is given up whatever the
  *   reading says, a hold included, because a guest who asked again pays with the new one.
+ * - **At the card form, its capture stopped** (#1290, D214): given up the same way, since the card
+ *   would never be charged. A hold that lands while paying is stopped is recorded as such with it.
  */
 export async function songHoldChecked(
   stx: ServiceTx,
@@ -681,6 +730,9 @@ export async function songHoldChecked(
     return read.status === 'released'
       ? await releaseSongHold(stx, { paymentId: payment.id, reason: 'guest_withdrew' })
       : await songHoldUnknown(stx, { paymentId: payment.id, reason: 'guest_withdrew' })
+  }
+  if (read.status !== 'released' && (await captureStopped(stx, payment.id))) {
+    return await songHoldUnknown(stx, { paymentId: payment.id, reason: 'paying_unavailable' })
   }
   if (
     read.status === 'held' &&
@@ -734,6 +786,7 @@ export async function songHoldChecked(
         ...(moved === null ? {} : { moved: true }),
       },
     })
+    await stopHeldWhilePaused(stx, payment, payment)
     // Money now stands behind this song, and a waiting song's release time counts from the newest
     // of it (D199): this guest's own tap, so their money gets the whole window the venue set, even
     // on a song somebody else asked for free hours earlier. Then the set: a song that stands from
@@ -778,7 +831,9 @@ export async function songHoldUnknown(
   if ('refusal' in locked) return refuse(locked.refusal)
   const { payment, request, support } = locked
   const reason: SongCancellingReason = command.reason ?? 'hold_unknown'
-  const wanted = reason === 'guest_withdrew' && support !== null
+  const wanted =
+    (reason === 'guest_withdrew' && support !== null) ||
+    (reason === 'paying_unavailable' && !(await captureStopped(stx, payment.id)))
   if (wanted || !(CANCELLING_FROM[reason] as readonly string[]).includes(payment.state)) {
     return accepted(null, { details: { state: payment.state, changed: false } })
   }
@@ -799,6 +854,7 @@ export async function songHoldUnknown(
     fromState: payment.state,
     toState: 'cancelling',
     reason,
+    ...(await endingCause(stx, payment, 'cancelling', reason)),
     details: { amountMinor: payment.amountMinor ?? 0, currency: payment.currency },
   })
   return accepted(null, { details: { state: 'cancelling', changed: true, reason } })
@@ -928,6 +984,7 @@ export async function songHoldStuck(
     return nothing
   }
   await raiseStuck(stx, payment, request.id, code)
+  await logTeamTold(stx, { ...payment, songRequestId: request.id }, 'not_moving', code)
   return accepted(null, { details: { state: payment.state, changed: true } })
 }
 
@@ -999,6 +1056,8 @@ async function tellRestro(
   songRequestId: string,
   code: Exclude<StuckCode, 'not_released' | 'not_taken'>,
 ): Promise<void> {
+  // On the payment first, whatever alert stands: written after the refusal, so it takes its own lock.
+  await logChargeNotRecorded(stx, payment.id, code)
   if ((await alertsAbout(stx, payment.id, code)).some((row) => row.doneAt === null)) return
   await raiseStuck(stx, payment, songRequestId, code)
 }
@@ -1020,7 +1079,13 @@ async function raiseStuck(
     audience: 'restro',
     subjectId: payment.id,
     permission: null,
-    details: { paymentId: payment.id, songRequestId, state: payment.state, code },
+    details: {
+      paymentId: payment.id,
+      songRequestId,
+      state: payment.state,
+      code,
+      ...(await lastCallOf(stx, payment.id)),
+    },
     ...stx.provenance,
     updatedAt: sql`now()`,
   })

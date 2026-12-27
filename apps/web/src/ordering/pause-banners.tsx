@@ -17,6 +17,7 @@ import {
   pauseOrderingAction,
 } from '@/server/tonight/actions'
 import type { PauseBanner, TonightView } from '@/server/tonight/view'
+import { reconnectHelps } from '@/service/payment-state-words'
 
 import { useTonightRun, wroteSomething } from './run'
 
@@ -129,10 +130,21 @@ const SETUP_WORDS = {
   legalDetails: 'pb_s_details',
 } as const
 
+/** The words of each reason card payments are stopped; an unfinished setup names what is missing. */
+const STOPPED_WORDS = {
+  paused: 'pb_paused',
+  lost: 'pb_lost',
+  restricted: 'pb_restricted',
+  refused: 'pb_refused',
+  closed: 'pb_closed',
+  restro_key: 'pb_restro_key',
+} as const
+
 /**
- * Card payments in the app are stopped (#115; paying plan Q5): shown to every role so a waiter
+ * Card payments in the app are stopped (#115; paying plan Q5): shown to everyone so a waiter
  * takes the payment at the till, stacked under any ordering pause, not dismissible. "Reconnect"
- * only for the person who may connect payments; anyone else reads who does (`pb_who`).
+ * only where connecting again helps (`reconnectHelps`) and for the person who may connect payments;
+ * anyone else reads who does (`pb_who`).
  */
 function PayingBanner({ view }: { view: TonightView }) {
   const t = useTranslations('tonight')
@@ -143,11 +155,8 @@ function PayingBanner({ view }: { view: TonightView }) {
   const text =
     paying.state === 'setup'
       ? t('pb_setup', { what: t(SETUP_WORDS[paying.missing ?? 'cardPayments'], words) })
-      : paying.state === 'paused'
-        ? t('pb_paused', words)
-        : paying.state === 'lost'
-          ? t('pb_lost', words)
-          : t('pb_restricted', words)
+      : t(STOPPED_WORDS[paying.state], words)
+  const reconnect = paying.state === 'setup' || reconnectHelps(paying.state)
   return (
     <div
       role="status"
@@ -159,11 +168,11 @@ function PayingBanner({ view }: { view: TonightView }) {
       <CreditCardIcon aria-hidden className="size-5 shrink-0 text-info" />
       <div className="min-w-0 flex-1 space-y-1">
         <p className="text-base [overflow-wrap:anywhere]">{text}</p>
-        {paying.state !== 'paused' && !paying.canReconnect ? (
+        {reconnect && !paying.canReconnect ? (
           <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">{t('pb_who')}</p>
         ) : null}
       </div>
-      {paying.state !== 'paused' && paying.canReconnect ? (
+      {reconnect && paying.canReconnect ? (
         <Button asChild variant="outline" className={WRAPS}>
           <Link href={venuePath(view.venueId, 'ordering-settings', { section: 'paying' })}>
             {t(paying.state === 'setup' ? 'pb_finish' : 'pb_reconnect')}

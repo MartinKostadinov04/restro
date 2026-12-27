@@ -94,9 +94,18 @@ export const BalanceTransactionSchema = z.looseObject({
   amount: z.int(),
 })
 
+/** A v1 account as the access reads need it: who it is (https://docs.stripe.com/api/accounts/object.md). */
+export const AccountIdSchema = z.looseObject({ id: StripeIdSchema })
+
 /** A v2 account with `configuration.merchant` and `requirements` included. */
 export const AccountSchema = z.looseObject({
   id: StripeIdSchema,
+  /**
+   * "Indicates whether the account has been closed" (nullable;
+   * https://docs.stripe.com/api/v2/core/accounts/object.md). Closing is permanent
+   * (https://docs.stripe.com/connect/accounts-v2).
+   */
+  closed: z.boolean().nullish(),
   /** The account's descriptive name (nullable; whether hosted onboarding fills it is unknown). */
   display_name: z.string().nullish(),
   configuration: z

@@ -1,0 +1,135 @@
+/**
+ * The provider's answer that comes after a payment has ended (#1290, D213). The payment stays as it
+ * ended; the Log says what the provider answered, once however often it is read again: once per
+ * payment and answer, and for each card of a group payment found charged. Money taken is the last
+ * word: nothing says "not charged" after it.
+ */
+import { logEntries, PAYMENT_HOLD_FINAL_STATES, paymentHolds, payments } from '@restro/db'
+import { and, eq, gt, sql } from 'drizzle-orm'
+
+import { billClosedUntaken, captureAnswers, isFinalPaymentState } from './capture-state'
+import type { ServiceTx } from './definition'
+
+export const LATE_ANSWER_KIND = 'payment.late_answer'
+/** *Backend*: on that entry, the card of a group payment that was charged. */
+export const LATE_HOLD_DETAIL = 'holdId'
+
+/** One step's outcome as `payment.step` records it, once its row is written. */
+interface StepOutcome {
+  readonly step: string
+  /** The card of a group payment the step is for; null otherwise. */
+  readonly holdId: string | null
+  readonly outcome: string
+  readonly answer: string | null
+}
+
+/** What a recorded step says about the guest's money, or null where it says nothing for certain. */
+function moneyOf(step: StepOutcome): 'charged' | 'not_charged' | null {
+  if (step.step !== 'capture' && step.step !== 'release') return null
+  if (step.answer === 'already_captured') return 'charged'
+  if (step.step === 'capture' && step.answer === 'landed') return 'charged'
+  if (step.outcome === 'done') return step.step === 'capture' ? 'charged' : 'not_charged'
+  if (step.step === 'capture') {
+    const noMoney = step.outcome === 'refused' || step.answer === 'gone'
+    return noMoney ? 'not_charged' : null
+  }
+  return step.outcome === 'unknown' && step.answer === 'landed' ? 'not_charged' : null
+}
+
+/** After a step is recorded: whether it answered a payment that had already ended. */
+export async function logLateStep(stx: ServiceTx, id: string, step: StepOutcome): Promise<void> {
+  const money = moneyOf(step)
+  if (money !== null) await logLateAnswer(stx, id, step.holdId, money)
+}
+
+/**
+ * Keeps the provider's answer in the Log where the payment had ended with that money not recorded:
+ * a group payment's by card (`holdId`), as another card of it may have been charged before. "Not
+ * charged" is of the whole payment: news only where it was not known, and only once every card of it
+ * is answered and none was charged. One card's payment whose bill was closed first
+ * (`billClosedUntaken`) still waits for its money: that charge is no late answer, and
+ * `payment.captured` records it.
+ */
+export async function logLateAnswer(
+  stx: ServiceTx,
+  id: string,
+  holdId: string | null,
+  answer: 'charged' | 'not_charged',
+): Promise<void> {
+  // Locked, so two readings at once write one entry.
+  const [payment] = await stx.tx
+    .select()
+    .from(payments)
+    .where(and(eq(payments.id, id), eq(payments.venueId, stx.venueId)))
+    .for('update')
+  if (payment === undefined || !isFinalPaymentState(payment.state)) return
+  if (answer === 'charged') {
+    const recorded =
+      holdId === null
+        ? payment.capturedMinor !== null || billClosedUntaken(payment)
+        : await cardRecorded(stx, id, holdId)
+    if (recorded) return
+  } else {
+    if (payment.state !== 'outcome_unknown') return
+    if ((await captureAnswers(stx, payment)).unanswered.size > 0) return
+    if (await cardTaken(stx, id)) return
+  }
+  const said = await stx.tx
+    .select({
+      answer: logEntries.toState,
+      holdId: sql<string | null>`${logEntries.details} ->> ${LATE_HOLD_DETAIL}`,
+    })
+    .from(logEntries)
+    .where(
+      and(
+        eq(logEntries.venueId, stx.venueId),
+        eq(logEntries.paymentId, id),
+        eq(logEntries.kind, LATE_ANSWER_KIND),
+      ),
+    )
+  const already = said.some((entry) =>
+    answer === 'charged'
+      ? entry.answer === 'charged' && entry.holdId === holdId
+      : entry.answer !== null,
+  )
+  if (already) return
+  await stx.log({
+    kind: LATE_ANSWER_KIND,
+    paymentId: id,
+    ...(payment.tableId === null ? {} : { tableId: payment.tableId }),
+    ...(payment.sittingId === null ? {} : { sittingId: payment.sittingId }),
+    ...(payment.reservationId === null ? {} : { reservationId: payment.reservationId }),
+    ...(payment.songRequestId === null ? {} : { songRequestId: payment.songRequestId }),
+    toState: answer,
+    details: {
+      providerKind: payment.providerKind,
+      ...(answer === 'charged' && holdId !== null ? { [LATE_HOLD_DETAIL]: holdId } : {}),
+    },
+  })
+}
+
+/**
+ * Whether the money of a card has its own record: taken, or its hold is still being let go, and
+ * what comes of that is written where it is let go (`recordLateCharge`).
+ */
+async function cardRecorded(stx: ServiceTx, id: string, holdId: string): Promise<boolean> {
+  const [hold] = await stx.tx
+    .select({ state: paymentHolds.state, capturedMinor: paymentHolds.capturedMinor })
+    .from(paymentHolds)
+    .where(and(eq(paymentHolds.paymentId, id), eq(paymentHolds.id, holdId)))
+  return (
+    hold === undefined ||
+    hold.capturedMinor !== null ||
+    !(PAYMENT_HOLD_FINAL_STATES as readonly string[]).includes(hold.state)
+  )
+}
+
+/** Whether a card of a group payment is known to have been charged. */
+async function cardTaken(stx: ServiceTx, id: string): Promise<boolean> {
+  const [taken] = await stx.tx
+    .select({ id: paymentHolds.id })
+    .from(paymentHolds)
+    .where(and(eq(paymentHolds.paymentId, id), gt(paymentHolds.capturedMinor, 0)))
+    .limit(1)
+  return taken !== undefined
+}

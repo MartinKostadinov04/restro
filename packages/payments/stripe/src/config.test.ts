@@ -110,6 +110,16 @@ describe("the platform's key (#503)", () => {
 })
 
 describe('withoutSecrets', () => {
+  it.each(['...', '…', '**********', 'ab**********'])(
+    "removes the ending of a key shown in part, as Stripe's messages do: %s (#1290)",
+    (hidden) => {
+      const key = `rk_test_${hidden}Ab12`
+      expect(withoutSecrets(`The provided key '${key}' may not. Used ${key}. Try again.`)).toBe(
+        "The provided key '[key]' may not. Used [key]. Try again.",
+      )
+    },
+  )
+
   it('removes keys, client secrets and webhook secrets from a text', () => {
     const text = [
       `key ${LIVE_KEY}`,

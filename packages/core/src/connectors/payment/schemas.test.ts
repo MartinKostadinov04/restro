@@ -98,6 +98,7 @@ describe('the provider notice', () => {
     kind: 'refund',
     accountRef: providerRef('acct_1'),
     objectRef: providerRef('ch_1'),
+    providerAt: new Date('2026-12-20T20:00:00.000Z'),
   }
 
   it("takes a pointer in the platform's words: a kind, an account and an object", () => {
@@ -108,6 +109,7 @@ describe('the provider notice', () => {
         kind: 'other',
         accountRef: null,
         objectRef: null,
+        providerAt: null,
       }).success,
     ).toBe(true)
   })
@@ -120,6 +122,8 @@ describe('the provider notice', () => {
       { ...notice, id: 'evt 1' },
       { ...notice, type: 'x'.repeat(129) },
       { ...notice, objectRef: 'ch_1' },
+      { ...notice, providerAt: '2026-12-20T20:00:00.000Z' },
+      { ...notice, providerAt: undefined },
     ]) {
       expect(ProviderNoticeSchema.safeParse(bad).success, JSON.stringify(bad)).toBe(false)
     }

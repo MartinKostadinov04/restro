@@ -294,10 +294,11 @@ export interface ServiceStrings {
  * What the guest is told about the money of a song request (#523; D163, decision log row 1.18).
  *
  * The one promise these words keep: **a release is not a refund**. Nothing was ever taken from the
- * card, so no line here may say money is coming back — the guest is told that nothing was taken.
+ * card, so no release may say money is coming back — the guest is told that nothing was taken.
  * The refund words of the bill (`paidRefundSending`, `paidRefunded`, `paidRefundFailed`) are for
  * money that did leave the card and is on its way back; a song that did not play never reaches
- * them, and `song-money.test.ts` holds the two sets apart in both languages.
+ * them, and `song-money.test.ts` holds the two sets apart in both languages. `playedRefunded` alone
+ * says refunded: the song played, its payment was taken, and all of it was given back (#1388).
  *
  * SR-4 (#524) owns the song screen and where each of these lines sits on it; this ticket owns the
  * words themselves, because its releases are what the guest reads.
@@ -312,6 +313,8 @@ export interface SongMoneyStrings {
   readonly settling: string
   /** The one path that takes the money (D163): the DJ marked the song played. */
   readonly taken: string
+  /** The song played, and all of what this guest's card was charged is refunded since (#1388). */
+  readonly playedRefunded: string
   /** The song played and the money never moved: no reason given, there is nothing he can do. */
   readonly playedNotTaken: string
   /** The DJ marked it not played, or refused it: nothing was taken. */
@@ -406,6 +409,10 @@ export interface ShareStrings {
    * (D202, #1068).
    */
   readonly refunded: string
+  /** This guest's own card was charged, and its refund did not go through (#1290). */
+  readonly refundFailed: string
+  /** This guest's own card was charged, and nobody knows whether it was refunded (#1290). */
+  readonly refundUnknown: string
   /**
    * Above what is left, while the share takes parts again because one card did not go through
    * after the bill was set aside (D202, #1068).
@@ -510,6 +517,11 @@ export interface PayingStrings {
   readonly payLater: string
   readonly waiting: string
   readonly paid: string
+  /**
+   * This guest's own card was charged, and all of it is refunded, whether or not the bill is paid
+   * yet (#1388): the whole screen, in the place of "Paid" and all that stands under it.
+   */
+  readonly refundedInFull: string
   readonly paidNumber: string
   readonly paidReceipt: string
   /** The pay screen's optional email field (#186): "Receipt by email (optional)". */
@@ -544,6 +556,16 @@ export interface PayingStrings {
   readonly backToBill: string
   readonly checkingTitle: string
   readonly checkingBody: string
+  /** What a guest reads when card payments stop before their payment is settled (#1290). */
+  readonly stopped: {
+    /** The payment is open and nobody can say that nothing was charged. */
+    readonly checkingTitle: string
+    readonly checkingBody: string
+    /** Under "Nothing was charged", where a hold was made for this guest. */
+    readonly pending: string
+    /** This guest's part of a shared bill was charged before the rest stopped. */
+    readonly charged: (amount: string) => string
+  }
   /** Ended with nothing charged, by how it ended. */
   readonly ended: { readonly [E in Exclude<PayEnd, 'below_minimum'>]: string }
   /** Released after the pricing, below the venue's smallest card payment (`min` the amount). */
@@ -744,6 +766,8 @@ export interface SongStrings {
     readonly greetingMoney: {
       readonly settling: string
       readonly taken: string
+      /** Read out, and all of what the card was charged is refunded since (#1388). */
+      readonly playedRefunded: string
       readonly playedNotTaken: string
       /** Read out, and nobody can say whether the payment was taken (#1290). */
       readonly playedUnconfirmed: string
@@ -820,11 +844,17 @@ export interface SongStrings {
      * `SongMoneyNote`, for a song and a greeting alike. The bank lets the hold go and Restro does
      * not, so none of them says that we release it. Nobody at the venue is told of such a payment,
      * so none of them says that the venue is checking.
+     *
+     * The last three are of a payment still open while card payments are stopped (#1290):
+     * `pausedHeld` is `paused` where a hold was made for this guest.
      */
     readonly moneyNote: {
       readonly notCharged: string
       readonly bankReleases: string
       readonly askStaff: string
+      readonly paused: string
+      readonly pausedHeld: string
+      readonly beingChecked: string
     }
     /** The note above a request the guest joined (#784). Like `sameSong`, it names no price. */
     readonly joined: string
@@ -986,12 +1016,20 @@ export interface BookingStrings {
     readonly formFailed: string
     readonly held: (amount: string) => string
     readonly taken: (amount: string) => string
+    /** All of what was taken is refunded (#1388): in the place of `taken`, and on the guest's link. */
+    readonly refunded: (amount: string) => string
     readonly released: string
     readonly notTaken: string
     /** Restro lost access to the club's payment account (D213): nothing was taken. */
     readonly notCharged: string
     /** The same, with no answer whether the money was taken. */
     readonly checking: string
+    /** While card payments are stopped at the venue (#1290): the prepayment waits for them. */
+    readonly stopped: {
+      readonly paused: string
+      readonly held: (amount: string) => string
+      readonly checking: string
+    }
   }
   readonly refusals: {
     readonly booking_off: string
@@ -1383,6 +1421,7 @@ const EN: Strings = {
       held: 'Held until your song plays · nothing taken yet',
       settling: 'Played · the payment is being processed',
       taken: 'Played · paid',
+      playedRefunded: 'Played · refunded in full',
       playedNotTaken: 'Played · nothing was taken',
       notPlayed: 'Not played · nothing was taken',
       withdrawn: 'You took it back · nothing was taken',
@@ -1446,6 +1485,8 @@ const EN: Strings = {
       payLater: 'Pay later',
       waiting: 'Processing your payment…',
       paid: 'Paid',
+      refundedInFull:
+        'Your card was refunded in full. If there is still something to pay, the staff will tell you.',
       paidNumber: 'Payment number',
       paidReceipt: 'Show this number to your waiter. Your waiter brings your receipt.',
       receiptEmail: 'Receipt by email (optional)',
@@ -1470,6 +1511,13 @@ const EN: Strings = {
       backToBill: 'Back to the bill',
       checkingTitle: 'The venue is checking the payment',
       checkingBody: 'You don’t need to do anything. If you have a question, call a waiter.',
+      stopped: {
+        checkingTitle: 'Your payment is being checked',
+        checkingBody: 'Do not pay again. Ask your waiter.',
+        pending: 'If your bank shows the amount as pending, it drops off within a few days.',
+        charged: (amount) =>
+          `Your card was charged ${amount}. Show this to your waiter. Do not pay this part again.`,
+      },
       ended: {
         busy: 'Paying in the app is busy, try again in a minute or call a waiter.',
         paying_paused: 'Card payments are paused right now. Nothing was charged. Ask your waiter.',
@@ -1524,6 +1572,10 @@ const EN: Strings = {
         billChanged: 'The bill changed. Nothing was charged.',
         refunded:
           'Paying together has ended and the bill is still open. Every card that paid is being refunded in full.',
+        refundFailed:
+          'Your card was charged, and we couldn’t refund it. Please ask the staff to give the money back.',
+        refundUnknown:
+          'Your card was charged. We couldn’t confirm whether it was refunded. Please ask the staff.',
         shortOfCard:
           'One card didn’t go through; the other cards have paid. Pay what’s left to finish.',
         startAgain: 'Start again',
@@ -1581,11 +1633,19 @@ const EN: Strings = {
       formFailed: 'The card form didn’t load. Try again in a moment.',
       held: (amount) => `Your card holds ${amount}. It is taken only when the club confirms.`,
       taken: (amount) => `The prepayment of ${amount} is taken.`,
+      refunded: (amount) =>
+        `The prepayment of ${amount} was refunded in full. Call the club if you need to.`,
       released: 'Nothing was taken from your card.',
       notTaken: 'The prepayment was not taken. The club will write to you.',
       notCharged:
         'The prepayment was not taken. If your bank is holding the amount, it will be released. The club will write to you.',
       checking: 'We couldn’t confirm whether the prepayment was taken. The club will write to you.',
+      stopped: {
+        paused: 'Card payments are paused right now. Your booking is not paid yet.',
+        held: (amount) =>
+          `Your card holds ${amount}. Nothing has been taken yet. It can still be taken for this booking.`,
+        checking: 'Your payment is being checked. Do not pay again. Call the club if you need to.',
+      },
     },
     refusals: {
       booking_off:
@@ -1744,6 +1804,7 @@ const EN: Strings = {
       greetingMoney: {
         settling: 'Read out · the payment is being processed',
         taken: 'Read out · paid',
+        playedRefunded: 'Read out · refunded in full',
         playedNotTaken: 'Read out · nothing was taken',
         playedUnconfirmed: 'Read out · we couldn’t confirm whether the payment was taken',
       },
@@ -1782,6 +1843,10 @@ const EN: Strings = {
           'Your card will not be charged. Any amount your bank reserved will be released.',
         bankReleases: 'Any amount your bank reserved will be released.',
         askStaff: 'If you have a question, ask the staff.',
+        paused: 'Card payments are paused right now. Nothing was charged.',
+        pausedHeld:
+          'Card payments are paused right now. Nothing was charged. If your bank shows the amount as pending, it drops off within a few days.',
+        beingChecked: 'Your payment is being checked. Do not pay again. Ask the staff.',
       },
       joined: 'This song was already asked for, so you joined that request.',
     },
@@ -2150,6 +2215,7 @@ const BG: Strings = {
       held: 'Запазена сума · още нищо не е взето',
       settling: 'Пусната · плащането се обработва',
       taken: 'Пусната · платено',
+      playedRefunded: 'Пусната · сумата е върната изцяло',
       playedNotTaken: 'Пусната · нищо не е взето',
       notPlayed: 'Не е пусната · нищо не е взето',
       withdrawn: 'Оттеглихте заявката · нищо не е взето',
@@ -2215,6 +2281,8 @@ const BG: Strings = {
       payLater: 'Плати по-късно',
       waiting: 'Обработваме плащането…',
       paid: 'Платено',
+      refundedInFull:
+        'Цялата сума е върната на картата ви. Ако остава нещо за плащане, персоналът ще ви каже.',
       paidNumber: 'Номер на плащането',
       paidReceipt: 'Покажете този номер на сервитьора. Сервитьорът ще ви донесе касовата бележка.',
       receiptEmail: 'Касова бележка по имейл (по желание)',
@@ -2240,6 +2308,13 @@ const BG: Strings = {
       backToBill: 'Към сметката',
       checkingTitle: 'Заведението проверява плащането',
       checkingBody: 'Не е нужно да правите нищо. Ако имате въпрос, повикайте сервитьор.',
+      stopped: {
+        checkingTitle: 'Плащането ви се проверява',
+        checkingBody: 'Не плащайте отново. Попитайте сервитьора.',
+        pending: 'Ако банката ви показва сумата като чакаща, тя ще изчезне до няколко дни.',
+        charged: (amount) =>
+          `Картата ви е таксувана с ${amount}. Покажете това на сервитьора. Не плащайте тази част отново.`,
+      },
       ended: {
         busy: 'Плащането в приложението е заето. Опитайте след минута или повикайте сервитьор.',
         paying_paused:
@@ -2295,6 +2370,10 @@ const BG: Strings = {
         billChanged: 'Сметката се промени. Нищо не е таксувано.',
         refunded:
           'Общото плащане приключи и сметката остава отворена. Всяка карта, която е платила, получава цялата сума обратно.',
+        refundFailed:
+          'Картата ви е таксувана, но не успяхме да върнем сумата. Помолете персонала да ви я върне.',
+        refundUnknown:
+          'Картата ви е таксувана. Не успяхме да потвърдим дали сумата е върната. Моля, попитайте персонала.',
         shortOfCard:
           'Едно плащане с карта не мина, останалите карти са платили. Платете остатъка, за да приключите.',
         startAgain: 'Започни отначало',
@@ -2353,11 +2432,20 @@ const BG: Strings = {
       held: (amount) =>
         `По картата ви са задържани ${amount}. Сумата се взема само когато клубът потвърди.`,
       taken: (amount) => `Предплащането от ${amount} е взето.`,
+      refunded: (amount) =>
+        `Предплащането от ${amount} е върнато изцяло. Обадете се на клуба, ако е нужно.`,
       released: 'Нищо не е взето от картата ви.',
       notTaken: 'Предплащането не беше взето. Клубът ще ви пише.',
       notCharged:
         'Предплащането не беше взето. Ако банката е задържала сумата, тя ще бъде освободена. Клубът ще ви пише.',
       checking: 'Не успяхме да потвърдим дали предплащането е взето. Клубът ще ви пише.',
+      stopped: {
+        paused: 'Плащането с карта в момента е спряно. Резервацията ви още не е платена.',
+        held: (amount) =>
+          `По картата ви са задържани ${amount}. Още нищо не е взето. Сумата все още може да бъде взета за тази резервация.`,
+        checking:
+          'Плащането ви се проверява. Не плащайте отново. Обадете се на клуба, ако е нужно.',
+      },
     },
     refusals: {
       booking_off:
@@ -2521,6 +2609,7 @@ const BG: Strings = {
       greetingMoney: {
         settling: 'Прочетен · плащането се обработва',
         taken: 'Прочетен · платено',
+        playedRefunded: 'Прочетен · сумата е върната изцяло',
         playedNotTaken: 'Прочетен · нищо не е взето',
         playedUnconfirmed: 'Прочетен · не успяхме да потвърдим дали плащането е взето',
       },
@@ -2559,6 +2648,10 @@ const BG: Strings = {
           'Картата ви няма да бъде таксувана. Ако банката е запазила сума, тя ще бъде освободена.',
         bankReleases: 'Ако банката е запазила сума, тя ще бъде освободена.',
         askStaff: 'Ако имате въпрос, попитайте персонала.',
+        paused: 'Плащането с карта в момента е спряно. Нищо не е таксувано.',
+        pausedHeld:
+          'Плащането с карта в момента е спряно. Нищо не е таксувано. Ако банката ви показва сумата като чакаща, тя ще изчезне до няколко дни.',
+        beingChecked: 'Плащането ви се проверява. Не плащайте отново. Попитайте персонала.',
       },
       joined: 'Тази песен вече е заявена, затова се присъединихте към тази заявка.',
     },

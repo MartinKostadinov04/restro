@@ -25,6 +25,10 @@
 // back and asked again, and their row names the new payment. It is let go from whatever state it is
 // in: at the card form it is given up without waiting for the form's end, and it is never taken.
 //
+// **While paying is stopped nothing is captured** (#1290, D214): a payment open then is recorded as
+// never to be charged and let go, whether or not the song was played, and paying's return changes
+// nothing for it.
+//
 // **Whether the DJ's minute is over is read off the database's clock**, never this worker's own, which
 // may run ahead of it (#1241).
 //
@@ -48,10 +52,12 @@
 
 import {
   type Currency,
+  isAccountRefusal,
   PaymentIdSchema,
   type PaymentJob,
   type PaymentProvider,
   type ProviderPayment,
+  type ProviderRef,
   providerRef,
 } from '@restro/core'
 import {
@@ -70,7 +76,7 @@ import { and, eq, sql } from 'drizzle-orm'
 
 import type { Logger } from '../logger'
 import { refusalFields } from '../payments/refusal-log'
-import { accountToAsk } from './payment-account'
+import { accountToAsk, accountUnrecorded, callIdOf, type StepRecorded } from './payment-account'
 
 /** How many steps one prepare run takes at most (a hold, a check's hand-over, a capture). */
 const PREPARE_STEPS = 6
@@ -91,6 +97,7 @@ export interface SongHoldAccount {
   readonly accountRef: string | null
   readonly state: string
   readonly payingPausedAt: Date | null
+  readonly checks: unknown
 }
 
 /**
@@ -109,7 +116,12 @@ export interface SongHoldKit {
     idempotencyKey: string,
     /** The account a hold is asked at, for `createHold` only (#1287). */
     providerAccountRef?: string,
-  ): (outcome: StepOutcome, answer?: string | null) => Promise<void>
+  ): (
+    outcome: StepOutcome,
+    answer?: string | null,
+    /** The provider's own id of the call, where it answered it (`callIdOf`, #1290). */
+    requestId?: string | null,
+  ) => Promise<StepRecorded>
   latestStep(
     step: StepName,
   ): Promise<{ readonly outcome: string; readonly answer: string | null } | null>
@@ -125,6 +137,16 @@ export interface SongHoldKit {
   }): Promise<boolean>
   /** Whether a capture of this payment has no definite answer: the money may be taken (D213). */
   captureUnanswered(): Promise<boolean>
+  /** Whether Restro will never charge this payment (core's `payment.stop_capture`, #1290). */
+  captureStopped(): Promise<boolean>
+  /**
+   * Gives an earlier capture with no answer one, for a hold that is never to be taken: read, and
+   * released where it still stands (#1290). The reading comes back where the money was taken.
+   */
+  answerUnanswered(
+    asked: { readonly provider: PaymentProvider; readonly accountRef: ProviderRef },
+    paymentRef: ProviderRef,
+  ): Promise<ProviderPayment | null>
   currency(code: string): Currency
   queuePrepare(afterSeconds?: number): Promise<void>
   queueCheck(afterMs: number): Promise<void>
@@ -192,9 +214,7 @@ function isOver(payment: ProviderPayment): boolean {
 
 /** Why a refused hold ends before it began. */
 function holdRefusalReason(code: string | null): SongMoneyReason {
-  return code === 'access_lost' || code === 'account_restricted'
-    ? 'paying_unavailable'
-    : 'hold_refused'
+  return isAccountRefusal(code) ? 'paying_unavailable' : 'hold_refused'
 }
 
 /** The reading a check records, restated field by field (as `payment.check` does). */
@@ -269,7 +289,9 @@ async function hold(kit: SongHoldKit, { payment, support }: NamedRead): Promise<
     account.accountRef === null ||
     account.providerKind !== payment.providerKind ||
     account.state !== 'connected' ||
-    account.payingPausedAt !== null
+    account.payingPausedAt !== null ||
+    // Never to be charged (#1290): no card is asked for either.
+    (await kit.captureStopped())
   ) {
     await letGo('paying_unavailable')
     return
@@ -300,7 +322,7 @@ async function hold(kit: SongHoldKit, { payment, support }: NamedRead): Promise<
     outcome = { kind: 'unknown', reason: 'threw' }
   }
   if (outcome.kind === 'unknown') {
-    await step('unknown', outcome.reason === 'threw' ? 'threw' : 'unknown')
+    await step('unknown', outcome.reason === 'threw' ? 'threw' : 'unknown', callIdOf(outcome))
     await kit.apply({ type: 'songs.hold_unknown', paymentId: payment.id })
     return
   }
@@ -309,7 +331,7 @@ async function hold(kit: SongHoldKit, { payment, support }: NamedRead): Promise<
       { paymentId: payment.id, ...refusalFields(outcome.refusal) },
       'the provider refused to make a song request’s hold',
     )
-    await step('refused', outcome.refusal.code)
+    await step('refused', outcome.refusal.code, callIdOf(outcome))
     // The one refusal that says the provider would not take a field of our request: for this call
     // that field is the address the guest left (#915; D189 point 1a). It should not happen - no
     // address Restro's own boundary accepts was refused when the provider's sandbox was measured
@@ -329,7 +351,7 @@ async function hold(kit: SongHoldKit, { payment, support }: NamedRead): Promise<
     await letGo(holdRefusalReason(outcome.refusal.code))
     return
   }
-  await step('done')
+  await step('done', null, callIdOf(outcome))
   const made = await kit.apply({
     type: 'songs.hold_created',
     paymentId: payment.id,
@@ -341,6 +363,15 @@ async function hold(kit: SongHoldKit, { payment, support }: NamedRead): Promise<
   if (made.state === 'awaiting_guest') await kit.queueCheck(SONG_FORM_MS)
 }
 
+/** A hold that will never be taken because paying is stopped: the release lets it go (#1290). */
+async function giveUp(kit: SongHoldKit, paymentId: string): Promise<void> {
+  await kit.apply({
+    type: 'songs.hold_unknown',
+    paymentId,
+    reason: 'paying_unavailable' satisfies SongCancellingReason,
+  })
+}
+
 /**
  * `held`, taken: the amount the play-mark makes due, never above what the card holds. A capture
  * refused with the hold still standing gives the hold up: the song played, the venue lost the sale,
@@ -349,6 +380,12 @@ async function hold(kit: SongHoldKit, { payment, support }: NamedRead): Promise<
  * once the provider has let the hold go: its own answer to the release call, or a reading that
  * shows the hold gone. Writing `released` here would say the card is free while it stays frozen
  * for the provider's whole authorisation lifetime, which is the one thing this file must never do.
+ *
+ * A hold Restro will never take (core's `payment.stop_capture`, #1290) is given up the same way,
+ * with no call to take it. So is one that falls due while paying is stopped: that is recorded first.
+ * Where an earlier call to take it has no answer, that is answered before anything is recorded, as
+ * for a table's payment: money that was taken is recorded as taken, and a hold that still stands is
+ * released at the provider. Until the provider says one or the other nothing is written down.
  */
 async function capture(kit: SongHoldKit, found: NamedRead): Promise<void> {
   const { payment, support } = found
@@ -366,7 +403,27 @@ async function capture(kit: SongHoldKit, found: NamedRead): Promise<void> {
   const paymentRef = providerRef(payment.providerPaymentRef)
   const idempotencyKey = await kit.providerKey('capture')
   const step = kit.recordStep('capture', idempotencyKey)
-  await step('attempting')
+  const attempt = await step('attempting')
+  if (attempt === 'paying_stopped') {
+    const stopCapture = () =>
+      kit.apply({ type: 'payment.stop_capture', paymentId: payment.id, reason: 'paying_paused' })
+    let stopped = await stopCapture()
+    if (stopped.code === 'capture_unanswered') {
+      const taken = await kit.answerUnanswered(asked, paymentRef)
+      if (taken !== null) {
+        await recordTaken(kit, payment.id, taken.capturedMinor)
+        return
+      }
+      stopped = await stopCapture()
+    }
+    if (stopped.code !== null) {
+      throw kit.retry('a song request’s hold could not be recorded as never to be taken')
+    }
+  }
+  if (attempt !== 'recorded') {
+    await giveUp(kit, payment.id)
+    return
+  }
   let outcome: Awaited<ReturnType<PaymentProvider['capture']>>
   try {
     outcome = await provider.capture({ accountRef, paymentRef, amountMinor, idempotencyKey })
@@ -375,7 +432,7 @@ async function capture(kit: SongHoldKit, found: NamedRead): Promise<void> {
     outcome = { kind: 'unknown', reason: 'threw' }
   }
   if (outcome.kind === 'done') {
-    await step('done')
+    await step('done', null, callIdOf(outcome))
     await recordTaken(kit, payment.id, outcome.result.capturedMinor)
     return
   }
@@ -394,8 +451,13 @@ async function capture(kit: SongHoldKit, found: NamedRead): Promise<void> {
   const held = reading.complete && reading.value.status === 'held'
   // Nothing said no and the hold stands: asked again with a new key (`not_landed`).
   const again = held && (refusal === null || NOT_A_NO.includes(refusal))
-  if (refusal !== null && !again) await step('refused', refusal)
-  else await step('unknown', landed ? 'landed' : gone ? 'gone' : held ? 'not_landed' : 'unknown')
+  if (refusal !== null && !again) await step('refused', refusal, callIdOf(outcome))
+  else
+    await step(
+      'unknown',
+      landed ? 'landed' : gone ? 'gone' : held ? 'not_landed' : 'unknown',
+      callIdOf(outcome),
+    )
   if (landed && reading.complete) {
     await recordTaken(kit, payment.id, reading.value.capturedMinor)
     return
@@ -434,7 +496,8 @@ const NOT_A_NO: readonly string[] = ['key_reused', 'already_captured']
  * so a payment that can't end this way stays open and visible.
  */
 async function endAtRemovedAccount(kit: SongHoldKit, { payment }: Read): Promise<boolean> {
-  if (payment.settledAt !== null || !(await kit.accountGone(payment))) return false
+  if (payment.settledAt !== null) return false
+  if (!(await kit.accountGone(payment)) && !(await accountUnrecorded(kit, payment))) return false
   const ended = await kit.apply({ type: 'songs.account_gone', paymentId: payment.id })
   return ended.code === null && ended.details.changed === true
 }
@@ -482,10 +545,10 @@ async function release(kit: SongHoldKit, found: Read): Promise<void> {
     await find('attempting')
     const found_ = await provider.findByPaymentId(accountRef, PaymentIdSchema.parse(payment.id))
     if (!found_.complete) {
-      await find('unknown', 'incomplete')
+      await find('unknown', 'incomplete', callIdOf(found_))
       throw kit.retry('the provider could not say whether a song request’s hold was made')
     }
-    await find('done', found_.value === null ? 'none' : 'found')
+    await find('done', found_.value === null ? 'none' : 'found', callIdOf(found_))
     if (found_.value === null) {
       await notFound()
       return
@@ -493,13 +556,24 @@ async function release(kit: SongHoldKit, found: Read): Promise<void> {
     if (await ended(found_.value)) return
     paymentRef = found_.value.ref.provider
   }
+  // Refused for Restro's access, it waits: Restro's team is told once, after 30 minutes (#1290).
+  const tellReleaseWaits = (requestId: string | null) =>
+    kit.apply({
+      type: 'payment.access_waiting',
+      paymentId: payment.id,
+      step: 'release',
+      requestId,
+    })
   // A release the provider refused is read back first (the recovery does it every 10 minutes).
   // Where the payment is still open it is asked again under a new key (`not_landed`), until it lands
   // or the provider drops the payment: a guest's money must not stay held.
   const lastRelease = await kit.latestStep('release')
   if (lastRelease?.outcome === 'refused' && lastRelease.answer !== 'not_found') {
     const reading = await provider.readPayment(accountRef, providerRef(paymentRef))
-    if (!reading.complete) throw kit.retry('the refused song hold could not be read back')
+    if (!reading.complete) {
+      if (isAccountRefusal(lastRelease.answer)) await tellReleaseWaits(null)
+      throw kit.retry('the refused song hold could not be read back')
+    }
     if (await ended(reading.value)) return
     await kit.recordStep('release', await kit.providerKey('release'))('unknown', 'not_landed')
   }
@@ -521,12 +595,12 @@ async function release(kit: SongHoldKit, found: Read): Promise<void> {
     outcome = { kind: 'unknown', reason: 'threw' }
   }
   if (outcome.kind === 'done') {
-    await step('done')
+    await step('done', null, callIdOf(outcome))
     await settle()
     return
   }
   if (outcome.kind === 'refused' && outcome.refusal.code === 'not_found') {
-    await step('refused', 'not_found')
+    await step('refused', 'not_found', callIdOf(outcome))
     await notFound()
     return
   }
@@ -536,18 +610,21 @@ async function release(kit: SongHoldKit, found: Read): Promise<void> {
   const reading = await provider.readPayment(accountRef, providerRef(paymentRef))
   const gone = reading.complete && reading.value.status === 'released'
   if (outcome.kind === 'refused') {
-    await step('refused', outcome.refusal.code)
+    await step('refused', outcome.refusal.code, callIdOf(outcome))
     if (reading.complete && (await ended(reading.value))) return
     kit.log.error(
       { paymentId: payment.id, ...refusalFields(outcome.refusal) },
       'the provider refused to release a song request’s hold that Restro let go',
     )
+    if (isAccountRefusal(outcome.refusal.code)) {
+      await tellReleaseWaits(outcome.refusal.trace?.requestId ?? null)
+    }
     return
   }
   // Held, declined or never touched, the cancel did not land. The provider keeps a server error under
   // its key and answers it again, so asking under the same one would never cancel it.
   const still = reading.complete && !gone && reading.value.status !== 'captured'
-  await step('unknown', gone ? 'landed' : still ? 'not_landed' : 'unknown')
+  await step('unknown', gone ? 'landed' : still ? 'not_landed' : 'unknown', callIdOf(outcome))
   if (reading.complete && (await ended(reading.value))) return
   throw kit.retry('a song request’s release has an unknown outcome')
 }
@@ -597,6 +674,16 @@ async function decide(kit: SongHoldKit, found: Read): Promise<'next' | 'wait'> {
 }
 
 /**
+ * Never to be charged (#1290): its card is let go now, whether or not its song was played. One its
+ * request lets go anyway keeps the reason the request gives.
+ */
+async function isGivenUp(kit: SongHoldKit, found: Read): Promise<boolean> {
+  const { state } = found.payment
+  if (state !== 'awaiting_guest' && (state !== 'held' || stepOf(found) === 'release')) return false
+  return kit.captureStopped()
+}
+
+/**
  * `payment-prepare` for a song request's hold: moves it as far as it goes without the guest. Throws
  * the kit's retry error when a step concluded nothing.
  */
@@ -619,6 +706,7 @@ export async function prepareSongHold(kit: SongHoldKit): Promise<SongHoldRunOutc
         reason: 'guest_withdrew' satisfies SongCancellingReason,
       })
     } else if (payment.state === 'priced' && isNamed(found)) await hold(kit, found)
+    else if (await isGivenUp(kit, found)) await giveUp(kit, payment.id)
     else if (payment.state === 'cancelling') await release(kit, found)
     else if (payment.state === 'held') {
       if ((await decide(kit, found)) === 'wait') return { kind: 'at', state: payment.state }
@@ -682,7 +770,7 @@ export async function checkSongHold(kit: SongHoldKit): Promise<SongHoldRunOutcom
   const state = checked.state ?? payment.state
   if (state === 'cancelling') {
     await kit.queuePrepare()
-  } else if (state === 'held' && stepOf(found) !== 'wait') {
+  } else if (state === 'held' && (stepOf(found) !== 'wait' || (await kit.captureStopped()))) {
     await kit.queuePrepare()
   } else if (checked.state === 'awaiting_guest' && payment.sessionEndsAt !== null) {
     // Never after a refusal: past the form's end it would ask the provider again every second. The

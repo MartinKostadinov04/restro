@@ -60,6 +60,11 @@ const STAFF: readonly [string, (row: Row) => Record<string, unknown>][] = [
   ],
   ['payment.storno_done', (r) => ({ type: 'payment.storno_done', refundId: r.refund })],
   [
+    'payment.refund_answer',
+    (r) => ({ type: 'payment.refund_answer', refundId: r.refund, answer: 'not_refunded' }),
+  ],
+  ['payment.no_receipt', (r) => ({ type: 'payment.no_receipt', refundId: r.refund })],
+  [
     'payment.refund_failed_seen',
     (r) => ({ type: 'payment.refund_failed_seen', refundId: r.refund }),
   ],
@@ -410,10 +415,19 @@ describe.skipIf(!hasDatabase)('a command naming another venue of the organisatio
         { type: 'ordering.undo_pause', pauseId: v2.pause, undo } as never,
         staffContext(),
       )
+      const answers = []
+      for (const type of ['payment.refund_answer_undo', 'payment.no_receipt_undo']) {
+        const command = { type, refundId: v2.refund, undo }
+        answers.push((await applyService(world.app, command as never, staffContext())).result)
+      }
       expect(await picture(v2.venue)).toEqual(before)
       expect(call.result).toMatchObject({ status: 'refused', code: 'call_missing' })
       // The token is of another pause, so it stops before the venue check.
       expect(pause.result).toMatchObject({ status: 'refused', code: 'undo_stale' })
+      // Nor is it of an answer about that refund.
+      for (const result of answers) {
+        expect(result).toMatchObject({ status: 'refused', code: 'invalid_command' })
+      }
       await applyService(
         world.app,
         { type: 'ordering.undo_pause', pauseId: String(paused.details?.pauseId), undo } as never,

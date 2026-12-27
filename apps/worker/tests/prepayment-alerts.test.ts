@@ -21,7 +21,7 @@ import {
 import { archiveVenue, provisionTenant, provisionVenue } from '@restro/core/apply'
 import {
   applyService,
-  hasOpenPrepayment,
+  openCardPayment,
   PAYMENT_STUCK_MS,
   requestBooking,
   type ServiceCommand,
@@ -154,7 +154,7 @@ describe.skipIf(!hasDatabase)("a booking's prepayment that goes wrong (#657, #66
       )
     ).length
 
-  /** The venue's prepayments not settled yet: what holds its deletion back (`hasOpenPrepayment`). */
+  /** The venue's prepayments not settled yet: what holds its deletion back (`openCardPayment`). */
   const openPrepayments = async () =>
     (
       await query<{ n: number }>(
@@ -431,7 +431,14 @@ describe.skipIf(!hasDatabase)("a booking's prepayment that goes wrong (#657, #66
       await expect(check(paymentId)).rejects.toThrow(PaymentStepRetry)
       const raised = await alertsOf(paymentId, 'payment_stuck')
       expect(raised.map((alert) => alert.details)).toEqual([
-        { paymentId, reservationId, tableId: null, state: 'awaiting_guest' },
+        {
+          paymentId,
+          reservationId,
+          tableId: null,
+          state: 'awaiting_guest',
+          lastCall: 'createHold',
+          lastAnswer: 'done',
+        },
       ])
       expect(await stored(paymentId)).toMatchObject({ state: 'awaiting_guest' })
 
@@ -619,7 +626,7 @@ describe.skipIf(!hasDatabase)("a booking's prepayment that goes wrong (#657, #66
     expect(await apply({ type: 'payment_account.disconnect' } as ServiceCommand)).toMatchObject({
       details: { state: 'disconnected', changed: true },
     })
-    await archiveVenue(pool, tenantId, venueId, { openPrepayments: hasOpenPrepayment })
+    await archiveVenue(pool, tenantId, venueId, { openCardPayment })
     const [venue] = await query<{ archived: boolean }>(
       'select archived_at is not null as archived from restro.venues where id = $1',
       [venueId],

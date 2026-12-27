@@ -178,8 +178,11 @@ test.beforeAll(async ({ browser }) => {
   const address = await addressOfVenue({ venueId })
   expect(address.slug).toBe(PUBLISH_SLUG)
   guestPath = address.path
-  // The venue's page names its guest address under its name (D84).
+  // The venue's settings page names its guest address under its title (D84); the Studio's title
+  // names the menu instead (#1367).
+  await page.goto(`/venues/${venueId}/settings`)
   await expect(page.getByTestId('venue-header-address')).toHaveText(GUEST_ADDRESS)
+  await page.goto(`/venues/${venueId}`)
   // English from here on (the sign-in page was in Bulgarian, the default).
   await owner.addCookies([{ name: 'NEXT_LOCALE', value: 'en', url: new URL(page.url()).origin }])
   ownerState = await owner.storageState()

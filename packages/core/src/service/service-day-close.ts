@@ -265,7 +265,8 @@ export async function serviceDayTotals(
         and reason in (${unconfirmedReasons}) and ${tableKinds}) as "paymentsUnconfirmed",
       (select coalesce(sum(amount_minor), 0) from restro.payments
         where venue_id = ${venueId} and service_date = ${day} and state = 'unconfirmed'
-        and reason in (${unconfirmedReasons}) and ${tableKinds}) as "unconfirmedMinor",
+        and reason in (${unconfirmedReasons}) and captured_minor is null
+        and ${tableKinds}) as "unconfirmedMinor",
       (select count(*) from restro.payments
         where venue_id = ${venueId} and service_date = ${day} and captured_minor is not null
         and tip_minor > 0 and ${tableKinds}) as "paymentsTipped"`)

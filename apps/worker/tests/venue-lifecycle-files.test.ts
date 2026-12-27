@@ -43,7 +43,7 @@ import {
   unpublishVenue,
   upsertPlaces,
 } from '@restro/core/apply'
-import { hasOpenPrepayment } from '@restro/core/service'
+import { openCardPayment } from '@restro/core/service'
 import type { Job } from 'pg-boss'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
@@ -63,7 +63,7 @@ import { createFakeBarsy } from './fake-barsy'
 import { createWorld, DEMO_BID, type World } from './world'
 
 /** The deletion asks the real question about prepayments, as the action does (#582). */
-const archiveChecks = { openPrepayments: hasOpenPrepayment }
+const archiveChecks = { openCardPayment }
 
 allowSlowSetup()
 

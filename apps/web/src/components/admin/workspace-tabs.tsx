@@ -73,6 +73,7 @@ export function UrlTabs<V extends string>({
   contents,
   label,
   listClassName,
+  beside,
 }: {
   defs: readonly (WorkspaceTabDef & { readonly value: V })[]
   current: V
@@ -80,21 +81,32 @@ export function UrlTabs<V extends string>({
   contents: Partial<Record<V, ReactNode>>
   label: string
   listClassName?: string
+  /** Shown at the end of the row of tabs. */
+  beside?: ReactNode
 }) {
   const t = useTranslations()
+  const list =
+    defs.length > 1 ? (
+      <ScrollingTabList current={current} className={listClassName} aria-label={label}>
+        {defs.map(({ value, labelKey, icon: Icon }) => (
+          <TabsTrigger key={value} value={value}>
+            <Icon aria-hidden />
+            {t(labelKey)}
+          </TabsTrigger>
+        ))}
+      </ScrollingTabList>
+    ) : null
   return (
     <Tabs value={current} onValueChange={select} activationMode="manual">
       {/* One tab is no choice: a device whose role is off the door has Tonight alone (D141). */}
-      {defs.length > 1 ? (
-        <ScrollingTabList current={current} className={listClassName} aria-label={label}>
-          {defs.map(({ value, labelKey, icon: Icon }) => (
-            <TabsTrigger key={value} value={value}>
-              <Icon aria-hidden />
-              {t(labelKey)}
-            </TabsTrigger>
-          ))}
-        </ScrollingTabList>
-      ) : null}
+      {beside === undefined ? (
+        list
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="min-w-0">{list}</div>
+          {beside}
+        </div>
+      )}
       {defs.map(({ value }) => (
         <TabsContent key={value} value={value} className="pt-2">
           {contents[value]}

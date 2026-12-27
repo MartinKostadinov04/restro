@@ -225,3 +225,49 @@ describe.each(LANGUAGES)('the free door on the decide screen, in %s', (_name, lo
     expect(radios()).toHaveLength(2)
   })
 })
+
+// Payments paused or not connected (issue 1209): a free request takes no money, so the free door
+// stays open, as a free greeting does (#1142). The paid choice cannot be offered.
+describe.each(LANGUAGES)(
+  'the free door while the venue cannot take a payment, in %s',
+  (_n, locale) => {
+    const words = stringsFor(locale).songs
+    const PAUSED: SongsState = { ...DOOR_OPEN, canPay: false }
+
+    it('keeps the search, and drops the line that says requests cannot be taken', () => {
+      draw(locale, { state: PAUSED, picked: null })
+      expect(document.querySelector('[data-song-search]')).not.toBeNull()
+      expect(screen.queryByText(words.cannotPay)).toBeNull()
+    })
+
+    it('draws the free form alone: no choice, no amount, no address, no hold, and sends it free', () => {
+      const songs = draw(locale, { state: PAUSED })
+      expect(screen.queryAllByRole('radio')).toHaveLength(0)
+      const panel = screen.getByRole('region', { name: words.decide.title })
+      expect(panel.textContent).toContain(words.decide.free)
+      expect(panel.textContent).toContain(words.decide.kindFreeHint)
+      expect(panel.textContent ?? '').not.toMatch(MONEY)
+      expect(screen.queryByLabelText(words.decide.emailLabel)).toBeNull()
+      expect(screen.queryByTestId('hold-rule')).toBeNull()
+      expect(send().textContent).toBe(words.decide.sendFree)
+      fireEvent.click(send())
+      expect(songs.ask).toHaveBeenCalledWith({ free: true })
+    })
+
+    it('offers no send on a song with a live paid request, which can be neither paid nor free', () => {
+      draw(locale, { state: { ...PAUSED, livePaid: ['abc'] } })
+      const panel = screen.getByRole('region', { name: words.decide.title })
+      expect(panel.textContent).toContain(words.refusal.paying_unavailable)
+      expect(panel.textContent ?? '').not.toMatch(MONEY)
+      expect(screen.queryByRole('button', { name: words.decide.sendFree })).toBeNull()
+      expect(screen.getByRole('button', { name: words.decide.change })).toBeTruthy()
+      expect(screen.queryByTestId('hold-rule')).toBeNull()
+    })
+
+    it('stays shut, and says why, where the free door is shut too', () => {
+      draw(locale, { state: { ...PAUSED, freeRequests: false }, picked: null })
+      expect(screen.getByText(words.cannotPay)).toBeTruthy()
+      expect(document.querySelector('[data-song-search]')).toBeNull()
+    })
+  },
+)

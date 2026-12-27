@@ -22,6 +22,7 @@ import {
   type Locale,
   type LocalizedText,
   liveEditions,
+  type NodeId,
   newId,
   type PersonActor,
   type ResolvedField,
@@ -31,7 +32,9 @@ import {
   resolve,
   saleStateOf,
   serviceDate,
+  tillTextShown,
   VENUE_MENU_TEMPLATE,
+  venueLanguages,
 } from '@restro/core'
 import {
   ApplyError,
@@ -44,8 +47,8 @@ import { payFirstPossibleAt } from '@restro/core/service'
 import { assets, type DbPool, events, venues, withTenant } from '@restro/db'
 import { and, desc, eq, isNull, lt } from 'drizzle-orm'
 
+import { setItemHiddenOps } from '@/composer/ops'
 import { readNameFallbackNodeIds } from '@/connectors/sync-reads'
-import { tillTextShown } from '@/fields/name-fallback'
 import { liveMenuOf, menuInUse } from '@/server/composer/menu'
 import { logError } from '../log'
 import { loadTillLabels, tillLabelOf } from '../till-label'
@@ -53,6 +56,9 @@ import { loadTillLabels, tillLabelOf } from '../till-label'
 import { type LayerView, layerMap, layerView, loadedValues, masterValue } from './layers'
 import {
   fieldAccess,
+  heldByTill,
+  layersAfter,
+  ourText,
   type Plan,
   type PlanContext,
   type PlannedWrite,
@@ -61,23 +67,37 @@ import {
   planKeepOverride,
   planReadsTill,
   planRevert,
-  planTranslation,
+  refusalFor,
   sameFieldValue,
+  shownText,
+  undoOps,
 } from './plan'
 import type {
   HistoryActor,
   HistoryEntry,
   HistoryPage,
+  ItemEdit,
   ItemSheetData,
+  ItemUndoStep,
+  SaveItemInput,
   SheetErrorCode,
   SheetField,
   SheetImage,
   SheetLoadedValues,
+  SheetPicture,
   SheetProvenance,
   SheetResult,
+  TextOverTill,
   TranslationCell,
   TranslationRow,
 } from './types'
+
+/** The stored value of a photo field. */
+interface PictureValue {
+  readonly asset_id: string
+  readonly alt: LocalizedText
+  readonly focal: { readonly x: number; readonly y: number } | null
+}
 
 /** Which item of which venue, for which tenant. */
 export interface SheetScope {
@@ -118,7 +138,10 @@ function textOf(value: unknown): LocalizedText {
 interface ItemState {
   readonly venue: typeof venues.$inferSelect
   readonly venueScope: `venue:${string}`
+  /** Every listed language, the main one first: what the sheet edits in (D218). */
   readonly locales: readonly Locale[]
+  /** The languages guests see, the main one first: what a missing text is reported for. */
+  readonly shownLocales: readonly Locale[]
   readonly doc: Awaited<ReturnType<typeof loadItemDocument>>
   readonly item: ResolvedItem
   /** The item has a till link (source `till:<integration>`), in any state. */
@@ -129,13 +152,6 @@ interface ItemState {
   /** The name shown is the till's own, standing in for a missing public one (D75). */
   readonly nameFromTill: boolean
   readonly revision: number
-}
-
-/** The venue's languages, its default first. */
-function venueLocales(venue: typeof venues.$inferSelect): Locale[] {
-  const enabled = venue.enabledLocales.filter(isLocale)
-  const first = isLocale(venue.defaultLocale) ? venue.defaultLocale : (enabled[0] ?? 'bg_BG')
-  return [first, ...enabled.filter((locale) => locale !== first)]
 }
 
 async function readState(scope: SheetScope): Promise<ItemState | null> {
@@ -161,13 +177,13 @@ async function readState(scope: SheetScope): Promise<ItemState | null> {
     throw error
   }
   const venueScope = `venue:${venue.id}` as const
-  const locales = venueLocales(venue)
+  const languages = venueLanguages(venue)
   const now = new Date()
   const resolved = resolve(VENUE_MENU_TEMPLATE, doc, {
     venueScope,
     // Tonight's sold-out marks count, and no earlier evening's (D46): the editions of the live menu.
     edition: liveEditions(venue.id, serviceDate(now, venue.timezone, venue.serviceDayEndsAt)),
-    locales,
+    locales: languages.shown,
     now: now.toISOString(),
   })
   const item = resolved.items[itemId as keyof typeof resolved.items]
@@ -187,7 +203,8 @@ async function readState(scope: SheetScope): Promise<ItemState | null> {
   return {
     venue,
     venueScope,
-    locales,
+    locales: languages.listed,
+    shownLocales: languages.shown,
     doc,
     item,
     linked: tillLinks.length > 0,
@@ -221,12 +238,32 @@ function resolvedFieldOf(
     definition,
     layers,
     linkedToTill: state.linked,
-    locales: state.locales,
+    locales: state.shownLocales,
   }).field
 }
 
 function provenanceOf(value: string): SheetProvenance {
   return value as SheetProvenance
+}
+
+/** The languages of a text where ours is in force over the till's, with what the till says there. */
+function textsOverTill(
+  state: ItemState,
+  layers: LayerView,
+  localeProvenance: SheetField['localeProvenance'],
+): TextOverTill[] {
+  const ours = ourText(layers)
+  const overridden = textOf(layers.override?.value)
+  const theirs = textOf(layers.till?.value)
+  const others = LOCALES.filter((locale) => !state.locales.includes(locale))
+  return [...state.locales, ...others].flatMap((locale): TextOverTill[] => {
+    if (isBlank(ours[locale])) return []
+    const tillText = isBlank(theirs[locale]) ? null : (theirs[locale] ?? null)
+    // A translation of ours the till has no text for, or says word for word, stands over nothing.
+    if (isBlank(overridden[locale]) && (tillText === null || tillText === ours[locale])) return []
+    const stale = localeProvenance?.[locale] === 'stale'
+    return [{ locale, tillText, stale, canKeep: stale && layers.till !== undefined }]
+  })
 }
 
 function buildField(state: ItemState, itemId: string, definition: FieldDefinition): SheetField {
@@ -246,17 +283,25 @@ function buildField(state: ItemState, itemId: string, definition: FieldDefinitio
   const stale =
     resolved.provenance === 'stale' ||
     Object.values(localeProvenance ?? {}).some((provenance) => provenance === 'stale')
+  const editable = access.kind === 'edit'
+  const overTill =
+    definition.type === 'localized_text' && editable
+      ? textsOverTill(state, context.layers, localeProvenance)
+      : undefined
   return {
     key: definition.key,
     definition,
     value: resolved.value,
-    provenance: provenanceOf(resolved.provenance),
+    provenance: stale ? 'stale' : provenanceOf(resolved.provenance),
     layer: resolved.layer,
     conflict: resolved.conflict === true,
     ...(localeProvenance ? { localeProvenance } : {}),
     access,
-    canRevert: access.kind === 'edit' && override !== undefined,
-    canKeep: access.kind === 'edit' && override !== undefined && till !== undefined && stale,
+    canRevert: overTill ? overTill.length > 0 : editable && override !== undefined,
+    canKeep: overTill
+      ? overTill.some((text) => text.canKeep)
+      : editable && override !== undefined && till !== undefined && stale,
+    ...(overTill ? { overTill } : {}),
     tillValue: till?.value ?? null,
     loaded: loadedValues(state.doc, itemId, definition.key),
   }
@@ -276,9 +321,8 @@ function buildTranslations(
     .filter((field) => field.definition.type === 'localized_text')
     .map((field) => {
       const { definition } = field
-      const layers = layerView(state.doc, itemId, definition.key, state.venueScope)
-      const tillText = textOf(layers.till?.value)
-      const manualText = textOf(layers.manual?.value)
+      const context = contextFor(state, itemId, definition)
+      const ours = ourText(context.layers)
       const current = textOf(field.value)
       const cells: Partial<Record<Locale, TranslationCell>> = {}
       for (const locale of state.locales) {
@@ -286,9 +330,8 @@ function buildTranslations(
         cells[locale] = {
           text,
           provenance: field.localeProvenance?.[locale] ?? 'none',
-          ourText: isBlank(manualText[locale]) ? null : (manualText[locale] ?? null),
-          // The till's own text of a till-owned field is read-only; a builder-owned field is ours.
-          editable: definition.owner === 'builder' || isBlank(tillText[locale]),
+          ourText: ours[locale] ?? null,
+          editable: !heldByTill(context, locale),
           missing: text === null,
           review: reviews.has(`${definition.key}:${locale}`),
         }
@@ -297,19 +340,12 @@ function buildTranslations(
     })
 }
 
-async function buildImage(
-  state: ItemState,
-  itemId: string,
-  fields: readonly SheetField[],
+/** One photo value as the panel shows it: the stored file's facts and a link to it. */
+async function pictureOf(
+  value: PictureValue,
   scope: SheetScope,
   services: SheetServices,
-): Promise<SheetImage | null> {
-  const field = fields.find((candidate) => candidate.definition.type === 'image')
-  const value = field?.value as
-    | { asset_id: string; alt: LocalizedText; focal: { x: number; y: number } | null }
-    | null
-    | undefined
-  if (!field || !value) return null
+): Promise<SheetPicture> {
   const [row] = await withTenant(scope.pool, scope.tenantId, (tx) =>
     tx.select().from(assets).where(eq(assets.id, value.asset_id)),
   )
@@ -321,7 +357,6 @@ async function buildImage(
       logError('asset_url_failed', error)
     }
   }
-  const view = layerView(state.doc, itemId, field.key, state.venueScope)
   return {
     assetId: value.asset_id,
     url,
@@ -330,8 +365,28 @@ async function buildImage(
     contentType: row?.contentType ?? null,
     alt: value.alt,
     focal: value.focal,
+  }
+}
+
+async function buildImage(
+  state: ItemState,
+  itemId: string,
+  fields: readonly SheetField[],
+  scope: SheetScope,
+  services: SheetServices,
+): Promise<SheetImage | null> {
+  const field = fields.find((candidate) => candidate.definition.type === 'image')
+  const value = field?.value as PictureValue | null | undefined
+  if (!field || !value) return null
+  const view = layerView(state.doc, itemId, field.key, state.venueScope)
+  const canRemove = view.manual !== undefined
+  // The POS's own photo under ours: what "remove" shows, before anything is saved.
+  const under = canRemove ? (view.till?.value as PictureValue | undefined) : undefined
+  return {
+    ...(await pictureOf(value, scope, services)),
     provenance: field.provenance,
-    canRemove: view.manual !== undefined,
+    canRemove,
+    under: under ? await pictureOf(under, scope, services) : null,
   }
 }
 
@@ -399,10 +454,11 @@ export interface SheetActor {
   readonly account: PersonActor
 }
 
-const failed = (error: SheetErrorCode, detail?: string): SheetResult => ({
+const failed = (error: SheetErrorCode, detail?: string, fieldKey?: string): SheetResult => ({
   ok: false,
   error,
   ...(detail !== undefined ? { detail } : {}),
+  ...(fieldKey !== undefined ? { fieldKey } : {}),
 })
 
 function refusalToError(plan: Extract<Plan, { ok: false }>): SheetErrorCode {
@@ -449,10 +505,14 @@ export function opsFor(
       layer: write.layer,
       scope: 'master' as const,
       value: write.value as never,
-      // An override's basis is the till's value the sheet showed (#1165); saveField has checked
-      // it is still the till's, and apply() refuses the op if a sync moved it since.
+      // An override's basis is the till's value the sheet showed (#1165); the save has checked it
+      // is still the till's, and apply() refuses the op if a sync moved it since. Where the till
+      // held none, the plan's own basis stands: the reference already stored (#1381).
       ...(write.layer === 'override'
-        ? { basis: (loaded === undefined ? write.basis : loaded.till) as never }
+        ? { basis: (loaded === undefined ? write.basis : (loaded.till ?? write.basis)) as never }
+        : {}),
+      ...(write.layer === 'override' && write.basisLocales !== undefined
+        ? { basisLocales: [...write.basisLocales] }
         : {}),
       ...(write.layer === 'manual' && write.confirmLocale !== undefined
         ? { confirmLocale: write.confirmLocale }
@@ -476,227 +536,391 @@ function plannedValuesAreValid(definition: FieldDefinition, writes: readonly Pla
 /** The sheet's error for a write `apply()` refused: a stale save has its own (#829). */
 function rejectionToError(rejection: ApplyRejection): SheetResult {
   return rejection.code === 'stale_value'
-    ? failed('stale_value')
-    : failed('refused', rejection.code)
+    ? failed('stale_value', undefined, rejection.fieldKey)
+    : failed('refused', rejection.code, rejection.fieldKey)
 }
 
-/**
- * Plans, checks and applies one field's writes, then returns the refreshed sheet. `loaded` (the
- * field's layers as the sheet showed them) makes the writes refused if someone changed them
- * since. The writes of one save go in together or not at all (a translation can be two).
- */
+/** Applies the ops of one save as one change set, all or none; the refusal, or null. */
+async function applyOps(
+  scope: SheetScope,
+  actor: SheetActor,
+  ops: ChangeSet['ops'],
+): Promise<SheetResult | null> {
+  if (ops.length === 0) return null
+  const changeSet: ChangeSet = {
+    id: newId('cs'),
+    source: 'manual',
+    jobId: newId('jb'),
+    actor: actor.account,
+    observedAt: new Date().toISOString(),
+    ops,
+  }
+  try {
+    const result = await apply(scope.pool, scope.tenantId, changeSet, { atomic: true })
+    const refused = result.rejected[0]
+    return refused ? rejectionToError(refused) : null
+  } catch (error) {
+    const refused = error instanceof ApplyError ? error.rejected[0] : undefined
+    if (refused) return rejectionToError(refused)
+    logError('item_sheet_save_failed', error)
+    return failed('failed')
+  }
+}
+
+/** Applies the ops, then returns the refreshed sheet. */
 async function commit(
   scope: SheetScope,
   services: SheetServices,
   actor: SheetActor,
-  definition: FieldDefinition,
-  plan: Plan,
-  loaded?: SheetLoadedValues,
+  ops: ChangeSet['ops'],
+  undo?: readonly ItemUndoStep[],
 ): Promise<SheetResult> {
-  if (!plan.ok) return failed(refusalToError(plan))
-  if (!plannedValuesAreValid(definition, plan.writes)) return failed('invalid_value')
-  if (plan.writes.length > 0) {
-    const changeSet: ChangeSet = {
-      id: newId('cs'),
-      source: 'manual',
-      jobId: newId('jb'),
-      actor: actor.account,
-      observedAt: new Date().toISOString(),
-      ops: opsFor(scope.itemId, definition.key, plan.writes, loaded),
-    }
-    try {
-      const result = await apply(scope.pool, scope.tenantId, changeSet, { atomic: true })
-      const refused = result.rejected[0]
-      if (refused) return rejectionToError(refused)
-    } catch (error) {
-      const refused = error instanceof ApplyError ? error.rejected[0] : undefined
-      if (refused) return rejectionToError(refused)
-      logError('item_sheet_save_failed', error)
-      return failed('failed')
-    }
-  }
+  const refused = await applyOps(scope, actor, ops)
+  if (refused) return refused
   const data = await loadItemSheet(scope, services)
-  return data ? { ok: true, data } : failed('not_found')
+  if (!data) return failed('not_found')
+  return { ok: true, data, ...(undo === undefined ? {} : { undo }) }
 }
 
-async function definitionAndContext(scope: SheetScope, fieldKey: string) {
-  const state = await readState(scope)
-  const definition = ITEM_FIELDS.find((candidate) => candidate.key === fieldKey)
-  if (!state || !definition) return null
-  return { state, definition, context: contextFor(state, scope.itemId, definition) }
+/**
+ * True if the till's value is no longer the one the sheet showed, so a plan over it would answer
+ * something the person never saw (#1165). With `locale` only that language's text is compared: a
+ * choice about one language says nothing of the others (#1381). apply() checks an override's basis
+ * again under the lock; a clear has no basis, so this is its only check.
+ */
+function tillMovedSince(
+  state: ItemState,
+  itemId: string,
+  context: PlanContext,
+  loaded: SheetLoadedValues | undefined,
+  locale?: Locale,
+): boolean {
+  if (loaded === undefined || !planReadsTill(context)) return false
+  const now = masterValue(state.doc, itemId, context.definition.key, 'till')
+  return locale === undefined
+    ? !sameFieldValue(context.definition, loaded.till, now)
+    : textOf(loaded.till)[locale] !== textOf(now)[locale]
 }
 
-/** Saves the whole value of a field from the field editor (`null` = the person cleared it). */
-export async function saveField(
-  scope: SheetScope,
-  services: SheetServices,
-  actor: SheetActor,
-  input: {
-    readonly fieldKey: string
-    readonly value: unknown | null
-    /** The field's layers as the sheet loaded them (`SheetField.loaded`). */
-    readonly loaded?: SheetLoadedValues
-  },
-): Promise<SheetResult> {
-  const found = await definitionAndContext(scope, input.fieldKey)
-  if (!found) return failed('not_found')
-  // An image has a file behind it: it is attached on the Media tab, with the upload.
-  if (found.definition.type === 'image') return failed('read_only')
-  // The payment mode is on the sheet only where pay first can take effect (D122 §8): not to be made up.
-  if (
-    found.definition.key === 'payment_mode' &&
+/** The plan of one edit over the layers as the edits before it left them. */
+function planEdit(state: ItemState, context: PlanContext, edit: ItemEdit): Plan | SheetErrorCode {
+  const { definition } = context
+  if (edit.kind === 'value') {
+    const value = edit.value === null ? undefined : edit.value
+    if (value !== undefined && !FIELD_TYPES[definition.type].validate(value, definition).ok) {
+      return 'invalid_value'
+    }
+    return planFieldSave(context, value)
+  }
+  if (edit.kind === 'text') {
+    const { locale } = edit
+    if (!isLocale(locale) || !state.locales.includes(locale)) return 'invalid_value'
+    if (definition.type !== 'localized_text') return 'read_only'
+    return planFieldSave(context, {
+      ...shownText(context.layers),
+      [locale]: edit.text ?? undefined,
+    })
+  }
+  if (edit.kind === 'confirm') {
+    const { locale } = edit
+    if (!isLocale(locale) || !state.locales.includes(locale)) return 'invalid_value'
+    return planConfirmTranslation(context, locale, edit.text)
+  }
+  // Any language we know, also one the venue does not offer: its mark has to be cleared somewhere.
+  const { locale } = edit
+  if (locale !== undefined && !isLocale(locale)) return 'invalid_value'
+  return (edit.kind === 'keep' ? planKeepOverride : planRevert)(context, locale)
+}
+
+/** The ops and the undo steps of everything edited on one field, or why it is refused. */
+function planFieldEdits(
+  state: ItemState,
+  itemId: string,
+  definition: FieldDefinition,
+  edits: readonly ItemEdit[],
+  loaded: SheetLoadedValues | undefined,
+): { ops: ChangeSet['ops']; undo: ItemUndoStep[] } | SheetResult {
+  const key = definition.key
+  const original = contextFor(state, itemId, definition)
+  let context = original
+  const confirms: PlannedWrite[] = []
+  const last = new Map<'manual' | 'override', PlannedWrite>()
+  // The languages an override's writes changed; null once one of them settled the whole value.
+  let basisLocales: Set<Locale> | null = new Set()
+  for (const edit of edits) {
+    const locale = 'locale' in edit && edit.locale !== undefined ? edit.locale : undefined
+    if (
+      edit.kind !== 'confirm' &&
+      tillMovedSince(state, itemId, context, loaded, locale as Locale | undefined)
+    ) {
+      return failed('stale_value', undefined, key)
+    }
+    // apply() confirms only the text as it is stored now, and the confirmation is sent first: it is
+    // planned over the stored layers, not over what the edits before it left.
+    const plan = planEdit(state, edit.kind === 'confirm' ? original : context, edit)
+    if (typeof plan === 'string') return failed(plan, undefined, key)
+    if (!plan.ok) return failed(refusalToError(plan), undefined, key)
+    if (!plannedValuesAreValid(definition, plan.writes)) {
+      return failed('invalid_value', undefined, key)
+    }
+    // A confirmation writes the stored text again: it goes first and changes no layer.
+    // One confirmation stamps the field's whole row, which clears every language's mark, and
+    // apply() refuses a second: of the stored texts only the first is sent. Any other is sent too,
+    // for apply() to refuse.
+    if (edit.kind === 'confirm') {
+      const stored = textOf(original.layers.manual?.value)[edit.locale as Locale]
+      if (confirms.length === 0 || stored !== edit.text) confirms.push(...plan.writes)
+      continue
+    }
+    for (const write of plan.writes) {
+      last.set(write.layer, write)
+      context = { ...context, layers: layersAfter(definition, context.layers, write) }
+      if (write.kind === 'set' && write.layer === 'override') {
+        if (write.basisLocales === undefined) basisLocales = null
+        else for (const changed of write.basisLocales) basisLocales?.add(changed)
+      }
+    }
+  }
+  const writes: PlannedWrite[] = []
+  const undo: ItemUndoStep[] = []
+  for (const [layer, write] of last) {
+    const before = masterValue(state.doc, itemId, key, layer)
+    // Cleared what was never stored: nothing to write.
+    if (write.kind === 'clear' && !original.layers[layer]) continue
+    if (write.kind === 'set' && write.layer === 'override') {
+      const { basisLocales: _last, ...rest } = write
+      writes.push(basisLocales === null ? rest : { ...rest, basisLocales: [...basisLocales] })
+    } else {
+      writes.push(write)
+    }
+    undo.push({
+      fieldKey: key,
+      layer,
+      before,
+      beforeBasis: layer === 'override' ? (original.layers.override?.basis ?? null) : null,
+      after: write.kind === 'set' ? write.value : null,
+    })
+  }
+  return { ops: opsFor(itemId, key, [...confirms, ...writes], loaded), undo }
+}
+
+/** The payment mode is on the panel only where pay first can take effect (D122 §8). */
+async function payModeRefused(scope: SheetScope, fieldKey: string): Promise<boolean> {
+  return (
+    fieldKey === 'payment_mode' &&
     !(await withTenant(scope.pool, scope.tenantId, (tx) => payFirstPossibleAt(tx, scope.venueId)))
-  ) {
-    return failed('read_only')
-  }
-  const edited = input.value === null ? undefined : input.value
-  if (
-    edited !== undefined &&
-    !FIELD_TYPES[found.definition.type].validate(edited, found.definition).ok
-  ) {
-    return failed('invalid_value')
-  }
-  // The plan is made over the till's value as it is now: refused if that is not the one the
-  // sheet showed (#1165). apply() checks an override's basis again under the lock; a clear has
-  // no basis, so this is its only check.
-  if (
-    input.loaded !== undefined &&
-    planReadsTill(found.context) &&
-    !sameFieldValue(
-      found.definition,
-      input.loaded.till,
-      masterValue(found.state.doc, scope.itemId, found.definition.key, 'till'),
-    )
-  ) {
-    return failed('stale_value')
-  }
-  return commit(
-    scope,
-    services,
-    actor,
-    found.definition,
-    planFieldSave(found.context, edited),
-    input.loaded,
   )
 }
 
-/** Removes our override of a field: revert, or take the till's value instead of ours. */
-export async function revertField(
-  scope: SheetScope,
-  services: SheetServices,
-  actor: SheetActor,
-  input: { readonly fieldKey: string },
-): Promise<SheetResult> {
-  const found = await definitionAndContext(scope, input.fieldKey)
-  if (!found) return failed('not_found')
-  return commit(scope, services, actor, found.definition, planRevert(found.context))
-}
+/** The longest description of a photo in one language: what the panel's box takes. */
+const PHOTO_ALT_MAX = 300
 
-/** Keeps our override although the till changed since: its current value becomes the basis. */
-export async function keepOverride(
+/**
+ * The photo's part of a Save (#1371). The browser is trusted with none of it: the value has the
+ * field's shape (so the focus lies inside the picture), the file is one of this tenant's and is
+ * stored, and no description is longer than the box that types it.
+ */
+async function planPhoto(
   scope: SheetScope,
-  services: SheetServices,
-  actor: SheetActor,
-  input: { readonly fieldKey: string },
-): Promise<SheetResult> {
-  const found = await definitionAndContext(scope, input.fieldKey)
-  if (!found) return failed('not_found')
-  return commit(scope, services, actor, found.definition, planKeepOverride(found.context))
-}
-
-/** Saves one language of a localized field from the Translations grid (the manual layer, D24). */
-export async function saveTranslation(
-  scope: SheetScope,
-  services: SheetServices,
-  actor: SheetActor,
-  input: {
-    readonly fieldKey: string
-    readonly locale: string
-    readonly text: string | null
-    /** The field's layers as the sheet loaded them (`SheetField.loaded`). */
-    readonly loaded?: SheetLoadedValues
-  },
-): Promise<SheetResult> {
-  const found = await definitionAndContext(scope, input.fieldKey)
-  if (!found) return failed('not_found')
-  if (!isLocale(input.locale) || !found.state.locales.includes(input.locale)) {
-    return failed('invalid_value')
+  state: ItemState,
+  definition: FieldDefinition,
+  edit: ItemEdit | undefined,
+  loaded: SheetLoadedValues | undefined,
+): Promise<{ ops: ChangeSet['ops']; undo: ItemUndoStep[] } | SheetResult> {
+  const refused = (error: SheetErrorCode) => failed(error, undefined, definition.key)
+  if (edit?.kind !== 'value') return refused('read_only')
+  let value: PictureValue | undefined
+  if (edit.value !== null) {
+    if (!FIELD_TYPES.image.validate(edit.value, definition).ok) return refused('invalid_value')
+    const sent = edit.value as unknown as PictureValue
+    const alt: LocalizedText = {}
+    for (const locale of LOCALES) {
+      const text = sent.alt[locale]?.trim()
+      if (!text) continue
+      if (text.length > PHOTO_ALT_MAX) return refused('invalid_value')
+      alt[locale] = text
+    }
+    const [asset] = await withTenant(scope.pool, scope.tenantId, (tx) =>
+      tx.select({ status: assets.status }).from(assets).where(eq(assets.id, sent.asset_id)),
+    )
+    if (asset?.status !== 'stored') return refused('asset_not_found')
+    value = { asset_id: sent.asset_id, alt, focal: sent.focal }
   }
-  return commit(
-    scope,
-    services,
-    actor,
-    found.definition,
-    planTranslation(found.context, input.locale, input.text ?? undefined),
-    input.loaded,
+  const plan = planFieldSave(contextFor(state, scope.itemId, definition), value)
+  if (!plan.ok) return refused(refusalToError(plan))
+  const before = masterValue(state.doc, scope.itemId, definition.key, 'manual')
+  // The same photo again is no write, and no line of history.
+  const writes = plan.writes.filter(
+    (write) =>
+      write.kind === 'clear' || before === null || !sameFieldValue(definition, before, write.value),
+  )
+  return {
+    ops: opsFor(scope.itemId, definition.key, writes, loaded),
+    undo: writes.map((write) => ({
+      fieldKey: definition.key,
+      layer: write.layer,
+      before,
+      beforeBasis: null,
+      after: write.kind === 'set' ? write.value : null,
+    })),
+  }
+}
+
+/**
+ * Why an Undo may not write this photo step, or null. The step comes back from the browser, so it
+ * is taken only when it is, value for value, the photo's last write: nothing else can be put on
+ * the item through Undo.
+ */
+async function photoUndoRefusal(
+  scope: SheetScope,
+  state: ItemState,
+  step: ItemUndoStep,
+): Promise<SheetErrorCode | null> {
+  if (step.layer !== 'manual' || step.beforeBasis !== null) return 'read_only'
+  const held = masterValue(state.doc, scope.itemId, step.fieldKey, 'manual')
+  if (canonicalJson(held) !== canonicalJson(step.after)) return 'stale_value'
+  const [last] = await withTenant(scope.pool, scope.tenantId, (tx) =>
+    tx
+      .select({ before: events.oldValue, after: events.newValue })
+      .from(events)
+      .where(
+        and(
+          eq(events.nodeId, scope.itemId),
+          eq(events.fieldKey, step.fieldKey),
+          eq(events.layer, 'manual'),
+          eq(events.scope, 'master'),
+        ),
+      )
+      .orderBy(desc(events.seq))
+      .limit(1),
+  )
+  const written =
+    last !== undefined &&
+    canonicalJson(last.before ?? null) === canonicalJson(step.before) &&
+    canonicalJson(last.after ?? null) === canonicalJson(step.after)
+  return written ? null : 'read_only'
+}
+
+/**
+ * One Save of the item panel (#1369): everything the person changed, planned field by field and
+ * applied as one change set, all of it or nothing. Refused when a layer it writes, or the till's
+ * value it was weighed against, is no longer what the panel showed (#829, #1165).
+ */
+export async function saveItem(
+  scope: SheetScope,
+  services: SheetServices,
+  actor: SheetActor,
+  input: SaveItemInput,
+): Promise<SheetResult> {
+  const state = await readState(scope)
+  if (!state) return failed('not_found')
+  const ops: ChangeSet['ops'] = []
+  const undo: ItemUndoStep[] = []
+  for (const fieldKey of new Set(input.edits.map((edit) => edit.fieldKey))) {
+    const definition = ITEM_FIELDS.find((candidate) => candidate.key === fieldKey)
+    if (!definition) return failed('not_found', undefined, fieldKey)
+    if (await payModeRefused(scope, fieldKey)) return failed('read_only', undefined, fieldKey)
+    const edits = input.edits.filter((edit) => edit.fieldKey === fieldKey)
+    const loaded = input.loaded?.[fieldKey]
+    const planned =
+      definition.type === 'image'
+        ? await planPhoto(scope, state, definition, edits.at(-1), loaded)
+        : planFieldEdits(state, scope.itemId, definition, edits, loaded)
+    if ('ok' in planned) return planned
+    ops.push(...planned.ops)
+    undo.push(...planned.undo)
+  }
+  // Choosing how an item is ordered never shows it: where the stored setting is what hides it,
+  // the switch's own hide goes on with the choice, and the one Undo takes both back (#1370).
+  if (replacesHidingSetting(state, scope.itemId, ops)) {
+    ops.push(
+      ...setItemHiddenOps({
+        itemId: scope.itemId as NodeId,
+        hidden: true,
+        status: state.doc.nodes.find((node) => node.id === scope.itemId)?.status ?? 'active',
+      }),
+    )
+    undo.push(SWITCH_HIDE_STEP)
+  }
+  return commit(scope, services, actor, ops, undo)
+}
+
+/** The Undo step of the hide a Save put on: there was none before it. */
+const SWITCH_HIDE_STEP: ItemUndoStep = {
+  fieldKey: 'visible',
+  layer: 'manual',
+  before: null,
+  beforeBasis: null,
+  after: false,
+}
+
+/** True when `ops` change the ordering setting that hides the item, and the switch has no hide on. */
+function replacesHidingSetting(state: ItemState, itemId: string, ops: ChangeSet['ops']): boolean {
+  return (
+    state.item.fields.order_mode?.value === 'hidden' &&
+    ops.some((op) => 'fieldKey' in op && op.fieldKey === 'order_mode') &&
+    !state.doc.values.some(
+      (row) =>
+        row.nodeId === itemId &&
+        row.fieldKey === 'visible' &&
+        row.layer === 'manual' &&
+        row.value === false,
+    )
   )
 }
 
 /**
- * Confirms that our translation in one language, flagged for review because the till's text
- * changed after it was written, is still right (D24, #828): the same text, written again.
- * Refused (`refused`, detail `not_flagged`) when it is not flagged or no longer the text sent.
+ * Takes one Save back, as one change set: each layer it wrote gets the value it held before, and
+ * only while it still holds what the save left. An override whose reference was older than the
+ * till's value of today is written twice: apply() takes a new reference only for today's value,
+ * and the older one goes back over it, so the mark "changed in the till" returns with it.
  */
-export async function confirmTranslation(
+export async function undoItemSave(
   scope: SheetScope,
   services: SheetServices,
   actor: SheetActor,
-  input: { readonly fieldKey: string; readonly locale: string; readonly text: string },
+  steps: readonly ItemUndoStep[],
 ): Promise<SheetResult> {
-  const found = await definitionAndContext(scope, input.fieldKey)
-  if (!found) return failed('not_found')
-  if (!isLocale(input.locale) || !found.state.locales.includes(input.locale)) {
-    return failed('invalid_value')
+  const state = await readState(scope)
+  if (!state) return failed('not_found')
+  const ops: ChangeSet['ops'] = []
+  for (const step of steps) {
+    const { fieldKey } = step
+    // The one flag a Save writes is that hide, and its Undo only ever takes it off again.
+    if (fieldKey === 'visible') {
+      if (canonicalJson(step) !== canonicalJson(SWITCH_HIDE_STEP)) {
+        return failed('read_only', undefined, fieldKey)
+      }
+      ops.push({
+        op: 'clearField',
+        node: { id: scope.itemId as NodeId },
+        fieldKey,
+        layer: 'manual',
+        scope: 'master',
+        expected: false,
+      })
+      continue
+    }
+    const definition = ITEM_FIELDS.find((candidate) => candidate.key === fieldKey)
+    if (!definition) return failed('not_found', undefined, fieldKey)
+    const context = contextFor(state, scope.itemId, definition)
+    if (refusalFor(context) !== null || (await payModeRefused(scope, fieldKey))) {
+      return failed('read_only', undefined, fieldKey)
+    }
+    if (definition.type === 'image') {
+      const refusal = await photoUndoRefusal(scope, state, step)
+      if (refusal) return failed(refusal, undefined, fieldKey)
+    }
+    const planned = undoOps(
+      definition,
+      scope.itemId,
+      masterValue(state.doc, scope.itemId, fieldKey, 'till'),
+      step,
+    )
+    if (planned === null) return failed('invalid_value', undefined, fieldKey)
+    ops.push(...planned)
   }
-  return commit(
-    scope,
-    services,
-    actor,
-    found.definition,
-    planConfirmTranslation(found.context, input.locale, input.text),
-  )
-}
-
-/** Attaches an uploaded asset to the item as its picture (or updates its alt text and focal point). */
-export async function setImage(
-  scope: SheetScope,
-  services: SheetServices,
-  actor: SheetActor,
-  input: {
-    readonly assetId: string
-    readonly alt: LocalizedText
-    readonly focal: { readonly x: number; readonly y: number } | null
-  },
-): Promise<SheetResult> {
-  const found = await definitionAndContext(scope, 'image')
-  if (!found) return failed('not_found')
-  const [asset] = await withTenant(scope.pool, scope.tenantId, (tx) =>
-    tx.select({ status: assets.status }).from(assets).where(eq(assets.id, input.assetId)),
-  )
-  if (asset?.status !== 'stored') return failed('asset_not_found')
-  const alt: LocalizedText = {}
-  for (const locale of LOCALES) {
-    const text = input.alt[locale]?.trim()
-    if (text) alt[locale] = text
-  }
-  const value = {
-    asset_id: input.assetId,
-    alt,
-    focal: input.focal === null ? null : { x: input.focal.x, y: input.focal.y },
-  }
-  if (!FIELD_TYPES.image.validate(value, found.definition).ok) return failed('invalid_value')
-  return commit(scope, services, actor, found.definition, planFieldSave(found.context, value))
-}
-
-/** Takes our own picture off the item (the till's photo, if there is one, shows again). */
-export async function removeImage(
-  scope: SheetScope,
-  services: SheetServices,
-  actor: SheetActor,
-): Promise<SheetResult> {
-  const found = await definitionAndContext(scope, 'image')
-  if (!found) return failed('not_found')
-  return commit(scope, services, actor, found.definition, planFieldSave(found.context, undefined))
+  return commit(scope, services, actor, ops)
 }
 
 // --- history -----------------------------------------------------------------------------------

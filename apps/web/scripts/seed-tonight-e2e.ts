@@ -332,6 +332,7 @@ const NIGHTS = [
   'refunds',
   'group-paid',
   'sharing',
+  'stopped',
 ] as const
 
 async function night(name: string): Promise<void> {
@@ -848,7 +849,8 @@ async function night(name: string): Promise<void> {
       name === 'receipts' ||
       name === 'refunds' ||
       name === 'group-paid' ||
-      name === 'sharing'
+      name === 'sharing' ||
+      name === 'stopped'
     ) {
       await seedPayNight({ owner, tenantId, venueId, day, tables, sitting }, name)
     }

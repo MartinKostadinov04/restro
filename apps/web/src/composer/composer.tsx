@@ -32,7 +32,7 @@ import {
   type SectionLayout,
   type TagId,
 } from '@restro/core'
-import { PlusIcon, TagsIcon } from 'lucide-react'
+import { PlusIcon } from 'lucide-react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
 import { useEffect, useMemo, useOptimistic, useRef, useState, useTransition } from 'react'
@@ -42,7 +42,9 @@ import { Button } from '@/components/ui/button'
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
@@ -67,6 +69,7 @@ import {
   setItemHiddenAction,
   setSectionHiddenAction,
   setSectionLayoutAction,
+  undoSectionNamesAction,
 } from './actions'
 import {
   type ComposerActions,
@@ -85,15 +88,19 @@ import {
   UNSORTED_KEY,
 } from './dnd'
 import { ItemPane } from './item-pane'
+import { ComposerItemSheet } from './item-panel-now'
 import {
   clearOpenItem,
   ITEM_PARAM,
   itemIdFromParam,
+  NAMES_PARAM,
   replaceSearchParams,
   SECTION_PARAM,
+  UNTRANSLATED_PARAM,
 } from './item-param'
-import { ItemSheet } from './item-sheet'
 import { itemName, sectionTitle } from './labels'
+import { changedNames, namesAfter, namesWrite, sameNames } from './names'
+import { type NameAnswers, NamesPanel } from './names-panel'
 import { NewItemDialog } from './new-item-dialog'
 import { NewSectionDialog } from './new-section-dialog'
 import { setItemPaymentModeAction } from './payment-mode-actions'
@@ -102,15 +109,12 @@ import { type ComposerOp, reduceView } from './reducer'
 import { SectionTree } from './section-tree'
 import { SelectionBar } from './selection-bar'
 import { setItemsSoldOutAction } from './sold-out-actions'
-import {
-  createTagAction,
-  moveTagAction,
-  setItemTagsAction,
-  setTagArchivedAction,
-  updateTagAction,
-} from './tag-actions'
-import { TagsPanel } from './tags-panel'
-import { childIdsOf, flattenSections } from './tree'
+import { SoldOutChip } from './sold-out-chip'
+import { InTabRow } from './tab-row'
+import { createTagAction } from './tag-actions'
+import type { FinishKind } from './to-finish'
+import { childIdsOf } from './tree'
+import { goneRows, itemSwitch, listedSections, shownChildIds, storedIndex } from './truth'
 import {
   deletedItemOf,
   deletedSectionOf,
@@ -120,7 +124,6 @@ import {
   itemHiddenIs,
   itemMoveKind,
   itemMoveStands,
-  nextActiveTag,
   restoredSections,
   type SectionMove,
   sectionMoveStands,
@@ -129,6 +132,7 @@ import {
 import type {
   ComposerIssue,
   ComposerItem,
+  ComposerNames,
   ComposerSection,
   ComposerTag,
   ComposerView,
@@ -140,7 +144,10 @@ interface ComposerProps {
   readonly menuId: NodeId
   readonly view: ComposerView
   readonly defaultLocale: Locale
+  /** Every listed language, the main one first; guests may see fewer (D218). */
   readonly enabledLocales: readonly Locale[]
+  /** The languages guests see, the main one first: the reminders ask for these. */
+  readonly shownLocales: readonly Locale[]
   /** The venue's currency: the price of a new item is in it. */
   readonly currency: Currency
   /** The person may change the menu (owner or admin, RR-70); without it Studio is read-only. */
@@ -157,12 +164,18 @@ interface ComposerProps {
   readonly payFirstDefault: PaymentMode | null
 }
 
-/** The section to open first: the one in the URL, else the first one, else Unsorted. */
+/**
+ * The section to open first: the one in the URL, else the first one still in the list, else
+ * Unsorted. With every section dropped by the POS and nothing unsorted, none: the fold opens.
+ */
 function initialSelection(view: ComposerView, requested: string | null): Selection | null {
   if (requested === UNSORTED_KEY) return UNSORTED_KEY
   if (requested !== null && isId('nd', requested) && view.sections[requested]) return requested
-  return view.rootIds[0] ?? (view.unsortedIds.length > 0 ? UNSORTED_KEY : null)
+  return shownChildIds(view, null)[0] ?? (view.unsortedIds.length > 0 ? UNSORTED_KEY : null)
 }
+
+/** One refusal per section on screen at a time, the panel's and the row's alike. */
+const staleToast = (sectionId: NodeId) => `names-stale:${sectionId}`
 
 export function Composer({
   venueId,
@@ -170,6 +183,7 @@ export function Composer({
   view: serverView,
   defaultLocale,
   enabledLocales,
+  shownLocales,
   currency,
   canEdit,
   canMarkSoldOut,
@@ -179,6 +193,7 @@ export function Composer({
   payFirstDefault,
 }: ComposerProps) {
   const t = useTranslations('composer')
+  const itemPanel = useTranslations('itemSheet.panel')
   const owner = useTranslations('ownerSettings')
   const modes = useTranslations('options.payment_mode')
   const uiLocale = useLocale()
@@ -213,23 +228,60 @@ export function Composer({
     [view.sections, collapsed],
   )
 
-  // Ticked items (bulk tags) and the tag filter belong to the screen, not to the document.
+  // Ticked items (bulk tags) and the narrowing belong to the screen, not to the document.
   const [ticked, setTicked] = useState<ReadonlySet<NodeId>>(new Set())
-  const [filterIds, setFilterIds] = useState<ReadonlySet<TagId>>(new Set())
-  const [tagsOpen, setTagsOpen] = useState(false)
+  // What the open list is narrowed to, and in which section: never carried to another one.
+  const [narrow, setNarrow] = useState<{ at: Selection | null; kind: FinishKind } | null>(null)
+  // The section whose name in every language is open in the panel.
+  const [naming, setNaming] = useState<NodeId | null>(null)
+  /** The language whose field the panel opens on, where "Translate" opened it (#1374). */
+  const [namingIn, setNamingIn] = useState<Locale>()
+  const namesOpener = useRef<HTMLElement | null>(null)
   // The name being edited in place.
   const [renaming, setRenaming] = useState<RenameTarget | null>(null)
+  const namesAtRename = useRef<ComposerNames | undefined>(undefined)
+  /** A rename in the row refused over newer names, until the server's page has sent them. */
+  const refusedRename = useRef<{ sectionId: NodeId; over: ComposerNames } | null>(null)
+  // The next Save of that field is over the first newer names, once: what changes after them
+  // is for that Save to be refused over.
+  useEffect(() => {
+    const refused = refusedRename.current
+    const now = refused && serverView.sections[refused.sectionId]?.names
+    if (!refused || !now || sameNames(now, refused.over)) return
+    namesAtRename.current = now
+    refusedRename.current = null
+  })
   // A rename writes the language the composer shows; one the venue does not use is its main one.
   const renameLocale = enabledLocales.includes(locale) ? locale : defaultLocale
+  const languages = [defaultLocale, ...enabledLocales.filter((other) => other !== defaultLocale)]
   // Only items and tags that still exist and are active count.
   const selected = useMemo(
     () => new Set([...ticked].filter((id) => view.items[id] !== undefined)),
     [ticked, view.items],
   )
-  const tagFilter = useMemo(
-    () => new Set([...filterIds].filter((id) => view.tags[id]?.archived === false)),
-    [filterIds, view.tags],
-  )
+
+  // "Translate" in the venue's settings (#1374): the section narrowed to what lacks the language,
+  // or its names on that language's field. Once: the address drops what it asked, so neither a
+  // reload nor Back does it again.
+  const arriving = searchParams.get(UNTRANSLATED_PARAM)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: what arrived, not what has moved since
+  useEffect(() => {
+    if (arriving === null) return
+    const names = searchParams.has(NAMES_PARAM)
+    const named = searchParams.get(SECTION_PARAM)
+    const at = initialSelection(view, named)
+    replaceSearchParams({ [UNTRANSLATED_PARAM]: null, [NAMES_PARAM]: null })
+    const language = enabledLocales.find((one) => one === arriving)
+    // A section that is gone: the one shown in its place was not asked for.
+    if (language === undefined || (named !== null && named !== at)) return
+    setRequested(at)
+    if (!names) {
+      setNarrow({ at, kind: `translation:${language}` })
+    } else if (canEdit && at !== null && at !== UNSORTED_KEY) {
+      setNamingIn(language)
+      setNaming(at)
+    }
+  }, [arriving])
 
   // The view as it is now, for an Undo pressed some seconds after the change it takes back.
   const latestView = useRef(view)
@@ -245,6 +297,11 @@ export function Composer({
     op: ComposerOp | null,
     write: () => Promise<ActionResult>,
     undo?: UndoPlan<ActionResult>,
+    /**
+     * A rename, which is refused where the name changed meanwhile: the item panel's sentence, not
+     * Undo's, on screen until it is closed, the rename succeeds or what was typed is dropped.
+     */
+    rename?: { readonly sectionId: NodeId; readonly onStale: () => void },
   ): Promise<boolean> {
     return new Promise((resolve) => {
       startTransition(async () => {
@@ -255,8 +312,17 @@ export function Composer({
         } catch {
           result = { ok: false, error: 'failed' }
         }
-        if (!result.ok) toast.error(t(`errors.${result.error}`, { source: view.tillLabel }))
-        else if (result.warning === 'live_not_queued') toast.warning(t('soldOut.liveLater'))
+        if (result.ok && rename !== undefined) toast.dismiss(staleToast(rename.sectionId))
+        if (!result.ok && result.error === 'stale' && rename !== undefined) {
+          toast.error(itemPanel('staleSave'), {
+            id: staleToast(rename.sectionId),
+            duration: Number.POSITIVE_INFINITY,
+            closeButton: true,
+          })
+          rename.onStale()
+        } else if (!result.ok) {
+          toast.error(t(`errors.${result.error}`, { source: view.tillLabel }))
+        } else if (result.warning === 'live_not_queued') toast.warning(t('soldOut.liveLater'))
         if (result.ok && undo !== undefined) offerUndo(undo)
         resolve(result.ok)
       })
@@ -288,9 +354,133 @@ export function Composer({
     })
   }
 
+  /** The panel's Save: the changed languages, in one change set, so one Undo takes all back. */
+  function saveNames(
+    sectionId: NodeId,
+    next: LocalizedText,
+    typed: Locale[],
+    /** The names the panel showed: what the save must still find there. */
+    loaded: ComposerNames,
+    onStale: () => void,
+    answers: NameAnswers,
+  ): Promise<boolean> {
+    const { keep, take } = answers
+    const rename = { sectionId, onStale }
+    const answered = keep.length + take.length > 0
+    const names = view.sections[sectionId]?.names
+    if (!names) return Promise.resolve(false)
+    // Only what was typed over: a language that moved on meanwhile keeps its name. The POS's own
+    // text typed as ours stores nothing (D64), so it reads as an empty field.
+    const own: LocalizedText = { ...names.own }
+    for (const language of typed) {
+      const text = next[language]?.trim() ?? ''
+      if (text === '' || text === names.pos[language]) delete own[language]
+      else own[language] = text
+    }
+    const changed = changedNames(names.own, own)
+    if (changed.length === 0 && !answered) return Promise.resolve(true)
+    // A name taken from the POS is no longer ours: the screen shows that at once.
+    for (const language of take) delete own[language]
+    const change = (values: LocalizedText, over: ComposerNames) => ({
+      op: {
+        type: 'setSectionNames' as const,
+        sectionId,
+        own: values,
+        changed: [...changed, ...take],
+        locale,
+        mainLocale: defaultLocale,
+      },
+      write: () =>
+        renameSectionAction({
+          venueId,
+          menuId,
+          sectionId,
+          ...namesWrite(changed, values, names.pos),
+          loaded: over,
+        }),
+    })
+    const { op, write } = change(own, loaded)
+    // An answer is taken back with the reference to the POS's text it replaced, which only the
+    // server holds: the save says what to send back.
+    if (answered) {
+      let steps: Extract<ActionResult, { ok: true }>['undo']
+      const answer = async () => {
+        const result = await renameSectionAction({
+          venueId,
+          menuId,
+          sectionId,
+          ...namesWrite(changed, own, names.pos),
+          loaded,
+          keep,
+          take,
+        })
+        if (result.ok) steps = result.undo
+        return result
+      }
+      return mutate(
+        op,
+        answer,
+        {
+          id: `names:${sectionId}`,
+          text: owner('st_saved'),
+          stillCurrent: () => true,
+          op: null,
+          write: () =>
+            undoSectionNamesAction({ venueId, menuId, sectionId, steps: [...(steps ?? [])] }),
+        },
+        rename,
+      )
+    }
+    const id = `names:${sectionId}`
+    // A section's first name has no Undo: the server refuses a rename that leaves it with none.
+    const unnamed = [names.own, names.pos].every((texts) => Object.values(texts).every((v) => !v))
+    if (unnamed) {
+      return mutate(op, write, undefined, rename).then((saved) => {
+        if (saved) toast.success(owner('st_saved'), { id })
+        return saved
+      })
+    }
+    return mutate(
+      op,
+      write,
+      {
+        id,
+        text: owner('st_saved'),
+        stillCurrent: (now) =>
+          changedNames(now.sections[sectionId]?.names?.own ?? {}, own).length === 0,
+        ...change(names.own, { own, pos: names.pos }),
+      },
+      rename,
+    )
+  }
+
+  // The panel closed: focus goes back to what opened it, or, where that is gone (the link of a
+  // language now filled in), to the section's "…".
+  const namedBefore = useRef(false)
+  useEffect(() => {
+    if (naming !== null) {
+      namedBefore.current = true
+      return undefined
+    }
+    if (!namedBefore.current) return undefined
+    namedBefore.current = false
+    const timer = setTimeout(() => {
+      if (document.activeElement !== document.body) return
+      const opener = namesOpener.current
+      const next = opener?.isConnected
+        ? opener
+        : document.querySelector<HTMLElement>(
+            '[data-testid="item-pane"] [data-testid="section-menu"]',
+          )
+      next?.focus()
+    })
+    return () => clearTimeout(timer)
+  }, [naming])
+
   const select = (next: Selection) => {
     setRequested(next)
     setTicked(new Set())
+    setNarrow(null)
     replaceSearchParams({ [SECTION_PARAM]: next })
   }
 
@@ -337,6 +527,7 @@ export function Composer({
                 : toSectionId === null
                   ? t('undo.movedUnsorted')
                   : t('undo.movedTo', {
+                      name: itemName(view, itemId, t('unnamedItem')),
                       section: sectionTitle(view, toSectionId, t('untitledSection')),
                     }),
             stillCurrent: (now) => itemMoveStands(now, move),
@@ -358,10 +549,20 @@ export function Composer({
     const others: KeyedId<NodeId>[] = childIdsOf(view, parentId)
       .filter((id) => id !== sectionId)
       .map((id) => ({ id, key: view.sections[id]?.sortKey ?? '' }))
+    // `index` counts the sections a person sees; the folded ones keep their places between them.
     const keys =
       index === undefined
         ? [{ id: sectionId, key: keyAtEnd(others) }]
-        : planKeys(others, sectionId, index)
+        : planKeys(
+            others,
+            sectionId,
+            storedIndex(
+              childIdsOf(view, parentId),
+              shownChildIds(view, parentId),
+              sectionId,
+              index,
+            ),
+          )
     const move: SectionMove = { sectionId, parentId, keys }
     const inverse = inverseSectionMove(view, move)
     const reordered = view.sections[sectionId]?.parentId === parentId
@@ -377,6 +578,7 @@ export function Composer({
               : parentId === null
                 ? t('undo.movedTop')
                 : t('undo.movedTo', {
+                    name: sectionTitle(view, sectionId, t('untitledSection')),
                     section: sectionTitle(view, parentId, t('untitledSection')),
                   }),
             stillCurrent: (now) => sectionMoveStands(now, move),
@@ -396,7 +598,7 @@ export function Composer({
   /** One step up or down among the sections of the same parent. */
   function stepSection(sectionId: NodeId, step: -1 | 1) {
     const parentId = view.sections[sectionId]?.parentId ?? null
-    const siblings = childIdsOf(view, parentId)
+    const siblings = shownChildIds(view, parentId)
     const at = siblings.indexOf(sectionId)
     if (at < 0 || at + step < 0 || at + step >= siblings.length) return
     moveSection(sectionId, parentId, at + step)
@@ -416,6 +618,7 @@ export function Composer({
       origin: 'owned',
       hidden: false,
       shown: false,
+      ownShown: true,
       sortKey,
       childIds: [],
       issues: [],
@@ -455,10 +658,10 @@ export function Composer({
     const sortKey = keyAtEnd(others)
     const money = parseMoneyInput(price, currency)
     // What the resolver will say about a new item: no allergens yet (V4), and a missing name in
-    // each enabled language that has none (V7). Shown at once so the badge does not flash in.
+    // each language guests see that has none (V7). Shown at once so the badge does not flash in.
     const issues: ComposerIssue[] = [
       { code: 'V4', severity: 'warning', fieldKey: 'allergens' },
-      ...enabledLocales
+      ...shownLocales
         .filter((language) => !name[language])
         .map(
           (language): ComposerIssue => ({
@@ -476,6 +679,7 @@ export function Composer({
       origin: 'owned',
       hiddenBy: null,
       shown: false,
+      ownShown: true,
       issues,
       tags: [],
       dietary: [],
@@ -511,17 +715,27 @@ export function Composer({
     toggleItemHidden: (itemId) => {
       const item = view.items[itemId]
       // The till's hide (and any other layer's) is not ours to undo (rule 5).
-      if (!item || item.hiddenBy === 'till' || item.hiddenBy === 'other') return
+      if (!item || itemSwitch(item).blocked) return
       const hidden = item.hiddenBy === null
+      const name = itemName(view, itemId, t('unnamedItem'))
+      // Undo of showing a new item puts it back as new, not as hidden by a person.
+      const held = item.hiddenBy === 'new_from_till' ? { held: true } : {}
+      // Nor does it lose the ordering setting that hid it, or a hide beside it (#1370).
+      const setting = item.hiddenBySetting
+        ? { setting: item.hiddenBy === 'setting' ? ('alone' as const) : ('also' as const) }
+        : {}
       mutate(
         { type: 'setItemHidden', itemId, hidden },
         () => setItemHiddenAction({ venueId, menuId, itemId, hidden }),
         {
           id: `hide:${itemId}`,
-          text: t(hidden ? 'undo.hidden' : 'undo.shown'),
-          stillCurrent: (now) => itemHiddenIs(now, itemId, hidden),
-          op: { type: 'setItemHidden', itemId, hidden: !hidden },
-          write: () => setItemHiddenAction({ venueId, menuId, itemId, hidden: !hidden }),
+          text: t(hidden ? 'undo.hidden' : 'undo.shown', { name }),
+          // A show would clear a setting somebody chose since our hide.
+          stillCurrent: (now) =>
+            itemHiddenIs(now, itemId, hidden) && !(hidden && now.items[itemId]?.hiddenBySetting),
+          op: { type: 'setItemHidden', itemId, hidden: !hidden, ...held, ...setting },
+          write: () =>
+            setItemHiddenAction({ venueId, menuId, itemId, hidden: !hidden, ...held, ...setting }),
         },
       )
     },
@@ -534,7 +748,9 @@ export function Composer({
         () => setSectionHiddenAction({ venueId, menuId, sectionId, hidden }),
         {
           id: `hide:${sectionId}`,
-          text: t(hidden ? 'undo.hidden' : 'undo.shown'),
+          text: t(hidden ? 'undo.hidden' : 'undo.shown', {
+            name: sectionTitle(view, sectionId, t('untitledSection')),
+          }),
           stillCurrent: (now) => now.sections[sectionId]?.hidden === hidden,
           op: { type: 'setSectionHidden', sectionId, hidden: !hidden },
           write: () => setSectionHiddenAction({ venueId, menuId, sectionId, hidden: !hidden }),
@@ -548,16 +764,42 @@ export function Composer({
         setSectionLayoutAction({ venueId, menuId, sectionId, layout }),
       )
     },
-    startRename: setRenaming,
+    startRename: (target) => {
+      // What the field opens over, for the save to check (#1370).
+      namesAtRename.current =
+        target?.kind === 'section' ? view.sections[target.id]?.names : undefined
+      refusedRename.current = null
+      // Closing a field that was refused drops what was typed, and the refusal with it.
+      if (renaming?.kind === 'section' && renaming.typed !== undefined) {
+        toast.dismiss(staleToast(renaming.id))
+      }
+      setRenaming(target)
+    },
     renameSection: (sectionId, title) => {
       setRenaming(null)
+      const names = view.sections[sectionId]?.names
+      const shown = namesAtRename.current ?? names
+      const loaded = shown && { own: shown.own, pos: shown.pos }
+      // After a refusal the next Save is over the newer names it was refused for.
+      const onStale = () => {
+        namesAtRename.current = loaded
+        refusedRename.current = loaded === undefined ? null : { sectionId, over: loaded }
+        setRenaming({ kind: 'section', id: sectionId, typed: title })
+      }
       // Undo puts back what was stored: the name shown, or, when the title shown is another
       // language's (none stored in this one), nothing: the language is cleared.
       const before = view.sections[sectionId]?.title ?? ''
       const wasStored = view.sections[sectionId]?.titleFromOtherLanguage !== true
       mutate(
         { type: 'renameSection', sectionId, title, locale: renameLocale },
-        () => renameSectionAction({ venueId, menuId, sectionId, title: { [renameLocale]: title } }),
+        () =>
+          renameSectionAction({
+            venueId,
+            menuId,
+            sectionId,
+            title: { [renameLocale]: title },
+            ...(loaded === undefined ? {} : { loaded }),
+          }),
         before === '' || renameLocale !== locale
           ? undefined
           : {
@@ -572,8 +814,12 @@ export function Composer({
                   sectionId,
                   title: wasStored ? { [renameLocale]: before } : {},
                   ...(wasStored ? {} : { clear: [renameLocale] }),
+                  ...(names === undefined
+                    ? {}
+                    : { loaded: namesAfter(names, renameLocale, title) }),
                 }),
             },
+        { sectionId, onStale },
       )
     },
     renameItem: (itemId, name) => {
@@ -610,7 +856,9 @@ export function Composer({
         () => deleteSectionAction({ venueId, menuId, sectionId }),
         {
           id: `delete:${sectionId}`,
-          text: t('undo.deletedSection'),
+          text: t('undo.deletedSection', {
+            name: sectionTitle(view, sectionId, t('untitledSection')),
+          }),
           stillCurrent: (now) => now.sections[sectionId] === undefined,
           op: {
             type: 'restoreSection',
@@ -662,46 +910,6 @@ export function Composer({
       mutate({ type: 'upsertTag', tag: tagOf(id, draft, false) }, () =>
         createTagAction({ venueId, id, label: draft.label, color: draft.color }),
       ),
-    updateTag: (id, draft) => {
-      const current = view.tags[id]
-      if (!current) return Promise.resolve(false)
-      const next = tagOf(
-        id,
-        { label: draft.label ?? current.label, color: draft.color ?? current.color },
-        current.archived,
-      )
-      return mutate({ type: 'upsertTag', tag: next }, () =>
-        updateTagAction({ venueId, id, ...draft }),
-      )
-    },
-    moveTag: (id, beforeId) => {
-      // Undo puts the tag before the one that followed it.
-      const wasBefore = nextActiveTag(view, id)
-      void mutate(
-        { type: 'moveTag', tagId: id, beforeId },
-        () => moveTagAction({ venueId, id, beforeId }),
-        {
-          id: `move:${id}`,
-          text: t('undo.reordered'),
-          stillCurrent: (now) => nextActiveTag(now, id) === beforeId,
-          op: { type: 'moveTag', tagId: id, beforeId: wasBefore },
-          write: () => moveTagAction({ venueId, id, beforeId: wasBefore }),
-        },
-      )
-    },
-    setTagArchived: (id, archived) => {
-      const current = view.tags[id]
-      if (!current) return
-      void mutate({ type: 'upsertTag', tag: { ...current, archived } }, () =>
-        setTagArchivedAction({ venueId, id, archived }),
-      )
-    },
-    setItemTags: (itemIds, add, remove) => {
-      void mutate({ type: 'setItemTags', itemIds, add, remove }, () =>
-        setItemTagsAction({ venueId, itemIds: [...itemIds], add: [...add], remove: [...remove] }),
-      )
-    },
-    openTagsPanel: () => setTagsOpen(true),
 
     setPaymentMode: (itemIds, mode) => {
       if (payFirstDefault === null || itemIds.length === 0) return
@@ -754,7 +962,10 @@ export function Composer({
           ? undefined
           : {
               id: `sold_out:${changed.join(',')}`,
-              text: t(soldOut ? 'undo.soldOut' : 'undo.backOnSale', { count: changed.length }),
+              text: t(soldOut ? 'undo.soldOut' : 'undo.backOnSale', {
+                count: changed.length,
+                name: itemName(view, changed[0] as NodeId, t('unnamedItem')),
+              }),
               stillCurrent: (now) =>
                 changed.every((id) => now.items[id]?.soldOutTonight === soldOut),
               op: { type: 'setSoldOut', itemIds: changed, soldOut: !soldOut },
@@ -779,13 +990,12 @@ export function Composer({
         return next
       }),
     clearSelection: () => setTicked(new Set()),
-    toggleTagFilter: (tagId) =>
-      setFilterIds((current) => {
-        const next = new Set(current)
-        if (!next.delete(tagId)) next.add(tagId)
-        return next
-      }),
-    clearTagFilter: () => setFilterIds(new Set()),
+    setNarrowed: (kind) => setNarrow(kind === null ? null : { at: selection, kind }),
+    openNames: (sectionId) => {
+      namesOpener.current = document.activeElement as HTMLElement | null
+      setNamingIn(undefined)
+      setNaming(sectionId)
+    },
   }
 
   /** The venue's active tags, for the tags editor of the item sheet. */
@@ -817,7 +1027,7 @@ export function Composer({
         : (view.placements[items.sectionId]?.length ?? 0)
     }
     const list = parseSectionList(droppableId)
-    return list ? childIdsOf(view, list.parentId).length : 0
+    return list ? shownChildIds(view, list.parentId).length : 0
   }
 
   // While an item is dragged with a mouse or a finger, follow the pointer: a tree row can only be
@@ -926,7 +1136,7 @@ export function Composer({
         t('dnd.dropped', {
           name,
           position: intent.index + 1,
-          total: childIdsOf(view, intent.parentId).length,
+          total: shownChildIds(view, intent.parentId).length,
         }),
       )
       return
@@ -949,7 +1159,9 @@ export function Composer({
     }
   }
 
-  const sectionOptions = flattenSections(view)
+  const sectionOptions = listedSections(view)
+  const goneOptions = goneRows(view)
+  const named = naming === null ? undefined : view.sections[naming]
 
   return (
     <TillLabelProvider label={view.tillLabel}>
@@ -962,7 +1174,9 @@ export function Composer({
           locale,
           overTarget,
           selected,
-          tagFilter,
+          narrowed: narrow !== null && narrow.at === selection ? narrow.kind : null,
+          languages,
+          shownLanguages: shownLocales,
           canEdit,
           canMarkSoldOut,
           canCreateItem: mayCreateItem,
@@ -1015,24 +1229,6 @@ export function Composer({
                 ) : null}
               </div>
 
-              {/* The Tags panel adds, renames, orders and archives tags: an edit, owners and admins. */}
-              {canEdit ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="justify-start"
-                  onClick={() => setTagsOpen(true)}
-                  data-testid="open-tags"
-                >
-                  <TagsIcon aria-hidden />
-                  {t('tags.open')}
-                  <span className="ml-auto text-muted-foreground" data-testid="tag-count">
-                    {view.tagIds.filter((id) => view.tags[id]?.archived === false).length}
-                  </span>
-                </Button>
-              ) : null}
-
               {/* Small screens: a picker instead of the tree (its drops need room). */}
               <div className="lg:hidden">
                 <Select
@@ -1054,16 +1250,30 @@ export function Composer({
                     </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
-                    {sectionOptions.map(({ id, depth }) => (
-                      <SelectItem key={id} value={id}>
-                        <span style={{ paddingInlineStart: `${(depth - 1) * 0.75}rem` }}>
-                          {sectionTitle(view, id, t('untitledSection'))}
-                        </span>
+                    <SelectGroup>
+                      {sectionOptions.map(({ id, depth }) => (
+                        <SelectItem key={id} value={id}>
+                          <span style={{ paddingInlineStart: `${(depth - 1) * 0.75}rem` }}>
+                            {sectionTitle(view, id, t('untitledSection'))}
+                          </span>
+                        </SelectItem>
+                      ))}
+                      <SelectItem value={UNSORTED_KEY}>
+                        {t('unsorted')} ({view.unsortedIds.length})
                       </SelectItem>
-                    ))}
-                    <SelectItem value={UNSORTED_KEY}>
-                      {t('unsorted')} ({view.unsortedIds.length})
-                    </SelectItem>
+                    </SelectGroup>
+                    {goneOptions.length > 0 ? (
+                      <SelectGroup>
+                        <SelectLabel>{t('goneFold', { source: view.tillLabel })}</SelectLabel>
+                        {goneOptions.map(({ id, depth }) => (
+                          <SelectItem key={id} value={id}>
+                            <span style={{ paddingInlineStart: `${depth * 0.75}rem` }}>
+                              {sectionTitle(view, id, t('untitledSection'))}
+                            </span>
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    ) : null}
                   </SelectContent>
                 </Select>
               </div>
@@ -1076,23 +1286,43 @@ export function Composer({
           </div>
         </DragDropContext>
 
-        <SelectionBar />
-        {/* Outside the drag-and-drop context above: the panel has a list of its own to reorder. */}
-        <TagsPanel
-          open={tagsOpen}
-          onOpenChange={setTagsOpen}
-          defaultLocale={defaultLocale}
-          enabledLocales={enabledLocales}
-        />
+        {/* The sold-out button sits beside Structure and Design, for the whole menu. */}
+        <InTabRow>
+          <SoldOutChip />
+        </InTabRow>
 
+        <SelectionBar />
+        {named?.names ? (
+          <NamesPanel
+            key={named.id}
+            locales={languages}
+            focusLocale={namingIn}
+            values={named.names.own}
+            posNames={named.names.pos}
+            saved={serverView.sections[named.id]?.names ?? named.names}
+            hints={{
+              main: defaultLocale,
+              stale: named.names.stale ?? [],
+              noGuestName: named.names.noGuestName === true,
+            }}
+            onSave={(next, typed, loaded, onStale, answers) =>
+              saveNames(named.id, next, typed, loaded, onStale, answers)
+            }
+            onClose={() => {
+              toast.dismiss(staleToast(named.id))
+              setNaming(null)
+            }}
+          />
+        ) : null}
         {openItemId ? (
-          <ItemSheet
+          <ComposerItemSheet
             key={openItemId}
             itemId={openItemId}
             menuId={menuId}
             readOnly={!canEdit}
             tags={sheetTags}
             onCreateTag={createSheetTag}
+            onSaved={() => void refreshIfReachable(router.refresh)}
             onOpenChange={(open) => {
               if (open) return
               clearOpenItem()

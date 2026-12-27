@@ -12,13 +12,14 @@ import {
   BanIcon,
   EyeIcon,
   EyeOffIcon,
+  LanguagesIcon,
   MoreHorizontalIcon,
   PencilIcon,
   Trash2Icon,
   Undo2Icon,
 } from 'lucide-react'
 import { useTranslations } from 'next-intl'
-import { useRef } from 'react'
+import { type Ref, useRef } from 'react'
 
 import { Button } from '@/components/ui/button'
 import {
@@ -35,7 +36,8 @@ import {
 
 import { useComposer } from './composer-context'
 import { itemName, sectionTitle } from './labels'
-import { canDeleteSection, childIdsOf, depthOf, flattenSections, moveTargets } from './tree'
+import { canDeleteSection, depthOf, moveTargets } from './tree'
+import { foldedIds, listedSections, sectionSwitch, shownChildIds } from './truth'
 
 function Indent({ depth, children }: { depth: number; children: React.ReactNode }) {
   return (
@@ -44,7 +46,16 @@ function Indent({ depth, children }: { depth: number; children: React.ReactNode 
 }
 
 /** Actions of one item row. `sectionId` is the section whose list the row is in (`null` = Unsorted). */
-export function ItemMenu({ itemId, sectionId }: { itemId: NodeId; sectionId: NodeId | null }) {
+export function ItemMenu({
+  itemId,
+  sectionId,
+  triggerRef,
+}: {
+  itemId: NodeId
+  sectionId: NodeId | null
+  /** The "…" button, for the row that hands it the focus after a rename. */
+  triggerRef?: Ref<HTMLButtonElement> | undefined
+}) {
   const t = useTranslations('composer')
   const {
     view,
@@ -59,13 +70,13 @@ export function ItemMenu({ itemId, sectionId }: { itemId: NodeId; sectionId: Nod
     deleteItem,
     moveItemUp,
     moveItemDown,
-    tagFilter,
+    narrowed,
   } = useComposer()
   // "Rename" opens the name field in the row. The field starts once the menu has closed: while the
   // menu is open it holds the focus, and when it closes it gives the focus back to its button (S7).
   const renameAfterClose = useRef(false)
   const name = itemName(view, itemId, t('unnamedItem'))
-  const targets = flattenSections(view).filter(({ id }) => id !== sectionId)
+  const targets = listedSections(view).filter(({ id }) => id !== sectionId)
   const item = view.items[itemId]
   // Sold out tonight (D46): managers mark and unmark; an item the till has off sale has no control,
   // since ours can only add caution (rule 5) and "back on sale" would be a lie.
@@ -80,7 +91,7 @@ export function ItemMenu({ itemId, sectionId }: { itemId: NodeId; sectionId: Nod
   const handMade = !hasTill && item?.origin === 'owned'
   // Up and down within a section's list: not in Unsorted (it is in name order) and not while the
   // list is filtered (its places would be worked out from a partial list), as dragging is.
-  const list = sectionId === null || tagFilter.size > 0 ? [] : (view.placements[sectionId] ?? [])
+  const list = sectionId === null || narrowed !== null ? [] : (view.placements[sectionId] ?? [])
   const place = list.findIndex((placement) => placement.itemId === itemId)
   const canMoveUp = canEdit && place > 0
   const canMoveDown = canEdit && place >= 0 && place < list.length - 1
@@ -95,6 +106,7 @@ export function ItemMenu({ itemId, sectionId }: { itemId: NodeId; sectionId: Nod
           className="size-8 shrink-0"
           aria-label={t('actions.more', { name })}
           data-testid="item-menu"
+          ref={triggerRef}
         >
           <MoreHorizontalIcon aria-hidden />
         </Button>
@@ -212,19 +224,31 @@ export function SectionMenu({ sectionId }: { sectionId: NodeId }) {
     moveSectionUp,
     moveSectionDown,
     canDelete,
+    canEdit,
+    languages,
+    openNames,
   } = useComposer()
   // As in the item's menu: the title field starts once the menu has closed (S7).
   const renameAfterClose = useRef(false)
+  // The panel opens once focus is back on the "…", which is where closing it returns.
+  const namesAfterClose = useRef(false)
+  const trigger = useRef<HTMLButtonElement>(null)
   const section = view.sections[sectionId]
   const name = sectionTitle(view, sectionId, t('untitledSection'))
-  const targets = moveTargets(view, sectionId)
   if (!section) return null
-  const siblings = childIdsOf(view, section.parentId)
+  // A section the POS dropped stays where it is: it is renamed, and deleted if it is ours.
+  const folded = foldedIds(view)
+  const gone = folded.has(sectionId)
+  const targets = moveTargets(view, sectionId).filter(({ id }) => id === null || !folded.has(id))
+  const siblings = shownChildIds(view, section.parentId)
   const place = siblings.indexOf(sectionId)
+  // Hide and show go with the switch: not offered where it cannot be pressed.
+  const canToggle = !sectionSwitch(view, sectionId).blocked
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button
+          ref={trigger}
           type="button"
           variant="ghost"
           size="icon"
@@ -239,6 +263,13 @@ export function SectionMenu({ sectionId }: { sectionId: NodeId }) {
         align="end"
         className="max-h-96 min-w-56"
         onCloseAutoFocus={(event) => {
+          if (namesAfterClose.current) {
+            namesAfterClose.current = false
+            event.preventDefault()
+            trigger.current?.focus()
+            openNames(sectionId)
+            return
+          }
           if (!renameAfterClose.current) return
           renameAfterClose.current = false
           event.preventDefault()
@@ -256,10 +287,27 @@ export function SectionMenu({ sectionId }: { sectionId: NodeId }) {
           <PencilIcon aria-hidden />
           {t('actions.rename')}
         </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => toggleSectionHidden(sectionId)}>
-          {section.hidden ? <EyeIcon aria-hidden /> : <EyeOffIcon aria-hidden />}
-          {section.hidden ? t('visibility.showSection') : t('visibility.hideSection')}
-        </DropdownMenuItem>
+        {canEdit &&
+        !gone &&
+        section.names &&
+        (languages.length > 1 || (section.names.stale?.length ?? 0) > 0) ? (
+          <DropdownMenuItem
+            data-testid="section-names"
+            onSelect={() => {
+              select(sectionId)
+              namesAfterClose.current = true
+            }}
+          >
+            <LanguagesIcon aria-hidden />
+            {t('names.menu')}
+          </DropdownMenuItem>
+        ) : null}
+        {canToggle ? (
+          <DropdownMenuItem onSelect={() => toggleSectionHidden(sectionId)}>
+            {section.hidden ? <EyeIcon aria-hidden /> : <EyeOffIcon aria-hidden />}
+            {section.hidden ? t('visibility.showSection') : t('visibility.hideSection')}
+          </DropdownMenuItem>
+        ) : null}
         <DropdownMenuCheckboxItem
           checked={section.layout === 'horizontal'}
           onCheckedChange={(checked) =>
@@ -269,27 +317,34 @@ export function SectionMenu({ sectionId }: { sectionId: NodeId }) {
         >
           {t('layout.horizontal')}
         </DropdownMenuCheckboxItem>
-        <DropdownMenuItem
-          disabled={depthOf(view, sectionId) >= MAX_SECTION_DEPTH}
-          onSelect={() => newSection(sectionId)}
-        >
-          {t('actions.newInside')}
-        </DropdownMenuItem>
-        {place > 0 ? (
-          <DropdownMenuItem data-testid="section-move-up" onSelect={() => moveSectionUp(sectionId)}>
-            <ArrowUpIcon aria-hidden />
-            {t('actions.moveUp')}
-          </DropdownMenuItem>
-        ) : null}
-        {place >= 0 && place < siblings.length - 1 ? (
-          <DropdownMenuItem
-            data-testid="section-move-down"
-            onSelect={() => moveSectionDown(sectionId)}
-          >
-            <ArrowDownIcon aria-hidden />
-            {t('actions.moveDown')}
-          </DropdownMenuItem>
-        ) : null}
+        {gone ? null : (
+          <>
+            <DropdownMenuItem
+              disabled={depthOf(view, sectionId) >= MAX_SECTION_DEPTH}
+              onSelect={() => newSection(sectionId)}
+            >
+              {t('actions.newInside')}
+            </DropdownMenuItem>
+            {place > 0 ? (
+              <DropdownMenuItem
+                data-testid="section-move-up"
+                onSelect={() => moveSectionUp(sectionId)}
+              >
+                <ArrowUpIcon aria-hidden />
+                {t('actions.moveUp')}
+              </DropdownMenuItem>
+            ) : null}
+            {place >= 0 && place < siblings.length - 1 ? (
+              <DropdownMenuItem
+                data-testid="section-move-down"
+                onSelect={() => moveSectionDown(sectionId)}
+              >
+                <ArrowDownIcon aria-hidden />
+                {t('actions.moveDown')}
+              </DropdownMenuItem>
+            ) : null}
+          </>
+        )}
         <DropdownMenuSub>
           <DropdownMenuSubTrigger disabled={targets.length === 0}>
             {t('actions.moveTo')}

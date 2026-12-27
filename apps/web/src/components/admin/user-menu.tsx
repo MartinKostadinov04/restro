@@ -127,6 +127,7 @@ export function UserMenu({ name, email }: UserMenuProps) {
           <DropdownMenuTrigger asChild>
             <SidebarMenuButton
               size="lg"
+              tooltip={name}
               data-testid="user-menu"
               className="data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground"
             >

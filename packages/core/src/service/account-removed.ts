@@ -13,21 +13,30 @@ import type { ServiceTx } from './definition'
 /** Why a payment ended here, kept on it and on each of its cards. */
 export const ACCESS_REMOVED_REASON = 'access_removed'
 
-/** True where the venue removed Restro at the account named, now or since (D213). */
+/**
+ * True where the venue removed Restro at the account named, now or since (D213).
+ *
+ * The caller holds the payment's lock, and a stop of paying locks the account and then the payments
+ * kept at it (`stopLivePayments`, #1290). So the account is locked only where it reads as removed:
+ * a stop of paying locks no payment at a removed account, and the two can't wait for each other.
+ */
 export async function accountRemoved(
   stx: ServiceTx,
   account: { readonly providerKind: string; readonly accountRef: string },
 ): Promise<boolean> {
+  const read = () =>
+    stx.tx
+      .select({
+        providerKind: paymentAccounts.providerKind,
+        accountRef: paymentAccounts.accountRef,
+        checks: paymentAccounts.checks,
+      })
+      .from(paymentAccounts)
+      .where(eq(paymentAccounts.venueId, stx.venueId))
+  const [seen] = await read()
+  if (!accessRemovedAt(seen ?? null, account)) return false
   // Shared, so a venue that connects the same account again waits for this ending, or is seen by it.
-  const [row] = await stx.tx
-    .select({
-      providerKind: paymentAccounts.providerKind,
-      accountRef: paymentAccounts.accountRef,
-      checks: paymentAccounts.checks,
-    })
-    .from(paymentAccounts)
-    .where(eq(paymentAccounts.venueId, stx.venueId))
-    .for('share')
+  const [row] = await read().for('share')
   return accessRemovedAt(row ?? null, account)
 }
 

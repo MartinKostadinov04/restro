@@ -7,7 +7,7 @@
 // with its own job, actor and provenance (rule 1, rule 2). The check is what keeps an Undo from
 // writing over a newer change: if the thing is not as the change left it, the Undo is refused.
 
-import type { NodeId, TagId } from '@restro/core'
+import type { NodeId } from '@restro/core'
 
 import type { RestoredPlacement, RestoredSection } from './ops'
 import type { ComposerOp } from './reducer'
@@ -23,7 +23,12 @@ function keyIn(view: ComposerView, sectionId: NodeId, itemId: NodeId): string | 
 
 /** True when the item is hidden by us (the builder's switch, or its status), not by the till. */
 export function hiddenByUs(hiddenBy: ComposerItem['hiddenBy']): boolean {
-  return hiddenBy === 'builder' || hiddenBy === 'status' || hiddenBy === 'new_from_till'
+  return (
+    hiddenBy === 'builder' ||
+    hiddenBy === 'setting' ||
+    hiddenBy === 'status' ||
+    hiddenBy === 'new_from_till'
+  )
 }
 
 /** True while the item stands as a hide or show left it. */
@@ -169,15 +174,6 @@ export function deletedItemOf(view: ComposerView, itemId: NodeId): DeletedItem |
       .map((placement) => ({ sectionId: sectionId as NodeId, sortKey: placement.sortKey })),
   )
   return { item, placements }
-}
-
-// --- tags ---------------------------------------------------------------------------------------
-
-/** The tag after this one among the active tags, or null if it is last (where a tag goes "before"). */
-export function nextActiveTag(view: ComposerView, tagId: TagId): TagId | null {
-  const active = view.tagIds.filter((id) => view.tags[id]?.archived === false)
-  const at = active.indexOf(tagId)
-  return at < 0 ? null : (active[at + 1] ?? null)
 }
 
 // --- the toast ----------------------------------------------------------------------------------

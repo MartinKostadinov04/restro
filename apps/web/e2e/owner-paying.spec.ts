@@ -5,7 +5,7 @@ import { type Browser, expect, type Page, test } from '@playwright/test'
 
 import { runScript } from './global-setup'
 import { signInAs } from './sign-in'
-import { ADMIN_EMAIL, ADMIN_PASSWORD, VENUE_NAME } from './support'
+import { ADMIN_EMAIL, ADMIN_PASSWORD, openSettingsList, VENUE_NAME } from './support'
 
 // The owner's Settings › Paying (#116; plan `docs/deliverables/2026-10-29-settings-paying-plan.md`)
 // on a production build, in Bulgarian (the longest words), against the worker's SIMULATED card
@@ -342,7 +342,8 @@ test('a POS venue whose POS can’t take payments has no Paying section', async 
   await page.goto(`/venues/${demoVenue}?tab=settings&section=paying`)
   await expect(page).toHaveURL(new RegExp(`/venues/${demoVenue}/ordering/settings$`))
   await expect(page.getByTestId('paying-panel')).toHaveCount(0)
-  await page.getByRole('link', { name: 'Настройки на поръчките' }).click()
+  await openSettingsList(page)
+  await page.locator('[data-nav="settings-ordering"]').click()
   await expect(page.getByRole('tab', { name: 'Поръчки' })).toBeVisible()
   await expect(page.getByRole('tab', { name: 'Плащане' })).toHaveCount(0)
   await context.close()

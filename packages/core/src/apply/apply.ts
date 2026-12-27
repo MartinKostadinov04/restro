@@ -103,8 +103,9 @@ import type { FieldDefinition } from '../field-definition'
 import { FIELD_TYPES, type FieldTypeSpec } from '../field-types/specs'
 import { canonicalJson, sha256Hex } from '../hash'
 import type { NodeId } from '../ids'
-import type { Locale } from '../locales'
+import type { Locale, LocalizedText } from '../locales'
 import { canNest, MAX_SECTION_DEPTH, type NodeStatus, type NodeType } from '../node-types'
+import { overrideBasis } from '../override-basis'
 import { combineField, readsLayer } from '../resolve/combine'
 import { indexRows, pickLayers } from '../resolve/layers'
 import type { RejectionCode } from '../result'
@@ -404,6 +405,13 @@ const slotKey = (nodeId: string, fieldKey: string, layer: string, scope: string)
 const pairKey = (sectionId: string, itemId: string) => JSON.stringify([sectionId, itemId])
 const describeLink = (link: SourceLink) =>
   `${link.integration} ${link.externalType} ${link.externalId}`
+
+/** True if `next` is the text `stored` with languages taken out and no other one changed. */
+function onlyDropsLanguages(stored: unknown, next: unknown): boolean {
+  const before = (stored ?? {}) as LocalizedText
+  const after = (next ?? {}) as LocalizedText
+  return (Object.keys(after) as Locale[]).every((locale) => after[locale] === before[locale])
+}
 
 /** `column = any($1::text[])` with the whole list as one parameter. */
 function anyOf(column: AnyPgColumn, values: readonly string[]): SQL {
@@ -1242,14 +1250,37 @@ class Run {
     if (write.confirmLocale !== undefined) {
       return this.confirmTranslation(node, write, write.confirmLocale, definition, hash, current)
     }
+    // `staleBasis` compared the till's whole value the op sent; what is stored of it is only what
+    // the person looked at (#1378).
+    const basis =
+      write.layer === 'override'
+        ? overrideBasis({
+            type: definition.type,
+            stored: current?.valid ? current.basis : undefined,
+            seen: write.basis,
+            locales: write.basisLocales,
+          })
+        : undefined
     const sameBasis =
       write.layer !== 'override' ||
       (current?.basis !== undefined &&
         current.basis !== null &&
-        spec.hash(current.basis as never) === spec.hash(write.basis as never))
+        spec.hash(current.basis as never) === spec.hash(basis as never))
     if (current?.valid && current.valueHash === hash && sameBasis) return UNCHANGED
 
-    this.state.putValue(this.valueRow(node.id, write, hash, null))
+    const row = this.valueRow(node.id, write, hash, null)
+    // Giving a language back writes none of the others: they keep the time they were written, which
+    // tells whether their original changed since (D24, #1381).
+    const givesBack =
+      write.layer === 'manual' &&
+      definition.type === 'localized_text' &&
+      current?.valid === true &&
+      onlyDropsLanguages(current.value, write.value)
+    this.state.putValue({
+      ...row,
+      ...(write.layer === 'override' ? { basis } : {}),
+      ...(givesBack ? { observedAt: current.observedAt } : {}),
+    })
     this.state.dirtyValues.add(key)
     this.event(
       {
@@ -1436,8 +1467,11 @@ class Run {
    * The till half of `stale_value` (#1165): an override that carries `expected` was made over the
    * till's value the editor showed, its `basis`. It is refused when the till's slot of the same
    * scope holds something else now (a sync moved it), compared by the field type's hash; a
-   * missing or invalid till row counts as none. Checked under the document lock, so the basis
-   * stored is always a till value the person saw. An op without `expected` is not checked.
+   * missing or invalid till row counts as none. Checked under the document lock and before
+   * `basisLocales` is applied: it compares the till's whole value the person saw, whichever
+   * languages of it are then stored (#1378). An op without `expected` is not checked. Where the
+   * till holds nothing, an op that names no language passes: it leaves the stored reference as it
+   * is, and one language of ours can still be given up after the till lost its text (#1381).
    */
   private staleBasis(
     node: NodeState,
@@ -1449,6 +1483,7 @@ class Run {
     if (!definition) return null
     const row = this.state.values.get(slotKey(node.id, write.fieldKey, 'till', write.scope))
     const till = row?.valid ? row : undefined
+    if (till === undefined && write.basisLocales?.length === 0) return null
     const spec = FIELD_TYPES[definition.type] as FieldTypeSpec
     const same =
       till !== undefined &&

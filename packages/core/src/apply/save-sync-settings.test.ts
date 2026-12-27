@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { newId } from '../ids'
 import { autoPublishPaused, parseSyncSettings, SYNC_DEFAULTS } from '../sync-settings'
+import { startedBehind } from '../testing/lock-waits'
 import { provisionTenant } from './provision'
 import { createIntegration, updateIntegration } from './sources'
 import { saveSyncSettingsConfig, setAutoPublishPaused } from './sync-config'
@@ -62,33 +63,13 @@ describe.skipIf(!hasDatabase)('saving the sync settings (as the restro_app role)
    * UPDATE meets the row after `meanwhile` changed it, which is exactly a rollback or a publish
    * landing between the form being loaded and being saved.
    */
-  async function saveWhileLocked(meanwhile: string): Promise<boolean> {
-    const holder = await owner.connect()
-    try {
-      await holder.query('begin')
-      await holder.query('select 1 from restro.integrations where id = $1 for update', [
-        integrationId,
-      ])
-      const save = saveSyncSettingsConfig(app, tenant, integrationId, SETTINGS)
-      // Wait until the save's UPDATE is really waiting for the lock.
-      const deadline = Date.now() + 10_000
-      for (;;) {
-        const { rows } = await owner.query<{ waiting: string }>(
-          `select count(*) as waiting from pg_stat_activity
-           where datname = current_database() and wait_event_type = 'Lock'
-             and query ilike 'update "restro"."integrations"%'`,
-        )
-        if (Number(rows[0]?.waiting) > 0) break
-        if (Date.now() > deadline) throw new Error('the save never waited for the row lock')
-        await new Promise((resolve) => setTimeout(resolve, 20))
-      }
-      await holder.query(meanwhile, [integrationId])
-      await holder.query('commit')
-      return await save
-    } finally {
-      holder.release()
-    }
-  }
+  const saveWhileLocked = (meanwhile: string): Promise<boolean> =>
+    startedBehind(
+      owner,
+      ['select 1 from restro.integrations where id = $1 for update', [integrationId]],
+      () => saveSyncSettingsConfig(app, tenant, integrationId, SETTINGS),
+      (holder) => holder.query(meanwhile, [integrationId]),
+    )
 
   it('writes the schedule as sent, and leaves the old publishing rule and every other key alone', async () => {
     await updateIntegration(app, tenant, integrationId, {
@@ -152,7 +133,7 @@ describe.skipIf(!hasDatabase)('saving the sync settings (as the restro_app role)
     expect(saved).toBe(true)
     expect(autoPublishPaused(await configOf())).toBe(true)
     expect((await configOf())?.publish).toEqual({ ...INHERITED, auto_paused: true })
-  })
+  }, 30_000)
 
   it('a pause cleared while the save waits is not revived by it', async () => {
     await updateIntegration(app, tenant, integrationId, {
@@ -166,7 +147,7 @@ describe.skipIf(!hasDatabase)('saving the sync settings (as the restro_app role)
     expect(saved).toBe(true)
     expect(autoPublishPaused(await configOf())).toBe(false)
     expect((await configOf())?.publish).toEqual(INHERITED)
-  })
+  }, 30_000)
 
   it('does not touch a publish value that is not an object (the form never writes it)', async () => {
     await updateIntegration(app, tenant, integrationId, { config: { publish: 'broken' } })
