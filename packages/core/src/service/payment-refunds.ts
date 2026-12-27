@@ -40,6 +40,7 @@ import { advancePrepaymentOf } from './refund-advance'
 import { OWN_REFUND_ORIGINS, ownRefund } from './refund-origins'
 import { noReceiptFor, receiptNotKnown } from './refund-receipt'
 import { refundNotKnown, refundNotKnownSql, standingAnswer } from './refund-result'
+import { refundCallOpenSql } from './refund-steps'
 import { advanceHeld } from './reservations/money'
 import { accepted, refused, type ServiceResult } from './results'
 import { REFUND_CARD_TRIES } from './share-refund-state'
@@ -384,7 +385,7 @@ export async function reconcileRefunds(
       // Back after failing: not documented, and the row stays marked. The total counts it, so it
       // must not count as `recorded` for a later refund.
       recorded = lessMinor(recorded, refund.amountMinor)
-      // Except where only a person said that it did not go through (#1290): the provider knows.
+      // Except where nobody knew how it ended (#1290): the provider does.
       if (await reviveNotRefunded(stx, payment, row, refund.ref)) {
         await confirmRefund(stx, locked, row)
         rowsMinor = addMinor(rowsMinor, row.amountMinor)
@@ -404,9 +405,10 @@ export async function reconcileRefunds(
 /**
  * A person recorded "It wasn't refunded", and the provider says that the refund was made (#1290): the
  * row no longer counts as failed, so its money is in every total again. The answer and who gave it
- * stay on the row. Not where the money was given back again meanwhile: two rows of one line or card
- * can't both stand (the unique indexes), and that reading is told as any refund back after failing.
- * True where the row stands again. The caller locked it.
+ * stay on the row. Two rows of one line or card can't both stand (the unique indexes): where the money
+ * was asked back again meanwhile, the new refund ends unsent (`endRepeat`), whoever ended this one.
+ * Where the new one may have gone through, both stay as they are, told as any refund back after
+ * failing. True where the row stands again. The caller locked it.
  */
 export async function reviveNotRefunded(
   stx: ServiceTx,
@@ -415,24 +417,83 @@ export async function reviveNotRefunded(
   /** *Backend*: the provider's id of the refund, which names the row from now on. */
   providerRefundRef: string,
 ): Promise<boolean> {
-  if (standingAnswer(row) !== 'not_refunded') return false
-  if (await askedAgain(stx, payment, row)) return false
+  if (row.unknownAt === null) return false
+  const repeat = await askedAgain(stx, payment, row)
+  if (repeat === null) {
+    if (standingAnswer(row) !== 'not_refunded') return false
+  } else if (!(await endRepeat(stx, payment, row, repeat))) {
+    return false
+  }
   await stx.tx
     .update(paymentRefunds)
     .set({ failedAt: null, providerRefundRef, ...stx.provenance, updatedAt: sql`now()` })
     .where(eq(paymentRefunds.id, row.id))
   row.failedAt = null
+  // Only now: on a line of several parts the alert stays open while this one stands.
+  if (repeat !== null) await closeRefundAlert(stx, payment, repeat)
   return true
 }
 
-/** True where another refund of the same line or card stands: the money was asked back again. */
+/**
+ * Ends a refund asked for again, because the first one did go through after all (#1290): it is not
+ * sent, and not tried again. A storno already recorded on it was for this money, so it moves to the
+ * first; where that one has its own, it stays, and the manager is told that one is too many
+ * (`refundsFailedAfterStorno`). False, and nothing changed, where the provider may have it: it was
+ * sent, or a call of it is open. The caller holds the payment's lock, which `attempting` takes too, so
+ * no call can begin meanwhile.
+ */
+async function endRepeat(
+  stx: ServiceTx,
+  payment: RefundPayment,
+  first: RefundRow,
+  repeat: RefundRow,
+): Promise<boolean> {
+  if (repeat.providerRefundRef !== null || repeat.answer !== null) return false
+  const [call] = await stx.tx
+    .select({ open: refundCallOpenSql })
+    .from(paymentRefunds)
+    .where(eq(paymentRefunds.id, repeat.id))
+  if (call?.open !== false) return false
+  const moves = repeat.stornoAt !== null && first.stornoAt === null
+  await stx.tx
+    .update(paymentRefunds)
+    .set({
+      failedAt: sql`now()`,
+      ...(moves ? { stornoAt: null, stornoBy: null } : {}),
+      ...stx.provenance,
+      updatedAt: sql`now()`,
+    })
+    .where(eq(paymentRefunds.id, repeat.id))
+  if (moves) {
+    await stx.tx
+      .update(paymentRefunds)
+      .set({ stornoAt: repeat.stornoAt, stornoBy: repeat.stornoBy })
+      .where(eq(paymentRefunds.id, first.id))
+  }
+  await stx.log({
+    kind: 'payment.refund_sent',
+    paymentId: payment.id,
+    ...refundPlaceOf(payment),
+    toState: 'failed',
+    reason: 'already_refunded',
+    details: {
+      refundId: repeat.id,
+      amountMinor: repeat.amountMinor,
+      providerKind: payment.providerKind,
+      ...cardOf(repeat),
+    },
+  })
+  return true
+}
+
+/** The other refund of the same line or card that stands, or null: the money was asked back again. */
 export async function askedAgain(
   stx: ServiceTx,
   payment: RefundPayment,
   row: RefundRow,
-): Promise<boolean> {
+): Promise<RefundRow | null> {
   const [other] = await stx.tx
-    .select({ id: paymentRefunds.id })
+    .select()
     .from(paymentRefunds)
     .where(
       and(
@@ -447,7 +508,7 @@ export async function askedAgain(
       ),
     )
     .limit(1)
-  return other !== undefined
+  return other ?? null
 }
 
 /** A refund Restro sent, read back in the provider's list and not failed: its row is confirmed. */

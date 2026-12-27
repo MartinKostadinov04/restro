@@ -173,13 +173,19 @@ async function mayCall(env: Env, row: PendingRefund): Promise<boolean> {
 
 /**
  * Reads the payment and its refunds back and records them: the refund is "refunded" only from here.
- * `listed` says whether the provider's list holds this refund, made by a call whose answer was lost.
+ * `listed` says whether the provider's list holds this refund, made by a call whose answer was lost;
+ * `earlier` whether it holds one asked for before it that nobody knew the end of, and that one did not
+ * fail.
  */
 async function readBack(
   env: Env,
   provider: PaymentProvider,
   row: PendingRefund,
-): Promise<{ readonly recorded: boolean; readonly listed: boolean } | null> {
+): Promise<{
+  readonly recorded: boolean
+  readonly listed: boolean
+  readonly earlier: boolean
+} | null> {
   const account = providerRef(row.accountRef)
   const paymentRef = providerRef(row.providerPaymentRef)
   const payment = await provider.readPayment(account, paymentRef)
@@ -214,6 +220,10 @@ async function readBack(
   return {
     recorded: result.status === 'accepted',
     listed: refunds.value.some((refund) => refund.restroRefundId === row.refundId),
+    earlier: refunds.value.some(
+      ({ failed, restroRefundId }) =>
+        !failed && restroRefundId !== undefined && row.earlierUnknown.includes(restroRefundId),
+    ),
   }
 }
 
@@ -286,6 +296,16 @@ async function runOne(
           await recordNotSent(env, row, { outcome: 'listed' })
           did.waiting += 1
         }
+        return
+      }
+      if (read.earlier) {
+        // The guest has this money already (#1290). The reading just ended this refund, unless a call
+        // of it is open too: then it waits, and Restro's team is told.
+        env.log.warn(
+          { refundId: row.refundId },
+          'a refund is not sent: an earlier one of the same money went through',
+        )
+        did[(await recordNotSent(env, row, { outcome: 'listed' })) ?? 'waiting'] += 1
         return
       }
     }

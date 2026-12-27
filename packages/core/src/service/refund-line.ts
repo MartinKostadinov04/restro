@@ -109,6 +109,7 @@ import { advanceBill, advanceBillOn, advancePrepaymentOf, refundBillIdSql } from
 import { OWN_REFUND_ORIGINS, ownRefund } from './refund-origins'
 import { refundGivenUpSql, standingAnswer } from './refund-result'
 import {
+  earlierUnknownSql,
   refundAccessRefusalsSql,
   refundAttemptedSql,
   refundKey,
@@ -1429,9 +1430,15 @@ export interface PendingRefund {
    * Restro's own record of it can be missing (no answer came, the worker died, or could not write it
    * down). So the provider's refunds are read before the next call, and it is made only where they do
    * not hold this one. True too for a refund with no attempt on record that was asked longer ago than
-   * `REFUND_READ_FIRST_AFTER_MS`. Any other first call needs no read.
+   * `REFUND_READ_FIRST_AFTER_MS`, and for one with an `earlierUnknown`. Any other first call needs no
+   * read.
    */
   readonly readFirst: boolean
+  /**
+   * The refunds asked for before this one for the same line and card, which ended with nobody knowing
+   * whether they went through: this one is sent only where the provider holds none of them.
+   */
+  readonly earlierUnknown: readonly string[]
   /**
    * Sent a day ago or more and never read back, and Restro's team not told of it yet
    * (`payment.refund_unread`).
@@ -1606,6 +1613,7 @@ async function pendingRefundPage(
                 and r.confirmed_at is null), 0) end`,
         accessRefusals: refundAccessRefusalsSql,
         attempted: refundAttemptedSql,
+        earlierUnknown: earlierUnknownSql,
         old: sql<boolean>`${paymentRefunds.seenAt} <= now() - ${REFUND_READ_FIRST_AFTER_MS} * interval '1 millisecond'`,
       })
       .from(paymentRefunds)
@@ -1672,7 +1680,8 @@ async function pendingRefundPage(
         closedQuantity: row.closedQuantity ?? null,
         unsentMinor: Number(row.unsentMinor),
         idempotencyKey: refundKey(row.refundId, row.accessRefusals),
-        readFirst: row.attempted || row.old,
+        readFirst: row.attempted || row.old || row.earlierUnknown.length > 0,
+        earlierUnknown: row.earlierUnknown,
         unreadForADay: row.unreadForADay,
       },
     }

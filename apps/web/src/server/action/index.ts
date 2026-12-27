@@ -56,6 +56,8 @@ export interface Allowed<K extends PermissionKey, Input> {
   readonly can: Can<K>
   readonly person: Person
   readonly actor: ServiceActor
+  /** Whom the PIN named on a shared tablet; null where a person acts from their own session. */
+  readonly named: string | null
 }
 
 /** Where the permission is asked: a venue the input names, or the organisation they are in. */
@@ -175,7 +177,7 @@ async function check<K extends PermissionKey, Schema extends z.ZodType, Refused,
     const another = remembered !== null && spec.pin !== undefined && why.includes('not_allowed')
     return spec.refused(another ? [...why, 'pin_required'] : why)
   }
-  return work({ input, can, person, actor })
+  return work({ input, can, person, actor, named: named?.name ?? null })
 }
 
 async function answering<Answer, Refused>(

@@ -689,8 +689,10 @@ describe.skipIf(!hasDatabase)('refunds nobody knows the end of (as the restro_ap
       it('told by the late answer to its own call: the same', async () => {
         const scene = await askedAgain()
         expect(await sent(scene.refundId, 're_first')).toMatchObject({ status: 'accepted' })
-        await firstStands(scene)
+        expect((await rowOf(scene.payment.id, scene.next)).failed_at).not.toBeNull()
+        // As any refund sent, it is "refunded" only once it is read back (D72).
         expect(await turnsUp(scene)).toMatchObject({ details: { refundsUnmatched: 0 } })
+        await firstStands(scene)
         expect(await refundedMinor(scene.payment.id)).toBe(1_200)
       })
 

@@ -188,7 +188,7 @@ function paymentRefundAnswerUndo() {
       if (
         standingAnswer(refund) === null ||
         refund.providerRefundRef !== null ||
-        (refund.failedAt !== null && (await askedAgain(stx, payment, refund)))
+        (refund.failedAt !== null && (await askedAgain(stx, payment, refund)) !== null)
       ) {
         return refused(null, 'undo_stale')
       }

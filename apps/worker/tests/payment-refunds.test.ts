@@ -1734,7 +1734,6 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
           const again = await rowOf(scene.again)
           expect(again).toMatchObject({ provider_refund_ref: null, confirmed_at: null })
           expect(again?.failed_at).not.toBeNull()
-          expect(await refundedOf(scene.paymentId)).toBe(scene.amountMinor)
           expect(await rowsOf(scene.paymentId)).toHaveLength(2)
         }
 
@@ -1743,8 +1742,10 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
           listed.set(scene.ref, [scene.first])
           expect(await run()).toMatchObject({ sent: 0, failed: 1, waiting: 0 })
           await firstStands(scene)
+          expect(await refundedOf(scene.paymentId)).toBe(scene.amountMinor)
           expect(await run()).toMatchObject({ sent: 0, failed: 0, waiting: 0 })
           await firstStands(scene)
+          expect(await refundedOf(scene.paymentId)).toBe(scene.amountMinor)
         })
 
         it('the list can’t be read: it waits and Restro is told; once it is read, nothing is sent', async () => {
@@ -1754,9 +1755,7 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
           expect(await run()).toMatchObject({ sent: 0, failed: 0, waiting: 1 })
           await older(scene.paymentId, 31)
           expect(await run()).toMatchObject({ sent: 0, failed: 0, waiting: 1 })
-          expect(await alertsOf(scene.paymentId)).toMatchObject([
-            { kind: 'payment_access_waiting' },
-          ])
+          expect(await alertsOf(scene.paymentId)).toMatchObject([{ kind: 'payment_stuck' }])
           expect(requests).toHaveLength(0)
           unread = false
           expect(await run()).toMatchObject({ sent: 0, failed: 1, waiting: 0 })
@@ -1788,6 +1787,7 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
             expect(await run()).toMatchObject({ sent: 0, failed: 1 })
           }
           expect(await run()).toMatchObject({ sent: 0 })
+          // Not the total: this worker recorded its older list last, and the next reading puts it right.
           await firstStands(scene)
         })
 
@@ -1801,18 +1801,6 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
           expect(requests).toHaveLength(1)
           expect(await rowOf(scene.again)).toMatchObject({ failed_at: null, confirmed_at: null })
           expect((await rowOf(scene.refundId))?.failed_at).not.toBeNull()
-          // The second is made too: the provider lists both, and Restro counts both.
-          listed.set(scene.ref, [
-            scene.first,
-            {
-              ...scene.first,
-              ref: providerRef('re_again'),
-              restroRefundId: scene.again as RefundLineRequest['refundId'],
-            },
-          ])
-          expect(await run()).toMatchObject({ sent: 0, readBack: 1 })
-          expect((await rowOf(scene.again))?.confirmed_at).not.toBeNull()
-          expect(requests).toHaveLength(1)
         })
       },
     )

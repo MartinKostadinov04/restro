@@ -424,9 +424,9 @@ export async function refundResultOpen(
 /**
  * A refund's call is about to be made. The first is recorded (`changed`: it was not yet), and so is
  * each one after a refusal: a worker that dies in that call must not leave the refusal as the last
- * word (`refundResultOpen`). `nextKey` is the key a call takes now. Another worker may have called since the caller read its list: the
- * caller sends nothing where `nextKey` is not its own key, or where it took this for the first call
- * and it is not. The caller locked the refund's row.
+ * word (`refundResultOpen`). `nextKey` is the key a call takes now. Another worker may have called
+ * since the caller read its list: the caller sends nothing where `nextKey` is not its own key, or
+ * where it took this for the first call and it is not. The caller locked the refund's row.
  */
 export async function refundAttempted(
   stx: ServiceTx,

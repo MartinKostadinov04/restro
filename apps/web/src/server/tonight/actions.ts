@@ -762,7 +762,7 @@ function refundRefused(why: readonly Refusal[], detail: RefusalDetail = {}): Ton
 
 /** Runs one answer about a refund as whoever the check let through, then refreshes the pages. */
 async function onRefund(
-  { input, person, actor }: Allowed<'payments.answer', { readonly venueId: string }>,
+  { input, person, actor, named }: Allowed<'payments.answer', { readonly venueId: string }>,
   value: TableCommand,
 ): Promise<TonightResult> {
   const tenantId = person.organization.id
@@ -771,7 +771,10 @@ async function onRefund(
   const scope = { pool: getPool(), tenantId, venueId: input.venueId, actor, account, signedInAt }
   const result = await command(scope, value)
   if (result.ok) revalidateVenueScreens(input.venueId)
-  return result
+  // As in `perform`: the toast names whom the PIN named.
+  return result.ok && named !== null
+    ? { ...result, details: { ...result.details, who: named } }
+    : result
 }
 
 /**
