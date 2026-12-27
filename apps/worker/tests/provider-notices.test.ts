@@ -588,6 +588,7 @@ describe.skipIf(!hasDatabase)('the provider notices job', () => {
         'A message from Sim Pay has been waiting for more than a day, and Restro still hasn’t processed it.'
       const told: string[] = []
       let broken = false
+      let sends = 0
       const tellingRun = (deps: Partial<ProviderNoticesDeps> = {}) =>
         // A new state each time, as after a restart: what was told is on the notice, not in memory.
         handleProviderNotices(
@@ -595,6 +596,7 @@ describe.skipIf(!hasDatabase)('the provider notices job', () => {
           {
             providers,
             notify: async (text) => {
+              sends += 1
               if (broken) throw new Error('the chat is down')
               told.push(text)
             },
@@ -612,6 +614,7 @@ describe.skipIf(!hasDatabase)('the provider notices job', () => {
         await query('update restro.provider_notices set team_told_at = now()')
         told.length = 0
         broken = false
+        sends = 0
       })
 
       it('tells of a removal no venue matches once, over restarts', async () => {
@@ -637,6 +640,21 @@ describe.skipIf(!hasDatabase)('the provider notices job', () => {
         await tellingRun()
         expect(told).toEqual([NO_VENUE])
         expect(await row(gone)).toMatchObject({ told: true })
+      })
+
+      it('the first send that fails ends the run: the others wait for the next', async () => {
+        const all = [
+          await notice('access_lost', 'ob_nobody_1', { account: 'acct_nobody' }),
+          await notice('access_lost', 'ob_nobody_2', { account: 'acct_nobody' }),
+        ]
+        for (const gone of all) await age(gone, '11 minutes')
+        broken = true
+        await tellingRun()
+        expect(sends).toBe(1)
+        for (const gone of all) expect(await row(gone)).toMatchObject({ told: false })
+        broken = false
+        await tellingRun()
+        expect(told).toEqual([NO_VENUE, NO_VENUE])
       })
 
       it('without a chat nothing is told, and nothing says it was', async () => {
@@ -666,6 +684,8 @@ describe.skipIf(!hasDatabase)('the provider notices job', () => {
         await query('update restro.provider_notices set handled_at = now() where event_id = $1', [
           old,
         ])
+        // Long enough ago that it would be late, were it still waiting.
+        await age(old, '2 days')
         await tellingRun()
         expect(await row(payment)).toMatchObject({ outcome: 'unknown_account', told: false })
         expect(await row(old)).toMatchObject({ handled: true, outcome: null, told: false })
