@@ -366,6 +366,16 @@ describe.skipIf(!hasDatabase)('what a payment keeps of why it stopped (restro_ap
       expect(all).not.toContain('posbill7')
     })
 
+    it('names the last call made, never Restro’s own record that it will not charge', async () => {
+      const id = await seed('cancelling', { reason: 'access_refused' })
+      await stepped(id, 'release', 'refused', 'access_lost', { minutesAgo: 1 })
+      await stepped(id, 'stopCapture', 'done', 'access_refused')
+      await stuck(id)
+      const told = { lastCall: 'release', lastAnswer: 'access_lost' }
+      expect(await entries(id, TEAM_TOLD)).toMatchObject([{ details: told }])
+      expect(await alertsOf(id)).toMatchObject([{ details: told }])
+    })
+
     it('says that a card was charged and not recorded, in its own words’ code', async () => {
       const id = await seed('held', { shared_minor: 1000 })
       const hold = await refusedCharge(id)
@@ -552,6 +562,24 @@ describe.skipIf(!hasDatabase)('what a payment keeps of why it stopped (restro_ap
       return id
     }
 
+    const outage = (action: 'pause' | 'lift') =>
+      accepted({
+        type: 'paying.breaker',
+        action,
+        cause: 'provider_unreachable',
+        breaker: { open: { cause: 'provider_unreachable' } },
+      })
+    const lastOutage = async () =>
+      (
+        await world.owner.query<{ seq: string }>(
+          `select max(seq) as seq from restro.log_entries
+            where venue_id = $1 and kind = 'alert.raised' and reason = 'paying_paused'`,
+          [world.venueId],
+        )
+      ).rows[0]?.seq
+    const settle = (paymentId: string, from: string) =>
+      accepted({ type: 'payment.settle', paymentId, from, reason: 'paying_paused' })
+
     it('ordering was paused: the pause itself, which keeps who began it', async () => {
       const pauseId = await pauseOrdering()
       const id = await waiting()
@@ -577,12 +605,7 @@ describe.skipIf(!hasDatabase)('what a payment keeps of why it stopped (restro_ap
     })
 
     it('a pause with its own entry is linked, and nothing more is said', async () => {
-      await accepted({
-        type: 'paying.breaker',
-        action: 'pause',
-        cause: 'provider_unreachable',
-        breaker: { open: { cause: 'provider_unreachable' } },
-      })
+      await outage('pause')
       await pauseOrdering()
       const id = await waiting()
       await claim(id)
@@ -591,14 +614,39 @@ describe.skipIf(!hasDatabase)('what a payment keeps of why it stopped (restro_ap
       expect(entry?.details).not.toHaveProperty('pausedBy')
     })
 
+    it('ordering’s pause ended it: an outage that began since is not said to have', async () => {
+      const pauseId = await pauseOrdering()
+      const id = await waiting()
+      await claim(id)
+      await outage('pause')
+      await settle(id, 'cancelling')
+      const [entry] = (await entries(id, 'payment.state')).slice(-1)
+      expect(entry).toMatchObject({
+        toState: 'released',
+        cause: null,
+        details: { pausedBy: 'ordering', pauseId },
+      })
+    })
+
+    it('an outage had already stopped it for good: the outage, not ordering’s pause after it', async () => {
+      const id = await waiting()
+      await outage('pause')
+      await outage('lift')
+      await pauseOrdering()
+      await claim(id)
+      await settle(id, 'cancelling')
+      const moves = (await entries(id, 'payment.state')).slice(-2)
+      expect(moves.map((entry) => entry.toState)).toEqual(['cancelling', 'released'])
+      for (const entry of moves) {
+        expect(entry.cause).toBe(await lastOutage())
+        expect(entry.details).not.toHaveProperty('pausedBy')
+        expect(entry.details).not.toHaveProperty('pauseId')
+      }
+    })
+
     it('says nothing where it can not tell', async () => {
       const id = await seed('priced')
-      await accepted({
-        type: 'payment.settle',
-        paymentId: id,
-        from: 'priced',
-        reason: 'paying_paused',
-      })
+      await settle(id, 'priced')
       const [entry] = (await entries(id, 'payment.state')).slice(-1)
       expect(entry).toMatchObject({ reason: 'paying_paused', cause: null })
       expect(entry?.details ?? {}).not.toHaveProperty('pausedBy')
