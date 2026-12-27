@@ -349,12 +349,15 @@ export const SENTENCES = {
     ),
   'guard.tripped': (l, c) => c.say('lg_guard', { what: c.say(`lg_g_${l.guard ?? 'other'}`) }),
   // Which settings changed, by their part of Settings (S15): "Settings changed: ordering hours".
+  // The one that is no person's doing is the venue's account losing card payments (#1290).
   'settings.changed': (l, c) =>
-    c.say('lg_settings', {
-      what: (l.setting.length === 0 ? ['setting'] : l.setting)
-        .map((word) => c.say(`lg_w_${word}`, { source: c.source }))
-        .join(', '),
-    }),
+    l.stop?.kind === 'restricted'
+      ? c.say('lg_account_restricted', { provider: l.provider ?? c.say('pb_provider_none') })
+      : c.say('lg_settings', {
+          what: (l.setting.length === 0 ? ['setting'] : l.setting)
+            .map((word) => c.say(`lg_w_${word}`, { source: c.source }))
+            .join(', '),
+        }),
   // A role change names the role and how many abilities it holds now (#366): a default role the
   // venue ticked is read in the Log like any other, and the keys themselves are in the entry.
   'role.changed': (l, c) => {
@@ -398,6 +401,22 @@ export const SENTENCES = {
         source: c.source,
       }),
     }),
+  // What the provider said after a payment had ended (#1290): the ending above it stays.
+  'payment.late_answer': (l, c) => {
+    const provider = l.provider ?? c.say('pb_provider_none')
+    const late = l.lateAnswer
+    if (late?.of === 'booking') {
+      return c.say(late.charged ? 'lg_rv_prepay_late_taken' : 'lg_rv_prepay_late_not_taken', {
+        provider,
+      })
+    }
+    const answer = c.say(late?.charged === true ? 'lg_late_charged' : 'lg_late_not_charged', {
+      provider,
+    })
+    return late?.of === 'song'
+      ? `${c.say('sq_bk', { song: songText(l, c) })} · ${answer}`
+      : c.say('lg_pay_answer', { table: c.table(l), answer })
+  },
   // A refund the venue made at its provider (#222). A refund that did not go through says so, in
   // the sheet's words; the storno taken back by Undo has the lead's words, awaiting Martin.
   'payment.refund_seen': (l, c) => {
@@ -626,6 +645,58 @@ function soldOutText(line: LogLineView, c: SentenceContext, done: 'marked' | 'cl
   return c.say(withItems, {
     items: more === 0 ? names : c.say('lg_sold_out_more', { names, n: more }),
   })
+}
+
+/** A song request as its money rows name it (`ordering/song-name.ts`). */
+function songText(line: LogLineView, c: SentenceContext): string {
+  const song = line.lateAnswer?.song ?? null
+  if (line.songGreeting === true) return c.say('sq_name_gr')
+  if (song === null || song.title === null) {
+    return c.say('sq_name_none', { n: line.lateAnswer?.paymentNumber ?? '' })
+  }
+  return song.artist === null || song.artist === ''
+    ? c.say('sq_name_title', { title: song.title })
+    : c.say('sq_name', { title: song.title, artist: song.artist })
+}
+
+/** How many payments a stop ended and how each kind ended (#1290); null where it ended none. */
+export function endedText(
+  line: LogLineView,
+  say: Say,
+): { readonly count: string; readonly parts: string | null } | null {
+  const ended = line.stop?.ended ?? null
+  if (ended === null) return null
+  const parts = [
+    ended.notCharged === 0 ? [] : say('lg_stop_not_charged', { a: ended.notCharged }),
+    ended.unknown === 0 ? [] : say('lg_stop_unknown', { b: ended.unknown }),
+  ].flat()
+  return {
+    count: say('lg_stop_count', { n: ended.total }),
+    parts: parts.length === 0 ? null : parts.join(' · '),
+  }
+}
+
+/** Why a payment ended, on its own line (#1290); null where nothing stopped it. */
+export function whyText(line: LogLineView, say: Say): string | null {
+  const why = line.why
+  if (why === undefined) return null
+  return say(`lg_why_${why.kind}`, {
+    provider: why.provider ?? say('pb_provider_none'),
+    when: why.when,
+  })
+}
+
+/**
+ * What the Log says under a line's sentence (#1290), in reading order: what a stop did to the
+ * payments and to paying in the app, or why a payment ended. Empty for any other line.
+ */
+export function logUnder(line: LogLineView, say: Say): readonly string[] {
+  const ended = endedText(line, say)
+  return [
+    ended === null ? [] : [ended.count, ended.parts ?? []].flat(),
+    line.stop?.payingPaused === true ? say('lg_stop_paused') : [],
+    whyText(line, say) ?? [],
+  ].flat()
 }
 
 /** The sentence of a line; null for the kind that never shows. */

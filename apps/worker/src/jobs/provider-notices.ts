@@ -166,6 +166,8 @@ export type NoticeOutcome =
   | 'not_ours'
   /** Refused for good (another payment, another amount, an archived venue): marked handled. */
   | 'refused'
+  /** A removal at a deleted venue: it waits, and is recorded if the venue is restored. */
+  | 'venue_deleted'
   /** Left for the next run: no provider here, a failed or incomplete reading, a transient refusal. */
   | 'waiting'
 
@@ -260,8 +262,10 @@ export async function handleProviderNotice(
         )
         if (outcome === 'lost') return handled('connection')
         if (outcome === 'unknown_account') return handled(outcome)
+        // Nothing to look at while the venue stays deleted, so nobody is told (#1290).
+        if (outcome.refused === 'venue_archived') return 'venue_deleted'
         // The venue has the account and the removal is not recorded, so it is never dropped: a lock
-        // is free by the next run, and a deleted venue records it if it is restored.
+        // is free by the next run.
         if (!TRANSIENT_REFUSALS.includes(outcome.refused)) {
           log.warn({ ...about, code: outcome.refused }, 'a removal of access was refused; it waits')
         }
@@ -471,6 +475,7 @@ async function walkProviderNotices(
     unknown_account: 0,
     not_ours: 0,
     refused: 0,
+    venue_deleted: 0,
     waiting: 0,
     late: 0,
   }
@@ -569,7 +574,7 @@ export function createProviderNoticesJob(deps: ProviderNoticesDeps): JobDefiniti
         deps,
         state,
       )
-      const { late: _late, ...outcomes } = counts
+      const { late: _late, venue_deleted: _deleted, ...outcomes } = counts
       const seen = Object.values(outcomes).reduce((sum, count) => sum + count, 0)
       context.log[seen > 0 ? 'info' : 'debug'](counts, 'provider notices')
     },

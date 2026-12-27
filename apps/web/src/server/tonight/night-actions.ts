@@ -5,8 +5,8 @@
 // with Zod, finds who is asking (`requireTenant`: the tenant is the person's organisation, never
 // the request's) and that the venue is theirs, then reads as that signed-in account; the service
 // read side checks the permission again. The answers to a sent order are `answerSentOrderAction`
-// (actions.ts), not here. The Log is made by the wrapper (`@/server/action`), which does all of that
-// before the read and asks for `records.log`.
+// (actions.ts), not here. The Log and those payments go through the wrapper (`@/server/action`),
+// which does all of that before the read and asks for `records.log`.
 import { idSchema } from '@restro/core'
 import { getLocale } from 'next-intl/server'
 import { z } from 'zod'
@@ -14,17 +14,21 @@ import { z } from 'zod'
 import { READ_FAILED } from '@/service/read-attempt'
 
 import { action } from '../action'
-import { loadLog, loadSentOrderDetail, loadSentOrders } from './night-load'
-import type { LogView, SentDetailView, SentListView } from './night-view'
+import { loadLog, loadLogEnded, loadSentOrderDetail, loadSentOrders } from './night-load'
+import type { LogLineView, LogView, SentDetailView, SentListView } from './night-view'
 import { answer, REFUSED, type ReadAnswer, scopeOf } from './read-scope'
 
 /** The event a broken read of the Log is logged under. */
 const LOG_FAILED = 'tonight_log_failed'
+/** The event a broken read of what a stop ended is logged under. */
+const LOG_ENDED_FAILED = 'tonight_log_ended_failed'
 
 const venueId = idSchema('vn')
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
 const search = z.string().max(60)
 const limit = z.int().min(1).max(2000)
+/** A line of the Log, by its number. */
+const seq = z.int().positive()
 
 const SentOrders = z.strictObject({
   venueId,
@@ -40,7 +44,9 @@ const Log = z.strictObject({
   search: search.optional(),
   group: z.string().max(20).optional(),
   limit: limit.optional(),
+  reach: seq.optional(),
 })
+const Ended = z.strictObject({ venueId, seq })
 
 /** The service day's sent orders (screen 2), or a day's for the end of the night. */
 export async function sentOrdersAction(
@@ -95,6 +101,26 @@ export const logAction = action(
         ...(query.search === undefined ? {} : { search: query.search }),
         ...(query.group === undefined ? {} : { group: query.group }),
         ...(query.limit === undefined ? {} : { limit: query.limit }),
+        ...(query.reach === undefined ? {} : { reach: query.reach }),
       })
+    }),
+)
+
+/** The payments one line of the Log ended (#1290): the same reader, and the same reach, as the Log. */
+export const logEndedAction = action(
+  {
+    permission: 'records.log',
+    input: Ended,
+    venue: (input) => input.venueId,
+    refused: (why): ReadAnswer<{ rows: readonly LogLineView[] }> =>
+      why.includes('failed') ? READ_FAILED : REFUSED,
+    event: LOG_ENDED_FAILED,
+  },
+  ({ input }) =>
+    answer<{ rows: readonly LogLineView[] }>(LOG_ENDED_FAILED, async () => {
+      const scope = await scopeOf(input.venueId)
+      if (scope === null) return REFUSED
+      const locale = (await getLocale()) === 'en' ? 'en' : 'bg'
+      return loadLogEnded(scope, { locale, seq: input.seq })
     }),
 )

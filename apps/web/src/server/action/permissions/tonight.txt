@@ -1,5 +1,6 @@
 answerRefundAction | payments.answer | src/server/tonight/actions.ts
 answerRefundUndoAction | payments.answer | src/server/tonight/actions.ts
 logAction | records.log | src/server/tonight/night-actions.ts
+logEndedAction | records.log | src/server/tonight/night-actions.ts
 noReceiptAction | payments.answer | src/server/tonight/actions.ts
 noReceiptUndoAction | payments.answer | src/server/tonight/actions.ts

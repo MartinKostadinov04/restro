@@ -427,7 +427,8 @@ const KEPT_PARAMS: Readonly<Partial<Record<VenueScreen, readonly string[]>>> = {
   studio: ['menu', 'section', 'item', 'sub'],
   'studio-fill': ['menu'],
   design: ['menu', PART_PARAM],
-  tonight: ['view', 'day'],
+  // `entry` is the line of the Log a payment's "Why" opens (#1290).
+  tonight: ['view', 'day', 'entry'],
   reservations: ['view', 'day', 'guest'],
 }
 

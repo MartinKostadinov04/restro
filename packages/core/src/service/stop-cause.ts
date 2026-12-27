@@ -30,9 +30,9 @@ const REFUSED_REASON = 'access_refused'
 const PERSON_REASONS: readonly string[] = ['cancelled', 'withdrawn', 'guest_withdrew']
 
 /** The states of a payment or a card in which its ending is only under way. */
-const ENDING_STATES: readonly string[] = ['cancelling', 'releasing']
+export const ENDING_STATES: readonly string[] = ['cancelling', 'releasing']
 /** Those, and the ones in which it ended without its money being taken as asked. */
-const ENDED_STATES: readonly string[] = [
+export const ENDED_STATES: readonly string[] = [
   ...ENDING_STATES,
   'released',
   'stranded',

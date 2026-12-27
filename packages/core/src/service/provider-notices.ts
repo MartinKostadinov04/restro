@@ -14,7 +14,20 @@ import {
   withSystem,
   withTenant,
 } from '@restro/db'
-import { and, asc, eq, gt, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm'
+import {
+  and,
+  asc,
+  eq,
+  gt,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  notInArray,
+  or,
+  type SQL,
+  sql,
+} from 'drizzle-orm'
 import { readAccountChecks, readEarlierAccounts } from '../payment-connection'
 
 /** A notice's kind in the platform's words, which picks the worker's handler. */
@@ -114,12 +127,18 @@ export interface UntoldNotice {
 /**
  * The notices Restro's team was not told of yet (#1290), in the order stored: a removal that
  * matched no venue, and any still not handled that was received before `lateBefore`, whichever
- * provider it is from. A notice handled before outcomes were kept has none, so it is never told.
+ * provider it is from. A notice handled before outcomes were kept has none, so it is never told. Nor
+ * is a removal at a deleted venue while the venue stays deleted: it waits only for a restore.
  */
 export async function untoldProviderNotices(
   pool: DbPool,
   options: { readonly lateBefore: Date; readonly limit: number },
 ): Promise<UntoldNotice[]> {
+  const late = and(
+    isNull(providerNotices.handledAt),
+    lt(providerNotices.receivedAt, options.lateBefore),
+  )
+  const deleted = await removalsAtDeletedVenues(pool, late)
   const rows = await withSystem(pool, (tx) =>
     tx
       .select({
@@ -136,10 +155,7 @@ export async function untoldProviderNotices(
               eq(providerNotices.kind, 'access_lost'),
               eq(providerNotices.outcome, 'unknown_account'),
             ),
-            and(
-              isNull(providerNotices.handledAt),
-              lt(providerNotices.receivedAt, options.lateBefore),
-            ),
+            and(late, deleted.length === 0 ? undefined : notInArray(providerNotices.seq, deleted)),
           ),
         ),
       )
@@ -150,6 +166,33 @@ export async function untoldProviderNotices(
     ...row,
     why: handledAt === null ? 'late' : 'no_venue',
   }))
+}
+
+/** Of the late notices nobody was told of: the removals at an account of a deleted venue, by `seq`. */
+async function removalsAtDeletedVenues(pool: DbPool, late: SQL | undefined): Promise<number[]> {
+  const removals = await withSystem(pool, (tx) =>
+    tx
+      .select({
+        seq: providerNotices.seq,
+        providerKind: providerNotices.providerKind,
+        accountRef: providerNotices.accountRef,
+      })
+      .from(providerNotices)
+      .where(
+        and(isNull(providerNotices.teamToldAt), eq(providerNotices.kind, 'access_lost'), late),
+      ),
+  )
+  const found: number[] = []
+  for (const kind of new Set(removals.map((notice) => notice.providerKind))) {
+    const all = await paymentAccountVenues(pool, kind, { earlier: true })
+    const live = await paymentAccountVenues(pool, kind, { earlier: true, liveOnly: true })
+    for (const { seq, providerKind, accountRef } of removals) {
+      if (providerKind !== kind || accountRef === null) continue
+      const venue = all.get(accountRef)
+      if (venue !== undefined && live.get(accountRef)?.venueId !== venue.venueId) found.push(seq)
+    }
+  }
+  return found
 }
 
 /** Keeps that Restro's team was told of a notice, once the message went out. */

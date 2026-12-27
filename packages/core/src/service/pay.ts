@@ -57,6 +57,7 @@ import { captureStopped, closeAttempted } from './capture-state'
 import { payingStoppedAt, stopHeldWhilePaused, stoppedWhy } from './capture-stop-rule'
 import { defineCommand, type ServiceTx } from './definition'
 import { groupPaysAcross, lockPaymentTables, touchPaymentTables } from './group-pay'
+import { logLateStep } from './late-answer'
 import { recordRetainUntil } from './log'
 import { writeOrder } from './order'
 import { orderingPaused } from './pause-scope'
@@ -1743,6 +1744,7 @@ export function paymentStep() {
         lines: command.lines,
         ...stx.provenance,
       })
+      await logLateStep(stx, payment.id, command)
       return accepted(null, { details: { paymentId: payment.id } })
     },
   })
