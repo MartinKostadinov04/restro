@@ -54,6 +54,7 @@ import type { ServiceTx } from '../definition'
 import { recordRetainUntil } from '../log'
 import { toldStuck } from '../refund-steps'
 import { accepted, refused, type ServiceResult } from '../results'
+import { causeOfEnding } from '../stop-cause'
 import { guestEmailOwed } from './guest-email'
 import { type OnlineSettings, PREPAYMENT_MAX_MINOR, readOnlineSettings } from './online-settings'
 import { accessLostEnding, CLOSED_UNRESOLVED, prepaymentUnresolved } from './prepayment-life'
@@ -192,6 +193,12 @@ export async function logPrepayment(
   details: Readonly<Record<string, string | number | boolean | null>>,
   reason?: string,
 ): Promise<void> {
+  const cause = await causeOfEnding(stx, {
+    paymentId,
+    from: null,
+    to: toState,
+    reason: reason ?? null,
+  })
   await stx.log({
     kind: 'reservation.prepayment',
     reservationId: reservation.id,
@@ -199,6 +206,7 @@ export async function logPrepayment(
     ...(reservation.guestId === null ? {} : { guestId: reservation.guestId }),
     toState,
     ...(reason === undefined ? {} : { reason }),
+    ...cause,
     details: { ...details },
   })
 }

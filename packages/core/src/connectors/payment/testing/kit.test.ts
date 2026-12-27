@@ -271,6 +271,7 @@ function toyHarness(bug?: Bug): PaymentHarness {
           kind: 'refund',
           accountRef: account,
           objectRef: providerRef(ref),
+          providerAt: null,
         }
       },
     },

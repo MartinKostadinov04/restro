@@ -199,7 +199,7 @@ export async function endRefusedPause(
   stx: ServiceTx,
   open: readonly OpenAlert[],
   account: { readonly payingPausedAt: Date | null; readonly breaker: unknown },
-): Promise<{ payingPausedAt: null; breaker: null } | Record<string, never>> {
+): Promise<{ payingPausedAt: null; payingPausedSeq: null; breaker: null } | Record<string, never>> {
   if (account.payingPausedAt === null || accessPauseCause(account.breaker) !== 'access_refused') {
     return {}
   }
@@ -212,5 +212,5 @@ export async function endRefusedPause(
       updatedAt: sql`now()`,
     })
     .where(waitingForLift(stx))
-  return { payingPausedAt: null, breaker: null }
+  return { payingPausedAt: null, payingPausedSeq: null, breaker: null }
 }

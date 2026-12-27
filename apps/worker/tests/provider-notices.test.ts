@@ -18,7 +18,8 @@ import {
 import { createArea, createTable, provisionTenant, provisionVenue } from '@restro/core/apply'
 import { recordProviderNotice } from '@restro/core/service/notices'
 import { createPool, type DbPool } from '@restro/db'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { SIM_PAY_KIND } from '@restro/sim-pay'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import {
   handleProviderNotices,
@@ -33,6 +34,7 @@ import {
   hasDatabase,
   type TestDatabase,
   testSlug,
+  whileAccountIsLocked,
   withOwnerClient,
 } from './database'
 
@@ -185,9 +187,9 @@ describe.skipIf(!hasDatabase)('the provider notices job', () => {
 
   /** Stores a notice as the route does; returns its event id. */
   async function notice(
-    kind: 'refund' | 'dispute' | 'payment' | 'other',
+    kind: ProviderNotice['kind'],
     objectRef: string,
-    options: { account?: string | null; providerKind?: string } = {},
+    options: { account?: string | null; providerKind?: string; providerAt?: Date } = {},
   ): Promise<string> {
     const id = `evt_${randomUUID().replaceAll('-', '')}`
     const account = options.account === undefined ? ACCOUNT : options.account
@@ -200,6 +202,7 @@ describe.skipIf(!hasDatabase)('the provider notices job', () => {
         kind,
         accountRef: account === null ? null : providerRef(account),
         objectRef: providerRef(objectRef),
+        providerAt: options.providerAt ?? null,
       },
       jobId: `rq-${randomUUID()}`,
     })
@@ -515,5 +518,242 @@ describe.skipIf(!hasDatabase)('the provider notices job', () => {
     expect(await run(state, limits)).toMatchObject({ waiting: 3, recorded: 0 })
     expect(state.resumeAfter).toBeGreaterThan(0)
     await handleAll(waiting)
+  })
+
+  describe('what a notice leaves behind (#1290)', () => {
+    const row = async (eventId: string) =>
+      (
+        await query<{ handled: boolean; outcome: string | null; at: Date | null; told: boolean }>(
+          `select handled_at is not null as handled, outcome, provider_at as at,
+                  team_told_at is not null as told
+             from restro.provider_notices where event_id = $1`,
+          [eventId],
+        )
+      )[0]
+
+    it('keeps what handling came to and the provider’s own time, and nothing while it waits', async () => {
+      const at = new Date('2026-12-20T21:15:00.000Z')
+      const nothing = await notice('other', 'ob_kept', { providerAt: at })
+      const foreign = await notice('refund', 're_foreign')
+      readings.set('re_kept', 'incomplete')
+      const waits = await notice('refund', 're_kept', { providerAt: at })
+      await run()
+      expect(await row(nothing)).toMatchObject({ handled: true, outcome: 'no_handler', at })
+      expect(await row(foreign)).toMatchObject({ handled: true, outcome: 'not_ours', at: null })
+      expect(await row(waits)).toMatchObject({ handled: false, outcome: null, at })
+      readings.set('re_kept', null)
+      await run()
+      expect(await row(waits)).toMatchObject({ handled: true, outcome: 'not_ours' })
+    })
+
+    /** A venue connected at an account of its own, `acct_<name>`. */
+    async function connectedVenue(name: string): Promise<string> {
+      const venue = await provisionVenue(pool, tenantId, { name, slug: testSlug(name) })
+      await query(
+        `insert into restro.payment_accounts
+           (tenant_id, venue_id, provider_kind, account_ref, state, source, actor, job_id)
+         values ($1, $2, $3, $4, 'connected', 'restro', 'system', 'test-seed')`,
+        [tenantId, venue.id, KIND, `acct_${name}`],
+      )
+      return venue.id
+    }
+    const removalsOf = (venue: string) =>
+      query<{ reason: string; details: Record<string, unknown> }>(
+        `select reason, details from restro.log_entries
+          where venue_id = $1 and kind = 'payment_account.removed'`,
+        [venue],
+      )
+    const stateOf = async (venue: string) =>
+      (
+        await query<{ state: string }>(
+          'select state from restro.payment_accounts where venue_id = $1',
+          [venue],
+        )
+      )[0]?.state
+
+    it('a removal’s Log entry names its message and both times, and a second message adds none', async () => {
+      const removals = () => removalsOf(venue)
+      const venue = await connectedVenue('left')
+      const at = new Date('2026-12-20T21:15:00.000Z')
+      const first = await notice('access_lost', 'ob_left', { account: 'acct_left', providerAt: at })
+      await run()
+      expect(await row(first)).toMatchObject({ handled: true, outcome: 'connection' })
+      const [entry, ...more] = await removals()
+      expect(more).toEqual([])
+      expect(entry).toMatchObject({
+        reason: 'access_removed',
+        details: {
+          account: 'current',
+          providerKind: KIND,
+          noticeId: first,
+          providerAt: at.toISOString(),
+          receivedAt: expect.any(String),
+        },
+      })
+      expect(JSON.stringify(entry)).not.toContain('acct_left')
+      await notice('access_lost', 'ob_left', { account: 'acct_left' })
+      await run()
+      expect(await removals()).toHaveLength(1)
+    })
+
+    describe('telling Restro’s team', () => {
+      const NO_VENUE =
+        'A message from the payment provider says that Restro’s access to an account was removed, but no venue in Restro has that account.'
+      const LATE =
+        'A message from Sim Pay has been waiting for more than a day, and Restro still hasn’t processed it.'
+      const told: string[] = []
+      let broken = false
+      let sends = 0
+      const tellingRun = (deps: Partial<ProviderNoticesDeps> = {}) =>
+        // A new state each time, as after a restart: what was told is on the notice, not in memory.
+        handleProviderNotices(
+          { pool, log, now: () => clock, jobId: 'jb-test' },
+          {
+            providers,
+            notify: async (text) => {
+              sends += 1
+              if (broken) throw new Error('the chat is down')
+              told.push(text)
+            },
+            ...deps,
+          },
+          newNoticeRunState(),
+        )
+      const age = (eventId: string, by: string) =>
+        query(
+          'update restro.provider_notices set received_at = now() - $2::interval where event_id = $1',
+          [eventId, by],
+        )
+
+      beforeEach(async () => {
+        await query('update restro.provider_notices set team_told_at = now()')
+        told.length = 0
+        broken = false
+        sends = 0
+      })
+
+      it('tells of a removal no venue matches once, over restarts', async () => {
+        const gone = await notice('access_lost', 'ob_nobody', { account: 'acct_nobody' })
+        await tellingRun()
+        // Inside its grace the account may still be about to be recorded.
+        expect(told).toEqual([])
+        await age(gone, '11 minutes')
+        await tellingRun()
+        expect(told).toEqual([NO_VENUE])
+        expect(await row(gone)).toMatchObject({ outcome: 'unknown_account', told: true })
+        await tellingRun()
+        expect(told).toEqual([NO_VENUE])
+      })
+
+      it('a removal that finds the venue busy waits, tells nobody, and the next run records it', async () => {
+        const venue = await connectedVenue('busy')
+        const removal = await notice('access_lost', 'ob_busy', { account: 'acct_busy' })
+        await age(removal, '11 minutes')
+        const during = await whileAccountIsLocked(db.ownerUrl, venue, () => tellingRun())
+        expect(during).toMatchObject({ waiting: 1, unknown_account: 0, connection: 0 })
+        expect(await row(removal)).toMatchObject({ handled: false, outcome: null, told: false })
+        expect(told).toEqual([])
+        expect(await stateOf(venue)).toBe('connected')
+
+        await tellingRun()
+        expect(await row(removal)).toMatchObject({ handled: true, outcome: 'connection' })
+        expect(await stateOf(venue)).toBe('lost_access')
+        expect(await removalsOf(venue)).toMatchObject([
+          { reason: 'access_removed', details: { account: 'current', noticeId: removal } },
+        ])
+        await tellingRun()
+        expect(await removalsOf(venue)).toHaveLength(1)
+        expect(told).toEqual([])
+      })
+
+      it('a busy venue holds up no other venue’s removal in the same run', async () => {
+        const busy = await connectedVenue('held-up')
+        const other = await connectedVenue('free')
+        const first = await notice('access_lost', 'ob_held', { account: 'acct_held-up' })
+        const second = await notice('access_lost', 'ob_free', { account: 'acct_free' })
+        const during = await whileAccountIsLocked(db.ownerUrl, busy, () => tellingRun())
+        expect(during).toMatchObject({ waiting: 1, connection: 1 })
+        expect(await row(first)).toMatchObject({ handled: false, outcome: null })
+        expect(await row(second)).toMatchObject({ handled: true, outcome: 'connection' })
+        expect(await stateOf(other)).toBe('lost_access')
+      })
+
+      it('a removal at a deleted venue waits, and is recorded if the venue is restored', async () => {
+        const venue = await connectedVenue('deleted')
+        const removal = await notice('access_lost', 'ob_deleted', { account: 'acct_deleted' })
+        await age(removal, '11 minutes')
+        await query('update restro.venues set archived_at = now() where id = $1', [venue])
+        await tellingRun()
+        // The venue has the account: nobody is told that none does.
+        expect(await row(removal)).toMatchObject({ handled: false, outcome: null, told: false })
+        expect(told).toEqual([])
+        await query('update restro.venues set archived_at = null where id = $1', [venue])
+        await tellingRun()
+        expect(await row(removal)).toMatchObject({ handled: true, outcome: 'connection' })
+        expect(await stateOf(venue)).toBe('lost_access')
+      })
+
+      it('a send that fails is not told: the next run tries again', async () => {
+        const gone = await notice('access_lost', 'ob_nobody', { account: 'acct_nobody' })
+        await age(gone, '11 minutes')
+        broken = true
+        await tellingRun()
+        expect(await row(gone)).toMatchObject({ outcome: 'unknown_account', told: false })
+        broken = false
+        await tellingRun()
+        expect(told).toEqual([NO_VENUE])
+        expect(await row(gone)).toMatchObject({ told: true })
+      })
+
+      it('the first send that fails ends the run: the others wait for the next', async () => {
+        const all = [
+          await notice('access_lost', 'ob_nobody_1', { account: 'acct_nobody' }),
+          await notice('access_lost', 'ob_nobody_2', { account: 'acct_nobody' }),
+        ]
+        for (const gone of all) await age(gone, '11 minutes')
+        broken = true
+        await tellingRun()
+        expect(sends).toBe(1)
+        for (const gone of all) expect(await row(gone)).toMatchObject({ told: false })
+        broken = false
+        await tellingRun()
+        expect(told).toEqual([NO_VENUE, NO_VENUE])
+      })
+
+      it('without a chat nothing is told, and nothing says it was', async () => {
+        const gone = await notice('access_lost', 'ob_nobody', { account: 'acct_nobody' })
+        await age(gone, '11 minutes')
+        await tellingRun({ notify: null })
+        expect(await row(gone)).toMatchObject({ told: false })
+        await tellingRun()
+        expect(told).toEqual([NO_VENUE])
+      })
+
+      it('tells of any notice that waits over a day once, a provider this worker lacks included', async () => {
+        const waits = await notice('payment', 'pi_waits', { providerKind: SIM_PAY_KIND })
+        await age(waits, '23 hours')
+        await tellingRun({ providers: new Map() })
+        expect(told).toEqual([])
+        await age(waits, '25 hours')
+        await tellingRun({ providers: new Map() })
+        await tellingRun({ providers: new Map() })
+        expect(told).toEqual([LATE])
+        expect(await row(waits)).toMatchObject({ handled: false, told: true })
+      })
+
+      it('says nothing of other notices, nor of one handled before outcomes were kept', async () => {
+        const payment = await notice('refund', 're_nobody', { account: 'acct_nobody' })
+        const old = await notice('access_lost', 'ob_old', { account: 'acct_nobody' })
+        await query('update restro.provider_notices set handled_at = now() where event_id = $1', [
+          old,
+        ])
+        // Long enough ago that it would be late, were it still waiting.
+        await age(old, '2 days')
+        await tellingRun()
+        expect(await row(payment)).toMatchObject({ outcome: 'unknown_account', told: false })
+        expect(await row(old)).toMatchObject({ handled: true, outcome: null, told: false })
+        expect(told).toEqual([])
+      })
+    })
   })
 })

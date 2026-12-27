@@ -20,6 +20,9 @@ import { checkSignedBody } from '../signed-notices'
 /** The header Stripe signs with. */
 export const STRIPE_SIGNATURE_HEADER = 'stripe-signature'
 
+/** The last second a date takes with a four-digit year. */
+const LAST_UNIX_SECOND = 253_402_300_799
+
 /** What the route reads of a Stripe event; everything else in it is ignored. */
 const StripeEventSchema = z.object({
   id: z.string(),
@@ -27,6 +30,9 @@ const StripeEventSchema = z.object({
   type: z.string(),
   livemode: z.boolean(),
   account: z.string().optional(),
+  // When the event was made, in Unix seconds (https://docs.stripe.com/api/events/object.md). Kept
+  // for the record only, so an event with none, or an odd one, is stored without it, never refused.
+  created: z.int().min(0).max(LAST_UNIX_SECOND).nullable().catch(null),
   data: z.object({ object: z.object({ id: z.string() }) }),
 })
 
@@ -81,6 +87,7 @@ export const noticeConnector: NoticeConnector = {
       kind: stripeNoticeKind(event.type),
       accountRef: event.account === undefined ? null : { provider: event.account },
       objectRef: { provider: event.data.object.id },
+      providerAt: event.created === null ? null : new Date(event.created * 1000),
     } satisfies Record<keyof ProviderNotice, unknown>)
     return notice.success ? { ok: true, notice: notice.data } : { ok: false, reason: 'malformed' }
   },

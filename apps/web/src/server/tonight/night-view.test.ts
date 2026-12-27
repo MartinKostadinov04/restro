@@ -388,6 +388,20 @@ describe('a Log line', () => {
     expect(keyOf('alert.raised', 'restro_key')).toBeUndefined()
   })
 
+  it('tells a removed account from a closed one, and an earlier account from the current (#1290)', () => {
+    const removed = (over: Partial<LogLine>) => logLineView(line(over), input).accountRemoved
+    const kind = 'payment_account.removed'
+    expect(removed({ kind, reason: 'access_removed', earlierAccount: false })).toEqual({
+      closed: false,
+      earlier: false,
+    })
+    expect(removed({ kind, reason: 'account_closed', earlierAccount: true })).toEqual({
+      closed: true,
+      earlier: true,
+    })
+    expect(removed({ kind: 'settings.changed', reason: 'payments_disconnect' })).toBeUndefined()
+  })
+
   it('titles an alert with what it was about when it was raised (#1290)', () => {
     const titled = (alertSaid?: LogLine['alertSaid']) =>
       logLineView(

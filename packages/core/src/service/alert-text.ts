@@ -221,6 +221,9 @@ interface Strings {
   /** Restro's key may not make one call (#1290): Restro's team; nothing is paused. */
   readonly permissionMissing: (provider: string) => string
   readonly permissionMissingBody: (call: string, venue: string, requestId: string | null) => string
+  /** The record of an account used before cannot be read (#1290): Restro's team; it is kept. */
+  readonly recordUnreadable: (venue: string) => string
+  readonly recordUnreadableBody: string
   /** Paying came back by itself after the account was lost (#1060): a reading found it working. */
   readonly paymentAccountBack: (venue: string) => string
   /** The night's refunds Restro sent passed the alarm (148): no amount in the text. */
@@ -553,6 +556,9 @@ const EN: Strings = {
     }`,
   refundKeyAccepted: (provider) => `Restro’s refund key is accepted by ${provider} again`,
   refundKeyAcceptedBody: 'Refunds that waited for it are tried again by themselves.',
+  recordUnreadable: (venue) =>
+    `${venue}: Restro can’t read its record of an earlier payment account`,
+  recordUnreadableBody: 'The record is kept as it was.',
   permissionMissing: (provider) => `Restro’s key at ${provider} lacks a permission`,
   permissionMissingBody: (call, venue, requestId) =>
     `Refused call: ${call}, at ${venue}.${
@@ -835,6 +841,9 @@ const BG: Strings = {
     }`,
   refundKeyAccepted: (provider) => `Ключът на Restro за връщания отново се приема от ${provider}`,
   refundKeyAcceptedBody: 'Връщанията, които го чакаха, се опитват отново сами.',
+  recordUnreadable: (venue) =>
+    `${venue}: записът в Restro за предишна сметка за плащания не може да се прочете`,
+  recordUnreadableBody: 'Записът е запазен, както е бил.',
   permissionMissing: (provider) => `На ключа на Restro в ${provider} му липсва разрешение`,
   permissionMissingBody: (call, venue, requestId) =>
     `Отказана заявка: ${call}, за ${venue}.${
@@ -1379,6 +1388,8 @@ export function alertMessage(
           asText(alert.details.requestId),
         ),
       }
+    case 'payment_record_unreadable':
+      return { title: words.recordUnreadable(venueName), body: words.recordUnreadableBody }
     case 'prepayment_deduction_unproven':
       return {
         title: words.deductionUnproven(venueName, table),

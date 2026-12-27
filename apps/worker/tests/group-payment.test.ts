@@ -100,6 +100,7 @@ import {
 } from './database'
 import { removedAccess } from './removed-access'
 import { simBudgets, TEST_WRITE_TIMEOUT_MS } from './sim-pace'
+import { STOPPED_BY, stopCauses } from './stop-cause'
 import { type WatchedCaptures, watchedProvider } from './watched-provider'
 
 allowSlowSetup()
@@ -172,6 +173,7 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
     values: unknown[] = [],
   ) =>
     withOwnerClient(db.ownerUrl, async (client) => (await client.query(sql, values)).rows as Row[])
+  const causesOf = stopCauses(query)
 
   const policy = { env: 'test', allowHosts: [] } as const
   const env = (now: Date = clock) => ({
@@ -4596,15 +4598,16 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
       )
 
       it.each([
-        ['an outage’s pause', pausePaying, liftPaying],
+        ['an outage’s pause', pausePaying, liftPaying, STOPPED_BY.outage],
         [
           'the account restricted',
           () => readAccount(accountRef, false),
           () => readAccount(accountRef, true),
+          STOPPED_BY.restriction,
         ],
       ] as const)(
         '%s, the items moved and no card charged: every hold let go, before it lifts or after',
-        async (_, stopPaying, back) => {
+        async (_, stopPaying, back, cause) => {
           const before = rowsOn(POS_TABLE)
           const id = await shared()
           await holding(id, 6_000)
@@ -4617,6 +4620,10 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
           expect(captured).toEqual([])
           expect(await captures(id)).toEqual([])
           await nothingCharged(id, 'paying_paused', before)
+          expect(await causesOf(id)).toEqual([
+            `payment.hold > ${cause}`,
+            `payment.state > ${cause}`,
+          ])
         },
       )
 
@@ -5176,6 +5183,10 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
         payment_table_id: null,
       })
       expect(await cardStates(id)).toEqual(['not_charged', 'not_charged'])
+      expect(await causesOf(id)).toEqual([
+        `payment.hold > ${STOPPED_BY.removal}`,
+        `payment.state > ${STOPPED_BY.removal}`,
+      ])
       expect(await ended(id)).toMatchObject({ back: true, form: false, kept: true })
       expect(await claimed(id)).toEqual([false])
       expect(rowsOn(POS_TABLE)).toEqual(before)

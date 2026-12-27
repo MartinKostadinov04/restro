@@ -58,6 +58,13 @@ export const LOG_KINDS = {
   // what the proof's reads answered.
   'paying.stopped': 'record',
   'settings.changed': 'record',
+  /**
+   * The provider said, or a read proved, that Restro's access to an account of the venue is gone
+   * for good (#1290, D213): `access_removed`, or `account_closed`. One entry per removal, of the
+   * current account, a disconnected one or an earlier one (`account` in its details), and never
+   * the account's own reference (rule 3). The payments it ended point at it by `cause_seq`.
+   */
+  'payment_account.removed': 'record',
   'role.changed': 'record',
   'assignment.changed': 'record',
   'staff.changed': 'record',
@@ -205,6 +212,8 @@ export const LogEntryInputSchema = z.strictObject({
   fromState: CodeSchema.optional(),
   toState: CodeSchema.optional(),
   reason: CodeSchema.optional(),
+  /** The entry of what stopped or ended this payment (#1290, `stop-cause.ts`): the same venue's. */
+  causeSeq: z.number().int().positive().optional(),
   details: LogDetailsSchema.optional(),
 })
 
@@ -298,6 +307,7 @@ async function insertEntry(
       fromState: entry.fromState ?? null,
       toState: entry.toState ?? null,
       reason: entry.reason ?? null,
+      causeSeq: entry.causeSeq ?? null,
       via: scope.via,
       details: entry.details ?? {},
       retention: retentionOf(entry.kind),

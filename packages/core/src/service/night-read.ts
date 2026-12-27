@@ -612,6 +612,8 @@ export interface LogLine {
   readonly amountMinor: number | null
   /** The provider a payment's refund or dispute entry names (its kind); null for any other entry. */
   readonly providerKind: string | null
+  /** For `payment_account.removed` only (#1290): it was an account the venue used before. */
+  readonly earlierAccount?: boolean
   /** The sent orders a closed night held. */
   readonly sentOrdersOfDay: number | null
   /** The bills still open when the night ended (`night.closed`, #332); null for any other entry. */
@@ -1013,6 +1015,9 @@ export async function readLog(
                   ? (then.amountMinor ?? null)
                   : withoutTipMinor(then.amountMinor ?? null, then.tipMinor ?? 0),
             providerKind: detailText(row.details, 'providerKind'),
+            ...(row.kind === 'payment_account.removed'
+              ? { earlierAccount: row.details.account === 'earlier' }
+              : {}),
             sentOrdersOfDay: typeof sentOrdersOfDay === 'number' ? sentOrdersOfDay : null,
             openBills:
               row.kind === 'night.closed' && typeof row.details.openBills === 'number'

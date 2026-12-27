@@ -97,6 +97,7 @@ import {
 import { type Locked, move, UNDONE_REASONS } from './pay-route'
 import { foundByTable, tablePaymentOnly } from './payment-kind'
 import { accepted, refused, type ServiceResult } from './results'
+import { causeOfEnding } from './stop-cause'
 import { readTableCapabilities } from './table-capabilities'
 
 /** Why a phone's share command was refused (the guest screens word each, D160 §3). */
@@ -348,12 +349,23 @@ export async function setHold(
 export async function logHold(
   stx: ServiceTx,
   payment: PaymentRow,
-  hold: Pick<HoldRow, 'id' | 'state' | 'amountMinor'>,
+  hold: Pick<HoldRow, 'id' | 'state' | 'amountMinor' | 'providerAccountRef'>,
   to: string,
   reason: string | null = null,
   /** The provider's refusal that ended it, where one did. */
   code: string | null = null,
 ): Promise<void> {
+  const cause = await causeOfEnding(stx, {
+    paymentId: payment.id,
+    holdId: hold.id,
+    from: hold.state,
+    to,
+    reason,
+    kept: {
+      providerKind: payment.providerKind,
+      providerAccountRef: hold.providerAccountRef ?? payment.providerAccountRef,
+    },
+  })
   await stx.log({
     kind: 'payment.hold',
     paymentId: payment.id,
@@ -362,6 +374,7 @@ export async function logHold(
     fromState: hold.state,
     toState: to,
     ...(reason === null ? {} : { reason }),
+    ...cause,
     details: {
       holdId: hold.id,
       amountMinor: hold.amountMinor,
@@ -694,7 +707,7 @@ export function shareHold() {
       await logHold(
         stx,
         payment,
-        { id, state: 'requested', amountMinor: partMinor + tipMinor },
+        { id, state: 'requested', amountMinor: partMinor + tipMinor, providerAccountRef: null },
         'requested',
       )
       await touchPaymentTables(stx, payment)

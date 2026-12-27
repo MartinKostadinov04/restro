@@ -399,9 +399,11 @@ describe('buildJobs', () => {
     ])
     // One warning per missing setting: the sealing keys, the purge connection (D83), the backup
     // connection (#320), the bill-id key of the table readings (#74), the receipt email's
-    // from-address (#186), the guest emails' from-address (#576) and the music key, without which
-    // the nightly song refresh is not registered (#522).
-    expect(warnings).toHaveLength(7)
+    // from-address (#186), the guest emails' from-address (#576), the music key, without which the
+    // nightly song refresh is not registered (#522), and the team's chat, which a provider's message
+    // that belongs to no venue is told to (#1290).
+    expect(warnings).toHaveLength(8)
+    expect(warnings.some((warning) => warning.includes('TELEGRAM_TEAM_CHAT_ID'))).toBe(true)
     expect(warnings.some((warning) => warning.includes('song-refresh job'))).toBe(true)
     expect(warnings.some((warning) => warning.includes('DATABASE_URL_BACKUP'))).toBe(true)
     expect(warnings.some((warning) => warning.includes('SEAL_PUBLIC_KEY'))).toBe(true)

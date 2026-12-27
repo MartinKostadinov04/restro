@@ -44,6 +44,7 @@ import {
   UNDONE_REASONS,
 } from './pay-route'
 import { refused } from './results'
+import { standingCause } from './stop-cause'
 
 /**
  * Why Restro will never charge a payment: the provider refuses Restro's access, or paying is paused.
@@ -90,7 +91,9 @@ function paymentStopCapture() {
       if (command.reason === ACCESS_REFUSED_REASON && !(await accessRefused(stx, payment.id))) {
         return refused(null, 'payment_mismatch', { reason: 'stop_reason' })
       }
-      await recordStopped(stx, payment.id, command.reason)
+      const refusedAccess = command.reason === ACCESS_REFUSED_REASON
+      const cause = await standingCause(stx, payment, refusedAccess)
+      await recordStopped(stx, payment.id, command.reason, cause)
       return at(payment, payment.state, true)
     },
   })

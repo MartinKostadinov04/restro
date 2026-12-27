@@ -12,6 +12,7 @@ import {
   type PaymentTableFacts,
   payingReadiness,
   readAccountChecks,
+  readEarlierAccounts,
 } from './payment-connection'
 
 const TICK = { at: '2026-10-27T10:00:00Z', by: 'user:u1' }
@@ -222,11 +223,27 @@ describe('accessRemovedAt (D213)', () => {
   it('keeps the accounts it can read when one entry cannot be read', () => {
     for (const broken of [null, 'acct_x', { accountRef: 'acct_x' }, { ...EARLIER, removedAt: 7 }]) {
       const checks = { earlierAccounts: [broken, ...EARLIER.earlierAccounts] }
-      expect(readAccountChecks(checks).earlierAccounts).toEqual(EARLIER.earlierAccounts)
+      const read = readAccountChecks(checks)
+      expect(readEarlierAccounts(read)).toMatchObject({
+        accounts: EARLIER.earlierAccounts,
+        unreadable: true,
+      })
+      // Kept as it is, so whoever writes the checks writes it back (#1290).
+      expect(read.earlierAccounts).toEqual(checks.earlierAccounts)
       expect(accessRemovedAt(row(checks), at('acct_a'))).toBe(true)
       expect(accessRemovedAt(row(checks), at('acct_left'))).toBe(false)
     }
-    expect(readAccountChecks({ earlierAccounts: 'not a list' }).earlierAccounts).toEqual([])
+    const noList = readAccountChecks({ cardPayments: true, earlierAccounts: 'not a list' })
+    expect(noList).toMatchObject({ cardPayments: true, earlierAccounts: 'not a list' })
+    expect(readEarlierAccounts(noList)).toEqual({ accounts: [], unreadable: true })
+  })
+
+  it('has no earlier account, and nothing unreadable, where none was ever stored', () => {
+    for (const checks of [{ cardPayments: true }, { cardPayments: true, earlierAccounts: null }]) {
+      const read = readAccountChecks(checks)
+      expect(read).toMatchObject({ cardPayments: true, earlierAccounts: [] })
+      expect(readEarlierAccounts(read)).toEqual({ accounts: [], unreadable: false })
+    }
   })
 
   it('is false for a restricted account, one left behind with no removal, and an unknown one', () => {

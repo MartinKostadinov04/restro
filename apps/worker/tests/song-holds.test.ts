@@ -92,6 +92,7 @@ import {
   withOwnerClient,
 } from './database'
 import { removedAccess } from './removed-access'
+import { STOPPED_BY, stopCauses } from './stop-cause'
 import { watchedProvider } from './watched-provider'
 
 allowSlowSetup()
@@ -154,6 +155,7 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
     values: unknown[] = [],
   ) =>
     withOwnerClient(db.ownerUrl, async (client) => (await client.query(sql, values)).rows as Row[])
+  const causesOf = stopCauses(query)
 
   const staff = (): ServiceContext => ({
     tenantId,
@@ -831,11 +833,12 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
     // Paying stops at the venue: an outage's pause, or the provider restricting the account.
     describe('paying stops while a song’s card is held', () => {
       const STOPS = [
-        ['an outage’s pause', pausePaying, liftPaying],
+        ['an outage’s pause', pausePaying, liftPaying, STOPPED_BY.outage],
         [
           'the account restricted',
           () => readAccount(accountRef, false),
           () => readAccount(accountRef, true),
+          STOPPED_BY.restriction,
         ],
       ] as const
       const accountIs = (paused: boolean) =>
@@ -912,7 +915,7 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
 
       it.each(STOPS)(
         '%s, not played yet, then lifted and played: never captured',
-        async (_, stopPaying, back) => {
+        async (_, stopPaying, back, cause) => {
           const { requestId, paymentId } = await held(`Lifted ${_}`)
           await stopPaying()
           expect(await records(paymentId)).toBe(1)
@@ -920,6 +923,7 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
           await markedPlayed(requestId)
           expect(await everyJob(paymentId)).toEqual([])
           await letGo(paymentId)
+          expect(await causesOf(paymentId)).toEqual([`song_request.money > ${cause}`])
         },
       )
 
@@ -2714,6 +2718,7 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
       })
       expect(await settled(paymentId)).toEqual({ settled: true, kept: true, form: false })
       expect((await request(requestId))?.status).not.toBe('waiting')
+      expect(await causesOf(paymentId)).toEqual([`song_request.money > ${STOPPED_BY.removal}`])
       expect(await alertsOf(paymentId)).toEqual([])
       expect((await moneyLog(paymentId)).at(-1)).toEqual({
         kind: 'song_request.money',

@@ -124,7 +124,25 @@ export async function buildJobs(config: WorkerConfig, log: Logger): Promise<JobD
   if (guestSender === null) {
     log.warn('GUEST_EMAIL_FROM_ADDRESS is not set: no guest is emailed about a reservation')
   }
-  const noticeJobs = [createProviderNoticesJob({ providers }), createWalletDomainJob({ providers })]
+  // The team's chat, which a failed purge, a failed backup and a provider's message that belongs to
+  // no venue all tell: none belongs to a venue, so none can raise an alert row (D83, #320, #1290).
+  const teamChat = config.alerts?.teamChatId ?? null
+  const teamTelegram = config.alerts === undefined ? null : telegramClientOf(config.alerts)
+  const tellTheTeam =
+    teamTelegram === null || teamChat === null
+      ? null
+      : async (text: string) => {
+          await teamTelegram.sendMessage(teamChat, text)
+        }
+  if (tellTheTeam === null) {
+    log.warn(
+      "TELEGRAM_BOT_TOKEN and TELEGRAM_TEAM_CHAT_ID are not both set: a provider's message that belongs to no venue is only in the log",
+    )
+  }
+  const noticeJobs = [
+    createProviderNoticesJob({ providers, notify: tellTheTeam }),
+    createWalletDomainJob({ providers }),
+  ]
   // The guest's own link to an online booking (#579) is worked out from GUEST_LINK_KEY; without it
   // the emails go without one, and the log says so once.
   const guestLink = config.guestLink ?? null
@@ -197,16 +215,6 @@ export async function buildJobs(config: WorkerConfig, log: Logger): Promise<JobD
   // The purge (D83) runs only where the purge role's connection is set; without it nothing is
   // ever erased, and the log says so once.
   const purgeDatabaseUrl = config.purgeDatabaseUrl ?? null
-  // The team's chat, which a failed purge and a failed backup both tell: neither belongs to a
-  // venue, so neither can raise an alert row (D83, ticket #320).
-  const teamChat = config.alerts?.teamChatId ?? null
-  const teamTelegram = config.alerts === undefined ? null : telegramClientOf(config.alerts)
-  const tellTheTeam =
-    teamTelegram === null || teamChat === null
-      ? null
-      : async (text: string) => {
-          await teamTelegram.sendMessage(teamChat, text)
-        }
   const purgeJobs =
     purgeDatabaseUrl === null
       ? []

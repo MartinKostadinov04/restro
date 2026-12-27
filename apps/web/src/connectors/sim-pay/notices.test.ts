@@ -27,6 +27,7 @@ describe("the simulator's notices", () => {
         kind: 'refund',
         accountRef: { provider: 'simacct_1' },
         objectRef: { provider: 'simrefund_6' },
+        providerAt: null,
       },
     })
   })

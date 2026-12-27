@@ -7,7 +7,7 @@
 // imports the pause.
 
 import { paymentAccounts, paymentSteps, payments, type ReadTx } from '@restro/db'
-import { and, asc, eq, inArray, isNull, ne, or } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm'
 
 import { goneReason, payingStopped, readAccountChecks } from '../payment-connection'
 import {
@@ -21,6 +21,7 @@ import {
 } from './capture-state'
 import type { ServiceTx } from './definition'
 import type { ResultDetails } from './results'
+import { type AccountCauses, causeAt, type KeptAt } from './stop-cause'
 
 /**
  * Why a payment ended when the provider refused Restro's access as the money was asked for, and not
@@ -74,8 +75,16 @@ export async function stoppedWhy(stx: ServiceTx, id: string): Promise<string | n
   return record === undefined ? null : (record.answer ?? PAUSED_REASON)
 }
 
-/** Writes the record. The caller asked `stopRefusal` and `captureStopped` first. */
-export async function recordStopped(stx: ServiceTx, id: string, reason: string): Promise<void> {
+/**
+ * Writes the record, with the Log entry of what stopped the payment (`stop-cause.ts`): the first
+ * cause, which a later one never replaces. The caller asked `stopRefusal` and `captureStopped` first.
+ */
+export async function recordStopped(
+  stx: ServiceTx,
+  id: string,
+  reason: string,
+  causeSeq: number | null,
+): Promise<void> {
   await stx.tx.insert(paymentSteps).values({
     tenantId: stx.tenantId,
     venueId: stx.venueId,
@@ -83,6 +92,10 @@ export async function recordStopped(stx: ServiceTx, id: string, reason: string):
     step: CAPTURE_STOPPED_STEP,
     outcome: 'done',
     answer: reason,
+    causeSeq,
+    // Read under the payment's lock, not when the transaction began: an ending with no entry of its
+    // own asks which of the two came first.
+    at: sql`clock_timestamp()`,
     ...stx.provenance,
   })
 }
@@ -108,24 +121,34 @@ async function reasonOfStop(stx: ServiceTx, id: string): Promise<string> {
  */
 export async function payingStoppedAt(
   stx: { readonly tx: Pick<ReadTx, 'select'>; readonly venueId: string },
-  kept: { readonly providerKind: string; readonly providerAccountRef: string | null },
+  kept: KeptAt,
 ): Promise<boolean> {
+  return (await stoppedAccount(stx, kept)) !== null
+}
+
+/** The venue's account where `payingStoppedAt` holds, or null: one read decides and says why. */
+async function stoppedAccount(
+  stx: { readonly tx: Pick<ReadTx, 'select'>; readonly venueId: string },
+  kept: KeptAt,
+) {
   const [account] = await stx.tx
     .select({
       providerKind: paymentAccounts.providerKind,
       accountRef: paymentAccounts.accountRef,
       state: paymentAccounts.state,
       payingPausedAt: paymentAccounts.payingPausedAt,
+      pausedSeq: paymentAccounts.payingPausedSeq,
+      breaker: paymentAccounts.breaker,
       checks: paymentAccounts.checks,
     })
     .from(paymentAccounts)
     .where(eq(paymentAccounts.venueId, stx.venueId))
-  if (account === undefined || account.providerKind !== kept.providerKind) return false
+  if (account === undefined || account.providerKind !== kept.providerKind) return null
   if (kept.providerAccountRef !== null && kept.providerAccountRef !== account.accountRef) {
-    return false
+    return null
   }
-  if (goneReason(readAccountChecks(account.checks).lostReason) !== null) return false
-  return payingStopped(account)
+  if (goneReason(readAccountChecks(account.checks).lostReason) !== null) return null
+  return payingStopped(account) ? { ...account, pausedAt: account.payingPausedAt } : null
 }
 
 /**
@@ -135,12 +158,19 @@ export async function payingStoppedAt(
 export async function stopHeldWhilePaused(
   stx: ServiceTx,
   payment: Stoppable,
-  kept: { readonly providerKind: string; readonly providerAccountRef: string | null },
+  kept: KeptAt,
 ): Promise<boolean> {
-  if (!(await payingStoppedAt(stx, kept))) return false
+  const account = await stoppedAccount(stx, kept)
+  if (account === null) return false
   if (await captureStopped(stx, payment.id)) return false
   if ((await stopRefusal(stx, payment)) !== null) return false
-  await recordStopped(stx, payment.id, await reasonOfStop(stx, payment.id))
+  const reason = await reasonOfStop(stx, payment.id)
+  await recordStopped(
+    stx,
+    payment.id,
+    reason,
+    causeAt(account, kept, reason === ACCESS_REFUSED_REASON),
+  )
   return true
 }
 
@@ -155,11 +185,8 @@ export async function stopHeldWhilePaused(
  */
 export async function stopLivePayments(
   stx: ServiceTx,
-  account: {
-    readonly providerKind: string
-    readonly accountRef: string | null
-    readonly checks: unknown
-  },
+  /** The account as this stop leaves it: what stops it now is what its payments are told. */
+  account: AccountCauses,
 ): Promise<void> {
   // An account that ended for Restro never comes back: its payments end as a removal says.
   if (goneReason(readAccountChecks(account.checks).lostReason) !== null) return
@@ -195,6 +222,12 @@ export async function stopLivePayments(
   for (const payment of locked) {
     if (await captureStopped(stx, payment.id)) continue
     if ((await stopRefusal(stx, payment)) !== null) continue
-    await recordStopped(stx, payment.id, await reasonOfStop(stx, payment.id))
+    const reason = await reasonOfStop(stx, payment.id)
+    await recordStopped(
+      stx,
+      payment.id,
+      reason,
+      causeAt(account, null, reason === ACCESS_REFUSED_REASON),
+    )
   }
 }

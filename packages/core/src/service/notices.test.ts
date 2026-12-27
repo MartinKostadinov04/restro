@@ -30,6 +30,7 @@ describe('the notice module', () => {
       kind: 'refund',
       accountRef: providerRef('acct_1'),
       objectRef: providerRef('ch_1'),
+      providerAt: new Date('2026-12-20T20:00:00.000Z'),
     }
     expect(ProviderNoticeSchema.safeParse(good).success).toBe(true)
     const noPool = {} as DbPool
@@ -42,6 +43,7 @@ describe('the notice module', () => {
       { ...good, type: 'x'.repeat(129) },
       { ...good, objectRef: 'ch_1' },
       { ...good, accountRef: { provider: 'acct 1' } },
+      { ...good, providerAt: '2026-12-20T20:00:00.000Z' },
     ]) {
       expect(ProviderNoticeSchema.safeParse(bad).success, JSON.stringify(bad)).toBe(false)
       await expect(
@@ -82,6 +84,7 @@ describe.skipIf(!hasDatabase)('recording a provider notice (as the restro_app ro
       kind,
       accountRef: providerRef('acct_notices'),
       objectRef: providerRef('ch_1'),
+      providerAt: new Date('2026-12-20T20:00:00.000Z'),
     }
   }
   const record = (input: ReturnType<typeof notice>, providerKind = 'sim-pay') =>
@@ -98,7 +101,8 @@ describe.skipIf(!hasDatabase)('recording a provider notice (as the restro_app ro
     expect(await record(first)).toBe('duplicate')
     expect(await record(first, 'other-pay')).toBe('recorded')
     const stored = await world.owner.query(
-      `select provider_kind, live, account_ref, type, kind, object_ref, source, actor, handled_at
+      `select provider_kind, live, account_ref, type, kind, object_ref, source, actor, handled_at,
+              provider_at, outcome, team_told_at
          from restro.provider_notices where event_id = $1 order by provider_kind`,
       [first.id],
     )
@@ -114,6 +118,9 @@ describe.skipIf(!hasDatabase)('recording a provider notice (as the restro_app ro
         source: 'provider',
         actor: 'system',
         handled_at: null,
+        provider_at: new Date('2026-12-20T20:00:00.000Z'),
+        outcome: null,
+        team_told_at: null,
       },
     ])
   })
@@ -151,8 +158,15 @@ describe.skipIf(!hasDatabase)('recording a provider notice (as the restro_app ro
     const [first] = mine
     if (first === undefined) throw new Error('no notice')
     expect(first).toMatchObject({ accountRef: 'acct_notices', objectRef: 'ch_1', live: false })
-    expect(await markProviderNoticeHandled(world.app, first.seq)).toBe(true)
-    expect(await markProviderNoticeHandled(world.app, first.seq)).toBe(false)
+    expect(first.providerAt).toEqual(new Date('2026-12-20T20:00:00.000Z'))
+    expect(await markProviderNoticeHandled(world.app, first.seq, 'recorded')).toBe(true)
+    // Another run's answer for the same notice comes too late: the first outcome stays (#1290).
+    expect(await markProviderNoticeHandled(world.app, first.seq, 'refused')).toBe(false)
+    const kept = await world.owner.query(
+      'select outcome, handled_at is not null as handled from restro.provider_notices where seq = $1',
+      [first.seq],
+    )
+    expect(kept.rows).toEqual([{ outcome: 'recorded', handled: true }])
     const left = await unhandledProviderNotices(world.app, { limit: 1_000 })
     expect(left.map((n) => n.eventId)).not.toContain(a.id)
     expect(left.map((n) => n.eventId)).toContain(b.id)
