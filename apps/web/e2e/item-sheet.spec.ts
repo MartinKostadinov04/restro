@@ -1,9 +1,10 @@
 import { mkdirSync } from 'node:fs'
 import path from 'node:path'
 
-import { expect, type Page, test } from '@playwright/test'
+import { expect, type Locator, type Page, test } from '@playwright/test'
 
 import { makePng } from '../../../packages/assets/src/test-images'
+import { runScript } from './global-setup'
 import { ADMIN_EMAIL, ADMIN_PASSWORD, ITEM_SHEET_ITEM } from './support'
 
 // The item sheet on the development harness (/dev/item-sheet, which exists under `next dev`
@@ -14,12 +15,24 @@ import { ADMIN_EMAIL, ADMIN_PASSWORD, ITEM_SHEET_ITEM } from './support'
 // (E2E_SCREENSHOT_DIR elsewhere; none if neither applies).
 test.describe.configure({ mode: 'serial' })
 
+// Every attempt starts from the seeded item: a retry would otherwise find the description and the
+// photo the failed attempt saved, and fail on those instead (#1019).
+test.beforeEach(() => {
+  runScript('./scripts/seed-item-sheet.ts')
+})
+
 const SCREENSHOT_DIR =
   process.env.E2E_SCREENSHOT_DIR ??
   (process.platform === 'win32' ? 'E:\\Restro\\.local\\screenshots\\s2' : undefined)
 
-async function shot(page: Page, name: string) {
+/**
+ * A picture for a person to look at, with `inView` scrolled into it. Nothing is scrolled where no
+ * picture is taken: `next dev` can redraw the sheet as it finishes compiling a route, and a scroll
+ * of an element it just replaced fails the test (#1019).
+ */
+async function shot(page: Page, name: string, inView?: Locator) {
   if (!SCREENSHOT_DIR) return
+  await inView?.scrollIntoViewIfNeeded()
   mkdirSync(SCREENSHOT_DIR, { recursive: true })
   await page.screenshot({
     path: path.join(SCREENSHOT_DIR, `s2-06b-${name}.png`),
@@ -143,12 +156,12 @@ test('open an item from barsy, edit it, translate it, give it a photo, read its 
   await expect(bar).toHaveCount(0, { timeout: 60_000 })
   // Stored, and shown through the signed route.
   await expect(image).not.toHaveAttribute('src', /^blob:/, { timeout: 60_000 })
-  await expect.poll(loadedWidth).toBe(320)
+  // The signed route is compiled on its first request too: the picture arrives after that.
+  await expect.poll(loadedWidth, { timeout: 60_000 }).toBe(320)
   await expect(sheet.getByTestId('image-dimensions')).toHaveText('320 × 240')
   await expect(media).toContainText('Owned here')
   await expect(image).toHaveAttribute('alt', /.+/)
-  await image.scrollIntoViewIfNeeded()
-  await shot(page, 'media-en-light')
+  await shot(page, 'media-en-light', image)
 
   // --- History shows the changes, newest first, with who made them -----------------------------
   // The saves' toasts lie over the top right, the panel's menu included; they leave by themselves
@@ -188,14 +201,14 @@ test('open an item from barsy, edit it, translate it, give it a photo, read its 
   await expect(page.getByTestId('item-panel')).toBeVisible({ timeout: 120_000 })
   await expect(page.locator('html')).toHaveClass(/dark/)
   await shot(page, 'details-en-dark')
-  await page.getByTestId('item-image').scrollIntoViewIfNeeded()
-  await shot(page, 'media-en-dark')
+  await expect(page.getByTestId('item-image')).toBeVisible()
+  await shot(page, 'media-en-dark', page.getByTestId('item-image'))
 
   await page.setViewportSize({ width: 390, height: 844 })
   await setPreferences(page, 'en', 'light')
   await page.reload()
   await expect(page.getByTestId('item-panel')).toBeVisible({ timeout: 120_000 })
   await shot(page, 'details-mobile')
-  await page.getByTestId('item-image').scrollIntoViewIfNeeded()
-  await shot(page, 'media-mobile')
+  await expect(page.getByTestId('item-image')).toBeVisible()
+  await shot(page, 'media-mobile', page.getByTestId('item-image'))
 })
