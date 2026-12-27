@@ -1,11 +1,11 @@
 // Why a card payment ended (#1290): the line "Why (who): reason" under its ending in the Log, in a
 // booking's history and in End of night. The reason is always the payment's own stored one; a code
-// with no approved word gives no line and is never drawn raw. A payment a stop ended has its linked
+// with no word gives no line and is never drawn raw. A payment a stop ended has its linked
 // line instead (`lg_why_*`), never both.
 //
 // The maps are typed by core's own lists, so a reason core starts to store cannot compile without a
-// word here, or an explicit `null` where none is approved yet. Only the result of
-// `paymentWhy` goes to a browser.
+// word here, or an explicit `null` with why it has none. Only the result of `paymentWhy` goes to a
+// browser.
 import type { PaymentRefusalCode } from '@restro/core'
 import type {
   NOT_ENDED_CODES,
@@ -52,7 +52,7 @@ const EXPIRED = word('pr_expired')
 const HOLD_REFUSED = word('pr_hold_refused')
 const CAPTURE_REFUSED = word('pw_capture_refused', 'provider')
 
-/** A table's payment and one guest's part of it. `null`: no approved word yet. */
+/** A table's payment and one guest's part of it. */
 export const TABLE_WHY = {
   cancelled: word('pr_cancelled', 'guest'),
   expired: EXPIRED,
@@ -80,17 +80,21 @@ export const TABLE_WHY = {
   stranded: word('pw_stranded', 'source'),
   no_receipt: word('pr_no_receipt'),
   not_on_till: word('pr_not_on_till'),
-  share_refunded: null,
-  share_short: null,
+  share_refunded: word('pw_share_refunded'),
+  share_short: word('pw_share_short'),
 } as const satisfies Record<PaymentEndReason, WhyWord | null>
 
+/**
+ * A song's and a greeting's. A greeting has no song to have been played or to be missing, and the
+ * DJ's buttons never offer those two for one, so their words, which name the song, are not said.
+ */
 const songWords = (greeting: boolean) =>
   ({
-    not_my_set: null,
-    played_recently: null,
-    not_for_tonight: null,
-    not_in_library: null,
-    greeting_refused: null,
+    not_my_set: word('pw_not_my_set'),
+    played_recently: greeting ? null : word('pw_song_played_recently'),
+    not_for_tonight: word('pw_not_for_tonight'),
+    not_in_library: greeting ? null : word('pw_song_not_in_library'),
+    greeting_refused: word('pw_greeting_refused'),
     guest_withdrew: word(greeting ? 'pw_greet_withdrew' : 'pw_song_withdrew', 'guest'),
     not_played_in_time: word(greeting ? 'pw_greet_not_read' : 'pw_song_not_played'),
     night_ended: word('pw_night_ended'),
@@ -106,27 +110,27 @@ const songWords = (greeting: boolean) =>
 export const SONG_WHY = songWords(false)
 export const GREETING_WHY = songWords(true)
 
-/** A booking's prepayment. `null`: no approved word yet. */
+/** A booking's prepayment. How the booking ended names nobody: the night's end sets some by itself. */
 export const BOOKING_WHY = {
   below_minimum: word('pr_below_minimum'),
   paying_not_offered: word('pr_paying_not_offered'),
   paying_paused: PAUSED,
-  prepayments_closed: null,
+  prepayments_closed: word('pw_prepayments_closed', 'restro'),
   hold_refused: HOLD_REFUSED,
   expired: EXPIRED,
   hold_expired: EXPIRED,
   capture_refused: CAPTURE_REFUSED,
   access_removed: ACCESS_WORDS.access_removed as WhyWord,
   paid_cash: word('pw_paid_cash', 'person'),
-  paid_card: null,
-  paid_bank_transfer: null,
-  changed: null,
-  cancelled: null,
-  declined: null,
-  no_show: null,
-  not_seated: null,
-  finished: null,
-  deleted: null,
+  paid_card: word('pw_paid_card'),
+  paid_bank_transfer: word('pw_paid_bank_transfer'),
+  changed: word('pw_prepayment_changed'),
+  cancelled: word('pw_booking_cancelled'),
+  declined: word('pw_booking_declined'),
+  no_show: word('pw_no_show'),
+  not_seated: word('pw_not_seated'),
+  finished: word('pw_booking_finished'),
+  deleted: word('pw_booking_deleted'),
 } as const satisfies Record<PrepaymentEndReason, WhyWord | null>
 
 const WHY: Readonly<Record<PayWhyOf, Readonly<Record<string, WhyWord | null>>>> = {
@@ -175,6 +179,12 @@ const ENDINGS: Readonly<Record<PayWhyOf, readonly string[]>> = {
 
 /** A booking's endings that say why only for a stop or a lost access. */
 const STOP_ONLY = ['released', 'not_charged', 'outcome_unknown']
+
+/**
+ * Reasons that say what an open payment waits for now. An entry stays in the Log for ever, and one
+ * written while a payment waited, or just after its time ran out, is read when that wait is over.
+ */
+const STILL_WAITING = ['share_short']
 
 /** Where the provider's own code is what the entry stores. */
 const saysCode = ({ of, state }: PayWhyInput): boolean =>
@@ -226,6 +236,7 @@ export function paymentWhy(input: PayWhyInput): PayWhy | null {
     return said(PAUSED)
   }
   if (of === 'booking' && state !== null && STOP_ONLY.includes(state)) return null
+  if (STILL_WAITING.includes(reason)) return null
   const found = Object.hasOwn(WHY[of], reason) ? WHY[of][reason] : undefined
   if (found !== undefined) return found === null ? null : said(found)
   if (saysCode(input) && Object.hasOwn(PROVIDER_CODES, reason)) {

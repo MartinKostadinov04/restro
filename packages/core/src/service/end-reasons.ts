@@ -2,7 +2,7 @@
  * Why a card payment ended (#1290, 7B): every reason core itself writes for one, by kind of payment. A
  * song's and a greeting's are `SONG_MONEY_REASONS`, and the provider's own refusal codes are
  * `PAYMENT_REFUSAL_CODES`. The screens keep one entry per code, so a new one here does not compile
- * until it has its words, or is named there as having none yet.
+ * until it has its words, or is named there with why it has none.
  */
 
 /** Why the POS did not move a table's items to a payment table (`payment.isolated`). */

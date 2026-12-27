@@ -1,6 +1,6 @@
 // Every reason core can store for a payment's ending has approved words, in both languages and for
 // every kind of payment (#1290, point 9). The lists walked here are core's own, so a new code fails
-// this file until it has its word or is named below as having none yet. The full sentences are
+// this file until it has its word or is named below with why it has no line. The full sentences are
 // `log-sentence.test.ts`'s.
 import { PAYMENT_REFUSAL_CODES } from '@restro/core'
 import {
@@ -16,7 +16,7 @@ import { payWhyText, type WhySpeaker } from '@/service/payment-why'
 
 import bg from '../../../messages/bg.json'
 import en from '../../../messages/en.json'
-import { notEndedWord, type PayWhyInput, type PayWhyOf, paymentWhy } from './payment-why'
+import { notEndedWord, type PayWhyInput, type PayWhyOf, paymentWhy, TABLE_WHY } from './payment-why'
 
 const speaker = (locale: 'en' | 'bg'): WhySpeaker => {
   const t = createTranslator({ locale, messages: locale === 'bg' ? bg : en, namespace: 'tonight' })
@@ -43,31 +43,51 @@ const REASONS: Readonly<Record<PayWhyOf, readonly string[]>> = {
   greeting: SONG_MONEY_REASONS,
   booking: PREPAYMENT_END_REASONS,
 }
-/** The reasons no words are approved for yet: no line is drawn, and never the code. */
-const NO_WORD_YET: Readonly<Record<PayWhyOf, readonly string[]>> = {
-  table: ['share_refunded', 'share_short'],
-  card: ['share_refunded', 'share_short'],
-  song: ['not_my_set', 'played_recently', 'not_for_tonight', 'not_in_library', 'greeting_refused'],
-  greeting: [
-    'not_my_set',
-    'played_recently',
-    'not_for_tonight',
-    'not_in_library',
-    'greeting_refused',
-  ],
-  booking: [
-    'prepayments_closed',
-    'paid_card',
-    'paid_bank_transfer',
-    'changed',
-    'cancelled',
-    'declined',
-    'no_show',
-    'not_seated',
-    'finished',
-    'deleted',
-  ],
+/**
+ * The reasons that have no line, and never show as a code. A greeting has no song to have been
+ * played or to be missing from the DJ's library. `share_short` says what a payment waits for now, and
+ * a Log entry is read long after that wait.
+ */
+const NO_LINE: Readonly<Record<PayWhyOf, readonly string[]>> = {
+  table: ['share_short'],
+  card: ['share_short'],
+  song: [],
+  greeting: ['played_recently', 'not_in_library'],
+  booking: [],
 }
+/** The words approved last, exactly: the kinds that show them, the reason, English, Bulgarian. */
+const APPROVED: readonly (readonly [readonly PayWhyOf[], string, string, string])[] = [
+  [
+    ['table', 'card'],
+    'share_refunded',
+    'the group payment stopped before it was finished',
+    'груповото плащане спря, преди да завърши',
+  ],
+  [['song', 'greeting'], 'not_my_set', "didn't fit the set", 'не пасва на сета'],
+  [['song'], 'played_recently', 'the song was played recently', 'песента е пускана наскоро'],
+  [['song', 'greeting'], 'not_for_tonight', 'not for tonight', 'не е за тази вечер'],
+  [['song'], 'not_in_library', "not in the DJ's library", 'диджеят няма тази песен'],
+  [['song', 'greeting'], 'greeting_refused', 'the greeting was refused', 'поздравът беше отказан'],
+  [['booking'], 'paid_card', 'paid by card at the venue instead', 'платено е с карта на място'],
+  [['booking'], 'paid_bank_transfer', 'paid by bank transfer instead', 'платено е с банков превод'],
+  [
+    ['booking'],
+    'changed',
+    'the prepayment was changed or requested again',
+    'предплащането беше променено или поискано отново',
+  ],
+  [['booking'], 'cancelled', 'the booking was cancelled', 'резервацията беше отменена'],
+  [
+    ['booking'],
+    'declined',
+    'the booking request was declined',
+    'заявката за резервация беше отказана',
+  ],
+  [['booking'], 'no_show', "the guests didn't come", 'гостите не дойдоха'],
+  [['booking'], 'not_seated', "the guests weren't seated", 'гостите не бяха настанени'],
+  [['booking'], 'finished', 'the booking had ended', 'резервацията беше приключила'],
+  [['booking'], 'deleted', 'the booking was deleted', 'резервацията беше изтрита'],
+]
 const KINDS = ['table', 'card', 'song', 'greeting', 'booking'] as const satisfies PayWhyOf[]
 
 const why = (fields: Partial<PayWhyInput>) =>
@@ -86,9 +106,46 @@ const isWords = (text: string | null, code: string) => {
 describe('every reason core stores for an ending', () => {
   it.each(KINDS)('has its words in both languages, for a %s payment', (of) => {
     const missing = REASONS[of].filter((reason) => why({ of, state: ENDED[of], reason }) === null)
-    expect(missing).toEqual(NO_WORD_YET[of])
+    expect(missing).toEqual(NO_LINE[of])
     for (const reason of REASONS[of].filter((code) => !missing.includes(code))) {
       for (const locale of LOCALES) isWords(said({ of, state: ENDED[of], reason }, locale), reason)
+    }
+  })
+
+  it.each(APPROVED)('says for a %s payment, %s: %s', (kinds, reason, english, bulgarian) => {
+    // Nobody is named, whoever the entry knows: the night's end sets some of these by itself.
+    const by = { who: { kind: 'person', name: 'Maria' }, telegram: false } as const
+    for (const of of kinds) {
+      const ended = { of, state: ENDED[of], reason, by }
+      expect(said(ended)).toBe(`Why: ${english}`)
+      expect(said(ended, 'bg')).toBe(`Причина: ${bulgarian}`)
+    }
+  })
+
+  it('names Restro where Restro turned prepayments off', () => {
+    const ended = { of: 'booking', state: 'not_held', reason: 'prepayments_closed' } as const
+    expect(said(ended)).toBe('Why (Restro): Restro turned prepayments off')
+    expect(said(ended, 'bg')).toBe('Причина (Restro): Restro спря предплащанията')
+  })
+
+  it('never says on an entry that a payment still waits for a card: the wait ends, the entry stays', () => {
+    expect(en.tonight.pw_share_short).toBe("still waiting for one guest's new card")
+    expect(bg.tonight.pw_share_short).toBe('още се чака нова карта от един гост')
+    expect(TABLE_WHY.share_short).toEqual({ key: 'pw_share_short', who: null })
+    const states = ['isolated', 'checked', 'released', 'not_charged', 'unconfirmed', 'captured']
+    for (const of of ['table', 'card'] as const) {
+      for (const state of states) {
+        for (const stuck of [false, true]) {
+          expect(why({ of, state, reason: 'share_short', stuck })).toBeNull()
+        }
+      }
+    }
+  })
+
+  it('has no line for a greeting where the words name a song, stuck or not', () => {
+    for (const reason of NO_LINE.greeting) {
+      expect(why({ of: 'greeting', state: 'cancelling', reason, stuck: true })).toBeNull()
+      expect(why({ of: 'song', state: 'cancelling', reason, stuck: true })).not.toBeNull()
     }
   })
 
