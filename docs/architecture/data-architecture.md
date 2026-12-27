@@ -173,7 +173,7 @@ Every collection path must output exactly these shapes. Adapters convert, the st
 | `availability` | availability | no | builder schedule, combined with Barsy's for-sale flag |
 | `internal_note` | long\_text | no | builder, `visibility: internal` |
 
-Ordering mode (decided 2026-10-08): each Item carries a builder-owned `order_mode` the venue owner sets: `orderable`, `ask_waiter` (shown with price, ordered through the waiter; e.g. bottle service, minimum spend) or `hidden`. It can only make an Item more cautious than Barsy: `orderable` still requires the computed `orderable` to be true.
+Ordering mode (decided 2026-10-08): each Item carries a builder-owned `order_mode` the venue owner sets: `orderable`, `ask_waiter` (shown with price, ordered through the waiter; e.g. bottle service, minimum spend) or `hidden` (no longer offered on any screen, #1370: an item stored with it stays off, and showing it with its switch clears it). It can only make an Item more cautious than Barsy: `orderable` still requires the computed `orderable` to be true.
 
 `orderable`, `badges` and the formatted price are computed by the resolver and never stored as field values.
 

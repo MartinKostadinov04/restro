@@ -32,7 +32,6 @@ import {
 } from '@restro/core'
 import { pickLocalized } from '@/fields/localized'
 import { type NodeNames, namesOf } from '@/server/composer/structure'
-import { layerView } from '@/server/item-sheet/layers'
 
 /** One finding of the resolver about a node, for the Issues badge and its list. */
 export interface ComposerIssue {

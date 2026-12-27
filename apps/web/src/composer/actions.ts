@@ -20,6 +20,7 @@ import {
   CurrencySchema,
   idSchema,
   isTillSource,
+  LOCALES,
   LocaleSchema,
   type LocalizedText,
   mergeDocumentParts,
@@ -124,6 +125,8 @@ const SetItemHiddenInput = z.strictObject({
 const SetSectionHiddenInput = z.strictObject({ ...Scope, sectionId: nodeId, hidden: z.boolean() })
 /** Languages whose own text goes (the Undo of a rename that added one), none of them also in the text. */
 const ClearLocales = z.array(LocaleSchema).max(8).optional()
+/** Any language we know: a mark in one the venue no longer lists is answered too. */
+const AnsweredLocales = z.array(LocaleSchema).max(LOCALES.length).optional()
 const RenameSectionInput = z.strictObject({
   ...Scope,
   sectionId: nodeId,
@@ -131,8 +134,8 @@ const RenameSectionInput = z.strictObject({
   clear: ClearLocales,
   /** The names as the person's screen showed them (#1370). */
   loaded: z.strictObject({ own: StoredNames, pos: StoredNames }).optional(),
-  keep: ClearLocales,
-  take: ClearLocales,
+  keep: AnsweredLocales,
+  take: AnsweredLocales,
 })
 const UndoSectionNamesInput = z.strictObject({
   ...Scope,

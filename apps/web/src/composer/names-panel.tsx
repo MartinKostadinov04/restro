@@ -102,8 +102,12 @@ export function NamesPanel({
     for (const locale of touched) next[locale] = typed[locale] ?? ''
     setTyped(next)
     setOpened({ own: values, pos: posNames })
-    // An answer was about the POS's text as it was.
-    setChoices({})
+    // An answer stays, beside the new text, while its language is still asked about.
+    setChoices((before) =>
+      Object.fromEntries(
+        Object.entries(before).filter(([locale]) => hints?.stale.includes(locale as Locale)),
+      ),
+    )
   }
   const [leaving, setLeaving] = useState(false)
   // A drawer dragged down stays where the finger left it: it is drawn anew on "Keep editing".
@@ -128,7 +132,12 @@ export function NamesPanel({
     try {
       const changed = changedNames(opened.own, typed)
       const answers = { keep: chosen('keep'), take: chosen('take') }
-      if (await onSave(typed, changed, opened, () => setStale(true), answers)) onClose()
+      // What was to be saved is what a rebase keeps: a name typed back is not a change.
+      const refused = () => {
+        setTouched(new Set(changed))
+        setStale(true)
+      }
+      if (await onSave(typed, changed, opened, refused, answers)) onClose()
     } finally {
       setBusy(false)
     }
@@ -216,6 +225,14 @@ export function NamesPanel({
     >
       <form className="flex min-h-0 flex-1 flex-col" onSubmit={submit}>
         <div className="grid min-h-0 flex-1 content-start gap-4 overflow-y-auto p-4">
+          {(hints?.stale ?? [])
+            .filter((locale) => !locales.includes(locale))
+            .map((locale) => (
+              <div key={locale} className="grid gap-1.5">
+                <p className="text-sm font-medium">{languageName(locale, uiLanguage)}</p>
+                {hints ? beside(locale, hints) : null}
+              </div>
+            ))}
           {locales.map((locale) => (
             <div key={locale} className="grid gap-1.5">
               <Label htmlFor={`${id}-${locale}`}>

@@ -23,7 +23,6 @@ import {
   type LocalizedText,
   liveEditions,
   newId,
-  overrideBasis,
   type PersonActor,
   type ResolvedField,
   type ResolvedItem,

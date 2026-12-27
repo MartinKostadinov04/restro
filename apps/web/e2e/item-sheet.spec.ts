@@ -84,8 +84,11 @@ test('open an item from barsy, edit it, translate it, give it a photo, read its 
     '[data-testid="translation-cell"][data-field="name"][data-locale="bg_BG"]',
   )
   await expect(bg).toHaveAttribute('data-editable', 'false')
-  await expect(bg).toContainText('Held by barsy')
   await expect(bg).toContainText('From barsy')
+  await expect(bg.getByRole('textbox')).toHaveValue('')
+  await expect(bg.getByTestId('name-hint')).toContainText(
+    'Left empty, guests see the name from barsy:',
+  )
   const price = sheet.locator('[data-field-key="price"]')
   await expect(price).toContainText('Locked')
   await expect(price).toContainText('changed in barsy')

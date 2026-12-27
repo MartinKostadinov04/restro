@@ -527,11 +527,40 @@ describe('a section’s name in every language', () => {
       )
     })
 
+    it('keeps an answer through a refusal, and takes a name typed back as not typed', async () => {
+      vi.mocked(renameSectionAction).mockResolvedValueOnce({ ok: false, error: 'stale' })
+      const { view, ids } = marked()
+      const shown = show(view)
+      await openFromMenu()
+      await userEvent.type(field(/English/), 's{Backspace}')
+      await userEvent.click(screen.getAllByRole('button', { name: 'Keep it' })[1] as HTMLElement)
+      await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+      await waitFor(() => expect(toast.error).toHaveBeenCalled())
+      const theirs = {
+        ...names,
+        own: { ...names.own, en_US: 'Theirs' },
+        pos: { ...names.pos, de_DE: 'NEUER' },
+      }
+      shown.rerender(screenOf(withSection(view, ids.cocktails, { names: theirs })))
+      await waitFor(() => expect(field(/English/).value).toBe('Theirs'))
+      await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+      expect(renameSectionAction).toHaveBeenLastCalledWith(
+        expect.objectContaining({ title: {}, keep: ['de_DE'], take: [] }),
+      )
+    })
+
+    it('asks about a language the menu no longer lists, so its mark has a way out', async () => {
+      const { view } = marked()
+      show(view, { locales: ['en_US'] })
+      await openFromMenu()
+      expect(screen.getAllByRole('button', { name: 'Keep it' })).toHaveLength(2)
+    })
+
     it('is offered in a menu of one language too, so the mark has a way out', async () => {
       const { view } = marked()
       show(view, { locales: ['en_US'] })
       await openFromMenu()
-      expect(screen.getAllByRole('button', { name: 'Keep it' })).toHaveLength(1)
+      expect(screen.getAllByRole('textbox')).toHaveLength(1)
     })
   })
 

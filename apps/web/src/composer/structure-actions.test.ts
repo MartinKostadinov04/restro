@@ -493,9 +493,9 @@ describe.skipIf(!hasDatabase)('the structure actions of S6 (as the restro_app ro
         ])
       const ours = async () =>
         (await values(ids.tillSection, 'title')).find((row) => row.layer === 'override')
-      expect(
-        await renameSectionAction({ ...section, title: { bg_BG: 'Наливна бира' } }),
-      ).toEqual({ ok: true })
+      expect(await renameSectionAction({ ...section, title: { bg_BG: 'Наливна бира' } })).toEqual({
+        ok: true,
+      })
       await tillSays('Бири')
       const before = await ours()
       expect(before?.basis).toEqual({ bg_BG: 'Бира' })
