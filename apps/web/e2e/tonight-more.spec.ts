@@ -445,8 +445,39 @@ test.describe('the Log', () => {
     const why = paymentAt('1').getByTestId('log-why')
     await expect(why).toContainText("Why: Restro's access was removed")
     expect((await why.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44)
+    // It reads as part of its row: no gap above it, and room under it where it wraps on a phone.
+    for (const size of [TABLET, PHONE]) {
+      await page.setViewportSize(size)
+      const room = await why.evaluate((el) => {
+        const words = document.createRange()
+        words.selectNodeContents(el)
+        const text = words.getBoundingClientRect()
+        const row = el.closest('li') as HTMLElement
+        const above = row.querySelector('button')?.children[1] as HTMLElement
+        return {
+          above: text.top - above.getBoundingClientRect().bottom,
+          under: row.getBoundingClientRect().bottom - text.bottom,
+        }
+      })
+      expect(room.above).toBeGreaterThanOrEqual(0)
+      expect(room.above).toBeLessThanOrEqual(10)
+      expect(room.under).toBeGreaterThanOrEqual(8)
+    }
+    await page.setViewportSize(TABLET)
     await why.press('Enter')
     await expect(stop).toBeFocused()
+    await expect(stop.getByTestId('log-ended-line')).toHaveCount(3)
+    // Under the pointer the row is grey as one, with its "Why".
+    await paymentAt('1').getByRole('button').first().hover()
+    const grey = () =>
+      why.evaluate((el) => getComputedStyle(el.parentElement as HTMLElement).backgroundColor)
+    await expect.poll(grey).not.toBe('rgba(0, 0, 0, 0)')
+    // A tap leaves a mark on the line it leads to, which goes once the person moves on.
+    await stop.getByRole('button', { name: 'Hide the steps' }).click()
+    await expect(stop).not.toHaveAttribute('data-led-to')
+    await why.click()
+    await expect(stop).toHaveAttribute('data-led-to', 'true')
+    expect(await stop.evaluate((el) => getComputedStyle(el).boxShadow)).not.toBe('none')
     await expect(stop.getByTestId('log-ended-line')).toHaveCount(3)
     // Unfolded on a phone, nothing goes past the screen's edge.
     await page.setViewportSize(PHONE)
@@ -454,6 +485,9 @@ test.describe('the Log', () => {
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth),
     ).toBe(false)
+    // The search has a line of its own there, so what it searches by can be read.
+    const search = await page.getByTestId('tonight-log').getByRole('searchbox').boundingBox()
+    expect(search?.width ?? 0).toBeGreaterThan(300)
     await page.setViewportSize(TABLET)
 
     // Why, on another night: that night opens on the stop, and so does its address by itself.
