@@ -37,7 +37,7 @@ import { PAYMENT_REFUNDED_KIND } from './alert-rules'
 import { defineCommand, type ServiceTx } from './definition'
 import { type Locked, lockAccountRow, lockRoute, refusedLock } from './pay-route'
 import { prepaymentOf, songPaymentOf, tablePaymentOf } from './payment-kind'
-import { failedRefundSeen, refundNotMadeStanding } from './payment-todos'
+import { failedRefundSeen, failedRefundStanding } from './payment-todos'
 import { advancePrepaymentOf } from './refund-advance'
 import { OWN_REFUND_ORIGINS, ownRefund } from './refund-origins'
 import { noReceiptFor, receiptNotKnown } from './refund-receipt'
@@ -1108,9 +1108,6 @@ async function markFailedSeen(
   if (refund === undefined) return refused(null, 'refund_missing')
   // Only a refund that did not go through can be seen as such.
   if (refund.failedAt === null) return refused(null, 'refund_not_failed')
-  // Tonight lists only a refund that failed after its storno was made (`refundsFailed`), a card's
-  // whole refund whose tries ran out, which never owed one (D202, #1068), or one a person recorded as
-  // not made (#1290), which a song request's payment never shows (#869).
   const is = async (rule: SQL<boolean>): Promise<boolean> => {
     const rows = await stx.tx
       .select({ id: paymentRefunds.id })
@@ -1119,10 +1116,10 @@ async function markFailedSeen(
     return rows.length > 0
   }
   const { payment } = locked
-  if (refund.stornoAt === null && refund.origin !== 'share_ended') {
-    const listed = payment.songRequestId === null && (await is(refundNotMadeStanding))
-    if (!listed) return refused(null, 'invalid_command')
-  }
+  // And only one that has its row on Tonight (`refundsFailed`), which a song request's payment never
+  // has (#869).
+  const listed = payment.songRequestId === null && (await is(failedRefundStanding))
+  if (!listed) return refused(null, 'invalid_command')
   // A second answer changes nothing: the first person's is kept, and no Undo is offered for it.
   if ((await is(failedRefundSeen)) === seen) {
     return accepted(null, { details: { refundId: refund.id, seen, changed: false } })

@@ -1186,6 +1186,40 @@ describe.skipIf(!hasDatabase)('refunds nobody knows the end of (as the restro_ap
       },
     )
 
+    it('one that failed after its storno stays beside a new one that was made only once that one has its storno too', async () => {
+      const { payment, refundId } = await failedAfterStorno()
+      const next = await askAgain(payment.id)
+      await begun(next)
+      await sent(next, 're_tonight_7')
+      await observe(payment, [{ ref: 're_tonight_7', amountMinor: 1_200, rf: next }])
+      // One storno and one refund made: nothing is wrong, and the failed one has no row.
+      expect(await failedIds(payment.id)).toEqual([])
+      expect(await gotItTakenFor(payment.id)).toEqual([])
+      // Two stornos for money that went back once.
+      expect(await storno(next)).toMatchObject({ details: { changed: true } })
+      expect(await rowsFor('failed', payment.id)).toMatchObject([
+        { refundId, stornoMade: true, recorded: null },
+      ])
+      expect(await gotItTakenFor(payment.id)).toEqual([refundId])
+
+      // While the new one is only under way, its storno says nothing of the kind.
+      const other = await failedAfterStorno()
+      await storno(await askAgain(other.payment.id))
+      expect(await failedIds(other.payment.id)).toEqual([])
+    })
+
+    it('one a person says wasn’t made has no row beside a made one, whatever stornos were made', async () => {
+      const { payment } = await failedAfterStorno('a person')
+      const next = await askAgain(payment.id)
+      await begun(next)
+      await sent(next, 're_tonight_8')
+      await observe(payment, [{ ref: 're_tonight_8', amountMinor: 1_200, rf: next }])
+      await storno(next)
+      // Its row would say that the guest still has to get the money back.
+      expect(await failedIds(payment.id)).toEqual([])
+      expect(await gotItTakenFor(payment.id)).toEqual([])
+    })
+
     it('one that failed after its storno, then a new one nobody knows the end of: only the question', async () => {
       const { payment } = await failedAfterStorno()
       const next = await askedAndNotKnown(payment.id)
