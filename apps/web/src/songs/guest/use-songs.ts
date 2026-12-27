@@ -163,6 +163,8 @@ export function useSongs(
   const actionId = useRef<string | null>(null)
   /** The Free or Pay choice the last ask's id was made for: a changed one is a new send. */
   const askedFree = useRef(false)
+  /** The words the last greeting's id was made for: changed ones are a new send. */
+  const orderedWords = useRef<string | null>(null)
   /** The same, per request they are adding an ask to: one unanswered second ask each (#528). */
   const supportActions = useRef(new Map<string, string>())
   /** The same, per request he reports: the same tap again is the same report (#530). */
@@ -543,6 +545,11 @@ export function useSongs(
       if (words === '') return
       // `null` is the guest's own "no song"; only a send that says nothing takes the tap's song.
       const attachment = attachedToId === undefined ? withDjRequest : attachedToId
+      // A lost answer and then other words (issue 1422): the old id would be answered with the
+      // order of the old words. That order cannot be paid for, as its handle was only ever in the
+      // answer that was lost.
+      if (orderedWords.current !== words) actionId.current = null
+      orderedWords.current = words
       actionId.current ??= crypto.randomUUID()
       setAsking(true)
       setRefusal(null)

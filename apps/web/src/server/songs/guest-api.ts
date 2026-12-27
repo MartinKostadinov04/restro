@@ -206,7 +206,13 @@ export async function handleSongsState(request: Request, deps: SongsApiDeps): Pr
       ...(deps.now === undefined ? {} : { now: deps.now() }),
     })
     if (read === null) return json({ code: 'unknown_venue' }, 404)
-    return json(songsFor(request, SongsStateSchema.parse(read)))
+    // A phone with no session gets one here, while the door is open and before it sends anything
+    // (D165, issue 1422). Nothing is stored for it until it asks, and this answer is never cached.
+    const cookie =
+      session === null && read.door === 'open'
+        ? songSessionCookie(request, venue, songSessionOf(request, venue).value)
+        : undefined
+    return json(songsFor(request, SongsStateSchema.parse(read)), 200, cookie)
   } catch (error) {
     logError('songs_state_failed', error)
     return json({ code: 'failed' }, 500)
@@ -237,8 +243,7 @@ export async function handleSongAsk(request: Request, deps: SongsApiDeps): Promi
     if (!chosen.ok) return refusal('unknown_song', 409)
 
     const session = songSessionOf(request, form.venue)
-    const cookie =
-      session.issued === null ? undefined : songSessionCookie(request, form.venue, session.issued)
+    const cookie = songSessionCookie(request, form.venue, session.value)
     const result = await askForSong(deps.pool, {
       tenantId: form.organization,
       venueId: form.venue,
@@ -301,8 +306,7 @@ export async function handleSongSupport(request: Request, deps: SongsApiDeps): P
   const form = parsed.data
   try {
     const session = songSessionOf(request, form.venue)
-    const cookie =
-      session.issued === null ? undefined : songSessionCookie(request, form.venue, session.issued)
+    const cookie = songSessionCookie(request, form.venue, session.value)
     const result = await supportSong(deps.pool, {
       tenantId: form.organization,
       venueId: form.venue,
@@ -392,8 +396,7 @@ export async function handleSongOrderGreeting(
     return refusal('rate_limited', 429)
   const form = parsed.data
   const session = songSessionOf(request, form.venue)
-  const cookie =
-    session.issued === null ? undefined : songSessionCookie(request, form.venue, session.issued)
+  const cookie = songSessionCookie(request, form.venue, session.value)
   try {
     const result = await orderGreeting(deps.pool, {
       tenantId: form.organization,

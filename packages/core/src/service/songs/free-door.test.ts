@@ -300,6 +300,22 @@ describe.skipIf(!hasDatabase)('the free door at a priced venue (as the restro_ap
     expect(joined).toMatchObject({ supported: true, free: false })
   })
 
+  // Their own request answers before the paid one does (issue 1422): a paid ask whose answer was
+  // lost, sent again as a free one, is about a request they already have.
+  it('answers a guest’s own paid request as already asked, never as a free ask not taken', async () => {
+    const before = await rows(
+      'select count(*)::int as n from restro.song_supports where guest_session_hash = $1',
+      [sessionOf('payer-waiting')],
+    )
+    expect(await refusedWith('payer-waiting', 'Mike', { free: true })).toBe('already_supporting')
+    expect(
+      await rows(
+        'select count(*)::int as n from restro.song_supports where guest_session_hash = $1',
+        [sessionOf('payer-waiting')],
+      ),
+    ).toEqual(before)
+  })
+
   // The other side of Martin's rule: a request that is no longer live does not take the choice away.
   describe.each(['withdrawn', 'played', 'released', 'swept'] as const)(
     'once it was %s',

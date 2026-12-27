@@ -382,3 +382,68 @@ describe('useSongs, a lost answer and then a changed choice', () => {
     expect(result.current.refusal).toBeNull()
   })
 })
+
+// Greeting words changed after a lost answer (issue 1422). The server here answers as
+// `orderSongGreeting` does: a known action id repeats its order with no handle, whatever the words
+// say, and a new one makes an order with a handle of its own.
+describe('useSongs, a greeting sent again after a lost answer', () => {
+  let sent: { actionId: string; greetingText: string; attachedToId?: string }[] = []
+  let lose = 1
+
+  beforeEach(() => {
+    sent = []
+    lose = 1
+    sessionStorage.clear()
+    const orders = new Map<string, string>()
+    const reading = fetch
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url !== '/api/songs/order-greeting') return reading(url)
+        const body = JSON.parse(String(init?.body))
+        sent.push(body)
+        const repeated = orders.has(body.actionId)
+        if (!repeated) orders.set(body.actionId, `sq_000000000000000000000${orders.size + 1}`)
+        if (lose > 0) {
+          lose -= 1
+          throw new Error('the answer was lost')
+        }
+        return Response.json({
+          ok: true,
+          songRequestId: orders.get(body.actionId),
+          payment: repeated ? null : { handle: 'B'.repeat(22) },
+        })
+      }),
+    )
+  })
+
+  async function order(result: Awaited<ReturnType<typeof open>>, words: string) {
+    act(() => result.current.setGreetingWords(words))
+    await act(async () => result.current.orderGreeting(null))
+    await pass(0)
+  }
+
+  it('sends changed words under a new action id, and keeps the card step of that order alone', async () => {
+    const written = vi.spyOn(Storage.prototype, 'setItem')
+    const result = await open()
+    await order(result, 'Old words')
+    expect(result.current.refusal).toBe('unavailable')
+    await order(result, 'New words')
+    expect(sent[1]?.actionId).not.toBe(sent[0]?.actionId)
+    expect(sent[1]?.greetingText).toBe('New words')
+    const kept = written.mock.calls.filter(([key]) => key === `restro.songs.payment.${IDS.venue}`)
+    expect(kept.length).toBeGreaterThan(0)
+    for (const [, value] of kept) expect(value).toContain('sq_0000000000000000000002')
+    written.mockRestore()
+  })
+
+  it('keeps the action id while the words are the same, spaces at the ends aside', async () => {
+    lose = 2
+    const result = await open()
+    await order(result, 'Same words')
+    await order(result, 'Same words ')
+    await order(result, 'Same words')
+    expect(new Set(sent.map((body) => body.actionId)).size).toBe(1)
+    expect(result.current.refusal).toBeNull()
+  })
+})
