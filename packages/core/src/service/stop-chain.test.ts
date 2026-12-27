@@ -657,12 +657,12 @@ describe.skipIf(!hasDatabase)('the chain in the Log (as the restro_app role)', (
           ],
         )
       }
-      const answered = (at: 0 | 1, answer: string | null, outcome: 'attempting' | 'refused') =>
+      const answered = (at: number, answer: string | null, outcome: 'attempting' | 'refused') =>
         accepted(
           step(id, outcome, {
-            holdId: cards[at].id,
+            holdId: cards[at]?.id,
             answer,
-            idempotencyKey: `restro:${cards[at].id}:capture`,
+            idempotencyKey: `restro:${cards[at]?.id}:capture`,
           }),
         )
       return { id, answered }
