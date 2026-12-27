@@ -198,8 +198,11 @@ export function settled(state: BookingPrepaymentState, confirmed: boolean): bool
   }
 }
 
-/** The host's side of the form: the night it asked about, the request and its answer. */
-function useBookingBinding(
+/**
+ * The host's side of the form: the night it asked about, the request and its answer. Exported for
+ * its tests.
+ */
+export function useBookingBinding(
   loaded: LoadedBooking | null,
   /** The venue's look for the card form (D130), from the snapshot's view. */
   cardLook: CardFormLook | null,
