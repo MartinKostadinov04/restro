@@ -30,13 +30,26 @@ import {
   serviceDays,
   sharedDevices,
   songRequests,
+  songs,
   staffMembers,
   venueRoles,
   venues,
   venueTables,
   withTenant,
 } from '@restro/db'
-import { and, asc, desc, eq, ilike, inArray, isNull, notInArray, or, sql } from 'drizzle-orm'
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  ilike,
+  inArray,
+  isNull,
+  notInArray,
+  or,
+  type SQL,
+  sql,
+} from 'drizzle-orm'
 
 import { offSaleOf, soldOutTonightOf } from '../apply/sold-out'
 import { type LocalizedText, LocalizedTextSchema } from '../locales'
@@ -45,8 +58,16 @@ import { TEAM_ALERT_KINDS } from './alert-rules'
 import { type FailureView, failureOfLogDetails, failureView } from './connection-diagnosis'
 import type { ServiceActor } from './context'
 import { resolveGrants } from './grants'
-import { ALERT_SAID, AMOUNT_BEFORE_DETAIL, type LogKind, TIP_BEFORE_DETAIL } from './log'
+import { LATE_ANSWER_KIND } from './late-answer'
+import {
+  ALERT_SAID,
+  AMOUNT_BEFORE_DETAIL,
+  type LogKind,
+  PAYING_STOPPED_DETAIL,
+  TIP_BEFORE_DETAIL,
+} from './log'
 import { isLogGroup, type LogGroup, logKindsOf } from './log-view'
+import { type PaymentSong, songOf } from './payment-song'
 import type { Permission } from './permissions'
 import type { TonightRefusal } from './read'
 import {
@@ -64,8 +85,16 @@ import { type ReadServiceDayTotals, readStoredTotals, serviceDayTotals } from '.
 import { itemIdsOfLogEntry } from './sold-out-mark'
 import { withoutTipMinor } from './staff-amount'
 import { RESTRO, type Who, whoOf } from './staff-names'
+import {
+  countEnded,
+  type EndedCount,
+  endedBy,
+  type StopKind,
+  saysAnEnding,
+  stopOfEntry,
+} from './stop-chain'
 
-export { RESTRO, type Who, whoOf }
+export { type EndedCount, RESTRO, type StopKind, type Who, whoOf }
 
 /**
  * The Log kinds that name a refund's own amount, which may hold the tip: those who read no tips never
@@ -563,6 +592,8 @@ export async function readSentOrderDetail(
 export interface LogLine {
   readonly seq: number
   readonly at: Date
+  /** The entry's service day; null only for the organisation's own entries. */
+  readonly day?: string | null
   readonly kind: LogKind
   readonly tableId: string | null
   readonly table: string | null
@@ -577,6 +608,8 @@ export interface LogLine {
    * line that names no request, and for one whose request has since been erased.
    */
   readonly songKind?: string | null
+  /** The request itself, on the one line that names it: its payment's late answer (#1290). */
+  readonly song?: PaymentSong
   readonly fromState: string | null
   readonly toState: string | null
   readonly reason: string | null
@@ -640,6 +673,28 @@ export interface LogLine {
    * written before it was kept.
    */
   readonly failure: FailureView | null
+  /** What stopped paying, for an entry that says so (#1290); absent for every other entry. */
+  readonly stop?: LogStop
+  /** The entry that says why this payment ended (#1290); absent where none does, or it was erased. */
+  readonly why?: LogWhy
+}
+
+/** An entry that stopped paying, and the payments it ended, counted when it is read. */
+export interface LogStop {
+  readonly kind: StopKind
+  /** Card payments were on until then, and stopped because of it. */
+  readonly payingStopped: boolean
+  /** Null where it ended none. */
+  readonly ended: EndedCount | null
+}
+
+/** Why a payment ended: the entry of what stopped it, and the service day that entry is on. */
+export interface LogWhy {
+  readonly seq: number
+  readonly kind: StopKind
+  readonly providerKind: string | null
+  readonly day: string
+  readonly at: Date
 }
 
 /** An item's public name in the guest menu, with that menu's default language to fall back on. */
@@ -760,6 +815,299 @@ async function amountsBeforeStop(
   return before
 }
 
+/** The Log's rows, with what the entries name; every read of it adds its own filter. */
+const logRows = (tx: ReadTx) =>
+  tx
+    .select({
+      seq: logEntries.seq,
+      day: logEntries.serviceDate,
+      causeSeq: logEntries.causeSeq,
+      at: logEntries.at,
+      kind: logEntries.kind,
+      tableId: logEntries.tableId,
+      tableName: venueTables.name,
+      tableNumber: venueTables.number,
+      sentOrderId: logEntries.sentOrderId,
+      reference: sentOrders.reference,
+      paymentId: logEntries.paymentId,
+      songRequestId: logEntries.songRequestId,
+      // A greeting is its own order (D203), and its lines are its own words: the Log reads the
+      // kind off the request the entry names rather than off the entry, so every line of it —
+      // the oldest included — is told apart by the same fact.
+      songKind: songRequests.kind,
+      songTitle: songs.title,
+      songArtist: songs.artist,
+      fromState: logEntries.fromState,
+      toState: logEntries.toState,
+      reason: logEntries.reason,
+      actor: logEntries.actor,
+      via: logEntries.via,
+      details: logEntries.details,
+      amountMinor: payments.amountMinor,
+      tipMinor: payments.tipMinor,
+    })
+    .from(logEntries)
+    .leftJoin(venueTables, eq(venueTables.id, logEntries.tableId))
+    .leftJoin(sentOrders, eq(sentOrders.id, logEntries.sentOrderId))
+    .leftJoin(payments, eq(payments.id, logEntries.paymentId))
+    .leftJoin(songRequests, eq(songRequests.id, logEntries.songRequestId))
+    .leftJoin(songs, eq(songs.id, songRequests.songId))
+
+type LogRow = Awaited<ReturnType<typeof logRows>>[number]
+
+/** The song of a late answer's line; every other line of a request leaves it unnamed. */
+function songOfLate(row: LogRow): { readonly song?: PaymentSong } {
+  const song = row.kind === LATE_ANSWER_KIND ? songOf(row) : null
+  return song === null ? {} : { song }
+}
+
+/** What a reader of the Log may see of a venue's entries, whatever day or search asks for them. */
+const logOf = (reader: Reader, group: LogGroup | null) =>
+  and(
+    eq(logEntries.venueId, reader.venue.id),
+    inArray(logEntries.kind, [...logKindsOf(group)]),
+    venueSeesOnly(reader),
+    // A refund's amount may hold the tip: those who read no tips never see the line (#222).
+    reader.held.has('night.view_full')
+      ? undefined
+      : notInArray(logEntries.kind, [...REFUND_LOG_KINDS]),
+  )
+
+/** The entries that ended these rows' payments, for a reader who may see them, by their `seq`. */
+async function causesOf(
+  tx: ReadTx,
+  reader: Reader,
+  page: readonly LogRow[],
+): Promise<ReadonlyMap<number, LogWhy>> {
+  const seqs = page.flatMap((row) => (saysAnEnding(row) ? (row.causeSeq ?? []) : []))
+  const causes = new Map<number, LogWhy>()
+  if (seqs.length === 0) return causes
+  const found = await tx
+    .select({
+      seq: logEntries.seq,
+      at: logEntries.at,
+      day: logEntries.serviceDate,
+      kind: logEntries.kind,
+      reason: logEntries.reason,
+      details: logEntries.details,
+    })
+    .from(logEntries)
+    .where(and(logOf(reader, null), inArray(logEntries.seq, [...new Set(seqs)])))
+  for (const { seq, at, day, kind, reason, details } of found) {
+    const stop = stopOfEntry({ kind, reason, details })
+    if (stop === null || day === null) continue
+    causes.set(seq, {
+      seq,
+      kind: stop,
+      providerKind: detailText(details, 'providerKind'),
+      day,
+      at,
+    })
+  }
+  return causes
+}
+
+/** These rows as lines, with every name, amount and count a sentence needs. */
+async function logLinesOf(
+  tx: ReadTx,
+  reader: Reader,
+  page: readonly LogRow[],
+): Promise<readonly LogLine[]> {
+  // A payment's amount carries its tip: the tip comes off for those who never see tips (#220).
+  const fullNight = reader.held.has('night.view_full')
+  const pauseIds = page.flatMap((row) => {
+    const id = detailText(row.details, 'pauseId')
+    return id === null ? [] : [id]
+  })
+  const pauseRows =
+    pauseIds.length === 0
+      ? []
+      : await tx
+          .select({ id: pauses.id, scope: pauses.scope, targetId: pauses.targetId })
+          .from(pauses)
+          .where(inArray(pauses.id, pauseIds))
+  const pauseOf = new Map(pauseRows.map((pause) => [pause.id, pause]))
+  const barIds = [
+    ...new Set([
+      ...pauseRows.filter((pause) => pause.scope === 'bar').map((pause) => pause.targetId),
+      ...page.flatMap((row) => {
+        const id = detailText(row.details, 'barId')
+        return id === null ? [] : [id]
+      }),
+    ]),
+  ]
+  const barNames = new Map<string, string>()
+  if (barIds.length > 0) {
+    for (const bar of await tx
+      .select({ id: bars.id, name: bars.name })
+      .from(bars)
+      .where(inArray(bars.id, barIds))) {
+      barNames.set(bar.id, bar.name)
+    }
+  }
+  const subjectIds = {
+    staff: [...new Set(page.flatMap((r) => detailText(r.details, 'staffMemberId') ?? []))],
+    role: [...new Set(page.flatMap((r) => detailText(r.details, 'roleId') ?? []))],
+    device: [...new Set(page.flatMap((r) => detailText(r.details, 'deviceId') ?? []))],
+  }
+  const subjectName = new Map<string, string>()
+  if (subjectIds.staff.length > 0) {
+    for (const member of await tx
+      .select({ id: staffMembers.id, name: staffMembers.displayName })
+      .from(staffMembers)
+      .where(inArray(staffMembers.id, subjectIds.staff))) {
+      subjectName.set(member.id, member.name)
+    }
+  }
+  if (subjectIds.role.length > 0) {
+    for (const role of await tx
+      .select({ id: venueRoles.id, name: venueRoles.name })
+      .from(venueRoles)
+      .where(inArray(venueRoles.id, subjectIds.role))) {
+      subjectName.set(role.id, role.name)
+    }
+  }
+  if (subjectIds.device.length > 0) {
+    for (const device of await tx
+      .select({ id: sharedDevices.id, name: sharedDevices.name })
+      .from(sharedDevices)
+      .where(inArray(sharedDevices.id, subjectIds.device))) {
+      subjectName.set(device.id, device.name)
+    }
+    // A device whose code was issued but never used has no shared device: its code names it.
+    const unpaired = subjectIds.device.filter((id) => !subjectName.has(id))
+    if (unpaired.length > 0) {
+      for (const code of await tx
+        .select({ id: devicePairingCodes.deviceId, name: devicePairingCodes.name })
+        .from(devicePairingCodes)
+        .where(inArray(devicePairingCodes.deviceId, unpaired))) {
+        subjectName.set(code.id, code.name)
+      }
+    }
+  }
+  const amountsThen = await amountsBeforeStop(
+    tx,
+    reader.venue.id,
+    page.flatMap((row) => row.paymentId ?? []),
+  )
+  const names = await whoOf(
+    tx,
+    page.map((row) => row.actor),
+  )
+  const itemNames = await publicItemNames(tx, reader.venue.id, [
+    ...new Set(page.flatMap((row) => itemIdsOfLine(row.kind, row.details))),
+  ])
+  const stops = page.flatMap((row) => (stopOfEntry(row) === null ? [] : [row.seq]))
+  const ended = countEnded(await endedBy(tx, reader.venue.id, stops, logOf(reader, null)))
+  const causes = await causesOf(tx, reader, page)
+  const stopOf = (row: LogRow): { readonly stop?: LogStop } => {
+    const kind = stopOfEntry(row)
+    if (kind === null) return {}
+    const payingStopped = row.details[PAYING_STOPPED_DETAIL] === true
+    return { stop: { kind, payingStopped, ended: ended.get(row.seq) ?? null } }
+  }
+  const whyOf = (row: LogRow): { readonly why?: LogWhy } => {
+    const why = saysAnEnding(row) ? causes.get(row.causeSeq ?? 0) : undefined
+    return why === undefined ? {} : { why }
+  }
+
+  return page.map((row): LogLine => {
+    const pause = pauseOf.get(detailText(row.details, 'pauseId') ?? '')
+    const barId = pause?.scope === 'bar' ? pause.targetId : detailText(row.details, 'barId')
+    const scopeText = detailText(row.details, 'scope') ?? pause?.scope ?? null
+    const isPause = row.kind === 'pause.started' || row.kind === 'pause.lifted'
+    const subjectKey =
+      detailText(row.details, 'staffMemberId') ??
+      detailText(row.details, 'roleId') ??
+      detailText(row.details, 'deviceId')
+    const sentOrdersOfDay = row.details.sentOrders
+    // A line from before a group payment kept only what was charged shows the amount as it was.
+    const stop = amountsThen.get(row.paymentId ?? '')
+    const then = stop !== undefined && row.seq < stop.seq ? stop : row
+    return {
+      seq: row.seq,
+      at: row.at,
+      day: row.day,
+      kind: row.kind as LogKind,
+      tableId: row.tableId,
+      table: row.tableName ?? row.tableNumber ?? null,
+      numbered: row.tableName === null && row.tableNumber !== null,
+      sentOrderId: row.sentOrderId,
+      reference: row.reference ?? null,
+      paymentId: row.paymentId,
+      songRequestId: row.songRequestId,
+      songKind: row.songKind,
+      ...songOfLate(row),
+      fromState: row.fromState,
+      toState: row.toState,
+      reason: row.reason,
+      who: names.get(row.actor) ?? RESTRO,
+      via: row.via,
+      scope: !isPause
+        ? null
+        : row.tableId !== null || scopeText === 'table'
+          ? { kind: 'table', name: null }
+          : scopeText === 'bar'
+            ? { kind: 'bar', name: barNames.get(barId ?? '') ?? null }
+            : scopeText === 'connection'
+              ? { kind: 'connection', name: null }
+              : { kind: 'venue', name: null },
+      cause: row.kind === 'pause.started' ? row.reason : detailText(row.details, 'cause'),
+      subject: subjectKey === null ? null : (subjectName.get(subjectKey) ?? null),
+      heldCount: typeof row.details.holdsCount === 'number' ? row.details.holdsCount : null,
+      outsideHours: row.kind === 'sitting.opened' && row.details.outsideHours === true,
+      codeCount:
+        row.kind === 'table_code.revealed' && typeof row.details.count === 'number'
+          ? row.details.count
+          : null,
+      alertCount:
+        row.kind === 'alert.raised' && typeof row.details.count === 'number'
+          ? row.details.count
+          : null,
+      ...(row.kind === 'alert.raised'
+        ? {
+            alertSaid: Object.fromEntries(
+              ALERT_SAID.flatMap((key) =>
+                row.details[key] === undefined ? [] : [[key, row.details[key]]],
+              ),
+            ),
+          }
+        : {}),
+      // A refund line names the refund's own amount, not the payment's (#222).
+      amountMinor:
+        (REFUND_LOG_KINDS as readonly string[]).includes(row.kind) &&
+        typeof row.details.amountMinor === 'number'
+          ? row.details.amountMinor
+          : fullNight
+            ? (then.amountMinor ?? null)
+            : withoutTipMinor(then.amountMinor ?? null, then.tipMinor ?? 0),
+      providerKind: detailText(row.details, 'providerKind'),
+      ...(row.kind === 'payment_account.removed'
+        ? { earlierAccount: row.details.account === 'earlier' }
+        : {}),
+      sentOrdersOfDay: typeof sentOrdersOfDay === 'number' ? sentOrdersOfDay : null,
+      openBills:
+        row.kind === 'night.closed' && typeof row.details.openBills === 'number'
+          ? row.details.openBills
+          : null,
+      callKinds: callKindsOf(row.kind, row.details),
+      settingKeys:
+        row.kind === 'settings.changed'
+          ? (detailText(row.details, 'keys')
+              ?.split(',')
+              .filter((key) => key !== '') ?? [])
+          : [],
+      items: itemIdsOfLine(row.kind, row.details).map((id) => itemNames.get(id) ?? null),
+      failure:
+        row.kind === 'pause.started' && scopeText === 'connection'
+          ? failureView(failureOfLogDetails(row.details), reader.operator)
+          : null,
+      ...stopOf(row),
+      ...whyOf(row),
+    }
+  })
+}
+
 /**
  * The Log of one service day, newest first, for `log.view`. The kinds the venue never sees
  * (`lease.taken_over`, `payment.hold_unread`) are left out. Search and the kind filter cover the whole day.
@@ -771,6 +1119,8 @@ export async function readLog(
     readonly search?: string
     readonly group?: string
     readonly limit?: number
+    /** An entry to read down to, whatever the limit (#1290): what a payment's "Why" opens. */
+    readonly reach?: number
   },
 ): Promise<
   | { readonly ok: true; readonly access: NightAccess; readonly page: LogPage }
@@ -784,151 +1134,32 @@ export async function readLog(
     const day = dayOf(input.day, reader.today)
     const group: LogGroup | null = isLogGroup(input.group) ? input.group : null
     const q = (input.search ?? '').trim()
-    const limit = Math.min(Math.max(input.limit ?? PAGE_SIZE, 1), MAX_ROWS)
-    // A payment's amount carries its tip: the tip comes off for those who never see tips (#220).
-    const fullNight = reader.held.has('night.view_full')
-    const found = await tx
-      .select({
-        seq: logEntries.seq,
-        at: logEntries.at,
-        kind: logEntries.kind,
-        tableId: logEntries.tableId,
-        tableName: venueTables.name,
-        tableNumber: venueTables.number,
-        sentOrderId: logEntries.sentOrderId,
-        reference: sentOrders.reference,
-        paymentId: logEntries.paymentId,
-        songRequestId: logEntries.songRequestId,
-        // A greeting is its own order (D203), and its lines are its own words: the Log reads the
-        // kind off the request the entry names rather than off the entry, so every line of it —
-        // the oldest included — is told apart by the same fact.
-        songKind: songRequests.kind,
-        fromState: logEntries.fromState,
-        toState: logEntries.toState,
-        reason: logEntries.reason,
-        actor: logEntries.actor,
-        via: logEntries.via,
-        details: logEntries.details,
-        amountMinor: payments.amountMinor,
-        tipMinor: payments.tipMinor,
-      })
-      .from(logEntries)
-      .leftJoin(venueTables, eq(venueTables.id, logEntries.tableId))
-      .leftJoin(sentOrders, eq(sentOrders.id, logEntries.sentOrderId))
-      .leftJoin(payments, eq(payments.id, logEntries.paymentId))
-      .leftJoin(songRequests, eq(songRequests.id, logEntries.songRequestId))
-      .where(
+    const asked = and(
+      logOf(reader, group),
+      or(
         and(
-          eq(logEntries.venueId, reader.venue.id),
-          inArray(logEntries.kind, [...logKindsOf(group)]),
-          venueSeesOnly(reader),
-          // A refund's amount may hold the tip: those who read no tips never see the line (#222).
-          fullNight ? undefined : notInArray(logEntries.kind, [...REFUND_LOG_KINDS]),
-          or(
-            and(
-              eq(logEntries.serviceDate, day),
-              q === ''
-                ? undefined
-                : or(
-                    ilike(sentOrders.reference, `${like(q)}%`),
-                    ilike(venueTables.number, `${like(q)}%`),
-                    ilike(venueTables.name, `%${like(q)}%`),
-                  ),
-            ),
-            // The provider's payment id, typed exactly, which the provider's dispute shows: it
-            // finds the payment on any day of the venue, for managers and owners only (log 5.14).
-            q !== '' && reader.held.has('money.follow_up')
-              ? eq(payments.providerPaymentRef, q)
-              : undefined,
-          ),
+          eq(logEntries.serviceDate, day),
+          q === ''
+            ? undefined
+            : or(
+                ilike(sentOrders.reference, `${like(q)}%`),
+                ilike(venueTables.number, `${like(q)}%`),
+                ilike(venueTables.name, `%${like(q)}%`),
+              ),
         ),
-      )
+        // The provider's payment id, typed exactly, which the provider's dispute shows: it
+        // finds the payment on any day of the venue, for managers and owners only (log 5.14).
+        q !== '' && reader.held.has('money.follow_up')
+          ? eq(payments.providerPaymentRef, q)
+          : undefined,
+      ),
+    )
+    const down = input.reach === undefined ? 0 : await rowsDownTo(tx, asked, input.reach)
+    const limit = Math.min(Math.max(input.limit ?? PAGE_SIZE, down, 1), MAX_ROWS)
+    const found = await logRows(tx)
+      .where(asked)
       .orderBy(desc(logEntries.seq))
       .limit(limit + 1)
-    const page = found.slice(0, limit)
-
-    const pauseIds = page.flatMap((row) => {
-      const id = detailText(row.details, 'pauseId')
-      return id === null ? [] : [id]
-    })
-    const pauseRows =
-      pauseIds.length === 0
-        ? []
-        : await tx
-            .select({ id: pauses.id, scope: pauses.scope, targetId: pauses.targetId })
-            .from(pauses)
-            .where(inArray(pauses.id, pauseIds))
-    const pauseOf = new Map(pauseRows.map((pause) => [pause.id, pause]))
-    const barIds = [
-      ...new Set([
-        ...pauseRows.filter((pause) => pause.scope === 'bar').map((pause) => pause.targetId),
-        ...page.flatMap((row) => {
-          const id = detailText(row.details, 'barId')
-          return id === null ? [] : [id]
-        }),
-      ]),
-    ]
-    const barNames = new Map<string, string>()
-    if (barIds.length > 0) {
-      for (const bar of await tx
-        .select({ id: bars.id, name: bars.name })
-        .from(bars)
-        .where(inArray(bars.id, barIds))) {
-        barNames.set(bar.id, bar.name)
-      }
-    }
-    const subjectIds = {
-      staff: [...new Set(page.flatMap((r) => detailText(r.details, 'staffMemberId') ?? []))],
-      role: [...new Set(page.flatMap((r) => detailText(r.details, 'roleId') ?? []))],
-      device: [...new Set(page.flatMap((r) => detailText(r.details, 'deviceId') ?? []))],
-    }
-    const subjectName = new Map<string, string>()
-    if (subjectIds.staff.length > 0) {
-      for (const member of await tx
-        .select({ id: staffMembers.id, name: staffMembers.displayName })
-        .from(staffMembers)
-        .where(inArray(staffMembers.id, subjectIds.staff))) {
-        subjectName.set(member.id, member.name)
-      }
-    }
-    if (subjectIds.role.length > 0) {
-      for (const role of await tx
-        .select({ id: venueRoles.id, name: venueRoles.name })
-        .from(venueRoles)
-        .where(inArray(venueRoles.id, subjectIds.role))) {
-        subjectName.set(role.id, role.name)
-      }
-    }
-    if (subjectIds.device.length > 0) {
-      for (const device of await tx
-        .select({ id: sharedDevices.id, name: sharedDevices.name })
-        .from(sharedDevices)
-        .where(inArray(sharedDevices.id, subjectIds.device))) {
-        subjectName.set(device.id, device.name)
-      }
-      // A device whose code was issued but never used has no shared device: its code names it.
-      const unpaired = subjectIds.device.filter((id) => !subjectName.has(id))
-      if (unpaired.length > 0) {
-        for (const code of await tx
-          .select({ id: devicePairingCodes.deviceId, name: devicePairingCodes.name })
-          .from(devicePairingCodes)
-          .where(inArray(devicePairingCodes.deviceId, unpaired))) {
-          subjectName.set(code.id, code.name)
-        }
-      }
-    }
-    const amountsThen = await amountsBeforeStop(
-      tx,
-      reader.venue.id,
-      page.flatMap((row) => row.paymentId ?? []),
-    )
-    const names = await whoOf(
-      tx,
-      page.map((row) => row.actor),
-    )
-    const itemNames = await publicItemNames(tx, reader.venue.id, [
-      ...new Set(page.flatMap((row) => itemIdsOfLine(row.kind, row.details))),
-    ])
 
     const dayRows = await tx
       .selectDistinct({ day: logEntries.serviceDate })
@@ -946,99 +1177,75 @@ export async function readLog(
         hasMore: found.length > limit,
         // An entry of a venue always has its day; only the organisation's own have none.
         days: dayRows.flatMap((row) => row.day ?? []),
-        rows: page.map((row): LogLine => {
-          const pause = pauseOf.get(detailText(row.details, 'pauseId') ?? '')
-          const barId = pause?.scope === 'bar' ? pause.targetId : detailText(row.details, 'barId')
-          const scopeText = detailText(row.details, 'scope') ?? pause?.scope ?? null
-          const isPause = row.kind === 'pause.started' || row.kind === 'pause.lifted'
-          const subjectKey =
-            detailText(row.details, 'staffMemberId') ??
-            detailText(row.details, 'roleId') ??
-            detailText(row.details, 'deviceId')
-          const sentOrdersOfDay = row.details.sentOrders
-          // A line from before a group payment kept only what was charged shows the amount as it was.
-          const stop = amountsThen.get(row.paymentId ?? '')
-          const then = stop !== undefined && row.seq < stop.seq ? stop : row
-          return {
-            seq: row.seq,
-            at: row.at,
-            kind: row.kind as LogKind,
-            tableId: row.tableId,
-            table: row.tableName ?? row.tableNumber ?? null,
-            numbered: row.tableName === null && row.tableNumber !== null,
-            sentOrderId: row.sentOrderId,
-            reference: row.reference ?? null,
-            paymentId: row.paymentId,
-            songRequestId: row.songRequestId,
-            songKind: row.songKind,
-            fromState: row.fromState,
-            toState: row.toState,
-            reason: row.reason,
-            who: names.get(row.actor) ?? RESTRO,
-            via: row.via,
-            scope: !isPause
-              ? null
-              : row.tableId !== null || scopeText === 'table'
-                ? { kind: 'table', name: null }
-                : scopeText === 'bar'
-                  ? { kind: 'bar', name: barNames.get(barId ?? '') ?? null }
-                  : scopeText === 'connection'
-                    ? { kind: 'connection', name: null }
-                    : { kind: 'venue', name: null },
-            cause: row.kind === 'pause.started' ? row.reason : detailText(row.details, 'cause'),
-            subject: subjectKey === null ? null : (subjectName.get(subjectKey) ?? null),
-            heldCount: typeof row.details.holdsCount === 'number' ? row.details.holdsCount : null,
-            outsideHours: row.kind === 'sitting.opened' && row.details.outsideHours === true,
-            codeCount:
-              row.kind === 'table_code.revealed' && typeof row.details.count === 'number'
-                ? row.details.count
-                : null,
-            alertCount:
-              row.kind === 'alert.raised' && typeof row.details.count === 'number'
-                ? row.details.count
-                : null,
-            ...(row.kind === 'alert.raised'
-              ? {
-                  alertSaid: Object.fromEntries(
-                    ALERT_SAID.flatMap((key) =>
-                      row.details[key] === undefined ? [] : [[key, row.details[key]]],
-                    ),
-                  ),
-                }
-              : {}),
-            // A refund line names the refund's own amount, not the payment's (#222).
-            amountMinor:
-              (REFUND_LOG_KINDS as readonly string[]).includes(row.kind) &&
-              typeof row.details.amountMinor === 'number'
-                ? row.details.amountMinor
-                : fullNight
-                  ? (then.amountMinor ?? null)
-                  : withoutTipMinor(then.amountMinor ?? null, then.tipMinor ?? 0),
-            providerKind: detailText(row.details, 'providerKind'),
-            ...(row.kind === 'payment_account.removed'
-              ? { earlierAccount: row.details.account === 'earlier' }
-              : {}),
-            sentOrdersOfDay: typeof sentOrdersOfDay === 'number' ? sentOrdersOfDay : null,
-            openBills:
-              row.kind === 'night.closed' && typeof row.details.openBills === 'number'
-                ? row.details.openBills
-                : null,
-            callKinds: callKindsOf(row.kind, row.details),
-            settingKeys:
-              row.kind === 'settings.changed'
-                ? (detailText(row.details, 'keys')
-                    ?.split(',')
-                    .filter((key) => key !== '') ?? [])
-                : [],
-            items: itemIdsOfLine(row.kind, row.details).map((id) => itemNames.get(id) ?? null),
-            failure:
-              row.kind === 'pause.started' && scopeText === 'connection'
-                ? failureView(failureOfLogDetails(row.details), reader.operator)
-                : null,
-          }
-        }),
+        rows: await logLinesOf(tx, reader, found.slice(0, limit)),
       },
     } as const
+  })
+}
+
+/** How many rows a read must hold to reach this entry, or 0 where it is none of them. */
+async function rowsDownTo(tx: ReadTx, asked: SQL | undefined, seq: number): Promise<number> {
+  const [counted] = await tx
+    .select({
+      rows: sql<number>`count(*)::int`,
+      there: sql<boolean>`coalesce(bool_or(${logEntries.seq} = ${seq}), false)`,
+    })
+    .from(logEntries)
+    .leftJoin(venueTables, eq(venueTables.id, logEntries.tableId))
+    .leftJoin(sentOrders, eq(sentOrders.id, logEntries.sentOrderId))
+    .leftJoin(payments, eq(payments.id, logEntries.paymentId))
+    .where(and(asked, sql`${logEntries.seq} >= ${seq}`))
+  return counted?.there === true ? counted.rows : 0
+}
+
+/** The payments one entry ended, each by the entry that ended it, and the day of the entry itself. */
+export interface LogEnded {
+  /** Null where the reader sees no such entry. */
+  readonly day: string | null
+  readonly rows: readonly LogLine[]
+}
+
+/**
+ * The payments an entry of the Log ended (#1290), newest ending first, whatever service day they
+ * ended on: exactly those its count counts. For `log.view`, and only for an entry this reader may
+ * see at this venue; any other `seq` finds nothing.
+ */
+export async function readLogEnded(
+  pool: DbPool,
+  input: ReadInput & { readonly seq: number },
+): Promise<
+  | { readonly ok: true; readonly access: NightAccess; readonly ended: LogEnded }
+  | { readonly ok: false; readonly code: NightRefusal }
+> {
+  return withTenant(pool, input.tenantId, async (tx) => {
+    const opened = await open(tx, input)
+    if (!opened.ok) return opened
+    const { reader } = opened
+    if (!reader.held.has('log.view')) return { ok: false, code: 'permission_denied' } as const
+    const access = accessOf(reader)
+    const [cause] = await tx
+      .select({
+        day: logEntries.serviceDate,
+        kind: logEntries.kind,
+        reason: logEntries.reason,
+        details: logEntries.details,
+      })
+      .from(logEntries)
+      .where(and(logOf(reader, null), eq(logEntries.seq, input.seq)))
+    if (cause === undefined || stopOfEntry(cause) === null) {
+      return { ok: true, access, ended: { day: null, rows: [] } } as const
+    }
+    const seqs = (await endedBy(tx, reader.venue.id, [input.seq], logOf(reader, null))).map(
+      (entry) => entry.seq,
+    )
+    const rows =
+      seqs.length === 0
+        ? []
+        : await logRows(tx)
+            .where(and(logOf(reader, null), inArray(logEntries.seq, seqs)))
+            .orderBy(desc(logEntries.seq))
+    const ended = { day: cause.day, rows: await logLinesOf(tx, reader, rows) }
+    return { ok: true, access, ended } as const
   })
 }
 

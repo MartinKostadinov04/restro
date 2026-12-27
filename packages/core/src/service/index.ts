@@ -403,10 +403,14 @@ export {
 export {
   ANSWER_REASONS,
   canReadNight,
+  type EndedCount,
   type ExportDays,
+  type LogEnded,
   type LogItemName,
   type LogLine,
   type LogPage,
+  type LogStop,
+  type LogWhy,
   MAX_EXPORT_DAYS,
   MAX_ROWS,
   type NightAccess,
@@ -420,6 +424,7 @@ export {
   PAGE_SIZE,
   readExportDays,
   readLog,
+  readLogEnded,
   readNight,
   readNightAccess,
   readNightReport,
@@ -429,6 +434,7 @@ export {
   type SentOrderPage,
   type SentOrderRow,
   type SentOrderStep,
+  type StopKind,
   type Who,
 } from './night-read'
 export type { NightUnknownPayment } from './night-unknown'

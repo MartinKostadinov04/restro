@@ -824,8 +824,8 @@ async function letGo(
  * The money was taken, as the provider reads it, whoever took it: our capture, its answer lost or
  * not, or the venue in its provider's dashboard. Recorded wherever our hold may still have stood,
  * whatever the booking became since: the reservation reads taken and the guest is told. A prepayment
- * that has ended stays as it ended: an answer to our capture that comes later is kept only in the
- * payment's steps (D214, Known limit).
+ * that has ended stays as it ended: an answer to our capture that comes later is kept in the
+ * payment's steps, and the Log says it in its own entry (`logLateAnswer`).
  */
 async function recordCaptured(
   stx: ServiceTx,

@@ -166,6 +166,54 @@ describe('the Log export', () => {
     expect(rows[0]?.what).toBe(english('lg_opened', { table: 'Table 7' }))
   })
 
+  it('says what a stop ended and why a payment ended, as the screen does (#1290)', () => {
+    const rows = (locale: typeof english) =>
+      logExportRows(
+        [
+          {
+            day: '2026-10-26',
+            rows: [
+              logLine({
+                seq: 2,
+                kind: 'payment.state',
+                paymentState: 'not_charged',
+                why: {
+                  seq: 1,
+                  kind: 'account_closed',
+                  provider: 'Stripe',
+                  day: '2026-10-26',
+                  when: '23:05',
+                },
+              }),
+              logLine({
+                seq: 1,
+                kind: 'payment_account.removed',
+                table: null,
+                accountRemoved: { closed: true, earlier: false },
+                provider: 'Stripe',
+                stop: {
+                  kind: 'account_closed',
+                  payingPaused: true,
+                  ended: { total: 4, notCharged: 2, unknown: 1, charged: 1 },
+                },
+              }),
+            ],
+          },
+        ],
+        { ...context, say: locale } as never,
+      ).map((row) => row.what ?? '')
+    const [cause = '', ending = ''] = rows(english)
+    expect(cause).toContain("The venue's account at Stripe was closed")
+    expect(cause).toContain('not charged: 2 · not known if charged: 1 · charged after all: 1')
+    expect(cause).toContain('Card payments in the app were paused because of this')
+    expect(ending).toMatch(/ · Why: the account at Stripe was closed, 23:05$/)
+    const [bgCause = '', bgEnding = ''] = rows(bulgarian)
+    expect(bgCause).toContain(
+      'не е таксувано: 2 · не е ясно дали е таксувано: 1 · все пак е таксувано: 1',
+    )
+    expect(bgEnding).toMatch(/ · Причина: сметката в Stripe е закрита, 23:05$/)
+  })
+
   it('carries a payment line’s amount as minor units for the money module, never a float', () => {
     const rows = logExportRows(
       [

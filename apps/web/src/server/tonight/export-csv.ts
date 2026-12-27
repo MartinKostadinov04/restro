@@ -7,7 +7,7 @@
 import { formatMoney, type Locale } from '@restro/core'
 import type { CsvRow } from '@restro/core/service'
 
-import { logSentence } from '@/service/log-sentence'
+import { logSentence, logUnder } from '@/service/log-sentence'
 import { paymentStateWords } from '@/service/payment-state-words'
 
 import { sentCsvRow, tableText, whoText } from './night-csv'
@@ -57,7 +57,8 @@ export function logExportRows(
         time: stamp(day, line.time),
         table: line.table === null ? '' : tableText(say, line.table, line.numbered),
         reference: line.reference ?? '',
-        what: sentence,
+        // With what the screen says under it (#1290): what a stop ended, or why a payment did.
+        what: [sentence, ...logUnder(line, say)].join(' · '),
         who: whoText(say, line.by),
         ...(line.amountMinor === null ? {} : { amountMinor: line.amountMinor }),
       })

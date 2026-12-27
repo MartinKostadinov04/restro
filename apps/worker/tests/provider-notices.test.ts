@@ -693,6 +693,34 @@ describe.skipIf(!hasDatabase)('the provider notices job', () => {
         expect(await stateOf(venue)).toBe('lost_access')
       })
 
+      it('a removal at a deleted venue is quiet however long it waits; another wait is not (#1290)', async () => {
+        const venue = await connectedVenue('quiet')
+        const removal = await notice('access_lost', 'ob_quiet', { account: 'acct_quiet' })
+        await query('update restro.venues set archived_at = now() where id = $1', [venue])
+        await age(removal, '25 hours')
+        logLines.length = 0
+        expect(await tellingRun()).toMatchObject({ venue_deleted: 1, waiting: 0, late: 0 })
+        expect(logLines).toEqual([])
+        expect(told).toEqual([])
+        expect(await row(removal)).toMatchObject({ handled: false, told: false })
+
+        // A live venue whose removal still cannot be recorded says so, in the log and to the team.
+        const busy = await connectedVenue('loud')
+        const held = await notice('access_lost', 'ob_loud', { account: 'acct_loud' })
+        await age(held, '25 hours')
+        const during = await whileAccountIsLocked(db.ownerUrl, busy, () => tellingRun())
+        expect(during).toMatchObject({ venue_deleted: 1, waiting: 1, late: 1 })
+        expect(logLines.join('')).toContain('still not handled after a day')
+        expect(told).toEqual([LATE.replace('Sim Pay', 'the payment provider')])
+        expect(await row(held)).toMatchObject({ handled: false, told: true })
+
+        // Restored, the venue's removal is recorded.
+        await query('update restro.venues set archived_at = null where id = $1', [venue])
+        await tellingRun()
+        expect(await row(removal)).toMatchObject({ handled: true, outcome: 'connection' })
+        expect(await stateOf(venue)).toBe('lost_access')
+      })
+
       it('a send that fails is not told: the next run tries again', async () => {
         const gone = await notice('access_lost', 'ob_nobody', { account: 'acct_nobody' })
         await age(gone, '11 minutes')

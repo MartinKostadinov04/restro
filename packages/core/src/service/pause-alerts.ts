@@ -18,6 +18,7 @@ import {
   PAYMENT_KEY_REFUSED_KIND,
 } from './alert-rules'
 import type { ServiceTx } from './definition'
+import { PAYING_STOPPED_DETAIL } from './log'
 
 /** The two causes a proof finds (#1290): each lifts by the read that was refused. */
 export const ACCESS_PAUSE_CAUSES = ['access_refused', 'restro_key'] as const
@@ -36,6 +37,18 @@ export const PAUSE_ALERTS = [
   PAYMENT_ACCESS_REFUSED_TEAM_KIND,
   PAYMENT_KEY_REFUSED_KIND,
 ] as const
+
+/**
+ * What an entry of something that stops paying says where card payments were on until then (#1290):
+ * connected, able to take cards, and not paused already.
+ */
+export function payingStopped(
+  account: { readonly state: string; readonly payingPausedAt: Date | null },
+  checks: { readonly cardPayments: boolean },
+): { readonly [PAYING_STOPPED_DETAIL]?: true } {
+  const on = account.state === 'connected' && account.payingPausedAt === null
+  return on && checks.cardPayments ? { [PAYING_STOPPED_DETAIL]: true } : {}
+}
 
 export interface OpenAlert {
   readonly id: string

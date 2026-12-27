@@ -50,6 +50,8 @@ export function TonightTabs({
     'view',
     (requested) => (isTonightView(requested) && views.includes(requested) ? requested : first),
     (value): value is TonightViewName => isTonightView(value) && views.includes(value),
+    // The Log's line a "Why" opened (#1290) is of that one visit: a tab picked by hand leaves it.
+    ['entry'],
   )
   // One section is no choice: there is nothing to switch.
   const switcher =

@@ -1448,6 +1448,10 @@ export const ATTACKS: readonly Attack[] = [
   },
   { action: 'logAction', call: (v) => night.logAction({ venueId: v.venues[0].id }) },
   {
+    action: 'logEndedAction',
+    call: (v) => night.logEndedAction({ venueId: v.venues[0].id, seq: 1 }),
+  },
+  {
     action: 'nightPaymentsAction',
     call: (v) => paymentsRead.nightPaymentsAction({ venueId: v.venues[0].id, all: 10 }),
   },

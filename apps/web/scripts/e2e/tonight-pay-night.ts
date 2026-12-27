@@ -20,9 +20,20 @@ export interface PayNightWorld {
 
 export async function seedPayNight(
   world: PayNightWorld,
-  scene: 'pay' | 'pay-stuck' | 'receipts' | 'refunds' | 'group-paid' | 'sharing' = 'pay',
+  scene:
+    | 'pay'
+    | 'pay-stuck'
+    | 'receipts'
+    | 'refunds'
+    | 'group-paid'
+    | 'sharing'
+    | 'stopped' = 'pay',
 ): Promise<void> {
   const { owner, tenantId, venueId, day, tables, sitting } = world
+  if (scene === 'stopped') {
+    await seedStoppedNight(world)
+    return
+  }
   if (scene === 'refunds') {
     await seedRefundsNight(world)
     return
@@ -214,6 +225,99 @@ export async function seedPayNight(
   await payment('2', 'on_bill', 'close_unknown', null, 5)
   await payment('3', 'pay_first', 'enter_unknown', 'P3X1', 4)
   await payment('4', 'pay_first', 'enter_unknown', 'P4X2', 3)
+}
+
+/**
+ * A night on which payments ended because of a stop (#1290), as the service leaves it: tonight
+ * Restro's access was removed and that ended the payments of Tables 1, 2 and 3 (the last without
+ * an answer), then it was removed again and ended none; Table 4's ended tonight too, because of a
+ * closed account the night before.
+ */
+async function seedStoppedNight(world: PayNightWorld): Promise<void> {
+  const { owner, tenantId, venueId, day, tables, sitting } = world
+  const yesterday = new Date(`${day}T12:00:00Z`)
+  yesterday.setUTCDate(yesterday.getUTCDate() - 1)
+  const before = yesterday.toISOString().slice(0, 10)
+  const log = async (fields: {
+    kind: string
+    serviceDate?: string
+    ago: string
+    paymentId?: string
+    tableId?: string
+    toState?: string
+    reason?: string
+    causeSeq?: string
+    details?: Record<string, unknown>
+  }): Promise<string> => {
+    const { rows } = await owner.query<{ seq: string }>(
+      `insert into restro.log_entries
+         (tenant_id, venue_id, service_date, kind, payment_id, table_id, from_state, to_state,
+          reason, cause_seq, details, retention, at, source, actor, job_id)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, 'record',
+               now() - $12::interval, 'worker', 'system', 'e2e-seed')
+       returning seq`,
+      [
+        tenantId,
+        venueId,
+        fields.serviceDate ?? day,
+        fields.kind,
+        fields.paymentId ?? null,
+        fields.tableId ?? null,
+        fields.toState === undefined ? null : 'held',
+        fields.toState ?? null,
+        fields.reason ?? null,
+        fields.causeSeq ?? null,
+        JSON.stringify(fields.details ?? {}),
+        fields.ago,
+      ],
+    )
+    return rows[0]?.seq as string
+  }
+  const removed = (reason: string, ago: string, payingStopped: boolean, serviceDate = day) =>
+    log({
+      kind: 'payment_account.removed',
+      reason,
+      ago,
+      serviceDate,
+      details: { account: 'current', providerKind: 'sim-pay', payingStopped },
+    })
+  const ended = async (number: string, toState: string, causeSeq: string) => {
+    const sittingId = await sitting(number)
+    const id = newId('py')
+    await owner.query(
+      `insert into restro.payments
+         (id, tenant_id, venue_id, table_id, sitting_id, service_date, kind, state, reason,
+          handle_hash, amount_minor, tip_minor, currency, provider_kind, settled_at, source, actor,
+          job_id)
+       values ($1, $2, $3, $4, $5, $6, 'on_bill', $7, 'provider_account', $8, 3800, 200, 'EUR',
+               'sim-pay', now(), 'worker', 'system', 'e2e-seed')`,
+      [
+        id,
+        tenantId,
+        venueId,
+        tables[number],
+        sittingId,
+        day,
+        toState,
+        createHash('sha256').update(id).digest('hex'),
+      ],
+    )
+    await log({
+      kind: 'payment.state',
+      ago: '3 minutes',
+      paymentId: id,
+      tableId: tables[number],
+      toState,
+      causeSeq,
+    })
+  }
+  const closed = await removed('account_closed', '1 day', false, before)
+  const cause = await removed('access_removed', '5 minutes', true)
+  await ended('1', 'not_charged', cause)
+  await ended('2', 'not_charged', cause)
+  await ended('3', 'outcome_unknown', cause)
+  await ended('4', 'not_charged', closed)
+  await removed('access_removed', '1 minute', false)
 }
 
 /**

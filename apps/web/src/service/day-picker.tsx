@@ -118,6 +118,8 @@ export function DayPicker({
       return
     }
     const query = new URLSearchParams(params.toString())
+    // The Log's line a "Why" opened (#1290) is of the night it was opened on.
+    query.delete('entry')
     if (next === today) query.delete('day')
     else query.set('day', next)
     router.replace(`${pathname}?${query.toString()}`, { scroll: false })

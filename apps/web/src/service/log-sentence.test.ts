@@ -1,12 +1,14 @@
 // The Log's sentences (#86; plan `2026-10-27-tonight-log-plan.md` §5, §8): a test fails when a kind
 // of `LOG_KINDS` has none, `lease.taken_over` never shows, every string a sentence uses exists in
 // both languages with the same parameters, and the plan's sentences read as written.
+import { createTranslator } from 'next-intl'
 import { describe, expect, it } from 'vitest'
 
 import type { LogLineView } from '@/server/tonight/night-view'
 
 import bg from '../../messages/bg.json'
 import en from '../../messages/en.json'
+import * as sentences from './log-sentence'
 import {
   logSentence,
   type Say,
@@ -758,6 +760,171 @@ describe('the screen review lines (S15, S20)', () => {
     ).toBe('Payment for Table 7: the payment provider refused to cancel it')
     expect(logSentence(line('payment.state', base), charged)).toBe(
       'Payment for Table 7, €95.00: captured',
+    )
+  })
+})
+
+// What a stop did to the payments, why a payment ended, and an answer that came later (#1290), in
+// the words approved for them.
+describe('the chain between a stop and the payments it ended', () => {
+  /** The real strings with their plurals. */
+  const real = (locale: 'en' | 'bg'): Say => {
+    const t = createTranslator({
+      locale,
+      messages: locale === 'bg' ? bg : en,
+      namespace: 'tonight',
+    })
+    return (key, values) => t(key as never, values as never)
+  }
+  const stopped = (
+    total: number,
+    notCharged: number,
+    unknown: number,
+    charged: number,
+    payingPaused = false,
+  ) =>
+    line('payment_account.removed', {
+      stop: {
+        kind: 'access_removed',
+        payingPaused,
+        ended: { total, notCharged, unknown, charged },
+      },
+    })
+  const why = (
+    kind: NonNullable<LogLineView['why']>['kind'],
+    provider: string | null = 'Stripe',
+  ): LogLineView =>
+    line('payment.state', {
+      paymentState: 'not_charged',
+      why: { seq: 7, kind, provider, day: '2026-10-26', when: '23:05' },
+    })
+
+  it('counts the payments, and leaves a zero part out', () => {
+    const say = (locale: 'en' | 'bg', ...counts: [number, number, number, number]) =>
+      sentences.endedText(stopped(...counts), real(locale))
+    expect(say('en', 3, 2, 1, 0)).toEqual({
+      count: 'Because of this, 3 payments were closed by Restro, not by anyone at the venue.',
+      parts: 'not charged: 2 · not known if charged: 1',
+    })
+    expect(say('en', 1, 1, 0, 0)).toEqual({
+      count: 'Because of this, 1 payment was closed by Restro, not by anyone at the venue.',
+      parts: 'not charged: 1',
+    })
+    expect(say('bg', 3, 2, 1, 0)).toEqual({
+      count: 'Заради това 3 плащания бяха затворени от Restro, а не от човек в заведението.',
+      parts: 'не е таксувано: 2 · не е ясно дали е таксувано: 1',
+    })
+    expect(say('bg', 1, 0, 1, 0)).toEqual({
+      count: 'Заради това 1 плащане беше затворено от Restro, а не от човек в заведението.',
+      parts: 'не е ясно дали е таксувано: 1',
+    })
+    // One charged after all is the last part.
+    expect(say('en', 4, 2, 1, 1)?.parts).toBe(
+      'not charged: 2 · not known if charged: 1 · charged after all: 1',
+    )
+    expect(say('bg', 4, 2, 1, 1)?.parts).toBe(
+      'не е таксувано: 2 · не е ясно дали е таксувано: 1 · все пак е таксувано: 1',
+    )
+    expect(say('en', 1, 0, 0, 1)?.parts).toBe('charged after all: 1')
+    expect(say('bg', 2, 0, 0, 2)?.parts).toBe('все пак е таксувано: 2')
+  })
+
+  it('says nothing of payments where none ended', () => {
+    const none = line('payment_account.removed', {
+      stop: { kind: 'access_removed', payingPaused: false, ended: null },
+    })
+    expect(sentences.endedText(none, real('en'))).toBeNull()
+    expect(sentences.logUnder(none, real('en'))).toEqual([])
+    expect(sentences.logUnder(line('sitting.opened'), real('en'))).toEqual([])
+  })
+
+  it('says that paying stopped, under the count', () => {
+    expect(sentences.logUnder(stopped(1, 1, 0, 0, true), real('en'))).toEqual([
+      'Because of this, 1 payment was closed by Restro, not by anyone at the venue.',
+      'not charged: 1',
+      'Card payments in the app were paused because of this',
+    ])
+    expect(sentences.logUnder(stopped(1, 1, 0, 0, true), real('bg')).at(-1)).toBe(
+      'Плащането с карта в приложението спря заради това',
+    )
+  })
+
+  it.each([
+    ['access_removed', "Why: Restro's access was removed, 23:05"],
+    ['account_closed', 'Why: the account at Stripe was closed, 23:05'],
+    ['restricted', "Why: the account at Stripe couldn't take card payments, 23:05"],
+    ['access_refused', "Why: Stripe refused Restro's access, 23:05"],
+    ['restro_key', 'Why: a fault at Restro, 23:05'],
+    ['outage', "Why: Stripe wasn't answering, 23:05"],
+  ] as const)('says why in English: %s', (kind, words) => {
+    expect(sentences.whyText(why(kind), real('en'))).toBe(words)
+  })
+
+  it.each([
+    ['access_removed', 'Причина: достъпът на Restro е премахнат, 23:05'],
+    ['account_closed', 'Причина: сметката в Stripe е закрита, 23:05'],
+    ['restricted', 'Причина: сметката в Stripe не можеше да приема плащания с карта, 23:05'],
+    ['access_refused', 'Причина: достъпът на Restro е отказан от Stripe, 23:05'],
+    ['restro_key', 'Причина: проблем при Restro, 23:05'],
+    ['outage', 'Причина: нямаше отговор от Stripe, 23:05'],
+  ] as const)('says why in Bulgarian: %s', (kind, words) => {
+    expect(sentences.whyText(why(kind), real('bg'))).toBe(words)
+  })
+
+  it('names no provider it has no name for', () => {
+    expect(sentences.whyText(why('account_closed', null), real('en'))).toBe(
+      'Why: the account at the payment provider was closed, 23:05',
+    )
+  })
+
+  it('words the restriction as its own, never as a removal or a changed setting', () => {
+    const lost = line('settings.changed', {
+      setting: ['payments'],
+      provider: 'Stripe',
+      stop: { kind: 'restricted', payingPaused: true, ended: null },
+    })
+    expect(logSentence(lost, context('en', new Set()))).toBe(
+      "The venue's account at Stripe can't take card payments right now",
+    )
+    expect(logSentence(lost, context('bg', new Set()))).toBe(
+      'Сметката на заведението в Stripe в момента не може да приема плащания с карта',
+    )
+  })
+
+  it('words a late answer for a table, a song and a booking, in both languages', () => {
+    const late = (
+      locale: 'en' | 'bg',
+      of: 'table' | 'song' | 'booking',
+      charged: boolean,
+      over: Partial<LogLineView> = {},
+    ) =>
+      logSentence(
+        line('payment.late_answer' as LogLineView['kind'], {
+          provider: 'Stripe',
+          table: of === 'table' ? '7' : null,
+          songGreeting: of === 'song' ? false : null,
+          lateAnswer: {
+            charged,
+            of,
+            song: of === 'song' ? { title: 'Alpha', artist: 'A Band' } : null,
+            paymentNumber: 'AB12CD',
+          },
+          ...over,
+        }),
+        context(locale, new Set()),
+      )
+    expect(late('en', 'table', true)).toBe('Payment for Table 7: Stripe said later: charged')
+    expect(late('en', 'table', false)).toBe('Payment for Table 7: Stripe said later: not charged')
+    expect(late('en', 'song', true)).toMatch(/Alpha.*A Band.*Stripe said later: charged$/)
+    expect(late('en', 'booking', true)).toBe('Prepayment: Stripe said later that it was taken')
+    expect(late('en', 'booking', false)).toBe('Prepayment: Stripe said later that it was not taken')
+    expect(late('bg', 'table', true)).toContain('по-късно дойде отговор от Stripe: таксувано')
+    expect(late('bg', 'song', false)).toContain('по-късно дойде отговор от Stripe: не е таксувано')
+    expect(late('bg', 'booking', true)).toBe(
+      'Предплащане: по-късно дойде отговор от Stripe, че е взето',
+    )
+    expect(late('bg', 'booking', false)).toBe(
+      'Предплащане: по-късно дойде отговор от Stripe, че не е взето',
     )
   })
 })

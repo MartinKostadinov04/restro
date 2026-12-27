@@ -55,6 +55,7 @@ import {
   lockPauseAlerts,
   type OpenAlert,
   type PAUSE_ALERTS,
+  payingStopped,
 } from './pause-alerts'
 import { AccountRefSchema } from './payment-connection'
 import { accepted, refused } from './results'
@@ -198,7 +199,8 @@ export function payingBreaker() {
           const entry = await stx.log({
             kind: 'alert.raised',
             reason: kind,
-            details: { alertId: id, cause },
+            // The provider is named where a payment says what ended it (#1290).
+            details: { alertId: id, cause, providerKind: account.providerKind },
           })
           return entry.seq
         }
@@ -218,7 +220,11 @@ export function payingBreaker() {
           const entry = await stx.log({
             kind: 'paying.stopped',
             reason: cause,
-            details: { providerKind, ...facts },
+            details: {
+              providerKind,
+              ...facts,
+              ...payingStopped({ ...account, payingPausedAt: account.pausedAt }, checks),
+            },
           })
           pausedSeq = entry.seq
           if (cause === 'access_refused') {

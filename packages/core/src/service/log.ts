@@ -77,6 +77,11 @@ export const LOG_KINDS = {
   // and the staff's answers to an unconfirmed close. Money records, kept with the payment.
   'payment.state': 'record',
   'payment.answered': 'record',
+  /**
+   * The provider's answer about a payment that had already ended (#1290, D213): `charged` or
+   * `not_charged`. The payment stays as it ended. One entry per payment and answer.
+   */
+  'payment.late_answer': 'record',
   // A hold the last check could not read (RR-18): the count that bounds its tries.
   'payment.hold_unread': 'record',
   // One guest's hold of a group payment (#543): asked, held, let go, captured or not. The money
@@ -189,6 +194,12 @@ const LogDetailsSchema = z.record(
  */
 export const AMOUNT_BEFORE_DETAIL = 'amountBeforeMinor'
 export const TIP_BEFORE_DETAIL = 'tipBeforeMinor'
+
+/**
+ * On an entry of what stops paying (#1290): card payments were on until then, so they stopped because
+ * of it. Absent where they were already off, and on entries from before it was kept.
+ */
+export const PAYING_STOPPED_DETAIL = 'payingStopped'
 
 /** The details of a payment's alert that choose its words (`alertMessage`), kept on the Log's line. */
 export const ALERT_SAID = ['reason', 'outcome', 'billClosed', 'step'] as const

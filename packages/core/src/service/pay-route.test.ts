@@ -1279,8 +1279,8 @@ describe.skipIf(!hasDatabase)('answering an unconfirmed close (as the restro_app
     })
     expect(await state()).toEqual({ paused: false, alerts: '0', pauses: pausesBefore })
     const log = await world.owner.query<{ kind: string }>(
-      `select kind from restro.log_entries where reason = $1 order by seq`,
-      [PAYING_PAUSED_KIND],
+      `select kind from restro.log_entries where venue_id = $1 and reason = $2 order by seq`,
+      [world.venueId, PAYING_PAUSED_KIND],
     )
     expect(log.rows.map((row) => row.kind)).toEqual(['alert.raised', 'alert.done'])
   })

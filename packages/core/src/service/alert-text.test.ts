@@ -1352,6 +1352,21 @@ describe("the provider refuses Restro's access (#1290)", () => {
     )
   })
 
+  it('tells of a removal that card holds may still stand at the provider, and of nothing else', () => {
+    const body = (locale: AlertLocale, reason: string) =>
+      said(locale, 'payment_account_lost', { reason }).body
+    expect(body('en', 'access_removed')).toBe(
+      'Restro lost access to the venue’s payment account. Open Settings, Paying, and choose Reconnect. Card holds made through Restro may still stand in your account at Payco. Do not capture them there.',
+    )
+    expect(body('bg', 'access_removed')).toBe(
+      'Restro загуби достъп до платежната сметка на обекта. Отворете Настройки, Плащане, и изберете Свържи отново. В сметката ви в Payco може още да има суми, задържани по карти през Restro. Не ги вземайте оттам.',
+    )
+    for (const reason of ['account_closed', 'account_restricted']) {
+      expect(body('en', reason)).not.toContain('Card holds')
+      expect(body('bg', reason)).not.toContain('задържани')
+    }
+  })
+
   it('tells the venue of a refusal without a word about payments in progress', () => {
     // Nothing marks them yet, and nobody was told what became of them.
     expect(said('en', 'payment_access_refused', {}).body).toMatch(

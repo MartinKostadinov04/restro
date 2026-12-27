@@ -57,6 +57,7 @@ import { captureStopped, closeAttempted } from './capture-state'
 import { payingStoppedAt, stopHeldWhilePaused, stoppedWhy } from './capture-stop-rule'
 import { defineCommand, type ServiceTx } from './definition'
 import { groupPaysAcross, lockPaymentTables, touchPaymentTables } from './group-pay'
+import { logLateStep } from './late-answer'
 import { recordRetainUntil } from './log'
 import { writeOrder } from './order'
 import { orderingPaused } from './pause-scope'
@@ -82,6 +83,7 @@ import { causeOfEnding } from './stop-cause'
 import { readTableCapabilities } from './table-capabilities'
 
 export {
+  billClosedUntaken,
   CAPTURE_STOPPED_STEP,
   captureStopped,
   closeAttempted,
@@ -1536,20 +1538,6 @@ export async function shareHoldsPending(stx: ServiceTx, id: string): Promise<boo
 }
 
 /**
- * A bill closed on the till before its money was taken (D127's earlier order, in flight when D202
- * shipped): seen closed, or a manager answered "Receipt printed".
- */
-export function billClosedUntaken(
-  payment: Pick<PaymentRow, 'state' | 'reason' | 'capturedMinor'>,
-): boolean {
-  return (
-    payment.capturedMinor === null &&
-    (payment.state === 'closed' ||
-      (payment.state === 'unconfirmed' && payment.reason === 'receipt_printed'))
-  )
-}
-
-/**
  * True once the payment's money is the venue's: `captured`, or taken before a close that is not
  * proven (D202: `unconfirmed` with what was taken), which a manager may refund (D148) as any other.
  */
@@ -1743,6 +1731,7 @@ export function paymentStep() {
         lines: command.lines,
         ...stx.provenance,
       })
+      await logLateStep(stx, payment.id, command)
       return accepted(null, { details: { paymentId: payment.id } })
     },
   })

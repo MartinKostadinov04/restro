@@ -63,8 +63,9 @@ import { PAYMENT_ACCOUNT_LOST_KIND, PAYMENT_RECORD_UNREADABLE_KIND } from './ale
 import { stopLivePayments } from './capture-stop-rule'
 import type { ServiceTx } from './definition'
 import { tableIsNotGone } from './guest-tables'
+import type { PAYING_STOPPED_DETAIL } from './log'
 import { openVenuePayment } from './open-payments'
-import { endRefusedPause, lockPauseAlerts, TOLD_AT_LIFT } from './pause-alerts'
+import { endRefusedPause, lockPauseAlerts, payingStopped, TOLD_AT_LIFT } from './pause-alerts'
 import { accepted, refused, type ServiceResult } from './results'
 import { readVenueCapabilities } from './table-capabilities'
 
@@ -731,6 +732,9 @@ export async function accountObserved(
           reason: state === 'lost_access' ? 'payments_lost' : 'payments_connected',
           fromState: row.state,
           toState: state,
+          ...(state === 'lost_access'
+            ? { details: { providerKind: row.providerKind, ...payingStopped(row, checks) } }
+            : {}),
         })
   const gone = goneReason(checks.lostReason) !== null
 
@@ -822,6 +826,7 @@ async function logRemoval(
   command: z.infer<typeof LostSchema>,
   account: RemovedAccount,
   row: { readonly providerKind: string; readonly fromState?: string; readonly toState?: string },
+  stopped: { readonly [PAYING_STOPPED_DETAIL]?: true } = {},
 ): Promise<number> {
   const { reason = 'access_removed', notice, facts } = command
   const { providerKind, ...states } = row
@@ -840,6 +845,7 @@ async function logRemoval(
             receivedAt: notice.receivedAt,
           }),
       ...facts,
+      ...stopped,
     },
   })
   return entry.seq
@@ -887,11 +893,13 @@ export async function accountLost(
       .where(eq(paymentAccounts.venueId, stx.venueId))
     return accepted(null, { details: { state: row.state, changed: true } })
   }
-  const lostSeq = await logRemoval(stx, command, 'current', {
-    providerKind: row.providerKind,
-    fromState: row.state,
-    toState: 'lost_access',
-  })
+  const lostSeq = await logRemoval(
+    stx,
+    command,
+    'current',
+    { providerKind: row.providerKind, fromState: row.state, toState: 'lost_access' },
+    payingStopped(row, checks),
+  )
   await stx.tx
     .update(paymentAccounts)
     .set({

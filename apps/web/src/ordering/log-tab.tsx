@@ -7,7 +7,9 @@
 // opens its sheet and carries a chevron; any other line does nothing and carries none. A sent order
 // is one row with its latest step, its older steps folded under it (S15, `log-groups.ts`); a row
 // stays unfolded while new steps arrive. Search and the Kind filter cover the whole day, not only
-// the lines loaded.
+// the lines loaded. A line that stopped payments (#1290) says how many it ended and unfolds them;
+// an ended payment says why and leads back to that line, on the night it belongs to.
+import { venuePath } from '@restro/core'
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -15,8 +17,9 @@ import {
   ChevronUpIcon,
   ListFilterIcon,
 } from 'lucide-react'
+import Link from 'next/link'
 import { useTranslations } from 'next-intl'
-import { useState } from 'react'
+import { type ReactNode, useEffect, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
 import {
@@ -31,7 +34,7 @@ import type { Frame, LogLineView, LogView } from '@/server/tonight/night-view'
 import { teamCodes } from '@/service/connection-reason'
 import { DayPicker } from '@/service/day-picker'
 import { useLiveFeed } from '@/service/live-feed'
-import { logSentence, type Say } from '@/service/log-sentence'
+import { endedText, logSentence, type Say, whyText } from '@/service/log-sentence'
 import { useMoney } from '@/service/money'
 import { paymentStateWords } from '@/service/payment-state-words'
 import {
@@ -43,6 +46,7 @@ import {
   TabHeading,
 } from '@/service/tab-parts'
 import { useWho } from '@/service/who'
+import { EndedPayments } from './log-ended'
 import { LogExport } from './log-export'
 import { foldOrderSteps, stepOf } from './log-groups'
 import { PAGE } from './pages'
@@ -61,14 +65,24 @@ const GROUPS = [
   ['settings', 'lg_k_settings'],
 ] as const
 
+/** The most lines one read gives (`MAX_ROWS` in the service read side). */
+const MOST = 2000
+
+/** A line's row on the page, for the "Why" that leads to it. */
+const rowId = (seq: number) => `log-${seq}`
+/** What an unfolded stop is remembered by, beside the sent orders' and payments' own ids. */
+const stopKey = (seq: number) => `stop:${seq}`
+
 function Content({
   initial,
   frame,
   mark,
+  entry,
 }: {
   initial: LogView
   frame: Frame
   mark: string | null
+  entry: number | null
 }) {
   const t = useTranslations('tonight')
   const say: Say = (key, values) => t(key as never, values as never)
@@ -81,14 +95,23 @@ function Content({
   const [limit, setLimit] = useState(PAGE)
   const [open, setOpen] = useState<string | null>(null)
   const [payment, setPayment] = useState<string | null>(null)
-  /** The sent orders and payments whose steps are open, by their id: a new step keeps them open. */
-  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set())
+  /**
+   * What is open, so a new step keeps it open: the sent orders and payments whose steps show, by
+   * their id, and the stops whose payments show (`stopKey`).
+   */
+  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(
+    new Set(entry === null ? [] : [stopKey(entry)]),
+  )
+  /** The line a "Why" opened: the list reads down to it, however far back in the night it is. */
+  const [reach, setReach] = useState(entry)
+  /** The same line until the page has shown it. */
+  const [target, setTarget] = useState(entry)
   const day = initial.day
 
   const feed = useLiveFeed<LogView>({
     initial,
     ask: { url: changesUrl(frame.venueId, 'tonight'), drawn: mark },
-    query: [search, group, limit],
+    query: [search, group, limit, reach],
     // A night that is over has nothing new to come.
     live: initial.today,
     keysOf: (view) => view.rows.map((row) => row.seq),
@@ -103,11 +126,40 @@ function Content({
         search,
         ...(group === 'all' ? {} : { group }),
         limit,
+        ...(reach === null ? {} : { reach }),
       })
       return result.ok ? result.log : null
     },
   })
   const { shown } = feed
+
+  // Bring the line a "Why" opened into sight and put the keyboard on it, once it is drawn.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new list may hold the line
+  useEffect(() => {
+    if (target === null) return
+    const row = document.getElementById(rowId(target))
+    if (row === null) return
+    row.scrollIntoView({ block: 'center' })
+    row.focus({ preventScroll: true })
+    setTarget(null)
+  }, [target, shown])
+
+  /** Shows a line of the night on the screen: whatever hides it is cleared first. */
+  const showEntry = (seq: number) => {
+    setText('')
+    setGroup('all')
+    setReach(seq)
+    setUnfolded((before) => new Set(before).add(stopKey(seq)))
+    setTarget(seq)
+  }
+
+  const toggle = (key: string) =>
+    setUnfolded((before) => {
+      const next = new Set(before)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
 
   const sentence = (line: LogLineView): string | null =>
     logSentence(line, {
@@ -129,6 +181,7 @@ function Content({
     const meta = (line: LogLineView) => (
       <span className="flex flex-wrap items-baseline gap-x-1.5 text-sm text-muted-foreground">
         {[
+          line.date === undefined ? null : <span key="date">{line.date}</span>,
           line.table === null ? null : (
             <span key="table" className="[overflow-wrap:anywhere]">
               {tableName(line.table, line.numbered)}
@@ -152,6 +205,92 @@ function Content({
           ])}
       </span>
     )
+    /** Why a payment ended, leading to the line that ended it, on that line's own night. */
+    const why = (line: LogLineView, indent: string) => {
+      const words = whyText(line, say)
+      if (line.why === undefined || words === null) return null
+      const { seq, day: stopDay } = line.why
+      return (
+        <Link
+          href={venuePath(frame.venueId, 'tonight', {
+            view: 'log',
+            day: stopDay,
+            entry: String(seq),
+          })}
+          scroll={false}
+          className={`flex min-h-11 items-center pr-3 text-sm text-muted-foreground underline underline-offset-2 outline-none [overflow-wrap:anywhere] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring ${indent}`}
+          data-testid="log-why"
+          onClick={(event) => {
+            // Another night is another page; so is a new tab asked for with a key.
+            if (stopDay !== day) return
+            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+            event.preventDefault()
+            showEntry(seq)
+          }}
+        >
+          {words}
+        </Link>
+      )
+    }
+    /** A line as a row: a button where it opens a sheet, plain text where it does not. */
+    const rowOf = (line: LogLineView, words: string, more: ReactNode, indent = 'p-3') => {
+      const opens = line.sentOrderId ?? line.paymentId
+      const ended = endedText(line, say)
+      const content = (
+        <>
+          <span className="w-12 shrink-0 text-sm tabular-nums text-muted-foreground">
+            {line.time}
+          </span>
+          <span className="min-w-0 flex-1 space-y-0.5">
+            <span className="block text-sm [overflow-wrap:anywhere]">
+              {words}
+              {more}
+            </span>
+            {ended === null ? null : (
+              <span
+                className="block text-sm text-muted-foreground [overflow-wrap:anywhere]"
+                data-testid="log-stop-ended"
+              >
+                <span className="block">{ended.count}</span>
+                <span className="block">{ended.parts}</span>
+              </span>
+            )}
+            {line.stop?.payingPaused === true ? (
+              <span className="block text-sm text-muted-foreground" data-testid="log-stop-paused">
+                {t('lg_stop_paused')}
+              </span>
+            ) : null}
+            {meta(line)}
+            {teamCodes(line.failure) === null ? null : (
+              // Restro's team only: the read leaves the codes out for everyone else.
+              <span
+                className="block font-mono text-xs text-muted-foreground"
+                data-testid="log-failure-codes"
+              >
+                {teamCodes(line.failure)}
+              </span>
+            )}
+          </span>
+          {opens === null ? null : (
+            <ChevronRightIcon
+              aria-hidden
+              className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+            />
+          )}
+        </>
+      )
+      return opens === null ? (
+        <div className={`flex min-h-11 flex-1 items-start gap-3 ${indent}`}>{content}</div>
+      ) : (
+        <button
+          type="button"
+          className={`flex min-h-11 w-full min-w-0 flex-1 items-start gap-3 text-left outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring ${indent}`}
+          onClick={() => (line.sentOrderId === null ? setPayment(opens) : setOpen(opens))}
+        >
+          {content}
+        </button>
+      )
+    }
     return (
       <ul className="divide-y rounded-lg border" data-testid="log-list">
         {/* Only lines with a sentence are folded, so a sent order's row always heads with one. */}
@@ -159,106 +298,80 @@ function Content({
           ({ line, steps }) => {
             const words = sentence(line)
             if (words === null) return null
-            const opens = line.sentOrderId ?? line.paymentId
             const order = stepOf(line)
-            const expanded = order !== null && unfolded.has(order)
-            const content = (
-              <>
-                <span className="w-12 shrink-0 text-sm tabular-nums text-muted-foreground">
-                  {line.time}
+            // What the row unfolds: a sent order's or payment's older steps, or a stop's payments.
+            const ended = line.stop?.ended ?? null
+            const folds = steps.length > 0 ? order : ended === null ? null : stopKey(line.seq)
+            const expanded = folds !== null && unfolded.has(folds)
+            const row = rowOf(
+              line,
+              words,
+              steps.length === 0 ? null : (
+                <span className="text-muted-foreground" data-testid="log-steps-count">
+                  {` · ${t('lg_steps', { n: steps.length + 1 })}`}
                 </span>
-                <span className="min-w-0 flex-1 space-y-0.5">
-                  <span className="block text-sm [overflow-wrap:anywhere]">
-                    {words}
-                    {steps.length === 0 ? null : (
-                      <span className="text-muted-foreground" data-testid="log-steps-count">
-                        {` · ${t('lg_steps', { n: steps.length + 1 })}`}
-                      </span>
-                    )}
-                  </span>
-                  {meta(line)}
-                  {teamCodes(line.failure) === null ? null : (
-                    // Restro's team only: the read leaves the codes out for everyone else.
-                    <span
-                      className="block font-mono text-xs text-muted-foreground"
-                      data-testid="log-failure-codes"
-                    >
-                      {teamCodes(line.failure)}
-                    </span>
-                  )}
-                </span>
-                {opens === null ? null : (
-                  <ChevronRightIcon
-                    aria-hidden
-                    className="mt-0.5 size-4 shrink-0 text-muted-foreground"
-                  />
-                )}
-              </>
+              ),
             )
-            const row =
-              opens === null ? (
-                <div className="flex min-h-11 flex-1 items-start gap-3 p-3">{content}</div>
-              ) : (
-                <button
-                  type="button"
-                  className="flex min-h-11 w-full min-w-0 flex-1 items-start gap-3 p-3 text-left outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
-                  onClick={() => (line.sentOrderId === null ? setPayment(opens) : setOpen(opens))}
-                >
-                  {content}
-                </button>
-              )
             return (
-              <li key={line.seq} data-testid="log-line" data-kind={line.kind}>
-                {steps.length === 0 ? (
+              <li
+                key={line.seq}
+                id={rowId(line.seq)}
+                tabIndex={-1}
+                className="outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                data-testid="log-line"
+                data-kind={line.kind}
+              >
+                {folds === null ? (
                   row
                 ) : (
-                  <>
-                    <div className="flex items-start">
-                      {row}
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        className="m-0.5 size-11 shrink-0"
-                        aria-expanded={expanded}
-                        aria-label={t(expanded ? 'lg_steps_hide' : 'lg_steps_show')}
-                        data-testid="log-steps-toggle"
-                        onClick={() =>
-                          setUnfolded((before) => {
-                            if (order === null) return before
-                            const next = new Set(before)
-                            if (next.has(order)) next.delete(order)
-                            else next.add(order)
-                            return next
-                          })
-                        }
-                      >
-                        {expanded ? <ChevronUpIcon aria-hidden /> : <ChevronDownIcon aria-hidden />}
-                      </Button>
-                    </div>
-                    {expanded ? (
-                      <ul className="border-t bg-muted/40" data-testid="log-steps">
-                        {steps.map((step) => (
-                          <li
-                            key={step.seq}
-                            className="flex items-start gap-3 py-2 pr-3 pl-6"
-                            data-testid="log-step"
-                          >
-                            <span className="w-12 shrink-0 text-sm tabular-nums text-muted-foreground">
-                              {step.time}
-                            </span>
-                            <span className="min-w-0 flex-1 space-y-0.5">
-                              <span className="block text-sm [overflow-wrap:anywhere]">
-                                {sentence(step)}
-                              </span>
-                              {meta(step)}
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
-                    ) : null}
-                  </>
+                  <div className="flex items-start">
+                    {row}
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className="m-0.5 size-11 shrink-0"
+                      aria-expanded={expanded}
+                      aria-label={t(expanded ? 'lg_steps_hide' : 'lg_steps_show')}
+                      data-testid="log-steps-toggle"
+                      onClick={() => toggle(folds)}
+                    >
+                      {expanded ? <ChevronUpIcon aria-hidden /> : <ChevronDownIcon aria-hidden />}
+                    </Button>
+                  </div>
                 )}
+                {why(line, 'pl-18')}
+                {expanded && steps.length > 0 ? (
+                  <ul className="border-t bg-muted/40" data-testid="log-steps">
+                    {steps.map((step) => (
+                      <li key={step.seq} data-testid="log-step">
+                        <div className="flex items-start gap-3 py-2 pr-3 pl-6">
+                          <span className="w-12 shrink-0 text-sm tabular-nums text-muted-foreground">
+                            {step.time}
+                          </span>
+                          <span className="min-w-0 flex-1 space-y-0.5">
+                            <span className="block text-sm [overflow-wrap:anywhere]">
+                              {sentence(step)}
+                            </span>
+                            {meta(step)}
+                          </span>
+                        </div>
+                        {why(step, 'pl-21')}
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+                {expanded && ended !== null ? (
+                  <div className="border-t">
+                    <EndedPayments
+                      venueId={frame.venueId}
+                      seq={line.seq}
+                      counted={JSON.stringify(ended)}
+                    >
+                      {(payment) => rowOf(payment, sentence(payment) ?? '', null, 'py-2 pr-3 pl-6')}
+                    </EndedPayments>
+                  </div>
+                ) : null}
               </li>
             )
           },
@@ -317,7 +430,12 @@ function Content({
         <NewLine k={feed.fresh} onShow={feed.show} />
         {body}
         {shown.hasMore && !feed.failed ? (
-          <ShowEarlier onClick={() => setLimit((before) => before + PAGE)} />
+          <ShowEarlier
+            onClick={() =>
+              // From what shows: a list read down to one line may already hold more than a page.
+              setLimit((before) => Math.min(Math.max(before, shown.rows.length) + PAGE, MOST))
+            }
+          />
         ) : null}
       </div>
       {payment === null ? null : (
@@ -335,20 +453,26 @@ function Content({
   )
 }
 
-/** The Log of one night, for a venue. Keyed by the day at the call site, so a new day starts clean. */
+/**
+ * The Log of one night, for a venue. Keyed by the day and the line it opens on at the call site, so
+ * a new one starts clean.
+ */
 export function LogTab({
   initial,
   frame,
   mark,
+  entry = null,
 }: {
   initial: LogView
   frame: Frame
+  /** The line to open on, by its number (`?entry=`): the stop a payment's "Why" leads to. */
+  entry?: number | null
   /** The mark made before `initial` was read (#1203). */
   mark: string | null
 }) {
   return (
     <RunProvider asks={frame.asks} source={frame.source}>
-      <Content initial={initial} frame={frame} mark={mark} />
+      <Content initial={initial} frame={frame} mark={mark} entry={entry} />
     </RunProvider>
   )
 }

@@ -526,7 +526,7 @@ const EN: Strings = {
       return `Card payments in the app are paused: the venue’s ${provider} account is closed. Ordering goes on; take payments in ${source}. To take cards again, open Settings, Paying, and choose Reconnect.`
     }
     return reason === 'access_removed'
-      ? 'Restro lost access to the venue’s payment account. Open Settings, Paying, and choose Reconnect.'
+      ? `Restro lost access to the venue’s payment account. Open Settings, Paying, and choose Reconnect. Card holds made through Restro may still stand in your account at ${provider}. Do not capture them there.`
       : 'The payment account can’t take card payments now. Open Settings, Paying, to see what is missing and choose Reconnect.'
   },
   accessRefusedBody: (provider, source) =>
@@ -811,7 +811,7 @@ const BG: Strings = {
       return `Плащането с карта в приложението е спряно: сметката на заведението в ${provider} е закрита. Поръчките продължават; приемайте плащания в ${source}. За да приемате отново карти, отворете Настройки, Плащане, и изберете Свържи отново.`
     }
     return reason === 'access_removed'
-      ? 'Restro загуби достъп до платежната сметка на обекта. Отворете Настройки, Плащане, и изберете Свържи отново.'
+      ? `Restro загуби достъп до платежната сметка на обекта. Отворете Настройки, Плащане, и изберете Свържи отново. В сметката ви в ${provider} може още да има суми, задържани по карти през Restro. Не ги вземайте оттам.`
       : 'Платежната сметка не може да приема плащания с карта. Отворете Настройки, Плащане, за да видите какво липсва, и изберете Свържи отново.'
   },
   accessRefusedBody: (provider, source) =>

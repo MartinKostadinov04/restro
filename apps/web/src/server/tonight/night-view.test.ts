@@ -17,7 +17,7 @@ import { describe, expect, it } from 'vitest'
 
 import en from '../../../messages/en.json'
 import { nightCsvRows } from './night-csv'
-
+import * as nightViews from './night-view'
 import {
   clockIn,
   logLineView,
@@ -400,6 +400,85 @@ describe('a Log line', () => {
       earlier: true,
     })
     expect(removed({ kind: 'settings.changed', reason: 'payments_disconnect' })).toBeUndefined()
+  })
+
+  it('says what a stop ended, and that paying stopped unless its own line says so (#1290)', () => {
+    const stop = (over: Partial<LogLine>) => logLineView(line(over), input).stop
+    const ended = { total: 4, notCharged: 2, unknown: 1, charged: 1 }
+    const kind = 'payment_account.removed'
+    expect(stop({ kind, stop: { kind: 'access_removed', payingStopped: true, ended } })).toEqual({
+      kind: 'access_removed',
+      payingPaused: true,
+      ended,
+    })
+    expect(
+      stop({ kind, stop: { kind: 'access_removed', payingStopped: false, ended: null } }),
+    ).toEqual({ kind: 'access_removed', payingPaused: false, ended: null })
+    for (const said of ['restro_key', 'outage'] as const) {
+      const stopped = { kind: said, payingStopped: true, ended }
+      expect(stop({ kind: 'paying.stopped', stop: stopped })?.payingPaused).toBe(false)
+    }
+    expect(stop({ kind })).toBeUndefined()
+  })
+
+  it('says why a payment ended: the clock on its own night, with the date on another (#1290)', () => {
+    const cause = {
+      seq: 7,
+      kind: 'access_removed' as const,
+      providerKind: 'stripe',
+      day: '2026-10-26',
+      at: new Date('2026-10-26T21:05:00Z'),
+    }
+    const why = (day: string, locale: 'en' | 'bg' = 'en') =>
+      logLineView(line({ kind: 'payment.state', day, why: cause }), { ...input, locale }).why
+    expect(why('2026-10-26')).toEqual({
+      seq: 7,
+      kind: 'access_removed',
+      provider: 'Stripe',
+      day: '2026-10-26',
+      when: '23:05',
+    })
+    expect(why('2026-10-27')?.when).toBe('26 October, 23:05')
+    expect(why('2026-10-27', 'bg')?.when).toBe('26 октомври, 23:05')
+  })
+
+  it('says what a late answer was about: a table, a song or a booking (#1290)', () => {
+    const late = (over: Partial<LogLine>) =>
+      logLineView(
+        line({ kind: 'payment.late_answer', toState: 'charged', paymentId: 'py_AB12CD', ...over }),
+        input,
+      ).lateAnswer
+    expect(late({})).toMatchObject({ charged: true, of: 'table', song: null })
+    expect(late({ toState: 'not_charged' })).toMatchObject({ charged: false })
+    expect(late({ tableId: null, table: null })).toMatchObject({ of: 'booking', song: null })
+    const song = { songRequestId: 'sq_1', greeting: false, title: 'Alpha', artist: 'A Band' }
+    expect(late({ tableId: null, table: null, songRequestId: 'sq_1', song })).toMatchObject({
+      of: 'song',
+      song: { title: 'Alpha', artist: 'A Band' },
+    })
+  })
+
+  it('lists the payments a stop ended, with the date of one that ended on another night (#1290)', () => {
+    const cause = {
+      seq: 7,
+      kind: 'access_removed' as const,
+      providerKind: 'stripe',
+      day: '2026-10-26',
+      at: new Date('2026-10-26T21:05:00Z'),
+    }
+    const ending = (seq: number, day: string) =>
+      line({ kind: 'payment.state', toState: 'not_charged', seq, day, why: cause })
+    const { clock: _clock, ...rest } = input
+    const rows = nightViews.logEndedView(
+      { day: '2026-10-26', rows: [ending(9, '2026-10-27'), ending(8, '2026-10-26')] },
+      { ...rest, timezone: 'Europe/Sofia' },
+    )
+    expect(rows.map((row) => [row.seq, row.date])).toEqual([
+      [9, '27 October'],
+      [8, undefined],
+    ])
+    // Under the stop itself, no line says again what stopped it.
+    expect(rows.every((row) => row.why === undefined)).toBe(true)
   })
 
   it('titles an alert with what it was about when it was raised (#1290)', () => {

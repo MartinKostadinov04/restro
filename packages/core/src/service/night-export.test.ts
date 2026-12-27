@@ -35,6 +35,8 @@ describe("the Log screen's kinds", () => {
     expect(logKindsOf('money')).toEqual([
       'payment.state',
       'payment.answered',
+      // What the provider said after a payment had ended (#1290).
+      'payment.late_answer',
       'payment.refund_seen',
       'payment.refund_requested',
       'payment.refund_sent',
