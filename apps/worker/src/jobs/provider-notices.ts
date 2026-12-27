@@ -19,7 +19,8 @@
 //   which reads the provider again and moves the payment on;
 // - an `account` notice (the venue's account changed) reads the connection back and records it; an
 //   `access_lost` notice (the venue took Restro's access away) pauses paying at once and alerts the
-//   venue, with no reading in the way (#109);
+//   venue, with no reading in the way (#109). While the venue has the account, such a notice is
+//   marked handled only once the removal is recorded (#1290);
 // - Restro never refunds: no provider call here moves money.
 // A notice whose reading failed or found our side not ready stays for the next run; one still
 // waiting after a day is logged as an error, once a day. A notice of a provider this worker does
@@ -257,7 +258,14 @@ export async function handleProviderNotice(
             receivedAt: stored.receivedAt.toISOString(),
           },
         )
-        return handled(outcome === 'unknown_account' ? 'unknown_account' : 'connection')
+        if (outcome === 'lost') return handled('connection')
+        if (outcome === 'unknown_account') return handled(outcome)
+        // The venue has the account and the removal is not recorded, so it is never dropped: a lock
+        // is free by the next run, and a deleted venue records it if it is restored.
+        if (!TRANSIENT_REFUSALS.includes(outcome.refused)) {
+          log.warn({ ...about, code: outcome.refused }, 'a removal of access was refused; it waits')
+        }
+        return 'waiting'
       }
       if (!providers.has(stored.providerKind)) return 'waiting'
       const read = await readAccount(connection, target, providers, {
@@ -265,6 +273,7 @@ export async function handleProviderNotice(
         guestHost: null,
       })
       if (read.kind === 'read') return handled('connection')
+      if (read.kind === 'refused' && TRANSIENT_REFUSALS.includes(read.code)) return 'waiting'
       if (read.kind === 'refused' || read.kind === 'no_account') return handled('refused')
       return 'waiting'
     } catch (error) {

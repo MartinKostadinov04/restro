@@ -26,8 +26,8 @@ const REMOVED_REASONS: readonly string[] = ['access_removed', 'access_removed_on
 /** Reasons that say it ended because paying had stopped, a table's payment and a song's. */
 const PAUSED_REASONS: readonly string[] = ['paying_paused', 'paying_unavailable']
 const REFUSED_REASON = 'access_refused'
-/** Reasons that say the guest ended it themself, whatever else stood in its way. */
-const GUEST_REASONS: readonly string[] = ['cancelled', 'withdrawn', 'guest_withdrew']
+/** Reasons that say a person ended it (the guest, staff or the venue), whatever else stood there. */
+const PERSON_REASONS: readonly string[] = ['cancelled', 'withdrawn', 'guest_withdrew']
 
 /** The states of a payment or a card in which its ending is only under way. */
 const ENDING_STATES: readonly string[] = ['cancelling', 'releasing']
@@ -173,8 +173,8 @@ export interface Ending {
 
 /**
  * The cause an ending's own Log entry stores, or nothing: the move ends nothing, or nothing that
- * stops paying ended it. What a guest ended themself has none. One already ending when paying
- * stopped keeps what began it, unless its reason now says otherwise.
+ * stops paying ended it. What a person ended (the guest, staff or the venue) has none. One already
+ * ending when paying stopped keeps what began it, unless its reason now says otherwise.
  */
 export async function causeOfEnding(
   stx: ServiceTx,
@@ -202,7 +202,7 @@ async function causeOf(
   keptAt: () => Promise<KeptAt | null>,
 ): Promise<number | null> {
   const { paymentId, from, reason, since } = ending
-  if (GUEST_REASONS.includes(reason)) return null
+  if (PERSON_REASONS.includes(reason)) return null
   const removed = REMOVED_REASONS.includes(reason)
   const refused = reason === REFUSED_REASON
   const stops = removed || refused || PAUSED_REASONS.includes(reason)

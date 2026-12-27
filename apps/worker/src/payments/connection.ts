@@ -199,9 +199,11 @@ export async function readAccount(
   }
   if (reading.value.closed === true) {
     const outcome = await recordLostAccess(env, target, account.accountRef, 'account_closed')
-    return outcome === 'lost'
-      ? { kind: 'read', state: 'lost_access' }
-      : { kind: 'refused', code: outcome }
+    if (outcome === 'lost') return { kind: 'read', state: 'lost_access' }
+    return {
+      kind: 'refused',
+      code: outcome === 'unknown_account' ? outcome : outcome.refused,
+    }
   }
 
   const { result } = await applyService(
@@ -343,7 +345,12 @@ async function registerDomain(
   }
 }
 
-export type LostOutcome = 'lost' | 'unknown_account'
+/**
+ * What recording a removal came to. `unknown_account` only where the venue has, and had, no such
+ * account. Any other refusal recorded nothing and is given by its code, never taken for either:
+ * `busy` (a lock held elsewhere), `venue_archived` (a deleted venue, which can be restored).
+ */
+export type LostOutcome = 'lost' | 'unknown_account' | { readonly refused: string }
 
 /** The provider's message that says it, for the Log (#1290): times as ISO strings. */
 export interface LostNotice {
@@ -380,5 +387,6 @@ export async function recordLostAccess(
     },
     asWorker(env, target),
   )
-  return result.status === 'accepted' ? 'lost' : 'unknown_account'
+  if (result.status === 'accepted') return 'lost'
+  return result.code === 'account_unknown' ? 'unknown_account' : { refused: result.code }
 }
