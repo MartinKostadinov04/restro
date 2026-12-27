@@ -154,6 +154,14 @@ describe.skipIf(!hasDatabase)('the minute after a play-mark (D209, as the restro
 
   beforeAll(async () => {
     world = await openServiceWorld(WORLD)
+    // The night ends twelve hours from now. Some guests below ask on a server clock about a minute
+    // off, which around 07:00, the usual end, would put them in another night than the open door.
+    await world.owner.query(
+      `update restro.venues
+          set service_day_ends_at = date_trunc('minute', now() at time zone timezone + interval '12 hours')::time
+        where id = $1`,
+      [world.venueId],
+    )
     ownerId = await world.addUser('owner')
     // The DJ on the venue's tablet: their taps write the device's row first, which is where the
     // tests below hold one of them up before it reaches the night's lock.
