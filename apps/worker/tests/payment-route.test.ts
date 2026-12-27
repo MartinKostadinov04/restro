@@ -126,6 +126,7 @@ import {
 } from './database'
 import { removedAccess } from './removed-access'
 import { simBudgets, TEST_WRITE_TIMEOUT_MS } from './sim-pace'
+import { STOPPED_BY, stopCauses } from './stop-cause'
 import { type WatchedCaptures, watchedProvider } from './watched-provider'
 
 allowSlowSetup()
@@ -226,6 +227,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
     values: unknown[] = [],
   ) =>
     withOwnerClient(db.ownerUrl, async (client) => (await client.query(sql, values)).rows as Row[])
+  const causesOf = stopCauses(query)
 
   const policy = { env: 'test', allowHosts: [] } as const
   const env = () => ({ pool, log, now: () => clock, queue, jobId: `payment-${randomUUID()}` })
@@ -3355,6 +3357,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       })
       expect(await ended(id)).toMatchObject({ back: true, form: false, kept: true })
       expect(await claims(id)).toEqual([false])
+      expect(await causesOf(id)).toEqual([`payment.state > ${STOPPED_BY.removal}`])
       expect(rowsOn(POS_TABLE)).toEqual(['2001', '2002'])
       expect(await alertsOf(id)).toEqual([])
 
@@ -4023,11 +4026,12 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
     // Paying stops at the venue: an outage's pause, or the provider restricting the account.
     describe('paying stops while a payment is under way', () => {
       const STOPS = [
-        ['an outage’s pause', pausePaying, liftPaying],
+        ['an outage’s pause', pausePaying, liftPaying, STOPPED_BY.outage],
         [
           'the account restricted',
           () => readAccount(accountRef, false),
           () => readAccount(accountRef, true),
+          STOPPED_BY.restriction,
         ],
       ] as const
       // The pause and the account's daily read leave more on the account than `payingIs` puts back.
@@ -4071,7 +4075,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
 
       it.each(STOPS)(
         '%s with the items moved: recorded with it, and never captured after it lifts',
-        async (_, stopPaying, back) => {
+        async (_, stopPaying, back, cause) => {
           const id = await held(1)
           await runUntil(id, 'isolateLines:done', async () => {
             expect(await stopPaying()).toMatchObject({ status: 'accepted' })
@@ -4082,6 +4086,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
           expect(captured).toEqual([])
           expect(await records(id)).toBe(1)
           await letGo(id, ['payment_check_failed:alerts.answer'])
+          expect(await causesOf(id)).toEqual([`payment.state > ${cause}`])
         },
       )
 
@@ -4254,6 +4259,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
           captured_minor: null,
           settled: true,
         })
+        expect(await causesOf(id)).toEqual([`payment.state > ${STOPPED_BY.outage}`])
         // No card was ever asked for a hold.
         expect(engine.paymentsOf(own(), id as never)).toEqual([])
       })
@@ -4874,6 +4880,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
                 kind: notice.kind,
                 accountRef: account,
                 objectRef: providerRef(notice.object),
+                providerAt: null,
               },
               jobId: 'model-notice',
             })

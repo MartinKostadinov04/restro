@@ -59,6 +59,8 @@ export const noticeConnector: NoticeConnector = {
       kind: simPayNoticeKind(event.type),
       accountRef: { provider: event.account },
       objectRef: { provider: event.object },
+      // The simulator's message carries no time of its own.
+      providerAt: null,
     })
     return notice.success ? { ok: true, notice: notice.data } : { ok: false, reason: 'malformed' }
   },

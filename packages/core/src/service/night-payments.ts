@@ -11,7 +11,8 @@
 //   every amount of a payment is the amount without the tip, so total minus lines gives nothing
 //   away (#220).
 // - A payment nobody knows the end of (`outcome_unknown`, D213) is a list of its own
-//   (`night-unknown.ts`): from its state alone, with no answer, for owners and managers.
+//   (`night-unknown.ts`): from its state alone, with no answer, for `money.follow_up` and a
+//   shared device.
 // - On today's page the list of what to fix also holds the earlier nights' payments that still wait
 //   for a person (#220), each with its service day; a past night's page lists its own day only.
 // - Sections 4–6 (money alerts and their answers, refunds, disputes) are `night.view_full` only,
@@ -391,7 +392,8 @@ export interface NightPayments {
   readonly fix: readonly NightPayFix[]
   /**
    * The payments nobody knows the end of (D213), from their state alone, with no alert to answer.
-   * For those who see a card not charged after close (owners and managers); empty for the rest.
+   * For those who see a card not charged after close (`money.follow_up`, or a shared device); empty
+   * for the rest.
    */
   readonly unknown: readonly NightUnknownPayment[]
   /** Paper receipts of the day never marked Brought (#200): table and payment number, no amount. */
@@ -625,8 +627,8 @@ export async function readNightPayments(
     const full = reader.held.has('night.view_full')
     const { venue } = reader
     const inDay = and(eq(payments.venueId, venue.id), eq(payments.serviceDate, day))
-    // A card not charged after close and a hold that ran out are the owners' and managers': the
-    // end of the night follows Tonight's rows (a waiter never sees them).
+    // A card not charged after close and a hold that ran out are for `money.follow_up`: the end of
+    // the night follows Tonight's rows.
     const sees = reader.held.has('money.follow_up') || reader.device
     // Today's page also lists the earlier nights' payments still waiting for a person (#220): those
     // with an alert still open, as Tonight lists them. The day's close clears some alerts, and a

@@ -54,6 +54,7 @@ import {
   withOwnerClient,
 } from './database'
 import { removedAccess } from './removed-access'
+import { STOPPED_BY, stopCauses } from './stop-cause'
 import { watchedProvider } from './watched-provider'
 
 allowSlowSetup()
@@ -91,6 +92,7 @@ describe.skipIf(!hasDatabase)("a booking's prepayment at the provider (#582)", (
     values: unknown[] = [],
   ) =>
     withOwnerClient(db.ownerUrl, async (client) => (await client.query(sql, values)).rows as Row[])
+  const causesOf = stopCauses(query)
 
   const staff = (): ServiceContext => ({
     tenantId,
@@ -855,6 +857,7 @@ describe.skipIf(!hasDatabase)("a booking's prepayment at the provider (#582)", (
         captured_minor: null,
       })
       expect(await settled(paymentId)).toEqual({ settled: true, form: false })
+      expect(await causesOf(paymentId)).toEqual([`reservation.prepayment > ${STOPPED_BY.removal}`])
       expect(await reservation(reservationId)).toMatchObject({
         status: 'requested',
         prepay_state: 'released',

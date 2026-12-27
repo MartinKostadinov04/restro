@@ -564,10 +564,13 @@ export { checkPinPepper, MIN_PIN_PEPPER_LENGTH } from './pins'
 export {
   type AccountVenue,
   markProviderNoticeHandled,
+  markProviderNoticeTold,
   paymentAccountVenues,
   type StoredProviderNotice,
   type UnhandledNoticesPage,
+  type UntoldNotice,
   unhandledProviderNotices,
+  untoldProviderNotices,
 } from './provider-notices'
 export {
   type LeaseView,

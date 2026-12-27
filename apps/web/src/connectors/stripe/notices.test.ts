@@ -40,8 +40,25 @@ describe("Stripe's notices", () => {
         kind: 'refund',
         accountRef: { provider: 'acct_1Venue' },
         objectRef: { provider: 'ch_3Abc' },
+        providerAt: now,
       },
     })
+  })
+
+  it('keeps a notice whose event has no time, or one that is no time, without it (#1290)', () => {
+    const { created: _created, ...timeless } = event()
+    for (const sent of [
+      timeless,
+      event({ created: null }),
+      event({ created: 'yesterday' }),
+      event({ created: -1 }),
+      event({ created: 1.5 }),
+      event({ created: 9e15 }),
+    ])
+      expect(verify(JSON.stringify(sent))).toMatchObject({
+        ok: true,
+        notice: { id: 'evt_1Q2w3E4r5T6y7U8i', providerAt: null },
+      })
   })
 
   it('takes an event with no account (the platform itself) with no account ref', () => {

@@ -38,6 +38,7 @@ describe('reading a PaymentIntent with a lost key or a lost account', () => {
         kind: 'payment',
         accountRef: ACCOUNT,
         objectRef: providerRef('pi_3Test'),
+        providerAt: null,
       })
       expect(reading.complete).toBe(false)
       if (reading.complete) return
@@ -59,6 +60,7 @@ describe('reading a PaymentIntent with a lost key or a lost account', () => {
       kind: 'payment',
       accountRef: ACCOUNT,
       objectRef: providerRef('pi_3Test'),
+      providerAt: null,
     })
     expect(reading).toEqual({ complete: true, value: null })
   }, 60_000)

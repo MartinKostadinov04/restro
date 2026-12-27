@@ -84,6 +84,7 @@ describe('the provider notice inbox', () => {
           kind: 'dispute',
           accountRef: { provider: 'simacct_1' },
           objectRef: { provider: 'simdispute_2' },
+          providerAt: null,
         },
         jobId: 'jb_test1',
       },
@@ -184,8 +185,22 @@ describe('the provider notice inbox', () => {
     await handleNotice(post(body), 'sim-pay', inbox())
     await handleNotice(post(body, `t=${t},v1=${'0'.repeat(64)}`), 'sim-pay', inbox())
     await handleNotice(post('{"id":"simevt_1"}'), 'sim-pay', inbox())
+    // Refused at the door with a readable body: the refusal's line is its kind and reason (#1290).
+    await handleNotice(post(body, null), 'sim-pay', inbox())
+    await handleNotice(post(body, signature(body, t - 301)), 'sim-pay', inbox())
+    const live = body.replace('"livemode":false', '"livemode":true')
+    await handleNotice(post(live), 'sim-pay', inbox())
+    expect(logs).toHaveLength(6)
     const text = logs.join('\n')
-    for (const secretish of [secret, 'simevt_9', 'simacct_1', 'simdispute_2', 'v1=', 't=']) {
+    for (const secretish of [
+      secret,
+      'simevt_',
+      'simacct_1',
+      'simdispute_2',
+      'dispute.opened',
+      'v1=',
+      't=',
+    ]) {
       expect(text).not.toContain(secretish)
     }
   })

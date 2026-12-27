@@ -2284,6 +2284,15 @@ export const logEntries = restro.table(
     toState: text('to_state'),
     reason: text('reason'),
     via: text('via'),
+    /**
+     * What this entry came from: the `seq` of the entry of the same venue that says it (#1290,
+     * D213), such as a removal and each payment that ended by it. The kind and reason of that entry
+     * tell the causes apart; nothing here repeats them. Null when nothing caused it, or for an
+     * entry written before the link existed. No foreign key: entries are erased by age, a `night`
+     * one long before a `record` one, so a link may point at an entry that is gone. That means
+     * there was a cause and its entry was erased, never that there was none.
+     */
+    causeSeq: bigint('cause_seq', { mode: 'number' }),
     /** Checked with Zod in core; never a note, never guest data. */
     details: jsonb('details').$type<Record<string, unknown>>().notNull().default({}),
     retention: text('retention').notNull(),
@@ -2309,6 +2318,8 @@ export const logEntries = restro.table(
     index('log_entries_payment_id_idx')
       .on(t.paymentId, t.seq)
       .where(sql`${t.paymentId} is not null`),
+    // What one entry caused (#1290): every payment a removal or a pause ended.
+    index('log_entries_cause_seq_idx').on(t.causeSeq, t.seq).where(sql`${t.causeSeq} is not null`),
     // The organisation's own entries, newest first (D212): the purge asks for the old ones.
     index('log_entries_organization_at_idx')
       .on(t.tenantId, t.at.desc())
@@ -3188,6 +3199,24 @@ export const PROVIDER_NOTICE_KINDS = [
   'other',
 ] as const
 
+/**
+ * What handling a provider's notice came to (#1290): `recorded` and `queued` found work for a
+ * payment, `connection` was about the venue's account, `unchanged` said nothing new, `no_handler`
+ * is a kind nothing listens to, `unknown_account` matched no venue, `not_ours` is about something
+ * Restro didn't make, and `refused` was turned down by core.
+ */
+export const PROVIDER_NOTICE_OUTCOMES = [
+  'recorded',
+  'queued',
+  'connection',
+  'unchanged',
+  'no_handler',
+  'unknown_account',
+  'not_ours',
+  'refused',
+] as const
+export type ProviderNoticeOutcome = (typeof PROVIDER_NOTICE_OUTCOMES)[number]
+
 /** `'a', 'b'` for a SQL `in (...)` list of fixed words. */
 const sqlWords = (words: readonly string[]) =>
   sql.raw(`(${words.map((word) => `'${word}'`).join(', ')})`)
@@ -3959,6 +3988,12 @@ export const paymentSteps = restro.table(
      * them back on the real table (#153). Null on every other row.
      */
     lines: jsonb('lines'),
+    /**
+     * On a `stopCapture` row, the Log entry (`log_entries.seq`) of what stopped the payment
+     * (#1290): the first cause, which its ending points at too. Null on every other row, and when
+     * no entry said why. No foreign key: that entry may be erased by age before this row is.
+     */
+    causeSeq: bigint('cause_seq', { mode: 'number' }),
     at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
     ...serviceProvenance(),
   },
@@ -3975,6 +4010,10 @@ export const paymentSteps = restro.table(
       foreignColumns: [paymentHolds.tenantId, paymentHolds.id],
     }),
     index('payment_steps_payment_id_seq_idx').on(t.paymentId, t.seq.desc()),
+    // What one Log entry stopped (#1290).
+    index('payment_steps_cause_seq_idx')
+      .on(t.causeSeq, t.seq)
+      .where(sql`${t.causeSeq} is not null`),
     check('payment_steps_step', sql`${t.step} ~ ${NAME_PATTERN}`),
     check('payment_steps_outcome', sql`${t.outcome} in ${sqlWords(PAYMENT_STEP_OUTCOMES)}`),
     check(
@@ -4027,6 +4066,13 @@ export const paymentAccounts = restro.table(
      * null while paying flows. Ordering never stops for it.
      */
     payingPausedAt: timestamp('paying_paused_at', { withTimezone: true }),
+    /**
+     * The Log entry (`log_entries.seq`) that says why paying is paused now (#1290), which each
+     * payment stopped by the pause points at; null for a pause that began before the link existed.
+     * Read only while `paying_paused_at` is set. A lost account's entry is kept with its reason, in
+     * `checks`.
+     */
+    payingPausedSeq: bigint('paying_paused_seq', { mode: 'number' }),
     /**
      * Since when Restro's own refunds ("Not served", `refundLine`) are stopped at the venue, or null
      * while they flow: a refund made with Restro's key that has no row of ours stopped them (a leaked
@@ -4098,13 +4144,25 @@ export const providerNotices = restro.table(
     kind: text('kind').notNull(),
     /** *Backend*: the object the event is about (a payment, a refund, a dispute), read back. */
     objectRef: text('object_ref'),
+    /** When the event happened, by the provider's own clock (#1290); null on an older row. */
+    providerAt: timestamp('provider_at', { withTimezone: true }),
     receivedAt: timestamp('received_at', { withTimezone: true }).notNull().defaultNow(),
     handledAt: timestamp('handled_at', { withTimezone: true }),
+    /** What handling it came to (`PROVIDER_NOTICE_OUTCOMES`), written with `handled_at` (#1290). */
+    outcome: text('outcome'),
+    /** When Restro's team was told of it: no venue has its account, or it waited over a day. */
+    teamToldAt: timestamp('team_told_at', { withTimezone: true }),
     ...serviceProvenance(),
   },
   (t) => [
     unique('provider_notices_event_unique').on(t.providerKind, t.eventId),
     index('provider_notices_unhandled_idx').on(t.receivedAt).where(sql`${t.handledAt} is null`),
+    // Removals that matched no venue and nobody was told of yet (#1290): the job asks each run.
+    index('provider_notices_untold_idx')
+      .on(t.seq)
+      .where(
+        sql`${t.teamToldAt} is null and ${t.kind} = 'access_lost' and ${t.outcome} = 'unknown_account'`,
+      ),
     check('provider_notices_provider_kind', sql`${t.providerKind} ~ ${PROVIDER_KIND_PATTERN}`),
     check('provider_notices_event_id', sql`${t.eventId} ~ ${PROVIDER_REF_PATTERN}`),
     check(
@@ -4120,6 +4178,10 @@ export const providerNotices = restro.table(
     check(
       'provider_notices_handled_after_received',
       sql`${t.handledAt} is null or ${t.handledAt} >= ${t.receivedAt}`,
+    ),
+    check(
+      'provider_notices_outcome',
+      sql`${t.outcome} is null or (${t.handledAt} is not null and ${t.outcome} in ${sqlWords(PROVIDER_NOTICE_OUTCOMES)})`,
     ),
     ...provenanceChecks('provider_notices', t),
   ],

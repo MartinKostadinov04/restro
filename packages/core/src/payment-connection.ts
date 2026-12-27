@@ -81,11 +81,13 @@ const NO_TICKS = { cardTypeInTill: null, receiptEmailsOff: null, publicDetails: 
 /**
  * An account the venue used before the one its row names now (D213 §3). `removedAt` is when the
  * provider said the venue took Restro's access to it away, or null while that was never said.
+ * `removedSeq` is that removal's Log entry (#1290), null for one from before the link existed.
  */
 export const EarlierAccountSchema = z.looseObject({
   providerKind: z.string().min(1).max(32),
   accountRef: z.string().min(1).max(255),
   removedAt: z.iso.datetime({ offset: true }).nullable().default(null).catch(null),
+  removedSeq: z.number().int().positive().nullable().default(null).catch(null),
 })
 export type EarlierAccount = z.output<typeof EarlierAccountSchema>
 
@@ -97,6 +99,11 @@ export const AccountChecksSchema = z.looseObject({
   missing: z.array(z.string().min(1).max(200)).max(100).default([]).catch([]),
   /** Set while the account is `lost_access`: whether it can come back by itself. */
   lostReason: z.enum(LOST_REASONS).nullable().default(null).catch(null),
+  /**
+   * The Log entry of that loss (#1290), which every payment it stopped or ended points at. Set and
+   * cleared with `lostReason`; null for a loss from before the link existed.
+   */
+  lostSeq: z.number().int().positive().nullable().default(null).catch(null),
   /** The guest page's host the venue's wallets should work on (D125 3.6), as the web app named it. */
   guestHost: z.string().min(1).max(253).nullable().default(null).catch(null),
   /** The host registered for wallets on the account so far, or null. */
@@ -120,19 +127,16 @@ export const AccountChecksSchema = z.looseObject({
   /**
    * The accounts left behind by a new connection, oldest first, each with its own removal: a
    * payment still open at one is judged by that account, never by the venue's account now.
-   * Backend only (rule 3): no view, Log line or answer names one. An entry that cannot be read
-   * drops alone: a payment at an account whose mark is lost would never close.
+   * Backend only (rule 3): no view, Log line or answer names one.
+   *
+   * Kept here as stored and never cleaned, so whoever writes the checks writes back an entry nobody
+   * can read, too: it may be the only mark that a payment's account is gone (#1290).
+   * `readEarlierAccounts` reads it.
    */
   earlierAccounts: z
-    .array(z.unknown())
-    .default([])
-    .catch([])
-    .transform((entries) =>
-      entries.flatMap((entry) => {
-        const read = EarlierAccountSchema.safeParse(entry)
-        return read.success ? [read.data] : []
-      }),
-    ),
+    .unknown()
+    .optional()
+    .transform((stored) => stored ?? []),
   ticks: z
     .looseObject({
       cardTypeInTill: StoredTick,
@@ -150,6 +154,7 @@ export const NO_CHECKS: AccountChecks = {
   cardPayments: false,
   missing: [],
   lostReason: null,
+  lostSeq: null,
   guestHost: null,
   domainHost: null,
   connectAttempt: null,
@@ -163,6 +168,33 @@ export const NO_CHECKS: AccountChecks = {
 export function readAccountChecks(stored: unknown): AccountChecks {
   const parsed = AccountChecksSchema.safeParse(stored ?? {})
   return parsed.success ? parsed.data : NO_CHECKS
+}
+
+/** The earlier accounts as stored, one by one: a list that is no list is one unreadable entry. */
+export function storedEarlierAccounts(checks: AccountChecks): readonly unknown[] {
+  const stored = checks.earlierAccounts
+  return Array.isArray(stored) ? stored : [stored]
+}
+
+/** One stored earlier account, or null when it cannot be read. */
+export function readEarlierAccount(entry: unknown): EarlierAccount | null {
+  const read = EarlierAccountSchema.safeParse(entry)
+  return read.success ? read.data : null
+}
+
+/**
+ * The accounts the venue used before that can be read. An entry that can't is left out alone, and
+ * `unreadable` says there is one: Restro's team is told, and the record stays as it is (#1290).
+ */
+export function readEarlierAccounts(checks: AccountChecks): {
+  readonly accounts: readonly EarlierAccount[]
+  readonly unreadable: boolean
+} {
+  const read = storedEarlierAccounts(checks).map(readEarlierAccount)
+  return {
+    accounts: read.filter((earlier) => earlier !== null),
+    unreadable: read.includes(null),
+  }
 }
 
 /** The venue's account row, as far as "which account" goes. */
@@ -186,12 +218,27 @@ export function accessRemovedAt(
   if (row.providerKind === account.providerKind && row.accountRef === account.accountRef) {
     return goneReason(checks.lostReason) !== null
   }
-  return checks.earlierAccounts.some(
+  return removedEarlier(checks, account) !== undefined
+}
+
+/** The earlier account of that name the provider said is over, or none. */
+const removedEarlier = (
+  checks: AccountChecks,
+  account: { readonly providerKind: string; readonly accountRef: string },
+) =>
+  readEarlierAccounts(checks).accounts.find(
     (earlier) =>
       earlier.providerKind === account.providerKind &&
       earlier.accountRef === account.accountRef &&
       earlier.removedAt !== null,
   )
+
+/** The Log entry of the removal of an earlier account, or null where there is none to name (#1290). */
+export function earlierRemovalSeq(
+  checks: AccountChecks,
+  account: { readonly providerKind: string; readonly accountRef: string },
+): number | null {
+  return removedEarlier(checks, account)?.removedSeq ?? null
 }
 
 /** The states of `payment_accounts.state` (`PAYMENT_ACCOUNT_STATES` in `@restro/db`). */

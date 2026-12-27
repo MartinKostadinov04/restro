@@ -44,6 +44,8 @@ export const LOG_KIND_GROUP = {
   'guard.tripped': 'pauses',
   'paying.stopped': 'pauses',
   'settings.changed': 'settings',
+  // Access to the venue's payment account gone (#1290), beside the connect and the disconnect.
+  'payment_account.removed': 'settings',
   'role.changed': 'settings',
   'assignment.changed': 'settings',
   'staff.changed': 'settings',

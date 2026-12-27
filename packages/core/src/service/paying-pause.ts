@@ -29,7 +29,7 @@
 // database again. The proof names the account it read (`access.accountRef`): a pause about an
 // account the venue no longer uses is refused, under the lock.
 
-import { alerts, paymentAccounts } from '@restro/db'
+import { alerts, logEntries, paymentAccounts } from '@restro/db'
 import { and, eq, isNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
@@ -53,6 +53,7 @@ import {
   accessPauseCause,
   closeAtLift,
   lockPauseAlerts,
+  type OpenAlert,
   type PAUSE_ALERTS,
 } from './pause-alerts'
 import { AccountRefSchema } from './payment-connection'
@@ -126,6 +127,7 @@ export function payingBreaker() {
       const [account] = await stx.tx
         .select({
           pausedAt: paymentAccounts.payingPausedAt,
+          pausedSeq: paymentAccounts.payingPausedSeq,
           breaker: paymentAccounts.breaker,
           providerKind: paymentAccounts.providerKind,
           accountRef: paymentAccounts.accountRef,
@@ -172,13 +174,13 @@ export function payingBreaker() {
           await set({})
           return accepted(null, { details: { paused: true, changed: false } })
         }
-        await set(paused ? {} : { payingPausedAt: await stx.dbNow() })
+        /** Raises it unless one is open; the `seq` of the entry that says so, or null. */
         const raise = async (
           kind: (typeof PAUSE_ALERTS)[number],
           audience: 'venue' | 'restro',
           details: Record<string, unknown>,
-        ) => {
-          if (open.some((alert) => alert.kind === kind)) return
+        ): Promise<number | null> => {
+          if (open.some((alert) => alert.kind === kind)) return null
           const id = newId('al')
           await stx.tx.insert(alerts).values({
             id,
@@ -193,19 +195,32 @@ export function payingBreaker() {
             ...stx.provenance,
             updatedAt: sql`now()`,
           })
-          await stx.log({ kind: 'alert.raised', reason: kind, details: { alertId: id, cause } })
+          const entry = await stx.log({
+            kind: 'alert.raised',
+            reason: kind,
+            details: { alertId: id, cause },
+          })
+          return entry.seq
         }
+        // The entry every payment this pause stops points at (`stop-cause.ts`).
+        let pausedSeq: number | null
         if (access === undefined) {
           // The Log shows the pause as its alert (D120: Restro's pauses have no entry of their own).
-          await raise(PAYING_PAUSED_KIND, 'venue', { cause })
+          pausedSeq =
+            (await raise(PAYING_PAUSED_KIND, 'venue', { cause })) ??
+            (await raisedSeq(
+              stx,
+              open.find((alert) => alert.kind === PAYING_PAUSED_KIND),
+            ))
         } else {
           const { providerKind, facts, key } = access
           // Its own entry, with what the reads answered: what support needs to look it up later.
-          await stx.log({
+          const entry = await stx.log({
             kind: 'paying.stopped',
             reason: cause,
             details: { providerKind, ...facts },
           })
+          pausedSeq = entry.seq
           if (cause === 'access_refused') {
             await raise(PAYMENT_ACCESS_REFUSED_KIND, 'venue', { providerKind })
             await raise(PAYMENT_ACCESS_REFUSED_TEAM_KIND, 'restro', { providerKind, ...facts })
@@ -218,17 +233,42 @@ export function payingBreaker() {
             })
           }
         }
+        const pausedAt = account.pausedAt ?? (await stx.dbNow())
+        await set({ ...(paused ? {} : { payingPausedAt: pausedAt }), payingPausedSeq: pausedSeq })
         if (command.unstable && !unstableOpen) await alertUnstable(stx)
         // No card is charged while paying is stopped, nor after for what was open then (#1290, D214).
-        await stopLivePayments(stx, account)
+        await stopLivePayments(stx, {
+          ...account,
+          pausedAt,
+          pausedSeq,
+          breaker: command.breaker,
+        })
         return accepted(null, { details: { paused: true, changed: true } })
       }
       if (!paused || standing !== known) return kept()
-      await set({ payingPausedAt: null })
+      await set({ payingPausedAt: null, payingPausedSeq: null })
       await closeAtLift(stx, open, account.state === 'connected' && checks.cardPayments)
       return accepted(null, { details: { paused: false, changed: true } })
     },
   })
+}
+
+/** The entry that says an alert already open was raised, or null when the Log no longer has it. */
+async function raisedSeq(stx: ServiceTx, alert: OpenAlert | undefined): Promise<number | null> {
+  if (alert === undefined) return null
+  const [entry] = await stx.tx
+    .select({ seq: logEntries.seq })
+    .from(logEntries)
+    .where(
+      and(
+        eq(logEntries.venueId, stx.venueId),
+        eq(logEntries.kind, 'alert.raised'),
+        eq(logEntries.reason, alert.kind),
+        sql`${logEntries.details} ->> 'alertId' = ${alert.id}`,
+      ),
+    )
+    .limit(1)
+  return entry?.seq ?? null
 }
 
 /** The service day's one open alert to Restro's team that the venue's paying is unstable. */

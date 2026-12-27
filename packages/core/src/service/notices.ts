@@ -25,6 +25,7 @@ const NoticeSchema = z.strictObject({
   kind: z.enum(PROVIDER_NOTICE_KINDS),
   accountRef: RefSchema.nullable(),
   objectRef: RefSchema.nullable(),
+  providerAt: z.date().nullable(),
 })
 
 const RecordInputSchema = z.strictObject({
@@ -62,6 +63,7 @@ export async function recordProviderNotice(
         type: notice.type,
         kind: notice.kind,
         objectRef: notice.objectRef?.provider ?? null,
+        providerAt: notice.providerAt,
         source: 'provider',
         actor: 'system',
         jobId,

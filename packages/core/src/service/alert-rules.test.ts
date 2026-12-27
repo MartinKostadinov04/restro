@@ -175,6 +175,8 @@ describe('ruleOf (D120: who is told, how often)', () => {
         PAYMENT_ACCESS_REFUSED_TEAM_KIND,
         PAYMENT_KEY_REFUSED_KIND,
         PAYMENT_PERMISSION_MISSING_KIND,
+        // #1290: any write of the account's record may find an entry nobody can read.
+        'payment_record_unreadable',
         // #1290: a call refused three times running and a refused refund key are seen by day too.
         'payment_call_refused',
         'payment_refund_key_refused',
