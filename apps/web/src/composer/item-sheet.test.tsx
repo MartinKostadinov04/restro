@@ -18,8 +18,6 @@ vi.mock('@/server/item-sheet/actions', () => ({
   loadItemHistoryAction: vi.fn(),
   saveItemAction: vi.fn(),
   undoItemSaveAction: vi.fn(),
-  setItemImageAction: vi.fn(),
-  removeItemImageAction: vi.fn(),
 }))
 vi.mock('sonner', () => ({
   toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), dismiss: vi.fn() }),
@@ -401,29 +399,6 @@ describe('ItemSheet', () => {
     back.mockRestore()
     act(() => window.history.back())
     await screen.findByTestId('item-panel-leave')
-  })
-
-  it('counts a photo description not yet saved as unsaved, and Save keeps it separate', async () => {
-    const data = item({
-      image: {
-        assetId: 'as_0123456789ABCDEFGHIJKL',
-        url: 'https://assets.test/photo.png',
-        alt: {},
-        focal: null,
-        width: 800,
-        height: 600,
-        contentType: 'image/png',
-        provenance: 'owned',
-        canRemove: true,
-      },
-    })
-    A.loadItemSheetAction.mockResolvedValue(data)
-    renderWithIntl(<Host />)
-    await screen.findByTestId('item-panel')
-    await userEvent.type(screen.getByRole('textbox', { name: /Alt text, English/ }), 'A glass')
-    expect(bar()).toBeNull()
-    await closeKey()
-    expect(screen.getByTestId('item-panel-leave')).toBeTruthy()
   })
 
   it('takes the text of the POS and keeps ours per language, in the same Save (#1381)', async () => {

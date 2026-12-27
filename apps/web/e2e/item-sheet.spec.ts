@@ -123,24 +123,28 @@ test('open an item from barsy, edit it, translate it, give it a photo, read its 
   await expect(allergens.locator('[data-provenance="till"]')).toHaveText('From barsy')
   await expect(allergens.getByRole('button', { name: /^Revert Allergens/ })).toHaveCount(0)
 
-  // --- Media: upload a photo (the local store), it is shown through the signed route -----------
-  await expect(sheet.getByTestId('item-sheet-media')).toContainText('No photo yet')
+  // --- the photo waits for Save with the rest: chosen, described, then one change --------------
+  const media = sheet.getByTestId('item-sheet-media')
   await sheet.getByTestId('photo-input').setInputFiles({
     name: 'negroni.png',
     mimeType: 'image/png',
     buffer: Buffer.from(makePng(320, 240)),
   })
   const image = sheet.getByTestId('item-image')
-  await expect(image).toBeVisible({ timeout: 60_000 })
-  await expect
-    .poll(() => image.evaluate((el: HTMLImageElement) => (el.complete ? el.naturalWidth : 0)))
-    .toBe(320)
+  const loadedWidth = () =>
+    image.evaluate((el: HTMLImageElement) => (el.complete ? el.naturalWidth : 0))
+  // Shown from the browser's own copy: nothing is sent yet.
+  await expect.poll(loadedWidth).toBe(320)
+  await expect(image).toHaveAttribute('src', /^blob:/)
+  await media.getByRole('button', { name: 'Description and focus' }).click()
+  await sheet.getByRole('textbox', { name: 'Photo description English' }).fill('A glass of Negroni')
+  await save()
+  // Stored, and shown through the signed route.
+  await expect(image).not.toHaveAttribute('src', /^blob:/, { timeout: 60_000 })
+  await expect.poll(loadedWidth).toBe(320)
   await expect(sheet.getByTestId('image-dimensions')).toHaveText('320 × 240')
-  await expect(sheet.getByTestId('item-sheet-media')).toContainText('Owned here')
-  // Alt text per language.
-  await sheet.getByLabel(/^Alt text, English/).fill('A glass of Negroni')
-  await sheet.getByTestId('image-details').getByRole('button', { name: 'Save' }).click()
-  await expect(sheet.getByTestId('item-image')).toHaveAttribute('alt', /.+/)
+  await expect(media).toContainText('Owned here')
+  await expect(image).toHaveAttribute('alt', /.+/)
   await image.scrollIntoViewIfNeeded()
   await shot(page, 'media-en-light')
 
@@ -156,8 +160,8 @@ test('open an item from barsy, edit it, translate it, give it a photo, read its 
   await expect(entries.first()).toBeVisible()
   const mine = history.getByTestId('history-entry').filter({ hasText: 'Demo Owner' })
   const byField = (field: string) => mine.and(page.locator(`[data-field="${field}"]`))
-  // The photo and then its alt text.
-  await expect(byField('image')).toHaveCount(2)
+  // The photo and its description are one change.
+  await expect(byField('image')).toHaveCount(1)
   await expect(byField('name')).toContainText(englishName)
   await expect(byField('description')).toContainText(description)
   // The allergens override and its revert are both there; so is the seed's barsy sync line.

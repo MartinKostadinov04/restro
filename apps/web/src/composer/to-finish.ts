@@ -43,3 +43,42 @@ export function finishKinds(
     .map((kind) => ({ kind, ids: ids.filter((id) => isKind(view, id, kind)) }))
     .filter((entry) => entry.ids.length > 0)
 }
+
+/** One thing left to finish on one item: the kind, and the field a press lands on. */
+export interface FinishGap {
+  readonly kind: FinishKind
+  readonly field: string
+}
+
+/** The name first, then the description, then the rest as the resolver found them. */
+const FIELD_ORDER = ['name', 'description']
+const rank = (field: string) => {
+  const at = FIELD_ORDER.indexOf(field)
+  return at < 0 ? FIELD_ORDER.length : at
+}
+
+function fieldsOf(item: ComposerItem, kind: FinishKind): string[] {
+  if (kind === 'allergens') return ['allergens']
+  if (kind === 'ownname') return ['name']
+  const locale = languageOfKind(kind)
+  const fields =
+    kind === 'changed'
+      ? item.reviewFields
+      : item.issues
+          .filter((issue) => issue.code === 'V7' && issue.locale === locale)
+          .map((issue) => issue.fieldKey ?? 'name')
+  return [...new Set(fields)].sort((a, b) => rank(a) - rank(b))
+}
+
+/** The item panel's lines (#1371): the kinds `finishKinds` counts the item under, field by field. */
+export function finishGaps(
+  view: ComposerView,
+  itemId: NodeId,
+  shownLocales: readonly Locale[],
+): FinishGap[] {
+  const item = view.items[itemId]
+  if (!item) return []
+  return finishKinds(view, [itemId], shownLocales).flatMap(({ kind }) =>
+    fieldsOf(item, kind).map((field) => ({ kind, field })),
+  )
+}

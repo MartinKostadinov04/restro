@@ -22,6 +22,7 @@ import { useComposer } from './composer-context'
 import { ItemSheet, type ItemSheetProps } from './item-sheet'
 import { itemName, sectionTitle } from './labels'
 import { useReasonText } from './reason-text'
+import { finishGaps } from './to-finish'
 import { itemSwitch, listedSections } from './truth'
 import type { ComposerView } from './view-model'
 
@@ -173,9 +174,12 @@ function MoveEntries({ itemId }: { itemId: NodeId }) {
 export function ComposerItemSheet({
   itemId,
   ...props
-}: Omit<ItemSheetProps, 'itemId' | 'place' | 'now' | 'menu' | 'onReopen'> & { itemId: NodeId }) {
+}: Omit<
+  ItemSheetProps,
+  'itemId' | 'place' | 'now' | 'menu' | 'onReopen' | 'toFinish' | 'jumpTo'
+> & { itemId: NodeId }) {
   const t = useTranslations('composer')
-  const { view, openItem } = useComposer()
+  const { view, openItem, shownLanguages, narrowed } = useComposer()
   const chain = chainOf(view, sectionOf(view, itemId))
   const place =
     chain.length === 0
@@ -190,6 +194,8 @@ export function ComposerItemSheet({
       storedKey={String(view.items[itemId]?.hiddenBySetting === true)}
       menu={<MoveEntries itemId={itemId} />}
       onReopen={() => openItem(itemId)}
+      toFinish={finishGaps(view, itemId, shownLanguages)}
+      jumpTo={narrowed}
     />
   )
 }

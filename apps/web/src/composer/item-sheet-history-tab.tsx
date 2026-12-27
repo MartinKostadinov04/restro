@@ -120,11 +120,15 @@ function EntryLine({ entry, last }: { entry: HistoryEntry; last: boolean }) {
     from: <EntryValue entry={entry} value={entry.oldValue} />,
     to: <EntryValue entry={entry} value={entry.newValue} />,
   }
-  const when = new Intl.DateTimeFormat(bcp47(environment), {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-    timeZone: environment.timezone,
-  }).format(new Date(entry.at))
+  const at = new Date(entry.at)
+  const when =
+    Date.now() - at.getTime() < 60_000
+      ? t('justNow')
+      : new Intl.DateTimeFormat(bcp47(environment), {
+          dateStyle: 'medium',
+          timeStyle: 'short',
+          timeZone: environment.timezone,
+        }).format(at)
 
   return (
     <li data-testid="history-entry" data-field={entry.fieldKey} data-kind={entry.kind}>
@@ -249,8 +253,7 @@ export function ItemSheetHistoryTab({
         <Button
           type="button"
           variant="outline"
-          size="sm"
-          className="justify-self-center"
+          className="min-h-11 justify-self-center"
           disabled={more}
           onClick={() => void loadMore()}
         >

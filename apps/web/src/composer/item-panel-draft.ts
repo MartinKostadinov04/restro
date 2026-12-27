@@ -3,7 +3,7 @@
 // differs from the data goes into the change set, so a field somebody else changed is never
 // written over by a value this person did not touch.
 import type { Currency, Locale, MeasurementUnit, Money } from '@restro/core'
-import { MEASUREMENT_UNITS } from '@restro/core'
+import { LOCALES, MEASUREMENT_UNITS } from '@restro/core'
 
 import { parseMoneyInput } from '@/fields/money-input'
 import type {
@@ -12,7 +12,10 @@ import type {
   SaveItemInput,
   SheetField,
   SheetLoadedValues,
+  SheetPicture,
 } from '@/server/item-sheet/types'
+
+import { type FinishGap, languageOfKind } from './to-finish'
 
 export interface PortionDraft {
   readonly n: string
@@ -34,7 +37,27 @@ export interface DraftValues {
 
 export type Choice = 'keep' | 'take'
 
+export interface Focal {
+  readonly x: number
+  readonly y: number
+}
+
+/** What is changed on the photo and not saved yet (#1371). */
+export interface PhotoDraft {
+  /** A file chosen and waiting in the browser for Save. */
+  readonly file?: File
+  /** The upload of `file`, once a Save has made it: it is not sent twice. */
+  readonly assetId?: string
+  /** Our stored photo is to come off. */
+  readonly removed?: true
+  /** Descriptions typed, per language. */
+  readonly alt?: Readonly<Partial<Record<Locale, string>>>
+  /** The focus set here; absent = the photo's own. */
+  readonly focal?: Focal | null
+}
+
 export interface Draft {
+  readonly photo?: PhotoDraft
   /** Typed text per field and language. */
   readonly texts: Readonly<Record<string, Readonly<Partial<Record<Locale, string>>>>>
   readonly values: DraftValues
@@ -242,6 +265,134 @@ export function paymentModeOf(data: ItemSheetData, draft: Draft): string | null 
     : (shownValue(data, draft, 'payment_mode') as string | null)
 }
 
+// --- the photo --------------------------------------------------------------------------------
+
+/**
+ * The stored picture the draft stands over: ours or the POS's as it is; once ours is removed, the
+ * POS's under it. A new file takes the description of the one it replaces.
+ */
+function photoBase(data: ItemSheetData, photo: PhotoDraft | undefined): SheetPicture | null {
+  return photo?.removed && !photo.file ? (data.image?.under ?? null) : data.image
+}
+
+/** What the panel shows in the photo's place: a file waiting, a stored picture, or none. */
+export function photoShown(
+  data: ItemSheetData,
+  draft: Draft,
+): { readonly file: File | null; readonly picture: SheetPicture | null } {
+  const file = draft.photo?.file ?? null
+  return { file, picture: file ? null : photoBase(data, draft.photo) }
+}
+
+export function photoAlt(data: ItemSheetData, draft: Draft, locale: Locale): string {
+  return draft.photo?.alt?.[locale] ?? photoBase(data, draft.photo)?.alt[locale] ?? ''
+}
+
+export function photoFocal(data: ItemSheetData, draft: Draft): Focal | null {
+  if (draft.photo?.focal !== undefined) return draft.photo.focal
+  return draft.photo?.file ? null : (photoBase(data, draft.photo)?.focal ?? null)
+}
+
+const withPhoto = (data: ItemSheetData, draft: Draft, photo: PhotoDraft): Draft => ({
+  ...draft,
+  photo,
+  loaded: touched(data, draft, 'image'),
+})
+
+export function choosePhoto(data: ItemSheetData, draft: Draft, file: File): Draft {
+  const { alt, removed } = draft.photo ?? {}
+  return withPhoto(data, draft, {
+    file,
+    ...(alt ? { alt } : {}),
+    ...(removed ? { removed } : {}),
+  })
+}
+
+export function removePhoto(data: ItemSheetData, draft: Draft): Draft {
+  // Nothing of ours is stored: the file that was waiting is let go, and that is all.
+  if (!data.image?.canRemove) {
+    const { photo: _, ...rest } = draft
+    return rest
+  }
+  return withPhoto(data, draft, { removed: true })
+}
+
+export function setPhotoAlt(
+  data: ItemSheetData,
+  draft: Draft,
+  locale: Locale,
+  text: string,
+): Draft {
+  return withPhoto(data, draft, {
+    ...draft.photo,
+    alt: { ...draft.photo?.alt, [locale]: text },
+  })
+}
+
+export function setPhotoFocal(data: ItemSheetData, draft: Draft, focal: Focal | null): Draft {
+  return withPhoto(data, draft, { ...draft.photo, focal })
+}
+
+/** Remembers the upload of `file`, unless another file was chosen since. */
+export function keepUpload(draft: Draft, file: File, assetId: string): Draft {
+  return draft.photo?.file === file ? { ...draft, photo: { ...draft.photo, assetId } } : draft
+}
+
+/** The server no longer knows the uploaded file: the next Save sends it again. */
+export function forgetUpload(draft: Draft): Draft {
+  if (!draft.photo) return draft
+  const { assetId: _, ...photo } = draft.photo
+  return { ...draft, photo }
+}
+
+/** The photo's value as Save sends it; `undefined` = nothing of it changed. */
+function photoEdit(data: ItemSheetData, draft: Draft): ItemEdit | undefined {
+  const photo = draft.photo
+  if (!photo) return undefined
+  const base = photoBase(data, photo)
+  const focal = photoFocal(data, draft)
+  const alt: Partial<Record<Locale, string>> = {}
+  for (const locale of LOCALES) {
+    const text = photoAlt(data, draft, locale).trim()
+    if (text) alt[locale] = text
+  }
+  const retouched =
+    base !== null &&
+    (LOCALES.some((locale) => (alt[locale] ?? '') !== (base.alt[locale] ?? '')) ||
+      focal?.x !== base.focal?.x ||
+      focal?.y !== base.focal?.y)
+  const value = (assetId: string) => ({ asset_id: assetId, alt, focal })
+  const edit = (next: unknown): ItemEdit => ({ kind: 'value', fieldKey: 'image', value: next })
+  // A file not uploaded yet has no id: the panel counts it, and Save fills the id in.
+  if (photo.file) return edit(value(photo.assetId ?? ''))
+  if (base && retouched) return edit(value(base.assetId))
+  return photo.removed ? edit(null) : undefined
+}
+
+// --- what is left to finish -----------------------------------------------------------------
+
+/** True while what waits for Save deals with this line of "to finish" (#1371). */
+export function gapSettled(data: ItemSheetData, draft: Draft, { kind, field }: FinishGap): boolean {
+  if (kind === 'allergens') return codesOf(data, draft, 'allergens') !== null
+  const retyped = (locale: Locale) => {
+    const text = draft.texts[field]?.[locale]
+    return text !== undefined && text !== originalText(data, field, locale)
+  }
+  if (kind === 'ownname') {
+    return LOCALES.some((locale) => retyped(locale) && draft.texts[field]?.[locale]?.trim())
+  }
+  const language = languageOfKind(kind)
+  if (language) return shownText(data, draft, field, language).trim() !== ''
+  // Changed in the POS: kept, taken or written anew, in every language that changed.
+  const stale = fieldOf(data, field)?.overTill?.filter((text) => text.stale) ?? []
+  if (stale.length > 0) {
+    return stale.every(
+      ({ locale }) => draft.choices[choiceKey(field, locale)] !== undefined || retyped(locale),
+    )
+  }
+  return changesOf(data, draft).edits.some((edit) => edit.fieldKey === field)
+}
+
 // --- what Save sends ------------------------------------------------------------------------
 
 /** A field whose typed text is no value: the sentence is the screen's. */
@@ -318,6 +469,9 @@ export function changesOf(data: ItemSheetData, draft: Draft): Changes {
     if (cell?.ourText != null && cell.review)
       edits.push({ kind: 'confirm', fieldKey, locale, text: cell.ourText })
   }
+
+  const picture = photoEdit(data, draft)
+  if (picture) edits.push(picture)
 
   const loaded = Object.fromEntries(
     edits.map(({ fieldKey }) => [

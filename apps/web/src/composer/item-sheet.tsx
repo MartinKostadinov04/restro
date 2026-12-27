@@ -4,7 +4,8 @@
 // one item, one page from top to bottom. Ported from the Platform's builder (Ontology/Show.jsx and
 // RenderGraph.jsx: a side Sheet next to the tree); changed: every field goes through the resolver's
 // provenance, what a person types waits in a draft, and one Save builds one change set for
-// `apply()`. The photo keeps its own Save, and the history is read behind the "…".
+// `apply()`, the photo with everything else (#1371): a chosen file is uploaded as Save runs. The
+// history is read behind the "…" and takes the page's place until Back.
 //
 // Data (U4): a client component that asks a server action for the item's data when it opens, and
 // gets the refreshed data back from every save, so what it shows is always what the resolver says
@@ -16,11 +17,19 @@
 // The venue comes from the page's route (`/venues/[venueId]`), or from the `venueId` prop where
 // there is no such route (the development harness). What the composer knows and this component
 // does not (the switch, sold out tonight, the item's place) comes in as props.
-import type { Locale, LocalizedText } from '@restro/core'
+import type { Locale } from '@restro/core'
 import { ArrowLeftIcon, HistoryIcon, MoreHorizontalIcon } from 'lucide-react'
 import { useParams } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
@@ -47,24 +56,29 @@ import { isAdminLocale, toDataLocale } from '@/i18n/locales'
 import { useLeaveWarning } from '@/lib/use-leave-warning'
 import {
   loadItemSheetAction,
-  removeItemImageAction,
   saveItemAction,
-  setItemImageAction,
   undoItemSaveAction,
 } from '@/server/item-sheet/actions'
-import type {
-  ItemSheetData,
-  ItemUndoStep,
-  SheetResult,
-  SheetTarget,
-} from '@/server/item-sheet/types'
+import type { ItemSheetData, ItemUndoStep, SheetTarget } from '@/server/item-sheet/types'
 
-import { changesOf, type Draft, EMPTY_DRAFT, fieldOf, forgetLoaded } from './item-panel-draft'
+import {
+  changesOf,
+  type Draft,
+  EMPTY_DRAFT,
+  fieldOf,
+  forgetLoaded,
+  forgetUpload,
+  keepUpload,
+} from './item-panel-draft'
 import { FOLD_OF, type Fold, ItemPanelFields } from './item-panel-fields'
+import { ItemPanelFinish } from './item-panel-finish'
+import { ItemPanelPhoto } from './item-panel-photo'
 import { ItemSheetHistoryTab } from './item-sheet-history-tab'
 import { ItemSheetIssues } from './item-sheet-issues'
-import { ItemSheetMediaTab } from './item-sheet-media-tab'
+import type { UploadFailure } from './item-sheet-support'
+import { uploadImage } from './item-sheet-upload'
 import { ResponsiveSheet } from './responsive-sheet'
+import { type FinishGap, type FinishKind, languageOfKind } from './to-finish'
 import { useBackGuard } from './use-back-guard'
 
 export interface ItemSheetProps {
@@ -101,6 +115,10 @@ export interface ItemSheetProps {
   onSaved?: () => void
   /** Opens this item's panel again, for the Undo of what closing threw away. */
   onReopen?: () => void
+  /** What is left to finish on this item, as the composer finds it (`finishGaps`). */
+  toFinish?: readonly FinishGap[]
+  /** The kind the open list is narrowed to: the panel opens on the item's first line of it. */
+  jumpTo?: FinishKind | null
 }
 
 type Loaded =
@@ -130,6 +148,8 @@ export function ItemSheet({
   menu,
   onSaved,
   onReopen,
+  toFinish = [],
+  jumpTo = null,
 }: ItemSheetProps) {
   const t = useTranslations('itemSheet')
   const panel = useTranslations('itemSheet.panel')
@@ -159,7 +179,12 @@ export function ItemSheet({
   const [chosenLanguage, setLanguage] = useState<Locale | null>(null)
   const [folds, setFolds] = useState<ReadonlySet<Fold>>(new Set())
   const [focus, setFocus] = useState<string | null>(null)
-  const [photoSave, setPhotoSave] = useState<(() => Promise<boolean>) | null>(null)
+  /** 0 to 1 while Save sends the chosen photo. */
+  const [progress, setProgress] = useState<number | null>(null)
+  /** Why the chosen photo was refused; it stays until another attempt succeeds or it is let go. */
+  const [photoError, setPhotoError] = useState<UploadFailure | null>(null)
+  /** Where the page stood when the history took its place. */
+  const pageScroll = useRef(0)
   const scroller = useRef<HTMLDivElement>(null)
   const more = useRef<HTMLButtonElement>(null)
   // False once the panel is closed, for an Undo pressed after that.
@@ -212,13 +237,12 @@ export function ItemSheet({
 
   const changes = useMemo(() => (data ? changesOf(data, draft) : null), [data, draft])
   const changed = !readOnly && changes !== null && changes.edits.length + changes.invalid.length > 0
-  const dirty = changed || (!readOnly && photoSave !== null)
-  useLeaveWarning(dirty)
+  useLeaveWarning(changed)
   // Nothing is sent from the guard's own history entry: after a server action there, stepping
   // back and then refreshing reloads the whole page (Next 16). So the entry is given up while
   // `busy`, every save waits for that, and a refused save takes it again. The switch, sold out and
   // a new tag run from that entry: tried in a browser, they reload nothing and keep the draft.
-  const release = useBackGuard(dirty && !busy, () => setAsking(true))
+  const release = useBackGuard(changed && !busy, () => setAsking(true))
 
   const setData = useCallback(
     (next: ItemSheetData) => setLoaded({ status: 'ready', data: next }),
@@ -250,30 +274,6 @@ export function ItemSheet({
     void reload()
   }, [storedKey])
 
-  /** Runs one of the photo's saves; true when it saved. */
-  async function runPhoto(send: () => Promise<SheetResult>, success: string): Promise<boolean> {
-    setBusy(true)
-    try {
-      await release()
-      const result = await send()
-      if (result.ok) {
-        clearFailure()
-        setData(result.data)
-        onSaved?.()
-        toast.success(success)
-        return true
-      }
-      fail(sentence(result.error))
-      if (result.error === 'stale_value') await reload()
-      return false
-    } catch {
-      fail(t('errors.failed'))
-      return false
-    } finally {
-      setBusy(false)
-    }
-  }
-
   function undoSave(steps: readonly ItemUndoStep[]) {
     if (!target) return
     setBusy(true)
@@ -304,6 +304,7 @@ export function ItemSheet({
     }
     if (changes.edits.length === 0) {
       clearFailure()
+      setPhotoError(null)
       setDraft(EMPTY_DRAFT)
       return true
     }
@@ -312,9 +313,25 @@ export function ItemSheet({
     setBusy(true)
     try {
       await release()
-      const result = await saveItemAction({ target, itemId, input: changes.input })
+      let { input } = changes
+      const { file, assetId } = draft.photo ?? {}
+      if (file && !assetId) {
+        setProgress(0)
+        const sent = await uploadImage(file, { onProgress: setProgress })
+        setProgress(null)
+        if (!sent.ok) {
+          setPhotoError(sent.error)
+          setFocus('image')
+          return false
+        }
+        // Kept, so a save that is then refused does not send the file again.
+        setDraft((current) => keepUpload(current, file, sent.assetId))
+        input = changesOf(data, keepUpload(draft, file, sent.assetId)).input
+      }
+      const result = await saveItemAction({ target, itemId, input })
       if (result.ok) {
         clearFailure()
+        setPhotoError(null)
         setData(result.data)
         setDraft(EMPTY_DRAFT)
         setTried(false)
@@ -338,6 +355,7 @@ export function ItemSheet({
           : error === 'stale_value'
             ? panel('staleSave')
             : sentence(error)
+      if (error === 'asset_not_found') setDraft(forgetUpload)
       fail(
         definition
           ? `${pickLocalized(definition.label, dataLocale) ?? definition.key}: ${words}`
@@ -373,16 +391,56 @@ export function ItemSheet({
     }
     setView('page')
     const field = scroller.current?.querySelector<HTMLElement>(`[data-panel-field="${focus}"]`)
+    const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
     const control =
       field?.querySelector<HTMLElement>('input:checked, input:not([type=radio]), textarea') ??
       field?.querySelector<HTMLElement>('button[aria-pressed]')
-    field?.scrollIntoView?.({ block: 'center' })
+    field?.scrollIntoView?.({ block: 'center', behavior: still ? 'auto' : 'smooth' })
     control?.focus({ preventScroll: true })
     setFocus(null)
   }, [focus, busy, folds])
 
+  /** A line of "to finish": the language it is about, then its field. */
+  function jump({ kind, field }: FinishGap) {
+    if (!data) return
+    const stale = fieldOf(data, field)?.overTill?.find((text) => text.stale)
+    const locale =
+      languageOfKind(kind) ??
+      (kind === 'ownname' ? data.defaultLocale : kind === 'changed' ? stale?.locale : undefined)
+    if (locale) setLanguage(locale)
+    setFocus(field)
+  }
+
+  const jumped = useRef(false)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, when the item's data arrives
+  useEffect(() => {
+    if (!data || jumped.current) return
+    jumped.current = true
+    const gap = toFinish.find((candidate) => candidate.kind === jumpTo)
+    if (gap) jump(gap)
+  }, [data])
+
+  function toggleFold(fold: Fold) {
+    setFolds((current) => {
+      const next = new Set(current)
+      if (!next.delete(fold)) next.add(fold)
+      return next
+    })
+  }
+
+  function openHistory() {
+    pageScroll.current = scroller.current?.scrollTop ?? 0
+    setView('history')
+  }
+
+  // The history starts at its top; Back returns to where the page stood.
+  useLayoutEffect(() => {
+    if (scroller.current) scroller.current.scrollTop = view === 'history' ? 0 : pageScroll.current
+  }, [view])
+
   function discard() {
     clearFailure()
+    setPhotoError(null)
     const thrown = draft
     setDraft(EMPTY_DRAFT)
     setTried(false)
@@ -418,7 +476,7 @@ export function ItemSheet({
   function requestClose() {
     // Nothing closes and nothing is asked while a save is under way: its answer is not in yet.
     if (busy) stay()
-    else if (dirty) setAsking(true)
+    else if (changed) setAsking(true)
     else void close()
   }
 
@@ -428,7 +486,7 @@ export function ItemSheet({
     const thrown = draft
     if (changed && onReopen) offerBack(thrown)
     setDraft(EMPTY_DRAFT)
-    setPhotoSave(null)
+    setPhotoError(null)
     setAsking(false)
     void close()
   }
@@ -448,14 +506,9 @@ export function ItemSheet({
   async function saveAndClose() {
     setAsking(false)
     if (changed && !(await save())) return
-    if (photoSave && !(await photoSave())) return
     await close()
   }
 
-  const onPhotoPending = useCallback(
-    (pending: (() => Promise<boolean>) | null) => setPhotoSave(() => pending),
-    [],
-  )
   const assetUrls = useMemo(
     () => (data?.image?.url ? { [data.image.assetId]: data.image.url } : {}),
     [data?.image?.assetId, data?.image?.url],
@@ -502,7 +555,7 @@ export function ItemSheet({
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="min-w-56">
-              <DropdownMenuItem className="min-h-11" onSelect={() => setView('history')}>
+              <DropdownMenuItem className="min-h-11" onSelect={openHistory}>
                 <HistoryIcon aria-hidden />
                 {panel('history')}
               </DropdownMenuItem>
@@ -589,13 +642,14 @@ export function ItemSheet({
                   ) : null}
                 </div>
               ) : null}
-              {/* The page stays mounted behind the history: the photo's typed text lives in it. */}
+              {/* The page stays mounted behind the history, to be found as it was left. */}
               <div hidden={view !== 'page'} className="grid min-w-0 gap-6">
                 {readOnly ? (
                   <p className="text-sm text-muted-foreground" data-testid="item-sheet-read-only">
                     {composer('readOnly')}
                   </p>
                 ) : null}
+                <ItemPanelFinish data={data} draft={draft} gaps={toFinish} onJump={jump} />
                 <ItemSheetIssues data={data} />
                 {now}
                 <ItemPanelFields
@@ -609,49 +663,20 @@ export function ItemSheet({
                   onLanguage={setLanguage}
                   errors={errors}
                   folds={folds}
-                  onFold={(fold) =>
-                    setFolds((current) => {
-                      const next = new Set(current)
-                      if (!next.delete(fold)) next.add(fold)
-                      return next
-                    })
-                  }
+                  onFold={toggleFold}
                   photo={
-                    <ItemSheetMediaTab
-                      key={data.image?.assetId ?? ''}
+                    <ItemPanelPhoto
                       data={data}
-                      busy={busy}
+                      draft={draft}
+                      onDraft={(change) => setDraft(change)}
                       readOnly={readOnly}
-                      onAttach={(assetId) =>
-                        target
-                          ? runPhoto(
-                              () =>
-                                setItemImageAction(
-                                  target,
-                                  itemId,
-                                  assetId,
-                                  data.image?.alt ?? {},
-                                  null,
-                                ),
-                              t('imageSaved'),
-                            )
-                          : Promise.resolve(false)
-                      }
-                      onSaveDetails={(alt: LocalizedText, focal) => {
-                        const assetId = data.image?.assetId
-                        return target && assetId
-                          ? runPhoto(
-                              () => setItemImageAction(target, itemId, assetId, alt, focal),
-                              t('saved'),
-                            )
-                          : Promise.resolve(false)
-                      }}
-                      onRemove={() =>
-                        target
-                          ? runPhoto(() => removeItemImageAction(target, itemId), t('imageRemoved'))
-                          : Promise.resolve(false)
-                      }
-                      onPending={onPhotoPending}
+                      busy={busy}
+                      language={language}
+                      open={folds.has('photo')}
+                      onToggle={() => toggleFold('photo')}
+                      progress={progress}
+                      failure={photoError}
+                      onFailure={setPhotoError}
                     />
                   }
                 />

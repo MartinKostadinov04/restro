@@ -47,10 +47,7 @@
     "saveVenueSourceAction",
     "syncNowAction"
   ],
-  "src/server/item-sheet/actions.ts": [
-    "loadItemSheetAction",
-    "loadItemHistoryAction"
-  ],
+  "src/server/item-sheet/actions.ts": ["loadItemSheetAction", "loadItemHistoryAction"],
   "src/server/menus-actions.ts": [
     "createMenuAction",
     "renameMenuAction",

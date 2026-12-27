@@ -83,8 +83,8 @@ import type {
   SheetErrorCode,
   SheetField,
   SheetImage,
-  SheetPicture,
   SheetLoadedValues,
+  SheetPicture,
   SheetProvenance,
   SheetResult,
   TextOverTill,
@@ -752,9 +752,7 @@ async function planPhoto(
   // The same photo again is no write, and no line of history.
   const writes = plan.writes.filter(
     (write) =>
-      write.kind === 'clear' ||
-      before === null ||
-      !sameFieldValue(definition, before, write.value),
+      write.kind === 'clear' || before === null || !sameFieldValue(definition, before, write.value),
   )
   return {
     ops: opsFor(scope.itemId, definition.key, writes, loaded),
