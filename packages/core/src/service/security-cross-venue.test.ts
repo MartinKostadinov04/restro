@@ -125,6 +125,16 @@ const WORKER: readonly [string, (row: Row) => Record<string, unknown>][] = [
     (r) => ({ type: 'payment.claim_table', paymentId: r.payment, freeTables: [] }),
   ],
   ['payment.table_freed', (r) => ({ type: 'payment.table_freed', paymentId: r.payment })],
+  [
+    'payment.lines_back',
+    (r) => ({
+      type: 'payment.lines_back',
+      paymentId: r.payment,
+      complete: true,
+      onPaymentTable: [],
+      onGuestTables: [],
+    }),
+  ],
   ['payment.turn', (r) => ({ type: 'payment.turn', paymentId: r.payment, release: null })],
   [
     'payment.isolated',

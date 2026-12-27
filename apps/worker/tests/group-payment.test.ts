@@ -5344,6 +5344,61 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
       })
     })
 
+    it.each([
+      ['a card charged', false],
+      ['only a card charged after its guest took it back', true],
+    ])(
+      'items left on the payment table with %s: back by hand, never free (#1290)',
+      async (_, letGo) => {
+        const id = await shared()
+        await holding(id, 6_000)
+        if (letGo) await chargedAfterWithdrawal(id, 2_000)
+        await holding(id, 'rest')
+        if (letGo) {
+          const dying = {
+            ...env(),
+            onStep: async ({ step, outcome }: { step: string; outcome: string }) => {
+              if (step === 'isolateLines' && outcome === 'done') throw new Error('killed')
+            },
+          }
+          await expect(preparePayment(dying, target(id), deps())).rejects.toThrow('killed')
+        } else {
+          await refusedForGood(id)
+          expect(await stored(id)).toMatchObject({ state: 'checked', reason: 'share_short' })
+          await holding(id, 'rest')
+        }
+        await removed()
+        sim.host.engine.faults.add({
+          on: 'moveRows',
+          times: 100,
+          fault: { kind: 'refuse', code: 'bill_locked' },
+        })
+        // Refused for the whole read-back window.
+        for (let run = 0; run < 40; run += 1) {
+          await drive(id, 1)
+          if ((await stored(id))?.state === 'not_charged') break
+          await pass(id, BETWEEN_RUNS_MS)
+        }
+        sim.host.engine.faults.clear()
+        expect(await stored(id)).toMatchObject({ state: 'not_charged' })
+        expect(await cardStates(id)).toContain('captured')
+        expect(await claimed(id)).toEqual([true])
+
+        await movedBackByHand()
+        await reconnected()
+        await drive(id, 2)
+        expect(await ended(id)).toMatchObject({ back: false })
+        expect(await claimed(id)).toEqual([true])
+        expect(await refusal()).toMatchObject({ code: 'being_paid' })
+        const [logged] = await query<{ count: number }>(
+          `select count(*)::int as count from restro.log_entries
+          where payment_id = $1 and kind = 'payment.lines_checked' and reason = 'back'`,
+          [id],
+        )
+        expect(logged?.count).toBe(0)
+      },
+    )
+
     it('a new card is never asked for at the new account while the others stand at the old one', async () => {
       const id = await shared()
       await holding(id, 6_000)

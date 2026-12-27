@@ -3436,6 +3436,267 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       expect(await stored(next)).toMatchObject({ state: 'captured', captured_minor: '2200' })
     })
 
+    describe('the items left on the payment table, once a reading shows them back (#1290)', () => {
+      const GUEST = POS_TABLE
+      const till = () => sim.host.engine
+      type SimBill = ReturnType<typeof till>['state']['bills'][number]
+      const openBillsOn = (tables: readonly string[]) =>
+        till().state.bills.filter((bill) => tables.includes(bill.table) && bill.state === 'open')
+      /** What the readings after the ending concluded, in order. */
+      const checked = async (id: string) =>
+        (
+          await query<{ reason: string }>(
+            `select reason from restro.log_entries
+              where payment_id = $1 and kind = 'payment.lines_checked' order by seq`,
+            [id],
+          )
+        ).map((row) => row.reason)
+      const linesLeft = async (id: string) =>
+        (
+          await query<{ lines: { pos: string }[] }>(
+            `select lines from restro.payment_steps where payment_id = $1 and step = 'linesLeft'`,
+            [id],
+          )
+        ).map((row) => row.lines.length)
+      /**
+       * The payment ended not charged with its items still on the payment table: the POS refused to
+       * move them back. `meanwhile` is what a waiter does there before the payment ends.
+       */
+      async function leftBehind(id: string, meanwhile: () => void = () => {}) {
+        await killAfter(id, 'isolateLines', 'done')
+        meanwhile()
+        await removed()
+        fault({ on: 'moveRows', times: 100, fault: { kind: 'refuse', code: 'bill_locked' } })
+        for (let run = 0; run < 40; run += 1) {
+          await drive(id, 1)
+          if ((await stored(id))?.state === 'not_charged') break
+          await pass(id, BETWEEN_RUNS_MS)
+        }
+        expect(await stored(id)).toMatchObject({ state: 'not_charged' })
+        expect(await ended(id)).toMatchObject({ back: false })
+        expect((await claims(id)).every((open) => open)).toBe(true)
+        till().faults.clear()
+        await pass(id, BETWEEN_RUNS_MS)
+        return id
+      }
+      const stillLocked = async (id: string) => {
+        expect(await ended(id)).toMatchObject({ back: false })
+        expect((await claims(id)).every((open) => open)).toBe(true)
+        expect(await alertsOf(id)).toContain('payment_stranded:alerts.answer')
+      }
+      /** The bill a hand move made on the guests' table. */
+      const movedBill = (): SimBill => {
+        const bill = openBillsOn([GUEST]).at(-1)
+        if (bill === undefined) throw new Error('nothing was moved back')
+        return bill
+      }
+
+      it('moved back by hand: free, the alert closed, logged, and paid at the new account', async () => {
+        const id = await leftBehind(await held(1))
+        expect(await linesLeft(id)).toEqual([1])
+        await movedBackByHand()
+        await drive(id, 2)
+        expect(await ended(id)).toMatchObject({ back: true })
+        expect(await claims(id)).toEqual([false])
+        expect(await checked(id)).toEqual(['not_found', 'back'])
+        expect(await alertsOf(id)).not.toContain('payment_stranded:alerts.answer')
+        expect(await stored(id)).toMatchObject({ state: 'not_charged', payment_table_id: null })
+
+        await reconnected()
+        const next = await held((await lines()).length - 1)
+        await drive(next)
+        expect(await stored(next)).toMatchObject({ state: 'captured', captured_minor: '2200' })
+      })
+
+      it('"Moved back" tapped with the items still away: locked, and the same result logged once', async () => {
+        const id = await leftBehind(await held(1))
+        expect(await answerStranded(id)).toMatchObject({ status: 'accepted' })
+        await drive(id, 3)
+        expect(await ended(id)).toMatchObject({ back: false })
+        expect(await claims(id)).toEqual([true])
+        expect(await checked(id)).toEqual(['not_found'])
+      })
+
+      it('a line on the guests’ table with the reference that was picked, not the one left: locked', async () => {
+        // A POS may give the moved line a new reference and leave the picked one to what is left of
+        // a split line. The simulated POS keeps a whole line's, so it is changed by hand here.
+        let picked = ''
+        const id = await leftBehind(await held(1), () => {
+          const row = openBillsOn(PAYMENT_TABLES)[0]?.rows[0]
+          if (row === undefined) throw new Error('nothing was moved')
+          picked = row.id
+          Object.assign(row, { id: 'given-at-the-move' })
+        })
+        expect(await linesLeft(id)).toEqual([1])
+        await movedBackByHand()
+        Object.assign(movedBill().rows[0] as object, { id: picked })
+        await drive(id, 2)
+        expect(rowsOn(GUEST)).toEqual(['2001', '2002'])
+        await stillLocked(id)
+        expect(await checked(id)).toEqual(['not_found'])
+      })
+
+      it('the same items entered again by a waiter: locked', async () => {
+        const id = await leftBehind(await held(1))
+        for (const bill of openBillsOn(PAYMENT_TABLES)) {
+          for (const row of [...bill.rows]) till().waiter.voidLine(bill.id, row.id)
+        }
+        till().waiter.addRound(GUEST, [{ article: '2002', quantity: '2' }])
+        await drive(id, 2)
+        expect(rowsOn(GUEST)).toEqual(['2001', '2002'])
+        await stillLocked(id)
+        expect(await checked(id)).toEqual(['not_found'])
+      })
+
+      it.each([
+        ['quantity', { quantity: 1_000 }],
+        ['amount', { amountMinor: 1_100 }],
+      ])('back with a smaller %s: locked', async (_, less) => {
+        const id = await leftBehind(await held(1))
+        await movedBackByHand()
+        for (const row of movedBill().rows) Object.assign(row, less)
+        await drive(id, 2)
+        await stillLocked(id)
+        expect(await checked(id)).toEqual(['not_found'])
+      })
+
+      it('the same line on both tables: locked', async () => {
+        const id = await leftBehind(await held(1))
+        const [there] = openBillsOn(PAYMENT_TABLES).map((bill) => structuredClone(bill))
+        if (there === undefined) throw new Error('nothing was left')
+        await movedBackByHand()
+        till().state.bills.push({ ...there, id: 'still-there' })
+        await drive(id, 2)
+        expect(rowsOn(GUEST)).toEqual(['2001', '2002'])
+        await stillLocked(id)
+        expect(await checked(id)).toEqual(['not_found'])
+      })
+
+      it.each([
+        ['the guests’ table', [GUEST]],
+        ['the payment table', PAYMENT_TABLES],
+      ])(
+        'an incomplete reading of %s proves nothing, and the next full one frees',
+        async (_, on) => {
+          const id = await leftBehind(await held(1))
+          await movedBackByHand()
+          /** The POS answers, and says that it didn't show all it has there. */
+          const partial: typeof connectorFor = (integration, simPolicy) => {
+            const real = connectorFor(integration, simPolicy)
+            return {
+              ...real,
+              readTable: async (context, table) => {
+                const answer = await real.readTable(context, table)
+                return on.includes(table.pos)
+                  ? { complete: false, reason: 'a page failed' }
+                  : answer
+              },
+            } as ServiceConnector
+          }
+          await drive(id, 2, { connectorFor: partial })
+          await stillLocked(id)
+          expect(await checked(id)).toEqual(['not_found', 'incomplete'])
+
+          await pass(id, BETWEEN_RUNS_MS)
+          await drive(id, 2)
+          expect(await ended(id)).toMatchObject({ back: true })
+          expect(await checked(id)).toEqual(['not_found', 'incomplete', 'back'])
+        },
+      )
+
+      it('only part of its items still on the payment table when it ended: nothing kept, locked', async () => {
+        const id = await leftBehind(await held('all'), () => {
+          const bill = openBillsOn(PAYMENT_TABLES)[0]
+          const gone = bill?.rows.find((row) => row.article === '2001')
+          if (bill === undefined || gone === undefined) throw new Error('nothing was moved')
+          till().waiter.voidLine(bill.id, gone.id)
+        })
+        expect(await linesLeft(id)).toEqual([])
+        await movedBackByHand()
+        await drive(id, 2)
+        expect(rowsOn(GUEST)).toEqual(['2002'])
+        await stillLocked(id)
+        expect(await checked(id)).toEqual(['not_recorded'])
+      })
+
+      it('another payment’s bill on the payment table: never kept as its own', async () => {
+        const id = await leftBehind(await held(1), () => {
+          const bill = openBillsOn(PAYMENT_TABLES)[0]
+          if (bill === undefined) throw new Error('nothing was moved')
+          const table = bill.table
+          till().waiter.moveLines(
+            bill.id,
+            bill.rows.map((row) => ({ row: row.id })),
+            '30002',
+          )
+          till().waiter.addRound(table, [{ article: '2001' }])
+        })
+        expect(await linesLeft(id)).toEqual([])
+        // That bill on the guests' table proves nothing about this payment's items.
+        await movedBackByHand()
+        await drive(id, 2)
+        await stillLocked(id)
+        expect(await checked(id)).toEqual(['not_recorded'])
+      })
+
+      it('the payment table freed first by another payment: looked for later, and free', async () => {
+        const id = await leftBehind(await held(1))
+        const parked = '30002'
+        for (const bill of openBillsOn(PAYMENT_TABLES)) {
+          till().waiter.moveLines(
+            bill.id,
+            bill.rows.map((row) => ({ row: row.id })),
+            parked,
+          )
+        }
+        await reconnected()
+        const other = await held(0)
+        await drive(other)
+        expect(await stored(other)).toMatchObject({ state: 'captured' })
+        expect(await stored(id)).toMatchObject({ state: 'not_charged', payment_table_id: null })
+        await stillLocked(id)
+
+        for (const bill of openBillsOn([parked])) {
+          till().waiter.moveLines(
+            bill.id,
+            bill.rows.map((row) => ({ row: row.id })),
+            GUEST,
+          )
+        }
+        await read()
+        await recoverAfterDowntime(id)
+        await drive(id, 1)
+        expect(await ended(id)).toMatchObject({ back: true })
+        expect(await claims(id)).toEqual([false])
+        expect(await checked(id)).toEqual(['not_found', 'back'])
+
+        // Nothing is left to look for.
+        sent.length = 0
+        await pass(id, 120_000)
+        await untouched(id)
+        await recoverPayments({ pool, log, now: () => clock, queue }, deps())
+        expect(sent.filter((job) => Object(job.options).singletonKey === id)).toEqual([])
+      })
+
+      it('the guests gone before the items were back: not looked for again', async () => {
+        const id = await leftBehind(await held(1))
+        await query('update restro.payments set payment_table_id = null where id = $1', [id])
+        await query(
+          `update restro.sittings set ended_at = now(), end_reason = 'staff_closed'
+            where ended_at is null and id = (select sitting_id from restro.payments where id = $1)`,
+          [id],
+        )
+        await movedBackByHand()
+        await pass(id, 120_000)
+        await untouched(id)
+        sent.length = 0
+        await recoverPayments({ pool, log, now: () => clock, queue }, deps())
+        expect(sent.filter((job) => Object(job.options).singletonKey === id)).toEqual([])
+        await drive(id, 1)
+        expect(await ended(id)).toMatchObject({ back: false })
+      })
+    })
+
     it('a stranded cancel: not charged, staff told, and "Moved back" does not free the items', async () => {
       const id = await held(1)
       slipSentOrderOntoPaymentTable()

@@ -85,6 +85,7 @@ import {
   testSlug,
   withOwnerClient,
 } from './database'
+import { removedAccess } from './removed-access'
 import { simBudgets, TEST_WRITE_TIMEOUT_MS } from './sim-pace'
 
 allowSlowSetup()
@@ -664,6 +665,82 @@ describe.skipIf(!hasDatabase)("one payment over a linked group's tables", () => 
     expect(engine.paymentsOf(providerRef(accountRef), id as never)).toEqual([
       expect.objectContaining({ status: 'released' }),
     ])
+  })
+
+  it('items of two tables left on the payment table (#1290): free only once both are back', async () => {
+    const access = removedAccess({
+      pool: () => pool,
+      query,
+      engine,
+      providerKind: SIM_PAY_KIND,
+      venue: () => ({ tenantId, venueId: demo.venueId }),
+    })
+    const till = sim.host.engine
+    const openRows = (tables: readonly string[]) =>
+      till.state.bills
+        .filter((bill) => tables.includes(bill.table) && bill.state === 'open')
+        .flatMap((bill) => bill.rows.map((row) => ({ bill: bill.id, row: row.id })))
+    const ofTable3 = openRows([POS_TABLES['3']]).map((one) => one.row)
+    const id = await held('3', [(await linesOf('3'))[0] as Line, (await linesOf('4'))[0] as Line])
+    // The worker dies once both tables' items are on the payment table.
+    let moves = 0
+    const dying = {
+      ...env(),
+      onStep: async ({ step, outcome }: { step: string; outcome: string }) => {
+        if (step === 'isolateLines' && outcome === 'done') moves += 1
+        if (moves === 2) throw new Error('killed')
+      },
+    }
+    await expect(preparePayment(dying, target(id), deps())).rejects.toThrow('killed')
+    expect(openRows(PAYMENT_TABLES)).toHaveLength(2)
+
+    try {
+      await access.remove(accountRef)
+      fault({ on: 'moveRows', times: 100, fault: { kind: 'refuse', code: 'bill_locked' } })
+      // Refused for the whole read-back window.
+      for (let run = 0; run < 40; run += 1) {
+        await drive(id, 1)
+        if ((await stored(id))?.state === 'not_charged') break
+        await pass(id, BETWEEN_RUNS_MS)
+      }
+      till.faults.clear()
+      expect(await stored(id)).toMatchObject({ state: 'not_charged' })
+      const back = async () =>
+        (
+          await query<{ back: boolean; open: boolean[]; checked: string[] }>(
+            `select p.lines_back_at is not null as back,
+                    (select array_agg(l.open) from restro.payment_lines l
+                      where l.payment_id = p.id) as open,
+                    (select array_agg(e.reason order by e.seq) from restro.log_entries e
+                      where e.payment_id = p.id and e.kind = 'payment.lines_checked') as checked
+               from restro.payments p where p.id = $1`,
+            [id],
+          )
+        )[0]
+      const moveBack = (table: TableNumber, own: boolean) => {
+        for (const one of openRows(PAYMENT_TABLES)) {
+          if (ofTable3.includes(one.row) !== own) continue
+          till.waiter.moveLines(one.bill, [{ row: one.row }], POS_TABLES[table])
+        }
+      }
+
+      moveBack('3', true)
+      await pass(id, BETWEEN_RUNS_MS)
+      await drive(id, 2)
+      expect(await back()).toEqual({ back: false, open: [true, true], checked: ['not_found'] })
+
+      moveBack('4', false)
+      await pass(id, BETWEEN_RUNS_MS)
+      await drive(id, 2)
+      expect(await back()).toEqual({
+        back: true,
+        open: [false, false],
+        checked: ['not_found', 'back'],
+      })
+    } finally {
+      till.faults.clear()
+      accountRef = await access.reconnect()
+    }
   })
 
   it("a waiter's bill like the picked lines on the payment table before any move: nothing moves onto it", async () => {
