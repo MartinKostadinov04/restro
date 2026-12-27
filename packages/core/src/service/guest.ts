@@ -127,7 +127,7 @@ import {
   type TableStateRead,
   type TableStateUnchanged,
 } from './read'
-import { refundResultColumns, standingAnswer } from './refund-result'
+import { refundedInFull, refundResultColumns, standingAnswer } from './refund-result'
 import type { Refused, ServiceResult } from './results'
 import { loadSendMenu } from './send-menu'
 import { cardRefundFailed, cardRefundNotKnown } from './share-refund-state'
@@ -2115,6 +2115,8 @@ export interface GuestPaymentView {
   } | null
   /** Paying stopped before this payment was settled: how its money stands (#1290). */
   readonly stopped?: GuestStop
+  /** All of what was taken is refunded (#1388): it no longer reads paid. */
+  readonly refundedInFull?: true
   readonly next: number
 }
 
@@ -2318,6 +2320,7 @@ export async function guestPayment(
           }
         : null,
     ...(found.stop === undefined ? {} : { stopped: found.stop }),
+    ...(moneyTaken(payment) && refundedInFull(payment) ? { refundedInFull: true as const } : {}),
     next: found.stop === undefined || found.stop === 'checking' ? PAYMENT_POLL_MS : LET_GO_POLL_MS,
   }
   // Every value of the bill and the payment that is the backend's, the provider's reference and
@@ -2388,6 +2391,11 @@ export interface GuestTableShare {
     readonly stopped?: GuestHoldStop
     /** What their card was charged, tip included; only while `stopped` is `charged`. */
     readonly chargedMinor?: number
+    /**
+     * This guest's card was charged, and all of it is refunded, whether or not the bill is paid yet
+     * (#1388). Their own phone's fact only: another guest's phone never learns it.
+     */
+    readonly refundedInFull?: true
   } | null
   /** Paying stopped before the bill was paid: how its money stands for the whole table (#1290). */
   readonly stopped?: 'checking' | 'uncharged'
@@ -2558,7 +2566,7 @@ async function readShare(
           row.failedAt === null &&
           (row.providerRefundRef !== null || standingAnswer(row) === 'refunded'),
       ) ||
-        (mine.capturedMinor !== null && mine.refundedMinor >= mine.capturedMinor))
+        refundedInFull(mine))
     const refundFailed = mine !== null && cardRefundFailed(mine, refunds)
     const refundUnknown = mine !== null && cardRefundNotKnown(mine, refunds)
     const stop = await shareStop({ tx, venueId: target.venueId }, payment, holds, mine)
@@ -2669,6 +2677,15 @@ async function readShare(
             ...(found.stop.mine === undefined ? {} : { stopped: found.stop.mine }),
             ...(found.stop.mine === 'charged' && mine.capturedMinor !== null
               ? { chargedMinor: mine.capturedMinor }
+              : {}),
+            // A share that ended unpaid says itself that its cards are refunded (D202), and one
+            // stopped says what became of the bill (#1290): those words stay.
+            ...(mine.state === 'captured' &&
+            !chargedAfterLetGo(mine) &&
+            found.stop.mineRefunded !== true &&
+            payment.reason !== SHARE_REFUNDED &&
+            refundedInFull(mine)
+              ? { refundedInFull: true as const }
               : {}),
           },
     ...(found.stop.share === undefined ? {} : { stopped: found.stop.share }),

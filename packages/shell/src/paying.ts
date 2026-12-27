@@ -472,6 +472,8 @@ export type PayScreen =
   | { readonly kind: 'waiting' }
   /** "Paid", the payment number, the lines. */
   | { readonly kind: 'paid' }
+  /** All of what was taken is refunded since (#1388): one sentence, in place of all "Paid" shows. */
+  | { readonly kind: 'refunded' }
   /**
    * "The venue is checking the payment": unconfirmed, stranded, capture failed, or no answer whether
    * the card was charged before Restro lost access to the venue's account (D213). `stopped` while
@@ -536,6 +538,11 @@ function stoppedPayScreen(payment: PaymentView): PayScreen | null {
   return known?.end === 'paying_paused' ? { kind: 'ended', ...known, ...held } : null
 }
 
+/** The screen of money the venue took: paid, until all of it is refunded (#1388). */
+function takenScreen(payment: PaymentView): PayScreen {
+  return payment.refundedInFull === true ? { kind: 'refunded' } : { kind: 'paid' }
+}
+
 /**
  * The screen for this phone's payment. Everything between the hold and the capture is one waiting
  * state with no step of the till named; only money taken is ever drawn as paid: `captured`, or
@@ -562,9 +569,9 @@ export function payScreen(payment: PaymentView): PayScreen {
     case 'cancelling':
       return { kind: 'waiting' }
     case 'captured':
-      return { kind: 'paid' }
+      return takenScreen(payment)
     case 'unconfirmed':
-      return payment.taken ? { kind: 'paid' } : { kind: 'checking' }
+      return payment.taken ? takenScreen(payment) : { kind: 'checking' }
     case 'stranded':
     case 'capture_failed':
     case 'outcome_unknown':

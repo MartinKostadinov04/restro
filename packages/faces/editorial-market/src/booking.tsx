@@ -101,7 +101,9 @@ function prepaymentLine(
     case 'held':
       return words.prepayment.held(prepayment.amount)
     case 'taken':
-      return words.prepayment.taken(prepayment.amount)
+      return binding.prepaymentRefunded === true
+        ? words.prepayment.refunded(prepayment.amount)
+        : words.prepayment.taken(prepayment.amount)
     case 'released':
       return words.prepayment.released
     case 'not_taken':

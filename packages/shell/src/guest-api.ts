@@ -96,10 +96,11 @@ export const GUEST_NIGHT_KNOWN = 'not_open'
 /**
  * The header a page sends once it knows the facts about a payment whose venue's card payments
  * stopped (#1290), with this value. A page loaded before them refuses an answer that carries one,
- * so without the header the server leaves them out and that page reads as it always did.
+ * so without the header the server leaves them out and that page reads as it always did. `1` is a
+ * page that knows the stops; `2` also knows that a payment was refunded in full (#1388).
  */
 export const GUEST_STOPS_HEADER = 'X-Restro-Stops'
-export const GUEST_STOPS_KNOWN = '1'
+export const GUEST_STOPS_KNOWN = '2'
 
 /** A payment handle: 16 random bytes (128 bits), base64url. */
 export const PAYMENT_HANDLE_PATTERN = /^[A-Za-z0-9_-]{22}$/
@@ -229,6 +230,8 @@ const ShareFields = {
       stopped: z.enum(SHARE_HOLD_STOPS).optional(),
       /** What this guest's card was charged, tip included: only while `stopped` is `charged`. */
       chargedMinor: minor.optional(),
+      /** This guest's card was charged, and all of it is refunded, bill paid or not (#1388). */
+      refundedInFull: z.literal(true).optional(),
     })
     .nullable(),
   /** Card payments stopped before the bill was paid: how it stands for the whole table (#1290). */
@@ -682,6 +685,8 @@ export const GuestPaymentAnswerSchema = z.strictObject({
     .nullable(),
   /** Card payments stopped before it was settled: how its money stands (#1290). */
   stopped: z.enum(PAYMENT_STOPS).optional(),
+  /** All of what was taken is refunded (#1388): it no longer reads paid. */
+  refundedInFull: z.literal(true).optional(),
   /** Milliseconds to the next poll. */
   next: z.int().positive(),
 })

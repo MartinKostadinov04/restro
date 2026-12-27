@@ -256,6 +256,8 @@ export type ShareScreen =
   | { readonly kind: 'closing' }
   /** This phone's part was taken: paid. */
   | { readonly kind: 'paid' }
+  /** This phone's card was charged, and all of it is refunded, bill paid or not (#1388). */
+  | { readonly kind: 'refunded' }
   /** The table paid, on a phone that took no part of its own. */
   | { readonly kind: 'settled' }
   /**
@@ -427,7 +429,7 @@ export function shareScreen(share: ShareView): ShareScreen {
       if (share.state === 'not_charged' || share.state === 'outcome_unknown') {
         return { kind: 'checking' }
       }
-      return { kind: 'paid' }
+      return mine.refundedInFull === true ? { kind: 'refunded' } : { kind: 'paid' }
     case 'capture_failed':
       return { kind: 'checking' }
     // This guest's own card, whatever the others' cards and the whole payment ended as (D213): "Nothing was

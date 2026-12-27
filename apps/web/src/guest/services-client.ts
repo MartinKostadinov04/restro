@@ -393,6 +393,7 @@ function paymentViewOf(answer: GuestPaymentAnswer, receiptEmail: string | null):
     timeZone: answer.timeZone,
     form: answer.form === null ? null : { confirmSeconds: answer.form.confirmSeconds },
     ...(answer.stopped === undefined ? {} : { stopped: answer.stopped }),
+    ...(answer.refundedInFull === undefined ? {} : { refundedInFull: answer.refundedInFull }),
   }
 }
 
@@ -427,6 +428,7 @@ export function shareViewOf(answer: GuestTableShare): ShareView {
             form: mine.form === null ? null : { confirmSeconds: mine.form.confirmSeconds },
             ...(mine.stopped === undefined ? {} : { stopped: mine.stopped }),
             ...(mine.chargedMinor === undefined ? {} : { chargedMinor: mine.chargedMinor }),
+            ...(mine.refundedInFull === undefined ? {} : { refundedInFull: mine.refundedInFull }),
           },
     timeZone: answer.timeZone,
     ...(answer.stopped === undefined ? {} : { stopped: answer.stopped }),
@@ -450,7 +452,13 @@ function dismissed(
 ): Dismissed {
   return {
     id: answer.id,
-    facts: [answer.state, answer.stopped ?? '', mine ?? ''].join('|'),
+    // A payment the guest sent away as paid has news once it is refunded in full (#1388).
+    facts: [
+      answer.state,
+      answer.stopped ?? '',
+      mine ?? '',
+      screen.kind === 'refunded' ? 'refunded' : '',
+    ].join('|'),
     end: screen.kind === 'ended' ? (screen.end ?? null) : null,
     stopped: answer.stopped !== undefined || mine !== undefined,
   }

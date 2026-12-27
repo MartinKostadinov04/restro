@@ -90,3 +90,16 @@ export const refundSaidNotMadeSql = (
  */
 export const refundGivenUpSql: SQL<boolean> = sql<boolean>`(${paymentRefunds.unknownAt} is not null
   and ${paymentRefunds.providerRefundRef} is null)`
+
+/**
+ * Everything the card was charged is refunded, by what the provider's reads recorded (#1388). One
+ * rule for the night's list and for every line a guest reads. A refund asked for, under way, failed
+ * or in part is not in `refunded_minor`, or does not reach what was captured.
+ */
+export function refundedInFull(row: {
+  readonly capturedMinor?: number | null
+  readonly refundedMinor?: number
+}): boolean {
+  const captured = row.capturedMinor ?? null
+  return captured !== null && captured > 0 && (row.refundedMinor ?? 0) >= captured
+}

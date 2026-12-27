@@ -122,6 +122,13 @@ export function GuestLinkBody({
           {stopped}
         </p>
       )}
+      {booking.prepaymentRefunded === undefined ? null : (
+        <p className="bk-link-note" data-part="booking.prepayment">
+          {stringsFor(locale).booking.prepayment.refunded(
+            guestLinkPrepaymentAmount(booking.prepaymentRefunded, locale),
+          )}
+        </p>
+      )}
       {booking.prepayment === null || stopped !== null ? null : (
         <section
           className="bk-prepayment"

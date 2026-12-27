@@ -60,6 +60,7 @@ import { isFinalPaymentState } from './capture-state'
 import type { ServiceOptions } from './engine'
 import { type HumanCheck, hashPaymentHandle, type QueuePayment } from './guest'
 import { type GuestPrepaymentStop, prepaymentStop, type StoppablePrepayment } from './guest-stopped'
+import { refundedInFull } from './refund-result'
 import {
   type BookingSpotState,
   bookingPlanOf,
@@ -450,6 +451,11 @@ export interface GuestLinkBooking {
     readonly amountMinor: number
     readonly currency: string
   }
+  /** What the prepayment took, once all of it is refunded (#1388); else absent. */
+  readonly prepaymentRefunded?: {
+    readonly amountMinor: number
+    readonly currency: string
+  }
 }
 
 /**
@@ -499,6 +505,9 @@ export async function readGuestBooking(
           state: payments.state,
           reason: payments.reason,
           captureBefore: payments.captureBefore,
+          capturedMinor: payments.capturedMinor,
+          refundedMinor: payments.refundedMinor,
+          currency: payments.currency,
           // Read for the stop alone (#1290): neither leaves this function.
           providerKind: payments.providerKind,
           providerAccountRef: payments.providerAccountRef,
@@ -543,6 +552,7 @@ export async function readGuestBooking(
     )
     const prepayment = asked === null || stopped === undefined ? asked : { ...asked, canPay: false }
     const ended = guestLinkEndedOf(found, input.now)
+    const refunded = guestLinkRefundedOf(found.payment)
     return {
       venueName: venue.name,
       night: found.serviceDate,
@@ -565,6 +575,7 @@ export async function readGuestBooking(
             },
       ...(ended === null ? {} : { prepaymentEnded: ended }),
       ...(stopped === undefined ? {} : { prepaymentStopped: stopped }),
+      ...(refunded === null ? {} : { prepaymentRefunded: refunded }),
     }
   })
 }
@@ -593,6 +604,21 @@ async function guestLinkStopOf(
   return state === undefined
     ? undefined
     : { state, amountMinor: found.prepayMinor, currency: found.prepayCurrency }
+}
+
+/** What a prepayment took, where all of it is refunded since (#1388); null for any other. */
+function guestLinkRefundedOf(
+  payment: {
+    readonly state: string
+    readonly capturedMinor: number | null
+    readonly refundedMinor: number
+    readonly currency: string
+  } | null,
+): GuestLinkBooking['prepaymentRefunded'] | null {
+  if (payment === null || payment.state !== 'captured' || payment.capturedMinor === null)
+    return null
+  if (!refundedInFull(payment)) return null
+  return { amountMinor: payment.capturedMinor, currency: payment.currency }
 }
 
 /**
@@ -798,6 +824,8 @@ export interface BookingPrepaymentRead {
   readonly form: { readonly provider: string; readonly values: Record<string, string> } | null
   /** How it stands while the venue's card payments are stopped (#1290); absent while they work. */
   readonly stopped?: GuestPrepaymentStop
+  /** All of what was taken is refunded (#1388). */
+  readonly refundedInFull?: true
 }
 
 /**
@@ -871,6 +899,7 @@ export async function readBookingPrepayment(
         reason: payments.reason,
         amountMinor: payments.amountMinor,
         capturedMinor: payments.capturedMinor,
+        refundedMinor: payments.refundedMinor,
         currency: payments.currency,
       })
       .from(payments)
@@ -929,5 +958,6 @@ export async function readBookingPrepayment(
           },
     form: atForm ? { provider: row.providerKind, values } : null,
     ...(found.stopped === undefined ? {} : { stopped: found.stopped }),
+    ...(row.state === 'captured' && refundedInFull(row) ? { refundedInFull: true as const } : {}),
   }
 }

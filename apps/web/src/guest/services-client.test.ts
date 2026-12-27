@@ -171,7 +171,7 @@ describe('the services client', () => {
       // The page knows a night that is not open at all (#1338).
       'X-Restro-Night': 'not_open',
       // And what card payments that stopped mean for a payment (#1290).
-      'X-Restro-Stops': '1',
+      'X-Restro-Stops': '2',
     })
     expect(first?.init.referrerPolicy).toBe('no-referrer')
     expect(h.client.getState().order).toEqual({ lines: [], removed: [], earlier: null })
@@ -1605,6 +1605,25 @@ describe('paying (#110, #114, D127)', () => {
     expect(mem.store.has(payHandleKey(CODE))).toBe(false)
   })
 
+  it('comes back after "Back to the bill" once the card was refunded in full (#1388)', async () => {
+    const taken = payment({ state: 'unconfirmed', form: null, taken: true })
+    const answers = [taken, taken]
+    const h = harness(
+      server({
+        payment: () => json(200, answers.shift() ?? { ...taken, refundedInFull: true }),
+      }),
+      { durable: local(HANDLE) },
+    )
+    h.client.start()
+    await h.tick()
+    expect(h.client.getState().payment?.state).toBe('unconfirmed')
+    h.client.dismissPayment()
+    await h.tick()
+    expect(h.client.getState().payment).toBeNull()
+    await h.tick()
+    expect(h.client.getState().payment).toMatchObject({ refundedInFull: true })
+  })
+
   describe('while card payments are stopped (#1290, D214 number 7)', () => {
     const RELEASING = { state: 'cancelling', reason: 'paying_paused', form: null } as const
 
@@ -1626,7 +1645,7 @@ describe('paying (#110, #114, D127)', () => {
         payment({ ...RELEASING, stopped: 'uncharged_held', next: 10_000 }),
       )
       const read = h.calls.find((call) => call.url.endsWith('/payment'))
-      expect(headerOf(read?.init, 'X-Restro-Stops')).toBe('1')
+      expect(headerOf(read?.init, 'X-Restro-Stops')).toBe('2')
       expect(h.client.getState().payment?.stopped).toBe('uncharged_held')
       // The payment is still open, so it is read on, at the server's slower pace.
       expect(h.nextWait()).toBe(10_000)
@@ -2370,6 +2389,27 @@ describe('splitting the amount (#544)', () => {
     share = shareAnswer({ id: newId('py') })
     await h.tick()
     expect(h.client.getState().share?.state).toBe('awaiting_guest')
+  })
+
+  it('comes back after "Back to the bill" once this phone’s card was refunded in full (#1388)', async () => {
+    let own: object = mine('captured')
+    const h = harness(
+      server(() => shareAnswer({ state: 'captured', mine: own })),
+      { durable: held() },
+    )
+    h.client.start()
+    await h.tick()
+    expect(h.client.getState().share?.mine?.state).toBe('captured')
+    h.client.dismissShare()
+    await h.tick()
+    expect(h.client.getState().share).toBeNull()
+    own = { ...own, refundedInFull: true }
+    await h.tick()
+    expect(h.client.getState().share?.mine).toMatchObject({ refundedInFull: true })
+    // Sent away again, it stays away: it has nothing new to say.
+    h.client.dismissShare()
+    await h.tick()
+    expect(h.client.getState().share).toBeNull()
   })
 
   it('sends its handle with the poll, and draws its own part', async () => {

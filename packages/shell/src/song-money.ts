@@ -4,7 +4,9 @@
 // The rule this file exists to keep: **a release is not a refund.** The hold was never a charge, so
 // a request that did not play owes the guest nothing back and he is told that nothing was taken.
 // The bill's refund words are for money that did leave the card (`paidRefundSending`, `paidRefunded`,
-// `paidRefundFailed`); nothing here may borrow them, and `song-money.test.ts` holds the two apart.
+// `paidRefundFailed`); no release may borrow them, and `song-money.test.ts` holds the two apart. The
+// one line here that says refunded is `playedRefunded`: a payment that was taken, all of it given back
+// since (#1388).
 //
 // The reason codes are read as plain text, not as a type: the shell never imports the service layer
 // (dependency-cruiser's `pure-layers-no-io`), so the vocabulary is restated here and an unknown code
@@ -23,6 +25,7 @@ export const SONG_MONEY_OUTCOMES = [
   'held',
   'settling',
   'taken',
+  'playedRefunded',
   'playedNotTaken',
   'notPlayed',
   'withdrawn',
@@ -58,6 +61,8 @@ export interface SongMoneyView {
    * and they still owe nothing on it.
    */
   readonly ownFree?: boolean
+  /** All of what this guest's own card was charged is refunded (#1388). */
+  readonly refundedInFull?: true | undefined
 }
 
 /** The release reasons that say the hold never stood, so there was never anything to take. */
@@ -71,7 +76,9 @@ const NEVER_STOOD = [
 
 /** Which line is true for this view. Pure; never throws, so a new code can never blank the screen. */
 export function songMoneyOutcome(view: SongMoneyView): SongMoneyOutcome {
-  if (view.moneyState === 'captured') return 'taken'
+  if (view.moneyState === 'captured') {
+    return view.refundedInFull === true ? 'playedRefunded' : 'taken'
+  }
   // Restro lost access while an ask had no definite answer (#1290). Read before everything else:
   // the lines below say that nothing was taken, or that the payment is still going, and here nobody
   // can know the first and the second is not true.

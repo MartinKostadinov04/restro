@@ -57,7 +57,7 @@ import { clientAddressFrom, serverEnv } from './env'
 import { clientNetwork } from './guard/bad-codes'
 import { VOLUME_WINDOW, VolumeLimiter, type VolumeLimits } from './guard/network-volume'
 import { readCapped } from './guest-api'
-import { knowsStops } from './guest-stops'
+import { knowsRefunds, knowsStops } from './guest-stops'
 import { enqueueJobIn, enqueuePaymentStepsIn } from './jobs'
 import { logError, logInfo } from './log'
 import { turnstileCheck } from './turnstile'
@@ -151,6 +151,7 @@ function wireOf(request: Request, booking: CoreGuestLinkBooking): GuestLinkBooki
     prepayment: booking.prepayment,
     prepaymentEnded: booking.prepaymentEnded,
     prepaymentStopped: knowsStops(request) ? booking.prepaymentStopped : undefined,
+    prepaymentRefunded: knowsRefunds(request) ? booking.prepaymentRefunded : undefined,
   } satisfies Record<keyof GuestLinkBooking, unknown>)
 }
 

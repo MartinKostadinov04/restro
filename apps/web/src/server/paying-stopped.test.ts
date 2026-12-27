@@ -659,6 +659,8 @@ describe.skipIf(!hasDatabase)('a guest’s phone while card payments are stopped
         const view = await share(handle)
         expect(shareScreen(view)).toEqual({ kind: 'checking' })
         expect(shareSaid(view)).toEqual(VENUE_CHECKS)
+        // Nor does the page get the refund as a fact of its own (#1388): the words of the stop stay.
+        expect(view.mine).not.toHaveProperty('refundedInFull')
       }
       const staysCharged = async (handle: string) => {
         const said = shareSaid(await share(handle))
@@ -723,11 +725,12 @@ describe.skipIf(!hasDatabase)('a guest’s phone while card payments are stopped
           record: true,
         })
         const mine = await card(id, 'captured', ['attempting', 'done'])
-        const before = shareScreen(await share(mine.handle))
-        expect(before.kind).toBe('paid')
+        expect(shareScreen(await share(mine.handle))).toEqual({ kind: 'paid' })
         await refundsRead(id, mine, [{ amountMinor: 3000 }])
+        // The refund is said by itself (#1388); the stop changes nothing in it.
+        const before = await share(mine.handle)
         await pause()
-        expect(shareScreen(await share(mine.handle))).toEqual(before)
+        expect(await share(mine.handle)).toEqual(before)
       })
 
       it('the rest of the table is never told that nothing was charged', async () => {

@@ -62,7 +62,7 @@ import { clientAddressFrom, serverEnv } from './env'
 import { clientNetwork } from './guard/bad-codes'
 import { VOLUME_WINDOW, VolumeLimiter, type VolumeLimits } from './guard/network-volume'
 import { paymentHandleOf, queuePaymentStep, readCapped } from './guest-api'
-import { knowsStops, withoutStop } from './guest-stops'
+import { readableBy } from './guest-stops'
 import { enqueueJobIn } from './jobs'
 import { logError, logInfo } from './log'
 import { turnstileCheck } from './turnstile'
@@ -305,7 +305,7 @@ export async function handleBookingPayment(
           }),
     })
     if (read === null) return json({ code: 'unknown_payment' }, 404)
-    const reply = knowsStops(request) ? read : withoutStop(read)
+    const reply = readableBy(request, read)
     return json(BookingPaymentReplySchema.parse(reply satisfies BookingPaymentReply))
   } catch (error) {
     logError('booking_payment_failed', error)

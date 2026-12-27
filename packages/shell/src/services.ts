@@ -730,6 +730,8 @@ export interface PaymentView {
   readonly form: { readonly confirmSeconds: number } | null
   /** Card payments stopped before it was settled: how its money stands (#1290). */
   readonly stopped?: PaymentStop
+  /** All of what was taken is refunded (#1388): it no longer reads paid. */
+  readonly refundedInFull?: true
 }
 
 /** One line of the shared amount of a group payment: what the table is settling together. */
@@ -763,6 +765,8 @@ export interface ShareHoldView {
   readonly stopped?: ShareHoldStop
   /** What this guest's card was charged, tip included: only while `stopped` is `charged`. */
   readonly chargedMinor?: number
+  /** This guest's card was charged, and all of it is refunded, bill paid or not (#1388). */
+  readonly refundedInFull?: true
 }
 
 /**

@@ -379,6 +379,8 @@ export const SongGuestRequestSchema = z.strictObject({
   canReport: z.boolean(),
   /** Card payments stopped before their own payment was settled: how its money stands (#1290). */
   stopped: z.enum(PAYMENT_STOPS).optional(),
+  /** All of what their own card was charged is refunded (#1388). */
+  refundedInFull: z.literal(true).optional(),
 })
 
 export type SongGuestRequest = z.output<typeof SongGuestRequestSchema>
@@ -688,6 +690,7 @@ export function songStage(request: SongGuestRequest): SongStage {
     reason,
     moneyWasHeld: request.moneyWasHeld,
     ownFree: request.ownFree,
+    refundedInFull: request.refundedInFull,
   }
   if (moneyState === 'captured' || status === 'played') {
     return {

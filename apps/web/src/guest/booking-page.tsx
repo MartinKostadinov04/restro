@@ -198,8 +198,11 @@ export function settled(state: BookingPrepaymentState, confirmed: boolean): bool
   }
 }
 
-/** The host's side of the form: the night it asked about, the request and its answer. */
-function useBookingBinding(
+/**
+ * The host's side of the form: the night it asked about, the request and its answer. Exported for
+ * its tests.
+ */
+export function useBookingBinding(
   loaded: LoadedBooking | null,
   /** The venue's look for the card form (D130), from the snapshot's view. */
   cardLook: CardFormLook | null,
@@ -216,6 +219,8 @@ function useBookingBinding(
   const [prepayment, setPrepayment] = useState<BookingPrepaymentState | null>(null)
   // Set while card payments are stopped at the venue (#1290): what the page says meanwhile.
   const [stopped, setStopped] = useState<BookingPaymentReply['stopped'] | null>(null)
+  // All of what it took is refunded (#1388): the page no longer says it is taken.
+  const [refunded, setRefunded] = useState(false)
   // What it asks for, as the server says it: the file was read once, maybe before the club set it.
   const [terms, setTerms] = useState<BookingPaymentReply['terms']>(null)
   // The guest is back from the card form: the next ask is a POST, so the check runs at once.
@@ -248,6 +253,7 @@ function useBookingBinding(
     setKept(found)
     setPrepayment('preparing')
     setStopped(null)
+    setRefunded(false)
     setTerms(null)
     setStage('paying')
     returned.current = back
@@ -276,6 +282,7 @@ function useBookingBinding(
           setKept(null)
           setPrepayment(null)
           setStopped(null)
+          setRefunded(false)
           setStage((now) => (now === 'paying' ? 'sent' : now))
           return
         }
@@ -288,6 +295,7 @@ function useBookingBinding(
           setTerms((now) => (JSON.stringify(now) === JSON.stringify(next) ? now : next))
           setPrepayment(state)
           setStopped(parsed.data.stopped ?? null)
+          setRefunded(parsed.data.refundedInFull === true)
           if (state !== 'preparing' && state !== 'form') {
             setStage(kept.confirmed ? 'confirmed' : 'sent')
           }
@@ -397,6 +405,7 @@ function useBookingBinding(
               setKept(next)
               setPrepayment('preparing')
               setStopped(null)
+              setRefunded(false)
               setTerms(null)
               setStage('paying')
               return
@@ -428,6 +437,7 @@ function useBookingBinding(
     send,
     prepayment,
     prepaymentStopped: stopped,
+    prepaymentRefunded: refunded,
     prepaymentTerms,
     payForm,
   }
