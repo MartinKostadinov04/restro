@@ -141,7 +141,10 @@ describe.skipIf(!hasDatabase)(
         person(ownerId),
       )
       await accepted({ type: 'songs.open_door' }, person(ownerId))
-      const [opened] = await rows('select service_date::text as day from restro.song_nights')
+      const [opened] = await rows(
+        'select service_date::text as day from restro.song_nights where venue_id = $1',
+        [world.venueId],
+      )
       night = opened?.day as string
       // A set of one: the first request goes to the DJ, every later one stays waiting.
       await accepted({ type: 'songs.set_awaiting_size', awaitingSetSize: 1 }, person(ownerId))
