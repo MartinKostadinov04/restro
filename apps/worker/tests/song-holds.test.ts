@@ -91,6 +91,7 @@ import {
   testSlug,
   withOwnerClient,
 } from './database'
+import { namingCalls, notEndedOf, requestIdsOf } from './payment-trace'
 import { removedAccess } from './removed-access'
 import { STOPPED_BY, stopCauses } from './stop-cause'
 import { watchedProvider } from './watched-provider'
@@ -156,6 +157,8 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
   ) =>
     withOwnerClient(db.ownerUrl, async (client) => (await client.query(sql, values)).rows as Row[])
   const causesOf = stopCauses(query)
+  const notEnded = notEndedOf(query)
+  const requestIds = requestIdsOf(query)
 
   const staff = (): ServiceContext => ({
     tenantId,
@@ -1097,7 +1100,10 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
           (id) => asWorker({ type: 'songs.account_gone', paymentId: id }),
           pausePaying,
         )
-        expect(ending).toMatchObject({ status: 'refused', code: 'account_not_removed' })
+        expect(ending).toMatchObject({
+          status: 'accepted',
+          details: { changed: false, notEnded: 'account_not_removed' },
+        })
         expect(pause).toMatchObject({ status: 'accepted' })
         expect(await records(paymentId)).toBe(1)
       })
@@ -2655,6 +2661,24 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
     await expect(asked('Asked after')).resolves.toMatchObject({ paymentId: expect.any(String) })
   })
 
+  it('keeps the provider’s own id of the hold, the capture and the release (#1290)', async () => {
+    const naming = namingCalls(provider)
+    const paid = { ...deps(), providers: new Map([[SIM_PAY_KIND, naming.provider]]) }
+    const { requestId, paymentId } = await asked('Named calls')
+    await preparePayment(env(), target(paymentId), paid)
+    engine.guest.pay(providerRef((await stored(paymentId))?.provider_payment_ref ?? ''))
+    await checkPayment(env(), target(paymentId), paid)
+    await markedPlayed(requestId)
+    engine.fault('capture', { kind: 'refuse', code: 'access_lost' })
+    await preparePayment(env(), target(paymentId), paid).catch(() => undefined)
+    await preparePayment(env(), target(paymentId), paid).catch(() => undefined)
+    expect(naming.named.slice(0, 2)).toEqual([
+      'createHold:done:req_Call1',
+      'capture:refused:req_Call2',
+    ])
+    expect(await requestIds(paymentId)).toEqual(naming.named)
+  })
+
   describe('the venue removed Restro at the provider (D213, #1290)', () => {
     const access = removedAccess({
       pool: () => pool,
@@ -2768,7 +2792,7 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
       expect(await stored(paymentId)).toMatchObject({ state: 'outcome_unknown' })
     })
 
-    it('an unanswered capture on a song that is not played is refused, its request left as it was', async () => {
+    it('an unanswered capture on a song that is not played ends nothing, its request left as it was', async () => {
       const { requestId, paymentId } = await unanswered('Not played after all')
       // No road leads here (the undo closes before the capture goes out), so the row is written.
       await query(
@@ -2779,10 +2803,13 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
       const before = [await stored(paymentId), await request(requestId)]
       expect(before[1]).toMatchObject({ status: 'waiting' })
       await removed()
+      await run(paymentId).catch(() => undefined)
+      expect(await notEnded(paymentId)).toEqual(['request_not_played'])
       expect(await gone(paymentId)).toMatchObject({
-        status: 'refused',
-        code: 'request_not_played',
+        status: 'accepted',
+        details: { changed: false, notEnded: 'request_not_played' },
       })
+      expect(await notEnded(paymentId)).toHaveLength(1)
       expect([await stored(paymentId), await request(requestId)]).toEqual(before)
       expect(await settled(paymentId)).toMatchObject({ settled: false })
     })
@@ -2812,13 +2839,20 @@ describe.skipIf(!hasDatabase)("a song request's hold at the provider (#523)", ()
       const { paymentId } = await unanswered('Stays open')
       engine.revokeAccess(providerRef(accountRef))
       await run(paymentId)
-      expect(await gone(paymentId)).toMatchObject({ code: 'account_not_removed' })
+      expect(await notEnded(paymentId)).toEqual([])
+      expect(await gone(paymentId)).toMatchObject({
+        details: { changed: false, notEnded: 'account_not_removed' },
+      })
       await query('update restro.payments set provider_account_ref = null where id = $1', [
         paymentId,
       ])
       await access.noticeOfRemoval(accountRef)
       await run(paymentId)
-      expect(await gone(paymentId)).toMatchObject({ code: 'account_unrecorded' })
+      // The job itself said so.
+      expect(await notEnded(paymentId)).toEqual(['account_not_removed', 'account_unrecorded'])
+      expect(await gone(paymentId)).toMatchObject({
+        details: { changed: false, notEnded: 'account_unrecorded' },
+      })
       expect(await settled(paymentId)).toMatchObject({ settled: false })
     })
   })

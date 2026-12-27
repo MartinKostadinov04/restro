@@ -124,6 +124,7 @@ import {
   testSlug,
   withOwnerClient,
 } from './database'
+import { namingCalls, notEndedOf, requestIdsOf } from './payment-trace'
 import { removedAccess } from './removed-access'
 import { simBudgets, TEST_WRITE_TIMEOUT_MS } from './sim-pace'
 import { STOPPED_BY, stopCauses } from './stop-cause'
@@ -228,6 +229,8 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
   ) =>
     withOwnerClient(db.ownerUrl, async (client) => (await client.query(sql, values)).rows as Row[])
   const causesOf = stopCauses(query)
+  const notEnded = notEndedOf(query)
+  const requestIds = requestIdsOf(query)
 
   const policy = { env: 'test', allowHosts: [] } as const
   const env = () => ({ pool, log, now: () => clock, queue, jobId: `payment-${randomUUID()}` })
@@ -1206,6 +1209,45 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
     expect(await alertsOf(id)).toEqual(['payment_check_failed:alerts.answer'])
     expect(rowsOn(POS_TABLE)).toEqual(['2001', '2002'])
     expect(paymentTablesEmpty()).toBe(true)
+  })
+
+  describe('the provider’s own id of each call, on the call’s own record (#1290)', () => {
+    const paidWith = () => {
+      const naming = namingCalls(provider)
+      return { naming, overrides: { providers: new Map([[SIM_PAY_KIND, naming.provider]]) } }
+    }
+
+    it('a payment taken: its hold and its capture, and nothing the POS answered', async () => {
+      const { naming, overrides } = paidWith()
+      const id = (await tryHeld(1, null, overrides)) as string
+      await drive(id, 40, overrides)
+      expect(await stored(id)).toMatchObject({ state: 'captured' })
+      expect(naming.named).toEqual(['createHold:done:req_Call1', 'capture:done:req_Call2'])
+      expect(await requestIds(id)).toEqual(naming.named)
+    })
+
+    it('a refused capture and the release after it', async () => {
+      const { naming, overrides } = paidWith()
+      const id = (await tryHeld(1, null, overrides)) as string
+      engine.fault('capture', { kind: 'refuse' })
+      await drive(id, 40, overrides)
+      expect(naming.named.slice(0, 3)).toEqual([
+        'createHold:done:req_Call1',
+        'capture:refused:req_Call2',
+        'release:done:req_Call3',
+      ])
+      expect(await requestIds(id)).toEqual(naming.named)
+    })
+
+    it('a call that got no answer has none', async () => {
+      const { naming, overrides } = paidWith()
+      const id = (await tryHeld(1, null, overrides)) as string
+      engine.fault('capture', { kind: 'timeout_before' })
+      await drive(id, 1, overrides)
+      expect(await steps(id)).toContain('capture:unknown:not_landed')
+      expect(naming.named).toEqual(['createHold:done:req_Call1'])
+      expect(await requestIds(id)).toEqual(naming.named)
+    })
   })
 
   describe('a capture whose server error the provider keeps under its key, the hold gone', () => {
@@ -3539,8 +3581,13 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         happens()
         await drive(id, 1)
       }
+      // Nothing says the access was removed, so the job never asked to end it.
+      expect(await notEnded(id)).toEqual([])
       const { result } = await worker({ type: 'payment.account_gone', paymentId: id })
-      expect(result).toMatchObject({ status: 'refused', code: 'account_not_removed' })
+      expect(result).toMatchObject({
+        status: 'accepted',
+        details: { changed: false, notEnded: 'account_not_removed' },
+      })
       expect(await stored(id)).toMatchObject({ captured_minor: null, settled: false })
       expect(await claims(id)).toEqual([true])
       expect(await alertsOf(id)).not.toContain('payment_outcome_unknown:null')
@@ -3552,8 +3599,34 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       await removed()
       await drive(id, 3)
       expect(await stored(id)).toMatchObject({ state: 'checked', settled: false })
+      // The job itself said why, and once, however often it looked.
+      expect(await notEnded(id)).toEqual(['account_unrecorded'])
       const { result } = await worker({ type: 'payment.account_gone', paymentId: id })
-      expect(result).toMatchObject({ status: 'refused', code: 'account_unrecorded' })
+      expect(result).toMatchObject({
+        status: 'accepted',
+        details: { changed: false, notEnded: 'account_unrecorded' },
+      })
+      expect(await notEnded(id)).toEqual(['account_unrecorded'])
+    })
+
+    it('no recorded account and nothing removed: the job goes on and says nothing', async () => {
+      const id = await unanswered()
+      await query('update restro.payments set provider_account_ref = null where id = $1', [id])
+      await drive(id, 3)
+      expect(await notEnded(id)).toEqual([])
+    })
+
+    it('money already taken when the access goes: kept on the payment, which goes on as before', async () => {
+      const id = await held(1)
+      await query('update restro.payments set captured_minor = amount_minor where id = $1', [id])
+      const before = await stored(id)
+      await removed()
+      await preparePayment(env(), target(id), deps()).catch((error) => {
+        if (!(error instanceof PaymentStepRetry)) throw error
+      })
+      expect(await notEnded(id)).toEqual(['payment_captured'])
+      expect(await stored(id)).toMatchObject({ captured_minor: before?.captured_minor })
+      expect((await stored(id))?.state).not.toBe('not_charged')
     })
 
     it('a removal at the account used before: only the payment there ends, the new one is taken', async () => {

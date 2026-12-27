@@ -659,6 +659,78 @@ describe.skipIf(!hasDatabase)('the cause of a stop (as the restro_app role)', ()
       expect(causes).toEqual([null, restricted?.seq])
     })
 
+    /** A shared bill whose items are on the payment table, one of its two cards charged. */
+    const seedPartlyCharged = async () => {
+      const id = await seed('isolated')
+      await world.owner.query('update restro.payments set shared_minor = 1000 where id = $1', [id])
+      for (const [state, captured] of [
+        ['captured', 500],
+        ['held', null],
+      ] as const) {
+        await world.owner.query(
+          `insert into restro.payment_holds
+             (id, tenant_id, venue_id, payment_id, state, handle_hash, amount_minor,
+              captured_minor, currency, provider_kind, provider_account_ref, settled_at, source,
+              actor, job_id)
+           values ($1, $2, $3, $4, $5, encode(sha256(convert_to($1, 'UTF8')), 'hex'), 500, $6::int,
+                   'EUR', 'sim-pay', $7, case when $6::int is null then null else now() end,
+                   'restro', 'system', 'test-seed')`,
+          [newId('ph'), world.tenantId, world.venueId, id, state, captured, account],
+        )
+      }
+      return id
+    }
+
+    it('a shared bill partly charged when paying stopped: what stopped it, on that road alone', async () => {
+      const id = await seedPartlyCharged()
+      await outage('pause')
+      await accepted({ type: 'payment.stop_capture', paymentId: id, reason: 'paying_paused' })
+      expect(await accepted({ type: 'payment.end_stopped', paymentId: id })).toMatchObject({
+        details: { state: 'unconfirmed', changed: true },
+      })
+      const cause = await stopCause(id)
+      expect(cause).not.toBeNull()
+      expect((await endingCause(id, 'unconfirmed'))?.seq).toBe(cause?.seq)
+    })
+
+    it('a partly charged bill whose access was refused before the stop had an entry', async () => {
+      const id = await seedPartlyCharged()
+      await world.owner.query(
+        `insert into restro.payment_steps
+           (tenant_id, venue_id, payment_id, step, outcome, answer, source, actor, job_id)
+         values ($1, $2, $3, 'capture', 'refused', 'access_lost', 'restro', 'system', 'test-seed')`,
+        [world.tenantId, world.venueId, id],
+      )
+      await accepted({ type: 'payment.stop_capture', paymentId: id, reason: 'access_refused' })
+      expect(await stopCause(id)).toBeNull()
+      await refusedAccess('access_refused')
+      await accepted({ type: 'payment.end_stopped', paymentId: id })
+      expect(await endingCause(id, 'unconfirmed')).toMatchObject({
+        kind: 'paying.stopped',
+        reason: 'access_refused',
+      })
+    })
+
+    it('a bill the till left unconfirmed while paying is stopped: no cause', async () => {
+      const id = await seed('checked')
+      await outage('pause')
+      await world.owner.query(
+        `insert into restro.payment_steps
+           (tenant_id, venue_id, payment_id, step, outcome, source, actor, job_id)
+         values ($1, $2, $3, 'payAndClose', 'attempting', 'restro', 'system', 'test-seed')`,
+        [world.tenantId, world.venueId, id],
+      )
+      await accepted({
+        type: 'payment.closed',
+        paymentId: id,
+        outcome: 'unknown',
+        code: 'timeout',
+        receiptNumber: null,
+        fiscalMemoryNumber: null,
+      })
+      expect(await endingCause(id, 'unconfirmed')).toBeNull()
+    })
+
     it('a restriction read a second time: still the entry of the first reading', async () => {
       await reading(false)
       await reading(false)
