@@ -73,7 +73,12 @@ export function HintLine({
           variant="link"
           className={`${wrap} px-1`}
           disabled={busy}
-          onClick={onUseTill}
+          onClick={(event) => {
+            // The button goes with the name it undoes: the focus goes to the field, not the page.
+            const name = event.currentTarget.parentElement?.parentElement
+            name?.querySelector<HTMLInputElement>('input')?.focus()
+            onUseTill()
+          }}
         >
           {t('useTill')}
         </Button>

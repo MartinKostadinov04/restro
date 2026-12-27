@@ -442,6 +442,16 @@ describe('a section’s name in every language', () => {
     })
   })
 
+  it('keeps the focus in the field after “Use that name” (#1370)', async () => {
+    const { view, ids } = handMade()
+    const names = { own: { en_US: 'Ours' }, pos: { en_US: 'THEIRS' } }
+    show(withSection(view, ids.cocktails, { names }))
+    await openFromMenu()
+    await userEvent.click(screen.getByRole('button', { name: 'Use that name' }))
+    expect(field(/English/).value).toBe('')
+    expect(document.activeElement).toBe(field(/English/))
+  })
+
   it('keeps what was typed when the save fails', async () => {
     vi.mocked(renameSectionAction).mockResolvedValueOnce({ ok: false, error: 'failed' })
     const { view } = handMade()
