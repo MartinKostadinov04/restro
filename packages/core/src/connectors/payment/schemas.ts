@@ -222,9 +222,18 @@ export const PlatformAccessSchema = z.discriminatedUnion('answer', [
 ])
 export type PlatformAccess = z.output<typeof PlatformAccessSchema>
 
-/** What a provider write answers: the service seam's outcome with the payment refusal. */
+/**
+ * What a provider write answers: the service seam's outcome with the payment refusal, and the
+ * provider's id of the call where it gave one (#1290); a refusal has it in its `trace`.
+ */
 export function paymentWriteOutcomeSchema<R extends z.ZodType>(result: R) {
-  return writeOutcomeSchema(result, PaymentRefusalSchema)
+  const [done, refused, unknown] = writeOutcomeSchema(result, PaymentRefusalSchema).options
+  const requestId = RefusalRequestIdSchema.optional()
+  return z.discriminatedUnion('kind', [
+    done.extend({ requestId }),
+    refused,
+    unknown.extend({ requestId }),
+  ])
 }
 
 // ---------------------------------------------------------------------------------------------

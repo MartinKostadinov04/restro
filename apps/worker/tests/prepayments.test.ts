@@ -53,6 +53,7 @@ import {
   testSlug,
   withOwnerClient,
 } from './database'
+import { namingCalls, notEndedOf, requestIdsOf } from './payment-trace'
 import { removedAccess } from './removed-access'
 import { STOPPED_BY, stopCauses } from './stop-cause'
 import { watchedProvider } from './watched-provider'
@@ -93,6 +94,8 @@ describe.skipIf(!hasDatabase)("a booking's prepayment at the provider (#582)", (
   ) =>
     withOwnerClient(db.ownerUrl, async (client) => (await client.query(sql, values)).rows as Row[])
   const causesOf = stopCauses(query)
+  const notEnded = notEndedOf(query)
+  const requestIds = requestIdsOf(query)
 
   const staff = (): ServiceContext => ({
     tenantId,
@@ -825,6 +828,19 @@ describe.skipIf(!hasDatabase)("a booking's prepayment at the provider (#582)", (
 
   // --- The venue's account changed under a hold (#1287) ------------------------------------------
 
+  it('keeps the provider’s own id of the capture and of the release (#1290)', async () => {
+    const naming = namingCalls(provider)
+    const paid = { ...deps(), providers: new Map([[SIM_PAY_KIND, naming.provider]]) }
+    const taken = await heldBooking()
+    await confirm(taken.reservationId)
+    await preparePayment(env(), target(taken.paymentId), paid)
+    expect(await requestIds(taken.paymentId)).toEqual(['capture:done:req_Call1'])
+    const declined = await heldBooking()
+    await decline(declined.reservationId)
+    await preparePayment(env(), target(declined.paymentId), paid)
+    expect(await requestIds(declined.paymentId)).toEqual(['release:done:req_Call2'])
+  })
+
   describe('the venue removed Restro at the provider (D213, #1290)', () => {
     const access = removedAccess({
       pool: () => pool,
@@ -877,7 +893,11 @@ describe.skipIf(!hasDatabase)("a booking's prepayment at the provider (#582)", (
       await run(paymentId).catch(() => undefined)
       expect(
         (await access.asWorker({ type: 'prepayment.account_gone', paymentId })).result,
-      ).toMatchObject({ status: 'refused', code: 'capture_unanswered' })
+      ).toMatchObject({
+        status: 'accepted',
+        details: { state: 'held', changed: false, notEnded: 'capture_unanswered' },
+      })
+      expect(await notEnded(paymentId)).toEqual(['capture_unanswered'])
       expect([await stored(paymentId), await reservation(reservationId)]).toEqual(before)
       expect(await settled(paymentId)).toMatchObject({ settled: false })
 
@@ -907,7 +927,21 @@ describe.skipIf(!hasDatabase)("a booking's prepayment at the provider (#582)", (
       await run(paymentId).catch(() => undefined)
       expect(
         (await access.asWorker({ type: 'prepayment.account_gone', paymentId })).result,
-      ).toMatchObject({ code: 'account_not_removed' })
+      ).toMatchObject({ details: { changed: false, notEnded: 'account_not_removed' } })
+      expect(await settled(paymentId)).toMatchObject({ settled: false })
+    })
+
+    it('no recorded account: stays open, and the job itself keeps why, once', async () => {
+      const { reservationId, paymentId } = await heldBooking()
+      await query('update restro.payments set provider_account_ref = null where id = $1', [
+        paymentId,
+      ])
+      await access.noticeOfRemoval(accountRef)
+      const before = [await stored(paymentId), await reservation(reservationId)]
+      await run(paymentId).catch(() => undefined)
+      await run(paymentId).catch(() => undefined)
+      expect(await notEnded(paymentId)).toEqual(['account_unrecorded'])
+      expect([await stored(paymentId), await reservation(reservationId)]).toEqual(before)
       expect(await settled(paymentId)).toMatchObject({ settled: false })
     })
   })

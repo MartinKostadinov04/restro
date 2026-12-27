@@ -59,12 +59,19 @@ export const PAYMENT_ENDING_KINDS = [
   'song_request.money',
 ] as const
 
-/** The states a payment ended in by a stop, never one in which its ending is only under way. */
-const STOPPED_STATES = ENDED_STATES.filter((state) => !ENDING_STATES.includes(state))
+/**
+ * The states a payment ended in by a stop, never one in which its ending is only under way. A shared
+ * bill a stop left `unconfirmed` is one: only that road gives such an entry a cause
+ * (`endPartlyCharged`), and nothing here reads an entry without one.
+ */
+const STOPPED_STATES = [
+  ...ENDED_STATES.filter((state) => !ENDING_STATES.includes(state)),
+  'unconfirmed',
+]
 /** Every state that ends a payment: the last of them is how it ended. */
-const FINAL_STATES = [...STOPPED_STATES, 'captured', 'taken', 'unconfirmed', 'unresolved']
+const FINAL_STATES = [...STOPPED_STATES, 'captured', 'taken', 'unresolved']
 
-/** True for an entry that ended a payment, so it may say why. */
+/** True for an entry that ended a payment, so it may say why where it has a cause. */
 export const saysAnEnding = (entry: {
   readonly kind: string
   readonly toState: string | null

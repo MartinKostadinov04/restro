@@ -58,6 +58,7 @@ import { describeError } from '../errors'
 import type { Logger } from '../logger'
 import { RefundKeyAnswers, settleRefundKeys } from '../payments/refund-key'
 import { refusalFields } from '../payments/refusal-log'
+import { callIdOf } from './payment-account'
 import { defineJob, type JobDefinition } from './types'
 
 export interface PaymentRefundDeps {
@@ -118,7 +119,8 @@ async function recordNotSent(
   row: PendingRefund,
   answer:
     | { readonly outcome: 'failed'; readonly code: string; readonly requestId?: string | null }
-    | { readonly outcome: 'unanswered' | 'listed' | 'unread' },
+    | { readonly outcome: 'unanswered'; readonly requestId: string | null }
+    | { readonly outcome: 'listed' | 'unread' },
 ): Promise<'failed' | 'unknown' | null> {
   const { result } = await applyService(
     env.pool,
@@ -366,12 +368,12 @@ async function runOne(
       .catch((error: unknown) => {
         // A call that threw may have landed, as one that got no answer.
         env.log.warn({ refundId: row.refundId, err: describeError(error) }, 'the refund call threw')
-        return { kind: 'unknown' as const }
+        return { kind: 'unknown' as const, reason: 'threw' }
       })
     if (answer.kind === 'unknown') {
       // No answer is not "no": the same key asks again next run, and the provider refunds once.
       env.log.warn({ refundId: row.refundId }, 'a refund got no final answer; asked again next run')
-      await recordNotSent(env, row, { outcome: 'unanswered' })
+      await recordNotSent(env, row, { outcome: 'unanswered', requestId: callIdOf(answer) })
       did.waiting += 1
       return
     }
@@ -380,6 +382,7 @@ async function runOne(
         { refundId: row.refundId, ...refusalFields(answer.refusal) },
         'the provider refused a refund',
       )
+      const requestId = callIdOf(answer)
       if (answer.refusal.code === 'amount_above_remaining') {
         // Something went back that Restro did not know of: read it first, so that the next try
         // asks for what is left. The list may also show this very refund.
@@ -391,14 +394,17 @@ async function runOne(
         if (read === null || read.listed) {
           // What is left is not known yet (`unanswered`), or the refund is there and could not be
           // recorded (`listed`): the key stays, and the wait's clock runs.
-          await recordNotSent(env, row, { outcome: read === null ? 'unanswered' : 'listed' })
+          await recordNotSent(
+            env,
+            row,
+            read === null ? { outcome: 'unanswered', requestId } : { outcome: 'listed' },
+          )
           did.waiting += 1
           return
         }
       }
-      const { code, trace } = answer.refusal
+      const { code } = answer.refusal
       if (code === 'access_lost') keyAnswers.refusedOne(row)
-      const requestId = trace?.requestId ?? null
       if (await recordNotSent(env, row, { outcome: 'failed', code, requestId })) did.failed += 1
       else did.waiting += 1
       return

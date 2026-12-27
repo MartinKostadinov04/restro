@@ -57,8 +57,6 @@ export const REQUIRED_TABLES = [
   'restro.events',
   'restro.log_entries',
   'restro.operators',
-  'restro.role_assignments',
-  'restro.roles',
   'restro.shared_devices',
   'restro.staff_assignments',
   'restro.staff_members',
@@ -66,6 +64,18 @@ export const REQUIRED_TABLES = [
   'restro.venue_roles',
   'restro.venues',
 ] as const
+
+/**
+ * Tables as important as those above that a later update made. The old database may be older than
+ * the code that copies it: it lacks them rightly until that update has run on it, and the updates
+ * after the copy make them. From that update on, a copy without them is refused like any other.
+ */
+export const REQUIRED_SINCE = {
+  update: '0093_organization_roles',
+  /** The update's `when` in migrations/meta/_journal.json, which the database keeps as `created_at`. */
+  when: 1798057881228,
+  tables: ['restro.role_assignments', 'restro.roles'],
+} as const
 
 const APPLICATION = 'restro-db-copy'
 const MARK = 'restro: copied from the old database, compared and finished at '
@@ -219,12 +229,20 @@ async function fill(
       await old.query('begin transaction isolation level repeatable read, read only')
       await speakAlike(old)
       const picture = await takePicture(old, COPIED_SCHEMAS)
-      const missing = REQUIRED_TABLES.filter((table) => !picture.tables.has(table))
-      if (missing.length > 0) {
+      const refuseWithout = (tables: readonly string[]) => {
+        const missing = tables.filter((table) => !picture.tables.has(table))
+        if (missing.length === 0) return
         throw new CopyRefused(
           `The old database has no ${missing.join(', ')}: it is not a whole Restro database.`,
         )
       }
+      refuseWithout(REQUIRED_TABLES)
+      // A list of updates with nothing in it says nothing about the database's age.
+      const { rows } = await old.query<{ older: boolean | null }>(
+        'select max(created_at) < $1 as older from drizzle.__drizzle_migrations',
+        [REQUIRED_SINCE.when],
+      )
+      if (rows[0]?.older !== true) refuseWithout(REQUIRED_SINCE.tables)
       log(`copy: the old database was read: ${picture.tables.size} tables.`)
       const snapshot = await old.query<{ id: string }>('select pg_export_snapshot() as id')
       await transfer(options, incoming, snapshot.rows[0]?.id ?? '')

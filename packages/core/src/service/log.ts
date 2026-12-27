@@ -87,6 +87,16 @@ export const LOG_KINDS = {
   // One guest's hold of a group payment (#543): asked, held, let go, captured or not. The money
   // record of each card under its payment; the payment's own steps are `payment.state`.
   'payment.hold': 'record',
+  /**
+   * Why Restro could not end a payment by itself after its account was removed (#1290): one of
+   * `NOT_ENDED_CODES` as its reason, once per payment, code and removal (`cause_seq`).
+   */
+  'payment.not_ended': 'record',
+  /**
+   * Restro's team was told of a payment (#1290): that it is not moving on, or that a card was charged
+   * and Restro could not record it (`TEAM_TOLD_REASONS`), with its state and the last call as codes.
+   */
+  'payment.team_told': 'record',
   // A refund the venue made in its provider's dashboard, read back (lg_pay_refund), its storno
   // done or put back (lg_pay_storno), and a dispute opened or closed (lg_pay_dispute) (#222).
   'payment.refund_seen': 'record',

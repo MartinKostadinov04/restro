@@ -3,6 +3,8 @@
 // with the staging containers is rehearsed in CI (.github/workflows/images.yml, "staging-database").
 // Needs pg_dump and pg_restore 17: on the PATH, or PG_DUMP_PATH with pg_restore beside it.
 import { randomUUID } from 'node:crypto'
+import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { dirname, extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -17,6 +19,7 @@ import {
   CopyRefused,
   copyDatabase,
   copyLockName,
+  REQUIRED_SINCE,
   REQUIRED_TABLES,
 } from '../scripts/copy-database.ts'
 import { onDatabase, withClient } from '../scripts/lib/connection.ts'
@@ -72,6 +75,28 @@ describe.skipIf(!hasDatabase)('the one-time copy of the old database', () => {
     )
     return rows.map((row) => row.datname.slice(newName.length))
   }
+  const update = (client: pg.Client, migrationsFolder = MIGRATIONS) =>
+    migrate(drizzle({ client }), {
+      migrationsFolder,
+      migrationsSchema: 'drizzle',
+      migrationsTable: '__drizzle_migrations',
+    })
+  /** Brings a database only as far as `last`, as an older version of Restro would have. */
+  async function updateUntil(client: pg.Client, last: string): Promise<void> {
+    const folder = await mkdtemp(join(tmpdir(), 'restro-older-'))
+    try {
+      await cp(MIGRATIONS, folder, { recursive: true })
+      const file = join(folder, 'meta', '_journal.json')
+      const journal = JSON.parse(await readFile(file, 'utf8')) as { entries: { tag: string }[] }
+      const at = journal.entries.findIndex(({ tag }) => tag === last)
+      expect(at, last).toBeGreaterThan(-1)
+      journal.entries.length = at + 1
+      await writeFile(file, JSON.stringify(journal))
+      await update(client, folder)
+    } finally {
+      await rm(folder, { recursive: true, force: true })
+    }
+  }
   const schemasOf = (url: string) =>
     withClient(url, 'restro-db-test', async (client) => {
       const { rows } = await client.query<{ nspname: string }>(
@@ -92,11 +117,7 @@ describe.skipIf(!hasDatabase)('the one-time copy of the old database', () => {
     await admin.connect()
     await create(oldName)
     await withClient(old(), 'restro-db-test', async (client) => {
-      await migrate(drizzle({ client }), {
-        migrationsFolder: MIGRATIONS,
-        migrationsSchema: 'drizzle',
-        migrationsTable: '__drizzle_migrations',
-      })
+      await update(client)
       await client.query(
         `insert into restro.tenants (id, name) select 'tn_' || n, $1 || n from generate_series(1, 5) n`,
         [PRIVATE],
@@ -279,6 +300,51 @@ describe.skipIf(!hasDatabase)('the one-time copy of the old database', () => {
       client.query('drop table restro.role_assignments cascade'),
     )
     expect(await refusal({ from: onDatabase(old(), half) })).toMatch(/restro\.role_assignments/)
+    expect(await databases()).toEqual([''])
+  }, 60_000)
+
+  it('copies a database from before the roles’ own tables, and the later updates finish it', async () => {
+    await create(newName)
+    const older = `${base}_older`
+    await create(older)
+    await withClient(onDatabase(old(), older), 'restro-db-test', async (client) => {
+      // What staging held on the day of its move.
+      await updateUntil(client, '0089_songs_checks_that_run')
+      await client.query("insert into restro.tenants (id, name) values ('tn_1', 'Club')")
+    })
+
+    await expect(copy({ from: onDatabase(old(), older) })).resolves.toBe('copied')
+    expect((await pictureOf(fresh())).tables.has('restro.roles')).toBe(false)
+
+    await withClient(fresh(), 'restro-db-test', (client) => update(client))
+    const now = await pictureOf(fresh())
+    expect(now.definitions).toEqual((await pictureOf(old())).definitions)
+    for (const table of REQUIRED_SINCE.tables) expect(now.tables.has(table), table).toBe(true)
+    expect(now.tables.get('restro.tenants')?.rows).toBe('1')
+  }, 180_000)
+
+  it('still refuses a database without the roles’ tables when it says it has had that update', async () => {
+    const journal = JSON.parse(
+      await readFile(join(MIGRATIONS, 'meta', '_journal.json'), 'utf8'),
+    ) as { entries: { tag: string; when: number }[] }
+    expect(journal.entries.find(({ tag }) => tag === REQUIRED_SINCE.update)?.when).toBe(
+      REQUIRED_SINCE.when,
+    )
+    await create(newName)
+    const half = `${base}_without`
+    await create(half, oldName)
+    // The last update it knows of is the very one that makes them; then a list with nothing in it.
+    for (const later of [REQUIRED_SINCE.when, 0]) {
+      await withClient(onDatabase(old(), half), 'restro-db-test', async (client) => {
+        await client.query('drop table if exists restro.role_assignments, restro.roles cascade')
+        await client.query('delete from drizzle.__drizzle_migrations where created_at > $1', [
+          later,
+        ])
+      })
+      expect(await refusal({ from: onDatabase(old(), half) })).toMatch(
+        /no restro\.role_assignments, restro\.roles/,
+      )
+    }
     expect(await databases()).toEqual([''])
   }, 60_000)
 

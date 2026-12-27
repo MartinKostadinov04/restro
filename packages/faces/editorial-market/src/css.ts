@@ -1735,6 +1735,18 @@ ${NAME_FIT_CSS}
     padding-top: 0;
   }
 }
+/* One line on a phone: the title keeps clear of the tools above it, and on the narrowest
+   screens the logo gives way, so a word of the venue's name is not cut in two. */
+@media (max-width: 640px) {
+  .rm[data-header-arrangement="compact"] .rm-titleblock {
+    padding-top: 20px;
+  }
+}
+@media (max-width: 350px) {
+  .rm[data-header-arrangement="compact"] .rm-logo {
+    max-width: 72px;
+  }
+}
 /* Navigation: the rail on the header's band, in the band's pair. On a page-coloured header it stays. */
 .rm[data-navigation-band="header"][data-header-band="ink"] .rm-sections {
   --rm-bg: var(--rm-ink);

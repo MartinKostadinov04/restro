@@ -161,6 +161,8 @@ export function useSongs(
   const [nudge, setNudge] = useState(0)
   // One action id per tap that is still unanswered: the same tap again is the same request.
   const actionId = useRef<string | null>(null)
+  /** The Free or Pay choice the last ask's id was made for: a changed one is a new send. */
+  const askedFree = useRef(false)
   /** The same, per request they are adding an ask to: one unanswered second ask each (#528). */
   const supportActions = useRef(new Map<string, string>())
   /** The same, per request he reports: the same tap again is the same report (#530). */
@@ -436,6 +438,11 @@ export function useSongs(
   const send = useCallback(
     (what: { readonly providerRef: string; readonly free?: boolean }) => {
       if (organization === null || venue === null) return
+      // A lost answer and then the other choice: the old id would be answered with the first
+      // request, and the guest would read it as what they just chose.
+      const free = what.free === true
+      if (askedFree.current !== free) actionId.current = null
+      askedFree.current = free
       actionId.current ??= crypto.randomUUID()
       setAsking(true)
       setRefusal(null)
@@ -492,7 +499,8 @@ export function useSongs(
             refresh()
           }
         } catch {
-          // The answer was lost: the same tap again is the same request (the action id stays).
+          // The answer was lost: the same tap again, with the same choice, is the same request (the
+          // action id stays).
           setRefusal('unavailable')
         }
         setAsking(false)

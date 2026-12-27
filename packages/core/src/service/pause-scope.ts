@@ -53,10 +53,20 @@ export async function orderingPaused(
   tableId: string,
   barId: string | null,
 ): Promise<boolean> {
+  return (await orderingPauseId(stx, tableId, barId)) !== null
+}
+
+/** The first pause that stands in the way of ordering at this table, or null where none does. */
+export async function orderingPauseId(
+  stx: ServiceTx,
+  tableId: string,
+  barId: string | null,
+): Promise<string | null> {
   const [active] = await stx.tx
     .select({ id: pauses.id })
     .from(pauses)
     .where(activePausesOfTable({ id: tableId, venueId: stx.venueId, barId }))
+    .orderBy(pauses.startedAt, pauses.id)
     .limit(1)
-  return active !== undefined
+  return active?.id ?? null
 }

@@ -732,6 +732,53 @@ test('the offer on a song the DJ already has opens the greeting with that song c
   })
 })
 
+// Issue 1209: a lost answer, then the other choice. The request is made and only its answer is lost,
+// so the second send is a new one and is refused, and the guest sees the first request and takes it
+// back. The browser keeps the session cookie the lost answer carried, as a phone that has had any
+// earlier answer holds it.
+test('a free ask whose answer was lost, sent again as a paid one, is refused and can be taken back', async ({
+  page,
+}) => {
+  const words = stringsFor('en_US').songs
+  runScript('./scripts/e2e/songs-guest.ts', 'free-door')
+  await page.goto(`${path}?lang=en`)
+  await songPageLoaded(page)
+  await page.getByRole('searchbox').fill('Mid')
+  const results = page.getByRole('list', { name: /songs found|намерени песни/i })
+  await expect(results.getByRole('listitem')).toHaveCount(2, { timeout: ROUND_TRIP })
+  await results.getByRole('button', { name: /Midnight Drive/ }).click()
+  const decide = page.getByRole('region', { name: words.decide.title })
+  const choice = decide.getByRole('group', { name: words.decide.kindLegend })
+  await choice.getByLabel(words.decide.kindFree, { exact: true }).check()
+
+  await page.route(
+    '**/api/songs/ask',
+    async (route) => {
+      await route.fetch()
+      await route.abort()
+    },
+    { times: 1 },
+  )
+  await decide.getByRole('button', { name: words.decide.sendFree, exact: true }).click()
+  await expect(
+    decide.getByRole('alert').filter({ hasText: words.refusal.unavailable }),
+  ).toBeVisible({ timeout: ROUND_TRIP })
+
+  await choice.getByRole('radio').first().check()
+  await decide
+    .getByRole('button', { name: words.decide.send(songAmountText(500, 'EUR', 'en_US')) })
+    .click()
+  await expect(
+    decide.getByRole('alert').filter({ hasText: words.refusal.already_supporting }),
+  ).toBeVisible({ timeout: ROUND_TRIP })
+
+  const request = page.getByTestId('song-request')
+  await expect(request).toContainText('Midnight Drive', { timeout: ROUND_TRIP })
+  await request.getByRole('button', { name: words.mine.withdraw, exact: true }).click()
+  await expect(request).toHaveAttribute('data-stage', 'ended', { timeout: ROUND_TRIP })
+  expect(read().payments).toHaveLength(0)
+})
+
 // #1011 (D162, #992): the guest chose Free on a song, and before they sent it that song went live
 // as a paid request. The venue refuses the free ask (`free_not_allowed`), and the screen must then
 // read the state again, so the form shows what is true now: the choice gone and the paid form in its

@@ -532,6 +532,13 @@ const WIDENED: readonly (readonly [string, string])[] = [
 
 /** Each departure of `packages/shell/src/design/styles/editorial.ts`, as the lines it may touch. */
 const DEPARTURES: readonly ((line: string, added: boolean) => boolean)[] = [
+  // #1038: the one-line header on a phone (Club's, not Editorial's): the title's room under the
+  // tools and the narrowest screens' smaller logo. These two new lines only.
+  (line, added) =>
+    added &&
+    /^@media \(max-width: (640|350)px\) \.rm\[data-header-arrangement="compact"\] \.rm-(titleblock \{ padding-top|logo \{ max-width)/.test(
+      line,
+    ),
   // #1038 S13: the section strip is solid page colour, so cards no longer show through it.
   (line, added) =>
     line ===

@@ -1,6 +1,6 @@
 {
-  "id": "bdff2de7-d31c-472c-a297-7dcfdc501638",
-  "prevId": "54525eac-9c58-458f-bcaf-aadbf0c19e79",
+  "id": "196a1c6a-3ee4-4b8d-9a93-d6bec4af04e8",
+  "prevId": "407d724a-1ae9-4e3d-a616-07210853a573",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -234,7 +234,7 @@
         },
         "alerts_via": {
           "name": "alerts_via",
-          "value": "\"restro\".\"alerts\".\"via\" is null or \"restro\".\"alerts\".\"via\" in ('guest_page', 'tonight', 'telegram', 'worker', 'provider')"
+          "value": "\"restro\".\"alerts\".\"via\" is null or \"restro\".\"alerts\".\"via\" in ('guest_page', 'tonight', 'telegram', 'worker', 'provider', 'studio')"
         },
         "alerts_source": {
           "name": "alerts_source",
@@ -1007,6 +1007,12 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
+        },
+        "made_by": {
+          "name": "made_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
@@ -1047,7 +1053,12 @@
         }
       },
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "auth_session_made_by": {
+          "name": "auth_session_made_by",
+          "value": "\"restro\".\"auth_session\".\"made_by\" is null or \"restro\".\"auth_session\".\"made_by\" in ('password', 'passkey', 'tablet')"
+        }
+      },
       "isRLSEnabled": false
     },
     "restro.auth_user": {
@@ -1767,7 +1778,7 @@
         },
         "design_styles_actor": {
           "name": "design_styles_actor",
-          "value": "\"restro\".\"design_styles\".\"actor\" ~ '^(user|integration):[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$'"
+          "value": "\"restro\".\"design_styles\".\"actor\" ~ '^(user|integration|operator):[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$'"
         },
         "design_styles_job_id": {
           "name": "design_styles_job_id",
@@ -1776,6 +1787,213 @@
         "design_styles_change_set_id": {
           "name": "design_styles_change_set_id",
           "value": "\"restro\".\"design_styles\".\"change_set_id\" ~ '^cs_[0-9A-Za-z]+$'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "restro.device_pairing_codes": {
+      "name": "device_pairing_codes",
+      "schema": "restro",
+      "columns": {
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "device_id": {
+          "name": "device_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "venue_id": {
+          "name": "venue_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "selector": {
+          "name": "selector",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "code_hash": {
+          "name": "code_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "wrong_tries": {
+          "name": "wrong_tries",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "ended_at": {
+          "name": "ended_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "end_reason": {
+          "name": "end_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "actor": {
+          "name": "actor",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "job_id": {
+          "name": "job_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "device_pairing_codes_live_selector": {
+          "name": "device_pairing_codes_live_selector",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "selector",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"restro\".\"device_pairing_codes\".\"ended_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "device_pairing_codes_venue_id_idx": {
+          "name": "device_pairing_codes_venue_id_idx",
+          "columns": [
+            {
+              "expression": "venue_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "device_pairing_codes_tenant_id_tenants_id_fk": {
+          "name": "device_pairing_codes_tenant_id_tenants_id_fk",
+          "tableFrom": "device_pairing_codes",
+          "tableTo": "tenants",
+          "schemaTo": "restro",
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "device_pairing_codes_venue_fk": {
+          "name": "device_pairing_codes_venue_fk",
+          "tableFrom": "device_pairing_codes",
+          "tableTo": "venues",
+          "schemaTo": "restro",
+          "columnsFrom": ["tenant_id", "venue_id"],
+          "columnsTo": ["tenant_id", "id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "device_pairing_codes_pk": {
+          "name": "device_pairing_codes_pk",
+          "columns": ["tenant_id", "device_id"]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "device_pairing_codes_device_id": {
+          "name": "device_pairing_codes_device_id",
+          "value": "\"restro\".\"device_pairing_codes\".\"device_id\" ~ '^dv_[0-9A-Za-z]+$'"
+        },
+        "device_pairing_codes_name_length": {
+          "name": "device_pairing_codes_name_length",
+          "value": "char_length(\"restro\".\"device_pairing_codes\".\"name\") between 1 and 40 and \"restro\".\"device_pairing_codes\".\"name\" = btrim(\"restro\".\"device_pairing_codes\".\"name\")"
+        },
+        "device_pairing_codes_selector": {
+          "name": "device_pairing_codes_selector",
+          "value": "\"restro\".\"device_pairing_codes\".\"selector\" ~ '^[0-9A-HJKMNP-TV-Z]{3}$'"
+        },
+        "device_pairing_codes_code_hash": {
+          "name": "device_pairing_codes_code_hash",
+          "value": "\"restro\".\"device_pairing_codes\".\"code_hash\" ~ '^[0-9a-f]{64}$'"
+        },
+        "device_pairing_codes_wrong_tries": {
+          "name": "device_pairing_codes_wrong_tries",
+          "value": "\"restro\".\"device_pairing_codes\".\"wrong_tries\" between 0 and 5"
+        },
+        "device_pairing_codes_end": {
+          "name": "device_pairing_codes_end",
+          "value": "(\"restro\".\"device_pairing_codes\".\"ended_at\" is null) = (\"restro\".\"device_pairing_codes\".\"end_reason\" is null) and (\"restro\".\"device_pairing_codes\".\"end_reason\" is null or \"restro\".\"device_pairing_codes\".\"end_reason\" in ('used', 'expired', 'locked', 'cancelled'))"
+        },
+        "device_pairing_codes_source": {
+          "name": "device_pairing_codes_source",
+          "value": "\"restro\".\"device_pairing_codes\".\"source\" in ('guest', 'staff', 'worker', 'provider', 'restro', 'pos')"
+        },
+        "device_pairing_codes_actor": {
+          "name": "device_pairing_codes_actor",
+          "value": "\"restro\".\"device_pairing_codes\".\"actor\" ~ '^(system|guest|(user|staff|integration|operator):[A-Za-z0-9][A-Za-z0-9_.:-]{0,127})$'"
+        },
+        "device_pairing_codes_job_id": {
+          "name": "device_pairing_codes_job_id",
+          "value": "\"restro\".\"device_pairing_codes\".\"job_id\" ~ '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$'"
         }
       },
       "isRLSEnabled": false
@@ -1965,7 +2183,7 @@
         },
         "events_actor": {
           "name": "events_actor",
-          "value": "\"restro\".\"events\".\"actor\" = 'system' or \"restro\".\"events\".\"actor\" ~ '^(user|integration):[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$'"
+          "value": "\"restro\".\"events\".\"actor\" = 'system' or \"restro\".\"events\".\"actor\" ~ '^(user|integration|operator):[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$'"
         },
         "events_job_id": {
           "name": "events_job_id",
@@ -2151,7 +2369,7 @@
         },
         "field_values_actor": {
           "name": "field_values_actor",
-          "value": "\"restro\".\"field_values\".\"actor\" = 'system' or \"restro\".\"field_values\".\"actor\" ~ '^(user|integration):[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$'"
+          "value": "\"restro\".\"field_values\".\"actor\" = 'system' or \"restro\".\"field_values\".\"actor\" ~ '^(user|integration|operator):[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$'"
         },
         "field_values_job_id": {
           "name": "field_values_job_id",
@@ -2215,6 +2433,13 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
+        },
+        "scenery": {
+          "name": "scenery",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
         },
         "is_current": {
           "name": "is_current",
@@ -2340,6 +2565,10 @@
         "floor_plans_name": {
           "name": "floor_plans_name",
           "value": "length(btrim(\"restro\".\"floor_plans\".\"name\")) between 1 and 60"
+        },
+        "floor_plans_scenery": {
+          "name": "floor_plans_scenery",
+          "value": "jsonb_typeof(\"restro\".\"floor_plans\".\"scenery\") = 'array' and jsonb_array_length(\"restro\".\"floor_plans\".\"scenery\") <= 1000"
         },
         "floor_plans_source": {
           "name": "floor_plans_source",
@@ -3510,7 +3739,7 @@
           "name": "venue_id",
           "type": "text",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "at": {
           "name": "at",
@@ -3523,7 +3752,7 @@
           "name": "service_date",
           "type": "date",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "kind": {
           "name": "kind",
@@ -3567,6 +3796,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "song_request_id": {
+          "name": "song_request_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "from_state": {
           "name": "from_state",
           "type": "text",
@@ -3588,6 +3823,12 @@
         "via": {
           "name": "via",
           "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "cause_seq": {
+          "name": "cause_seq",
+          "type": "bigint",
           "primaryKey": false,
           "notNull": false
         },
@@ -3736,6 +3977,94 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "log_entries_song_request_id_idx": {
+          "name": "log_entries_song_request_id_idx",
+          "columns": [
+            {
+              "expression": "song_request_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "seq",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"restro\".\"log_entries\".\"song_request_id\" is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "log_entries_payment_id_idx": {
+          "name": "log_entries_payment_id_idx",
+          "columns": [
+            {
+              "expression": "payment_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "seq",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"restro\".\"log_entries\".\"payment_id\" is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "log_entries_cause_seq_idx": {
+          "name": "log_entries_cause_seq_idx",
+          "columns": [
+            {
+              "expression": "cause_seq",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "seq",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"restro\".\"log_entries\".\"cause_seq\" is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "log_entries_organization_at_idx": {
+          "name": "log_entries_organization_at_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "at",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"restro\".\"log_entries\".\"venue_id\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -3768,13 +4097,17 @@
           "name": "log_entries_kind",
           "value": "\"restro\".\"log_entries\".\"kind\" ~ '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$'"
         },
+        "log_entries_organization": {
+          "name": "log_entries_organization",
+          "value": "(\"restro\".\"log_entries\".\"venue_id\" is null) = (\"restro\".\"log_entries\".\"service_date\" is null) and (\"restro\".\"log_entries\".\"venue_id\" is not null or \"restro\".\"log_entries\".\"retention\" = 'record')"
+        },
         "log_entries_ids": {
           "name": "log_entries_ids",
-          "value": "(\"restro\".\"log_entries\".\"sent_order_id\" is null or \"restro\".\"log_entries\".\"sent_order_id\" ~ '^so_[0-9A-Za-z]+$') and (\"restro\".\"log_entries\".\"payment_id\" is null or \"restro\".\"log_entries\".\"payment_id\" ~ '^py_[0-9A-Za-z]+$') and (\"restro\".\"log_entries\".\"table_id\" is null or \"restro\".\"log_entries\".\"table_id\" ~ '^tb_[0-9A-Za-z]+$') and (\"restro\".\"log_entries\".\"sitting_id\" is null or \"restro\".\"log_entries\".\"sitting_id\" ~ '^st_[0-9A-Za-z]+$') and (\"restro\".\"log_entries\".\"reservation_id\" is null or \"restro\".\"log_entries\".\"reservation_id\" ~ '^rv_[0-9A-Za-z]+$') and (\"restro\".\"log_entries\".\"guest_id\" is null or \"restro\".\"log_entries\".\"guest_id\" ~ '^gu_[0-9A-Za-z]+$')"
+          "value": "(\"restro\".\"log_entries\".\"sent_order_id\" is null or \"restro\".\"log_entries\".\"sent_order_id\" ~ '^so_[0-9A-Za-z]+$') and (\"restro\".\"log_entries\".\"payment_id\" is null or \"restro\".\"log_entries\".\"payment_id\" ~ '^py_[0-9A-Za-z]+$') and (\"restro\".\"log_entries\".\"table_id\" is null or \"restro\".\"log_entries\".\"table_id\" ~ '^tb_[0-9A-Za-z]+$') and (\"restro\".\"log_entries\".\"sitting_id\" is null or \"restro\".\"log_entries\".\"sitting_id\" ~ '^st_[0-9A-Za-z]+$') and (\"restro\".\"log_entries\".\"reservation_id\" is null or \"restro\".\"log_entries\".\"reservation_id\" ~ '^rv_[0-9A-Za-z]+$') and (\"restro\".\"log_entries\".\"guest_id\" is null or \"restro\".\"log_entries\".\"guest_id\" ~ '^gu_[0-9A-Za-z]+$') and (\"restro\".\"log_entries\".\"song_request_id\" is null or \"restro\".\"log_entries\".\"song_request_id\" ~ '^sq_[0-9A-Za-z]+$')"
         },
         "log_entries_via": {
           "name": "log_entries_via",
-          "value": "\"restro\".\"log_entries\".\"via\" is null or \"restro\".\"log_entries\".\"via\" in ('guest_page', 'tonight', 'telegram', 'worker', 'provider')"
+          "value": "\"restro\".\"log_entries\".\"via\" is null or \"restro\".\"log_entries\".\"via\" in ('guest_page', 'tonight', 'telegram', 'worker', 'provider', 'studio')"
         },
         "log_entries_details_object": {
           "name": "log_entries_details_object",
@@ -4112,6 +4445,374 @@
         "menus_sort_key_format": {
           "name": "menus_sort_key_format",
           "value": "\"restro\".\"menus\".\"sort_key\" ~ '^[A-Za-z][0-9A-Za-z]*$'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "restro.music_searches": {
+      "name": "music_searches",
+      "schema": "restro",
+      "columns": {
+        "provider_kind": {
+          "name": "provider_kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "quota_date": {
+          "name": "quota_date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "spent": {
+          "name": "spent",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "venues_spent": {
+          "name": "venues_spent",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "first_spent_at": {
+          "name": "first_spent_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "last_spent_at": {
+          "name": "last_spent_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "actor": {
+          "name": "actor",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "job_id": {
+          "name": "job_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "music_searches_pkey": {
+          "name": "music_searches_pkey",
+          "columns": ["provider_kind", "quota_date"]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "music_searches_provider_kind": {
+          "name": "music_searches_provider_kind",
+          "value": "\"restro\".\"music_searches\".\"provider_kind\" ~ '^[a-z][a-z0-9-]{0,31}$'"
+        },
+        "music_searches_spent": {
+          "name": "music_searches_spent",
+          "value": "\"restro\".\"music_searches\".\"spent\" >= 0"
+        },
+        "music_searches_venues_spent": {
+          "name": "music_searches_venues_spent",
+          "value": "\"restro\".\"music_searches\".\"venues_spent\" >= 0"
+        },
+        "music_searches_source": {
+          "name": "music_searches_source",
+          "value": "\"restro\".\"music_searches\".\"source\" in ('guest', 'staff', 'worker', 'provider', 'restro', 'pos')"
+        },
+        "music_searches_actor": {
+          "name": "music_searches_actor",
+          "value": "\"restro\".\"music_searches\".\"actor\" ~ '^(system|guest|(user|staff|integration|operator):[A-Za-z0-9][A-Za-z0-9_.:-]{0,127})$'"
+        },
+        "music_searches_job_id": {
+          "name": "music_searches_job_id",
+          "value": "\"restro\".\"music_searches\".\"job_id\" ~ '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "restro.music_venue_searches": {
+      "name": "music_venue_searches",
+      "schema": "restro",
+      "columns": {
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "venue_id": {
+          "name": "venue_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "provider_kind": {
+          "name": "provider_kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "quota_date": {
+          "name": "quota_date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "spent": {
+          "name": "spent",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "first_spent_at": {
+          "name": "first_spent_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "last_spent_at": {
+          "name": "last_spent_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "actor": {
+          "name": "actor",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "job_id": {
+          "name": "job_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "music_venue_searches_venue_id_idx": {
+          "name": "music_venue_searches_venue_id_idx",
+          "columns": [
+            {
+              "expression": "venue_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "music_venue_searches_tenant_id_tenants_id_fk": {
+          "name": "music_venue_searches_tenant_id_tenants_id_fk",
+          "tableFrom": "music_venue_searches",
+          "tableTo": "tenants",
+          "schemaTo": "restro",
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "music_venue_searches_venue_fk": {
+          "name": "music_venue_searches_venue_fk",
+          "tableFrom": "music_venue_searches",
+          "tableTo": "venues",
+          "schemaTo": "restro",
+          "columnsFrom": ["tenant_id", "venue_id"],
+          "columnsTo": ["tenant_id", "id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "music_venue_searches_pkey": {
+          "name": "music_venue_searches_pkey",
+          "columns": ["tenant_id", "provider_kind", "quota_date", "venue_id"]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "music_venue_searches_provider_kind": {
+          "name": "music_venue_searches_provider_kind",
+          "value": "\"restro\".\"music_venue_searches\".\"provider_kind\" ~ '^[a-z][a-z0-9-]{0,31}$'"
+        },
+        "music_venue_searches_spent": {
+          "name": "music_venue_searches_spent",
+          "value": "\"restro\".\"music_venue_searches\".\"spent\" >= 0"
+        },
+        "music_venue_searches_source": {
+          "name": "music_venue_searches_source",
+          "value": "\"restro\".\"music_venue_searches\".\"source\" in ('guest', 'staff', 'worker', 'provider', 'restro', 'pos')"
+        },
+        "music_venue_searches_actor": {
+          "name": "music_venue_searches_actor",
+          "value": "\"restro\".\"music_venue_searches\".\"actor\" ~ '^(system|guest|(user|staff|integration|operator):[A-Za-z0-9][A-Za-z0-9_.:-]{0,127})$'"
+        },
+        "music_venue_searches_job_id": {
+          "name": "music_venue_searches_job_id",
+          "value": "\"restro\".\"music_venue_searches\".\"job_id\" ~ '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "restro.night_items": {
+      "name": "night_items",
+      "schema": "restro",
+      "columns": {
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "venue_id": {
+          "name": "venue_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "service_date": {
+          "name": "service_date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "item_id": {
+          "name": "item_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "quantity": {
+          "name": "quantity",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "amount_minor": {
+          "name": "amount_minor",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "sent_orders": {
+          "name": "sent_orders",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "actor": {
+          "name": "actor",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "job_id": {
+          "name": "job_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "night_items_tenant_id_tenants_id_fk": {
+          "name": "night_items_tenant_id_tenants_id_fk",
+          "tableFrom": "night_items",
+          "tableTo": "tenants",
+          "schemaTo": "restro",
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "night_items_venue_fk": {
+          "name": "night_items_venue_fk",
+          "tableFrom": "night_items",
+          "tableTo": "venues",
+          "schemaTo": "restro",
+          "columnsFrom": ["tenant_id", "venue_id"],
+          "columnsTo": ["tenant_id", "id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "night_items_pk": {
+          "name": "night_items_pk",
+          "columns": ["tenant_id", "venue_id", "service_date", "item_id"]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "night_items_item_id": {
+          "name": "night_items_item_id",
+          "value": "\"restro\".\"night_items\".\"item_id\" ~ '^nd_[0-9A-Za-z]+$'"
+        },
+        "night_items_quantity": {
+          "name": "night_items_quantity",
+          "value": "\"restro\".\"night_items\".\"quantity\" > 0"
+        },
+        "night_items_amount_minor": {
+          "name": "night_items_amount_minor",
+          "value": "\"restro\".\"night_items\".\"amount_minor\" >= 0"
+        },
+        "night_items_sent_orders": {
+          "name": "night_items_sent_orders",
+          "value": "\"restro\".\"night_items\".\"sent_orders\" > 0"
+        },
+        "night_items_source": {
+          "name": "night_items_source",
+          "value": "\"restro\".\"night_items\".\"source\" in ('guest', 'staff', 'worker', 'provider', 'restro', 'pos')"
+        },
+        "night_items_actor": {
+          "name": "night_items_actor",
+          "value": "\"restro\".\"night_items\".\"actor\" ~ '^(system|guest|(user|staff|integration|operator):[A-Za-z0-9][A-Za-z0-9_.:-]{0,127})$'"
+        },
+        "night_items_job_id": {
+          "name": "night_items_job_id",
+          "value": "\"restro\".\"night_items\".\"job_id\" ~ '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$'"
         }
       },
       "isRLSEnabled": false
@@ -4698,6 +5399,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "paying_paused_seq": {
+          "name": "paying_paused_seq",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
         "refund_route_off_at": {
           "name": "refund_route_off_at",
           "type": "timestamp with time zone",
@@ -4947,6 +5654,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "provider_account_ref": {
+          "name": "provider_account_ref",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "form_values": {
           "name": "form_values",
           "type": "jsonb",
@@ -5124,7 +5837,7 @@
         },
         "payment_holds_state": {
           "name": "payment_holds_state",
-          "value": "\"restro\".\"payment_holds\".\"state\" in ('requested', 'awaiting_guest', 'held', 'releasing', 'released', 'captured', 'capture_failed')"
+          "value": "\"restro\".\"payment_holds\".\"state\" in ('requested', 'awaiting_guest', 'held', 'releasing', 'released', 'captured', 'capture_failed', 'not_charged', 'outcome_unknown')"
         },
         "payment_holds_reason": {
           "name": "payment_holds_reason",
@@ -5162,6 +5875,10 @@
           "name": "payment_holds_provider_payment_ref",
           "value": "\"restro\".\"payment_holds\".\"provider_payment_ref\" is null or \"restro\".\"payment_holds\".\"provider_payment_ref\" ~ '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,254}$'"
         },
+        "payment_holds_provider_account_ref": {
+          "name": "payment_holds_provider_account_ref",
+          "value": "\"restro\".\"payment_holds\".\"provider_account_ref\" is null or \"restro\".\"payment_holds\".\"provider_account_ref\" ~ '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,254}$'"
+        },
         "payment_holds_form_values": {
           "name": "payment_holds_form_values",
           "value": "\"restro\".\"payment_holds\".\"form_values\" is null or (\"restro\".\"payment_holds\".\"state\" = 'awaiting_guest' and jsonb_typeof(\"restro\".\"payment_holds\".\"form_values\") = 'object')"
@@ -5172,7 +5889,7 @@
         },
         "payment_holds_settled": {
           "name": "payment_holds_settled",
-          "value": "(\"restro\".\"payment_holds\".\"settled_at\" is not null) = (\"restro\".\"payment_holds\".\"state\" in ('released', 'captured', 'capture_failed'))"
+          "value": "(\"restro\".\"payment_holds\".\"settled_at\" is not null) = (\"restro\".\"payment_holds\".\"state\" in ('released', 'captured', 'capture_failed', 'not_charged', 'outcome_unknown'))"
         },
         "payment_holds_source": {
           "name": "payment_holds_source",
@@ -5346,6 +6063,27 @@
           ],
           "isUnique": false,
           "where": "\"restro\".\"payment_lines\".\"open\"",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "payment_lines_venue_id_updated_at_idx": {
+          "name": "payment_lines_venue_id_updated_at_idx",
+          "columns": [
+            {
+              "expression": "venue_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "updated_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -5565,6 +6303,42 @@
           "primaryKey": false,
           "notNull": false
         },
+        "unknown_at": {
+          "name": "unknown_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "answer": {
+          "name": "answer",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "answered_at": {
+          "name": "answered_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "answered_by": {
+          "name": "answered_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "no_receipt_at": {
+          "name": "no_receipt_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "no_receipt_by": {
+          "name": "no_receipt_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "source": {
           "name": "source",
           "type": "text",
@@ -5645,6 +6419,28 @@
           ],
           "isUnique": true,
           "where": "\"restro\".\"payment_refunds\".\"origin\" = 'line' and \"restro\".\"payment_refunds\".\"failed_at\" is null and \"restro\".\"payment_refunds\".\"hold_id\" is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "payment_refunds_share_ended_unique": {
+          "name": "payment_refunds_share_ended_unique",
+          "columns": [
+            {
+              "expression": "payment_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "hold_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"restro\".\"payment_refunds\".\"origin\" = 'share_ended' and \"restro\".\"payment_refunds\".\"failed_at\" is null",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -5790,11 +6586,15 @@
       "checkConstraints": {
         "payment_refunds_origin": {
           "name": "payment_refunds_origin",
-          "value": "\"restro\".\"payment_refunds\".\"origin\" in ('provider', 'line')"
+          "value": "\"restro\".\"payment_refunds\".\"origin\" in ('provider', 'line', 'share_ended')"
+        },
+        "payment_refunds_share_ended": {
+          "name": "payment_refunds_share_ended",
+          "value": "\"restro\".\"payment_refunds\".\"origin\" <> 'share_ended' or \"restro\".\"payment_refunds\".\"hold_id\" is not null"
         },
         "payment_refunds_line": {
           "name": "payment_refunds_line",
-          "value": "(\"restro\".\"payment_refunds\".\"origin\" = 'line') = (\"restro\".\"payment_refunds\".\"line_position\" is not null) and (\"restro\".\"payment_refunds\".\"line_position\" is null or \"restro\".\"payment_refunds\".\"line_position\" >= 1) and (\"restro\".\"payment_refunds\".\"confirmed_at\" is null or \"restro\".\"payment_refunds\".\"origin\" = 'line')"
+          "value": "(\"restro\".\"payment_refunds\".\"origin\" = 'line') = (\"restro\".\"payment_refunds\".\"line_position\" is not null) and (\"restro\".\"payment_refunds\".\"line_position\" is null or \"restro\".\"payment_refunds\".\"line_position\" >= 1) and (\"restro\".\"payment_refunds\".\"confirmed_at\" is null or \"restro\".\"payment_refunds\".\"origin\" in ('line', 'share_ended'))"
         },
         "payment_refunds_id_format": {
           "name": "payment_refunds_id_format",
@@ -5811,6 +6611,18 @@
         "payment_refunds_storno": {
           "name": "payment_refunds_storno",
           "value": "(\"restro\".\"payment_refunds\".\"storno_at\" is null) = (\"restro\".\"payment_refunds\".\"storno_by\" is null) and (\"restro\".\"payment_refunds\".\"storno_by\" is null or \"restro\".\"payment_refunds\".\"storno_by\" ~ '^(system|guest|(user|staff|integration|operator):[A-Za-z0-9][A-Za-z0-9_.:-]{0,127})$')"
+        },
+        "payment_refunds_unknown": {
+          "name": "payment_refunds_unknown",
+          "value": "\"restro\".\"payment_refunds\".\"unknown_at\" is null or \"restro\".\"payment_refunds\".\"origin\" in ('line', 'share_ended')"
+        },
+        "payment_refunds_answer": {
+          "name": "payment_refunds_answer",
+          "value": "(\"restro\".\"payment_refunds\".\"answer\" is null) = (\"restro\".\"payment_refunds\".\"answered_at\" is null) and (\"restro\".\"payment_refunds\".\"answer\" is null) = (\"restro\".\"payment_refunds\".\"answered_by\" is null) and (\"restro\".\"payment_refunds\".\"answer\" is null or (\"restro\".\"payment_refunds\".\"unknown_at\" is not null and \"restro\".\"payment_refunds\".\"answer\" in ('refunded', 'not_refunded') and \"restro\".\"payment_refunds\".\"answered_by\" ~ '^(system|guest|(user|staff|integration|operator):[A-Za-z0-9][A-Za-z0-9_.:-]{0,127})$')) and (\"restro\".\"payment_refunds\".\"answer\" is distinct from 'not_refunded' or \"restro\".\"payment_refunds\".\"failed_at\" is not null or \"restro\".\"payment_refunds\".\"provider_refund_ref\" is not null)"
+        },
+        "payment_refunds_no_receipt": {
+          "name": "payment_refunds_no_receipt",
+          "value": "(\"restro\".\"payment_refunds\".\"no_receipt_at\" is null) = (\"restro\".\"payment_refunds\".\"no_receipt_by\" is null) and (\"restro\".\"payment_refunds\".\"no_receipt_by\" is null or \"restro\".\"payment_refunds\".\"no_receipt_by\" ~ '^(system|guest|(user|staff|integration|operator):[A-Za-z0-9][A-Za-z0-9_.:-]{0,127})$')"
         },
         "payment_refunds_source": {
           "name": "payment_refunds_source",
@@ -5902,6 +6714,18 @@
           "primaryKey": false,
           "notNull": false
         },
+        "cause_seq": {
+          "name": "cause_seq",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "request_id": {
+          "name": "request_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "at": {
           "name": "at",
           "type": "timestamp with time zone",
@@ -5946,6 +6770,28 @@
             }
           ],
           "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "payment_steps_cause_seq_idx": {
+          "name": "payment_steps_cause_seq_idx",
+          "columns": [
+            {
+              "expression": "cause_seq",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "seq",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"restro\".\"payment_steps\".\"cause_seq\" is not null",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -6017,6 +6863,10 @@
           "name": "payment_steps_lines",
           "value": "\"restro\".\"payment_steps\".\"lines\" is null or (\"restro\".\"payment_steps\".\"step\" = 'undoIsolate' and \"restro\".\"payment_steps\".\"outcome\" = 'attempting'\n        and case when jsonb_typeof(\"restro\".\"payment_steps\".\"lines\") = 'array'\n          then jsonb_array_length(\"restro\".\"payment_steps\".\"lines\") between 1 and 500\n            and not jsonb_path_exists(\"restro\".\"payment_steps\".\"lines\", '$[*] ? (@.type() != \"object\" || !exists(@.pos) || !exists(@.quantity) || !exists(@.amountMinor) || @.pos.type() != \"string\" || !(@.pos like_regex \"^.{1,200}$\") || @.quantity.type() != \"string\" || !(@.quantity like_regex \"^-?(0|[1-9][0-9]{0,14})([.][0-9]{1,6})?$\") || @.amountMinor.type() != \"number\" || @.amountMinor.floor() != @.amountMinor)')\n          else false end)"
         },
+        "payment_steps_request_id": {
+          "name": "payment_steps_request_id",
+          "value": "\"restro\".\"payment_steps\".\"request_id\" is null or (\"restro\".\"payment_steps\".\"outcome\" <> 'attempting' and \"restro\".\"payment_steps\".\"request_id\" ~ '^req_[A-Za-z0-9]{1,64}$')"
+        },
         "payment_steps_source": {
           "name": "payment_steps_source",
           "value": "\"restro\".\"payment_steps\".\"source\" in ('guest', 'staff', 'worker', 'provider', 'restro', 'pos')"
@@ -6058,13 +6908,25 @@
           "name": "table_id",
           "type": "text",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "sitting_id": {
           "name": "sitting_id",
           "type": "text",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
+        },
+        "reservation_id": {
+          "name": "reservation_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "song_request_id": {
+          "name": "song_request_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         },
         "bar_id": {
           "name": "bar_id",
@@ -6126,6 +6988,19 @@
           "primaryKey": false,
           "notNull": true,
           "default": 0
+        },
+        "advance_minor": {
+          "name": "advance_minor",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "advance_reservation_id": {
+          "name": "advance_reservation_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         },
         "captured_minor": {
           "name": "captured_minor",
@@ -6218,6 +7093,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "provider_account_ref": {
+          "name": "provider_account_ref",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "form_values": {
           "name": "form_values",
           "type": "jsonb",
@@ -6275,6 +7156,12 @@
         "receipt_email": {
           "name": "receipt_email",
           "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "lines_back_at": {
+          "name": "lines_back_at",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
         },
@@ -6389,6 +7276,96 @@
           "method": "btree",
           "with": {}
         },
+        "payments_venue_id_service_date_idx": {
+          "name": "payments_venue_id_service_date_idx",
+          "columns": [
+            {
+              "expression": "venue_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "service_date",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "payments_venue_id_updated_at_idx": {
+          "name": "payments_venue_id_updated_at_idx",
+          "columns": [
+            {
+              "expression": "venue_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "updated_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "payments_reservation_id_idx": {
+          "name": "payments_reservation_id_idx",
+          "columns": [
+            {
+              "expression": "reservation_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"restro\".\"payments\".\"reservation_id\" is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "payments_advance_reservation_unique": {
+          "name": "payments_advance_reservation_unique",
+          "columns": [
+            {
+              "expression": "advance_reservation_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"restro\".\"payments\".\"advance_reservation_id\" is not null and \"restro\".\"payments\".\"state\" not in ('released', 'stranded') and not (\"restro\".\"payments\".\"state\" = 'not_charged' and \"restro\".\"payments\".\"lines_back_at\" is not null)",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "payments_song_request_id_idx": {
+          "name": "payments_song_request_id_idx",
+          "columns": [
+            {
+              "expression": "song_request_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"restro\".\"payments\".\"song_request_id\" is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "payments_retain_until_idx": {
           "name": "payments_retain_until_idx",
           "columns": [
@@ -6468,6 +7445,36 @@
           "onDelete": "no action",
           "onUpdate": "no action"
         },
+        "payments_reservation_fk": {
+          "name": "payments_reservation_fk",
+          "tableFrom": "payments",
+          "tableTo": "reservations",
+          "schemaTo": "restro",
+          "columnsFrom": ["tenant_id", "reservation_id"],
+          "columnsTo": ["tenant_id", "id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "payments_advance_reservation_fk": {
+          "name": "payments_advance_reservation_fk",
+          "tableFrom": "payments",
+          "tableTo": "reservations",
+          "schemaTo": "restro",
+          "columnsFrom": ["tenant_id", "advance_reservation_id"],
+          "columnsTo": ["tenant_id", "id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "payments_song_request_fk": {
+          "name": "payments_song_request_fk",
+          "tableFrom": "payments",
+          "tableTo": "song_requests",
+          "schemaTo": "restro",
+          "columnsFrom": ["tenant_id", "song_request_id"],
+          "columnsTo": ["tenant_id", "id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
         "payments_bar_fk": {
           "name": "payments_bar_fk",
           "tableFrom": "payments",
@@ -6525,11 +7532,23 @@
         },
         "payments_kind": {
           "name": "payments_kind",
-          "value": "\"restro\".\"payments\".\"kind\" in ('on_bill', 'pay_first')"
+          "value": "\"restro\".\"payments\".\"kind\" in ('on_bill', 'pay_first', 'prepayment', 'song_request')"
+        },
+        "payments_table_or_reservation": {
+          "name": "payments_table_or_reservation",
+          "value": "case when \"restro\".\"payments\".\"kind\" = 'prepayment' then \"restro\".\"payments\".\"reservation_id\" is not null and \"restro\".\"payments\".\"song_request_id\" is null and \"restro\".\"payments\".\"table_id\" is null and \"restro\".\"payments\".\"sitting_id\" is null when \"restro\".\"payments\".\"kind\" = 'song_request' then \"restro\".\"payments\".\"song_request_id\" is not null and \"restro\".\"payments\".\"reservation_id\" is null and \"restro\".\"payments\".\"table_id\" is null and \"restro\".\"payments\".\"sitting_id\" is null else \"restro\".\"payments\".\"reservation_id\" is null and \"restro\".\"payments\".\"song_request_id\" is null and \"restro\".\"payments\".\"table_id\" is not null and \"restro\".\"payments\".\"sitting_id\" is not null end"
+        },
+        "payments_reservation_id_format": {
+          "name": "payments_reservation_id_format",
+          "value": "\"restro\".\"payments\".\"reservation_id\" is null or \"restro\".\"payments\".\"reservation_id\" ~ '^rv_[0-9A-Za-z]+$'"
+        },
+        "payments_song_request_id_format": {
+          "name": "payments_song_request_id_format",
+          "value": "\"restro\".\"payments\".\"song_request_id\" is null or \"restro\".\"payments\".\"song_request_id\" ~ '^sq_[0-9A-Za-z]+$'"
         },
         "payments_state": {
           "name": "payments_state",
-          "value": "\"restro\".\"payments\".\"state\" in ('requested', 'priced', 'awaiting_guest', 'held', 'queued', 'isolated', 'entered', 'checked', 'closed', 'cancelling', 'captured', 'released', 'unconfirmed', 'stranded', 'capture_failed')"
+          "value": "\"restro\".\"payments\".\"state\" in ('requested', 'priced', 'awaiting_guest', 'held', 'queued', 'isolated', 'entered', 'checked', 'closed', 'cancelling', 'captured', 'released', 'unconfirmed', 'stranded', 'capture_failed', 'not_charged', 'outcome_unknown')"
         },
         "payments_pay_first_sent_order": {
           "name": "payments_pay_first_sent_order",
@@ -6550,6 +7569,10 @@
         "payments_amounts": {
           "name": "payments_amounts",
           "value": "\"restro\".\"payments\".\"tip_minor\" >= 0 and (\"restro\".\"payments\".\"amount_minor\" is null or \"restro\".\"payments\".\"amount_minor\" >= \"restro\".\"payments\".\"tip_minor\")"
+        },
+        "payments_advance": {
+          "name": "payments_advance",
+          "value": "\"restro\".\"payments\".\"advance_minor\" >= 0 and (\"restro\".\"payments\".\"advance_minor\" = 0) = (\"restro\".\"payments\".\"advance_reservation_id\" is null) and (\"restro\".\"payments\".\"advance_minor\" = 0 or \"restro\".\"payments\".\"kind\" = 'on_bill') and (\"restro\".\"payments\".\"advance_reservation_id\" is null or \"restro\".\"payments\".\"advance_reservation_id\" ~ '^rv_[0-9A-Za-z]+$')"
         },
         "payments_captured_minor": {
           "name": "payments_captured_minor",
@@ -6579,6 +7602,10 @@
           "name": "payments_provider_payment_ref",
           "value": "\"restro\".\"payments\".\"provider_payment_ref\" is null or \"restro\".\"payments\".\"provider_payment_ref\" ~ '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,254}$'"
         },
+        "payments_provider_account_ref": {
+          "name": "payments_provider_account_ref",
+          "value": "\"restro\".\"payments\".\"provider_account_ref\" is null or \"restro\".\"payments\".\"provider_account_ref\" ~ '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,254}$'"
+        },
         "payments_fiscal_numbers": {
           "name": "payments_fiscal_numbers",
           "value": "(\"restro\".\"payments\".\"receipt_number\" is null or char_length(\"restro\".\"payments\".\"receipt_number\") between 1 and 64) and (\"restro\".\"payments\".\"fiscal_memory_number\" is null or char_length(\"restro\".\"payments\".\"fiscal_memory_number\") between 1 and 64)"
@@ -6599,9 +7626,13 @@
           "name": "payments_form_values",
           "value": "\"restro\".\"payments\".\"form_values\" is null or (\"restro\".\"payments\".\"state\" = 'awaiting_guest' and jsonb_typeof(\"restro\".\"payments\".\"form_values\") = 'object')"
         },
+        "payments_lines_back": {
+          "name": "payments_lines_back",
+          "value": "\"restro\".\"payments\".\"lines_back_at\" is null or \"restro\".\"payments\".\"kind\" in ('on_bill', 'pay_first')"
+        },
         "payments_settled": {
           "name": "payments_settled",
-          "value": "(\"restro\".\"payments\".\"settled_at\" is not null) = (\"restro\".\"payments\".\"state\" in ('captured', 'released', 'unconfirmed', 'stranded', 'capture_failed'))"
+          "value": "(\"restro\".\"payments\".\"settled_at\" is not null) = (\"restro\".\"payments\".\"state\" in ('captured', 'released', 'unconfirmed', 'stranded', 'capture_failed', 'not_charged', 'outcome_unknown'))"
         },
         "payments_group": {
           "name": "payments_group",
@@ -6791,12 +7822,31 @@
           "primaryKey": false,
           "notNull": true
         },
+        "payment_flag": {
+          "name": "payment_flag",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": false
+        },
         "state": {
           "name": "state",
           "type": "text",
           "primaryKey": false,
           "notNull": true,
           "default": "'active'"
+        },
+        "missing_since": {
+          "name": "missing_since",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "missing_reads": {
+          "name": "missing_reads",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
         },
         "table_id": {
           "name": "table_id",
@@ -6941,6 +7991,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "provider_at": {
+          "name": "provider_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
         "received_at": {
           "name": "received_at",
           "type": "timestamp with time zone",
@@ -6950,6 +8006,18 @@
         },
         "handled_at": {
           "name": "handled_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "outcome": {
+          "name": "outcome",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "team_told_at": {
+          "name": "team_told_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
@@ -6986,6 +8054,22 @@
           ],
           "isUnique": false,
           "where": "\"restro\".\"provider_notices\".\"handled_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "provider_notices_untold_idx": {
+          "name": "provider_notices_untold_idx",
+          "columns": [
+            {
+              "expression": "seq",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"restro\".\"provider_notices\".\"team_told_at\" is null and \"restro\".\"provider_notices\".\"kind\" = 'access_lost' and \"restro\".\"provider_notices\".\"outcome\" = 'unknown_account'",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -7029,6 +8113,10 @@
         "provider_notices_handled_after_received": {
           "name": "provider_notices_handled_after_received",
           "value": "\"restro\".\"provider_notices\".\"handled_at\" is null or \"restro\".\"provider_notices\".\"handled_at\" >= \"restro\".\"provider_notices\".\"received_at\""
+        },
+        "provider_notices_outcome": {
+          "name": "provider_notices_outcome",
+          "value": "\"restro\".\"provider_notices\".\"outcome\" is null or (\"restro\".\"provider_notices\".\"handled_at\" is not null and \"restro\".\"provider_notices\".\"outcome\" in ('recorded', 'queued', 'connection', 'unchanged', 'no_handler', 'unknown_account', 'not_ours', 'refused'))"
         },
         "provider_notices_source": {
           "name": "provider_notices_source",
@@ -7997,6 +9085,13 @@
           "primaryKey": false,
           "notNull": false
         },
+        "ended_by_night": {
+          "name": "ended_by_night",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
         "pay_rule": {
           "name": "pay_rule",
           "type": "text",
@@ -8027,6 +9122,19 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
+        },
+        "prepay_method": {
+          "name": "prepay_method",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "prepay_return": {
+          "name": "prepay_return",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'none'"
         },
         "guest_token_hash": {
           "name": "guest_token_hash",
@@ -8268,6 +9376,10 @@
           "name": "reservations_note",
           "value": "\"restro\".\"reservations\".\"note\" is null or length(\"restro\".\"reservations\".\"note\") <= 500"
         },
+        "reservations_ended_by_night": {
+          "name": "reservations_ended_by_night",
+          "value": "not \"restro\".\"reservations\".\"ended_by_night\" or \"restro\".\"reservations\".\"status\" in ('finished', 'no_show', 'not_seated', 'declined')"
+        },
         "reservations_reason": {
           "name": "reservations_reason",
           "value": "\"restro\".\"reservations\".\"reason\" is null or \"restro\".\"reservations\".\"reason\" ~ '^[a-z][a-z0-9_]{0,63}$'"
@@ -8300,6 +9412,14 @@
           "name": "reservations_prepay_payment_id",
           "value": "\"restro\".\"reservations\".\"prepay_payment_id\" is null or \"restro\".\"reservations\".\"prepay_payment_id\" ~ '^py_[0-9A-Za-z]+$'"
         },
+        "reservations_prepay_method": {
+          "name": "reservations_prepay_method",
+          "value": "\"restro\".\"reservations\".\"prepay_method\" is null or (\"restro\".\"reservations\".\"prepay_method\" in ('cash', 'card', 'bank_transfer', 'online') and \"restro\".\"reservations\".\"prepay_minor\" is not null)"
+        },
+        "reservations_prepay_return": {
+          "name": "reservations_prepay_return",
+          "value": "\"restro\".\"reservations\".\"prepay_return\" in ('none', 'kept', 'to_give_back', 'given_back') and (\"restro\".\"reservations\".\"prepay_return\" = 'none' or \"restro\".\"reservations\".\"prepay_minor\" is not null)"
+        },
         "reservations_pay_rule": {
           "name": "reservations_pay_rule",
           "value": "\"restro\".\"reservations\".\"pay_rule\" is null or \"restro\".\"reservations\".\"pay_rule\" ~ '^[a-z][a-z0-9_]{0,63}$'"
@@ -8315,6 +9435,449 @@
         "reservations_job_id": {
           "name": "reservations_job_id",
           "value": "\"restro\".\"reservations\".\"job_id\" ~ '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "restro.role_assignments": {
+      "name": "role_assignments",
+      "schema": "restro",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "staff_member_id": {
+          "name": "staff_member_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "role_id": {
+          "name": "role_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "role_holder": {
+          "name": "role_holder",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "venue_id": {
+          "name": "venue_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "ended_at": {
+          "name": "ended_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "actor": {
+          "name": "actor",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "job_id": {
+          "name": "job_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "role_assignments_live_venue_unique": {
+          "name": "role_assignments_live_venue_unique",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "staff_member_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "role_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "venue_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"restro\".\"role_assignments\".\"venue_id\" is not null and \"restro\".\"role_assignments\".\"ended_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "role_assignments_live_organization_unique": {
+          "name": "role_assignments_live_organization_unique",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "staff_member_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "role_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"restro\".\"role_assignments\".\"venue_id\" is null and \"restro\".\"role_assignments\".\"ended_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "role_assignments_role_id_idx": {
+          "name": "role_assignments_role_id_idx",
+          "columns": [
+            {
+              "expression": "role_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "role_assignments_venue_id_idx": {
+          "name": "role_assignments_venue_id_idx",
+          "columns": [
+            {
+              "expression": "venue_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "role_assignments_tenant_id_tenants_id_fk": {
+          "name": "role_assignments_tenant_id_tenants_id_fk",
+          "tableFrom": "role_assignments",
+          "tableTo": "tenants",
+          "schemaTo": "restro",
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "role_assignments_venue_fk": {
+          "name": "role_assignments_venue_fk",
+          "tableFrom": "role_assignments",
+          "tableTo": "venues",
+          "schemaTo": "restro",
+          "columnsFrom": ["tenant_id", "venue_id"],
+          "columnsTo": ["tenant_id", "id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "role_assignments_staff_member_fk": {
+          "name": "role_assignments_staff_member_fk",
+          "tableFrom": "role_assignments",
+          "tableTo": "staff_members",
+          "schemaTo": "restro",
+          "columnsFrom": ["tenant_id", "staff_member_id"],
+          "columnsTo": ["tenant_id", "id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "role_assignments_role_fk": {
+          "name": "role_assignments_role_fk",
+          "tableFrom": "role_assignments",
+          "tableTo": "roles",
+          "schemaTo": "restro",
+          "columnsFrom": ["tenant_id", "role_id", "role_holder"],
+          "columnsTo": ["tenant_id", "id", "holder"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "role_assignments_id_format": {
+          "name": "role_assignments_id_format",
+          "value": "\"restro\".\"role_assignments\".\"id\" ~ '^ra_[0-9A-Za-z]+$'"
+        },
+        "role_assignments_holder": {
+          "name": "role_assignments_holder",
+          "value": "\"restro\".\"role_assignments\".\"role_holder\" in ('owner', 'admin', 'any')"
+        },
+        "role_assignments_owner_everywhere": {
+          "name": "role_assignments_owner_everywhere",
+          "value": "\"restro\".\"role_assignments\".\"role_holder\" <> 'owner' or \"restro\".\"role_assignments\".\"venue_id\" is null"
+        },
+        "role_assignments_source": {
+          "name": "role_assignments_source",
+          "value": "\"restro\".\"role_assignments\".\"source\" in ('guest', 'staff', 'worker', 'provider', 'restro', 'pos')"
+        },
+        "role_assignments_actor": {
+          "name": "role_assignments_actor",
+          "value": "\"restro\".\"role_assignments\".\"actor\" ~ '^(system|guest|(user|staff|integration|operator):[A-Za-z0-9][A-Za-z0-9_.:-]{0,127})$'"
+        },
+        "role_assignments_job_id": {
+          "name": "role_assignments_job_id",
+          "value": "\"restro\".\"role_assignments\".\"job_id\" ~ '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "restro.roles": {
+      "name": "roles",
+      "schema": "restro",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "permissions": {
+          "name": "permissions",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "edited_at": {
+          "name": "edited_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "catalogue_seen": {
+          "name": "catalogue_seen",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "made_from": {
+          "name": "made_from",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "version": {
+          "name": "version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "archived_at": {
+          "name": "archived_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "holder": {
+          "name": "holder",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "generated": {
+            "as": "case kind when 'owner' then 'owner' when 'admin' then 'admin' when 'shared_tablet' then 'tablet' else 'any' end",
+            "type": "stored"
+          }
+        },
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "actor": {
+          "name": "actor",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "job_id": {
+          "name": "job_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "roles_shipped_unique": {
+          "name": "roles_shipped_unique",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "kind",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"restro\".\"roles\".\"kind\" in ('owner', 'admin', 'shared_tablet') and \"restro\".\"roles\".\"archived_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "roles_tenant_id_tenants_id_fk": {
+          "name": "roles_tenant_id_tenants_id_fk",
+          "tableFrom": "roles",
+          "tableTo": "tenants",
+          "schemaTo": "restro",
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "roles_tenant_id_id_holder_unique": {
+          "name": "roles_tenant_id_id_holder_unique",
+          "nullsNotDistinct": false,
+          "columns": ["tenant_id", "id", "holder"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "roles_id_format": {
+          "name": "roles_id_format",
+          "value": "\"restro\".\"roles\".\"id\" ~ '^rl_[0-9A-Za-z]+$'"
+        },
+        "roles_name_length": {
+          "name": "roles_name_length",
+          "value": "char_length(\"restro\".\"roles\".\"name\") between 1 and 120 and \"restro\".\"roles\".\"name\" = btrim(\"restro\".\"roles\".\"name\")"
+        },
+        "roles_kind": {
+          "name": "roles_kind",
+          "value": "\"restro\".\"roles\".\"kind\" is null or \"restro\".\"roles\".\"kind\" in ('owner', 'admin', 'venue_owner', 'manager', 'staff', 'shared_tablet')"
+        },
+        "roles_made_from": {
+          "name": "roles_made_from",
+          "value": "\"restro\".\"roles\".\"made_from\" is null or \"restro\".\"roles\".\"made_from\" in ('owner', 'admin', 'venue_owner', 'manager', 'staff', 'shared_tablet')"
+        },
+        "roles_permissions": {
+          "name": "roles_permissions",
+          "value": "array_position(\"restro\".\"roles\".\"permissions\", null) is null and (cardinality(\"restro\".\"roles\".\"permissions\") = 0 or array_to_string(\"restro\".\"roles\".\"permissions\", ',') ~ '^[a-z_]+[.][a-z_]+(,[a-z_]+[.][a-z_]+)*$') and array_to_string(\"restro\".\"roles\".\"permissions\", ',') !~ '(^|,)restro[.]'"
+        },
+        "roles_owner_fixed": {
+          "name": "roles_owner_fixed",
+          "value": "\"restro\".\"roles\".\"kind\" is distinct from 'owner' or (\"restro\".\"roles\".\"edited_at\" is null and \"restro\".\"roles\".\"archived_at\" is null)"
+        },
+        "roles_versions": {
+          "name": "roles_versions",
+          "value": "\"restro\".\"roles\".\"catalogue_seen\" > 0 and \"restro\".\"roles\".\"version\" > 0"
+        },
+        "roles_source": {
+          "name": "roles_source",
+          "value": "\"restro\".\"roles\".\"source\" in ('guest', 'staff', 'worker', 'provider', 'restro', 'pos')"
+        },
+        "roles_actor": {
+          "name": "roles_actor",
+          "value": "\"restro\".\"roles\".\"actor\" ~ '^(system|guest|(user|staff|integration|operator):[A-Za-z0-9][A-Za-z0-9_.:-]{0,127})$'"
+        },
+        "roles_job_id": {
+          "name": "roles_job_id",
+          "value": "\"restro\".\"roles\".\"job_id\" ~ '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$'"
         }
       },
       "isRLSEnabled": false
@@ -8712,6 +10275,43 @@
           "method": "btree",
           "with": {}
         },
+        "sent_orders_awaiting_approval_idx": {
+          "name": "sent_orders_awaiting_approval_idx",
+          "columns": [
+            {
+              "expression": "venue_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"restro\".\"sent_orders\".\"state\" = 'awaiting_approval'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "sent_orders_venue_id_updated_at_idx": {
+          "name": "sent_orders_venue_id_updated_at_idx",
+          "columns": [
+            {
+              "expression": "venue_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "updated_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "sent_orders_retain_until_idx": {
           "name": "sent_orders_retain_until_idx",
           "columns": [
@@ -9021,6 +10621,30 @@
           "primaryKey": false,
           "notNull": false
         },
+        "account_user_id": {
+          "name": "account_user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "credential_hash": {
+          "name": "credential_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "role_id": {
+          "name": "role_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "role_holder": {
+          "name": "role_holder",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "revoked_at": {
           "name": "revoked_at",
           "type": "timestamp with time zone",
@@ -9082,6 +10706,22 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "shared_devices_account_user_id_key": {
+          "name": "shared_devices_account_user_id_key",
+          "columns": [
+            {
+              "expression": "account_user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"restro\".\"shared_devices\".\"account_user_id\" is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -9091,6 +10731,16 @@
           "tableTo": "tenants",
           "schemaTo": "restro",
           "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "shared_devices_account_user_id_auth_user_id_fk": {
+          "name": "shared_devices_account_user_id_auth_user_id_fk",
+          "tableFrom": "shared_devices",
+          "tableTo": "auth_user",
+          "schemaTo": "restro",
+          "columnsFrom": ["account_user_id"],
           "columnsTo": ["id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
@@ -9114,6 +10764,16 @@
           "columnsTo": ["tenant_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
+        },
+        "shared_devices_role_fk": {
+          "name": "shared_devices_role_fk",
+          "tableFrom": "shared_devices",
+          "tableTo": "roles",
+          "schemaTo": "restro",
+          "columnsFrom": ["tenant_id", "role_id", "role_holder"],
+          "columnsTo": ["tenant_id", "id", "holder"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -9126,6 +10786,10 @@
       },
       "policies": {},
       "checkConstraints": {
+        "shared_devices_role": {
+          "name": "shared_devices_role",
+          "value": "(\"restro\".\"shared_devices\".\"role_id\" is null) = (\"restro\".\"shared_devices\".\"role_holder\" is null) and (\"restro\".\"shared_devices\".\"role_holder\" is null or \"restro\".\"shared_devices\".\"role_holder\" in ('tablet', 'any'))"
+        },
         "shared_devices_id_format": {
           "name": "shared_devices_id_format",
           "value": "\"restro\".\"shared_devices\".\"id\" ~ '^dv_[0-9A-Za-z]+$'"
@@ -9137,6 +10801,14 @@
         "shared_devices_person_pair": {
           "name": "shared_devices_person_pair",
           "value": "(\"restro\".\"shared_devices\".\"person_staff_member_id\" is null) = (\"restro\".\"shared_devices\".\"person_at\" is null)"
+        },
+        "shared_devices_paired_pair": {
+          "name": "shared_devices_paired_pair",
+          "value": "(\"restro\".\"shared_devices\".\"account_user_id\" is null) = (\"restro\".\"shared_devices\".\"credential_hash\" is null)"
+        },
+        "shared_devices_credential_hash": {
+          "name": "shared_devices_credential_hash",
+          "value": "\"restro\".\"shared_devices\".\"credential_hash\" is null or \"restro\".\"shared_devices\".\"credential_hash\" ~ '^[0-9a-f]{64}$'"
         },
         "shared_devices_source": {
           "name": "shared_devices_source",
@@ -9199,6 +10871,13 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
+        },
+        "opened_outside_hours": {
+          "name": "opened_outside_hours",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         },
         "ended_at": {
           "name": "ended_at",
@@ -9292,6 +10971,27 @@
             },
             {
               "expression": "service_date",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "sittings_venue_id_updated_at_idx": {
+          "name": "sittings_venue_id_updated_at_idx",
+          "columns": [
+            {
+              "expression": "venue_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "updated_at",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -9600,11 +11300,11 @@
         },
         "snapshots_actor": {
           "name": "snapshots_actor",
-          "value": "\"restro\".\"snapshots\".\"actor\" = 'system' or \"restro\".\"snapshots\".\"actor\" ~ '^(user|integration):[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$'"
+          "value": "\"restro\".\"snapshots\".\"actor\" = 'system' or \"restro\".\"snapshots\".\"actor\" ~ '^(user|integration|operator):[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$'"
         },
         "snapshots_decided_by": {
           "name": "snapshots_decided_by",
-          "value": "\"restro\".\"snapshots\".\"decided_by\" is null or \"restro\".\"snapshots\".\"decided_by\" = 'system' or \"restro\".\"snapshots\".\"decided_by\" ~ '^(user|integration):[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$'"
+          "value": "\"restro\".\"snapshots\".\"decided_by\" is null or \"restro\".\"snapshots\".\"decided_by\" = 'system' or \"restro\".\"snapshots\".\"decided_by\" ~ '^(user|integration|operator):[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$'"
         },
         "snapshots_body_unless_rollback": {
           "name": "snapshots_body_unless_rollback",
@@ -9637,6 +11337,1797 @@
         "snapshots_decision_note": {
           "name": "snapshots_decision_note",
           "value": "\"restro\".\"snapshots\".\"decision_note\" is null or (\"restro\".\"snapshots\".\"decided_by\" is not null and \"restro\".\"snapshots\".\"decision_note\" ~ '^[a-z][a-z0-9_]{0,63}$')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "restro.song_awaiting": {
+      "name": "song_awaiting",
+      "schema": "restro",
+      "columns": {
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "venue_id": {
+          "name": "venue_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "service_date": {
+          "name": "service_date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "song_request_id": {
+          "name": "song_request_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "entered_no": {
+          "name": "entered_no",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "entered_at": {
+          "name": "entered_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "left_at": {
+          "name": "left_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "actor": {
+          "name": "actor",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "job_id": {
+          "name": "job_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "song_awaiting_open_idx": {
+          "name": "song_awaiting_open_idx",
+          "columns": [
+            {
+              "expression": "venue_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "service_date",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"restro\".\"song_awaiting\".\"left_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "song_awaiting_tenant_id_tenants_id_fk": {
+          "name": "song_awaiting_tenant_id_tenants_id_fk",
+          "tableFrom": "song_awaiting",
+          "tableTo": "tenants",
+          "schemaTo": "restro",
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "song_awaiting_venue_fk": {
+          "name": "song_awaiting_venue_fk",
+          "tableFrom": "song_awaiting",
+          "tableTo": "venues",
+          "schemaTo": "restro",
+          "columnsFrom": ["tenant_id", "venue_id"],
+          "columnsTo": ["tenant_id", "id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "song_awaiting_request_fk": {
+          "name": "song_awaiting_request_fk",
+          "tableFrom": "song_awaiting",
+          "tableTo": "song_requests",
+          "schemaTo": "restro",
+          "columnsFrom": ["tenant_id", "song_request_id"],
+          "columnsTo": ["tenant_id", "id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "song_awaiting_pkey": {
+          "name": "song_awaiting_pkey",
+          "columns": ["tenant_id", "song_request_id"]
+        }
+      },
+      "uniqueConstraints": {
+        "song_awaiting_entered_no_unique": {
+          "name": "song_awaiting_entered_no_unique",
+          "nullsNotDistinct": false,
+          "columns": ["tenant_id", "venue_id", "service_date", "entered_no"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "song_awaiting_request_id_format": {
+          "name": "song_awaiting_request_id_format",
+          "value": "\"restro\".\"song_awaiting\".\"song_request_id\" ~ '^sq_[0-9A-Za-z]+$'"
+        },
+        "song_awaiting_entered_no": {
+          "name": "song_awaiting_entered_no",
+          "value": "\"restro\".\"song_awaiting\".\"entered_no\" >= 1"
+        },
+        "song_awaiting_left_after_entered": {
+          "name": "song_awaiting_left_after_entered",
+          "value": "\"restro\".\"song_awaiting\".\"left_at\" is null or \"restro\".\"song_awaiting\".\"left_at\" >= \"restro\".\"song_awaiting\".\"entered_at\""
+        },
+        "song_awaiting_source": {
+          "name": "song_awaiting_source",
+          "value": "\"restro\".\"song_awaiting\".\"source\" in ('guest', 'staff', 'worker', 'provider', 'restro', 'pos')"
+        },
+        "song_awaiting_actor": {
+          "name": "song_awaiting_actor",
+          "value": "\"restro\".\"song_awaiting\".\"actor\" ~ '^(system|guest|(user|staff|integration|operator):[A-Za-z0-9][A-Za-z0-9_.:-]{0,127})$'"
+        },
+        "song_awaiting_job_id": {
+          "name": "song_awaiting_job_id",
+          "value": "\"restro\".\"song_awaiting\".\"job_id\" ~ '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "restro.song_cooldowns": {
+      "name": "song_cooldowns",
+      "schema": "restro",
+      "columns": {
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "venue_id": {
+          "name": "venue_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "service_date": {
+          "name": "service_date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "song_id": {
+          "name": "song_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "last_played_at": {
+          "name": "last_played_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "last_request_id": {
+          "name": "last_request_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "played_count": {
+          "name": "played_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "actor": {
+          "name": "actor",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "job_id": {
+          "name": "job_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "song_cooldowns_tenant_id_tenants_id_fk": {
+          "name": "song_cooldowns_tenant_id_tenants_id_fk",
+          "tableFrom": "song_cooldowns",
+          "tableTo": "tenants",
+          "schemaTo": "restro",
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "song_cooldowns_venue_fk": {
+          "name": "song_cooldowns_venue_fk",
+          "tableFrom": "song_cooldowns",
+          "tableTo": "venues",
+          "schemaTo": "restro",
+          "columnsFrom": ["tenant_id", "venue_id"],
+          "columnsTo": ["tenant_id", "id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "song_cooldowns_song_fk": {
+          "name": "song_cooldowns_song_fk",
+          "tableFrom": "song_cooldowns",
+          "tableTo": "songs",
+          "schemaTo": "restro",
+          "columnsFrom": ["song_id"],
+          "columnsTo": ["id"],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "song_cooldowns_request_fk": {
+          "name": "song_cooldowns_request_fk",
+          "tableFrom": "song_cooldowns",
+          "tableTo": "song_requests",
+          "schemaTo": "restro",
+          "columnsFrom": ["tenant_id", "last_request_id"],
+          "columnsTo": ["tenant_id", "id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "song_cooldowns_pkey": {
+          "name": "song_cooldowns_pkey",
+          "columns": ["tenant_id", "venue_id", "service_date", "song_id"]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "song_cooldowns_song_id_format": {
+          "name": "song_cooldowns_song_id_format",
+          "value": "\"restro\".\"song_cooldowns\".\"song_id\" ~ '^sg_[0-9A-Za-z]+$'"
+        },
+        "song_cooldowns_request_id_format": {
+          "name": "song_cooldowns_request_id_format",
+          "value": "\"restro\".\"song_cooldowns\".\"last_request_id\" ~ '^sq_[0-9A-Za-z]+$'"
+        },
+        "song_cooldowns_played_count": {
+          "name": "song_cooldowns_played_count",
+          "value": "\"restro\".\"song_cooldowns\".\"played_count\" >= 1"
+        },
+        "song_cooldowns_source": {
+          "name": "song_cooldowns_source",
+          "value": "\"restro\".\"song_cooldowns\".\"source\" in ('guest', 'staff', 'worker', 'provider', 'restro', 'pos')"
+        },
+        "song_cooldowns_actor": {
+          "name": "song_cooldowns_actor",
+          "value": "\"restro\".\"song_cooldowns\".\"actor\" ~ '^(system|guest|(user|staff|integration|operator):[A-Za-z0-9][A-Za-z0-9_.:-]{0,127})$'"
+        },
+        "song_cooldowns_job_id": {
+          "name": "song_cooldowns_job_id",
+          "value": "\"restro\".\"song_cooldowns\".\"job_id\" ~ '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "restro.song_nights": {
+      "name": "song_nights",
+      "schema": "restro",
+      "columns": {
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "venue_id": {
+          "name": "venue_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "service_date": {
+          "name": "service_date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "requests_open": {
+          "name": "requests_open",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "opened_at": {
+          "name": "opened_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "door_by": {
+          "name": "door_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "closed_at": {
+          "name": "closed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "auto_stopped_at": {
+          "name": "auto_stopped_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "swept_at": {
+          "name": "swept_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "swept_count": {
+          "name": "swept_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "awaiting_entered": {
+          "name": "awaiting_entered",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "actor": {
+          "name": "actor",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "job_id": {
+          "name": "job_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "song_nights_tenant_id_tenants_id_fk": {
+          "name": "song_nights_tenant_id_tenants_id_fk",
+          "tableFrom": "song_nights",
+          "tableTo": "tenants",
+          "schemaTo": "restro",
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "song_nights_venue_fk": {
+          "name": "song_nights_venue_fk",
+          "tableFrom": "song_nights",
+          "tableTo": "venues",
+          "schemaTo": "restro",
+          "columnsFrom": ["tenant_id", "venue_id"],
+          "columnsTo": ["tenant_id", "id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "song_nights_pkey": {
+          "name": "song_nights_pkey",
+          "columns": ["tenant_id", "venue_id", "service_date"]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "song_nights_door_by": {
+          "name": "song_nights_door_by",
+          "value": "\"restro\".\"song_nights\".\"door_by\" is null or \"restro\".\"song_nights\".\"door_by\" ~ '^(system|guest|(user|staff|integration|operator):[A-Za-z0-9][A-Za-z0-9_.:-]{0,127})$'"
+        },
+        "song_nights_open_pair": {
+          "name": "song_nights_open_pair",
+          "value": "not \"restro\".\"song_nights\".\"requests_open\" or \"restro\".\"song_nights\".\"opened_at\" is not null"
+        },
+        "song_nights_swept_pair": {
+          "name": "song_nights_swept_pair",
+          "value": "(\"restro\".\"song_nights\".\"swept_count\" is null) = (\"restro\".\"song_nights\".\"swept_at\" is null)"
+        },
+        "song_nights_swept_count": {
+          "name": "song_nights_swept_count",
+          "value": "\"restro\".\"song_nights\".\"swept_count\" is null or \"restro\".\"song_nights\".\"swept_count\" >= 0"
+        },
+        "song_nights_awaiting_entered": {
+          "name": "song_nights_awaiting_entered",
+          "value": "\"restro\".\"song_nights\".\"awaiting_entered\" >= 0"
+        },
+        "song_nights_source": {
+          "name": "song_nights_source",
+          "value": "\"restro\".\"song_nights\".\"source\" in ('guest', 'staff', 'worker', 'provider', 'restro', 'pos')"
+        },
+        "song_nights_actor": {
+          "name": "song_nights_actor",
+          "value": "\"restro\".\"song_nights\".\"actor\" ~ '^(system|guest|(user|staff|integration|operator):[A-Za-z0-9][A-Za-z0-9_.:-]{0,127})$'"
+        },
+        "song_nights_job_id": {
+          "name": "song_nights_job_id",
+          "value": "\"restro\".\"song_nights\".\"job_id\" ~ '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "restro.song_prices": {
+      "name": "song_prices",
+      "schema": "restro",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "venue_id": {
+          "name": "venue_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "request_minor": {
+          "name": "request_minor",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "greeting_minor": {
+          "name": "greeting_minor",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "currency": {
+          "name": "currency",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "started_at": {
+          "name": "started_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "ended_at": {
+          "name": "ended_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "actor": {
+          "name": "actor",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "job_id": {
+          "name": "job_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "song_prices_current_unique": {
+          "name": "song_prices_current_unique",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "venue_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"restro\".\"song_prices\".\"ended_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "song_prices_venue_started_idx": {
+          "name": "song_prices_venue_started_idx",
+          "columns": [
+            {
+              "expression": "venue_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "started_at",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "song_prices_tenant_id_tenants_id_fk": {
+          "name": "song_prices_tenant_id_tenants_id_fk",
+          "tableFrom": "song_prices",
+          "tableTo": "tenants",
+          "schemaTo": "restro",
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "song_prices_venue_fk": {
+          "name": "song_prices_venue_fk",
+          "tableFrom": "song_prices",
+          "tableTo": "venues",
+          "schemaTo": "restro",
+          "columnsFrom": ["tenant_id", "venue_id"],
+          "columnsTo": ["tenant_id", "id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "song_prices_tenant_id_id_unique": {
+          "name": "song_prices_tenant_id_id_unique",
+          "nullsNotDistinct": false,
+          "columns": ["tenant_id", "id"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "song_prices_id_format": {
+          "name": "song_prices_id_format",
+          "value": "\"restro\".\"song_prices\".\"id\" ~ '^pl_[0-9A-Za-z]+$'"
+        },
+        "song_prices_currency": {
+          "name": "song_prices_currency",
+          "value": "\"restro\".\"song_prices\".\"currency\" ~ '^[A-Z]{3}$'"
+        },
+        "song_prices_request_minor": {
+          "name": "song_prices_request_minor",
+          "value": "\"restro\".\"song_prices\".\"request_minor\" > 0"
+        },
+        "song_prices_greeting_minor": {
+          "name": "song_prices_greeting_minor",
+          "value": "\"restro\".\"song_prices\".\"greeting_minor\" is null or \"restro\".\"song_prices\".\"greeting_minor\" > 0"
+        },
+        "song_prices_ended_after_started": {
+          "name": "song_prices_ended_after_started",
+          "value": "\"restro\".\"song_prices\".\"ended_at\" is null or \"restro\".\"song_prices\".\"ended_at\" >= \"restro\".\"song_prices\".\"started_at\""
+        },
+        "song_prices_source": {
+          "name": "song_prices_source",
+          "value": "\"restro\".\"song_prices\".\"source\" in ('guest', 'staff', 'worker', 'provider', 'restro', 'pos')"
+        },
+        "song_prices_actor": {
+          "name": "song_prices_actor",
+          "value": "\"restro\".\"song_prices\".\"actor\" ~ '^(system|guest|(user|staff|integration|operator):[A-Za-z0-9][A-Za-z0-9_.:-]{0,127})$'"
+        },
+        "song_prices_job_id": {
+          "name": "song_prices_job_id",
+          "value": "\"restro\".\"song_prices\".\"job_id\" ~ '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "restro.song_requests": {
+      "name": "song_requests",
+      "schema": "restro",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "venue_id": {
+          "name": "venue_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "service_date": {
+          "name": "service_date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "song_id": {
+          "name": "song_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "guest_session_hash": {
+          "name": "guest_session_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "guest_name": {
+          "name": "guest_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "greeting_text": {
+          "name": "greeting_text",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "attached_to_id": {
+          "name": "attached_to_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'waiting'"
+        },
+        "action_id": {
+          "name": "action_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "is_free": {
+          "name": "is_free",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "amount_minor": {
+          "name": "amount_minor",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "currency": {
+          "name": "currency",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "price_id": {
+          "name": "price_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "supporters": {
+          "name": "supporters",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "asked_at": {
+          "name": "asked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "release_by": {
+          "name": "release_by",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "marked_at": {
+          "name": "marked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "marked_by": {
+          "name": "marked_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "settled_at": {
+          "name": "settled_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "actor": {
+          "name": "actor",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "job_id": {
+          "name": "job_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "song_requests_live_song_unique": {
+          "name": "song_requests_live_song_unique",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "venue_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "service_date",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "song_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"restro\".\"song_requests\".\"song_id\" is not null and \"restro\".\"song_requests\".\"settled_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "song_requests_night_idx": {
+          "name": "song_requests_night_idx",
+          "columns": [
+            {
+              "expression": "venue_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "service_date",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "asked_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "song_requests_session_idx": {
+          "name": "song_requests_session_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "guest_session_hash",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "asked_at",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "song_requests_release_by_idx": {
+          "name": "song_requests_release_by_idx",
+          "columns": [
+            {
+              "expression": "release_by",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"restro\".\"song_requests\".\"release_by\" is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "song_requests_attached_to_idx": {
+          "name": "song_requests_attached_to_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "attached_to_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"restro\".\"song_requests\".\"attached_to_id\" is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "song_requests_tenant_id_tenants_id_fk": {
+          "name": "song_requests_tenant_id_tenants_id_fk",
+          "tableFrom": "song_requests",
+          "tableTo": "tenants",
+          "schemaTo": "restro",
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "song_requests_venue_fk": {
+          "name": "song_requests_venue_fk",
+          "tableFrom": "song_requests",
+          "tableTo": "venues",
+          "schemaTo": "restro",
+          "columnsFrom": ["tenant_id", "venue_id"],
+          "columnsTo": ["tenant_id", "id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "song_requests_song_fk": {
+          "name": "song_requests_song_fk",
+          "tableFrom": "song_requests",
+          "tableTo": "songs",
+          "schemaTo": "restro",
+          "columnsFrom": ["song_id"],
+          "columnsTo": ["id"],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "song_requests_price_fk": {
+          "name": "song_requests_price_fk",
+          "tableFrom": "song_requests",
+          "tableTo": "song_prices",
+          "schemaTo": "restro",
+          "columnsFrom": ["tenant_id", "price_id"],
+          "columnsTo": ["tenant_id", "id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "song_requests_attached_to_fk": {
+          "name": "song_requests_attached_to_fk",
+          "tableFrom": "song_requests",
+          "tableTo": "song_requests",
+          "schemaTo": "restro",
+          "columnsFrom": ["tenant_id", "attached_to_id"],
+          "columnsTo": ["tenant_id", "id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "song_requests_tenant_id_id_unique": {
+          "name": "song_requests_tenant_id_id_unique",
+          "nullsNotDistinct": false,
+          "columns": ["tenant_id", "id"]
+        },
+        "song_requests_tenant_id_action_id_unique": {
+          "name": "song_requests_tenant_id_action_id_unique",
+          "nullsNotDistinct": false,
+          "columns": ["tenant_id", "action_id"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "song_requests_id_format": {
+          "name": "song_requests_id_format",
+          "value": "\"restro\".\"song_requests\".\"id\" ~ '^sq_[0-9A-Za-z]+$'"
+        },
+        "song_requests_song_id_format": {
+          "name": "song_requests_song_id_format",
+          "value": "\"restro\".\"song_requests\".\"song_id\" is null or \"restro\".\"song_requests\".\"song_id\" ~ '^sg_[0-9A-Za-z]+$'"
+        },
+        "song_requests_price_id_format": {
+          "name": "song_requests_price_id_format",
+          "value": "\"restro\".\"song_requests\".\"price_id\" is null or \"restro\".\"song_requests\".\"price_id\" ~ '^pl_[0-9A-Za-z]+$'"
+        },
+        "song_requests_kind": {
+          "name": "song_requests_kind",
+          "value": "\"restro\".\"song_requests\".\"kind\" in ('song', 'greeting')"
+        },
+        "song_requests_status": {
+          "name": "song_requests_status",
+          "value": "\"restro\".\"song_requests\".\"status\" in ('waiting', 'with_dj', 'played', 'not_played', 'withdrawn', 'refused', 'released', 'swept')"
+        },
+        "song_requests_song_or_greeting": {
+          "name": "song_requests_song_or_greeting",
+          "value": "case when \"restro\".\"song_requests\".\"kind\" = 'song' then \"restro\".\"song_requests\".\"song_id\" is not null and \"restro\".\"song_requests\".\"greeting_text\" is null else \"restro\".\"song_requests\".\"song_id\" is null and \"restro\".\"song_requests\".\"greeting_text\" is not null end"
+        },
+        "song_requests_greeting_text": {
+          "name": "song_requests_greeting_text",
+          "value": "\"restro\".\"song_requests\".\"greeting_text\" is null or length(btrim(\"restro\".\"song_requests\".\"greeting_text\")) between 1 and 200"
+        },
+        "song_requests_attached_to_id_format": {
+          "name": "song_requests_attached_to_id_format",
+          "value": "\"restro\".\"song_requests\".\"attached_to_id\" is null or \"restro\".\"song_requests\".\"attached_to_id\" ~ '^sq_[0-9A-Za-z]+$'"
+        },
+        "song_requests_attached_to_greeting": {
+          "name": "song_requests_attached_to_greeting",
+          "value": "\"restro\".\"song_requests\".\"attached_to_id\" is null or \"restro\".\"song_requests\".\"kind\" = 'greeting'"
+        },
+        "song_requests_attached_to_not_self": {
+          "name": "song_requests_attached_to_not_self",
+          "value": "\"restro\".\"song_requests\".\"attached_to_id\" is distinct from \"restro\".\"song_requests\".\"id\""
+        },
+        "song_requests_guest_name": {
+          "name": "song_requests_guest_name",
+          "value": "\"restro\".\"song_requests\".\"guest_name\" is null or length(btrim(\"restro\".\"song_requests\".\"guest_name\")) between 1 and 40"
+        },
+        "song_requests_guest_session_hash": {
+          "name": "song_requests_guest_session_hash",
+          "value": "\"restro\".\"song_requests\".\"guest_session_hash\" ~ '^[0-9a-f]{64}$'"
+        },
+        "song_requests_action_id": {
+          "name": "song_requests_action_id",
+          "value": "\"restro\".\"song_requests\".\"action_id\" is null or \"restro\".\"song_requests\".\"action_id\" ~ '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$'"
+        },
+        "song_requests_currency": {
+          "name": "song_requests_currency",
+          "value": "\"restro\".\"song_requests\".\"currency\" ~ '^[A-Z]{3}$'"
+        },
+        "song_requests_amount": {
+          "name": "song_requests_amount",
+          "value": "case when \"restro\".\"song_requests\".\"is_free\" then \"restro\".\"song_requests\".\"amount_minor\" = 0 and \"restro\".\"song_requests\".\"price_id\" is null else \"restro\".\"song_requests\".\"amount_minor\" > 0 and \"restro\".\"song_requests\".\"price_id\" is not null end"
+        },
+        "song_requests_supporters": {
+          "name": "song_requests_supporters",
+          "value": "\"restro\".\"song_requests\".\"supporters\" >= 1"
+        },
+        "song_requests_marked_pair": {
+          "name": "song_requests_marked_pair",
+          "value": "(\"restro\".\"song_requests\".\"marked_at\" is null) = (\"restro\".\"song_requests\".\"marked_by\" is null) and (\"restro\".\"song_requests\".\"status\" not in ('played', 'not_played') or \"restro\".\"song_requests\".\"marked_at\" is not null)"
+        },
+        "song_requests_marked_by": {
+          "name": "song_requests_marked_by",
+          "value": "\"restro\".\"song_requests\".\"marked_by\" is null or \"restro\".\"song_requests\".\"marked_by\" ~ '^(system|guest|(user|staff|integration|operator):[A-Za-z0-9][A-Za-z0-9_.:-]{0,127})$'"
+        },
+        "song_requests_reason": {
+          "name": "song_requests_reason",
+          "value": "\"restro\".\"song_requests\".\"reason\" is null or \"restro\".\"song_requests\".\"reason\" ~ '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$'"
+        },
+        "song_requests_played_has_no_reason": {
+          "name": "song_requests_played_has_no_reason",
+          "value": "\"restro\".\"song_requests\".\"status\" <> 'played' or \"restro\".\"song_requests\".\"reason\" is null"
+        },
+        "song_requests_settled": {
+          "name": "song_requests_settled",
+          "value": "(\"restro\".\"song_requests\".\"settled_at\" is not null) = (\"restro\".\"song_requests\".\"status\" in ('played', 'not_played', 'withdrawn', 'refused', 'released', 'swept'))"
+        },
+        "song_requests_source": {
+          "name": "song_requests_source",
+          "value": "\"restro\".\"song_requests\".\"source\" in ('guest', 'staff', 'worker', 'provider', 'restro', 'pos')"
+        },
+        "song_requests_actor": {
+          "name": "song_requests_actor",
+          "value": "\"restro\".\"song_requests\".\"actor\" ~ '^(system|guest|(user|staff|integration|operator):[A-Za-z0-9][A-Za-z0-9_.:-]{0,127})$'"
+        },
+        "song_requests_job_id": {
+          "name": "song_requests_job_id",
+          "value": "\"restro\".\"song_requests\".\"job_id\" ~ '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "restro.song_settings": {
+      "name": "song_settings",
+      "schema": "restro",
+      "columns": {
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "venue_id": {
+          "name": "venue_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "requests_on": {
+          "name": "requests_on",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "free_requests_on": {
+          "name": "free_requests_on",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "awaiting_set_size": {
+          "name": "awaiting_set_size",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 3
+        },
+        "auto_stop_minutes": {
+          "name": "auto_stop_minutes",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 30
+        },
+        "same_song_minutes": {
+          "name": "same_song_minutes",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 30
+        },
+        "release_minutes": {
+          "name": "release_minutes",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 90
+        },
+        "greetings_on": {
+          "name": "greetings_on",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "free_greetings_on": {
+          "name": "free_greetings_on",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "show_guest_names": {
+          "name": "show_guest_names",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "free_requests_per_guest": {
+          "name": "free_requests_per_guest",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "actor": {
+          "name": "actor",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "job_id": {
+          "name": "job_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "song_settings_tenant_id_tenants_id_fk": {
+          "name": "song_settings_tenant_id_tenants_id_fk",
+          "tableFrom": "song_settings",
+          "tableTo": "tenants",
+          "schemaTo": "restro",
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "song_settings_venue_fk": {
+          "name": "song_settings_venue_fk",
+          "tableFrom": "song_settings",
+          "tableTo": "venues",
+          "schemaTo": "restro",
+          "columnsFrom": ["tenant_id", "venue_id"],
+          "columnsTo": ["tenant_id", "id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "song_settings_pkey": {
+          "name": "song_settings_pkey",
+          "columns": ["tenant_id", "venue_id"]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "song_settings_awaiting_set_size": {
+          "name": "song_settings_awaiting_set_size",
+          "value": "\"restro\".\"song_settings\".\"awaiting_set_size\" between 1 and 20"
+        },
+        "song_settings_auto_stop_minutes": {
+          "name": "song_settings_auto_stop_minutes",
+          "value": "\"restro\".\"song_settings\".\"auto_stop_minutes\" between 0 and 240"
+        },
+        "song_settings_same_song_minutes": {
+          "name": "song_settings_same_song_minutes",
+          "value": "\"restro\".\"song_settings\".\"same_song_minutes\" between 0 and 1440"
+        },
+        "song_settings_release_minutes": {
+          "name": "song_settings_release_minutes",
+          "value": "\"restro\".\"song_settings\".\"release_minutes\" between 5 and 720"
+        },
+        "song_settings_free_requests_per_guest": {
+          "name": "song_settings_free_requests_per_guest",
+          "value": "\"restro\".\"song_settings\".\"free_requests_per_guest\" between 1 and 20"
+        },
+        "song_settings_source": {
+          "name": "song_settings_source",
+          "value": "\"restro\".\"song_settings\".\"source\" in ('guest', 'staff', 'worker', 'provider', 'restro', 'pos')"
+        },
+        "song_settings_actor": {
+          "name": "song_settings_actor",
+          "value": "\"restro\".\"song_settings\".\"actor\" ~ '^(system|guest|(user|staff|integration|operator):[A-Za-z0-9][A-Za-z0-9_.:-]{0,127})$'"
+        },
+        "song_settings_job_id": {
+          "name": "song_settings_job_id",
+          "value": "\"restro\".\"song_settings\".\"job_id\" ~ '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "restro.song_supports": {
+      "name": "song_supports",
+      "schema": "restro",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "venue_id": {
+          "name": "venue_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "song_request_id": {
+          "name": "song_request_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "guest_session_hash": {
+          "name": "guest_session_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "guest_name": {
+          "name": "guest_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "action_id": {
+          "name": "action_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "receipt_email": {
+          "name": "receipt_email",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "payment_id": {
+          "name": "payment_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "is_free": {
+          "name": "is_free",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "amount_minor": {
+          "name": "amount_minor",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "supported_at": {
+          "name": "supported_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "withdrawn_at": {
+          "name": "withdrawn_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "card_hash": {
+          "name": "card_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "actor": {
+          "name": "actor",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "job_id": {
+          "name": "job_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "song_supports_payment_unique": {
+          "name": "song_supports_payment_unique",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "payment_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"restro\".\"song_supports\".\"payment_id\" is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "song_supports_session_idx": {
+          "name": "song_supports_session_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "guest_session_hash",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "supported_at",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "song_supports_tenant_id_tenants_id_fk": {
+          "name": "song_supports_tenant_id_tenants_id_fk",
+          "tableFrom": "song_supports",
+          "tableTo": "tenants",
+          "schemaTo": "restro",
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "song_supports_venue_fk": {
+          "name": "song_supports_venue_fk",
+          "tableFrom": "song_supports",
+          "tableTo": "venues",
+          "schemaTo": "restro",
+          "columnsFrom": ["tenant_id", "venue_id"],
+          "columnsTo": ["tenant_id", "id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "song_supports_request_fk": {
+          "name": "song_supports_request_fk",
+          "tableFrom": "song_supports",
+          "tableTo": "song_requests",
+          "schemaTo": "restro",
+          "columnsFrom": ["tenant_id", "song_request_id"],
+          "columnsTo": ["tenant_id", "id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "song_supports_payment_fk": {
+          "name": "song_supports_payment_fk",
+          "tableFrom": "song_supports",
+          "tableTo": "payments",
+          "schemaTo": "restro",
+          "columnsFrom": ["tenant_id", "payment_id"],
+          "columnsTo": ["tenant_id", "id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "song_supports_pkey": {
+          "name": "song_supports_pkey",
+          "columns": ["tenant_id", "song_request_id", "guest_session_hash"]
+        }
+      },
+      "uniqueConstraints": {
+        "song_supports_tenant_id_action_id_unique": {
+          "name": "song_supports_tenant_id_action_id_unique",
+          "nullsNotDistinct": false,
+          "columns": ["tenant_id", "action_id"]
+        },
+        "song_supports_tenant_id_id_unique": {
+          "name": "song_supports_tenant_id_id_unique",
+          "nullsNotDistinct": false,
+          "columns": ["tenant_id", "id"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "song_supports_id_format": {
+          "name": "song_supports_id_format",
+          "value": "\"restro\".\"song_supports\".\"id\" ~ '^sb_[0-9A-Za-z]+$'"
+        },
+        "song_supports_request_id_format": {
+          "name": "song_supports_request_id_format",
+          "value": "\"restro\".\"song_supports\".\"song_request_id\" ~ '^sq_[0-9A-Za-z]+$'"
+        },
+        "song_supports_payment_id_format": {
+          "name": "song_supports_payment_id_format",
+          "value": "\"restro\".\"song_supports\".\"payment_id\" is null or \"restro\".\"song_supports\".\"payment_id\" ~ '^py_[0-9A-Za-z]+$'"
+        },
+        "song_supports_guest_session_hash": {
+          "name": "song_supports_guest_session_hash",
+          "value": "\"restro\".\"song_supports\".\"guest_session_hash\" ~ '^[0-9a-f]{64}$'"
+        },
+        "song_supports_card_hash": {
+          "name": "song_supports_card_hash",
+          "value": "\"restro\".\"song_supports\".\"card_hash\" is null or \"restro\".\"song_supports\".\"card_hash\" ~ '^[0-9a-f]{64}$'"
+        },
+        "song_supports_receipt_email": {
+          "name": "song_supports_receipt_email",
+          "value": "\"restro\".\"song_supports\".\"receipt_email\" is null or (length(\"restro\".\"song_supports\".\"receipt_email\") between 3 and 254 and \"restro\".\"song_supports\".\"receipt_email\" ~ '^[^[:space:]@]+@[^[:space:]@]+$')"
+        },
+        "song_supports_action_id": {
+          "name": "song_supports_action_id",
+          "value": "\"restro\".\"song_supports\".\"action_id\" is null or \"restro\".\"song_supports\".\"action_id\" ~ '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$'"
+        },
+        "song_supports_guest_name": {
+          "name": "song_supports_guest_name",
+          "value": "\"restro\".\"song_supports\".\"guest_name\" is null or length(btrim(\"restro\".\"song_supports\".\"guest_name\")) between 1 and 40"
+        },
+        "song_supports_payment": {
+          "name": "song_supports_payment",
+          "value": "case when \"restro\".\"song_supports\".\"is_free\" then \"restro\".\"song_supports\".\"payment_id\" is null and \"restro\".\"song_supports\".\"amount_minor\" = 0 else \"restro\".\"song_supports\".\"payment_id\" is not null and \"restro\".\"song_supports\".\"amount_minor\" > 0 end"
+        },
+        "song_supports_withdrawn_after_supported": {
+          "name": "song_supports_withdrawn_after_supported",
+          "value": "\"restro\".\"song_supports\".\"withdrawn_at\" is null or \"restro\".\"song_supports\".\"withdrawn_at\" >= \"restro\".\"song_supports\".\"supported_at\""
+        },
+        "song_supports_source": {
+          "name": "song_supports_source",
+          "value": "\"restro\".\"song_supports\".\"source\" in ('guest', 'staff', 'worker', 'provider', 'restro', 'pos')"
+        },
+        "song_supports_actor": {
+          "name": "song_supports_actor",
+          "value": "\"restro\".\"song_supports\".\"actor\" ~ '^(system|guest|(user|staff|integration|operator):[A-Za-z0-9][A-Za-z0-9_.:-]{0,127})$'"
+        },
+        "song_supports_job_id": {
+          "name": "song_supports_job_id",
+          "value": "\"restro\".\"song_supports\".\"job_id\" ~ '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "restro.songs": {
+      "name": "songs",
+      "schema": "restro",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "provider_kind": {
+          "name": "provider_kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "provider_ref": {
+          "name": "provider_ref",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "title": {
+          "name": "title",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "artist": {
+          "name": "artist",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "album_title": {
+          "name": "album_title",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "duration_ms": {
+          "name": "duration_ms",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "artwork_url": {
+          "name": "artwork_url",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "preview_url": {
+          "name": "preview_url",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "isrc": {
+          "name": "isrc",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "explicit": {
+          "name": "explicit",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "first_seen_at": {
+          "name": "first_seen_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "refreshed_at": {
+          "name": "refreshed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "actor": {
+          "name": "actor",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "job_id": {
+          "name": "job_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "songs_refreshed_at_idx": {
+          "name": "songs_refreshed_at_idx",
+          "columns": [
+            {
+              "expression": "refreshed_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "songs_provider_ref_unique": {
+          "name": "songs_provider_ref_unique",
+          "nullsNotDistinct": false,
+          "columns": ["provider_kind", "provider_ref"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "songs_id_format": {
+          "name": "songs_id_format",
+          "value": "\"restro\".\"songs\".\"id\" ~ '^sg_[0-9A-Za-z]+$'"
+        },
+        "songs_provider_kind": {
+          "name": "songs_provider_kind",
+          "value": "\"restro\".\"songs\".\"provider_kind\" ~ '^[a-z][a-z0-9-]{0,31}$'"
+        },
+        "songs_provider_ref": {
+          "name": "songs_provider_ref",
+          "value": "\"restro\".\"songs\".\"provider_ref\" ~ '^[A-Za-z0-9_-][A-Za-z0-9_.:-]{0,254}$'"
+        },
+        "songs_title": {
+          "name": "songs_title",
+          "value": "length(btrim(\"restro\".\"songs\".\"title\")) between 1 and 300"
+        },
+        "songs_artist": {
+          "name": "songs_artist",
+          "value": "length(btrim(\"restro\".\"songs\".\"artist\")) between 1 and 300"
+        },
+        "songs_album_title": {
+          "name": "songs_album_title",
+          "value": "\"restro\".\"songs\".\"album_title\" is null or length(btrim(\"restro\".\"songs\".\"album_title\")) between 1 and 300"
+        },
+        "songs_duration_ms": {
+          "name": "songs_duration_ms",
+          "value": "\"restro\".\"songs\".\"duration_ms\" is null or \"restro\".\"songs\".\"duration_ms\" between 1 and 86400000"
+        },
+        "songs_urls": {
+          "name": "songs_urls",
+          "value": "(\"restro\".\"songs\".\"artwork_url\" is null or (\"restro\".\"songs\".\"artwork_url\" ~ '^https://[^[:space:]]{3,}$' and length(\"restro\".\"songs\".\"artwork_url\") <= 2008)) and (\"restro\".\"songs\".\"preview_url\" is null or (\"restro\".\"songs\".\"preview_url\" ~ '^https://[^[:space:]]{3,}$' and length(\"restro\".\"songs\".\"preview_url\") <= 2008))"
+        },
+        "songs_isrc": {
+          "name": "songs_isrc",
+          "value": "\"restro\".\"songs\".\"isrc\" is null or \"restro\".\"songs\".\"isrc\" ~ '^[A-Z]{2}[0-9A-Z]{3}[0-9]{7}$'"
+        },
+        "songs_source": {
+          "name": "songs_source",
+          "value": "\"restro\".\"songs\".\"source\" in ('guest', 'staff', 'worker', 'provider', 'restro', 'pos')"
+        },
+        "songs_actor": {
+          "name": "songs_actor",
+          "value": "\"restro\".\"songs\".\"actor\" ~ '^(system|guest|(user|staff|integration|operator):[A-Za-z0-9][A-Za-z0-9_.:-]{0,127})$'"
+        },
+        "songs_job_id": {
+          "name": "songs_job_id",
+          "value": "\"restro\".\"songs\".\"job_id\" ~ '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$'"
         }
       },
       "isRLSEnabled": false
@@ -11610,12 +15101,29 @@
           "primaryKey": false,
           "notNull": false
         },
+        "tag": {
+          "name": "tag",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'guest'"
+        },
+        "is_new": {
+          "name": "is_new",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
         "is_payment_table": {
           "name": "is_payment_table",
           "type": "boolean",
           "primaryKey": false,
           "notNull": true,
-          "default": false
+          "generated": {
+            "as": "tag = 'payment'",
+            "type": "stored"
+          }
         },
         "code_generation": {
           "name": "code_generation",
@@ -11769,6 +15277,14 @@
         "tables_payment_table_no_code": {
           "name": "tables_payment_table_no_code",
           "value": "not \"restro\".\"tables\".\"is_payment_table\" or \"restro\".\"tables\".\"qr_code_hash\" is null"
+        },
+        "tables_tag": {
+          "name": "tables_tag",
+          "value": "\"restro\".\"tables\".\"tag\" in ('not_assigned', 'guest', 'payment')"
+        },
+        "tables_tag_code_guest_only": {
+          "name": "tables_tag_code_guest_only",
+          "value": "\"restro\".\"tables\".\"qr_code_hash\" is null or \"restro\".\"tables\".\"tag\" = 'guest'"
         },
         "tables_sort_key_format": {
           "name": "tables_sort_key_format",
@@ -12206,7 +15722,7 @@
         },
         "waiter_calls_via": {
           "name": "waiter_calls_via",
-          "value": "\"restro\".\"waiter_calls\".\"via\" is null or \"restro\".\"waiter_calls\".\"via\" in ('guest_page', 'tonight', 'telegram', 'worker', 'provider')"
+          "value": "\"restro\".\"waiter_calls\".\"via\" is null or \"restro\".\"waiter_calls\".\"via\" in ('guest_page', 'tonight', 'telegram', 'worker', 'provider', 'studio')"
         },
         "waiter_calls_source": {
           "name": "waiter_calls_source",

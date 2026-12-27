@@ -125,6 +125,22 @@ describe.skipIf(!hasDatabase)('the minute after a play-mark (D209, as the restro
       )
     ).rows.map((row) => row.id as string)
 
+  /** What the payment keeps of one kind: its own entries, in the order they were written. */
+  const traceOf = async (paymentId: string, kind: string) =>
+    (
+      await world.owner.query<{
+        reason: string
+        state: string | null
+        request: string | null
+        details: Record<string, unknown>
+        retention: string
+      }>(
+        `select reason, to_state as state, song_request_id as request, details, retention
+           from restro.log_entries where payment_id = $1 and kind = $2 order by seq`,
+        [paymentId, kind],
+      )
+    ).rows
+
   /** A song a guest has paid for, just marked played. */
   async function playedSong(who: string): Promise<{ song: string; id: string }> {
     const song = await freshSong()
@@ -557,7 +573,109 @@ describe.skipIf(!hasDatabase)('the minute after a play-mark (D209, as the restro
           details: { paymentId: card.id, songRequestId: id, state: 'held', code: 'not_taken' },
         },
       ])
+      // The payment itself keeps that the team was told, once (#1290).
+      expect(await traceOf(card.id, 'payment.team_told')).toEqual([
+        {
+          reason: 'not_moving',
+          state: 'held',
+          request: id,
+          details: { providerKind: expect.any(String), code: 'not_taken' },
+          retention: 'record',
+        },
+      ])
     })
+
+    // The provider says it took the money and Restro refuses to write it down: the refusal rolls the
+    // command back, and what the payment keeps of it survives as the team's alert does (#1290).
+    it('keeps on the payment that a card was charged and not recorded, once for each reason', async () => {
+      const { id } = await playedSong('ana')
+      const card = await cardOf(world, id, sessionOf('ana'))
+      const charge = (capturedMinor: number) =>
+        workerRuns(world, { type: 'songs.capture_hold', paymentId: card.id, capturedMinor })
+      const told = async () =>
+        (await traceOf(card.id, 'payment.team_told')).map((entry) => [
+          entry.reason,
+          entry.state,
+          entry.details.code,
+        ])
+      for (const answer of await Promise.all([charge(PRICE), charge(PRICE), charge(PRICE)])) {
+        expect(answer).toMatchObject({ status: 'refused', code: 'capture_not_due' })
+      }
+      const notDue = ['charge_not_recorded', 'held', 'capture_not_due']
+      expect(await told()).toEqual([notDue])
+      // The alert done, the same thing is no news on the payment, while its team is told again.
+      const alertsOf = async () =>
+        (await world.owner.query('select id from restro.alerts where subject_id = $1', [card.id]))
+          .rows.length
+      expect(await alertsOf()).toBe(1)
+      await world.owner.query(
+        "update restro.alerts set done_at = now(), done_by = 'system' where subject_id = $1",
+        [card.id],
+      )
+      await charge(PRICE)
+      expect(await alertsOf()).toBe(2)
+      expect(await told()).toEqual([notDue])
+
+      await pass(id, SONG_TAKE_AFTER_MS)
+      expect(await charge(PRICE + 1)).toMatchObject({ status: 'refused', code: 'payment_mismatch' })
+      expect(await told()).toEqual([notDue, ['charge_not_recorded', 'held', 'captured_above_due']])
+      expect((await cardOf(world, id, sessionOf('ana'))).state).toBe('held')
+    }, 30_000)
+
+    it('keeps why a hold could not be ended after a removal, once, with the hold as it is', async () => {
+      const { id } = await playedSong('ana')
+      expect(await undo(id)).toMatchObject({ status: 'accepted' })
+      const card = await cardOf(world, id, sessionOf('ana'))
+      const gone = () => workerRuns(world, { type: 'songs.account_gone', paymentId: card.id })
+      const why = async () =>
+        (await traceOf(card.id, 'payment.not_ended')).map((entry) => entry.reason)
+      const same = { state: 'held', changed: false }
+      const before = await world.owner.query(
+        'select state, account_ref, checks from restro.payment_accounts where venue_id = $1',
+        [world.venueId],
+      )
+      await world.owner.query(
+        'update restro.payments set provider_account_ref = $2 where id = $1',
+        [card.id, before.rows[0]?.account_ref],
+      )
+      expect(await gone()).toMatchObject({
+        status: 'accepted',
+        details: { ...same, notEnded: 'account_not_removed' },
+      })
+      expect(await why()).toEqual(['account_not_removed'])
+
+      // The account is removed while an ask for the money has no answer, and the song is not played.
+      await world.owner.query(
+        `insert into restro.payment_steps
+           (tenant_id, venue_id, payment_id, step, outcome, source, actor, job_id)
+         values ($1, $2, $3, 'capture', 'attempting', 'restro', 'system', 'test-seed')`,
+        [world.tenantId, world.venueId, card.id],
+      )
+      try {
+        expect(
+          await workerRuns(world, {
+            type: 'payment_account.lost',
+            accountRef: before.rows[0]?.account_ref,
+          }),
+        ).toMatchObject({ status: 'accepted' })
+        const asked = await Promise.all([gone(), gone(), gone()])
+        for (const answer of asked) {
+          expect(answer).toMatchObject({
+            status: 'accepted',
+            details: { ...same, notEnded: 'request_not_played' },
+          })
+        }
+        expect(await why()).toEqual(['account_not_removed', 'request_not_played'])
+        expect((await cardOf(world, id, sessionOf('ana'))).state).toBe('held')
+      } finally {
+        for (const row of before.rows) {
+          await world.owner.query(
+            'update restro.payment_accounts set state = $2, checks = $3::jsonb where venue_id = $1',
+            [world.venueId, row.state, JSON.stringify(row.checks)],
+          )
+        }
+      }
+    }, 30_000)
 
     // An undo's own time is the moment it began. One that began inside the minute and only then lost
     // its way - its locks, a stalled server - must still not be accepted once the worker may already

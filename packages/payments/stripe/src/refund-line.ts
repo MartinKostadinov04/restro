@@ -32,7 +32,7 @@ import type Stripe from 'stripe'
 
 import { RefundSchema } from './api'
 import { withoutSecrets } from './config'
-import { classify, failedWrite } from './errors'
+import { callId, classify, failedWrite, requestIdOf, traceOf } from './errors'
 import { providerRefund, REFUND_METADATA_KEY } from './mapping'
 
 /** The payment as it was read, or why not: `accessRefusal` when Stripe refused the read for access. */
@@ -97,13 +97,20 @@ export async function refundLine(
   } catch (error) {
     const classified = classify('refundLine', error)
     if (classified.kind === 'already_released') {
-      return { kind: 'unknown', reason: 'Stripe answered an unexpected state' }
+      return {
+        kind: 'unknown',
+        reason: 'Stripe answered an unexpected state',
+        ...callId(traceOf(error).requestId),
+      }
     }
-    return failedWrite(classified)
+    return failedWrite(classified, error)
   }
+  const call = callId(requestIdOf(answer))
   const refund = RefundSchema.safeParse(answer)
-  if (!refund.success) return { kind: 'unknown', reason: 'Stripe answered an unreadable refund' }
+  if (!refund.success) {
+    return { kind: 'unknown', reason: 'Stripe answered an unreadable refund', ...call }
+  }
   const mapped = providerRefund(refund.data)
-  if (!mapped.ok) return { kind: 'unknown', reason: mapped.reason.slice(0, 500) }
-  return { kind: 'done', result: mapped.value }
+  if (!mapped.ok) return { kind: 'unknown', reason: mapped.reason.slice(0, 500), ...call }
+  return { kind: 'done', result: mapped.value, ...call }
 }

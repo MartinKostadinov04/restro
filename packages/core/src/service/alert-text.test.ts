@@ -626,6 +626,25 @@ describe("a booking's prepayment not taken or stuck (#657, #661)", () => {
     )
   })
 
+  it('ends with the last call to the provider or the POS and its answer, as their codes (#1290)', () => {
+    const table = { paymentId: 'py_1', tableId: 'tb_1', state: 'cancelling' }
+    const song = { paymentId: 'py_1', songRequestId: 'sr_1', state: 'held', code: 'not_released' }
+    const last = { lastCall: 'release', lastAnswer: 'access_lost' }
+    for (const about of [table, song, { ...booking, state: 'held' }]) {
+      const bodyOf = (details: Record<string, unknown>, locale: AlertLocale) =>
+        alertMessage({ kind: 'payment_stuck', details }, noTable(locale), 'new').body
+      expect(bodyOf({ ...about, ...last }, 'en')).toBe('Last call: release, answer: access_lost.')
+      expect(bodyOf({ ...about, ...last }, 'bg')).toBe(
+        'Последна заявка: release, отговор: access_lost.',
+      )
+      // No call yet, or one that is not whole: nothing is said of it.
+      for (const details of [about, { ...about, lastCall: 'release' }]) {
+        expect(bodyOf(details, 'en')).toBe('')
+        expect(bodyOf(details, 'bg')).toBe('')
+      }
+    }
+  })
+
   // The code in the details is for Restro's team; no words are chosen by it (#1261).
   it('words every code of a stuck song payment alike', () => {
     const wordsOf = (code: string, locale: AlertLocale) =>

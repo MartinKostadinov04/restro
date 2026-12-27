@@ -507,14 +507,176 @@ describe.skipIf(!hasDatabase)('setLinkState and onlyIfUnplaced (as the restro_ap
       expect(result).toMatchObject({ applied: 1, skipped: 0 })
       expect((await placementsOf(both)).map((row) => row.sectionId)).toContain(otherSection)
     })
+  })
 
-    it('known edge (T47): an item the manager took out of every section is placed again', async () => {
-      await manual([{ op: 'removePlacement', item: { id: second }, section: { id: sectionA } }])
-      expect(await placementsOf(second)).toEqual([])
-      const result = await barsy(pull())
-      expect(result.rejected).toEqual([])
-      expect((await placementsOf(second)).map((row) => row.sectionId)).toEqual([sectionA])
-      expect((await sectionOrder(sectionA)).at(-1)).toBe(second)
+  describe('onlyIfUnplaced: an item a person took out of the menu stays in Unsorted (#824)', () => {
+    /** Each test pulls categories and articles of its own, so none leans on another's state. */
+    let next = 94000
+    /** One category with one article in it, read from the till once. */
+    async function pulled() {
+      next += 10
+      const cat = String(next)
+      const art = String(next + 1)
+      const read = () => barsy([...categoryOps(cat, { id: menu.id }), ...articleOps(art, [cat])])
+      expect(await read()).toMatchObject({ rejected: [], skipped: 0 })
+      return {
+        cat,
+        art,
+        read,
+        section: await nodeOf(category(cat)),
+        item: await nodeOf(article(art)),
+      }
+    }
+    const take = (item: NodeId, section: NodeId) => ({
+      op: 'removePlacement',
+      item: { id: item },
+      section: { id: section },
+    })
+    const put = (item: NodeId, section: NodeId) => ({
+      op: 'setPlacement',
+      item: { id: item },
+      section: { id: section },
+      sortKey: 'end',
+    })
+    const status = (section: NodeId, to: string) => ({
+      op: 'setNodeStatus',
+      node: { id: section },
+      status: to,
+    })
+    /** One change of a person's; every op must land. */
+    async function person(...ops: unknown[]) {
+      const result = await manual(ops, { atomic: true })
+      expect(result).toMatchObject({ rejected: [], applied: ops.length })
+    }
+    /** A section a person makes in Restro. */
+    async function ownSection(menuId: NodeId = menu.id) {
+      const id = newId('nd')
+      await person({
+        op: 'createNode',
+        id,
+        nodeType: 'section',
+        parent: { id: menuId },
+        status: 'active',
+        sortKey: 'end',
+      })
+      return id
+    }
+    const sectionsOf = async (item: NodeId) =>
+      (await placementsOf(item)).map((row) => row.sectionId)
+
+    it('stays there after the next complete read, and after several', async () => {
+      const { item, section, read } = await pulled()
+      await person(take(item, section))
+      for (let time = 0; time < 3; time += 1) {
+        expect(await read()).toMatchObject({
+          applied: 0,
+          rejected: [],
+          eventsWritten: 0,
+          skipped: 1,
+        })
+        expect(await sectionsOf(item)).toEqual([])
+      }
+    })
+
+    it('stays there when the till moves it to a category that is new to the menu', async () => {
+      const { item, section, art } = await pulled()
+      await person(take(item, section))
+      const later = String(next + 5)
+      const result = await barsy([
+        ...categoryOps(later, { id: menu.id }),
+        ...articleOps(art, [later]),
+      ])
+      expect(result).toMatchObject({ rejected: [], skipped: 1 })
+      expect(await sectionsOf(item)).toEqual([])
+    })
+
+    it('a new item of the till nobody has touched is placed on its first read', async () => {
+      const { cat, item, section, read } = await pulled()
+      await person(take(item, section))
+      const fresh = String(next + 5)
+      expect(await barsy(articleOps(fresh, [cat]))).toMatchObject({ rejected: [], skipped: 0 })
+      expect(await sectionsOf(await nodeOf(article(fresh)))).toEqual([section])
+      await read()
+      expect(await sectionOrder(section)).toEqual([await nodeOf(article(fresh))])
+    })
+
+    it('an item the till gave no category at first is placed once it has one', async () => {
+      const { cat, section } = await pulled()
+      const bare = String(next + 5)
+      await barsy(articleOps(bare, []))
+      const item = await nodeOf(article(bare))
+      expect(await sectionsOf(item)).toEqual([])
+      expect(await barsy(articleOps(bare, [cat]))).toMatchObject({ rejected: [], skipped: 0 })
+      expect(await sectionsOf(item)).toEqual([section])
+    })
+
+    it('put back in a section by a person it stays there, and a later removal is remembered again', async () => {
+      const { item, section, read } = await pulled()
+      const own = await ownSection()
+      await person(take(item, section))
+      await read()
+      // By hand, into another section; then out again.
+      await person(put(item, own))
+      await read()
+      expect(await sectionsOf(item)).toEqual([own])
+      await person(take(item, own))
+      await read()
+      expect(await sectionsOf(item)).toEqual([])
+      // With Undo, which puts it back where it was; then out again.
+      await person(put(item, section))
+      await read()
+      expect(await sectionsOf(item)).toEqual([section])
+      await person(take(item, section))
+      await read()
+      expect(await sectionsOf(item)).toEqual([])
+    })
+
+    it('deleting a section Restro made returns its items to their section of the till', async () => {
+      const { item, section, read } = await pulled()
+      const own = await ownSection()
+      // The composer's move (into the new section, out of the old one), then its delete: one
+      // change that takes every item out and archives the section.
+      await person(put(item, own), take(item, section))
+      await person(take(item, own), status(own, 'archived'))
+      expect(await sectionsOf(item)).toEqual([])
+      expect(await read()).toMatchObject({ rejected: [], skipped: 0 })
+      expect(await sectionsOf(item)).toEqual([section])
+    })
+
+    it('an item taken out before its section was deleted stays in Unsorted', async () => {
+      const { item, section, read } = await pulled()
+      const own = await ownSection()
+      await person(put(item, own), take(item, section))
+      await person(take(item, own))
+      await person(status(own, 'archived'))
+      await read()
+      expect(await sectionsOf(item)).toEqual([])
+    })
+
+    it('a removal by the till is not a person’s: the item is placed again', async () => {
+      const { item, section, read } = await pulled()
+      expect(await barsy([take(item, section)])).toMatchObject({ applied: 1, rejected: [] })
+      expect(await read()).toMatchObject({ rejected: [], skipped: 0 })
+      expect(await sectionsOf(item)).toEqual([section])
+    })
+
+    it('taken out of one menu, it is still placed in another', async () => {
+      const { item, section, art, read } = await pulled()
+      const elsewhere = await ownSection(secondMenu.id)
+      await person(take(item, section))
+      const result = await barsy([
+        {
+          op: 'setPlacement',
+          item: { link: article(art) },
+          section: { id: elsewhere },
+          sortKey: 'end',
+          onlyIfUnplaced: true,
+        },
+      ])
+      expect(result).toMatchObject({ applied: 1, skipped: 0 })
+      // Placed in the other menu, it is still remembered as taken out of this one.
+      await read()
+      expect(await sectionsOf(item)).toEqual([elsewhere])
     })
   })
 })

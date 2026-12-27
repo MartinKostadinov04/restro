@@ -132,11 +132,17 @@ export default defineConfig({
   retries: process.env.CI ? 2 : 0,
   // In CI each shard writes a blob report; the `e2e-report` job merges them into one html report.
   // A shard no longer runs with `--shard` (scripts/e2e-shards.mjs picks its files), which is what
-  // numbered the blob file: CI names it with E2E_SHARD, so the four shards' files do not collide.
+  // numbered the blob file: CI names it with E2E_SHARD, so the four shards' files do not collide,
+  // and with E2E_ATTEMPT, so a re-run shard's file does not replace the earlier attempt's (#1177).
   reporter: process.env.CI
     ? [
         ['github'],
-        ['blob', process.env.E2E_SHARD ? { fileName: `report-${process.env.E2E_SHARD}.zip` } : {}],
+        [
+          'blob',
+          process.env.E2E_SHARD
+            ? { fileName: `report-${process.env.E2E_SHARD}-${process.env.E2E_ATTEMPT ?? '1'}.zip` }
+            : {},
+        ],
       ]
     : 'list',
   use: {

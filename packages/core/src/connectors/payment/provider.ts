@@ -51,8 +51,14 @@ export interface ProviderCall {
 /** Hears each call a paying step makes, when the caller passes one; it never changes the step. */
 export type ProviderCallListener = (call: ProviderCall) => void
 
-/** What a provider write answers: done, a definite "no", or `unknown` (read back). */
-export type PaymentWriteOutcome<R> = WriteOutcome<R, PaymentRefusal>
+/**
+ * What a provider write answers: done, a definite "no", or `unknown` (read back). `requestId` is
+ * the provider's own id of this one call, where it answered it and gave one (#1290); a refusal
+ * carries it in its `trace`. For the worker's record of the step, never for a person.
+ */
+export type PaymentWriteOutcome<R> = WriteOutcome<R, PaymentRefusal> & {
+  readonly requestId?: string
+}
 
 /** The steps of the interface, in the order the guard reports them. */
 export const PAYMENT_PROVIDER_STEPS = [
