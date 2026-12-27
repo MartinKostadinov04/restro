@@ -14,6 +14,7 @@ Statuses: firm, later, on request, out, open. "This plan's decision" is the deci
 | 1.4 | Signing in, pairing tablets and switching notifications on again after the move is accepted. | "we are still testing and building no problem" | firm | this plan's decision |
 | 1.5 | Railway's data terms (Amsterdam location, processing mainly in the United States by contract) are accepted for staging only. Production is judged again. | "its staging its fine, we can move later" | firm | this plan's decision |
 | 1.6 | Railway starts on the free trial ($5 once, up to 30 days). When it runs out, staging moves to the $5-a-month plan, with a spending limit set. | "Yes, then pay". The free plan after the trial allows three services and Restro runs four. | firm | this plan's decision |
+| 1.7 | Staging on Railway starts with an empty database and the demo club; nothing is copied from the old staging. | Martin asked: "you dont copy the data you establish the connection to the pos dont you?" Read as a yes to starting clean; put back to them to correct. | open | this plan's decision |
 
 ## 2. Settled by the planning chat (technical)
 
@@ -24,4 +25,4 @@ Statuses: firm, later, on request, out, open. "This plan's decision" is the deci
 
 ## 3. Still to ask
 
-Copy today's staging data or start clean; whether the move of the database on Coolify is cancelled; how production follows.
+Whether the move of the database on Coolify is cancelled; how production follows.
