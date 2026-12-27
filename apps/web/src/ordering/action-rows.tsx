@@ -113,7 +113,6 @@ export function useAgo(now: string) {
 /** What a row of "Needs you" needs of the screen: the same on the end-of-night page (#86). */
 export type ActionRowView = MoneyFrame
 
-/** One row of "Needs you". `primary` is true only for the first. */
 /**
  * The words of a refund that did not go through, for the row and its announcement: a card's whole
  * refund owed no storno and is made by hand (D202, #1068); one whose storno was made asks for the
@@ -124,6 +123,7 @@ export function refundFailedTitleKey(refund: NonNullable<ActionRow['refundFailed
   return refund.stornoMade ? 'rf_fail_t' : 'rf_none_t'
 }
 
+/** One row of "Needs you". `primary` is true only for the first. */
 export function ActionRowItem({
   row,
   view,

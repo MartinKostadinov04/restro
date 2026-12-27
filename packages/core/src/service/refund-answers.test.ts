@@ -917,6 +917,11 @@ describe.skipIf(!hasDatabase)('refunds nobody knows the end of (as the restro_ap
 
     it('is there once: the question before, the row after, never both', async () => {
       const { payment, refundId } = await notKnown()
+      // Asked for on the night after: the row names the payment's night, not the refund's.
+      await world.owner.query(
+        'update restro.payment_refunds set service_date = service_date + 1 where id = $1',
+        [refundId],
+      )
       expect(await rowsFor('unknown', payment.id)).toHaveLength(1)
       expect(await rowsFor('failed', payment.id)).toEqual([])
       await answer(refundId, 'not_refunded')
@@ -1075,6 +1080,18 @@ describe.skipIf(!hasDatabase)('refunds nobody knows the end of (as the restro_ap
       ])
       expect(await failedIds(other.payment.id)).toEqual([])
       expect(await gotIt(other.refundId)).toMatchObject({ code: 'invalid_command' })
+      // Nor where the provider said that it went through, then that it failed: its word, not the
+      // person's "It wasn't refunded" from before.
+      const third = await notMade()
+      for (const failed of [false, true]) {
+        await observe(third.payment, [
+          { ref: 're_tonight_4', amountMinor: 1_200, rf: third.refundId, failed },
+        ])
+      }
+      const row = await rowOf(third.payment.id, third.refundId)
+      expect([row.failed_at, row.confirmed_at]).not.toContain(null)
+      expect(await failedIds(third.payment.id)).toEqual([])
+      expect(await gotIt(third.refundId)).toMatchObject({ code: 'invalid_command' })
     })
 
     it('a waiter does not see it or answer it, the shared tablet sees it, and tips show only to those who read them', async () => {

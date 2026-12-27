@@ -457,15 +457,15 @@ export const failedRefundSeen = sql<boolean>`coalesce((select l.to_state from ${
   order by l.seq desc limit 1), '') = 'seen'`
 
 /**
- * A refund a person recorded as not made (#1290) with no storno made for it: the guest still has to
- * get the money back. It ends when another refund of the same line and card (the scope of
- * `earlierUnknownSql`) is asked for, however that one ends: from then on that one speaks. A card's
- * whole refund has its own rule (`wholeCardRanOut`). The Tonight list and "Got it" both read this.
+ * A refund a person recorded as not made (#1290): the guest still has to get the money back. It ends
+ * when another refund of the same line and card (the scope of `earlierUnknownSql`) is asked for,
+ * however that one ends: from then on that one speaks. The Tonight list and "Got it" both read this,
+ * for a refund no storno was made for; one with its storno is listed without it. For a card's whole
+ * refund it says what `wholeCardRanOut` says of its last try.
  */
 export const refundNotMadeStanding = sql<boolean>`(${refundSaidNotMadeSql}
-  and ${paymentRefunds.stornoAt} is null and ${paymentRefunds.origin} <> 'share_ended'
   and not exists (select 1 from ${paymentRefunds} r
-    where r.payment_id = ${paymentRefunds.paymentId} and r.origin = ${paymentRefunds.origin}
+    where r.payment_id = ${paymentRefunds.paymentId}
       and r.line_position is not distinct from ${paymentRefunds.linePosition}
       and r.hold_id is not distinct from ${paymentRefunds.holdId}
       and r.id <> ${paymentRefunds.id}
