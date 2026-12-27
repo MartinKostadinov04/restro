@@ -1149,6 +1149,17 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
         expect(await run()).toMatchObject({ sent: 0, failed: 0, waiting: 1 })
       }
       expect(await rowOf(target.refundId)).toMatchObject({ failed_at: null })
+      // The refused call keeps the provider's own id, and the call before its answer has none.
+      expect(
+        await query(
+          `select distinct outcome, request_id from restro.payment_steps
+            where payment_id = $1 and step = 'refundLine' order by outcome`,
+          [target.paymentId],
+        ),
+      ).toEqual([
+        { outcome: 'attempting', request_id: null },
+        { outcome: 'refused', request_id: REQUEST },
+      ])
       answers = [made(target.refundId)]
       expect(await run()).toMatchObject({ sent: 1, failed: 0 })
       const row = await rowOf(target.refundId)

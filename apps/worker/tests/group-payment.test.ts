@@ -98,6 +98,7 @@ import {
   testSlug,
   withOwnerClient,
 } from './database'
+import { namingCalls, notEndedOf, requestIdsOf } from './payment-trace'
 import { removedAccess } from './removed-access'
 import { simBudgets, TEST_WRITE_TIMEOUT_MS } from './sim-pace'
 import { STOPPED_BY, stopCauses } from './stop-cause'
@@ -174,6 +175,8 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
   ) =>
     withOwnerClient(db.ownerUrl, async (client) => (await client.query(sql, values)).rows as Row[])
   const causesOf = stopCauses(query)
+  const notEnded = notEndedOf(query)
+  const requestIds = requestIdsOf(query)
 
   const policy = { env: 'test', allowHosts: [] } as const
   const env = (now: Date = clock) => ({
@@ -4934,6 +4937,39 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
 
   // A declined card's payment is still open for another card at the provider, as one no card was
   // tried on is: only the provider's own `released` proves its cancel landed (#1215).
+  it('keeps the provider’s own id of each card’s calls, on the call’s own record (#1290)', async () => {
+    const naming = namingCalls(provider)
+    const id = await shared()
+    await holding(id, 6_000)
+    await holding(id, 'rest')
+    engine.fault('capture', { kind: 'refuse' })
+    await drive(id, 60, () => {}, naming.provider)
+    expect(naming.named.map((call) => call.split(':').slice(0, 2).join(':'))).toEqual([
+      'capture:refused',
+      'capture:done',
+      'capture:done',
+    ])
+    expect(await requestIds(id)).toEqual(naming.named)
+  })
+
+  it('keeps it of a card’s hold made and let go as well (#1290)', async () => {
+    const naming = namingCalls(provider)
+    const id = await shared()
+    await askHold(id, 4_000)
+    await preparePayment(env(), target(id), deps(naming.provider))
+    const [hold] = await holdsOf(id)
+    engine.guest.pay(providerRef(hold?.provider_payment_ref ?? ''))
+    await checkPayment(env(), target(id), deps(naming.provider))
+    await applyService(
+      pool,
+      { type: 'share.cancel', tableId, paymentId: id },
+      { ...staff(), via: 'tonight' },
+    )
+    await drive(id, 60, () => {}, naming.provider)
+    expect(naming.named).toEqual(['createHold:done:req_Call1', 'release:done:req_Call2'])
+    expect(await requestIds(id)).toEqual(naming.named)
+  })
+
   describe('the venue removed Restro at the provider (D213, #1290)', () => {
     const access = removedAccess({
       pool: () => pool,
@@ -5339,11 +5375,20 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
       await drive(id, 3)
       expect(await stored(id)).toMatchObject({ state: 'checked', settled: false })
       const asked = () => worker({ type: 'payment.account_gone', paymentId: id })
-      expect((await asked()).result).toMatchObject({ code: 'account_not_removed' })
+      expect((await asked()).result).toMatchObject({
+        status: 'accepted',
+        details: { state: 'checked', changed: false, notEnded: 'account_not_removed' },
+      })
       await query('update restro.payments set provider_account_ref = null where id = $1', [id])
       await access.noticeOfRemoval(accountRef)
       await drive(id, 3)
-      expect((await asked()).result).toMatchObject({ code: 'account_unrecorded' })
+      // The job itself said so, and once.
+      expect(await notEnded(id)).toEqual(['account_not_removed', 'account_unrecorded'])
+      expect((await asked()).result).toMatchObject({
+        status: 'accepted',
+        details: { changed: false, notEnded: 'account_unrecorded' },
+      })
+      expect(await notEnded(id)).toHaveLength(2)
       expect(await stored(id)).toMatchObject({ state: 'checked', settled: false })
       expect(await claimed(id)).toEqual([true])
     })

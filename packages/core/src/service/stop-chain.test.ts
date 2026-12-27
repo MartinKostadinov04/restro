@@ -429,6 +429,59 @@ describe.skipIf(!hasDatabase)('the chain in the Log (as the restro_app role)', (
       expect(await counted(cause)).toEqual(only('notCharged'))
     })
 
+    /** A shared bill the stop left partly charged: its cards let go, and staff's to finish. */
+    const partlyCharged = async (
+      cause: number | null,
+      states: Parameters<typeof shared>[0] = ['outcome_unknown', 'captured'],
+    ) => {
+      const bill = await shared(states)
+      await world.owner.query("update restro.payments set state = 'unconfirmed' where id = $1", [
+        bill.id,
+      ])
+      await wrote('payment.state', {
+        paymentId: bill.id,
+        from: 'isolated',
+        to: 'unconfirmed',
+        reason: 'close_refused',
+        causeSeq: cause,
+      })
+      return bill
+    }
+
+    it('counts a shared bill it left partly charged, by what is known of its cards', async () => {
+      const cause = await removal()
+      const { id, answered } = await partlyCharged(cause)
+      await answered(0, 'attempting')
+      expect(await counted(cause)).toEqual(only('unknown'))
+      await answered(0, 'refused', 'gone')
+      expect(await counted(cause)).toEqual(only('charged'))
+      expect((await ended(cause)).rows).toMatchObject([
+        { paymentId: id, toState: 'unconfirmed', why: { seq: cause, kind: 'access_removed' } },
+      ])
+    })
+
+    it('leaves out a partly charged bill the till did not close: no stop ended that', async () => {
+      const cause = await removal()
+      await partlyCharged(null)
+      expect(await counted(cause)).toBeNull()
+      // Nor one that ended otherwise since: closed by staff after all.
+      const { id } = await partlyCharged(cause)
+      expect((await counted(cause))?.total).toBe(1)
+      await wrote('payment.state', { paymentId: id, from: 'unconfirmed', to: 'captured' })
+      expect(await counted(cause)).toBeNull()
+    })
+
+    it('puts a partly charged bill in one part beside the others', async () => {
+      const cause = await removal()
+      await endedAs(cause)
+      await endedAs(cause, 'outcome_unknown')
+      const open = await partlyCharged(cause)
+      await open.answered(0, 'attempting')
+      await partlyCharged(cause, ['captured', 'captured'])
+      expect(await counted(cause)).toEqual({ total: 4, notCharged: 1, unknown: 2, charged: 1 })
+      expect((await ended(cause)).rows).toHaveLength(4)
+    })
+
     it('puts each payment in one part, so the parts add up to the total', async () => {
       const cause = await removal()
       await endedAs(cause)

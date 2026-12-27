@@ -48,7 +48,9 @@ import {
   type PaymentRow,
 } from './pay'
 import { at, type Locked, lockRoute, move, raise, refusedLock, UNDONE_REASONS } from './pay-route'
-import { refused } from './results'
+import { logNotEnded, type NotEndedCode } from './payment-trace'
+import type { ServiceResult } from './results'
+import { removalOf } from './stop-cause'
 
 /**
  * The same, where a pay-first order was already on the till: the order stands, and the waiter takes
@@ -172,6 +174,16 @@ async function raiseLeft(stx: ServiceTx, locked: Locked, unknown: boolean): Prom
   })
 }
 
+/** Accepted, with nothing changed on the payment but the entry that says why it is not ended. */
+async function notEnded(
+  stx: ServiceTx,
+  payment: Locked['payment'],
+  code: NotEndedCode,
+): Promise<ServiceResult> {
+  await logNotEnded(stx, payment, code, await removalOf(stx, payment))
+  return at(payment, payment.state, false, { notEnded: code })
+}
+
 /**
  * `payment.account_gone` (D213, #1290): the payment's account is one the venue removed Restro from,
  * so the payment ends, each of its cards with it. Where its items stand on a payment table and
@@ -179,10 +191,11 @@ async function raiseLeft(stx: ServiceTx, locked: Locked, unknown: boolean): Prom
  * the next run, once the move back is proven or given up. A bill closed on the till already ends only
  * where an ask for its money had no definite answer (`endClosedBill`).
  *
- * Refused, with the payment left as it is: no account recorded (a payment from before it was), the
+ * Not ended, with the payment left as it is: no account recorded (a payment from before it was), the
  * account not marked removed, money taken (its bill closes), a bill closed whose every ask was answered
- * or never made (its capture ends it), or a move to the payment table still
- * under way (`lines_moving`).
+ * or never made (its capture ends it), or a move to the payment table still under way
+ * (`lines_moving`). A refusal would leave no trace, so the command is accepted, changes nothing on the
+ * payment, answers why (`notEnded`), and keeps it on the payment (`logNotEnded`).
  */
 export function paymentAccountGone() {
   return defineCommand({
@@ -206,34 +219,36 @@ export function paymentAccountGone() {
       const { payment } = locked
       const closed = billClosedUntaken(payment)
       if (isFinalPaymentState(payment.state) && !closed) return at(payment, payment.state, false)
-      if (payment.providerAccountRef === null) return refused(null, 'account_unrecorded')
-      if (payment.capturedMinor !== null) return refused(null, 'payment_captured')
+      if (payment.providerAccountRef === null) return notEnded(stx, payment, 'account_unrecorded')
+      if (payment.capturedMinor !== null) return notEnded(stx, payment, 'payment_captured')
       const facts = await known(stx, payment)
-      if (!facts.recorded) return refused(null, 'account_unrecorded')
+      if (!facts.recorded) return notEnded(stx, payment, 'account_unrecorded')
       const account = {
         providerKind: payment.providerKind,
         accountRef: payment.providerAccountRef,
       }
-      if (!(await accountRemoved(stx, account))) return refused(null, 'account_not_removed')
+      if (!(await accountRemoved(stx, account)))
+        return notEnded(stx, payment, 'account_not_removed')
 
       const undoing = payment.state === 'isolated' && UNDONE_REASONS.includes(payment.reason ?? '')
       const away = AWAY_STATES.includes(payment.state)
       // A bill closed, or that may be, before its money was taken (D127's earlier order).
       if (closed) {
-        if (!facts.unanswered) return refused(null, 'close_attempted')
+        if (!facts.unanswered) return notEnded(stx, payment, 'close_attempted')
         await endClosedBill(stx, locked, facts)
         return at(payment, 'outcome_unknown', true)
       }
       if (away && (await closeAttempted(stx, payment.id))) {
-        return refused(null, 'close_attempted')
+        return notEnded(stx, payment, 'close_attempted')
       }
       // Every card was charged already: the bill closes as it always does.
       const left = facts.cards.some(({ hold }) => !isFinalHold(hold.state))
       if (facts.taken && !left && !facts.unanswered && !undoing && payment.reason !== SHARE_SHORT) {
-        return refused(null, 'payment_captured')
+        return notEnded(stx, payment, 'payment_captured')
       }
       const back = await linesBack(stx, payment, facts)
-      if (!back && !away && payment.state !== 'cancelling') return refused(null, 'lines_moving')
+      if (!back && !away && payment.state !== 'cancelling')
+        return notEnded(stx, payment, 'lines_moving')
 
       if (!back && away && payment.kind === 'on_bill' && !facts.taken && !facts.unanswered) {
         if (undoing) return at(payment, payment.state, false)

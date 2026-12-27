@@ -548,6 +548,17 @@ export type {
   RefundToDoCard,
 } from './payment-todos'
 export {
+  type LastCall,
+  NOT_ENDED_CODES,
+  NOT_ENDED_KIND,
+  type NotEndedCode,
+  TEAM_TOLD_CODES,
+  TEAM_TOLD_KIND,
+  TEAM_TOLD_REASONS,
+  type TeamToldCode,
+  type TeamToldReason,
+} from './payment-trace'
+export {
   DEFAULT_ROLE_KINDS,
   DEFAULT_ROLE_PERMISSIONS,
   type DefaultRoleKind,
@@ -1031,6 +1042,7 @@ export {
   type VenueAccess,
 } from './staff-read'
 export { OUT_OF_STOCK_ALERT, type StockNotice } from './stock'
+export { PAUSED_BY, type PausedBy } from './stop-cause'
 export { readVenueServesOrders } from './table-capabilities'
 export { MAX_REVEALED_CODES } from './table-codes'
 export { type TelegramLinkSaying, telegramLinkText } from './telegram-link-text'

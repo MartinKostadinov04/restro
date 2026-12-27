@@ -114,7 +114,8 @@ async function untouchedOnPos(stx: ServiceTx, payment: PaymentRow): Promise<bool
  * The payment's amount and tip become the charged cards' own, as a covered share's are its paying
  * cards' (`coverIfHeld`): what was let go was never paid, so no screen may say it was.
  * `sharedMinor` stays: the shared amount less the charged cards' parts is still to collect, and the
- * alert carries it. The Log's line keeps the amounts as they were, for the payment's lines before it.
+ * alert carries it. The Log's line keeps the amounts as they were, for the payment's lines before it,
+ * and the stop as its cause: the only road on which an `unconfirmed` bill has one (#1290).
  */
 async function endPartlyCharged(
   stx: ServiceTx,
@@ -135,7 +136,7 @@ async function endPartlyCharged(
     [TIP_BEFORE_DETAIL]: locked.payment.tipMinor,
   }
   const set = { reason: 'close_refused', capturedMinor, ...paid }
-  await move(stx, own, 'unconfirmed', set, details)
+  await move(stx, own, 'unconfirmed', set, details, true)
   const parts = subtractMinor(paid.amountMinor, paid.tipMinor)
   const shared = locked.payment.sharedMinor ?? parts
   // Never the words or the amounts of a question left open from before.

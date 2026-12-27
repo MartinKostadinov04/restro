@@ -74,8 +74,15 @@ import { captureStopped } from '../capture-state'
 import { stopHeldWhilePaused } from '../capture-stop-rule'
 import type { ServiceTx } from '../definition'
 import { recordRetainUntil } from '../log'
+import {
+  lastCallOf,
+  logChargeNotRecorded,
+  logNotEnded,
+  logTeamTold,
+  type NotEndedCode,
+} from '../payment-trace'
 import { accepted, refused, type ServiceResult } from '../results'
-import { causeOfEnding } from '../stop-cause'
+import { causeOfEnding, removalOf } from '../stop-cause'
 import {
   clockNow,
   fillAwaitingSet,
@@ -277,8 +284,11 @@ const endingCause = (
  *
  * **`outcome_unknown` is written only on a request that is played.** Any payment ended outside the
  * standing states counts as over with nothing taken (`moneyIsOver`), so on another request it would
- * let the guest ask and pay again though their card may have been charged. Refused there
+ * let the guest ask and pay again though their card may have been charged. Not ended there
  * (`request_not_played`), never written as another ending: the payment stays open and visible.
+ *
+ * Where it is not ended the command is accepted, changes nothing on the payment, answers why
+ * (`notEnded`) and keeps it on the payment (`logNotEnded`): a refusal would leave no trace.
  */
 export async function songAccountGone(
   stx: ServiceTx,
@@ -290,16 +300,21 @@ export async function songAccountGone(
   if (payment.settledAt !== null) {
     return accepted(null, { details: { state: payment.state, changed: false } })
   }
-  if (payment.providerAccountRef === null) return refuse('account_unrecorded')
-  if (payment.capturedMinor !== null) return refuse('payment_captured')
+  const notEnded = async (code: NotEndedCode) => {
+    const traced = { ...payment, songRequestId: request.id }
+    await logNotEnded(stx, traced, code, await removalOf(stx, payment))
+    return accepted(null, { details: { state: payment.state, changed: false, notEnded: code } })
+  }
+  if (payment.providerAccountRef === null) return notEnded('account_unrecorded')
+  if (payment.capturedMinor !== null) return notEnded('payment_captured')
   const account = { providerKind: payment.providerKind, accountRef: payment.providerAccountRef }
-  if (!(await accountRemoved(stx, account))) return refuse('account_not_removed')
+  if (!(await accountRemoved(stx, account))) return notEnded('account_not_removed')
   const captures = await stx.tx
     .select({ outcome: paymentSteps.outcome, answer: paymentSteps.answer })
     .from(paymentSteps)
     .where(and(eq(paymentSteps.paymentId, payment.id), eq(paymentSteps.step, 'capture')))
   const unknown = captureUnanswered(captures)
-  if (unknown && request.status !== 'played') return refuse('request_not_played')
+  if (unknown && request.status !== 'played') return notEnded('request_not_played')
 
   const state = unknown ? 'outcome_unknown' : 'not_charged'
   // The phone tells a guest whose second hold was on the same card by this reason (#747), so it
@@ -969,6 +984,7 @@ export async function songHoldStuck(
     return nothing
   }
   await raiseStuck(stx, payment, request.id, code)
+  await logTeamTold(stx, { ...payment, songRequestId: request.id }, 'not_moving', code)
   return accepted(null, { details: { state: payment.state, changed: true } })
 }
 
@@ -1040,6 +1056,8 @@ async function tellRestro(
   songRequestId: string,
   code: Exclude<StuckCode, 'not_released' | 'not_taken'>,
 ): Promise<void> {
+  // On the payment first, whatever alert stands: written after the refusal, so it takes its own lock.
+  await logChargeNotRecorded(stx, payment.id, code)
   if ((await alertsAbout(stx, payment.id, code)).some((row) => row.doneAt === null)) return
   await raiseStuck(stx, payment, songRequestId, code)
 }
@@ -1061,7 +1079,13 @@ async function raiseStuck(
     audience: 'restro',
     subjectId: payment.id,
     permission: null,
-    details: { paymentId: payment.id, songRequestId, state: payment.state, code },
+    details: {
+      paymentId: payment.id,
+      songRequestId,
+      state: payment.state,
+      code,
+      ...(await lastCallOf(stx, payment.id)),
+    },
     ...stx.provenance,
     updatedAt: sql`now()`,
   })

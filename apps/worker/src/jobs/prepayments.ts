@@ -50,7 +50,13 @@ import { and, eq } from 'drizzle-orm'
 
 import type { Logger } from '../logger'
 import { refusalFields } from '../payments/refusal-log'
-import { accountToAsk, captureWaits, type StepRecorded } from './payment-account'
+import {
+  accountToAsk,
+  accountUnrecorded,
+  callIdOf,
+  captureWaits,
+  type StepRecorded,
+} from './payment-account'
 import { type PrepaymentReceiptKit, prepaymentReceiptStep } from './prepayment-receipt'
 
 /** How many steps one prepare run takes at most (a hold, a check's hand-over, a capture). */
@@ -72,6 +78,7 @@ export interface PrepaymentAccount {
   readonly accountRef: string | null
   readonly state: string
   readonly payingPausedAt: Date | null
+  readonly checks: unknown
 }
 
 /**
@@ -92,7 +99,12 @@ export interface PrepaymentKit {
     idempotencyKey: string,
     /** The account a hold is asked at, for `createHold` only (#1287). */
     providerAccountRef?: string,
-  ): (outcome: StepOutcome, answer?: string | null) => Promise<StepRecorded>
+  ): (
+    outcome: StepOutcome,
+    answer?: string | null,
+    /** The provider's own id of the call, where it answered it (`callIdOf`, #1290). */
+    requestId?: string | null,
+  ) => Promise<StepRecorded>
   latestStep(
     step: StepName,
   ): Promise<{ readonly outcome: string; readonly answer: string | null } | null>
@@ -242,7 +254,7 @@ async function hold(kit: PrepaymentKit, { payment }: Read): Promise<void> {
     outcome = { kind: 'unknown', reason: 'threw' }
   }
   if (outcome.kind === 'unknown') {
-    await step('unknown', outcome.reason === 'threw' ? 'threw' : 'unknown')
+    await step('unknown', outcome.reason === 'threw' ? 'threw' : 'unknown', callIdOf(outcome))
     await kit.apply({ type: 'prepayment.hold_unknown', paymentId: payment.id })
     return
   }
@@ -251,11 +263,11 @@ async function hold(kit: PrepaymentKit, { payment }: Read): Promise<void> {
       { paymentId: payment.id, ...refusalFields(outcome.refusal) },
       'the provider refused to make a prepayment hold',
     )
-    await step('refused', outcome.refusal.code)
+    await step('refused', outcome.refusal.code, callIdOf(outcome))
     await settle(holdRefusalReason(outcome.refusal.code))
     return
   }
-  await step('done')
+  await step('done', null, callIdOf(outcome))
   const made = await kit.apply({
     type: 'prepayment.hold_created',
     paymentId: payment.id,
@@ -287,7 +299,8 @@ async function recordTaken(kit: PrepaymentKit, paymentId: string, capturedMinor:
  * before, open and visible.
  */
 async function endAtRemovedAccount(kit: PrepaymentKit, { payment }: Read): Promise<boolean> {
-  if (payment.settledAt !== null || !(await kit.accountGone(payment))) return false
+  if (payment.settledAt !== null) return false
+  if (!(await kit.accountGone(payment)) && !(await accountUnrecorded(kit, payment))) return false
   const ended = await kit.apply({ type: 'prepayment.account_gone', paymentId: payment.id })
   return ended.code === null && ended.details.changed === true
 }
@@ -339,10 +352,10 @@ async function release(kit: PrepaymentKit, { payment }: Read): Promise<void> {
     await find('attempting')
     const found = await provider.findByPaymentId(accountRef, PaymentIdSchema.parse(payment.id))
     if (!found.complete) {
-      await find('unknown', 'incomplete')
+      await find('unknown', 'incomplete', callIdOf(found))
       throw kit.retry('the provider could not say whether a prepayment hold was made')
     }
-    await find('done', found.value === null ? 'none' : 'found')
+    await find('done', found.value === null ? 'none' : 'found', callIdOf(found))
     if (found.value === null) {
       await notFound()
       return
@@ -386,12 +399,12 @@ async function release(kit: PrepaymentKit, { payment }: Read): Promise<void> {
     outcome = { kind: 'unknown', reason: 'threw' }
   }
   if (outcome.kind === 'done') {
-    await step('done')
+    await step('done', null, callIdOf(outcome))
     await settle()
     return
   }
   if (outcome.kind === 'refused' && outcome.refusal.code === 'not_found') {
-    await step('refused', 'not_found')
+    await step('refused', 'not_found', callIdOf(outcome))
     await notFound()
     return
   }
@@ -400,7 +413,7 @@ async function release(kit: PrepaymentKit, { payment }: Read): Promise<void> {
   const reading = await provider.readPayment(accountRef, providerRef(paymentRef))
   const gone = reading.complete && reading.value.status === 'released'
   if (outcome.kind === 'refused') {
-    await step('refused', outcome.refusal.code)
+    await step('refused', outcome.refusal.code, callIdOf(outcome))
     if (reading.complete && (await ended(reading.value))) return
     kit.log.error(
       { paymentId: payment.id, ...refusalFields(outcome.refusal) },
@@ -414,7 +427,7 @@ async function release(kit: PrepaymentKit, { payment }: Read): Promise<void> {
   // Held, declined or never touched, the cancel did not land. The provider keeps a server error under
   // its key and answers it again, so asking under the same one would never cancel it.
   const still = reading.complete && !gone && reading.value.status !== 'captured'
-  await step('unknown', gone ? 'landed' : still ? 'not_landed' : 'unknown')
+  await step('unknown', gone ? 'landed' : still ? 'not_landed' : 'unknown', callIdOf(outcome))
   if (reading.complete && (await ended(reading.value))) return
   throw kit.retry('the prepayment release has an unknown outcome')
 }
@@ -457,7 +470,7 @@ async function capture(kit: PrepaymentKit, { payment, reservation }: Read): Prom
     outcome = { kind: 'unknown', reason: 'threw' }
   }
   if (outcome.kind === 'done') {
-    await step('done')
+    await step('done', null, callIdOf(outcome))
     await recordTaken(kit, payment.id, outcome.result.capturedMinor)
     return
   }
@@ -476,8 +489,13 @@ async function capture(kit: PrepaymentKit, { payment, reservation }: Read): Prom
   const held = reading.complete && reading.value.status === 'held'
   // Nothing said no and the hold stands: asked again with a new key (`not_landed`).
   const again = held && (refusal === null || NOT_A_NO.includes(refusal))
-  if (refusal !== null && !again) await step('refused', refusal)
-  else await step('unknown', landed ? 'landed' : gone ? 'gone' : held ? 'not_landed' : 'unknown')
+  if (refusal !== null && !again) await step('refused', refusal, callIdOf(outcome))
+  else
+    await step(
+      'unknown',
+      landed ? 'landed' : gone ? 'gone' : held ? 'not_landed' : 'unknown',
+      callIdOf(outcome),
+    )
   if (reading.complete && landed) {
     await recordTaken(kit, payment.id, reading.value.capturedMinor)
     return

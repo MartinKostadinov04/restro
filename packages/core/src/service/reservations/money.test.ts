@@ -892,6 +892,15 @@ describe.skipIf(!hasDatabase)('the money on a reservation (as the restro_app rol
       )
 
       describe('while its capture has no answer (#1290)', () => {
+        /** What the payment keeps of one kind: its own entries, in the order they were written. */
+        const traceOf = async (payment: string, kind: string) =>
+          (
+            await world.owner.query(
+              `select reason, to_state as state, reservation_id as reservation, details, retention
+                 from restro.log_entries where payment_id = $1 and kind = $2 order by seq`,
+              [payment, kind],
+            )
+          ).rows
         const asWorker = (command: ServiceCommand) =>
           accept(command, {
             tenantId: world.tenantId,
@@ -1076,11 +1085,43 @@ describe.skipIf(!hasDatabase)('the money on a reservation (as the restro_app rol
             now: NOW,
           }
           const gone = { type: 'prepayment.account_gone', paymentId } as ServiceCommand
-          expect(await run(gone, context)).toMatchObject({
-            status: 'refused',
-            code: 'capture_unanswered',
-          })
+          const notEnded = {
+            status: 'accepted',
+            details: { state: 'held', changed: false, notEnded: 'capture_unanswered' },
+          }
+          // The payment keeps why, once, and nothing else about it changes (#1290).
+          for (const answer of await Promise.all([run(gone, context), run(gone, context)])) {
+            expect(answer).toMatchObject(notEnded)
+          }
+          expect(await run(gone, context)).toMatchObject(notEnded)
+          expect(await traceOf(paymentId, 'payment.not_ended')).toMatchObject([
+            { reason: 'capture_unanswered', reservation: id, retention: 'record' },
+          ])
           expect(await stateOf(paymentId)).toBe('held')
+          // Restro's team is told that it is not moving on: the booking's payment says where it stands.
+          const stuck = { type: 'prepayment.stuck', paymentId } as ServiceCommand
+          await world.owner.query(
+            "update restro.payments set capture_before = now() - interval '1 hour' where id = $1",
+            [paymentId],
+          )
+          expect(await run(stuck, context)).toMatchObject({ details: { changed: true } })
+          expect(await run(stuck, context)).toMatchObject({ details: { changed: false } })
+          expect(await traceOf(paymentId, 'payment.team_told')).toMatchObject([
+            {
+              reason: 'not_moving',
+              state: 'held',
+              reservation: id,
+              retention: 'record',
+              details: { lastCall: 'capture', lastAnswer: 'timeout' },
+            },
+          ])
+          const alert = await world.owner.query<{ details: Record<string, unknown> }>(
+            "select details from restro.alerts where subject_id = $1 and kind = 'payment_stuck'",
+            [paymentId],
+          )
+          expect(alert.rows).toMatchObject([
+            { details: { reservationId: id, lastCall: 'capture', lastAnswer: 'timeout' } },
+          ])
           // Six days past its deadline it can't be closed; two months past, it can.
           const past = (days: number) =>
             world.owner.query(

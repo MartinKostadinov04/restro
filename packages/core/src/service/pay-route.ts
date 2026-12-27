@@ -104,7 +104,7 @@ import {
   takePaymentTable,
 } from './leases'
 import { ALERT_SAID, recordRetainUntil } from './log'
-import { orderingPaused } from './pause-scope'
+import { orderingPauseId } from './pause-scope'
 import {
   billClosedUntaken,
   captureAttempted,
@@ -126,6 +126,7 @@ import {
 import { settlePayFirstSentOrder } from './pay-first-sent-order'
 import { payingPaused } from './paying-pause'
 import { isTablePaymentKind, tablePaymentOf, tablePaymentOnly } from './payment-kind'
+import { lastCallOf, logTeamTold } from './payment-trace'
 import type { Permission } from './permissions'
 import { refundResultColumns } from './refund-result'
 import { toldStuck } from './refund-steps'
@@ -345,6 +346,8 @@ export async function move(
   state: string,
   set: Partial<typeof payments.$inferInsert> = {},
   details?: Readonly<Record<string, string | number | boolean | null>>,
+  /** True only where a stop, and not the POS, leaves the bill `unconfirmed` (`logPayment`). */
+  byStop = false,
 ): Promise<void> {
   const { payment } = locked
   const final = isFinalPaymentState(state)
@@ -369,7 +372,7 @@ export async function move(
     .where(eq(payments.id, payment.id))
   // It shows on every table it covers, its own among them (#542).
   await touchPaymentTables(stx, payment)
-  await logPayment(stx, payment, state, set.reason ?? payment.reason ?? null, details)
+  await logPayment(stx, payment, state, set.reason ?? payment.reason ?? null, details, byStop)
   // Paying ended (D142), recorded by the write that settles the payment and no other.
   if (settles) {
     await recordPayFinished(
@@ -544,8 +547,9 @@ export function paymentClaimTable() {
 
       const now = (await stx.dbNow()).getTime()
       const endsAt = payment.queueEndsAt ?? new Date(now + PAYMENT_QUEUE_MS)
-      const paused =
-        (await orderingPaused(stx, payment.tableId, payment.barId)) || (await payingPaused(stx))
+      const restroPaused = await payingPaused(stx)
+      const orderingPause = await orderingPauseId(stx, payment.tableId, payment.barId)
+      const paused = restroPaused || orderingPause !== null
       // The payments ahead in the same queue: waiting longer, with no table yet.
       const sameQueue =
         payment.barId === null ? isNull(payments.barId) : eq(payments.barId, payment.barId)
@@ -615,6 +619,12 @@ export function paymentClaimTable() {
           {
             waitedMs,
             longWait: waitedMs > PAYMENT_LONG_WAIT_MS,
+            // Which pause it was (`PAUSED_BY`); left out again where the ending points at its entry.
+            ...(restroPaused
+              ? { pausedBy: 'paying' }
+              : orderingPause !== null
+                ? { pausedBy: 'ordering', pauseId: orderingPause }
+                : {}),
           },
         )
         return at(payment, 'cancelling', true, { waitedMs })
@@ -1777,7 +1787,12 @@ export function paymentStuck() {
         subjectId: payment.id,
         permission: null,
         // Counts and codes only: never an amount (the team's texts carry none).
-        details: { paymentId: payment.id, tableId: payment.tableId, state: payment.state },
+        details: {
+          paymentId: payment.id,
+          tableId: payment.tableId,
+          state: payment.state,
+          ...(await lastCallOf(stx, payment.id)),
+        },
         ...stx.provenance,
         updatedAt: sql`now()`,
       })
@@ -1788,6 +1803,7 @@ export function paymentStuck() {
         reason: PAYMENT_STUCK_KIND,
         details: { alertId: id },
       })
+      await logTeamTold(stx, payment, 'not_moving')
       return at(payment, payment.state, true)
     },
   })

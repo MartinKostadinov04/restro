@@ -31,6 +31,7 @@ import {
   type RefundPayment,
   refundPlaceOf,
 } from './payment-refunds'
+import { CHARGE_REFUSED_STEP, lastCallOf, logChargeNotRecorded, logTeamTold } from './payment-trace'
 import {
   REFUND_LINE_STEP,
   refundKey,
@@ -207,16 +208,11 @@ export function paymentAccessWaiting() {
           accessDetails(locked.payment, command.step, command.requestId),
           since,
         ))
+      if (changed) await logTeamTold(stx, locked.payment, 'not_moving', 'access_waiting')
       return accepted(null, { details: { changed } })
     },
   })
 }
-
-/**
- * The step that records a card's charge core refused to write down (`payment.charge_refused`). Its
- * key is the card's id and it names no card, so no reader of a card's steps takes it for a call.
- */
-const CHARGE_REFUSED_STEP = 'chargeRefused'
 
 /**
  * `payment.charge_refused` (the worker): the provider says one card of a group payment was charged,
@@ -265,9 +261,13 @@ export function paymentChargeRefused() {
         return accepted(null, { details: { changed: true } })
       }
       const since = await overdue(stx, first.at)
-      const changed =
-        since !== null &&
-        (await tellTeam(stx, locked, PAYMENT_STUCK_KIND, { state: locked.payment.state }, since))
+      if (since === null) return accepted(null, { details: { changed: false } })
+      // Kept on the payment even where an earlier alert still stands, which said only that the
+      // payment is not moving on: this one is about money that was taken.
+      await logChargeNotRecorded(stx, command.paymentId, 'payment_mismatch')
+      const { state } = locked.payment
+      const details = { state, ...(await lastCallOf(stx, command.paymentId)) }
+      const changed = await tellTeam(stx, locked, PAYMENT_STUCK_KIND, details, since)
       return accepted(null, { details: { changed } })
     },
   })
@@ -331,8 +331,8 @@ export const ACCESS_WAIT_COMMANDS = {
 /** What left the refund to be sent. */
 export type RefundWait =
   | { readonly kind: 'refused'; readonly code: string; readonly requestId: string | null }
-  /** No answer; or too little is left at the provider, and its refunds can't be read. */
-  | { readonly kind: 'unanswered' }
+  /** No final answer; or too little is left at the provider, and its refunds can't be read. */
+  | { readonly kind: 'unanswered'; readonly requestId: string | null }
   /** The provider's refunds hold this one, and Restro could not record it. */
   | { readonly kind: 'listed' }
   /** No call was made: whether an earlier one made the refund can't be read. */
@@ -346,6 +346,8 @@ async function refundStep(
   step: {
     readonly outcome: 'attempting' | 'refused' | 'unknown'
     readonly answer: string | null
+    /** The provider's own id of the call, where it gave one (*Backend*, #1290). */
+    readonly requestId?: string | null
   },
 ): Promise<void> {
   await stx.tx.insert(paymentSteps).values({
@@ -356,6 +358,7 @@ async function refundStep(
     step: REFUND_LINE_STEP,
     outcome: step.outcome,
     answer: step.answer,
+    requestId: step.requestId ?? null,
     idempotencyKey: key,
     lines: null,
     ...stx.provenance,
@@ -481,7 +484,8 @@ export async function refundWaits(
     const outcome = wait.kind === 'refused' ? 'refused' : 'unknown'
     if (last?.key !== key || last.outcome !== outcome) {
       const answer = wait.kind === 'refused' ? wait.code : null
-      await refundStep(stx, payment.id, key, { outcome, answer })
+      const requestId = 'requestId' in wait ? wait.requestId : null
+      await refundStep(stx, payment.id, key, { outcome, answer, requestId })
       steps.push({ outcome, answer, at: await stx.dbNow(), key })
     }
   }
