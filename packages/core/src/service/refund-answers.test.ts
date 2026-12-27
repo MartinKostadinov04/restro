@@ -593,7 +593,9 @@ describe.skipIf(!hasDatabase)('refunds nobody knows the end of (as the restro_ap
     it('the provider shows it went through after all: its word wins and is counted once', async () => {
       const { payment, refundId } = await notKnown()
       await answer(refundId, 'not_refunded')
-      await observe(payment, [{ ref: 're_no_1', amountMinor: 1_200, rf: refundId }])
+      expect(
+        await observe(payment, [{ ref: 're_no_1', amountMinor: 1_200, rf: refundId }]),
+      ).toMatchObject({ status: 'accepted', details: { refundsUnmatched: 0 } })
       const row = await rowOf(payment.id, refundId)
       expect([row.failed_at, row.answer]).toEqual([null, 'not_refunded'])
       expect(row.confirmed_at).not.toBeNull()
@@ -622,7 +624,7 @@ describe.skipIf(!hasDatabase)('refunds nobody knows the end of (as the restro_ap
       const next = refundIdOf(await tap(payment.id))
       expect(
         await observe(payment, [{ ref: 're_no_3', amountMinor: 1_200, rf: refundId }]),
-      ).toMatchObject({ status: 'accepted' })
+      ).toMatchObject({ status: 'accepted', details: { refundsUnmatched: 1 } })
       const live = (await rowsOf(payment.id)).filter((row) => row.failed_at === null)
       expect(live.filter((row) => row.id === refundId || row.id === next)).toHaveLength(1)
     })
