@@ -99,6 +99,10 @@ describe('the Payments page’s money rows (#1290)', () => {
       seen: null,
       seenAt: new Date('2026-12-24T22:00:00Z'),
       origin: 'provider',
+      unknown: false,
+      answer: null,
+      receiptUnknown: false,
+      noReceiptSaid: null,
     }
     for (const noReceipt of [true, false]) {
       const refunds = [{ ...refund, noReceipt }]
@@ -119,6 +123,39 @@ describe('the Payments page’s money rows (#1290)', () => {
       )
       expect(sheet.refunds).toMatchObject([{ noReceipt }])
     }
+  })
+
+  it('keep a refund whose result isn’t known, and what a person recorded about it (#1290)', () => {
+    const who = { kind: 'person', name: 'Мира' }
+    const at = new Date('2026-12-24T22:05:00Z')
+    const refund = {
+      refundId: 'rf_1',
+      booking: null,
+      song: null,
+      amountMinor: 500,
+      failed: false,
+      requestedBy: null,
+      storno: null,
+      seen: null,
+      seenAt: new Date('2026-12-24T22:00:00Z'),
+      origin: 'line',
+      noReceipt: false,
+      unknown: true,
+      answer: null,
+      receiptUnknown: false,
+      noReceiptSaid: null,
+    }
+    const said = { by: { who, telegram: false }, time: '00:05' }
+    const refunds = [
+      refund,
+      { ...refund, unknown: false, answer: { who, at, value: 'refunded' } },
+      { ...refund, unknown: false, receiptUnknown: true, noReceiptSaid: { who, at } },
+    ]
+    expect(view({}, {}, refunds).money?.refunds).toMatchObject([
+      { unknown: true, answer: null, receiptUnknown: false, noReceiptSaid: null },
+      { unknown: false, answer: { value: 'refunded', ...said } },
+      { receiptUnknown: true, noReceiptSaid: said },
+    ])
   })
 
   it('keep that only a part of the bill was paid by card', () => {
@@ -365,6 +402,22 @@ describe('a Log line', () => {
       ).alertTitle
     expect(titled({ outcome: 'unknown' })).toMatch(/not known/i)
     expect(titled()).not.toMatch(/not known/i)
+  })
+
+  it('carries what was recorded about a refund, and what was taken back (#1290)', () => {
+    const answered = (toState: string) =>
+      logLineView(line({ kind: 'payment.refund_answered', toState }), input).refundAnswer
+    expect(['refunded', 'not_refunded', 'open'].map(answered)).toEqual([
+      'refunded',
+      'not_refunded',
+      'undone',
+    ])
+    const noReceipt = (toState: string) =>
+      logLineView(line({ kind: 'payment.no_receipt', toState }), input).noReceiptUndone
+    expect(['done', 'open'].map(noReceipt)).toEqual([false, true])
+    expect(
+      logLineView(line({ kind: 'payment.refund_unknown', toState: 'unknown' }), input),
+    ).not.toHaveProperty('refundAnswer')
   })
 
   it('names the alert’s table when it has one', () => {

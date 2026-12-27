@@ -370,9 +370,11 @@ describe('Needs you, in the order of what costs most to leave', () => {
             receiptAt: new Date('2026-10-26T20:15:00Z'),
             fiscalMemoryNumber: 'FM-77881',
             seenAt: new Date('2026-10-27T21:10:00Z'),
+            receiptUnknown: false,
             cards: [],
           },
         ],
+        unknown: [],
         failed: [
           {
             refundId: 'rf_C',
@@ -389,6 +391,7 @@ describe('Needs you, in the order of what costs most to leave', () => {
             currency: 'EUR',
             failedAt: new Date('2026-10-27T21:25:00Z'),
             serviceDate: '2026-10-26',
+            recorded: null,
           },
         ],
         disputes: [
@@ -428,6 +431,7 @@ describe('Needs you, in the order of what costs most to leave', () => {
       // The receipt's day and time in the venue's own zone.
       receiptTime: '2026-10-26 22:15',
       fiscalMemoryNumber: 'FM-77881',
+      receiptUnknown: false,
     })
     expect(rows[1]?.dispute).toEqual({
       paymentId: 'py_9',
@@ -444,6 +448,7 @@ describe('Needs you, in the order of what costs most to leave', () => {
       amountMinor: 700,
       wholeCard: false,
       booking: null,
+      recorded: null,
     })
     // None of them turns a tile red, and a waiter's own phone is given none.
     expect(
@@ -452,6 +457,75 @@ describe('Needs you, in the order of what costs most to leave', () => {
         .map((x) => x.state),
     ).not.toContain('payment')
     expect(view(tonight({ refunds: null })).rows).toEqual([])
+  })
+
+  it('puts a refund nobody knows the end of beside them, with the provider it was charged at (#1290)', () => {
+    const refund = {
+      refundId: 'rf_U',
+      paymentId: 'py_1',
+      paymentNumber: 'AB3CD',
+      tableId: 'tb_000000000000000000001',
+      name: null,
+      number: '1',
+      booking: null,
+      amountMinor: 1200,
+      chargeMinor: 1200,
+      capturedMinor: 3800,
+      tipMinor: 200,
+      currency: 'EUR',
+      serviceDate: '2026-10-26',
+      seenAt: new Date('2026-10-27T21:10:00Z'),
+      providerKind: 'stripe',
+    }
+    const { rows } = view(
+      tonight({
+        refunds: {
+          storno: [],
+          failed: [
+            {
+              refundId: 'rf_C',
+              paymentId: 'py_1',
+              wholeCard: false,
+              tableId: 'tb_000000000000000000001',
+              name: null,
+              number: '1',
+              booking: null,
+              amountMinor: 700,
+              chargeMinor: 700,
+              capturedMinor: 3800,
+              tipMinor: 200,
+              currency: 'EUR',
+              failedAt: new Date('2026-10-27T21:25:00Z'),
+              serviceDate: '2026-10-26',
+              // A person recorded that it wasn't refunded: who, and when in the venue's zone.
+              recorded: {
+                who: { kind: 'person', name: 'Mira' },
+                at: new Date('2026-10-27T21:25:00Z'),
+              },
+            },
+          ],
+          disputes: [],
+          unknown: [refund],
+        },
+      }),
+    )
+    expect(rows.map((row) => row.kind)).toEqual(['refund_unknown', 'refund_failed'])
+    expect(ROW_RANK.refund_unknown).toBe(5)
+    expect(rows[0]).toMatchObject({ tableId: refund.tableId, table: '1', numbered: true })
+    expect(rows[0]?.refundUnknown).toEqual({
+      refundId: 'rf_U',
+      paymentId: 'py_1',
+      paymentNumber: 'AB3CD',
+      booking: null,
+      amountMinor: 1200,
+      chargeMinor: 1200,
+      serviceDate: '2026-10-26',
+      provider: 'Stripe',
+    })
+    expect(rows[1]?.refundFailed?.recorded).toMatchObject({
+      by: { who: { kind: 'person', name: 'Mira' } },
+      time: '23:25',
+    })
   })
 
   it('orders calls of one rank oldest first', () => {

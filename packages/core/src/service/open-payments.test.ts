@@ -545,4 +545,27 @@ describe.skipIf(!hasDatabase)('a venue’s open card payments (as the restro_app
     ])
     expect(await remove()).toMatchObject({ changed: true })
   }, 60_000)
+
+  it.each([
+    ['nobody answered', null],
+    ['a person says it was refunded', 'refunded'],
+  ])(
+    'a refund nobody knows the end of holds back neither Disconnect nor the delete: %s (#1290)',
+    async (_, answer) => {
+      const refund = await refundOf(await paymentOf('captured'), false)
+      await accountIs('lost_access')
+      await checks({ lostReason: 'access_removed' })
+      await world.owner.query(
+        `update restro.payment_refunds
+            set unknown_at = now(), answer = $2::text,
+                answered_at = case when $2::text is null then null else now() end,
+                answered_by = case when $2::text is null then null else 'staff:sm_1' end
+          where id = $1`,
+        [refund, answer],
+      )
+      expect(await disconnect()).toMatchObject({ status: 'accepted' })
+      expect(await remove()).toMatchObject({ changed: true })
+    },
+    60_000,
+  )
 })

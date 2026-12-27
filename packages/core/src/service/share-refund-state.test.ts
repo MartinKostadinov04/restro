@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { cardRefundFailed, REFUND_CARD_TRIES, shareRefundsEnded } from './share-refund-state'
+import {
+  cardRefundFailed,
+  cardRefundNotKnown,
+  REFUND_CARD_TRIES,
+  shareRefundsEnded,
+} from './share-refund-state'
 
 const card = (
   id: string,
@@ -7,9 +12,25 @@ const card = (
   state = 'captured',
   refundedMinor = 0,
 ) => ({ id, state, capturedMinor, refundedMinor })
-const sent = (holdId: string) => ({ holdId, failedAt: null, providerRefundRef: 're_1' })
-const waiting = (holdId: string) => ({ holdId, failedAt: null, providerRefundRef: null })
-const failed = (holdId: string) => ({ holdId, failedAt: new Date(), providerRefundRef: null })
+/** A refund's row that says nothing beyond what each case below adds. */
+const blank = {
+  failedAt: null,
+  providerRefundRef: null,
+  confirmedAt: null,
+  unknownAt: null,
+  answer: null,
+}
+const sent = (holdId: string) => ({ ...blank, holdId, providerRefundRef: 're_1' })
+const waiting = (holdId: string) => ({ ...blank, holdId })
+const failed = (holdId: string) => ({ ...blank, holdId, failedAt: new Date() })
+/** Nobody knows whether it went through, or what a person recorded since (#1290). */
+const unknown = (holdId: string, answer: 'refunded' | 'not_refunded' | null = null) => ({
+  ...blank,
+  holdId,
+  unknownAt: new Date(),
+  answer,
+  failedAt: answer === 'not_refunded' ? new Date() : null,
+})
 
 describe('whether a share’s whole-card refunds have ended (D202, #1068)', () => {
   it('ends where no card was captured', () => {
@@ -70,5 +91,32 @@ describe('whether a card stays charged because its refund did not go through (#1
   it('ends once the venue gave the whole charge back itself, and not for a part of it', () => {
     expect(cardRefundFailed(card('h1', 4_000, 'captured', 3_999), ranOut)).toBe(true)
     expect(cardRefundFailed(card('h1', 4_000, 'captured', 4_000), ranOut)).toBe(false)
+  })
+})
+
+describe('a card’s refund nobody knows the end of (#1290)', () => {
+  it('has ended, whatever a person records: Restro sends that card nothing more', () => {
+    for (const answer of [null, 'refunded', 'not_refunded'] as const) {
+      expect(shareRefundsEnded([card('h1')], [unknown('h1', answer)])).toBe(true)
+      expect(shareRefundsEnded([card('h1')], [failed('h1'), unknown('h1', answer)])).toBe(true)
+    }
+    expect(shareRefundsEnded([card('h1'), card('h2')], [unknown('h1')])).toBe(false)
+  })
+
+  it('is told to the guest as not known, and never as failed, until a person says so', () => {
+    const told = (answer: 'refunded' | 'not_refunded' | null) => [
+      cardRefundNotKnown(card('h1'), [unknown('h1', answer)]),
+      cardRefundFailed(card('h1'), [unknown('h1', answer)]),
+    ]
+    expect(told(null)).toEqual([true, false])
+    expect(told('refunded')).toEqual([false, false])
+    expect(told('not_refunded')).toEqual([false, true])
+  })
+
+  it('is over once the provider named it, or the venue gave the whole charge back', () => {
+    const named = { ...unknown('h1'), providerRefundRef: 're_1' }
+    expect(cardRefundNotKnown(card('h1'), [named])).toBe(false)
+    expect(cardRefundNotKnown(card('h1', 4_000, 'captured', 4_000), [unknown('h1')])).toBe(false)
+    expect(cardRefundNotKnown(card('h2'), [unknown('h1')])).toBe(false)
   })
 })

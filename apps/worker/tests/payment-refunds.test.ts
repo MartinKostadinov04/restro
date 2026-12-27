@@ -1257,6 +1257,20 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
       expect(await open()).toEqual([])
     })
 
+    it('a deleted club’s alert about the refund key silences no other club’s (#1290)', async () => {
+      const { firstVenue, open } = await alertAtAnotherClub()
+      await query('update restro.venues set archived_at = now() where id = $1', [firstVenue])
+      await asked()
+      answers = [noAccess()]
+      refundAccess = KEY_REFUSED
+      expect(await run()).toMatchObject({ waiting: 1 })
+      const venues = (await open()).map((alert) => alert.venue_id)
+      expect(venues.filter((venue) => venue !== firstVenue)).toEqual([venueId])
+      // Leaves neither alert to the tests that follow.
+      await forgetKeyAlerts()
+      await query('delete from restro.alerts where venue_id = $1', [firstVenue])
+    })
+
     const KEY_LACKS: PlatformAccess = { ...KEY_REFUSED, why: 'permission' }
     /** The alert open since an earlier run; the refund that showed it waits, or not. */
     async function keyAlertOpen() {
@@ -1605,6 +1619,66 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
       }
       expect((await rowOf(target.refundId))?.failed_at).not.toBeNull()
       expect(requests).toHaveLength(2)
+    })
+
+    /** A refund whose last call got no answer, and the venue's removal of Restro recorded since. */
+    async function removedAfterNoAnswer() {
+      const target = await asked()
+      answers = [unanswered, made(target.refundId)]
+      await run()
+      expect(requests).toHaveLength(1)
+      unread = true
+      await lost('access_removed')
+      return target
+    }
+
+    it('says that it isn’t known, never that it failed, where a call had no answer and Restro was removed before any reading (#1290)', async () => {
+      const target = await removedAfterNoAnswer()
+      try {
+        expect(await run()).toMatchObject({ sent: 0, failed: 0, unknown: 1 })
+        const [row] = await query<Record<string, unknown>>(
+          'select failed_at, confirmed_at, unknown_at, answer from restro.payment_refunds where id = $1',
+          [target.refundId],
+        )
+        expect(row).toMatchObject({ failed_at: null, confirmed_at: null, answer: null })
+        expect(row?.unknown_at).not.toBeNull()
+        // No row in its place, no question of the money chat left open, and nothing more is sent.
+        expect(await rowsOf(target.paymentId)).toHaveLength(1)
+        expect(await alertsOf(target.paymentId)).toEqual([])
+        expect(await run()).toMatchObject({ sent: 0, failed: 0, unknown: 0, waiting: 0 })
+      } finally {
+        await lost(null)
+      }
+      // Connected again, it is still never sent by itself.
+      unread = false
+      expect(await run()).toMatchObject({ sent: 0, waiting: 0 })
+      expect(requests).toHaveLength(1)
+    })
+
+    it('waits, and is not "not known", while the account is only unreadable (#1290)', async () => {
+      const target = await asked()
+      answers = [unanswered]
+      await run()
+      unread = true
+      expect(await run()).toMatchObject({ failed: 0, unknown: 0, waiting: 1 })
+      expect(await rowOf(target.refundId)).toMatchObject({ failed_at: null })
+    })
+
+    it('stays not known where the process died during the call, before its answer was written (#1290)', async () => {
+      const target = await asked()
+      answers = [made(target.refundId)]
+      onAnswer = () => {
+        throw new Error('the worker died before the record')
+      }
+      await run()
+      onAnswer = () => {}
+      unread = true
+      await lost('access_removed')
+      try {
+        expect(await run()).toMatchObject({ failed: 0, unknown: 1 })
+      } finally {
+        await lost(null)
+      }
     })
 
     it('a refund the provider already made is no failure where it says too little is left', async () => {
@@ -1983,7 +2057,7 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
         expect(row?.provider_refund_ref).toBe('re_whole')
         expect(row?.confirmed_at).not.toBeNull()
         calls.length = 0
-        expect(await run()).toEqual({ sent: 0, failed: 0, readBack: 0, waiting: 0 })
+        expect(await run()).toEqual({ sent: 0, failed: 0, unknown: 0, readBack: 0, waiting: 0 })
         expect(calls).toEqual([])
       })
 

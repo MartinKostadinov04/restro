@@ -257,10 +257,10 @@ describe.skipIf(!hasDatabase)('"Not served" on a group payment (as the restro_ap
         chargeMinor: 1_200,
         receiptNumber: 'R-000546',
         cards: [
-          { card: 1, amountMinor: 480, failed: false },
-          { card: 2, amountMinor: 360, failed: false },
-          { card: 3, amountMinor: 180, failed: false },
-          { card: 4, amountMinor: 180, failed: false },
+          { card: 1, amountMinor: 480, failed: false, unknown: false },
+          { card: 2, amountMinor: 360, failed: false, unknown: false },
+          { card: 3, amountMinor: 180, failed: false, unknown: false },
+          { card: 4, amountMinor: 180, failed: false, unknown: false },
         ],
       }),
     ])
@@ -275,10 +275,10 @@ describe.skipIf(!hasDatabase)('"Not served" on a group payment (as the restro_ap
         refundId: first?.id,
         amountMinor: 1_020,
         cards: [
-          { card: 1, amountMinor: 480, failed: false },
-          { card: 2, amountMinor: 360, failed: false },
-          { card: 3, amountMinor: 180, failed: false },
-          { card: 4, amountMinor: 180, failed: true },
+          { card: 1, amountMinor: 480, failed: false, unknown: false },
+          { card: 2, amountMinor: 360, failed: false, unknown: false },
+          { card: 3, amountMinor: 180, failed: false, unknown: false },
+          { card: 4, amountMinor: 180, failed: true, unknown: false },
         ],
       }),
     ])
@@ -521,6 +521,38 @@ describe.skipIf(!hasDatabase)('"Not served" on a group payment (as the restro_ap
     expect(bill.cards.map((one) => refunded.cards.get(one.id))).toEqual([480, 360, 180, 180])
     expect(refunded.payment).toBe(1_200)
     expect(await tap(bill.id)).toMatchObject({ status: 'refused', code: 'refund_already' })
+  })
+
+  it('keeps every card’s refund shut to a second try while nobody knows how one card’s ended (#1290)', async () => {
+    const bill = await sharedBill([4_000, 3_000, 1_500, 1_500])
+    await tap(bill.id)
+    const [lost, failing, ...rest] = await rowsOf(bill.id)
+    if (lost === undefined || failing === undefined) throw new Error('no rows')
+    const owner = (text: string, id: string) => world.owner.query(text, [id])
+    // The first card's call had no answer and Restro was removed; the second card's was refused.
+    await owner('update restro.payment_refunds set unknown_at = now() where id = $1', lost.id)
+    await owner('update restro.payment_refunds set failed_at = now() where id = $1', failing.id)
+    for (const row of rest) {
+      await owner(
+        "update restro.payment_refunds set provider_refund_ref = 're_' || id, confirmed_at = now() where id = $1",
+        row.id,
+      )
+    }
+    const before = (await rowsOf(bill.id)).map((row) => row.id)
+    expect(await tap(bill.id)).toMatchObject({ status: 'refused' })
+    expect(await rowsOf(bill.id)).toHaveLength(before.length)
+
+    // Recorded as refunded: the card that did fail can be sent again, and only that one.
+    await owner(
+      `update restro.payment_refunds set answer = 'refunded', answered_at = now(),
+              answered_by = 'staff:sm_1' where id = $1`,
+      lost.id,
+    )
+    expect(await tap(bill.id)).toMatchObject({ status: 'accepted', details: { cards: 1 } })
+    const added = (await rowsOf(bill.id)).filter((row) => !before.includes(row.id))
+    expect(added.map((row) => [row.hold_id, row.amount_minor])).toEqual([
+      [failing.hold_id, failing.amount_minor],
+    ])
   })
 
   it('never gives a card back more than it was charged less what it already got back', async () => {

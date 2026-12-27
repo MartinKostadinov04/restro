@@ -1371,6 +1371,38 @@ export const ATTACKS: readonly Attack[] = [
     },
   },
   {
+    action: 'answerRefundAction',
+    call: (v) => {
+      const x = v.venues[0]
+      return tonight.answerRefundAction({ venueId: x.id, refundId: x.refund, answer: 'refunded' })
+    },
+  },
+  {
+    action: 'answerRefundUndoAction',
+    call: (v) => {
+      const x = v.venues[0]
+      return tonight.answerRefundUndoAction({
+        venueId: x.id,
+        refundId: x.refund,
+        undo: { entry: 1 },
+      })
+    },
+  },
+  {
+    action: 'noReceiptAction',
+    call: (v) => {
+      const x = v.venues[0]
+      return tonight.noReceiptAction({ venueId: x.id, refundId: x.refund })
+    },
+  },
+  {
+    action: 'noReceiptUndoAction',
+    call: (v) => {
+      const x = v.venues[0]
+      return tonight.noReceiptUndoAction({ venueId: x.id, refundId: x.refund, undo: { entry: 1 } })
+    },
+  },
+  {
     action: 'refundFailedSeenAction',
     call: (v) => {
       const x = v.venues[0]
@@ -2976,6 +3008,38 @@ export const MIXED: readonly Attack[] = [
     action: 'stornoDoneAction',
     call: (v, a) =>
       tonight.stornoDoneAction({ venueId: a.venues[0].id, refundId: v.venues[0].refund }),
+  },
+  {
+    action: 'answerRefundAction',
+    call: (v, a) =>
+      tonight.answerRefundAction({
+        venueId: a.venues[0].id,
+        refundId: v.venues[0].refund,
+        answer: 'refunded',
+      }),
+  },
+  {
+    action: 'answerRefundUndoAction',
+    call: (v, a) =>
+      tonight.answerRefundUndoAction({
+        venueId: a.venues[0].id,
+        refundId: v.venues[0].refund,
+        undo: { entry: 1 },
+      }),
+  },
+  {
+    action: 'noReceiptAction',
+    call: (v, a) =>
+      tonight.noReceiptAction({ venueId: a.venues[0].id, refundId: v.venues[0].refund }),
+  },
+  {
+    action: 'noReceiptUndoAction',
+    call: (v, a) =>
+      tonight.noReceiptUndoAction({
+        venueId: a.venues[0].id,
+        refundId: v.venues[0].refund,
+        undo: { entry: 1 },
+      }),
   },
   {
     action: 'refundFailedSeenAction',

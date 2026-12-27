@@ -10,7 +10,12 @@ import { hasDatabase } from '../apply/test-database'
 import { newId } from '../ids'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import { UNDONE_REASONS } from './pay-route'
-import { noReceiptFor, refundHasNoReceipt } from './refund-receipt'
+import {
+  noReceiptFor,
+  receiptNotKnown,
+  receiptNotKnownSql,
+  refundHasNoReceipt,
+} from './refund-receipt'
 
 interface Case {
   readonly state: string
@@ -165,9 +170,60 @@ describe.skipIf(!hasDatabase)('refundHasNoReceipt (as the restro_app role)', () 
     expect(read).toEqual(CASES.map((one) => [name(one), one.noReceipt]))
   })
 
+  it('reads in the database whether a receipt is known as the code does (#1290)', async () => {
+    const both: [string, boolean, boolean][] = []
+    for (const one of CASES) {
+      sitting = await world.openSitting(world.tables[2] as string)
+      const refundId = await seed(one)
+      const [row] = await withTenant(world.app, world.tenantId, (tx) =>
+        tx
+          .select({ payment: payments, read: receiptNotKnownSql })
+          .from(paymentRefunds)
+          .innerJoin(payments, eq(payments.id, paymentRefunds.paymentId))
+          .where(eq(paymentRefunds.id, refundId)),
+      )
+      if (row === undefined) throw new Error('no payment')
+      both.push([name(one), receiptNotKnown(row.payment), row.read])
+      await world.owner.query(
+        "update restro.sittings set ended_at = now(), end_reason = 'staff_closed' where id = $1",
+        [sitting],
+      )
+    }
+    expect(both.filter(([, code, read]) => code !== read)).toEqual([])
+    // Both answers are among the cases.
+    expect(new Set(both.map(([, code]) => code))).toEqual(new Set([true, false]))
+  })
+
   it('is false for a refund of no card, made on the whole payment', async () => {
     sitting = await world.openSitting(world.tables[1] as string)
     const ended = CASES[0] as Case
     expect(await readBack(await seed(ended, false))).toBe(false)
+  })
+})
+
+describe('whether anybody knows of a receipt (#1290)', () => {
+  const payment = {
+    kind: 'on_bill',
+    state: 'unconfirmed',
+    reason: 'close_unknown' as string | null,
+    receiptNumber: null as string | null,
+    receiptBroughtAt: null as Date | null,
+  }
+  it.each([
+    ['the till never proved the close', {}, true],
+    ['the till refused the close', { reason: 'close_refused' }, true],
+    ['the till still closes the bill', { state: 'checked', reason: null }, true],
+    ['the till closed the bill', { state: 'captured', reason: null }, false],
+    ['a manager says it was printed', { reason: 'receipt_printed' }, false],
+    ['its number is known', { receiptNumber: 'R-1' }, false],
+    ['a prepayment before its receipt', { kind: 'prepayment', state: 'captured' }, true],
+    [
+      'a prepayment whose receipt was brought',
+      { kind: 'prepayment', state: 'captured', receiptBroughtAt: new Date() },
+      false,
+    ],
+    ['a song, which has none', { kind: 'song_request', state: 'captured' }, false],
+  ] as const)('%s', (_, over, notKnown) => {
+    expect(receiptNotKnown({ ...payment, ...over })).toBe(notKnown)
   })
 })

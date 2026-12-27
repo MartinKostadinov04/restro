@@ -11,6 +11,8 @@ const row = (over: Partial<LineRefundRow>): LineRefundRow => ({
   amountMinor: 1_200,
   failedAt: null,
   confirmedAt: null,
+  unknownAt: null,
+  answer: null,
   actor: 'user:waiter',
   ...over,
 })
@@ -93,6 +95,42 @@ describe('lineRefundStanding', () => {
       state: 'refunded',
       amountMinor: 1_200,
       refundedMinor: 1_200,
+    })
+  })
+
+  it('reads a refund nobody knows the end of, and what a person recorded about it (#1290)', () => {
+    const lost = row({ unknownAt: at })
+    expect(lineRefundStanding([lost])).toMatchObject({
+      state: 'unknown',
+      amountMinor: 1_200,
+      refundedMinor: 0,
+    })
+    expect(lineRefundStanding([{ ...lost, answer: 'refunded' }])).toMatchObject({
+      state: 'refunded',
+      refundedMinor: 1_200,
+    })
+    expect(lineRefundStanding([{ ...lost, answer: 'not_refunded', failedAt: at }])).toMatchObject({
+      state: 'failed',
+      amountMinor: 1_200,
+      refundedMinor: 0,
+    })
+    // The provider's word comes over it.
+    expect(lineRefundStanding([{ ...lost, confirmedAt: at }])?.state).toBe('refunded')
+  })
+
+  it('reads a group payment’s line "not known" for the one card, once no other is on its way (#1290)', () => {
+    const lost = row({ refundId: 'rf_a', holdId: 'ph_a', amountMinor: 480, unknownAt: at })
+    const other = row({ refundId: 'rf_b', holdId: 'ph_b', amountMinor: 720 })
+    expect(lineRefundStanding([lost, other])?.state).toBe('sending')
+    expect(lineRefundStanding([lost, { ...other, confirmedAt: at }])).toMatchObject({
+      state: 'unknown',
+      amountMinor: 480,
+      refundedMinor: 720,
+    })
+    // Never "failed" beside it: that would offer to send the whole line again.
+    expect(lineRefundStanding([lost, { ...other, failedAt: at }])).toMatchObject({
+      state: 'unknown',
+      amountMinor: 480,
     })
   })
 
