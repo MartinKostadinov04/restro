@@ -728,6 +728,8 @@
 @media (min-width: 641px) .rm[data-header-arrangement="compact"] .rm-logo { grid-row: 1 }
 @media (min-width: 641px) .rm[data-header-arrangement="compact"] .rm-titleblock { grid-row: 1 }
 @media (min-width: 641px) .rm[data-header-arrangement="compact"] .rm-titleblock { padding-top: 0 }
+@media (max-width: 640px) .rm[data-header-arrangement="compact"] .rm-titleblock { padding-top: 20px }
+@media (max-width: 350px) .rm[data-header-arrangement="compact"] .rm-logo { max-width: 72px }
 .rm[data-navigation-band="header"][data-header-band="panel"] .rm-sections { --rm-bg: var(--rm-surface) }
 .rm[data-navigation-band="header"][data-header-band="panel"] .rm-sections { --rm-text: var(--rm-text) }
 .rm[data-navigation-band="header"][data-header-band="panel"] .rm-sections { --rm-muted: var(--rm-text) }

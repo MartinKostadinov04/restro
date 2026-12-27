@@ -242,7 +242,7 @@ test('an erasure says what it clears, and the booking stays on the night without
   await page.getByTestId('rv-g-erase').click()
   const dialog = page.getByTestId('rv-g-erase-dialog')
   await expect(dialog).toContainText(`Erase ${REGULAR.name}'s details?`)
-  await expect(dialog).toContainText('His past bookings stay, with the party size and the table')
+  await expect(dialog).toContainText('Their past bookings stay, with the party size and the table')
   await expect(dialog).toContainText('The card payment provider keeps its own record')
   await dialog.getByTestId('rv-g-erase-dialog-do').click()
   await passwordIfAsked(page)
