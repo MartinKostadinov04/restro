@@ -12,6 +12,7 @@ import { z } from 'zod'
 
 import { hasDatabase } from '../apply/test-database'
 import { idSchema, newId } from '../ids'
+import { untilWaitingBehind } from '../testing/lock-waits'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import type { ServiceContext } from './context'
 import { type CommandRegistry, defineCommand } from './definition'
@@ -398,19 +399,6 @@ describe.skipIf(!hasDatabase)('a night’s counts stay whole (as the restro_app 
     )
     if (result.status !== 'accepted') throw new Error(`delete: ${result.code}`)
   }
-  /** Waits until a backend is blocked on an advisory lock (not on a row). */
-  const untilBlockedOnAdvisoryLock = async () => {
-    const deadline = Date.now() + 10_000
-    for (;;) {
-      const { rows } = await world.owner.query<{ waiting: string }>(
-        `select count(*) as waiting from pg_locks
-          where locktype = 'advisory' and not granted`,
-      )
-      if (Number(rows[0]?.waiting) > 0) return
-      if (Date.now() > deadline) throw new Error('nothing ever waited for the advisory lock')
-      await new Promise((resolve) => setTimeout(resolve, 20))
-    }
-  }
   /** Holds the night's counts lock on a connection of its own until `release` is called. */
   const holdCountsLock = async (day: string) => {
     const holder = await world.owner.connect()
@@ -419,6 +407,7 @@ describe.skipIf(!hasDatabase)('a night’s counts stay whole (as the restro_app 
       nightCountsLockKey(world.venueId, day),
     ])
     return {
+      untilWaitedFor: () => untilWaitingBehind(world.owner, holder, 1),
       release: async () => {
         await holder.query('commit')
         holder.release()
@@ -543,7 +532,7 @@ describe.skipIf(!hasDatabase)('a night’s counts stay whole (as the restro_app 
       const rerolled = remove(a).then(() => {
         done = true
       })
-      await untilBlockedOnAdvisoryLock()
+      await holder.untilWaitedFor()
       expect(done).toBe(false)
       expect(await totalsOf(day)).toMatchObject({ resBookings: 2 })
       await holder.release()
@@ -573,7 +562,7 @@ describe.skipIf(!hasDatabase)('a night’s counts stay whole (as the restro_app 
       const closing = closeNight(day).then(() => {
         done = true
       })
-      await untilBlockedOnAdvisoryLock()
+      await holder.untilWaitedFor()
       expect(done).toBe(false)
       expect(await totalsOf(day)).toBeUndefined()
       await holder.release()

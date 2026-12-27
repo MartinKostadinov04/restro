@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { newId } from '../ids'
 import { autoPublishPaused, parseSyncSettings, SYNC_DEFAULTS } from '../sync-settings'
+import { untilWaitingBehind } from '../testing/lock-waits'
 import { provisionTenant } from './provision'
 import { createIntegration, updateIntegration } from './sources'
 import { saveSyncSettingsConfig, setAutoPublishPaused } from './sync-config'
@@ -71,17 +72,7 @@ describe.skipIf(!hasDatabase)('saving the sync settings (as the restro_app role)
       ])
       const save = saveSyncSettingsConfig(app, tenant, integrationId, SETTINGS)
       // Wait until the save's UPDATE is really waiting for the lock.
-      const deadline = Date.now() + 10_000
-      for (;;) {
-        const { rows } = await owner.query<{ waiting: string }>(
-          `select count(*) as waiting from pg_stat_activity
-           where datname = current_database() and wait_event_type = 'Lock'
-             and query ilike 'update "restro"."integrations"%'`,
-        )
-        if (Number(rows[0]?.waiting) > 0) break
-        if (Date.now() > deadline) throw new Error('the save never waited for the row lock')
-        await new Promise((resolve) => setTimeout(resolve, 20))
-      }
+      await untilWaitingBehind(owner, holder, 1)
       await holder.query(meanwhile, [integrationId])
       await holder.query('commit')
       return await save
