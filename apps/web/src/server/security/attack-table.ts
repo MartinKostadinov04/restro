@@ -518,26 +518,6 @@ export const ATTACKS: readonly Attack[] = [
       })
     },
   },
-  {
-    action: 'setItemImageAction',
-    call: (v) => {
-      const x = v.venues[0]
-      return sheet.setItemImageAction(
-        { venueId: x.id, menuId: x.menu },
-        x.item,
-        v.asset,
-        null,
-        null,
-      )
-    },
-  },
-  {
-    action: 'removeItemImageAction',
-    call: (v) => {
-      const x = v.venues[0]
-      return sheet.removeItemImageAction({ venueId: x.id, menuId: x.menu }, x.item)
-    },
-  },
 
   // Fill in from a file.
   {
@@ -2450,17 +2430,24 @@ export const MIXED: readonly Attack[] = [
     },
   },
   {
-    action: 'setItemImageAction',
+    action: 'saveItemAction',
     how: "my item, victim's asset",
     call: (v, a) => {
       const m = a.venues[0]
-      return sheet.setItemImageAction(
-        { venueId: m.id, menuId: m.menu },
-        m.item,
-        v.asset,
-        null,
-        null,
-      )
+      return sheet.saveItemAction({
+        target: { venueId: m.id, menuId: m.menu },
+        itemId: m.item,
+        input: {
+          edits: [
+            {
+              kind: 'value',
+              fieldKey: 'image',
+              value: { asset_id: v.asset, alt: {}, focal: null },
+            },
+          ],
+          loaded: {},
+        },
+      })
     },
   },
   {

@@ -62,8 +62,6 @@ const MENU_ACTIONS: ReadonlySet<string> = new Set([
   'loadItemHistoryAction',
   'saveItemAction',
   'undoItemSaveAction',
-  'setItemImageAction',
-  'removeItemImageAction',
   'loadFillListAction',
   'previewFillAction',
   'startFillRunAction',
