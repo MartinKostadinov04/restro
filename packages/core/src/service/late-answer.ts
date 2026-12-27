@@ -7,7 +7,7 @@
 import { logEntries, PAYMENT_HOLD_FINAL_STATES, paymentHolds, payments } from '@restro/db'
 import { and, eq, gt, sql } from 'drizzle-orm'
 
-import { captureAnswers, isFinalPaymentState } from './capture-state'
+import { billClosedUntaken, captureAnswers, isFinalPaymentState } from './capture-state'
 import type { ServiceTx } from './definition'
 
 export const LATE_ANSWER_KIND = 'payment.late_answer'
@@ -46,7 +46,9 @@ export async function logLateStep(stx: ServiceTx, id: string, step: StepOutcome)
  * Keeps the provider's answer in the Log where the payment had ended with that money not recorded:
  * a group payment's by card (`holdId`), as another card of it may have been charged before. "Not
  * charged" is of the whole payment: news only where it was not known, and only once every card of it
- * is answered and none was charged.
+ * is answered and none was charged. One card's payment whose bill was closed first
+ * (`billClosedUntaken`) still waits for its money: that charge is no late answer, and
+ * `payment.captured` records it.
  */
 export async function logLateAnswer(
   stx: ServiceTx,
@@ -63,7 +65,9 @@ export async function logLateAnswer(
   if (payment === undefined || !isFinalPaymentState(payment.state)) return
   if (answer === 'charged') {
     const recorded =
-      holdId === null ? payment.capturedMinor !== null : await cardRecorded(stx, id, holdId)
+      holdId === null
+        ? payment.capturedMinor !== null || billClosedUntaken(payment)
+        : await cardRecorded(stx, id, holdId)
     if (recorded) return
   } else {
     if (payment.state !== 'outcome_unknown') return

@@ -83,6 +83,7 @@ import { causeOfEnding } from './stop-cause'
 import { readTableCapabilities } from './table-capabilities'
 
 export {
+  billClosedUntaken,
   CAPTURE_STOPPED_STEP,
   captureStopped,
   closeAttempted,
@@ -1533,20 +1534,6 @@ export async function shareHoldsPending(stx: ServiceTx, id: string): Promise<boo
     .where(eq(paymentHolds.paymentId, id))
   return holds.some(
     ({ state }) => (!isFinalHold(state) && state !== 'requested') || isAccessLostHold(state),
-  )
-}
-
-/**
- * A bill closed on the till before its money was taken (D127's earlier order, in flight when D202
- * shipped): seen closed, or a manager answered "Receipt printed".
- */
-export function billClosedUntaken(
-  payment: Pick<PaymentRow, 'state' | 'reason' | 'capturedMinor'>,
-): boolean {
-  return (
-    payment.capturedMinor === null &&
-    (payment.state === 'closed' ||
-      (payment.state === 'unconfirmed' && payment.reason === 'receipt_printed'))
   )
 }
 

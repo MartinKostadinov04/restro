@@ -58,6 +58,20 @@ export function isFinalPaymentState(state: string): boolean {
   return (PAYMENT_FINAL_STATES as readonly string[]).includes(state)
 }
 
+/**
+ * A bill closed on the till before its money was taken (D127's earlier order, in flight when D202
+ * shipped): seen closed, or a manager answered "Receipt printed".
+ */
+export function billClosedUntaken(
+  payment: Pick<PaymentRow, 'state' | 'reason' | 'capturedMinor'>,
+): boolean {
+  return (
+    payment.capturedMinor === null &&
+    (payment.state === 'closed' ||
+      (payment.state === 'unconfirmed' && payment.reason === 'receipt_printed'))
+  )
+}
+
 /** The outcomes of the payment's steps called `name`, oldest first, by card (null: its own). */
 export async function stepsNamed(stx: StepReads, id: string, name: string): Promise<StepAnswer[]> {
   return await stx.tx
