@@ -304,3 +304,81 @@ describe('useSongs, a search while requests are off', () => {
     expect(reads).toBe(1)
   })
 })
+
+// A lost answer, then the other choice (issue 1209): the choice is part of what the guest sends, so
+// a changed one is a new send. The server here answers as `askSongRequest` does: a known action id
+// repeats its request, and a new one for a song this guest already asked for is refused.
+describe('useSongs, a lost answer and then a changed choice', () => {
+  const SONG = { providerRef: 'ref', title: 'Song', artist: 'Artist' }
+  let sent: { actionId: string; free?: boolean }[] = []
+  let lose = 1
+
+  beforeEach(() => {
+    sent = []
+    lose = 1
+    const reading = fetch
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === '/api/songs/withdraw') {
+          mine = []
+          return Response.json({ ok: true })
+        }
+        if (url !== '/api/songs/ask') return reading(url)
+        const body = JSON.parse(String(init?.body))
+        sent.push(body)
+        const made = sent[0]?.actionId
+        if (sent.length === 1) {
+          mine = [request({ ...FREE, status: 'waiting', canWithdraw: true })]
+        }
+        if (lose > 0) {
+          lose -= 1
+          throw new Error('the answer was lost')
+        }
+        return body.actionId === made
+          ? Response.json({
+              ok: true,
+              songRequestId: 'sq_0000000000000000000001',
+              supported: true,
+              withDj: false,
+              payment: null,
+            })
+          : Response.json({ ok: false, refusal: 'already_supporting' }, { status: 409 })
+      }),
+    )
+  })
+
+  async function send(result: Awaited<ReturnType<typeof open>>, free: boolean) {
+    await act(async () => result.current.ask(free ? { free: true } : undefined))
+    await pass(0)
+  }
+
+  it.each([
+    ['Free, then Pay', true],
+    ['Pay, then Free', false],
+  ])('%s: a new action id, and their first request is there to take back', async (_name, first) => {
+    const result = await open()
+    act(() => result.current.pick(SONG))
+    await send(result, first)
+    expect(result.current.refusal).toBe('unavailable')
+    await send(result, !first)
+    expect(sent[1]?.actionId).not.toBe(sent[0]?.actionId)
+    expect(result.current.refusal).toBe('already_supporting')
+    expect(result.current.state?.mine).toHaveLength(1)
+    expect(result.current.state?.mine[0]?.canWithdraw).toBe(true)
+    await act(async () => result.current.withdraw('sq_0000000000000000000001'))
+    await pass(0)
+    expect(result.current.state?.mine).toHaveLength(0)
+  })
+
+  it('keeps the action id while the choice is the same, over a second lost answer too', async () => {
+    lose = 2
+    const result = await open()
+    act(() => result.current.pick(SONG))
+    await send(result, true)
+    await send(result, true)
+    await send(result, true)
+    expect(new Set(sent.map((body) => body.actionId)).size).toBe(1)
+    expect(result.current.refusal).toBeNull()
+  })
+})
