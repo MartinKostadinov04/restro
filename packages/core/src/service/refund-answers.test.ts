@@ -3,7 +3,9 @@
 // says when Restro's removal from the payment account ends a refund as "not known" and when as
 // "failed". The rest follows one such refund: a late word of the provider's, each answer, two people,
 // taking an answer back, the storno, the night's figures, and that no second refund can be asked for.
-// Last, a storno asked for only where a receipt may exist. Every step runs the real commands.
+// Then the refund a person recorded as not made: Tonight's row and each of its ends. Last, a storno
+// asked for only where a receipt may exist, and what the alert says of it. Every step runs the real
+// commands.
 // Skipped without a database.
 import { createHash, randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
@@ -19,6 +21,7 @@ import {
   type ServiceCommand,
 } from './index'
 import type { Who } from './night-read'
+import { paymentNumberOf } from './payment-number'
 import { refundKey } from './refund-steps'
 
 describe.skipIf(!hasDatabase)('refunds nobody knows the end of (as the restro_app role)', () => {
@@ -26,6 +29,9 @@ describe.skipIf(!hasDatabase)('refunds nobody knows the end of (as the restro_ap
   let annId: string
   let milaId: string
   let nikolaId: string
+  let radaId: string
+  let deviceUserId: string
+  const deviceSession = `device-${randomUUID()}`
 
   /** A staff member with these rights and a name of their own (every seeded one is "Waiter"). */
   async function person(name: string, permissions: readonly string[]): Promise<string> {
@@ -43,6 +49,10 @@ describe.skipIf(!hasDatabase)('refunds nobody knows the end of (as the restro_ap
     annId = await person('Ann', ['alerts.answer'])
     milaId = await person('Mila', ['night.view_full', 'log.view', 'money.follow_up'])
     nikolaId = await person('Nikola', ['night.view_full', 'log.view', 'money.follow_up'])
+    // Follows up on money, but reads no tips.
+    radaId = await person('Rada', ['money.follow_up'])
+    deviceUserId = await world.addUser('member')
+    await world.addSharedDevice(deviceSession)
     await world.owner.query(
       `insert into restro.payment_accounts
          (tenant_id, venue_id, provider_kind, account_ref, state, connected_at, source, actor, job_id)
@@ -579,7 +589,8 @@ describe.skipIf(!hasDatabase)('refunds nobody knows the end of (as the restro_ap
       const { payment, refundId } = await notKnown()
       expect(await answer(refundId, 'not_refunded')).toMatchObject({ details: { changed: true } })
       const now = await seen(payment.id, refundId)
-      expect(now.asks).toMatchObject({ unknown: false, storno: false })
+      expect(now.asks).toMatchObject({ unknown: false, storno: false, failed: true })
+      expect(now.asks.failedBy).toBe('Mila')
       expect(now.record).toMatchObject({ failed: true, answer: ['not_refunded', 'Mila'] })
       expect(now.line).toMatchObject({ state: 'failed', answer: { value: 'not_refunded' } })
       expect(await refundedMinor(payment.id)).toBe(0)
@@ -864,6 +875,467 @@ describe.skipIf(!hasDatabase)('refunds nobody knows the end of (as the restro_ap
     })
   })
 
+  // No storno was made, and none is owed: the guest still has to get the money back, so the row is on
+  // Tonight until one of its ends comes.
+  describe('a refund that a person says wasn’t made, on Tonight', () => {
+    /** Tonight's rows of one kind for one payment, as this reader gets them. */
+    async function rowsFor(
+      kind: 'failed' | 'unknown',
+      paymentId: string,
+      actor: ServiceActor = user(milaId),
+    ) {
+      const read = await readTonight(world.app, { ...reader(), actor })
+      if (!read.ok) throw new Error(read.code)
+      const lists = read.tonight.refunds
+      return !lists ? null : lists[kind].filter((row) => row.paymentId === paymentId)
+    }
+    const failedIds = async (paymentId: string) =>
+      (await rowsFor('failed', paymentId))?.map((row) => row.refundId)
+    const gotIt = (refundId: string, who = milaId) =>
+      run({ type: 'payment.refund_failed_seen', refundId }, by(who))
+    const undoGotIt = (refundId: string, entry: number) =>
+      run({ type: 'payment.refund_failed_seen_undo', refundId, undo: { entry } }, by(milaId))
+    /** Who said "Got it", as the night's payments record it. */
+    const seenBy = async (refundId: string) => {
+      const night = await readNightPayments(world.app, reader())
+      if (!night.ok) throw new Error(night.code)
+      const row = night.payments.money?.refunds.find((one) => one.refundId === refundId)
+      return nameOf(row?.seen?.who)
+    }
+    /** Nobody knew of it, and Mila records that it wasn't refunded. */
+    async function notMade() {
+      const scene = await notKnown()
+      const given = await answer(scene.refundId, 'not_refunded')
+      expect(given).toMatchObject({ status: 'accepted' })
+      return { ...scene, entry: entryOf(given) }
+    }
+    /** The money asked back again for the same line, and not sent yet. */
+    async function askAgain(paymentId: string) {
+      await connected()
+      return refundIdOf(await tap(paymentId))
+    }
+    /** Asked back again, and the provider says no. */
+    async function askedAndDeclined(paymentId: string) {
+      const next = await askAgain(paymentId)
+      await begun(next)
+      await step(next, 'failed', { code: 'declined' })
+      expect((await rowOf(paymentId, next)).failed_at).not.toBeNull()
+      return next
+    }
+    /** Asked back again, and nobody knows whether it went through. */
+    async function askedAndNotKnown(paymentId: string) {
+      const next = await askAgain(paymentId)
+      await begun(next)
+      await unanswered(next)
+      await removed()
+      expect(await unread(next)).toMatchObject({ details: { unknown: true } })
+      return next
+    }
+    /** Its storno was made, and then it did not go through: the provider's word, or a person's. */
+    async function failedAfterStorno(whose = 'the provider') {
+      const scene = await notKnown()
+      expect(await storno(scene.refundId)).toMatchObject({ status: 'accepted' })
+      if (whose === 'a person') await answer(scene.refundId, 'not_refunded')
+      else await step(scene.refundId, 'failed', { code: 'declined' })
+      expect(await rowsFor('failed', scene.payment.id)).toMatchObject([
+        { refundId: scene.refundId, stornoMade: true },
+      ])
+      return scene
+    }
+    /** The payment's refunds that "Got it" is taken for: it is said for each of them. */
+    async function gotItTakenFor(paymentId: string) {
+      const taken: string[] = []
+      for (const { id } of await rowsOf(paymentId)) {
+        if ((await gotIt(id)).status === 'accepted') taken.push(id)
+      }
+      return taken
+    }
+
+    it('is there once: the question before, the row after, never both', async () => {
+      const { payment, refundId } = await notKnown()
+      // Asked for on the night after: the row names the payment's night, not the refund's.
+      await world.owner.query(
+        'update restro.payment_refunds set service_date = service_date + 1 where id = $1',
+        [refundId],
+      )
+      expect(await rowsFor('unknown', payment.id)).toHaveLength(1)
+      expect(await rowsFor('failed', payment.id)).toEqual([])
+      await answer(refundId, 'not_refunded')
+      expect(await rowsFor('unknown', payment.id)).toEqual([])
+      const rows = await rowsFor('failed', payment.id)
+      expect(rows).toHaveLength(1)
+      // What the row's words and its place line are made of.
+      const { rows: stored } = await world.owner.query<{ day: string; table_id: string }>(
+        'select service_date::text as day, table_id from restro.payments where id = $1',
+        [payment.id],
+      )
+      expect(rows?.[0]).toMatchObject({
+        refundId,
+        wholeCard: false,
+        stornoMade: false,
+        tableId: stored[0]?.table_id,
+        booking: null,
+        amountMinor: 1_200,
+        serviceDate: stored[0]?.day,
+        providerKind: 'sim-pay',
+        paymentNumber: paymentNumberOf(payment.id),
+      })
+    })
+
+    it('says that the storno was made where it was', async () => {
+      const { payment, refundId } = await notKnown()
+      await storno(refundId)
+      await answer(refundId, 'not_refunded')
+      expect(await rowsFor('failed', payment.id)).toMatchObject([{ refundId, stornoMade: true }])
+    })
+
+    it('"Got it" ends it, and its Undo brings it back', async () => {
+      const { payment, refundId } = await notMade()
+      const said = await gotIt(refundId)
+      expect(said).toMatchObject({ status: 'accepted', details: { seen: true, changed: true } })
+      expect(await failedIds(payment.id)).toEqual([])
+      expect(await seenBy(refundId)).toBe('Mila')
+      // Another person's second tap changes nothing.
+      expect(await gotIt(refundId, nikolaId)).toMatchObject({ details: { changed: false } })
+      expect(await undoGotIt(refundId, entryOf(said))).toMatchObject({
+        status: 'accepted',
+        details: { seen: false, changed: true },
+      })
+      expect(await failedIds(payment.id)).toEqual([refundId])
+      expect(await seenBy(refundId)).toBeNull()
+      // And it can be said again.
+      expect(await gotIt(refundId)).toMatchObject({ details: { changed: true } })
+      expect(await failedIds(payment.id)).toEqual([])
+    })
+
+    it('ends by itself three days after the failure', async () => {
+      const { payment, refundId } = await notMade()
+      const ago = (days: number) =>
+        world.owner.query(
+          `update restro.payment_refunds set failed_at = now() - $2 * interval '1 day' where id = $1`,
+          [refundId, days],
+        )
+      await ago(2)
+      expect(await failedIds(payment.id)).toEqual([refundId])
+      await ago(4)
+      expect(await failedIds(payment.id)).toEqual([])
+    })
+
+    it('ends when the answer is taken back: the question is asked again', async () => {
+      const { payment, refundId, entry } = await notMade()
+      expect(await failedIds(payment.id)).toEqual([refundId])
+      expect(await takeBack(refundId, entry)).toMatchObject({ details: { changed: true } })
+      expect(await failedIds(payment.id)).toEqual([])
+      expect(await rowsFor('unknown', payment.id)).toMatchObject([{ refundId }])
+      expect(await gotIt(refundId)).toMatchObject({ status: 'refused', code: 'refund_not_failed' })
+    })
+
+    it.each(['without a storno', 'after its storno'])(
+      'answered again, it is back: a "Got it" said before counts for the old answer (%s)',
+      async (which) => {
+        const { payment, refundId, entry } = await (async () => {
+          if (which === 'without a storno') return notMade()
+          const scene = await notKnown()
+          await storno(scene.refundId)
+          return { ...scene, entry: entryOf(await answer(scene.refundId, 'not_refunded')) }
+        })()
+        await gotIt(refundId)
+        expect(await failedIds(payment.id)).toEqual([])
+        await takeBack(refundId, entry)
+        await answer(refundId, 'not_refunded', nikolaId)
+        expect(await failedIds(payment.id)).toEqual([refundId])
+        // The night's payments say the same, and the new "Got it" is taken as one.
+        expect(await seenBy(refundId)).toBeNull()
+        expect(await gotIt(refundId, nikolaId)).toMatchObject({ details: { changed: true } })
+        expect(await failedIds(payment.id)).toEqual([])
+        expect(await seenBy(refundId)).toBe('Nikola')
+      },
+    )
+
+    it('ends when the provider says later that the money went back', async () => {
+      const { payment, refundId } = await notMade()
+      expect(await failedIds(payment.id)).toEqual([refundId])
+      await observe(payment, [{ ref: 're_tonight_1', amountMinor: 1_200, rf: refundId }])
+      expect(await failedIds(payment.id)).toEqual([])
+      expect(await rowsFor('unknown', payment.id)).toEqual([])
+    })
+
+    it('ends when the money is asked back again for the line', async () => {
+      const { payment, refundId } = await notMade()
+      expect(await failedIds(payment.id)).toEqual([refundId])
+      const next = await askAgain(payment.id)
+      expect(next).not.toBe(refundId)
+      expect(await failedIds(payment.id)).toEqual([])
+      expect(await gotIt(refundId)).toMatchObject({ status: 'refused', code: 'invalid_command' })
+    })
+
+    it('gone while the new refund is under way, and back when the provider declines it', async () => {
+      const { payment, refundId } = await notMade()
+      const next = await askAgain(payment.id)
+      await begun(next)
+      expect(await failedIds(payment.id)).toEqual([])
+      expect(await gotItTakenFor(payment.id)).toEqual([])
+      await step(next, 'failed', { code: 'declined' })
+      expect((await rowOf(payment.id, next)).failed_at).not.toBeNull()
+      // The money didn't go back, and the new refund has no row of its own.
+      expect(await rowsFor('failed', payment.id)).toMatchObject([
+        { refundId, amountMinor: 1_200, stornoMade: false },
+      ])
+      expect(await gotItTakenFor(payment.id)).toEqual([refundId])
+      expect(await failedIds(payment.id)).toEqual([])
+    })
+
+    it('several new ones fail: one row, the newest that a person said wasn’t made', async () => {
+      const { payment, refundId } = await notMade()
+      await askedAndDeclined(payment.id)
+      await askedAndDeclined(payment.id)
+      expect(await failedIds(payment.id)).toEqual([refundId])
+      const last = await askedAndNotKnown(payment.id)
+      expect(await failedIds(payment.id)).toEqual([])
+      expect(await rowsFor('unknown', payment.id)).toMatchObject([{ refundId: last }])
+      await answer(last, 'not_refunded')
+      expect(await failedIds(payment.id)).toEqual([last])
+      await askedAndDeclined(payment.id)
+      expect(await failedIds(payment.id)).toEqual([last])
+      // Seen, it does not bring the first one back.
+      expect(await gotItTakenFor(payment.id)).toEqual([last])
+      expect(await failedIds(payment.id)).toEqual([])
+    })
+
+    it('the new one fails after its storno: that row is the one, and the first does not come back', async () => {
+      const { payment, refundId } = await notMade()
+      const next = await askAgain(payment.id)
+      await storno(next)
+      await begun(next)
+      await step(next, 'failed', { code: 'declined' })
+      expect(await rowsFor('failed', payment.id)).toMatchObject([
+        { refundId: next, stornoMade: true },
+      ])
+      expect(await gotIt(refundId)).toMatchObject({ status: 'refused', code: 'invalid_command' })
+      expect(await gotItTakenFor(payment.id)).toEqual([next])
+      expect(await failedIds(payment.id)).toEqual([])
+    })
+
+    it('ends for good when the new refund goes through', async () => {
+      const { payment } = await notMade()
+      const next = await askAgain(payment.id)
+      await begun(next)
+      await sent(next, 're_tonight_5')
+      await observe(payment, [{ ref: 're_tonight_5', amountMinor: 1_200, rf: next }])
+      expect((await rowOf(payment.id, next)).confirmed_at).not.toBeNull()
+      expect(await failedIds(payment.id)).toEqual([])
+      expect(await gotItTakenFor(payment.id)).toEqual([])
+    })
+
+    it('"Got it" said before the money was asked back again still counts when that fails, and so does its Undo', async () => {
+      const { payment, refundId } = await notMade()
+      const said = await gotIt(refundId)
+      const next = await askAgain(payment.id)
+      await begun(next)
+      await step(next, 'failed', { code: 'declined' })
+      expect(await failedIds(payment.id)).toEqual([])
+      expect(await seenBy(refundId)).toBe('Mila')
+      expect(await undoGotIt(refundId, entryOf(said))).toMatchObject({
+        status: 'accepted',
+        details: { seen: false, changed: true },
+      })
+      expect(await failedIds(payment.id)).toEqual([refundId])
+      expect(await gotItTakenFor(payment.id)).toEqual([refundId])
+      expect(await failedIds(payment.id)).toEqual([])
+    })
+
+    it('two for one line, neither made: only the new one is there, until the first turns up', async () => {
+      const { payment, refundId } = await notMade()
+      const next = await askedAndNotKnown(payment.id)
+      await answer(next, 'not_refunded')
+      expect(await failedIds(payment.id)).toEqual([next])
+      // The money of the line went back after all, by the first one.
+      await observe(payment, [{ ref: 're_tonight_2', amountMinor: 1_200, rf: refundId }])
+      expect((await rowOf(payment.id, refundId)).failed_at).toBeNull()
+      expect(await failedIds(payment.id)).toEqual([])
+      expect(await gotIt(next)).toMatchObject({ status: 'refused', code: 'invalid_command' })
+    })
+
+    it.each(['the provider', 'a person'])(
+      'one that failed after its storno ends when the money goes back by a new one (%s said it failed)',
+      async (whose) => {
+        const { payment } = await failedAfterStorno(whose)
+        const next = await askAgain(payment.id)
+        // Under way: the new refund speaks for the money.
+        expect(await failedIds(payment.id)).toEqual([])
+        await begun(next)
+        await sent(next, 're_tonight_6')
+        await observe(payment, [{ ref: 're_tonight_6', amountMinor: 1_200, rf: next }])
+        expect((await rowOf(payment.id, next)).confirmed_at).not.toBeNull()
+        expect(await failedIds(payment.id)).toEqual([])
+        expect(await gotItTakenFor(payment.id)).toEqual([])
+      },
+    )
+
+    it.each(['the provider', 'a person'])(
+      'one that failed after its storno, then a new one a person says wasn’t made: only the new one (%s said it failed)',
+      async (whose) => {
+        const { payment } = await failedAfterStorno(whose)
+        const next = await askedAndNotKnown(payment.id)
+        await answer(next, 'not_refunded')
+        expect(await rowsFor('failed', payment.id)).toMatchObject([
+          { refundId: next, stornoMade: false },
+        ])
+        expect(await gotItTakenFor(payment.id)).toEqual([next])
+        expect(await failedIds(payment.id)).toEqual([])
+      },
+    )
+
+    it('one that failed after its storno stays beside a new one that was made only once that one has its storno too', async () => {
+      const { payment, refundId } = await failedAfterStorno()
+      const next = await askAgain(payment.id)
+      await begun(next)
+      await sent(next, 're_tonight_7')
+      await observe(payment, [{ ref: 're_tonight_7', amountMinor: 1_200, rf: next }])
+      // One storno and one refund made: nothing is wrong, and the failed one has no row.
+      expect(await failedIds(payment.id)).toEqual([])
+      expect(await gotItTakenFor(payment.id)).toEqual([])
+      // Two stornos for money that went back once.
+      expect(await storno(next)).toMatchObject({ details: { changed: true } })
+      expect(await rowsFor('failed', payment.id)).toMatchObject([
+        { refundId, stornoMade: true, recorded: null },
+      ])
+      expect(await gotItTakenFor(payment.id)).toEqual([refundId])
+
+      // While the new one is only under way, its storno says nothing of the kind.
+      const other = await failedAfterStorno()
+      await storno(await askAgain(other.payment.id))
+      expect(await failedIds(other.payment.id)).toEqual([])
+    })
+
+    it('one a person says wasn’t made has no row beside a made one, whatever stornos were made', async () => {
+      const { payment } = await failedAfterStorno('a person')
+      const next = await askAgain(payment.id)
+      await begun(next)
+      await sent(next, 're_tonight_8')
+      await observe(payment, [{ ref: 're_tonight_8', amountMinor: 1_200, rf: next }])
+      await storno(next)
+      // Its row would say that the guest still has to get the money back.
+      expect(await failedIds(payment.id)).toEqual([])
+      expect(await gotItTakenFor(payment.id)).toEqual([])
+    })
+
+    it('one that failed after its storno, then a new one nobody knows the end of: only the question', async () => {
+      const { payment } = await failedAfterStorno()
+      const next = await askedAndNotKnown(payment.id)
+      expect(await rowsFor('unknown', payment.id)).toMatchObject([{ refundId: next }])
+      expect(await failedIds(payment.id)).toEqual([])
+      expect(await gotItTakenFor(payment.id)).toEqual([])
+    })
+
+    it('one that failed after its storno: gone while a new one is under way, back when that is declined', async () => {
+      const { payment, refundId } = await failedAfterStorno()
+      const next = await askAgain(payment.id)
+      await begun(next)
+      expect(await failedIds(payment.id)).toEqual([])
+      expect(await gotItTakenFor(payment.id)).toEqual([])
+      await step(next, 'failed', { code: 'declined' })
+      expect(await rowsFor('failed', payment.id)).toMatchObject([{ refundId, stornoMade: true }])
+      const said = await gotIt(refundId)
+      expect(said).toMatchObject({ status: 'accepted', details: { changed: true } })
+      expect(await failedIds(payment.id)).toEqual([])
+      expect(await undoGotIt(refundId, entryOf(said))).toMatchObject({ status: 'accepted' })
+      expect(await failedIds(payment.id)).toEqual([refundId])
+      expect(await gotItTakenFor(payment.id)).toEqual([refundId])
+    })
+
+    it('two for one line failed after their stornos: only the new one', async () => {
+      const { payment } = await failedAfterStorno()
+      const next = await askAgain(payment.id)
+      await storno(next)
+      await begun(next)
+      await step(next, 'failed', { code: 'declined' })
+      expect(await rowsFor('failed', payment.id)).toMatchObject([
+        { refundId: next, stornoMade: true },
+      ])
+      expect(await gotItTakenFor(payment.id)).toEqual([next])
+      expect(await failedIds(payment.id)).toEqual([])
+    })
+
+    it('two the venue made in the provider’s dashboard are of no line: neither ends the other', async () => {
+      const payment = await paid()
+      const observed = (failed: boolean) =>
+        observe(payment, [
+          { ref: 're_board_1', amountMinor: 500, failed },
+          { ref: 're_board_2', amountMinor: 300 },
+        ])
+      await observed(false)
+      const first = (await rowsOf(payment.id)).find((row) => Number(row.amount_minor) === 500)
+      if (first === undefined) throw new Error('no refund')
+      expect(await storno(first.id)).toMatchObject({ status: 'accepted' })
+      await observed(true)
+      // The other one went through, and says nothing about this one's money.
+      expect(await rowsFor('failed', payment.id)).toMatchObject([
+        { refundId: first.id, stornoMade: true },
+      ])
+      expect(await gotItTakenFor(payment.id)).toEqual([first.id])
+    })
+
+    it('another line’s refund does not end it', async () => {
+      const { payment, refundId } = await notMade()
+      await connected()
+      expect(await tap(payment.id, 2)).toMatchObject({ status: 'accepted' })
+      expect(await failedIds(payment.id)).toEqual([refundId])
+    })
+
+    it('a refund the provider itself reports as failed, with no storno, stays out', async () => {
+      const { payment, refundId } = await notKnown()
+      await step(refundId, 'failed', { code: 'declined' })
+      expect((await rowOf(payment.id, refundId)).failed_at).not.toBeNull()
+      expect(await failedIds(payment.id)).toEqual([])
+      expect(await gotIt(refundId)).toMatchObject({ status: 'refused', code: 'invalid_command' })
+      // Nor where a person had said that it was refunded.
+      const other = await notKnown()
+      await answer(other.refundId, 'refunded')
+      await observe(other.payment, [
+        { ref: 're_tonight_3', amountMinor: 1_200, rf: other.refundId, failed: true },
+      ])
+      expect(await failedIds(other.payment.id)).toEqual([])
+      expect(await gotIt(other.refundId)).toMatchObject({ code: 'invalid_command' })
+      // Nor where the provider said that it went through, then that it failed: its word, not the
+      // person's "It wasn't refunded" from before.
+      const third = await notMade()
+      for (const failed of [false, true]) {
+        await observe(third.payment, [
+          { ref: 're_tonight_4', amountMinor: 1_200, rf: third.refundId, failed },
+        ])
+      }
+      const row = await rowOf(third.payment.id, third.refundId)
+      expect([row.failed_at, row.confirmed_at]).not.toContain(null)
+      expect(await failedIds(third.payment.id)).toEqual([])
+      expect(await gotIt(third.refundId)).toMatchObject({ code: 'invalid_command' })
+    })
+
+    it('a waiter does not see it or answer it, the shared tablet sees it, and tips show only to those who read them', async () => {
+      const { payment, refundId } = await notMade()
+      expect(await rowsFor('failed', payment.id, user(annId))).toBeNull()
+      expect(await gotIt(refundId, annId)).toMatchObject({ code: 'permission_denied' })
+      // Of the 22.00 taken, 15.00 is a tip: a reader of no tips is shown at most the other 7.00.
+      await world.owner.query('update restro.payments set tip_minor = 1500 where id = $1', [
+        payment.id,
+      ])
+      const tablet: ServiceActor = {
+        kind: 'user',
+        userId: deviceUserId,
+        sessionId: deviceSession,
+      }
+      for (const [actor, amountMinor, tipMinor] of [
+        [user(milaId), 1_200, 1_500],
+        [user(radaId), 700, 0],
+        [tablet, 700, 0],
+      ] as const) {
+        expect(await rowsFor('failed', payment.id, actor)).toMatchObject([
+          { refundId, amountMinor, tipMinor, chargeMinor: 1_200 },
+        ])
+      }
+    })
+  })
+
   describe('money given back before anybody knows of a receipt', () => {
     /** A card charged, the till silent, and the venue gave all of it back at the provider. */
     async function givenBack() {
@@ -939,6 +1411,82 @@ describe.skipIf(!hasDatabase)('refunds nobody knows the end of (as the restro_ap
       const now = await seen(payment.id, row?.id as string)
       expect(now.asks).toMatchObject({ storno: true, receiptUnknown: false })
       expect(await noReceipt(row?.id as string)).toMatchObject({ code: 'receipt_known' })
+    })
+
+    /** What the refund's alert keeps: its words are made from these, now and when it is sent again. */
+    const alertOf = async (paymentId: string) => {
+      const { rows } = await world.owner.query<{ details: Record<string, unknown> }>(
+        "select details from restro.alerts where kind = 'payment_refunded' and subject_id = $1",
+        [paymentId],
+      )
+      expect(rows).toHaveLength(1)
+      return rows[0]?.details ?? {}
+    }
+    /** A booking's prepayment of 22.00, taken online, with a receipt known or not. */
+    async function prepayment(receiptNumber: string | null): Promise<Paid> {
+      const id = newId('py')
+      const ref = `simpay_${randomUUID().replaceAll('-', '')}`
+      const reservationId = newId('rv')
+      const day = (await sittingOf(someTable())).day
+      await world.owner.query(
+        `insert into restro.reservations
+           (id, tenant_id, venue_id, service_date, starts_at, kind, status, party_size, party_label,
+            prepay_minor, prepay_currency, source, actor, job_id)
+         values ($1, $2, $3, $4::date, $4::date + time '20:00', 'booking', 'reserved', 4, 'Ivan',
+                 2200, 'EUR', 'restro', 'system', 'test-seed')`,
+        [reservationId, world.tenantId, world.venueId, day],
+      )
+      await world.owner.query(
+        `insert into restro.payments
+           (id, tenant_id, venue_id, reservation_id, service_date, kind, state, handle_hash,
+            amount_minor, tip_minor, captured_minor, refunded_minor, currency, provider_kind,
+            provider_payment_ref, receipt_number, settled_at, source, actor, job_id)
+         values ($1, $2, $3, $4, $5::date, 'prepayment', 'captured', $6, 2200, 0, 2200, 0, 'EUR',
+                 'sim-pay', $7, $8, now(), 'restro', 'system', 'test-seed')`,
+        [
+          id,
+          world.tenantId,
+          world.venueId,
+          reservationId,
+          day,
+          createHash('sha256').update(id).digest('hex'),
+          ref,
+          receiptNumber,
+        ],
+      )
+      return { id, ref, capturedMinor: 2_200 }
+    }
+
+    it('the alert keeps that nobody knew of a receipt, and says the same once one turns up', async () => {
+      const { payment } = await givenBack()
+      expect(await alertOf(payment.id)).toMatchObject({ receiptNotKnown: true })
+      await receiptFound(payment.id)
+      expect(await alertOf(payment.id)).toMatchObject({ receiptNotKnown: true })
+    })
+
+    it('the alert of a payment with its receipt keeps no such thing, whoever made the refund', async () => {
+      const own = await paid()
+      await tap(own.id)
+      const outside = await paid()
+      await observe(outside, [{ ref: `re_${randomUUID()}`, amountMinor: 500 }])
+      for (const { id } of [own, outside]) {
+        expect(await alertOf(id)).not.toHaveProperty('receiptNotKnown')
+      }
+    })
+
+    it('so does a booking’s prepayment', async () => {
+      const without = await prepayment(null)
+      const withOne = await prepayment('R-003290')
+      for (const one of [without, withOne]) {
+        expect(
+          await observe(one, [{ ref: `re_${randomUUID()}`, amountMinor: 2_200 }]),
+        ).toMatchObject({ status: 'accepted' })
+      }
+      expect(await alertOf(without.id)).toMatchObject({
+        receiptNotKnown: true,
+        reservationId: expect.any(String),
+      })
+      expect(await alertOf(withOne.id)).not.toHaveProperty('receiptNotKnown')
     })
   })
 })

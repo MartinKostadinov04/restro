@@ -6,6 +6,7 @@
 
 import { paymentRefunds } from '@restro/db'
 import { type SQL, sql } from 'drizzle-orm'
+import type { AnyPgColumn } from 'drizzle-orm/pg-core'
 
 /** What a person can record about a refund whose result isn't known. */
 export const REFUND_ANSWERS = ['refunded', 'not_refunded'] as const
@@ -73,6 +74,15 @@ export function refundUnderWay(row: RefundResultRow): boolean {
 export const refundNotKnownSql: SQL<boolean> = sql<boolean>`(${paymentRefunds.unknownAt} is not null
   and ${paymentRefunds.answer} is null and ${paymentRefunds.failedAt} is null
   and ${paymentRefunds.confirmedAt} is null and ${paymentRefunds.providerRefundRef} is null)`
+
+/**
+ * A person's "It wasn't refunded" that stands (`standingAnswer`), in SQL. A query that reads a
+ * second refund beside the first passes that one's columns.
+ */
+export const refundSaidNotMadeSql = (
+  refund: Record<'answer' | 'failedAt' | 'confirmedAt', AnyPgColumn> = paymentRefunds,
+): SQL<boolean> => sql<boolean>`(${refund.answer} is not distinct from 'not_refunded'
+  and ${refund.failedAt} is not null and ${refund.confirmedAt} is null)`
 
 /**
  * True where Restro gave up on ever knowing by itself, whatever a person answered, and the provider

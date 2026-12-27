@@ -113,6 +113,16 @@ export function useAgo(now: string) {
 /** What a row of "Needs you" needs of the screen: the same on the end-of-night page (#86). */
 export type ActionRowView = MoneyFrame
 
+/**
+ * The words of a refund that did not go through, for the row and its announcement: a card's whole
+ * refund owed no storno and is made by hand (D202, #1068); one whose storno was made asks for the
+ * accountant; the rest say only that it wasn't made (#1290).
+ */
+export function refundFailedTitleKey(refund: NonNullable<ActionRow['refundFailed']>): string {
+  if (refund.wholeCard) return 'rf_card_t'
+  return refund.stornoMade ? 'rf_fail_t' : 'rf_none_t'
+}
+
 /** One row of "Needs you". `primary` is true only for the first. */
 export function ActionRowItem({
   row,
@@ -144,6 +154,20 @@ export function ActionRowItem({
   const prepayReceiptTitle = usePrepayReceiptTitle()
   const variant = primary ? 'default' : 'outline'
   const button = WRAPS_WIDE
+  /** Whose refund a row is about: the table or the booking, the payment and its night (#1290). */
+  const refundPlace = (refund: {
+    readonly booking: string | null
+    readonly paymentNumber: string
+    readonly serviceDate: string
+  }) => (
+    <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
+      {[
+        refund.booking === null ? name : t('st_bk', { party: refund.booking }),
+        t('py_number', { ref: refund.paymentNumber }),
+        dateText(refund.serviceDate),
+      ].join(' · ')}
+    </p>
+  )
 
   let title: string
   let body: ReactNode = null
@@ -385,15 +409,7 @@ export function ActionRowItem({
         provider: asked.provider ?? t('pb_provider_none'),
       })
     title = unknownText(asked.amountMinor)
-    body = (
-      <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
-        {[
-          asked.booking === null ? name : t('st_bk', { party: asked.booking }),
-          t('py_number', { ref: asked.paymentNumber }),
-          dateText(asked.serviceDate),
-        ].join(' · ')}
-      </p>
-    )
+    body = refundPlace(asked)
     if (view.can.followUp || view.device) {
       const answers = [
         { value: 'refunded', label: t('ru_yes'), said: 'lg_ref_said_yes' },
@@ -594,18 +610,15 @@ export function ActionRowItem({
       )
     }
   } else if (row.kind === 'refund_failed' && row.refundFailed !== undefined) {
-    // The storno was made, then the refund did not go through: ask the accountant. "Got it" clears
-    // the row early (#234; it leaves by itself after three days): a manager's PIN on the shared
-    // tablet, one tap on a manager's own session; the Undo gets the same PIN.
+    // A refund that did not go through and still asks for a person. "Got it" clears the row early
+    // (#234; it leaves by itself after three days): a manager's PIN on the shared tablet, one tap on a
+    // manager's own session; the Undo gets the same PIN. The PIN sheet's body is the title's words.
     const { refundFailed } = row
-    // A card's whole refund whose tries ran out (D202, #1068) owed no storno: its row asks for the
-    // refund by hand instead. The PIN sheet's body is the same words.
-    title = t(refundFailed.wholeCard ? 'rf_card_t' : 'rf_fail_t', {
+    title = t(refundFailedTitleKey(refundFailed), {
       amt: money(refundFailed.amountMinor, view.currency),
-      provider,
+      provider: refundFailed.provider ?? t('pb_provider_none'),
     })
-    // A person looked and recorded that it wasn't refunded (#1290): who and when, under the words of
-    // any refund that did not go through.
+    // A person looked and recorded that it wasn't refunded (#1290): who and when, under the payment.
     const recorded =
       refundFailed.recorded === null
         ? null
@@ -613,9 +626,14 @@ export function ActionRowItem({
             who: who(refundFailed.recorded.by),
             time: refundFailed.recorded.time,
           })
-    if (recorded !== null) {
-      body = <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">{recorded}</p>
-    }
+    body = (
+      <>
+        {refundPlace(refundFailed)}
+        {recorded === null ? null : (
+          <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">{recorded}</p>
+        )}
+      </>
+    )
     if (view.can.followUp || view.device) {
       answer = (
         <Button

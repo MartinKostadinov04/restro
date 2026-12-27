@@ -273,6 +273,13 @@ interface Strings {
   readonly paymentRefunded: (table: string, provider: string, source: string) => string
   /** The same about a booking's prepayment (#584), which has no table: no word assumes one. */
   readonly prepaymentRefunded: (provider: string, source: string) => string
+  /** Both again where nobody knew whether a receipt was printed (#1290): the storno is only for one. */
+  readonly paymentRefundedReceiptNotKnown: (
+    table: string,
+    provider: string,
+    source: string,
+  ) => string
+  readonly prepaymentRefundedReceiptNotKnown: (provider: string, source: string) => string
   /**
    * The same about a song request's payment (#796), which has no table and no receipt of the POS
    * (`docs/deliverables/2026-12-03-fiscal-rules-in-app-payments.md` Q4): no storno is asked.
@@ -555,6 +562,10 @@ const EN: Strings = {
     `${table}: a refund was made in ${provider}. Make the storno in ${source}.`,
   prepaymentRefunded: (provider, source) =>
     `A booking’s prepayment was refunded in ${provider}. Make the storno in ${source}.`,
+  paymentRefundedReceiptNotKnown: (table, provider, source) =>
+    `${table}: a refund was made in ${provider}. If a receipt was printed for the payment, make the storno in ${source}.`,
+  prepaymentRefundedReceiptNotKnown: (provider, source) =>
+    `A booking’s prepayment was refunded in ${provider}. If a receipt was printed for it, make the storno in ${source}.`,
   songPaymentRefunded: (provider) => `A song request’s card payment was refunded in ${provider}.`,
   refundOutsideTitle: (venue, provider, refund) =>
     `${venue}: a ${refund.amount} refund was made in ${provider}’s dashboard or outside Restro${
@@ -833,6 +844,10 @@ const BG: Strings = {
     `${table}: направено е връщане в ${provider}. Направете сторно в ${source}.`,
   prepaymentRefunded: (provider, source) =>
     `Предплащане по резервация е върнато в ${provider}. Направете сторно в ${source}.`,
+  paymentRefundedReceiptNotKnown: (table, provider, source) =>
+    `${table}: направено е връщане в ${provider}. Ако за плащането е отпечатана касова бележка, направете сторно в ${source}.`,
+  prepaymentRefundedReceiptNotKnown: (provider, source) =>
+    `Предплащане по резервация е върнато в ${provider}. Ако за него е отпечатана касова бележка, направете сторно в ${source}.`,
   songPaymentRefunded: (provider) => `Картово плащане за музикална заявка е върнато в ${provider}.`,
   refundOutsideTitle: (venue, provider, refund) =>
     `${venue}: направено е връщане на ${refund.amount} в таблото на ${provider} или извън Restro${
@@ -1260,12 +1275,23 @@ export function alertMessage(
         }
       }
       // A booking's prepayment has no table (#584): its words name the booking, never a table.
+      const receiptNotKnown = alert.details.receiptNotKnown === true
       if (aboutBooking(alert, context)) {
-        return { title: words.prepaymentRefunded(provider, source), body: '' }
+        return {
+          title: receiptNotKnown
+            ? words.prepaymentRefundedReceiptNotKnown(provider, source)
+            : words.prepaymentRefunded(provider, source),
+          body: '',
+        }
       }
       // Nor has a song request's payment (#796), nor a receipt to storno.
       if (aboutSong(alert, context)) return { title: words.songPaymentRefunded(provider), body: '' }
-      return { title: words.paymentRefunded(table, provider, source), body: '' }
+      return {
+        title: receiptNotKnown
+          ? words.paymentRefundedReceiptNotKnown(table, provider, source)
+          : words.paymentRefunded(table, provider, source),
+        body: '',
+      }
     }
     case 'payment_disputed': {
       const day = words.day(asText(alert.details.paymentDate) ?? '')

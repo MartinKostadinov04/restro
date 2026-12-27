@@ -536,7 +536,7 @@ export { PAYMENT_NUMBER_LENGTH, paymentNumberOf } from './payment-number'
 export type { PaymentSong } from './payment-song'
 export type {
   DisputeToDo,
-  RefundFailedAfterStorno,
+  RefundFailed,
   RefundNotKnown,
   RefundToDo,
   RefundToDoCard,

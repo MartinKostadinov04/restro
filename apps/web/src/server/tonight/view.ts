@@ -171,18 +171,27 @@ export interface ActionRow {
     /** The provider's answer-by date, in the venue's zone; null where it gave none. */
     readonly due: { readonly date: string; readonly time: string } | null
   }
-  /** A refund that did not go through after its storno was made: the accountant is asked (#222). */
+  /**
+   * A refund that did not go through and still asks for a person: after its storno was made, the
+   * accountant (#222); one a person recorded as not made (#1290), the guest's money.
+   */
   readonly refundFailed?: {
     readonly refundId: string
     readonly paymentId: string
+    readonly paymentNumber: string
     readonly amountMinor: number
     /**
      * A card's whole refund after a group payment ended before its close, its tries run out (D202,
      * #1068): no storno was made, so the row does not say one was.
      */
     readonly wholeCard: boolean
+    /** Whether its storno was made: only then does the row send to the accountant (#1290). */
+    readonly stornoMade: boolean
     /** As `storno.booking`: the party of a booking's prepayment, else null (#584). */
     readonly booking: string | null
+    readonly serviceDate: string
+    /** As `refundUnknown.provider`. */
+    readonly provider: string | null
     /** The person who recorded that it wasn't refunded (#1290), `HH:mm`; null for the provider's word. */
     readonly recorded: { readonly by: WhoView; readonly time: string } | null
   }
@@ -962,9 +971,13 @@ export function buildTonightView(input: {
       refundFailed: {
         refundId: refund.refundId,
         paymentId: refund.paymentId,
+        paymentNumber: refund.paymentNumber,
         amountMinor: refund.amountMinor,
         wholeCard: refund.wholeCard,
+        stornoMade: refund.stornoMade,
         booking: refund.booking?.partyLabel ?? null,
+        serviceDate: refund.serviceDate,
+        provider: providerDisplayName(refund.providerKind),
         recorded:
           refund.recorded === null
             ? null

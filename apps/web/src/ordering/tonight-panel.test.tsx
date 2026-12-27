@@ -509,9 +509,13 @@ describe('a card’s whole refund that did not go through (D202, #1068)', () => 
       refundFailed: {
         refundId: 'rf_2',
         paymentId: 'py_1',
+        paymentNumber: 'AB3CD',
         amountMinor: 700,
         wholeCard: true,
+        stornoMade: false,
         booking: null,
+        serviceDate: '2026-11-05',
+        provider: 'Stripe',
         recorded: null,
       },
     }
@@ -526,6 +530,36 @@ describe('a card’s whole refund that did not go through (D202, #1068)', () => 
     expect(announced).toMatch(
       /A refund of .*7.00.* didn't go through at Stripe. Refund it by hand in Stripe's dashboard./,
     )
+    expect(announced).not.toMatch(/storno/i)
+  })
+})
+
+describe('a refund that a person recorded as not made (#1290)', () => {
+  it('is announced with the row’s own words and provider, never a storno', () => {
+    const row = {
+      id: 'refund_failed:rf_3',
+      kind: 'refund_failed' as const,
+      tableId: 'tb_7',
+      table: '7',
+      numbered: true,
+      at: '2026-11-06T19:55:00.000Z',
+      refundFailed: {
+        refundId: 'rf_3',
+        paymentId: 'py_1',
+        paymentNumber: 'AB3CD',
+        amountMinor: 700,
+        wholeCard: false,
+        stornoMade: false,
+        booking: null,
+        serviceDate: '2026-11-05',
+        provider: 'Stripe',
+        recorded: null,
+      },
+    }
+    const shown = draw({})
+    shown.rerender(<TonightPanel mark={null} view={viewOf({ rows: [row] })} />)
+    const announced = screen.getByTestId('announcement').textContent ?? ''
+    expect(announced).toMatch(/A refund of .*7.00.* didn't go through at Stripe\./)
     expect(announced).not.toMatch(/storno/i)
   })
 })

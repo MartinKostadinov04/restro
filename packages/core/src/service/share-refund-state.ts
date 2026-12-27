@@ -4,7 +4,7 @@
 //
 // The lines go back once every captured card's refund has ended: sent to the provider, or failed
 // on its last try (`REFUND_CARD_TRIES`). A card whose tries ran out is the venue's to refund itself:
-// Tonight lists it for a manager ("Needs you", `refundsFailedAfterStorno`), and keeping the lines
+// Tonight lists it for a manager ("Needs you", `refundsFailed`), and keeping the lines
 // on the payment table would only hold the open bill away from its table.
 
 import { refundNotKnown } from './refund-result'
