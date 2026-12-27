@@ -19,7 +19,7 @@ import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import type { ServiceActor, ServiceContext } from './context'
 import { applyService, readPaymentDetail, type ServiceCommand } from './index'
 import { REFUND_CARD_TRIES } from './payment-refunds'
-import { refundsFailedAfterStorno, refundsToDo } from './payment-todos'
+import { refundsFailed, refundsToDo } from './payment-todos'
 import { refundKey } from './refund-steps'
 
 describe.skipIf(!hasDatabase)('"Not served" on a group payment (as the restro_app role)', () => {
@@ -766,7 +766,7 @@ describe.skipIf(!hasDatabase)('"Not served" on a group payment (as the restro_ap
       const listed = async () =>
         (
           await withTenant(world.app, world.tenantId, (tx) =>
-            refundsFailedAfterStorno(tx, world.venueId, new Date(day)),
+            refundsFailed(tx, world.venueId, new Date(day)),
           )
         )
           .filter((row) => row.paymentId === bill.id)

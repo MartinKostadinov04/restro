@@ -16,7 +16,7 @@ import { openServiceWorld, type ServiceWorld } from '../../testing/service-world
 import { applyService } from '../apply-service'
 import type { ServiceContext } from '../context'
 import { readNightPayments } from '../night-payments'
-import { refundsFailedAfterStorno, refundsToDo } from '../payment-todos'
+import { refundsFailed, refundsToDo } from '../payment-todos'
 
 const sessionOf = (name: string) => createHash('sha256').update(`session-${name}`).digest('hex')
 const handleOf = (name: string) =>
@@ -366,7 +366,7 @@ describe.skipIf(!hasDatabase)("a provider's notice on a captured song request's 
       [refundId, target.id, ownerId],
     )
     const failed = await withTenant(world.app, world.tenantId, (tx) =>
-      refundsFailedAfterStorno(tx, world.venueId, new Date(Date.now() - 86_400_000)),
+      refundsFailed(tx, world.venueId, new Date(Date.now() - 86_400_000)),
     )
     expect(failed.some((row) => row.refundId === refundId)).toBe(false)
     const { result } = await applyService(

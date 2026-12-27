@@ -74,6 +74,10 @@ export const refundNotKnownSql: SQL<boolean> = sql<boolean>`(${paymentRefunds.un
   and ${paymentRefunds.answer} is null and ${paymentRefunds.failedAt} is null
   and ${paymentRefunds.confirmedAt} is null and ${paymentRefunds.providerRefundRef} is null)`
 
+/** A person's "It wasn't refunded" that stands (`standingAnswer`), in SQL. */
+export const refundSaidNotMadeSql: SQL<boolean> = sql<boolean>`(${paymentRefunds.answer} is not distinct from 'not_refunded'
+  and ${paymentRefunds.failedAt} is not null and ${paymentRefunds.confirmedAt} is null)`
+
 /**
  * True where Restro gave up on ever knowing by itself, whatever a person answered, and the provider
  * never named the refund: no call is made for it, and it keeps nothing waiting.

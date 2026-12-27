@@ -82,7 +82,7 @@ import { loadPayingConnection } from './payment-connection'
 import { foundByTable, isTablePaymentKind } from './payment-kind'
 import { paymentNumberOf } from './payment-number'
 import { type PaymentSong, songColumns, songOf } from './payment-song'
-import { noReceiptSaidSql, refundsToDo } from './payment-todos'
+import { FAILED_REFUND_SEEN_KINDS, noReceiptSaidSql, refundsToDo } from './payment-todos'
 import type { Permission } from './permissions'
 import { type ReceiptNotBrought, receiptsNotBrought } from './receipt-rows'
 import { advanceLineRefunds } from './refund-advance'
@@ -1101,7 +1101,8 @@ async function moneySections(
     )
     .orderBy(asc(paymentRefunds.serviceDate), asc(paymentRefunds.seenAt), asc(paymentRefunds.id))
     .limit(PAYMENTS_MAX_ROWS)
-  // Who saw a refund that did not go through: its newest "Got it" entry, if it says `seen` (#234).
+  // Who saw a refund that did not go through: the newest entry about it, if it says `seen` (#234);
+  // a person's answer since makes it news again (#1290), as on Tonight.
   const failedIds = refundRows.flatMap((row) => (row.failedAt === null ? [] : [row.refundId]))
   const seenEntries =
     failedIds.length === 0
@@ -1118,7 +1119,7 @@ async function moneySections(
           .where(
             and(
               eq(logEntries.venueId, venue.id),
-              eq(logEntries.kind, 'payment.refund_failed_seen'),
+              inArray(logEntries.kind, [...FAILED_REFUND_SEEN_KINDS]),
               inArray(sql<string>`${logEntries.details} ->> 'refundId'`, failedIds),
             ),
           )

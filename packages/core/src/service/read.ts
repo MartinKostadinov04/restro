@@ -96,11 +96,11 @@ import { loadPayingConnection } from './payment-connection'
 import {
   type DisputeToDo,
   disputesToDo,
-  type RefundFailedAfterStorno,
+  type RefundFailed,
   type RefundNotKnown,
   type RefundToDo,
   refundShownMinor,
-  refundsFailedAfterStorno,
+  refundsFailed,
   refundsNotKnown,
   refundsToDo,
 } from './payment-todos'
@@ -1332,13 +1332,13 @@ export interface Tonight {
   readonly shares?: readonly GatheringShare[]
   /**
    * Refunds the venue made in its provider's dashboard that still wait for a storno (#222), the
-   * ones that did not go through after their storno was made (tonight's only), the ones nobody knows
+   * ones that did not go through and still ask for a person (for three days), the ones nobody knows
    * the end of (#1290), and the disputes still open: for managers and owners (`money.follow_up`) and a shared device, null otherwise.
    */
   readonly refunds?: {
     readonly storno: readonly RefundToDo[]
     readonly unknown: readonly RefundNotKnown[]
-    readonly failed: readonly RefundFailedAfterStorno[]
+    readonly failed: readonly RefundFailed[]
     readonly disputes: readonly DisputeToDo[]
   } | null
   /**
@@ -1637,7 +1637,7 @@ export async function readTonight(
           // One after the other: all four run on this transaction's one connection (#572).
           const reads = [
             await refundsToDo(tx, venue.id),
-            await refundsFailedAfterStorno(
+            await refundsFailed(
               tx,
               venue.id,
               new Date((input.now ?? new Date()).getTime() - 3 * 24 * 60 * 60 * 1000),
@@ -1663,7 +1663,7 @@ export async function readTonight(
           return {
             storno: reads[0].map(shown),
             unknown: reads[3].map(shown),
-            // A refund that failed after its storno stays for three days, whatever the night.
+            // A refund that failed and still asks for a person stays for three days, whatever the night.
             failed: reads[1].map(shown),
             disputes: readsTips
               ? reads[2]

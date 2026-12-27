@@ -9,9 +9,10 @@
 // checks the POS for it. Both commands are `money.follow_up`: a manager's PIN on the shared tablet,
 // one tap on a manager's own session.
 //
-// A refund that did not go through after its storno stays on Tonight for three days. "Got it"
-// (`payment.refund_failed_seen`, same right) clears it earlier: the Log entry is the whole record,
-// the reads leave out a refund whose newest such entry says `seen`, and the Undo writes `open`.
+// A refund that did not go through after its storno, or that a person recorded as not made (#1290),
+// stays on Tonight for three days. "Got it" (`payment.refund_failed_seen`, same right) clears it
+// earlier: the Log is the whole record, the reads leave out a refund whose newest such entry says
+// `seen`, the Undo writes `open`, and a new answer makes it news again (`failedRefundSeen`).
 //
 // Locks: the payment's route locks (`lockRoute`: the table's order, the refund alert, the payment),
 // then the refund rows of the payment. A booking's prepayment has no table and no route (#584):
@@ -27,7 +28,7 @@ import {
   payments,
   TABLE_PAYMENT_KINDS,
 } from '@restro/db'
-import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, not, or, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNotNull, isNull, ne, not, or, type SQL, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { idSchema, newId } from '../ids'
@@ -36,6 +37,7 @@ import { PAYMENT_REFUNDED_KIND } from './alert-rules'
 import { defineCommand, type ServiceTx } from './definition'
 import { type Locked, lockAccountRow, lockRoute, refusedLock } from './pay-route'
 import { prepaymentOf, songPaymentOf, tablePaymentOf } from './payment-kind'
+import { failedRefundSeen, refundNotMadeStanding } from './payment-todos'
 import { advancePrepaymentOf } from './refund-advance'
 import { OWN_REFUND_ORIGINS, ownRefund } from './refund-origins'
 import { noReceiptFor, receiptNotKnown } from './refund-receipt'
@@ -438,7 +440,7 @@ export async function reviveNotRefunded(
  * Ends a refund asked for again, because the first one did go through after all (#1290): it is not
  * sent, and not tried again. A storno already recorded on it was for this money, so it moves to the
  * first; where that one has its own, it stays, and the manager is told that one is too many
- * (`refundsFailedAfterStorno`). False, and nothing changed, where the provider may have it: it was
+ * (`refundsFailed`). False, and nothing changed, where the provider may have it: it was
  * sent, or a call of it is open. The caller holds the payment's lock, which `attempting` takes too, so
  * no call can begin meanwhile.
  */
@@ -659,7 +661,7 @@ export async function afterRefundFailed(
   // A card's whole refund of a group payment that ended before its close (D202, #1068) is tried
   // again, as a new row with its own key, until its tries run out; the lines go back only once it
   // is sent or its last try failed (`payment.undone`), and Tonight lists that last try for a
-  // manager (`refundsFailedAfterStorno`).
+  // manager (`refundsFailed`).
   if (row.origin === 'share_ended' && row.holdId !== null) {
     const tries = await stx.tx
       .select({ id: paymentRefunds.id })
@@ -881,7 +883,9 @@ export interface OutsideRefund {
  * also carries its amount, currency and time for the owners' push (#503), which only a push reads;
  * Restro's own refunds (`refundLine`'s rows, written first) carry none and push nothing. The
  * payment's table may be none (a prepayment): the details then hold null, and no word assumes one. The
- * group is not told of a refund that owes no storno (`noReceipt`): its words ask for one.
+ * group is not told of a refund that owes no storno (`noReceipt`): its words ask for one. Where nobody
+ * knows whether a receipt was printed (`receiptNotKnown`, #1290), the details say so, as it stood when
+ * the refund was seen: the words then ask for the storno only if there was one, on a resend too.
  */
 export async function insertRefundAlert(
   stx: ServiceTx,
@@ -912,6 +916,7 @@ export async function insertRefundAlert(
       ...(payment.songRequestId === null ? {} : { songRequestId: payment.songRequestId }),
       paymentDate: bill?.paymentDate ?? payment.serviceDate,
       providerKind: payment.providerKind,
+      ...(receiptNotKnown(payment) ? { receiptNotKnown: true } : {}),
       ...(outside === undefined
         ? {}
         : {
@@ -1103,28 +1108,25 @@ async function markFailedSeen(
   if (refund === undefined) return refused(null, 'refund_missing')
   // Only a refund that did not go through can be seen as such.
   if (refund.failedAt === null) return refused(null, 'refund_not_failed')
-  // Tonight lists only a refund that failed after its storno was made (`refundsFailedAfterStorno`),
-  // or a card's whole refund whose tries ran out, which never owed one (D202, #1068).
-  if (refund.stornoAt === null && refund.origin !== 'share_ended') {
-    return refused(null, 'invalid_command')
-  }
-  const [latest] = await stx.tx
-    .select({ toState: logEntries.toState })
-    .from(logEntries)
-    .where(
-      and(
-        eq(logEntries.venueId, stx.venueId),
-        eq(logEntries.kind, 'payment.refund_failed_seen'),
-        sql`${logEntries.details} ->> 'refundId' = ${refund.id}`,
-      ),
-    )
-    .orderBy(desc(logEntries.seq))
-    .limit(1)
-  // A second answer changes nothing: the first person's is kept, and no Undo is offered for it.
-  if ((latest?.toState === 'seen') === seen) {
-    return accepted(null, { details: { refundId: refund.id, seen, changed: false } })
+  // Tonight lists only a refund that failed after its storno was made (`refundsFailed`), a card's
+  // whole refund whose tries ran out, which never owed one (D202, #1068), or one a person recorded as
+  // not made (#1290), which a song request's payment never shows (#869).
+  const is = async (rule: SQL<boolean>): Promise<boolean> => {
+    const rows = await stx.tx
+      .select({ id: paymentRefunds.id })
+      .from(paymentRefunds)
+      .where(and(eq(paymentRefunds.id, refund.id), rule))
+    return rows.length > 0
   }
   const { payment } = locked
+  if (refund.stornoAt === null && refund.origin !== 'share_ended') {
+    const listed = payment.songRequestId === null && (await is(refundNotMadeStanding))
+    if (!listed) return refused(null, 'invalid_command')
+  }
+  // A second answer changes nothing: the first person's is kept, and no Undo is offered for it.
+  if ((await is(failedRefundSeen)) === seen) {
+    return accepted(null, { details: { refundId: refund.id, seen, changed: false } })
+  }
   await stx.log({
     kind: 'payment.refund_failed_seen',
     paymentId: payment.id,
