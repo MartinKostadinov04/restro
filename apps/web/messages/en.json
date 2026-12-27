@@ -286,6 +286,7 @@
       "focalClear": "Clear focal point",
       "focalHint": "Click the most important part. It stays in frame when the photo is cropped.",
       "focalPicker": "Focus of the photo. Click the most important part or move it with the arrow keys.",
+      "focalSaid": "Focus: {x}% from the left, {y}% from the top",
       "errors": {
         "unauthorized": "Sign in again and try once more.",
         "bad_origin": "The request was refused. Reload the page.",

@@ -33,7 +33,8 @@ import { badgeProvenance, languageName, type UploadFailure } from './item-sheet-
 import { IMAGE_ACCEPT, precheckImage } from './item-sheet-upload'
 
 /** A fraction as a CSS percentage without floating-point noise (0.55 is `55%`, not `55.0000…%`). */
-const percent = (fraction: number) => `${Math.round(fraction * 10_000) / 100}%`
+const share = (fraction: number) => Math.round(fraction * 10_000) / 100
+const percent = (fraction: number) => `${share(fraction)}%`
 
 /** How far an arrow key moves the focal point: a twentieth of the photo. */
 const KEY_STEPS: Readonly<Record<string, readonly [number, number]>> = {
@@ -150,7 +151,7 @@ export function ItemPanelPhoto({
 
   function pick(next: Focal) {
     onDraft((current) => setPhotoFocal(data, current, next))
-    setSaid(`${percent(next.x)}, ${percent(next.y)}`)
+    setSaid(t('focalSaid', { x: share(next.x), y: share(next.y) }))
   }
 
   return (
