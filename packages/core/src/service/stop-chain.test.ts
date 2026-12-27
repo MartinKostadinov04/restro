@@ -136,6 +136,17 @@ describe.skipIf(!hasDatabase)('the chain in the Log (as the restro_app role)', (
       at,
     )
 
+  /** Another venue of the same organisation. */
+  const secondVenue = async (): Promise<ServiceWorld> => {
+    const venueId = newId('vn')
+    await world.owner.query(
+      `insert into restro.venues (id, tenant_id, name, slug, public_id, settings)
+       select $1, tenant_id, $1, $1, $2, settings from restro.venues where id = $3`,
+      [venueId, randomUUID().replaceAll('-', '').slice(0, 12), world.venueId],
+    )
+    return { ...world, venueId }
+  }
+
   /** A payment of a table, a song or a booking, as it stands. */
   const seed = async (
     state: string,
@@ -480,14 +491,27 @@ describe.skipIf(!hasDatabase)('the chain in the Log (as the restro_app role)', (
     })
 
     it("finds nothing at the organisation's other venue", async () => {
-      const second = newId('vn')
-      await world.owner.query(
-        `insert into restro.venues (id, tenant_id, name, slug, public_id, settings)
-         select $1, tenant_id, $1, $1, $2, settings from restro.venues where id = $3`,
-        [second, randomUUID().replaceAll('-', '').slice(0, 12), world.venueId],
-      )
-      const theirs = await removal(undefined, { ...world, venueId: second })
+      const second = await secondVenue()
+      const theirs = await removal(undefined, second)
       expect(await ended(theirs)).toEqual({ day: null, rows: [] })
+    })
+
+    it("never counts the entries of the organisation's other venue", async () => {
+      const second = await secondVenue()
+      const [mine, theirs] = [await removal(), await removal(undefined, second)]
+      const id = await endedAs(mine)
+      const entry = (await ended(mine)).rows[0]?.seq
+      const [from, to] = ['held', 'not_charged']
+      await wrote('payment.state', { paymentId: newId('py'), from, to, causeSeq: theirs }, second)
+      // Nor does one there that names this venue's payment change how it ended here.
+      await wrote('payment.state', { paymentId: id, from: to, to: 'captured' }, second)
+      // Asked with no filter of the reader's own, so only this read keeps to the venue.
+      const counts = (venueId: string) =>
+        withTenant(world.app, world.tenantId, (tx) =>
+          endedBy(tx, venueId, [mine, theirs], undefined),
+        )
+      expect((await counts(world.venueId)).map((row) => row.seq)).toEqual([entry])
+      expect((await counts(second.venueId)).map((row) => row.causeSeq)).toEqual([theirs])
     })
 
     it('counts no more than its reader may see', async () => {
@@ -835,6 +859,52 @@ describe.skipIf(!hasDatabase)('the chain in the Log (as the restro_app role)', (
       ])
       await accepted(step(id, 'done'))
       expect(await lateAnswers(id)).toEqual([])
+    })
+
+    /** One card's payment whose bill closed before its charge (D127's earlier order), answered. */
+    const billClosedFirst = async (account?: string) => {
+      const id = await seed('unconfirmed', account === undefined ? {} : { account })
+      await world.owner.query(
+        "update restro.payments set reason = 'receipt_printed' where id = $1",
+        [id],
+      )
+      return id
+    }
+
+    it.each([
+      ['the worker', false],
+      ['a notice first', true],
+    ])('is not the ordinary charge after a closed bill, told by %s', async (_, noticed) => {
+      const id = await billClosedFirst()
+      await accepted(step(id, 'attempting'))
+      if (noticed) expect(await apply(observed(id, 1000))).toMatchObject({ status: 'refused' })
+      else await accepted(step(id, 'done'))
+      expect(await lateAnswers(id)).toEqual([])
+      await accepted({
+        type: 'payment.captured',
+        paymentId: id,
+        outcome: 'captured',
+        capturedMinor: 1000,
+        code: null,
+      })
+      expect(await stateOf(id)).toBe('captured')
+      expect(await lateAnswers(id)).toEqual([])
+    })
+
+    it('is said of a payment whose bill was closed first, once it had ended', async () => {
+      const account = `acct_${randomUUID().slice(0, 8)}`
+      await accepted({ type: 'payment_account.connect', providerKind: 'sim-pay' }, 'staff')
+      await accepted({ type: 'payment_account.started', accountRef: account, guestHost: null })
+      const [asked, told] = [await billClosedFirst(account), await billClosedFirst(account)]
+      for (const id of [asked, told]) await accepted(step(id, 'attempting'))
+      await accepted({ type: 'payment_account.lost', accountRef: account, facts: FACTS })
+      for (const id of [asked, told]) {
+        await accepted({ type: 'payment.account_gone', paymentId: id })
+        expect(await stateOf(id)).toBe('outcome_unknown')
+      }
+      await accepted(step(asked, 'done'))
+      await apply(observed(told, 1000))
+      for (const id of [asked, told]) expect(await lateAnswers(id)).toEqual(['charged'])
     })
 
     it('never says "not charged" after "charged"', async () => {
