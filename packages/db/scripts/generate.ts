@@ -15,10 +15,7 @@ import { listSnapshots, pruneSnapshots } from './lib/prune-snapshots.ts'
 const packageDir = fileURLToPath(new URL('..', import.meta.url))
 const metaDir = join(packageDir, 'migrations', 'meta')
 // Run with Node itself: the `drizzle-kit` command is a .cmd shim on Windows, which needs a shell.
-const drizzleKit = join(
-  dirname(createRequire(import.meta.url).resolve('drizzle-kit')),
-  'bin.cjs',
-)
+const drizzleKit = join(dirname(createRequire(import.meta.url).resolve('drizzle-kit')), 'bin.cjs')
 
 const before = new Set(listSnapshots(metaDir))
 const { status, error } = spawnSync(
