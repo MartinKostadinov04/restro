@@ -2,13 +2,14 @@
 // The Log's chain (#1290) on the screen: a stop says how many payments it ended and unfolds them,
 // an ended payment says why and leads back, and the line it leads to is brought into sight with
 // the keyboard on it. The words are `log-sentence.test.ts`'s.
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { Frame, LogLineView, LogView } from '@/server/tonight/night-view'
 import { renderWithIntl } from '@/test-utils'
 
+import en from '../../messages/en.json'
 import { LogTab } from './log-tab'
 
 vi.mock('next/navigation', () => ({
@@ -134,7 +135,7 @@ describe('a stop in the Log', () => {
       ok: true,
       rows: [payment('py_2', 9, { date: '27 October' }), payment('py_1', 8)],
     })
-    draw([cause({ total: 2, notCharged: 2, unknown: 0 })])
+    draw([cause({ total: 2, notCharged: 2, unknown: 0, charged: 0 })])
     const row = within(rowOf(5))
     expect(row.getByText(/2 payments were closed by Restro/)).toBeTruthy()
     expect(row.getByText('not charged: 2')).toBeTruthy()
@@ -166,11 +167,51 @@ describe('a stop in the Log', () => {
   it('says when its payments did not load, and tries again', async () => {
     actions.ended.mockRejectedValueOnce(new Error('offline'))
     actions.ended.mockResolvedValue({ ok: true, rows: [payment('py_1', 8)] })
-    draw([cause({ total: 1, notCharged: 1, unknown: 0 })])
+    draw([cause({ total: 1, notCharged: 1, unknown: 0, charged: 0 })])
     const user = userEvent.setup()
     await user.click(screen.getByTestId('log-steps-toggle'))
     await user.click(await screen.findByRole('button', { name: 'Try again' }))
     expect(await screen.findAllByTestId('log-ended-line')).toHaveLength(1)
+  })
+
+  /** One payment a stop ended with no word on its money, before and after the word came. */
+  const unsure = [cause({ total: 1, notCharged: 0, unknown: 1, charged: 0 })]
+  const known = [cause({ total: 1, notCharged: 0, unknown: 0, charged: 1 })]
+  const table = (name: string) => ({ ok: true, rows: [payment('py_1', 8, { table: name })] })
+  /** A new read of the Log, as when anything moved: here by typing in the search. */
+  const readAgain = async (rows: readonly LogLineView[]) => {
+    actions.log.mockResolvedValue({ ok: true, log: view(rows) })
+    await userEvent.setup().type(screen.getByLabelText(en.tonight.lg_search), 'a')
+  }
+
+  it('reads its payments again when one moves to another part, the total as before', async () => {
+    actions.ended.mockResolvedValueOnce(table('7')).mockResolvedValueOnce(table('8'))
+    draw(unsure)
+    await userEvent.setup().click(screen.getByTestId('log-steps-toggle'))
+    expect((await screen.findByTestId('log-ended-line')).textContent).toContain('Table 7')
+    await readAgain(known)
+    expect(await screen.findByText('charged after all: 1')).toBeTruthy()
+    await waitFor(() =>
+      expect(screen.getByTestId('log-ended-line').textContent).toContain('Table 8'),
+    )
+    expect(actions.ended).toHaveBeenCalledTimes(2)
+  })
+
+  it('never puts an older answer in place of a newer one', async () => {
+    let older: (result: unknown) => void = () => {}
+    actions.ended
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          older = resolve
+        }),
+      )
+      .mockResolvedValueOnce(table('8'))
+    draw(unsure)
+    await userEvent.setup().click(screen.getByTestId('log-steps-toggle'))
+    await readAgain(known)
+    expect((await screen.findByTestId('log-ended-line')).textContent).toContain('Table 8')
+    await act(async () => older(table('7')))
+    expect(screen.getByTestId('log-ended-line').textContent).toContain('Table 8')
   })
 })
 
@@ -178,7 +219,7 @@ describe('why a payment ended', () => {
   it('leads to its stop on the same night: in sight, unfolded, with the keyboard on it', async () => {
     const rows = [
       payment('py_1', 8, { why: why() }),
-      cause({ total: 1, notCharged: 1, unknown: 0 }),
+      cause({ total: 1, notCharged: 1, unknown: 0, charged: 0 }),
     ]
     actions.log.mockResolvedValue({ ok: true, log: view(rows) })
     actions.ended.mockResolvedValue({ ok: true, rows: [payment('py_1', 8)] })
@@ -194,6 +235,33 @@ describe('why a payment ended', () => {
     )
   })
 
+  it('clears the search and the Kind that would hide its stop', async () => {
+    const ending = payment('py_1', 8, { why: why() })
+    const stop = cause({ total: 1, notCharged: 1, unknown: 0, charged: 0 })
+    // The stop is found only where nothing narrows the list.
+    actions.log.mockImplementation(async (input: { search: string; group?: string }) => ({
+      ok: true,
+      log: view(input.search === '' && input.group === undefined ? [ending, stop] : [ending]),
+    }))
+    actions.ended.mockResolvedValue({ ok: true, rows: [payment('py_1', 8)] })
+    draw([ending])
+    const user = userEvent.setup()
+    const search = screen.getByLabelText(en.tonight.lg_search)
+    await user.type(search, '7')
+    await user.click(screen.getByTestId('kind-button'))
+    await user.click(await screen.findByTestId('kind-money'))
+    await waitFor(() =>
+      expect(actions.log).toHaveBeenLastCalledWith(
+        expect.objectContaining({ search: '7', group: 'money' }),
+      ),
+    )
+    await user.click(screen.getByTestId('log-why'))
+    await waitFor(() => expect(document.activeElement).toBe(rowOf(5)))
+    expect((search as HTMLInputElement).value).toBe('')
+    expect(actions.log).toHaveBeenLastCalledWith(expect.objectContaining({ search: '', reach: 5 }))
+    expect(actions.log.mock.lastCall?.[0]).not.toHaveProperty('group')
+  })
+
   it("leads to the stop's own night when that is another", () => {
     draw([payment('py_1', 8, { why: why('2026-10-25') })])
     expect(screen.getByTestId('log-why').getAttribute('href')).toBe(
@@ -203,7 +271,7 @@ describe('why a payment ended', () => {
 
   it('opens the page on the line its address names', async () => {
     actions.ended.mockResolvedValue({ ok: true, rows: [payment('py_1', 8)] })
-    draw([payment('py_1', 8), cause({ total: 1, notCharged: 1, unknown: 0 })], 5)
+    draw([payment('py_1', 8), cause({ total: 1, notCharged: 1, unknown: 0, charged: 0 })], 5)
     await waitFor(() => expect(document.activeElement).toBe(rowOf(5)))
     expect(await within(rowOf(5)).findAllByTestId('log-ended-line')).toHaveLength(1)
   })

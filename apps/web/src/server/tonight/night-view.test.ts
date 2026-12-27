@@ -404,7 +404,7 @@ describe('a Log line', () => {
 
   it('says what a stop ended, and that paying stopped unless its own line says so (#1290)', () => {
     const stop = (over: Partial<LogLine>) => logLineView(line(over), input).stop
-    const ended = { total: 3, notCharged: 2, unknown: 1 }
+    const ended = { total: 4, notCharged: 2, unknown: 1, charged: 1 }
     const kind = 'payment_account.removed'
     expect(stop({ kind, stop: { kind: 'access_removed', payingStopped: true, ended } })).toEqual({
       kind: 'access_removed',

@@ -194,7 +194,7 @@ describe('the Log export', () => {
                 stop: {
                   kind: 'account_closed',
                   payingPaused: true,
-                  ended: { total: 3, notCharged: 2, unknown: 1 },
+                  ended: { total: 4, notCharged: 2, unknown: 1, charged: 1 },
                 },
               }),
             ],
@@ -204,11 +204,13 @@ describe('the Log export', () => {
       ).map((row) => row.what ?? '')
     const [cause = '', ending = ''] = rows(english)
     expect(cause).toContain("The venue's account at Stripe was closed")
-    expect(cause).toContain('not charged: 2 · not known if charged: 1')
+    expect(cause).toContain('not charged: 2 · not known if charged: 1 · charged after all: 1')
     expect(cause).toContain('Card payments in the app were paused because of this')
     expect(ending).toMatch(/ · Why: the account at Stripe was closed, 23:05$/)
     const [bgCause = '', bgEnding = ''] = rows(bulgarian)
-    expect(bgCause).toContain('не е таксувано: 2 · не е ясно дали е таксувано: 1')
+    expect(bgCause).toContain(
+      'не е таксувано: 2 · не е ясно дали е таксувано: 1 · все пак е таксувано: 1',
+    )
     expect(bgEnding).toMatch(/ · Причина: сметката в Stripe е закрита, 23:05$/)
   })
 

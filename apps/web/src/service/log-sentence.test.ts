@@ -776,9 +776,19 @@ describe('the chain between a stop and the payments it ended', () => {
     })
     return (key, values) => t(key as never, values as never)
   }
-  const stopped = (total: number, notCharged: number, unknown: number, payingPaused = false) =>
+  const stopped = (
+    total: number,
+    notCharged: number,
+    unknown: number,
+    charged: number,
+    payingPaused = false,
+  ) =>
     line('payment_account.removed', {
-      stop: { kind: 'access_removed', payingPaused, ended: { total, notCharged, unknown } },
+      stop: {
+        kind: 'access_removed',
+        payingPaused,
+        ended: { total, notCharged, unknown, charged },
+      },
     })
   const why = (
     kind: NonNullable<LogLineView['why']>['kind'],
@@ -790,26 +800,33 @@ describe('the chain between a stop and the payments it ended', () => {
     })
 
   it('counts the payments, and leaves a zero part out', () => {
-    const say = (locale: 'en' | 'bg', ...counts: [number, number, number]) =>
+    const say = (locale: 'en' | 'bg', ...counts: [number, number, number, number]) =>
       sentences.endedText(stopped(...counts), real(locale))
-    expect(say('en', 3, 2, 1)).toEqual({
+    expect(say('en', 3, 2, 1, 0)).toEqual({
       count: 'Because of this, 3 payments were closed by Restro, not by anyone at the venue.',
       parts: 'not charged: 2 · not known if charged: 1',
     })
-    expect(say('en', 1, 1, 0)).toEqual({
+    expect(say('en', 1, 1, 0, 0)).toEqual({
       count: 'Because of this, 1 payment was closed by Restro, not by anyone at the venue.',
       parts: 'not charged: 1',
     })
-    expect(say('bg', 3, 2, 1)).toEqual({
+    expect(say('bg', 3, 2, 1, 0)).toEqual({
       count: 'Заради това 3 плащания бяха затворени от Restro, а не от човек в заведението.',
       parts: 'не е таксувано: 2 · не е ясно дали е таксувано: 1',
     })
-    expect(say('bg', 1, 0, 1)).toEqual({
+    expect(say('bg', 1, 0, 1, 0)).toEqual({
       count: 'Заради това 1 плащане беше затворено от Restro, а не от човек в заведението.',
       parts: 'не е ясно дали е таксувано: 1',
     })
-    // One charged after all is in the count and in neither part.
-    expect(say('en', 1, 0, 0)?.parts).toBeNull()
+    // One charged after all is the last part.
+    expect(say('en', 4, 2, 1, 1)?.parts).toBe(
+      'not charged: 2 · not known if charged: 1 · charged after all: 1',
+    )
+    expect(say('bg', 4, 2, 1, 1)?.parts).toBe(
+      'не е таксувано: 2 · не е ясно дали е таксувано: 1 · все пак е таксувано: 1',
+    )
+    expect(say('en', 1, 0, 0, 1)?.parts).toBe('charged after all: 1')
+    expect(say('bg', 2, 0, 0, 2)?.parts).toBe('все пак е таксувано: 2')
   })
 
   it('says nothing of payments where none ended', () => {
@@ -822,12 +839,12 @@ describe('the chain between a stop and the payments it ended', () => {
   })
 
   it('says that paying stopped, under the count', () => {
-    expect(sentences.logUnder(stopped(1, 1, 0, true), real('en'))).toEqual([
+    expect(sentences.logUnder(stopped(1, 1, 0, 0, true), real('en'))).toEqual([
       'Because of this, 1 payment was closed by Restro, not by anyone at the venue.',
       'not charged: 1',
       'Card payments in the app were paused because of this',
     ])
-    expect(sentences.logUnder(stopped(1, 1, 0, true), real('bg')).at(-1)).toBe(
+    expect(sentences.logUnder(stopped(1, 1, 0, 0, true), real('bg')).at(-1)).toBe(
       'Плащането с карта в приложението спря заради това',
     )
   })
