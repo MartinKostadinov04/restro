@@ -239,7 +239,8 @@ export interface ApplyResult {
   readonly unchanged: number
   /**
    * `setPlacement` ops with `onlyIfUnplaced` left out because the item already had a placement
-   * in that menu before this change set (the manager's arrangement wins).
+   * in that menu before this change set, or a person had taken it out of that menu (the manager's
+   * arrangement wins).
    */
   readonly skipped: number
   readonly rejected: readonly ApplyRejection[]
@@ -488,6 +489,11 @@ class DocumentState {
    * placement in before this change set started.
    */
   readonly menusPlacedBefore = new Map<NodeId, Set<NodeId>>()
+  /**
+   * For each item an `onlyIfUnplaced` placement names: the menus (root node ids) a person took it
+   * out of, with nothing placing it there since (#824, `loadTakenOut`).
+   */
+  readonly menusTakenOutOf = new Map<NodeId, Set<NodeId>>()
   readonly dirtyValues = new Set<string>()
   readonly dirtyPlacements = new Map<string, { sectionId: NodeId; itemId: NodeId }>()
   readonly events: EventRow[] = []
@@ -917,10 +923,89 @@ async function loadState(tx: WriteTx, set: ChangeSet, template: Template): Promi
       menus.add(row.menu_id as NodeId)
       state.menusPlacedBefore.set(row.item_id as NodeId, menus)
     }
+    await loadTakenOut(tx, set, state)
   }
 
   await loadTagContext(tx, set, state, tagFieldKeys(template))
   return state
+}
+
+/**
+ * Fills `menusTakenOutOf`: which items a person moved to Unsorted, so that a re-sync leaves them
+ * there (#824). The change log says so. For an item and a menu, the newest placement event decides:
+ *
+ * - a placement (a person's, an Undo's or a sync's) means the item was put back since;
+ * - a removal by a source other than `manual` is a sync's own, not a person's;
+ * - a removal in the change set that also archived its section is that section's deletion, which
+ *   returns the items to their section of the source;
+ * - any other removal is a person taking the item out.
+ *
+ * The memory is as long as the change log's: the purge erases events past two months (D96), and an
+ * item whose removal is gone counts as never placed.
+ *
+ * One query for the change set, and only for items with no placement in the menu an op names: in
+ * a usual re-sync that is the few in Unsorted, or none and no query.
+ */
+async function loadTakenOut(tx: WriteTx, set: ChangeSet, state: DocumentState): Promise<void> {
+  const nodeOf = (ref: NodeRef) =>
+    state.nodes.get(
+      ('id' in ref
+        ? (state.aliases.get(ref.id) ?? ref.id)
+        : state.links.get(refKey(ref.link))?.nodeId) as NodeId,
+    )
+  const unplaced = new Set<NodeId>()
+  for (const op of set.ops) {
+    if (op.op !== 'setPlacement' || op.onlyIfUnplaced !== true) continue
+    const item = nodeOf(op.item)
+    if (item === undefined) continue
+    // A section this change set creates is not loaded yet, so its menu is unknown here: ask.
+    const section = nodeOf(op.section)
+    const placed =
+      section !== undefined && state.menusPlacedBefore.get(item.id)?.has(rootOf(state, section))
+    if (!placed) unplaced.add(item.id)
+  }
+  if (unplaced.size === 0) return
+  const found = await tx.execute<{ item_id: string; menu_id: string }>(sql`
+    with recursive moves as (
+      select e.node_id as item_id, e.seq, e.op, e.source, e.change_set_id,
+             coalesce(e.new_value ->> 'section', e.old_value ->> 'section') as section_id
+      from restro.events e
+      where e.node_id = any(${sql.param([...unplaced])}::text[])
+        and e.op in ('setPlacement', 'removePlacement')
+    ), up as (
+      select n.id as section_id, n.id, n.parent_id
+      from restro.nodes n where n.id in (select section_id from moves)
+      union
+      select up.section_id, n.id, n.parent_id
+      from up join restro.nodes n on n.id = up.parent_id
+    ), latest as (
+      select distinct on (m.item_id, up.id) m.*, up.id as menu_id
+      from moves m join up on up.section_id = m.section_id and up.parent_id is null
+      order by m.item_id, up.id, m.seq desc
+    )
+    select l.item_id, l.menu_id from latest l
+    where l.op = 'removePlacement' and l.source = 'manual'
+      and not exists (
+        select 1 from restro.events d
+        where d.node_id = l.section_id and d.change_set_id = l.change_set_id
+          and d.op = 'setNodeStatus' and d.new_value = '"archived"'::jsonb
+      )`)
+  for (const row of found.rows) {
+    const menus = state.menusTakenOutOf.get(row.item_id as NodeId) ?? new Set<NodeId>()
+    menus.add(row.menu_id as NodeId)
+    state.menusTakenOutOf.set(row.item_id as NodeId, menus)
+  }
+}
+
+/** The root of a node's tree: for a section, its menu. */
+function rootOf(state: DocumentState, node: NodeState): NodeId {
+  let current = node
+  for (let guard = 0; guard <= 16 && current.parentId; guard += 1) {
+    const next = state.nodes.get(current.parentId)
+    if (!next) break
+    current = next
+  }
+  return current.id
 }
 
 /**
@@ -1621,17 +1706,17 @@ class Run {
    * already had a placement in this section's menu before the change set started: a re-sync
    * never re-adds, moves or reorders what the manager arranged, while a first import still
    * places a new item in every section its categories map to (placements made earlier in the
-   * same change set do not count). Known edge, left on purpose (tracker T47): an item the
-   * manager took out of every section of the menu counts as unplaced, so the next sync places
-   * it again.
+   * same change set do not count). It is skipped too when a person took the item out of that
+   * menu and nothing put it back: it stays in Unsorted (#824, `loadTakenOut`).
    */
   private setPlacement(op: Extract<ChangeSet['ops'][number], { op: 'setPlacement' }>): Outcome {
     const targets = this.placementTargets(op)
     if ('kind' in targets) return targets
     const { item, section } = targets
     if (op.onlyIfUnplaced === true) {
-      const menus = this.state.menusPlacedBefore.get(item.id)
-      if (menus?.has(this.rootOf(section))) return SKIPPED
+      const menu = this.rootOf(section)
+      if (this.state.menusPlacedBefore.get(item.id)?.has(menu)) return SKIPPED
+      if (this.state.menusTakenOutOf.get(item.id)?.has(menu)) return SKIPPED
     }
     const inSection = this.state.placementsOf(section.id)
     const current = inSection.get(item.id)
@@ -1768,13 +1853,7 @@ class Run {
 
   /** The id of the node at the top of the chain above `node` (the menu, for a section). */
   private rootOf(node: NodeState): NodeId {
-    let current = node
-    for (let guard = 0; guard <= 16 && current.parentId; guard += 1) {
-      const next = this.state.nodes.get(current.parentId)
-      if (!next) break
-      current = next
-    }
-    return current.id
+    return rootOf(this.state, node)
   }
 
   /** How many levels of sections sit below a section (0 when it has no sub-section). */

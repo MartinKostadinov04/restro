@@ -787,6 +787,42 @@ describe.skipIf(!hasDatabase)('the catalogue upload job', () => {
     expect(placed).toEqual([{ section_id: own }])
   })
 
+  it('later uploads leave an item a person moved to Unsorted there (#824)', async () => {
+    const integrationId = await instance()
+    const venueId = await venue(integrationId)
+    await upload({ integrationId, venueId }, await landed(testBar(ITEMS)))
+    const links = await linksOf(integrationId)
+    const item = links.find((row) => row.external_id === 'test-lemonade')?.node_id as NodeId
+    const placed = () =>
+      query<{ section_id: string }>('select section_id from restro.placements where item_id = $1', [
+        item,
+      ])
+    const [before] = await placed()
+    // The composer's "Move to Unsorted": one removal, by a person.
+    const taken = await apply(pool, tenantId, {
+      id: newId('cs'),
+      source: 'manual',
+      jobId: newId('jb'),
+      actor: 'system',
+      observedAt: new Date().toISOString(),
+      ops: [
+        {
+          op: 'removePlacement',
+          item: { id: item },
+          section: { id: before?.section_id as NodeId },
+        },
+      ],
+    })
+    expect(taken).toMatchObject({ applied: 1, rejected: [] })
+
+    for (let time = 0; time < 2; time += 1) {
+      expect(await upload({ integrationId, venueId }, await landed(testBar(ITEMS)))).toMatchObject({
+        kind: 'loaded',
+      })
+      expect(await placed()).toEqual([])
+    }
+  })
+
   it('refuses a link in place of menu.json: a symbolic link, and a second name of a file', async () => {
     const integrationId = await instance()
     const venueId = await venue(integrationId)
