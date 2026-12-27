@@ -12,7 +12,7 @@ import { z } from 'zod'
 
 import { hasDatabase } from '../apply/test-database'
 import { idSchema, newId } from '../ids'
-import { untilWaitingBehind } from '../testing/lock-waits'
+import { startedBehind } from '../testing/lock-waits'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import type { ServiceContext } from './context'
 import { type CommandRegistry, defineCommand } from './definition'
@@ -399,21 +399,11 @@ describe.skipIf(!hasDatabase)('a night’s counts stay whole (as the restro_app 
     )
     if (result.status !== 'accepted') throw new Error(`delete: ${result.code}`)
   }
-  /** Holds the night's counts lock on a connection of its own until `release` is called. */
-  const holdCountsLock = async (day: string) => {
-    const holder = await world.owner.connect()
-    await holder.query('begin')
-    await holder.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [
-      nightCountsLockKey(world.venueId, day),
-    ])
-    return {
-      untilWaitedFor: () => untilWaitingBehind(world.owner, holder, 1),
-      release: async () => {
-        await holder.query('commit')
-        holder.release()
-      },
-    }
-  }
+  /** Takes the night's counts lock, for a connection of the test's own. */
+  const countsLockOf = (day: string): [string, unknown[]] => [
+    'select pg_advisory_xact_lock(hashtextextended($1, 0))',
+    [nightCountsLockKey(world.venueId, day)],
+  ]
 
   beforeAll(async () => {
     world = await openServiceWorld('door-whole')
@@ -527,29 +517,27 @@ describe.skipIf(!hasDatabase)('a night’s counts stay whole (as the restro_app 
       await seedReservation(world, day, 'booking', 'finished', 3)
       await closeNight(day)
 
-      const holder = await holdCountsLock(day)
-      let done = false
-      const rerolled = remove(a).then(() => {
-        done = true
-      })
-      await holder.untilWaitedFor()
-      expect(done).toBe(false)
-      expect(await totalsOf(day)).toMatchObject({ resBookings: 2 })
-      await holder.release()
-      await rerolled
+      await startedBehind(
+        world.owner,
+        countsLockOf(day),
+        () => remove(a),
+        async () => expect(await totalsOf(day)).toMatchObject({ resBookings: 2 }),
+      )
       expect(await totalsOf(day)).toMatchObject({ resBookings: 1, resCoversBooked: 3 })
-    })
+    }, 30_000)
 
     it('is a lock of this venue and this date alone: another night’s writers go on', async () => {
       const day = '2026-01-24'
       const other = '2026-01-25'
       const a = await seedReservation(world, day, 'booking', 'finished', 2)
       await closeNight(day)
-      const holder = await holdCountsLock(other)
+      const holder = await world.owner.connect()
       try {
+        await holder.query('begin')
+        await holder.query(...countsLockOf(other))
         await remove(a)
       } finally {
-        await holder.release()
+        holder.release(true)
       }
       expect(await totalsOf(day)).toMatchObject({ resBookings: 0 })
     })
@@ -557,18 +545,14 @@ describe.skipIf(!hasDatabase)('a night’s counts stay whole (as the restro_app 
     it('makes the close wait for it too, so a booking in flight is not missed', async () => {
       const day = '2026-01-26'
       await seedReservation(world, day, 'booking', 'finished', 2)
-      const holder = await holdCountsLock(day)
-      let done = false
-      const closing = closeNight(day).then(() => {
-        done = true
-      })
-      await holder.untilWaitedFor()
-      expect(done).toBe(false)
-      expect(await totalsOf(day)).toBeUndefined()
-      await holder.release()
-      await closing
+      await startedBehind(
+        world.owner,
+        countsLockOf(day),
+        () => closeNight(day),
+        async () => expect(await totalsOf(day)).toBeUndefined(),
+      )
       expect(await totalsOf(day)).toMatchObject({ resBookings: 1 })
-    })
+    }, 30_000)
 
     it('keeps both changes when two commands re-roll the same closed night together', async () => {
       const day = '2026-01-27'
@@ -577,8 +561,9 @@ describe.skipIf(!hasDatabase)('a night’s counts stay whole (as the restro_app 
       await seedReservation(world, day, 'booking', 'finished', 4)
       await closeNight(day)
       await world.saveTogether([() => remove(a), () => remove(b)])
-      // Each saw only its own change; the second counted on top of the first.
+      // The second waits before it counts, so it counts the first's change. Either the night's own
+      // locks or the counts lock is enough here; the two tests above that wait prove the counts lock.
       expect(await totalsOf(day)).toMatchObject({ resBookings: 1, resCoversBooked: 4 })
-    })
+    }, 30_000)
   })
 })

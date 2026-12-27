@@ -18,8 +18,9 @@ import { DEFAULT_ORDERING_SETTINGS } from '../ordering-settings'
 import { storedServiceCapabilities } from '../service-capabilities-config'
 import { serviceDate } from '../service-day'
 import { DEFAULT_GUEST_FEATURES } from '../theme/presentation'
-import { untilWaitingBehind } from './lock-waits'
+import { untilNoneCanGoOn, untilWaitingBehind } from './lock-waits'
 import { openHoursAround } from './open-hours'
+import { withoutTimeLimits } from './overlap'
 
 /** The provenance of seeded rows. */
 const SEED = ['restro', 'system', 'test-seed'] as const
@@ -69,8 +70,11 @@ export interface ServiceWorld {
   /**
    * Makes saves overlap for certain: another connection holds the venue's row `FOR UPDATE`, every
    * `start` is called without waiting, the test waits until each is really blocked on a lock, then
-   * the row is released and the saves' answers come back in order. `Promise.all` alone does not
-   * make two commands meet; this does (a shared lock taken first and upgraded later deadlocks here).
+   * the row is released. None may commit until every one stands before its own commit or waits for
+   * a lock another has: saves that share no lock all read before any of them is saved, every time.
+   * The answers come back in order. `Promise.all` alone does not make two commands meet; this does
+   * (a shared lock taken first and upgraded later deadlocks here). The test needs a limit of 30
+   * seconds, or Vitest's own hides what a failed wait was waiting for.
    */
   saveTogether<T>(starts: readonly (() => Promise<T>)[]): Promise<T[]>
   /** Removes everything this world made. */
@@ -268,16 +272,56 @@ export async function openServiceWorld(name: string): Promise<ServiceWorld> {
 
     async saveTogether(starts) {
       const holder = await owner.connect()
-      try {
-        await holder.query('begin')
-        await holder.query('select 1 from restro.venues where id = $1 for update', [venue.id])
-        const saves = starts.map((start) => start())
-        await untilWaitingBehind(owner, holder, starts.length)
-        await holder.query('commit')
-        return await Promise.all(saves)
-      } finally {
-        holder.release()
-      }
+      let holdCommits = false
+      let stopped = 0
+      let held = 0
+      const failed: unknown[] = []
+      let letGo = () => {}
+      const open = new Promise<void>((resolve) => {
+        letGo = resolve
+      })
+      return withoutTimeLimits(
+        async () => {
+          let settled: Promise<unknown> = Promise.resolve()
+          try {
+            await holder.query('begin')
+            await holder.query('select 1 from restro.venues where id = $1 for update', [venue.id])
+            const saves = starts.map((start) => start())
+            // One that ends without a commit has stopped too.
+            const ended = () => {
+              stopped += 1
+            }
+            const failing = (error: unknown) => {
+              failed.push(error)
+              ended()
+            }
+            settled = Promise.all(saves.map((save) => save.then(ended, failing)))
+            const pids = await untilWaitingBehind(owner, holder, starts.length, failed)
+            holdCommits = true
+            // Not `commit`, which is held back from here on; the holder changed nothing.
+            await holder.query('rollback')
+            await untilNoneCanGoOn(owner, pids, () => stopped)
+            // Otherwise a commit sent in another form would pass by, and the saves meet by luck.
+            if (held === 0 && failed.length === 0) {
+              throw new Error('no save was held at its commit, so nothing made them meet')
+            }
+            letGo()
+            return await Promise.all(saves)
+          } finally {
+            // Ends the session, and the lock with it if a step above failed; then no save is left
+            // running into the next test.
+            letGo()
+            holder.release(true)
+            await settled
+          }
+        },
+        (text) => {
+          if (!holdCommits || text !== 'commit') return null
+          stopped += 1
+          held += 1
+          return open
+        },
+      )
     },
 
     async close() {

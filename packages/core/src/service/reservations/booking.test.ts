@@ -693,6 +693,7 @@ describe.skipIf(!hasDatabase)('taking and changing a booking (as the restro_app 
       })
     })
 
+    // Either the night's lock or the spot's is enough here; without both, both bookings are taken.
     it('lets only one of two bookings taken at once hold the same spot (C1)', async () => {
       const day = night(31)
       const take = () =>
@@ -720,7 +721,7 @@ describe.skipIf(!hasDatabase)('taking and changing a booking (as the restro_app 
         )
       ).rows[0]
       expect(Number(holders?.n)).toBe(1)
-    })
+    }, 30_000)
 
     it('refuses a night that has passed, unless the venue switched the past on', async () => {
       const past = addDaysToDay(today, -2)

@@ -291,6 +291,7 @@ describe.skipIf(!hasDatabase)(
       expect(await statesOn('2026-10-22')).toBeNull()
     })
 
+    // Either the night's lock or the spot's is enough here; without both, both guests get the spot.
     it('lets exactly one of two guests racing for one spot have it', async () => {
       const answers = await world.saveTogether([
         () => ask({ spotIds: [spot('T3')], guestName: 'First' }),
@@ -309,7 +310,7 @@ describe.skipIf(!hasDatabase)(
       expect(holders.rows).toHaveLength(1)
       // The one who lost asks again for the spot: refused by name, for the page to show the plan again.
       expect(await ask({ spotIds: [spot('T3')] })).toMatchObject({ code: 'spot_taken' })
-    })
+    }, 30_000)
 
     it('confirms itself only where the guest picked a spot, with the confirmed email owed', async () => {
       await accept({ type: 'reservation_online_guests.set', autoConfirm: true } as ServiceCommand)
@@ -440,6 +441,6 @@ describe.skipIf(!hasDatabase)(
         [spotId],
       )
       expect(holders.rows).toHaveLength(1)
-    })
+    }, 30_000)
   },
 )

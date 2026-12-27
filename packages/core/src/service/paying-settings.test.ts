@@ -184,7 +184,7 @@ describe.skipIf(!hasDatabase)('the paying choices command (as the restro_app rol
     const settings = await stored()
     expect(readPayingSettings(settings)).toEqual({ minCardMinor: 700 })
     expect(readLegalDetails(settings)).toEqual(LEGAL)
-  })
+  }, 30_000)
 
   it('refuses to clear the details while the venue has a connected payment account (#198)', async () => {
     await run({

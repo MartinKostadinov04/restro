@@ -307,7 +307,7 @@ describe.skipIf(!hasDatabase)('leaving (as the restro_app role)', () => {
     expect(answers.map((answer) => answer.status)).toEqual(['accepted', 'accepted'])
     expect((await logOf(staffId)).filter((e) => e.to_state === 'archived')).toHaveLength(1)
     expect((await access(userId)).ok).toBe(false)
-  })
+  }, 30_000)
 
   it('answers "busy" to one of two removals that wait for each other, and it can be asked again', async () => {
     const one = await personAtBoth()

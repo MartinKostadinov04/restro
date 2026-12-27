@@ -241,7 +241,7 @@ describe.skipIf(!hasDatabase)('the pay-first command (as the restro_app role)', 
     for (const result of results) expect(result.status).toBe('accepted')
     const after = await payFirst()
     expect(after.tables).toEqual({ [tableA]: true, [tableD]: false })
-  })
+  }, 30_000)
 
   it("needs the right for the shape: connect payments for the venue's, payment tables for a table's", async () => {
     const tables = user(tablesUserId)
