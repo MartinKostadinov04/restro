@@ -32,7 +32,7 @@ vi.mock('@/server/log', async () => (await import('./attack-session')).logModule
 const WRITES = [
   'setItemHiddenAction',
   'createTagAction',
-  'saveItemTranslationAction',
+  'saveItemAction',
   'setTagItemsAction',
   'saveFillRowsAction',
 ] as const

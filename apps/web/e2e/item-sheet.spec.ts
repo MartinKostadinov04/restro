@@ -8,9 +8,9 @@ import { ADMIN_EMAIL, ADMIN_PASSWORD, ITEM_SHEET_ITEM } from './support'
 
 // The item sheet on the development harness (/dev/item-sheet, which exists under `next dev`
 // only; playwright.config.ts starts one beside the production build): open an item that comes
-// from barsy, see that its price is locked, edit its description (the badge becomes "Owned
-// here"), add an English name in Translations, upload a photo (the local asset store) and find
-// the changes in History. Screenshots go to E:\Restro\.local\screenshots\s2\ on Windows
+// from barsy, see that its price is locked, save a description (the badge becomes "Owned
+// here") and an English name, upload a photo (the local asset store) and find the changes in the
+// history. Screenshots go to E:\Restro\.local\screenshots\s2\ on Windows
 // (E2E_SCREENSHOT_DIR elsewhere; none if neither applies).
 test.describe.configure({ mode: 'serial' })
 
@@ -65,65 +65,62 @@ test('open an item from barsy, edit it, translate it, give it a photo, read its 
   await expect(sheet.getByTestId('item-sheet-title')).toHaveText(ITEM_SHEET_ITEM, {
     timeout: 120_000,
   })
-  await expect(sheet.getByTestId('item-sheet-details')).toBeVisible()
-  await expect(sheet.getByText('From barsy').first()).toBeVisible()
+  await expect(sheet.getByTestId('item-panel')).toBeVisible()
+  await expect(sheet.getByRole('tab')).toHaveCount(0)
+  const bar = sheet.getByTestId('item-panel-bar')
+  const save = async (name = 'Save') => {
+    await bar.getByRole('button', { name, exact: true }).click()
+    await expect(bar).toHaveCount(0)
+  }
+  const inLanguage = (language: string) =>
+    sheet
+      .getByTestId('language-switch')
+      .getByRole('button', { name: new RegExp(language) })
+      .click()
 
   // --- the name comes from barsy; the price is locked -------------------------------------------
-  const name = sheet.locator('[data-field-key="name"]')
-  await expect(name).toContainText('From barsy')
-  const price = sheet.locator('[data-field-key="price"]')
-  await expect(price).toContainText('Locked')
-  await expect(price).toContainText('Change this in barsy.')
-  await expect(price).toContainText('12.50')
-  await expect(price.getByRole('button', { name: /^(edit|set) price/i })).toHaveCount(0)
-
-  // --- edit the description: the badge becomes "Owned here" --------------------------------------
-  const descriptionRow = sheet.locator('[data-field-key="description"]')
-  await expect(descriptionRow).toContainText('No value set')
-  await descriptionRow.getByRole('button', { name: 'Set Description' }).click()
-  const editor = page.getByTestId('field-editor-sheet')
-  await expect(editor).toContainText('saved to the menu at once')
-  await editor.getByRole('textbox').first().fill(description)
-  await editor.getByRole('button', { name: 'Save' }).click()
-  await expect(descriptionRow).toContainText(description)
-  await expect(descriptionRow.locator('[data-provenance="owned"]')).toHaveText('Owned here')
-  await expect(editor).toHaveCount(0)
-  await shot(page, 'details-en-light')
-
-  // --- an override of a barsy value can be reverted --------------------------------------------
-  const allergens = sheet.locator('[data-field-key="allergens"]')
-  await allergens.getByRole('button', { name: 'Edit Allergens' }).click()
-  await page.getByTestId('field-editor-sheet').getByRole('button', { name: 'Milk' }).click()
-  await page.getByTestId('field-editor-sheet').getByRole('button', { name: 'Save' }).click()
-  await expect(allergens.locator('[data-provenance="overridden"]')).toHaveText('Overridden')
-  await expect(allergens.getByTestId('till-value')).toContainText('Sulphites')
-  await allergens.getByRole('button', { name: /^Revert Allergens/ }).click()
-  await expect(allergens.locator('[data-provenance="till"]')).toHaveText('From barsy')
-  await expect(allergens.getByRole('button', { name: /^Revert Allergens/ })).toHaveCount(0)
-
-  // --- Translations: barsy's Bulgarian is read-only, add the English name ----------------------
-  await sheet.getByRole('tab', { name: 'Translations' }).click()
-  await expect(sheet.getByTestId('item-sheet-translations')).toBeVisible()
-  await expect(sheet.getByTestId('item-sheet-details')).toBeHidden()
+  await inLanguage('Bulgarian')
   const bg = sheet.locator(
     '[data-testid="translation-cell"][data-field="name"][data-locale="bg_BG"]',
   )
   await expect(bg).toHaveAttribute('data-editable', 'false')
   await expect(bg).toContainText('Held by barsy')
+  await expect(bg).toContainText('From barsy')
+  const price = sheet.locator('[data-field-key="price"]')
+  await expect(price).toContainText('Locked')
+  await expect(price).toContainText('changed in barsy')
+  await expect(price).toContainText('12.50')
+  await expect(price.getByRole('textbox')).toHaveCount(0)
+
+  // --- the description and the English name, in one Save: the badges become "Owned here" ---------
+  await inLanguage('English')
+  const descriptionRow = sheet.locator('[data-field-key="description"]')
   const en = sheet.locator(
     '[data-testid="translation-cell"][data-field="name"][data-locale="en_US"]',
   )
   await expect(en).toHaveAttribute('data-missing', 'true')
-  await shot(page, 'translations-en-light')
+  await descriptionRow.getByRole('textbox').fill(description)
   await en.getByRole('textbox').fill(englishName)
-  await en.getByRole('button', { name: 'Save' }).click()
+  await save()
+  await expect(descriptionRow.getByRole('textbox')).toHaveValue(description)
+  await expect(descriptionRow.locator('[data-provenance="owned"]')).toHaveText('Owned here')
   await expect(en).toHaveAttribute('data-missing', 'false')
   await expect(en).toContainText('Owned here')
   await expect(en.getByRole('textbox')).toHaveValue(englishName)
+  await shot(page, 'details-en-light')
+
+  // --- an override of a barsy value can be reverted --------------------------------------------
+  const allergens = sheet.locator('[data-field-key="allergens"]')
+  await allergens.getByRole('button', { name: 'Milk' }).click()
+  await save()
+  await expect(allergens.locator('[data-provenance="overridden"]')).toHaveText('Overridden')
+  await expect(allergens.getByTestId('till-value')).toContainText('Sulphites')
+  await allergens.getByRole('button', { name: /^Revert Allergens/ }).click()
+  await save()
+  await expect(allergens.locator('[data-provenance="till"]')).toHaveText('From barsy')
+  await expect(allergens.getByRole('button', { name: /^Revert Allergens/ })).toHaveCount(0)
 
   // --- Media: upload a photo (the local store), it is shown through the signed route -----------
-  await sheet.getByRole('tab', { name: 'Media' }).click()
-  await expect(sheet.getByTestId('item-sheet-translations')).toBeHidden()
   await expect(sheet.getByTestId('item-sheet-media')).toContainText('No photo yet')
   await sheet.getByTestId('photo-input').setInputFiles({
     name: 'negroni.png',
@@ -144,13 +141,13 @@ test('open an item from barsy, edit it, translate it, give it a photo, read its 
   await image.scrollIntoViewIfNeeded()
   await shot(page, 'media-en-light')
 
-  // --- the image row in Details now shows the photo ---------------------------------------------
-  await sheet.getByRole('tab', { name: 'Details' }).click()
-  await expect(sheet.getByTestId('item-sheet-media')).toBeHidden()
-  await expect(sheet.locator('[data-field-key="image"] img')).toBeVisible()
-
   // --- History shows the changes, newest first, with who made them -----------------------------
-  await sheet.getByRole('tab', { name: 'History' }).click()
+  // The saves' toasts lie over the top right, the panel's menu included; they leave by themselves
+  // once the pointer is away.
+  await page.mouse.move(0, 0)
+  await expect(page.locator('[data-sonner-toast]')).toHaveCount(0, { timeout: 15_000 })
+  await sheet.getByTestId('item-panel-menu').click()
+  await page.getByRole('menuitem', { name: 'History' }).click()
   const history = sheet.getByTestId('item-sheet-history')
   const entries = history.getByTestId('history-entry')
   await expect(entries.first()).toBeVisible()
@@ -172,34 +169,24 @@ test('open an item from barsy, edit it, translate it, give it a photo, read its 
   // --- the same sheet in Bulgarian, in the dark, and on a phone ----------------------------------
   await setPreferences(page, 'bg', 'light')
   await page.reload()
-  await expect(page.getByTestId('item-sheet').getByRole('tab', { name: 'Детайли' })).toBeVisible({
-    timeout: 120_000,
-  })
+  await expect(page.getByTestId('item-panel')).toBeVisible({ timeout: 120_000 })
   await expect(page.locator('[data-field-key="price"]')).toContainText('Заключено')
-  await expect(page.locator('[data-field-key="price"]')).toContainText('Променете това в barsy.')
+  await expect(page.locator('[data-field-key="price"]')).toContainText('сменя се в „barsy“')
   await shot(page, 'details-bg-light')
 
   await setPreferences(page, 'en', 'dark')
   await page.reload()
-  await expect(page.getByTestId('item-sheet').getByRole('tab', { name: 'Details' })).toBeVisible({
-    timeout: 120_000,
-  })
+  await expect(page.getByTestId('item-panel')).toBeVisible({ timeout: 120_000 })
   await expect(page.locator('html')).toHaveClass(/dark/)
   await shot(page, 'details-en-dark')
-  await page.getByTestId('item-sheet').getByRole('tab', { name: 'Media' }).click()
-  await expect(page.getByTestId('item-image')).toBeVisible()
+  await page.getByTestId('item-image').scrollIntoViewIfNeeded()
   await shot(page, 'media-en-dark')
 
   await page.setViewportSize({ width: 390, height: 844 })
   await setPreferences(page, 'en', 'light')
   await page.reload()
-  await expect(page.getByTestId('item-sheet').getByRole('tab', { name: 'Details' })).toBeVisible({
-    timeout: 120_000,
-  })
+  await expect(page.getByTestId('item-panel')).toBeVisible({ timeout: 120_000 })
   await shot(page, 'details-mobile')
-  await page.getByTestId('item-sheet').getByRole('tab', { name: 'Translations' }).click()
-  await shot(page, 'translations-mobile')
-  await page.getByTestId('item-sheet').getByRole('tab', { name: 'Media' }).click()
-  await expect(page.getByTestId('item-image')).toBeVisible()
+  await page.getByTestId('item-image').scrollIntoViewIfNeeded()
   await shot(page, 'media-mobile')
 })

@@ -39,7 +39,6 @@ const RATCHET = new Set([
   'apps/web/src/composer/composer.tsx',
   'apps/web/src/composer/item-sheet-media-tab.tsx',
   'apps/web/src/composer/item-sheet-test-data.ts',
-  'apps/web/src/composer/item-sheet-translations-tab.tsx',
   'apps/web/src/composer/item-sheet.tsx',
   'apps/web/src/composer/new-item-dialog.tsx',
   'apps/web/src/composer/new-section-dialog.tsx',

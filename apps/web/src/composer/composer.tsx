@@ -87,6 +87,7 @@ import {
   UNSORTED_KEY,
 } from './dnd'
 import { ItemPane } from './item-pane'
+import { ComposerItemSheet } from './item-panel-now'
 import {
   clearOpenItem,
   ITEM_PARAM,
@@ -94,7 +95,6 @@ import {
   replaceSearchParams,
   SECTION_PARAM,
 } from './item-param'
-import { ItemSheet } from './item-sheet'
 import { itemName, sectionTitle } from './labels'
 import { changedNames, namesWrite } from './names'
 import { NamesPanel } from './names-panel'
@@ -1156,13 +1156,14 @@ export function Composer({
           />
         ) : null}
         {openItemId ? (
-          <ItemSheet
+          <ComposerItemSheet
             key={openItemId}
             itemId={openItemId}
             menuId={menuId}
             readOnly={!canEdit}
             tags={sheetTags}
             onCreateTag={createSheetTag}
+            onSaved={() => void refreshIfReachable(router.refresh)}
             onOpenChange={(open) => {
               if (open) return
               clearOpenItem()

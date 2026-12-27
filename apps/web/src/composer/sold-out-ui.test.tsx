@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // The sold-out screens of the composer (brief S3-08, D46): the badge on a row, the toggle in its
-// menu, the "Sold out (N)" chip and its list, and the sale card of the item sheet. Rule 5 shows
+// menu, the "Sold out (N)" chip and its list, and sold out tonight on the item panel. Rule 5 shows
 // in what is missing: an item barsy has off sale has no "Back on sale" anywhere.
 import { DragDropContext } from '@hello-pangea/dnd'
 import { screen, within } from '@testing-library/react'
@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest'
 import { renderWithIntl } from '@/test-utils'
 
 import { ItemPane } from './item-pane'
-import { ItemSheetSale } from './item-sheet-sale'
+import { ItemPanelNow } from './item-panel-now'
 import { SoldOutChip, soldOutTonightIds } from './sold-out-chip'
 import { makeTestState, WithComposer } from './test-state'
 import type { ComposerItem } from './view-model'
@@ -207,91 +207,54 @@ describe('the "Sold out (N)" chip and its list', () => {
   })
 })
 
-describe('the sale card of the item sheet', () => {
-  const noop = async () => true
-  const sale = (change: Partial<Parameters<typeof ItemSheetSale>[0]['sale']> = {}) => ({
-    soldOutTonight: false,
-    offSale: null,
-    canMark: true,
-    ...change,
-  })
-
-  it('offers "Mark sold out tonight" for an item on sale', async () => {
-    const calls: boolean[] = []
+describe('sold out tonight on the item panel', () => {
+  const panel = (state: State, locale: 'en' | 'bg' = 'en') =>
     renderWithIntl(
-      <ItemSheetSale
-        sale={sale()}
-        busy={false}
-        onChange={async (value) => {
-          calls.push(value)
-          return true
-        }}
-      />,
+      <WithComposer state={state}>
+        <ItemPanelNow itemId={state.ids.negroni} />
+      </WithComposer>,
+      { locale },
     )
-    expect(screen.getByTestId('sale-state').textContent).toBe('On sale')
-    await userEvent.click(screen.getByTestId('sale-mark'))
-    expect(calls).toEqual([true])
+
+  it('marks an item on sale, saying what it does', async () => {
+    const state = stateWith({})
+    panel(state)
+    expect(screen.getByTestId('sale-note').textContent).toMatch(/ends by itself/)
+    await userEvent.click(screen.getByRole('button', { name: 'Sold out tonight' }))
+    expect(state.setSoldOut).toHaveBeenCalledWith([state.ids.negroni], true)
     expect(screen.queryByTestId('sale-unmark')).toBeNull()
   })
 
-  it('offers "Back on sale" for a marked item, and says the mark ends by itself', async () => {
-    const calls: boolean[] = []
-    renderWithIntl(
-      <ItemSheetSale
-        sale={sale({ soldOutTonight: true })}
-        busy={false}
-        onChange={async (value) => {
-          calls.push(value)
-          return true
-        }}
-      />,
-    )
-    expect(screen.getByTestId('sale-state').textContent).toBe('Sold out tonight')
-    expect(screen.getByTestId('sale-note').textContent).toMatch(/ends by itself/)
+  it('puts a marked item back on sale', async () => {
+    const state = stateWith({})
+    const items = state.view.items as Record<string, ComposerItem>
+    items[state.ids.negroni] = {
+      ...(items[state.ids.negroni] as ComposerItem),
+      soldOutTonight: true,
+    }
+    panel(state)
     await userEvent.click(screen.getByTestId('sale-unmark'))
-    expect(calls).toEqual([false])
+    expect(state.setSoldOut).toHaveBeenCalledWith([state.ids.negroni], false)
     expect(screen.queryByTestId('sale-mark')).toBeNull()
   })
 
-  it('shows "Not on sale in barsy" and NO button when barsy has it off sale (rule 5)', () => {
-    const { unmount } = renderWithIntl(
-      <ItemSheetSale sale={sale({ offSale: 'till' })} busy={false} onChange={noop} />,
-      { locale: 'bg' },
-    )
-    expect(screen.getByTestId('sale-state').textContent).toBe('Не се продава в barsy')
-    expect(screen.queryByRole('button')).toBeNull()
-    expect(screen.queryByText('Върни в продажба')).toBeNull()
-    unmount()
-
-    // Even when a mark of tonight sits under barsy's flag, and for any other layer's flag.
+  it('has NO button for an item the POS or another setting has off sale (rule 5)', () => {
     for (const offSale of ['till', 'other'] as const) {
-      const view = renderWithIntl(
-        <ItemSheetSale
-          sale={sale({ offSale, soldOutTonight: false })}
-          busy={false}
-          onChange={noop}
-        />,
-      )
-      expect(screen.queryByRole('button')).toBeNull()
+      const state = stateWith({})
+      const items = state.view.items as Record<string, ComposerItem>
+      items[state.ids.negroni] = { ...(items[state.ids.negroni] as ComposerItem), offSale }
+      const view = panel(state)
+      expect(screen.queryByTestId('sale-mark')).toBeNull()
+      expect(screen.queryByTestId('sale-unmark')).toBeNull()
+      expect(screen.getByTestId('sale-note').textContent).toMatch(/taken this off sale/)
       view.unmount()
     }
   })
 
-  it('has no buttons for someone who may not mark, and says why', () => {
-    renderWithIntl(<ItemSheetSale sale={sale({ canMark: false })} busy={false} onChange={noop} />)
-    expect(screen.queryByRole('button')).toBeNull()
-    expect(screen.getByTestId('sale-note').textContent).toMatch(/owner or admin/)
-  })
-
-  it('offers the mark on a POS venue too, where no POS reports stock (D147)', () => {
-    // D124 §6 hid the button here for want of a decision; D147 is that decision. An item the POS
-    // itself has off sale is a different state (`offSale: 'till'`), which still has no button.
-    renderWithIntl(<ItemSheetSale sale={sale()} busy={false} onChange={noop} />)
-    expect(screen.getByTestId('sale-mark')).toBeTruthy()
-  })
-
-  it('disables nothing it should not: a save under way blocks the button', () => {
-    renderWithIntl(<ItemSheetSale sale={sale()} busy onChange={noop} />)
-    expect((screen.getByTestId('sale-mark') as HTMLButtonElement).disabled).toBe(true)
+  it('has no button for someone who may not mark', () => {
+    const state = stateWith({})
+    state.canMarkSoldOut = false
+    panel(state)
+    expect(screen.queryByTestId('sale-mark')).toBeNull()
   })
 })

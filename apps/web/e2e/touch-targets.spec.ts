@@ -284,11 +284,16 @@ async function openComposer(page: Page) {
   await expect(page.getByTestId('section-picker')).toContainText('Коктейли')
 }
 
-/** Opens the first item's sheet, measures its controls (Details tab) and closes it. */
+/** Opens the first item's sheet, measures its controls, folds and save bar, and closes it. */
 async function checkItemSheet(page: Page, floorPx: number = FLOOR) {
   await page.getByTestId('item-open').first().click()
-  await expect(page.getByTestId('item-sheet-details')).toBeVisible()
+  await expect(page.getByTestId('item-panel')).toBeVisible()
   await expectFloor(page, 'item sheet', 5, '[data-testid="item-sheet"]', floorPx)
+  const folds = page.getByTestId('panel-fold').locator(':scope > button')
+  for (const fold of await folds.all()) await fold.click()
+  await page.getByTestId('item-panel').locator('[data-field-key="description"] textarea').fill('Х')
+  await expectFloor(page, 'item sheet, folds open', 5, '[data-testid="item-sheet"]', floorPx)
+  await page.getByTestId('item-panel-bar').getByRole('button').first().click()
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('item-sheet')).toHaveCount(0)
 }

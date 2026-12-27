@@ -1,56 +1,71 @@
 'use client'
 
-// The item sheet (brief S2-06b): the side Sheet the composer opens for one item, with the tabs
-// Details, Translations, Media and History. Ported from the Platform's builder (Ontology/Show.jsx
-// and RenderGraph.jsx: a side Sheet with tabs next to the tree); changed: every field goes
-// through the field-type registry with the resolver's provenance, every edit is a server action
-// that builds a change set for `apply()`, and the History tab reads the append-only events.
+// The item panel (#1369): the side sheet (a full-height drawer on a phone) the composer opens for
+// one item, one page from top to bottom. Ported from the Platform's builder (Ontology/Show.jsx and
+// RenderGraph.jsx: a side Sheet next to the tree); changed: every field goes through the resolver's
+// provenance, what a person types waits in a draft, and one Save builds one change set for
+// `apply()`. The photo keeps its own Save, and the history is read behind the "…".
 //
-// Data (U4): the sheet is a client component that asks a server action for the item's data when
-// it opens, and gets the refreshed data back from every save, so what it shows is always what the
-// resolver says after the save, not what the form held. It needs no props beyond the item:
+// Data (U4): a client component that asks a server action for the item's data when it opens, and
+// gets the refreshed data back from every save, so what it shows is always what the resolver says
+// after the save, not what a control held.
 //
 //   <ItemSheet itemId={id} />                          open until the page goes away
 //   <ItemSheet itemId={id} open onOpenChange={...} />  controlled
 //
 // The venue comes from the page's route (`/venues/[venueId]`), or from the `venueId` prop where
-// there is no such route (the development harness).
+// there is no such route (the development harness). What the composer knows and this component
+// does not (the switch, sold out tonight, the item's place) comes in as props.
 import type { Locale, LocalizedText } from '@restro/core'
-import { AlertTriangleIcon } from 'lucide-react'
+import { ArrowLeftIcon, HistoryIcon, MoreHorizontalIcon } from 'lucide-react'
 import { useParams } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
-import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { Skeleton } from '@/components/ui/skeleton'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { type EnvironmentTag, FieldEnvironmentProvider, type TagDraft } from '@/fields/environment'
 import { pickLocalized } from '@/fields/localized'
 import { TillLabelProvider } from '@/fields/till-label'
+import { useIsMobile } from '@/hooks/use-mobile'
 import { isAdminLocale, toDataLocale } from '@/i18n/locales'
+import { useLeaveWarning } from '@/lib/use-leave-warning'
 import {
-  keepItemOverrideAction,
   loadItemSheetAction,
   removeItemImageAction,
-  revertItemFieldAction,
-  saveItemFieldAction,
-  saveItemTranslationAction,
+  saveItemAction,
   setItemImageAction,
-  setItemSoldOutAction,
+  undoItemSaveAction,
 } from '@/server/item-sheet/actions'
-import type { ItemSheetData, SheetResult, SheetTarget } from '@/server/item-sheet/types'
+import type {
+  ItemSheetData,
+  ItemUndoStep,
+  SheetResult,
+  SheetTarget,
+} from '@/server/item-sheet/types'
 
-import { ItemSheetDetailsTab } from './item-sheet-details-tab'
+import { changesOf, type Draft, EMPTY_DRAFT, fieldOf, forgetLoaded } from './item-panel-draft'
+import { FOLD_OF, type Fold, ItemPanelFields } from './item-panel-fields'
 import { ItemSheetHistoryTab } from './item-sheet-history-tab'
+import { ItemSheetIssues } from './item-sheet-issues'
 import { ItemSheetMediaTab } from './item-sheet-media-tab'
-import {
-  type ItemPaymentChoice,
-  paymentChoiceOf,
-  useModeInSentence,
-} from './item-sheet-payment-mode'
-import { ItemSheetTranslationsTab } from './item-sheet-translations-tab'
 import { ResponsiveSheet } from './responsive-sheet'
+import { useBackGuard } from './use-back-guard'
 
 export interface ItemSheetProps {
   /** The item's node id (`nd_…`). */
@@ -60,8 +75,8 @@ export interface ItemSheetProps {
   /** The menu the composer has open (brief S6); absent = the venue's live menu. */
   menuId?: string
   /**
-   * The person may not change the menu (a plain member, RR-70): the sheet shows the item and
-   * offers no edit, Revert, upload or save. The server refuses such a write anyway.
+   * The person may not change the menu (RR-70): the panel shows the item and offers no edit,
+   * upload or save. The server refuses such a write anyway.
    */
   readOnly?: boolean
   /** Open or closed; open when omitted. */
@@ -71,6 +86,16 @@ export interface ItemSheetProps {
   tags?: readonly EnvironmentTag[]
   /** Creates a tag in the venue's list and resolves with it once saved; null if it was not. */
   onCreateTag?: (draft: TagDraft) => Promise<EnvironmentTag | null>
+  /** The item's place, "Section › Subsection", under its name. */
+  place?: string
+  /** The switch and the sold-out button, which save at once (the composer's own actions). */
+  now?: ReactNode
+  /** More entries of the "…" menu, after History (the composer's moves). */
+  menu?: ReactNode
+  /** Something was saved: the screen behind the panel may reload. */
+  onSaved?: () => void
+  /** Opens this item's panel again, for the Undo of what closing threw away. */
+  onReopen?: () => void
 }
 
 type Loaded =
@@ -79,54 +104,11 @@ type Loaded =
   | { readonly status: 'missing' }
   | { readonly status: 'error' }
 
-const TABS = ['details', 'translations', 'media', 'history'] as const
-type TabId = (typeof TABS)[number]
-
-function isTab(value: string): value is TabId {
-  return (TABS as readonly string[]).includes(value)
-}
-
-/**
- * "Overrides to review" (V12, brief S6: the badge on the item's row, and this note): the till
- * changed a value since our override of it was made. The fields are named; Details offers "Keep
- * mine" or the till's value for each; a member (RR-70), who has neither, is told who decides.
- * Nothing when there is none.
- */
-function ReviewNotice({ data, readOnly }: { data: ItemSheetData; readOnly: boolean }) {
-  const t = useTranslations('itemSheet.review')
-  const uiLanguage = useLocale()
-  const dataLocale: Locale = toDataLocale(isAdminLocale(uiLanguage) ? uiLanguage : 'bg')
-  const keys = [
-    ...new Set(
-      data.issues
-        .filter((issue) => issue.code === 'stale_override')
-        .map((issue) => issue.fieldKey ?? ''),
-    ),
-  ]
-  if (keys.length === 0) return null
-  const fields = keys.map((key) => {
-    const definition = data.fields.find((field) => field.key === key)?.definition
-    return definition ? (pickLocalized(definition.label, dataLocale) ?? definition.key) : key
-  })
-  return (
-    <section
-      aria-label={t('title')}
-      data-testid="review-notice"
-      className="mx-4 mt-3 flex items-start gap-2 rounded-lg border border-warning/40 bg-warning/10 p-3 text-sm"
-    >
-      <AlertTriangleIcon className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
-      <div className="grid gap-0.5">
-        <p className="font-medium">{t('title')}</p>
-        <p className="text-muted-foreground">
-          {t(readOnly ? 'textReadOnly' : 'text', {
-            source: data.tillLabel,
-            fields: fields.join(', '),
-          })}
-        </p>
-      </div>
-    </section>
-  )
-}
+/** What the leave question threw away, per item, while its Undo may still reopen the panel. */
+const thrownAway = new Map<string, Draft>()
+const THROWN_AWAY_TOAST = 'item_discard_closed'
+/** One message for what failed: it goes with a good attempt or with what was typed. */
+const FAILED_TOAST = 'item_panel_failed'
 
 export function ItemSheet({
   itemId,
@@ -137,13 +119,21 @@ export function ItemSheet({
   onOpenChange,
   tags,
   onCreateTag,
+  place,
+  now,
+  menu,
+  onSaved,
+  onReopen,
 }: ItemSheetProps) {
   const t = useTranslations('itemSheet')
+  const panel = useTranslations('itemSheet.panel')
   const composer = useTranslations('composer')
   const owner = useTranslations('ownerSettings')
-  const composerErrors = useTranslations('composer.errors')
-  const inSentence = useModeInSentence()
+  const frame = useTranslations('adminFrame.error')
+  const design = useTranslations('design.parts')
   const uiLocale = useLocale()
+  const dataLocale: Locale = toDataLocale(isAdminLocale(uiLocale) ? uiLocale : 'bg')
+  const phone = useIsMobile()
   const params = useParams<{ venueId?: string }>()
   const venueId = venueIdProp ?? (typeof params.venueId === 'string' ? params.venueId : undefined)
   // Where the actions look: the venue, and the composer's menu when there is one.
@@ -153,17 +143,36 @@ export function ItemSheet({
     [venueId, menuId],
   )
   const [loaded, setLoaded] = useState<Loaded>({ status: 'loading' })
-  const [tab, setTab] = useState<TabId>('details')
+  const [attempt, setAttempt] = useState(0)
   const [busy, setBusy] = useState(false)
+  const [draft, setDraft] = useState<Draft>(() => thrownAway.get(itemId) ?? EMPTY_DRAFT)
+  /** Save was pressed with a value that is none: the sentences under those fields show. */
+  const [tried, setTried] = useState(false)
+  const [asking, setAsking] = useState(false)
+  const [view, setView] = useState<'page' | 'history'>('page')
+  const [chosenLanguage, setLanguage] = useState<Locale | null>(null)
+  const [folds, setFolds] = useState<ReadonlySet<Fold>>(new Set())
+  const [focus, setFocus] = useState<string | null>(null)
+  const [photoSave, setPhotoSave] = useState<(() => Promise<boolean>) | null>(null)
   const scroller = useRef<HTMLDivElement>(null)
-
-  // Every tab starts at its top, not where the previous one was scrolled to.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the tab is the trigger, not an input
+  const more = useRef<HTMLButtonElement>(null)
+  // False once the panel is closed, for an Undo pressed after that.
+  const shown = useRef(open)
   useEffect(() => {
-    if (scroller.current) scroller.current.scrollTop = 0
-  }, [tab])
+    shown.current = open
+    return () => {
+      shown.current = false
+    }
+  }, [open])
 
-  // Fetch the item's data whenever the sheet opens for an item.
+  // An item panel opening ends the offer to reopen another: it would drop what is typed here.
+  useEffect(() => {
+    thrownAway.delete(itemId)
+    toast.dismiss(THROWN_AWAY_TOAST)
+  }, [itemId])
+
+  // Fetch the item's data whenever the panel opens for an item.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` is the "try again" trigger
   useEffect(() => {
     if (!open) return
     if (target === undefined) {
@@ -172,7 +181,6 @@ export function ItemSheet({
     }
     let cancelled = false
     setLoaded({ status: 'loading' })
-    setTab('details')
     loadItemSheetAction(target, itemId)
       .then((data) => {
         if (!cancelled) setLoaded(data ? { status: 'ready', data } : { status: 'missing' })
@@ -183,238 +191,347 @@ export function ItemSheet({
     return () => {
       cancelled = true
     }
-  }, [open, target, itemId])
-
-  // The name of the item's till: `{source}` in "From {source}" and the like (brief CF-03).
-  const source = loaded.status === 'ready' ? loaded.data.tillLabel : ''
-
-  /** Runs a save; shows its refreshed data, or says why nothing changed. True when it saved. */
-  const run = useCallback(
-    async (
-      task: Promise<SheetResult>,
-      success?: string,
-      /** A sentence for a refusal this save words itself. */
-      words?: (error: string) => string | undefined,
-    ): Promise<boolean> => {
-      setBusy(true)
-      try {
-        const result = await task
-        if (result.ok) {
-          setLoaded({ status: 'ready', data: result.data })
-          if (success) toast.success(success)
-          return true
-        }
-        toast.error(words?.(result.error) ?? t(`errors.${result.error}`, { source }))
-        // Someone else saved this field since the sheet loaded: show what is stored now (#829).
-        if (result.error === 'stale_value' && target) {
-          const data = await loadItemSheetAction(target, itemId).catch(() => undefined)
-          if (data) setLoaded({ status: 'ready', data })
-        }
-        return false
-      } catch {
-        toast.error(words?.('failed') ?? t('errors.failed'))
-        return false
-      } finally {
-        setBusy(false)
-      }
-    },
-    [t, source, target, itemId],
-  )
+  }, [open, target, itemId, attempt])
 
   const data = loaded.status === 'ready' ? loaded.data : null
-  /** A field's layers as the sheet loaded them: a save sends them back (#829). */
-  const loadedOf = (fieldKey: string) =>
-    data?.fields.find((field) => field.key === fieldKey)?.loaded
-  const latestSoldOut = useRef<boolean | null>(null)
-  latestSoldOut.current = data?.sale.soldOutTonight ?? null
-  // What the sheet shows now: an Undo is based on it, not on what it showed when it was offered.
-  const latestData = useRef<ItemSheetData | null>(null)
-  latestData.current = data
+  // The name of the item's till: `{source}` in the sentences (brief CF-03).
+  const source = data?.tillLabel ?? ''
+  const language =
+    chosenLanguage ??
+    (data
+      ? data.enabledLocales.includes(dataLocale)
+        ? dataLocale
+        : data.defaultLocale
+      : dataLocale)
+
+  const changes = useMemo(() => (data ? changesOf(data, draft) : null), [data, draft])
+  const changed = !readOnly && changes !== null && changes.edits.length + changes.invalid.length > 0
+  const dirty = changed || (!readOnly && photoSave !== null)
+  useLeaveWarning(dirty)
+  // Nothing is sent from the guard's own history entry: after a server action there, stepping
+  // back and then refreshing reloads the whole page (Next 16). So the entry is given up while
+  // `busy`, every save waits for that, and a refused save takes it again. The switch, sold out and
+  // a new tag run from that entry: tried in a browser, they reload nothing and keep the draft.
+  const release = useBackGuard(dirty && !busy, () => setAsking(true))
+
+  const setData = useCallback(
+    (next: ItemSheetData) => setLoaded({ status: 'ready', data: next }),
+    [],
+  )
+
+  const sentence = (error: string) => t(`errors.${error}`, { source })
+  const fail = (words: string) =>
+    toast.error(words, {
+      id: FAILED_TOAST,
+      duration: Number.POSITIVE_INFINITY,
+      closeButton: true,
+    })
+  // Never as an attempt starts: Sonner would take the next failure away with the dismissed one.
+  const clearFailure = () => toast.dismiss(FAILED_TOAST)
+
+  /** What is stored now, after a refusal because somebody else changed it (#829). */
+  async function reload() {
+    if (!target) return
+    const fresh = await loadItemSheetAction(target, itemId).catch(() => undefined)
+    if (fresh) setData(fresh)
+  }
+
+  /** Runs one of the photo's saves; true when it saved. */
+  async function runPhoto(send: () => Promise<SheetResult>, success: string): Promise<boolean> {
+    setBusy(true)
+    try {
+      await release()
+      const result = await send()
+      if (result.ok) {
+        clearFailure()
+        setData(result.data)
+        onSaved?.()
+        toast.success(success)
+        return true
+      }
+      fail(sentence(result.error))
+      if (result.error === 'stale_value') await reload()
+      return false
+    } catch {
+      fail(t('errors.failed'))
+      return false
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function undoSave(steps: readonly ItemUndoStep[]) {
+    if (!target) return
+    setBusy(true)
+    release()
+      .then(() => undoItemSaveAction({ target, itemId, steps: [...steps] }))
+      .then(async (result) => {
+        if (!result.ok) {
+          fail(sentence(result.error))
+          if (result.error === 'stale_value') await reload()
+          return
+        }
+        clearFailure()
+        setData(result.data)
+        onSaved?.()
+      })
+      .catch(() => fail(t('errors.failed')))
+      .finally(() => setBusy(false))
+  }
+
+  /** Saves everything typed as one change; true when nothing typed is left unsaved. */
+  async function save(): Promise<boolean> {
+    if (!target || !data || !changes) return false
+    const [invalid] = changes.invalid
+    if (invalid) {
+      setTried(true)
+      setFocus(invalid)
+      return false
+    }
+    if (changes.edits.length === 0) {
+      clearFailure()
+      setDraft(EMPTY_DRAFT)
+      return true
+    }
+    // A save of the payment mode alone says what it always said when it fails.
+    const paymentOnly = changes.edits.every((edit) => edit.fieldKey === 'payment_mode')
+    setBusy(true)
+    try {
+      await release()
+      const result = await saveItemAction({ target, itemId, input: changes.input })
+      if (result.ok) {
+        clearFailure()
+        setData(result.data)
+        setDraft(EMPTY_DRAFT)
+        setTried(false)
+        onSaved?.()
+        const undo = result.undo ?? []
+        // The bar goes with what it saved.
+        more.current?.focus({ preventScroll: true })
+        // `action` is always sent: a toast of the same id would otherwise keep the last Undo.
+        toast.success(owner('st_saved'), {
+          id: `item_save:${itemId}`,
+          action:
+            undo.length > 0 ? { label: panel('undo'), onClick: () => undoSave(undo) } : undefined,
+        })
+        return true
+      }
+      const { error, fieldKey } = result
+      const definition = fieldKey ? fieldOf(data, fieldKey)?.definition : undefined
+      const words =
+        paymentOnly && (error === 'failed' || error === 'refused')
+          ? owner('pf_err_save')
+          : error === 'stale_value'
+            ? panel('staleSave')
+            : sentence(error)
+      fail(
+        definition
+          ? `${pickLocalized(definition.label, dataLocale) ?? definition.key}: ${words}`
+          : words,
+      )
+      if (error === 'stale_value') {
+        await reload()
+        setDraft((current) =>
+          fieldKey ? forgetLoaded(current, fieldKey) : { ...current, loaded: {} },
+        )
+      }
+      if (fieldKey) {
+        const text = changes.edits.find((edit) => edit.fieldKey === fieldKey && 'locale' in edit)
+        if (text && 'locale' in text && text.locale) setLanguage(text.locale as Locale)
+        setFocus(fieldKey)
+      }
+      return false
+    } catch {
+      fail(paymentOnly ? owner('pf_err_save') : t('errors.failed'))
+      return false
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  // The field a refusal or a bad value is about gets the focus, its fold opened first.
+  useEffect(() => {
+    if (focus === null || busy) return
+    const fold = FOLD_OF[focus]
+    if (fold && !folds.has(fold)) {
+      setFolds(new Set([...folds, fold]))
+      return
+    }
+    setView('page')
+    const field = scroller.current?.querySelector<HTMLElement>(`[data-panel-field="${focus}"]`)
+    const control =
+      field?.querySelector<HTMLElement>('input:checked, input:not([type=radio]), textarea') ??
+      field?.querySelector<HTMLElement>('button[aria-pressed]')
+    field?.scrollIntoView?.({ block: 'center' })
+    control?.focus({ preventScroll: true })
+    setFocus(null)
+  }, [focus, busy, folds])
+
+  function discard() {
+    clearFailure()
+    const thrown = draft
+    setDraft(EMPTY_DRAFT)
+    setTried(false)
+    // The bar goes with what it discards.
+    more.current?.focus({ preventScroll: true })
+    offerBack(thrown)
+  }
+
+  /** The Undo of what was thrown away; once the panel is closed it opens the item again. */
+  function offerBack(thrown: Draft) {
+    toast(panel('discarded'), {
+      id: THROWN_AWAY_TOAST,
+      action: {
+        label: panel('undo'),
+        onClick: () => {
+          if (shown.current) {
+            // Never over something typed since.
+            setDraft((current) => (current === EMPTY_DRAFT ? thrown : current))
+            return
+          }
+          thrownAway.set(itemId, thrown)
+          onReopen?.()
+        },
+      },
+    })
+  }
+
+  async function close() {
+    await release()
+    onOpenChange?.(false)
+  }
+
+  function requestClose() {
+    // Nothing closes and nothing is asked while a save is under way: its answer is not in yet.
+    if (busy) stay()
+    else if (dirty) setAsking(true)
+    else void close()
+  }
+
+  /** Closing without what was typed: its Undo opens the item again with it. */
+  function discardAndClose() {
+    clearFailure()
+    const thrown = draft
+    if (changed && onReopen) offerBack(thrown)
+    setDraft(EMPTY_DRAFT)
+    setPhotoSave(null)
+    setAsking(false)
+    void close()
+  }
+
+  function stay() {
+    setAsking(false)
+    // A drawer dragged down stays where the finger left it: put it back.
+    const drawer = phone
+      ? document.querySelector<HTMLElement>('[data-testid="item-sheet"]')
+      : undefined
+    if (drawer) {
+      drawer.style.transition = ''
+      drawer.style.transform = ''
+    }
+  }
+
+  async function saveAndClose() {
+    setAsking(false)
+    if (changed && !(await save())) return
+    if (photoSave && !(await photoSave())) return
+    await close()
+  }
+
+  const onPhotoPending = useCallback(
+    (pending: (() => Promise<boolean>) | null) => setPhotoSave(() => pending),
+    [],
+  )
   const assetUrls = useMemo(
     () => (data?.image?.url ? { [data.image.assetId]: data.image.url } : {}),
     [data?.image?.assetId, data?.image?.url],
   )
 
-  const saveField = (fieldKey: string, value: unknown | null) =>
-    target
-      ? run(saveItemFieldAction(target, itemId, fieldKey, value, loadedOf(fieldKey)), t('saved'))
-      : Promise.resolve(false)
-  // The till's value instead of ours, or ours kept over it, of a text in one language (#1381).
-  const revertField = (fieldKey: string, locale?: Locale) =>
-    target
-      ? run(
-          revertItemFieldAction(target, itemId, fieldKey, locale, loadedOf(fieldKey)),
-          t('reverted', { source }),
-        )
-      : Promise.resolve(false)
-  const keepField = (fieldKey: string, locale?: Locale) =>
-    target
-      ? run(keepItemOverrideAction(target, itemId, fieldKey, locale, loadedOf(fieldKey)), t('kept'))
-      : Promise.resolve(false)
-  /** Sold out tonight (or back on sale): saved at once, and the toast carries Undo (`sold_out:<id>`). */
-  const setSoldOut = async (soldOut: boolean): Promise<boolean> => {
-    if (!target) return false
-    const saved = await run(setItemSoldOutAction(target, itemId, soldOut))
-    if (saved) {
-      toast.success(t(soldOut ? 'soldOutSaved' : 'backOnSale'), {
-        id: `sold_out:${itemId}`,
-        action: {
-          label: owner('st_undo'),
-          onClick: () => {
-            // Only while the item still stands as this left it; never over a newer change.
-            if (latestSoldOut.current !== soldOut) {
-              toast.error(composerErrors('stale'), {
-                duration: Number.POSITIVE_INFINITY,
-                closeButton: true,
-              })
-              return
-            }
-            void run(setItemSoldOutAction(target, itemId, !soldOut))
-          },
-        },
-      })
-    }
-    return saved
-  }
-  /**
-   * An item's payment mode from its radio cards (#218): saved at once through the item action
-   * (`null` = same as the venue), with a toast that carries Undo (id `payment_mode:<item id>`).
-   */
-  const savePaymentMode = async (next: ItemPaymentChoice): Promise<boolean> => {
-    if (!target) return false
-    const previous = paymentChoiceOf(
-      data?.fields.find((field) => field.key === 'payment_mode')?.value,
-    )
-    const venueMode = data?.payFirstDefault
-    const same = owner('pf_i_same', { mode: venueMode ? inSentence(venueMode) : '' })
-    // In a sentence: lower case in Bulgarian, "Като на заведението" too (the plan's words).
-    const mode =
-      next === null ? (uiLocale === 'bg' ? same.toLocaleLowerCase('bg') : same) : inSentence(next)
-    const words = (error: string) =>
-      error === 'failed' || error === 'refused' ? owner('pf_err_save') : undefined
-    const saved = await run(
-      saveItemFieldAction(target, itemId, 'payment_mode', next, loadedOf('payment_mode')),
-      undefined,
-      words,
-    )
-    if (saved) {
-      toast.success(owner('pf_i_toast', { mode }), {
-        id: `payment_mode:${itemId}`,
-        action: {
-          label: owner('st_undo'),
-          onClick: () =>
-            void run(
-              saveItemFieldAction(
-                target,
-                itemId,
-                'payment_mode',
-                previous,
-                latestData.current?.fields.find((field) => field.key === 'payment_mode')?.loaded,
-              ),
-              undefined,
-              words,
-            ),
-        },
-      })
-    }
-    return saved
-  }
-  const saveTranslation = (fieldKey: string, locale: Locale, text: string | null) =>
-    target
-      ? run(
-          saveItemTranslationAction(
-            target,
-            itemId,
-            fieldKey,
-            locale,
-            text,
-            'save',
-            loadedOf(fieldKey),
-          ),
-          t('saved'),
-        )
-      : Promise.resolve(false)
-  const confirmTranslation = async (fieldKey: string, locale: Locale, text: string) => {
-    if (!target) return false
-    const confirmed = await run(
-      saveItemTranslationAction(target, itemId, fieldKey, locale, text, 'confirm'),
-      t('saved'),
-    )
-    if (!confirmed) {
-      // Refused, most often because someone else confirmed or changed it in the meantime: show
-      // the item as it stands now, so a flag already cleared takes its button with it (#828). The
-      // refusal was already said; if this read fails too, the sheet keeps what it showed.
-      try {
-        const now = await loadItemSheetAction(target, itemId)
-        if (now) setLoaded({ status: 'ready', data: now })
-      } catch {}
-    }
-    return confirmed
-  }
-  const attachImage = (assetId: string) =>
-    target
-      ? run(
-          setItemImageAction(target, itemId, assetId, data?.image?.alt ?? {}, null),
-          t('imageSaved'),
-        )
-      : Promise.resolve(false)
-  const saveImageDetails = (alt: LocalizedText, focal: { x: number; y: number } | null) =>
-    target && data?.image
-      ? run(setItemImageAction(target, itemId, data.image.assetId, alt, focal), t('saved'))
-      : Promise.resolve(false)
-  const removeImage = () =>
-    target ? run(removeItemImageAction(target, itemId), t('imageRemoved')) : Promise.resolve(false)
-
   const title = data ? data.title || t('untitled') : t('loadingTitle')
+  const errors: Record<string, string | undefined> = {}
+  if (tried && changes) {
+    for (const fieldKey of changes.invalid) {
+      errors[fieldKey] =
+        fieldKey === 'price'
+          ? composer('newItem.priceInvalid')
+          : panel(fieldKey === 'abv' ? 'alcoholRange' : 'aboveZero')
+    }
+  }
 
   return (
     <ResponsiveSheet
       open={open}
-      onOpenChange={onOpenChange}
+      onOpenChange={(next) => {
+        if (!next) requestClose()
+      }}
       testId="item-sheet"
       sheetClassName="sm:max-w-2xl"
+      drawerClassName="h-[100dvh] max-h-[100dvh]! mt-0! rounded-t-none!"
       titleTestId="item-sheet-title"
       title={title}
       busy={loaded.status === 'loading' || busy}
-      description={
+      description={data ? (place ?? '') : t('description')}
+      headerAction={
         data ? (
-          <>
-            <Badge variant={data.linkedToTill ? 'info' : 'secondary'}>
-              {data.linkedToTill ? t('linked', { source }) : t('createdHere')}
-            </Badge>
-            {data.linkState === 'missing' || data.linkState === 'deleted' ? (
-              <Badge variant="danger">{t(`linkState.${data.linkState}`, { source })}</Badge>
-            ) : null}
-            <span>{t('issueCount', { count: data.issues.length })}</span>
-          </>
-        ) : (
-          t('description')
-        )
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                ref={more}
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="size-11"
+                aria-label={composer('actions.more', { name: title })}
+                data-testid="item-panel-menu"
+              >
+                <MoreHorizontalIcon aria-hidden />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="min-w-56">
+              <DropdownMenuItem className="min-h-11" onSelect={() => setView('history')}>
+                <HistoryIcon aria-hidden />
+                {panel('history')}
+              </DropdownMenuItem>
+              {menu}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : null
       }
     >
       {loaded.status === 'loading' ? (
-        <div className="grid gap-3 p-4" data-testid="item-sheet-loading">
-          <Skeleton className="h-9 w-full" />
+        <div
+          className="grid min-h-0 flex-1 content-start gap-4 p-4"
+          data-testid="item-sheet-loading"
+        >
+          <Skeleton className="h-11 w-full" />
+          <Skeleton className="h-40 w-full" />
+          <Skeleton className="h-11 w-full" />
           <Skeleton className="h-24 w-full" />
           <Skeleton className="h-24 w-full" />
+          <Skeleton className="h-36 w-full" />
         </div>
       ) : null}
       {loaded.status === 'missing' || loaded.status === 'error' ? (
-        <p
-          role="alert"
-          className="p-4 text-sm text-muted-foreground"
-          data-testid="item-sheet-problem"
-        >
-          {t(loaded.status === 'missing' ? 'missing' : 'loadError')}
-        </p>
+        <div className="grid justify-items-start gap-3 p-4">
+          <p
+            role="alert"
+            className="text-sm text-muted-foreground"
+            data-testid="item-sheet-problem"
+          >
+            {t(loaded.status === 'missing' ? 'missing' : 'loadError')}
+          </p>
+          {loaded.status === 'error' ? (
+            <Button
+              type="button"
+              variant="outline"
+              className="min-h-11"
+              onClick={() => setAttempt((count) => count + 1)}
+            >
+              {frame('retry')}
+            </Button>
+          ) : null}
+        </div>
       ) : null}
-
-      {data && readOnly ? (
-        <p className="mx-4 mt-3 text-sm text-muted-foreground" data-testid="item-sheet-read-only">
-          {composer('readOnly')}
-        </p>
-      ) : null}
-      {data ? <ReviewNotice data={data} readOnly={readOnly} /> : null}
 
       {data ? (
         <TillLabelProvider label={data.tillLabel}>
@@ -427,66 +544,28 @@ export function ItemSheet({
             tags={tags}
             createTag={onCreateTag}
           >
-            <Tabs
-              value={tab}
-              onValueChange={(value) => {
-                if (isTab(value)) setTab(value)
-              }}
-              className="min-h-0 flex-1 gap-0"
+            <div
+              ref={scroller}
+              tabIndex={-1}
+              className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto p-4 outline-none"
+              data-testid="item-panel"
             >
-              <div className="border-b px-4 py-2">
-                <TabsList className="w-full">
-                  {TABS.map((id) => (
-                    <TabsTrigger key={id} value={id}>
-                      {t(`tabs.${id}`)}
-                    </TabsTrigger>
-                  ))}
-                </TabsList>
-              </div>
-              <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto p-4">
-                {/* Details, Translations and Media stay mounted when hidden (Radix leaves a
-                    force-mounted panel showing, so the wrapper hides it), so a half-written
-                    translation survives a look at another tab. History loads when it is opened. */}
-                <TabsContent value="details" forceMount>
-                  <div hidden={tab !== 'details'}>
-                    <ItemSheetDetailsTab
-                      data={data}
-                      busy={busy}
-                      readOnly={readOnly}
-                      onSave={saveField}
-                      onRevert={revertField}
-                      onKeep={keepField}
-                      onOpenMedia={() => setTab('media')}
-                      onSoldOut={setSoldOut}
-                      onPaymentMode={savePaymentMode}
-                    />
-                  </div>
-                </TabsContent>
-                <TabsContent value="translations" forceMount>
-                  <div hidden={tab !== 'translations'}>
-                    <ItemSheetTranslationsTab
-                      data={data}
-                      busy={busy}
-                      readOnly={readOnly}
-                      onSave={saveTranslation}
-                      onConfirm={confirmTranslation}
-                    />
-                  </div>
-                </TabsContent>
-                <TabsContent value="media" forceMount>
-                  <div hidden={tab !== 'media'}>
-                    <ItemSheetMediaTab
-                      key={`${data.revision}:${data.image?.assetId ?? ''}`}
-                      data={data}
-                      busy={busy}
-                      readOnly={readOnly}
-                      onAttach={attachImage}
-                      onSaveDetails={saveImageDetails}
-                      onRemove={removeImage}
-                    />
-                  </div>
-                </TabsContent>
-                <TabsContent value="history">
+              {view === 'history' ? (
+                <div className="grid gap-3">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="min-h-11 justify-self-start"
+                    autoFocus
+                    onClick={() => {
+                      setView('page')
+                      more.current?.focus({ preventScroll: true })
+                    }}
+                  >
+                    <ArrowLeftIcon aria-hidden />
+                    {design('back')}
+                  </Button>
+                  <h2 className="text-base font-semibold">{panel('history')}</h2>
                   {venueId ? (
                     <ItemSheetHistoryTab
                       venueId={venueId}
@@ -494,11 +573,139 @@ export function ItemSheet({
                       revision={data.revision}
                     />
                   ) : null}
-                </TabsContent>
+                </div>
+              ) : null}
+              {/* The page stays mounted behind the history: the photo's typed text lives in it. */}
+              <div hidden={view !== 'page'} className="grid min-w-0 gap-6">
+                {readOnly ? (
+                  <p className="text-sm text-muted-foreground" data-testid="item-sheet-read-only">
+                    {composer('readOnly')}
+                  </p>
+                ) : null}
+                <ItemSheetIssues data={data} />
+                {now}
+                <ItemPanelFields
+                  data={data}
+                  languages={data.enabledLocales}
+                  draft={draft}
+                  onDraft={(change) => setDraft(change)}
+                  readOnly={readOnly}
+                  busy={busy}
+                  language={language}
+                  onLanguage={setLanguage}
+                  errors={errors}
+                  folds={folds}
+                  onFold={(fold) =>
+                    setFolds((current) => {
+                      const next = new Set(current)
+                      if (!next.delete(fold)) next.add(fold)
+                      return next
+                    })
+                  }
+                  photo={
+                    <ItemSheetMediaTab
+                      key={data.image?.assetId ?? ''}
+                      data={data}
+                      busy={busy}
+                      readOnly={readOnly}
+                      onAttach={(assetId) =>
+                        target
+                          ? runPhoto(
+                              () =>
+                                setItemImageAction(
+                                  target,
+                                  itemId,
+                                  assetId,
+                                  data.image?.alt ?? {},
+                                  null,
+                                ),
+                              t('imageSaved'),
+                            )
+                          : Promise.resolve(false)
+                      }
+                      onSaveDetails={(alt: LocalizedText, focal) => {
+                        const assetId = data.image?.assetId
+                        return target && assetId
+                          ? runPhoto(
+                              () => setItemImageAction(target, itemId, assetId, alt, focal),
+                              t('saved'),
+                            )
+                          : Promise.resolve(false)
+                      }}
+                      onRemove={() =>
+                        target
+                          ? runPhoto(() => removeItemImageAction(target, itemId), t('imageRemoved'))
+                          : Promise.resolve(false)
+                      }
+                      onPending={onPhotoPending}
+                    />
+                  }
+                />
               </div>
-            </Tabs>
+            </div>
+            {changed ? (
+              <div
+                className="flex flex-wrap gap-2 border-t bg-background p-3"
+                data-testid="item-panel-bar"
+              >
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="h-auto min-h-11 flex-1 whitespace-normal"
+                  disabled={busy}
+                  onClick={discard}
+                >
+                  {panel('discard')}
+                </Button>
+                <Button
+                  type="button"
+                  className="h-auto min-h-11 flex-1 whitespace-normal"
+                  disabled={busy}
+                  onClick={() => void save()}
+                >
+                  {panel('save')}
+                </Button>
+              </div>
+            ) : null}
           </FieldEnvironmentProvider>
         </TillLabelProvider>
+      ) : null}
+
+      {asking ? (
+        <Dialog open onOpenChange={(next) => !next && stay()}>
+          <DialogContent className="max-w-md" data-testid="item-panel-leave">
+            <DialogHeader>
+              <DialogTitle>{panel('unsavedTitle')}</DialogTitle>
+              <DialogDescription className="break-words">{title}</DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                className="h-auto min-h-11 whitespace-normal"
+                onClick={stay}
+              >
+                {panel('stay')}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                className="h-auto min-h-11 whitespace-normal"
+                onClick={discardAndClose}
+              >
+                {panel('discard')}
+              </Button>
+              <Button
+                type="button"
+                className="h-auto min-h-11 whitespace-normal"
+                disabled={busy}
+                onClick={() => void saveAndClose()}
+              >
+                {panel('saveAndClose')}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       ) : null}
     </ResponsiveSheet>
   )

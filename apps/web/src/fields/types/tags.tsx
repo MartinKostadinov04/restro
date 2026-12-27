@@ -20,6 +20,9 @@ import { TagChip } from '../tag-chip'
 import { TagForm } from '../tag-form'
 import type { DisplayProps, EditorProps, FieldUi } from '../types'
 
+// A tag here is read in full: the chip wraps where its row is too narrow.
+const FULL = 'max-w-full shrink text-clip whitespace-normal break-words'
+
 function TagsDisplay({ value }: DisplayProps<'tags'>) {
   const t = useTranslations('common')
   const { tags } = useFieldEnvironment()
@@ -41,8 +44,8 @@ function TagsDisplay({ value }: DisplayProps<'tags'>) {
   return (
     <ul className="flex flex-wrap gap-1.5" data-testid="tags-value">
       {shown.map((tag) => (
-        <li key={tag.id}>
-          <TagChip color={tag.color} tagId={tag.id}>
+        <li key={tag.id} className="max-w-full min-w-0">
+          <TagChip color={tag.color} tagId={tag.id} className={FULL}>
             {tag.name}
           </TagChip>
         </li>
@@ -91,13 +94,13 @@ function TagsEditor({ value, onChange, inputId }: EditorProps<'tags'>) {
                 data-testid="tag-toggle"
                 data-tag-id={tag.id}
                 className={cn(
-                  'tap-area rounded-full focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:outline-none',
+                  'tap-area max-w-full rounded-full focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:outline-none',
                   on
                     ? 'ring-2 ring-ring ring-offset-2 ring-offset-background'
                     : 'opacity-60 hover:opacity-100',
                 )}
               >
-                <TagChip color={tag.color}>
+                <TagChip color={tag.color} className={FULL}>
                   {on ? <CheckIcon className="size-3" aria-hidden /> : null}
                   {tag.name}
                 </TagChip>

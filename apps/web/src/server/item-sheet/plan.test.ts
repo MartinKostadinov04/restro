@@ -4,6 +4,7 @@ import {
   type FieldWrite,
   findField,
   LOCALES,
+  type Locale,
   type LocalizedText,
   VENUE_MENU_TEMPLATE,
   validateWrite,
@@ -21,8 +22,8 @@ import {
   planFieldSave,
   planKeepOverride,
   planRevert,
-  planTranslation,
   sameFieldValue,
+  shownText,
 } from './plan'
 
 function definition(key: string): FieldDefinition {
@@ -592,20 +593,17 @@ describe('revert and keep, one language of a text (#1381)', () => {
   })
 })
 
+// One language edited, as the item panel saves it: the whole text with that language changed.
+function planTranslation(of: PlanContext, locale: Locale, text: string | undefined) {
+  return planFieldSave(of, { ...shownText(of.layers), [locale]: text })
+}
+
 describe('translations', () => {
   it('adds a language till lacks to the manual layer, keeping the others', () => {
     const layers = { till: entry({ bg_BG: 'Негрони' }), manual: entry({ de_DE: 'Negroni' }) }
     expect(writesOf(planTranslation(context('name', { layers }), 'en_US', 'Negroni'))).toEqual([
       { kind: 'set', layer: 'manual', value: { en_US: 'Negroni', de_DE: 'Negroni' } },
     ])
-  })
-
-  it('is read-only where the name shown is the one of till: it is renamed in Details', () => {
-    const layers = { till: entry({ bg_BG: 'Негрони' }) }
-    expect(planTranslation(context('name', { layers }), 'bg_BG', 'Друго')).toEqual({
-      ok: false,
-      refusal: 'locked',
-    })
   })
 
   it("may write a description over till's text", () => {
@@ -642,13 +640,6 @@ describe('translations', () => {
   it('writes nothing when the text did not change', () => {
     const layers = { manual: entry({ en_US: 'Negroni' }) }
     expect(writesOf(planTranslation(context('name', { layers }), 'en_US', 'Negroni'))).toEqual([])
-  })
-
-  it('refuses a field that is not text in several languages', () => {
-    expect(planTranslation(context('abv'), 'en_US', 'x')).toEqual({
-      ok: false,
-      refusal: 'read_only',
-    })
   })
 })
 

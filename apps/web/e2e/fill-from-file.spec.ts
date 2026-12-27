@@ -88,25 +88,23 @@ async function openFill(page: Page, press = (target: Locator) => target.click())
   await press(page.getByRole('menuitem', { name: 'Попълни от файл' }))
 }
 
-/** The item sheet of one item, opened by its address, and the text of one of its fields. */
+/** The item sheet of one item, opened by its address, and one of its values. */
 async function field(page: Page, item: string, key: 'description' | 'portion') {
   await page.goto(studio(item))
-  const row = page.getByTestId('item-sheet').locator(`[data-field-key="${key}"]`)
-  await expect(row).toBeVisible()
-  return row
+  const sheet = page.getByTestId('item-sheet')
+  // The description is a box on the page; the portion shows on its folded line.
+  const value =
+    key === 'description'
+      ? sheet.locator('[data-field-key="description"] textarea')
+      : sheet.locator('[data-fold="portion"]')
+  await expect(value).toBeVisible()
+  return value
 }
 
-/** The Media tab of one item's sheet, opened by its address. */
+/** The photo of one item's sheet, opened by its address. */
 async function media(page: Page, item: string) {
   await page.goto(studio(item))
-  const sheet = page.getByTestId('item-sheet')
-  const tab = sheet.getByRole('tab', { name: 'Медия' })
-  // The tab may be drawn before it listens: press until it is the open one.
-  await expect(async () => {
-    await tab.click()
-    await expect(tab).toHaveAttribute('aria-selected', 'true', { timeout: 1_000 })
-  }).toPass()
-  return sheet.getByTestId('item-sheet-media')
+  return page.getByTestId('item-sheet').getByTestId('item-sheet-media')
 }
 
 test('puts a list and pictures on the menu, shows them, and takes them back', async ({
@@ -153,9 +151,9 @@ test('puts a list and pictures on the menu, shows them, and takes them back', as
   expect(taps).toBe(11)
 
   const sheet = await context.newPage()
-  await expect(await field(sheet, TARATOR, 'description')).toContainText(NEW_TARATOR)
+  await expect(await field(sheet, TARATOR, 'description')).toHaveValue(new RegExp(NEW_TARATOR))
   await expect(await field(sheet, TARATOR, 'portion')).toContainText('250')
-  await expect(await field(sheet, LEMONADE, 'description')).toContainText(AS_BEFORE)
+  await expect(await field(sheet, LEMONADE, 'description')).toHaveValue(new RegExp(AS_BEFORE))
   for (const item of [TARATOR, CAKE, AYRAN]) {
     await expect((await media(sheet, item)).getByTestId('item-image')).toBeVisible()
   }
@@ -164,7 +162,7 @@ test('puts a list and pictures on the menu, shows them, and takes them back', as
   await tap(page.getByRole('button', { name: 'Върни' }))
   await expect(page.getByText('3 артикула са върнати както бяха.')).toBeVisible()
   expect(taps).toBe(1)
-  await expect(await field(sheet, TARATOR, 'description')).not.toContainText(NEW_TARATOR)
+  await expect(await field(sheet, TARATOR, 'description')).not.toHaveValue(new RegExp(NEW_TARATOR))
   await expect(await field(sheet, TARATOR, 'portion')).not.toContainText('250')
   for (const item of [TARATOR, CAKE, AYRAN]) {
     await expect(await media(sheet, item)).toContainText('Още няма снимка')

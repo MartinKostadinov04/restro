@@ -16,6 +16,7 @@ import {
   DrawerHeader,
   DrawerTitle,
 } from '@/components/ui/drawer'
+import { keepOpenOnToast } from '@/components/ui/keep-open-on-toast'
 import {
   Sheet,
   SheetContent,
@@ -35,6 +36,8 @@ export function ResponsiveSheet({
   title,
   description,
   busy,
+  headerAction,
+  drawerClassName,
   children,
 }: {
   open: boolean
@@ -46,6 +49,10 @@ export function ResponsiveSheet({
   title: ReactNode
   description: ReactNode
   busy?: boolean
+  /** A control of the header, beside the close key (the item panel's "…"). */
+  headerAction?: ReactNode
+  /** The height of the drawer on a phone, where the default stops short of the screen. */
+  drawerClassName?: string
   children: ReactNode
 }) {
   const isMobile = useIsMobile()
@@ -62,7 +69,9 @@ export function ResponsiveSheet({
     return (
       <Drawer open={open} {...(onOpenChange ? { onOpenChange } : {})}>
         <DrawerContent
-          className="max-h-[85svh] gap-0"
+          className={cn('max-h-[85svh] gap-0', drawerClassName)}
+          // A press on a toast (its Undo) is not a press outside the drawer.
+          onInteractOutside={keepOpenOnToast()}
           data-testid={testId}
           aria-busy={busy}
           onCloseAutoFocus={(event) => {
@@ -72,8 +81,16 @@ export function ResponsiveSheet({
             }
           }}
         >
-          <DrawerHeader className="relative border-b pr-12 text-left">
-            <DrawerTitle data-testid={titleTestId}>{title}</DrawerTitle>
+          <DrawerHeader
+            className={cn(
+              'relative border-b pr-12 text-left',
+              headerAction &&
+                'pr-24 group-data-[vaul-drawer-direction=bottom]/drawer-content:text-left',
+            )}
+          >
+            <DrawerTitle className="min-w-0 break-words" data-testid={titleTestId}>
+              {title}
+            </DrawerTitle>
             <DrawerDescription asChild>
               <div className="flex flex-wrap items-center gap-2">{description}</div>
             </DrawerDescription>
@@ -83,6 +100,7 @@ export function ResponsiveSheet({
               <XIcon className="size-4" aria-hidden />
               <span className="sr-only">{ui('close')}</span>
             </DrawerClose>
+            {headerAction ? <div className="absolute top-0.5 right-12">{headerAction}</div> : null}
           </DrawerHeader>
           {children}
         </DrawerContent>
@@ -97,11 +115,14 @@ export function ResponsiveSheet({
         data-testid={testId}
         aria-busy={busy}
       >
-        <SheetHeader className="border-b pr-12">
-          <SheetTitle data-testid={titleTestId}>{title}</SheetTitle>
+        <SheetHeader className={cn('border-b pr-12', headerAction && 'pr-24')}>
+          <SheetTitle className="min-w-0 break-words" data-testid={titleTestId}>
+            {title}
+          </SheetTitle>
           <SheetDescription asChild>
             <div className="flex flex-wrap items-center gap-2">{description}</div>
           </SheetDescription>
+          {headerAction ? <div className="absolute top-0.5 right-12">{headerAction}</div> : null}
         </SheetHeader>
         {children}
       </SheetContent>

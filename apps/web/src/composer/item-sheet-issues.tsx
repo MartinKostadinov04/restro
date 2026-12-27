@@ -99,7 +99,7 @@ export function ItemSheetIssues({ data }: { data: ItemSheetData }) {
           type="button"
           variant="link"
           size="sm"
-          className="h-auto justify-self-start p-0"
+          className="tap-area h-auto min-h-6 justify-self-start p-0"
           onClick={() => setExpanded((value) => !value)}
         >
           {expanded ? t('showLess') : t('showMore', { count: ordered.length - VISIBLE_AT_FIRST })}
