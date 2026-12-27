@@ -4,7 +4,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { toast } from 'sonner'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as actions from '@/server/item-sheet/actions'
 import type { SaveItemInput, SheetImage } from '@/server/item-sheet/types'
@@ -276,9 +276,20 @@ describe('the photo waits for the panel’s Save (#1371)', () => {
     expect(screen.getByTestId('focal-marker').style.left).toBe('25%')
     fireEvent.keyDown(picker, { key: 'ArrowRight' })
     expect(screen.getByTestId('focal-marker').style.left).toBe('30%')
-    expect(screen.getByTestId('focal-said').textContent).toBe('30%, 50%')
+    expect(screen.getByTestId('focal-said').textContent).toBe(
+      'Focus: 30% from the left, 50% from the top',
+    )
     await press('Save')
     await waitFor(() => expect(sentImage()).toMatchObject({ value: { focal: { x: 0.3, y: 0.5 } } }))
+  })
+
+  it('says where the focus is in Bulgarian too', async () => {
+    A.loadItemSheetAction.mockResolvedValue(sheetData({ image }))
+    renderWithIntl(<Host />, { locale: 'bg' })
+    await screen.findByTestId('item-panel')
+    await press('Описание и фокус')
+    fireEvent.keyDown(screen.getByTestId('focal-picker'), { key: 'ArrowRight' })
+    expect(screen.getByTestId('focal-said').textContent).toBe('Фокус: 55% отляво, 50% отгоре')
   })
 
   it('read-only: the photo and its description read, and nothing can be changed', async () => {
@@ -337,5 +348,75 @@ describe('"To finish" on the panel (#1371)', () => {
     await waitFor(() =>
       expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Name English' })),
     )
+  })
+})
+
+describe('an upload that stalls (#1405)', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  /** The panel's Save goes through the real upload, over a request that never says anything. */
+  async function stalled() {
+    const real = await vi.importActual<typeof upload>('./item-sheet-upload')
+    const request = {
+      open: vi.fn(),
+      send: vi.fn(),
+      abort: vi.fn(() => request.onabort?.()),
+      upload: {},
+      onabort: undefined as (() => void) | undefined,
+    }
+    U.mockImplementationOnce((file, options) =>
+      real.uploadImage(file, {
+        ...options,
+        createRequest: () => request as unknown as XMLHttpRequest,
+      }),
+    )
+    const view = await open(image)
+    await details()
+    await userEvent.type(
+      screen.getByRole('textbox', { name: 'Photo description English' }),
+      'A glass',
+    )
+    pick(png())
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(request.send).toHaveBeenCalled()
+    return { view, request }
+  }
+
+  it('says the connection dropped, keeps what was typed, lets the panel close and saves again', async () => {
+    await stalled()
+    act(() => void vi.advanceTimersByTime(30_000))
+    vi.useRealTimers()
+    expect((await screen.findByTestId('upload-error')).textContent).toBe(
+      'The connection dropped. Try again.',
+    )
+    expect(screen.queryByText('Uploading…')).toBeNull()
+    expect(A.saveItemAction).not.toHaveBeenCalled()
+    const described = screen.getByRole('textbox', { name: 'Photo description English' })
+    expect((described as HTMLInputElement).value).toBe('A glass')
+    await userEvent.click(
+      within(screen.getByTestId('item-sheet')).getByRole('button', { name: 'Close' }),
+    )
+    const question = await screen.findByTestId('item-panel-leave')
+    await userEvent.click(within(question).getByRole('button', { name: 'Stay' }))
+    await press('Save')
+    await waitFor(() => expect(A.saveItemAction).toHaveBeenCalledTimes(1))
+    expect(sentImage()).toMatchObject({ value: { asset_id: NEW, alt: { en_US: 'A glass' } } })
+    await waitFor(() => expect(screen.queryByTestId('upload-error')).toBeNull())
+  })
+
+  it('stops the upload, and writes nothing, when the panel goes away', async () => {
+    const { view, request } = await stalled()
+    view.unmount()
+    expect(request.abort).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(A.saveItemAction).not.toHaveBeenCalled()
   })
 })
