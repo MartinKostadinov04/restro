@@ -645,18 +645,67 @@ describe("a booking's prepayment not taken or stuck (#657, #661)", () => {
     }
   })
 
-  // The code in the details is for Restro's team; no words are chosen by it (#1261).
-  it('words every code of a stuck song payment alike', () => {
-    const wordsOf = (code: string, locale: AlertLocale) =>
-      alertMessage(
-        { kind: 'payment_stuck', details: { songRequestId: 'sr_1', state: 'held', code } },
-        noTable(locale),
-        'new',
-      )
-    for (const locale of ['en', 'bg'] as const) {
-      expect(wordsOf('not_taken', locale).title).not.toBe('')
-      expect(wordsOf('not_taken', locale)).toEqual(wordsOf('not_released', locale))
+  // The title says which fault it is, chosen by the code (#1214).
+  it.each([
+    [
+      'capture_not_due',
+      'Club Nova: a song request’s payment was taken when it was not due',
+      'Club Nova: плащане за музикална заявка е взето, без да е било дължимо',
+    ],
+    [
+      'captured_above_due',
+      'Club Nova: more was taken for a song request than was due',
+      'Club Nova: за музикална заявка е взето повече от дължимото',
+    ],
+    [
+      'not_released',
+      'Club Nova: a card hold for a song request should be released, but may still stand',
+      'Club Nova: задържане по карта за музикална заявка трябва да бъде освободено, но може още да е в сила',
+    ],
+    [
+      'not_taken',
+      'Club Nova: a song request’s payment is due, but there is no record that it was taken',
+      'Club Nova: плащане за музикална заявка е дължимо, но няма запис, че е взето',
+    ],
+    [
+      undefined,
+      'Club Nova: a song request’s payment needs checking',
+      'Club Nova: плащане за музикална заявка трябва да се провери',
+    ],
+    [
+      'something_else',
+      'Club Nova: a song request’s payment needs checking',
+      'Club Nova: плащане за музикална заявка трябва да се провери',
+    ],
+    [
+      'toString',
+      'Club Nova: a song request’s payment needs checking',
+      'Club Nova: плащане за музикална заявка трябва да се провери',
+    ],
+  ])('words a stuck song payment by its code: %s', (code, en, bg) => {
+    const details = {
+      songRequestId: 'sr_1',
+      state: 'held',
+      ...(code === undefined ? {} : { code }),
     }
+    const stuck = { kind: 'payment_stuck', details }
+    expect(alertMessage(stuck, noTable('en'), 'new')).toEqual({ title: en, body: '' })
+    expect(alertMessage(stuck, noTable('bg'), 'new')).toEqual({ title: bg, body: '' })
+  })
+
+  it('keeps a table’s and a booking’s title whatever the code says', () => {
+    const code = 'not_released'
+    expect(
+      alertMessage(
+        { kind: 'payment_stuck', details: { paymentId: 'py_1', code } },
+        context('en'),
+        'new',
+      ).title,
+    ).toMatch(/^Club Nova: a card payment is not moving on \(.+\)$/)
+    expect(
+      alertMessage({ kind: 'payment_stuck', details: { ...booking, code } }, noTable('en'), 'new')
+        .title,
+    ).toBe('Club Nova: a booking’s prepayment is not moving on')
   })
 
   it('words one nobody knows the outcome of by the booking, never a table (D214)', () => {

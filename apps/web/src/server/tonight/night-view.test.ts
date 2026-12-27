@@ -497,6 +497,24 @@ describe('a Log line', () => {
     expect(titled()).not.toMatch(/not known/i)
   })
 
+  it('titles a stuck song payment on the Log by its code, as the message does (#1214)', () => {
+    const titled = (alertSaid?: LogLine['alertSaid']) =>
+      logLineView(
+        line({
+          kind: 'alert.raised',
+          reason: 'payment_stuck',
+          table: null,
+          paymentId: 'py_1',
+          songRequestId: 'sq_1',
+          ...(alertSaid === undefined ? {} : { alertSaid }),
+        }),
+        input,
+      ).alertTitle
+    expect(titled({ code: 'not_released' })).toMatch(/should be released, but may still stand$/)
+    expect(titled({ code: 'not_taken' })).toMatch(/no record that it was taken$/)
+    expect(titled()).toMatch(/payment needs checking$/)
+  })
+
   it('carries what was recorded about a refund, and what was taken back (#1290)', () => {
     const answered = (toState: string) =>
       logLineView(line({ kind: 'payment.refund_answered', toState }), input).refundAnswer
