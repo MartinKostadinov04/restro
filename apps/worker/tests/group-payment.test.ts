@@ -3876,9 +3876,6 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
     /** A person whose role follows money up but does not read the whole night. */
     async function followsMoneyUp(...more: readonly string[]): Promise<ServiceContext['actor']> {
       const userId = `follow-up-${randomUUID()}`
-      const staffMemberId = newId('sm')
-      const roleId = newId('rl')
-      const seed = ['restro', 'system', 'test-seed']
       const held = ['night.view', 'alerts.answer', 'money.follow_up', ...more]
       await query('insert into restro.auth_user (id, name, email) values ($1, $2, $3)', [
         userId,
@@ -3889,21 +3886,13 @@ describe.skipIf(!hasDatabase)('sharing a bill by amount', () => {
         'insert into restro.auth_member (id, organization_id, user_id, role) values ($1, $2, $3, $4)',
         [`mb-${userId}`, tenantId, userId, 'member'],
       )
-      await query(
-        `insert into restro.staff_members (id, tenant_id, display_name, user_id, source, actor, job_id)
-         values ($1, $2, 'Test person', $3, $4, $5, $6)`,
-        [staffMemberId, tenantId, userId, ...seed],
-      )
-      await query(
-        `insert into restro.venue_roles (id, tenant_id, venue_id, name, permissions, source, actor, job_id)
-         values ($1, $2, $3, $4, $5::jsonb, $6, $7, $8)`,
-        [roleId, tenantId, demo.venueId, `Role ${roleId.slice(3)}`, JSON.stringify(held), ...seed],
-      )
-      await query(
-        `insert into restro.staff_assignments (tenant_id, staff_member_id, venue_id, role_id, source, actor, job_id)
-         values ($1, $2, $3, $4, $5, $6, $7)`,
-        [tenantId, staffMemberId, demo.venueId, roleId, ...seed],
-      )
+      const rows = roleRowsBy(query, tenantId)
+      const roleId = await rows.venueRole({
+        venueId: demo.venueId,
+        name: `Role of ${userId}`,
+        permissions: held,
+      })
+      await rows.holdAtVenue(await rows.personOf(userId), demo.venueId, roleId)
       return { kind: 'user', userId, sessionId: `sess-${randomUUID()}` }
     }
 

@@ -14,6 +14,7 @@ import {
   setModules,
   setOpenedModules,
 } from '@restro/core/apply'
+import { roleRows } from '@restro/core/role-rows-testing'
 import {
   applyService,
   forgetGuestCodes,
@@ -147,8 +148,9 @@ describe.skipIf(!hasDatabase)('a card refunded in full (#1388)', () => {
     ])
     await owner.query(
       'insert into restro.auth_member (id, organization_id, user_id, role) values ($1, $2, $3, $4)',
-      [`m-${ownerId}`, tenantId, ownerId, 'owner'],
+      [`m-${ownerId}`, tenantId, ownerId, 'member'],
     )
+    await roleRows(owner, tenantId).holdEverywhere(ownerId, 'owner')
     priceId = newId('pl')
     await owner.query(
       `insert into restro.song_prices

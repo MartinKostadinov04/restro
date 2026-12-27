@@ -41,6 +41,7 @@ import {
   allowSlowSetup,
   createTestDatabase,
   hasDatabase,
+  roleRowsBy,
   type TestDatabase,
   testSlug,
   whileAccountIsLocked,
@@ -504,8 +505,9 @@ describe.skipIf(!hasDatabase)("the provider refuses Restro's access (#1290)", ()
       ])
       await query(
         'insert into restro.auth_member (id, organization_id, user_id, role) values ($1, $2, $3, $4)',
-        [`mb-${index}-${userId}`, tenantId, userId, 'owner'],
+        [`mb-${index}-${userId}`, tenantId, userId, 'member'],
       )
+      await roleRowsBy(query, tenantId).holdEverywhere(userId, 'owner')
     }
   })
 
