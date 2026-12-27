@@ -3,6 +3,8 @@
 // the provider's answer that came after it had. Skipped without a database.
 import { randomUUID } from 'node:crypto'
 
+import { withTenant } from '@restro/db'
+import { sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { hasDatabase } from '../apply/test-database'
@@ -11,6 +13,7 @@ import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import type { ServiceActor } from './context'
 import { applyService, type ServiceCommand } from './index'
 import * as nightRead from './night-read'
+import { endedBy } from './stop-chain'
 
 const FACTS = {
   controlAnswer: '200',
@@ -295,6 +298,20 @@ describe.skipIf(!hasDatabase)('the chain in the Log (as the restro_app role)', (
       expect((await line(cause))?.stop?.ended).toBeNull()
     })
 
+    it('leaves a payment that something else ended last to that alone', async () => {
+      const [first, last] = [await removal(), await removal()]
+      const paymentId = await seed('not_charged')
+      const [from, to] = ['outcome_unknown', 'not_charged']
+      await wrote('payment.state', { paymentId, from: 'held', to: from, causeSeq: first })
+      await wrote('payment.state', { paymentId, from, to, causeSeq: last })
+      const byPerson = await seed('not_charged')
+      await wrote('payment.state', { paymentId: byPerson, from: 'held', to: from, causeSeq: first })
+      await wrote('payment.state', { paymentId: byPerson, from, to })
+      expect((await line(first))?.stop?.ended).toBeNull()
+      expect((await ended(first)).rows).toEqual([])
+      expect((await ended(last)).rows.map((row) => row.paymentId)).toEqual([paymentId])
+    })
+
     it('never tells a payment that was charged, or may have been, as not charged', async () => {
       const cause = await removal()
       const late = await endedAs(cause)
@@ -362,6 +379,26 @@ describe.skipIf(!hasDatabase)('the chain in the Log (as the restro_app role)', (
       expect(row?.why).toBeUndefined()
     })
 
+    it("finds nothing at the organisation's other venue", async () => {
+      const second = newId('vn')
+      await world.owner.query(
+        `insert into restro.venues (id, tenant_id, name, slug, public_id, settings)
+         select $1, tenant_id, $1, $1, $2, settings from restro.venues where id = $3`,
+        [second, randomUUID().replaceAll('-', '').slice(0, 12), world.venueId],
+      )
+      const theirs = await removal(undefined, { ...world, venueId: second })
+      expect(await ended(theirs)).toEqual({ day: null, rows: [] })
+    })
+
+    it('counts no more than its reader may see', async () => {
+      const cause = await removal()
+      await endedAs(cause)
+      const read = (seen: ReturnType<typeof sql>) =>
+        withTenant(world.app, world.tenantId, (tx) => endedBy(tx, world.venueId, [cause], seen))
+      expect(await read(sql`true`)).toHaveLength(1)
+      expect(await read(sql`false`)).toEqual([])
+    })
+
     it('is for readers of the Log alone', async () => {
       const nobody = await world.addUser('member')
       await world.addStaff(['night.view'], nobody)
@@ -415,12 +452,14 @@ describe.skipIf(!hasDatabase)('the chain in the Log (as the restro_app role)', (
     it('says nothing where its entry was erased, or while the payment is only ending', async () => {
       const erased = await endedAs(2_000_000_000)
       const ending = await seed('cancelling')
+      const stopped = await removal()
       await wrote('payment.state', {
         paymentId: ending,
         from: 'held',
         to: 'cancelling',
-        causeSeq: await removal(),
+        causeSeq: stopped,
       })
+      await endedAs(stopped)
       const rows = (await log(managerId)).rows
       for (const id of [erased, ending]) {
         const row = rows.find((one) => one.paymentId === id)
@@ -508,7 +547,7 @@ describe.skipIf(!hasDatabase)('the chain in the Log (as the restro_app role)', (
 
   const step = (
     paymentId: string,
-    outcome: 'done' | 'refused' | 'unknown',
+    outcome: 'attempting' | 'done' | 'refused' | 'unknown',
     more: Record<string, unknown> = {},
   ) => ({
     type: 'payment.step',
@@ -589,6 +628,59 @@ describe.skipIf(!hasDatabase)('the chain in the Log (as the restro_app role)', (
       const unclear = await seed('outcome_unknown')
       await accepted(step(unclear, 'unknown'))
       for (const id of [open, known, unclear]) expect(await lateAnswers(id)).toEqual([])
+    })
+
+    /** A group payment of two cards that ended with no word on its money. */
+    const shared = async (states: readonly [string, string]) => {
+      const id = await seed('outcome_unknown')
+      await world.owner.query(
+        'update restro.payments set shared_minor = 1000, provider_payment_ref = null where id = $1',
+        [id],
+      )
+      const cards = states.map((state) => ({ id: newId('ph'), state }))
+      for (const card of cards) {
+        await world.owner.query(
+          `insert into restro.payment_holds
+             (id, tenant_id, venue_id, payment_id, state, handle_hash, amount_minor, tip_minor,
+              captured_minor, currency, provider_kind, provider_payment_ref, settled_at, source,
+              actor, job_id)
+           values ($1, $2, $3, $4, $5, encode(sha256(convert_to($1, 'UTF8')), 'hex'), 500, 0, $6,
+                   'EUR', 'sim-pay', $7, now(), ${SEED})`,
+          [
+            card.id,
+            world.tenantId,
+            world.venueId,
+            id,
+            card.state,
+            card.state === 'captured' ? 500 : null,
+            `simpay_${card.id}`,
+          ],
+        )
+      }
+      const answered = (at: 0 | 1, answer: string | null, outcome: 'attempting' | 'refused') =>
+        accepted(
+          step(id, outcome, {
+            holdId: cards[at].id,
+            answer,
+            idempotencyKey: `restro:${cards[at].id}:capture`,
+          }),
+        )
+      return { id, answered }
+    }
+
+    it('says "not charged" of a group payment once every card has answered', async () => {
+      const { id, answered } = await shared(['outcome_unknown', 'outcome_unknown'])
+      await answered(1, null, 'attempting')
+      await answered(0, 'gone', 'refused')
+      expect(await lateAnswers(id)).toEqual([])
+      await answered(1, 'gone', 'refused')
+      expect(await lateAnswers(id)).toEqual(['not_charged'])
+    })
+
+    it('never says "not charged" of a group payment with a card that was charged', async () => {
+      const { id, answered } = await shared(['outcome_unknown', 'captured'])
+      await answered(0, 'gone', 'refused')
+      expect(await lateAnswers(id)).toEqual([])
     })
 
     it('never says "not charged" after "charged"', async () => {
