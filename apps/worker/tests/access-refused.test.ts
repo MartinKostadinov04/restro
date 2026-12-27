@@ -43,6 +43,7 @@ import {
   hasDatabase,
   type TestDatabase,
   testSlug,
+  whileAccountIsLocked,
   withOwnerClient,
 } from './database'
 import { middayZone } from './midday-zone'
@@ -724,6 +725,30 @@ describe.skipIf(!hasDatabase)("the provider refuses Restro's access (#1290)", ()
     expect(result).toMatchObject({ status: 'accepted' })
     expect(await logged(at, 'settings.changed')).toEqual(before)
     expect(await account(at)).toMatchObject({ state: 'lost_access', lost: 'account_closed' })
+    expect(await kindsAt(at)).toEqual(['payment_account_lost'])
+  })
+
+  it('a closed account found while the venue is busy is not over yet: the next proof records it', async () => {
+    const at = await club()
+    engine.closeAccount(providerRef(at.accountRef))
+    await whileAccountIsLocked(db.ownerUrl, at.venueId, async () => {
+      proofs.start({
+        env: env(),
+        ref: { tenantId: at.tenantId, venueId: at.venueId },
+        provider,
+        accountRef: at.accountRef,
+        breakers,
+        urgent: true,
+        closedSeen: true,
+      })
+      await proofs.settled()
+    })
+    expect(await account(at)).toMatchObject({ state: 'connected', lost: null, paused: false })
+    clock = new Date(clock.getTime() + 61_000)
+    await refusedHold(at)
+    await eventually(async () => {
+      expect(await account(at)).toMatchObject({ state: 'lost_access', lost: 'account_closed' })
+    })
     expect(await kindsAt(at)).toEqual(['payment_account_lost'])
   })
 

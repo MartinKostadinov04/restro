@@ -34,6 +34,7 @@ import {
   hasDatabase,
   type TestDatabase,
   testSlug,
+  whileAccountIsLocked,
   withOwnerClient,
 } from './database'
 
@@ -545,20 +546,34 @@ describe.skipIf(!hasDatabase)('the provider notices job', () => {
       expect(await row(waits)).toMatchObject({ handled: true, outcome: 'not_ours' })
     })
 
-    it('a removal’s Log entry names its message and both times, and a second message adds none', async () => {
-      const venue = await provisionVenue(pool, tenantId, { name: 'Left', slug: testSlug('left') })
+    /** A venue connected at an account of its own, `acct_<name>`. */
+    async function connectedVenue(name: string): Promise<string> {
+      const venue = await provisionVenue(pool, tenantId, { name, slug: testSlug(name) })
       await query(
         `insert into restro.payment_accounts
            (tenant_id, venue_id, provider_kind, account_ref, state, source, actor, job_id)
-         values ($1, $2, $3, 'acct_left', 'connected', 'restro', 'system', 'test-seed')`,
-        [tenantId, venue.id, KIND],
+         values ($1, $2, $3, $4, 'connected', 'restro', 'system', 'test-seed')`,
+        [tenantId, venue.id, KIND, `acct_${name}`],
       )
-      const removals = () =>
-        query<{ reason: string; details: Record<string, unknown> }>(
-          `select reason, details from restro.log_entries
-            where venue_id = $1 and kind = 'payment_account.removed'`,
-          [venue.id],
+      return venue.id
+    }
+    const removalsOf = (venue: string) =>
+      query<{ reason: string; details: Record<string, unknown> }>(
+        `select reason, details from restro.log_entries
+          where venue_id = $1 and kind = 'payment_account.removed'`,
+        [venue],
+      )
+    const stateOf = async (venue: string) =>
+      (
+        await query<{ state: string }>(
+          'select state from restro.payment_accounts where venue_id = $1',
+          [venue],
         )
+      )[0]?.state
+
+    it('a removal’s Log entry names its message and both times, and a second message adds none', async () => {
+      const removals = () => removalsOf(venue)
+      const venue = await connectedVenue('left')
       const at = new Date('2026-12-20T21:15:00.000Z')
       const first = await notice('access_lost', 'ob_left', { account: 'acct_left', providerAt: at })
       await run()
@@ -628,6 +643,54 @@ describe.skipIf(!hasDatabase)('the provider notices job', () => {
         expect(await row(gone)).toMatchObject({ outcome: 'unknown_account', told: true })
         await tellingRun()
         expect(told).toEqual([NO_VENUE])
+      })
+
+      it('a removal that finds the venue busy waits, tells nobody, and the next run records it', async () => {
+        const venue = await connectedVenue('busy')
+        const removal = await notice('access_lost', 'ob_busy', { account: 'acct_busy' })
+        await age(removal, '11 minutes')
+        const during = await whileAccountIsLocked(db.ownerUrl, venue, () => tellingRun())
+        expect(during).toMatchObject({ waiting: 1, unknown_account: 0, connection: 0 })
+        expect(await row(removal)).toMatchObject({ handled: false, outcome: null, told: false })
+        expect(told).toEqual([])
+        expect(await stateOf(venue)).toBe('connected')
+
+        await tellingRun()
+        expect(await row(removal)).toMatchObject({ handled: true, outcome: 'connection' })
+        expect(await stateOf(venue)).toBe('lost_access')
+        expect(await removalsOf(venue)).toMatchObject([
+          { reason: 'access_removed', details: { account: 'current', noticeId: removal } },
+        ])
+        await tellingRun()
+        expect(await removalsOf(venue)).toHaveLength(1)
+        expect(told).toEqual([])
+      })
+
+      it('a busy venue holds up no other venue’s removal in the same run', async () => {
+        const busy = await connectedVenue('held-up')
+        const other = await connectedVenue('free')
+        const first = await notice('access_lost', 'ob_held', { account: 'acct_held-up' })
+        const second = await notice('access_lost', 'ob_free', { account: 'acct_free' })
+        const during = await whileAccountIsLocked(db.ownerUrl, busy, () => tellingRun())
+        expect(during).toMatchObject({ waiting: 1, connection: 1 })
+        expect(await row(first)).toMatchObject({ handled: false, outcome: null })
+        expect(await row(second)).toMatchObject({ handled: true, outcome: 'connection' })
+        expect(await stateOf(other)).toBe('lost_access')
+      })
+
+      it('a removal at a deleted venue waits, and is recorded if the venue is restored', async () => {
+        const venue = await connectedVenue('deleted')
+        const removal = await notice('access_lost', 'ob_deleted', { account: 'acct_deleted' })
+        await age(removal, '11 minutes')
+        await query('update restro.venues set archived_at = now() where id = $1', [venue])
+        await tellingRun()
+        // The venue has the account: nobody is told that none does.
+        expect(await row(removal)).toMatchObject({ handled: false, outcome: null, told: false })
+        expect(told).toEqual([])
+        await query('update restro.venues set archived_at = null where id = $1', [venue])
+        await tellingRun()
+        expect(await row(removal)).toMatchObject({ handled: true, outcome: 'connection' })
+        expect(await stateOf(venue)).toBe('lost_access')
       })
 
       it('a send that fails is not told: the next run tries again', async () => {

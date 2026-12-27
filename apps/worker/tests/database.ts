@@ -22,6 +22,30 @@ import { vi } from 'vitest'
 
 const run = promisify(execFile)
 
+/**
+ * Runs `work` while another transaction holds the venue's payment account, so a command that needs
+ * it gives up waiting and answers `busy` (the lock wait of a service write is two seconds).
+ */
+export function whileAccountIsLocked<T>(
+  ownerUrl: string,
+  venueId: string,
+  work: () => Promise<T>,
+): Promise<T> {
+  return withOwnerClient(ownerUrl, async (client) => {
+    await client.query('begin')
+    try {
+      const { rowCount } = await client.query(
+        'select 1 from restro.payment_accounts where venue_id = $1 for update',
+        [venueId],
+      )
+      if (rowCount !== 1) throw new Error('no payment account to lock')
+      return await work()
+    } finally {
+      await client.query('rollback')
+    }
+  })
+}
+
 /** A short-lived owner connection, for set-up and for inspecting what the worker did. */
 export async function withOwnerClient<T>(
   url: string,
