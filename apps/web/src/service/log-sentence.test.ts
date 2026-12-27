@@ -715,6 +715,38 @@ describe('the screen review lines (S15, S20)', () => {
     expect(say('bg', key)).not.toContain('Stripe')
   })
 
+  it('says whose access was removed or which account was closed, never a Disconnect (#1290)', () => {
+    const say = (locale: 'en' | 'bg', closed: boolean, earlier: boolean, provider: string | null) =>
+      logSentence(
+        line('payment_account.removed', { accountRemoved: { closed, earlier }, provider }),
+        context(locale, new Set()),
+      )
+    expect(say('en', false, false, 'Stripe')).toBe(
+      "Restro's access to the venue's account at Stripe was removed",
+    )
+    expect(say('en', false, true, 'Stripe')).toBe(
+      "Restro's access to an earlier account of the venue at Stripe was removed",
+    )
+    expect(say('en', true, false, 'Stripe')).toBe("The venue's account at Stripe was closed")
+    expect(say('en', true, true, 'Stripe')).toBe(
+      'An earlier account of the venue at Stripe was closed',
+    )
+    expect(say('bg', false, false, 'Stripe')).toBe(
+      'Достъпът на Restro до сметката на заведението в Stripe е премахнат',
+    )
+    expect(say('bg', false, true, 'Stripe')).toBe(
+      'Достъпът на Restro до предишна сметка на заведението в Stripe е премахнат',
+    )
+    expect(say('bg', true, false, 'Stripe')).toBe('Сметката на заведението в Stripe е закрита')
+    expect(say('bg', true, true, 'Stripe')).toBe(
+      'Предишна сметка на заведението в Stripe е закрита',
+    )
+    // A provider this version has no name for.
+    expect(say('en', true, false, null)).toBe(
+      "The venue's account at the payment provider was closed",
+    )
+  })
+
   it('words a freed payment table and a refused release, never a second charge', () => {
     const charged = { ...en, paymentStates: { captured: 'captured' } }
     const base = { paymentState: 'captured', amountMinor: 9500 }

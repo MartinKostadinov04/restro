@@ -67,6 +67,7 @@ describe("a guest payment's notice", () => {
       kind: 'payment',
       accountRef: ACCOUNT,
       objectRef: providerRef('pi_3Test'),
+      providerAt: null,
     })
     expect(asked).toEqual(['/v1/payment_intents/pi_3Test'])
     expect(reading.complete).toBe(true)
@@ -87,6 +88,7 @@ describe("a guest payment's notice", () => {
       kind: 'payment',
       accountRef: ACCOUNT,
       objectRef: providerRef('pi_3Other'),
+      providerAt: null,
     })
     expect(reading).toEqual({ complete: true, value: null })
   })

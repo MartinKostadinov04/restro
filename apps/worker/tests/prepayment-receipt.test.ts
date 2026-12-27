@@ -689,6 +689,7 @@ describe.skipIf(!hasDatabase)("a prepayment's receipt (#585, D175)", () => {
         kind: 'payment',
         accountRef: providerRef(accountRef),
         objectRef: ref,
+        providerAt: null,
       },
       jobId: `rq-${randomUUID()}`,
     })

@@ -43,6 +43,7 @@ describe('RR-20: the key D127 describes, and a refund notice', () => {
         kind: 'refund',
         accountRef: ACCOUNT,
         objectRef: providerRef('re_3Test'),
+        providerAt: null,
       })
       expect(reading.complete, JSON.stringify(reading)).toBe(true)
     }, 60_000)

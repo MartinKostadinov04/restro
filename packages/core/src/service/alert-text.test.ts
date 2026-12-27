@@ -1330,6 +1330,17 @@ describe("the provider refuses Restro's access (#1290)", () => {
     })
   })
 
+  it('says the record of an earlier account cannot be read, and that it is kept', () => {
+    expect(said('en', 'payment_record_unreadable', {})).toEqual({
+      title: 'Club Nova: Restro can’t read its record of an earlier payment account',
+      body: 'The record is kept as it was.',
+    })
+    expect(said('bg', 'payment_record_unreadable', {})).toEqual({
+      title: 'Club Nova: записът в Restro за предишна сметка за плащания не може да се прочете',
+      body: 'Записът е запазен, както е бил.',
+    })
+  })
+
   it('says a closed account is closed, and how cards are taken again', () => {
     const body = (locale: AlertLocale) =>
       said(locale, 'payment_account_lost', { reason: 'account_closed' }).body
