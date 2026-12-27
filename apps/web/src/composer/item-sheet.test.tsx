@@ -680,6 +680,75 @@ describe('ItemSheet', () => {
     )
   })
 
+  describe('the message of a failure', () => {
+    /** The failure messages on screen, from what was asked of the toasts in the order asked. */
+    function failures(): string[] {
+      const { error, dismiss } = vi.mocked(toast)
+      const calls = [
+        ...vi.mocked(error).mock.calls.map(([words, options], n) => ({
+          at: vi.mocked(error).mock.invocationCallOrder[n]!,
+          id: options?.id ?? `unnamed ${n}`,
+          words: String(words),
+        })),
+        ...vi.mocked(dismiss).mock.calls.map(([id], n) => ({
+          at: vi.mocked(dismiss).mock.invocationCallOrder[n]!,
+          id: id as string,
+          words: null,
+        })),
+      ].sort((a, b) => a.at - b.at)
+      const shown = new Map<string | number, string>()
+      for (const { id, words } of calls) {
+        if (words === null) shown.delete(id)
+        else shown.set(id, words)
+      }
+      return [...shown.values()]
+    }
+
+    async function refusedSave() {
+      A.saveItemAction.mockResolvedValueOnce({ ok: false, error: 'failed' })
+      await save()
+      await waitFor(() => expect(failures()).toHaveLength(1))
+    }
+
+    async function typedAndRefused() {
+      await open()
+      await userEvent.type(screen.getByRole('textbox', { name: 'Name English' }), ' Grande')
+      await refusedSave()
+    }
+
+    it('goes when the next Save is good', async () => {
+      await typedAndRefused()
+      A.saveItemAction.mockResolvedValueOnce({ ok: true, data: item() })
+      await save()
+      await waitFor(() => expect(toast.success).toHaveBeenCalled())
+      expect(failures()).toEqual([])
+    })
+
+    it('goes with Discard', async () => {
+      await typedAndRefused()
+      await userEvent.click(screen.getByRole('button', { name: 'Discard' }))
+      expect(failures()).toEqual([])
+    })
+
+    it('goes with Discard on the way out', async () => {
+      await typedAndRefused()
+      await closeKey()
+      await userEvent.click(
+        within(screen.getByTestId('item-panel-leave')).getByRole('button', { name: 'Discard' }),
+      )
+      expect(failures()).toEqual([])
+    })
+
+    it('is one however often Save is refused', async () => {
+      await typedAndRefused()
+      await refusedSave()
+      expect(toast.error).toHaveBeenCalledTimes(2)
+      expect(failures()).toHaveLength(1)
+      const ids = vi.mocked(toast.error).mock.calls.map(([, options]) => options?.id)
+      expect(ids).toEqual(['item_panel_failed', 'item_panel_failed'])
+    })
+  })
+
   it('asks nothing and does not close while a save is under way', async () => {
     await openHosted()
     let answer: (result: Awaited<ReturnType<typeof actions.saveItemAction>>) => void = () => {}

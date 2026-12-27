@@ -107,6 +107,8 @@ type Loaded =
 /** What the leave question threw away, per item, while its Undo may still reopen the panel. */
 const thrownAway = new Map<string, Draft>()
 const THROWN_AWAY_TOAST = 'item_discard_closed'
+/** One message for what failed: it goes with the next attempt or with what was typed. */
+const FAILED_TOAST = 'item_panel_failed'
 
 export function ItemSheet({
   itemId,
@@ -219,7 +221,12 @@ export function ItemSheet({
 
   const sentence = (error: string) => t(`errors.${error}`, { source })
   const fail = (words: string) =>
-    toast.error(words, { duration: Number.POSITIVE_INFINITY, closeButton: true })
+    toast.error(words, {
+      id: FAILED_TOAST,
+      duration: Number.POSITIVE_INFINITY,
+      closeButton: true,
+    })
+  const clearFailure = () => toast.dismiss(FAILED_TOAST)
 
   /** What is stored now, after a refusal because somebody else changed it (#829). */
   async function reload() {
@@ -230,6 +237,7 @@ export function ItemSheet({
 
   /** Runs one of the photo's saves; true when it saved. */
   async function runPhoto(send: () => Promise<SheetResult>, success: string): Promise<boolean> {
+    clearFailure()
     setBusy(true)
     try {
       await release()
@@ -253,6 +261,7 @@ export function ItemSheet({
 
   function undoSave(steps: readonly ItemUndoStep[]) {
     if (!target) return
+    clearFailure()
     setBusy(true)
     release()
       .then(() => undoItemSaveAction({ target, itemId, steps: [...steps] }))
@@ -272,6 +281,7 @@ export function ItemSheet({
   /** Saves everything typed as one change; true when nothing typed is left unsaved. */
   async function save(): Promise<boolean> {
     if (!target || !data || !changes) return false
+    clearFailure()
     const [invalid] = changes.invalid
     if (invalid) {
       setTried(true)
@@ -356,6 +366,7 @@ export function ItemSheet({
   }, [focus, busy, folds])
 
   function discard() {
+    clearFailure()
     const thrown = draft
     setDraft(EMPTY_DRAFT)
     setTried(false)
@@ -397,6 +408,7 @@ export function ItemSheet({
 
   /** Closing without what was typed: its Undo opens the item again with it. */
   function discardAndClose() {
+    clearFailure()
     const thrown = draft
     if (changed && onReopen) offerBack(thrown)
     setDraft(EMPTY_DRAFT)
