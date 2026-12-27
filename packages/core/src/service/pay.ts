@@ -57,6 +57,7 @@ import { parseStoredBills, paymentLineName, type StoredBill, type StoredBillLine
 import { captureStopped, closeAttempted } from './capture-state'
 import { payingStoppedAt, stopHeldWhilePaused, stoppedWhy } from './capture-stop-rule'
 import { defineCommand, type ServiceTx } from './definition'
+import type { PaymentEndReason } from './end-reasons'
 import { groupPaysAcross, lockPaymentTables, touchPaymentTables } from './group-pay'
 import { logLateStep } from './late-answer'
 import { recordRetainUntil } from './log'
@@ -1174,7 +1175,7 @@ export function paymentPrice() {
             now.amountMinor !== line.posAmountMinor
           )
         })
-      const releaseFor = async (reason: string) => {
+      const releaseFor = async (reason: PaymentEndReason) => {
         await release(stx, payment, reason)
         return at(command, payment, 'released', true)
       }

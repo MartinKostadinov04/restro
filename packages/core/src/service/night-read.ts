@@ -67,7 +67,9 @@ import {
   TIP_BEFORE_DETAIL,
 } from './log'
 import { isLogGroup, type LogGroup, logKindsOf } from './log-view'
+import { becauseOf, cardsStopped, type LogCard, type PaymentBecause } from './payment-because'
 import { type PaymentSong, songOf } from './payment-song'
+import { NOT_ENDED_KIND, TEAM_TOLD_KIND } from './payment-trace'
 import type { Permission } from './permissions'
 import type { TonightRefusal } from './read'
 import {
@@ -89,6 +91,7 @@ import {
   countEnded,
   type EndedCount,
   endedBy,
+  PAYMENT_ENDING_KINDS,
   type StopKind,
   saysAnEnding,
   stopOfEntry,
@@ -608,7 +611,7 @@ export interface LogLine {
    * line that names no request, and for one whose request has since been erased.
    */
   readonly songKind?: string | null
-  /** The request itself, on the one line that names it: its payment's late answer (#1290). */
+  /** The request itself, on the lines that name it: its payment's, and what was said of it (#1290). */
   readonly song?: PaymentSong
   readonly fromState: string | null
   readonly toState: string | null
@@ -643,7 +646,7 @@ export interface LogLine {
   readonly alertSaid?: Readonly<Record<string, unknown>>
   /** A payment's amount in minor units: with the tip for `night.view_full`, else without it. */
   readonly amountMinor: number | null
-  /** The provider a payment's refund or dispute entry names (its kind); null for any other entry. */
+  /** The provider the entry names, or its payment's for how that ended (its kind); null for others. */
   readonly providerKind: string | null
   /** For `payment_account.removed` only (#1290): it was an account the venue used before. */
   readonly earlierAccount?: boolean
@@ -677,6 +680,20 @@ export interface LogLine {
   readonly stop?: LogStop
   /** The entry that says why this payment ended (#1290); absent where none does, or it was erased. */
   readonly why?: LogWhy
+  /** What the entry itself keeps of why its payment ended (#1290); absent where it keeps nothing. */
+  readonly because?: PaymentBecause
+  /** The cards of a group payment that stopped, on the line that says how it stands (#1290). */
+  readonly cards?: readonly LogCard[]
+  /** What the provider said once the payment had ended, in a stop's own list only (#1290). */
+  readonly laterAnswers?: readonly LaterAnswer[]
+}
+
+/** The provider's answer after a payment had ended, as a stop's list shows it under the payment. */
+export interface LaterAnswer {
+  readonly charged: boolean
+  readonly providerKind: string | null
+  readonly at: Date
+  readonly day: string | null
 }
 
 /** An entry that stopped paying, and the payments it ended, counted when it is read. */
@@ -845,6 +862,10 @@ const logRows = (tx: ReadTx) =>
       details: logEntries.details,
       amountMinor: payments.amountMinor,
       tipMinor: payments.tipMinor,
+      reservationId: logEntries.reservationId,
+      paymentState: payments.state,
+      paymentProvider: payments.providerKind,
+      shared: sql<boolean>`coalesce(${payments.sharedMinor} is not null, false)`,
     })
     .from(logEntries)
     .leftJoin(venueTables, eq(venueTables.id, logEntries.tableId))
@@ -855,9 +876,24 @@ const logRows = (tx: ReadTx) =>
 
 type LogRow = Awaited<ReturnType<typeof logRows>>[number]
 
-/** The song of a late answer's line; every other line of a request leaves it unnamed. */
-function songOfLate(row: LogRow): { readonly song?: PaymentSong } {
-  const song = row.kind === LATE_ANSWER_KIND ? songOf(row) : null
+/** The entries that say how a payment stands, with its own provider where they name none. */
+const PAYMENT_SAID_KINDS: readonly string[] = [
+  ...PAYMENT_ENDING_KINDS,
+  NOT_ENDED_KIND,
+  TEAM_TOLD_KIND,
+]
+
+/** The entries of a request's payment that name the song. */
+const SONG_NAMED_KINDS: readonly string[] = [
+  LATE_ANSWER_KIND,
+  'song_request.money',
+  NOT_ENDED_KIND,
+  TEAM_TOLD_KIND,
+]
+
+/** The song of its payment's lines; every other line of a request leaves it unnamed. */
+function songOfPayment(row: LogRow): { readonly song?: PaymentSong } {
+  const song = SONG_NAMED_KINDS.includes(row.kind) ? songOf(row) : null
   return song === null ? {} : { song }
 }
 
@@ -1000,6 +1036,8 @@ async function logLinesOf(
   const stops = page.flatMap((row) => (stopOfEntry(row) === null ? [] : [row.seq]))
   const ended = countEnded(await endedBy(tx, reader.venue.id, stops, logOf(reader, null)))
   const causes = await causesOf(tx, reader, page)
+  const becauses = await becauseOf(tx, reader.venue.id, page)
+  const cardsAt = await cardsStopped(tx, reader.venue.id, page, fullNight)
   const stopOf = (row: LogRow): { readonly stop?: LogStop } => {
     const kind = stopOfEntry(row)
     if (kind === null) return {}
@@ -1012,6 +1050,8 @@ async function logLinesOf(
   }
 
   return page.map((row): LogLine => {
+    const because = becauses.get(row.seq)
+    const cards = cardsAt.get(row.seq)
     const pause = pauseOf.get(detailText(row.details, 'pauseId') ?? '')
     const barId = pause?.scope === 'bar' ? pause.targetId : detailText(row.details, 'barId')
     const scopeText = detailText(row.details, 'scope') ?? pause?.scope ?? null
@@ -1037,7 +1077,7 @@ async function logLinesOf(
       paymentId: row.paymentId,
       songRequestId: row.songRequestId,
       songKind: row.songKind,
-      ...songOfLate(row),
+      ...songOfPayment(row),
       fromState: row.fromState,
       toState: row.toState,
       reason: row.reason,
@@ -1081,7 +1121,9 @@ async function logLinesOf(
           : fullNight
             ? (then.amountMinor ?? null)
             : withoutTipMinor(then.amountMinor ?? null, then.tipMinor ?? 0),
-      providerKind: detailText(row.details, 'providerKind'),
+      providerKind:
+        detailText(row.details, 'providerKind') ??
+        (PAYMENT_SAID_KINDS.includes(row.kind) ? row.paymentProvider : null),
       ...(row.kind === 'payment_account.removed'
         ? { earlierAccount: row.details.account === 'earlier' }
         : {}),
@@ -1104,6 +1146,8 @@ async function logLinesOf(
           : null,
       ...stopOf(row),
       ...whyOf(row),
+      ...(because === undefined ? {} : { because }),
+      ...(cards === undefined ? {} : { cards }),
     }
   })
 }
@@ -1198,6 +1242,41 @@ async function rowsDownTo(tx: ReadTx, asked: SQL | undefined, seq: number): Prom
   return counted?.there === true ? counted.rows : 0
 }
 
+/** What the provider said of these rows' payments once they had ended, oldest first. */
+async function laterAnswersOf(
+  tx: ReadTx,
+  reader: Reader,
+  rows: readonly LogRow[],
+): Promise<ReadonlyMap<string, readonly LaterAnswer[]>> {
+  const said = new Map<string, LaterAnswer[]>()
+  const ids = rows.flatMap((row) => row.paymentId ?? [])
+  if (ids.length === 0) return said
+  const found = await tx
+    .select({
+      paymentId: logEntries.paymentId,
+      answer: logEntries.toState,
+      details: logEntries.details,
+      at: logEntries.at,
+      day: logEntries.serviceDate,
+    })
+    .from(logEntries)
+    .where(
+      and(
+        logOf(reader, null),
+        eq(logEntries.kind, LATE_ANSWER_KIND),
+        inArray(logEntries.paymentId, [...new Set(ids)]),
+      ),
+    )
+    .orderBy(asc(logEntries.seq))
+  for (const { paymentId, answer, details, at, day } of found) {
+    if (paymentId === null || (answer !== 'charged' && answer !== 'not_charged')) continue
+    const providerKind = detailText(details, 'providerKind')
+    const its = said.get(paymentId) ?? []
+    said.set(paymentId, [...its, { charged: answer === 'charged', providerKind, at, day }])
+  }
+  return said
+}
+
 /** The payments one entry ended, each by the entry that ended it, and the day of the entry itself. */
 export interface LogEnded {
   /** Null where the reader sees no such entry. */
@@ -1244,7 +1323,15 @@ export async function readLogEnded(
         : await logRows(tx)
             .where(and(logOf(reader, null), inArray(logEntries.seq, seqs)))
             .orderBy(desc(logEntries.seq))
-    const ended = { day: cause.day, rows: await logLinesOf(tx, reader, rows) }
+    const said = await laterAnswersOf(tx, reader, rows)
+    const lines = await logLinesOf(tx, reader, rows)
+    const ended = {
+      day: cause.day,
+      rows: lines.map((line) => {
+        const laterAnswers = said.get(line.paymentId ?? '')
+        return laterAnswers === undefined ? line : { ...line, laterAnswers }
+      }),
+    }
     return { ok: true, access, ended } as const
   })
 }

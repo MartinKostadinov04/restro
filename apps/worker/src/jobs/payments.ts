@@ -137,6 +137,7 @@ import {
   PAYMENT_UNCONFIRMED_REASONS,
   PAYMENT_WRITE_PAUSE_MS,
   type PayFirstLine,
+  type PaymentEndReason,
   type PaymentStepLines,
   PaymentStepLinesSchema,
   payFirstTableNote,
@@ -1038,7 +1039,7 @@ function providerFor(
 }
 
 /** Why a refused hold settles its payment: too small, the account, or the hold itself. */
-function holdRefusalReason(code: string | null): string {
+function holdRefusalReason(code: string | null): PaymentEndReason {
   if (code === 'amount_too_small') return 'below_minimum'
   return isAccountRefusal(code) ? 'paying_paused' : 'hold_refused'
 }
@@ -1099,7 +1100,7 @@ async function hold(
   payment: PaymentRow,
   deps: PaymentJobDeps,
 ): Promise<void> {
-  const settle = (reason: string, code: string | null = null) =>
+  const settle = (reason: PaymentEndReason, code: string | null = null) =>
     apply(env, target, {
       type: 'payment.settle',
       paymentId: target.paymentId,

@@ -17,6 +17,7 @@ import {
   alertMessage,
   type EndedCount,
   type FailureView,
+  type LogCard,
   type LogEnded,
   type LogItemName,
   type LogKind,
@@ -34,7 +35,9 @@ import {
 } from '@restro/core/service'
 
 import { providerDisplayName } from '@/connectors/notices'
+import type { PayWhy } from '@/service/payment-why'
 
+import { notEndedWord, type PayWhyOf, paymentWhy } from './payment-why'
 import type { ActionRow, Can } from './view'
 import { type WhoView, whoView } from './who'
 
@@ -478,6 +481,24 @@ const GUARD_WORDS: Readonly<Record<string, GuardWord>> = {
   pin_wrong: 'pin',
 }
 
+/** What a payment was for (#1290). A song request is named as its money rows name it. */
+export interface PaidForView {
+  readonly of: 'table' | 'song' | 'booking'
+  readonly song: { readonly title: string | null; readonly artist: string | null } | null
+  readonly paymentNumber: string
+}
+
+/** One guest's part of a group payment that stopped (#1290). */
+export interface PaymentPartView {
+  readonly amountMinor: number
+  /** The card's state code, worded as a payment's. */
+  readonly state: string
+  /** It was charged, and giving the money back did not go through. */
+  readonly refundFailed: boolean
+  /** Why it stopped, where its payment's own line does not say it. */
+  readonly because?: PayWhy
+}
+
 /** One Log line, with the semantic parts its sentence is made of. */
 export interface LogLineView {
   readonly seq: number
@@ -624,12 +645,27 @@ export interface LogLineView {
    * A `payment.late_answer` line (#1290): what the provider said after the payment had ended, and
    * what the payment was for. A song request is named as its money rows name it.
    */
-  readonly lateAnswer?: {
+  readonly lateAnswer?: PaidForView & { readonly charged: boolean }
+  /** What the payment of a line was for (#1290): where the sentence says how it stands. */
+  readonly paidFor?: PaidForView
+  /** Why a payment ended, where no stop's own line is linked (`why`), or why it is stuck (#1290). */
+  readonly because?: PayWhy
+  /**
+   * A payment Restro could not finish by itself (#1290): not ended after a removal (`word` is the
+   * reason's message key), not moving on from `state`, or charged with nothing recorded.
+   */
+  readonly stuck?:
+    | { readonly kind: 'not_ended'; readonly word: string | null }
+    | { readonly kind: 'not_moving'; readonly state: string | null }
+    | { readonly kind: 'charge_not_recorded' }
+  /** The cards of a group payment that stopped, on the line that says how it stands (#1290). */
+  readonly parts?: readonly PaymentPartView[]
+  /** What the provider said after the payment had ended: only in a stop's list of payments (#1290). */
+  readonly laterAnswers?: readonly {
     readonly charged: boolean
-    readonly of: 'table' | 'song' | 'booking'
-    readonly song: { readonly title: string | null; readonly artist: string | null } | null
-    readonly paymentNumber: string
-  }
+    readonly provider: string | null
+    readonly when: string
+  }[]
   /** The night a line is of, as a date: only on a payment listed under a stop of another night. */
   readonly date?: string
 }
@@ -661,15 +697,104 @@ function dateIn(locale: AlertLocale, day: string): string {
 /** The stops whose own line already says that card payments in the app stopped. */
 const SAYS_PAYING_STOPPED: ReadonlySet<StopKind> = new Set(['restro_key', 'outage'])
 
-/** What a payment's late answer was about, by the request or the table its line names. */
-function lateAnswerOf(line: LogLine): LogLineView['lateAnswer'] {
+/** What a line's payment was for, by the request or the table its line names. */
+function paidForOf(line: LogLine): PaidForView {
   const song = line.song ?? null
   return {
-    charged: line.toState === 'charged',
     of: song !== null ? 'song' : line.table !== null ? 'table' : 'booking',
     song: song === null ? null : { title: song.title, artist: song.artist },
     paymentNumber: line.paymentId === null ? '' : paymentNumberOf(line.paymentId),
   }
+}
+
+/** Which of the approved word lists a line's payment has. */
+function whyOf(line: LogLine): PayWhyOf {
+  if (line.kind === 'payment.state') return 'table'
+  if (line.kind === 'reservation.prepayment') return 'booking'
+  if (line.kind === 'song_request.money') return line.songKind === 'greeting' ? 'greeting' : 'song'
+  const { of } = paidForOf(line)
+  return of === 'song' && line.songKind === 'greeting' ? 'greeting' : of
+}
+
+/** The time something came, with its date where that is another night than the line's own. */
+const whenOf = (
+  at: Date | string,
+  day: string | null,
+  line: LogLine,
+  { clock, locale }: { clock: ReturnType<typeof clockIn>; locale: AlertLocale },
+): string => {
+  const time = clock(at) ?? ''
+  return day === null || day === line.day ? time : `${dateIn(locale, day)}, ${time}`
+}
+
+const STUCK_KINDS: readonly LogKind[] = ['payment.not_ended', 'payment.team_told']
+
+/** What a line says of how its payment ended or got stuck, beside its sentence (#1290). */
+function endingOf(
+  line: LogLine,
+  input: { clock: ReturnType<typeof clockIn>; locale: AlertLocale },
+): Pick<LogLineView, 'because' | 'laterAnswers' | 'paidFor' | 'parts' | 'stuck'> {
+  const of = whyOf(line)
+  const provider = providerDisplayName(line.providerKind)
+  const stuck: LogLineView['stuck'] =
+    line.kind === 'payment.not_ended'
+      ? { kind: 'not_ended', word: notEndedWord(line.reason, of) }
+      : line.kind !== 'payment.team_told'
+        ? undefined
+        : line.reason === 'charge_not_recorded'
+          ? { kind: 'charge_not_recorded' }
+          : { kind: 'not_moving', state: line.toState }
+  // A line that already says why has no second one: the stop's own line, a refused access, a step
+  // that is no new state of the money.
+  const said =
+    line.why !== undefined ||
+    line.cause === 'access_refused' ||
+    line.reason === 'table_freed' ||
+    line.reason === 'release_refused' ||
+    stuck?.kind === 'charge_not_recorded'
+  const because =
+    said || line.because === undefined
+      ? null
+      : paymentWhy({
+          of,
+          state: line.toState,
+          reason: line.because.reason,
+          provider,
+          stuck: stuck !== undefined,
+          pausedBy: line.because.pausedBy,
+          by: line.because.by === null ? null : whoView(line.because.by, null),
+        })
+  return {
+    ...(stuck === undefined ? {} : { stuck }),
+    ...(STUCK_KINDS.includes(line.kind) || line.kind === 'song_request.money'
+      ? { paidFor: paidForOf(line) }
+      : {}),
+    ...(because === null ? {} : { because }),
+    ...(line.cards === undefined || line.cards.length === 0
+      ? {}
+      : { parts: paymentPartsOf(line.cards, line.why === undefined) }),
+    ...(line.laterAnswers === undefined || line.laterAnswers.length === 0
+      ? {}
+      : {
+          laterAnswers: line.laterAnswers.map((answer) => ({
+            charged: answer.charged,
+            provider: providerDisplayName(answer.providerKind),
+            when: whenOf(answer.at, answer.day, line, input),
+          })),
+        }),
+  }
+}
+
+/** The cards that stopped as a screen draws them; `withWhy` false where a stop's line says why. */
+export function paymentPartsOf(
+  cards: readonly LogCard[],
+  withWhy: boolean,
+): readonly PaymentPartView[] {
+  return cards.map(({ amountMinor, state, refundFailed, reason, providerKind }) => {
+    const provider = providerDisplayName(providerKind)
+    const because = withWhy ? paymentWhy({ of: 'card', state, reason, provider }) : null
+    return { amountMinor, state, refundFailed, ...(because === null ? {} : { because }) }
+  })
 }
 
 /** The Log's day as the screen draws it. */
@@ -895,13 +1020,13 @@ export function logLineView(
             kind: line.why.kind,
             provider: providerDisplayName(line.why.providerKind),
             day: line.why.day,
-            when:
-              line.why.day === line.day
-                ? (input.clock(line.why.at) ?? '')
-                : `${dateIn(input.locale, line.why.day)}, ${input.clock(line.why.at) ?? ''}`,
+            when: whenOf(line.why.at, line.why.day, line, input),
           },
         }),
-    ...(line.kind === 'payment.late_answer' ? { lateAnswer: lateAnswerOf(line) } : {}),
+    ...(line.kind === 'payment.late_answer'
+      ? { lateAnswer: { charged: line.toState === 'charged', ...paidForOf(line) } }
+      : {}),
+    ...endingOf(line, input),
   }
 }
 
@@ -921,7 +1046,11 @@ export function logEndedView(
   const { timezone, ...rest } = input
   const clock = clockIn(timezone)
   return ended.rows.map((line) => {
-    const { why: _why, ...view } = logLineView(line, { clock, ...rest })
+    const { why: _why, because: _because, ...own } = logLineView(line, { clock, ...rest })
+    const view: LogLineView =
+      own.parts === undefined
+        ? own
+        : { ...own, parts: own.parts.map(({ because: _cards, ...part }) => part) }
     const day = line.day ?? null
     return day === null || day === ended.day ? view : { ...view, date: dateIn(input.locale, day) }
   })

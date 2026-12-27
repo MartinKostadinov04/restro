@@ -79,11 +79,18 @@ import {
 import { type NightUnknownPayment, readUnknownPayments } from './night-unknown'
 import { PAYMENT_ANSWERS, PAYMENT_UNCONFIRMED_REASONS } from './pay-route'
 import { type PayingProblem, payingProblemAt } from './paying-problem'
+import { type LogCard, stoppedCardsOf } from './payment-because'
 import { loadPayingConnection } from './payment-connection'
 import { foundByTable, isTablePaymentKind } from './payment-kind'
 import { paymentNumberOf } from './payment-number'
 import { type PaymentSong, songColumns, songOf } from './payment-song'
-import { FAILED_REFUND_SEEN_KINDS, noReceiptSaidSql, refundsToDo } from './payment-todos'
+import {
+  FAILED_REFUND_SEEN_KINDS,
+  failedRefundSeen,
+  failedRefundStanding,
+  noReceiptSaidSql,
+  refundsToDo,
+} from './payment-todos'
 import type { Permission } from './permissions'
 import { type ReceiptNotBrought, receiptsNotBrought } from './receipt-rows'
 import { advanceLineRefunds } from './refund-advance'
@@ -244,6 +251,22 @@ export interface NightPaymentRow {
   readonly at: Date
   /** Until when the hold may be captured (an unconfirmed payment's end), or null. */
   readonly captureBefore: Date | null
+  /** The cards of a group payment that stopped, on the list's own rows only (#1290). */
+  readonly cards?: readonly LogCard[]
+}
+
+/** One guest's card that was charged though its group payment ended, and whose refund failed. */
+export interface NightCardRefund {
+  readonly refundId: string
+  readonly paymentId: string
+  readonly paymentNumber: string
+  readonly table: string
+  readonly numbered: boolean
+  /** What the card was charged, its tip with it: the refund to make by hand is of all of it. */
+  readonly amountMinor: number
+  readonly currency: string
+  /** The provider the money is given back in (its kind). */
+  readonly providerKind: string | null
 }
 
 /** A payment the page lists under "To fix", with the open alert that asks for its answer. */
@@ -415,6 +438,11 @@ export interface NightPayments {
     /** Nobody knows whether a receipt was printed (#1290): a storno only if one was. */
     readonly receiptUnknown: boolean
   }[]
+  /**
+   * The day's cards that were charged though their group payment ended, and whose refund did not go
+   * through (#1290), for those who follow up on money, until one of them has seen it.
+   */
+  readonly cardRefunds: readonly NightCardRefund[]
   /** The ones that did not end charged first; every payment after "Show all" (`all`). */
   readonly rows: readonly NightPaymentRow[]
   /** The night's bookings' prepayments that were taken, by the booking's hour (#690). */
@@ -533,6 +561,44 @@ function rowOf(
     at: row.at,
     captureBefore: row.captureBefore,
   }
+}
+
+/** The day's charged cards whose refund did not go through, oldest first. */
+async function readCardRefunds(
+  tx: ReadTx,
+  venueId: string,
+  day: string,
+): Promise<readonly NightCardRefund[]> {
+  const rows = await tx
+    .select({
+      refundId: paymentRefunds.id,
+      paymentId: paymentRefunds.paymentId,
+      name: venueTables.name,
+      number: venueTables.number,
+      amountMinor: paymentRefunds.amountMinor,
+      currency: payments.currency,
+      providerKind: payments.providerKind,
+    })
+    .from(paymentRefunds)
+    .innerJoin(payments, eq(payments.id, paymentRefunds.paymentId))
+    .innerJoin(venueTables, eq(venueTables.id, payments.tableId))
+    .where(
+      and(
+        eq(paymentRefunds.venueId, venueId),
+        eq(paymentRefunds.origin, 'share_ended'),
+        eq(payments.serviceDate, day),
+        failedRefundStanding,
+        not(failedRefundSeen),
+      ),
+    )
+    .orderBy(asc(paymentRefunds.failedAt), asc(paymentRefunds.id))
+    .limit(PAYMENTS_MAX_ROWS)
+  return rows.map(({ name, number, ...refund }) => ({
+    ...refund,
+    paymentNumber: paymentNumberOf(refund.paymentId),
+    table: name ?? number ?? '',
+    numbered: name === null && number !== null,
+  }))
 }
 
 /** The problem a payment shows at the end of the night, or null when it is in order. */
@@ -734,7 +800,17 @@ export async function readNightPayments(
       .orderBy(desc(payments.createdAt), desc(payments.id))
       .limit((limit ?? PAYMENTS_MAX_ROWS) + 1)
     const pageSize = limit ?? PAYMENTS_MAX_ROWS
-    const rows = listed.slice(0, pageSize).map((row) => rowOf(row, full))
+    const shown = listed.slice(0, pageSize)
+    const cards = await stoppedCardsOf(
+      tx,
+      venue.id,
+      shown.map((row) => row.id),
+      full,
+    )
+    const rows = shown.map((row): NightPaymentRow => {
+      const its = cards.get(row.id)
+      return { ...rowOf(row, full), ...(its === undefined ? {} : { cards: its }) }
+    })
 
     const prepayments = await readPrepayments(tx, venue.id, day)
     const songPayments = await readSongPayments(tx, venue.id, day)
@@ -753,6 +829,7 @@ export async function readNightPayments(
             receiptUnknown: refund.receiptUnknown,
           }))
         : []
+    const cardRefunds = sees ? await readCardRefunds(tx, venue.id, day) : []
     const money = full ? await moneySections(tx, venue, day) : null
     const connection = await loadPayingConnection(tx, venue.id)
     const paying = day === reader.today ? await payingProblemAt(tx, venue.id, connection) : null
@@ -774,6 +851,7 @@ export async function readNightPayments(
         unknown,
         notBrought,
         stornoFix,
+        cardRefunds,
         rows,
         prepayments,
         songPayments,

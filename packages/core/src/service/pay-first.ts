@@ -41,6 +41,7 @@ import { PAYMENT_UNCONFIRMED_KIND } from './alert-rules'
 import type { AlertLocale } from './alert-text'
 import { paymentLineName } from './bill'
 import { defineCommand, type ServiceTx } from './definition'
+import type { EnterRefusalReason } from './end-reasons'
 import { writeOrder } from './order'
 import {
   closeAttempted,
@@ -398,7 +399,7 @@ export async function insertPayFirst(
 const paymentId = idSchema('py')
 
 /** What a refusal of the entry means for the guest (the template words each). */
-function enterRefusalReason(code: string | null): string {
+function enterRefusalReason(code: string | null): EnterRefusalReason {
   // Another bill on the payment table (a waiter's), or the POS said it is busy: the queue's answer.
   if (code === 'payment_table_busy' || code === 'busy') return 'busy'
   if (code === 'line_refused' || code === 'item_unavailable') return 'item_unavailable'

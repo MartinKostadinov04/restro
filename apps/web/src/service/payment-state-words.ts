@@ -71,11 +71,14 @@ export function paymentStateWords(say: Say): Readonly<Record<string, string>> {
   )
 }
 
-/** The reason's word, or null for a code with none (reported by the loader, never shown raw). */
-export function releaseReasonWord(say: Say, reason: string | null): string | null {
+/**
+ * The reason's word, or null for a code with none (reported by the loader, never shown raw).
+ * `source` is the till's name, as every sentence names it.
+ */
+export function releaseReasonWord(say: Say, reason: string | null, source: string): string | null {
   if (reason === null) return null
   const key = PAYMENT_RELEASE_REASONS[reason]
-  return key === undefined ? null : say(key)
+  return key === undefined ? null : say(key, { source })
 }
 
 /**

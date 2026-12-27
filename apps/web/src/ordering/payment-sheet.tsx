@@ -218,7 +218,7 @@ function Body({
   )
   const say = (key: string, values?: Record<string, string | number>) => t(key, values)
   const stateKey = PAYMENT_STATE_WORDS[row.state]
-  const reason = releaseReasonWord(say, row.reason)
+  const reason = releaseReasonWord(say, row.reason, frame.source)
 
   return (
     <div className="space-y-4 overflow-y-auto px-4 text-sm" data-testid="payment-sheet-body">
@@ -327,7 +327,7 @@ function Body({
             {detail.steps.map((step, index) => {
               const answerKey = step.reason === null ? undefined : PAYMENT_ANSWER_WORDS[step.reason]
               const stateWord = step.state === null ? undefined : PAYMENT_STATE_WORDS[step.state]
-              const reasonWord = releaseReasonWord(say, step.reason)
+              const reasonWord = releaseReasonWord(say, step.reason, frame.source)
               const words =
                 step.kind === 'payment.answered'
                   ? answerKey === undefined

@@ -3,10 +3,11 @@
 // money are passed in. `lease.taken_over` and `payment.hold_unread` have no sentence and never show
 // (D120); every other kind has one, and the compiler and a test both fail when a kind has none, so "Something
 // happened (kind)" can never be drawn.
-import type { LogLineView } from '@/server/tonight/night-view'
+import type { LogLineView, PaymentPartView } from '@/server/tonight/night-view'
 
 import { callKindsText } from './call-kinds'
 import { connectionReason } from './connection-reason'
+import { payWhyText } from './payment-why'
 
 /** One kind of Log entry (core's `LogKind`, as the view carries it). */
 type LogKind = LogLineView['kind']
@@ -30,7 +31,7 @@ export interface SentenceContext {
   readonly paymentStates: Readonly<Record<string, string>>
 }
 
-type Sentence = (line: LogLineView, c: SentenceContext) => string
+type Sentence = (line: LogLineView, c: SentenceContext) => string | null
 
 const ref = (line: LogLineView) => line.reference ?? ''
 
@@ -570,14 +571,20 @@ export const SENTENCES = {
           : SONG_STATUS_SENTENCES[l.songStatus]) ?? 'lg_sq_other',
     ),
   // One guest's money: taken once the request played or the greeting was read out, or let go.
-  'song_request.money': (l, c) =>
-    c.say(
+  // After a removal the payment's own two endings, which are no "let go" (#1290).
+  'song_request.money': (l, c) => {
+    if (l.songStatus === 'not_charged' || l.songStatus === 'outcome_unknown') {
+      const ended = songState(l, c, c.paymentStates[l.songStatus])
+      if (ended !== null) return ended
+    }
+    return c.say(
       (l.songStatus === null
         ? undefined
         : l.songGreeting === true
           ? SONG_GREETING_MONEY_SENTENCES[l.songStatus]
           : SONG_MONEY_SENTENCES[l.songStatus]) ?? 'lg_sq_other',
-    ),
+    )
+  },
   // A guest's report on his request (#530): the reason's code names what he reported, and the
   // reply's words are never in the Log.
   'song_request.report': (l, c) =>
@@ -608,9 +615,9 @@ export const SENTENCES = {
   'lease.taken_over': null,
   'payment.hold_unread': null,
   'payment.hold': null,
-  // Why a payment could not be ended, and that Restro's team was told (#1290): no words yet.
-  'payment.not_ended': null,
-  'payment.team_told': null,
+  // Why Restro could not end a payment by itself, and that Restro's team was told of one (#1290).
+  'payment.not_ended': stuckText,
+  'payment.team_told': stuckText,
 } as const satisfies Record<LogKind, Sentence | null>
 
 /** At most this many item names in one sold-out line; the rest read "and N more". */
@@ -652,14 +659,62 @@ function soldOutText(line: LogLineView, c: SentenceContext, done: 'marked' | 'cl
 
 /** A song request as its money rows name it (`ordering/song-name.ts`). */
 function songText(line: LogLineView, c: SentenceContext): string {
-  const song = line.lateAnswer?.song ?? null
+  const paid = line.lateAnswer ?? line.paidFor
+  const song = paid?.song ?? null
   if (line.songGreeting === true) return c.say('sq_name_gr')
   if (song === null || song.title === null) {
-    return c.say('sq_name_none', { n: line.lateAnswer?.paymentNumber ?? '' })
+    return c.say('sq_name_none', { n: paid?.paymentNumber ?? '' })
   }
   return song.artist === null || song.artist === ''
     ? c.say('sq_name_title', { title: song.title })
     : c.say('sq_name', { title: song.title, artist: song.artist })
+}
+
+/** Where a song request's or a greeting's payment stands; null where the state has no word. */
+function songState(
+  line: LogLineView,
+  c: SentenceContext,
+  state: string | undefined,
+): string | null {
+  if (state === undefined) return null
+  return line.songGreeting === true
+    ? c.say('lg_sq_greet_state', { state })
+    : c.say('lg_sq_state', { song: songText(line, c), state })
+}
+
+/**
+ * A payment Restro could not finish by itself (#1290), named as its other lines name it. Null, so no
+ * line, for a state or a reason with no word, never a raw code.
+ */
+function stuckText(l: LogLineView, c: SentenceContext): string | null {
+  const { stuck, paidFor } = l
+  if (stuck === undefined || paidFor === undefined) return null
+  const of = paidFor.of
+  const state = (() => {
+    if (stuck.kind === 'charge_not_recorded') {
+      // Restro charges a booking's prepayment as one amount: the refusal cannot come up for it.
+      return of === 'booking'
+        ? undefined
+        : c.say('lg_charge_unrecorded', { provider: l.provider ?? c.say('pb_provider_none') })
+    }
+    if (stuck.kind === 'not_ended') {
+      if (stuck.word === null) return undefined
+      const why = c.say(stuck.word, {
+        provider: l.provider ?? c.say('pb_provider_none'),
+        source: c.source,
+      })
+      return c.say('lg_not_ended', { why })
+    }
+    const last = stuck.state === null ? undefined : c.paymentStates[stuck.state]
+    if (last === undefined) return undefined
+    return c.say(of === 'song' ? 'lg_stuck_song' : 'lg_stuck', { state: last })
+  })()
+  if (state === undefined) return null
+  if (of === 'song') return songState(l, c, state)
+  if (of === 'booking') return c.say('lg_rv_prepay_state', { state })
+  return l.amountMinor === null
+    ? c.say('lg_pay_answer', { table: c.table(l), answer: state })
+    : c.say('lg_pay_state', { table: c.table(l), amount: c.money(l.amountMinor), state })
 }
 
 /** How many payments a stop ended and how each kind ended (#1290); null where it ended none. */
@@ -690,20 +745,66 @@ export function whyText(line: LogLineView, say: Say): string | null {
   })
 }
 
-/**
- * What the Log says under a line's sentence (#1290), in reading order: what a stop did to the
- * payments and to paying in the app, or why a payment ended. Empty for any other line.
- */
-export function logUnder(line: LogLineView, say: Say): readonly string[] {
-  const ended = endedText(line, say)
+/** What saying a line's own endings needs: the sentence's context without the table. */
+type EndingContext = Pick<SentenceContext, 'money' | 'paymentStates' | 'say' | 'source' | 'who'>
+
+/** One guest's part of a group payment that stopped (#1290), and why where it says it. */
+export function partTexts(
+  part: PaymentPartView,
+  c: Omit<EndingContext, 'money'>,
+  amount: string,
+): readonly string[] {
+  const state = part.refundFailed ? c.say('lg_part_refund_failed') : c.paymentStates[part.state]
+  if (state === undefined) return []
   return [
-    ended === null ? [] : [ended.count, ended.parts],
-    line.stop?.payingPaused === true ? say('lg_stop_paused') : [],
-    whyText(line, say) ?? [],
+    c.say('lg_pay_part', { amount, state }),
+    part.because === undefined ? [] : payWhyText(part.because, c),
   ].flat()
 }
 
-/** The sentence of a line; null for the kind that never shows. */
+/** What the provider said after the payment had ended (#1290), in a stop's list of payments. */
+function laterText(
+  line: LogLineView,
+  { charged, provider, when }: NonNullable<LogLineView['laterAnswers']>[number],
+  say: Say,
+): string {
+  if (line.kind === 'reservation.prepayment') {
+    const said = say(charged ? 'lg_rv_prepay_late_taken' : 'lg_rv_prepay_late_not_taken', {
+      provider: provider ?? say('pb_provider_none'),
+    })
+    return `${said}, ${when}`
+  }
+  const key = charged ? 'lg_later_charged' : 'lg_later_not_charged'
+  return provider === null ? say(`${key}_none`, { when }) : say(key, { provider, when })
+}
+
+/**
+ * How a payment ended, under its line (#1290), in reading order: why, each guest's part that
+ * stopped, and what the provider said afterwards. Empty for any other line.
+ */
+export function endingTexts(line: LogLineView, c: EndingContext): readonly string[] {
+  return [
+    line.because === undefined ? [] : payWhyText(line.because, c),
+    (line.parts ?? []).flatMap((part) => partTexts(part, c, c.money(part.amountMinor))),
+    (line.laterAnswers ?? []).map((answer) => laterText(line, answer, c.say)),
+  ].flat()
+}
+
+/**
+ * What the Log says under a line's sentence (#1290), in reading order: what a stop did to the
+ * payments and to paying in the app, or how and why a payment ended. Empty for any other line.
+ */
+export function logUnder(line: LogLineView, c: EndingContext): readonly string[] {
+  const ended = endedText(line, c.say)
+  return [
+    ended === null ? [] : [ended.count, ended.parts],
+    line.stop?.payingPaused === true ? c.say('lg_stop_paused') : [],
+    endingTexts(line, c),
+    whyText(line, c.say) ?? [],
+  ].flat()
+}
+
+/** The sentence of a line; null for a kind that never shows, or a stuck payment with no words. */
 export function logSentence(line: LogLineView, c: SentenceContext): string | null {
   const make: Sentence | null = SENTENCES[line.kind]
   return make === null ? null : make(line, c)

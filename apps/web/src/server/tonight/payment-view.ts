@@ -20,7 +20,7 @@ import {
 
 import { providerDisplayName } from '@/connectors/notices'
 
-import { clockIn } from './night-view'
+import { clockIn, type PaymentPartView, paymentPartsOf } from './night-view'
 import { type ActionRow, holdOf, MONEY_VARIANT, type MoneyVariant } from './view'
 import { type WhoView, whoView } from './who'
 
@@ -40,6 +40,8 @@ export interface PaymentRowView {
   readonly receiptNumber: string | null
   readonly currency: string
   readonly time: string
+  /** The cards of a group payment that stopped (#1290). */
+  readonly parts?: readonly PaymentPartView[]
 }
 
 export function paymentRowView(
@@ -59,6 +61,9 @@ export function paymentRowView(
     receiptNumber: row.receiptNumber,
     currency: row.currency,
     time: clock(row.at) ?? '',
+    ...(row.cards === undefined || row.cards.length === 0
+      ? {}
+      : { parts: paymentPartsOf(row.cards, true) }),
   }
 }
 
@@ -257,6 +262,19 @@ export interface PaymentsView {
    * and on today's page until closing by hand exists (#1290, part 3).
    */
   readonly unknown?: readonly NightUnknownPayment[]
+  /**
+   * A card of a group payment that was charged and whose refund did not go through (#1290): a line
+   * each, no answer here. Left out for a role that sees no refunds.
+   */
+  readonly cardRefunds?: readonly {
+    readonly refundId: string
+    readonly paymentNumber: string
+    readonly table: string
+    readonly numbered: boolean
+    readonly amountMinor: number
+    readonly currency: string
+    readonly provider: string | null
+  }[]
   /** Refunds still waiting for a storno, from any day: a line each, no answer here (#222). */
   readonly stornoFix: readonly {
     readonly refundId: string
@@ -357,6 +375,15 @@ export function paymentsView(read: NightPayments, timezone: string): PaymentsVie
       numbered: fix.numbered,
       booking: fix.booking,
       receiptUnknown: fix.receiptUnknown,
+    })),
+    cardRefunds: read.cardRefunds.map((refund) => ({
+      refundId: refund.refundId,
+      paymentNumber: refund.paymentNumber,
+      table: refund.table,
+      numbered: refund.numbered,
+      amountMinor: refund.amountMinor,
+      currency: refund.currency,
+      provider: providerDisplayName(refund.providerKind),
     })),
     rows: read.rows.map((row) => paymentRowView(row, clock)),
     prepayments: read.prepayments.map((prepayment) => ({
