@@ -217,7 +217,14 @@ export function DjScreen({ venueId, initial }: { venueId: string; initial: DjVie
         undoMs: view.undoMs,
         undo: {
           act: () => undoMarkAction({ venueId, songRequestId: request.id }),
-          done: greeting ? t('toasts.greetingUndone') : t('toasts.undone', { song: name }),
+          // An undo can end the request instead (its hold is gone), which the answer says (#1214).
+          done: (details) => {
+            const ended = details.status === 'released'
+            if (greeting) {
+              return t(ended ? 'toasts.greetingUndoneReleased' : 'toasts.greetingUndone')
+            }
+            return t(ended ? 'toasts.undoneReleased' : 'toasts.undone', { song: name })
+          },
         },
       })
     },

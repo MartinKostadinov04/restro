@@ -1150,6 +1150,18 @@ describe("a greeting order's own Log lines (D203)", () => {
     expect([...bgUsed]).toEqual(['lg_sq_withdrawn'])
   })
 
+  // Written before the money is counted again, so the request may end in the next line: the
+  // sentence says only that this guest withdrew (#1214).
+  it('says only that one guest withdrew, never that the request stays', () => {
+    const left = song('song_request.status', { songStatus: 'support_withdrawn' })
+    expect(logSentence(left, context('en', new Set()))).toBe(
+      'One of the guests who asked for this song withdrew',
+    )
+    expect(logSentence(left, context('bg', new Set()))).toBe(
+      'Един от гостите, поискали тази песен, се отказа',
+    )
+  })
+
   // A greeting is always withdrawn whole (`supportSongRequest` refuses it for anything but a song),
   // so a greeting has no line for one guest leaving: a state with no greeting words reads as the
   // generic line rather than borrowing the song's.

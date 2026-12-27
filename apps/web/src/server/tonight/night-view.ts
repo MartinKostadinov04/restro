@@ -774,6 +774,10 @@ export function logLineView(
                         ...(line.alertSaid?.step === undefined
                           ? {}
                           : { step: line.alertSaid.step }),
+                        // What is wrong with a stuck song payment (#1214).
+                        ...(line.alertSaid?.code === undefined
+                          ? {}
+                          : { code: line.alertSaid.code }),
                       }
                     : // A floor alert's count of tables (#960).
                       typeof line.alertCount === 'number'

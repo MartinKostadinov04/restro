@@ -452,7 +452,7 @@ A song request whose guests all took their asks back while it was still waiting.
 A status nothing writes any more: it was the end of a greeting the DJ would not read out, before a greeting became an order marked like a song. Rows from before that keep it; a greeting the DJ will not read is Not played.
 
 **Released**:
-A song request whose holds went back without the DJ marking it: the venue's promised time ran out, or the request was withdrawn. Nothing was taken.
+A song request that ended without being played, marked not played or withdrawn: the venue's promised time ran out, or no guest's payment stood behind it any more (a card form ran out, or a hold was refused or let go) and nobody had asked for it free. Any holds went back, and nothing was taken.
 _Avoid_: expired, timed out, cancelled, refunded
 
 **Swept**:
