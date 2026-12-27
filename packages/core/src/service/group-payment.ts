@@ -59,7 +59,7 @@ import {
   paymentSteps,
   payments,
 } from '@restro/db'
-import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { idSchema, newId } from '../ids'
@@ -535,7 +535,8 @@ export async function refundTakenCards(
       and(
         eq(paymentRefunds.paymentId, payment.id),
         eq(paymentRefunds.origin, 'share_ended'),
-        isNull(paymentRefunds.failedAt),
+        // One whose result was not known is never sent again by itself, whatever a person answered.
+        or(isNull(paymentRefunds.failedAt), isNotNull(paymentRefunds.unknownAt)),
       ),
     )
   const refunded = new Set(standing.map((row) => row.holdId))

@@ -127,6 +127,7 @@ import { settlePayFirstSentOrder } from './pay-first-sent-order'
 import { payingPaused } from './paying-pause'
 import { isTablePaymentKind, tablePaymentOf, tablePaymentOnly } from './payment-kind'
 import type { Permission } from './permissions'
+import { refundResultColumns } from './refund-result'
 import { toldStuck } from './refund-steps'
 import { accepted, type ResultDetails, refused, type ServiceResult } from './results'
 import { BUDGET_WAIT_MS, LEASE_MARGIN_MS } from './send-timings'
@@ -702,8 +703,7 @@ export async function shareRefundsSent(stx: ServiceTx, id: string): Promise<bool
   const tries = await stx.tx
     .select({
       holdId: paymentRefunds.holdId,
-      failedAt: paymentRefunds.failedAt,
-      providerRefundRef: paymentRefunds.providerRefundRef,
+      ...refundResultColumns,
     })
     .from(paymentRefunds)
     .where(and(eq(paymentRefunds.paymentId, id), eq(paymentRefunds.origin, 'share_ended')))

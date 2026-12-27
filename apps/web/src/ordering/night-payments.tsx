@@ -29,6 +29,7 @@ import {
   releaseReasonWord,
 } from '@/service/payment-state-words'
 import { readAttempt } from '@/service/read-attempt'
+import { refundStateText } from '@/service/refund-state'
 import { FailedBlock } from '@/service/tab-parts'
 import { useWho } from '@/service/who'
 import { ActionRowItem } from './action-rows'
@@ -155,7 +156,7 @@ export function NightPayFixRows({
               entry.booking === null
                 ? tableName(entry.table, entry.numbered)
                 : t('st_bk', { party: entry.booking }),
-            what: `${t('nt_fix_storno')} · ${t('py_number', { ref: entry.paymentNumber })}`,
+            what: `${t(entry.receiptUnknown === true ? 'nt_fix_storno_if' : 'nt_fix_storno')} · ${t('py_number', { ref: entry.paymentNumber })}`,
           })}
         </li>
       ))}
@@ -446,23 +447,12 @@ export function NightRefunds({
       ) : null}
       <ul className="divide-y rounded-lg border" data-testid="night-refunds-list">
         {refunds.map((refund) => {
-          const failedText = t('py_refund_failed', { provider: provider ?? t('pb_provider_none') })
-          // A failed refund a manager saw says so, and who (#234), as "Storno done" does.
-          const base = refund.failed
-            ? refund.seen === null
-              ? failedText
-              : `${failedText} · ${t('lg_pay_refund_seen')} · ${who(refund.seen.by)}, ${refund.seen.time}`
-            : refund.waitsForAccess === true
-              ? t('py_refund_waiting', { provider: provider ?? t('pb_provider_none') })
-              : refund.sending
-                ? t('py_refund_sending')
-                : refund.storno !== null
-                  ? t('py_storno', { who: who(refund.storno.by), time: refund.storno.time })
-                  : // A song payment's refund has no storno to wait for (#869), nor one of
-                    // a card whose money no receipt covers (D202, #1068, #1290): its row says nothing.
-                    refund.song != null || refund.noReceipt === true
-                    ? ''
-                    : t('nt_fix_storno')
+          const base = refundStateText(refund, {
+            say: t,
+            who,
+            provider: provider ?? t('pb_provider_none'),
+            amt: money(refund.amountMinor, refund.currency),
+          })
           // A refund Restro sent for a line marked "Not served" names who asked (148).
           const state =
             refund.requestedBy === null || refund.requestedBy === undefined

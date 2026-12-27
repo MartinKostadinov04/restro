@@ -61,7 +61,7 @@ import {
   somethingToCollect,
 } from './alert-rules'
 import type { DisputeEvidenceInput, EvidenceWho } from './dispute-evidence'
-import { lineRefundStanding } from './line-refund-state'
+import { lineRefundStanding, type StaffLineRefundState } from './line-refund-state'
 import type { NightPayWhat } from './night-export'
 import {
   accessOf,
@@ -82,17 +82,90 @@ import { loadPayingConnection } from './payment-connection'
 import { foundByTable, isTablePaymentKind } from './payment-kind'
 import { paymentNumberOf } from './payment-number'
 import { type PaymentSong, songColumns, songOf } from './payment-song'
-import { refundsToDo } from './payment-todos'
+import { noReceiptSaidSql, refundsToDo } from './payment-todos'
 import type { Permission } from './permissions'
 import { type ReceiptNotBrought, receiptsNotBrought } from './receipt-rows'
 import { advanceLineRefunds } from './refund-advance'
 import { refundAskers, UNKNOWN_ASKER } from './refund-asker'
 import { ownRefund } from './refund-origins'
-import { refundHasNoReceipt } from './refund-receipt'
+import { receiptNotKnownSql, refundHasNoReceipt } from './refund-receipt'
+import {
+  type RefundAnswer,
+  type RefundResultRow,
+  refundAnswerColumns,
+  refundNotKnown,
+  refundUnderWay,
+  standingAnswer,
+} from './refund-result'
 import { refundWaitsForAccessSql } from './refund-steps'
 import { withoutTipMinor } from './staff-amount'
 
 export { PAYMENT_ALERT_KINDS }
+
+/** Who recorded something, and when. */
+export interface RecordedBy {
+  readonly who: Who
+  readonly at: Date
+}
+
+/** What is recorded of a refund nobody knew the end of, and of its receipt (#1290, D214). */
+export interface RefundRecord {
+  /** Nobody knows whether it went through: a person looks at the provider and records it. */
+  readonly unknown: boolean
+  /** That person's answer; null while none stands, or once the provider's own word came. */
+  readonly answer: (RecordedBy & { readonly value: RefundAnswer }) | null
+  /** Nobody knows whether a receipt was printed: a storno only if one was (`receiptNotKnown`). */
+  readonly receiptUnknown: boolean
+  /** Who recorded that none was; null once a receipt is known, so a storno is asked for again. */
+  readonly noReceiptSaid: RecordedBy | null
+}
+
+interface AnsweredRow extends RefundResultRow {
+  readonly answeredAt: Date | null
+  readonly answeredBy: string | null
+}
+
+interface RecordRow extends AnsweredRow {
+  readonly noReceipt: boolean
+  readonly receiptUnknown: boolean
+  readonly noReceiptAt: Date | null
+  readonly noReceiptBy: string | null
+}
+
+/** What {@link refundRecordOf} needs of a refund whose payment is joined. */
+const recordColumns = {
+  ...refundAnswerColumns,
+  noReceiptAt: paymentRefunds.noReceiptAt,
+  noReceiptBy: paymentRefunds.noReceiptBy,
+  receiptUnknown: receiptNotKnownSql,
+} as const
+
+/** Whom these rows' answers are signed by, for one read of the names. */
+const answerActors = (
+  rows: readonly { readonly answeredBy: string | null; readonly noReceiptBy?: string | null }[],
+): readonly string[] =>
+  rows.flatMap((row) =>
+    [row.answeredBy, row.noReceiptBy].flatMap((actor) => (actor == null ? [] : [actor])),
+  )
+
+function answerOf(row: AnsweredRow, names: ReadonlyMap<string, Who>): RefundRecord['answer'] {
+  const value = standingAnswer(row)
+  if (value === null || row.answeredBy === null || row.answeredAt === null) return null
+  return { value, who: names.get(row.answeredBy) ?? RESTRO, at: row.answeredAt }
+}
+
+function refundRecordOf(row: RecordRow, names: ReadonlyMap<string, Who>): RefundRecord {
+  const receiptUnknown = row.receiptUnknown && !row.noReceipt
+  return {
+    unknown: refundNotKnown(row),
+    answer: answerOf(row, names),
+    receiptUnknown,
+    noReceiptSaid:
+      !receiptUnknown || row.noReceiptAt === null || row.noReceiptBy === null
+        ? null
+        : { who: names.get(row.noReceiptBy) ?? RESTRO, at: row.noReceiptAt },
+  }
+}
 
 /** What is wrong with a payment at the end of the night. */
 export type NightPayProblem =
@@ -240,7 +313,7 @@ export interface NightMoneySections {
 }
 
 /** One refund of section 5. */
-export interface NightRefund {
+export interface NightRefund extends RefundRecord {
   readonly refundId: string
   readonly paymentId: string
   readonly paymentNumber: string
@@ -336,6 +409,8 @@ export interface NightPayments {
     readonly booking: string | null
     /** The service day the refund was seen on. */
     readonly serviceDate: string
+    /** Nobody knows whether a receipt was printed (#1290): a storno only if one was. */
+    readonly receiptUnknown: boolean
   }[]
   /** The ones that did not end charged first; every payment after "Show all" (`all`). */
   readonly rows: readonly NightPaymentRow[]
@@ -681,6 +756,7 @@ export async function readNightPayments(
             numbered: refund.name === null && refund.number !== null,
             booking: refund.booking?.partyLabel ?? null,
             serviceDate: refund.serviceDate,
+            receiptUnknown: refund.receiptUnknown,
           }))
         : []
     const money = full ? await moneySections(tx, venue, day) : null
@@ -974,11 +1050,10 @@ async function moneySections(
       receiptNumber: payments.receiptNumber,
       serviceDate: paymentRefunds.serviceDate,
       seenAt: paymentRefunds.seenAt,
-      failedAt: paymentRefunds.failedAt,
+      ...recordColumns,
       stornoAt: paymentRefunds.stornoAt,
       stornoBy: paymentRefunds.stornoBy,
       origin: paymentRefunds.origin,
-      confirmedAt: paymentRefunds.confirmedAt,
       waitsForAccess: refundWaitsForAccessSql,
       noReceipt: refundHasNoReceipt(tx),
       stornoVia: sql<string | null>`(select l.via from ${logEntries} l
@@ -1005,7 +1080,13 @@ async function moneySections(
               and(
                 lt(paymentRefunds.serviceDate, day),
                 sql`${paymentRefunds.stornoAt} is null and ${paymentRefunds.failedAt} is null`,
-                or(isNull(paymentRefunds.providerRefundRef), not(refundHasNoReceipt(tx))),
+                // Of one whose end nobody knows (#1290): until a person answered, and then until its
+                // storno, unless a person recorded that no receipt was printed.
+                or(
+                  and(isNull(paymentRefunds.providerRefundRef), isNull(paymentRefunds.answer)),
+                  not(refundHasNoReceipt(tx)),
+                ),
+                not(noReceiptSaidSql),
               ),
             ),
           ),
@@ -1056,6 +1137,7 @@ async function moneySections(
   )
   const stornoNames = await whoOf(tx, [
     ...refundRows.flatMap((row) => (row.stornoBy === null ? [] : [row.stornoBy])),
+    ...answerActors(refundRows),
     ...askers.values(),
     ...failedIds.flatMap((id) => seenOf(id)?.actor ?? []),
   ])
@@ -1136,11 +1218,12 @@ async function moneySections(
         earlier:
           row.reservationId === null && row.songRequestId === null && row.serviceDate !== day,
         failed: row.failedAt !== null,
+        ...refundRecordOf(row, stornoNames),
         requestedBy:
           row.origin === 'line'
             ? (stornoNames.get(askers.get(row.refundId) ?? UNKNOWN_ASKER) ?? RESTRO)
             : null,
-        sending: ownRefund(row) && row.failedAt === null && row.confirmedAt === null,
+        sending: ownRefund(row) && refundUnderWay(row),
         waitsForAccess: row.waitsForAccess,
         noReceipt: row.noReceipt,
         storno:
@@ -1243,23 +1326,26 @@ export interface PaymentLineDetail {
   /**
    * Restro's own refund of the line, if one was asked (148): `sending` until the provider's list
    * shows it (D72), then `refunded`; `failed` when it did not go through, for every card or for
-   * one card of a group payment whose tries ran out (#987 item 2). `amountMinor` is what goes back,
-   * or, when `failed`, what did not go through; `refundedMinor` is what the provider confirmed.
+   * one card of a group payment whose tries ran out (#987 item 2); `unknown` while nobody knows how
+   * it ended (#1290), and nothing offers to send it again. `amountMinor` is what goes back, or what
+   * did not go through, or what nobody knows of; `refundedMinor` is what went back.
    */
   readonly refund: {
     readonly refundId: string
-    readonly state: 'sending' | 'refunded' | 'failed'
+    readonly state: StaffLineRefundState
     readonly amountMinor: number
     readonly refundedMinor: number
     /** One card's or more is not sent: the provider refuses Restro's access (#1290). */
     readonly waitsForAccess: boolean
     /** Who asked for the refund that stands first, from its request in the Log (#1211). */
     readonly by: Who
+    /** A person's answer about it (#1290), the newest of its cards'; null where none stands. */
+    readonly answer: RefundRecord['answer']
   } | null
 }
 
 /** One refund of a payment in its sheet. */
-export interface PaymentRefundLine {
+export interface PaymentRefundLine extends RefundRecord {
   readonly refundId: string
   readonly amountMinor: number
   readonly seenAt: Date
@@ -1330,8 +1416,7 @@ export async function readPaymentDetail(
           position: paymentRefunds.linePosition,
           holdId: paymentRefunds.holdId,
           amountMinor: paymentRefunds.amountMinor,
-          failedAt: paymentRefunds.failedAt,
-          confirmedAt: paymentRefunds.confirmedAt,
+          ...refundAnswerColumns,
           waitsForAccess: refundWaitsForAccessSql,
           actor: paymentRefunds.actor,
           serviceDate: paymentRefunds.serviceDate,
@@ -1383,11 +1468,10 @@ export async function readPaymentDetail(
             refundId: paymentRefunds.id,
             amountMinor: paymentRefunds.amountMinor,
             seenAt: paymentRefunds.seenAt,
-            failedAt: paymentRefunds.failedAt,
+            ...recordColumns,
             stornoAt: paymentRefunds.stornoAt,
             stornoBy: paymentRefunds.stornoBy,
             origin: paymentRefunds.origin,
-            confirmedAt: paymentRefunds.confirmedAt,
             waitsForAccess: refundWaitsForAccessSql,
             noReceipt: refundHasNoReceipt(tx),
             serviceDate: paymentRefunds.serviceDate,
@@ -1422,6 +1506,8 @@ export async function readPaymentDetail(
       ...askers.values(),
       ...steps.map((step) => step.actor),
       ...refundRows.flatMap((refund) => (refund.stornoBy === null ? [] : [refund.stornoBy])),
+      ...answerActors(refundRows),
+      ...answerActors(lineRefundRows),
     ])
     const stornoVias =
       refundRows.length === 0
@@ -1454,6 +1540,7 @@ export async function readPaymentDetail(
         amountMinor: refund.amountMinor,
         seenAt: refund.seenAt,
         failed: refund.failedAt !== null,
+        ...refundRecordOf(refund, names),
         origin:
           refund.origin === 'line' || refund.origin === 'share_ended' ? refund.origin : 'provider',
         requestedBy:
@@ -1490,6 +1577,8 @@ export async function readPaymentDetail(
                 refundedMinor: refund.refundedMinor,
                 waitsForAccess: rows.some((one) => one.waitsForAccess),
                 by: names.get(askers.get(refund.first.refundId) ?? UNKNOWN_ASKER) ?? RESTRO,
+                answer:
+                  rows.map((one) => answerOf(one, names)).findLast((one) => one !== null) ?? null,
               },
       }
     })
@@ -1546,6 +1635,16 @@ export async function readPaymentDetail(
               seenAt: refund.seenAt,
               failed: refund.failed,
               noReceipt: refund.noReceipt,
+              unknown: refund.unknown,
+              recorded:
+                refund.answer?.value === 'refunded'
+                  ? { who: evidenceWho(refund.answer.who), at: refund.answer.at }
+                  : null,
+              receiptUnknown: refund.receiptUnknown,
+              noReceiptSaid:
+                refund.noReceiptSaid === null
+                  ? null
+                  : { who: evidenceWho(refund.noReceiptSaid.who), at: refund.noReceiptSaid.at },
               storno:
                 refund.storno === null
                   ? null
@@ -1640,7 +1739,9 @@ export async function readNightPaymentsReport(
         ...stornoNotDone.map((refund) => ({
           name: refund.name,
           number: refund.number,
-          what: 'storno_not_done' as const,
+          what: refund.receiptUnknown
+            ? ('storno_if_receipt' as const)
+            : ('storno_not_done' as const),
           ...(refund.booking !== null
             ? { booking: true, paymentNumber: refund.paymentNumber }
             : {}),

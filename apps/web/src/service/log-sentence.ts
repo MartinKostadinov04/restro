@@ -418,6 +418,19 @@ export const SENTENCES = {
   'payment.refund_failed_seen': (l, c) =>
     c.say(l.refundSeenUndone ? 'lg_pay_refund_seen_undone' : 'lg_pay_refund_seen'),
   'payment.storno': (l, c) => c.say(l.stornoUndone ? 'lg_pay_storno_undone' : 'lg_pay_storno'),
+  // A refund whose result nobody knows (#1290, D214): Restro says so, a person records what they
+  // found or takes it back, and a person says that no receipt was printed.
+  'payment.refund_unknown': (l, c) => c.say('lg_ref_unknown', { amt: c.money(l.amountMinor ?? 0) }),
+  'payment.refund_answered': (l, c) =>
+    c.say(
+      l.refundAnswer === 'refunded'
+        ? 'lg_ref_said_yes'
+        : l.refundAnswer === 'not_refunded'
+          ? 'lg_ref_said_no'
+          : 'lg_ref_said_undone',
+      { amt: c.money(l.amountMinor ?? 0) },
+    ),
+  'payment.no_receipt': (l, c) => c.say(l.noReceiptUndone === true ? 'lg_nr_undone' : 'lg_nr'),
   'payment.dispute': (l, c) =>
     c.say('lg_pay_dispute', {
       state: c.say(

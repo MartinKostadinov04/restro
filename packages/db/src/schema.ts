@@ -3611,6 +3611,29 @@ export const paymentRefunds = restro.table(
      * card, each its own idempotency key. Null on a payment with one card.
      */
     holdId: text('hold_id'),
+    /**
+     * When Restro recorded that nobody knows whether this refund of its own went through (#1290): a
+     * call of it had no answer, no list of the provider's was read after that call, and the
+     * provider then removed Restro's access to the account. Kept once set: what is known since is
+     * the person's answer below, or the provider's own word (`confirmed_at`, `failed_at`).
+     */
+    unknownAt: timestamp('unknown_at', { withTimezone: true }),
+    /**
+     * What a person found out about a refund whose result isn't known: `refunded` or
+     * `not_refunded`, when, and who. Never the provider's confirmation (`confirmed_at` stays null).
+     * `not_refunded` sets `failed_at` too, so the row stands as a refund that did not go through
+     * everywhere. Taken back, all three are null again; the Log keeps every step.
+     */
+    answer: text('answer'),
+    answeredAt: timestamp('answered_at', { withTimezone: true }),
+    answeredBy: text('answered_by'),
+    /**
+     * When a person said that no receipt was printed for the money given back, and who (#1290). It
+     * counts only while Restro itself doesn't know (`receiptNotKnown`): a receipt known later asks
+     * for the storno again.
+     */
+    noReceiptAt: timestamp('no_receipt_at', { withTimezone: true }),
+    noReceiptBy: text('no_receipt_by'),
     ...serviceProvenance(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -3670,6 +3693,21 @@ export const paymentRefunds = restro.table(
     check(
       'payment_refunds_storno',
       sql`(${t.stornoAt} is null) = (${t.stornoBy} is null) and (${t.stornoBy} is null or ${t.stornoBy} ~ ${SERVICE_ACTOR_PATTERN})`,
+    ),
+    // Only a refund of Restro's own can be not known: the venue's own are the provider's word.
+    check(
+      'payment_refunds_unknown',
+      sql`${t.unknownAt} is null or ${t.origin} in ('line', 'share_ended')`,
+    ),
+    // An answer only to a refund whose result isn't known, whole or not at all; "not refunded"
+    // stands as failed until the provider itself names the refund: then its word decides.
+    check(
+      'payment_refunds_answer',
+      sql`(${t.answer} is null) = (${t.answeredAt} is null) and (${t.answer} is null) = (${t.answeredBy} is null) and (${t.answer} is null or (${t.unknownAt} is not null and ${t.answer} in ('refunded', 'not_refunded') and ${t.answeredBy} ~ ${SERVICE_ACTOR_PATTERN})) and (${t.answer} is distinct from 'not_refunded' or ${t.failedAt} is not null or ${t.providerRefundRef} is not null)`,
+    ),
+    check(
+      'payment_refunds_no_receipt',
+      sql`(${t.noReceiptAt} is null) = (${t.noReceiptBy} is null) and (${t.noReceiptBy} is null or ${t.noReceiptBy} ~ ${SERVICE_ACTOR_PATTERN})`,
     ),
     ...provenanceChecks('payment_refunds', t),
   ],

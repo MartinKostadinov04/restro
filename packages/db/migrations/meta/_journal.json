@@ -680,6 +680,13 @@
       "when": 1798313882400,
       "tag": "0096_refund_of_card_confirmed",
       "breakpoints": true
+    },
+    {
+      "idx": 97,
+      "version": "7",
+      "when": 1798328419296,
+      "tag": "0097_refund_not_known",
+      "breakpoints": true
     }
   ]
 }

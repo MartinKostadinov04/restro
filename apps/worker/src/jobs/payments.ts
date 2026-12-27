@@ -143,6 +143,7 @@ import {
   prepaymentReceiptAsk,
   quantityKey,
   READ_BACK_EVERY_MS,
+  refundResultColumns,
   type ServiceOptions,
   SHARE_CAPTURE_TRIES,
   SHARE_SHORT,
@@ -4225,8 +4226,7 @@ async function shareRefundsSent(env: PaymentEnvironment, target: PaymentJob): Pr
     const tries = await tx
       .select({
         holdId: paymentRefunds.holdId,
-        failedAt: paymentRefunds.failedAt,
-        providerRefundRef: paymentRefunds.providerRefundRef,
+        ...refundResultColumns,
       })
       .from(paymentRefunds)
       .where(

@@ -16,7 +16,6 @@
 
 import {
   alerts,
-  authUser,
   bars,
   type DbPool,
   devicePairingCodes,
@@ -64,7 +63,9 @@ import { sentOrderLinesOf } from './sent-lines'
 import { type ReadServiceDayTotals, readStoredTotals, serviceDayTotals } from './service-day-close'
 import { itemIdsOfLogEntry } from './sold-out-mark'
 import { withoutTipMinor } from './staff-amount'
-import { staffNames } from './staff-names'
+import { RESTRO, type Who, whoOf } from './staff-names'
+
+export { RESTRO, type Who, whoOf }
 
 /**
  * The Log kinds that name a refund's own amount, which may hold the tip: those who read no tips never
@@ -74,6 +75,8 @@ const REFUND_LOG_KINDS = [
   'payment.refund_seen',
   'payment.refund_requested',
   'payment.refund_sent',
+  'payment.refund_unknown',
+  'payment.refund_answered',
 ] as const
 
 /** The states that never reached the bill: what "Not added" counts. */
@@ -87,15 +90,6 @@ export const MAX_ROWS = 2000
 
 /** Rows to a page of the sent orders and the Log. */
 export const PAGE_SIZE = 100
-
-/** Who did a step, worded by the screen. */
-export type Who =
-  | { readonly kind: 'person'; readonly name: string }
-  /** Restro itself: the worker, a guard, a connector. */
-  | { readonly kind: 'restro' }
-  /** A person of Restro's team, never named (D211): the account stays in the record. */
-  | { readonly kind: 'restro_team' }
-  | { readonly kind: 'guest' }
 
 /** The refusals of these reads. */
 export type NightRefusal = TonightRefusal
@@ -212,36 +206,6 @@ export function dayOf(asked: string | undefined, today: string): string {
 function like(text: string): string {
   return text.replace(/[\\%_]/g, (char) => `\\${char}`)
 }
-
-/** Who the actors are: a person's name, Restro's team, Restro itself, or a guest's phone. */
-export async function whoOf(tx: ReadTx, actors: readonly string[]): Promise<Map<string, Who>> {
-  const named = new Map<string, Who>()
-  const memberIds: string[] = []
-  const accountIds: string[] = []
-  for (const actor of new Set(actors)) {
-    if (actor === 'guest') named.set(actor, { kind: 'guest' })
-    else if (actor.startsWith('staff:')) memberIds.push(actor.slice(6))
-    else if (actor.startsWith('user:')) accountIds.push(actor.slice(5))
-    else if (actor.startsWith('operator:')) named.set(actor, { kind: 'restro_team' })
-    else named.set(actor, { kind: 'restro' })
-  }
-  if (memberIds.length > 0 || accountIds.length > 0) {
-    const people = await staffNames(tx, { staffMemberIds: memberIds, userIds: accountIds })
-    for (const [actor, name] of people) named.set(actor, { kind: 'person', name })
-    // A signed-in account that is no staff member (a shared device's account): its own name.
-    const bare = accountIds.filter((id) => !named.has(`user:${id}`))
-    if (bare.length > 0) {
-      const users = await tx
-        .select({ id: authUser.id, name: authUser.name })
-        .from(authUser)
-        .where(inArray(authUser.id, bare))
-      for (const user of users) named.set(`user:${user.id}`, { kind: 'person', name: user.name })
-    }
-  }
-  return named
-}
-
-export const RESTRO: Who = { kind: 'restro' }
 
 // ───────────────────────────── sent orders ─────────────────────────────
 

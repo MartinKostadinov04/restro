@@ -127,6 +127,7 @@ import {
 import { preOpeningAlert } from './pre-opening'
 import { recordReading } from './readings'
 import { receiptBrought, receiptUnbrought } from './receipt-brought'
+import { REFUND_ANSWER_COMMANDS } from './refund-answers'
 import { paymentRefundLine, paymentRefundRouteOn, paymentRefundSent } from './refund-line'
 import { RESERVATION_COMMANDS } from './reservations/commands'
 import { PREPAYMENT_RECEIPT_COMMANDS } from './reservations/prepayment-receipt'
@@ -828,6 +829,9 @@ export const SERVICE_COMMANDS = {
   ...CAPTURE_STOPPED_COMMANDS,
   // #1290: what waits for the provider's access, and whom Restro tells after 30 minutes.
   ...ACCESS_WAIT_COMMANDS,
+  // #1290: what a person records about a refund nobody knew the end of, and that no receipt was
+  // printed for money that went back (each with its Undo within the window).
+  ...REFUND_ANSWER_COMMANDS,
   // #113: a pay-first sent order entered on a payment table, and its check before the close.
   ...PAY_FIRST_COMMANDS,
   // #543: a group payment's holds (the guests' and staff's commands, and the worker's steps).

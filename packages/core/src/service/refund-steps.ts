@@ -8,8 +8,8 @@ import { type PAYMENT_ACCESS_WAITING_KIND, PAYMENT_STUCK_KIND } from './alert-ru
 import type { ServiceTx } from './definition'
 
 /**
- * The step of a refund's calls (`payment.refund_sent`): one `attempting` row before the first, then
- * the calls that left the refund to be sent. It names the refund by its key and no card, so no reader
+ * The step of a refund's calls (`payment.refund_sent`): one `attempting` row before the first and
+ * before each that follows a refusal, then the calls that left the refund to be sent. It names the refund by its key and no card, so no reader
  * of a card's steps takes it for one of the hold's.
  */
 export const REFUND_LINE_STEP = 'refundLine'
@@ -46,9 +46,9 @@ export const refundAttemptedSql = sql<boolean>`exists(select 1 from ${paymentSte
  * with its row, and only for one that is not sent and did not fail.
  */
 export const refundWaitsForAccessSql = sql<boolean>`(${paymentRefunds.providerRefundRef} is null
-  and ${paymentRefunds.failedAt} is null
+  and ${paymentRefunds.failedAt} is null and ${paymentRefunds.unknownAt} is null
   and coalesce((select s.outcome = 'refused' from ${paymentSteps} s
-    where ${callsOfRefund} order by s.seq desc limit 1), false))`
+    where ${callsOfRefund} and s.outcome <> 'attempting' order by s.seq desc limit 1), false))`
 
 /** How often access may refuse a refund before it is asked less often. */
 const REFUSALS_BEFORE_REST = 30

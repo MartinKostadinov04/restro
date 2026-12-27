@@ -18,6 +18,7 @@ import { paymentRefunds, payments, type ReadTx, reservations } from '@restro/db'
 import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 
+import { type RefundResultRow, refundAnswerColumns } from './refund-result'
 import { refundWaitsForAccessSql } from './refund-steps'
 import { advanceHeld } from './reservations/money'
 
@@ -70,17 +71,17 @@ export async function advancePrepaymentOf(
 }
 
 /** One part of a bill's line refund that went back to the booking's prepayment (D181). */
-export interface AdvanceLineRefund {
+export interface AdvanceLineRefund extends RefundResultRow {
   /** The bill whose line it refunds. */
   readonly billPaymentId: string
+  readonly answeredAt: Date | null
+  readonly answeredBy: string | null
   /** The prepayment it went back to: the row's own payment. */
   readonly paymentId: string
   readonly refundId: string
   readonly position: number
   readonly holdId: null
   readonly amountMinor: number
-  readonly failedAt: Date | null
-  readonly confirmedAt: Date | null
   /** Not sent: the provider refuses Restro's access, and it goes once access is back (#1290). */
   readonly waitsForAccess: boolean
   readonly actor: string
@@ -104,8 +105,7 @@ export async function advanceLineRefunds(
       refundId: paymentRefunds.id,
       position: paymentRefunds.linePosition,
       amountMinor: paymentRefunds.amountMinor,
-      failedAt: paymentRefunds.failedAt,
-      confirmedAt: paymentRefunds.confirmedAt,
+      ...refundAnswerColumns,
       waitsForAccess: refundWaitsForAccessSql,
       actor: paymentRefunds.actor,
     })

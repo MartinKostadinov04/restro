@@ -225,7 +225,8 @@ export type ShareHoldState = (typeof SHARE_HOLD_STATES)[number]
  * it ended after some cards were taken, and each is being refunded in full; or (`not_charged`,
  * D213) Restro lost access to the venue's payment account before the card was charged; or
  * (`refund_failed`, #1290) this guest's own card was charged and could not be refunded; or
- * (`paying_paused`, #1290) card payments stopped first. `other` carries no reason of its own.
+ * (`refund_unknown`, #1290) nobody knows whether it was refunded; or (`paying_paused`, #1290) card
+ * payments stopped first. `other` carries no reason of its own.
  */
 export const SHARE_ENDS = [
   'expired',
@@ -234,6 +235,7 @@ export const SHARE_ENDS = [
   'bill_changed',
   'refunded',
   'refund_failed',
+  'refund_unknown',
   'not_charged',
   'paying_paused',
   'other',
