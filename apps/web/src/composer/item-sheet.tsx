@@ -626,7 +626,7 @@ export function ItemSheet({
               data-testid="item-panel"
             >
               {view === 'history' ? (
-                <div className="grid gap-3">
+                <div className="grid min-w-0 grid-cols-1 gap-3">
                   <Button
                     type="button"
                     variant="outline"
