@@ -1735,7 +1735,7 @@ ${NAME_FIT_CSS}
     padding-top: 0;
   }
 }
-/* One line on a phone (#1038): the title keeps clear of the tools above it, and on the narrowest
+/* One line on a phone: the title keeps clear of the tools above it, and on the narrowest
    screens the logo gives way, so a word of the venue's name is not cut in two. */
 @media (max-width: 640px) {
   .rm[data-header-arrangement="compact"] .rm-titleblock {
