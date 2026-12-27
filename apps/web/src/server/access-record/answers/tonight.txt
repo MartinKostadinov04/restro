@@ -186,6 +186,19 @@ tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations
 every module off | owner, DJ, staff, marked | refused
 ordering off | staff without reservations.tonight | refused
 
+## logEndedAction
+own sign-in | owner, admin, venue owner, Restro's team, Restro's team as member | ok
+own sign-in | member, staff, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, another organisation | refused
+own sign-in | manager | ok, but frame.canConnect false
+own sign-in | staff and log | ok, but frame.can.{endNight, followUp, lift}, frame.{canConnect, canExport} false
+own sign-in | left, nobody | sent to /login
+own sign-in | Restro's team before entering | sent to /organizations
+one old permission | log.view | ok, but frame.can.{answer, endNight, followUp, lift, openClose, pause, resume, soldOut}, frame.{canConnect, canExport} false
+tablet, nobody named | marked, paired | refused
+tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | refused
+every module off | owner, DJ, staff, marked | refused
+ordering off | staff without reservations.tonight | refused
+
 ## markPaymentTableAction
 own sign-in | owner, admin, venue owner, Restro's team, Restro's team as member | table_open
 own sign-in | member, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere | permission_denied

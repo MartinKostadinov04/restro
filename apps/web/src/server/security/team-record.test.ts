@@ -93,6 +93,7 @@ const WRITES_NOTHING = [
   'sentOrdersAction',
   'sentOrderDetailAction',
   'logAction',
+  'logEndedAction',
   'nightPaymentsAction',
   'paymentDetailAction',
   'paymentEvidenceAction',
