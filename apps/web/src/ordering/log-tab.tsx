@@ -147,6 +147,11 @@ function Content({
     setTarget(null)
   }, [target, shown])
 
+  // A Log that could not load takes the lines away with no blur: the mark goes with them.
+  useEffect(() => {
+    if (feed.failed) setLedTo(null)
+  }, [feed.failed])
+
   /** Shows a line of the night on the screen: whatever hides it is cleared first. */
   const showEntry = (seq: number) => {
     setText('')
@@ -292,7 +297,7 @@ function Content({
         <button
           type="button"
           data-row
-          className={`flex min-h-11 w-full min-w-0 flex-1 items-start gap-3 text-left outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring ${indent}`}
+          className={`flex min-h-11 w-full min-w-0 flex-1 items-start gap-3 text-left outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring in-data-with-why:focus-visible:ring-0 ${indent}`}
           onClick={() => (line.sentOrderId === null ? setPayment(opens) : setOpen(opens))}
         >
           {content}
@@ -334,12 +339,13 @@ function Content({
                   if (document.activeElement !== event.currentTarget) setLedTo(null)
                 }}
               >
-                {/* A row with a "Why" is grey as one under the pointer, its "Why" included. */}
+                {/* A row with a "Why" is grey, and has the keyboard's ring, as one: its "Why" included. */}
                 <div
+                  data-with-why={line.why === undefined ? undefined : true}
                   className={
                     line.why === undefined
                       ? undefined
-                      : 'transition-colors [@media(hover:hover)]:has-[[data-row]:hover]:bg-accent'
+                      : 'transition-colors has-[[data-row]:focus-visible]:ring-2 has-[[data-row]:focus-visible]:ring-ring [@media(hover:hover)]:has-[[data-row]:hover]:bg-accent'
                   }
                 >
                   {folds === null ? (

@@ -466,12 +466,21 @@ test.describe('the Log', () => {
     await page.setViewportSize(TABLET)
     await why.press('Enter')
     await expect(stop).toBeFocused()
+    await expect(stop).toHaveAttribute('data-led-to', 'true')
     await expect(stop.getByTestId('log-ended-line')).toHaveCount(3)
     // Under the pointer the row is grey as one, with its "Why".
     await paymentAt('1').getByRole('button').first().hover()
     const grey = () =>
       why.evaluate((el) => getComputedStyle(el.parentElement as HTMLElement).backgroundColor)
     await expect.poll(grey).not.toBe('rgba(0, 0, 0, 0)')
+    // The keyboard's ring goes around it as one too, never through the words of its "Why".
+    await why.focus()
+    await page.keyboard.press('Shift+Tab')
+    const ringed = paymentAt('1').getByRole('button').first()
+    await expect(ringed).toBeFocused()
+    const ring = (el: Element) => /0px 0px 0px 2px/.test(getComputedStyle(el).boxShadow)
+    expect(await ringed.evaluate(ring)).toBe(false)
+    expect(await why.locator('..').evaluate(ring)).toBe(true)
     // A tap leaves a mark on the line it leads to, which goes once the person moves on.
     await stop.getByRole('button', { name: 'Hide the steps' }).click()
     await expect(stop).not.toHaveAttribute('data-led-to')
@@ -479,6 +488,12 @@ test.describe('the Log', () => {
     await expect(stop).toHaveAttribute('data-led-to', 'true')
     expect(await stop.evaluate((el) => getComputedStyle(el).boxShadow)).not.toBe('none')
     await expect(stop.getByTestId('log-ended-line')).toHaveCount(3)
+    // A Log that could not load takes the mark away too: it is not there when the lines are back.
+    await page.context().setOffline(true)
+    await expect(stop).toHaveCount(0, { timeout: 15_000 })
+    await page.context().setOffline(false)
+    await expect(stop).toBeVisible({ timeout: 15_000 })
+    await expect(stop).not.toHaveAttribute('data-led-to')
     // Unfolded on a phone, nothing goes past the screen's edge.
     await page.setViewportSize(PHONE)
     await expect(stop.getByTestId('log-ended-list')).toBeVisible()
