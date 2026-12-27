@@ -6,7 +6,7 @@
 // - `listed`: every language of the menu. Where people write texts: the Studio, the item panel,
 //   tags, "Fill in from a file". A translation can be finished before guests see it.
 // - `shown`: the languages guests see. The publisher, the guest page, every reminder of a missing
-//   text.
+//   text, except the list in the venue's settings, which counts every listed language (#1374).
 //
 // The main language is a menu setting: it moves nothing outside the menu. What everything else
 // follows, the country a typed phone number is read in and the language Restro writes to staff in,
