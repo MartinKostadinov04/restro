@@ -78,6 +78,7 @@ import {
 } from './reservations/prepaid-credit'
 import { type Advance, advanceOf, deductionOn } from './reservations/prepayment-deduction'
 import { accepted, refused, type ServiceResult } from './results'
+import { causeOfEnding } from './stop-cause'
 import { readTableCapabilities } from './table-capabilities'
 
 export {
@@ -512,11 +513,21 @@ export async function recordPayFinished(
 /** The Log's line of a payment's step on its route (#111): a money record, kept 18 months. */
 export async function logPayment(
   stx: ServiceTx,
-  payment: Pick<PaymentRow, 'id' | 'tableId' | 'sittingId' | 'state'>,
+  payment: Pick<
+    PaymentRow,
+    'id' | 'tableId' | 'sittingId' | 'state' | 'providerKind' | 'providerAccountRef'
+  >,
   to: string,
   reason: string | null = null,
   details?: Readonly<Record<string, string | number | boolean | null>>,
 ): Promise<void> {
+  const cause = await causeOfEnding(stx, {
+    paymentId: payment.id,
+    from: payment.state,
+    to,
+    reason,
+    kept: payment,
+  })
   await stx.log({
     kind: 'payment.state',
     paymentId: payment.id,
@@ -525,6 +536,7 @@ export async function logPayment(
     fromState: payment.state,
     toState: to,
     ...(reason === null ? {} : { reason }),
+    ...cause,
     ...(details === undefined ? {} : { details: { ...details } }),
   })
 }

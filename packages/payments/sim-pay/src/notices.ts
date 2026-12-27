@@ -57,6 +57,8 @@ export function simPayNotice(event: SimPayEvent): ProviderNotice {
     kind: simPayNoticeKind(event.type),
     accountRef: providerRef(event.account),
     objectRef: providerRef(event.object),
+    // The simulator's event carries no time of its own; only its signature does.
+    providerAt: null,
   }
 }
 

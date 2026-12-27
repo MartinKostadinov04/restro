@@ -401,6 +401,8 @@ export const ProviderNoticeSchema = z.strictObject({
   accountRef: ProviderRefSchema.nullable(),
   /** The object the event is about (a payment, a refund, a dispute), read back before acting. */
   objectRef: ProviderRefSchema.nullable(),
+  /** When it happened by the provider's own clock (#1290), or null when the provider gives no time. */
+  providerAt: z.date().nullable(),
 })
 export type ProviderNotice = z.output<typeof ProviderNoticeSchema>
 

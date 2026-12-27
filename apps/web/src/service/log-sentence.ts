@@ -334,6 +334,19 @@ export const SENTENCES = {
     l.restroKey === true
       ? c.say('lg_paying_key')
       : c.say('lg_paying_refused', { provider: l.provider ?? c.say('pb_provider_none') }),
+  // Restro's access to an account is gone (#1290): removed or closed at the provider, now or at an
+  // account the venue used before. Never a Disconnect, which a person does in Restro.
+  'payment_account.removed': (l, c) =>
+    c.say(
+      l.accountRemoved?.closed === true
+        ? l.accountRemoved.earlier
+          ? 'lg_account_closed_earlier'
+          : 'lg_account_closed'
+        : l.accountRemoved?.earlier === true
+          ? 'lg_account_removed_earlier'
+          : 'lg_account_removed',
+      { provider: l.provider ?? c.say('pb_provider_none') },
+    ),
   'guard.tripped': (l, c) => c.say('lg_guard', { what: c.say(`lg_g_${l.guard ?? 'other'}`) }),
   // Which settings changed, by their part of Settings (S15): "Settings changed: ordering hours".
   'settings.changed': (l, c) =>

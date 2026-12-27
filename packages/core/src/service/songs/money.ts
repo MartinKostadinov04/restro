@@ -75,6 +75,7 @@ import { stopHeldWhilePaused } from '../capture-stop-rule'
 import type { ServiceTx } from '../definition'
 import { recordRetainUntil } from '../log'
 import { accepted, refused, type ServiceResult } from '../results'
+import { causeOfEnding } from '../stop-cause'
 import {
   clockNow,
   fillAwaitingSet,
@@ -238,6 +239,7 @@ export async function releaseSongHold(
     // Never `refunded`: nothing was taken, so there is nothing to give back (row 1.18).
     toState: 'released',
     reason: command.reason,
+    ...(await endingCause(stx, payment, 'released', command.reason)),
     details: {
       amountMinor: payment.amountMinor ?? 0,
       currency: payment.currency ?? request.currency,
@@ -255,6 +257,17 @@ export async function releaseSongHold(
   if (settings !== null) await restateStandingMoney(stx, request, settings)
   return accepted(null, { details: { state: 'released' } })
 }
+
+/** What a song payment's ending links to: the entry of what stopped it, or nothing (#1290). */
+const endingCause = (
+  stx: ServiceTx,
+  payment: Pick<
+    typeof payments.$inferSelect,
+    'id' | 'state' | 'providerKind' | 'providerAccountRef'
+  >,
+  to: string,
+  reason: string,
+) => causeOfEnding(stx, { paymentId: payment.id, from: payment.state, to, reason, kept: payment })
 
 /**
  * `songs.account_gone` (D213, #1290): the venue removed Restro at the account this payment was asked
@@ -300,6 +313,7 @@ export async function songAccountGone(
     fromState: payment.state,
     toState: state,
     reason: ACCESS_REMOVED_REASON,
+    ...(await endingCause(stx, payment, state, ACCESS_REMOVED_REASON)),
     details: {
       amountMinor: payment.amountMinor ?? 0,
       currency: payment.currency ?? request.currency,
@@ -825,6 +839,7 @@ export async function songHoldUnknown(
     fromState: payment.state,
     toState: 'cancelling',
     reason,
+    ...(await endingCause(stx, payment, 'cancelling', reason)),
     details: { amountMinor: payment.amountMinor ?? 0, currency: payment.currency },
   })
   return accepted(null, { details: { state: 'cancelling', changed: true, reason } })

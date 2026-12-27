@@ -345,25 +345,39 @@ async function registerDomain(
 
 export type LostOutcome = 'lost' | 'unknown_account'
 
+/** The provider's message that says it, for the Log (#1290): times as ISO strings. */
+export interface LostNotice {
+  readonly eventId: string
+  readonly providerAt: string | null
+  readonly receivedAt: string
+}
+
 /**
  * The provider says the venue took Restro's access away (D125 2.4): paying pauses at once and
- * owners and managers are alerted, whatever a reading of the account would say. The notice is
+ * the venue is alerted, whatever a reading of the account would say. The notice is
  * signature-checked and stored once by its event id, and `payment_account.lost` is idempotent. No
  * read-back gates it: what a provider's read of an account answers after the venue disconnects is
  * not documented (docs/deliverables/2026-10-22-stripe-knowledge.md, Open), so a read that works
  * proves nothing about access.
  *
- * `reason` is `account_closed` where a reading said the venue closed the account.
+ * `reason` is `account_closed` where a reading said the venue closed the account. `notice` is the
+ * message that proved it, absent where a reading did.
  */
 export async function recordLostAccess(
   env: ConnectionEnv,
   target: { readonly tenantId: string; readonly venueId: string },
   accountRef: string,
   reason: GoneReason = 'access_removed',
+  notice?: LostNotice,
 ): Promise<LostOutcome> {
   const { result } = await applyService(
     env.pool,
-    { type: 'payment_account.lost', accountRef, reason },
+    {
+      type: 'payment_account.lost',
+      accountRef,
+      reason,
+      ...(notice === undefined ? {} : { notice }),
+    },
     asWorker(env, target),
   )
   return result.status === 'accepted' ? 'lost' : 'unknown_account'

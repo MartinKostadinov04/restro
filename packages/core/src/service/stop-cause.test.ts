@@ -11,6 +11,7 @@ import { newId } from '../ids'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import type { ServiceActor } from './context'
 import { applyService, type ServiceCommand } from './index'
+import { type AccountCauses, causeAt } from './stop-cause'
 
 const FACTS = {
   controlAnswer: '200',
@@ -112,7 +113,7 @@ describe.skipIf(!hasDatabase)('the cause of a stop (as the restro_app role)', ()
         type: 'paying.breaker',
         action,
         cause: 'provider_unreachable',
-        breaker: { cause: 'provider_unreachable' },
+        breaker: { open: { cause: 'provider_unreachable' } },
       },
       'worker',
       at,
@@ -122,7 +123,7 @@ describe.skipIf(!hasDatabase)('the cause of a stop (as the restro_app role)', ()
       type: 'paying.breaker',
       action: 'pause',
       cause,
-      breaker: { cause },
+      breaker: { open: { cause } },
       access: { accountRef: account, providerKind: 'sim-pay', facts: FACTS },
     })
 
@@ -273,14 +274,28 @@ describe.skipIf(!hasDatabase)('the cause of a stop (as the restro_app role)', ()
       ).toEqual([])
     })
 
-    it.each(['current', 'disconnected'])(
+    it.each(['current', 'disconnected', 'earlier'])(
       'the same message twice, and one after a read proved it: one entry (%s account)',
       async (which) => {
-        if (which === 'disconnected') await disconnect()
-        await removed(account, { facts: FACTS })
-        await removed()
-        await removed()
-        const all = await removals()
+        const ref = account
+        if (which !== 'current') await disconnect()
+        if (which === 'earlier') {
+          // Only a removal makes the venue's next account another one: it is taken back here.
+          await removed(ref)
+          account = await connect()
+          await world.owner.query(
+            `update restro.payment_accounts
+                set checks = jsonb_set(checks, '{earlierAccounts,0,removedAt}', 'null')
+              where venue_id = $1`,
+            [world.venueId],
+          )
+        }
+        await removed(ref, { facts: FACTS })
+        await removed(ref)
+        await removed(ref)
+        const all = (await removals()).filter(
+          (row) => which !== 'earlier' || row.details.account === which,
+        )
         expect(all).toHaveLength(1)
         expect(all[0]?.details).toMatchObject({ account: which, ...FACTS })
         expect(all[0]?.details).not.toHaveProperty('noticeId')
@@ -378,6 +393,26 @@ describe.skipIf(!hasDatabase)('the cause of a stop (as the restro_app role)', ()
       expect(await stopCause(id)).toMatchObject({ reason: 'paying_paused' })
     })
 
+    it.each(['restriction', 'outage'])('two stops at once: the first (%s)', async (first) => {
+      if (first === 'outage') await outage('pause')
+      await reading(false)
+      if (first === 'restriction') await outage('pause')
+      const id = await seed()
+      await accepted({ type: 'payment.stop_capture', paymentId: id, reason: 'paying_paused' })
+      expect(await stopCause(id)).toMatchObject({
+        reason: first === 'outage' ? 'paying_paused' : 'payments_lost',
+      })
+    })
+
+    it('a removal while an outage’s pause stands: the removal', async () => {
+      await outage('pause')
+      const id = await seed()
+      await removed()
+      const [removal] = await removals()
+      expect(removal).toBeDefined()
+      expect((await endedByRemoval(id))?.seq).toBe(removal?.seq)
+    })
+
     it('a worker that records the stop itself: what stops paying now', async () => {
       await outage('pause')
       const id = await seed()
@@ -395,6 +430,43 @@ describe.skipIf(!hasDatabase)('the cause of a stop (as the restro_app role)', ()
         reason: 'cancelled',
       })
       expect(await endingCause(id, 'released')).toBeNull()
+    })
+
+    it('a payment its guest was cancelling when paying stopped: its record says so, its ending not', async () => {
+      const id = await seed('cancelling')
+      await outage('pause')
+      expect(await stopCause(id)).toMatchObject({ reason: 'paying_paused' })
+      await accepted({
+        type: 'payment.settle',
+        paymentId: id,
+        from: 'cancelling',
+        reason: 'cancelled',
+      })
+      expect(await endingCause(id, 'released')).toBeNull()
+    })
+
+    it('a payment already ending for one stop when another came: still the first', async () => {
+      await reading(false)
+      const [restricted] = await entries('settings.changed')
+      const id = await seed('cancelling')
+      await world.owner.query(
+        `insert into restro.log_entries
+           (tenant_id, venue_id, service_date, kind, payment_id, from_state, to_state, reason,
+            cause_seq, retention, source, actor, job_id)
+         values ($1, $2, current_date, 'payment.state', $3, 'priced', 'cancelling',
+                 'paying_paused', $4, 'record', 'restro', 'system', 'test-seed')`,
+        [world.tenantId, world.venueId, id, restricted?.seq],
+      )
+      await reading(true)
+      await outage('pause')
+      await accepted({
+        type: 'payment.settle',
+        paymentId: id,
+        from: 'cancelling',
+        reason: 'paying_paused',
+      })
+      expect(restricted).toBeDefined()
+      expect((await endingCause(id, 'released'))?.seq).toBe(restricted?.seq)
     })
 
     it('a payment cancelled before its card was asked for, since paying had stopped', async () => {
@@ -501,5 +573,24 @@ describe.skipIf(!hasDatabase)('the cause of a stop (as the restro_app role)', ()
       expect(await stored()).toEqual(expect.arrayContaining([{ lost: 'list' }]))
       expect(await told()).toHaveLength(1)
     })
+  })
+})
+
+describe('causeAt', () => {
+  const paused: AccountCauses = {
+    providerKind: 'sim-pay',
+    accountRef: 'acct_now',
+    checks: {},
+    pausedAt: new Date('2026-12-20T20:00:00.000Z'),
+    pausedSeq: 7,
+    breaker: { open: { cause: 'provider_unreachable' } },
+  }
+
+  it('never says an outage ended a payment whose access was refused', () => {
+    expect(causeAt(paused, null, false)).toBe(7)
+    expect(causeAt(paused, null, true)).toBeNull()
+    expect(causeAt({ ...paused, breaker: { open: { cause: 'access_refused' } } }, null, true)).toBe(
+      7,
+    )
   })
 })

@@ -19,11 +19,17 @@
 //   which reads the provider again and moves the payment on;
 // - an `account` notice (the venue's account changed) reads the connection back and records it; an
 //   `access_lost` notice (the venue took Restro's access away) pauses paying at once and alerts the
-//   venue's owners and managers, with no reading in the way (#109);
+//   venue, with no reading in the way (#109);
 // - Restro never refunds: no provider call here moves money.
 // A notice whose reading failed or found our side not ready stays for the next run; one still
 // waiting after a day is logged as an error, once a day. A notice of a provider this worker does
 // not have is not read at all: it waits, unlooked at, until that provider is wired.
+//
+// What a handled notice came to is stored with the time it was handled. Two kinds of notice belong
+// to no venue's Log, so Restro's team is told directly, once each (#1290): a removal at an account
+// no venue has, and any notice still waiting after a day. That a notice was told is stored on it,
+// only once the message went out: a restart never tells it twice, and a failed send is tried again
+// on the next run.
 //
 // A run pages through the waiting notices by `seq`, so notices that keep waiting never hide the
 // ones stored after them. It looks at most `NOTICE_RUN_CAP` notices, or as many as it gets
@@ -44,15 +50,21 @@ import {
   type AccountVenue,
   applyService,
   markProviderNoticeHandled,
+  markProviderNoticeTold,
   paymentAccountVenues,
   type StoredProviderNotice,
   unhandledProviderNotices,
+  untoldProviderNotices,
 } from '@restro/core/service'
-import type { DbPool } from '@restro/db'
+import type { DbPool, ProviderNoticeOutcome } from '@restro/db'
 
+import { providerDisplayName } from '../connectors'
 import type { Logger } from '../logger'
 import { type ConnectionProvider, readAccount, recordLostAccess } from '../payments/connection'
 import { defineJob, type JobDefinition, type JobQueue } from './types'
+
+/** The most notices Restro's team is told about in one run; the next run goes on. */
+export const NOTICE_TELL_CAP = 20
 
 /** The notices read in one page. */
 export const NOTICE_PAGE = 100
@@ -121,6 +133,8 @@ export interface ProviderNoticesDeps {
   readonly providers: NoticeProviders
   /** The page size and the per-run cap; the defaults above unless a test sets them. */
   readonly limits?: { readonly page: number; readonly perRun: number }
+  /** Restro's team's chat, or null where it is not set: a notice then stays untold, and logged. */
+  readonly notify?: ((text: string) => Promise<void>) | null
 }
 
 /** What the job keeps from one run to the next, in memory (a restart starts over). */
@@ -161,6 +175,7 @@ function asNotice(stored: StoredProviderNotice): ProviderNotice {
     kind: stored.kind,
     accountRef: stored.accountRef === null ? null : providerRef(stored.accountRef),
     objectRef: stored.objectRef === null ? null : providerRef(stored.objectRef),
+    providerAt: stored.providerAt,
   }
 }
 
@@ -181,8 +196,8 @@ export async function handleProviderNotice(
 ): Promise<NoticeOutcome> {
   const { pool, log } = env
   const about = { seq: stored.seq, providerKind: stored.providerKind, kind: stored.kind }
-  const handled = async (outcome: NoticeOutcome): Promise<NoticeOutcome> => {
-    await markProviderNoticeHandled(pool, stored.seq)
+  const handled = async (outcome: ProviderNoticeOutcome): Promise<NoticeOutcome> => {
+    await markProviderNoticeHandled(pool, stored.seq, outcome)
     return outcome
   }
 
@@ -231,7 +246,17 @@ export async function handleProviderNotice(
     try {
       // Lost access pauses paying at once on the signed notice alone: no reading gates it.
       if (stored.kind === 'access_lost') {
-        const outcome = await recordLostAccess(connection, target, stored.accountRef)
+        const outcome = await recordLostAccess(
+          connection,
+          target,
+          stored.accountRef,
+          'access_removed',
+          {
+            eventId: stored.eventId,
+            providerAt: stored.providerAt?.toISOString() ?? null,
+            receivedAt: stored.receivedAt.toISOString(),
+          },
+        )
         return handled(outcome === 'unknown_account' ? 'unknown_account' : 'connection')
       }
       if (!providers.has(stored.providerKind)) return 'waiting'
@@ -367,8 +392,57 @@ export async function handleProviderNotice(
   return handled('refused')
 }
 
-/** One run: the unhandled notices of the providers this worker has, page by page by `seq`. */
+/** What Restro's team reads of a notice that belongs to no venue (English, as its other messages). */
+const TEAM_WORDS = {
+  no_venue: (provider: string) =>
+    `A message from ${provider} says that Restro’s access to an account was removed, but no venue in Restro has that account.`,
+  late: (provider: string) =>
+    `A message from ${provider} has been waiting for more than a day, and Restro still hasn’t processed it.`,
+} as const
+
+/**
+ * Tells Restro's team of each notice it was not told of yet (#1290). A notice is marked told only
+ * after its message went out, so one that failed is told by a later run. The first failure ends the
+ * run's telling: the chat is what failed, not the notice.
+ */
+async function tellOfUntoldNotices(
+  env: { readonly pool: DbPool; readonly log: Logger; readonly now: () => Date },
+  notify: ProviderNoticesDeps['notify'],
+): Promise<void> {
+  if (notify === undefined || notify === null) return
+  const untold = await untoldProviderNotices(env.pool, {
+    lateBefore: new Date(env.now().getTime() - NOTICE_LATE_MS),
+    limit: NOTICE_TELL_CAP,
+  })
+  for (const { seq, providerKind, why } of untold) {
+    try {
+      await notify(TEAM_WORDS[why](providerDisplayName(providerKind) ?? 'the payment provider'))
+    } catch (error) {
+      env.log.warn(
+        { seq, why, err: error },
+        "Restro's team could not be told of a provider notice; the next run tries again",
+      )
+      return
+    }
+    await markProviderNoticeTold(env.pool, seq)
+  }
+}
+
+/**
+ * One run: the unhandled notices of the providers this worker has, page by page by `seq`, then
+ * what Restro's team is to be told, whatever provider it is about.
+ */
 export async function handleProviderNotices(
+  env: Parameters<typeof walkProviderNotices>[0],
+  deps: ProviderNoticesDeps,
+  state: NoticeRunState = newNoticeRunState(),
+): Promise<Readonly<Record<NoticeOutcome | 'late', number>>> {
+  const counts = await walkProviderNotices(env, deps, state)
+  await tellOfUntoldNotices(env, deps.notify)
+  return counts
+}
+
+async function walkProviderNotices(
   env: {
     readonly pool: DbPool
     readonly log: Logger
@@ -377,7 +451,7 @@ export async function handleProviderNotices(
     readonly queue?: JobQueue
   },
   deps: ProviderNoticesDeps,
-  state: NoticeRunState = newNoticeRunState(),
+  state: NoticeRunState,
 ): Promise<Readonly<Record<NoticeOutcome | 'late', number>>> {
   const counts: Record<NoticeOutcome | 'late', number> = {
     recorded: 0,

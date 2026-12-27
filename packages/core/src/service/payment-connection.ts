@@ -54,9 +54,12 @@ import {
   type PaymentTableFacts,
   payingReadiness,
   readAccountChecks,
+  readEarlierAccount,
+  readEarlierAccounts,
+  storedEarlierAccounts,
 } from '../payment-connection'
 import { AccessFactsSchema } from './access-facts'
-import { PAYMENT_ACCOUNT_LOST_KIND } from './alert-rules'
+import { PAYMENT_ACCOUNT_LOST_KIND, PAYMENT_RECORD_UNREADABLE_KIND } from './alert-rules'
 import { stopLivePayments } from './capture-stop-rule'
 import type { ServiceTx } from './definition'
 import { tableIsNotGone } from './guest-tables'
@@ -359,6 +362,46 @@ async function closeLostAlert(stx: ServiceTx, underPause: boolean): Promise<void
 }
 
 // ---------------------------------------------------------------------------------------------
+// An earlier account that cannot be read (#1290)
+
+/** The alerts an account command may write: claimed before the account (the lock order). */
+const ACCOUNT_ALERTS = [PAYMENT_ACCOUNT_LOST_KIND, PAYMENT_RECORD_UNREADABLE_KIND] as const
+
+/**
+ * Tells Restro's team, once per venue, that the record of an earlier account cannot be read: the
+ * writers here keep it as it is, but a removal there finds no venue until someone looks. The caller
+ * claimed the alert and holds the account, so two at once raise one.
+ */
+async function tellUnreadable(stx: ServiceTx, checks: AccountChecks): Promise<void> {
+  if (!readEarlierAccounts(checks).unreadable) return
+  const [told] = await stx.tx
+    .select({ id: alerts.id })
+    .from(alerts)
+    .where(and(eq(alerts.venueId, stx.venueId), eq(alerts.kind, PAYMENT_RECORD_UNREADABLE_KIND)))
+    .limit(1)
+  if (told !== undefined) return
+  const id = newId('al')
+  await stx.tx.insert(alerts).values({
+    id,
+    tenantId: stx.tenantId,
+    venueId: stx.venueId,
+    serviceDate: stx.serviceDate,
+    kind: PAYMENT_RECORD_UNREADABLE_KIND,
+    audience: 'restro',
+    subjectId: stx.venueId,
+    permission: null,
+    details: {},
+    ...stx.provenance,
+    updatedAt: sql`now()`,
+  })
+  await stx.log({
+    kind: 'alert.raised',
+    reason: PAYMENT_RECORD_UNREADABLE_KIND,
+    details: { alertId: id },
+  })
+}
+
+// ---------------------------------------------------------------------------------------------
 // Staff: connect, return, disconnect, tick
 
 /** `payment_account.connect`'s payload. */
@@ -378,7 +421,7 @@ export async function connectAccount(
   stx: ServiceTx,
   command: z.infer<typeof ConnectSchema>,
 ): Promise<ServiceResult> {
-  const pauseAlerts = await lockPauseAlerts(stx, [PAYMENT_ACCOUNT_LOST_KIND])
+  const pauseAlerts = await lockPauseAlerts(stx, ACCOUNT_ALERTS)
   let row = await lockAccount(stx, 'update')
   if (row === null) {
     // Two first presses at once both find no row: one inserts, the other waits for it, does
@@ -409,6 +452,7 @@ export async function connectAccount(
   }
 
   const checks = readAccountChecks(row.checks)
+  await tellUnreadable(stx, checks)
   if (row.state === 'connected' && checks.cardPayments) {
     return refused(null, 'already_connected')
   }
@@ -443,19 +487,24 @@ export async function connectAccount(
         domainHost: keepRef ? checks.domainHost : null,
         platformRef: keepRef ? checks.platformRef : null,
         // The account left behind keeps its own mark (D213 §3): a payment may still be open there.
+        // An entry that cannot be read is no account to replace: it stays as it is stored.
         earlierAccounts:
           keepRef || row.accountRef === null
             ? checks.earlierAccounts
             : [
-                ...checks.earlierAccounts.filter(
-                  (earlier) =>
+                ...storedEarlierAccounts(checks).filter((entry) => {
+                  const earlier = readEarlierAccount(entry)
+                  return (
+                    earlier === null ||
                     earlier.providerKind !== row.providerKind ||
-                    earlier.accountRef !== row.accountRef,
-                ),
+                    earlier.accountRef !== row.accountRef
+                  )
+                }),
                 {
                   providerKind: row.providerKind,
                   accountRef: row.accountRef,
                   removedAt: abandoned ? (await stx.dbNow()).toISOString() : null,
+                  removedSeq: abandoned ? checks.lostSeq : null,
                 },
               ],
         // The provider's own settings start again with the account: the emails tick and the public
@@ -513,13 +562,14 @@ export const DisconnectSchema = z.strictObject({ type: z.literal('payment_accoun
  * notice still finds the venue. A pause because the provider refuses this account ends with it.
  */
 export async function disconnectAccount(stx: ServiceTx): Promise<ServiceResult> {
-  const pauseAlerts = await lockPauseAlerts(stx, [PAYMENT_ACCOUNT_LOST_KIND])
+  const pauseAlerts = await lockPauseAlerts(stx, ACCOUNT_ALERTS)
   const row = await lockAccount(stx, 'update')
   if (row === null || row.state === 'disconnected') {
     return accepted(null, { details: { state: 'disconnected', changed: false } })
   }
   const open = await openVenuePayment(stx.tx, stx.venueId)
   if (open !== null) return refused(null, 'payment_in_flight', { ...open })
+  await tellUnreadable(stx, readAccountChecks(row.checks))
   await stx.tx
     .update(paymentAccounts)
     .set({
@@ -647,11 +697,13 @@ export async function accountObserved(
   command: z.infer<typeof ObservedSchema>,
 ): Promise<ServiceResult> {
   await openLostAlert(stx)
+  stx.rows.claim('alert', [`${PAYMENT_RECORD_UNREADABLE_KIND}:${stx.venueId}`])
   const row = await lockAccount(stx, 'update')
   if (row === null || row.accountRef !== command.accountRef) {
     return refused(null, 'account_unknown')
   }
   const checks = readAccountChecks(row.checks)
+  await tellUnreadable(stx, checks)
   const read = { cardPayments: command.canTakePayments, missing: command.missing }
   let state = row.state as AccountState
   let lostReason: LostReason | null = checks.lostReason
@@ -670,17 +722,30 @@ export async function accountObserved(
     }
   }
 
+  // Logged first: a restriction's entry is what the payments it stops point at (`stop-cause.ts`).
+  const logged =
+    state === row.state
+      ? null
+      : await stx.log({
+          kind: 'settings.changed',
+          reason: state === 'lost_access' ? 'payments_lost' : 'payments_connected',
+          fromState: row.state,
+          toState: state,
+        })
+  const gone = goneReason(checks.lostReason) !== null
+
   const next: AccountChecks = {
     ...checks,
     ...read,
     guestHost: command.guestHost ?? checks.guestHost,
     // Removed or closed is kept through every later reading and any state: only a new account
     // ends it.
-    lostReason:
-      goneReason(checks.lostReason) !== null
-        ? checks.lostReason
+    lostReason: gone ? checks.lostReason : state === 'lost_access' ? lostReason : null,
+    lostSeq:
+      gone || (state === 'lost_access' && state === row.state)
+        ? checks.lostSeq
         : state === 'lost_access'
-          ? lostReason
+          ? (logged?.seq ?? null)
           : null,
   }
   const accountName = command.displayName ?? row.accountName
@@ -705,16 +770,17 @@ export async function accountObserved(
       .where(eq(paymentAccounts.venueId, stx.venueId))
   }
   if (state !== row.state) {
-    await stx.log({
-      kind: 'settings.changed',
-      reason: state === 'lost_access' ? 'payments_lost' : 'payments_connected',
-      fromState: row.state,
-      toState: state,
-    })
     if (state === 'lost_access') {
       await raiseLostAlert(stx, 'account_restricted', row.providerKind)
       // As a pause does: what was open when paying stopped is never charged (#1290, D214).
-      await stopLivePayments(stx, row)
+      await stopLivePayments(stx, {
+        providerKind: row.providerKind,
+        accountRef: row.accountRef,
+        checks: next,
+        pausedAt: row.payingPausedAt,
+        pausedSeq: row.payingPausedSeq,
+        breaker: row.breaker,
+      })
     }
     // The account is back, whether it recovered by itself or the owner reconnected; paying is too,
     // unless a pause for the provider or for Restro's key still stands.
@@ -731,7 +797,53 @@ export const LostSchema = z.strictObject({
   reason: z.enum(GONE_REASONS).optional(),
   /** For a closed account: what the three reads answered, for the Log. */
   facts: AccessFactsSchema.optional(),
+  /** The provider's message that said so; left out where a read found it. */
+  notice: z
+    .strictObject({
+      /** The message's own id at the provider. */
+      eventId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,254}$/),
+      /** When it happened by the provider's clock, or null for a message stored without it. */
+      providerAt: z.iso.datetime({ offset: true }).nullable(),
+      /** When Restro received the message. */
+      receivedAt: z.iso.datetime({ offset: true }),
+    })
+    .optional(),
 })
+
+/** Which of the venue's accounts a removal was at. */
+type RemovedAccount = 'current' | 'disconnected' | 'earlier'
+
+/**
+ * The one Log entry of a removal, whichever account it was at (#1290): what each payment that ended
+ * because of it points at. It names the provider and its message, never the account.
+ */
+async function logRemoval(
+  stx: ServiceTx,
+  command: z.infer<typeof LostSchema>,
+  account: RemovedAccount,
+  row: { readonly providerKind: string; readonly fromState?: string; readonly toState?: string },
+): Promise<number> {
+  const { reason = 'access_removed', notice, facts } = command
+  const { providerKind, ...states } = row
+  const entry = await stx.log({
+    kind: 'payment_account.removed',
+    reason,
+    ...states,
+    details: {
+      account,
+      providerKind,
+      ...(notice === undefined
+        ? {}
+        : {
+            noticeId: notice.eventId,
+            providerAt: notice.providerAt,
+            receivedAt: notice.receivedAt,
+          }),
+      ...facts,
+    },
+  })
+  return entry.seq
+}
 
 /**
  * `payment_account.lost`: the venue took Restro's access away at the provider (D125 2.4). Paying
@@ -748,11 +860,12 @@ export async function accountLost(
   command: z.infer<typeof LostSchema>,
 ): Promise<ServiceResult> {
   const { reason = 'access_removed' } = command
-  const pauseAlerts = await lockPauseAlerts(stx, [PAYMENT_ACCOUNT_LOST_KIND])
+  const pauseAlerts = await lockPauseAlerts(stx, ACCOUNT_ALERTS)
   const row = await lockAccount(stx, 'update')
   if (row === null) return refused(null, 'account_unknown')
-  if (row.accountRef !== command.accountRef) return earlierAccountLost(stx, row, command.accountRef)
   const checks = readAccountChecks(row.checks)
+  await tellUnreadable(stx, checks)
+  if (row.accountRef !== command.accountRef) return earlierAccountLost(stx, row, checks, command)
   // Already marked: nothing more to record, pause or tell.
   if (goneReason(checks.lostReason) !== null) {
     return accepted(null, { details: { state: row.state, changed: false } })
@@ -760,10 +873,13 @@ export async function accountLost(
   // The venue disconnected first: nothing to pause or alert, but the account is abandoned all the
   // same, so a later Connect makes a new one.
   if (row.state === 'disconnected') {
+    const lostSeq = await logRemoval(stx, command, 'disconnected', {
+      providerKind: row.providerKind,
+    })
     await stx.tx
       .update(paymentAccounts)
       .set({
-        checks: { ...checks, cardPayments: false, lostReason: reason },
+        checks: { ...checks, cardPayments: false, lostReason: reason, lostSeq },
         checkedAt: sql`now()`,
         ...stx.provenance,
         updatedAt: sql`now()`,
@@ -771,26 +887,22 @@ export async function accountLost(
       .where(eq(paymentAccounts.venueId, stx.venueId))
     return accepted(null, { details: { state: row.state, changed: true } })
   }
+  const lostSeq = await logRemoval(stx, command, 'current', {
+    providerKind: row.providerKind,
+    fromState: row.state,
+    toState: 'lost_access',
+  })
   await stx.tx
     .update(paymentAccounts)
     .set({
       state: 'lost_access',
-      checks: { ...checks, cardPayments: false, lostReason: reason },
+      checks: { ...checks, cardPayments: false, lostReason: reason, lostSeq },
       checkedAt: sql`now()`,
       ...(await endRefusedPause(stx, pauseAlerts, row)),
       ...stx.provenance,
       updatedAt: sql`now()`,
     })
     .where(eq(paymentAccounts.venueId, stx.venueId))
-  await stx.log({
-    kind: 'settings.changed',
-    reason: 'payments_lost',
-    fromState: row.state,
-    toState: 'lost_access',
-    ...(command.facts === undefined
-      ? {}
-      : { details: { cause: reason, providerKind: row.providerKind, ...command.facts } }),
-  })
   // Nobody is told "card payments are paused" unless paying was on: an account still being
   // connected, or connected but never allowed to take cards, had nothing to pause. It is still
   // abandoned (the mark above), and an alert already open (the account was restricted before the
@@ -803,24 +915,33 @@ export async function accountLost(
   return accepted(null, { details: { state: 'lost_access', changed: true } })
 }
 
-/** The removal at an account the venue used before (`accountLost`): its own mark, nothing else. */
+/**
+ * The removal at an account the venue used before (`accountLost`): its own mark and entry, nothing
+ * else.
+ */
 async function earlierAccountLost(
   stx: ServiceTx,
   row: AccountRow,
-  accountRef: string,
+  checks: AccountChecks,
+  command: z.infer<typeof LostSchema>,
 ): Promise<ServiceResult> {
-  const checks = readAccountChecks(row.checks)
-  if (!checks.earlierAccounts.some((earlier) => earlier.accountRef === accountRef)) {
-    return refused(null, 'account_unknown')
-  }
-  const at = (await stx.dbNow()).toISOString()
-  const marked = checks.earlierAccounts.map((earlier) =>
-    earlier.accountRef === accountRef && earlier.removedAt === null
-      ? { ...earlier, removedAt: at }
-      : earlier,
+  const there = readEarlierAccounts(checks).accounts.filter(
+    (earlier) => earlier.accountRef === command.accountRef,
   )
-  const changed = marked.some((earlier, index) => earlier !== checks.earlierAccounts[index])
-  if (changed) {
+  if (there.length === 0) return refused(null, 'account_unknown')
+  const unmarked = there.find((earlier) => earlier.removedAt === null)
+  if (unmarked !== undefined) {
+    const removedAt = (await stx.dbNow()).toISOString()
+    const removedSeq = await logRemoval(stx, command, 'earlier', {
+      providerKind: unmarked.providerKind,
+    })
+    // An entry that cannot be read goes back as it is stored.
+    const marked = storedEarlierAccounts(checks).map((entry) => {
+      const earlier = readEarlierAccount(entry)
+      return earlier?.accountRef === command.accountRef && earlier.removedAt === null
+        ? { ...(entry as object), removedAt, removedSeq }
+        : entry
+    })
     await stx.tx
       .update(paymentAccounts)
       .set({
@@ -830,6 +951,7 @@ async function earlierAccountLost(
       })
       .where(eq(paymentAccounts.venueId, stx.venueId))
   }
+  const changed = unmarked !== undefined
   return accepted(null, { details: { state: row.state, changed, earlier: true } })
 }
 

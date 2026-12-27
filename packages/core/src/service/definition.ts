@@ -93,8 +93,8 @@ export interface ServiceTx extends LeaseTx {
    * the backstop for a caller that queues none.
    */
   owePaymentStep(paymentId: string): void
-  /** Appends a Log entry with this command's venue, day and provenance. */
-  log(entry: LogEntryInput): Promise<void>
+  /** Appends a Log entry with this command's venue, day and provenance; its place and time. */
+  log(entry: LogEntryInput): Promise<{ readonly seq: number; readonly at: Date }>
   /**
    * The last Log entry of one of these kinds this command appended (its place and time), or null
    * when it logged none of them.
