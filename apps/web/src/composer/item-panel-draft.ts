@@ -54,6 +54,8 @@ export interface PhotoDraft {
   readonly alt?: Readonly<Partial<Record<Locale, string>>>
   /** The focus set here; absent = the photo's own. */
   readonly focal?: Focal | null
+  /** What was typed before `file` was chosen: letting the file go returns to it. */
+  readonly before?: Pick<PhotoDraft, 'alt' | 'focal'>
 }
 
 export interface Draft {
@@ -300,20 +302,26 @@ const withPhoto = (data: ItemSheetData, draft: Draft, photo: PhotoDraft): Draft 
 })
 
 export function choosePhoto(data: ItemSheetData, draft: Draft, file: File): Draft {
-  const { alt, removed } = draft.photo ?? {}
+  const { alt, focal, removed, file: waiting, before } = draft.photo ?? {}
   return withPhoto(data, draft, {
     file,
     ...(alt ? { alt } : {}),
     ...(removed ? { removed } : {}),
+    // A second file over a waiting one keeps what was there before the first.
+    before: waiting
+      ? before
+      : { ...(alt ? { alt } : {}), ...(focal !== undefined ? { focal } : {}) },
   })
 }
 
 export function removePhoto(data: ItemSheetData, draft: Draft): Draft {
-  // A file waiting is let go by itself, with the focus set on it: what was stored stands as it did.
+  // A file waiting is let go by itself, with what was typed for it: what was stored, and what was
+  // typed for that, stand as they did.
   if (draft.photo?.file) {
-    const { file: _, assetId: __, focal: ___, ...rest } = draft.photo
-    if (rest.alt || rest.removed) return withPhoto(data, draft, rest)
-    const { photo: ____, ...without } = draft
+    const { before, removed } = draft.photo
+    const rest: PhotoDraft = { ...before, ...(removed ? { removed } : {}) }
+    if (rest.alt || rest.focal !== undefined || rest.removed) return withPhoto(data, draft, rest)
+    const { photo: _, ...without } = draft
     return without
   }
   return withPhoto(data, draft, { removed: true })
@@ -376,7 +384,12 @@ function photoEdit(data: ItemSheetData, draft: Draft): ItemEdit | undefined {
 // --- what is left to finish -----------------------------------------------------------------
 
 /** True while what waits for Save deals with this line of "to finish" (#1371). */
-export function gapSettled(data: ItemSheetData, draft: Draft, gap: FinishGap): boolean {
+export function gapSettled(
+  data: ItemSheetData,
+  draft: Draft,
+  gap: FinishGap,
+  languages: readonly Locale[],
+): boolean {
   const { kind, field } = gap
   if (kind === 'allergens') return codesOf(data, draft, 'allergens') !== null
   const retyped = (locale: Locale) => {
@@ -384,7 +397,7 @@ export function gapSettled(data: ItemSheetData, draft: Draft, gap: FinishGap): b
     return text !== undefined && text !== originalText(data, field, locale)
   }
   if (kind === 'ownname') {
-    const without = (gap.locales ?? []).filter((locale) => data.enabledLocales.includes(locale))
+    const without = (gap.locales ?? []).filter((locale) => languages.includes(locale))
     return (without.length > 0 ? without : [data.defaultLocale]).every(
       (locale) => retyped(locale) && draft.texts[field]?.[locale]?.trim(),
     )

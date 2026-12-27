@@ -3,6 +3,7 @@
 // "To finish" at the top of the item panel (#1371): a line for each thing Structure counts this
 // item under (`finishGaps`), each a press that lands on its field. A line whose change waits for
 // Save has a tick; after Save the list is what the composer then finds.
+import type { Locale } from '@restro/core'
 import { CheckIcon, CircleAlertIcon } from 'lucide-react'
 import { useLocale, useTranslations } from 'next-intl'
 
@@ -16,11 +17,14 @@ import { type FinishGap, languageOfKind } from './to-finish'
 
 export function ItemPanelFinish({
   data,
+  languages,
   draft,
   gaps,
   onJump,
 }: {
   data: ItemSheetData
+  /** The venue's menu languages. */
+  languages: readonly Locale[]
   draft: Draft
   gaps: readonly FinishGap[]
   onJump: (gap: FinishGap) => void
@@ -60,7 +64,7 @@ export function ItemPanelFinish({
       </h2>
       <ul className="grid min-w-0 gap-1">
         {gaps.map((gap) => {
-          const done = gapSettled(data, draft, gap)
+          const done = gapSettled(data, draft, gap, languages)
           const Icon = done ? CheckIcon : CircleAlertIcon
           return (
             <li key={`${gap.kind}:${gap.field}`} className="min-w-0">

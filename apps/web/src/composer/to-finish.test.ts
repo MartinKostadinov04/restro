@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { makeTestView } from './test-view'
-import { finishGaps, finishKinds, isKind } from './to-finish'
+import { coveredByFinish, type FinishGap, finishGaps, finishKinds, isKind } from './to-finish'
 import type { ComposerIssue, ComposerItem, ComposerView } from './view-model'
 
 const { view, ids } = makeTestView()
@@ -90,5 +90,29 @@ describe('finishGaps, the item panel’s lines (#1371)', () => {
         new Set(finishGaps(everything, id, ['en_US', 'de_DE']).map((gap) => gap.kind)),
       ).toEqual(new Set(finishKinds(everything, [id], ['en_US', 'de_DE']).map(({ kind }) => kind)))
     }
+  })
+})
+
+describe('coveredByFinish (#1371)', () => {
+  const gaps: FinishGap[] = [
+    { kind: 'allergens', field: 'allergens' },
+    { kind: 'changed', field: 'name' },
+    { kind: 'translation:de_DE', field: 'name' },
+    { kind: 'ownname', field: 'name' },
+  ]
+
+  it('is true for a finding a line says, by its kind, field and language', () => {
+    expect(coveredByFinish(allergens, gaps)).toBe(true)
+    expect(coveredByFinish(missing('de_DE'), gaps)).toBe(true)
+    expect(coveredByFinish({ code: 'stale_override', fieldKey: 'name' }, gaps)).toBe(true)
+  })
+
+  it('is false for another language, another field and a finding no line has', () => {
+    expect(coveredByFinish(missing('en_US'), gaps)).toBe(false)
+    expect(coveredByFinish({ ...missing('de_DE'), fieldKey: 'description' }, gaps)).toBe(false)
+    expect(coveredByFinish({ code: 'stale_override', fieldKey: 'description' }, gaps)).toBe(false)
+    expect(coveredByFinish({ code: 'translation_review', fieldKey: 'name' }, gaps)).toBe(false)
+    expect(coveredByFinish({ code: 'V3', fieldKey: 'name' }, gaps)).toBe(false)
+    expect(coveredByFinish(allergens, [])).toBe(false)
   })
 })

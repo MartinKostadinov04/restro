@@ -233,6 +233,37 @@ describe('the photo in the draft (#1371)', () => {
     expect(sent(before, again)).toEqual([{ kind: 'value', fieldKey: 'image', value: null }])
   })
 
+  it('Remove on a file waiting takes what was typed for it, and keeps what was typed before', () => {
+    const before = withPhoto()
+    let draft = setPhotoAlt(before, EMPTY_DRAFT, 'en_US', 'The old glass')
+    draft = setPhotoFocal(before, draft, { x: 0.6, y: 0.7 })
+    draft = choosePhoto(before, draft, file)
+    draft = setPhotoAlt(before, draft, 'en_US', 'The new glass')
+    draft = setPhotoAlt(before, draft, 'bg_BG', 'Новата чаша')
+    draft = setPhotoFocal(before, draft, { x: 0.1, y: 0.1 })
+    // A second file over the waiting one keeps the same memory.
+    draft = choosePhoto(before, draft, new File(['y'], 'b.png', { type: 'image/png' }))
+    draft = removePhoto(before, draft)
+    expect(photoAlt(before, draft, 'en_US')).toBe('The old glass')
+    expect(photoAlt(before, draft, 'bg_BG')).toBe('Чаша')
+    expect(photoFocal(before, draft)).toEqual({ x: 0.6, y: 0.7 })
+    expect(sent(before, draft)).toEqual([
+      {
+        kind: 'value',
+        fieldKey: 'image',
+        value: {
+          asset_id: 'as_stored',
+          alt: { bg_BG: 'Чаша', de_DE: 'Glas', en_US: 'The old glass' },
+          focal: { x: 0.6, y: 0.7 },
+        },
+      },
+    ])
+    // Nothing typed before: nothing is left to save.
+    let only = choosePhoto(before, EMPTY_DRAFT, file)
+    only = setPhotoAlt(before, only, 'en_US', 'The new glass')
+    expect(sent(before, removePhoto(before, only))).toEqual([])
+  })
+
   it('never writes ours over the POS’s photo while a removal waits', () => {
     const before = withPhoto(pos)
     const draft = setPhotoAlt(before, removePhoto(before, EMPTY_DRAFT), 'bg_BG', 'Друго')
@@ -243,9 +274,10 @@ describe('the photo in the draft (#1371)', () => {
     const before = data()
     const gap = { kind: 'ownname', field: 'name', locales: ['bg_BG', 'en_US'] } as const
     let draft = setText(before, EMPTY_DRAFT, 'name', 'bg_BG', 'Мохито')
-    expect(gapSettled(before, draft, gap)).toBe(false)
+    const languages = ['bg_BG', 'en_US'] as const
+    expect(gapSettled(before, draft, gap, languages)).toBe(false)
     draft = setText(before, draft, 'name', 'en_US', 'Mojito cubano')
-    expect(gapSettled(before, draft, gap)).toBe(true)
+    expect(gapSettled(before, draft, gap, languages)).toBe(true)
   })
 
   it('sends a description or a focus only while it differs from what is stored', () => {

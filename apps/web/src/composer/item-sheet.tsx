@@ -392,7 +392,12 @@ export function ItemSheet({
       setFolds(new Set([...folds, fold]))
       return
     }
-    setView('page')
+    // From the history, the page first: it restores its scroll position, and the landing below
+    // runs after that.
+    if (view !== 'page') {
+      setView('page')
+      return
+    }
     const field = scroller.current?.querySelector<HTMLElement>(`[data-panel-field="${focus}"]`)
     const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
     const control =
@@ -401,7 +406,7 @@ export function ItemSheet({
     field?.scrollIntoView?.({ block: 'center', behavior: still ? 'auto' : 'smooth' })
     control?.focus({ preventScroll: true })
     setFocus(null)
-  }, [focus, busy, folds])
+  }, [focus, busy, folds, view])
 
   /** A line of "to finish": the language it is about, then its field. */
   function jump(gap: FinishGap) {
@@ -657,8 +662,14 @@ export function ItemSheet({
                     {composer('readOnly')}
                   </p>
                 ) : null}
-                <ItemPanelFinish data={data} draft={draft} gaps={toFinish} onJump={jump} />
-                <ItemSheetIssues data={data} />
+                <ItemPanelFinish
+                  data={data}
+                  languages={data.enabledLocales}
+                  draft={draft}
+                  gaps={toFinish}
+                  onJump={jump}
+                />
+                <ItemSheetIssues data={data} said={toFinish} />
                 {now}
                 <ItemPanelFields
                   data={data}

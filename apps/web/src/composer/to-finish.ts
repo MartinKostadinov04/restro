@@ -72,6 +72,22 @@ function fieldsOf(item: ComposerItem, kind: FinishKind): string[] {
   return [...new Set(fields)].sort((a, b) => rank(a) - rank(b))
 }
 
+/**
+ * True for a finding of the resolver that one of the item's "to finish" lines already says (#1371):
+ * the panel does not say it a second time.
+ */
+export function coveredByFinish(
+  issue: { readonly code: string; readonly fieldKey?: string; readonly locale?: Locale },
+  gaps: readonly FinishGap[],
+): boolean {
+  const said = (kind: FinishKind, field: string | undefined) =>
+    gaps.some((gap) => gap.kind === kind && gap.field === field)
+  if (issue.code === 'V4') return said('allergens', issue.fieldKey)
+  if (issue.code === 'V7') return said(`translation:${issue.locale as Locale}`, issue.fieldKey)
+  if (issue.code === 'stale_override') return said('changed', issue.fieldKey)
+  return false
+}
+
 /** The item panel's lines (#1371): the kinds `finishKinds` counts the item under, field by field. */
 export function finishGaps(
   view: ComposerView,

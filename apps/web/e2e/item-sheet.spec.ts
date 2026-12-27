@@ -138,7 +138,9 @@ test('open an item from barsy, edit it, translate it, give it a photo, read its 
   await expect(image).toHaveAttribute('src', /^blob:/)
   await media.getByRole('button', { name: 'Description and focus' }).click()
   await sheet.getByRole('textbox', { name: 'Photo description English' }).fill('A glass of Negroni')
-  await save()
+  // This Save sends the file too, and the upload's route is compiled on its first request here.
+  await bar.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(bar).toHaveCount(0, { timeout: 60_000 })
   // Stored, and shown through the signed route.
   await expect(image).not.toHaveAttribute('src', /^blob:/, { timeout: 60_000 })
   await expect.poll(loadedWidth).toBe(320)
