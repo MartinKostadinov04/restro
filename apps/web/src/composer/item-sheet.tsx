@@ -119,6 +119,8 @@ export interface ItemSheetProps {
   toFinish?: readonly FinishGap[]
   /** The kind the open list is narrowed to: the panel opens on the item's first line of it. */
   jumpTo?: FinishKind | null
+  /** Where `jumpTo` is looked for, when it is more than what the panel lists. Default `toFinish`. */
+  jumpGaps?: readonly FinishGap[]
 }
 
 type Loaded =
@@ -150,6 +152,7 @@ export function ItemSheet({
   onReopen,
   toFinish = [],
   jumpTo = null,
+  jumpGaps = toFinish,
 }: ItemSheetProps) {
   const t = useTranslations('itemSheet')
   const panel = useTranslations('itemSheet.panel')
@@ -429,7 +432,7 @@ export function ItemSheet({
   useEffect(() => {
     if (!data || jumped.current) return
     jumped.current = true
-    const gap = toFinish.find((candidate) => candidate.kind === jumpTo)
+    const gap = jumpGaps.find((candidate) => candidate.kind === jumpTo)
     if (gap) jump(gap)
   }, [data])
 

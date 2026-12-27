@@ -18,11 +18,12 @@ import { makeTestView } from './test-view'
 import type { ComposerIssue, ComposerItem, ComposerSection, ComposerView } from './view-model'
 
 const phone = vi.hoisted(() => ({ on: false }))
+const address = vi.hoisted(() => ({ query: '' }))
 vi.mock('@/hooks/use-mobile', () => ({ useIsMobile: () => phone.on }))
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ replace: vi.fn(), refresh: vi.fn() }),
   usePathname: () => '/venues/vn_0123456789ABCDEFGHIJKL',
-  useSearchParams: () => new URLSearchParams(''),
+  useSearchParams: () => new URLSearchParams(address.query),
 }))
 vi.mock('sonner', () => ({
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), dismiss: vi.fn() },
@@ -154,6 +155,8 @@ const draggable = () =>
 beforeEach(() => {
   vi.clearAllMocks()
   phone.on = false
+  address.query = ''
+  window.history.replaceState(null, '', '/')
 })
 
 describe('the line under a section’s head', () => {
@@ -896,5 +899,78 @@ describe('renaming a hand-made item from its row', () => {
     await userEvent.type(await renameFromMenu(), keys)
     await waitFor(() => expect(screen.queryByTestId('item-rename-field')).toBeNull())
     await waitFor(() => expect(document.activeElement).toBe(more()))
+  })
+})
+
+describe('arriving from "Translate" in the venue’s settings (#1374)', () => {
+  const arrive = (query: string) => {
+    address.query = query
+    window.history.replaceState(null, '', `/?${query}`)
+  }
+  /** Spritz has no German, and German is off: the view carries it apart from the badges. */
+  const hiddenGerman = () => {
+    const { view, ids } = makeTestView()
+    return {
+      ids,
+      view: withSection(
+        withItem(view, ids.spritz, { hiddenGaps: [untranslated('de_DE')] }),
+        ids.cocktails,
+        { names: { own: { en_US: 'Cocktails', bg_BG: 'Коктейли' }, pos: {} } },
+      ),
+    }
+  }
+  const shownOnly = { shownLocales: ['en_US', 'bg_BG'] as const }
+
+  it('says nothing of a language guests do not see until it is asked for', () => {
+    const { view } = hiddenGerman()
+    show(view, shownOnly)
+    expect(screen.getByTestId('finish-count').textContent).toBe('2 items')
+    expect(links()).toEqual([])
+  })
+
+  it('opens the section narrowed by that language, says how many, and uses the address once', () => {
+    const { view, ids } = hiddenGerman()
+    arrive(`section=${ids.cocktails}&untranslated=de_DE`)
+    show(view, shownOnly)
+    expect(rows()).toEqual([ids.spritz])
+    expect(screen.getByTestId('finish-showing').textContent).toContain(
+      'Showing 1 of 2 · 1 without German',
+    )
+    // The line itself is as it was: German is not one of the languages guests see.
+    expect(screen.getByTestId('finish-count').textContent).toBe('2 items')
+    expect(links()).toEqual([])
+    expect(window.location.search).toBe(`?section=${ids.cocktails}`)
+  })
+
+  it('leaves the status as it was for a language guests see', () => {
+    const { view, ids } = unfinished()
+    arrive(`section=${ids.cocktails}&untranslated=de_DE`)
+    show(view)
+    expect(rows()).toEqual([ids.spritz])
+    expect(screen.getByTestId('finish-showing').textContent).not.toContain('without German')
+    expect(link('translation:de_DE').getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('opens the names panel on the empty field of that language', async () => {
+    const { view, ids } = hiddenGerman()
+    arrive(`section=${ids.cocktails}&names=1&untranslated=de_DE`)
+    show(view, shownOnly)
+    const panel = await screen.findByTestId('names-panel')
+    await waitFor(() => expect(document.activeElement).toBe(within(panel).getByLabelText('German')))
+    expect(window.location.search).toBe(`?section=${ids.cocktails}`)
+  })
+
+  it('opens no panel for a person who may not edit', () => {
+    const { view, ids } = hiddenGerman()
+    arrive(`section=${ids.cocktails}&names=1&untranslated=de_DE`)
+    show(view, { ...shownOnly, canEdit: false })
+    expect(screen.queryByTestId('names-panel')).toBeNull()
+  })
+
+  it('takes a language the venue does not list for nothing', () => {
+    const { view, ids } = hiddenGerman()
+    arrive(`section=${ids.cocktails}&untranslated=xx_XX`)
+    show(view, shownOnly)
+    expect(screen.queryByTestId('finish-showing')).toBeNull()
   })
 })

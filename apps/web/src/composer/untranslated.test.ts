@@ -3,9 +3,11 @@
 import { type NodeId, newId, type TagId } from '@restro/core'
 import { describe, expect, it } from 'vitest'
 
+import { NO_SETTINGS_RIGHTS, screenAddressRedirect } from '@/components/admin/workspace-tab-defs'
+
 import { makeTestView } from './test-view'
 import { finishKinds } from './to-finish'
-import { landingHref, untranslatedIn } from './untranslated'
+import { type Landing, landingHref, untranslatedIn } from './untranslated'
 import type { ComposerIssue, ComposerItem, ComposerSection, ComposerView } from './view-model'
 
 const missing: ComposerIssue = {
@@ -134,5 +136,22 @@ describe('untranslatedIn', () => {
     expect(href({ kind: 'tag', tagId })).toBe(
       `/venues/vn_1/studio?sub=tags&tag=${tagId}&untranslated=de_DE`,
     )
+  })
+})
+
+const OFFER = { rights: NO_SETTINGS_RIGHTS, hasTill: false }
+
+describe('the address of "Translate" reaches the Studio whole (#1374)', () => {
+  it('is redirected nowhere, whatever it asks for', () => {
+    for (const landing of [
+      { kind: 'items', menuId: 'nd_m', sectionId: null },
+      { kind: 'section', menuId: 'nd_m', sectionId: 'nd_s' },
+      { kind: 'tag', tagId: 'tg_t' },
+    ] as Landing[]) {
+      const url = new URL(landingHref('vn_1', landing, 'de_DE'), 'https://example.test')
+      expect(
+        screenAddressRedirect('vn_1', 'studio', Object.fromEntries(url.searchParams), OFFER),
+      ).toBeNull()
+    }
   })
 })

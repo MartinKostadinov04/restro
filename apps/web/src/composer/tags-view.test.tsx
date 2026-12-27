@@ -13,6 +13,8 @@ import * as actions from './tag-actions'
 import { makeTagsData } from './tags-test-data'
 import { TagsView } from './tags-view'
 
+const address = vi.hoisted(() => ({ query: '' }))
+vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams(address.query) }))
 vi.mock('./tag-actions', () => ({
   createTagAction: vi.fn(),
   moveTagAction: vi.fn(),
@@ -34,6 +36,8 @@ const FEATURES: GuestFeatures = {
 }
 
 beforeEach(() => {
+  address.query = ''
+  window.history.replaceState(null, '', '/')
   for (const spy of Object.values(actions)) {
     vi.mocked(spy as typeof actions.createTagAction)
       .mockReset()
@@ -421,5 +425,21 @@ describe('"Add items"', () => {
     expect(box(screen.getByTestId('add-items-sheet'), 'Lager').getAttribute('aria-checked')).toBe(
       'true',
     )
+  })
+})
+
+describe('arriving from "Translate" in the venue’s settings (#1374)', () => {
+  it('chooses the tag and opens its names on that language, once', async () => {
+    const made = makeTagsData()
+    const tag = made.data.tags.filter((one) => !one.archived).at(-1)
+    if (!tag) throw new Error('no tag')
+    address.query = `sub=tags&tag=${tag.id}&untranslated=en_US`
+    window.history.replaceState(null, '', `/?${address.query}`)
+    setup({ made })
+    const panel = await screen.findByTestId('names-panel')
+    const field = within(panel).getByLabelText('English') as HTMLInputElement
+    await waitFor(() => expect(document.activeElement).toBe(field))
+    expect(field.value).toBe(tag.label.en_US ?? '')
+    expect(window.location.search).toBe('?sub=tags')
   })
 })
