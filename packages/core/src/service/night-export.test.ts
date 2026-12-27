@@ -40,6 +40,10 @@ describe("the Log screen's kinds", () => {
       'payment.refund_sent',
       'payment.storno',
       'payment.refund_failed_seen',
+      // A refund whose result nobody knows, and what a person recorded about it (#1290).
+      'payment.refund_unknown',
+      'payment.refund_answered',
+      'payment.no_receipt',
       'payment.dispute',
       'reservation.prepayment',
       'prepayment.receipt',
