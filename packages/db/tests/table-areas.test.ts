@@ -7,7 +7,7 @@
 //
 // It reads the live catalogue after `pnpm db:migrate` (not a hand-kept list of keys), so a table
 // created tomorrow is covered the day it exists. Which table belongs to which area is defined in
-// src/table-areas.ts, the list a later schema split reads; PINNED_AREAS below writes it out table
+// src/table-areas.ts (one list, no separate schemas: D219); PINNED_AREAS below writes it out table
 // by table, so a table added without a stated area fails here (#364).
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'

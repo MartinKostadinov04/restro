@@ -194,7 +194,7 @@ The internal data source has four tiers, and data only ever moves down them: raw
 
 ### Supporting tables
 
-The tables `staging` has are listed, with each role's privileges, in `packages/db/src/table-access.ts` (a test fails when the database and the list differ), and their area for the later schema split (core, events, money, auth, jobs, bookings; D103) in `packages/db/src/table-areas.ts`. Every table is in the schema `restro`; the queue is in `pgboss`. Rows marked *design only* below are not built.
+The tables `staging` has are listed, with each role's privileges, in `packages/db/src/table-access.ts` (a test fails when the database and the list differ), and their area (core, events, money, auth, jobs, bookings; D103, D219) in `packages/db/src/table-areas.ts`. Every table is in the schema `restro`; the queue is in `pgboss`. Rows marked *design only* below are not built.
 
 | Table | Key | Holds |
 | --- | --- | --- |
