@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { ChangeSet, ClearField, FieldWrite } from '../change-set'
 import { type NodeId, newId } from '../ids'
 import { CHANGE_LOG_DAYS } from '../purge'
+import { untilWaitingBehind } from '../testing/lock-waits'
 import { apply } from './apply'
 import {
   ENRICHMENT_UNDO_BATCH,
@@ -636,14 +637,7 @@ describe.skipIf(!hasDatabase)('filling in from a file: a run and its Undo (as re
         const batch = write(runId, item, text(item, 'Swept')).finally(() => {
           done = true
         })
-        for (let i = 0; i < 400 && !done; i += 1) {
-          const { rows } = await owner.query(
-            `select 1 from pg_stat_activity
-             where wait_event_type = 'Lock' and query like '%job_runs%for share%'`,
-          )
-          if (rows.length > 0) break
-          await new Promise((resolve) => setTimeout(resolve, 25))
-        }
+        await untilWaitingBehind(owner, sweep, 1)
         expect(done).toBe(false)
         await sweep.query('commit')
         expect(await batch).toEqual(left('run_closed'))
