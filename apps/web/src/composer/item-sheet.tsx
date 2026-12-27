@@ -107,7 +107,7 @@ type Loaded =
 /** What the leave question threw away, per item, while its Undo may still reopen the panel. */
 const thrownAway = new Map<string, Draft>()
 const THROWN_AWAY_TOAST = 'item_discard_closed'
-/** One message for what failed: it goes with the next attempt or with what was typed. */
+/** One message for what failed: it goes with a good attempt or with what was typed. */
 const FAILED_TOAST = 'item_panel_failed'
 
 export function ItemSheet({
@@ -226,6 +226,7 @@ export function ItemSheet({
       duration: Number.POSITIVE_INFINITY,
       closeButton: true,
     })
+  // Never as an attempt starts: Sonner would take the next failure away with the dismissed one.
   const clearFailure = () => toast.dismiss(FAILED_TOAST)
 
   /** What is stored now, after a refusal because somebody else changed it (#829). */
@@ -237,12 +238,12 @@ export function ItemSheet({
 
   /** Runs one of the photo's saves; true when it saved. */
   async function runPhoto(send: () => Promise<SheetResult>, success: string): Promise<boolean> {
-    clearFailure()
     setBusy(true)
     try {
       await release()
       const result = await send()
       if (result.ok) {
+        clearFailure()
         setData(result.data)
         onSaved?.()
         toast.success(success)
@@ -261,7 +262,6 @@ export function ItemSheet({
 
   function undoSave(steps: readonly ItemUndoStep[]) {
     if (!target) return
-    clearFailure()
     setBusy(true)
     release()
       .then(() => undoItemSaveAction({ target, itemId, steps: [...steps] }))
@@ -271,6 +271,7 @@ export function ItemSheet({
           if (result.error === 'stale_value') await reload()
           return
         }
+        clearFailure()
         setData(result.data)
         onSaved?.()
       })
@@ -281,7 +282,6 @@ export function ItemSheet({
   /** Saves everything typed as one change; true when nothing typed is left unsaved. */
   async function save(): Promise<boolean> {
     if (!target || !data || !changes) return false
-    clearFailure()
     const [invalid] = changes.invalid
     if (invalid) {
       setTried(true)
@@ -289,6 +289,7 @@ export function ItemSheet({
       return false
     }
     if (changes.edits.length === 0) {
+      clearFailure()
       setDraft(EMPTY_DRAFT)
       return true
     }
@@ -299,6 +300,7 @@ export function ItemSheet({
       await release()
       const result = await saveItemAction({ target, itemId, input: changes.input })
       if (result.ok) {
+        clearFailure()
         setData(result.data)
         setDraft(EMPTY_DRAFT)
         setTried(false)
