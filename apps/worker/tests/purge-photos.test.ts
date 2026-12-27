@@ -639,6 +639,63 @@ describe.skipIf(!hasPurge)('the photo cleanup (as the restro_purge role)', () =>
     })
   })
 
+  describe('what it says of the document lock, which every save waits for', () => {
+    const lines: { fields: { lockHeldMs?: number }; message: string }[] = []
+    const log = { info: (fields: object, message: string) => void lines.push({ fields, message }) }
+    const line = (removed: number) => ({
+      fields: { lockHeldMs: expect.any(Number), searched: 1, removed },
+      message: 'purge: the photo cleanup held the document lock',
+    })
+    afterEach(() => {
+      lines.length = 0
+    })
+
+    it('how long it held it, without the wait before it, and counts only', async () => {
+      await photo()
+      const waitedMs = 1500
+      await holding(async (client) => {
+        await holdDocumentLock(client)
+        const running = run({ log })
+        await onceSomebodyWaits(async () => {
+          await new Promise((resolve) => setTimeout(resolve, waitedMs))
+          await client.query('rollback')
+        })
+        await running
+      })
+      // Equal, not only alike: an organisation or a photo in the line would fail here.
+      expect(lines).toEqual([line(1)])
+      expect(lines[0]?.fields.lockHeldMs).toBeLessThan(waitedMs)
+      // Nothing to remove takes no lock, and says nothing.
+      await run({ log })
+      expect(lines).toHaveLength(1)
+    })
+
+    it('also when the run broke off while it held it', async () => {
+      await photo()
+      await holding(async (client) => {
+        await client.query('lock table restro.purge_log in exclusive mode')
+        const failed = expect(run({ log })).rejects.toThrow()
+        await onceSomebodyWaits(async () => {
+          await asOwner(
+            `select pg_cancel_backend(pid) from pg_stat_activity
+              where datname = current_database() and application_name = 'restro-photo-tests'`,
+          )
+        })
+        await failed
+      })
+      expect(lines).toEqual([line(0)])
+    })
+
+    it('in the nightly job’s own log', async () => {
+      await photo()
+      world.logLines.length = 0
+      await runJob(JOB_NAMES.purgeTick, {})
+      const said = world.logLines.filter((text) => text.includes('held the document lock'))
+      expect(said).toHaveLength(1)
+      expect(JSON.parse(said[0] as string)).toMatchObject({ searched: 1, removed: 1 })
+    })
+  })
+
   describe('a run that breaks', () => {
     it('keeps the photo whole when it breaks off after the delete and before the commit', async () => {
       const id = await photo()

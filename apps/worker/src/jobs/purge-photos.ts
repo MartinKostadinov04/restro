@@ -50,6 +50,8 @@ export interface PhotoPurgeDeps {
   readonly assetStore: Pick<AssetStore, 'delete'>
   /** The published sizes. */
   readonly publishStore: Pick<PublishStore, 'delete'>
+  /** Told how long the document lock was held, because every save of the organisation waits for it. */
+  readonly log?: { readonly info: (fields: object, message: string) => void }
 }
 
 export interface PhotoPurgeResult {
@@ -270,8 +272,11 @@ export async function purgeUnusedPhotos(
   })
   if (candidates.length === 0) return { removed: 0, filesRemoved, failures }
 
+  let lockedAt: number | undefined
+  let removed = 0
   const gone = await withTenantPurge(deps.purgePool, tenantId, async (tx) => {
     await lockTenantDocument(tx, tenantId)
+    lockedAt = performance.now()
     const photos: { id: AssetId; files: PhotoFiles }[] = []
     // One by one in the order of their ids, the order `claimStoredAssets` locks them in.
     for (const id of (await unused(tx, deps.pool, tenantId, candidates)).sort()) {
@@ -296,6 +301,23 @@ export async function purgeUnusedPhotos(
     }
     return photos
   })
+    .then((photos) => {
+      removed = photos.length
+      return photos
+    })
+    .finally(() => {
+      // The lock ends with the transaction, so this is after the commit or the rollback. Durations
+      // and counts only: no organisation and no photo.
+      if (lockedAt === undefined) return
+      deps.log?.info(
+        {
+          lockHeldMs: Math.round(performance.now() - lockedAt),
+          searched: candidates.length,
+          removed,
+        },
+        'purge: the photo cleanup held the document lock',
+      )
+    })
   await finish(gone)
   return { removed: gone.length, filesRemoved, failures }
 }

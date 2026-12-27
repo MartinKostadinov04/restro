@@ -1921,7 +1921,12 @@ export function createPurgeJobs(deps: PurgeJobDeps): JobDefinition[] {
               // photos and is told to the team, and the retention steps below still run.
               try {
                 const photos = await purgeUnusedPhotos(
-                  { ...scoped, publishStore: deps.publishStore, assetStore: deps.assetStore },
+                  {
+                    ...scoped,
+                    publishStore: deps.publishStore,
+                    assetStore: deps.assetStore,
+                    log: context.log,
+                  },
                   // A venue's photos go in a run after the one that erased the venue.
                   { tenantId, now, limit: counters.venues === 0 ? photosLeft : 0 },
                 )

@@ -63,6 +63,18 @@ go back to an earlier backup than the newest, find its name in Cloudflare (R2 �
 and put it after `latest-backup.js` in the block above, for example
 `node dist/latest-backup.js restro-20261224T020000Z.dump`.
 
+**Photos.** A backup holds no photo files, only the list of them. Restro removes photos nobody uses
+every night (#830), so a photo removed since that backup is on the list again without its files: where
+the restored menu shows it, the picture is broken until somebody uploads it again.
+
+**One photo store, one database.** The photos are on the volume `restro-data` (`/data/assets` and
+`/data/cdn`) while `ASSET_STORE` and `PUBLISH_STORE` are `local`, as on staging, and in R2 buckets when
+they are `r2`. Either way, a restored copy of the database must never have a worker running against
+the live photo store, be it that volume or a bucket. The copy does not know where a photo was used
+since, so its nightly cleanup would delete files the live menu still shows. §1 starts no worker, and
+the steps below stop the worker before the restored database takes the live one's place. Never start
+another worker on `restro_restore` or `restro_damaged`.
+
 1. Run the block of §1 and check its two lines. Do not take the copy away. If the real database is
    damaged, its own line can be an error instead, or show too little: then only the line of
    `restro_restore` counts.
