@@ -4,7 +4,8 @@
 // account whose record can not be read. Skipped without a database.
 import { randomUUID } from 'node:crypto'
 
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import pg from 'pg'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { hasDatabase } from '../apply/test-database'
 import { newId } from '../ids'
@@ -221,6 +222,23 @@ describe.skipIf(!hasDatabase)('the cause of a stop (as the restro_app role)', ()
         [id],
       )
     ).rows[0]
+  /** Resolves once another connection waits for what this one holds. */
+  const waitsFor = async (holder: pg.PoolClient) => {
+    const me = await holder.query<{ pid: number }>('select pg_backend_pid() as pid')
+    await expect
+      .poll(
+        async () =>
+          (
+            await world.owner.query(
+              `select 1 from pg_stat_activity
+                where datname = current_database() and $1 = any(pg_blocking_pids(pid))`,
+              [me.rows[0]?.pid],
+            )
+          ).rowCount,
+        { timeout: 5_000 },
+      )
+      .toBeGreaterThan(0)
+  }
   const wrote = (id: string, to: string, causeSeq: string | null, reason: string) =>
     world.owner.query(
       `insert into restro.log_entries
@@ -546,31 +564,19 @@ describe.skipIf(!hasDatabase)('the cause of a stop (as the restro_app role)', ()
       let stop: Promise<unknown> = Promise.resolve()
       try {
         await holder.query('begin')
-        const me = await holder.query<{ pid: number }>('select pg_backend_pid() as pid')
-        await holder.query('select 1 from restro.payments where id = $1 for update', [id])
+        await holder.query('select 1 from restro.payment_accounts where venue_id = $1 for update', [
+          world.venueId,
+        ])
         stop = outage('pause')
-        // The stop's transaction has begun and waits for the payment's row.
-        await expect
-          .poll(
-            async () =>
-              (
-                await world.owner.query(
-                  `select 1 from pg_stat_activity
-                    where datname = current_database() and $1 = any(pg_blocking_pids(pid))`,
-                  [me.rows[0]?.pid],
-                )
-              ).rowCount,
-            { timeout: 5_000 },
-          )
-          .toBeGreaterThan(0)
-        await holder.query(
-          `update restro.payments
-              set state = 'cancelling', reason = 'expired', updated_at = clock_timestamp()
-            where id = $1`,
+        // The stop's transaction has begun, and waits for the account before it asks for payments.
+        await waitsFor(holder)
+        await world.owner.query(
+          "update restro.payments set state = 'cancelling', reason = 'expired', updated_at = now() where id = $1",
           [id],
         )
         await holder.query('commit')
       } finally {
+        await holder.query('rollback')
         holder.release()
       }
       await stop
@@ -672,7 +678,7 @@ describe.skipIf(!hasDatabase)('the cause of a stop (as the restro_app role)', ()
         [id],
       )
       await outage('lift')
-      await reading(false)
+      await refusedAccess('access_refused')
       await accepted({ type: 'payment.end_stopped', paymentId: id })
       expect(await began(id)).toMatchObject({ state: 'cancelling', reason: 'paying_paused' })
       expect(await endingCause(id, 'cancelling')).toBeNull()
@@ -812,16 +818,43 @@ describe.skipIf(!hasDatabase)('the cause of a stop (as the restro_app role)', ()
       expect(await began(open)).toMatchObject({ state: 'held', reason: null })
     })
 
-    it('two such removals at once tell Restro’s team once', async () => {
+    it('it is told under the account’s lock, so two such removals at once tell once', async () => {
       await spoil()
-      const results = await Promise.all(
-        ['acct_nobody', 'acct_nobody_else'].map((accountRef) =>
-          apply({ type: 'payment_account.lost', accountRef }),
-        ),
-      )
-      for (const result of results) {
-        expect(result).toMatchObject({ status: 'refused', code: 'account_unknown' })
+      const removal = () => apply({ type: 'payment_account.lost', accountRef: 'acct_nobody' })
+      const holder = await world.owner.connect()
+      const query = pg.Client.prototype.query as (...args: unknown[]) => Promise<unknown>
+      let between = false
+      // The refusal has let go of the account, and another takes it before the alert is raised.
+      const spy = vi.spyOn(pg.Client.prototype, 'query').mockImplementation(function (
+        this: pg.Client,
+        ...args: unknown[]
+      ) {
+        const answer = query.apply(this, args)
+        const [asked] = args as [string | { text?: string }]
+        const text = typeof asked === 'string' ? asked : asked.text
+        if (between || text !== 'rollback to savepoint service_command') return answer
+        between = true
+        return answer.then(async (rolledBack) => {
+          await holder.query('begin')
+          await holder.query(
+            'select 1 from restro.payment_accounts where venue_id = $1 for update',
+            [world.venueId],
+          )
+          return rolledBack
+        })
+      } as never)
+      try {
+        const first = removal()
+        await expect.poll(() => between, { timeout: 5_000 }).toBe(true)
+        await waitsFor(holder)
+        await holder.query('commit')
+        expect(await first).toMatchObject({ status: 'refused', code: 'account_unknown' })
+      } finally {
+        spy.mockRestore()
+        await holder.query('rollback')
+        holder.release()
       }
+      await Promise.all([removal(), removal()])
       expect(await told()).toHaveLength(1)
     })
 

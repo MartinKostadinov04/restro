@@ -515,7 +515,7 @@ export async function logPayment(
   stx: ServiceTx,
   payment: Pick<
     PaymentRow,
-    'id' | 'tableId' | 'sittingId' | 'state' | 'providerKind' | 'providerAccountRef'
+    'id' | 'tableId' | 'sittingId' | 'state' | 'providerKind' | 'providerAccountRef' | 'updatedAt'
   >,
   to: string,
   reason: string | null = null,
@@ -527,6 +527,7 @@ export async function logPayment(
     to,
     reason,
     kept: payment,
+    since: payment.updatedAt,
   })
   await stx.log({
     kind: 'payment.state',

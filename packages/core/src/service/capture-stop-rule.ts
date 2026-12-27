@@ -7,7 +7,7 @@
 // imports the pause.
 
 import { paymentAccounts, paymentSteps, payments, type ReadTx } from '@restro/db'
-import { and, asc, eq, inArray, isNull, ne, or } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm'
 
 import { goneReason, payingStopped, readAccountChecks } from '../payment-connection'
 import {
@@ -93,6 +93,9 @@ export async function recordStopped(
     outcome: 'done',
     answer: reason,
     causeSeq,
+    // Read under the payment's lock, not when the transaction began: an ending with no entry of its
+    // own asks which of the two came first.
+    at: sql`clock_timestamp()`,
     ...stx.provenance,
   })
 }

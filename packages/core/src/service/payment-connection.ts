@@ -928,7 +928,19 @@ async function earlierAccountLost(
   const there = readEarlierAccounts(checks).accounts.filter(
     (earlier) => earlier.accountRef === command.accountRef,
   )
-  if (there.length === 0) return refused(null, 'account_unknown')
+  if (there.length === 0) {
+    // The refusal takes the alert `accountLost` raised back with it, and this removal is just the
+    // one that found no venue because a record cannot be read: so it is raised again after it, and
+    // it alone. The refusal let go of the locks too, so they are taken again, in the same order.
+    if (readEarlierAccounts(checks).unreadable) {
+      stx.keepOnRefusal(async () => {
+        await lockPauseAlerts(stx, ACCOUNT_ALERTS)
+        const now = await lockAccount(stx, 'update')
+        if (now !== null) await tellUnreadable(stx, readAccountChecks(now.checks))
+      })
+    }
+    return refused(null, 'account_unknown')
+  }
   const unmarked = there.find((earlier) => earlier.removedAt === null)
   if (unmarked !== undefined) {
     const removedAt = (await stx.dbNow()).toISOString()

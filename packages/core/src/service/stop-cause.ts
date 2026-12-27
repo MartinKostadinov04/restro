@@ -26,6 +26,8 @@ const REMOVED_REASONS: readonly string[] = ['access_removed', 'access_removed_on
 /** Reasons that say it ended because paying had stopped, a table's payment and a song's. */
 const PAUSED_REASONS: readonly string[] = ['paying_paused', 'paying_unavailable']
 const REFUSED_REASON = 'access_refused'
+/** Reasons that say the guest ended it themself, whatever else stood in its way. */
+const GUEST_REASONS: readonly string[] = ['cancelled', 'withdrawn', 'guest_withdrew']
 
 /** The states of a payment or a card in which its ending is only under way. */
 const ENDING_STATES: readonly string[] = ['cancelling', 'releasing']
@@ -54,9 +56,10 @@ export interface AccountCauses {
 
 /**
  * The Log entry of what stops paying now at the account a payment is kept at (null: the venue's
- * current one), the first where two stand. Null where nothing stands, or it began before the link
- * existed. `refused` asks only for a cause that can refuse Restro's access: an outage never does.
- * An account used earlier has only its own removal.
+ * current one), the first where two stand. Null where nothing stands, and where the entry of
+ * anything that stands is not known (it began before the link existed): no link is better than a
+ * wrong one. `refused` asks only for a cause that can refuse Restro's access: an outage or a
+ * restriction never does. An account used earlier has only its own removal.
  */
 export function causeAt(
   account: AccountCauses,
@@ -72,12 +75,13 @@ export function causeAt(
   }
   // An account that is over ends its payments by that alone, whatever pause stands beside it.
   if (goneReason(checks.lostReason) !== null) return checks.lostSeq
-  const paused =
-    account.pausedAt === null || (refused && accessPauseCause(account.breaker) === null)
-      ? null
-      : account.pausedSeq
-  const known = [checks.lostSeq, paused].filter((seq) => seq !== null)
-  return known.length === 0 ? null : Math.min(...known)
+  const standing: (number | null)[] = []
+  if (checks.lostReason !== null && !refused) standing.push(checks.lostSeq)
+  if (account.pausedAt !== null && (!refused || accessPauseCause(account.breaker) !== null)) {
+    standing.push(account.pausedSeq)
+  }
+  const known = standing.filter((seq) => seq !== null)
+  return known.length === 0 || known.length < standing.length ? null : Math.min(...known)
 }
 
 /** `causeAt` for the venue's account as it stands, read without a lock (`payingStoppedAt`). */
@@ -104,9 +108,13 @@ export async function standingCause(
 async function stopRecord(
   stx: ServiceTx,
   paymentId: string,
-): Promise<{ readonly causeSeq: number | null; readonly answer: string | null } | null> {
+): Promise<{
+  readonly causeSeq: number | null
+  readonly answer: string | null
+  readonly at: Date
+} | null> {
   const [record] = await stx.tx
-    .select({ causeSeq: paymentSteps.causeSeq, answer: paymentSteps.answer })
+    .select({ causeSeq: paymentSteps.causeSeq, answer: paymentSteps.answer, at: paymentSteps.at })
     .from(paymentSteps)
     .where(and(eq(paymentSteps.paymentId, paymentId), eq(paymentSteps.step, CAPTURE_STOPPED_STEP)))
     .orderBy(paymentSteps.seq)
@@ -114,13 +122,16 @@ async function stopRecord(
   return record ?? null
 }
 
-/** What the entry that began this ending points at: a payment's own, or one card's of it. */
+/**
+ * What the entry that began this ending points at, a payment's own or one card's of it: null where
+ * it points at nothing, undefined where the ending began with no entry.
+ */
 async function beganBy(
   stx: ServiceTx,
   paymentId: string,
   from: string,
   holdId: string | null,
-): Promise<number | null> {
+): Promise<number | null | undefined> {
   const [entry] = await stx.tx
     .select({ causeSeq: logEntries.causeSeq })
     .from(logEntries)
@@ -139,7 +150,7 @@ async function beganBy(
     )
     .orderBy(desc(logEntries.seq))
     .limit(1)
-  return entry?.causeSeq ?? null
+  return entry?.causeSeq
 }
 
 /** One move of a payment, or of one card of it, as its Log entry says it. */
@@ -153,12 +164,17 @@ export interface Ending {
   readonly reason: string | null
   /** The account it was asked at; read from the payment's row where it is left out. */
   readonly kept?: KeptAt
+  /**
+   * When the payment came to the state it leaves: its row's own time. Only a table payment begins to
+   * end with no entry (`payment.check` past its deadline), so only its writer gives it.
+   */
+  readonly since?: Date
 }
 
 /**
  * The cause an ending's own Log entry stores, or nothing: the move ends nothing, or nothing that
- * stops paying ended it. One already ending when paying stopped (a guest who took their payment
- * back) keeps what began it, unless its reason now says otherwise.
+ * stops paying ended it. What a guest ended themself has none. One already ending when paying
+ * stopped keeps what began it, unless its reason now says otherwise.
  */
 export async function causeOfEnding(
   stx: ServiceTx,
@@ -185,14 +201,20 @@ async function causeOf(
   ending: Ending & { readonly reason: string },
   keptAt: () => Promise<KeptAt | null>,
 ): Promise<number | null> {
-  const { paymentId, from, reason } = ending
+  const { paymentId, from, reason, since } = ending
+  if (GUEST_REASONS.includes(reason)) return null
   const removed = REMOVED_REASONS.includes(reason)
   const refused = reason === REFUSED_REASON
   const stops = removed || refused || PAUSED_REASONS.includes(reason)
   if (from !== null && ENDING_STATES.includes(from)) {
     const began = await beganBy(stx, paymentId, from, ending.holdId ?? null)
-    if (began !== null) return began
-    if (!stops) return null
+    if (typeof began === 'number') return began
+    if (!stops) {
+      // Begun with no entry: the record says what stopped it, if it was there before the ending.
+      if (began === null || since === undefined) return null
+      const before = await stopRecord(stx, paymentId)
+      return before !== null && before.at < since ? before.causeSeq : null
+    }
   }
   const record = await stopRecord(stx, paymentId)
   if (record !== null) {
