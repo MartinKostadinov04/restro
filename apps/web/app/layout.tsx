@@ -34,7 +34,9 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
       <body className="min-h-svh bg-background font-sans text-foreground antialiased">
         <NextIntlClientProvider>{children}</NextIntlClientProvider>
         {/* The one Toaster of the admin: pages never mount their own. */}
-        <Toaster position="top-right" richColors />
+        {/* On a phone the toasts start below the header (its 56 px and a gap), so the header's
+            controls stay free while one shows (#60). Desktop keeps the corner. */}
+        <Toaster position="top-right" richColors mobileOffset={{ top: 64 }} />
       </body>
     </html>
   )
