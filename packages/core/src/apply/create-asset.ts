@@ -6,16 +6,19 @@
 // they came from. A field value never holds a URL or a key, only the `as_` id (rule 3 applies to
 // external ids; the same discipline keeps storage details out of snapshots).
 //
-// The row is written in one statement and never changes afterwards except for its status, so
-// there is nothing to lock: the document lock (./lock.ts) protects nodes and values, not assets.
+// The row is written in one statement and changes afterwards only in its status, its sizes and
+// `updated_at`, so there is nothing to lock here: the document lock (./lock.ts) protects nodes and
+// values, not assets. The nightly cleanup (#830, apps/worker/src/jobs/purge-photos.ts) removes the
+// row of a photo nothing uses, so whoever is about to use a photo that is stored already asks
+// `claimStoredAssets` first, never a plain read.
 
 import { type Asset, assets, type DbPool } from '@restro/db'
 import { withTenantWrite } from '@restro/db/write'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, inArray, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { parseAssetVariants } from '../asset-variants'
-import { ASSET_IMAGE_TYPES, ASSET_ORIGINS, MAX_IMAGE_SIDE } from '../assets'
+import { ASSET_IMAGE_TYPES, ASSET_ORIGINS, type AssetOrigin, MAX_IMAGE_SIDE } from '../assets'
 import { type AssetId, idSchema, newId } from '../ids'
 import type { AssetVariantWidths } from '../snapshot/build'
 
@@ -141,5 +144,54 @@ export async function setAssetVariants(
       .where(and(eq(assets.id, id.data), eq(assets.status, 'stored')))
       .returning({ id: assets.id })
     return rows.length > 0
+  })
+}
+
+/** Which stored assets a caller is about to use: by id, or by their bytes and where they came from. */
+export type AssetClaim =
+  | { readonly ids: readonly string[] }
+  | { readonly checksums: readonly string[]; readonly origin: AssetOrigin }
+
+/**
+ * The tenant's stored assets that match, ordered by id, each marked as wanted now (`updated_at`).
+ * Call it, instead of reading the table, before a photo that exists already is put to use (#830):
+ * the nightly cleanup keeps every photo touched in the last `PHOTO_GRACE_DAYS`, and its delete
+ * and this update wait for each other on the row. So either the claim comes first and the photo
+ * stays, or the photo is gone and is not in the answer; never an id whose files are about to go.
+ */
+export async function claimStoredAssets(
+  pool: DbPool,
+  tenantId: string,
+  claim: AssetClaim,
+): Promise<Pick<Asset, 'id' | 'checksum' | 'variants'>[]> {
+  const wanted =
+    'ids' in claim
+      ? claim.ids.length === 0
+        ? undefined
+        : inArray(assets.id, [...claim.ids])
+      : claim.checksums.length === 0
+        ? undefined
+        : and(inArray(assets.checksum, [...claim.checksums]), eq(assets.origin, claim.origin))
+  if (wanted === undefined) return []
+  return withTenantWrite(pool, tenantId, async (tx) => {
+    // Locked in the order of their ids, the order the cleanup deletes in: two claims, or a claim
+    // and the cleanup, then wait for each other instead of deadlocking.
+    const held = await tx
+      .select({ id: assets.id, checksum: assets.checksum, variants: assets.variants })
+      .from(assets)
+      .where(and(wanted, eq(assets.status, 'stored')))
+      .orderBy(sql`${assets.id} collate "C"`)
+      .for('update')
+    if (held.length === 0) return []
+    await tx
+      .update(assets)
+      .set({ updatedAt: sql`now()` })
+      .where(
+        inArray(
+          assets.id,
+          held.map((row) => row.id),
+        ),
+      )
+    return held
   })
 }

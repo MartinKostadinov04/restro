@@ -61,6 +61,9 @@ class MemoryStore implements AssetStore {
   async get(key: string) {
     return this.objects.get(key) ?? null
   }
+  async delete(key: string) {
+    this.objects.delete(key)
+  }
 }
 
 const eur = (amountMinor: number) => ({ amount_minor: amountMinor, currency: 'EUR' })

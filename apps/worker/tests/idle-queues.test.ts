@@ -132,6 +132,7 @@ describe.skipIf(!hasDatabase)('a worker without the purge role or a payment prov
         // Never opened: no purge runs in this test.
         purgeDatabaseUrl: 'postgres://restro_purge@127.0.0.1:1/none',
         publishStore: await createPublishStore({ kind: 'local', dir: tmpdir() }),
+        assetStore: { delete: async () => undefined },
         notify: null,
       }),
       ...createPaymentJobs({ sim: config.sim } as never),
