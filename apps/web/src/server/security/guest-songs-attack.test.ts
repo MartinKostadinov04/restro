@@ -795,5 +795,40 @@ describe.skipIf(!hasDatabase)('the guest song write routes, attacked (as restro_
       expect(set.split(';')[0]).toBe(`${songSessionCookieName(venue.id)}=${phone.value}`)
       expect(set).toContain('Max-Age=129600')
     }, 60_000)
+
+    it('a closed door issues none', async () => {
+      const door = (open: boolean) =>
+        owner.query('update restro.song_nights set requests_open = $2 where venue_id = $1', [
+          venue.id,
+          open,
+        ])
+      await door(false)
+      try {
+        const response = await read(null)
+        expect(((await response.json()) as { door: string }).door).toBe('closed')
+        expect(response.headers.get('set-cookie')).toBeNull()
+      } finally {
+        await door(true)
+      }
+    }, 60_000)
+
+    it.each([
+      ['a second ask', handleSongSupport, 'support', () => supportBody()],
+      [
+        'a greeting',
+        handleSongOrderGreeting,
+        'order-greeting',
+        () => orderGreetingBody({ attachedToId: undefined }),
+      ],
+    ] as const)(
+      '%s sends the guest’s own cookie again too',
+      async (_name, handler, route, body) => {
+        const phone = phoneOf(await read(null))
+        const set = (await post(handler, route, body(), phone)).headers.get('set-cookie') ?? ''
+        expect(set.split(';')[0]).toBe(`${songSessionCookieName(venue.id)}=${phone.value}`)
+        expect(set).toContain('Max-Age=129600')
+      },
+      60_000,
+    )
   })
 })

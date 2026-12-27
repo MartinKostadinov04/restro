@@ -71,6 +71,42 @@ const PAYMENT_POLL_MS = 2_000
  */
 const QUEUE_POLL_MS = 15_000
 
+/** How long a read of the song state may take before it is given up. */
+const STATE_READ_LIMIT_MS = 10_000
+
+/**
+ * Each venue's state reads, one after another. A read with no session cookie is answered with a new
+ * one (issue 1422), so of two that overlap the later answer would replace the cookie the guest has
+ * since asked under. Kept by the module and not by the page: leaving the page and opening it again
+ * must not start a second read beside the first.
+ */
+const stateReads = new Map<string, Promise<unknown>>()
+
+function inTurn<T>(venueId: string, read: () => Promise<T>): Promise<T> {
+  const next = (stateReads.get(venueId) ?? Promise.resolve()).then(read)
+  stateReads.set(
+    venueId,
+    next.catch(() => undefined),
+  )
+  return next
+}
+
+/** One read of the song state, aborted at its limit so it never holds up the reads behind it. */
+async function readState(url: string): Promise<{ readonly ok: boolean; readonly body: unknown }> {
+  const limit = new AbortController()
+  const timer = setTimeout(() => limit.abort(), STATE_READ_LIMIT_MS)
+  try {
+    const response = await fetch(url, {
+      headers: { [GUEST_STOPS_HEADER]: GUEST_STOPS_KNOWN },
+      cache: 'no-store',
+      signal: limit.signal,
+    })
+    return { ok: response.ok, body: await response.json() }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 const HANDLE_PATTERN = /^[A-Za-z0-9_-]{22}$/
 const keptKey = (venueId: string) => `restro.songs.payment.${venueId}`
 const returnedKey = (venueId: string) => `restro.songs.payment.returned.${venueId}`
@@ -161,10 +197,8 @@ export function useSongs(
   const [nudge, setNudge] = useState(0)
   // One action id per tap that is still unanswered: the same tap again is the same request.
   const actionId = useRef<string | null>(null)
-  /** The Free or Pay choice the last ask's id was made for: a changed one is a new send. */
-  const askedFree = useRef(false)
-  /** The words the last greeting's id was made for: changed ones are a new send. */
-  const orderedWords = useRef<string | null>(null)
+  /** What the last send under that id was: anything else is a new send, with a new id. */
+  const sentAs = useRef<string | null>(null)
   /** The same, per request they are adding an ask to: one unanswered second ask each (#528). */
   const supportActions = useRef(new Map<string, string>())
   /** The same, per request he reports: the same tap again is the same report (#530). */
@@ -224,13 +258,11 @@ export function useSongs(
     if (organization === null || venue === null) return
     let alive = true
     const query = new URLSearchParams({ organization, venue })
-    fetch(`/api/songs?${query}`, {
-      headers: { [GUEST_STOPS_HEADER]: GUEST_STOPS_KNOWN },
-      cache: 'no-store',
-    })
-      .then(async (response) => {
-        const parsed = SongsStateSchema.safeParse(await response.json())
-        if (!alive) return
+    // A read that a newer one has replaced before its turn came is not sent at all.
+    inTurn(venue, async () => (alive ? await readState(`/api/songs?${query}`) : null))
+      .then((response) => {
+        if (response === null || !alive) return
+        const parsed = SongsStateSchema.safeParse(response.body)
         if (response.ok && parsed.success) {
           const read = parsed.data
           setState(read)
@@ -436,16 +468,25 @@ export function useSongs(
     actionId.current = null
   }, [])
 
+  /**
+   * The action id for a send of a song or a greeting. A lost answer and then the same send again
+   * keeps it; another kind of send, song, choice, words or attached song does not, as the old id
+   * would be answered with what the first send made (issue 1422). The receipt email is left out.
+   */
+  const idFor = useCallback((what: readonly (string | boolean | null)[]): string => {
+    const send = JSON.stringify(what)
+    if (sentAs.current !== send) actionId.current = null
+    sentAs.current = send
+    actionId.current ??= crypto.randomUUID()
+    return actionId.current
+  }, [])
+
   // The ask of a song, and nothing else: a greeting is its own order with its own send (D203).
   const send = useCallback(
     (what: { readonly providerRef: string; readonly free?: boolean }) => {
-      if (organization === null || venue === null) return
-      // A lost answer and then the other choice: the old id would be answered with the first
-      // request, and the guest would read it as what they just chose.
-      const free = what.free === true
-      if (askedFree.current !== free) actionId.current = null
-      askedFree.current = free
-      actionId.current ??= crypto.randomUUID()
+      // Nothing is sent before a read has answered: its answer is what carries the session cookie.
+      if (organization === null || venue === null || state === null) return
+      const id = idFor(['song', what.providerRef, what.free === true])
       setAsking(true)
       setRefusal(null)
       void (async () => {
@@ -456,7 +497,7 @@ export function useSongs(
             body: JSON.stringify({
               organization,
               venue,
-              actionId: actionId.current,
+              actionId: id,
               providerRef: what.providerRef,
               ...(name.trim() === '' ? {} : { guestName: name.trim() }),
               // A free request has no payment to confirm, so no address goes with it (D189 point 8a).
@@ -508,7 +549,7 @@ export function useSongs(
         setAsking(false)
       })()
     },
-    [organization, venue, name, email, refresh],
+    [organization, venue, state, name, email, refresh, idFor],
   )
 
   const ask = useCallback(
@@ -540,17 +581,14 @@ export function useSongs(
    */
   const orderGreeting = useCallback(
     (attachedToId?: string | null) => {
-      if (organization === null || venue === null) return
+      if (organization === null || venue === null || state === null) return
       const words = greetingWords.trim()
       if (words === '') return
       // `null` is the guest's own "no song"; only a send that says nothing takes the tap's song.
       const attachment = attachedToId === undefined ? withDjRequest : attachedToId
-      // A lost answer and then other words (issue 1422): the old id would be answered with the
-      // order of the old words. That order cannot be paid for, as its handle was only ever in the
-      // answer that was lost.
-      if (orderedWords.current !== words) actionId.current = null
-      orderedWords.current = words
-      actionId.current ??= crypto.randomUUID()
+      // An order whose answer was lost cannot be paid for, so a changed one is never a second
+      // charge: its handle was only ever in that answer.
+      const id = idFor(['greeting', words, attachment])
       setAsking(true)
       setRefusal(null)
       void (async () => {
@@ -561,7 +599,7 @@ export function useSongs(
             body: JSON.stringify({
               organization,
               venue,
-              actionId: actionId.current,
+              actionId: id,
               greetingText: words,
               ...(attachment === null ? {} : { attachedToId: attachment }),
               ...(email.trim() === '' ? {} : { receiptEmail: email.trim() }),
@@ -602,7 +640,7 @@ export function useSongs(
         setAsking(false)
       })()
     },
-    [organization, venue, email, greetingWords, withDjRequest, refresh],
+    [organization, venue, state, email, greetingWords, withDjRequest, refresh, idFor],
   )
 
   const withdraw = useCallback(
@@ -639,7 +677,7 @@ export function useSongs(
    */
   const support = useCallback(
     (songRequestId: string) => {
-      if (organization === null || venue === null) return
+      if (organization === null || venue === null || state === null) return
       let actionId = supportActions.current.get(songRequestId)
       if (actionId === undefined) {
         actionId = crypto.randomUUID()
@@ -683,7 +721,7 @@ export function useSongs(
         setSupporting(null)
       })()
     },
-    [organization, venue, name, email, refresh, refreshQueue],
+    [organization, venue, state, name, email, refresh, refreshQueue],
   )
 
   /**
