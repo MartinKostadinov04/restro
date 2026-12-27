@@ -3329,7 +3329,8 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       return id
     }
     /** What a payment left on its payment table goes back to the guests' table by hand. */
-    async function movedBackByHand() {
+    /** A waiter moves what the payment tables hold back to the guests' table. */
+    function movedOnTheTill() {
       sim.host.engine.faults.clear()
       const till = sim.host.engine
       for (const bill of till.state.bills.filter(
@@ -3341,6 +3342,9 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
           POS_TABLE,
         )
       }
+    }
+    async function movedBackByHand() {
+      movedOnTheTill()
       await read()
     }
     const managerActor = () =>
@@ -3464,14 +3468,21 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
        */
       async function leftBehind(id: string, meanwhile: () => void = () => {}) {
         await killAfter(id, 'isolateLines', 'done')
-        meanwhile()
         await removed()
         fault({ on: 'moveRows', times: 100, fault: { kind: 'refuse', code: 'bill_locked' } })
+        let waited = false
         for (let run = 0; run < 40; run += 1) {
           await drive(id, 1)
-          if ((await stored(id))?.state === 'not_charged') break
+          const state = (await stored(id))?.state
+          if (state === 'not_charged') break
+          // From here on the payment knows that its items stand on the payment table.
+          if (state === 'isolated' && !waited) {
+            waited = true
+            meanwhile()
+          }
           await pass(id, BETWEEN_RUNS_MS)
         }
+        expect(waited).toBe(true)
         expect(await stored(id)).toMatchObject({ state: 'not_charged' })
         expect(await ended(id)).toMatchObject({ back: false })
         expect((await claims(id)).every((open) => open)).toBe(true)
@@ -3482,14 +3493,33 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       const stillLocked = async (id: string) => {
         expect(await ended(id)).toMatchObject({ back: false })
         expect((await claims(id)).every((open) => open)).toBe(true)
-        expect(await alertsOf(id)).toContain('payment_stranded:alerts.answer')
+        expect(await openAlerts(id)).toContain('payment_stranded')
       }
-      /** The bill a hand move made on the guests' table. */
-      const movedBill = (): SimBill => {
-        const bill = openBillsOn([GUEST]).at(-1)
-        if (bill === undefined) throw new Error('nothing was moved back')
-        return bill
+      /** The line a hand move put on the guests' bill. */
+      const movedRow = (): SimBill['rows'][number] => {
+        const row = openBillsOn([GUEST])
+          .flatMap((bill) => bill.rows)
+          .find((one) => one.article === '2002')
+        if (row === undefined) throw new Error('nothing was moved back')
+        return row
       }
+      /** A waiter moves what the payment tables hold to a table of nobody's. */
+      const parkedOn = (table: string) => {
+        for (const bill of openBillsOn(PAYMENT_TABLES)) {
+          till().waiter.moveLines(
+            bill.id,
+            bill.rows.map((row) => ({ row: row.id })),
+            table,
+          )
+        }
+      }
+      const openAlerts = async (id: string) =>
+        (
+          await query<{ kind: string }>(
+            'select kind from restro.alerts where subject_id = $1 and done_at is null',
+            [id],
+          )
+        ).map((row) => row.kind)
 
       it('moved back by hand: free, the alert closed, logged, and paid at the new account', async () => {
         const id = await leftBehind(await held(1))
@@ -3499,7 +3529,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         expect(await ended(id)).toMatchObject({ back: true })
         expect(await claims(id)).toEqual([false])
         expect(await checked(id)).toEqual(['not_found', 'back'])
-        expect(await alertsOf(id)).not.toContain('payment_stranded:alerts.answer')
+        expect(await openAlerts(id)).not.toContain('payment_stranded')
         expect(await stored(id)).toMatchObject({ state: 'not_charged', payment_table_id: null })
 
         await reconnected()
@@ -3529,7 +3559,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         })
         expect(await linesLeft(id)).toEqual([1])
         await movedBackByHand()
-        Object.assign(movedBill().rows[0] as object, { id: picked })
+        Object.assign(movedRow(), { id: picked })
         await drive(id, 2)
         expect(rowsOn(GUEST)).toEqual(['2001', '2002'])
         await stillLocked(id)
@@ -3538,9 +3568,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
 
       it('the same items entered again by a waiter: locked', async () => {
         const id = await leftBehind(await held(1))
-        for (const bill of openBillsOn(PAYMENT_TABLES)) {
-          for (const row of [...bill.rows]) till().waiter.voidLine(bill.id, row.id)
-        }
+        parkedOn('30002')
         till().waiter.addRound(GUEST, [{ article: '2002', quantity: '2' }])
         await drive(id, 2)
         expect(rowsOn(GUEST)).toEqual(['2001', '2002'])
@@ -3554,7 +3582,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       ])('back with a smaller %s: locked', async (_, less) => {
         const id = await leftBehind(await held(1))
         await movedBackByHand()
-        for (const row of movedBill().rows) Object.assign(row, less)
+        Object.assign(movedRow(), less)
         await drive(id, 2)
         await stillLocked(id)
         expect(await checked(id)).toEqual(['not_found'])
@@ -3621,15 +3649,11 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
 
       it('another payment’s bill on the payment table: never kept as its own', async () => {
         const id = await leftBehind(await held(1), () => {
-          const bill = openBillsOn(PAYMENT_TABLES)[0]
-          if (bill === undefined) throw new Error('nothing was moved')
-          const table = bill.table
-          till().waiter.moveLines(
-            bill.id,
-            bill.rows.map((row) => ({ row: row.id })),
-            '30002',
-          )
-          till().waiter.addRound(table, [{ article: '2001' }])
+          const table = openBillsOn(PAYMENT_TABLES)[0]?.table
+          if (table === undefined) throw new Error('nothing was moved')
+          parkedOn('30002')
+          // One of its lines is like the payment's own, so the ending can't tell it apart.
+          till().waiter.addRound(table, [{ article: '2002', quantity: '2' }, { article: '2001' }])
         })
         expect(await linesLeft(id)).toEqual([])
         // That bill on the guests' table proves nothing about this payment's items.
@@ -3639,16 +3663,33 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         expect(await checked(id)).toEqual(['not_recorded'])
       })
 
+      it('a bill of others beside its own on the payment table: its own is kept, and freed', async () => {
+        const id = await leftBehind(await held(1), () => {
+          const own = openBillsOn(PAYMENT_TABLES)[0]
+          if (own === undefined) throw new Error('nothing was moved')
+          const others = structuredClone(own)
+          const row = { ...others.rows[0], id: 'of-others', article: '2001', amountMinor: 700 }
+          till().state.bills.push({ ...others, id: 'others', rows: [row] } as SimBill)
+        })
+        expect(await linesLeft(id)).toEqual([1])
+        const own = openBillsOn(PAYMENT_TABLES).find((bill) => bill.id !== 'others')
+        if (own === undefined) throw new Error('nothing was left')
+        till().waiter.moveLines(
+          own.id,
+          own.rows.map((row) => ({ row: row.id })),
+          GUEST,
+        )
+        await drive(id, 2)
+        expect(await ended(id)).toMatchObject({ back: true })
+        expect(await checked(id)).toEqual(['not_found', 'back'])
+        // The others' bill stays where it is.
+        expect(openBillsOn(PAYMENT_TABLES).map((bill) => bill.id)).toEqual(['others'])
+      })
+
       it('the payment table freed first by another payment: looked for later, and free', async () => {
         const id = await leftBehind(await held(1))
         const parked = '30002'
-        for (const bill of openBillsOn(PAYMENT_TABLES)) {
-          till().waiter.moveLines(
-            bill.id,
-            bill.rows.map((row) => ({ row: row.id })),
-            parked,
-          )
-        }
+        parkedOn(parked)
         await reconnected()
         const other = await held(0)
         await drive(other)
@@ -3686,7 +3727,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
             where ended_at is null and id = (select sitting_id from restro.payments where id = $1)`,
           [id],
         )
-        await movedBackByHand()
+        movedOnTheTill()
         await pass(id, 120_000)
         await untouched(id)
         sent.length = 0

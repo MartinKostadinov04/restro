@@ -124,6 +124,23 @@ async function cardRecorded(stx: ServiceTx, id: string, holdId: string): Promise
   )
 }
 
+/** Whether the provider said, after the payment had ended, that a card of it was charged. */
+export async function chargedLate(stx: ServiceTx, id: string): Promise<boolean> {
+  const [charged] = await stx.tx
+    .select({ seq: logEntries.seq })
+    .from(logEntries)
+    .where(
+      and(
+        eq(logEntries.venueId, stx.venueId),
+        eq(logEntries.paymentId, id),
+        eq(logEntries.kind, LATE_ANSWER_KIND),
+        eq(logEntries.toState, 'charged'),
+      ),
+    )
+    .limit(1)
+  return charged !== undefined
+}
+
 /** Whether a card of a group payment is known to have been charged. */
 async function cardTaken(stx: ServiceTx, id: string): Promise<boolean> {
   const [taken] = await stx.tx

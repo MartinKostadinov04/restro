@@ -116,6 +116,7 @@ import {
   tickCheck,
   WatchedSchema,
 } from './payment-connection'
+import { LINES_BACK_COMMANDS } from './payment-lines-back'
 import { paymentObserve } from './payment-observe'
 import { PAYMENT_RECOVERY_ALERT_COMMANDS } from './payment-recovery-alert'
 import {
@@ -826,6 +827,8 @@ export const SERVICE_COMMANDS = {
   // capture, the undo, and a manager's answer to an unconfirmed close.
   ...PAY_ROUTE_COMMANDS,
   ...ACCOUNT_GONE_COMMANDS,
+  // #1290: the items a stopped payment left on its payment table, once a reading shows them back.
+  ...LINES_BACK_COMMANDS,
   ...CAPTURE_STOPPED_COMMANDS,
   // #1290: what waits for the provider's access, and whom Restro tells after 30 minutes.
   ...ACCESS_WAIT_COMMANDS,

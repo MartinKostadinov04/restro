@@ -40,7 +40,12 @@ describe.skipIf(!hasDatabase)('items back on the guests’ table (restro_app rol
       tenantId: world.tenantId,
       venueId: world.venueId,
       origin,
-      actor: { kind: 'system' },
+      actor:
+        origin === 'staff'
+          ? { kind: 'user', userId: 'someone', sessionId: 'session-1' }
+          : origin === 'guest'
+            ? { kind: 'guest' }
+            : { kind: 'system' },
       jobId: `job-${randomUUID()}`,
     })
     return result as {
@@ -233,8 +238,8 @@ describe.skipIf(!hasDatabase)('items back on the guests’ table (restro_app rol
         'select updated_at::text as updated from restro.table_orders where table_id = $1',
         [table(HERE)],
       )
-      expect(after.rows).toHaveLength(before.rows.length)
-      if (before.rows.length > 0) expect(after.rows).not.toEqual(before.rows)
+      expect(after.rows).toHaveLength(1)
+      expect(after.rows).not.toEqual(before.rows)
     })
 
     it('run twice: one change, one entry', async () => {
@@ -384,6 +389,20 @@ describe.skipIf(!hasDatabase)('items back on the guests’ table (restro_app rol
       await world.owner.query('update restro.payments set captured_minor = 3200 where id = $1', [
         id,
       ])
+      expect(await reading(id)).toMatchObject({ status: 'refused', code: 'payment_captured' })
+      await stays(id, [])
+    })
+
+    it('a charge the provider told of after the ending: never freed', async () => {
+      const id = await stranded()
+      await apply({
+        type: 'payment.step',
+        paymentId: id,
+        step: 'release',
+        outcome: 'refused',
+        answer: 'already_captured',
+        idempotencyKey: `${id}:release`,
+      })
       expect(await reading(id)).toMatchObject({ status: 'refused', code: 'payment_captured' })
       await stays(id, [])
     })

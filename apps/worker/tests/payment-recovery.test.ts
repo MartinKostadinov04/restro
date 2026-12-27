@@ -238,6 +238,15 @@ describe('one pass of the payment recovery', () => {
     }
   })
 
+  it('looks again, minutes later, for lines left on a table that was freed since (#1290)', () => {
+    const left = row({ state: 'not_charged', idleMs: PAYMENT_STALE_MS, linesAwaited: true })
+    expect(recoveryActions(left)).toEqual(['free_later'])
+    expect(recoveryActions({ ...left, idleMs: PAYMENT_STALE_MS - 1 })).toEqual([])
+    expect(recoveryActions({ ...left, linesAwaited: false })).toEqual([])
+    // Nobody knows whether this one was charged: nothing is looked for.
+    expect(recoveryActions({ ...left, state: 'outcome_unknown' })).toEqual([])
+  })
+
   it('leaves a payment alone whose account Restro lost access to, whatever it was for (D213)', () => {
     for (const state of ['not_charged', 'outcome_unknown']) {
       for (const kind of ['on_bill', 'pay_first', 'prepayment', 'song_request']) {

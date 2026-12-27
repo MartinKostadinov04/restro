@@ -3422,9 +3422,10 @@ export const payments = restro.table(
     receiptEmail: text('receipt_email'),
     /**
      * When the bill's items this payment took were proven back on the guests' table (D213, #1290),
-     * for a payment whose venue removed Restro at the provider; null until then and on every other
-     * payment. It frees the lines and the advance of a `not_charged` payment only: an
-     * `outcome_unknown` one keeps both, set or not. Written before the state or after it.
+     * for a payment whose venue removed Restro at the provider: as it ended, or by a later reading
+     * once staff moved them (`payment.lines_back`). Null until then and on every other payment. It
+     * frees the lines and the advance of a `not_charged` payment only: an `outcome_unknown` one
+     * keeps both, set or not. Written before the state or after it.
      */
     linesBackAt: timestamp('lines_back_at', { withTimezone: true }),
     /** When it reached a final state. */
@@ -4004,15 +4005,17 @@ export const paymentSteps = restro.table(
     outcome: text('outcome').notNull(),
     /**
      * The connector's or provider's answer in short: a code, never a raw response. *Backend*: on a
-     * `payAndClose` `attempting` row, the POS reference of the bill it closes (rule 3).
+     * `payAndClose` `attempting` row, the POS reference of the bill it closes (rule 3); on a
+     * `linesLeft` row, our id of the payment table the lines were left on (#1290).
      */
     answer: text('answer'),
     /** The idempotency key the call carried. */
     idempotencyKey: text('idempotency_key'),
     /**
-     * *Backend*: on an `undoIsolate` `attempting` row only, the lines read on the payment table
-     * before the move back (POS references, quantities, amounts; rule 3), so a later run can prove
-     * them back on the real table (#153). Null on every other row.
+     * *Backend*: the lines read on the payment table (POS references, quantities, amounts; rule 3),
+     * so a later run can prove them back on the real table: on an `undoIsolate` `attempting` row,
+     * before the move back (#153), and on a `linesLeft` row, left there by a payment that ended
+     * `not_charged` (#1290). Null on every other row.
      */
     lines: jsonb('lines'),
     /**
@@ -4057,11 +4060,13 @@ export const paymentSteps = restro.table(
       'payment_steps_idempotency_key',
       sql`${t.idempotencyKey} is null or ${t.idempotencyKey} ~ ${PROVIDER_REF_PATTERN}`,
     ),
-    // `PaymentStepLinesSchema` as far as SQL goes: on a move back's `attempting` row only, 1 to
-    // 500 lines, each a POS reference, a decimal quantity and a whole amount.
+    // `PaymentStepLinesSchema` as far as SQL goes: on a move back's `attempting` row and on
+    // what a `not_charged` payment left (`linesLeft`, #1290) only, 1 to 500 lines, each a POS
+    // reference, a decimal quantity and a whole amount.
     check(
       'payment_steps_lines',
-      sql`${t.lines} is null or (${t.step} = 'undoIsolate' and ${t.outcome} = 'attempting'
+      sql`${t.lines} is null or (((${t.step} = 'undoIsolate' and ${t.outcome} = 'attempting')
+          or (${t.step} = 'linesLeft' and ${t.outcome} = 'done'))
         and case when jsonb_typeof(${t.lines}) = 'array'
           then jsonb_array_length(${t.lines}) between 1 and 500
             and not jsonb_path_exists(${t.lines}, ${PAYMENT_STEP_LINE_INVALID})
