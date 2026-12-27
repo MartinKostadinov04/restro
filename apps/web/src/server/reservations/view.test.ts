@@ -181,6 +181,7 @@ describe('one reservation’s sheet', () => {
         who: { kind: 'person', name: 'Mila' },
         via: null,
         mine: false,
+        providerKind: null,
       },
       {
         seq: 2,
@@ -192,9 +193,44 @@ describe('one reservation’s sheet', () => {
         who: { kind: 'person', name: 'Mila' },
         via: 'tablet',
         mine: true,
+        providerKind: null,
       },
     ],
     ...over,
+  })
+
+  it('says why a prepayment ended or got stuck, by its own entry (#1290)', () => {
+    const [first] = detail().history
+    const history = (over: object) =>
+      rvDetailView(
+        detail({
+          history: [
+            {
+              ...first,
+              kind: 'reservation.prepayment',
+              toState: 'released',
+              providerKind: 'stripe',
+              ...over,
+            },
+          ] as unknown as ReservationDetail['history'],
+        }),
+        SOFIA,
+        PAYING_OFF,
+      ).history[0]
+    const because = { reason: 'access_removed', pausedBy: null, by: null }
+    expect(history({ because })).toMatchObject({
+      provider: 'Stripe',
+      because: { key: 'pw_access_removed', who: 'provider', provider: 'Stripe' },
+    })
+    expect(history({ because: { ...because, reason: 'changed' } })).not.toHaveProperty('because')
+    expect(
+      history({ kind: 'payment.not_ended', toState: 'held', reason: 'account_unrecorded' }),
+    ).toMatchObject({ provider: 'Stripe', notEnded: 'pn_account_unrecorded' })
+    // A booking has no bill to close: a reason that is not its own is no line, never a raw code.
+    expect(
+      history({ kind: 'payment.not_ended', toState: 'held', reason: 'close_attempted' }),
+    ).not.toHaveProperty('notEnded')
+    expect(history({ kind: 'reservation.changed', because })).not.toHaveProperty('because')
   })
 
   it('has the telephone number and the email, for its two buttons alone', () => {

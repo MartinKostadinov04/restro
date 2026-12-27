@@ -72,6 +72,7 @@ describe('the Payments page’s money rows (#1290)', () => {
         notBrought: [],
         unknown: [],
         stornoFix: [],
+        cardRefunds: [],
         rows: [],
         prepayments: [],
         songPayments: [],
@@ -479,6 +480,136 @@ describe('a Log line', () => {
     ])
     // Under the stop itself, no line says again what stopped it.
     expect(rows.every((row) => row.why === undefined)).toBe(true)
+  })
+
+  it('says why a payment ended from its own entry, and once: a stop’s own line says it already (#1290)', () => {
+    const because = {
+      reason: 'paying_paused',
+      pausedBy: 'ordering',
+      by: { kind: 'person', name: 'Мира' },
+    }
+    const ended = (over: Partial<LogLine>) =>
+      logLineView(
+        line({
+          kind: 'payment.state',
+          toState: 'released',
+          paymentId: 'py_HIDDEN1',
+          providerKind: 'stripe',
+          because,
+          ...over,
+        } as Partial<LogLine>),
+        input,
+      )
+    expect(ended({}).because).toEqual({
+      key: 'pw_ordering_paused',
+      who: 'person',
+      provider: 'Stripe',
+      by: { who: { kind: 'person', name: 'Мира' }, telegram: false },
+    })
+    const why = {
+      seq: 7,
+      kind: 'access_removed' as const,
+      providerKind: 'stripe',
+      day: '2026-10-26',
+      at: new Date('2026-10-26T21:05:00Z'),
+    }
+    for (const said of [
+      { why },
+      { cause: 'access_refused' },
+      { reason: 'table_freed' },
+      { reason: 'release_refused' },
+    ] as const) {
+      expect(ended(said).because, JSON.stringify(said)).toBeUndefined()
+    }
+  })
+
+  it('says what a payment that is stuck was for, and where it stands (#1290)', () => {
+    const stuck = (over: Partial<LogLine>) =>
+      logLineView(line({ paymentId: 'py_AB12CD', providerKind: 'stripe', ...over }), input)
+    const song = (greeting: boolean) => ({
+      tableId: null,
+      table: null,
+      song: { songRequestId: 'sq_1', greeting, title: 'Alpha', artist: 'A Band' },
+      songKind: greeting ? ('greeting' as const) : ('song' as const),
+    })
+    const ended = (over: Partial<LogLine>) =>
+      stuck({ kind: 'payment.not_ended', reason: 'request_not_played', ...over }).stuck
+    expect(ended({ reason: 'lines_moving' })).toEqual({
+      kind: 'not_ended',
+      word: 'pn_lines_moving',
+    })
+    expect(ended(song(false))).toEqual({ kind: 'not_ended', word: 'pn_song_not_played' })
+    expect(ended(song(true))).toEqual({ kind: 'not_ended', word: 'pn_greet_not_read' })
+    expect(ended({ reason: 'a_new_code' })).toEqual({ kind: 'not_ended', word: null })
+
+    const told = { kind: 'payment.team_told', reason: 'not_moving', toState: 'held' } as const
+    const view = stuck({ ...told, because: { reason: 'busy', pausedBy: null, by: null } })
+    expect(view).toMatchObject({
+      stuck: { kind: 'not_moving', state: 'held' },
+      paidFor: { of: 'table', song: null },
+      because: { key: 'pr_busy' },
+    })
+    expect(stuck({ ...told, tableId: null, table: null }).paidFor?.of).toBe('booking')
+    expect(stuck({ ...told, reason: 'charge_not_recorded' }).stuck).toEqual({
+      kind: 'charge_not_recorded',
+    })
+  })
+
+  it('gives each card that stopped its words, and its reason where no stop’s line says it (#1290)', () => {
+    const cards = [
+      {
+        amountMinor: 1200,
+        state: 'captured',
+        refundFailed: true,
+        reason: 'withdrawn',
+        providerKind: 'stripe',
+      },
+    ]
+    const group = { kind: 'payment.state', toState: 'not_charged', cards } as const
+    const part = { amountMinor: 1200, state: 'captured', refundFailed: true }
+    expect(logLineView(line(group), input).parts).toEqual([
+      { ...part, because: { key: 'pw_withdrawn', who: 'guest', provider: 'Stripe' } },
+    ])
+    const why = {
+      seq: 7,
+      kind: 'access_removed' as const,
+      providerKind: 'stripe',
+      day: '2026-10-26',
+      at: new Date('2026-10-26T21:05:00Z'),
+    }
+    expect(logLineView(line({ ...group, why }), input).parts).toEqual([part])
+    const { clock: _clock, ...rest } = input
+    const [under] = nightViews.logEndedView(
+      { day: '2026-10-26', rows: [line({ ...group, day: '2026-10-26', why })] },
+      { ...rest, timezone: 'Europe/Sofia' },
+    )
+    expect(under?.parts).toEqual([part])
+  })
+
+  it('dates the provider’s later answer only when it came on another night (#1290)', () => {
+    const answer = (day: string, at: string) => ({
+      charged: true,
+      providerKind: 'stripe',
+      at: new Date(at),
+      day,
+    })
+    const later = (locale: 'en' | 'bg') =>
+      logLineView(
+        line({
+          kind: 'payment.state',
+          day: '2026-10-26',
+          laterAnswers: [
+            answer('2026-10-26', '2026-10-26T21:05:00Z'),
+            answer('2026-10-27', '2026-10-27T21:05:00Z'),
+          ],
+        }),
+        { ...input, locale },
+      ).laterAnswers
+    expect(later('en')).toEqual([
+      { charged: true, provider: 'Stripe', when: '23:05' },
+      { charged: true, provider: 'Stripe', when: '27 October, 23:05' },
+    ])
+    expect(later('bg')?.[1]?.when).toBe('27 октомври, 23:05')
   })
 
   it('titles an alert with what it was about when it was raised (#1290)', () => {

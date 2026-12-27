@@ -103,10 +103,10 @@ describe('the release reasons', () => {
 
   it('never returns a raw code', () => {
     const say = (key: string) => messages('en')[key] ?? key
-    expect(releaseReasonWord(say, 'expired')).toBe('the hold ran out')
-    expect(releaseReasonWord(say, 'bill_changed')).toBe('the bill changed')
-    expect(releaseReasonWord(say, 'a_code_with_no_word')).toBeNull()
-    expect(releaseReasonWord(say, null)).toBeNull()
+    expect(releaseReasonWord(say, 'expired', 'Mistral')).toBe('the hold ran out')
+    expect(releaseReasonWord(say, 'bill_changed', 'Mistral')).toBe('the bill changed')
+    expect(releaseReasonWord(say, 'a_code_with_no_word', 'Mistral')).toBeNull()
+    expect(releaseReasonWord(say, null, 'Mistral')).toBeNull()
   })
 })
 

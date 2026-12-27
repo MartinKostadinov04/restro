@@ -11,7 +11,7 @@ import { paymentsView } from '@/server/tonight/payment-view'
 import { renderWithIntl } from '@/test-utils'
 
 import { ActionRowItem } from './action-rows'
-import { NightPaymentsList, NightRefunds } from './night-payments'
+import { NightPayFixRows, NightPaymentsList, NightRefunds } from './night-payments'
 import { RunProvider } from './run'
 
 type NightPayments = Parameters<typeof paymentsView>[0]
@@ -76,6 +76,7 @@ const read = (fixes: readonly NightPayFix[]): NightPayments => ({
   unknown: [],
   notBrought: [],
   stornoFix: [],
+  cardRefunds: [],
   rows: [],
   prepayments: [],
   songPayments: [],
@@ -240,5 +241,61 @@ describe('a refund no receipt covers, on the night (#1290)', () => {
     expect(drawn(true)).toContain('€5.00')
     expect(drawn(true)).not.toMatch(/storno/i)
     expect(drawn(false)).toMatch(/storno/i)
+  })
+})
+
+describe('a group payment that ended with a card still charged (#1290)', () => {
+  const frame = { venueId: 'vn_1', source: 'Till', currency: 'EUR' } as unknown as Frame
+  const cards = [
+    {
+      amountMinor: 1200,
+      state: 'captured',
+      refundFailed: true,
+      reason: 'access_removed',
+      providerKind: 'stripe',
+    },
+  ]
+  const view = paymentsView(
+    {
+      ...read([]),
+      cardRefunds: [
+        {
+          refundId: 'rf_1',
+          paymentId: 'py_HIDDEN',
+          paymentNumber: 'AB3CD',
+          table: '7',
+          numbered: true,
+          amountMinor: 1200,
+          currency: 'EUR',
+          providerKind: 'stripe',
+        },
+      ],
+      rows: [{ ...paymentRow('py_1'), state: 'not_charged', reason: null, cards }],
+    } as NightPayments,
+    'Europe/Sofia',
+  )
+
+  it('is something to fix: which table, how much and where to refund it', () => {
+    renderWithIntl(
+      <RunProvider>
+        <ul>
+          <NightPayFixRows payments={view} frame={frame} today={false} />
+        </ul>
+      </RunProvider>,
+    )
+    const row = screen.getByTestId('night-fix-card-refund').textContent
+    expect(row).toContain(
+      "One card was charged €12.00 and the refund didn't go through. Refund it by hand in Stripe.",
+    )
+    expect(row).toContain('Table 7')
+    expect(row).toContain('AB3CD')
+    expect(JSON.stringify(view.cardRefunds)).not.toContain('py_HIDDEN')
+  })
+
+  it('says so on its row of the night’s payments too', () => {
+    renderWithIntl(<NightPaymentsList initial={view} frame={frame} />)
+    expect(screen.getByTestId('night-pay-parts').textContent).toBe(
+      "One guest's part, €12.00: charged, the refund didn't go throughWhy (Stripe): Restro's access was removed",
+    )
   })
 })

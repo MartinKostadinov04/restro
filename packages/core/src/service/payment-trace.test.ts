@@ -169,6 +169,22 @@ describe.skipIf(!hasDatabase)('what a payment keeps of why it stopped (restro_ap
       )
     ).rows[0]
 
+  /** The payment's lines of a night of the Log (today's), newest first, as the owner reads them. */
+  const logOf = async (paymentId: string, actor = owner(), day?: string) => {
+    const read = await readLog(world.app, {
+      tenantId: world.tenantId,
+      venueId: world.venueId,
+      actor,
+      ...(day === undefined ? {} : { day }),
+      limit: 500,
+    })
+    if (!read.ok) throw new Error(read.code)
+    return read.page.rows.filter((line) => line.paymentId === paymentId) as (Omit<
+      (typeof read.page.rows)[number],
+      'because' | 'cards'
+    > & { readonly because?: unknown; readonly cards?: unknown })[]
+  }
+
   beforeEach(async () => {
     account = await connect()
   })
@@ -507,6 +523,7 @@ describe.skipIf(!hasDatabase)('what a payment keeps of why it stopped (restro_ap
     })
 
     it('is in nothing a screen is given, no alert and no line of the Log', async () => {
+      // What the screens do get: why it is stuck, and nothing that names it at the provider.
       const id = await seed('cancelling', { provider_payment_ref: 'simpay_secret_ref' })
       await call(id, { outcome: 'refused', answer: 'access_lost', requestId: 'req_hidden' })
       expect(await requestIds(id)).toEqual([['refused', 'req_hidden']])
@@ -537,9 +554,10 @@ describe.skipIf(!hasDatabase)('what a payment keeps of why it stopped (restro_ap
       }
       // The payment's own screen has always named the provider's payment; what is new here does not.
       expect(told).not.toContain('simpay_secret_ref')
-      // Their words come with the screens: until then the venue's Log leaves both kinds out.
-      expect(JSON.stringify(reads)).not.toContain(NOT_ENDED)
-      expect(JSON.stringify(reads)).not.toContain(TEAM_TOLD)
+      const shown = JSON.stringify(reads[2])
+      expect(shown).toContain(NOT_ENDED)
+      expect(shown).toContain(TEAM_TOLD)
+      expect(shown).not.toContain('simpay_secret_ref')
     })
   })
 
@@ -644,12 +662,203 @@ describe.skipIf(!hasDatabase)('what a payment keeps of why it stopped (restro_ap
       }
     })
 
+    it('names in the Log who paused ordering, or only that paying was paused (#1290)', async () => {
+      const read = async (id: string) => {
+        const lines = await logOf(id)
+        return lines.find((line) => line.toState === 'cancelling')?.because
+      }
+      await pauseOrdering()
+      const ordering = await waiting()
+      await claim(ordering)
+      expect(await read(ordering)).toEqual({
+        reason: 'paying_paused',
+        pausedBy: 'ordering',
+        by: { kind: 'person', name: 'Test person' },
+      })
+      await world.owner.query(
+        `update restro.payment_accounts
+            set paying_paused_at = now() - interval '1 minute', paying_paused_seq = null
+          where venue_id = $1`,
+        [world.venueId],
+      )
+      const paying = await waiting()
+      await claim(paying)
+      expect(await read(paying)).toEqual({ reason: 'paying_paused', pausedBy: 'paying', by: null })
+      const unknown = await seed('priced')
+      await settle(unknown, 'priced')
+      expect((await logOf(unknown))[0]?.because).toEqual({
+        reason: 'paying_paused',
+        pausedBy: null,
+        by: null,
+      })
+    })
+
     it('says nothing where it can not tell', async () => {
       const id = await seed('priced')
       await settle(id, 'priced')
       const [entry] = (await entries(id, 'payment.state')).slice(-1)
       expect(entry).toMatchObject({ reason: 'paying_paused', cause: null })
       expect(entry?.details ?? {}).not.toHaveProperty('pausedBy')
+    })
+  })
+  describe('what the screens say of a payment that ended or is stuck (#1290)', () => {
+    /** A bill three guests shared, which Restro could not charge: how each card ended. */
+    const ended = async () => {
+      const id = await seed('not_charged', {
+        amount_minor: 3300,
+        tip_minor: 300,
+        shared_minor: 3000,
+        reason: 'access_removed',
+        settled_at: new Date(),
+      })
+      const cards: string[] = []
+      for (const [index, [state, reason]] of [
+        ['captured', 'access_removed'],
+        ['released', 'withdrawn'],
+        ['released', 'access_removed'],
+      ].entries()) {
+        const card = newId('ph')
+        cards.push(card)
+        await world.owner.query(
+          `insert into restro.payment_holds
+             (id, tenant_id, venue_id, payment_id, state, reason, handle_hash, amount_minor,
+              tip_minor, captured_minor, currency, provider_kind, provider_payment_ref, settled_at,
+              created_at, source, actor, job_id)
+           values ($1, $2, $3, $4, $5, $6, $7, 1100, 100, $8, 'EUR', 'sim-pay', $9, now(),
+                   now() + make_interval(secs => $10), 'restro', 'system', 'test-seed')`,
+          [
+            card,
+            world.tenantId,
+            world.venueId,
+            id,
+            state,
+            reason,
+            randomUUID().replaceAll('-', '').repeat(2),
+            state === 'captured' ? 1100 : null,
+            `simpay_${card}`,
+            index,
+          ],
+        )
+      }
+      const refundId = newId('rf')
+      await world.owner.query(
+        `insert into restro.payment_refunds
+           (id, tenant_id, venue_id, payment_id, origin, hold_id, amount_minor, seen_at,
+            service_date, unknown_at, failed_at, source, actor, job_id)
+         values ($1, $2, $3, $4, 'share_ended', $5, 1100, now(), '2026-12-20', now(), now(),
+                 'restro', 'system', 'test-seed')`,
+        [refundId, world.tenantId, world.venueId, id, cards[0]],
+      )
+      await world.owner.query(
+        `insert into restro.log_entries
+           (tenant_id, venue_id, service_date, kind, payment_id, table_id, from_state, to_state,
+            reason, details, retention, source, actor, job_id)
+         values ($1, $2, '2026-12-20', 'payment.state', $3, $4, 'capturing', 'not_charged',
+                 'access_removed', '{}'::jsonb, 'record', 'worker', 'system', 'test-seed')`,
+        [world.tenantId, world.venueId, id, world.tables[1]],
+      )
+      return { id, cards, refundId }
+    }
+    const nightOf = async (actor = owner()) => {
+      const read = await readNightPayments(world.app, {
+        tenantId: world.tenantId,
+        venueId: world.venueId,
+        actor,
+        day: '2026-12-20',
+      })
+      if (!read.ok) throw new Error(read.code)
+      return read as unknown as {
+        payments: { rows: { id: string; cards?: unknown }[]; cardRefunds: { refundId: string }[] }
+      }
+    }
+
+    it('names the provider of a stuck payment, and what its state was waiting on', async () => {
+      const id = await seed('cancelling', { reason: 'busy' })
+      await accepted({ type: 'payment.account_gone', paymentId: id })
+      await accepted({ type: 'payment.stuck', paymentId: id })
+      const lines = await logOf(id)
+      expect(lines.find((line) => line.kind === NOT_ENDED)).toMatchObject({
+        providerKind: 'sim-pay',
+        tableId: world.tables[1],
+      })
+      expect(lines.find((line) => line.kind === TEAM_TOLD)).toMatchObject({
+        reason: 'not_moving',
+        toState: 'cancelling',
+        providerKind: 'sim-pay',
+        because: { reason: 'busy', pausedBy: null, by: null },
+      })
+    })
+
+    it('reads the stop from an entry whose own reason says something else', async () => {
+      const id = await seed('released', { reason: 'released', settled_at: new Date() })
+      const wrote = async (reason: string, details: Record<string, unknown>) => {
+        await world.owner.query(
+          `insert into restro.log_entries
+             (tenant_id, venue_id, service_date, kind, payment_id, table_id, from_state, to_state,
+              reason, details, retention, source, actor, job_id)
+           values ($1, $2, '2026-12-21', 'payment.state', $3, $4, 'capturing', 'released', $5,
+                   $6::jsonb, 'record', 'worker', 'system', 'test-seed')`,
+          [world.tenantId, world.venueId, id, world.tables[1], reason, JSON.stringify(details)],
+        )
+        const [line] = await logOf(id, owner(), '2026-12-21')
+        return line?.because
+      }
+      // Where the items were left is the entry's reason; why it stopped is the removal.
+      expect(await wrote('lines_kept', { cause: 'access_removed' })).toMatchObject({
+        reason: 'access_removed',
+      })
+      // The till refused nothing: Restro stopped the close itself.
+      expect(
+        await wrote('close_refused', { code: 'capture_stopped', why: 'access_refused' }),
+      ).toMatchObject({ reason: 'access_refused' })
+    })
+
+    it('says of a group payment which cards were charged or let go, on the line of its ending alone', async () => {
+      const { id, cards } = await ended()
+      const [line] = await logOf(id, owner(), '2026-12-20')
+      const card = { amountMinor: 1100, providerKind: 'sim-pay' }
+      expect(line?.cards).toEqual([
+        { ...card, state: 'captured', refundFailed: true, reason: null },
+        // Its own reason: the guest took their part back before Restro lost access.
+        { ...card, state: 'released', refundFailed: false, reason: 'withdrawn' },
+        { ...card, state: 'released', refundFailed: false, reason: null },
+      ])
+      const night = await nightOf()
+      const row = night.payments.rows.find((one) => one.id === id)
+      expect(row?.cards).toMatchObject([
+        { state: 'captured', refundFailed: true },
+        { state: 'released' },
+        { state: 'released' },
+      ])
+      const all = JSON.stringify([line, night])
+      for (const hidden of [...cards, account]) expect(all).not.toContain(hidden)
+    })
+
+    it('gives a reader of the Log who sees no tips each card without its tip', async () => {
+      const { id } = await ended()
+      const reader = await world.addUser('member')
+      await world.addStaff(['log.view'], reader)
+      const [line] = await logOf(id, { ...owner(), userId: reader } as ServiceActor, '2026-12-20')
+      expect(line?.cards).toMatchObject([
+        { amountMinor: 1000 },
+        { amountMinor: 1000 },
+        { amountMinor: 1000 },
+      ])
+    })
+
+    it('lists the charged card whose refund failed among what to fix, until it is seen', async () => {
+      const { id, refundId } = await ended()
+      const listed = async (actor = owner()) =>
+        (await nightOf(actor)).payments.cardRefunds.filter((one) => one.refundId === refundId)
+      expect(await listed()).toMatchObject([
+        { paymentId: id, amountMinor: 1100, currency: 'EUR', providerKind: 'sim-pay' },
+      ])
+      // Only for those who follow up on money.
+      const reader = await world.addUser('member')
+      await world.addStaff(['night.view', 'night.view_full'], reader)
+      expect(await listed({ ...owner(), userId: reader } as ServiceActor)).toEqual([])
+      await accepted({ type: 'payment.refund_failed_seen', refundId }, 'staff')
+      expect(await listed()).toEqual([])
     })
   })
 })

@@ -45,12 +45,12 @@ describe('a payment in the CSV', () => {
   }
 
   it('carries our id as its reference, its state and reason words and its amounts', () => {
-    expect(paymentCsvRow(row, say)).toMatchObject({
+    expect(paymentCsvRow(row, say, 'Mistral')).toMatchObject({
       section: 'nt_pay',
       time: '01:30',
       reference: 'py_0123456789ABCDEF',
       state: 'ps_released',
-      reason: 'pr_busy',
+      reason: 'pr_busy{"source":"Mistral"}',
       amountMinor: 3800,
       tipMinor: 200,
       detail: '',
@@ -58,7 +58,7 @@ describe('a payment in the CSV', () => {
   })
 
   it('has no tip column for a role that never sees tips', () => {
-    expect(paymentCsvRow({ ...row, tipMinor: null }, say)).not.toHaveProperty('tipMinor')
+    expect(paymentCsvRow({ ...row, tipMinor: null }, say, 'Mistral')).not.toHaveProperty('tipMinor')
   })
 })
 

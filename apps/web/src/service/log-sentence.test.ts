@@ -17,6 +17,7 @@ import {
   SONG_GREETING_STATUS_SENTENCES,
   SONG_STATUS_SENTENCES,
 } from './log-sentence'
+import { PAYMENT_STATE_WORDS } from './payment-state-words'
 
 const messages = {
   bg: bg.tonight as unknown as Record<string, string>,
@@ -130,14 +131,22 @@ const TEAM_PARTS = [
   'features',
 ] as const satisfies readonly NonNullable<LogLineView['changed']>[]
 
-/** The kinds no screen shows. The last two get their words with the rest of #1290. */
+/** The kinds no screen shows. */
 const HIDDEN = [
   'lease.taken_over',
   'payment.hold_unread',
   'payment.hold',
-  'payment.not_ended',
-  'payment.team_told',
 ] as const satisfies readonly LogLineView['kind'][]
+
+/** What a line about a payment that is stuck always carries (#1290). */
+const stuckFields = (kind: LogLineView['kind']): Partial<LogLineView> => {
+  const paidFor = { of: 'table', song: null, paymentNumber: 'AB3CD' } as const
+  if (kind === 'payment.not_ended') {
+    return { paidFor, stuck: { kind: 'not_ended', word: 'pn_payment_captured' } }
+  }
+  if (kind === 'payment.team_told') return { paidFor, stuck: { kind: 'not_moving', state: 'held' } }
+  return {}
+}
 
 type ShownKind = Exclude<LogLineView['kind'], (typeof HIDDEN)[number]>
 
@@ -164,8 +173,11 @@ describe("the Log's sentences", () => {
     it(`words every shown kind in ${locale}, with no raw code and no "something happened"`, () => {
       for (const kind of SHOWN) {
         const text = logSentence(
-          line(kind, { reference: 'K7Q', alertTitle: 'Alert title' }),
-          context(locale, new Set()),
+          line(kind, { reference: 'K7Q', alertTitle: 'Alert title', ...stuckFields(kind) }),
+          {
+            ...context(locale, new Set()),
+            paymentStates: { held: messages[locale].ps_held ?? '' },
+          },
         )
         expect(text, kind).toBeTruthy()
         expect(text, kind).not.toMatch(/\{\w+\}/)
@@ -774,16 +786,30 @@ describe('the screen review lines (S15, S20)', () => {
 
 // What a stop did to the payments, why a payment ended, and an answer that came later (#1290), in
 // the words approved for them.
-describe('the chain between a stop and the payments it ended', () => {
-  /** The real strings with their plurals. */
-  const real = (locale: 'en' | 'bg'): Say => {
-    const t = createTranslator({
-      locale,
-      messages: locale === 'bg' ? bg : en,
-      namespace: 'tonight',
-    })
-    return (key, values) => t(key as never, values as never)
+/** The real strings with their plurals. */
+const real = (locale: 'en' | 'bg'): Say => {
+  const t = createTranslator({
+    locale,
+    messages: locale === 'bg' ? bg : en,
+    namespace: 'tonight',
+  })
+  return (key, values) => t(key as never, values as never)
+}
+
+/** What the screen and the CSV give a line: the real strings, and every payment state's own word. */
+const realContext = (locale: 'en' | 'bg'): SentenceContext => {
+  const say = real(locale)
+  return {
+    ...context(locale, new Set()),
+    say,
+    table: (row) => (row.table === null ? say('lg_no_table') : say('tb', { n: row.table })),
+    paymentStates: Object.fromEntries(
+      Object.entries(PAYMENT_STATE_WORDS).map(([state, key]) => [state, say(key)]),
+    ),
   }
+}
+
+describe('the chain between a stop and the payments it ended', () => {
   const stopped = (
     total: number,
     notCharged: number,
@@ -842,17 +868,17 @@ describe('the chain between a stop and the payments it ended', () => {
       stop: { kind: 'access_removed', payingPaused: false, ended: null },
     })
     expect(sentences.endedText(none, real('en'))).toBeNull()
-    expect(sentences.logUnder(none, real('en'))).toEqual([])
-    expect(sentences.logUnder(line('sitting.opened'), real('en'))).toEqual([])
+    expect(sentences.logUnder(none, realContext('en'))).toEqual([])
+    expect(sentences.logUnder(line('sitting.opened'), realContext('en'))).toEqual([])
   })
 
   it('says that paying stopped, under the count', () => {
-    expect(sentences.logUnder(stopped(1, 1, 0, 0, true), real('en'))).toEqual([
+    expect(sentences.logUnder(stopped(1, 1, 0, 0, true), realContext('en'))).toEqual([
       'Because of this, 1 payment was closed by Restro, not by anyone at the venue.',
       'not charged: 1',
       'Card payments in the app were paused because of this',
     ])
-    expect(sentences.logUnder(stopped(1, 1, 0, 0, true), real('bg')).at(-1)).toBe(
+    expect(sentences.logUnder(stopped(1, 1, 0, 0, true), realContext('bg')).at(-1)).toBe(
       'Плащането с карта в приложението спря заради това',
     )
   })
@@ -1203,5 +1229,158 @@ describe("a guest's song report (#530)", () => {
     for (const step of ['reviewing', 'closed']) {
       expect(logSentence(line('song_request.report', { songStatus: step }), en)).toBeTruthy()
     }
+  })
+})
+
+describe('a payment Restro could not finish by itself (#1290)', () => {
+  const NOT_MOVING = { kind: 'not_moving', state: 'held' } as const
+  const TABLE = { of: 'table', song: null, paymentNumber: 'AB3CD' } as const
+  const SONG = {
+    of: 'song',
+    song: { title: 'Alpha', artist: 'A Band' },
+    paymentNumber: 'AB3CD',
+  } as const
+  const BOOKING = { of: 'booking', song: null, paymentNumber: 'AB3CD' } as const
+  const said = (
+    locale: 'en' | 'bg',
+    fields: Partial<LogLineView>,
+    kind: LogLineView['kind'] = 'payment.team_told',
+  ) => logSentence(line(kind, { provider: 'Stripe', ...fields }), realContext(locale))
+
+  it.each([
+    [
+      'en',
+      "Payment for Table 7, €36.00: not moving on, last state “on hold”. Restro's team was told",
+      "Song request: “Alpha” – A Band · payment not moving on, last state “on hold”. Restro's team was told",
+      "Greeting · payment not moving on, last state “on hold”. Restro's team was told",
+      "Prepayment: not moving on, last state “on hold”. Restro's team was told",
+    ],
+    [
+      'bg',
+      'Плащане за Маса 7, €36.00: не продължава, последно състояние „задържано“. Екипът на Restro е уведомен',
+      'Музикална заявка: „Alpha“ – A Band · плащането не продължава, последно състояние „задържано“. Екипът на Restro е уведомен',
+      'Поздрав · плащането не продължава, последно състояние „задържано“. Екипът на Restro е уведомен',
+      'Предплащане: не продължава, последно състояние „задържано“. Екипът на Restro е уведомен',
+    ],
+  ] as const)(
+    'is named as its other lines name it, in %s',
+    (locale, table, song, greeting, booking) => {
+      const at = (fields: Partial<LogLineView>) => said(locale, { stuck: NOT_MOVING, ...fields })
+      expect(at({ paidFor: TABLE, amountMinor: 3600 })).toBe(table)
+      expect(at({ paidFor: SONG, table: null, amountMinor: 500 })).toBe(song)
+      expect(at({ paidFor: SONG, table: null, songGreeting: true })).toBe(greeting)
+      expect(at({ paidFor: BOOKING, table: null, amountMinor: 2000 })).toBe(booking)
+    },
+  )
+
+  it('says a card was charged and not recorded, and names no provider it does not know', () => {
+    const stuck = { kind: 'charge_not_recorded' } as const
+    expect(said('en', { stuck, paidFor: TABLE, amountMinor: 3600 })).toBe(
+      "Payment for Table 7, €36.00: Stripe says a card was charged, but Restro couldn't record it. Restro's team was told",
+    )
+    expect(said('bg', { stuck, paidFor: SONG, table: null })).toMatch(
+      /^Музикална заявка: „Alpha“ – A Band · .*Stripe.*Екипът на Restro е уведомен$/,
+    )
+    expect(said('en', { stuck, paidFor: TABLE, amountMinor: 3600, provider: null })).toContain(
+      'the payment provider says a card was charged',
+    )
+  })
+
+  it('says why Restro could not end it by itself', () => {
+    const at = (word: string, fields: Partial<LogLineView>, locale: 'en' | 'bg' = 'en') =>
+      said(locale, { stuck: { kind: 'not_ended', word }, ...fields }, 'payment.not_ended')
+    expect(at('pn_close_attempted', { paidFor: TABLE, amountMinor: 3600 })).toBe(
+      "Payment for Table 7, €36.00: Restro couldn't close it by itself: Mistral was already asked to close the bill",
+    )
+    expect(at('pn_account_unrecorded', { paidFor: BOOKING, table: null })).toBe(
+      "Prepayment: Restro couldn't close it by itself: no record of which account at Stripe was used",
+    )
+    expect(at('pn_song_not_played', { paidFor: SONG, table: null })).toBe(
+      "Song request: “Alpha” – A Band · Restro couldn't close it by itself: the song isn't marked as played",
+    )
+    expect(at('pn_greet_not_read', { paidFor: SONG, table: null, songGreeting: true }, 'bg')).toBe(
+      'Поздрав · Restro не можа да го затвори автоматично: поздравът не е отбелязан като прочетен',
+    )
+  })
+
+  it('is no line where the state or the reason has no word, never a raw code', () => {
+    expect(
+      said('en', { stuck: { kind: 'not_moving', state: 'a_new_state' }, paidFor: TABLE }),
+    ).toBeNull()
+    expect(said('en', { stuck: { kind: 'not_moving', state: null }, paidFor: TABLE })).toBeNull()
+    expect(
+      said('en', { stuck: { kind: 'not_ended', word: null }, paidFor: TABLE }, 'payment.not_ended'),
+    ).toBeNull()
+  })
+})
+
+describe('how a payment ended, under its line (#1290)', () => {
+  const ended = (fields: Partial<LogLineView>, kind: LogLineView['kind'] = 'payment.state') =>
+    line(kind, { paymentState: 'released', provider: 'Stripe', ...fields })
+  const under = (row: LogLineView, locale: 'en' | 'bg' = 'en') =>
+    sentences.logUnder(row, realContext(locale))
+
+  it('says who and why, and leaves out who where it is not known', () => {
+    const why = (because: NonNullable<LogLineView['because']>) => ended({ because })
+    expect(under(why({ key: 'pr_expired', who: null, provider: 'Stripe' }))).toEqual([
+      'Why: the hold ran out',
+    ])
+    expect(under(why({ key: 'pw_withdrawn', who: 'guest', provider: 'Stripe' }))).toEqual([
+      'Why (the guest): the guest took their part back',
+    ])
+    expect(under(why({ key: 'pw_close_refused', who: 'source', provider: 'Stripe' }))).toEqual([
+      'Why (Mistral): Mistral refused to close the bill',
+    ])
+    expect(
+      under(why({ key: 'pw_restro_paused', who: 'restro', provider: 'Stripe' }), 'bg'),
+    ).toEqual(['Причина (Restro): Restro спря плащането с карта'])
+    const paused = { key: 'pw_ordering_paused', who: 'person', provider: 'Stripe' } as const
+    expect(under(why(paused))).toEqual(['Why: ordering was paused'])
+    expect(
+      under(why({ ...paused, by: { who: { kind: 'person', name: 'Maria' }, telegram: false } })),
+    ).toEqual(['Why (Maria): ordering was paused'])
+  })
+
+  it("gives the provider's own code, and no name it does not know", () => {
+    const code = (provider: string | null) =>
+      ended({ because: { key: 'pw_code', who: 'provider', provider, code: 'amount_too_small' } })
+    expect(under(code('Stripe'))).toEqual(['Why (Stripe): Stripe refused, code amount_too_small'])
+    expect(under(code(null))).toEqual(['Why: the payment provider refused, code amount_too_small'])
+  })
+
+  it('gives each card that stopped a line of its own, a failed refund said as one', () => {
+    const row = ended({
+      paymentState: 'not_charged',
+      parts: [
+        { amountMinor: 1200, state: 'captured', refundFailed: true },
+        {
+          amountMinor: 800,
+          state: 'released',
+          refundFailed: false,
+          because: { key: 'pw_withdrawn', who: 'guest', provider: 'Stripe' },
+        },
+        { amountMinor: 700, state: 'a_new_state', refundFailed: false },
+      ],
+    })
+    expect(under(row)).toEqual([
+      "One guest's part, €12.00: charged, the refund didn't go through",
+      `One guest's part, €8.00: ${en.tonight.ps_released}`,
+      'Why (the guest): the guest took their part back',
+    ])
+    expect(under(row, 'bg')[0]).toBe('Частта на един гост, €12.00: таксувано, връщането не мина')
+  })
+
+  it('says what the provider answered afterwards, as the kind of payment is named', () => {
+    const later = (kind: LogLineView['kind'], charged: boolean, provider: string | null) =>
+      line(kind, { laterAnswers: [{ charged, provider, when: '23:40' }] })
+    expect(under(later('payment.state', true, 'Stripe'))).toEqual([
+      'Stripe said later: charged, 23:40',
+    ])
+    expect(under(later('payment.state', false, null), 'bg')).toEqual([
+      'По-късно дойде отговор от доставчика на плащания: не е таксувано, 23:40',
+    ])
+    expect(under(later('reservation.prepayment', true, 'Stripe'))).toEqual([
+      'Prepayment: Stripe said later that it was taken, 23:40',
+    ])
   })
 })

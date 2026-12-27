@@ -364,6 +364,29 @@ describe.skipIf(!hasDatabase)('the chain in the Log (as the restro_app role)', (
       expect((await ended(cause)).rows.map((row) => row.toState)).toEqual(['outcome_unknown'])
     })
 
+    it('says under a payment in its list what the provider said later (#1290)', async () => {
+      const cause = await removal()
+      const [late, silent] = [
+        await endedAs(cause, 'outcome_unknown'),
+        await endedAs(cause, 'outcome_unknown'),
+      ]
+      await accepted(step(late, 'done'))
+      const later = new Map(
+        (await ended(cause)).rows.map((row) => [
+          row.paymentId,
+          (row as { laterAnswers?: readonly unknown[] }).laterAnswers,
+        ]),
+      )
+      expect(later.get(late)).toEqual([
+        { charged: true, providerKind: 'sim-pay', at: expect.any(Date), day: today },
+      ])
+      expect(later.get(silent)).toBeUndefined()
+      // Only there: the Log has the answer as a line of its own.
+      const said = (await log(managerId)).rows.filter((row) => row.paymentId === late)
+      expect(said).toHaveLength(2)
+      for (const row of said) expect(row).not.toHaveProperty('laterAnswers')
+    })
+
     it('counts by what is known now: not known, then not charged', async () => {
       const { cause, id } = await stopped('outcome_unknown')
       await accepted(step(id, 'refused', { answer: 'gone' }))
