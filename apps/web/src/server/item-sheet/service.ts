@@ -22,8 +22,8 @@ import {
   type Locale,
   type LocalizedText,
   liveEditions,
+  type NodeId,
   newId,
-  overrideBasis,
   type PersonActor,
   type ResolvedField,
   type ResolvedItem,
@@ -47,6 +47,7 @@ import { payFirstPossibleAt } from '@restro/core/service'
 import { assets, type DbPool, events, venues, withTenant } from '@restro/db'
 import { and, desc, eq, isNull, lt } from 'drizzle-orm'
 
+import { setItemHiddenOps } from '@/composer/ops'
 import { readNameFallbackNodeIds } from '@/connectors/sync-reads'
 import { liveMenuOf, menuInUse } from '@/server/composer/menu'
 import { logError } from '../log'
@@ -56,6 +57,7 @@ import { type LayerView, layerMap, layerView, loadedValues, masterValue } from '
 import {
   fieldAccess,
   heldByTill,
+  layersAfter,
   ourText,
   type Plan,
   type PlanContext,
@@ -68,6 +70,7 @@ import {
   refusalFor,
   sameFieldValue,
   shownText,
+  undoOps,
 } from './plan'
 import type {
   HistoryActor,
@@ -586,35 +589,6 @@ function tillMovedSince(
     : textOf(loaded.till)[locale] !== textOf(now)[locale]
 }
 
-/** The layers as they stand after a planned write: what the next edit of the field starts from. */
-function after(definition: FieldDefinition, layers: LayerView, write: PlannedWrite): LayerView {
-  if (write.kind === 'clear') {
-    const { [write.layer]: _cleared, ...rest } = layers
-    return rest
-  }
-  const current = layers[write.layer]
-  const basis =
-    write.layer === 'manual'
-      ? null
-      : write.basisLocales === undefined
-        ? write.basis
-        : overrideBasis({
-            type: definition.type,
-            stored: current?.basis ?? null,
-            seen: write.basis,
-            locales: write.basisLocales,
-          })
-  return {
-    ...layers,
-    [write.layer]: {
-      value: write.value,
-      basis,
-      scope: 'master',
-      observedAt: current?.observedAt ?? new Date().toISOString(),
-    },
-  }
-}
-
 /** The plan of one edit over the layers as the edits before it left them. */
 function planEdit(state: ItemState, context: PlanContext, edit: ItemEdit): Plan | SheetErrorCode {
   const { definition } = context
@@ -687,7 +661,7 @@ function planFieldEdits(
     }
     for (const write of plan.writes) {
       last.set(write.layer, write)
-      context = { ...context, layers: after(definition, context.layers, write) }
+      context = { ...context, layers: layersAfter(definition, context.layers, write) }
       if (write.kind === 'set' && write.layer === 'override') {
         if (write.basisLocales === undefined) basisLocales = null
         else for (const changed of write.basisLocales) basisLocales?.add(changed)
@@ -758,7 +732,43 @@ export async function saveItem(
     ops.push(...planned.ops)
     undo.push(...planned.undo)
   }
+  // Choosing how an item is ordered never shows it: where the stored setting is what hides it,
+  // the switch's own hide goes on with the choice, and the one Undo takes both back (#1370).
+  if (replacesHidingSetting(state, scope.itemId, ops)) {
+    ops.push(
+      ...setItemHiddenOps({
+        itemId: scope.itemId as NodeId,
+        hidden: true,
+        status: state.doc.nodes.find((node) => node.id === scope.itemId)?.status ?? 'active',
+      }),
+    )
+    undo.push(SWITCH_HIDE_STEP)
+  }
   return commit(scope, services, actor, ops, undo)
+}
+
+/** The Undo step of the hide a Save put on: there was none before it. */
+const SWITCH_HIDE_STEP: ItemUndoStep = {
+  fieldKey: 'visible',
+  layer: 'manual',
+  before: null,
+  beforeBasis: null,
+  after: false,
+}
+
+/** True when `ops` change the ordering setting that hides the item, and the switch has no hide on. */
+function replacesHidingSetting(state: ItemState, itemId: string, ops: ChangeSet['ops']): boolean {
+  return (
+    state.item.fields.order_mode?.value === 'hidden' &&
+    ops.some((op) => 'fieldKey' in op && op.fieldKey === 'order_mode') &&
+    !state.doc.values.some(
+      (row) =>
+        row.nodeId === itemId &&
+        row.fieldKey === 'visible' &&
+        row.layer === 'manual' &&
+        row.value === false,
+    )
+  )
 }
 
 /**
@@ -777,7 +787,22 @@ export async function undoItemSave(
   if (!state) return failed('not_found')
   const ops: ChangeSet['ops'] = []
   for (const step of steps) {
-    const { fieldKey, layer } = step
+    const { fieldKey } = step
+    // The one flag a Save writes is that hide, and its Undo only ever takes it off again.
+    if (fieldKey === 'visible') {
+      if (canonicalJson(step) !== canonicalJson(SWITCH_HIDE_STEP)) {
+        return failed('read_only', undefined, fieldKey)
+      }
+      ops.push({
+        op: 'clearField',
+        node: { id: scope.itemId as NodeId },
+        fieldKey,
+        layer: 'manual',
+        scope: 'master',
+        expected: false,
+      })
+      continue
+    }
     const definition = ITEM_FIELDS.find((candidate) => candidate.key === fieldKey)
     if (!definition) return failed('not_found', undefined, fieldKey)
     const context = contextFor(state, scope.itemId, definition)
@@ -788,44 +813,14 @@ export async function undoItemSave(
     ) {
       return failed('read_only', undefined, fieldKey)
     }
-    const target = {
-      node: { id: scope.itemId as `nd_${string}` },
-      fieldKey,
-      layer,
-      scope: 'master' as const,
-    }
-    const expected = { expected: step.after as never }
-    if (step.before === null) {
-      ops.push({ op: 'clearField', ...target, ...expected })
-      continue
-    }
-    const set = { op: 'setField' as const, ...target, value: step.before as never }
-    const spec = FIELD_TYPES[definition.type]
-    if (!spec.validate(step.before, definition).ok) {
-      return failed('invalid_value', undefined, fieldKey)
-    }
-    if (layer === 'manual') {
-      ops.push({ ...set, ...expected })
-      continue
-    }
-    const till = masterValue(state.doc, scope.itemId, fieldKey, 'till')
-    const basis = step.beforeBasis ?? till
-    if (!spec.validate(basis, definition).ok) return failed('invalid_value', undefined, fieldKey)
-    if (till === null) {
-      // apply() takes `expected` over a value the POS no longer holds only with no language named,
-      // and then keeps the reference of a row that is there. So a row the save left is cleared
-      // first, and the earlier reference goes in with the earlier value.
-      if (step.after === null) {
-        ops.push({ ...set, basis: basis as never, basisLocales: [], ...expected })
-      } else {
-        ops.push({ op: 'clearField', ...target, ...expected }, { ...set, basis: basis as never })
-      }
-    } else if (sameFieldValue(definition, basis, till)) {
-      ops.push({ ...set, basis: basis as never, ...expected })
-    } else {
-      ops.push({ ...set, basis: till as never, ...expected })
-      ops.push({ ...set, basis: basis as never })
-    }
+    const planned = undoOps(
+      definition,
+      scope.itemId,
+      masterValue(state.doc, scope.itemId, fieldKey, 'till'),
+      step,
+    )
+    if (planned === null) return failed('invalid_value', undefined, fieldKey)
+    ops.push(...planned)
   }
   return commit(scope, services, actor, ops)
 }

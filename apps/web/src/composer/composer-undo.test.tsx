@@ -40,7 +40,9 @@ vi.mock('./sold-out-actions', () => ({ setItemsSoldOutAction: actions.setItemsSo
 vi.mock('./tag-actions', () => ({ moveTagAction: actions.moveTagAction }))
 vi.mock('./payment-mode-actions', () => ({}))
 vi.mock('@/server/item-sheet/actions', () => ({}))
-vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }))
+vi.mock('sonner', () => ({
+  toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), dismiss: vi.fn() },
+}))
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ replace: vi.fn(), refresh: vi.fn() }),
   usePathname: () => '/venues/vn_0123456789ABCDEFGHIJKL',
@@ -134,6 +136,44 @@ describe('hide and show', () => {
     })
     expect(toast.error).not.toHaveBeenCalled()
   })
+
+  it.each([
+    ['setting', 'alone'],
+    ['builder', 'also'],
+  ] as const)(
+    'shows with one press an item its ordering setting hides, hidden by %s; Undo restores it (#1370)',
+    async (hiddenBy, setting) => {
+      const { view, ids } = handMade()
+      const item = view.items[ids.negroni] as ComposerView['items'][keyof ComposerView['items']]
+      const stored = {
+        ...view,
+        items: {
+          ...view.items,
+          [ids.negroni]: {
+            ...item,
+            hiddenBy,
+            hiddenBySetting: true,
+            shown: false,
+            ownShown: false,
+          },
+        },
+      } as ComposerView
+      const screen_ = renderWithIntl(screenOf(stored, ids.menu), { locale: 'en' })
+      const toggle = within(rowOf(ids.negroni)).getByTestId('item-visible')
+      expect(toggle.getAttribute('aria-checked')).toBe('false')
+      await userEvent.click(toggle)
+      const target = { venueId: VENUE, menuId: ids.menu, itemId: ids.negroni }
+      expect(actions.setItemHiddenAction).toHaveBeenLastCalledWith({ ...target, hidden: false })
+
+      screen_.rerender(screenOf(view, ids.menu))
+      await undoOf('“Negroni” is shown from the next publish').press()
+      expect(actions.setItemHiddenAction).toHaveBeenLastCalledWith({
+        ...target,
+        hidden: true,
+        setting,
+      })
+    },
+  )
 
   it('refuses the Undo when the item has changed since, and writes nothing', async () => {
     const { view, ids } = handMade()

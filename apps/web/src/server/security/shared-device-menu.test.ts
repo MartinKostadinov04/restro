@@ -43,6 +43,7 @@ const MENU_ACTIONS: ReadonlySet<string> = new Set([
   'setSectionHiddenAction',
   'setSectionLayoutAction',
   'renameSectionAction',
+  'undoSectionNamesAction',
   'deleteSectionAction',
   'renameItemAction',
   'deleteItemAction',

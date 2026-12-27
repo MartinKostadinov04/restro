@@ -224,6 +224,7 @@ const SAME_WRITER = [
   'restoreItemAction',
   'restoreSectionAction',
   'undoItemSaveAction',
+  'undoSectionNamesAction',
   'setItemImageAction',
   'removeItemImageAction',
   'rollbackAction',

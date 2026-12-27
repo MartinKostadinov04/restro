@@ -442,3 +442,41 @@ describe('a name that is missing in the main language (#1373, D218)', () => {
     expect(planFor(both, DRINKS, 'section', {}, ['bg_BG', 'en_US'])).toEqual({ ok: false })
   })
 })
+
+describe('a rename over names changed since they were loaded (#1370)', () => {
+  const loaded = { own: { bg_BG: 'Напитки', en_US: 'Drinks' }, pos: {} }
+  const planned = (loadedNames: typeof loaded | { own: object; pos: object }) =>
+    renamePlan({
+      doc: document(),
+      nodeId: DRINKS,
+      nodeType: 'section',
+      venueId: VENUE,
+      text: { en_US: 'Bar' },
+      languages: ['bg_BG', 'en_US'],
+      loaded: loadedNames as typeof loaded,
+    })
+
+  it('writes over what was loaded, telling apply() what it expects to find', () => {
+    expect(planned(loaded)).toMatchObject({
+      ok: true,
+      ops: [{ layer: 'manual', expected: { bg_BG: 'Напитки', en_US: 'Drinks' } }],
+    })
+  })
+
+  it('is refused when somebody else changed our name meanwhile', () => {
+    const before = { own: { bg_BG: 'Напитки', en_US: 'Beverages' }, pos: {} }
+    expect(planned(before)).toEqual({ ok: false, stale: true })
+  })
+
+  it('is refused when a POS read changed its name meanwhile', () => {
+    expect(planned({ own: loaded.own, pos: { en_US: 'Old POS name' } })).toEqual({
+      ok: false,
+      stale: true,
+    })
+  })
+
+  it('leaves a change in another language alone', () => {
+    const before = { own: { bg_BG: 'Друго', en_US: 'Drinks' }, pos: {} }
+    expect(planned(before)).toMatchObject({ ok: true })
+  })
+})

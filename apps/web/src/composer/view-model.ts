@@ -31,8 +31,7 @@ import {
   tillTextShown,
 } from '@restro/core'
 import { pickLocalized } from '@/fields/localized'
-import { layerView } from '@/server/item-sheet/layers'
-import { ourText } from '@/server/item-sheet/plan'
+import { type NodeNames, namesOf } from '@/server/composer/structure'
 
 /** One finding of the resolver about a node, for the Issues badge and its list. */
 export interface ComposerIssue {
@@ -45,9 +44,11 @@ export interface ComposerIssue {
 /** Where a node's content comes from: mirrored from the till, or made here (display only). */
 export type ComposerOrigin = 'till' | 'owned'
 
-export interface ComposerNames {
-  readonly own: LocalizedText
-  readonly pos: LocalizedText
+export type ComposerNames = NodeNames & {
+  /** The languages where the POS changed its name after ours was written (#1370). */
+  readonly stale?: readonly Locale[]
+  /** The POS has no guest name for it (D75). */
+  readonly noGuestName?: boolean
 }
 
 /** A section as the composer shows it. */
@@ -96,7 +97,9 @@ export type ItemHiddenBy =
   | 'new_from_till'
   /** The item's status is `hidden` (held back): showing makes it active. */
   | 'status'
-  /** Another layer or setting hides it (an edition, the ordering mode): not changed here. */
+  /** Only its ordering setting "hidden" hides it (#1370): showing clears that. */
+  | 'setting'
+  /** Another layer hides it (an edition, the till's own setting): not changed here. */
   | 'other'
 
 /**
@@ -116,6 +119,8 @@ export interface ComposerItem {
   readonly price: Money | null
   readonly origin: ComposerOrigin
   readonly hiddenBy: ItemHiddenBy | null
+  /** Its ordering setting "hidden" hides it as well: showing it clears that too (#1370). */
+  readonly hiddenBySetting?: true
   /** Guests would see it (resolver: shown, and placed in a shown section). */
   readonly shown: boolean
   /** Its own data lets guests see it, wherever it is placed (the resolver's `ownShown`). */
@@ -221,7 +226,8 @@ function hiddenByOf(
     return 'other'
   }
   if (status === 'hidden') return 'status'
-  if (orderMode?.value === 'hidden') return 'other'
+  // Our own ordering setting is ours to clear; the same from any other layer is not.
+  if (orderMode?.value === 'hidden') return orderMode.layer === 'manual' ? 'setting' : 'other'
   return null
 }
 
@@ -277,10 +283,11 @@ function ownNameLocales(
     .map(([locale]) => locale as Locale)
 }
 
-/** A title in each language: what the owner wrote (ours, which guests get), and the POS's own text. */
-function namesOf(doc: MenuDocument, nodeId: NodeId, venueScope: Scope): ComposerNames {
-  const layers = layerView(doc, nodeId, 'title', venueScope)
-  return { own: ourText(layers), pos: (layers.till?.value ?? {}) as LocalizedText }
+/** The languages in which the POS's text changed after ours was written. */
+function staleLocales(field: ResolvedField | undefined): Locale[] {
+  return Object.entries(field?.locales ?? {})
+    .filter(([, locale]) => locale?.provenance === 'stale')
+    .map(([locale]) => locale as Locale)
 }
 
 /** What `buildComposerView` reads: the document (unplaced items merged in), its resolution. */
@@ -356,7 +363,11 @@ export function buildComposerView({
       issues: issuesOf(section.issues),
       nameFromTill: ownNameShown(section.id, ownNames, section.fields.title),
       nameFromTillIn: ownNameLocales(section.id, ownNames, section.fields.title),
-      names: namesOf(doc, section.id, venueScope),
+      names: {
+        ...namesOf(doc, section.id, venueScope),
+        stale: staleLocales(section.fields.title),
+        noGuestName: ownNames.has(section.id),
+      },
       layout: layoutOf(section.fields.layout),
     }
     for (const child of section.children) addSection(child, section.id)
@@ -403,6 +414,9 @@ export function buildComposerView({
         item.fields.order_mode,
         heldNew.has(id),
       ),
+      ...(item.fields.order_mode?.value === 'hidden' && item.fields.order_mode.layer === 'manual'
+        ? { hiddenBySetting: true as const }
+        : {}),
       shown: item.visible,
       ownShown: item.ownShown,
       issues: issuesOf(item.issues),

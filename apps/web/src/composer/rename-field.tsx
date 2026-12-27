@@ -40,6 +40,8 @@ export function RenameField({
   placeholder,
   description,
   maxLength = MAX_NAME_LENGTH,
+  typed,
+  cancelLabel,
 }: {
   /** The name shown now: the field starts with it. */
   initial: string
@@ -57,10 +59,14 @@ export function RenameField({
   description?: string
   /** Most characters the name may have; the default is the composer's own limit. */
   maxLength?: number
+  /** What the field starts with where that is not the name shown: a text not saved yet. */
+  typed?: string
+  /** What the cross is called, where Cancel is not the word. */
+  cancelLabel?: string
 }) {
   const descriptionId = useId()
   const t = useTranslations('composer.rename')
-  const [value, setValue] = useState(initial)
+  const [value, setValue] = useState(typed ?? initial)
   const input = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -124,7 +130,7 @@ export function RenameField({
         variant="ghost"
         size="icon"
         className="size-8 shrink-0"
-        aria-label={t('cancel')}
+        aria-label={cancelLabel ?? t('cancel')}
         onClick={onCancel}
       >
         <XIcon aria-hidden />

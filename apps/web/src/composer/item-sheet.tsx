@@ -90,6 +90,11 @@ export interface ItemSheetProps {
   place?: string
   /** The switch and the sold-out button, which save at once (the composer's own actions). */
   now?: ReactNode
+  /**
+   * Changes when the switch changed something the page below shows, the ordering setting it
+   * cleared (#1370): the panel reads again and keeps what was typed.
+   */
+  storedKey?: string
   /** More entries of the "…" menu, after History (the composer's moves). */
   menu?: ReactNode
   /** Something was saved: the screen behind the panel may reload. */
@@ -121,6 +126,7 @@ export function ItemSheet({
   onCreateTag,
   place,
   now,
+  storedKey,
   menu,
   onSaved,
   onReopen,
@@ -235,6 +241,14 @@ export function ItemSheet({
     const fresh = await loadItemSheetAction(target, itemId).catch(() => undefined)
     if (fresh) setData(fresh)
   }
+
+  const readKey = useRef(storedKey)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only the key says to read again
+  useEffect(() => {
+    if (readKey.current === storedKey) return
+    readKey.current = storedKey
+    void reload()
+  }, [storedKey])
 
   /** Runs one of the photo's saves; true when it saved. */
   async function runPhoto(send: () => Promise<SheetResult>, success: string): Promise<boolean> {

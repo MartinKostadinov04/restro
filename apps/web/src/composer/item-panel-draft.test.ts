@@ -99,7 +99,8 @@ describe('what one Save sends (#1369)', () => {
       },
     })
     const take = choose(over, EMPTY_DRAFT, 'take', 'name', 'en_US')
-    expect(shownText(over, take, 'name', 'en_US')).toBe('Theirs')
+    // Taking the POS's name leaves ours empty: the box then means it (#1370).
+    expect(shownText(over, take, 'name', 'en_US')).toBe('')
     expect(changesOf(over, take).edits).toEqual([
       { kind: 'take', fieldKey: 'name', locale: 'en_US' },
     ])

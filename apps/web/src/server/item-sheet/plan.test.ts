@@ -789,10 +789,16 @@ describe('every planned write passes write validation (property)', () => {
                 linkedToTill: linked,
               })
               expect(verdict, JSON.stringify(write)).toEqual({ ok: true })
-              // Only a linked item has an override, and always over a value till holds.
+              // Only a linked item has an override. Over a value till holds, or, once till holds
+              // none, only what was already in the stored override, with its stored reference.
               if (write.layer === 'override') {
                 expect(linked).toBe(true)
-                expect(effective.till).toBeDefined()
+                if (effective.till === undefined && write.kind === 'set') {
+                  const stored = effective.override
+                  expect(stored).toBeDefined()
+                  expect(stored?.value).toMatchObject(write.value as Record<string, unknown>)
+                  expect(write.basis).toEqual(stored?.basis)
+                }
               }
             }
           }),
@@ -801,6 +807,20 @@ describe('every planned write passes write validation (property)', () => {
       })
     }
   }
+
+  it('keeps the other language of an override after till lost its name', () => {
+    const override = entry({ bg_BG: 'Биттер', tr_TR: 'Acı' }, {})
+    const plan = planFieldSave(context('name', { layers: { override } }), { bg_BG: 'Биттер' })
+    expect(writesOf(plan)).toEqual([
+      {
+        kind: 'set',
+        layer: 'override',
+        value: { bg_BG: 'Биттер' },
+        basis: {},
+        basisLocales: [],
+      },
+    ])
+  })
 
   it('a manual price is written only for an item with no till link', () => {
     fc.assert(
