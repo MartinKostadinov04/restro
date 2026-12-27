@@ -5,9 +5,10 @@
 // back and says why. Nothing here decides: the server checks each change on the list as it is then.
 import { type LanguageChange, LOCALES, type Locale } from '@restro/core'
 import { MoreHorizontalIcon, PlusIcon } from 'lucide-react'
+import Link from 'next/link'
 import { unstable_rethrow, useRouter } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
-import { useEffect, useOptimistic, useRef, useTransition } from 'react'
+import { Suspense, use, useEffect, useOptimistic, useRef, useTransition } from 'react'
 import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
@@ -21,6 +22,7 @@ import { FormSection } from '@/components/ui/form-section'
 import { Switch } from '@/components/ui/switch'
 import { languageName } from '@/composer/item-sheet-support'
 import { changeLanguagesAction } from '@/server/languages-actions'
+import type { UntranslatedRows } from '@/server/untranslated'
 import { STAYS } from '@/service/use-settings-run'
 
 /** One language of the venue's menus. */
@@ -91,15 +93,54 @@ const FRESH = { action: undefined, duration: undefined, closeButton: undefined }
 
 type Refused = Extract<Awaited<ReturnType<typeof changeLanguagesAction>>, { ok: false }>
 
+/** The second line of a language: what it still lacks, and the way to finish it (#1374). */
+const STATUS_LINE = 'flex min-h-11 items-center gap-2'
+
+function Status({
+  counts,
+  locale,
+  language,
+}: {
+  counts: Promise<UntranslatedRows | null>
+  locale: Locale
+  language: string
+}) {
+  const t = useTranslations('workspace.menuLanguages')
+  const row = use(counts)?.[locale]
+  if (row === undefined) return <div className={STATUS_LINE} />
+  const parts = (['items', 'sections', 'tags'] as const)
+    .filter((kind) => row[kind] > 0)
+    .map((kind) => t(kind, { count: row[kind] }))
+  const last = parts.pop()
+  const list = parts.length > 0 ? `${parts.join(', ')}${t('and')}${last}` : last
+  return (
+    <div className={STATUS_LINE}>
+      <p className="min-w-0 flex-1 text-sm text-muted-foreground" data-testid="language-status">
+        {list === undefined ? t('translated') : t('notTranslated', { list })}
+      </p>
+      {row.href === null ? null : (
+        <Button asChild variant="outline" size="sm" className="phone:min-h-11">
+          <Link href={row.href} aria-label={`${t('translate')}: ${language}`}>
+            {t('translate')}
+          </Link>
+        </Button>
+      )}
+    </div>
+  )
+}
+
 export function LanguagesCard({
   venueId,
   rows: saved,
+  untranslated,
   till,
   canChange,
 }: {
   venueId: string
   /** The main one first. */
   rows: readonly LanguageRow[]
+  /** Counted after the list is drawn; resolves to null when the count failed. */
+  untranslated: Promise<UntranslatedRows | null>
   /** The POS's name, for the languages it fills. */
   till: string
   /** False shows the same list in words, with nothing to press. */
@@ -235,70 +276,71 @@ export function LanguagesCard({
             const { locale, main, shown, fromTill, missing } = row
             const language = nameOf(locale)
             return (
-              <li
-                key={locale}
-                data-language={locale}
-                className="flex min-h-11 items-center gap-2 py-1"
-              >
-                <p className="min-w-0 flex-1 text-sm">
-                  <span className="font-medium">{language}</span>
-                  <span className="text-muted-foreground">
-                    {' · '}
-                    {fromTill ? tAll('fields.provenance.till', { source: till }) : t('byYou')}
-                  </span>
-                </p>
-                {main || !canChange ? (
-                  <span className="text-sm text-muted-foreground">
-                    {t(main ? 'main' : shown ? 'on' : 'off')}
-                  </span>
-                ) : (
-                  <Switch
-                    checked={shown}
-                    aria-label={t('shows', { language })}
-                    onCheckedChange={(on) =>
-                      run({ kind: 'show', language: locale, shown: on }, (count) =>
-                        on ? t('done.on', { language, count }) : t('done.off', { language }),
-                      )
-                    }
-                  />
-                )}
-                {main || !canChange ? null : (
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label={t('more', { language })}
-                      >
-                        <MoreHorizontalIcon />
-                      </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" onCloseAutoFocus={afterMenu}>
-                      {/* Not known yet for a language added this moment: the server's list has it. */}
-                      {missing === null ? null : missing === 0 ? (
-                        <DropdownMenuItem onSelect={() => makeMain(locale)}>
-                          {t('makeMain')}
-                        </DropdownMenuItem>
-                      ) : (
-                        // Not `disabled`: the keyboard would pass over it, and the reason with it.
-                        <DropdownMenuItem
-                          aria-disabled
-                          className="flex-col items-start gap-0 text-muted-foreground focus:text-muted-foreground"
-                          onSelect={(event) => event.preventDefault()}
+              <li key={locale} data-language={locale} className="py-1">
+                <div className="flex min-h-11 items-center gap-2">
+                  <p className="min-w-0 flex-1 text-sm">
+                    <span className="font-medium">{language}</span>
+                    <span className="text-muted-foreground">
+                      {' · '}
+                      {fromTill ? tAll('fields.provenance.till', { source: till }) : t('byYou')}
+                    </span>
+                  </p>
+                  {main || !canChange ? (
+                    <span className="text-sm text-muted-foreground">
+                      {t(main ? 'main' : shown ? 'on' : 'off')}
+                    </span>
+                  ) : (
+                    <Switch
+                      checked={shown}
+                      aria-label={t('shows', { language })}
+                      onCheckedChange={(on) =>
+                        run({ kind: 'show', language: locale, shown: on }, (count) =>
+                          on ? t('done.on', { language, count }) : t('done.off', { language }),
+                        )
+                      }
+                    />
+                  )}
+                  {main || !canChange ? null : (
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-sm"
+                          aria-label={t('more', { language })}
                         >
-                          <span>{t('makeMain')}</span>
-                          <span className="text-xs">{t('missing', { count: missing })}</span>
-                        </DropdownMenuItem>
-                      )}
-                      {fromTill ? null : (
-                        <DropdownMenuItem onSelect={() => remove(locale)}>
-                          {tAll('integration.instance.remove.button')}
-                        </DropdownMenuItem>
-                      )}
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                )}
+                          <MoreHorizontalIcon />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end" onCloseAutoFocus={afterMenu}>
+                        {/* Not known yet for a language added this moment: the server's list has it. */}
+                        {missing === null ? null : missing === 0 ? (
+                          <DropdownMenuItem onSelect={() => makeMain(locale)}>
+                            {t('makeMain')}
+                          </DropdownMenuItem>
+                        ) : (
+                          // Not `disabled`: the keyboard would pass over it, and the reason with it.
+                          <DropdownMenuItem
+                            aria-disabled
+                            className="flex-col items-start gap-0 text-muted-foreground focus:text-muted-foreground"
+                            onSelect={(event) => event.preventDefault()}
+                          >
+                            <span>{t('makeMain')}</span>
+                            <span className="text-xs">{t('missing', { count: missing })}</span>
+                          </DropdownMenuItem>
+                        )}
+                        {fromTill ? null : (
+                          <DropdownMenuItem onSelect={() => remove(locale)}>
+                            {tAll('integration.instance.remove.button')}
+                          </DropdownMenuItem>
+                        )}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  )}
+                </div>
+                <Suspense fallback={<div className={STATUS_LINE} />}>
+                  <Status counts={untranslated} locale={locale} language={language} />
+                </Suspense>
               </li>
             )
           })}

@@ -11,6 +11,7 @@ import { toast } from 'sonner'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { changeLanguagesAction } from '@/server/languages-actions'
+import type { UntranslatedRows } from '@/server/untranslated'
 import { renderWithIntl } from '@/test-utils'
 
 import { type LanguageRow, LanguagesCard } from './languages-card'
@@ -35,10 +36,21 @@ const ROWS: readonly LanguageRow[] = [
 
 type Props = ComponentProps<typeof LanguagesCard>
 
+/** The count that failed, or has nothing to say: the list alone. */
+const NO_COUNTS: Props['untranslated'] = Promise.resolve(null)
+
 const card = (props: Partial<Props> = {}, locale: 'bg' | 'en' = 'bg') =>
-  renderWithIntl(<LanguagesCard venueId={VENUE} till="POS" rows={ROWS} canChange {...props} />, {
-    locale,
-  })
+  renderWithIntl(
+    <LanguagesCard
+      venueId={VENUE}
+      till="POS"
+      rows={ROWS}
+      untranslated={NO_COUNTS}
+      canChange
+      {...props}
+    />,
+    { locale },
+  )
 
 const row = (locale: Locale) => {
   const found = document.querySelector(`[data-language="${locale}"]`)
@@ -509,5 +521,54 @@ describe('LanguagesCard: the keyboard when a control leaves', () => {
     await user.click(moreButton('Немски'))
     await user.keyboard('{Escape}')
     await waitFor(() => expect(document.activeElement).toBe(moreButton('Немски')))
+  })
+})
+
+describe('LanguagesCard: what is still untranslated (#1374)', () => {
+  const href = '/venues/vn_1/studio?untranslated=de_DE'
+  const counts: UntranslatedRows = {
+    bg_BG: { items: 0, sections: 0, tags: 0, href: null },
+    de_DE: { items: 12, sections: 3, tags: 1, href },
+    fr_FR: { items: 1, sections: 0, tags: 2, href: null },
+    it_IT: { items: 0, sections: 1, tags: 0, href },
+  }
+  const status = (locale: Locale) => within(row(locale)).getByTestId('language-status').textContent
+  const shown = async (locale: 'bg' | 'en' = 'bg') => {
+    await act(async () => {
+      card({ untranslated: Promise.resolve(counts) }, locale)
+    })
+    await screen.findAllByTestId('language-status')
+  }
+
+  it('says on each line what is missing, or that everything is translated', async () => {
+    await shown()
+    expect(status('bg_BG')).toBe('всичко е преведено')
+    expect(status('de_DE')).toBe('без превод: 12 артикула, 3 секции и 1 таг')
+    expect(status('fr_FR')).toBe('без превод: 1 артикул и 2 тага')
+    expect(status('it_IT')).toBe('без превод: 1 секция')
+  })
+
+  it('says it in English too', async () => {
+    await shown('en')
+    expect(status('de_DE')).toBe('not translated: 12 items, 3 sections and 1 tag')
+    expect(status('bg_BG')).toBe('everything is translated')
+  })
+
+  it('has "Translate" only where there is somewhere to go', async () => {
+    await shown()
+    const link = within(row('de_DE')).getByRole('link', { name: 'Преведи: Немски' })
+    expect(link.getAttribute('href')).toBe(href)
+    // Nothing missing; and missing, but this person may not edit the menu.
+    expect(within(row('bg_BG')).queryByRole('link')).toBeNull()
+    expect(within(row('fr_FR')).queryByRole('link')).toBeNull()
+  })
+
+  it('keeps the list working without counts when the count fails', async () => {
+    await act(async () => {
+      card()
+    })
+    expect(screen.queryByTestId('language-status')).toBeNull()
+    expect(screen.queryByRole('link')).toBeNull()
+    expect(screen.getAllByRole('switch')).toHaveLength(3)
   })
 })

@@ -352,3 +352,32 @@ describe('buildComposerView', () => {
     })
   })
 })
+
+describe('a language guests do not see (#1374, D218)', () => {
+  it('keeps its gaps apart, so no badge, line or count reads them', () => {
+    const resolved = resolve(VENUE_MENU_TEMPLATE, document, {
+      venueScope: `venue:${venueId}`,
+      locales: ['bg_BG', 'en_US', 'de_DE'],
+      now: '2026-10-09T12:00:00+03:00',
+    })
+    const view = buildComposerView({
+      doc: document,
+      resolved,
+      displayLocale: 'bg_BG',
+      shownLocales: ['bg_BG', 'en_US'],
+    })
+    const rows = [...Object.values(view.items), ...Object.values(view.sections)]
+    expect(rows.flatMap((one) => one.issues).filter((issue) => issue.locale === 'de_DE')).toEqual(
+      [],
+    )
+    expect(view.items[ids.normal]?.hiddenGaps).toEqual([
+      { code: 'V7', severity: 'warning', fieldKey: 'name', locale: 'de_DE' },
+    ])
+    // Exactly what a resolution of the shown languages alone gives: nothing else moved.
+    expect(rows.map((one) => one.issues)).toEqual(
+      [...Object.values(build().items), ...Object.values(build().sections)].map(
+        (one) => one.issues,
+      ),
+    )
+  })
+})
