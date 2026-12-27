@@ -2,7 +2,7 @@ style:basic ee97097a5b9c9e64 167415074207a435
 style:editorial caefa6f19d211db e521943463deb2d8
 style:soft 3c04533169d4dc5 e624b4b3f465f429
 style:classic 68bb6d67e0cd84c5 f85c8e2bf1efe485
-style:club ac0d910e4d045168 7909954d8a6cf729
+style:club ac0d910e4d045168 7d148d84ab7a16e
 general.screen=light 4f53b570b1e5190c 167415074207a435
 general.screen=dark 847adafa6ec659b6 167415074207a435
 general.body_font=manrope 11c9a574dd568310 869d8a09ed62abed
@@ -29,7 +29,7 @@ general.buttons=ink 339e50ef2b48d3c5 55d29a673841e60f
 header.band=panel 471b896b9e6a365b eec324d5debb4e33
 header.band=ink 2e364091246fad81 9494716171a877d5
 header.arrangement=centred cbbf619230ab397 d75521f3414543c1
-header.arrangement=compact 5bcf59091f7391fd aa6c5c973258fb25
+header.arrangement=compact 5bcf59091f7391fd c4aeb704ddd4e84c
 header.title_size=s 7c2f8a59e870e8f1 fc0555e247b295e6
 header.title_size=l feacb8f0a7d20aec deb6c03581642227
 header.title_size=xl 8800db52d9d12bce 99bda379cf3c569d

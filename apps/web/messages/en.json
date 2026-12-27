@@ -3613,7 +3613,7 @@
     "g_pin_b": "A guest's details are personal: the change is signed with your name.",
     "g_erase": "Erase this guest…",
     "g_erase_t": "Erase {name}'s details?",
-    "g_erase_b": "His name, phone, email and notes go, from the venue's list and from private lists. His past bookings stay, with the party size and the table only. The card payment provider keeps its own record, which we cannot erase.",
+    "g_erase_b": "Their name, phone, email and notes go, from the venue's list and from private lists. Their past bookings stay, with the party size and the table only. The card payment provider keeps its own record, which we cannot erase.",
     "g_erase_do": "Erase the details",
     "g_erase_keep": "Keep the guest",
     "g_erase_signin": "Sign in as yourself to erase a guest's details.",
