@@ -24,12 +24,15 @@ import {
 
 import { providerDisplayName } from '@/connectors/notices'
 
+import { type WhoView, whoView } from './who'
+
 /**
  * The rows of "Needs you", most costly to leave first (plan §4; paying plan 2026-10-29): a payment
  * question, a card not charged after the bill closed, items stuck on a payment table, then part 1's
  * sent order to check, approval, paused table and waiter call, and last a payment stopped before
  * closing (shown under "Later"). The to-dos come last of the rows that need a person now: a
- * receipt to bring (#200), the storno of a refund and an open card dispute (#222), the bills the
+ * receipt to bring (#200), the storno of a refund and an open card dispute (#222), a refund nobody
+ * knows the end of (#1290), the bills the
  * night's end found still open (#332), a booking whose card hold ends in 48 hours (#583), the
  * money of a cancelled or deleted booking nobody answered for (#584), and a prepayment's receipt
  * the till owes (#585).
@@ -46,6 +49,7 @@ export const ROW_RANK = {
   storno: 5,
   dispute: 5,
   refund_failed: 5,
+  refund_unknown: 5,
   night_end: 5,
   prepay_receipt: 5,
   money_answer: 5,
@@ -115,6 +119,11 @@ export interface ActionRow {
     readonly chargeMinor: number
     /** The payment's service day, `YYYY-MM-DD`. */
     readonly serviceDate: string
+    /**
+     * Nobody knows whether a receipt was printed for the payment (#1290, D214): a storno only if one
+     * was, and staff may answer that none was.
+     */
+    readonly receiptUnknown: boolean
     /** What the storno at the till asks for; null where the POS gave none. */
     readonly receiptNumber: string | null
     /** The receipt's day and time in the venue's zone, `YYYY-MM-DD HH:mm`. */
@@ -122,13 +131,32 @@ export interface ActionRow {
     readonly fiscalMemoryNumber: string | null
     /**
      * A group payment's line (#1068): each card by its place, what it gets back, and whether its
-     * refund did not go through. Absent or empty for a payment with one card.
+     * refund did not go through or nobody knows if it did (#1290). Absent or empty for a payment
+     * with one card.
      */
     readonly cards?: readonly {
       readonly card: number
       readonly amountMinor: number
       readonly failed: boolean
+      readonly unknown: boolean
     }[]
+  }
+  /**
+   * A refund nobody knows the end of (#1290, D214): Restro lost access to the payment account before
+   * it could look. A person looks there and records what they saw; nothing sends it again.
+   */
+  readonly refundUnknown?: {
+    readonly refundId: string
+    readonly paymentId: string
+    readonly paymentNumber: string
+    /** As `storno.booking`: the party of a booking's prepayment, else null. */
+    readonly booking: string | null
+    readonly amountMinor: number
+    /** The refund's true amount: the manager's PIN sheet alone shows it. */
+    readonly chargeMinor: number
+    readonly serviceDate: string
+    /** The provider the card was charged at, for `{provider}`; null where it has no name. */
+    readonly provider: string | null
   }
   /** A card dispute still open (#222). */
   readonly dispute?: {
@@ -155,6 +183,8 @@ export interface ActionRow {
     readonly wholeCard: boolean
     /** As `storno.booking`: the party of a booking's prepayment, else null (#584). */
     readonly booking: string | null
+    /** The person who recorded that it wasn't refunded (#1290), `HH:mm`; null for the provider's word. */
+    readonly recorded: { readonly by: WhoView; readonly time: string } | null
   }
   /** A waiter call's requests (#180), in the venue's list order. */
   readonly callKinds?: readonly CallWaiterKind[]
@@ -893,10 +923,31 @@ export function buildTonightView(input: {
         amountMinor: refund.amountMinor,
         chargeMinor: refund.chargeMinor,
         serviceDate: refund.serviceDate,
+        receiptUnknown: refund.receiptUnknown,
         receiptNumber: refund.receiptNumber,
         receiptTime: stamp,
         fiscalMemoryNumber: refund.fiscalMemoryNumber,
         ...(refund.cards.length > 0 ? { cards: refund.cards } : {}),
+      },
+    })
+  }
+  for (const refund of tonight.refunds?.unknown ?? []) {
+    rows.push({
+      id: `refund_unknown:${refund.refundId}`,
+      kind: 'refund_unknown',
+      tableId: refund.tableId ?? '',
+      table: refund.name ?? refund.number ?? '',
+      numbered: refund.name === null && refund.number !== null,
+      at: refund.seenAt.toISOString(),
+      refundUnknown: {
+        refundId: refund.refundId,
+        paymentId: refund.paymentId,
+        paymentNumber: refund.paymentNumber,
+        booking: refund.booking?.partyLabel ?? null,
+        amountMinor: refund.amountMinor,
+        chargeMinor: refund.chargeMinor,
+        serviceDate: refund.serviceDate,
+        provider: providerDisplayName(refund.providerKind),
       },
     })
   }
@@ -914,6 +965,13 @@ export function buildTonightView(input: {
         amountMinor: refund.amountMinor,
         wholeCard: refund.wholeCard,
         booking: refund.booking?.partyLabel ?? null,
+        recorded:
+          refund.recorded === null
+            ? null
+            : {
+                by: whoView(refund.recorded.who, null),
+                time: clock(refund.recorded.at) ?? '',
+              },
       },
     })
   }

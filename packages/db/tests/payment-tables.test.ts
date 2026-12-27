@@ -940,6 +940,51 @@ describe.skipIf(!hasDatabase)('paying tables (migration 0030)', () => {
     }
   })
 
+  it('keeps what a person found out about a refund beside its unknown end, and never without who and when (migration 0097)', async () => {
+    const holdId = testId('ph')
+    await withTenantWrite(app, a.tenantId, (tx) =>
+      tx.insert(paymentHolds).values(holdRow(a, { id: holdId })),
+    )
+    const at = new Date()
+    const refund = (fields: Partial<typeof paymentRefunds.$inferInsert>) =>
+      withTenantWrite(app, a.tenantId, (tx) =>
+        tx.insert(paymentRefunds).values({
+          tenantId: a.tenantId,
+          venueId: a.venueId,
+          id: testId('rf'),
+          paymentId: a.paymentId,
+          origin: 'line',
+          linePosition: 8,
+          amountMinor: 100,
+          serviceDate: DAY,
+          ...PROVENANCE,
+          ...fields,
+        }),
+      )
+    const said = { unknownAt: at, answeredAt: at, answeredBy: 'staff:sm_1' }
+    for (const [fields, error] of [
+      // The venue's own refund came from the provider: its end is always known.
+      [{ origin: 'provider', linePosition: null, unknownAt: at }, /payment_refunds_unknown/],
+      // An answer only to a question, with who and when, and one of the two.
+      [{ ...said, unknownAt: null, answer: 'refunded' }, /payment_refunds_answer/],
+      [{ ...said, answeredAt: null, answer: 'refunded' }, /payment_refunds_answer/],
+      [{ ...said, answeredBy: null, answer: 'refunded' }, /payment_refunds_answer/],
+      [{ ...said, answeredBy: 'a name', answer: 'refunded' }, /payment_refunds_answer/],
+      [{ ...said, answer: 'maybe' }, /payment_refunds_answer/],
+      [said, /payment_refunds_answer/],
+      // "Not refunded" that would still stand as under way.
+      [{ ...said, answer: 'not_refunded' }, /payment_refunds_answer/],
+      [{ noReceiptAt: at }, /payment_refunds_no_receipt/],
+      [{ noReceiptBy: 'staff:sm_1' }, /payment_refunds_no_receipt/],
+      [{ noReceiptAt: at, noReceiptBy: 'a name' }, /payment_refunds_no_receipt/],
+    ] as const) {
+      expect(await databaseError(refund(fields)), JSON.stringify(fields)).toMatch(error)
+    }
+    await refund({ ...said, answer: 'not_refunded', failedAt: at })
+    await refund({ unknownAt: at, origin: 'share_ended', linePosition: null, holdId })
+    await refund({ ...said, answer: 'refunded', noReceiptAt: at, noReceiptBy: 'staff:sm_1' })
+  })
+
   it("keeps a group payment's holds within the route's shape (migration 0058)", async () => {
     const hold = (patch: Partial<typeof paymentHolds.$inferInsert>) =>
       withTenantWrite(app, a.tenantId, (tx) => tx.insert(paymentHolds).values(holdRow(a, patch)))

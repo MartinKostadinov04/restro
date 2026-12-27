@@ -394,6 +394,8 @@ export {
   type PaymentStep,
   type PayQuestion,
   questionOf,
+  type RecordedBy,
+  type RefundRecord,
   readNightPayments,
   readNightPaymentsReport,
   readPaymentDetail,
@@ -535,6 +537,7 @@ export type { PaymentSong } from './payment-song'
 export type {
   DisputeToDo,
   RefundFailedAfterStorno,
+  RefundNotKnown,
   RefundToDo,
   RefundToDoCard,
 } from './payment-todos'
@@ -608,6 +611,7 @@ export {
   nightlyReadDay,
   nightlyRefundReads,
 } from './refund-nightly'
+export { REFUND_ANSWERS, type RefundAnswer, refundResultColumns } from './refund-result'
 export { REFUND_LINE_STEP } from './refund-steps'
 export {
   REFUND_ALARM,

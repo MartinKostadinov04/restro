@@ -133,6 +133,8 @@ export type NightPayWhat =
   | 'no_receipt'
   | 'receipt_not_brought'
   | 'storno_not_done'
+  /** A storno asked for only if a receipt was printed: nobody knows if one was (#1290). */
+  | 'storno_if_receipt'
 
 interface Words {
   readonly head: (venue: string, date: string) => string
@@ -159,6 +161,7 @@ const PAY_WHAT: Readonly<Record<AlertLocale, Readonly<Record<NightPayWhat, strin
     no_receipt: 'таксувано, без номер на бележка',
     receipt_not_brought: 'бележката не е занесена',
     storno_not_done: 'сторното не е направено',
+    storno_if_receipt: 'сторно само ако е отпечатана бележка',
   },
   en: {
     unconfirmed: 'not confirmed',
@@ -169,6 +172,7 @@ const PAY_WHAT: Readonly<Record<AlertLocale, Readonly<Record<NightPayWhat, strin
     no_receipt: 'charged, no receipt number',
     receipt_not_brought: 'receipt not brought',
     storno_not_done: 'storno not done',
+    storno_if_receipt: 'storno only if a receipt was printed',
   },
 }
 

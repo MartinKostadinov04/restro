@@ -406,6 +406,22 @@ export function shareScenarios(): readonly ShareScenario[] {
       }),
       end: 'refund_failed',
     },
+    // The same two, where nobody knows whether the card was refunded (#1290).
+    {
+      ...mine('captured', 'ended', {
+        name: 'captured:refund_unknown',
+        share: { state: 'released', reason: 'share_refunded' },
+        hold: { reason: 'refund_unknown' },
+      }),
+      end: 'refund_unknown',
+    },
+    {
+      ...mine('releasing', 'ended', {
+        name: 'releasing:refund_unknown',
+        hold: { reason: 'refund_unknown' },
+      }),
+      end: 'refund_unknown',
+    },
     // This card did not go through after the bill was set aside: the share takes parts again,
     // and this phone has Pay once more (D202, #1068).
     mine('released', 'open', {

@@ -97,14 +97,17 @@ import {
   type DisputeToDo,
   disputesToDo,
   type RefundFailedAfterStorno,
+  type RefundNotKnown,
   type RefundToDo,
   refundShownMinor,
   refundsFailedAfterStorno,
+  refundsNotKnown,
   refundsToDo,
 } from './payment-todos'
 import type { Permission } from './permissions'
 import { type ReceiptToBring, receiptsToBring } from './receipt-rows'
 import { advanceLineRefunds } from './refund-advance'
+import { refundResultColumns } from './refund-result'
 import {
   byCodeUnits,
   groupHasUnreadTable,
@@ -602,8 +605,7 @@ async function sittingBills(
             position: paymentRefunds.linePosition,
             holdId: paymentRefunds.holdId,
             amountMinor: paymentRefunds.amountMinor,
-            failedAt: paymentRefunds.failedAt,
-            confirmedAt: paymentRefunds.confirmedAt,
+            ...refundResultColumns,
             actor: paymentRefunds.actor,
           })
           .from(paymentRefunds)
@@ -625,10 +627,13 @@ async function sittingBills(
   ]
   // A group payment's line has one row per card (#546), a line that used the prepayment one per
   // payment: "refunded" once every one is confirmed.
-  const refundOf = (paymentId: string, position: number): LineRefundState | null =>
-    lineRefundStanding(
+  // One whose result nobody knows is told as one that did not go through (#1290): see the bar.
+  const refundOf = (paymentId: string, position: number): LineRefundState | null => {
+    const state = lineRefundStanding(
       lineRows.filter((r) => r.billPaymentId === paymentId && r.position === position),
-    )?.state ?? null
+    )?.state
+    return state === 'unknown' ? 'failed' : (state ?? null)
+  }
   const read = new Map<string, SittingBill>()
   for (const table of input.tables) {
     const reading = readings.get(table.tableId)
@@ -1327,11 +1332,12 @@ export interface Tonight {
   readonly shares?: readonly GatheringShare[]
   /**
    * Refunds the venue made in its provider's dashboard that still wait for a storno (#222), the
-   * ones that did not go through after their storno was made (tonight's only), and the disputes
-   * still open: for managers and owners (`money.follow_up`) and a shared device, null otherwise.
+   * ones that did not go through after their storno was made (tonight's only), the ones nobody knows
+   * the end of (#1290), and the disputes still open: for managers and owners (`money.follow_up`) and a shared device, null otherwise.
    */
   readonly refunds?: {
     readonly storno: readonly RefundToDo[]
+    readonly unknown: readonly RefundNotKnown[]
     readonly failed: readonly RefundFailedAfterStorno[]
     readonly disputes: readonly DisputeToDo[]
   } | null
@@ -1628,7 +1634,7 @@ export async function readTonight(
     const followsUp = held.has('money.follow_up') || grants.device === true
     const refundTodos = followsUp
       ? await (async () => {
-          // One after the other: all three run on this transaction's one connection (#572).
+          // One after the other: all four run on this transaction's one connection (#572).
           const reads = [
             await refundsToDo(tx, venue.id),
             await refundsFailedAfterStorno(
@@ -1637,6 +1643,7 @@ export async function readTonight(
               new Date((input.now ?? new Date()).getTime() - 3 * 24 * 60 * 60 * 1000),
             ),
             await disputesToDo(tx, venue.id),
+            await refundsNotKnown(tx, venue.id),
           ] as const
           const readsTips = held.has('night.view_full') && grants.device !== true
           // The rows show at most the payment less its tip to those who read no tips; the true
@@ -1655,6 +1662,7 @@ export async function readTonight(
                 }
           return {
             storno: reads[0].map(shown),
+            unknown: reads[3].map(shown),
             // A refund that failed after its storno stays for three days, whatever the night.
             failed: reads[1].map(shown),
             disputes: readsTips

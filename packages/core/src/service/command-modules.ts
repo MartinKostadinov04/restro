@@ -22,6 +22,7 @@ import { SHARE_COMMANDS } from './group-payment'
 import { PAY_FIRST_COMMANDS } from './pay-first'
 import { PAY_ROUTE_COMMANDS } from './pay-route'
 import { ACCOUNT_GONE_COMMANDS } from './payment-account-gone'
+import { REFUND_ANSWER_COMMANDS } from './refund-answers'
 import { RESERVATION_COMMANDS } from './reservations/commands'
 import { PREPAYMENT_RECEIPT_COMMANDS } from './reservations/prepayment-receipt'
 import { SENT_ORDER_COMMANDS } from './sent-order'
@@ -154,6 +155,7 @@ export const COMMAND_MODULES = {
   'payment.storno_undo': null,
   'payment.refund_failed_seen': null,
   'payment.refund_failed_seen_undo': null,
+  ...allIn(REFUND_ANSWER_COMMANDS, null),
   'payment.refund_line': null,
   'payment.refund_sent': null,
   'payment.observe': null,

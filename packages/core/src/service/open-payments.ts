@@ -17,6 +17,7 @@ import { and, asc, eq, exists, inArray, isNull, ne, or, type SQL, sql } from 'dr
 import type { OpenCardPayment } from '../apply/venue-lifecycle'
 import { accessRemovedAt } from '../payment-connection'
 import { OWN_REFUND_ORIGINS } from './refund-origins'
+import { refundGivenUpSql } from './refund-result'
 
 /** What a payment that is still open is called: everything the deletion names but a refund. */
 export type OpenVenuePayment = Exclude<OpenCardPayment, { readonly what: 'refund' }>
@@ -121,7 +122,9 @@ export async function openCardPayment(
  * (`accessRemovedAt`) of the account the card was charged at, never a refused key or a pause.
  *
  * One not sent yet at such an account does hold the deletion back: the worker's next run records that
- * it did not go through, and tells whom it concerns.
+ * it did not go through, or that its result isn't known, and tells whom it concerns. Once it is
+ * recorded that nobody knows, nothing is waited for (`refundGivenUpSql`): a person's answer needs
+ * nothing of the account.
  */
 async function refundStillOpen(
   tx: Pick<ReadTx, 'select' | 'selectDistinct'>,
@@ -145,6 +148,7 @@ async function refundStillOpen(
         inArray(paymentRefunds.origin, [...OWN_REFUND_ORIGINS]),
         isNull(paymentRefunds.failedAt),
         isNull(paymentRefunds.confirmedAt),
+        sql`not ${refundGivenUpSql}`,
       ),
     )
   if (waiting.length === 0) return false

@@ -411,15 +411,24 @@ describe('every state of the share', () => {
     }
   })
 
-  it('tells only the guest whose refund failed to ask the staff for the money (#1290)', () => {
-    const failed =
-      'Your card was charged, and we couldn’t refund it. Please ask the staff to give the money back.'
+  it.each([
+    [
+      'failed',
+      'refund_failed',
+      'Your card was charged, and we couldn’t refund it. Please ask the staff to give the money back.',
+    ],
+    [
+      'has no known end',
+      'refund_unknown',
+      'Your card was charged. We couldn’t confirm whether it was refunded. Please ask the staff.',
+    ],
+  ])('tells only the guest whose refund %s to ask the staff (#1290)', (_, reason, failed) => {
     for (const [state, share] of [
       ['captured', { state: 'released', reason: 'share_refunded' }],
       ['releasing', { state: 'released', reason: 'no_receipt' }],
     ] as const) {
       resetPage()
-      const mine = shareHold({ state, reason: 'refund_failed', form: null })
+      const mine = shareHold({ state, reason, form: null })
       const { sheet } = openPay(fakeHost({ ...base(), share: shareView({ ...share, mine }) }))
       expect(screenOf(sheet), state).toBe('ended')
       expect(within(sheet).getByText(failed), state).toBeTruthy()
@@ -531,13 +540,15 @@ describe('in Bulgarian', () => {
             ? bg.share.refunded
             : scenario.end === 'refund_failed'
               ? bg.share.refundFailed
-              : scenario.end === 'not_charged'
-                ? bg.ended.no_receipt
-                : scenario.end === 'paying_paused'
-                  ? bg.ended.paying_paused
-                  : scenario.share.mine?.stopped === 'checking'
-                    ? 'Плащането ви се проверява'
-                    : said[scenario.screen]
+              : scenario.end === 'refund_unknown'
+                ? bg.share.refundUnknown
+                : scenario.end === 'not_charged'
+                  ? bg.ended.no_receipt
+                  : scenario.end === 'paying_paused'
+                    ? bg.ended.paying_paused
+                    : scenario.share.mine?.stopped === 'checking'
+                      ? 'Плащането ви се проверява'
+                      : said[scenario.screen]
       expect(text, `${scenario.name}: ${want}`).toContain(want)
       // The share's own words are Bulgarian throughout: no English screen slipped in.
       expect(text, scenario.name).not.toContain('Paying together')

@@ -12,14 +12,19 @@
 // the reasons into what the screen already knows, and today's checks stay behind it until each
 // area moves (§7).
 import type { Can, OrgKey, PermissionKey, Where } from '@restro/core'
-import { readStanding, type ServiceActor, type WhyNot } from '@restro/core/service'
+import {
+  type PinIdentity,
+  readStanding,
+  type ServiceActor,
+  type WhyNot,
+} from '@restro/core/service'
 import type { z } from 'zod'
 
 import { getPool } from '../db'
 import { logError } from '../log'
 import { getAccess, type Organization, requireTenant, type SignedIn } from '../session'
 import { signedInActor } from '../staff/acting'
-import { personAtSharedDevice } from '../staff/service'
+import { identifyAtSharedDevice, personAtSharedDevice } from '../staff/service'
 
 /** One reason the work did not run, or did not end. */
 export type Refusal =
@@ -30,8 +35,16 @@ export type Refusal =
   | 'not_signed_in'
   /** The screen was drawn in another organisation than the one they are in now. */
   | 'other_organization'
+  /** The PIN typed with this action names nobody here (`pin`). */
+  | Extract<PinIdentity, { readonly ok: false }>['code']
   /** Something broke, and is logged under `event`. */
   | 'failed'
+
+/** What a refusal says beside its reasons. */
+export interface RefusalDetail {
+  /** For `device_waiting`: how long the device waits before the next PIN. */
+  readonly retryAfterSeconds?: number
+}
 
 /** The signed-in person and the organisation they are in. */
 export type Person = SignedIn & { readonly organization: Organization }
@@ -43,6 +56,8 @@ export interface Allowed<K extends PermissionKey, Input> {
   readonly can: Can<K>
   readonly person: Person
   readonly actor: ServiceActor
+  /** Whom the PIN named on a shared tablet; null where a person acts from their own session. */
+  readonly named: string | null
 }
 
 /** Where the permission is asked: a venue the input names, or the organisation they are in. */
@@ -57,7 +72,7 @@ interface Named<K extends PermissionKey, Schema extends z.ZodType, Refused> {
   readonly permission: K
   readonly input: Schema
   /** What the caller gets instead, from every reason that stands in the way. */
-  readonly refused: (why: readonly Refusal[]) => Refused
+  readonly refused: (why: readonly Refusal[], detail?: RefusalDetail) => Refused
   /** The event a failure is logged under. */
   readonly event: string
   /**
@@ -65,6 +80,12 @@ interface Named<K extends PermissionKey, Schema extends z.ZodType, Refused> {
    * does, which holds only the tablet's fixed list.
    */
   readonly pinPerson?: true | undefined
+  /**
+   * The PIN typed with this very action on a shared tablet: the person it names acts, and the
+   * permission is asked of them. Beside `pinPerson`, a remembered person who may not is asked for
+   * a PIN (`pin_required`), so whoever may can type theirs.
+   */
+  readonly pin?: ((input: z.output<Schema>) => string | undefined) | undefined
 }
 
 /** A permission, and how its refusals are said. */
@@ -129,10 +150,21 @@ async function check<K extends PermissionKey, Schema extends z.ZodType, Refused,
   if (drawnIn !== undefined && drawnIn !== tenantId) return spec.refused(['other_organization'])
   const venueId = place.venue?.(input) ?? null
   const { sessionId, signedInAt } = person
-  const named =
-    spec.pinPerson === true && venueId !== null
+  const pin = spec.pin?.(input)
+  const typed =
+    pin === undefined || venueId === null
+      ? null
+      : await identifyAtSharedDevice({ tenantId, venueId, userId: person.user.id, sessionId, pin })
+  if (typed !== null && !typed.ok) {
+    return typed.code === 'device_waiting'
+      ? spec.refused([typed.code], { retryAfterSeconds: typed.retryAfterSeconds })
+      : spec.refused([typed.code])
+  }
+  const remembered =
+    typed === null && spec.pinPerson === true && venueId !== null
       ? await personAtSharedDevice({ tenantId, venueId, sessionId })
       : null
+  const named = typed ?? remembered
   const actor: ServiceActor =
     named === null
       ? await signedInActor({ tenantId, userId: person.user.id, sessionId })
@@ -140,8 +172,12 @@ async function check<K extends PermissionKey, Schema extends z.ZodType, Refused,
   const { access, whyNot } = await readStanding(getPool(), { tenantId, actor, signedInAt })
   const where = { venueId } as Where<K>
   const can = access.check(spec.permission, where)
-  if (can === null) return spec.refused(whyNot(spec.permission, where))
-  return work({ input, can, person, actor })
+  if (can === null) {
+    const why: readonly Refusal[] = whyNot(spec.permission, where)
+    const another = remembered !== null && spec.pin !== undefined && why.includes('not_allowed')
+    return spec.refused(another ? [...why, 'pin_required'] : why)
+  }
+  return work({ input, can, person, actor, named: named?.name ?? null })
 }
 
 async function answering<Answer, Refused>(

@@ -127,9 +127,10 @@ import {
   type TableStateRead,
   type TableStateUnchanged,
 } from './read'
+import { refundResultColumns, standingAnswer } from './refund-result'
 import type { Refused, ServiceResult } from './results'
 import { loadSendMenu } from './send-menu'
-import { cardRefundFailed } from './share-refund-state'
+import { cardRefundFailed, cardRefundNotKnown } from './share-refund-state'
 import { readTableCapabilities } from './table-capabilities'
 
 /** The screens a phone polls from (design §6): the menu polls slower than the order and the bill. */
@@ -2369,8 +2370,9 @@ export interface GuestTableShare {
   readonly mine: {
     readonly state: string
     /**
-     * Why it ended, or `refund_failed` while the card is charged and its refund ran out of tries
-     * (`cardRefundFailed`), until the venue has given the money back.
+     * Why it ended, or `refund_failed` while the card is charged and its refund did not go through
+     * (`cardRefundFailed`), until the venue has given the money back; or `refund_unknown` while
+     * nobody knows whether it did (`cardRefundNotKnown`).
      */
     readonly reason: string | null
     /** The part with its tip. */
@@ -2543,8 +2545,7 @@ async function readShare(
         : await tx
             .select({
               holdId: paymentRefunds.holdId,
-              failedAt: paymentRefunds.failedAt,
-              providerRefundRef: paymentRefunds.providerRefundRef,
+              ...refundResultColumns,
             })
             .from(paymentRefunds)
             .where(
@@ -2552,9 +2553,14 @@ async function readShare(
             )
     const givenBack =
       mine !== null &&
-      (refunds.some((row) => row.failedAt === null && row.providerRefundRef !== null) ||
+      (refunds.some(
+        (row) =>
+          row.failedAt === null &&
+          (row.providerRefundRef !== null || standingAnswer(row) === 'refunded'),
+      ) ||
         (mine.capturedMinor !== null && mine.refundedMinor >= mine.capturedMinor))
     const refundFailed = mine !== null && cardRefundFailed(mine, refunds)
+    const refundUnknown = mine !== null && cardRefundNotKnown(mine, refunds)
     const stop = await shareStop({ tx, venueId: target.venueId }, payment, holds, mine)
     return {
       payment,
@@ -2562,6 +2568,7 @@ async function readShare(
       mine,
       givenBack,
       refundFailed,
+      refundUnknown,
       stop,
       lines,
       bills: reading?.bills,
@@ -2642,7 +2649,11 @@ async function readShare(
                 : saysUncharged(payment)
                   ? 'outcome_unknown'
                   : 'released',
-            reason: found.refundFailed ? 'refund_failed' : mine.reason,
+            reason: found.refundFailed
+              ? 'refund_failed'
+              : found.refundUnknown
+                ? 'refund_unknown'
+                : mine.reason,
             amountMinor: mine.amountMinor,
             tipMinor: mine.tipMinor,
             form:

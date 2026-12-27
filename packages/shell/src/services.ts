@@ -750,7 +750,8 @@ export interface ShareHoldView {
   readonly state: ShareHoldState
   /**
    * Why it ended or is ending (`expired`, `withdrawn`, `bill_changed`…), or null. `refund_failed`
-   * while this phone's card is charged and could not be refunded (#1290).
+   * while this phone's card is charged and could not be refunded, `refund_unknown` while nobody
+   * knows whether it was (#1290).
    */
   readonly reason: string | null
   /** What this phone's card is asked for: its part with the tip already in it. */

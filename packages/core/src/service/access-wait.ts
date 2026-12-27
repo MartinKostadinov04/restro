@@ -15,7 +15,7 @@
 // and it is made only where they do not hold this one.
 
 import { alerts, paymentAccounts, paymentHolds, paymentRefunds, paymentSteps } from '@restro/db'
-import { and, eq, isNull, sql } from 'drizzle-orm'
+import { and, desc, eq, isNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { isAccountRefusal } from '../account-refusals'
@@ -402,10 +402,31 @@ async function sayWaitsFor(
 }
 
 /**
- * A refund's call is about to be made. The first is recorded (`changed`: it was not yet); `nextKey`
- * is the key a call takes now. Another worker may have called since the caller read its list: the
- * caller sends nothing where `nextKey` is not its own key, or where it took this for the first call
- * and it is not. The caller locked the refund's row.
+ * True where a call of the refund may have reached the provider and nothing says how it ended: its last
+ * recorded step is a call begun (`attempting`) or one with no answer (`unknown`). A call refused
+ * settles it: the worker reads the provider's refunds before every call that follows another, so a
+ * refusal is only ever recorded after a successful read that did not hold the refund.
+ */
+export async function refundResultOpen(
+  stx: ServiceTx,
+  paymentId: string,
+  refundId: string,
+): Promise<boolean> {
+  const [last] = await stx.tx
+    .select({ outcome: paymentSteps.outcome })
+    .from(paymentSteps)
+    .where(stepsOfRefund(paymentId, refundId))
+    .orderBy(desc(paymentSteps.seq))
+    .limit(1)
+  return last?.outcome === 'attempting' || last?.outcome === 'unknown'
+}
+
+/**
+ * A refund's call is about to be made. The first is recorded (`changed`: it was not yet), and so is
+ * each one after a refusal: a worker that dies in that call must not leave the refusal as the last
+ * word (`refundResultOpen`). `nextKey` is the key a call takes now. Another worker may have called
+ * since the caller read its list: the caller sends nothing where `nextKey` is not its own key, or
+ * where it took this for the first call and it is not. The caller locked the refund's row.
  */
 export async function refundAttempted(
   stx: ServiceTx,
@@ -417,8 +438,11 @@ export async function refundAttempted(
     .select({ outcome: paymentSteps.outcome })
     .from(paymentSteps)
     .where(stepsOfRefund(paymentId, refundId))
+    .orderBy(paymentSteps.seq)
   const changed = earlier.length === 0
-  if (changed) await refundStep(stx, paymentId, key, { outcome: 'attempting', answer: null })
+  if (changed || earlier.at(-1)?.outcome === 'refused') {
+    await refundStep(stx, paymentId, key, { outcome: 'attempting', answer: null })
+  }
   const refusals = earlier.filter((step) => step.outcome === 'refused').length
   return { changed, nextKey: refundKey(refundId, refusals) }
 }

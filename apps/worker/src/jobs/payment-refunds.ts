@@ -88,7 +88,9 @@ const RUN_BUDGET_MS = 45_000
 const BLOCKED_NAMED = 10
 
 /** What one run did, for the log. */
-export type RefundRunResult = Readonly<Record<'sent' | 'failed' | 'readBack' | 'waiting', number>>
+export type RefundRunResult = Readonly<
+  Record<'sent' | 'failed' | 'unknown' | 'readBack' | 'waiting', number>
+>
 
 interface Env {
   readonly pool: DbPool
@@ -107,7 +109,9 @@ const as = (row: PendingRefund, env: Env) => ({
 
 /**
  * Records a refund the provider did not make (`failed`: the code is a word, never the provider's
- * message), or one that stays to be sent. True where it is now recorded as not gone through.
+ * message), or one that stays to be sent. Says how it is recorded to have ended: not gone through, or
+ * that nobody knows (Restro was removed from the account after a call that nothing answered, #1290);
+ * null where it still waits.
  */
 async function recordNotSent(
   env: Env,
@@ -115,7 +119,7 @@ async function recordNotSent(
   answer:
     | { readonly outcome: 'failed'; readonly code: string; readonly requestId?: string | null }
     | { readonly outcome: 'unanswered' | 'listed' | 'unread' },
-): Promise<boolean> {
+): Promise<'failed' | 'unknown' | null> {
   const { result } = await applyService(
     env.pool,
     {
@@ -126,7 +130,8 @@ async function recordNotSent(
     },
     as(row, env),
   )
-  return result.status === 'accepted' && result.details?.waiting !== true
+  if (result.status !== 'accepted' || result.details?.waiting === true) return null
+  return result.details?.unknown === true ? 'unknown' : 'failed'
 }
 
 /** Records the provider's id of a refund it made. */
@@ -168,13 +173,19 @@ async function mayCall(env: Env, row: PendingRefund): Promise<boolean> {
 
 /**
  * Reads the payment and its refunds back and records them: the refund is "refunded" only from here.
- * `listed` says whether the provider's list holds this refund, made by a call whose answer was lost.
+ * `listed` says whether the provider's list holds this refund, made by a call whose answer was lost;
+ * `earlier` whether it holds one asked for before it that nobody knew the end of, and that one did not
+ * fail.
  */
 async function readBack(
   env: Env,
   provider: PaymentProvider,
   row: PendingRefund,
-): Promise<{ readonly recorded: boolean; readonly listed: boolean } | null> {
+): Promise<{
+  readonly recorded: boolean
+  readonly listed: boolean
+  readonly earlier: boolean
+} | null> {
   const account = providerRef(row.accountRef)
   const paymentRef = providerRef(row.providerPaymentRef)
   const payment = await provider.readPayment(account, paymentRef)
@@ -209,6 +220,10 @@ async function readBack(
   return {
     recorded: result.status === 'accepted',
     listed: refunds.value.some((refund) => refund.restroRefundId === row.refundId),
+    earlier: refunds.value.some(
+      ({ failed, restroRefundId }) =>
+        !failed && restroRefundId !== undefined && row.earlierUnknown.includes(restroRefundId),
+    ),
   }
 }
 
@@ -265,8 +280,14 @@ async function runOne(
     if (row.readFirst) {
       const read = await lookFor(env, provider, row)
       if (read === null) {
-        if (await recordNotSent(env, row, { outcome: 'unread' })) did.failed += 1
-        else did.waiting += 1
+        const ended = await recordNotSent(env, row, { outcome: 'unread' })
+        if (ended === 'unknown') {
+          env.log.warn(
+            { refundId: row.refundId },
+            'a refund ended with nobody knowing whether it went through',
+          )
+        }
+        did[ended ?? 'waiting'] += 1
         return
       }
       if (read.listed) {
@@ -275,6 +296,16 @@ async function runOne(
           await recordNotSent(env, row, { outcome: 'listed' })
           did.waiting += 1
         }
+        return
+      }
+      if (read.earlier) {
+        // The guest has this money already (#1290). The reading just ended this refund, unless a call
+        // of it is open too: then it waits, and Restro's team is told.
+        env.log.warn(
+          { refundId: row.refundId },
+          'a refund is not sent: an earlier one of the same money went through',
+        )
+        did[(await recordNotSent(env, row, { outcome: 'listed' })) ?? 'waiting'] += 1
         return
       }
     }
@@ -394,7 +425,7 @@ export async function runPaymentRefunds(
   progress: RefundProgress = { after: null },
   budgetMs: number = RUN_BUDGET_MS,
 ): Promise<RefundRunResult> {
-  const did = { sent: 0, failed: 0, readBack: 0, waiting: 0 }
+  const did = { sent: 0, failed: 0, unknown: 0, readBack: 0, waiting: 0 }
   const keyAnswers = new RefundKeyAnswers()
   const blocked = new Map<CantAsk, { count: number; refundIds: string[] }>()
   const cantAsk = (reason: CantAsk, refundId: string) => {

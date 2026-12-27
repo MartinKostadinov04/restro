@@ -12,12 +12,25 @@
 // A line whose cards have all ended, some confirmed and one whose tries ran out, is final too
 // (#987 item 2): it reads "did not go through" for that card's part, with what the others got back
 // beside it, and staff can send that part again (`payment.refund_line`).
+//
+// Where nobody knows whether a card's refund went through (#1290, D214), the line reads "not known"
+// until a person answers. "It was refunded" counts as gone back, "It wasn't refunded" as one that did
+// not go through.
 
 import { addMinor } from '../money'
 import type { LineRefundState } from './bill'
+import {
+  type RefundResultRow,
+  refundNotKnown,
+  refundUnderWay,
+  standingAnswer,
+} from './refund-result'
+
+/** Where a line's refund stands as staff see it: what a guest is told, and "nobody knows". */
+export type StaffLineRefundState = LineRefundState | 'unknown'
 
 /** One `line` refund row of a line, as the reads need it. */
-export interface LineRefundRow {
+export interface LineRefundRow extends RefundResultRow {
   readonly refundId: string
   /**
    * The payment the row refunds, where a line's refund goes to more than one: the bill's card and
@@ -27,8 +40,6 @@ export interface LineRefundRow {
   /** The card of a group payment it went to; null on a payment with one card. */
   readonly holdId: string | null
   readonly amountMinor: number
-  readonly failedAt: Date | null
-  readonly confirmedAt: Date | null
   /** Who wrote the row last, not who asked for the refund: that is read from the Log (#1211). */
   readonly actor: string
 }
@@ -36,16 +47,20 @@ export interface LineRefundRow {
 /** Where one line's refund stands, over every card. */
 export interface LineRefundStanding {
   /**
-   * `sending` while any card's refund is on its way; `refunded` once the provider confirmed every
-   * card's; `failed` once every card's has ended and one or more did not go through.
+   * `sending` while any card's refund is on its way; then `unknown` while nobody knows how one
+   * ended; `refunded` once every card's went back; `failed` once every card's has ended and one or
+   * more did not go through.
    */
-  readonly state: LineRefundState
+  readonly state: StaffLineRefundState
   /**
-   * `sending` and `refunded`: what goes back, over every card. `failed`: what did not go through,
-   * the part staff can send again.
+   * `sending` and `refunded`: what goes back, over every card. `unknown`: the part nobody knows of.
+   * `failed`: what did not go through, the part staff can send again.
    */
   readonly amountMinor: number
-  /** What the provider confirmed went back, over every card: above zero on a line partly refunded. */
+  /**
+   * What went back, over every card: what the provider confirmed, and what a person recorded as
+   * refunded. Above zero on a line partly refunded.
+   */
   readonly refundedMinor: number
   /** The first row that stands: its id names who asked for it, from the Log (`refundAskers`). */
   readonly first: LineRefundRow
@@ -79,7 +94,8 @@ const sumOf = (rows: readonly LineRefundRow[]) =>
  * The state of one line's refund from its rows, oldest first; null for a line with none.
  * - `sending` while any card's refund is not yet confirmed by the provider (a card that did not go
  *   through is retried meanwhile; #546);
- * - `refunded` once the provider confirmed every card's;
+ * - `unknown` while nobody knows how a card's ended, and none is on its way (#1290);
+ * - `refunded` once every card's went back;
  * - `failed` once every card's has ended and one or more did not go through: every card's, or one
  *   card's whose tries ran out while the others were confirmed (#987 item 2).
  */
@@ -89,9 +105,15 @@ export function lineRefundStanding(rows: readonly LineRefundRow[]): LineRefundSt
   if (first === undefined) return null
   const live = standing.filter((row) => row.failedAt === null)
   const failed = standing.filter((row) => row.failedAt !== null)
-  const refundedMinor = sumOf(live.filter((row) => row.confirmedAt !== null))
-  if (live.some((row) => row.confirmedAt === null)) {
+  const refundedMinor = sumOf(
+    live.filter((row) => row.confirmedAt !== null || standingAnswer(row) === 'refunded'),
+  )
+  if (live.some(refundUnderWay)) {
     return { state: 'sending', amountMinor: sumOf(live), refundedMinor, first }
+  }
+  const unknown = live.filter(refundNotKnown)
+  if (unknown.length > 0) {
+    return { state: 'unknown', amountMinor: sumOf(unknown), refundedMinor, first }
   }
   if (failed.length === 0) {
     return { state: 'refunded', amountMinor: sumOf(live), refundedMinor, first }

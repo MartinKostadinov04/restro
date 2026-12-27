@@ -23,6 +23,7 @@ import { itemsOfVenue } from '@restro/core/apply'
 import {
   applyService,
   type QueueExecutor,
+  type RefundAnswer,
   type RefusalCode,
   type ServiceActor,
   type ServiceOptions,
@@ -87,6 +88,24 @@ export type TableCommand =
     }
   | { readonly type: 'payment.storno_done'; readonly refundId: string }
   | { readonly type: 'payment.storno_undo'; readonly refundId: string; readonly undo: UndoToken }
+  /** What a person found about a refund nobody knows the end of (#1290, D214), and its taking back. */
+  | {
+      readonly type: 'payment.refund_answer'
+      readonly refundId: string
+      readonly answer: RefundAnswer
+    }
+  | {
+      readonly type: 'payment.refund_answer_undo'
+      readonly refundId: string
+      readonly undo: UndoToken
+    }
+  /** "No receipt was printed" (#1290): no storno is asked for, until a receipt turns up. */
+  | { readonly type: 'payment.no_receipt'; readonly refundId: string }
+  | {
+      readonly type: 'payment.no_receipt_undo'
+      readonly refundId: string
+      readonly undo: UndoToken
+    }
   | { readonly type: 'payment.refund_failed_seen'; readonly refundId: string }
   | {
       readonly type: 'payment.refund_failed_seen_undo'

@@ -296,6 +296,8 @@ const ENDS: Readonly<Record<string, { end: ShareEnd; again: boolean }>> = {
 const SHARE_REFUNDED = 'share_refunded'
 /** This phone's own reason while its card is charged and could not be refunded (#1290). */
 const REFUND_FAILED = 'refund_failed'
+/** This phone's own reason while its card was charged and nobody knows if it was refunded (#1290). */
+const REFUND_UNKNOWN = 'refund_unknown'
 /** The share's reason while it waits for one guest's new card (core's `SHARE_SHORT`). */
 const SHARE_SHORT = 'share_short'
 
@@ -398,8 +400,10 @@ function stoppedShareScreen(share: ShareView): ShareScreen | null {
  */
 export function shareScreen(share: ShareView): ShareScreen {
   const mine = share.mine
-  if (mine?.reason === REFUND_FAILED && (mine.state === 'releasing' || mine.state === 'captured')) {
-    return { kind: 'ended', end: REFUND_FAILED, again: false }
+  if (mine?.state === 'releasing' || mine?.state === 'captured') {
+    if (mine.reason === REFUND_FAILED || mine.reason === REFUND_UNKNOWN) {
+      return { kind: 'ended', end: mine.reason, again: false }
+    }
   }
   const stopped = stoppedShareScreen(share)
   if (stopped !== null) return stopped
@@ -456,6 +460,7 @@ export function shareEndText(words: PayingStrings, end: ShareEnd): string {
   if (end === 'expired') return words.share.expired
   if (end === 'refunded') return words.share.refunded
   if (end === REFUND_FAILED) return words.share.refundFailed
+  if (end === REFUND_UNKNOWN) return words.share.refundUnknown
   // One line for a bill and for a group payment (D213).
   if (end === 'not_charged') return words.ended.no_receipt
   if (end === 'paying_paused') return words.ended.paying_paused

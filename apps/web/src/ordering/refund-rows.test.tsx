@@ -20,6 +20,10 @@ const stornoDoneAction = vi.hoisted(() => vi.fn())
 const stornoUndoAction = vi.hoisted(() => vi.fn())
 const refundFailedSeenAction = vi.hoisted(() => vi.fn())
 const refundFailedUnseenAction = vi.hoisted(() => vi.fn())
+const answerRefundAction = vi.hoisted(() => vi.fn())
+const answerRefundUndoAction = vi.hoisted(() => vi.fn())
+const noReceiptAction = vi.hoisted(() => vi.fn())
+const noReceiptUndoAction = vi.hoisted(() => vi.fn())
 const paymentDetailAction = vi.hoisted(() => vi.fn())
 const paymentEvidenceAction = vi.hoisted(() => vi.fn())
 const recordReservationMoneyAction = vi.hoisted(() => vi.fn())
@@ -38,6 +42,10 @@ vi.mock('@/server/tonight/actions', () => ({
   stornoUndoAction,
   refundFailedSeenAction,
   refundFailedUnseenAction,
+  answerRefundAction,
+  answerRefundUndoAction,
+  noReceiptAction,
+  noReceiptUndoAction,
   answerPaymentAction: vi.fn(),
   doneAlertAction: vi.fn(),
 }))
@@ -107,6 +115,7 @@ const storno: ActionRow = {
     receiptNumber: 'R-000123',
     receiptTime: '2026-10-28 22:15',
     fiscalMemoryNumber: 'FM-77881',
+    receiptUnknown: false,
   },
 }
 const dispute: ActionRow = {
@@ -138,6 +147,7 @@ const failed: ActionRow = {
     amountMinor: 700,
     wholeCard: false,
     booking: null,
+    recorded: null,
   },
 }
 
@@ -158,6 +168,10 @@ beforeEach(() => {
   stornoUndoAction.mockReset()
   refundFailedSeenAction.mockReset()
   refundFailedUnseenAction.mockReset()
+  answerRefundAction.mockReset()
+  answerRefundUndoAction.mockReset()
+  noReceiptAction.mockReset()
+  noReceiptUndoAction.mockReset()
   paymentDetailAction.mockReset()
   recordReservationMoneyAction.mockReset()
 })
@@ -175,10 +189,10 @@ describe('the storno row', () => {
 
   it('lists the cards of a group payment’s line, a card whose refund failed marked, under one storno (#1068)', () => {
     const cards = [
-      { card: 1, amountMinor: 480, failed: false },
-      { card: 2, amountMinor: 360, failed: false },
-      { card: 3, amountMinor: 180, failed: false },
-      { card: 4, amountMinor: 180, failed: true },
+      { card: 1, amountMinor: 480, failed: false, unknown: false },
+      { card: 2, amountMinor: 360, failed: false, unknown: false },
+      { card: 3, amountMinor: 180, failed: false, unknown: true },
+      { card: 4, amountMinor: 180, failed: true, unknown: false },
     ]
     draw(
       { ...storno, storno: { ...(storno.storno as NonNullable<ActionRow['storno']>), cards } },
@@ -189,6 +203,7 @@ describe('the storno row', () => {
     )
     expect(items).toHaveLength(4)
     expect(items[0]).toMatch(/^Card 1: .*4\.80/)
+    expect(items[2]).toMatch(/^Card 3: .*1\.80 · not known if refunded$/)
     expect(items[3]).toMatch(/^Card 4: .*1\.80 · refund didn't go through$/)
     expect(screen.getAllByRole('button', { name: 'Storno done' })).toHaveLength(1)
   })
@@ -278,6 +293,202 @@ describe('the storno row', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Storno done' }))
     await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1))
     expect(toast.error.mock.calls[0]?.[0]).toBe('Someone already answered: Storno done.')
+  })
+})
+
+// Row B of the final words (#1290, D214): nobody knows whether a receipt was printed.
+describe('the storno row while the receipt is not known (#1290)', () => {
+  const asked: ActionRow = {
+    ...storno,
+    storno: {
+      ...(storno.storno as NonNullable<ActionRow['storno']>),
+      receiptNumber: null,
+      receiptTime: null,
+      fiscalMemoryNumber: null,
+      receiptUnknown: true,
+    },
+  }
+
+  it('asks for the storno only if a receipt was printed, with both answers for a manager', () => {
+    draw(asked, manager)
+    expect(
+      screen.getByText('If a receipt was printed for this payment, make the storno in Mistral.'),
+    ).toBeTruthy()
+    expect(screen.queryByText('Make the storno in Mistral')).toBeNull()
+    expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual([
+      'Storno done',
+      'No receipt was printed',
+    ])
+  })
+
+  it('offers only "Storno done" once the receipt is known, and nothing to a staff member', () => {
+    draw(storno, manager)
+    expect(screen.queryByRole('button', { name: 'No receipt was printed' })).toBeNull()
+  })
+
+  it('offers a staff member’s own phone neither answer', () => {
+    draw(asked, waiter)
+    expect(screen.queryByRole('button')).toBeNull()
+  })
+
+  it('records it at once for a manager, with an Undo that sends the token back', async () => {
+    noReceiptAction.mockResolvedValue({
+      ok: true,
+      details: { changed: true, undoEntry: 31, undoAt: '2026-10-29T21:11:00.000Z' },
+    })
+    noReceiptUndoAction.mockResolvedValue({ ok: true, details: { changed: true } })
+    draw(asked, manager)
+    await userEvent.click(screen.getByRole('button', { name: 'No receipt was printed' }))
+    await waitFor(() => expect(toast).toHaveBeenCalledTimes(1))
+    const sent = { venueId: manager.venueId, refundId: 'rf_0123456789ABCDEFGHIJKL' }
+    expect(noReceiptAction).toHaveBeenCalledWith({ ...sent, pin: undefined })
+    expect(stornoDoneAction).not.toHaveBeenCalled()
+    const [text, options] = toast.mock.calls[0] as [string, { action: { onClick: () => void } }]
+    expect(text).toBe('No receipt was printed, no storno needed')
+    options.action.onClick()
+    expect(noReceiptUndoAction).toHaveBeenCalledWith({
+      ...sent,
+      undo: { entry: 31 },
+      pin: undefined,
+    })
+  })
+
+  it('asks for a PIN on the tablet', async () => {
+    noReceiptAction.mockResolvedValue({ ok: true, details: { changed: true } })
+    draw(asked, tablet)
+    await userEvent.click(screen.getByRole('button', { name: 'No receipt was printed' }))
+    await screen.findByRole('dialog')
+    expect(noReceiptAction).not.toHaveBeenCalled()
+    await userEvent.keyboard('4321')
+    await waitFor(() => expect(noReceiptAction).toHaveBeenCalled())
+    expect(noReceiptAction.mock.calls[0]?.[0]).toMatchObject({ pin: '4321' })
+  })
+})
+
+// Rows A1 and A2 of the final words (#1290, D214).
+describe('the refund whose result nobody knows (#1290)', () => {
+  const unknown: ActionRow = {
+    id: 'refund_unknown:rf_7',
+    kind: 'refund_unknown',
+    tableId: 'tb_1',
+    table: '7',
+    numbered: true,
+    at: '2026-10-29T21:10:00.000Z',
+    refundUnknown: {
+      refundId: 'rf_7',
+      paymentId: 'py_1',
+      paymentNumber: 'AB3CD',
+      booking: null,
+      amountMinor: 1200,
+      chargeMinor: 1200,
+      serviceDate: '2026-10-28',
+      provider: 'Stripe',
+    },
+  }
+  const said =
+    /^It isn't known if the refund of .*12\.00.* went through\. Check it in the account at Stripe that was used then, before anyone gives the money back again\.$/
+
+  it('says so, with the payment, and offers the two answers and nothing that sends money', () => {
+    draw(unknown, manager)
+    expect(screen.getByText(said)).toBeTruthy()
+    expect(screen.getByText(/Table 7 · .*AB3CD.* · 28 October/)).toBeTruthy()
+    expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual([
+      'It was refunded',
+      "It wasn't refunded",
+    ])
+    expect(screen.queryByText(/storno/i)).toBeNull()
+  })
+
+  it('names the provider the card was charged at, whatever the venue uses now', () => {
+    draw(unknown, base({ provider: null }))
+    expect(screen.getByText(said)).toBeTruthy()
+  })
+
+  it('offers a staff member’s own phone no answer', () => {
+    draw(unknown, waiter)
+    expect(screen.queryByRole('button')).toBeNull()
+  })
+
+  it.each([
+    ['It was refunded', 'refunded', /^Refund of .*12\.00: recorded as refunded$/],
+    ["It wasn't refunded", 'not_refunded', /^Refund of .*12\.00: recorded as not refunded$/],
+  ])('records "%s" with an Undo that takes the answer back', async (label, answer, noted) => {
+    answerRefundAction.mockResolvedValue({
+      ok: true,
+      details: { changed: true, undoEntry: 55, undoAt: '2026-10-29T21:11:00.000Z' },
+    })
+    answerRefundUndoAction.mockResolvedValue({ ok: true, details: { changed: true } })
+    draw(unknown, manager)
+    await userEvent.click(screen.getByRole('button', { name: label }))
+    await waitFor(() => expect(toast).toHaveBeenCalledTimes(1))
+    const sent = { venueId: manager.venueId, refundId: 'rf_7' }
+    expect(answerRefundAction).toHaveBeenCalledWith({ ...sent, answer, pin: undefined })
+    const [text, options] = toast.mock.calls[0] as [string, { action: { onClick: () => void } }]
+    expect(text).toMatch(noted)
+    options.action.onClick()
+    expect(answerRefundUndoAction).toHaveBeenCalledWith({
+      ...sent,
+      undo: { entry: 55 },
+      pin: undefined,
+    })
+  })
+
+  it('asks for a PIN on the tablet, with what to check, and sends it with the answer and its Undo', async () => {
+    answerRefundAction.mockResolvedValue({
+      ok: true,
+      details: { changed: true, undoEntry: 56, undoAt: '2026-10-29T21:11:00.000Z' },
+    })
+    answerRefundUndoAction.mockResolvedValue({ ok: true, details: { changed: true } })
+    draw(unknown, tablet)
+    await userEvent.click(screen.getByRole('button', { name: "It wasn't refunded" }))
+    await screen.findByRole('dialog')
+    expect(screen.getAllByText(said)).toHaveLength(2)
+    await userEvent.keyboard('4321')
+    await waitFor(() => expect(answerRefundAction).toHaveBeenCalled())
+    expect(answerRefundAction.mock.calls[0]?.[0]).toMatchObject({
+      answer: 'not_refunded',
+      pin: '4321',
+    })
+    await waitFor(() => expect(toast).toHaveBeenCalledTimes(1))
+    const options = toast.mock.calls[0]?.[1] as { action: { onClick: () => void } }
+    options.action.onClick()
+    expect(answerRefundUndoAction).toHaveBeenCalledWith(
+      expect.objectContaining({ undo: { entry: 56 }, pin: '4321' }),
+    )
+  })
+
+  it('tells the second person what the first recorded', async () => {
+    answerRefundAction.mockResolvedValue({
+      ok: false,
+      error: 'refund_answered',
+      details: { answer: 'refunded' },
+    })
+    draw(unknown, manager)
+    await userEvent.click(screen.getByRole('button', { name: "It wasn't refunded" }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1))
+    expect(toast.error.mock.calls[0]?.[0]).toBe('Someone already answered: It was refunded.')
+  })
+
+  it('says who recorded that it wasn’t refunded where the storno was already made', () => {
+    const recorded = {
+      by: { who: { kind: 'person' as const, name: 'Mira' }, telegram: false },
+      time: '13:05',
+    }
+    draw(
+      {
+        ...failed,
+        refundFailed: {
+          ...(failed.refundFailed as NonNullable<ActionRow['refundFailed']>),
+          recorded,
+        },
+      },
+      manager,
+    )
+    expect(
+      screen.getByText(
+        /^Not refunded · recorded by Mira, 13:05\. The guest still has to get the money back\.$/,
+      ),
+    ).toBeTruthy()
   })
 })
 
@@ -411,6 +622,7 @@ describe('the refund that did not go through', () => {
       amountMinor: 700,
       wholeCard: true,
       booking: null,
+      recorded: null,
     },
   }
   const byHand =

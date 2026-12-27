@@ -79,6 +79,14 @@ export interface DisputeEvidenceInput {
     readonly failed: boolean
     /** No receipt covers the card's money (#1290): no storno is owed, so its line names none. */
     readonly noReceipt?: boolean
+    /** Nobody knows whether it went through (#1290): never written as gone back, nor as failed. */
+    readonly unknown?: boolean
+    /** A person recorded that it was refunded: written as their word, not as the provider's. */
+    readonly recorded?: { readonly who: EvidenceWho; readonly at: Date } | null
+    /** Nobody knows whether a receipt was printed: a storno only if one was. */
+    readonly receiptUnknown?: boolean
+    /** A person recorded that none was. */
+    readonly noReceiptSaid?: { readonly who: EvidenceWho; readonly at: Date } | null
     readonly storno: { readonly who: EvidenceWho; readonly at: Date } | null
   }[]
 }
@@ -111,6 +119,10 @@ interface Words {
   readonly storno: string
   readonly stornoOpen: string
   readonly refundFailed: string
+  readonly refundUnknown: string
+  readonly refundRecorded: (amount: string, who: string, at: string) => string
+  readonly stornoIfReceipt: string
+  readonly noReceiptSaid: string
   readonly restro: string
   readonly restro_team: string
   readonly guest: string
@@ -149,6 +161,10 @@ const BG: Words = {
   storno: 'сторно направено',
   stornoOpen: 'сторното още не е направено',
   refundFailed: 'връщането не е минало',
+  refundUnknown: 'не е ясно дали е върнато',
+  refundRecorded: (amount, who, at) => `Върнато ${amount} · записано от ${who}, ${at}`,
+  stornoIfReceipt: 'сторно само ако е отпечатана бележка',
+  noReceiptSaid: 'Няма отпечатана бележка, не е нужно сторно',
   restro: 'Restro',
   restro_team: 'Екип Restro',
   guest: 'гост',
@@ -217,6 +233,10 @@ const EN: Words = {
   storno: 'storno done',
   stornoOpen: 'storno not done yet',
   refundFailed: "the refund didn't go through",
+  refundUnknown: 'not known if refunded',
+  refundRecorded: (amount, who, at) => `Refunded ${amount} · recorded by ${who}, ${at}`,
+  stornoIfReceipt: 'storno only if a receipt was printed',
+  noReceiptSaid: 'No receipt was printed, no storno needed',
   restro: 'Restro',
   restro_team: "Restro's team",
   guest: 'guest',
@@ -344,14 +364,20 @@ export function disputeEvidenceText(input: DisputeEvidenceInput, locale: AlertLo
     sections.push([
       `${w.refunds}:`,
       ...input.refunds.map((refund) => {
-        const line = `- ${at(refund.seenAt)} ${money(refund.amountMinor)}`
-        if (!refund.failed && refund.storno === null && refund.noReceipt === true) return line
-        const state = refund.failed
-          ? w.refundFailed
-          : refund.storno === null
-            ? w.stornoOpen
-            : `${w.storno}, ${who(refund.storno.who)}, ${at(refund.storno.at)}`
-        return `${line}: ${state}`
+        const amount = money(refund.amountMinor)
+        const line = `- ${at(refund.seenAt)} ${
+          refund.recorded == null
+            ? amount
+            : w.refundRecorded(amount, who(refund.recorded.who), at(refund.recorded.at))
+        }`
+        const signed = (words: string, by: { readonly who: EvidenceWho; readonly at: Date }) =>
+          `${line}: ${words}, ${who(by.who)}, ${at(by.at)}`
+        if (refund.failed) return `${line}: ${w.refundFailed}`
+        if (refund.unknown === true) return `${line}: ${w.refundUnknown}`
+        if (refund.storno !== null) return signed(w.storno, refund.storno)
+        if (refund.noReceipt === true) return line
+        if (refund.noReceiptSaid != null) return signed(w.noReceiptSaid, refund.noReceiptSaid)
+        return `${line}: ${refund.receiptUnknown === true ? w.stornoIfReceipt : w.stornoOpen}`
       }),
     ])
   }

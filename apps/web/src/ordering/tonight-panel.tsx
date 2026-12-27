@@ -206,24 +206,31 @@ function Content({
               : row.kind === 'receipt'
                 ? t('r_t')
                 : row.kind === 'storno'
-                  ? t('st_t', { source: view.source })
-                  : row.kind === 'dispute'
-                    ? t('d_t')
-                    : row.kind === 'refund_failed'
-                      ? // A card's whole refund owed no storno (D202, #1068): as the row's own title.
-                        t(row.refundFailed?.wholeCard === true ? 'rf_card_t' : 'rf_fail_t', {
-                          amt: money(row.refundFailed?.amountMinor ?? 0, view.currency),
-                          provider: view.provider ?? t('pb_provider_none'),
-                        })
-                      : row.kind === 'prepay_receipt' && row.prepayReceipt !== undefined
-                        ? prepayReceiptTitle(row.prepayReceipt, view.source)
-                        : row.kind === 'night_end'
-                          ? t('ne_bills', { n: row.nightEnd?.openBills ?? 0 })
-                          : row.kind === 'paused'
-                            ? t('g_t', { table: tableName(row.table, row.numbered) })
-                            : row.kind === 'approval'
-                              ? t('a_t')
-                              : t('s_t'),
+                  ? t(row.storno?.receiptUnknown === true ? 'nr_t' : 'st_t', {
+                      source: view.source,
+                    })
+                  : row.kind === 'refund_unknown' && row.refundUnknown !== undefined
+                    ? t('ru_t', {
+                        amt: money(row.refundUnknown.amountMinor, view.currency),
+                        provider: row.refundUnknown.provider ?? t('pb_provider_none'),
+                      })
+                    : row.kind === 'dispute'
+                      ? t('d_t')
+                      : row.kind === 'refund_failed'
+                        ? // A card's whole refund owed no storno (D202, #1068): as the row's own title.
+                          t(row.refundFailed?.wholeCard === true ? 'rf_card_t' : 'rf_fail_t', {
+                            amt: money(row.refundFailed?.amountMinor ?? 0, view.currency),
+                            provider: view.provider ?? t('pb_provider_none'),
+                          })
+                        : row.kind === 'prepay_receipt' && row.prepayReceipt !== undefined
+                          ? prepayReceiptTitle(row.prepayReceipt, view.source)
+                          : row.kind === 'night_end'
+                            ? t('ne_bills', { n: row.nightEnd?.openBills ?? 0 })
+                            : row.kind === 'paused'
+                              ? t('g_t', { table: tableName(row.table, row.numbered) })
+                              : row.kind === 'approval'
+                                ? t('a_t')
+                                : t('s_t'),
         )
         .join('. '),
     )

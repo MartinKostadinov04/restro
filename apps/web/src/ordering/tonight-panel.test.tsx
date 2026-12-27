@@ -467,6 +467,36 @@ describe('a card hold that ends within 48 hours (#583)', () => {
   })
 })
 
+describe('a refund whose result nobody knows (#1290, D214)', () => {
+  it('announces what to check, and never says that it failed', () => {
+    const row = {
+      id: 'refund_unknown:rf_2',
+      kind: 'refund_unknown' as const,
+      tableId: 'tb_7',
+      table: '7',
+      numbered: true,
+      at: '2026-11-06T19:55:00.000Z',
+      refundUnknown: {
+        refundId: 'rf_2',
+        paymentId: 'py_1',
+        paymentNumber: 'AB3CD',
+        booking: null,
+        amountMinor: 700,
+        chargeMinor: 700,
+        serviceDate: '2026-11-05',
+        provider: 'Stripe',
+      },
+    }
+    const shown = draw({})
+    shown.rerender(<TonightPanel mark={null} view={viewOf({ rows: [row] })} />)
+    const announced = screen.getByTestId('announcement').textContent ?? ''
+    expect(announced).toMatch(
+      /It isn't known if the refund of .*7.00.* went through. Check it in the account at Stripe that was used then/,
+    )
+    expect(announced).not.toMatch(/didn't go through/)
+  })
+})
+
 describe('a card’s whole refund that did not go through (D202, #1068)', () => {
   it('announces the row with the words that ask for the refund by hand, never a storno', () => {
     const row = {
@@ -482,6 +512,7 @@ describe('a card’s whole refund that did not go through (D202, #1068)', () => 
         amountMinor: 700,
         wholeCard: true,
         booking: null,
+        recorded: null,
       },
     }
     const shown = draw({ provider: 'Stripe' } as Partial<TonightView>)

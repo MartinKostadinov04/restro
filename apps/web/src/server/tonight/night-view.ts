@@ -28,12 +28,14 @@ import {
   type SentOrderPage,
   type SentOrderRow,
   tableLabel,
-  type Who,
 } from '@restro/core/service'
 
 import { providerDisplayName } from '@/connectors/notices'
 
 import type { ActionRow, Can } from './view'
+import { type WhoView, whoView } from './who'
+
+export { type WhoView, whoView }
 
 /** The venue's own time, `HH:mm`, whatever the server's zone is (the CLAUDE.md time rule). */
 export function clockIn(timezone: string): (value: Date | string | null) => string | null {
@@ -125,12 +127,6 @@ export const REASON_WORD_CODES: readonly string[] = [
 
 // ──────────────────────────────── who did it ────────────────────────────────
 
-/** Who did a step: a name, Restro, or a guest's phone; `telegram` when it came from Telegram. */
-export interface WhoView {
-  readonly who: Who
-  readonly telegram: boolean
-}
-
 /** A manager's answers to a payment, as the Log keeps them (`payment.answer`). */
 export const PAYMENT_ANSWER_CODES = [
   'receipt_printed',
@@ -147,11 +143,6 @@ const answerCodeOf = (value: string | null): PaymentAnswerCode | null =>
   (PAYMENT_ANSWER_CODES as readonly (string | null)[]).includes(value)
     ? (value as PaymentAnswerCode)
     : null
-
-export const whoView = (who: Who, via: string | null): WhoView => ({
-  who,
-  telegram: via === 'telegram',
-})
 
 // ───────────────────────────────── sent orders ─────────────────────────────────
 
@@ -545,6 +536,10 @@ export interface LogLineView {
    * to the provider, confirmed by its list, or did not go through. Only on those entries.
    */
   readonly refundStep?: 'requested' | 'sent' | 'confirmed' | 'failed'
+  /** A `payment.refund_answered` line (#1290): what the person recorded, or `undone`. */
+  readonly refundAnswer?: 'refunded' | 'not_refunded' | 'undone'
+  /** A `payment.no_receipt` line taken back by Undo (#1290). */
+  readonly noReceiptUndone?: boolean
   readonly sentOrdersOfDay: number | null
   /** The bills still open when the night ended (#332); null for any other entry. */
   readonly openBills: number | null
@@ -776,6 +771,15 @@ export function logLineView(
               : ('requested' as const),
         }
       : {}),
+    ...(line.kind === 'payment.refund_answered'
+      ? {
+          refundAnswer:
+            line.toState === 'refunded' || line.toState === 'not_refunded'
+              ? line.toState
+              : ('undone' as const),
+        }
+      : {}),
+    ...(line.kind === 'payment.no_receipt' ? { noReceiptUndone: line.toState === 'open' } : {}),
     sentOrdersOfDay: line.sentOrdersOfDay,
     openBills: line.openBills,
     endedEarly: line.kind === 'night.closed' && line.reason === 'ended_early',

@@ -8,9 +8,9 @@ import { type PAYMENT_ACCESS_WAITING_KIND, PAYMENT_STUCK_KIND } from './alert-ru
 import type { ServiceTx } from './definition'
 
 /**
- * The step of a refund's calls (`payment.refund_sent`): one `attempting` row before the first, then
- * the calls that left the refund to be sent. It names the refund by its key and no card, so no reader
- * of a card's steps takes it for one of the hold's.
+ * The step of a refund's calls (`payment.refund_sent`): one `attempting` row before the first and
+ * before each that follows a refusal, then the calls that left the refund to be sent. It names the
+ * refund by its key and no card, so no reader of a card's steps takes it for one of the hold's.
  */
 export const REFUND_LINE_STEP = 'refundLine'
 
@@ -42,13 +42,32 @@ export const refundAttemptedSql = sql<boolean>`exists(select 1 from ${paymentSte
   where ${callsOfRefund})`
 
 /**
+ * True where a call of the refund was begun and the provider did not refuse it: it may have made the
+ * refund. Not `refundResultOpen`, which also takes a refund for open that only waited for a reading
+ * (`unknown`) and was never called.
+ */
+export const refundCallOpenSql = sql<boolean>`coalesce((select s.outcome = 'attempting'
+  from ${paymentSteps} s where ${callsOfRefund} and s.outcome <> 'unknown'
+  order by s.seq desc limit 1), false)`
+
+/**
+ * The earlier refunds of the same line and card (the scope of `askedAgain`) that ended with nobody
+ * knowing whether they went through, read with a later one's row.
+ */
+export const earlierUnknownSql = sql<string[]>`array(select r.id from ${paymentRefunds} r
+  where r.payment_id = ${paymentRefunds.paymentId} and r.origin = ${paymentRefunds.origin}
+    and r.line_position is not distinct from ${paymentRefunds.linePosition}
+    and r.hold_id is not distinct from ${paymentRefunds.holdId}
+    and r.id <> ${paymentRefunds.id} and r.unknown_at is not null)`
+
+/**
  * True where the refund waits because access is refused: its last call was refused for access. Read
  * with its row, and only for one that is not sent and did not fail.
  */
 export const refundWaitsForAccessSql = sql<boolean>`(${paymentRefunds.providerRefundRef} is null
-  and ${paymentRefunds.failedAt} is null
+  and ${paymentRefunds.failedAt} is null and ${paymentRefunds.unknownAt} is null
   and coalesce((select s.outcome = 'refused' from ${paymentSteps} s
-    where ${callsOfRefund} order by s.seq desc limit 1), false))`
+    where ${callsOfRefund} and s.outcome <> 'attempting' order by s.seq desc limit 1), false))`
 
 /** How often access may refuse a refund before it is asked less often. */
 const REFUSALS_BEFORE_REST = 30

@@ -1257,6 +1257,20 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
       expect(await open()).toEqual([])
     })
 
+    it('a deleted club’s alert about the refund key silences no other club’s (#1290)', async () => {
+      const { firstVenue, open } = await alertAtAnotherClub()
+      await query('update restro.venues set archived_at = now() where id = $1', [firstVenue])
+      await asked()
+      answers = [noAccess()]
+      refundAccess = KEY_REFUSED
+      expect(await run()).toMatchObject({ waiting: 1 })
+      const venues = (await open()).map((alert) => alert.venue_id)
+      expect(venues.filter((venue) => venue !== firstVenue)).toEqual([venueId])
+      // Leaves neither alert to the tests that follow.
+      await forgetKeyAlerts()
+      await query('delete from restro.alerts where venue_id = $1', [firstVenue])
+    })
+
     const KEY_LACKS: PlatformAccess = { ...KEY_REFUSED, why: 'permission' }
     /** The alert open since an earlier run; the refund that showed it waits, or not. */
     async function keyAlertOpen() {
@@ -1605,6 +1619,245 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
       }
       expect((await rowOf(target.refundId))?.failed_at).not.toBeNull()
       expect(requests).toHaveLength(2)
+    })
+
+    /** A refund whose last call got no answer, and the venue's removal of Restro recorded since. */
+    async function removedAfterNoAnswer() {
+      const target = await asked()
+      answers = [unanswered, made(target.refundId)]
+      await run()
+      expect(requests).toHaveLength(1)
+      unread = true
+      await lost('access_removed')
+      return target
+    }
+
+    it('says that it isn’t known, never that it failed, where a call had no answer and Restro was removed before any reading (#1290)', async () => {
+      const target = await removedAfterNoAnswer()
+      try {
+        expect(await run()).toMatchObject({ sent: 0, failed: 0, unknown: 1 })
+        const [row] = await query<Record<string, unknown>>(
+          'select failed_at, confirmed_at, unknown_at, answer from restro.payment_refunds where id = $1',
+          [target.refundId],
+        )
+        expect(row).toMatchObject({ failed_at: null, confirmed_at: null, answer: null })
+        expect(row?.unknown_at).not.toBeNull()
+        // No row in its place, no question of the money chat left open, and nothing more is sent.
+        expect(await rowsOf(target.paymentId)).toHaveLength(1)
+        expect(await alertsOf(target.paymentId)).toEqual([])
+        expect(await run()).toMatchObject({ sent: 0, failed: 0, unknown: 0, waiting: 0 })
+      } finally {
+        await lost(null)
+      }
+      // Connected again, it is still never sent by itself.
+      unread = false
+      expect(await run()).toMatchObject({ sent: 0, waiting: 0 })
+      expect(requests).toHaveLength(1)
+    })
+
+    it('waits, and is not "not known", while the account is only unreadable (#1290)', async () => {
+      const target = await asked()
+      answers = [unanswered]
+      await run()
+      unread = true
+      expect(await run()).toMatchObject({ failed: 0, unknown: 0, waiting: 1 })
+      expect(await rowOf(target.refundId)).toMatchObject({ failed_at: null })
+    })
+
+    it('stays not known where the process died during the call, before its answer was written (#1290)', async () => {
+      const target = await asked()
+      answers = [made(target.refundId)]
+      onAnswer = () => {
+        throw new Error('the worker died before the record')
+      }
+      await run()
+      onAnswer = () => {}
+      unread = true
+      await lost('access_removed')
+      try {
+        expect(await run()).toMatchObject({ failed: 0, unknown: 1 })
+      } finally {
+        await lost(null)
+      }
+    })
+
+    // No way through Restro leads here today: an account whose removal is recorded never comes back,
+    // the next link makes another. "No double refund" rests on the provider's own list all the same.
+    describe.each(['line', 'share_ended'] as const)(
+      'money asked back again after nobody knew the first refund (%s, #1290)',
+      (origin) => {
+        /** "It wasn't refunded" recorded of a refund nobody knew, and the same money asked back again. */
+        async function askedTwice() {
+          const target = origin === 'line' ? await asked() : await askedOfCard()
+          const amountMinor = origin === 'line' ? 1_200 : 2_200
+          await query(
+            `update restro.payment_refunds
+                set unknown_at = now(), answer = 'not_refunded', answered_at = now(),
+                    answered_by = 'user:manager1', failed_at = now()
+              where id = $1`,
+            [target.refundId],
+          )
+          const again = newId('rf')
+          await query(
+            `insert into restro.payment_refunds
+               (id, tenant_id, venue_id, payment_id, hold_id, origin, line_position, amount_minor,
+                service_date, source, actor, job_id)
+             select $2, tenant_id, venue_id, payment_id, hold_id, origin, line_position, amount_minor,
+                    service_date, source, actor, job_id
+               from restro.payment_refunds where id = $1`,
+            [target.refundId, again],
+          )
+          const first: ProviderRefund = {
+            ref: providerRef('re_first'),
+            amountMinor,
+            failed: false,
+            restroRefundId: target.refundId as RefundLineRequest['refundId'],
+          }
+          answers = [made(again, 're_again', amountMinor)]
+          return { ...target, again, first, amountMinor }
+        }
+        const refundedOf = async (paymentId: string) =>
+          Number(
+            (
+              await query<{ minor: string }>(
+                'select refunded_minor as minor from restro.payments where id = $1',
+                [paymentId],
+              )
+            )[0]?.minor,
+          )
+        /** The first refund stands by the provider's word, the second ended, and nothing was sent. */
+        async function firstStands(scene: Awaited<ReturnType<typeof askedTwice>>) {
+          expect(requests).toHaveLength(0)
+          const earlier = await rowOf(scene.refundId)
+          expect(earlier).toMatchObject({ provider_refund_ref: 're_first', failed_at: null })
+          expect(earlier?.confirmed_at).not.toBeNull()
+          const again = await rowOf(scene.again)
+          expect(again).toMatchObject({ provider_refund_ref: null, confirmed_at: null })
+          expect(again?.failed_at).not.toBeNull()
+          expect(await rowsOf(scene.paymentId)).toHaveLength(2)
+        }
+
+        it('the provider lists the first: nothing is sent, and the first stands', async () => {
+          const scene = await askedTwice()
+          listed.set(scene.ref, [scene.first])
+          expect(await run()).toMatchObject({ sent: 0, failed: 1, waiting: 0 })
+          await firstStands(scene)
+          expect(await refundedOf(scene.paymentId)).toBe(scene.amountMinor)
+          expect(await run()).toMatchObject({ sent: 0, failed: 0, waiting: 0 })
+          await firstStands(scene)
+          expect(await refundedOf(scene.paymentId)).toBe(scene.amountMinor)
+        })
+
+        it('the list can’t be read: it waits and Restro is told; once it is read, nothing is sent', async () => {
+          const scene = await askedTwice()
+          listed.set(scene.ref, [scene.first])
+          unread = true
+          expect(await run()).toMatchObject({ sent: 0, failed: 0, waiting: 1 })
+          await older(scene.paymentId, 31)
+          expect(await run()).toMatchObject({ sent: 0, failed: 0, waiting: 1 })
+          expect(await alertsOf(scene.paymentId)).toMatchObject([{ kind: 'payment_stuck' }])
+          expect(requests).toHaveLength(0)
+          unread = false
+          expect(await run()).toMatchObject({ sent: 0, failed: 1, waiting: 0 })
+          await firstStands(scene)
+        })
+
+        it.each(['doesn’t hold the first', 'holds the first as failed'])(
+          'the list %s: the second is sent, once, under its own key',
+          async (list) => {
+            const scene = await askedTwice()
+            if (list.includes('failed')) listed.set(scene.ref, [{ ...scene.first, failed: true }])
+            expect(await run()).toMatchObject({ sent: 1, failed: 0 })
+            expect(calls.slice(0, 2)).toEqual(['read', 'send'])
+            expect(requests.map((request) => request.idempotencyKey)).toEqual([scene.again])
+            expect(await rowOf(scene.again)).toMatchObject({
+              provider_refund_ref: 're_again',
+              failed_at: null,
+            })
+            expect((await rowOf(scene.refundId))?.failed_at).not.toBeNull()
+          },
+        )
+
+        it('another worker reads the first in the list between this one’s reading and its call', async () => {
+          const scene = await askedTwice()
+          onRead = async () => {
+            // This worker's list, already taken, is empty. The other's holds the first refund.
+            onRead = async () => {}
+            listed.set(scene.ref, [scene.first])
+            expect(await run()).toMatchObject({ sent: 0, failed: 1 })
+          }
+          expect(await run()).toMatchObject({ sent: 0 })
+          // Not the total: this worker recorded its older list last, and the next reading puts it right.
+          await firstStands(scene)
+        })
+
+        it('the second was called without an answer: it is not called again, and both rows stay', async () => {
+          const scene = await askedTwice()
+          answers = [{ kind: 'unknown', reason: 'timed out' }]
+          expect(await run()).toMatchObject({ sent: 0, waiting: 1 })
+          expect(requests).toHaveLength(1)
+          listed.set(scene.ref, [scene.first])
+          expect(await run()).toMatchObject({ sent: 0, failed: 0, waiting: 1 })
+          expect(requests).toHaveLength(1)
+          expect(await rowOf(scene.again)).toMatchObject({ failed_at: null, confirmed_at: null })
+          expect((await rowOf(scene.refundId))?.failed_at).not.toBeNull()
+        })
+      },
+    )
+
+    describe('another refund of the payment, whose end nobody knew, holds back only its own money (#1290)', () => {
+      const nobodyKnew = (refundId: string) =>
+        query('update restro.payment_refunds set unknown_at = now() where id = $1', [refundId])
+
+      it('another line of the same amount: sent, although the provider lists the first', async () => {
+        const first = await asked(1_000)
+        await nobodyKnew(first.refundId)
+        await query(
+          `insert into restro.payment_lines
+             (tenant_id, venue_id, payment_id, table_id, position, quantity, pos_amount_minor,
+              display_name, closed_minor, closed_quantity, open, source, actor, job_id)
+           select tenant_id, venue_id, payment_id, table_id, 2, 1, 1000, 'Tonic', 1000, 1, false,
+                  source, actor, job_id
+             from restro.payment_lines where payment_id = $1`,
+          [first.paymentId],
+        )
+        const other = newId('rf')
+        await query(
+          `insert into restro.payment_refunds
+             (id, tenant_id, venue_id, payment_id, origin, line_position, amount_minor,
+              service_date, source, actor, job_id)
+           select $2, tenant_id, venue_id, payment_id, origin, 2, amount_minor, service_date,
+                  source, actor, job_id
+             from restro.payment_refunds where id = $1`,
+          [first.refundId, other],
+        )
+        listed.set(first.ref, [
+          (made(first.refundId, 're_first', 1_000) as { result: ProviderRefund }).result,
+        ])
+        answers = [made(other, 're_other', 1_000)]
+        expect(await run()).toMatchObject({ sent: 1, failed: 0, waiting: 0 })
+        expect(requests.map((request) => request.refundId)).toEqual([other])
+        expect(await rowOf(other)).toMatchObject({
+          provider_refund_ref: 're_other',
+          failed_at: null,
+        })
+      })
+
+      // Each card has its own list at the provider, so another card's refund is never found on it: what
+      // it must not do is make this one wait for a reading it doesn't need.
+      it('another card: sent at once, although no list can be read', async () => {
+        const first = await askedOfCard()
+        await nobodyKnew(first.refundId)
+        const other = await askedOfCard(2_200, first.paymentId)
+        unread = true
+        answers = [made(other.refundId, 're_other', 2_200)]
+        expect(await run()).toMatchObject({ sent: 1, failed: 0 })
+        expect(requests.map((request) => request.refundId)).toEqual([other.refundId])
+        expect(await rowOf(other.refundId)).toMatchObject({
+          provider_refund_ref: 're_other',
+          failed_at: null,
+        })
+      })
     })
 
     it('a refund the provider already made is no failure where it says too little is left', async () => {
@@ -1983,7 +2236,7 @@ describe.skipIf(!hasDatabase)('the refund job', () => {
         expect(row?.provider_refund_ref).toBe('re_whole')
         expect(row?.confirmed_at).not.toBeNull()
         calls.length = 0
-        expect(await run()).toEqual({ sent: 0, failed: 0, readBack: 0, waiting: 0 })
+        expect(await run()).toEqual({ sent: 0, failed: 0, unknown: 0, readBack: 0, waiting: 0 })
         expect(calls).toEqual([])
       })
 

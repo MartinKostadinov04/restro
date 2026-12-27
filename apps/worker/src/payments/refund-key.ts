@@ -24,7 +24,7 @@ import {
   refundsWaitForAccess,
   type ServiceCommand,
 } from '@restro/core/service'
-import { alerts, authOrganization, type DbPool, withSystem, withTenant } from '@restro/db'
+import { alerts, authOrganization, type DbPool, venues, withSystem, withTenant } from '@restro/db'
 import { and, asc, eq, isNull, sql } from 'drizzle-orm'
 
 import type { PayingRef } from '../jobs/payment-breaker'
@@ -116,7 +116,11 @@ async function write(
   }
 }
 
-/** Where the alert is open, by provider kind, in any organisation. */
+/**
+ * Where the alert is open, by provider kind, in any organisation. Not at a deleted venue: nobody reads
+ * its alerts, no command changes them, and one left open there would keep a new alert for that
+ * provider from being raised at a venue that is still open (#1290).
+ */
 async function openAlerts(pool: DbPool): Promise<Map<string, PayingRef[]>> {
   const organizations = await withSystem(pool, (tx) =>
     tx.select({ id: authOrganization.id }).from(authOrganization).orderBy(asc(authOrganization.id)),
@@ -130,7 +134,14 @@ async function openAlerts(pool: DbPool): Promise<Map<string, PayingRef[]>> {
           kind: sql<string | null>`${alerts.details} ->> 'providerKind'`,
         })
         .from(alerts)
-        .where(and(eq(alerts.kind, PAYMENT_REFUND_KEY_REFUSED_KIND), isNull(alerts.doneAt))),
+        .innerJoin(venues, eq(venues.id, alerts.venueId))
+        .where(
+          and(
+            eq(alerts.kind, PAYMENT_REFUND_KEY_REFUSED_KIND),
+            isNull(alerts.doneAt),
+            isNull(venues.archivedAt),
+          ),
+        ),
     )
     for (const { venueId, kind } of rows) {
       if (kind !== null) open.set(kind, [...(open.get(kind) ?? []), { tenantId, venueId }])

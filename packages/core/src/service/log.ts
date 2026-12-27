@@ -84,6 +84,11 @@ export const LOG_KINDS = {
   'payment.storno': 'record',
   // A refund that did not go through, seen by a manager or owner, or put back (#234).
   'payment.refund_failed_seen': 'record',
+  // A refund whose result nobody knows (#1290): Restro says so, a person answers or takes it back,
+  // and a person says that no receipt was printed for money that went back.
+  'payment.refund_unknown': 'record',
+  'payment.refund_answered': 'record',
+  'payment.no_receipt': 'record',
   'payment.dispute': 'record',
   // Reservations (#323; D141: one Log for the night, readable by night and by reservation, and
   // never a guest's contact details). Tonight's own moves are the night's; what outlives the

@@ -73,7 +73,13 @@ import {
   subtractMinor,
 } from '../money'
 import { RefusalRequestIdSchema } from '../provider-request-id'
-import { type RefundWait, refundAccountRemoved, refundAttempted, refundWaits } from './access-wait'
+import {
+  type RefundWait,
+  refundAccountRemoved,
+  refundAttempted,
+  refundResultOpen,
+  refundWaits,
+} from './access-wait'
 import {
   PAYMENT_ACCESS_WAITING_KIND,
   PAYMENT_REFUND_ALARM_KIND,
@@ -91,15 +97,19 @@ import {
   afterRefundFailed,
   cardOf,
   closeAlertRows,
+  closeRefundAlert,
   insertRefundAlert,
   lockRefundRoute,
   type RefundPayment,
   type RefundRow,
   refundPlaceOf,
+  reviveNotRefunded,
 } from './payment-refunds'
 import { advanceBill, advanceBillOn, advancePrepaymentOf, refundBillIdSql } from './refund-advance'
 import { OWN_REFUND_ORIGINS, ownRefund } from './refund-origins'
+import { refundGivenUpSql, standingAnswer } from './refund-result'
 import {
+  earlierUnknownSql,
   refundAccessRefusalsSql,
   refundAttemptedSql,
   refundKey,
@@ -697,8 +707,9 @@ async function refundGroupLine(
 /**
  * The parts of a line's refund to send again, from the line's rows (the bill's and the booking's
  * prepayment's): the standing row of each card whose refund ended without going through, once
- * every other card's was confirmed (#987 item 2). Empty while a part is still on its way or every
- * part went back: then nothing is sent again (`refund_already`).
+ * every other card's was confirmed (#987 item 2). Empty while a part is still on its way, while
+ * nobody knows how one ended (#1290), or where every part went back: then nothing is sent again
+ * (`refund_already`). A part a person recorded as refunded has ended.
  */
 function failedParts(lineRows: readonly RefundRow[]): RefundRow[] {
   const standing = standingRefundRows(
@@ -709,11 +720,20 @@ function failedParts(lineRows: readonly RefundRow[]): RefundRow[] {
       amountMinor: row.amountMinor,
       failedAt: row.failedAt,
       confirmedAt: row.confirmedAt,
+      unknownAt: row.unknownAt,
+      answer: row.answer,
       actor: row.actor,
       row,
     })),
   )
-  if (standing.some((part) => part.failedAt === null && part.confirmedAt === null)) return []
+  if (
+    standing.some(
+      ({ row }) =>
+        row.failedAt === null && row.confirmedAt === null && standingAnswer(row) !== 'refunded',
+    )
+  ) {
+    return []
+  }
   return standing.filter((part) => part.failedAt !== null).map((part) => part.row)
 }
 
@@ -1192,6 +1212,8 @@ export function paymentRefundSent() {
       if (command.outcome === 'attempting') {
         if (row.failedAt !== null) return refused(null, 'refund_failed')
         if (row.providerRefundRef !== null) return refused(null, 'refund_sent')
+        // Nobody knows how an earlier call ended: it is never sent again by itself (#1290).
+        if (row.unknownAt !== null) return refused(null, 'refund_not_known')
         const { changed, nextKey } = await refundAttempted(
           stx,
           payment.id,
@@ -1202,7 +1224,14 @@ export function paymentRefundSent() {
       }
       if (command.outcome === 'sent') {
         if (command.providerRefundRef === undefined) return refused(null, 'invalid_command')
-        if (row.failedAt !== null) return refused(null, 'refund_failed')
+        // A person recorded that it was not refunded, and the provider's answer came after all: the
+        // provider's word wins (#1290). It failed any other way: nothing to record.
+        if (
+          row.failedAt !== null &&
+          !(await reviveNotRefunded(stx, payment, row, command.providerRefundRef))
+        ) {
+          return refused(null, 'refund_failed')
+        }
         if (row.providerRefundRef !== null) {
           // The read-back named it first, or this is a repeat.
           return accepted(null, { details: { refundId: row.id, changed: false } })
@@ -1235,6 +1264,10 @@ export function paymentRefundSent() {
       // A refund the provider already holds (named by the read-back) did not fail.
       if (row.providerRefundRef !== null) return refused(null, 'refund_sent')
       const wait = refundWaitOf(command)
+      // Restro said already that nobody knows: only a definite answer of the provider adds to that.
+      if (row.unknownAt !== null && wait !== null) {
+        return accepted(null, { details: { refundId: row.id, changed: false, unknown: true } })
+      }
       if (
         wait !== null &&
         (wait.kind === 'unanswered' ||
@@ -1243,6 +1276,29 @@ export function paymentRefundSent() {
       ) {
         await refundWaits(stx, locked, row.id, command.idempotencyKey ?? row.id, wait)
         return accepted(null, { details: { refundId: row.id, changed: false, waiting: true } })
+      }
+      if (wait?.kind === 'unread' && (await refundResultOpen(stx, payment.id, row.id))) {
+        // Restro was removed from the account after a call that nothing answered: "not known", never
+        // "failed" (#1290, D214). `failed_at` stays empty, so nothing gives the money back again.
+        await stx.tx
+          .update(paymentRefunds)
+          .set({ unknownAt: sql`now()`, ...stx.provenance, updatedAt: sql`now()` })
+          .where(eq(paymentRefunds.id, row.id))
+        await stx.log({
+          kind: 'payment.refund_unknown',
+          paymentId: payment.id,
+          ...refundPlaceOf(payment),
+          toState: 'unknown',
+          reason: 'access_lost',
+          details: {
+            refundId: row.id,
+            amountMinor: row.amountMinor,
+            providerKind: payment.providerKind,
+            ...cardOf(row),
+          },
+        })
+        await closeRefundAlert(stx, payment, row)
+        return accepted(null, { details: { refundId: row.id, changed: true, unknown: true } })
       }
       await stx.tx
         .update(paymentRefunds)
@@ -1374,9 +1430,15 @@ export interface PendingRefund {
    * Restro's own record of it can be missing (no answer came, the worker died, or could not write it
    * down). So the provider's refunds are read before the next call, and it is made only where they do
    * not hold this one. True too for a refund with no attempt on record that was asked longer ago than
-   * `REFUND_READ_FIRST_AFTER_MS`. Any other first call needs no read.
+   * `REFUND_READ_FIRST_AFTER_MS`, and for one with an `earlierUnknown`. Any other first call needs no
+   * read.
    */
   readonly readFirst: boolean
+  /**
+   * The refunds asked for before this one for the same line and card, which ended with nobody knowing
+   * whether they went through: this one is sent only where the provider holds none of them.
+   */
+  readonly earlierUnknown: readonly string[]
   /**
    * Sent a day ago or more and never read back, and Restro's team not told of it yet
    * (`payment.refund_unread`).
@@ -1551,6 +1613,7 @@ async function pendingRefundPage(
                 and r.confirmed_at is null), 0) end`,
         accessRefusals: refundAccessRefusalsSql,
         attempted: refundAttemptedSql,
+        earlierUnknown: earlierUnknownSql,
         old: sql<boolean>`${paymentRefunds.seenAt} <= now() - ${REFUND_READ_FIRST_AFTER_MS} * interval '1 millisecond'`,
       })
       .from(paymentRefunds)
@@ -1578,6 +1641,7 @@ async function pendingRefundPage(
           inArray(paymentRefunds.origin, [...OWN_REFUND_ORIGINS]),
           isNull(paymentRefunds.failedAt),
           isNull(paymentRefunds.confirmedAt),
+          sql`not ${refundGivenUpSql}`,
           sql`${paymentRefunds.seenAt} <= ${bounds.until}::timestamptz`,
           sql`not ${refundRestsSql}`,
           after === undefined ? undefined : sql`${order} > ${at(after)}`,
@@ -1616,7 +1680,8 @@ async function pendingRefundPage(
         closedQuantity: row.closedQuantity ?? null,
         unsentMinor: Number(row.unsentMinor),
         idempotencyKey: refundKey(row.refundId, row.accessRefusals),
-        readFirst: row.attempted || row.old,
+        readFirst: row.attempted || row.old || row.earlierUnknown.length > 0,
+        earlierUnknown: row.earlierUnknown,
         unreadForADay: row.unreadForADay,
       },
     }

@@ -602,6 +602,35 @@ describe('the sentences of refunds, stornos and disputes (#222)', () => {
     )
   })
 
+  it("words a refund whose result isn't known, and each answer about it (#1290)", () => {
+    const amount = { amountMinor: 1200 }
+    const said = (refundAnswer: 'refunded' | 'not_refunded' | 'undone') =>
+      line('payment.refund_answered', { ...amount, refundAnswer })
+    expect(en(line('payment.refund_unknown', amount))).toBe(
+      'Not known if the refund of €12.00 went through: Restro lost access to the payment account',
+    )
+    expect(bgText(line('payment.refund_unknown', amount))).toBe(
+      'Не е ясно дали връщането на €12.00 е минало: Restro загуби достъп до платежната сметка',
+    )
+    expect(en(said('refunded'))).toBe('Refund of €12.00: recorded as refunded')
+    expect(bgText(said('refunded'))).toBe('Връщане на €12.00: записано като върнато')
+    expect(en(said('not_refunded'))).toBe('Refund of €12.00: recorded as not refunded')
+    expect(bgText(said('not_refunded'))).toBe('Връщане на €12.00: записано като невърнато')
+    expect(en(said('undone'))).toBe('Refund of €12.00: the answer was taken back')
+    expect(bgText(said('undone'))).toBe('Връщане на €12.00: отговорът е отменен')
+  })
+
+  it('words "No receipt was printed" and its Undo (#1290)', () => {
+    expect(en(line('payment.no_receipt'))).toBe('No receipt was printed, no storno needed')
+    expect(bgText(line('payment.no_receipt'))).toBe('Няма отпечатана бележка, не е нужно сторно')
+    expect(en(line('payment.no_receipt', { noReceiptUndone: true }))).toBe(
+      'Taken back: no receipt was printed',
+    )
+    expect(bgText(line('payment.no_receipt', { noReceiptUndone: true }))).toBe(
+      'Отменено: няма отпечатана бележка',
+    )
+  })
+
   it('words a dispute by where it stands', () => {
     expect(en(line('payment.dispute', { disputeState: 'open' }))).toBe('Card dispute: Disputed')
     expect(en(line('payment.dispute', { disputeState: 'won' }))).toMatch(

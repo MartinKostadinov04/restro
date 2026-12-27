@@ -65,6 +65,7 @@ describe('a payment in the CSV', () => {
 describe('refunds and disputes in the CSV (#222)', () => {
   const say = (key: string, values?: Record<string, string | number>) =>
     `${key}${values === undefined ? '' : JSON.stringify(values)}`
+  const amount = (minor: number, currency: string) => `${currency} ${minor}`
   const money: MoneySectionsView = {
     alerts: [],
     refunds: [
@@ -116,7 +117,7 @@ describe('refunds and disputes in the CSV (#222)', () => {
   }
 
   it('has a row per refund and per dispute, "refund" and "dispute" in the what column, our ids only', () => {
-    const rows = moneyCsvRows(money, { say, provider: 'Stripe' })
+    const rows = moneyCsvRows(money, { say, provider: 'Stripe', amount })
     expect(rows.map((row) => [row.section, row.what, row.reference])).toEqual([
       ['nt_refunds', 'refund', 'py_1'],
       ['nt_refunds', 'refund', 'py_1'],
@@ -153,7 +154,7 @@ describe('refunds and disputes in the CSV (#222)', () => {
         },
       ],
     }
-    expect(moneyCsvRows(sent, { say, provider: 'Stripe' })[0]).toMatchObject({
+    expect(moneyCsvRows(sent, { say, provider: 'Stripe', amount })[0]).toMatchObject({
       section: 'nt_refunds',
       what: 'refund',
       reference: 'py_4',
@@ -167,7 +168,7 @@ describe('refunds and disputes in the CSV (#222)', () => {
     const [, open] = money.refunds
     if (open === undefined) throw new Error('no refund')
     const none = { ...money, refunds: [{ ...open, noReceipt: true }] } as MoneySectionsView
-    expect(moneyCsvRows(none, { say, provider: 'Stripe' })[0]).toMatchObject({
+    expect(moneyCsvRows(none, { say, provider: 'Stripe', amount })[0]).toMatchObject({
       what: 'refund',
       state: '',
       amountMinor: 300,
@@ -188,8 +189,44 @@ describe('refunds and disputes in the CSV (#222)', () => {
         } as typeof refund,
       ],
     }
-    expect(moneyCsvRows(waits, { say, provider: 'Stripe' })[0]).toMatchObject({
+    expect(moneyCsvRows(waits, { say, provider: 'Stripe', amount })[0]).toMatchObject({
       state: say('py_refund_waiting', { provider: 'Stripe' }),
+    })
+  })
+  // Rows A3, A4, A6, B3 and the short form of the final words (#1290, D214).
+  describe('a refund whose result nobody knows, and one whose receipt nobody knows (#1290)', () => {
+    const by = { who: { kind: 'person' as const, name: 'Mira' }, telegram: false }
+    const at = { by, time: '13:05' }
+    const stateOf = (over: Partial<MoneySectionsView['refunds'][number]>) => {
+      const [, open] = money.refunds
+      if (open === undefined) throw new Error('no refund')
+      const view = { ...money, refunds: [{ ...open, ...over }] }
+      return moneyCsvRows(view, { say, provider: 'Stripe', amount })[0]
+    }
+
+    it('says "not known if refunded", never failed, never being sent, and asks for no storno', () => {
+      expect(stateOf({ unknown: true, sending: true })).toMatchObject({
+        state: 'ru_short',
+        amountMinor: 300,
+      })
+    })
+    it('says who recorded that it was refunded, and still asks for the storno', () => {
+      const row = stateOf({ answer: { value: 'refunded', ...at } })
+      expect(row?.state).toMatch(
+        /^ru_said_yes\{"amt":"EUR 300","who":".*Mira.*","time":"13:05"\} · nt_fix_storno$/,
+      )
+    })
+    it('says who recorded that it was not', () => {
+      const row = stateOf({ failed: true, answer: { value: 'not_refunded', ...at } })
+      expect(row?.state).toMatch(/^ru_said_no\{"who":".*Mira.*","time":"13:05"\}$/)
+    })
+    it('asks for a storno only if a receipt was printed, until a person says none was', () => {
+      expect(stateOf({ receiptUnknown: true })?.state).toBe('nt_fix_storno_if')
+      expect(stateOf({ receiptUnknown: true, noReceiptSaid: at })?.state).toMatch(
+        /^nr_said\{"who":".*Mira.*","time":"13:05"\}$/,
+      )
+      // The receipt turned up: what was said no longer hides the storno.
+      expect(stateOf({ receiptUnknown: false, noReceiptSaid: at })?.state).toBe('nt_fix_storno')
     })
   })
   it('says a failed refund was seen, and who, in the state and the who column (#234)', () => {
@@ -213,7 +250,7 @@ describe('refunds and disputes in the CSV (#222)', () => {
         },
       ],
     }
-    expect(moneyCsvRows(seen, { say, provider: 'Stripe' })[0]).toMatchObject({
+    expect(moneyCsvRows(seen, { say, provider: 'Stripe', amount })[0]).toMatchObject({
       state: expect.stringMatching(
         /^py_refund_failed\{"provider":"Stripe"\} · lg_pay_refund_seen · .+, 13:05$/,
       ),
