@@ -220,6 +220,26 @@ export const ATTACKS: readonly Attack[] = [
     },
   },
   {
+    action: 'undoSectionNamesAction',
+    call: (v) => {
+      const x = v.venues[0]
+      return composer.undoSectionNamesAction({
+        venueId: x.id,
+        menuId: x.menu,
+        sectionId: x.section,
+        steps: [
+          {
+            fieldKey: 'title',
+            layer: 'manual',
+            before: { bg_BG: 'attack' },
+            beforeBasis: null,
+            after: { bg_BG: 'attack' },
+          },
+        ],
+      })
+    },
+  },
+  {
     action: 'deleteSectionAction',
     call: (v) => {
       const x = v.venues[0]
@@ -2214,6 +2234,26 @@ export const MIXED: readonly Attack[] = [
         menuId: m.menu,
         sectionId: v.venues[0].section,
         title: { bg_BG: 'attack' },
+      })
+    },
+  },
+  {
+    action: 'undoSectionNamesAction',
+    call: (v, a) => {
+      const m = a.venues[0]
+      return composer.undoSectionNamesAction({
+        venueId: m.id,
+        menuId: m.menu,
+        sectionId: v.venues[0].section,
+        steps: [
+          {
+            fieldKey: 'title',
+            layer: 'manual',
+            before: { bg_BG: 'attack' },
+            beforeBasis: null,
+            after: { bg_BG: 'attack' },
+          },
+        ],
       })
     },
   },

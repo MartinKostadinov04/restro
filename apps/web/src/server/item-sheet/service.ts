@@ -22,6 +22,7 @@ import {
   type Locale,
   type LocalizedText,
   liveEditions,
+  type NodeId,
   newId,
   type PersonActor,
   type ResolvedField,
@@ -46,6 +47,7 @@ import { payFirstPossibleAt } from '@restro/core/service'
 import { assets, type DbPool, events, venues, withTenant } from '@restro/db'
 import { and, desc, eq, isNull, lt } from 'drizzle-orm'
 
+import { setItemHiddenOps } from '@/composer/ops'
 import { readNameFallbackNodeIds } from '@/connectors/sync-reads'
 import { liveMenuOf, menuInUse } from '@/server/composer/menu'
 import { logError } from '../log'
@@ -730,7 +732,43 @@ export async function saveItem(
     ops.push(...planned.ops)
     undo.push(...planned.undo)
   }
+  // Choosing how an item is ordered never shows it: where the stored setting is what hides it,
+  // the switch's own hide goes on with the choice, and the one Undo takes both back (#1370).
+  if (replacesHidingSetting(state, scope.itemId, ops)) {
+    ops.push(
+      ...setItemHiddenOps({
+        itemId: scope.itemId as NodeId,
+        hidden: true,
+        status: state.doc.nodes.find((node) => node.id === scope.itemId)?.status ?? 'active',
+      }),
+    )
+    undo.push(SWITCH_HIDE_STEP)
+  }
   return commit(scope, services, actor, ops, undo)
+}
+
+/** The Undo step of the hide a Save put on: there was none before it. */
+const SWITCH_HIDE_STEP: ItemUndoStep = {
+  fieldKey: 'visible',
+  layer: 'manual',
+  before: null,
+  beforeBasis: null,
+  after: false,
+}
+
+/** True when `ops` change the ordering setting that hides the item, and the switch has no hide on. */
+function replacesHidingSetting(state: ItemState, itemId: string, ops: ChangeSet['ops']): boolean {
+  return (
+    state.item.fields.order_mode?.value === 'hidden' &&
+    ops.some((op) => 'fieldKey' in op && op.fieldKey === 'order_mode') &&
+    !state.doc.values.some(
+      (row) =>
+        row.nodeId === itemId &&
+        row.fieldKey === 'visible' &&
+        row.layer === 'manual' &&
+        row.value === false,
+    )
+  )
 }
 
 /**
@@ -750,6 +788,21 @@ export async function undoItemSave(
   const ops: ChangeSet['ops'] = []
   for (const step of steps) {
     const { fieldKey } = step
+    // The one flag a Save writes is that hide, and its Undo only ever takes it off again.
+    if (fieldKey === 'visible') {
+      if (canonicalJson(step) !== canonicalJson(SWITCH_HIDE_STEP)) {
+        return failed('read_only', undefined, fieldKey)
+      }
+      ops.push({
+        op: 'clearField',
+        node: { id: scope.itemId as NodeId },
+        fieldKey,
+        layer: 'manual',
+        scope: 'master',
+        expected: false,
+      })
+      continue
+    }
     const definition = ITEM_FIELDS.find((candidate) => candidate.key === fieldKey)
     if (!definition) return failed('not_found', undefined, fieldKey)
     const context = contextFor(state, scope.itemId, definition)

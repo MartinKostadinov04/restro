@@ -97,7 +97,7 @@ import {
   SECTION_PARAM,
 } from './item-param'
 import { itemName, sectionTitle } from './labels'
-import { changedNames, namesAfter, namesWrite } from './names'
+import { changedNames, namesAfter, namesWrite, sameNames } from './names'
 import { type NameAnswers, NamesPanel } from './names-panel'
 import { NewItemDialog } from './new-item-dialog'
 import { NewSectionDialog } from './new-section-dialog'
@@ -172,6 +172,9 @@ function initialSelection(view: ComposerView, requested: string | null): Selecti
   return shownChildIds(view, null)[0] ?? (view.unsortedIds.length > 0 ? UNSORTED_KEY : null)
 }
 
+/** One refusal per section on screen at a time, the panel's and the row's alike. */
+const staleToast = (sectionId: NodeId) => `names-stale:${sectionId}`
+
 export function Composer({
   venueId,
   menuId,
@@ -233,6 +236,17 @@ export function Composer({
   // The name being edited in place.
   const [renaming, setRenaming] = useState<RenameTarget | null>(null)
   const namesAtRename = useRef<ComposerNames | undefined>(undefined)
+  /** A rename in the row refused over newer names, until the server's page has sent them. */
+  const refusedRename = useRef<{ sectionId: NodeId; over: ComposerNames } | null>(null)
+  // The next Save of that field is over the first newer names, once: what changes after them
+  // is for that Save to be refused over.
+  useEffect(() => {
+    const refused = refusedRename.current
+    const now = refused && serverView.sections[refused.sectionId]?.names
+    if (!refused || !now || sameNames(now, refused.over)) return
+    namesAtRename.current = now
+    refusedRename.current = null
+  })
   // A rename writes the language the composer shows; one the venue does not use is its main one.
   const renameLocale = enabledLocales.includes(locale) ? locale : defaultLocale
   const languages = [defaultLocale, ...enabledLocales.filter((other) => other !== defaultLocale)]
@@ -256,8 +270,11 @@ export function Composer({
     op: ComposerOp | null,
     write: () => Promise<ActionResult>,
     undo?: UndoPlan<ActionResult>,
-    /** A save refused because it changed meanwhile: the item panel's sentence, not Undo's. */
-    onStale?: () => void,
+    /**
+     * A rename, which is refused where the name changed meanwhile: the item panel's sentence, not
+     * Undo's, on screen until it is closed, the rename succeeds or what was typed is dropped.
+     */
+    rename?: { readonly sectionId: NodeId; readonly onStale: () => void },
   ): Promise<boolean> {
     return new Promise((resolve) => {
       startTransition(async () => {
@@ -268,9 +285,14 @@ export function Composer({
         } catch {
           result = { ok: false, error: 'failed' }
         }
-        if (!result.ok && result.error === 'stale' && onStale !== undefined) {
-          toast.error(itemPanel('staleSave'))
-          onStale()
+        if (result.ok && rename !== undefined) toast.dismiss(staleToast(rename.sectionId))
+        if (!result.ok && result.error === 'stale' && rename !== undefined) {
+          toast.error(itemPanel('staleSave'), {
+            id: staleToast(rename.sectionId),
+            duration: Number.POSITIVE_INFINITY,
+            closeButton: true,
+          })
+          rename.onStale()
         } else if (!result.ok) {
           toast.error(t(`errors.${result.error}`, { source: view.tillLabel }))
         } else if (result.warning === 'live_not_queued') toast.warning(t('soldOut.liveLater'))
@@ -316,6 +338,7 @@ export function Composer({
     answers: NameAnswers,
   ): Promise<boolean> {
     const { keep, take } = answers
+    const rename = { sectionId, onStale }
     const answered = keep.length + take.length > 0
     const names = view.sections[sectionId]?.names
     if (!names) return Promise.resolve(false)
@@ -378,14 +401,14 @@ export function Composer({
           write: () =>
             undoSectionNamesAction({ venueId, menuId, sectionId, steps: [...(steps ?? [])] }),
         },
-        onStale,
+        rename,
       )
     }
     const id = `names:${sectionId}`
     // A section's first name has no Undo: the server refuses a rename that leaves it with none.
     const unnamed = [names.own, names.pos].every((texts) => Object.values(texts).every((v) => !v))
     if (unnamed) {
-      return mutate(op, write, undefined, onStale).then((saved) => {
+      return mutate(op, write, undefined, rename).then((saved) => {
         if (saved) toast.success(owner('st_saved'), { id })
         return saved
       })
@@ -400,7 +423,7 @@ export function Composer({
           changedNames(now.sections[sectionId]?.names?.own ?? {}, own).length === 0,
         ...change(names.own, { own, pos: names.pos }),
       },
-      onStale,
+      rename,
     )
   }
 
@@ -718,6 +741,11 @@ export function Composer({
       // What the field opens over, for the save to check (#1370).
       namesAtRename.current =
         target?.kind === 'section' ? view.sections[target.id]?.names : undefined
+      refusedRename.current = null
+      // Closing a field that was refused drops what was typed, and the refusal with it.
+      if (renaming?.kind === 'section' && renaming.typed !== undefined) {
+        toast.dismiss(staleToast(renaming.id))
+      }
       setRenaming(target)
     },
     renameSection: (sectionId, title) => {
@@ -725,9 +753,10 @@ export function Composer({
       const names = view.sections[sectionId]?.names
       const shown = namesAtRename.current ?? names
       const loaded = shown && { own: shown.own, pos: shown.pos }
-      // After a refusal the next Save is over what is there by then.
+      // After a refusal the next Save is over the newer names it was refused for.
       const onStale = () => {
-        namesAtRename.current = undefined
+        namesAtRename.current = loaded
+        refusedRename.current = loaded === undefined ? null : { sectionId, over: loaded }
         setRenaming({ kind: 'section', id: sectionId, typed: title })
       }
       // Undo puts back what was stored: the name shown, or, when the title shown is another
@@ -763,7 +792,7 @@ export function Composer({
                     : { loaded: namesAfter(names, renameLocale, title) }),
                 }),
             },
-        onStale,
+        { sectionId, onStale },
       )
     },
     renameItem: (itemId, name) => {
@@ -1241,6 +1270,7 @@ export function Composer({
             locales={languages}
             values={named.names.own}
             posNames={named.names.pos}
+            saved={serverView.sections[named.id]?.names ?? named.names}
             hints={{
               main: defaultLocale,
               stale: named.names.stale ?? [],
@@ -1249,7 +1279,10 @@ export function Composer({
             onSave={(next, typed, loaded, onStale, answers) =>
               saveNames(named.id, next, typed, loaded, onStale, answers)
             }
-            onClose={() => setNaming(null)}
+            onClose={() => {
+              toast.dismiss(staleToast(named.id))
+              setNaming(null)
+            }}
           />
         ) : null}
         {openItemId ? (

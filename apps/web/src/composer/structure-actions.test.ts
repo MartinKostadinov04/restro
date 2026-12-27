@@ -38,12 +38,17 @@ import {
   undoSectionNamesAction,
 } from './actions'
 
-const asked = vi.hoisted(() => ({ tenantId: '', role: 'owner' }))
+const asked = vi.hoisted(() => ({
+  tenantId: '',
+  role: 'owner',
+  // The account an action of the wrapper reads its standing for (its owner's membership row).
+  userId: `us_s6-${Math.random().toString(36).slice(2)}`,
+}))
 const revalidated = vi.hoisted(() => [] as string[])
 
 vi.mock('@/server/session', () => ({
   requireTenant: async () => ({
-    user: { id: 'us_s6tester', name: 'Tester', email: 'tester@example.test' },
+    user: { id: asked.userId, name: 'Tester', email: 'tester@example.test' },
     organizations: [],
     organization: { id: asked.tenantId, name: 'S6 club', slug: 's6-club', role: asked.role },
   }),
@@ -140,6 +145,21 @@ describe.skipIf(!hasDatabase)('the structure actions of S6 (as the restro_app ro
     const pool = getPool()
     await provisionTenant(pool, { tenantId: tenant, name: 'S6 club' })
     asked.tenantId = tenant
+    // The wrapped action asks the database who the person is, not the session's word.
+    await owner.query('insert into restro.auth_organization (id, name, slug) values ($1, $2, $3)', [
+      tenant,
+      'S6 club',
+      tenant.toLowerCase().replaceAll('_', '-'),
+    ])
+    await owner.query('insert into restro.auth_user (id, name, email) values ($1, $2, $3)', [
+      asked.userId,
+      'Tester',
+      `${asked.userId}@example.test`,
+    ])
+    await owner.query(
+      'insert into restro.auth_member (id, organization_id, user_id, role) values ($1, $2, $3, $4)',
+      [`mb-${asked.userId}`, tenant, asked.userId, 'owner'],
+    )
 
     hand = (await provisionVenue(pool, tenant, { name: 'By hand', slug: testSlug('hand') })).id
     menu = (await provisionMenu(pool, tenant, hand)).id
@@ -236,6 +256,9 @@ describe.skipIf(!hasDatabase)('the structure actions of S6 (as the restro_app ro
 
   afterAll(async () => {
     if (owner) {
+      await owner.query('delete from restro.auth_member where user_id = $1', [asked.userId])
+      await owner.query('delete from restro.auth_user where id = $1', [asked.userId])
+      await owner.query('delete from restro.auth_organization where id = $1', [tenant])
       for (const table of [
         'barsy_venues',
         'events',

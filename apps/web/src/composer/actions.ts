@@ -41,6 +41,7 @@ import {
 } from '@restro/core/apply'
 import { z } from 'zod'
 import { parseMoneyInput } from '@/fields/money-input'
+import { action, type Refusal } from '@/server/action'
 import { menuInUse } from '@/server/composer/menu'
 import {
   deleteSectionPlan,
@@ -527,17 +528,32 @@ export async function renameSectionAction(input: unknown): Promise<ActionResult>
   })
 }
 
-/** Takes back the answers given about a section's names, with the references they had (#1370). */
-export async function undoSectionNamesAction(input: unknown): Promise<ActionResult> {
-  const parsed = UndoSectionNamesInput.safeParse(input)
-  if (!parsed.success) return INVALID
-  const { venueId, menuId, sectionId, steps } = parsed.data
-  return perform({ venueId, menuId }, async (context) => {
-    if (!(await liveSection(context, sectionId))) return null
-    const doc = await loadMenuDocument(getPool(), context.tenantId, context.menuId)
-    return sectionUndoOps(doc, sectionId, `venue:${context.venueId}`, steps)
-  })
+/** What the wrapper's refusals say in the composer's own answers. */
+function refused(why: readonly Refusal[]): ActionResult {
+  if (why.includes('failed')) return { ok: false, error: 'failed' }
+  if (why.includes('invalid')) return INVALID
+  if (why.every((reason) => reason === 'venue_missing')) return NOT_FOUND
+  return NOT_ALLOWED
 }
+
+/** Takes back the answers given about a section's names, with the references they had (#1370). */
+export const undoSectionNamesAction = action(
+  {
+    permission: 'menu.section_name',
+    input: UndoSectionNamesInput,
+    venue: (input) => input.venueId,
+    refused,
+    event: 'composer_action_failed',
+  },
+  async ({ input }): Promise<ActionResult> => {
+    const { venueId, menuId, sectionId, steps } = input
+    return perform({ venueId, menuId }, async (context) => {
+      if (!(await liveSection(context, sectionId))) return null
+      const doc = await loadMenuDocument(getPool(), context.tenantId, context.menuId)
+      return sectionUndoOps(doc, sectionId, `venue:${context.venueId}`, steps)
+    })
+  },
+)
 
 /**
  * Deletes a section (owner or admin): it and the sections under it leave the menu, and their

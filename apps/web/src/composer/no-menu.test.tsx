@@ -11,7 +11,7 @@ import { NoMenu } from './no-menu'
 
 const actions = vi.hoisted(() => ({ createMenuAction: vi.fn() }))
 vi.mock('@/server/menus-actions', () => actions)
-vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), dismiss: vi.fn() } }))
 
 const VENUE = 'vn_demoVenueForNoMenuTests'
 

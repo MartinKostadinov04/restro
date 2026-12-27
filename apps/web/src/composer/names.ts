@@ -24,6 +24,10 @@ export function namesAfter(names: NodeNames, locale: Locale, title: string): Nod
   return { own: text === names.pos[locale] ? rest : { ...rest, [locale]: text }, pos: names.pos }
 }
 
+/** Whether two readings of a name hold the same text, ours and the POS's. */
+export const sameNames = (a: NodeNames, b: NodeNames): boolean =>
+  changedNames(a.own, b.own).length === 0 && changedNames(a.pos, b.pos).length === 0
+
 /** The languages in which `next` differs from our own stored names. */
 export function changedNames(before: LocalizedText, next: LocalizedText): Locale[] {
   const locales = new Set([...Object.keys(before), ...Object.keys(next)] as Locale[])

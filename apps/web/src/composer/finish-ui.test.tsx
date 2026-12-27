@@ -24,7 +24,9 @@ vi.mock('next/navigation', () => ({
   usePathname: () => '/venues/vn_0123456789ABCDEFGHIJKL',
   useSearchParams: () => new URLSearchParams(''),
 }))
-vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }))
+vi.mock('sonner', () => ({
+  toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), dismiss: vi.fn() },
+}))
 vi.mock('./actions', async () => {
   const ok = () => vi.fn(async () => ({ ok: true }))
   return {
@@ -99,7 +101,9 @@ function screenOf(
     locales = LOCALES,
     shownLocales = locales,
     hasTill = true,
+    defaultLocale = 'en_US',
   }: {
+    defaultLocale?: Locale
     canEdit?: boolean
     locales?: readonly Locale[]
     shownLocales?: readonly Locale[]
@@ -111,7 +115,7 @@ function screenOf(
       venueId={VENUE}
       menuId={view.menuId}
       view={view}
-      defaultLocale="en_US"
+      defaultLocale={defaultLocale}
       enabledLocales={locales}
       shownLocales={shownLocales}
       currency="EUR"
@@ -420,6 +424,104 @@ describe('a section’s name in every language', () => {
     })
   })
 
+  /** The refusal said last: it stays until closed, and this is what takes it away. */
+  function refusalSaid(): string {
+    const [message, options] = vi.mocked(toast.error).mock.calls.at(-1) as unknown as [
+      string,
+      { id: string; duration: number; closeButton: boolean },
+    ]
+    expect(message).toBe(en.itemSheet.panel.staleSave)
+    expect(options).toMatchObject({ duration: Number.POSITIVE_INFINITY, closeButton: true })
+    expect(options.id).toBeTruthy()
+    return options.id
+  }
+  const taken = (id: string) => vi.mocked(toast.dismiss).mock.calls.some(([one]) => one === id)
+
+  it('keeps a row’s refusal until the rename succeeds, not until it is tried again (#1370)', async () => {
+    vi.mocked(renameSectionAction)
+      .mockResolvedValueOnce({ ok: false, error: 'stale' })
+      .mockResolvedValueOnce({ ok: false, error: 'stale' })
+    show(handMade().view)
+    await userEvent.click(screen.getByTestId('section-rename-start'))
+    await userEvent.keyboard('Drinks{Enter}')
+    await screen.findByTestId('section-rename-field-input')
+    const id = refusalSaid()
+    // The name typed leaves the list once the refused write is over.
+    await waitFor(() => expect(document.body.textContent).not.toContain('Drinks'))
+    await userEvent.click(screen.getByRole('button', { name: 'Save the name' }))
+    await screen.findByTestId('section-rename-field-input')
+    expect(refusalSaid()).toBe(id)
+    expect(taken(id)).toBe(false)
+    await userEvent.click(screen.getByRole('button', { name: 'Save the name' }))
+    await waitFor(() => expect(taken(id)).toBe(true))
+  })
+
+  it('takes a row’s refusal away when what was typed is discarded (#1370)', async () => {
+    vi.mocked(renameSectionAction).mockResolvedValueOnce({ ok: false, error: 'stale' })
+    show(handMade().view)
+    await userEvent.click(screen.getByTestId('section-rename-start'))
+    await userEvent.keyboard('Drinks{Enter}')
+    await screen.findByTestId('section-rename-field-input')
+    const id = refusalSaid()
+    expect(taken(id)).toBe(false)
+    await userEvent.click(screen.getByRole('button', { name: 'Discard' }))
+    expect(taken(id)).toBe(true)
+  })
+
+  it.each(['Discard', 'Save'])('takes the panel’s refusal away on %s (#1370)', async (way) => {
+    vi.mocked(renameSectionAction).mockResolvedValueOnce({ ok: false, error: 'stale' })
+    show(handMade().view)
+    await openFromMenu()
+    await userEvent.type(field(/German/), 'Getränke')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalled())
+    const id = refusalSaid()
+    expect(taken(id)).toBe(false)
+    await userEvent.click(screen.getByRole('button', { name: way }))
+    await waitFor(() => expect(taken(id)).toBe(true))
+  })
+
+  it('refuses again where the name changed again after one refusal (#1370)', async () => {
+    vi.mocked(renameSectionAction)
+      .mockResolvedValueOnce({ ok: false, error: 'stale' })
+      .mockResolvedValueOnce({ ok: false, error: 'stale' })
+    const { view, ids } = handMade()
+    const shown = show(view)
+    const theirs = (de_DE: string) => ({ own: { en_US: 'Long drinks', de_DE }, pos: {} })
+    const outside = (names: ReturnType<typeof theirs>) =>
+      shown.rerender(screenOf(withSection(view, ids.cocktails, { names })))
+    await openFromMenu()
+    await userEvent.type(field(/German/), 'Getränke')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalled())
+    outside(theirs('Longdrinks'))
+    await waitFor(() => expect(field(/English/).value).toBe('Long drinks'))
+    // Somebody writes German again before the second Save: the screen has not been told of it.
+    outside(theirs('Mixgetränke'))
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(renameSectionAction).toHaveBeenLastCalledWith(
+      expect.objectContaining({ loaded: theirs('Longdrinks') }),
+    )
+  })
+
+  it('refuses a rename in the row again where the name changed again (#1370)', async () => {
+    vi.mocked(renameSectionAction).mockResolvedValueOnce({ ok: false, error: 'stale' })
+    const { view, ids } = handMade()
+    const shown = show(view)
+    const theirs = (en_US: string) => ({ own: { en_US }, pos: {} })
+    const outside = (names: ReturnType<typeof theirs>) =>
+      shown.rerender(screenOf(withSection(view, ids.cocktails, { names })))
+    await userEvent.click(screen.getByTestId('section-rename-start'))
+    await userEvent.keyboard('Drinks{Enter}')
+    await screen.findByTestId('section-rename-field-input')
+    outside(theirs('Long drinks'))
+    outside(theirs('Mixed drinks'))
+    await userEvent.click(screen.getByRole('button', { name: 'Save the name' }))
+    expect(renameSectionAction).toHaveBeenLastCalledWith(
+      expect.objectContaining({ loaded: theirs('Long drinks') }),
+    )
+  })
+
   it('refuses a rename in the row the same way, keeping the field and what was typed (#1370)', async () => {
     vi.mocked(renameSectionAction).mockResolvedValueOnce({ ok: false, error: 'stale' })
     const { view, ids } = handMade()
@@ -557,6 +659,45 @@ describe('a section’s name in every language', () => {
       expect(renameSectionAction).toHaveBeenLastCalledWith(
         expect.objectContaining({ title: {}, keep: ['de_DE'], take: [] }),
       )
+    })
+
+    const lost = (own: LocalizedText, pos: LocalizedText) => {
+      const { view, ids } = handMade()
+      const gone = { own, pos, stale: ['en_US'] as const }
+      return { view: withSection(view, ids.cocktails, { names: gone }), ids }
+    }
+
+    it('saves the only answer where the POS has lost the main name', async () => {
+      const { view } = lost({ en_US: 'Ours', de_DE: 'Unsere' }, {})
+      show(view)
+      await openFromMenu()
+      await userEvent.click(screen.getByRole('button', { name: "Take barsy's" }))
+      await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+      expect(renameSectionAction).toHaveBeenCalledWith(expect.objectContaining({ take: ['en_US'] }))
+    })
+
+    it('offers no answer that would leave the section with no name at all', async () => {
+      const { view } = lost({ en_US: 'Ours' }, {})
+      show(view)
+      await openFromMenu()
+      expect(screen.getByText('barsy has no text in this language now.')).toBeTruthy()
+      expect(screen.queryByRole('button', { name: "Take barsy's" })).toBeNull()
+    })
+
+    it('says under an empty language what guests see once the POS’s name is taken', async () => {
+      const { view, ids } = handMade()
+      const bulgarian = {
+        own: { bg_BG: 'Бири' },
+        pos: { bg_BG: 'Наливна бира' },
+        stale: ['bg_BG'] as const,
+      }
+      show(withSection(view, ids.cocktails, { names: bulgarian }), {
+        locales: ['bg_BG', 'de_DE'],
+        defaultLocale: 'bg_BG',
+      })
+      await openFromMenu()
+      await userEvent.click(screen.getByRole('button', { name: 'Use it' }))
+      expect(hints()).toContain('Guests in German now see “Наливна бира”.')
     })
 
     it('asks about a language the menu no longer lists, so its mark has a way out', async () => {

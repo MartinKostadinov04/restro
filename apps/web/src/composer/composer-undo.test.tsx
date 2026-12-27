@@ -40,7 +40,9 @@ vi.mock('./sold-out-actions', () => ({ setItemsSoldOutAction: actions.setItemsSo
 vi.mock('./tag-actions', () => ({ moveTagAction: actions.moveTagAction }))
 vi.mock('./payment-mode-actions', () => ({}))
 vi.mock('@/server/item-sheet/actions', () => ({}))
-vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }))
+vi.mock('sonner', () => ({
+  toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), dismiss: vi.fn() },
+}))
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ replace: vi.fn(), refresh: vi.fn() }),
   usePathname: () => '/venues/vn_0123456789ABCDEFGHIJKL',
