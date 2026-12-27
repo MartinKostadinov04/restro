@@ -1,7 +1,7 @@
 // Which area of the product each table belongs to, in one list (D103; ticket #342, task T85).
 //
-// D103 prepares the database to be split into separate Postgres schemas (core, auth, jobs, guest
-// events, money, bookings) so a workload can move to its own instance. The one rule that makes a
+// D103 names six areas (core, auth, jobs, guest events, money, bookings) so a workload can move to
+// its own instance. They stay in one Postgres schema (D219): this list is what tells them apart. The one rule that makes a
 // move possible, as D103 stands corrected on 11-09: **no foreign key from the events area into the
 // core**, so guest events can move to an edge ingest without touching the menu engine.
 //
@@ -9,7 +9,7 @@
 //   siblings hold foreign keys into core tables (venues, tables, sittings, bars, sent_orders) on
 //   purpose, because the database refusing a payment that points at nothing is protection the
 //   service relies on. Do not "fix" them; tests/table-areas.test.ts asserts nothing about money.
-// - This list, tests/table-areas.test.ts and any later schema split read the same definition.
+// - This list and tests/table-areas.test.ts read the same definition.
 // - Core is the default here: a table in `TABLE_ACCESS` that is not named below is core. The
 //   decision is still forced, by the test: tests/table-areas.test.ts pins every table and its area
 //   in one literal (#364), so a table added to `TABLE_ACCESS` fails CI until someone states its
@@ -22,7 +22,7 @@
 // core rows are plain text, validated by a CHECK, as `guest_events` does (migration 0045).
 import { type RestroTableName, TABLE_ACCESS } from './table-access'
 
-/** The areas D103 names for the later schema split. */
+/** The areas D103 names; a list, not separate schemas (D219). */
 export type TableArea = 'core' | 'events' | 'money' | 'auth' | 'jobs' | 'bookings'
 
 /**
