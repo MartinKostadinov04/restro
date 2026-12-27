@@ -72,8 +72,8 @@ const without = <T>(record: Readonly<Record<string, T>>, key: string) => {
 export function originalText(data: ItemSheetData, fieldKey: string, locale: Locale): string {
   const cell = data.translations.find((row) => row.fieldKey === fieldKey)?.cells[locale]
   if (!cell) return ''
-  // A name the POS writes shows as it reads; a text of ours shows ours, the POS's behind it.
-  return (cell.editable ? cell.ourText : cell.text) ?? ''
+  // The box holds our own text alone: empty, it means the POS's, which shows behind it (#1370).
+  return cell.ourText ?? ''
 }
 
 /** What the box shows now. */
@@ -84,6 +84,8 @@ export function shownText(
   locale: Locale,
 ): string {
   if (draft.choices[choiceKey(fieldKey, locale)] === 'take') {
+    // Taking the POS's name leaves ours empty; a longer text is read in its box.
+    if (fieldKey === 'name') return ''
     const over = fieldOf(data, fieldKey)?.overTill?.find((text) => text.locale === locale)
     return over?.tillText ?? ''
   }

@@ -451,13 +451,11 @@ describe('ItemSheet', () => {
       }),
     )
     A.saveItemAction.mockResolvedValue({ ok: true, data: item() })
-    await userEvent.click(screen.getByRole('button', { name: 'Keep my value for Name (English)' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Keep it' }))
     await userEvent.click(
       within(screen.getByTestId('language-switch')).getByRole('button', { name: /Bulgarian/ }),
     )
-    await userEvent.click(
-      screen.getByRole('button', { name: "Take barsy's value for Name (Bulgarian)" }),
-    )
+    await userEvent.click(screen.getByRole('button', { name: 'Use it' }))
     await save()
     await waitFor(() => expect(A.saveItemAction).toHaveBeenCalledTimes(1))
     expect(saved(0).input.edits).toEqual(
@@ -466,6 +464,111 @@ describe('ItemSheet', () => {
         { kind: 'take', fieldKey: 'name', locale: 'bg_BG' },
       ]),
     )
+  })
+
+  describe('the one hint under the name (#1370)', () => {
+    const TILL = { bg_BG: 'Негрони', en_US: 'Negroni' }
+    /** An item of a POS venue: the till writes both names, ours are `own`. */
+    const named = (
+      own: { bg_BG?: string; en_US?: string },
+      more: Parameters<typeof sheetData>[0] = {},
+      till: { bg_BG?: string; en_US?: string } = TILL,
+    ) => {
+      const shown = { ...till, ...own }
+      return item({
+        translations: [
+          row(
+            'name',
+            cell(shown.bg_BG ?? null, { ourText: own.bg_BG ?? null }),
+            cell(shown.en_US ?? null, { ourText: own.en_US ?? null }),
+          ),
+        ],
+        ...more,
+        fields: { name: { value: shown, tillValue: till }, ...more.fields },
+      })
+    }
+    const english = () => screen.getByRole('textbox', { name: 'Name English' }) as HTMLInputElement
+    const toEnglish = () =>
+      userEvent.click(
+        within(screen.getByTestId('language-switch')).getByRole('button', { name: /English/ }),
+      )
+    const hints = () => screen.queryAllByTestId('name-hint').map((hint) => hint.textContent)
+
+    async function openEnglish(data: Data, props: Parameters<typeof open>[1] = {}) {
+      await open(data, props)
+      await toEnglish()
+    }
+
+    it('leaves the box empty for the POS’s name, and says so', async () => {
+      await openEnglish(named({}))
+      expect(english().value).toBe('')
+      expect(english().placeholder).toBe('Negroni')
+      expect(hints()).toEqual(['Left empty, guests see the name from barsy: Negroni.'])
+    })
+
+    it('says that the POS has no name for guests', async () => {
+      await openEnglish(named({}, { nameFromTill: true }))
+      expect(hints()).toEqual(['barsy has no name for guests. They now see “Negroni”.'])
+    })
+
+    it('says what the POS calls ours, and goes back to it in the same Save', async () => {
+      await openEnglish(named({ en_US: 'Old Negroni' }))
+      expect(hints()).toEqual(['In barsy: Negroni.Use that name'])
+      A.saveItemAction.mockResolvedValue({ ok: true, data: item() })
+      await userEvent.click(screen.getByRole('button', { name: 'Use that name' }))
+      expect(english().value).toBe('')
+      expect(hints()).toEqual(['Left empty, guests see the name from barsy: Negroni.'])
+      await save()
+      await waitFor(() => expect(A.saveItemAction).toHaveBeenCalledTimes(1))
+      expect(saved(0).input.edits).toEqual([
+        { kind: 'text', fieldKey: 'name', locale: 'en_US', text: null },
+      ])
+    })
+
+    it('says what guests see in a language the POS does not write', async () => {
+      await openEnglish(named({}, {}, { bg_BG: 'Негрони' }))
+      expect(hints()).toEqual(['Guests in English now see “Негрони”.'])
+    })
+
+    it('asks once which name to show after the POS changed it, and nothing else', async () => {
+      const data = named({ en_US: 'Ours' })
+      const over = [{ locale: 'en_US' as const, tillText: 'Negroni', stale: true, canKeep: true }]
+      await openEnglish(
+        item({
+          translations: data.translations,
+          nameFromTill: true,
+          fields: { name: { value: { en_US: 'Ours' }, tillValue: TILL, overTill: over } },
+        }),
+      )
+      expect(screen.getAllByTestId('name-hint')).toHaveLength(1)
+      expect(screen.getByTestId('name-hint').textContent).toBe(
+        'barsy changed the name after you set your own. Which one should guests see?' +
+          'OursKeep itIn barsy: Negroni.Use it',
+      )
+      await userEvent.click(screen.getByRole('button', { name: 'Use it' }))
+      expect(english().value).toBe('')
+      expect(screen.getByRole('button', { name: 'Use it' }).getAttribute('aria-pressed')).toBe(
+        'true',
+      )
+    })
+
+    it('reads without buttons for a person who may not change the menu', async () => {
+      await openEnglish(named({ en_US: 'Old Negroni' }), { readOnly: true })
+      expect(hints()).toEqual(['In barsy: Negroni.'])
+      expect(screen.queryByRole('button', { name: 'Use that name' })).toBeNull()
+    })
+
+    it('names no POS on a venue made by hand', async () => {
+      await openEnglish(
+        item({
+          linkedToTill: false,
+          tillLabel: '',
+          translations: [row('name', cell('Негрони'), cell(null))],
+          fields: { name: { value: { bg_BG: 'Негрони' } } },
+        }),
+      )
+      expect(hints()).toEqual(['Guests in English now see “Негрони”.'])
+    })
   })
 
   it('confirms a translation inside Save', async () => {

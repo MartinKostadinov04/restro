@@ -4,7 +4,7 @@
 // allergens, diet, tags, and three folded lines. Every control writes into the panel's draft, and
 // one Save sends it. What belongs to one field (revert, keep or take the POS's, a disagreement, a
 // translation to review) stands beside that field.
-import type { Locale, MeasurementUnit } from '@restro/core'
+import type { Locale, LocalizedText, MeasurementUnit } from '@restro/core'
 import { CheckIcon, ChevronDownIcon, LockIcon, TriangleAlertIcon } from 'lucide-react'
 import { useLocale, useTranslations } from 'next-intl'
 import { type ReactNode, useId } from 'react'
@@ -37,7 +37,6 @@ import { isAdminLocale, toDataLocale } from '@/i18n/locales'
 import { cn } from '@/lib/utils'
 import type { ItemSheetData, SheetField } from '@/server/item-sheet/types'
 
-import { NameFromTillNotice } from './badges'
 import {
   abvOf,
   choiceKey,
@@ -59,6 +58,7 @@ import {
 } from './item-panel-draft'
 import { paymentChoiceOf } from './item-sheet-payment-mode'
 import { badgeProvenance, languageName } from './item-sheet-support'
+import { NameBeside } from './name-beside'
 
 export type Fold = 'portion' | 'ordering' | 'note'
 
@@ -378,6 +378,11 @@ function TextField({ fieldKey, ...props }: Props & { fieldKey: 'name' | 'descrip
   const typed = draft.texts[fieldKey]?.[language] !== undefined
   const confirmed = draft.confirms[choiceKey(fieldKey, language)] === true
   const editable = !readOnly && field.access.kind === 'edit'
+  // Where the POS writes this name, the box left empty shows it.
+  const tillName =
+    fieldKey === 'name' && data.linkedToTill
+      ? (field.tillValue as LocalizedText | null)?.[language]
+      : undefined
   const longText = fieldKey === 'description'
   const controlProps = {
     id,
@@ -388,8 +393,9 @@ function TextField({ fieldKey, ...props }: Props & { fieldKey: 'name' | 'descrip
     'aria-invalid': errors[fieldKey] ? true : undefined,
     'aria-describedby': errors[fieldKey] ? `${id}-problem` : undefined,
     // Where the POS's text is only the fallback, it shows greyed until ours replaces it.
-    placeholder:
-      cell?.ourText === null && cell.text
+    placeholder: tillName
+      ? tillName
+      : cell?.ourText === null && cell.text
         ? cell.text
         : longText
           ? t('descriptionPlaceholder')
@@ -397,6 +403,27 @@ function TextField({ fieldKey, ...props }: Props & { fieldKey: 'name' | 'descrip
   }
   const onChange = (next: string) =>
     onDraft((current) => setText(data, current, fieldKey, language, next))
+  const review = cell?.review ? (
+    <div className="grid gap-2">
+      <Badge variant="warning" className="justify-self-start">
+        {translations('review')}
+      </Badge>
+      <p className="text-xs text-muted-foreground">{translations('reviewHint', { source })}</p>
+      {editable && !typed && cell.ourText !== null ? (
+        <Button
+          type="button"
+          variant={confirmed ? 'default' : 'outline'}
+          className={cn(wrap, 'justify-self-start')}
+          disabled={busy}
+          aria-pressed={confirmed}
+          onClick={() => onDraft((current) => toggleConfirm(data, current, fieldKey, language))}
+        >
+          {confirmed ? <CheckIcon aria-hidden /> : null}
+          {translations('confirm')}
+        </Button>
+      ) : null}
+    </div>
+  ) : null
   return (
     <div
       className="grid min-w-0 gap-2"
@@ -432,35 +459,23 @@ function TextField({ fieldKey, ...props }: Props & { fieldKey: 'name' | 'descrip
           {translations('missing')}
         </Badge>
       ) : null}
-      {cell && !cell.editable ? (
-        <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-          <LockIcon className="size-3 shrink-0" aria-hidden />
-          {translations('heldByTill', { source })}
-        </p>
-      ) : null}
-      {cell?.review ? (
-        <div className="grid gap-2">
-          <Badge variant="warning" className="justify-self-start">
-            {translations('review')}
-          </Badge>
-          <p className="text-xs text-muted-foreground">{translations('reviewHint', { source })}</p>
-          {editable && !typed && cell.ourText !== null ? (
-            <Button
-              type="button"
-              variant={confirmed ? 'default' : 'outline'}
-              className={cn(wrap, 'justify-self-start')}
-              disabled={busy}
-              aria-pressed={confirmed}
-              onClick={() => onDraft((current) => toggleConfirm(data, current, fieldKey, language))}
-            >
-              {confirmed ? <CheckIcon aria-hidden /> : null}
-              {translations('confirm')}
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
-      {fieldKey === 'name' && data.nameFromTill ? <NameFromTillNotice readOnly={readOnly} /> : null}
-      <Beside {...props} fieldKey={fieldKey} />
+      {fieldKey === 'name' ? (
+        <NameBeside
+          data={data}
+          draft={draft}
+          onDraft={onDraft}
+          readOnly={!editable}
+          busy={busy}
+          languages={props.languages}
+          language={language}
+          review={review}
+        />
+      ) : (
+        <>
+          {review}
+          <Beside {...props} fieldKey={fieldKey} />
+        </>
+      )}
     </div>
   )
 }
