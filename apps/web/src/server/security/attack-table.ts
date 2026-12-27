@@ -466,39 +466,36 @@ export const ATTACKS: readonly Attack[] = [
     },
   },
   {
-    action: 'saveItemFieldAction',
+    action: 'saveItemAction',
     call: (v) => {
       const x = v.venues[0]
-      return sheet.saveItemFieldAction({ venueId: x.id, menuId: x.menu }, x.item, 'name', {
-        bg_BG: 'attack',
+      return sheet.saveItemAction({
+        target: { venueId: x.id, menuId: x.menu },
+        itemId: x.item,
+        input: {
+          edits: [{ kind: 'text', fieldKey: 'name', locale: 'bg_BG', text: 'attack' }],
+          loaded: {},
+        },
       })
     },
   },
   {
-    action: 'revertItemFieldAction',
+    action: 'undoItemSaveAction',
     call: (v) => {
       const x = v.venues[0]
-      return sheet.revertItemFieldAction({ venueId: x.id, menuId: x.menu }, x.item, 'name')
-    },
-  },
-  {
-    action: 'keepItemOverrideAction',
-    call: (v) => {
-      const x = v.venues[0]
-      return sheet.keepItemOverrideAction({ venueId: x.id, menuId: x.menu }, x.item, 'name')
-    },
-  },
-  {
-    action: 'saveItemTranslationAction',
-    call: (v) => {
-      const x = v.venues[0]
-      return sheet.saveItemTranslationAction(
-        { venueId: x.id, menuId: x.menu },
-        x.item,
-        'name',
-        'en_US',
-        'attack',
-      )
+      return sheet.undoItemSaveAction({
+        target: { venueId: x.id, menuId: x.menu },
+        itemId: x.item,
+        steps: [
+          {
+            fieldKey: 'name',
+            layer: 'manual',
+            before: { bg_BG: 'attack' },
+            beforeBasis: null,
+            after: { bg_BG: 'attack' },
+          },
+        ],
+      })
     },
   },
   {
@@ -512,13 +509,6 @@ export const ATTACKS: readonly Attack[] = [
         null,
         null,
       )
-    },
-  },
-  {
-    action: 'setItemSoldOutAction',
-    call: (v) => {
-      const x = v.venues[0]
-      return sheet.setItemSoldOutAction({ venueId: x.id, menuId: x.menu }, x.item, true)
     },
   },
   {
@@ -2387,28 +2377,36 @@ export const MIXED: readonly Attack[] = [
     },
   },
   {
-    action: 'saveItemFieldAction',
+    action: 'saveItemAction',
     call: (v, a) => {
-      const m = a.venues[0]
-      return sheet.saveItemFieldAction(
-        { venueId: m.id, menuId: m.menu },
-        v.venues[0].item,
-        'name',
-        { bg_BG: 'attack' },
-      )
+      const x = a.venues[0]
+      return sheet.saveItemAction({
+        target: { venueId: x.id, menuId: x.menu },
+        itemId: v.venues[0].item,
+        input: {
+          edits: [{ kind: 'text', fieldKey: 'name', locale: 'bg_BG', text: 'attack' }],
+          loaded: {},
+        },
+      })
     },
   },
   {
-    action: 'saveItemTranslationAction',
+    action: 'undoItemSaveAction',
     call: (v, a) => {
-      const m = a.venues[0]
-      return sheet.saveItemTranslationAction(
-        { venueId: m.id, menuId: m.menu },
-        v.venues[0].item,
-        'name',
-        'en_US',
-        'attack',
-      )
+      const x = a.venues[0]
+      return sheet.undoItemSaveAction({
+        target: { venueId: x.id, menuId: x.menu },
+        itemId: v.venues[0].item,
+        steps: [
+          {
+            fieldKey: 'name',
+            layer: 'manual',
+            before: { bg_BG: 'attack' },
+            beforeBasis: null,
+            after: { bg_BG: 'attack' },
+          },
+        ],
+      })
     },
   },
   {
@@ -2423,13 +2421,6 @@ export const MIXED: readonly Attack[] = [
         null,
         null,
       )
-    },
-  },
-  {
-    action: 'setItemSoldOutAction',
-    call: (v, a) => {
-      const m = a.venues[0]
-      return sheet.setItemSoldOutAction({ venueId: m.id, menuId: m.menu }, v.venues[0].item, true)
     },
   },
   {

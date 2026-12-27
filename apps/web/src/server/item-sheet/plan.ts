@@ -143,7 +143,7 @@ function compact(text: LocalizedText): LocalizedText {
  * Whether a save on this field is refused outright, and why. Flags (`all_true`) are not edited
  * from the sheet; a locked or non-overridable till value on a linked item is changed in the till.
  */
-function refusalFor(context: PlanContext): PlanRefusal | null {
+export function refusalFor(context: PlanContext): PlanRefusal | null {
   const { definition, linkedToTill } = context
   if (definition.combinator === 'all_true') return 'read_only'
   if (!linkedToTill) return null
@@ -384,9 +384,8 @@ export function planKeepOverride(context: PlanContext, locale?: Locale): Plan {
 }
 
 /**
- * True if the Translations grid shows this language read-only: the name guests read there is the
- * till's own. A name is changed in Details, next to the till's; once ours shows, it is edited in
- * the grid too, and emptying it gives the language back to the till (#1381).
+ * True if the name guests read in this language is the till's own, not one typed here: the item
+ * panel says so beside it. Typing over it is a rename like any other (#1381).
  */
 export function heldByTill(context: PlanContext, locale: Locale): boolean {
   const { definition, layers } = context
@@ -396,20 +395,6 @@ export function heldByTill(context: PlanContext, locale: Locale): boolean {
     holds(textOf(layers.till?.value), locale) &&
     !holds(ourText(layers), locale)
   )
-}
-
-/**
- * One language of a localized field, edited in the Translations grid or filled in from a file: the
- * same save as the Details editor's, with the other languages as they show.
- */
-export function planTranslation(
-  context: PlanContext,
-  locale: Locale,
-  text: string | undefined,
-): Plan {
-  if (context.definition.type !== 'localized_text') return refuse('read_only')
-  if (heldByTill(context, locale)) return refuse('locked')
-  return planLocalizedSave(context, { ...shownText(context.layers), [locale]: text })
 }
 
 /**

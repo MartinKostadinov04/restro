@@ -39,6 +39,40 @@ export function useFieldLabel(definition: FieldDefinition): string {
   return pickLocalized(definition.label, environment.locale) ?? definition.key
 }
 
+/** What the field is for, behind an "i" beside its label. */
+export function FieldHelp({ definition, label }: { definition: FieldDefinition; label: string }) {
+  const t = useTranslations('fields')
+  return (
+    // A popover, not a hover card: it opens on a tap (a phone has no hover) as well as on a
+    // click or from the keyboard. The button is 24 px (WCAG 2.5.8) and takes taps over 44 px
+    // on a touch screen (`tap-area`, D123).
+    <Popover>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          className="tap-area inline-flex size-6 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          aria-label={t('about', { field: label })}
+          data-testid="field-help"
+        >
+          <InfoIcon className="size-4" aria-hidden />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="grid w-64 gap-1 text-sm">
+        {/* The owner's words, never the field's key (S10): a sentence for each item field,
+            else what kind of value it takes. */}
+        {t.has(`help.${definition.key}`) ? (
+          <span data-testid="field-help-text">{t(`help.${definition.key}`)}</span>
+        ) : (
+          <>
+            <span className="text-xs text-muted-foreground">{t('typeLabel')}</span>
+            <span>{t(`types.${definition.type}`)}</span>
+          </>
+        )}
+      </PopoverContent>
+    </Popover>
+  )
+}
+
 export function FieldRow({
   definition,
   value,
@@ -64,33 +98,7 @@ export function FieldRow({
             *
           </span>
         ) : null}
-        {/* A popover, not a hover card: it opens on a tap (a phone has no hover) as well as on a
-            click or from the keyboard. The button is 24 px (WCAG 2.5.8) and takes taps over 44 px
-            on a touch screen (`tap-area`, D123). */}
-        <Popover>
-          <PopoverTrigger asChild>
-            <button
-              type="button"
-              className="tap-area inline-flex size-6 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-              aria-label={t('about', { field: label })}
-              data-testid="field-help"
-            >
-              <InfoIcon className="size-4" aria-hidden />
-            </button>
-          </PopoverTrigger>
-          <PopoverContent align="start" className="grid w-64 gap-1 text-sm">
-            {/* The owner's words, never the field's key (S10): a sentence for each item field,
-                else what kind of value it takes. */}
-            {t.has(`help.${definition.key}`) ? (
-              <span data-testid="field-help-text">{t(`help.${definition.key}`)}</span>
-            ) : (
-              <>
-                <span className="text-xs text-muted-foreground">{t('typeLabel')}</span>
-                <span>{t(`types.${definition.type}`)}</span>
-              </>
-            )}
-          </PopoverContent>
-        </Popover>
+        <FieldHelp definition={definition} label={label} />
       </dt>
       <dd className="flex items-start justify-between gap-3 text-sm sm:col-span-3">
         <div className="grid min-w-0 flex-1 justify-items-start gap-2">

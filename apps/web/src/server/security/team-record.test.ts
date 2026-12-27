@@ -223,8 +223,7 @@ const UPLOAD_ROW_ONLY = new Set(['startFillRunAction', 'finishFillRunAction', 'u
 const SAME_WRITER = [
   'restoreItemAction',
   'restoreSectionAction',
-  'revertItemFieldAction',
-  'keepItemOverrideAction',
+  'undoItemSaveAction',
   'setItemImageAction',
   'removeItemImageAction',
   'rollbackAction',
