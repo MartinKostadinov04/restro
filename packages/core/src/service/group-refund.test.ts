@@ -813,6 +813,69 @@ describe.skipIf(!hasDatabase)('"Not served" on a group payment (as the restro_ap
       expect(await listedOf(bill.id)).toEqual([])
     })
 
+    it('a line whose storno was made, asked back again: each card’s row ends or stays by its own part', async () => {
+      const { bill, first, second, one, two } = await asked()
+      expect(
+        await run({ type: 'payment.storno_done', refundId: first.id }, context(user(managerId))),
+      ).toMatchObject({ status: 'accepted' })
+      for (const { id: refundId } of [first, second]) {
+        await nobodyKnows(refundId)
+        await run(
+          { type: 'payment.refund_answer', refundId, answer: 'not_refunded' },
+          context(user(managerId)),
+        )
+      }
+      const { rows: withStorno } = await world.owner.query(
+        'select id from restro.payment_refunds where payment_id = $1 and storno_at is not null',
+        [bill.id],
+      )
+      expect(withStorno).toHaveLength(2)
+      expect(await listedOf(bill.id)).toEqual([first.id, second.id].sort())
+
+      expect(await tap(bill.id)).toMatchObject({ status: 'accepted' })
+      expect(await listedOf(bill.id)).toEqual([])
+      const live = async (card: Card) =>
+        (await rowsOf(bill.id)).find((row) => row.hold_id === card.id && row.failed_at === null)
+      for (let part = await live(two); part !== undefined; part = await live(two)) {
+        await run(
+          { type: 'payment.refund_sent', refundId: part.id, outcome: 'failed', code: 'declined' },
+          worker(),
+        )
+      }
+      // The first card's part is still under way; the second card's guest has no money back.
+      expect(await live(one)).toBeDefined()
+      expect(await listedOf(bill.id)).toEqual([second.id])
+      const gotIt = (refundId: string) =>
+        run({ type: 'payment.refund_failed_seen', refundId }, context(user(managerId)))
+      expect(await gotIt(first.id)).toMatchObject({ status: 'refused', code: 'invalid_command' })
+      expect(await gotIt(second.id)).toMatchObject({ status: 'accepted' })
+      expect(await listedOf(bill.id)).toEqual([])
+    })
+
+    it('a whole card’s: "Got it" is taken for the one that Tonight lists, and for no other', async () => {
+      const gotIt = (refundId: string) =>
+        run({ type: 'payment.refund_failed_seen', refundId }, context(user(managerId)))
+      // Its first try failed, and Restro has tries left: nothing is listed.
+      const tried = await wholeCard(false)
+      await world.owner.query('update restro.payment_refunds set failed_at = now() where id = $1', [
+        tried.refundId,
+      ])
+      expect(await listedOf(tried.bill.id)).toEqual([])
+      expect(await gotIt(tried.refundId)).toMatchObject({
+        status: 'refused',
+        code: 'invalid_command',
+      })
+      // A person recorded that it wasn’t refunded: nothing sends it again.
+      const said = await wholeCard(true)
+      await run(
+        { type: 'payment.refund_answer', refundId: said.refundId, answer: 'not_refunded' },
+        context(user(managerId)),
+      )
+      expect(await listedOf(said.bill.id)).toEqual([said.refundId])
+      expect(await gotIt(said.refundId)).toMatchObject({ status: 'accepted' })
+      expect(await listedOf(said.bill.id)).toEqual([])
+    })
+
     it('one card’s money asked back again: the other card’s refund is still on Tonight', async () => {
       const { bill, first, second, two } = await neitherMade()
       const listed = () => listedOf(bill.id)

@@ -931,6 +931,17 @@ describe.skipIf(!hasDatabase)('refunds nobody knows the end of (as the restro_ap
       expect(await unread(next)).toMatchObject({ details: { unknown: true } })
       return next
     }
+    /** Its storno was made, and then it did not go through: the provider's word, or a person's. */
+    async function failedAfterStorno(whose = 'the provider') {
+      const scene = await notKnown()
+      expect(await storno(scene.refundId)).toMatchObject({ status: 'accepted' })
+      if (whose === 'a person') await answer(scene.refundId, 'not_refunded')
+      else await step(scene.refundId, 'failed', { code: 'declined' })
+      expect(await rowsFor('failed', scene.payment.id)).toMatchObject([
+        { refundId: scene.refundId, stornoMade: true },
+      ])
+      return scene
+    }
     /** The payment's refunds that "Got it" is taken for: it is said for each of them. */
     async function gotItTakenFor(paymentId: string) {
       const taken: string[] = []
@@ -1143,6 +1154,92 @@ describe.skipIf(!hasDatabase)('refunds nobody knows the end of (as the restro_ap
       expect((await rowOf(payment.id, refundId)).failed_at).toBeNull()
       expect(await failedIds(payment.id)).toEqual([])
       expect(await gotIt(next)).toMatchObject({ status: 'refused', code: 'invalid_command' })
+    })
+
+    it.each(['the provider', 'a person'])(
+      'one that failed after its storno ends when the money goes back by a new one (%s said it failed)',
+      async (whose) => {
+        const { payment } = await failedAfterStorno(whose)
+        const next = await askAgain(payment.id)
+        // Under way: the new refund speaks for the money.
+        expect(await failedIds(payment.id)).toEqual([])
+        await begun(next)
+        await sent(next, 're_tonight_6')
+        await observe(payment, [{ ref: 're_tonight_6', amountMinor: 1_200, rf: next }])
+        expect((await rowOf(payment.id, next)).confirmed_at).not.toBeNull()
+        expect(await failedIds(payment.id)).toEqual([])
+        expect(await gotItTakenFor(payment.id)).toEqual([])
+      },
+    )
+
+    it.each(['the provider', 'a person'])(
+      'one that failed after its storno, then a new one a person says wasn’t made: only the new one (%s said it failed)',
+      async (whose) => {
+        const { payment } = await failedAfterStorno(whose)
+        const next = await askedAndNotKnown(payment.id)
+        await answer(next, 'not_refunded')
+        expect(await rowsFor('failed', payment.id)).toMatchObject([
+          { refundId: next, stornoMade: false },
+        ])
+        expect(await gotItTakenFor(payment.id)).toEqual([next])
+        expect(await failedIds(payment.id)).toEqual([])
+      },
+    )
+
+    it('one that failed after its storno, then a new one nobody knows the end of: only the question', async () => {
+      const { payment } = await failedAfterStorno()
+      const next = await askedAndNotKnown(payment.id)
+      expect(await rowsFor('unknown', payment.id)).toMatchObject([{ refundId: next }])
+      expect(await failedIds(payment.id)).toEqual([])
+      expect(await gotItTakenFor(payment.id)).toEqual([])
+    })
+
+    it('one that failed after its storno: gone while a new one is under way, back when that is declined', async () => {
+      const { payment, refundId } = await failedAfterStorno()
+      const next = await askAgain(payment.id)
+      await begun(next)
+      expect(await failedIds(payment.id)).toEqual([])
+      expect(await gotItTakenFor(payment.id)).toEqual([])
+      await step(next, 'failed', { code: 'declined' })
+      expect(await rowsFor('failed', payment.id)).toMatchObject([{ refundId, stornoMade: true }])
+      const said = await gotIt(refundId)
+      expect(said).toMatchObject({ status: 'accepted', details: { changed: true } })
+      expect(await failedIds(payment.id)).toEqual([])
+      expect(await undoGotIt(refundId, entryOf(said))).toMatchObject({ status: 'accepted' })
+      expect(await failedIds(payment.id)).toEqual([refundId])
+      expect(await gotItTakenFor(payment.id)).toEqual([refundId])
+    })
+
+    it('two for one line failed after their stornos: only the new one', async () => {
+      const { payment } = await failedAfterStorno()
+      const next = await askAgain(payment.id)
+      await storno(next)
+      await begun(next)
+      await step(next, 'failed', { code: 'declined' })
+      expect(await rowsFor('failed', payment.id)).toMatchObject([
+        { refundId: next, stornoMade: true },
+      ])
+      expect(await gotItTakenFor(payment.id)).toEqual([next])
+      expect(await failedIds(payment.id)).toEqual([])
+    })
+
+    it('two the venue made in the provider’s dashboard are of no line: neither ends the other', async () => {
+      const payment = await paid()
+      const observed = (failed: boolean) =>
+        observe(payment, [
+          { ref: 're_board_1', amountMinor: 500, failed },
+          { ref: 're_board_2', amountMinor: 300 },
+        ])
+      await observed(false)
+      const first = (await rowsOf(payment.id)).find((row) => Number(row.amount_minor) === 500)
+      if (first === undefined) throw new Error('no refund')
+      expect(await storno(first.id)).toMatchObject({ status: 'accepted' })
+      await observed(true)
+      // The other one went through, and says nothing about this one's money.
+      expect(await rowsFor('failed', payment.id)).toMatchObject([
+        { refundId: first.id, stornoMade: true },
+      ])
+      expect(await gotItTakenFor(payment.id)).toEqual([first.id])
     })
 
     it('another line’s refund does not end it', async () => {
