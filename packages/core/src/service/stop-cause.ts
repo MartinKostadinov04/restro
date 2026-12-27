@@ -236,11 +236,12 @@ export async function whyEnded(
         : null
     if (began !== null) return { details: { ...details, ...began } }
   }
-  if (details?.pausedBy === 'ordering') return { details }
+  // Under ordering's pause too: a stop of paying may have ended its charge for good before that. No
+  // other stop stands there, since `payment.claim_table` names ordering's only where none does.
   const cause = await causeOfEnding(stx, ending)
   if (details === undefined) return cause
   if (cause.causeSeq === undefined) return { details }
-  const { pausedBy: _linked, ...rest } = details
+  const { pausedBy: _linked, pauseId: _pause, ...rest } = details
   return { ...cause, details: rest }
 }
 
