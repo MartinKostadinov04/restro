@@ -13,7 +13,7 @@ import {
   PlusIcon,
   XIcon,
 } from 'lucide-react'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import { useEffect, useId, useRef } from 'react'
 
 import { Button } from '@/components/ui/button'
@@ -33,12 +33,13 @@ import { useComposer } from './composer-context'
 import { UNSORTED_KEY } from './dnd'
 import { FinishLine } from './finish-line'
 import { ItemRow } from './item-row'
+import { languageName } from './item-sheet-support'
 import { ItemToolbar } from './item-toolbar'
 import { sectionTitle } from './labels'
 import { useSectionLineText } from './reason-text'
 import { RenameField, useFocusAfterRename } from './rename-field'
 import { SectionMenu } from './row-menus'
-import { finishKinds, isKind } from './to-finish'
+import { finishKinds, isKind, languageOfKind, untitledIn } from './to-finish'
 import { foldedIds, sectionSwitch } from './truth'
 
 /** "New item" for a section (`null` = Unsorted); nothing for a person who may not create items. */
@@ -80,6 +81,7 @@ function ItemList({ sectionId, ids }: { sectionId: NodeId | null; ids: readonly 
     canCreateItem,
     hasTill,
   } = useComposer()
+  const uiLanguage = useLocale()
   const line = useRef<HTMLElement>(null)
   const empty = sectionId === null ? 'noUnsorted' : 'noItems'
   // What an empty section says depends on where its items come from: the POS, or this screen. A
@@ -100,10 +102,11 @@ function ItemList({ sectionId, ids }: { sectionId: NodeId | null; ids: readonly 
   const kinds = folded ? [] : finishKinds(view, ids, shownLanguages)
   // The narrowed list keeps the stored order.
   const visible = kind === null ? ids : ids.filter((id) => isKind(view, id, kind))
-  const names = sectionId === null || folded ? undefined : view.sections[sectionId]?.names
-  const untitled = names
-    ? shownLanguages.filter((locale) => !names.own[locale] && !names.pos[locale])
-    : []
+  const section = sectionId === null || folded ? undefined : view.sections[sectionId]
+  const untitled = section ? untitledIn(section, shownLanguages) : []
+  // Narrowed by a language guests do not see (#1374): the line does not say it, so this does.
+  const hidden = kind === null ? null : languageOfKind(kind)
+  const unsaid = hidden !== null && !shownLanguages.includes(hidden) ? hidden : null
   const lacking =
     canEdit && sectionId !== null && ids.length > 0 && untitled.length > 0
       ? { locales: untitled, open: () => openNames(sectionId) }
@@ -135,6 +138,12 @@ function ItemList({ sectionId, ids }: { sectionId: NodeId | null; ids: readonly 
         >
           <span role="status">
             {t('toolbar.showing', { shown: visible.length, total: ids.length })}
+            {unsaid === null || visible.length === 0
+              ? null
+              : ` · ${t('todo.translation', {
+                  count: visible.length,
+                  language: languageName(unsaid, uiLanguage),
+                })}`}
           </span>
           <Button
             type="button"

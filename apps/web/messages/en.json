@@ -1127,6 +1127,13 @@
       "makeMain": "Make main",
       "missing": "{count, plural, one {# name is missing. Add it in the Studio.} other {# names are missing. Add them in the Studio.}}",
       "undoStale": "This can no longer be undone: the languages have changed since.",
+      "translated": "everything is translated",
+      "notTranslated": "not translated: {list}",
+      "and": " and ",
+      "items": "{count, plural, one {# item} other {# items}}",
+      "sections": "{count, plural, one {# section} other {# sections}}",
+      "tags": "{count, plural, one {# tag} other {# tags}}",
+      "translate": "Translate",
       "foot": "Where a translation is missing, guests see the text in another language. To add many at once, go to Studio: the menu's name → “Fill in from a file”.",
       "done": {
         "added": "{language} added. Switch it on when the translation is ready.",

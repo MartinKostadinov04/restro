@@ -10,6 +10,8 @@ import { renderWithIntl } from '@/test-utils'
 import * as actions from './tag-actions'
 import { TagsSubtab } from './tags-subtab'
 
+// The view reads the address for "Translate" (#1374): nothing is asked here.
+vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams('') }))
 vi.mock('./tag-actions', () => ({
   createTagAction: vi.fn(),
   moveTagAction: vi.fn(),

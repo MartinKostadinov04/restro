@@ -13,6 +13,7 @@ import { getPool } from '@/server/db'
 import { readLanguagesCard } from '@/server/languages'
 import { canDeleteVenue, canManageIntegration, canSwitchModules } from '@/server/roles'
 import { tillLabelOfVenue } from '@/server/tables/service'
+import { readUntranslated } from '@/server/untranslated'
 
 import { LanguagesCard } from './languages-card'
 import { type MenuRow, MenusCard } from './menus-card'
@@ -43,6 +44,8 @@ export async function VenueSettingsGeneral({
     readModulesView(getPool(), tenantId, venue.id),
     readLanguagesCard(venue),
   ])
+  // Not awaited: the list of languages shows first and the counts follow in their place (#1374).
+  const untranslated = readUntranslated(venue)
   const row = (menu: (typeof all)[number]): MenuRow => ({
     id: menu.id,
     name: menu.name,
@@ -61,6 +64,7 @@ export async function VenueSettingsGeneral({
       <LanguagesCard
         venueId={venue.id}
         rows={languages.rows}
+        untranslated={untranslated}
         till={source ?? ''}
         canChange={languages.canChange}
       />

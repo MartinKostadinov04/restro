@@ -25,6 +25,7 @@ import {
   PlusIcon,
   XIcon,
 } from 'lucide-react'
+import { useSearchParams } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
 import { type FormEvent, useEffect, useOptimistic, useRef, useState, useTransition } from 'react'
 import { toast } from 'sonner'
@@ -46,6 +47,7 @@ import { STAYS } from '@/service/use-settings-run'
 import type { ActionResult } from './action-result'
 import { AddItemsSheet } from './add-items-sheet'
 import { GuestFilterLine } from './guest-filter-line'
+import { replaceSearchParams, TAG_PARAM, UNTRANSLATED_PARAM } from './item-param'
 import { NamesPanel } from './names-panel'
 import { RenameField, useFocusAfterRename } from './rename-field'
 import {
@@ -135,6 +137,8 @@ export function TagsView({
   const [creating, setCreating] = useState(false)
   const [renaming, setRenaming] = useState(false)
   const [naming, setNaming] = useState(false)
+  /** The language whose field the panel opens on, where "Translate" opened it (#1374). */
+  const [namingIn, setNamingIn] = useState<Locale>()
   const [adding, setAdding] = useState(false)
   const [trying, setTrying] = useState(false)
   const pencil = useFocusAfterRename(renaming)
@@ -143,6 +147,22 @@ export function TagsView({
   const listColumn = useRef<HTMLDivElement>(null)
   // "Rename" opens its field once the menu has closed: an open menu keeps the focus to itself.
   const renameAfterClose = useRef(false)
+
+  // "Translate" in the venue's settings (#1374): the tag, its names on that language's field. Once.
+  const searchParams = useSearchParams()
+  const arriving = searchParams.get(UNTRANSLATED_PARAM)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: what arrived, not what has moved since
+  useEffect(() => {
+    if (arriving === null) return
+    const tag = data.tags.find((one) => one.id === searchParams.get(TAG_PARAM))
+    replaceSearchParams({ [UNTRANSLATED_PARAM]: null, [TAG_PARAM]: null })
+    const language = languages.find((one) => one === arriving)
+    if (tag === undefined || language === undefined) return
+    setChosen(tag.id)
+    if (!canEdit) return
+    setNamingIn(language)
+    setNaming(true)
+  }, [arriving])
 
   const nameOf = (tag: TagRow) => pickLocalized(tag.label, locale) ?? ''
   const selected =
@@ -469,7 +489,14 @@ export function TagsView({
               tag={selected}
               locale={locale}
               languages={languages}
-              onOpen={canEdit ? () => setNaming(true) : undefined}
+              onOpen={
+                canEdit
+                  ? () => {
+                      setNamingIn(undefined)
+                      setNaming(true)
+                    }
+                  : undefined
+              }
             />
             {selected.archived ? (
               <p className="rounded-md border border-dashed p-3 text-sm text-muted-foreground">
@@ -525,6 +552,7 @@ export function TagsView({
         <NamesPanel
           key={selected.id}
           locales={languages}
+          focusLocale={namingIn}
           values={selected.label}
           posNames={{}}
           onClose={() => {
