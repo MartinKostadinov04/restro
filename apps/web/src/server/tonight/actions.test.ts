@@ -534,10 +534,14 @@ describe('answers about a refund (#1290)', () => {
   })
 
   it('takes the person a PIN names, and passes on what is wrong with the PIN', async () => {
-    runTableCommand.mockResolvedValue({ ok: true, details: {} })
+    runTableCommand.mockResolvedValue({ ok: true, details: { refundId: REFUND } })
     const input = { ...on, answer: 'refunded', pin: '1234' }
     identifyAtSharedDevice.mockResolvedValueOnce({ ok: true, staffMemberId: STAFF, name: 'Mira' })
-    await answerRefundAction(input)
+    // The shared tablet's line says who it was recorded as.
+    expect(await answerRefundAction(input)).toEqual({
+      ok: true,
+      details: { refundId: REFUND, who: 'Mira' },
+    })
     const actor = { kind: 'staff', staffMemberId: STAFF, sessionId: 'sess-1' }
     expect(inTheWay.asked).toEqual([{ key: 'payments.answer', venueId: VENUE, actor }])
     expect(runTableCommand.mock.calls[0]?.[0]).toMatchObject({ actor })
@@ -555,6 +559,23 @@ describe('answers about a refund (#1290)', () => {
       retryAfterSeconds: 40,
     })
     expect(runTableCommand).toHaveBeenCalledTimes(1)
+  })
+
+  it('names the person a shared tablet remembers, and nobody on a person’s own session', async () => {
+    runTableCommand.mockResolvedValue({ ok: true, details: { refundId: REFUND } })
+    expect(await noReceiptAction(on)).toEqual({ ok: true, details: { refundId: REFUND } })
+    personAtSharedDevice.mockResolvedValue({
+      deviceId: 'dv_1',
+      staffMemberId: STAFF,
+      name: 'Maria',
+    })
+    expect(await noReceiptAction(on)).toEqual({
+      ok: true,
+      details: { refundId: REFUND, who: 'Maria' },
+    })
+    // A refusal carries no name.
+    runTableCommand.mockResolvedValue({ ok: false, error: 'refund_answered' })
+    expect(await noReceiptAction(on)).toEqual({ ok: false, error: 'refund_answered' })
   })
 })
 

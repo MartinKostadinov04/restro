@@ -617,16 +617,138 @@ describe.skipIf(!hasDatabase)('refunds nobody knows the end of (as the restro_ap
       expect(await rowsOf(payment.id)).toHaveLength(1)
     })
 
-    it('the old refund turns up while a new one stands: two rows are never both live, Restro is told', async () => {
-      const { payment, refundId } = await notKnown()
-      await answer(refundId, 'not_refunded')
-      await connected()
-      const next = refundIdOf(await tap(payment.id))
-      expect(
-        await observe(payment, [{ ref: 're_no_3', amountMinor: 1_200, rf: refundId }]),
-      ).toMatchObject({ status: 'accepted', details: { refundsUnmatched: 1 } })
-      const live = (await rowsOf(payment.id)).filter((row) => row.failed_at === null)
-      expect(live.filter((row) => row.id === refundId || row.id === next)).toHaveLength(1)
+    // No way through Restro leads here today: an account Restro was removed from stays lost, and the
+    // next link makes a new one. `connected()` clears the mark in SQL, so that "no double refund" is
+    // seen to rest on the provider's own list, not on how accounts behave.
+    describe('it turns up after the money was asked back again', () => {
+      /** The first refund ended as failed, and `next` asked for the same money again. */
+      async function askedAgain(ended: 'by a person' | 'by the provider' = 'by a person') {
+        const { payment, refundId } = await notKnown()
+        if (ended === 'by a person') await answer(refundId, 'not_refunded')
+        else await step(refundId, 'failed', { code: 'declined' })
+        expect((await rowOf(payment.id, refundId)).failed_at).not.toBeNull()
+        await connected()
+        return { payment, refundId, next: refundIdOf(await tap(payment.id)) }
+      }
+      const turnsUp = (scene: { payment: Paid; refundId: string }) =>
+        observe(scene.payment, [{ ref: 're_first', amountMinor: 1_200, rf: scene.refundId }])
+      const openAlerts = async (paymentId: string) =>
+        (
+          await world.owner.query<{ refund: string }>(
+            `select details->>'refundId' as refund from restro.alerts
+              where kind = 'payment_refunded' and subject_id = $1 and done_at is null`,
+            [paymentId],
+          )
+        ).rows.map((row) => row.refund)
+
+      /** The first refund stands, counted once, and the one asked for after it was never sent. */
+      async function firstStands(scene: Awaited<ReturnType<typeof askedAgain>>) {
+        const { payment, refundId, next } = scene
+        const [first, second] = [await rowOf(payment.id, refundId), await rowOf(payment.id, next)]
+        expect(first).toMatchObject({ failed_at: null, provider_refund_ref: 're_first' })
+        expect(second.failed_at).not.toBeNull()
+        expect(second).toMatchObject({ provider_refund_ref: null, storno_at: null })
+        // One storno in all, asked of the refund that was made; the other is no failure to follow.
+        expect((await seen(payment.id, next)).asks).toMatchObject({ storno: false, failed: false })
+        expect((await seen(payment.id, refundId)).line).toMatchObject({ state: 'refunded' })
+        expect(await openAlerts(payment.id)).not.toContain(next)
+        // The job can't call for it any more, and the line can't be asked back a third time.
+        expect(await begun(next)).toMatchObject({ status: 'refused', code: 'refund_failed' })
+        expect(await tap(payment.id)).toMatchObject({ status: 'refused', code: 'refund_already' })
+        expect(await rowsOf(payment.id)).toHaveLength(2)
+      }
+
+      it.each(['by a person', 'by the provider'] as const)(
+        'the first ended %s: it stands, counted once, and the new one ends unsent',
+        async (ended) => {
+          const scene = await askedAgain(ended)
+          const { payment, refundId, next } = scene
+          expect(await turnsUp(scene)).toMatchObject({
+            status: 'accepted',
+            details: { refundsUnmatched: 0 },
+          })
+          await firstStands(scene)
+          expect(await refundedMinor(payment.id)).toBe(1_200)
+          expect((await rowOf(payment.id, refundId)).confirmed_at).not.toBeNull()
+          expect((await seen(payment.id, refundId)).asks).toMatchObject({ storno: true })
+          // The Log tells both, each of its own refund.
+          const told = (await logOf(payment.id, 'payment.refund_sent')).slice(-2)
+          expect(told.map((row) => [row.to_state, row.details])).toEqual([
+            ['failed', expect.objectContaining({ refundId: next, amountMinor: 1_200 })],
+            ['confirmed', expect.objectContaining({ refundId, amountMinor: 1_200 })],
+          ])
+          // Read again, nothing moves.
+          expect(await turnsUp(scene)).toMatchObject({
+            status: 'accepted',
+            details: { changed: false },
+          })
+          expect(await refundedMinor(payment.id)).toBe(1_200)
+        },
+      )
+
+      it('told by the late answer to its own call: the same', async () => {
+        const scene = await askedAgain()
+        expect(await sent(scene.refundId, 're_first')).toMatchObject({ status: 'accepted' })
+        await firstStands(scene)
+        expect(await turnsUp(scene)).toMatchObject({ details: { refundsUnmatched: 0 } })
+        expect(await refundedMinor(scene.payment.id)).toBe(1_200)
+      })
+
+      it('the new one was refused by the provider, or only waits for the list to be read: the same', async () => {
+        const refusedOnce = await askedAgain()
+        await begun(refusedOnce.next)
+        await refusedAccess(refusedOnce.next)
+        await turnsUp(refusedOnce)
+        await firstStands(refusedOnce)
+        await connected()
+        const waiting = await askedAgain()
+        expect(await unread(waiting.next)).toMatchObject({ details: { waiting: true } })
+        await turnsUp(waiting)
+        await firstStands(waiting)
+      })
+
+      it.each(['its call has no answer yet', 'the provider made it too'])(
+        'the new one may have gone through (%s): it is left as it is',
+        async (how) => {
+          const scene = await askedAgain()
+          await begun(scene.next)
+          if (how === 'the provider made it too') await sent(scene.next, 're_second')
+          expect(await turnsUp(scene)).toMatchObject({
+            status: 'accepted',
+            details: { refundsUnmatched: 1 },
+          })
+          expect((await rowOf(scene.payment.id, scene.next)).failed_at).toBeNull()
+          expect((await rowOf(scene.payment.id, scene.refundId)).failed_at).not.toBeNull()
+        },
+      )
+
+      it('the storno was entered for the new one: it is the first one’s, and not asked for again', async () => {
+        const scene = await askedAgain()
+        expect(await storno(scene.next)).toMatchObject({ details: { changed: true } })
+        await turnsUp(scene)
+        await firstStands(scene)
+        expect((await rowOf(scene.payment.id, scene.refundId)).storno_at).not.toBeNull()
+        const { asks } = await seen(scene.payment.id, scene.refundId)
+        expect(asks).toMatchObject({ storno: false, failed: false })
+      })
+
+      it('a storno was entered for each: the one too many is still told to the manager', async () => {
+        const { payment, refundId } = await notKnown()
+        await answer(refundId, 'refunded')
+        await storno(refundId)
+        await world.owner.query(
+          `update restro.payment_refunds set answer = 'not_refunded', failed_at = now() where id = $1`,
+          [refundId],
+        )
+        await connected()
+        const next = refundIdOf(await tap(payment.id))
+        await storno(next)
+        await turnsUp({ payment, refundId })
+        expect((await rowOf(payment.id, refundId)).failed_at).toBeNull()
+        expect((await rowOf(payment.id, next)).failed_at).not.toBeNull()
+        expect((await seen(payment.id, next)).asks).toMatchObject({ failed: true })
+        expect((await seen(payment.id, refundId)).asks).toMatchObject({ failed: false })
+      })
     })
   })
 
