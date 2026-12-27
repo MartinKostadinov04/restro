@@ -1,5 +1,5 @@
 import { MAX_IMAGE_BYTES } from '@restro/core'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   badgeProvenance,
@@ -158,5 +158,128 @@ describe('uploadImage', () => {
       ok: false,
       error: 'server_error',
     })
+  })
+})
+
+describe('uploadImage gives up on a connection that stalls (#1405)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  const file = new File([new Uint8Array(10)], 'a.png', { type: 'image/png' })
+  const network = { ok: false, error: 'network' }
+
+  function start(signal?: AbortSignal) {
+    const request = {
+      open: vi.fn(),
+      send: vi.fn(),
+      // A real request says it was aborted from inside abort().
+      abort: vi.fn(() => request.onabort?.()),
+      responseType: '',
+      response: null as unknown,
+      status: 0,
+      upload: {} as { onprogress?: (event: unknown) => void; onload?: () => void },
+      onload: undefined as (() => void) | undefined,
+      onerror: undefined as (() => void) | undefined,
+      onabort: undefined as (() => void) | undefined,
+    }
+    const outcomes: unknown[] = []
+    const onProgress = vi.fn()
+    void uploadImage(file, {
+      onProgress,
+      signal,
+      createRequest: () => request as unknown as XMLHttpRequest,
+    }).then((outcome) => outcomes.push(outcome))
+    const sent = (loaded: number) =>
+      request.upload.onprogress?.({ lengthComputable: true, loaded, total: 10 })
+    const answer = () => {
+      request.status = 201
+      request.response = { assetId: 'as_x' }
+      request.onload?.()
+    }
+    return { request, outcomes, onProgress, sent, answer }
+  }
+  const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms)
+
+  it('after 30 seconds of silence', async () => {
+    const { request, outcomes } = start()
+    await wait(29_999)
+    expect(outcomes).toEqual([])
+    await wait(1)
+    expect(outcomes).toEqual([network])
+    expect(request.abort).toHaveBeenCalledTimes(1)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('but not while the file keeps moving, however long it takes', async () => {
+    const { request, outcomes, sent, answer } = start()
+    for (let loaded = 1; loaded <= 9; loaded++) {
+      await wait(29_000)
+      sent(loaded)
+    }
+    expect(outcomes).toEqual([])
+    expect(request.abort).not.toHaveBeenCalled()
+    answer()
+    await wait(0)
+    expect(outcomes).toEqual([{ ok: true, assetId: 'as_x' }])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('counts a progress event that moves nothing forward as silence', async () => {
+    const { outcomes, sent } = start()
+    sent(5)
+    await wait(20_000)
+    sent(5)
+    await wait(10_000)
+    expect(outcomes).toEqual([network])
+  })
+
+  it('waits 60 seconds for the answer once the last byte is up', async () => {
+    const { request, outcomes, sent } = start()
+    await wait(20_000)
+    sent(10)
+    request.upload.onload?.()
+    await wait(59_999)
+    expect(outcomes).toEqual([])
+    await wait(1)
+    expect(outcomes).toEqual([network])
+    expect(request.abort).toHaveBeenCalledTimes(1)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('changes nothing with what arrives after it gave up', async () => {
+    const { request, outcomes, onProgress, sent, answer } = start()
+    await wait(30_000)
+    sent(7)
+    request.upload.onload?.()
+    answer()
+    await wait(120_000)
+    expect(outcomes).toEqual([network])
+    expect(onProgress).not.toHaveBeenCalled()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it.each([
+    ['an error', (request: { onerror?: () => void }) => request.onerror?.()],
+    ['an abort', (request: { onabort?: () => void }) => request.onabort?.()],
+  ])('leaves no timer behind after %s', async (_label, end) => {
+    const { request, outcomes } = start()
+    end(request)
+    await wait(0)
+    expect(outcomes).toEqual([network])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('aborts the request and leaves no timer when its caller goes away', async () => {
+    const gone = new AbortController()
+    const { request, outcomes } = start(gone.signal)
+    gone.abort()
+    await wait(0)
+    expect(request.abort).toHaveBeenCalledTimes(1)
+    expect(outcomes).toEqual([network])
+    expect(vi.getTimerCount()).toBe(0)
   })
 })

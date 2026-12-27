@@ -190,6 +190,9 @@ export function ItemSheet({
   const pageScroll = useRef(0)
   const scroller = useRef<HTMLDivElement>(null)
   const more = useRef<HTMLButtonElement>(null)
+  /** Stops the upload under way when the panel goes away (#1405). */
+  const upload = useRef<AbortController | null>(null)
+  useEffect(() => () => upload.current?.abort(), [])
   // False once the panel is closed, for an Undo pressed after that.
   const shown = useRef(open)
   useEffect(() => {
@@ -321,7 +324,9 @@ export function ItemSheet({
       const { file, assetId } = draft.photo ?? {}
       if (file && !assetId) {
         setProgress(0)
-        const sent = await uploadImage(file, { onProgress: setProgress })
+        upload.current = new AbortController()
+        const { signal } = upload.current
+        const sent = await uploadImage(file, { onProgress: setProgress, signal })
         setProgress(null)
         if (!sent.ok) {
           setPhotoError(sent.error)
