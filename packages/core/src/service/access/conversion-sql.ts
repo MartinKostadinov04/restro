@@ -81,7 +81,7 @@ function heldToday(): string {
   return `CASE\n${shipped.join('\n')}\n    ELSE ARRAY(\n      SELECT tick.key FROM jsonb_array_elements_text(vr.permissions) AS tick(key)\n        WHERE tick.key = ANY (${textArray(PERMISSIONS)})\n    )\n  END`
 }
 
-/** Whether a membership's stored roles name this one, read as `rolesOfMembership` reads them. */
+/** Whether a membership's stored roles name this one: a comma-separated list, trimmed, in any case. */
 const membershipHas = (role: string): string =>
   `EXISTS (SELECT 1 FROM unnest(string_to_array(am.role, ',')) AS part(role) WHERE lower(btrim(part.role)) = ${text(role)})`
 

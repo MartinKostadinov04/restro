@@ -40,8 +40,8 @@ const WRITES = [
   'saveFillRowsAction',
 ] as const
 
-/** The Studio's two sold-out marks: the composer's, over many items, and the item sheet's. */
-const MARKS = ['setItemsSoldOutAction', 'setItemSoldOutAction'] as const
+/** The Studio's sold-out mark: one action, over one item or many. */
+const MARKS = ['setItemsSoldOutAction'] as const
 
 type Who = 'owner' | 'admin' | 'manager' | 'member' | 'staff' | 'tablet'
 
