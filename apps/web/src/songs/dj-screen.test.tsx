@@ -279,6 +279,50 @@ describe('the DJ’s screen', () => {
     )
   })
 
+  // #1214: an undo can end the request instead (the hold was gone), and the answer says which.
+  it.each([
+    ['song', 'waiting', 'en', 'Mark undone: Alpha'],
+    [
+      'song',
+      'released',
+      'en',
+      'Mark undone, but Alpha is no longer requested. No money was taken.',
+    ],
+    ['greeting', 'waiting', 'en', 'Mark undone: the greeting is back with you'],
+    [
+      'greeting',
+      'released',
+      'en',
+      'Mark undone, but the greeting is no longer requested. No money was taken.',
+    ],
+    ['song', 'waiting', 'bg', 'Отметката е отменена: Alpha'],
+    [
+      'song',
+      'released',
+      'bg',
+      'Отметката е отменена, но заявката за Alpha приключи. Не са взети пари.',
+    ],
+    ['greeting', 'waiting', 'bg', 'Отметката е отменена: поздравът е пак при вас'],
+    [
+      'greeting',
+      'released',
+      'bg',
+      'Отметката е отменена, но заявката за поздрава приключи. Не са взети пари.',
+    ],
+  ] as const)('words the Undo of a %s that is %s (%s)', async (kind, status, locale, text) => {
+    const user = userEvent.setup()
+    actions.undoMarkAction.mockResolvedValue({ ok: true, details: { status } })
+    renderWithIntl(<DjScreen venueId={VENUE} initial={VIEW} />, { locale })
+    const card = screen.getAllByTestId(
+      kind === 'song' ? 'set-card' : 'greeting-card',
+    )[0] as HTMLElement
+    await user.click(within(card).getByTestId('card-played'))
+    await waitFor(() => expect(toast.success).toHaveBeenCalled())
+    const [, options] = toast.success.mock.calls[0] as [string, { action: { onClick: () => void } }]
+    options.action.onClick()
+    await waitFor(() => expect(toast.success).toHaveBeenLastCalledWith(text, expect.anything()))
+  })
+
   it('names each greeting’s read-out button, and describes both of its buttons by its words', () => {
     renderWithIntl(<DjScreen venueId={VENUE} initial={VIEW} />)
     const card = screen.getAllByTestId('greeting-card')[0] as HTMLElement
