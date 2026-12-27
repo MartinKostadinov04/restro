@@ -35,6 +35,7 @@ import {
   restoreSectionAction,
   setItemHiddenAction,
   setSectionLayoutAction,
+  undoSectionNamesAction,
 } from './actions'
 
 const asked = vi.hoisted(() => ({ tenantId: '', role: 'owner' }))
@@ -473,6 +474,62 @@ describe.skipIf(!hasDatabase)('the structure actions of S6 (as the restro_app ro
       })
       // The till's own title is untouched.
       expect(rows.find((row) => row.layer === 'till')?.value).toEqual({ bg_BG: 'Бира' })
+    })
+
+    it('answers a changed POS name, and its Undo brings the reference back too (#1370)', async () => {
+      const section = { venueId: till, menuId: tillMenu, sectionId: ids.tillSection }
+      const tillSays = (title: string) =>
+        change(`till:${integration}`, [
+          {
+            op: 'setField',
+            node: { id: ids.tillSection },
+            fieldKey: 'title',
+            layer: 'till',
+            scope: 'master',
+            value: { bg_BG: title },
+            sourceRecordId: record,
+            mappingVersion: 1,
+          },
+        ])
+      const ours = async () =>
+        (await values(ids.tillSection, 'title')).find((row) => row.layer === 'override')
+      expect(
+        await renameSectionAction({ ...section, title: { bg_BG: 'Наливна бира' } }),
+      ).toEqual({ ok: true })
+      await tillSays('Бири')
+      const before = await ours()
+      expect(before?.basis).toEqual({ bg_BG: 'Бира' })
+
+      for (const [answer, after] of [
+        ['keep', { layer: 'override', value: { bg_BG: 'Наливна бира' }, basis: { bg_BG: 'Бири' } }],
+        ['take', undefined],
+      ] as const) {
+        const result = await renameSectionAction({
+          ...section,
+          title: {},
+          [answer]: ['bg_BG'],
+          loaded: { own: { bg_BG: 'Наливна бира' }, pos: { bg_BG: 'Бири' } },
+        })
+        expect(result).toMatchObject({ ok: true })
+        expect(await ours()).toEqual(after)
+        const steps = result.ok ? result.undo : undefined
+        expect(await undoSectionNamesAction({ ...section, steps })).toEqual({ ok: true })
+        expect(await ours()).toEqual(before)
+      }
+
+      // The POS renamed it again after the page was loaded: neither answer is taken.
+      await tillSays('Пиво')
+      for (const answer of ['keep', 'take']) {
+        expect(
+          await renameSectionAction({
+            ...section,
+            title: {},
+            [answer]: ['bg_BG'],
+            loaded: { own: { bg_BG: 'Наливна бира' }, pos: { bg_BG: 'Бири' } },
+          }),
+        ).toEqual({ ok: false, error: 'stale' })
+      }
+      await tillSays('Бира')
     })
 
     it('takes every listed language: the POS’s too, and one guests do not see yet (D218)', async () => {

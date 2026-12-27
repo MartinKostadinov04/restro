@@ -10,7 +10,7 @@ import { type ReactNode, useId } from 'react'
 import { Button } from '@/components/ui/button'
 import { useFieldLabel } from '@/fields/field-row'
 import { useTillLabel } from '@/fields/till-label'
-import type { ItemSheetData, TextOverTill } from '@/server/item-sheet/types'
+import type { ItemSheetData } from '@/server/item-sheet/types'
 
 import {
   choiceKey,
@@ -22,7 +22,7 @@ import {
   shownText,
 } from './item-panel-draft'
 import { languageName } from './item-sheet-support'
-import { namedForGuests, nameHint } from './name-hint'
+import { type NameHint, namedForGuests, nameHint } from './name-hint'
 
 interface Props {
   data: ItemSheetData
@@ -38,14 +38,118 @@ interface Props {
 
 const wrap = 'h-auto min-h-11 whitespace-normal'
 
+/** The one hint under a name field, in words, with its way back to the POS's name. */
+export function HintLine({
+  hint,
+  locale,
+  readOnly,
+  busy,
+  onUseTill,
+}: {
+  hint: NameHint
+  locale: Locale
+  readOnly: boolean
+  busy: boolean
+  onUseTill: () => void
+}) {
+  const t = useTranslations('itemSheet.nameHint')
+  const source = useTillLabel()
+  const uiLanguage = useLocale()
+  const text =
+    hint.kind === 'guestsSee'
+      ? t('guestsSee', { language: languageName(locale, uiLanguage), name: hint.text })
+      : t(hint.kind, { source, name: hint.till })
+  return (
+    <div
+      className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1"
+      data-testid="name-hint"
+      data-kind={hint.kind}
+      data-locale={locale}
+    >
+      <p className="min-w-0 break-words text-xs text-muted-foreground">{text}</p>
+      {hint.kind === 'tillName' && !readOnly ? (
+        <Button
+          type="button"
+          variant="link"
+          className={`${wrap} px-1`}
+          disabled={busy}
+          onClick={onUseTill}
+        >
+          {t('useTill')}
+        </Button>
+      ) : null}
+    </div>
+  )
+}
+
+/** The POS changed its name after ours was written: both names, and the two ways to answer. */
+export function ChangedName({
+  locale,
+  heading,
+  own,
+  theirs,
+  canKeep,
+  chosen,
+  readOnly,
+  busy,
+  onChoose,
+}: {
+  locale: Locale
+  /** The language, where the field above does not say which one this is about. */
+  heading?: string
+  own: string
+  theirs: string
+  canKeep: boolean
+  chosen: 'keep' | 'take' | undefined
+  readOnly: boolean
+  busy: boolean
+  onChoose: (choice: 'keep' | 'take') => void
+}) {
+  const t = useTranslations('itemSheet.nameHint')
+  const source = useTillLabel()
+  const id = useId()
+  const answer = (choice: 'keep' | 'take', name: string, label: string) => (
+    <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+      <p id={`${id}-${choice}`} className="min-w-0 flex-1 basis-40 break-words text-sm">
+        {name}
+      </p>
+      {readOnly || (choice === 'keep' && !canKeep) ? null : (
+        <Button
+          type="button"
+          variant={chosen === choice ? 'default' : 'outline'}
+          className={wrap}
+          disabled={busy}
+          aria-pressed={chosen === choice}
+          aria-describedby={`${id}-${choice}`}
+          onClick={() => onChoose(choice)}
+        >
+          {chosen === choice ? <CheckIcon aria-hidden /> : null}
+          {label}
+        </Button>
+      )}
+    </div>
+  )
+  return (
+    <div
+      className="grid min-w-0 gap-2 rounded-md border bg-muted/30 p-2.5 text-xs"
+      data-testid="name-hint"
+      data-kind="changed"
+      data-locale={locale}
+    >
+      {heading === undefined ? null : <p className="font-medium">{heading}</p>}
+      <p className="text-warning">{t('changed', { source })}</p>
+      {answer('keep', own, t('keep'))}
+      {answer('take', t('tillName', { source, name: theirs }), t('use'))}
+    </div>
+  )
+}
+
 export function NameBeside(props: Props) {
   const { data, draft, onDraft, readOnly, busy, languages, language, review } = props
-  const t = useTranslations('itemSheet.nameHint')
   const translations = useTranslations('itemSheet.translations')
   const details = useTranslations('itemSheet.details')
   const source = useTillLabel()
   const uiLanguage = useLocale()
-  const id = useId()
   const field = fieldOf(data, 'name')
   const fieldLabel = useFieldLabel((field ?? data.fields[0]!).definition)
   if (!field) return null
@@ -63,45 +167,27 @@ export function NameBeside(props: Props) {
     (text) => text.stale && text.tillText !== null && untouched(text.locale),
   )
 
-  const answer = (text: TextOverTill, choice: 'keep' | 'take', name: string, label: string) => (
-    <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-      <p id={`${id}-${choice}`} className="min-w-0 flex-1 basis-40 break-words text-sm">
-        {name}
-      </p>
-      {readOnly || (choice === 'keep' && !text.canKeep) ? null : (
-        <Button
-          type="button"
-          variant={chosen(text.locale) === choice ? 'default' : 'outline'}
-          className={wrap}
-          disabled={busy}
-          aria-pressed={chosen(text.locale) === choice}
-          aria-describedby={`${id}-${choice}`}
-          onClick={() => onDraft((current) => choose(data, current, choice, 'name', text.locale))}
-        >
-          {chosen(text.locale) === choice ? <CheckIcon aria-hidden /> : null}
-          {label}
-        </Button>
-      )}
-    </div>
-  )
   if (changed) {
-    const own =
-      (field.value as LocalizedText | null)?.[changed.locale] ??
-      originalText(data, 'name', changed.locale)
+    const picked = chosen(changed.locale)
     return (
-      <div
-        className="grid min-w-0 gap-2 rounded-md border bg-muted/30 p-2.5 text-xs"
-        data-testid="name-hint"
-        data-kind="changed"
-        data-locale={changed.locale}
-      >
-        {changed.locale === language ? null : (
-          <p className="font-medium">{languageName(changed.locale, uiLanguage)}</p>
-        )}
-        <p className="text-warning">{t('changed', { source })}</p>
-        {answer(changed, 'keep', own, t('keep'))}
-        {answer(changed, 'take', t('tillName', { source, name: changed.tillText ?? '' }), t('use'))}
-      </div>
+      <ChangedName
+        locale={changed.locale}
+        {...(changed.locale === language
+          ? {}
+          : { heading: languageName(changed.locale, uiLanguage) })}
+        own={
+          (field.value as LocalizedText | null)?.[changed.locale] ??
+          originalText(data, 'name', changed.locale)
+        }
+        theirs={changed.tillText ?? ''}
+        canKeep={changed.canKeep}
+        chosen={picked === 'keep' || picked === 'take' ? picked : undefined}
+        readOnly={readOnly}
+        busy={busy}
+        onChoose={(choice) =>
+          onDraft((current) => choose(data, current, choice, 'name', changed.locale))
+        }
+      />
     )
   }
 
@@ -149,29 +235,13 @@ export function NameBeside(props: Props) {
     guests: namedForGuests(language, data.defaultLocale, languages, ownByLanguage, till),
   })
   if (!hint) return null
-  const text =
-    hint.kind === 'guestsSee'
-      ? t('guestsSee', { language: languageName(language, uiLanguage), name: hint.text })
-      : t(hint.kind, { source, name: hint.till })
   return (
-    <div
-      className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1"
-      data-testid="name-hint"
-      data-kind={hint.kind}
-      data-locale={language}
-    >
-      <p className="min-w-0 break-words text-xs text-muted-foreground">{text}</p>
-      {hint.kind === 'tillName' && !readOnly ? (
-        <Button
-          type="button"
-          variant="link"
-          className={`${wrap} px-1`}
-          disabled={busy}
-          onClick={() => onDraft((current) => setText(data, current, 'name', language, ''))}
-        >
-          {t('useTill')}
-        </Button>
-      ) : null}
-    </div>
+    <HintLine
+      hint={hint}
+      locale={language}
+      readOnly={readOnly}
+      busy={busy}
+      onUseTill={() => onDraft((current) => setText(data, current, 'name', language, ''))}
+    />
   )
 }

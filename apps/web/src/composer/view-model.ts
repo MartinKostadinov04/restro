@@ -45,7 +45,12 @@ export interface ComposerIssue {
 /** Where a node's content comes from: mirrored from the till, or made here (display only). */
 export type ComposerOrigin = 'till' | 'owned'
 
-export type ComposerNames = NodeNames
+export type ComposerNames = NodeNames & {
+  /** The languages where the POS changed its name after ours was written (#1370). */
+  readonly stale?: readonly Locale[]
+  /** The POS has no guest name for it (D75). */
+  readonly noGuestName?: boolean
+}
 
 /** A section as the composer shows it. */
 export interface ComposerSection {
@@ -279,6 +284,13 @@ function ownNameLocales(
     .map(([locale]) => locale as Locale)
 }
 
+/** The languages in which the POS's text changed after ours was written. */
+function staleLocales(field: ResolvedField | undefined): Locale[] {
+  return Object.entries(field?.locales ?? {})
+    .filter(([, locale]) => locale?.provenance === 'stale')
+    .map(([locale]) => locale as Locale)
+}
+
 /** What `buildComposerView` reads: the document (unplaced items merged in), its resolution. */
 export interface BuildViewInput {
   readonly doc: MenuDocument
@@ -352,7 +364,11 @@ export function buildComposerView({
       issues: issuesOf(section.issues),
       nameFromTill: ownNameShown(section.id, ownNames, section.fields.title),
       nameFromTillIn: ownNameLocales(section.id, ownNames, section.fields.title),
-      names: namesOf(doc, section.id, venueScope),
+      names: {
+        ...namesOf(doc, section.id, venueScope),
+        stale: staleLocales(section.fields.title),
+        noGuestName: ownNames.has(section.id),
+      },
       layout: layoutOf(section.fields.layout),
     }
     for (const child of section.children) addSection(child, section.id)

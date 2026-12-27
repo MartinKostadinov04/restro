@@ -19,17 +19,33 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { useTillLabel } from '@/fields/till-label'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { useLeaveWarning } from '@/lib/use-leave-warning'
 
 import { languageName } from './item-sheet-support'
+import { ChangedName, HintLine } from './name-beside'
+import { namedForGuests, nameHint } from './name-hint'
 import { changedNames } from './names'
 import { ResponsiveSheet } from './responsive-sheet'
+
+/** What only a section's panel has: the hint under each name, and the answers to a changed one. */
+export interface NameHints {
+  readonly main: Locale
+  readonly stale: readonly Locale[]
+  readonly noGuestName: boolean
+}
+
+export interface NameAnswers {
+  readonly keep: Locale[]
+  readonly take: Locale[]
+}
 
 export function NamesPanel({
   locales,
   values,
   posNames,
+  hints,
   onSave,
   onClose,
 }: {
@@ -39,6 +55,7 @@ export function NamesPanel({
   values: LocalizedText
   /** The POS's own name per language: what guests get where our field is empty. */
   posNames: LocalizedText
+  hints?: NameHints
   /**
    * Saves the languages typed over; true when it did. `loaded` is what the fields were typed
    * over; `onStale` is called where that changed meanwhile and nothing was saved (#1370).
@@ -48,11 +65,15 @@ export function NamesPanel({
     changed: Locale[],
     loaded: { own: LocalizedText; pos: LocalizedText },
     onStale: () => void,
+    answers: NameAnswers,
   ) => Promise<boolean>
   onClose: () => void
 }) {
   const t = useTranslations('composer')
   const itemPanel = useTranslations('itemSheet.panel')
+  const translations = useTranslations('itemSheet.translations')
+  const details = useTranslations('itemSheet.details')
+  const source = useTillLabel()
   const owner = useTranslations('ownerSettings')
   const leave = useTranslations('reservations')
   const phone = useIsMobile()
@@ -66,6 +87,10 @@ export function NamesPanel({
   const [busy, setBusy] = useState(false)
   /** The languages typed in: what a rebase keeps. */
   const [touched, setTouched] = useState<ReadonlySet<Locale>>(new Set())
+  /** Keep or take, per language where the POS changed its name. */
+  const [choices, setChoices] = useState<Partial<Record<Locale, 'keep' | 'take'>>>({})
+  const chosen = (choice: 'keep' | 'take') =>
+    (Object.keys(choices) as Locale[]).filter((locale) => choices[locale] === choice)
   // Refused, and the new names are here: they are what is typed over now. A field nobody typed
   // in shows the new name; the rest keep what was typed, to save over it.
   if (
@@ -77,13 +102,15 @@ export function NamesPanel({
     for (const locale of touched) next[locale] = typed[locale] ?? ''
     setTyped(next)
     setOpened({ own: values, pos: posNames })
+    // An answer was about the POS's text as it was.
+    setChoices({})
   }
   const [leaving, setLeaving] = useState(false)
   // A drawer dragged down stays where the finger left it: it is drawn anew on "Keep editing".
   const [drawing, setDrawing] = useState(0)
   const lastField = useRef<string | null>(null)
   const main = locales[0]
-  const dirty = changedNames(opened.own, typed).length > 0
+  const dirty = changedNames(opened.own, typed).length > 0 || Object.keys(choices).length > 0
   useLeaveWarning(dirty)
   const mainName = (main && (typed[main]?.trim() || posNames[main])) || ''
   // A main name of ours is never emptied by accident. One that is missing holds nothing up: the
@@ -99,11 +126,72 @@ export function NamesPanel({
     event.preventDefault()
     setBusy(true)
     try {
-      if (await onSave(typed, changedNames(opened.own, typed), opened, () => setStale(true)))
-        onClose()
+      const changed = changedNames(opened.own, typed)
+      const answers = { keep: chosen('keep'), take: chosen('take') }
+      if (await onSave(typed, changed, opened, () => setStale(true), answers)) onClose()
     } finally {
       setBusy(false)
     }
+  }
+
+  /** The one thing to say under a name (#1370). */
+  function beside(locale: Locale, { main, stale, noGuestName }: NameHints) {
+    const choice = choices[locale]
+    const own = typed[locale] ?? ''
+    const theirs = posNames[locale]
+    const untouched = choice !== undefined || own === (opened.own[locale] ?? '')
+    if (stale.includes(locale) && untouched) {
+      const pick = (next: 'keep' | 'take') =>
+        setChoices(({ [locale]: before, ...rest }) =>
+          before === next ? rest : { ...rest, [locale]: next },
+        )
+      return theirs === undefined ? (
+        <div className="grid gap-2 rounded-md border bg-muted/30 p-2.5 text-xs">
+          <p className="text-muted-foreground">{translations('tillGone', { source })}</p>
+          <Button
+            type="button"
+            variant={choice === 'take' ? 'default' : 'outline'}
+            className="h-auto min-h-11 justify-self-start whitespace-normal"
+            disabled={busy}
+            aria-pressed={choice === 'take'}
+            onClick={() => pick('take')}
+          >
+            {details('takeTill', { source })}
+          </Button>
+        </div>
+      ) : (
+        <ChangedName
+          locale={locale}
+          own={opened.own[locale] ?? ''}
+          theirs={theirs}
+          canKeep
+          chosen={choice}
+          readOnly={false}
+          busy={busy}
+          onChoose={pick}
+        />
+      )
+    }
+    const shown = choice === 'take' ? '' : own
+    const hint = nameHint({
+      own: shown,
+      till: theirs ?? null,
+      nameFromTill: noGuestName,
+      changed: false,
+      guests: namedForGuests(locale, main, locales, typed, posNames),
+    })
+    return hint ? (
+      <HintLine
+        hint={hint}
+        locale={locale}
+        readOnly={false}
+        busy={busy}
+        onUseTill={() => {
+          setTouched((before) => new Set(before).add(locale))
+          setTyped({ ...typed, [locale]: '' })
+        }}
+      />
+    ) : null
   }
 
   return (
@@ -120,7 +208,7 @@ export function NamesPanel({
       title={t('names.title')}
       // With no main name there is nothing guests would see to name.
       description={
-        mainName ? (
+        mainName && !hints ? (
           <span data-testid="names-fallback">{t('names.help', { name: mainName })}</span>
         ) : null
       }
@@ -147,13 +235,15 @@ export function NamesPanel({
                 required={keepsMain && locale === main}
                 pattern={keepsMain && locale === main ? '.*\\S.*' : undefined}
                 className="phone:min-h-11"
-                value={typed[locale] ?? ''}
+                value={choices[locale] === 'take' ? '' : (typed[locale] ?? '')}
                 placeholder={posNames[locale]}
                 onChange={(event) => {
                   setTouched((before) => new Set(before).add(locale))
+                  setChoices(({ [locale]: _before, ...rest }) => rest)
                   setTyped({ ...typed, [locale]: event.target.value })
                 }}
               />
+              {hints ? beside(locale, hints) : null}
             </div>
           ))}
         </div>

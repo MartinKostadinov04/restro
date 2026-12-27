@@ -23,6 +23,7 @@
 // override also names the languages it changed (`basisLocales`, #1378): the others keep the till's
 // value they were last checked against, so "changed in the POS" stays until someone looks at them.
 import {
+  type ChangeSetOp,
   canonicalJson,
   FIELD_TYPES,
   type FieldDefinition,
@@ -437,4 +438,95 @@ export function fieldAccess(
   }
   if (refusalFor(context) === 'locked') return { kind: 'readonly', reason: 'locked_to_till' }
   return { kind: 'edit' }
+}
+
+/** The layers as they stand after a planned write: what the next edit of the field starts from. */
+export function layersAfter(
+  definition: FieldDefinition,
+  layers: LayerView,
+  write: PlannedWrite,
+): LayerView {
+  if (write.kind === 'clear') {
+    const { [write.layer]: _cleared, ...rest } = layers
+    return rest
+  }
+  const current = layers[write.layer]
+  const basis =
+    write.layer === 'manual'
+      ? null
+      : write.basisLocales === undefined
+        ? write.basis
+        : overrideBasis({
+            type: definition.type,
+            stored: current?.basis ?? null,
+            seen: write.basis,
+            locales: write.basisLocales,
+          })
+  return {
+    ...layers,
+    [write.layer]: {
+      value: write.value,
+      basis,
+      scope: 'master',
+      observedAt: current?.observedAt ?? new Date().toISOString(),
+    },
+  }
+}
+
+/** One layer of one field as it was before a save and as the save left it. */
+export interface UndoStep {
+  readonly fieldKey: string
+  readonly layer: 'manual' | 'override'
+  /** The value before the save; null = the layer held none. */
+  readonly before: unknown | null
+  /** An override's basis before the save. */
+  readonly beforeBasis: unknown | null
+  /** The value the save left; null = it cleared the layer. */
+  readonly after: unknown | null
+}
+
+/**
+ * The ops that put one layer of a node back as it was, an override with the reference to the till's
+ * value it had; each expects what the save left. `till` is what the till holds now. Null where a
+ * stored value is none of the field's type.
+ */
+export function undoOps(
+  definition: FieldDefinition,
+  nodeId: string,
+  till: unknown | null,
+  step: UndoStep,
+): ChangeSetOp[] | null {
+  const { fieldKey, layer } = step
+  const target = {
+    node: { id: nodeId as `nd_${string}` },
+    fieldKey,
+    layer,
+    scope: 'master' as const,
+  }
+  const expected = { expected: step.after as never }
+  if (step.before === null) return [{ op: 'clearField', ...target, ...expected }]
+  const set = { op: 'setField' as const, ...target, value: step.before as never }
+  const spec = FIELD_TYPES[definition.type]
+  if (!spec.validate(step.before, definition).ok) return null
+  if (layer === 'manual') return [{ ...set, ...expected }]
+  const basis = step.beforeBasis ?? till
+  if (!spec.validate(basis, definition).ok) return null
+  if (till === null) {
+    // apply() takes `expected` over a value the POS no longer holds only with no language named,
+    // and then keeps the reference of a row that is there. So a row the save left is cleared
+    // first, and the earlier reference goes in with the earlier value.
+    return step.after === null
+      ? [{ ...set, basis: basis as never, basisLocales: [], ...expected }]
+      : [
+          { op: 'clearField', ...target, ...expected },
+          { ...set, basis: basis as never },
+        ]
+  }
+  if (sameFieldValue(definition, basis, till)) {
+    return [{ ...set, basis: basis as never, ...expected }]
+  }
+  return [
+    { ...set, basis: till as never, ...expected },
+    { ...set, basis: basis as never },
+  ]
 }

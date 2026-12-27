@@ -69,6 +69,7 @@ import {
   setItemHiddenAction,
   setSectionHiddenAction,
   setSectionLayoutAction,
+  undoSectionNamesAction,
 } from './actions'
 import {
   type ComposerActions,
@@ -97,7 +98,7 @@ import {
 } from './item-param'
 import { itemName, sectionTitle } from './labels'
 import { changedNames, namesAfter, namesWrite } from './names'
-import { NamesPanel } from './names-panel'
+import { type NameAnswers, NamesPanel } from './names-panel'
 import { NewItemDialog } from './new-item-dialog'
 import { NewSectionDialog } from './new-section-dialog'
 import { setItemPaymentModeAction } from './payment-mode-actions'
@@ -312,7 +313,10 @@ export function Composer({
     /** The names the panel showed: what the save must still find there. */
     loaded: ComposerNames,
     onStale: () => void,
+    answers: NameAnswers,
   ): Promise<boolean> {
+    const { keep, take } = answers
+    const answered = keep.length + take.length > 0
     const names = view.sections[sectionId]?.names
     if (!names) return Promise.resolve(false)
     // Only what was typed over: a language that moved on meanwhile keeps its name. The POS's own
@@ -324,13 +328,15 @@ export function Composer({
       else own[language] = text
     }
     const changed = changedNames(names.own, own)
-    if (changed.length === 0) return Promise.resolve(true)
+    if (changed.length === 0 && !answered) return Promise.resolve(true)
+    // A name taken from the POS is no longer ours: the screen shows that at once.
+    for (const language of take) delete own[language]
     const change = (values: LocalizedText, over: ComposerNames) => ({
       op: {
         type: 'setSectionNames' as const,
         sectionId,
         own: values,
-        changed,
+        changed: [...changed, ...take],
         locale,
         mainLocale: defaultLocale,
       },
@@ -344,6 +350,37 @@ export function Composer({
         }),
     })
     const { op, write } = change(own, loaded)
+    // An answer is taken back with the reference to the POS's text it replaced, which only the
+    // server holds: the save says what to send back.
+    if (answered) {
+      let steps: Extract<ActionResult, { ok: true }>['undo']
+      const answer = async () => {
+        const result = await renameSectionAction({
+          venueId,
+          menuId,
+          sectionId,
+          ...namesWrite(changed, own, names.pos),
+          loaded,
+          keep,
+          take,
+        })
+        if (result.ok) steps = result.undo
+        return result
+      }
+      return mutate(
+        op,
+        answer,
+        {
+          id: `names:${sectionId}`,
+          text: owner('st_saved'),
+          stillCurrent: () => true,
+          op: null,
+          write: () =>
+            undoSectionNamesAction({ venueId, menuId, sectionId, steps: [...(steps ?? [])] }),
+        },
+        onStale,
+      )
+    }
     const id = `names:${sectionId}`
     // A section's first name has no Undo: the server refuses a rename that leaves it with none.
     const unnamed = [names.own, names.pos].every((texts) => Object.values(texts).every((v) => !v))
@@ -686,7 +723,8 @@ export function Composer({
     renameSection: (sectionId, title) => {
       setRenaming(null)
       const names = view.sections[sectionId]?.names
-      const loaded = namesAtRename.current ?? names
+      const shown = namesAtRename.current ?? names
+      const loaded = shown && { own: shown.own, pos: shown.pos }
       // After a refusal the next Save is over what is there by then.
       const onStale = () => {
         namesAtRename.current = undefined
@@ -1203,8 +1241,13 @@ export function Composer({
             locales={languages}
             values={named.names.own}
             posNames={named.names.pos}
-            onSave={(next, typed, loaded, onStale) =>
-              saveNames(named.id, next, typed, loaded, onStale)
+            hints={{
+              main: defaultLocale,
+              stale: named.names.stale ?? [],
+              noGuestName: named.names.noGuestName === true,
+            }}
+            onSave={(next, typed, loaded, onStale, answers) =>
+              saveNames(named.id, next, typed, loaded, onStale, answers)
             }
             onClose={() => setNaming(null)}
           />

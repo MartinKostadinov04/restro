@@ -46,8 +46,10 @@ import {
   isTillLinked,
   type NodeNames,
   renamePlan,
+  sectionUndoOps,
 } from '@/server/composer/structure'
 import { getPool } from '@/server/db'
+import type { UndoStep } from '@/server/item-sheet/plan'
 import { logError } from '@/server/log'
 import { getNodeBasics, isNodeInMenu } from '@/server/menus'
 import { personRecord } from '@/server/restro-record'
@@ -129,6 +131,24 @@ const RenameSectionInput = z.strictObject({
   clear: ClearLocales,
   /** The names as the person's screen showed them (#1370). */
   loaded: z.strictObject({ own: StoredNames, pos: StoredNames }).optional(),
+  keep: ClearLocales,
+  take: ClearLocales,
+})
+const UndoSectionNamesInput = z.strictObject({
+  ...Scope,
+  sectionId: nodeId,
+  steps: z
+    .array(
+      z.strictObject({
+        fieldKey: z.literal('title'),
+        layer: z.enum(['manual', 'override']),
+        before: StoredNames.nullable(),
+        beforeBasis: StoredNames.nullable(),
+        after: StoredNames.nullable(),
+      }),
+    )
+    .min(1)
+    .max(2),
 })
 const SectionInput = z.strictObject({ ...Scope, sectionId: nodeId })
 const SetSectionLayoutInput = z.strictObject({
@@ -177,6 +197,13 @@ const TILL_SECTION: ActionResult = { ok: false, error: 'till_section' }
 /** Nothing to change: the request is fine and the menu already says so. */
 const UNCHANGED: ActionResult = { ok: true }
 
+/** What an intent builds: the ops to apply, perhaps with the steps that take them back. */
+type Built =
+  | ChangeSetOp[]
+  | { readonly ops: ChangeSetOp[]; readonly undo: readonly UndoStep[] }
+  | ActionResult
+  | null
+
 /** The answer for a write over something changed since it was loaded (#1370). */
 function stale(venueId: string): ActionResult {
   revalidateVenueScreens(venueId)
@@ -192,9 +219,7 @@ function stale(venueId: string): ActionResult {
  */
 async function perform(
   scope: { readonly venueId: string; readonly menuId: string },
-  build: (
-    context: Context,
-  ) => Promise<ChangeSetOp[] | ActionResult | null> | ChangeSetOp[] | ActionResult | null,
+  build: (context: Context) => Promise<Built> | Built,
   /** Who the change set names instead of the signed-in person. */
   as?: Actor,
 ): Promise<ActionResult> {
@@ -219,8 +244,9 @@ async function perform(
       currency: venue.currency,
     })
     if (built === null) return INVALID
-    if (!Array.isArray(built)) return built
-    const ops = built
+    if ('ok' in built) return built
+    const ops = Array.isArray(built) ? built : built.ops
+    const undo = Array.isArray(built) ? undefined : built.undo
     if (ops.length === 0) return INVALID
 
     const { actor } = await personRecord({ tenantId: organization.id, userId: user.id, sessionId })
@@ -250,7 +276,7 @@ async function perform(
       throw error
     }
     revalidateVenueScreens(venue.id)
-    return { ok: true }
+    return { ok: true, ...(undo === undefined ? {} : { undo }) }
   } catch (error) {
     // redirect() and notFound() are control flow, not failures.
     if (error instanceof Error && 'digest' in error) throw error
@@ -475,7 +501,7 @@ export async function setSectionLayoutAction(input: unknown): Promise<ActionResu
 export async function renameSectionAction(input: unknown): Promise<ActionResult> {
   const parsed = RenameSectionInput.safeParse(input)
   if (!parsed.success) return INVALID
-  const { venueId, menuId, sectionId, title, clear, loaded } = parsed.data
+  const { venueId, menuId, sectionId, title, clear, loaded, keep, take } = parsed.data
   return perform({ venueId, menuId }, async (context) => {
     if (!(await liveSection(context, sectionId))) return null
     const plan = renamePlan({
@@ -486,12 +512,27 @@ export async function renameSectionAction(input: unknown): Promise<ActionResult>
       text: title as LocalizedText,
       ...(clear === undefined ? {} : { clear }),
       ...(loaded === undefined ? {} : { loaded: loaded as NodeNames }),
+      ...(keep === undefined ? {} : { keep }),
+      ...(take === undefined ? {} : { take }),
       languages: context.enabledLocales,
     })
     // The page is read again, so the person sees what is there now.
     if (!plan.ok && plan.stale) return stale(context.venueId)
     if (!plan.ok) return null
-    return plan.ops.length === 0 ? UNCHANGED : plan.ops
+    if (plan.ops.length === 0) return UNCHANGED
+    return plan.undo === undefined ? plan.ops : { ops: plan.ops, undo: plan.undo }
+  })
+}
+
+/** Takes back the answers given about a section's names, with the references they had (#1370). */
+export async function undoSectionNamesAction(input: unknown): Promise<ActionResult> {
+  const parsed = UndoSectionNamesInput.safeParse(input)
+  if (!parsed.success) return INVALID
+  const { venueId, menuId, sectionId, steps } = parsed.data
+  return perform({ venueId, menuId }, async (context) => {
+    if (!(await liveSection(context, sectionId))) return null
+    const doc = await loadMenuDocument(getPool(), context.tenantId, context.menuId)
+    return sectionUndoOps(doc, sectionId, `venue:${context.venueId}`, steps)
   })
 }
 
