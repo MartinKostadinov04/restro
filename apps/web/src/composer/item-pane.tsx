@@ -229,7 +229,9 @@ function SectionHeader({ sectionId }: { sectionId: NodeId }) {
     languages,
   } = useComposer()
   const editing = canEdit && renaming?.kind === 'section' && renaming.id === sectionId
+  const typed = renaming?.kind === 'section' ? renaming.typed : undefined
   const pencil = useFocusAfterRename(editing)
+  const discardLabel = useTranslations('itemSheet.panel')('discard')
   const lineText = useSectionLineText()
   const lineId = useId()
   const section = view.sections[sectionId]
@@ -243,6 +245,8 @@ function SectionHeader({ sectionId }: { sectionId: NodeId }) {
         {editing ? (
           <RenameField
             initial={section.title}
+            typed={typed}
+            cancelLabel={typed === undefined ? undefined : discardLabel}
             label={t('rename.sectionLabel', { name: title })}
             onSave={(next) => renameSection(sectionId, next)}
             onCancel={() => startRename(null)}

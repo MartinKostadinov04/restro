@@ -16,7 +16,8 @@ export type Selection = NodeId | 'unsorted'
 
 /** The section or item whose name is being edited in place. */
 export type RenameTarget =
-  | { readonly kind: 'section'; readonly id: NodeId }
+  // `typed`: a rename refused because the name changed meanwhile, to press Save on again (#1370).
+  | { readonly kind: 'section'; readonly id: NodeId; readonly typed?: string }
   | { readonly kind: 'item'; readonly id: NodeId }
 
 export type { TagDraft }

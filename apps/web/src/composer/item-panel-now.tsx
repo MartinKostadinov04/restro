@@ -187,6 +187,7 @@ export function ComposerItemSheet({
       itemId={itemId}
       place={place}
       now={<ItemPanelNow itemId={itemId} />}
+      storedKey={String(view.items[itemId]?.hiddenBySetting === true)}
       menu={<MoveEntries itemId={itemId} />}
       onReopen={() => openItem(itemId)}
     />

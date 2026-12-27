@@ -2,6 +2,8 @@
 // export async functions only. The client shows `error` as a toast (messages `composer.errors`)
 // and the optimistic change rolls back by itself.
 
+import type { UndoStep } from '@/server/item-sheet/plan'
+
 /**
  * - `not_found`: the venue, menu or node is not the signed-in organisation's (or is gone);
  * - `invalid`: the request is malformed or asks for something the rules forbid;
@@ -31,5 +33,10 @@ export type ActionErrorCode =
  * the job that tells guests could not be queued: guests follow within a few minutes anyway.
  */
 export type ActionResult =
-  | { readonly ok: true; readonly warning?: 'live_not_queued' }
+  | {
+      readonly ok: true
+      readonly warning?: 'live_not_queued'
+      /** What takes the change back, where putting the names back would not (#1370). */
+      readonly undo?: readonly UndoStep[]
+    }
   | { readonly ok: false; readonly error: ActionErrorCode }

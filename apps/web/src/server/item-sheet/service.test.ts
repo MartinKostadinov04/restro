@@ -1613,4 +1613,76 @@ describe.skipIf(!hasDatabase)('the item sheet against Postgres (as the restro_ap
       expect(field(undone, 'portion')).toMatchObject({ provenance: 'stale', value: ours })
     })
   })
+
+  describe('choosing how an item is ordered while that setting hides it (#1370)', () => {
+    const manual = (node: string, fieldKey: string, value: unknown) => ({
+      op: 'setField',
+      node: { id: node },
+      fieldKey,
+      layer: 'manual',
+      scope: 'master',
+      value,
+    })
+    async function itemWith(values: Readonly<Record<string, unknown>>) {
+      const id = newId('nd')
+      await apply(
+        app,
+        tenant,
+        changeSet('manual', [
+          { op: 'createNode', id, nodeType: 'item', parent: null, status: 'active' },
+          ...Object.entries({ name: { bg_BG: 'Мохито' }, ...values }).map(([key, value]) =>
+            manual(id, key, value),
+          ),
+        ]),
+      )
+      return id
+    }
+    const stored = async (id: string) => ({
+      order_mode: (await storedRow(id, 'order_mode', 'manual'))?.value,
+      visible: (await storedRow(id, 'visible', 'manual'))?.value,
+    })
+    const chosen = async (id: string, value: string) => {
+      const saved = await saveItem(scopeOf(id), services, actor, {
+        edits: [{ kind: 'value', fieldKey: 'order_mode', value }],
+      })
+      if (!saved.ok) throw new Error(saved.error)
+      return saved
+    }
+    const undone = async (id: string, steps: Awaited<ReturnType<typeof chosen>>['undo']) =>
+      okData(await undoItemSave(scopeOf(id), services, actor, steps ?? []))
+
+    it.each(['ask_waiter', 'orderable'])(
+      'keeps it off under the switch’s own hide when %s is chosen; Undo takes both back',
+      async (choice) => {
+        const id = await itemWith({ order_mode: 'hidden' })
+        const saved = await chosen(id, choice)
+        expect(await stored(id)).toEqual({ order_mode: choice, visible: false })
+        await undone(id, saved.undo)
+        expect(await stored(id)).toEqual({ order_mode: 'hidden', visible: undefined })
+      },
+    )
+
+    it('leaves a hide the switch had put, also after Undo', async () => {
+      const id = await itemWith({ order_mode: 'hidden', visible: false })
+      const saved = await chosen(id, 'ask_waiter')
+      expect(await stored(id)).toEqual({ order_mode: 'ask_waiter', visible: false })
+      await undone(id, saved.undo)
+      expect(await stored(id)).toEqual({ order_mode: 'hidden', visible: false })
+    })
+
+    it('adds no hide to an item the setting does not hide', async () => {
+      const id = await itemWith({})
+      await chosen(id, 'ask_waiter')
+      expect(await stored(id)).toEqual({ order_mode: 'ask_waiter', visible: undefined })
+    })
+
+    it('takes back no other flag as an Undo of that hide', async () => {
+      const id = await itemWith({ visible: false })
+      const answer = await undoItemSave(scopeOf(id), services, actor, [
+        { fieldKey: 'visible', layer: 'manual', before: true, beforeBasis: null, after: false },
+      ])
+      expect(answer).toMatchObject({ ok: false, error: 'read_only' })
+      expect(await stored(id)).toMatchObject({ visible: false })
+    })
+  })
 })

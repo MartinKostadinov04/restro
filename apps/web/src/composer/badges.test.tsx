@@ -5,13 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 
 import { renderWithIntl } from '@/test-utils'
-import {
-  HiddenBadge,
-  IssuesBadge,
-  NameFromTillBadge,
-  NameFromTillNotice,
-  OriginBadge,
-} from './badges'
+import { HiddenBadge, IssuesBadge, NameFromTillBadge, OriginBadge } from './badges'
 import type { ComposerIssue } from './view-model'
 
 describe('HiddenBadge: new items the sync held for review (S3-04)', () => {
@@ -134,18 +128,6 @@ describe('the warning that the name shown is the till’s own (D75)', () => {
     await user.click(screen.getByTestId('name-from-till-badge'))
     expect((await screen.findByTestId('name-from-till-help')).textContent).toBe(
       'Fill in the public name in Kasa 2, or rename the section here.',
-    )
-  })
-
-  it('the item sheet’s notice carries both lines without a hover, in both languages', () => {
-    const { unmount } = renderWithIntl(<NameFromTillNotice />, { tillLabel: 'Kasa 2' })
-    const notice = screen.getByTestId('name-from-till-notice')
-    expect(notice.textContent).toContain('Menu name missing in Kasa 2: its own name is shown')
-    expect(notice.textContent).toContain('Fill in the public name in Kasa 2, or type a name here.')
-    unmount()
-    renderWithIntl(<NameFromTillNotice />, { locale: 'bg', tillLabel: 'Kasa 2' })
-    expect(screen.getByTestId('name-from-till-notice').textContent).toContain(
-      'Попълнете публичното име в Kasa 2 или въведете име тук.',
     )
   })
 })

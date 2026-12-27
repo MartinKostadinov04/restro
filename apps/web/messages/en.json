@@ -266,7 +266,6 @@
       "reviewHint": "{source}'s text changed after this translation was written. It stays live. Edit it, or confirm it is still correct.",
       "confirm": "Translation is correct",
       "placeholder": "No text yet",
-      "heldByTill": "Held by {source}",
       "tillGone": "{source} has no text in this language now."
     },
     "media": {
@@ -383,6 +382,16 @@
       "history": "History",
       "save": "Save",
       "undo": "Undo"
+    },
+    "nameHint": {
+      "changed": "{source} changed the name after you set your own. Which one should guests see?",
+      "keep": "Keep it",
+      "use": "Use it",
+      "tillName": "In {source}: {name}.",
+      "useTill": "Use that name",
+      "emptyFromTill": "Left empty, guests see the name from {source}: {name}.",
+      "noGuestName": "{source} has no name for guests. They now see “{name}”.",
+      "guestsSee": "Guests in {language} now see “{name}”."
     }
   },
   "devItemSheet": {

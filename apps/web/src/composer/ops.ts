@@ -10,6 +10,7 @@ import {
   type Money,
   MoneySchema,
   type NodeId,
+  type Scope,
 } from '@restro/core'
 
 import type { KeyedId } from './plan'
@@ -132,25 +133,39 @@ export function createItemOps(input: {
  * Hide or show an item. Hiding writes `visible = false` in the manual layer. Showing only
  * removes that value (and makes a held-back item active again): the till layer is never
  * written, so an item the till hides stays hidden (rule 5).
+ *
+ * An item can also be hidden by its ordering setting (#1370): showing clears that in the same
+ * change, and the Undo of showing writes it back, alone or with our own hide.
  */
 export function setItemHiddenOps(input: {
   itemId: NodeId
   hidden: boolean
   /** The item's status now: a `hidden` item is made `active` when shown. */
   status: string
+  /** Showing: the scopes whose stored ordering setting is "hidden". */
+  settingScopes?: readonly Scope[]
+  /** Hiding, for Undo: the ordering setting "hidden" again, alone or beside our own hide. */
+  setting?: 'alone' | 'also'
 }): ChangeSetOp[] {
-  const { itemId, hidden, status } = input
+  const { itemId, hidden, status, settingScopes = [], setting } = input
   if (hidden) {
-    return [
-      {
-        op: 'setField',
-        node: { id: itemId },
-        fieldKey: 'visible',
-        layer: 'manual',
-        scope: 'master',
-        value: false,
-      },
-    ]
+    const hide: ChangeSetOp = {
+      op: 'setField',
+      node: { id: itemId },
+      fieldKey: 'visible',
+      layer: 'manual',
+      scope: 'master',
+      value: false,
+    }
+    const set: ChangeSetOp = {
+      op: 'setField',
+      node: { id: itemId },
+      fieldKey: 'order_mode',
+      layer: 'manual',
+      scope: 'master',
+      value: 'hidden',
+    }
+    return [...(setting === 'alone' ? [] : [hide]), ...(setting === undefined ? [] : [set])]
   }
   const ops: ChangeSetOp[] = [
     {
@@ -160,6 +175,15 @@ export function setItemHiddenOps(input: {
       layer: 'manual',
       scope: 'master',
     },
+    ...settingScopes.map(
+      (scope): ChangeSetOp => ({
+        op: 'clearField',
+        node: { id: itemId },
+        fieldKey: 'order_mode',
+        layer: 'manual',
+        scope,
+      }),
+    ),
   ]
   if (status === 'hidden') ops.push({ op: 'setNodeStatus', node: { id: itemId }, status: 'active' })
   return ops

@@ -287,7 +287,10 @@ export function SectionMenu({ sectionId }: { sectionId: NodeId }) {
           <PencilIcon aria-hidden />
           {t('actions.rename')}
         </DropdownMenuItem>
-        {canEdit && !gone && languages.length > 1 && section.names ? (
+        {canEdit &&
+        !gone &&
+        section.names &&
+        (languages.length > 1 || (section.names.stale?.length ?? 0) > 0) ? (
           <DropdownMenuItem
             data-testid="section-names"
             onSelect={() => {

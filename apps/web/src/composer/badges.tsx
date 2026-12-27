@@ -5,7 +5,6 @@
 // for want of a public one (D75), and how many problems the resolver found.
 // `{source}` is the name of the till the menu comes from (`useTillLabel`, brief CF-03).
 import type { Locale } from '@restro/core'
-import { AlertTriangleIcon } from 'lucide-react'
 import { useLocale, useTranslations } from 'next-intl'
 
 import { Badge } from '@/components/ui/badge'
@@ -50,7 +49,7 @@ export function HiddenBadge({ hiddenBy }: { hiddenBy: ItemHiddenBy | 'section' }
   }
   return (
     <Badge variant="secondary" data-testid="hidden-badge" data-hidden-by={hiddenBy}>
-      {hiddenBy === 'other' ? t('hiddenOther') : t('hidden')}
+      {hiddenBy === 'other' || hiddenBy === 'setting' ? t('hiddenOther') : t('hidden')}
     </Badge>
   )
 }
@@ -102,25 +101,6 @@ export function NameFromTillBadge({
         <p data-testid="name-from-till-help">{t(helpKey(target, readOnly), { source })}</p>
       </PopoverContent>
     </Popover>
-  )
-}
-
-/** The same warning in full, with its help line, for the item sheet. */
-export function NameFromTillNotice({ readOnly = false }: { readOnly?: boolean }) {
-  const t = useTranslations('composer.badges')
-  const source = useTillLabel()
-  return (
-    <section
-      aria-label={t('nameFromTill', { source })}
-      data-testid="name-from-till-notice"
-      className="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning/10 p-3 text-sm"
-    >
-      <AlertTriangleIcon className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
-      <div className="grid gap-0.5">
-        <p className="font-medium">{t('nameFromTill', { source })}</p>
-        <p className="text-muted-foreground">{t(helpKey('item', readOnly), { source })}</p>
-      </div>
-    </section>
   )
 }
 

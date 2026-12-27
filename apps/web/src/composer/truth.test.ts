@@ -194,8 +194,25 @@ const CASES: [string, Case, string | null, boolean][] = [
     true,
   ],
   [
-    'another setting hides it',
+    'its ordering setting hides it, which its own switch clears (#1370)',
     { values: without('nothing', [row(ids.item, 'order_mode', 'manual', 'hidden')]) },
+    null,
+    false,
+  ],
+  [
+    'the owner hid it and its ordering setting does too',
+    {
+      values: without('nothing', [
+        row(ids.item, 'visible', 'manual', false),
+        row(ids.item, 'order_mode', 'manual', 'hidden'),
+      ]),
+    },
+    null,
+    false,
+  ],
+  [
+    'the till’s ordering setting hides it',
+    { values: without('nothing', [row(ids.item, 'order_mode', 'till', 'hidden', venueScope)]) },
     'lockedOther',
     true,
   ],
