@@ -691,6 +691,12 @@ export interface SongStrings {
      */
     readonly withDj: string
     /**
+     * In the step's place, where no payment can be taken here and this song has no free way in,
+     * at a venue that takes free requests for other songs (issue 1422). It is about this song
+     * alone and says nothing about anybody else's money (D162).
+     */
+    readonly songCannotPay: string
+    /**
      * Under it, only where a greeting is offered: the venue takes greetings tied to a song (D169)
      * and either has a price for one or gives that kind away (D196).
      */
@@ -1758,6 +1764,8 @@ const EN: Strings = {
       kindFree: 'Free',
       kindFreeHint: 'It waits behind every paid request.',
       withDj: 'This song is already with the DJ, so asking for it costs nothing.',
+      songCannotPay:
+        'Paying isn’t available here right now, so this song can’t be asked for. Choose another one.',
       withDjOffer: 'Would you like to send a greeting with it?',
     },
     greetingOnly: {
@@ -1914,7 +1922,7 @@ const EN: Strings = {
       greeting_limit_reached:
         'You already have as many greetings waiting as you can. Send another once one of them is over.',
       no_price: 'This venue hasn’t set a price for this yet.',
-      paying_unavailable: 'Paying isn’t available here right now, so requests can’t be taken.',
+      paying_unavailable: 'Paying isn’t available here right now, so paid requests can’t be taken.',
       unknown_song: 'We couldn’t find that song. Search again.',
       already_with_dj: 'It is with the DJ now, so it can’t be taken back.',
       request_settled: 'That request is already over.',
@@ -2563,6 +2571,8 @@ const BG: Strings = {
       kindFree: 'Безплатно',
       kindFreeHint: 'Чака след всички платени заявки.',
       withDj: 'Тази песен вече е при диджея, така че да я поискате не струва нищо.',
+      songCannotPay:
+        'В момента плащането не е налично, затова тази песен не може да се заяви. Изберете друга.',
       withDjOffer: 'Искате ли да изпратите поздрав с нея?',
     },
     greetingOnly: {
@@ -2716,7 +2726,8 @@ const BG: Strings = {
       greeting_limit_reached:
         'Вече имате максималния брой чакащи поздрави. Изпратете нов, щом някой от тях приключи.',
       no_price: 'Заведението още не е определило цена за това.',
-      paying_unavailable: 'В момента плащането не е налично, затова не могат да се приемат заявки.',
+      paying_unavailable:
+        'В момента плащането не е налично, затова не могат да се приемат платени заявки.',
       unknown_song: 'Не намерихме тази песен. Потърсете отново.',
       already_with_dj: 'Вече е при диджея, затова не може да се оттегли.',
       request_settled: 'Тази заявка вече приключи.',

@@ -734,8 +734,8 @@ test('the offer on a song the DJ already has opens the greeting with that song c
 
 // Issue 1209: a lost answer, then the other choice. The request is made and only its answer is lost,
 // so the second send is a new one and is refused, and the guest sees the first request and takes it
-// back. The browser keeps the session cookie the lost answer carried, as a phone that has had any
-// earlier answer holds it.
+// back. The browser holds the session cookie already: the read of the song state issued it before
+// anything was sent (issue 1422).
 test('a free ask whose answer was lost, sent again as a paid one, is refused and can be taken back', async ({
   page,
 }) => {

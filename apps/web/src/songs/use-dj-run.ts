@@ -20,7 +20,7 @@ const DONE_MS = 8000
 /** The write that puts a mark back, offered on the toast. */
 export interface DjUndo {
   readonly act: () => Promise<SongWriteResult>
-  readonly done: string
+  readonly done: string | ((details: DjDetails) => string)
 }
 
 /** What the command answered, for a toast worded from what it did (#1088). */
@@ -101,7 +101,10 @@ export function useDjRun(after: () => void): {
                   onClick: () => {
                     void attempt(undo.act).then((back) => {
                       if (back.ok) {
-                        toast.success(undo.done, { id: `${spec.id}:undo`, duration: DONE_MS })
+                        toast.success(
+                          typeof undo.done === 'string' ? undo.done : undo.done(back.details),
+                          { id: `${spec.id}:undo`, duration: DONE_MS },
+                        )
                       } else {
                         toast.error(failureText(back.error), {
                           id: `${spec.id}:undo`,

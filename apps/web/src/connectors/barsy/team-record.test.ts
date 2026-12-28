@@ -73,7 +73,7 @@ describe.skipIf(!hasDatabase)('what Restro’s team changes on a barsy organisat
       (
         await owner.query<{ seq: string; venue: string; line: string; actor: string }>(
           `select seq::text, venue_id as venue, concat_ws(':', kind, reason) as line, actor
-             from restro.log_entries where tenant_id = $1 order by seq`,
+             from restro.log_entries where tenant_id = $1 order by log_entries.seq`,
           [tenant],
         )
       ).rows

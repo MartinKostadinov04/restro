@@ -2,9 +2,15 @@
 // S3-compatible API. Nothing is public: the admin sees images through presigned GET URLs that
 // expire (`getUrl`), and the guest app will get stable CDN URLs with variants in Stage 3 (the
 // Platform handed out 24-hour presigned downloads; platform-reference pitfall 8).
-import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3'
+import {
+  DeleteObjectCommand,
+  GetObjectCommand,
+  PutObjectCommand,
+  S3Client,
+} from '@aws-sdk/client-s3'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 
+import { parseAssetKey } from './keys'
 import type { AssetStore } from './types'
 
 /** Longest presigned URL S3-compatible stores accept: seven days. */
@@ -74,5 +80,12 @@ export class R2AssetStore implements AssetStore {
     return getSignedUrl(this.client, new GetObjectCommand({ Bucket: this.bucket, Key: key }), {
       expiresIn,
     })
+  }
+
+  async delete(key: string): Promise<void> {
+    // The purge is the only caller: a key of any other shape is a mistake, never a photo.
+    if (parseAssetKey(key) === null) throw new Error('not the key of an asset original')
+    // S3 answers success for a key that is not there, so a repeated delete is a no-op.
+    await this.client.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: key }))
   }
 }

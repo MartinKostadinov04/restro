@@ -21,6 +21,13 @@ export interface AssetStore {
    * photo variants from the original (S3-01b); the web app shows originals through `getUrl`.
    */
   get(key: string): Promise<Uint8Array | null>
+
+  /**
+   * Removes the original stored under `key`; a key that holds nothing is a no-op, so a repeated
+   * delete is safe. Only the worker's photo cleanup calls it (#830), once the photo's row is gone.
+   * The published sizes are in the other store: `PublishStore.delete`.
+   */
+  delete(key: string): Promise<void>
 }
 
 /** How long the admin's image links stay valid: an hour covers a long editing session. */

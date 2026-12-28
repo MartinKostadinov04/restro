@@ -24,6 +24,9 @@ class MemoryStore implements AssetStore {
   async get(key: string) {
     return this.objects.get(key)?.bytes ?? null
   }
+  async delete(key: string) {
+    this.objects.delete(key)
+  }
 }
 
 const ORIGIN = 'http://localhost:3000'

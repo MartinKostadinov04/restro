@@ -21,8 +21,8 @@ import {
   newId,
   tillSource,
 } from '@restro/core'
-import { type ApplyRejection, apply, createAsset } from '@restro/core/apply'
-import { assets, sourceLinks, sourceRecords, withTenant } from '@restro/db'
+import { type ApplyRejection, apply, claimStoredAssets, createAsset } from '@restro/core/apply'
+import { sourceLinks, sourceRecords, withTenant } from '@restro/db'
 import { and, eq } from 'drizzle-orm'
 
 import type { IntegrationSession, SyncEnvironment } from './context'
@@ -242,7 +242,7 @@ async function currentRecord(
  * The job is checked against the article's current record twice: before the download (so an
  * obsolete job asks the picture server for nothing) and again just before the write (the
  * download takes a while, and the pull may have changed or removed the picture meanwhile). In the
- * second case the stored asset stays; unused assets are cleaned up later (tracker T53).
+ * second case the stored asset stays; unused assets are cleaned up later (#830).
  */
 export async function fetchPhoto(
   env: SyncEnvironment,
@@ -267,20 +267,12 @@ export async function fetchPhoto(
   }
   const checksum = createHash('sha256').update(bytes).digest('hex')
 
-  // The same bytes are stored once.
-  const [existing] = await withTenant(env.pool, tenantId, (tx) =>
-    tx
-      .select({ id: assets.id })
-      .from(assets)
-      .where(
-        and(
-          eq(assets.checksum, checksum),
-          eq(assets.origin, 'connector'),
-          eq(assets.status, 'stored'),
-        ),
-      )
-      .limit(1),
-  )
+  // The same bytes are stored once. Claimed, not only read: the nightly cleanup may be about to
+  // remove this very photo because nothing has used it for a while (#830).
+  const [existing] = await claimStoredAssets(env.pool, tenantId, {
+    checksums: [checksum],
+    origin: 'connector',
+  })
   let assetId = existing?.id
   let reused = true
   if (assetId === undefined) {

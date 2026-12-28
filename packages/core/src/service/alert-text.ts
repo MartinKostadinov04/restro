@@ -170,6 +170,8 @@ interface Strings {
   readonly payingPausedBody: (source: string) => string
   readonly payingUnstable: (venue: string) => string
   readonly paymentStuck: (venue: string, table: string) => string
+  /** The same of a song request's payment (#1214), by the fault its code names. */
+  readonly songPaymentStuck: Readonly<Record<SongStuckFault, (venue: string) => string>>
   /** The payment's last call and its answer, as codes, for Restro's team (#1290). */
   readonly lastCall: (call: string, answer: string) => string
   /** A payment nobody knows the end of, for Restro's team (D213): no amount, and no song's name. */
@@ -449,6 +451,15 @@ const EN: Strings = {
     `The payment provider is not answering. Ordering goes on; take payments in ${source}.`,
   payingUnstable: (venue) => `${venue}: card payments in the app are unstable`,
   paymentStuck: (venue, table) => `${venue}: a card payment is not moving on (${table})`,
+  songPaymentStuck: {
+    capture_not_due: (venue) => `${venue}: a song request’s payment was taken when it was not due`,
+    captured_above_due: (venue) => `${venue}: more was taken for a song request than was due`,
+    not_released: (venue) =>
+      `${venue}: a card hold for a song request should be released, but may still stand`,
+    not_taken: (venue) =>
+      `${venue}: a song request’s payment is due, but there is no record that it was taken`,
+    other: (venue) => `${venue}: a song request’s payment needs checking`,
+  },
   lastCall: (call, answer) => `Last call: ${call}, answer: ${answer}.`,
   accessWaiting: (venue, step) =>
     `${venue}: ${
@@ -734,6 +745,16 @@ const BG: Strings = {
     `Доставчикът на плащания не отговаря. Поръчките продължават; приемайте плащания в ${source}.`,
   payingUnstable: (venue) => `${venue}: плащането с карта в приложението е нестабилно`,
   paymentStuck: (venue, table) => `${venue}: плащане с карта не продължава (${table})`,
+  songPaymentStuck: {
+    capture_not_due: (venue) =>
+      `${venue}: плащане за музикална заявка е взето, без да е било дължимо`,
+    captured_above_due: (venue) => `${venue}: за музикална заявка е взето повече от дължимото`,
+    not_released: (venue) =>
+      `${venue}: задържане по карта за музикална заявка трябва да бъде освободено, но може още да е в сила`,
+    not_taken: (venue) =>
+      `${venue}: плащане за музикална заявка е дължимо, но няма запис, че е взето`,
+    other: (venue) => `${venue}: плащане за музикална заявка трябва да се провери`,
+  },
   lastCall: (call, answer) => `Последна заявка: ${call}, отговор: ${answer}.`,
   accessWaiting: (venue, step) =>
     `${venue}: ${
@@ -1042,6 +1063,26 @@ function lastCallBody(details: AlertWords['details'], words: Strings): string {
   return call === null || answer === null ? '' : words.lastCall(call, answer)
 }
 
+/** What is wrong with a stuck song payment, by the code its alert carries (#1214). */
+type SongStuckFault =
+  | 'capture_not_due'
+  | 'captured_above_due'
+  | 'not_released'
+  | 'not_taken'
+  | 'other'
+
+function songStuckFault(code: unknown): SongStuckFault {
+  switch (code) {
+    case 'capture_not_due':
+    case 'captured_above_due':
+    case 'not_released':
+    case 'not_taken':
+      return code
+    default:
+      return 'other'
+  }
+}
+
 /** True where the alert is about a song request's payment, which has no table (#796). */
 function aboutSong(alert: AlertWords, context: MessageContext): boolean {
   return context.tableLabel === null && typeof alert.details.songRequestId === 'string'
@@ -1257,6 +1298,12 @@ export function alertMessage(
             alert.details.waitsFor === 'record'
               ? words.refundUnsavedBody(provider, paymentId)
               : words.refundUnansweredBody(provider, paymentId),
+        }
+      }
+      if (aboutSong(alert, context)) {
+        return {
+          title: words.songPaymentStuck[songStuckFault(alert.details.code)](venueName),
+          body: lastCallBody(alert.details, words),
         }
       }
       return {

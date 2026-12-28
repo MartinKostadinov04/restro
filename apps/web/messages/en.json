@@ -3233,7 +3233,7 @@
     "lg_sq_played": "Song request played",
     "lg_sq_not_played": "Song request not played: the money goes back",
     "lg_sq_withdrawn": "Song request withdrawn by the guests: the money goes back",
-    "lg_sq_support_withdrawn": "One of the guests who asked for this song withdrew; the request stays for the others",
+    "lg_sq_support_withdrawn": "One of the guests who asked for this song withdrew",
     "lg_sq_released": "Song request let go after the time it was promised: nothing taken",
     "lg_sq_not_confirmed": "Song request let go because no payment went through: nothing taken",
     "lg_sq_swept": "Song request let go at the night's end: nothing taken",
@@ -4586,12 +4586,14 @@
       "played": "Marked played: {song}",
       "notPlayed": "Marked as not played: {song}. The money is released.",
       "undo": "Undo",
-      "undone": "Mark undone: {song} is back with you",
+      "undone": "Mark undone: {song}",
+      "undoneReleased": "Mark undone, but {song} is no longer requested. No money was taken.",
       "notPlayedFree": "Marked as not played: {song}",
       "greetingRead": "Greeting marked read out",
       "greetingNotRead": "Greeting marked as not read out. The money is released.",
       "greetingNotReadFree": "Greeting marked as not read out.",
-      "greetingUndone": "Mark undone: the greeting is back with you"
+      "greetingUndone": "Mark undone: the greeting is back with you",
+      "greetingUndoneReleased": "Mark undone, but the greeting is no longer requested. No money was taken."
     },
     "song": {
       "unknown": "Unknown song"

@@ -83,6 +83,10 @@ export class LocalAssetStore implements AssetStore {
     }
   }
 
+  async delete(key: string): Promise<void> {
+    await rm(this.pathOf(key), { force: true })
+  }
+
   /** The secret links are signed with, for the route that verifies them. */
   get linkSecret(): string {
     return this.secret

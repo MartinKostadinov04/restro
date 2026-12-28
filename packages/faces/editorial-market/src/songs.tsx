@@ -654,7 +654,7 @@ function Decide({
           {words.decide.change}
         </button>
         <p role="status" className="sg-note">
-          {words.refusal.paying_unavailable}
+          {words.decide.songCannotPay}
         </p>
         <SongMark words={words} />
       </Panel>

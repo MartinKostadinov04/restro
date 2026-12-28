@@ -170,10 +170,11 @@ describe.skipIf(!hasPurge)('the purge of a removed POS instance (as the restro_p
     world = await createWorld(fake, { database: db })
     purgePool = createPool(db.purgeUrl, { max: 1, applicationName: 'restro-purge-tests' })
     jobs = new Map(
-      createPurgeJobs({ purgeDatabaseUrl: db.purgeUrl, publishStore: store }).map((job) => [
-        job.name,
-        job,
-      ]),
+      createPurgeJobs({
+        purgeDatabaseUrl: db.purgeUrl,
+        publishStore: store,
+        assetStore: { delete: async () => undefined },
+      }).map((job) => [job.name, job]),
     )
   }, SETUP_TIMEOUT_MS)
 
