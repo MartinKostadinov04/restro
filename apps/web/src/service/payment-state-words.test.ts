@@ -13,6 +13,8 @@ import {
 import * as shell from '@restro/shell'
 import { describe, expect, it } from 'vitest'
 
+import { type PayWhyOf, paymentWhy } from '@/server/tonight/payment-why'
+
 import {
   PAYMENT_ANSWER_WORDS,
   PAYMENT_RELEASE_REASONS,
@@ -20,6 +22,7 @@ import {
   reconnectHelps,
   releaseReasonWord,
 } from './payment-state-words'
+import { payWhyText } from './payment-why'
 
 const messages = (locale: 'en' | 'bg'): Record<string, string> =>
   JSON.parse(
@@ -111,14 +114,41 @@ describe('the release reasons', () => {
     expect(word(null)).toBeNull()
   })
 
-  it('never says a payment was not completed where it was charged, or where nobody knows (#1290)', () => {
+  it.each([
+    [
+      'hold_refused',
+      "the card payment couldn't be started",
+      'плащането с карта не можа да започне',
+    ],
+    ['capture_refused', "the card couldn't be charged", 'картата не можа да бъде таксувана'],
+  ])('says %s in the words the Log says it in, and names no provider (#1290)', (reason, en, bg) => {
+    for (const [locale, words, before] of [
+      ['en', en, 'Why: '],
+      ['bg', bg, 'Причина: '],
+    ] as const) {
+      const say = (key: string, values: Record<string, string | number> = {}) =>
+        (messages(locale)[key] ?? key).replace(/\{(\w+)\}/g, (_, name) => String(values[name]))
+      const ended = { state: 'released', reason }
+      expect(releaseReasonWord(say, ended, 'Mistral')).toBe(words)
+      for (const of of ['table', 'card', 'song', 'greeting', 'booking'] satisfies PayWhyOf[]) {
+        const state = of === 'booking' ? 'not_held' : 'released'
+        const why = paymentWhy({ of, state, reason, provider: 'Stripe' })
+        const speaker = { say, source: 'Mistral', who: () => 'Maria' }
+        expect(why === null ? null : payWhyText(why, speaker), of).toBe(`${before}${words}`)
+      }
+    }
+  })
+
+  it('says of a charged payment, or one nobody knows of, only what stays true of it (#1290)', () => {
     const say = (key: string) => messages('bg')[key] ?? key
     const word = (state: string | null, reason: string) =>
       releaseReasonWord(say, { state, reason }, 'Mistral')
     for (const state of ['captured', 'outcome_unknown']) {
-      expect(word(state, 'expired'), state).toBeNull()
-      // Only that reason is untrue there.
-      expect(word(state, 'bill_changed'), state).toBe('сметката се промени')
+      const drawn = Object.keys(PAYMENT_RELEASE_REASONS).filter(
+        (reason) =>
+          releaseReasonWord(say, { state, reason, cancelledBy: 'guest' }, 'Mistral') !== null,
+      )
+      expect(drawn, state).toEqual(['cancelled', 'paying_paused', 'access_refused'])
     }
     for (const state of ['released', 'capture_failed', 'not_charged', null]) {
       expect(word(state, 'expired'), String(state)).toBe('плащането с карта не беше завършено')

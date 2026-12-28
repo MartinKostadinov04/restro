@@ -1238,6 +1238,29 @@ describe.skipIf(!hasDatabase)('what a payment keeps of why it stopped (restro_ap
       expect(read.payment(gone, null)).toBeNull()
     })
 
+    it('is never read from the Log of another venue', async () => {
+      const { actor, by } = await member('Mila')
+      const { id, cards } = await shared(['cancelled'])
+      const [card] = cards as [string]
+      await wrote(id, { actor, card, from: 'held', to: 'releasing' })
+      await wrote(id, { actor, from: 'awaiting_guest', to: 'cancelling' })
+      const second = newId('vn')
+      await world.owner.query(
+        `insert into restro.venues (id, tenant_id, name, slug, public_id, settings)
+         select $1, tenant_id, $1, $1, $2, settings from restro.venues where id = $3`,
+        [second, randomUUID().replaceAll('-', '').slice(0, 12), world.venueId],
+      )
+      // Both venues are one business's, so row security shows it the entries of both.
+      const readFor = (venueId: string) =>
+        withTenant(world.app, world.tenantId, async (tx) => {
+          const read = await cancelsOf(tx, venueId, [id])
+          return [read.payment(id, true), read.card(id, card)]
+        })
+      const staff = { cancelledBy: 'staff', by }
+      expect(await readFor(world.venueId)).toEqual([staff, staff])
+      expect(await readFor(second)).toEqual([null, null])
+    })
+
     it('is not known for a card whose own cancel came before, by nobody who can be named', async () => {
       const { actor, by } = await member('Mila')
       const { id, cards } = await shared(['cancelled', 'cancelled'])

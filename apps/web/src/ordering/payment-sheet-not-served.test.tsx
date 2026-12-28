@@ -118,17 +118,20 @@ describe('who cancelled the payment, on its sheet (#1290)', () => {
   })
 })
 
-describe('a payment whose time ran out, on its sheet (#1290)', () => {
-  const words = "the card payment wasn't completed"
+describe.each([
+  ['expired', "the card payment wasn't completed"],
+  ['hold_refused', "the card payment couldn't be started"],
+  ['capture_refused', "the card couldn't be charged"],
+])('a payment that ended with %s, on its sheet (#1290)', (reason, words) => {
   const sheet = (row: string, step: string) =>
     detail({
-      row: { ...detail().row, state: row, reason: 'expired', receiptNumber: null },
+      row: { ...detail().row, state: row, reason, receiptNumber: null },
       steps: [
         {
           time: '01:05',
           kind: 'payment.state',
           state: step,
-          reason: 'expired',
+          reason,
           by: { who: { kind: 'restro' }, telegram: false },
         },
       ],

@@ -14,7 +14,7 @@ import type {
   SongMoneyReason,
 } from '@restro/core/service'
 
-import { completedOrUnknown, type PayWhy, type WhyNamed, type WhyWord } from '@/service/payment-why'
+import { type PayWhy, untrueOnceCharged, type WhyNamed, type WhyWord } from '@/service/payment-why'
 
 import type { WhoView } from './who'
 
@@ -52,7 +52,7 @@ const ACCESS_WORDS: Readonly<Record<string, WhyWord>> = {
 const PAUSED = word('pr_paying_paused')
 const EXPIRED = word('pr_expired')
 const HOLD_REFUSED = word('pr_hold_refused')
-const CAPTURE_REFUSED = word('pw_capture_refused', 'provider')
+const CAPTURE_REFUSED = word('pw_capture_refused')
 
 /** A cancelled table's payment, by who cancelled it: only a group payment can be the staff's. */
 const CANCELLED = {
@@ -109,7 +109,7 @@ const songWords = (greeting: boolean) =>
     night_ended: word('pw_night_ended'),
     hold_refused: HOLD_REFUSED,
     hold_expired: EXPIRED,
-    hold_unknown: word('pw_hold_unknown', 'provider'),
+    hold_unknown: HOLD_REFUSED,
     card_not_completed: word('pw_card_not_completed', 'guest'),
     paying_unavailable: PAUSED,
     capture_refused: CAPTURE_REFUSED,
@@ -179,8 +179,8 @@ const ENDINGS: Readonly<Record<PayWhyOf, readonly string[]>> = {
     'not_charged',
     'outcome_unknown',
   ],
-  // A card taken after it was let go says why it was let go, unless the taking makes that untrue
-  // (`completedOrUnknown`).
+  // A card taken after it was let go says why it was let go, where the taking leaves that true
+  // (`untrueOnceCharged`).
   card: ['released', 'capture_failed', 'not_charged', 'outcome_unknown', 'captured'],
   song: ['released', 'capture_failed', 'not_charged', 'outcome_unknown'],
   greeting: ['released', 'capture_failed', 'not_charged', 'outcome_unknown'],
@@ -249,7 +249,7 @@ export function notEndedWord(code: string | null, of: PayWhyOf): string | null {
 /** Why the payment ended, or null: not an ending, no reason stored, or none with a true word. */
 export function paymentWhy(input: PayWhyInput): PayWhy | null {
   const { of, state, reason, provider, by } = input
-  if (reason === null || !isEnding(input) || completedOrUnknown(state, reason)) return null
+  if (reason === null || !isEnding(input) || untrueOnceCharged(state, reason)) return null
   const said = (found: WhyWord): PayWhy => ({
     ...found,
     provider,

@@ -6,15 +6,29 @@ import type { WhoView } from '@/server/tonight/who'
 /** A message by its key, in the `tonight` namespace, as the Log's sentences take it. */
 type Say = (key: string, values?: Record<string, string | number>) => string
 
-/** Stored when a hold, or the time to pay, ended, however it ended: worded `pr_expired` (#1290). */
-const NOT_COMPLETED: readonly string[] = ['expired', 'hold_expired']
-
 /**
- * Whether "the card payment wasn't completed" (`pr_expired`) would be untrue of this payment or
- * card: it was charged after it was let go, or nobody knows yet whether it was (#1290).
+ * The reasons that stay true of a payment or a card that was charged after it was let go, or whose
+ * outcome nobody knows (#1290). Each says who let it go, or why Restro did, and nothing about the
+ * money. Every other reason has no line there, one core starts to store included, until it is
+ * checked against how core stores it and added here.
  */
-export function completedOrUnknown(state: string | null, reason: string): boolean {
-  return NOT_COMPLETED.includes(reason) && (state === 'captured' || state === 'outcome_unknown')
+const TRUE_ONCE_CHARGED: readonly string[] = [
+  // Someone's own act. A table's cancel is drawn only where the Log proves whose it was.
+  'cancelled',
+  'withdrawn',
+  // Restro let it go because paying was stopped.
+  'paying_paused',
+  // The provider refused Restro, or Restro's access was removed.
+  'access_refused',
+  'access_removed',
+  'access_removed_on_till',
+]
+
+/** Whether the reason could be untrue of this payment or card, as it was charged or may have been. */
+export function untrueOnceCharged(state: string | null, reason: string): boolean {
+  return (
+    (state === 'captured' || state === 'outcome_unknown') && !TRUE_ONCE_CHARGED.includes(reason)
+  )
 }
 
 /** Who the line names. `person` is whoever did it, by name. */

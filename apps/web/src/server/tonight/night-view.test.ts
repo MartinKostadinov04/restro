@@ -639,7 +639,7 @@ describe('a Log line', () => {
     expect(because('not_charged', 'cancelled')).toBeUndefined()
   })
 
-  it('never says a payment was not completed where it was charged or nobody knows (#1290)', () => {
+  it('says nothing untrue of a payment that was charged, or that nobody knows of (#1290)', () => {
     const say = (key: string, values: Record<string, string | number> = {}) =>
       ((en.tonight as unknown as Record<string, string>)[key] ?? key).replace(
         /\{(\w+)\}/g,
@@ -688,6 +688,29 @@ describe('a Log line', () => {
         }
       }
     }
+    // Nor any other reason that a charge makes untrue. Who took their card back stays true.
+    const charged = (reason: string) =>
+      drawn({
+        toState: 'released',
+        cards: ['captured', 'outcome_unknown'].map((state) => ({
+          amountMinor: 1200,
+          state,
+          refundFailed: false,
+          reason,
+          providerKind: 'stripe',
+        })),
+      })
+    for (const reason of ['hold_refused', 'capture_refused', 'hold_expired', 'not_held']) {
+      const { view, csv } = charged(reason)
+      expect(view.parts, reason).toHaveLength(2)
+      for (const part of view.parts ?? []) expect(part, reason).not.toHaveProperty('because')
+      expect(csv, reason).not.toContain('Why')
+    }
+    expect(charged('withdrawn').view.parts?.map((part) => part.because?.key)).toEqual([
+      'pw_withdrawn',
+      'pw_withdrawn',
+    ])
+    expect(charged('withdrawn').csv).toContain('Why')
     // One guest's card goes by its own state, not the group payment's.
     const card = {
       amountMinor: 1200,

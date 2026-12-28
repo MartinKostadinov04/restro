@@ -59,6 +59,24 @@ const NO_LINE: Readonly<Record<PayWhyOf, readonly string[]>> = {
 /** The words approved last, exactly: the kinds that show them, the reason, English, Bulgarian. */
 const APPROVED: readonly (readonly [readonly PayWhyOf[], string, string, string])[] = [
   [
+    ['table', 'card', 'song', 'greeting', 'booking'],
+    'hold_refused',
+    "the card payment couldn't be started",
+    'плащането с карта не можа да започне',
+  ],
+  [
+    ['song', 'greeting'],
+    'hold_unknown',
+    "the card payment couldn't be started",
+    'плащането с карта не можа да започне',
+  ],
+  [
+    ['table', 'card', 'song', 'greeting', 'booking'],
+    'capture_refused',
+    "the card couldn't be charged",
+    'картата не можа да бъде таксувана',
+  ],
+  [
     ['table', 'card'],
     'share_refunded',
     'the group payment stopped before it was finished',
@@ -179,7 +197,7 @@ describe('every reason core stores for an ending', () => {
     expect(notEndedWord('toString', of)).toBeNull()
   })
 
-  it('is the provider’s own code only where the provider refused to take the money', () => {
+  it('is the provider’s own code only where the card was to be charged and was not', () => {
     for (const code of PAYMENT_REFUSAL_CODES) {
       for (const locale of LOCALES) {
         const table = said({ state: 'capture_failed', reason: code }, locale)
@@ -245,27 +263,61 @@ describe('who let a payment go', () => {
     expect(why({ state: 'held', reason: 'busy', stuck: true })?.key).toBe('pr_busy')
   })
 
-  // "The card payment wasn't completed": untrue of a card charged after it was let go, and nobody
-  // knows it of one whose outcome is not known. The table's `hold_expired` is the provider's code.
-  it('never says a payment was not completed where it was charged, or where nobody knows', () => {
-    const kinds = ['table', 'card', 'song', 'greeting', 'booking'] as const
-    for (const of of kinds) {
-      for (const reason of ['expired', 'hold_expired']) {
+  // A card charged after it was let go keeps why it was let go, and nobody knows what happened to one
+  // whose outcome is not known. Only what stays true of a charged card is said there.
+  it('says of a charged payment, or one nobody knows of, only what stays true of it', () => {
+    const every = new Set([
+      ...KINDS.flatMap((of) => REASONS[of]),
+      ...PAYMENT_REFUSAL_CODES,
+      ...['access_removed', 'access_removed_on_till', 'a_later_reason', 'constructor'],
+    ])
+    for (const reason of [
+      'expired',
+      'hold_expired',
+      'hold_refused',
+      'capture_refused',
+      'not_held',
+    ]) {
+      expect(every, reason).toContain(reason)
+      for (const of of KINDS) {
         for (const state of ['captured', 'outcome_unknown']) {
-          for (const stuck of [false, true]) {
-            const ended = { of, state, reason, stuck }
-            expect(why(ended), JSON.stringify(ended)).toBeNull()
-          }
+          expect(why({ of, state, reason }), `${of} ${state} ${reason}`).toBeNull()
         }
       }
+    }
+    const drawn = (of: PayWhyOf, state: string, stuck: boolean) =>
+      [...every].filter((reason) => why({ of, state, reason, stuck }) !== null).sort()
+    const access = ['access_refused', 'access_removed', 'access_removed_on_till']
+    const stop = [...access, 'paying_paused']
+    const table = [...access, 'cancelled', 'paying_paused', 'withdrawn']
+    expect(drawn('table', 'outcome_unknown', false)).toEqual(table)
+    expect(drawn('card', 'outcome_unknown', false)).toEqual(table)
+    expect(drawn('card', 'captured', false)).toEqual(table)
+    for (const of of ['song', 'greeting', 'booking'] as const) {
+      expect(drawn(of, 'outcome_unknown', false), of).toEqual(stop)
+    }
+    // A payment that went well has no line. A stuck one says why it was being let go.
+    for (const of of ['table', 'song', 'greeting', 'booking'] as const) {
+      expect(drawn(of, 'captured', false), of).toEqual([])
+    }
+    const stuck = { table, card: table, song: stop, greeting: stop }
+    for (const of of ['table', 'card', 'song', 'greeting'] as const) {
+      for (const state of ['captured', 'outcome_unknown']) {
+        expect(drawn(of, state, true), `${of} ${state}`).toEqual(stuck[of])
+      }
+    }
+    const booking = [...access, 'cancelled', 'paying_paused']
+    expect(drawn('booking', 'captured', true)).toEqual(booking)
+    expect(drawn('booking', 'outcome_unknown', true)).toEqual(stop)
+  })
+
+  it('says a payment that ended by itself was not completed', () => {
+    for (const of of KINDS) {
       const reason = of === 'song' || of === 'greeting' ? 'hold_expired' : 'expired'
       const released = { of, state: 'released', reason } as const
       expect(said(released), of).toBe("Why: the card payment wasn't completed")
       expect(said(released, 'bg'), of).toBe('Причина: плащането с карта не беше завършено')
     }
-    // Only these two reasons are untrue there.
-    expect(why({ of: 'card', state: 'captured', reason: 'withdrawn' })?.key).toBe('pw_withdrawn')
-    expect(why({ of: 'card', state: 'outcome_unknown', reason: 'busy' })?.key).toBe('pr_busy')
   })
 
   // Core lets a held card go for these, each true of the booking whatever the provider answers. A

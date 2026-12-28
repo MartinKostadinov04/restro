@@ -6,7 +6,7 @@
 import type { TonightView } from '@/server/tonight/view'
 
 import type { Say } from './log-sentence'
-import { completedOrUnknown } from './payment-why'
+import { untrueOnceCharged } from './payment-why'
 
 /** Why card payments are stopped, as the screens are told it. */
 type PayingProblem = Exclude<NonNullable<TonightView['paying']>['state'], 'setup'>
@@ -52,8 +52,7 @@ export const PAYMENT_RELEASE_REASONS: Readonly<Record<string, string>> = {
   not_on_till: 'pr_not_on_till',
   expired: 'pr_expired',
   hold_refused: 'pr_hold_refused',
-  // D202: the capture refused before the close: the card was not approved.
-  capture_refused: 'pr_hold_refused',
+  capture_refused: 'pw_capture_refused',
   // The provider refused Restro, not the card (#1290).
   access_refused: 'pr_access_refused',
   below_minimum: 'pr_below_minimum',
@@ -74,7 +73,7 @@ export function paymentStateWords(say: Say): Readonly<Record<string, string>> {
 
 /**
  * The word of why a payment, or one step of it, ended; null for a code with none (reported by the
- * loader, never shown raw) or one that would be untrue in its state (`completedOrUnknown`).
+ * loader, never shown raw) or one that could be untrue in its state (`untrueOnceCharged`).
  * `source` is the till's name, as every sentence names it. A cancelled payment says who cancelled
  * it, the guest or the venue, and has no word where that is not known (#1290).
  */
@@ -91,7 +90,7 @@ export function releaseReasonWord(
   },
   source: string,
 ): string | null {
-  if (reason === null || completedOrUnknown(state, reason)) return null
+  if (reason === null || untrueOnceCharged(state, reason)) return null
   if (reason === 'cancelled') {
     if (cancelledBy === 'staff') return say('pr_cancelled_venue')
     if (cancelledBy !== 'guest') return null

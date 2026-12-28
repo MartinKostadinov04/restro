@@ -70,10 +70,17 @@ describe('a payment in the CSV', () => {
   })
 
   it('gives no reason that would be untrue of a card that was charged, or may have been (#1290)', () => {
-    const reason = (state: string) =>
-      paymentCsvRow({ ...row, state, reason: 'expired' }, say, 'Mistral').reason
-    expect(reason('released')).toBe('pr_expired{"source":"Mistral"}')
-    expect(['captured', 'outcome_unknown'].map(reason)).toEqual(['', ''])
+    const drawn = (state: string, reason: string) =>
+      paymentCsvRow({ ...row, state, reason }, say, 'Mistral').reason
+    for (const [reason, key] of [
+      ['expired', 'pr_expired'],
+      ['hold_refused', 'pr_hold_refused'],
+      ['capture_refused', 'pw_capture_refused'],
+    ] as const) {
+      expect(drawn('released', reason)).toBe(`${key}{"source":"Mistral"}`)
+      for (const state of ['captured', 'outcome_unknown']) expect(drawn(state, reason)).toBe('')
+    }
+    expect(drawn('captured', 'paying_paused')).toBe('pr_paying_paused{"source":"Mistral"}')
   })
 
   it('has no tip column for a role that never sees tips', () => {

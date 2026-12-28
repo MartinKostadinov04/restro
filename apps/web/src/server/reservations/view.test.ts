@@ -240,6 +240,14 @@ describe('one reservation’s sheet', () => {
         expect(history(told)).not.toHaveProperty('because')
       }
     }
+    // Nor any other reason that a charge makes untrue; a lost access stays true.
+    for (const reason of ['hold_refused', 'capture_refused', 'not_held', 'access_removed']) {
+      for (const toState of ['captured', 'outcome_unknown']) {
+        const told = { kind: 'payment.team_told', toState, because: { ...because, reason } }
+        const key = reason === 'access_removed' ? 'pw_access_removed' : undefined
+        expect(history(told)?.because?.key, `${toState} ${reason}`).toBe(key)
+      }
+    }
     expect(history({ toState: 'not_charged', because: declined })).not.toHaveProperty('because')
     expect(
       history({ kind: 'payment.not_ended', toState: 'held', reason: 'account_unrecorded' }),

@@ -300,12 +300,12 @@ describe('a group payment that ended with a card still charged (#1290)', () => {
   })
 })
 
-describe('a payment whose time ran out, on the night (#1290)', () => {
-  const drawn = (state: string) => {
+describe('why a payment ended, on the night (#1290)', () => {
+  const drawn = (state: string, reason: string) => {
     const shown = renderWithIntl(
       <NightPaymentsList
         initial={paymentsView(
-          { ...read([]), rows: [{ ...paymentRow('py_1'), state, reason: 'expired' }] },
+          { ...read([]), rows: [{ ...paymentRow('py_1'), state, reason }] },
           'Europe/Sofia',
         )}
         frame={{ venueId: 'vn_1', source: 'Till', currency: 'EUR' } as unknown as Frame}
@@ -316,11 +316,15 @@ describe('a payment whose time ran out, on the night (#1290)', () => {
     return text
   }
 
-  it('says it was not completed, and never where it was charged or nobody knows', () => {
-    expect(drawn('released')).toContain("(the card payment wasn't completed)")
+  it.each([
+    ['expired', "the card payment wasn't completed"],
+    ['hold_refused', "the card payment couldn't be started"],
+    ['capture_refused', "the card couldn't be charged"],
+  ])('says %s, and never where it was charged or nobody knows', (reason, words) => {
+    expect(drawn('released', reason)).toContain(`(${words})`)
     for (const state of ['captured', 'outcome_unknown']) {
-      expect(drawn(state)).toContain('€36.00')
-      expect(drawn(state)).not.toContain('completed')
+      expect(drawn(state, reason)).toContain('€36.00')
+      expect(drawn(state, reason)).not.toContain(words)
     }
   })
 })
