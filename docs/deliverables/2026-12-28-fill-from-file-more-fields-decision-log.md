@@ -22,6 +22,8 @@ Only D-numbers bind; this log is the index to them. Statuses: firm, later, on re
 | 1.12 | **One way in.** Translations are columns of the same file and the same import, as close as possible to the import of every other attribute. No separate list for a translator. | "i think there should be one way in general so we dont confuse people and it should be as close to the general attribute mass import as possible so we dont steepen the learning curve." | firm | here |
 | 1.13 | **Options come from the POS;** a file only names and translates them. | "well, thats actually correct, options come from the pos". | firm | here |
 | 1.14 | **Translation is per attribute, not per word,** and Restro does not remember how columns were matched last time. | "we dont translate words - we translate attributes. dont burder yourself with more work around this". | firm; remembering is out | here |
+| 1.15 | **Two files, one upload:** the menu downloaded from Restro and filled in, or the person's own list in any format. Both go through the same page and the same steps. | "having both for now is ok". D208 already works this way. | firm | D208, here |
+| 1.16 | **The template (version 2) is approved.** The lead asked for column changes, said that none would be taken as approval, and Martin named none. | The answer above. | firm | here |
 
 ## 2. What the lead proposes, shown on the template (version 2)
 
