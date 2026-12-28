@@ -155,7 +155,7 @@ const PAY_WHAT: Readonly<Record<AlertLocale, Readonly<Record<NightPayWhat, strin
   bg: {
     unconfirmed: 'без потвърждение',
     lines_not_back: 'артикулите не са върнати на масата',
-    stranded: 'артикули останаха на маса за плащане',
+    stranded: 'артикулите може да не са върнати на масата на гостите',
     capture_failed: 'картата не е таксувана след приключване на сметката',
     expired: 'задържаната сума изтече преди някой да отговори',
     no_receipt: 'таксувано, без номер на бележка',
@@ -166,7 +166,7 @@ const PAY_WHAT: Readonly<Record<AlertLocale, Readonly<Record<NightPayWhat, strin
   en: {
     unconfirmed: 'not confirmed',
     lines_not_back: 'items not back on the table',
-    stranded: 'items stuck on a payment table',
+    stranded: 'items may not be back on the guests’ table',
     capture_failed: 'card not charged after the bill closed',
     expired: 'a card hold ran out before anyone answered',
     no_receipt: 'charged, no receipt number',

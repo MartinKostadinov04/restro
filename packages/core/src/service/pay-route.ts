@@ -824,11 +824,11 @@ function isolateRefusalReason(code: string | null): IsolateRefusalReason {
 }
 
 /**
- * `payment.isolated`: the POS moved the payment's lines onto its payment table (`moved`), or said a
- * definite no (`refused`, nothing moved: the payment is cancelled and its hold released). A payment
- * over several tables moves each table's lines on its own (#542): a no after some of them moved is
- * `partly`, and the lines that moved go back to their own tables (the undo, as after a failed
- * check) before the hold is released.
+ * `payment.isolated`: the POS moved the payment's lines onto its payment table (`moved`), or nothing
+ * moved (`refused`: the payment is cancelled and its hold released). `refused` needs the POS's plain
+ * no to every move sent, or a reading of every line on the guests' tables; any other stop is
+ * `partly` (#1429): some tables' lines moved (#542), or nothing shows where the lines are. The undo
+ * then takes back what is on the payment table, as after a failed check, before the hold is released.
  */
 export function paymentIsolated() {
   return defineCommand({
@@ -1351,8 +1351,9 @@ export function paymentCaptured() {
 }
 
 /**
- * `payment.undone`: the worker put the lines back on the real table (`returned`), or the POS would
- * not (`stranded`, staff are told). Either way the payment is cancelled and its hold released;
+ * `payment.undone`: the lines are back on the real table (`returned`: the POS said so to a move back,
+ * or a reading shows them there), or the POS would not move them or nothing shows them back
+ * (`stranded`, staff are told; #1429). Either way the payment is cancelled and its hold released;
  * stranded lines settle it `stranded`. Never after a close was attempted, unless a manager or owner
  * answered "No receipt" and the lines are proven back on the real table: stranded, or not proven
  * (`not_back`: the payment table read empty, the bill closed), the close may have landed after
@@ -1396,7 +1397,8 @@ export function paymentUndone() {
         await raise(stx, locked, PAYMENT_LINES_NOT_BACK_KIND, 'money.follow_up')
         return at(payment, 'unconfirmed', true, { reason: 'lines_not_back' })
       }
-      // Proof is asked for only after a close was attempted; a failed check's undo has none.
+      // Asks the manager again, so it is an answer after "No receipt" alone: elsewhere lines not seen
+      // back are `stranded`.
       if (command.outcome === 'not_back') return refused(null, 'payment_mismatch')
       if (command.outcome === 'returned') {
         await move(stx, locked, 'cancelling')

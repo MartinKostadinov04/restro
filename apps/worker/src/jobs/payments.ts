@@ -1672,6 +1672,8 @@ interface StepCalls {
   readonly outcome: string
   /** The latest row's answer: a refusal's code, or how an unknown ended. */
   readonly answer: string | null
+  /** One of the calls, not only the latest, has any answer but a plain no: it may have been done. */
+  readonly unrefused: boolean
   readonly lastAgeMs: number
   readonly firstAgeMs: number
 }
@@ -1700,6 +1702,9 @@ async function callsOf(
         answer: sql<
           string | null
         >`(array_agg(${paymentSteps.answer} order by ${paymentSteps.seq} desc))[1]`,
+        // Every call leaves one `attempting` row, and one `refused` where the POS said no to it.
+        unrefused: sql<boolean>`count(*) filter (where ${left})
+          > count(*) filter (where ${paymentSteps.outcome} = 'refused')`,
         lastAgeMs: sql<string | null>`(extract(epoch from now() - max(${paymentSteps.at})
           filter (where ${left})) * 1000)::text`,
         firstAgeMs: sql<string | null>`(extract(epoch from now() - min(${paymentSteps.at})
@@ -1723,6 +1728,7 @@ async function callsOf(
   return {
     outcome: row.outcome,
     answer: row.answer ?? null,
+    unrefused: row.unrefused,
     lastAgeMs: Number(row.lastAgeMs ?? 0),
     firstAgeMs: Number(row.firstAgeMs ?? 0),
   }
@@ -1821,7 +1827,10 @@ const queueStep: RouteStep = async (env, target, payment, deps) => {
 const isolateStep: RouteStep = async (env, target, payment, deps) => {
   const pos = await posOf(env, target, payment, deps)
   if (pos === null) {
-    await route(env, target, { type: 'payment.isolated', outcome: 'refused', code: 'bill_closed' })
+    // No POS to read: after a move it did not plainly refuse, nothing shows that nothing moved.
+    const earlier = await callsOf(env, target, 'isolateLines')
+    const outcome = earlier?.unrefused === true ? 'partly' : 'refused'
+    await route(env, target, { type: 'payment.isolated', outcome, code: 'bill_closed' })
     return 'next'
   }
   if (pos.paused) throw new PaymentStepRetry('the connection is paused')
@@ -1863,8 +1872,26 @@ const isolateStep: RouteStep = async (env, target, payment, deps) => {
 const MOVED = { outcome: 'moved', code: null } as const
 
 /**
+ * What a move that stopped says (#1429). `refused` says that nothing moved and frees the items, so
+ * it needs the POS's plain no to every move sent, or a fresh read that shows every one of the
+ * payment's lines on the guests' tables. Otherwise `partly`: the undo decides on its own proof.
+ */
+async function stopped(
+  unrefused: boolean,
+  sources: readonly PaymentSource[],
+  own: readonly OwnLine[],
+): Promise<'refused' | 'partly'> {
+  if (!unrefused) return 'refused'
+  // A line with no POS reference can't be told from a like one: no line is found under ''.
+  const lines = own.map((line) => ({ ...line, pos: line.pos ?? '' }))
+  return (await backOnTables(sources, lines)) ? 'refused' : 'partly'
+}
+
+/**
  * The move, or `later` while one whose outcome is unknown may still land. At most three reads
- * and one write, all inside the real table's turn (`paymentTurnSeconds`).
+ * and one write, all inside the real table's turn (`paymentTurnSeconds`); a fourth read only where
+ * a move sent again was refused, with nothing written after it. A no is `refused` or `partly`, as
+ * `stopped` says.
  */
 async function isolate(
   env: PaymentEnvironment,
@@ -1872,7 +1899,9 @@ async function isolate(
   payment: PaymentRow,
   pos: PaymentPos,
   paymentTable: PosRef,
-): Promise<{ readonly outcome: 'moved' | 'refused'; readonly code: string | null } | 'later'> {
+): Promise<
+  { readonly outcome: 'moved' | 'refused' | 'partly'; readonly code: string | null } | 'later'
+> {
   // After an earlier move, what is on the payment table is that move, landed. One whose outcome
   // is unknown may land late: inside the read-back window it is read back, never sent again
   // (D127 3.4, design §5.3). Past it, it is sent again only from a real table that still has the
@@ -1883,12 +1912,17 @@ async function isolate(
   const own = await ownLines(env, target)
   const landedOn = (table: TableBills) => table.bills.some((bill) => wholeOwnBill(bill, own))
   const landed = async () => landedOn(await readPos(pos, paymentTable))
+  const unrefused = earlier?.unrefused === true
+  const stop = async (code: string) => ({
+    outcome: await stopped(unrefused, [{ tableId: payment.tableId, pos }], own),
+    code,
+  })
   if (earlier !== null) {
     const onPaymentTable = await readPos(pos, paymentTable)
     if (landedOn(onPaymentTable)) return MOVED
     if (mayStillLand(earlier, pos.timings)) return 'later'
     // A waiter's bill on the payment table: nothing is sent, the hold is released, a manager told.
-    if (onPaymentTable.bills.length > 0) return { outcome: 'refused', code: 'payment_table_busy' }
+    if (onPaymentTable.bills.length > 0) return stop('payment_table_busy')
   }
   const real = await readPos(pos, pos.table)
   const lines = await withTenant(env.pool, target.tenantId, (tx) =>
@@ -1905,7 +1939,7 @@ async function isolate(
     if (bill === undefined || found === undefined) {
       // Gone from the real table after an earlier move: that move may have landed since.
       if (earlier !== null && (await landed())) return MOVED
-      return { outcome: 'refused', code: 'line_refused' }
+      return { outcome: unrefused ? 'partly' : 'refused', code: 'line_refused' }
     }
     // The POS's own text for a whole line; the picked part as an exact decimal otherwise.
     const whole = quantityText(found.quantity) === quantityText(line.quantity)
@@ -1924,7 +1958,7 @@ async function isolate(
   if (outcome.kind === 'refused') {
     // After an earlier move, a refusal (the payment table busy, a line gone) may be that move.
     if (earlier !== null && (await landed())) return MOVED
-    return { outcome: 'refused', code: outcome.refusal.code }
+    return stop(outcome.refusal.code)
   }
   // Unknown: read it back now, and on the next runs for the window. Nothing on the payment table
   // yet concludes nothing (it may land).
@@ -1964,8 +1998,8 @@ function holdsAll(bill: TableBills['bills'][number], lines: readonly OwnLine[]):
  * waiter's, never the payment's. A table whose lines sit on several POS bills moves bill by bill,
  * each part named by the first of its lines, so a run that stopped between two parts resumes with
  * the rest. `busy` while a table's turn is a send's; `later` while a move whose outcome is unknown
- * may still land; `partly` for a no after some tables moved (their lines then go back, as after a
- * failed check).
+ * may still land; `partly` for a no while the payment's bill is on the payment table (its lines then
+ * go back, as after a failed check). With no such bill there, a no is what `stopped` says (#1429).
  */
 async function isolateAcross(
   env: PaymentEnvironment,
@@ -1984,13 +2018,15 @@ async function isolateAcross(
 > {
   const own = await ownLines(env, target)
   // Whether a move of this payment was ever sent: before one, nothing on the payment table is its.
-  let sent = (await callsOf(env, target, 'isolateLines')) !== null
+  const before = await callsOf(env, target, 'isolateLines')
+  let sent = before !== null
+  let unrefused = before?.unrefused === true
   // The payment's bill on the payment table: every line one of its own. Another bill there is a
   // waiter's, and nothing more is sent onto it.
   const ours = (table: TableBills) =>
     sent ? table.bills.filter((bill) => wholeOwnBill(bill, own) && bill.lines.length > 0) : []
-  const stop = (code: string, onPaymentTable: TableBills) => ({
-    outcome: ours(onPaymentTable).length > 0 ? ('partly' as const) : ('refused' as const),
+  const stop = async (code: string, onPaymentTable: TableBills) => ({
+    outcome: ours(onPaymentTable).length > 0 ? 'partly' : await stopped(unrefused, sources, own),
     code,
   })
   // The lines of the tables moved so far. A table's lines have landed when the payment's bill
@@ -2027,7 +2063,7 @@ async function isolateAcross(
         if (bill === undefined || found === undefined) {
           const landed =
             earlier !== null && into !== undefined && holdsAll(into, [...placed, ...arrived, line])
-          if (!landed) return stop('line_refused', onPaymentTable)
+          if (!landed) return await stop('line_refused', onPaymentTable)
           arrived.push(line)
           continue
         }
@@ -2056,6 +2092,7 @@ async function isolateAcross(
             ref: partRef,
           }),
         )
+        if (outcome.kind !== 'refused') unrefused = true
         if (outcome.kind === 'done') {
           handle = outcome.result.isolated
           placed.push(...moving)
@@ -2070,7 +2107,7 @@ async function isolateAcross(
           continue
         }
         if (outcome.kind === 'unknown') return 'later'
-        return stop(outcome.refusal.code, back)
+        return await stop(outcome.refusal.code, back)
       }
     } finally {
       await route(env, target, { type: 'payment.turn', release: fence, tableId: source.tableId })
@@ -3333,8 +3370,9 @@ const finishStep: RouteStep = async (env, target, payment, deps) => {
 
 /**
  * `isolated` after a failed check, or `unconfirmed` with "No receipt": under the real table's
- * turn, put the lines back (`undoIsolate`), then `payment.undone`: returned, or stranded where the
- * POS would not, or (after "No receipt") not back where they are not proven on the real table.
+ * turn, put the lines back (`undoIsolate`), then `payment.undone`: returned; or stranded where the
+ * POS would not, or where nothing shows them back (`undone`); or, after "No receipt", not back
+ * where they are not proven on the real table.
  */
 const undoStep: RouteStep = async (env, target, payment, deps) => {
   if (payment.sharedMinor !== null && payment.state === 'isolated') {
@@ -3424,6 +3462,7 @@ async function undo(
   if (recorded === null) return 'not_back'
   const moved = [...recorded, ...linesOf({ ...onTable, bills: mine })]
   if (proving && moved.length === 0) return 'not_back'
+  const done = new Set<string>()
   for (const [index, bill] of mine.entries()) {
     const ref = `${payment.id}-undo${index === 0 ? '' : `-${index}`}`
     const isolated: IsolatedHandle = { ref: bill.ref, table: paymentTable }
@@ -3441,6 +3480,7 @@ async function undo(
       if (outcome.refusal.code === 'bill_closed') {
         // The payment's own bill closed is no proof (#155, finding 5).
         if (proving) return 'not_back'
+        // Nor is it one for any other cancel (#1429): `undone` looks for its lines.
         continue
       }
       // A waiter holding the bill, or the POS busy, passes: tried again for the read-back window
@@ -3453,9 +3493,30 @@ async function undo(
       const back = await readPos(pos, paymentTable)
       if (back.bills.some((b) => b.ref.pos === bill.ref.pos)) return 'later'
     }
+    if (outcome.kind === 'done') for (const line of lines.data ?? []) done.add(line.pos)
   }
-  if (!proving) return 'returned'
+  if (!proving) return undone(env, target, [{ tableId: payment.tableId, pos }], done)
   return (await backOnTable(pos, moved)) ? 'returned' : 'not_back'
+}
+
+/**
+ * How a cancel other than "No receipt" ends (#1429). `returned` frees the items for a new payment,
+ * so it is said only of lines whose move back the POS answered `done` in this run (`done`: no
+ * further read), and of lines recorded before any other move back that a fresh read shows on the
+ * guests' tables. An empty payment table, somebody else's bill on it or a bill closed under the
+ * move shows nothing: the items may stand on a third table.
+ */
+async function undone(
+  env: PaymentEnvironment,
+  target: PaymentJob,
+  sources: readonly PaymentSource[],
+  done: ReadonlySet<string>,
+): Promise<'returned' | 'stranded'> {
+  const recorded = await recordedLines(env, target)
+  if (recorded === null) return 'stranded'
+  const unseen = recorded.filter((line) => !done.has(line.pos))
+  if (unseen.length === 0) return done.size > 0 ? 'returned' : 'stranded'
+  return (await backOnTables(sources, unseen)) ? 'returned' : 'stranded'
 }
 
 /**
@@ -3463,8 +3524,9 @@ async function undo(
  * back to the table it came from, by its POS reference, one move per table under that table's
  * turn; a line of none of them (a ref the POS changed, a line added there) goes back with the
  * payment's own table's, or the first table's where its own has none. As `undo` otherwise: read
- * back while a move may still land, stranded for staff where the bill can't be told or a move is
- * refused, and after "No receipt" proven back on the tables from a fresh read.
+ * back while a move may still land, stranded for staff where the bill can't be told, a move is
+ * refused or nothing shows the lines back (`undone`; a table moved in an earlier run is read again),
+ * and after "No receipt" proven back on the tables from a fresh read.
  */
 async function undoAcross(
   env: PaymentEnvironment,
@@ -3486,6 +3548,7 @@ async function undoAcross(
   const moved = [...recorded, ...linesOf({ ...onTable, bills: mine })]
   if (proving && moved.length === 0) return 'not_back'
   const rest = sources.find((source) => source.tableId === payment.tableId) ?? sources[0]
+  const done = new Set<string>()
   for (const [billIndex, bill] of mine.entries()) {
     const isolated: IsolatedHandle = { ref: bill.ref, table: paymentTable }
     // Each source table its own lines by ref; the table that takes the rest goes last, with no
@@ -3550,12 +3613,13 @@ async function undoAcross(
             return 'later'
           }
         }
+        if (outcome.kind === 'done') for (const line of lines) done.add(line.ref.pos)
       } finally {
         await route(env, target, { type: 'payment.turn', release: fence, tableId: source.tableId })
       }
     }
   }
-  if (!proving) return 'returned'
+  if (!proving) return undone(env, target, sources, done)
   return (await backOnTables(sources, moved)) ? 'returned' : 'not_back'
 }
 
@@ -3817,7 +3881,8 @@ async function lookForLines(
 /**
  * Keeps what the payment left on its payment table, as the POS has it there (`linesLeft`): the only
  * references that can prove those lines back. Only once, and only where the reading shows the
- * payment's own bill with every one of its lines; else nothing is kept, and the lines stay locked.
+ * payment's own bill with every one of its lines, or where that bill is gone and a move back
+ * recorded every one of them (`movedLines`); else nothing is kept, and the lines stay locked.
  */
 async function keepLinesLeft(
   env: PaymentEnvironment,
@@ -3826,12 +3891,18 @@ async function keepLinesLeft(
   pos: PaymentPos,
   there: TableBills,
 ): Promise<void> {
-  if (there.bills.length === 0 || (await linesLeftOn(env, target)) !== null) return
-  const bills =
-    payment.kind === 'pay_first'
-      ? await sentOrderLeft(env, target, payment, pos, there)
-      : billsLeft(there, await ownLines(env, target))
-  if (bills === null) return
+  if ((await linesLeftOn(env, target)) !== null) return
+  let lines: PaymentStepLines | null
+  if (payment.kind === 'pay_first') {
+    const bills = await sentOrderLeft(env, target, payment, pos, there)
+    lines = bills === null ? null : linesOf({ ...there, bills })
+  } else {
+    const own = await ownLines(env, target)
+    const bills = billsLeft(there, own)
+    lines =
+      bills === null ? await movedLines(env, target, there, own) : linesOf({ ...there, bills })
+  }
+  if (lines === null) return
   await apply(env, target, {
     type: 'payment.step',
     paymentId: payment.id,
@@ -3839,8 +3910,27 @@ async function keepLinesLeft(
     outcome: 'done',
     answer: null,
     idempotencyKey: `${payment.id}:linesLeft`,
-    lines: linesOf({ ...there, bills }),
+    lines,
   })
+}
+
+/**
+ * The payment's lines as they were read before a move back, for a bill that has left the payment
+ * table since (#1429). Null while a bill there may be the payment's own, and where the recorded lines
+ * are not the whole payment: a part of it seen back must never free the rest.
+ */
+async function movedLines(
+  env: PaymentEnvironment,
+  target: PaymentJob,
+  there: TableBills,
+  own: Awaited<ReturnType<typeof ownLines>>,
+): Promise<PaymentStepLines | null> {
+  if (billsToMoveBack(there, own)?.length !== 0) return null
+  const recorded = await recordedLines(env, target)
+  if (recorded === null) return null
+  // A move tried again recorded its lines again.
+  const lines = [...new Map(recorded.map((line) => [line.pos, line])).values()]
+  return isWhole(lines, own) ? lines : null
 }
 
 /**
@@ -3848,27 +3938,40 @@ async function keepLinesLeft(
  * Compared by quantity and amount alone, line for line: the POS may give a moved line a new
  * reference. A bill with any other line on it is not the payment's own.
  */
-function billsLeft(
-  there: TableBills,
-  own: readonly { readonly quantity: string; readonly amountMinor: number }[],
-): TableBills['bills'] | null {
-  const asOne = (lines: typeof own): boolean => {
-    const rest = [...own]
-    return lines.every((line) => {
-      const at = rest.findIndex(
-        (mine) =>
-          quantityKey(mine.quantity) === quantityKey(line.quantity) &&
-          mine.amountMinor === line.amountMinor,
-      )
-      if (at >= 0) rest.splice(at, 1)
-      return at >= 0
-    })
-  }
-  const bills = there.bills.filter((bill) => bill.lines.length > 0 && asOne(bill.lines))
-  const lines = bills.flatMap((bill) => bill.lines)
+function billsLeft(there: TableBills, own: readonly LineSize[]): TableBills['bills'] | null {
+  const bills = there.bills.filter((bill) => bill.lines.length > 0 && allAmong(bill.lines, own))
   // Every line of the payment is there, and there is no second bill that could be its own.
-  return lines.length === own.length && asOne(lines) ? bills : null
+  return isWhole(
+    bills.flatMap((bill) => bill.lines),
+    own,
+  )
+    ? bills
+    : null
 }
+
+/** What a line is compared by where its POS reference may have changed. */
+interface LineSize {
+  readonly quantity: string
+  readonly amountMinor: number
+}
+
+/** True when each line is, by quantity and amount, a line of its own among `own`. */
+function allAmong(lines: readonly LineSize[], own: readonly LineSize[]): boolean {
+  const rest = [...own]
+  return lines.every((line) => {
+    const at = rest.findIndex(
+      (mine) =>
+        quantityKey(mine.quantity) === quantityKey(line.quantity) &&
+        mine.amountMinor === line.amountMinor,
+    )
+    if (at >= 0) rest.splice(at, 1)
+    return at >= 0
+  })
+}
+
+/** True when the lines are the payment's, every one of them and no other. */
+const isWhole = (lines: readonly LineSize[], own: readonly LineSize[]): boolean =>
+  own.length > 0 && lines.length === own.length && allAmong(lines, own)
 
 /** `billsLeft` for an order paid first: the one bill its entry opened, with the whole sent order. */
 async function sentOrderLeft(

@@ -90,7 +90,7 @@ export async function seedPayNight(
     return
   }
   if (scene === 'pay-stuck') {
-    // Items stuck on a payment table at Table 5: a staff member marks them moved back.
+    // A card payment's items not seen back at Table 5: a staff member marks them moved back.
     const sittingId = await sitting('5')
     const id = newId('py')
     await owner.query(

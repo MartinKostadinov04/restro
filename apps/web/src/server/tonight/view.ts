@@ -29,9 +29,9 @@ import { type WhoView, whoView } from './who'
 
 /**
  * The rows of "Needs you", most costly to leave first (plan §4; paying plan 2026-10-29): a payment
- * question, a card not charged after the bill closed, items stuck on a payment table, then part 1's
- * sent order to check, approval, paused table and waiter call, and last a payment stopped before
- * closing (shown under "Later"). The to-dos come last of the rows that need a person now: a
+ * question, a card not charged after the bill closed, a card payment's items that may not be back,
+ * then part 1's sent order to check, approval, paused table and waiter call, and last a payment
+ * stopped before closing (shown under "Later"). The to-dos come last of the rows that need a person now: a
  * receipt to bring (#200), the storno of a refund and an open card dispute (#222), a refund nobody
  * knows the end of (#1290), the bills the
  * night's end found still open (#332), a booking whose card hold ends in 48 hours (#583), the
