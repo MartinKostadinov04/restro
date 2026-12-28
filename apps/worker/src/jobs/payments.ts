@@ -131,6 +131,7 @@ import {
   HOLD_READ_TRIES,
   isFinalPaymentState,
   LEASE_MARGIN_MS,
+  matchSentOrder,
   PAYMENT_CONFIRM_MS,
   PAYMENT_LONG_WAIT_MS,
   type PAYMENT_STEP_NAMES,
@@ -172,6 +173,7 @@ import {
   places,
   sentOrderNotes,
   sentOrders,
+  sittings,
   sourceLinks,
   venues,
   venueTables,
@@ -3703,15 +3705,202 @@ async function backOnTables(
 /**
  * A payment that is over (not unconfirmed) and still owns its payment table: free it once a read
  * shows the table empty. Not empty (stranded lines, say): it waits for staff, and the next
- * payment's queue step frees it once it reads empty.
+ * payment's queue step frees it once it reads empty. One that ended with its lines not back is
+ * asked about them first (#1290).
  */
 const freeStep: RouteStep = async (env, target, payment, deps) => {
   const pos = await posOf(env, target, payment, deps)
   if (pos === null || pos.paused) return 'wait'
   const paymentTable = await paymentTableOf(env, target, payment)
-  if ((await readPos(pos, paymentTable)).bills.length > 0) return 'wait'
+  const awaited = awaitsLines(payment)
+  const there = awaited
+    ? await lookForLines(env, target, payment, pos, paymentTable, true)
+    : await readPos(pos, paymentTable)
+  if (there === null) throw new PaymentStepRetry('the payment table was not read')
+  if (there.bills.length > 0) return 'wait'
   await route(env, target, { type: 'payment.table_freed' })
-  return 'next'
+  // Lines still away are looked for minutes later (the recovery), never again at once.
+  return awaited ? 'wait' : 'next'
+}
+
+/** True for a payment that ended not charged, its lines not proven back: they stay locked (#1290). */
+const awaitsLines = (payment: Pick<StoredPayment, 'state' | 'linesBackAt'>) =>
+  payment.state === 'not_charged' && payment.linesBackAt === null
+
+/**
+ * The same payment after another one's queue step freed its payment table: its lines are looked for
+ * while the guests still sit there, on the payment table they were left on and on their own tables.
+ */
+const lookBackStep: RouteStep = async (env, target, payment, deps) => {
+  const leftOn = await linesLeftOn(env, target)
+  const [sitting] = await withTenant(env.pool, target.tenantId, (tx) =>
+    tx
+      .select({ endedAt: sittings.endedAt })
+      .from(sittings)
+      .where(eq(sittings.id, payment.sittingId)),
+  )
+  if (leftOn === null || sitting?.endedAt !== null) return 'wait'
+  const pos = await posOf(env, target, payment, deps)
+  if (pos === null || pos.paused) return 'wait'
+  const found = await placeOf(env, target, leftOn)
+  const paymentTable =
+    found === null || found.integration.id !== pos.integrationId
+      ? null
+      : posRef(found.place.placeId)
+  await lookForLines(env, target, payment, pos, paymentTable, false)
+  return 'wait'
+}
+
+/** The payment table the payment's lines were kept from (`linesLeft`), or null where none were. */
+async function linesLeftOn(env: PaymentEnvironment, target: PaymentJob): Promise<string | null> {
+  const [left] = await withTenant(env.pool, target.tenantId, (tx) =>
+    tx
+      .select({ tableId: paymentSteps.answer })
+      .from(paymentSteps)
+      .where(and(eq(paymentSteps.paymentId, target.paymentId), eq(paymentSteps.step, 'linesLeft')))
+      .limit(1),
+  )
+  return left?.tableId ?? null
+}
+
+/** `readPos`, or null where the reading concluded nothing. */
+async function readOrNull(pos: PaymentPos, table: PosRef): Promise<TableBills | null> {
+  try {
+    return await readPos(pos, table)
+  } catch (error) {
+    if (error instanceof PaymentStepRetry) return null
+    throw error
+  }
+}
+
+/**
+ * Reads the payment table, then every table the payment's lines came from, and sends what was read
+ * to `payment.lines_back`, which decides (#1290). The payment table comes first: a line moved
+ * between the two readings is then seen on both or on the guests' table, never on neither. A
+ * table that was not read in full makes the whole reading incomplete. Answers what the payment
+ * table held, or null where it was not read.
+ */
+async function lookForLines(
+  env: PaymentEnvironment,
+  target: PaymentJob,
+  payment: PaymentRow,
+  pos: PaymentPos,
+  paymentTable: PosRef | null,
+  /** The payment still owns the table: what it left there is kept, once. */
+  owned: boolean,
+): Promise<TableBills | null> {
+  const there = paymentTable === null ? null : await readOrNull(pos, paymentTable)
+  if (there !== null && owned) await keepLinesLeft(env, target, payment, pos, there)
+  const onGuestTables: PaymentStepLines[number][] = []
+  let complete = there !== null
+  if (complete) {
+    for (const source of await sourcesOf(env, target, payment, pos)) {
+      const bills = source.pos === null ? null : await readOrNull(source.pos, source.pos.table)
+      if (bills === null) {
+        complete = false
+        break
+      }
+      onGuestTables.push(...linesOf(bills))
+    }
+  }
+  // Refused where a card was charged: its lines stay locked, and nothing else is held up.
+  await apply(env, target, {
+    type: 'payment.lines_back',
+    paymentId: payment.id,
+    complete,
+    onPaymentTable: there === null ? [] : linesOf(there),
+    onGuestTables,
+  })
+  return there
+}
+
+/**
+ * Keeps what the payment left on its payment table, as the POS has it there (`linesLeft`): the only
+ * references that can prove those lines back. Only once, and only where the reading shows the
+ * payment's own bill with every one of its lines; else nothing is kept, and the lines stay locked.
+ */
+async function keepLinesLeft(
+  env: PaymentEnvironment,
+  target: PaymentJob,
+  payment: PaymentRow,
+  pos: PaymentPos,
+  there: TableBills,
+): Promise<void> {
+  if (there.bills.length === 0 || (await linesLeftOn(env, target)) !== null) return
+  const bills =
+    payment.kind === 'pay_first'
+      ? await sentOrderLeft(env, target, payment, pos, there)
+      : billsLeft(there, await ownLines(env, target))
+  if (bills === null) return
+  await apply(env, target, {
+    type: 'payment.step',
+    paymentId: payment.id,
+    step: 'linesLeft',
+    outcome: 'done',
+    answer: null,
+    idempotencyKey: `${payment.id}:linesLeft`,
+    lines: linesOf({ ...there, bills }),
+  })
+}
+
+/**
+ * The bills on the payment table that are the payment's own, or null where they are not all of it.
+ * Compared by quantity and amount alone, line for line: the POS may give a moved line a new
+ * reference. A bill with any other line on it is not the payment's own.
+ */
+function billsLeft(
+  there: TableBills,
+  own: readonly { readonly quantity: string; readonly amountMinor: number }[],
+): TableBills['bills'] | null {
+  const asOne = (lines: typeof own): boolean => {
+    const rest = [...own]
+    return lines.every((line) => {
+      const at = rest.findIndex(
+        (mine) =>
+          quantityKey(mine.quantity) === quantityKey(line.quantity) &&
+          mine.amountMinor === line.amountMinor,
+      )
+      if (at >= 0) rest.splice(at, 1)
+      return at >= 0
+    })
+  }
+  const bills = there.bills.filter((bill) => bill.lines.length > 0 && asOne(bill.lines))
+  const lines = bills.flatMap((bill) => bill.lines)
+  // Every line of the payment is there, and there is no second bill that could be its own.
+  return lines.length === own.length && asOne(lines) ? bills : null
+}
+
+/** `billsLeft` for an order paid first: the one bill its entry opened, with the whole sent order. */
+async function sentOrderLeft(
+  env: PaymentEnvironment,
+  target: PaymentJob,
+  payment: PaymentRow,
+  pos: PaymentPos,
+  there: TableBills,
+): Promise<TableBills['bills'] | null> {
+  const entered = await enterLinesOf(env, target, payment, pos)
+  const sentOrder = entered === null ? null : await sentOrderOf(env, target, entered.items)
+  if (sentOrder === null) return null
+  const bills: TableBills['bills'][number][] = []
+  for (const bill of there.bills) {
+    const matched = matchSentOrder(
+      sentOrder,
+      bill.lines.map((line) => ({
+        item: line.item?.pos ?? null,
+        quantity: line.quantity,
+        amountMinor: line.amountMinor,
+      })),
+    )
+    const whole =
+      matched !== null &&
+      matched.length === sentOrder.length &&
+      matched.every(
+        (line) =>
+          quantityKey(line.quantity) === quantityKey(sentOrder[line.index]?.quantity ?? '0'),
+      )
+    if (whole && (await enteredBill(env, target, payment, bill.ref))) bills.push(bill)
+  }
+  return bills.length === 1 ? bills : null
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -4744,6 +4933,8 @@ type RouteState = Pick<StoredPayment, 'state' | 'reason' | 'paymentTableId' | 'k
    * reads as one closed before its capture.
    */
   readonly capturedMinor?: number | null
+  /** It ended not charged with its lines not proven back, and they are still looked for (#1290). */
+  readonly linesAwaited?: boolean
 }
 
 /** True when the worker has a step to take for the payment (the recovery's question, #112). */
@@ -4788,6 +4979,7 @@ function routeStep(payment: RouteState): RouteStep | null {
   if (state !== 'unconfirmed' && isFinalPaymentState(state) && payment.paymentTableId !== null) {
     return freeStep
   }
+  if (state === 'not_charged' && payment.linesAwaited === true) return lookBackStep
   return null
 }
 
@@ -4902,7 +5094,7 @@ export async function preparePayment(
     ) {
       continue
     }
-    const step = routeStep(payment)
+    const step = routeStep({ ...payment, linesAwaited: awaitsLines(payment) })
     if (step === null) return { kind: 'at', state: payment.state }
     const posTurn = new PosTurn(deps.budgets ?? SHARED_BUDGETS)
     let done: StepDone

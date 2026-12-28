@@ -136,6 +136,7 @@ const HIDDEN = [
   'lease.taken_over',
   'payment.hold_unread',
   'payment.hold',
+  'payment.lines_checked',
 ] as const satisfies readonly LogLineView['kind'][]
 
 /** What a line about a payment that is stuck always carries (#1290). */

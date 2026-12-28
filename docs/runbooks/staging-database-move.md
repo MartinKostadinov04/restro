@@ -123,19 +123,25 @@ may send those lines to the lead. Then:
 If the copy stopped halfway, just press **Deploy** again. A half copy is kept apart from the real
 database and thrown away at the next try; it can never be taken for a finished one.
 
-## 5. Check, and take the setting away
+## 5. Check, and empty the setting
 
-1. Delete `DATABASE_COPY_FROM` in Coolify, then open **Environment Variables** again and check that it
-   is gone from the list. **Do not skip this.** While the new database's disk exists, a deploy with the
-   setting copies nothing again. But if that disk were ever lost, the next deploy would copy the old
-   database in once more and report success, and everything entered since the move would be missing
-   without a warning. Without the setting, the same deploy stops and says the database is empty.
+1. In Coolify → **Environment Variables**, clear the value of `DATABASE_COPY_FROM` and save it empty, in
+   both rows: the normal one and the preview one. Then open the page again and check that both rows are
+   there and both are empty. This is what the log line "Take DATABASE_COPY_FROM away" means: the update
+   treats an empty value as not set. Do not try to delete the rows. On 28 December 2026 Coolify refused
+   that, because `docker-compose.staging.yml` names the setting; its docs describe the same rule for
+   variables it manages itself
+   ([Coolify: Environment Variables](https://coolify.io/docs/services/configuration/environment-variables)).
+   **Do not skip this step.** While the new database's disk exists, a deploy with the setting filled
+   copies nothing again. But if that disk were ever lost, the next deploy would copy the old database in
+   once more and report success, and everything entered since the move would be missing without a
+   warning. With the setting empty, the same deploy stops and says the database is empty.
 2. Open staging. You are still signed in. Open a venue, its team and roles, and Tonight.
 3. On a paired tablet, enter a PIN.
-4. Tell the lead "moved, and the setting is gone".
+4. Tell the lead "moved, and the setting is empty".
 5. At the next deploy, look at `database-update`'s log once: it must say
-   `Step 1 of 3: nothing to copy.` If it says the old database was copied before, the setting is still
-   there: go back to 1.
+   `Step 1 of 3: nothing to copy.` If it says the old database was copied before, the setting still
+   has a value: go back to 1.
 
 ## 6. Backups, and then the old project
 
@@ -148,10 +154,11 @@ database and thrown away at the next try; it can never be taken for a finished o
    **Docker Cleanup** → **Delete unused volumes** is **off**
    ([Coolify: Docker cleanup](https://coolify.io/docs/core/infrastructure/servers/automated-docker-cleanup)).
    Coolify's docs do not say a stopped application's disk is spared when it is on.
-4. Only after all three, with `DATABASE_COPY_FROM` gone (step 5), and after staging has worked for a week, may the old Supabase project be
-   deleted. The same day, delete `DATABASE_URL`, `DATABASE_URL_PURGE`, `DATABASE_URL_BACKUP` and
-   `SUPABASE_CA_CERT` in Coolify, and the `staging` environment's database secrets in GitHub. From then
-   on there is no way back to Supabase.
+4. Only after all three, with `DATABASE_COPY_FROM` empty (step 5), and after staging has worked for a
+   week, may the old Supabase project be deleted. The same day, in Coolify, delete `DATABASE_URL`,
+   `DATABASE_URL_PURGE` and `DATABASE_URL_BACKUP`, and save `SUPABASE_CA_CERT` empty in every row it has:
+   the Compose file names it, so it stays in the list like `DATABASE_COPY_FROM`. Delete the `staging`
+   environment's database secrets in GitHub too. From then on there is no way back to Supabase.
 
 ## The way back
 
@@ -173,8 +180,8 @@ nothing and start with that old data. When the lead has put the new version back
 1. Coolify → **Stop**, then **Deploy**. Nobody uses staging yet: it shows the first move's data.
 2. Empty the new database with the block below. What was entered there after the first move is lost;
    tell the lead first if any of it matters.
-3. Set `DATABASE_COPY_FROM` again (step 2) and **Deploy**, then go on from step 4. Step 5 takes the
-   setting away again.
+3. Fill in `DATABASE_COPY_FROM` again (step 2; its row is still there, empty) and **Deploy**, then go on
+   from step 4. Step 5 empties the setting again.
 
 ## The new database already holds something
 

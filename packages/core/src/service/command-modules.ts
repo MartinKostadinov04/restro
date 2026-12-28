@@ -22,6 +22,7 @@ import { SHARE_COMMANDS } from './group-payment'
 import { PAY_FIRST_COMMANDS } from './pay-first'
 import { PAY_ROUTE_COMMANDS } from './pay-route'
 import { ACCOUNT_GONE_COMMANDS } from './payment-account-gone'
+import { LINES_BACK_COMMANDS } from './payment-lines-back'
 import { REFUND_ANSWER_COMMANDS } from './refund-answers'
 import { RESERVATION_COMMANDS } from './reservations/commands'
 import { PREPAYMENT_RECEIPT_COMMANDS } from './reservations/prepayment-receipt'
@@ -146,6 +147,7 @@ export const COMMAND_MODULES = {
   // The money already moving: never refused.
   ...allIn(PAY_ROUTE_COMMANDS, null),
   ...allIn(ACCOUNT_GONE_COMMANDS, null),
+  ...allIn(LINES_BACK_COMMANDS, null),
   ...allIn(CAPTURE_STOPPED_COMMANDS, null),
   ...allIn(ACCESS_WAIT_COMMANDS, null),
   ...allIn(PAY_FIRST_COMMANDS, null),

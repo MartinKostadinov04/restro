@@ -88,6 +88,11 @@ export const LOG_KINDS = {
   // record of each card under its payment; the payment's own steps are `payment.state`.
   'payment.hold': 'record',
   /**
+   * What a reading of the POS said of the items a stopped payment left on its payment table (#1290):
+   * a `LinesReading` as its reason, the first time and again when it changes. `back` freed them.
+   */
+  'payment.lines_checked': 'record',
+  /**
    * Why Restro could not end a payment by itself after its account was removed (#1290): one of
    * `NOT_ENDED_CODES` as its reason, once per payment, code and removal (`cause_seq`).
    */

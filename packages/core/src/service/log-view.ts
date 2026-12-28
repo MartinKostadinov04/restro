@@ -91,6 +91,8 @@ export const LOG_KIND_GROUP = {
   // A group payment's holds, one line per guest's card (#543): the payment's own steps say what the
   // table sees, and the guest screens' ticket words the holds where staff need them.
   'payment.hold': null,
+  // What a reading said of the items a stopped payment left on its payment table (#1290): no words.
+  'payment.lines_checked': null,
   // Why Restro could not end a payment, and that its team was told (#1290): the payment's own story.
   'payment.not_ended': 'money',
   'payment.team_told': 'money',

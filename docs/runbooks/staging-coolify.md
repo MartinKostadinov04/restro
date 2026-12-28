@@ -129,12 +129,13 @@ The five database passwords are fresh random values the lead generates on this P
 (`openssl rand -hex 32`): letters and digits only, 16 characters or more. The Compose file builds each
 service's database address from them, so no address is pasted. How to change one is in §7.
 
-Not set in day-to-day use: `DATABASE_COPY_FROM` and `SUPABASE_CA_CERT` (the one-time move only,
-`staging-database-move.md`), `DATABASE_START_EMPTY` (below) and the `_ROTATE` settings (§7).
+Empty in day-to-day use: `DATABASE_COPY_FROM` and `SUPABASE_CA_CERT` (the one-time move only,
+`staging-database-move.md`), `DATABASE_START_EMPTY` (below) and the `_ROTATE` settings (§7). The Compose
+file names them, so their rows may stay in Coolify's list; saved empty, each counts as not set.
 
 **A server without a database yet.** The deploy refuses to start on an empty database, because an
 empty one usually means the disk was lost. For a brand-new staging with nothing to copy, set
-`DATABASE_START_EMPTY` to `1`, **Deploy**, and take the setting away.
+`DATABASE_START_EMPTY` to `1`, **Deploy**, and save the setting empty again.
 
 Optional, and left blank on staging unless the lead says otherwise: `VAPID_PUBLIC_KEY` and `BOOKING_FRAME_ANCESTORS` (the sites that may frame the booking page, #581;
 `docs/runbooks/staging-deploy.md` §6) and `SUPPORT_EMAIL` (the one shared company support address the "No organisation yet" page names for asking an invite, #474; the line stays hidden while it is blank; Martin sets the value) (web); `STRIPE_REFUND_KEY`, `BARSY_PRODUCTION_HOSTS`, the Telegram,
@@ -210,7 +211,7 @@ organisation id, never a password, an email or a person.
 
 - `DATABASE_APP_PASSWORD`, `DATABASE_PURGE_PASSWORD`, `DATABASE_BACKUP_PASSWORD`: put the new value in
   Coolify and add the setting of the same name ending `_ROTATE` (for example
-  `DATABASE_APP_PASSWORD_ROTATE`) with the value `1`. **Deploy**, then delete the `_ROTATE` setting.
+  `DATABASE_APP_PASSWORD_ROTATE`) with the value `1`. **Deploy**, then save the `_ROTATE` setting empty.
   Without it the deploy refuses a password that differs, so a slip cannot lock the app out.
 - `DATABASE_OWNER_PASSWORD`: first tell the database, then Coolify. Coolify → **Terminal** → the
   `database` container ([Coolify: Terminal](https://coolify.io/docs/core/infrastructure/servers/web-terminal)),

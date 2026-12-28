@@ -170,17 +170,18 @@ const ProviderRefTextSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,25
 /** *Backend*: a POS reference as the reading gives it. */
 const PosRefSchema = z.string().min(1).max(200)
 
+/** *Backend*: one line as a POS table was read: its reference, quantity and the POS's amount (rule 3). */
+export const PaymentStepLineSchema = z.strictObject({
+  pos: PosRefSchema,
+  quantity: DecimalQuantitySchema,
+  amountMinor: z.int(),
+})
 /**
- * *Backend*: the lines read on a payment table right before a move back (`undoIsolate`), by POS
- * reference, quantity and the POS's amount (rule 3: never past the backend). A later run proves
- * them back on the real table from these, never from lines it did not read (#153).
+ * *Backend*: the lines read on a payment table right before a move back (`undoIsolate`), or left
+ * there by a payment that ended `not_charged` (`linesLeft`, #1290). A later run proves them back on
+ * the real table from these, never from lines it did not read (#153).
  */
-export const PaymentStepLinesSchema = z
-  .array(
-    z.strictObject({ pos: PosRefSchema, quantity: DecimalQuantitySchema, amountMinor: z.int() }),
-  )
-  .min(1)
-  .max(500)
+export const PaymentStepLinesSchema = z.array(PaymentStepLineSchema).min(1).max(500)
 export type PaymentStepLines = z.output<typeof PaymentStepLinesSchema>
 
 /**
@@ -1499,6 +1500,9 @@ export const PAYMENT_STEP_NAMES = [
   'receiptEmail',
   // A prepayment's receipt (#585; D175): its sale on the POS, made once.
   'issueReceipt',
+  // No call: the lines a `not_charged` payment left on its payment table, as they were read there,
+  // kept once (#1290). Its answer is that table's id.
+  'linesLeft',
 ] as const
 
 /** The POS writes a payment makes once: a second `attempting` is refused (#113). */
@@ -1573,6 +1577,10 @@ export async function captureAttempted(stx: ServiceTx, id: string): Promise<bool
  * close's `attempting` row carries, as its answer, the POS reference of the bill it closes, so a
  * closed bill can later be told for this close's (D127's third proof, backend only: rule 3).
  *
+ * `linesLeft` is no call (#1290): what a `not_charged` payment left on its payment table, kept once
+ * while it is not proven back. The table is kept with it, from the payment itself, because another
+ * payment may free it before the lines are back.
+ *
  * No capture is attempted while paying is stopped at the card's account (`paying_stopped`, #1290,
  * D214), again under the same key included: a pause that lands between the worker's look at the
  * account and this step lets no charge through. The worker then records the payment as never to be
@@ -1614,8 +1622,15 @@ export function paymentStep() {
       .refine(
         (command) =>
           command.lines === null ||
-          (command.step === 'undoIsolate' && command.outcome === 'attempting'),
-        { message: 'lines go only on a move back, before the call' },
+          (command.step === 'undoIsolate' && command.outcome === 'attempting') ||
+          command.step === 'linesLeft',
+        { message: 'lines go only on a move back, before the call, or on what was left' },
+      )
+      .refine(
+        (command) =>
+          command.step !== 'linesLeft' ||
+          (command.outcome === 'done' && command.answer === null && command.lines !== null),
+        { message: 'what was left is its lines and nothing else' },
       )
       .refine(
         (command) =>
@@ -1633,11 +1648,23 @@ export function paymentStep() {
           id: payments.id,
           providerKind: payments.providerKind,
           providerAccountRef: payments.providerAccountRef,
+          state: payments.state,
+          linesBackAt: payments.linesBackAt,
+          paymentTableId: payments.paymentTableId,
         })
         .from(payments)
         .where(and(eq(payments.id, command.paymentId), eq(payments.venueId, stx.venueId)))
         .for('update')
       if (payment === undefined) return refused(null, 'payment_missing')
+      const keepsLeft = command.step === 'linesLeft'
+      if (
+        keepsLeft &&
+        (payment.state !== 'not_charged' ||
+          payment.linesBackAt !== null ||
+          payment.paymentTableId === null)
+      ) {
+        return refused(null, 'lines_not_awaited', { state: payment.state })
+      }
       // The attempt and the record that forbids it (`payment.stop_capture`) are written under this
       // one lock, so exactly one of them comes first (#1290).
       const charging = command.step === 'capture' && command.outcome === 'attempting'
@@ -1683,7 +1710,7 @@ export function paymentStep() {
       ) {
         return refused(null, 'paying_stopped')
       }
-      if (command.outcome === 'attempting' && ONCE_STEPS.includes(command.step)) {
+      if (keepsLeft || (command.outcome === 'attempting' && ONCE_STEPS.includes(command.step))) {
         // A close is sent once, a prepayment's receipt sale once even after a refusal (#585: the
         // till owes it then); an entry once unless the POS refused it (nothing written). A run
         // that finds another's attempt backs off before it calls the POS (#113).
@@ -1730,7 +1757,7 @@ export function paymentStep() {
         holdId: command.holdId,
         step: command.step,
         outcome: command.outcome,
-        answer: command.answer,
+        answer: keepsLeft ? payment.paymentTableId : command.answer,
         requestId: command.outcome === 'attempting' ? null : command.requestId,
         idempotencyKey: command.idempotencyKey,
         lines: command.lines,
