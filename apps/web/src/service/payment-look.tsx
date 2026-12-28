@@ -11,13 +11,16 @@ import { Badge } from '@/components/ui/badge'
 import { cn } from '@/lib/utils'
 import type { LookView } from '@/server/paying-flag'
 
-/** The mark: its icon and its label, which wraps rather than being cut. */
+/**
+ * The mark: its icon and its label, which wraps rather than being cut. A badge's own curved ends
+ * would cut the letters in the corners of a label on several lines.
+ */
 export function LookMark({ of = 'payment' }: { of?: 'payment' | 'refund' }) {
   const t = useTranslations('tonight')
   return (
     <Badge
       variant="warning"
-      className="max-w-full shrink text-left whitespace-normal"
+      className="max-w-full shrink rounded-md text-left whitespace-normal"
       data-testid="payment-look"
     >
       <CircleAlertIcon aria-hidden className="shrink-0" />
@@ -29,7 +32,8 @@ export function LookMark({ of = 'payment' }: { of?: 'payment' | 'refund' }) {
 /**
  * The mark with a line for each thing that is true of a table's or a song request's payment. A
  * payment none of the lines fits shows the label alone: a shared bill one of whose cards was
- * charged, and an unknown one at a provider that has no name here.
+ * charged, an order paid first that may be at the POS, and an unknown one at a provider that has no
+ * name here.
  */
 export function PaymentLooks({
   looks,

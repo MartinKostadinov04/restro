@@ -30,9 +30,11 @@ import type { KeptAt } from './stop-cause'
  * - `open`: it is not over, and it cannot go on because of the provider;
  * - `unknown`: it is over, and nobody knows if the card was charged;
  * - `locked`: the card was not charged, and its items are still set aside for it;
- * - `locked_charged`: the same items, but one of the cards of a shared bill was charged.
+ * - `locked_charged`: the same items, but one of the cards of a shared bill was charged;
+ * - `locked_order`: the card was not charged, and the order it paid for may be at the POS. Its
+ *   items were never on the guests' bill, so what `locked` says of them is not true.
  */
-export type PaymentLookKind = 'open' | 'unknown' | 'locked' | 'locked_charged'
+export type PaymentLookKind = 'open' | 'unknown' | 'locked' | 'locked_charged' | 'locked_order'
 
 /** One thing a person has to look at: the same truth at the same provider is said once. */
 export interface PaymentLook {
@@ -42,11 +44,18 @@ export interface PaymentLook {
 }
 
 /** The order the lines are said in, where a table has more than one. */
-const LOOK_ORDER: readonly PaymentLookKind[] = ['open', 'unknown', 'locked', 'locked_charged']
+const LOOK_ORDER: readonly PaymentLookKind[] = [
+  'open',
+  'unknown',
+  'locked',
+  'locked_charged',
+  'locked_order',
+]
 
 /** What the rule reads of a table's or a song request's payment. */
 interface CardPaymentFacts {
-  readonly kind: 'table' | 'song'
+  /** `order`: an order of a table, paid before it goes to the POS. */
+  readonly kind: 'table' | 'order' | 'song'
   readonly state: string
   readonly reason: string | null
   readonly capturedMinor: number | null
@@ -82,7 +91,8 @@ export function paymentLook(
   }
   if (payment.state === 'outcome_unknown') return 'unknown'
   if (payment.state === 'not_charged') {
-    if (payment.kind !== 'table' || payment.linesBackAt !== null) return null
+    if (payment.kind === 'song' || payment.linesBackAt !== null) return null
+    if (payment.kind === 'order') return 'locked_order'
     return payment.cardCharged ? 'locked_charged' : 'locked'
   }
   if (isFinalPaymentState(payment.state)) return null
@@ -139,7 +149,7 @@ async function looksWhere(tx: Pick<ReadTx, 'select'>, venueId: string, which: SQ
     const kept: readonly KeptAt[] = [row, ...(row.openCards ?? [])]
     const look = paymentLook({
       ...row,
-      kind: row.songRequestId === null ? 'table' : 'song',
+      kind: row.songRequestId !== null ? 'song' : row.kind === 'pay_first' ? 'order' : 'table',
       accountStopped: kept.some((at) => accountStopOf(account, at) !== 'works'),
       accessRefused: row.refusedWith !== null && isAccountRefusal(row.refusedWith),
     })

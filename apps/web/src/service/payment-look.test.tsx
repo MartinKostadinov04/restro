@@ -117,6 +117,13 @@ describe('the mark and its line', () => {
     })
   })
 
+  it('shows the label alone for an order paid first that may be at the POS', () => {
+    expect(lines([{ look: 'locked_order', provider: 'Stripe' }])).toEqual({
+      marks: ['Card payment needs a look'],
+      said: [],
+    })
+  })
+
   it('is one mark for several payments, each true line once', () => {
     const { marks, said } = lines([
       { look: 'open', provider: 'Stripe' },
