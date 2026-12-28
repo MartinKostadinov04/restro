@@ -34,6 +34,7 @@ export async function nightSlots(
     (payments.unknown?.length ?? 0) +
     payments.notBrought.length +
     payments.stornoFix.length +
+    (payments.cardRefunds?.length ?? 0) +
     (payments.paying === null ? 0 : 1)
 
   const sections: NightSectionSlot[] = [

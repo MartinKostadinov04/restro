@@ -13,15 +13,12 @@ describe("the Log screen's kinds", () => {
     expect(Object.keys(LOG_KIND_GROUP).sort()).toEqual(Object.keys(LOG_KINDS).sort())
   })
 
-  it('hides only the lease taken over, the failed hold reads, the holds of a group payment and what a payment keeps of why it stopped', () => {
+  it('hides only the lease taken over, the failed hold reads and the holds of a group payment', () => {
     const hidden = Object.entries(LOG_KIND_GROUP).filter(([, group]) => group === null)
     expect(hidden.map(([kind]) => kind)).toEqual([
       'lease.taken_over',
       'payment.hold_unread',
       'payment.hold',
-      // Stored since #1290, and shown once their words are there.
-      'payment.not_ended',
-      'payment.team_told',
     ])
     expect(SHOWN_LOG_KINDS).not.toContain('lease.taken_over')
     expect(SHOWN_LOG_KINDS).not.toContain('payment.hold_unread')
@@ -40,6 +37,8 @@ describe("the Log screen's kinds", () => {
       'payment.answered',
       // What the provider said after a payment had ended (#1290).
       'payment.late_answer',
+      'payment.not_ended',
+      'payment.team_told',
       'payment.refund_seen',
       'payment.refund_requested',
       'payment.refund_sent',

@@ -181,6 +181,7 @@ describe('one reservation’s sheet', () => {
         who: { kind: 'person', name: 'Mila' },
         via: null,
         mine: false,
+        providerKind: null,
       },
       {
         seq: 2,
@@ -192,9 +193,70 @@ describe('one reservation’s sheet', () => {
         who: { kind: 'person', name: 'Mila' },
         via: 'tablet',
         mine: true,
+        providerKind: null,
       },
     ],
     ...over,
+  })
+
+  it('says why a prepayment ended or got stuck, by its own entry (#1290)', () => {
+    const [first] = detail().history
+    const history = (over: object) =>
+      rvDetailView(
+        detail({
+          history: [
+            {
+              ...first,
+              kind: 'reservation.prepayment',
+              toState: 'released',
+              providerKind: 'stripe',
+              ...over,
+            },
+          ] as unknown as ReservationDetail['history'],
+        }),
+        SOFIA,
+        PAYING_OFF,
+      ).history[0]
+    const because = { reason: 'access_removed', pausedBy: null, by: null }
+    expect(history({ because })).toMatchObject({
+      provider: 'Stripe',
+      because: { key: 'pw_access_removed', who: 'provider', provider: 'Stripe' },
+    })
+    const declined = { ...because, reason: 'declined' }
+    expect(history({ because: declined })).toMatchObject({
+      because: { key: 'pw_booking_declined' },
+    })
+    // A card let go for nothing that is sure, and one never charged: no line.
+    for (const reason of ['changed', null]) {
+      expect(history({ because: { ...because, reason } })).not.toHaveProperty('because')
+    }
+    // A hold that ended, however it did; nothing where the card was charged or nobody knows.
+    for (const reason of ['expired', 'hold_expired']) {
+      const ended = { ...because, reason }
+      expect(history({ because: ended })).toMatchObject({ because: { key: 'pr_expired' } })
+      for (const toState of ['captured', 'outcome_unknown']) {
+        expect(history({ toState, because: ended })).not.toHaveProperty('because')
+        const told = { kind: 'payment.team_told', toState, because: ended }
+        expect(history(told)).not.toHaveProperty('because')
+      }
+    }
+    // Nor any other reason that a charge makes untrue; a lost access stays true.
+    for (const reason of ['hold_refused', 'capture_refused', 'not_held', 'access_removed']) {
+      for (const toState of ['captured', 'outcome_unknown']) {
+        const told = { kind: 'payment.team_told', toState, because: { ...because, reason } }
+        const key = reason === 'access_removed' ? 'pw_access_removed' : undefined
+        expect(history(told)?.because?.key, `${toState} ${reason}`).toBe(key)
+      }
+    }
+    expect(history({ toState: 'not_charged', because: declined })).not.toHaveProperty('because')
+    expect(
+      history({ kind: 'payment.not_ended', toState: 'held', reason: 'account_unrecorded' }),
+    ).toMatchObject({ provider: 'Stripe', notEnded: 'pn_account_unrecorded' })
+    // A booking has no bill to close: a reason that is not its own is no line, never a raw code.
+    expect(
+      history({ kind: 'payment.not_ended', toState: 'held', reason: 'close_attempted' }),
+    ).not.toHaveProperty('notEnded')
+    expect(history({ kind: 'reservation.changed', because })).not.toHaveProperty('because')
   })
 
   it('has the telephone number and the email, for its two buttons alone', () => {

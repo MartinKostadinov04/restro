@@ -36,6 +36,8 @@ import type { PayRule } from '../../pay-first-settings'
 import { readPayFirstSettings } from '../../pay-first-settings'
 import { actorText } from '../context'
 import { open, type Reader, type ReadInput, type Who, whoOf } from '../night-read'
+import { becauseOf, type PaymentBecause } from '../payment-because'
+import { NOT_ENDED_KIND, TEAM_TOLD_KIND } from '../payment-trace'
 import type { Permission } from '../permissions'
 import type { TonightRefusal } from '../read'
 import { type ReservationMoneyRead, readMoney } from './money'
@@ -189,6 +191,10 @@ export interface ReservationHistoryLine {
    * the sheet never tells someone that they changed the reservation under their own eyes.
    */
   readonly mine: boolean
+  /** Its prepayment's provider (its kind), on the lines about it; null on the rest. */
+  readonly providerKind: string | null
+  /** Why its prepayment ended, as the entry keeps it (#1290); absent where it keeps nothing. */
+  readonly because?: PaymentBecause
 }
 
 /** One reservation and everything about it, for its sheet. */
@@ -758,6 +764,8 @@ const HISTORY_KINDS = [
   'reservation.pay_rule',
   'reservation.money',
   'reservation.prepayment',
+  NOT_ENDED_KIND,
+  TEAM_TOLD_KIND,
 ] as const
 
 /**
@@ -871,8 +879,12 @@ export async function readReservationDetail(
         reason: logEntries.reason,
         actor: logEntries.actor,
         via: logEntries.via,
+        reservationId: logEntries.reservationId,
+        details: logEntries.details,
+        providerKind: payments.providerKind,
       })
       .from(logEntries)
+      .leftJoin(payments, eq(payments.id, logEntries.paymentId))
       .where(
         and(
           eq(logEntries.venueId, reader.venue.id),
@@ -881,6 +893,7 @@ export async function readReservationDetail(
         ),
       )
       .orderBy(asc(logEntries.seq))
+    const becauses = await becauseOf(tx, reader.venue.id, entries)
     const named = await whoOf(tx, [
       ...entries.map((entry) => entry.actor),
       ...(row.madeBy === null ? [] : [`staff:${row.madeBy}`]),
@@ -963,17 +976,22 @@ export async function readReservationDetail(
             })),
           status,
         ),
-        history: entries.map((entry) => ({
-          seq: entry.seq,
-          at: entry.at,
-          kind: entry.kind,
-          fromState: entry.fromState,
-          toState: entry.toState,
-          reason: entry.reason,
-          who: named.get(entry.actor) ?? { kind: 'restro' },
-          via: entry.via,
-          mine: myActors.has(entry.actor),
-        })),
+        history: entries.map((entry): ReservationHistoryLine => {
+          const because = becauses.get(entry.seq)
+          return {
+            seq: entry.seq,
+            at: entry.at,
+            kind: entry.kind,
+            fromState: entry.fromState,
+            toState: entry.toState,
+            reason: entry.reason,
+            who: named.get(entry.actor) ?? { kind: 'restro' },
+            via: entry.via,
+            mine: myActors.has(entry.actor),
+            providerKind: entry.providerKind,
+            ...(because === undefined ? {} : { because }),
+          }
+        }),
       },
     } as const
   })

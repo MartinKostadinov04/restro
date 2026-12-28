@@ -91,6 +91,7 @@ import {
 import { anyCaptureUnanswered } from './capture-state'
 import { ACCESS_REFUSED_REASON } from './capture-stop-rule'
 import { defineCommand, type ServiceTx } from './definition'
+import type { IsolateRefusalReason, PaymentEndReason, ProviderRefusalReason } from './end-reasons'
 import { lockPaymentTables, paymentTablesOf, touchPaymentTables } from './group-pay'
 import { tableIsNotGone } from './guest-tables'
 import {
@@ -201,7 +202,7 @@ export const PAYMENT_UNCONFIRMED_REASONS = [
   'lines_not_back',
   'enter_unknown',
   'entered_check_failed',
-] as const
+] as const satisfies readonly PaymentEndReason[]
 const UNCONFIRMED_REASONS = PAYMENT_UNCONFIRMED_REASONS
 
 const paymentId = idSchema('py')
@@ -336,6 +337,21 @@ async function refundedOfTaken(stx: ServiceTx, paymentId: string): Promise<numbe
 }
 
 /**
+ * The columns a move writes. Its reason is one of the lists the screens have words for
+ * (`end-reasons.ts`), the provider's own code, a manager's answer, or none.
+ */
+type MoveSet = Omit<Partial<typeof payments.$inferInsert>, 'reason'> & {
+  readonly reason?:
+    | PaymentEndReason
+    | ProviderRefusalReason
+    | (typeof PAYMENT_ANSWERS)[number]
+    | null
+}
+
+/** The provider's code as the worker reports it: one of the connector contract's. */
+const providerCode = (code: string) => code as ProviderRefusalReason
+
+/**
  * Moves the payment to `state` (with more columns), logs it, and touches the table. A group
  * payment's captured amount is written here only, and its refunded total with it
  * (`refundedOfTaken`).
@@ -344,7 +360,7 @@ export async function move(
   stx: ServiceTx,
   locked: Locked,
   state: string,
-  set: Partial<typeof payments.$inferInsert> = {},
+  set: MoveSet = {},
   details?: Readonly<Record<string, string | number | boolean | null>>,
   /** True only where a stop, and not the POS, leaves the bill `unconfirmed` (`logPayment`). */
   byStop = false,
@@ -692,7 +708,7 @@ export const UNDONE_REASONS: readonly string[] = [
   'share_refunded',
   'paying_paused',
   ACCESS_REFUSED_REASON,
-]
+] satisfies readonly PaymentEndReason[]
 
 /**
  * True once every captured card of a group payment has a whole refund that ended (`share_ended`,
@@ -797,7 +813,7 @@ export function paymentTurn() {
 // The move, the last check, the close, the capture, the undo
 
 /** What a refusal of the move means for the guest (the template words each). */
-function isolateRefusalReason(code: string | null): string {
+function isolateRefusalReason(code: string | null): IsolateRefusalReason {
   if (code === 'line_refused' || code === 'bill_closed' || code === 'item_unavailable') {
     return 'bill_changed'
   }
@@ -1299,7 +1315,7 @@ export function paymentCaptured() {
           await raise(stx, locked, PAYMENT_CHECK_FAILED_KIND, 'alerts.answer', said)
           return at(payment, 'isolated', true, { reason, why })
         }
-        await move(stx, locked, 'capture_failed', { reason: why })
+        await move(stx, locked, 'capture_failed', { reason: providerCode(why) })
         // The order's bill is still open on the POS, and the alert's own words say it is closed.
         await raise(stx, locked, PAYMENT_CAPTURE_FAILED_KIND, 'money.follow_up', {
           billClosed: false,
@@ -1325,7 +1341,9 @@ export function paymentCaptured() {
         )
         return at(payment, 'captured', true)
       }
-      await move(stx, locked, 'capture_failed', { reason: command.code ?? 'capture_refused' })
+      await move(stx, locked, 'capture_failed', {
+        reason: providerCode(command.code ?? 'capture_refused'),
+      })
       await raise(stx, locked, PAYMENT_CAPTURE_FAILED_KIND, 'money.follow_up')
       return at(payment, 'capture_failed', true)
     },

@@ -20,7 +20,7 @@ import {
 
 import { providerDisplayName } from '@/connectors/notices'
 
-import { clockIn } from './night-view'
+import { clockIn, type PaymentPartView, paymentPartsOf } from './night-view'
 import { type ActionRow, holdOf, MONEY_VARIANT, type MoneyVariant } from './view'
 import { type WhoView, whoView } from './who'
 
@@ -34,12 +34,16 @@ export interface PaymentRowView {
   readonly state: string
   /** The reason code (the screen words it; a code with no word is never drawn raw). */
   readonly reason: string | null
+  /** Who cancelled it, where that is known (#1290): the guest, or the venue's staff. */
+  readonly cancelledBy?: 'guest' | 'staff'
   readonly amountMinor: number | null
   /** Null for a role that never sees tips. */
   readonly tipMinor: number | null
   readonly receiptNumber: string | null
   readonly currency: string
   readonly time: string
+  /** The cards of a group payment that stopped (#1290). */
+  readonly parts?: readonly PaymentPartView[]
 }
 
 export function paymentRowView(
@@ -54,11 +58,15 @@ export function paymentRowView(
     payTable: row.payTable,
     state: row.state,
     reason: row.reason,
+    ...(row.cancelledBy === undefined ? {} : { cancelledBy: row.cancelledBy }),
     amountMinor: row.amountMinor,
     tipMinor: row.tipMinor,
     receiptNumber: row.receiptNumber,
     currency: row.currency,
     time: clock(row.at) ?? '',
+    ...(row.cards === undefined || row.cards.length === 0
+      ? {}
+      : { parts: paymentPartsOf(row.cards, true) }),
   }
 }
 
@@ -257,6 +265,19 @@ export interface PaymentsView {
    * and on today's page until closing by hand exists (#1290, part 3).
    */
   readonly unknown?: readonly NightUnknownPayment[]
+  /**
+   * A card of a group payment that was charged and whose refund did not go through (#1290): a line
+   * each, no answer here. Left out for a role that sees no refunds.
+   */
+  readonly cardRefunds?: readonly {
+    readonly refundId: string
+    readonly paymentNumber: string
+    readonly table: string
+    readonly numbered: boolean
+    readonly amountMinor: number
+    readonly currency: string
+    readonly provider: string | null
+  }[]
   /** Refunds still waiting for a storno, from any day: a line each, no answer here (#222). */
   readonly stornoFix: readonly {
     readonly refundId: string
@@ -357,6 +378,15 @@ export function paymentsView(read: NightPayments, timezone: string): PaymentsVie
       numbered: fix.numbered,
       booking: fix.booking,
       receiptUnknown: fix.receiptUnknown,
+    })),
+    cardRefunds: read.cardRefunds.map((refund) => ({
+      refundId: refund.refundId,
+      paymentNumber: refund.paymentNumber,
+      table: refund.table,
+      numbered: refund.numbered,
+      amountMinor: refund.amountMinor,
+      currency: refund.currency,
+      provider: providerDisplayName(refund.providerKind),
     })),
     rows: read.rows.map((row) => paymentRowView(row, clock)),
     prepayments: read.prepayments.map((prepayment) => ({
@@ -517,6 +547,8 @@ export interface PaymentDetailView {
     readonly kind: 'payment.state' | 'payment.answered'
     readonly state: string | null
     readonly reason: string | null
+    /** As the row above has it. */
+    readonly cancelledBy?: 'guest' | 'staff'
     readonly by: WhoView
   }[]
   /** The payment provider's name for `{provider}`, or null where it is not known. */
@@ -582,6 +614,7 @@ export function paymentDetailView(detail: PaymentDetail, timezone: string): Paym
       kind: step.kind,
       state: step.toState,
       reason: step.reason,
+      ...(step.cancelledBy === undefined ? {} : { cancelledBy: step.cancelledBy }),
       by: whoView(step.who, step.via),
     })),
     provider: providerDisplayName(detail.providerKind),

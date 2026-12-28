@@ -7,7 +7,7 @@
 import { formatMoney, type Locale } from '@restro/core'
 import type { CsvRow } from '@restro/core/service'
 
-import { logSentence, logUnder } from '@/service/log-sentence'
+import { logSentence, logUnder, type SentenceContext } from '@/service/log-sentence'
 import { paymentStateWords } from '@/service/payment-state-words'
 
 import { sentCsvRow, tableText, whoText } from './night-csv'
@@ -40,17 +40,18 @@ export function logExportRows(
   },
 ): CsvRow[] {
   const { say } = input
+  const context: SentenceContext = {
+    say,
+    table: (l) => (l.table === null ? say('lg_no_table') : tableText(say, l.table, l.numbered)),
+    who: (by) => whoText(say, by),
+    money: (minor) => formatMoney(minor, input.currency, input.locale),
+    source: input.source,
+    paymentStates: paymentStateWords(say),
+  }
   const rows: CsvRow[] = []
   for (const { day, rows: lines } of days) {
     for (const line of [...lines].reverse()) {
-      const sentence = logSentence(line, {
-        say,
-        table: (l) => (l.table === null ? say('lg_no_table') : tableText(say, l.table, l.numbered)),
-        who: (by) => whoText(say, by),
-        money: (minor) => formatMoney(minor, input.currency, input.locale),
-        source: input.source,
-        paymentStates: paymentStateWords(say),
-      })
+      const sentence = logSentence(line, context)
       if (sentence === null) continue
       rows.push({
         section: say('tab_log'),
@@ -58,7 +59,7 @@ export function logExportRows(
         table: line.table === null ? '' : tableText(say, line.table, line.numbered),
         reference: line.reference ?? '',
         // With what the screen says under it (#1290): what a stop ended, or why a payment did.
-        what: [sentence, ...logUnder(line, say)].join(' · '),
+        what: [sentence, ...logUnder(line, context)].join(' · '),
         who: whoText(say, line.by),
         ...(line.amountMinor === null ? {} : { amountMinor: line.amountMinor }),
       })

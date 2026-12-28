@@ -13,6 +13,9 @@ import { useTranslations } from 'next-intl'
 import { useCallback } from 'react'
 import type { RvHistoryView, RvRowView, RvStatus } from '@/server/reservations/view'
 import { MONEY_SENTENCES, PREPAYMENT_SENTENCES } from '@/service/log-sentence'
+import { PAYMENT_STATE_WORDS } from '@/service/payment-state-words'
+import { payWhyText } from '@/service/payment-why'
+import { useWho } from '@/service/who'
 
 /** The state of one reservation, as its row and its sheet say it. */
 export function useStatusWord() {
@@ -114,7 +117,9 @@ const PAY_RULE_LOG_WORDS: Readonly<Record<string, string>> = {
  */
 export function useHistoryText() {
   const t = useTranslations('tonight')
-  return (line: Pick<RvHistoryView, 'kind' | 'toState'>): string | null => {
+  return (
+    line: Pick<RvHistoryView, 'kind' | 'notEnded' | 'provider' | 'toState'>,
+  ): string | null => {
     const state = t(LOG_STATE_WORDS[line.toState ?? ''] ?? 'lg_rv_s_other')
     switch (line.kind) {
       case 'reservation.created':
@@ -135,10 +140,37 @@ export function useHistoryText() {
         return t(MONEY_SENTENCES[line.toState ?? ''] ?? 'lg_rv_money_other')
       case 'reservation.prepayment':
         return t(PREPAYMENT_SENTENCES[line.toState ?? ''] ?? 'lg_rv_prepay_other')
+      // The prepayment Restro could not finish by itself (#1290), as the Log says it.
+      case 'payment.not_ended': {
+        if (line.notEnded === undefined) return null
+        const provider = line.provider ?? t('pb_provider_none')
+        const why = t(line.notEnded as never, { provider } as never)
+        return t('lg_rv_prepay_state', { state: t('lg_not_ended', { why }) })
+      }
+      case 'payment.team_told': {
+        const last = PAYMENT_STATE_WORDS[line.toState ?? '']
+        if (last === undefined) return null
+        return t('lg_rv_prepay_state', { state: t('lg_stuck', { state: t(last) }) })
+      }
       default:
         return null
     }
   }
+}
+
+/** The line "Why (who): reason" under a prepayment's ending in the history (#1290), or null. */
+export function useHistoryWhy() {
+  const t = useTranslations('tonight')
+  const who = useWho()
+  return (line: Pick<RvHistoryView, 'because'>): string | null =>
+    line.because === undefined
+      ? null
+      : payWhyText(line.because, {
+          say: (key, values) => t(key as never, values as never),
+          // None of a prepayment's reasons names the till.
+          source: '',
+          who,
+        })
 }
 
 /**

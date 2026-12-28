@@ -34,7 +34,14 @@ import type { Frame, LogLineView, LogView } from '@/server/tonight/night-view'
 import { teamCodes } from '@/service/connection-reason'
 import { DayPicker } from '@/service/day-picker'
 import { useLiveFeed } from '@/service/live-feed'
-import { endedText, logSentence, type Say, whyText } from '@/service/log-sentence'
+import {
+  endedText,
+  endingTexts,
+  logSentence,
+  type Say,
+  type SentenceContext,
+  whyText,
+} from '@/service/log-sentence'
 import { useMoney } from '@/service/money'
 import { paymentStateWords } from '@/service/payment-state-words'
 import {
@@ -169,15 +176,15 @@ function Content({
       return next
     })
 
-  const sentence = (line: LogLineView): string | null =>
-    logSentence(line, {
-      say,
-      table: (l) => (l.table === null ? t('lg_no_table') : tableName(l.table, l.numbered)),
-      who,
-      money: (minor) => money(minor, frame.currency),
-      source: frame.source,
-      paymentStates: paymentStateWords(say),
-    })
+  const context: SentenceContext = {
+    say,
+    table: (l) => (l.table === null ? t('lg_no_table') : tableName(l.table, l.numbered)),
+    who,
+    money: (minor) => money(minor, frame.currency),
+    source: frame.source,
+    paymentStates: paymentStateWords(say),
+  }
+  const sentence = (line: LogLineView): string | null => logSentence(line, context)
 
   const body = (() => {
     if (feed.failed) return <FailedBlock text={t('lg_fail')} />
@@ -213,6 +220,23 @@ function Content({
           ])}
       </span>
     )
+    /** How and why a payment ended, under its sentence (#1290): lines of the row, no links. */
+    const ending = (line: LogLineView) => {
+      const texts = endingTexts(line, context)
+      return texts.length === 0 ? null : (
+        <span
+          className="block text-sm text-muted-foreground [overflow-wrap:anywhere]"
+          data-testid="log-ending"
+        >
+          {texts.map((text, index) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: two cards may read the same
+            <span key={index} className="block">
+              {text}
+            </span>
+          ))}
+        </span>
+      )
+    }
     /**
      * Why a payment ended, leading to the line that ended it, on that line's own night. It starts
      * inside the row's bottom padding (`indent` pulls it up by as much), so it reads as part of
@@ -272,6 +296,7 @@ function Content({
                 {t('lg_stop_paused')}
               </span>
             ) : null}
+            {ending(line)}
             {meta(line)}
             {teamCodes(line.failure) === null ? null : (
               // Restro's team only: the read leaves the codes out for everyone else.
@@ -381,6 +406,7 @@ function Content({
                             <span className="block text-sm [overflow-wrap:anywhere]">
                               {sentence(step)}
                             </span>
+                            {ending(step)}
                             {meta(step)}
                           </span>
                         </div>

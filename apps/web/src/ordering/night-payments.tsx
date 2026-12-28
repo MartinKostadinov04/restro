@@ -21,10 +21,12 @@ import type {
   PaymentsView,
 } from '@/server/tonight/payment-view'
 import { useDateText } from '@/service/day-picker'
+import { partTexts } from '@/service/log-sentence'
 import { useMoney } from '@/service/money'
 import {
   PAYMENT_ANSWER_WORDS,
   PAYMENT_STATE_WORDS,
+  paymentStateWords,
   reconnectHelps,
   releaseReasonWord,
 } from '@/service/payment-state-words'
@@ -79,6 +81,7 @@ export function NightPayFixRows({
   const tableName = useTableName()
   const songName = useSongName()
   const dateText = useDateText()
+  const money = useMoney()
   // Not known if charged (D213): a table's payment in the frame of the other lines, a song request's
   // by its song, since it has no table. A group payment is one line, with how many of its cards.
   const unknownLine = (entry: NonNullable<PaymentsView['unknown']>[number]) => {
@@ -144,6 +147,24 @@ export function NightPayFixRows({
           })}
         </li>
       ))}
+      {(payments.cardRefunds ?? []).map((entry) => (
+        <li
+          key={entry.refundId}
+          className="space-y-1 rounded-lg border bg-card p-4 text-sm"
+          data-testid="night-fix-card-refund"
+        >
+          <p className="[overflow-wrap:anywhere]">
+            {t('nt_fix_pay', {
+              table: tableName(entry.table, entry.numbered),
+              what: t('nt_fix_card_refund', {
+                amount: money(entry.amountMinor, entry.currency),
+                provider: entry.provider ?? t('pb_provider_none'),
+              }),
+            })}
+          </p>
+          <p className="text-muted-foreground">{t('py_number', { ref: entry.paymentNumber })}</p>
+        </li>
+      ))}
       {payments.stornoFix.map((entry) => (
         <li
           key={entry.refundId}
@@ -179,13 +200,24 @@ export function NightPayFixRows({
   )
 }
 
-function PaymentLine({ row, onOpen }: { row: PaymentRowView; onOpen: (id: string) => void }) {
+function PaymentLine({
+  row,
+  source,
+  onOpen,
+}: {
+  row: PaymentRowView
+  /** The till's name, as every sentence names it. */
+  source: string
+  onOpen: (id: string) => void
+}) {
   const t = useTranslations('tonight')
+  const say = (key: string, values?: Record<string, string | number>) => t(key, values)
+  const who = useWho()
   const money = useMoney()
   const tableName = useTableName()
   const name = tableName(row.table, row.numbered)
   const stateKey = PAYMENT_STATE_WORDS[row.state]
-  const reason = releaseReasonWord((key, values) => t(key, values), row.reason)
+  const reason = releaseReasonWord(say, row, source)
   const state = stateKey === undefined ? '' : t(stateKey)
   const head =
     row.amountMinor === null || stateKey === undefined
@@ -205,6 +237,14 @@ function PaymentLine({ row, onOpen }: { row: PaymentRowView; onOpen: (id: string
     row.tipMinor === null || row.tipMinor === 0
       ? null
       : t('nt_pay_tip', { tip: money(row.tipMinor, row.currency) })
+  // Each guest's part of a group payment that stopped, as the Log says it (#1290).
+  const parts = (row.parts ?? []).flatMap((part) =>
+    partTexts(
+      part,
+      { say, source, who, paymentStates: paymentStateWords(say) },
+      money(part.amountMinor, row.currency),
+    ),
+  )
   return (
     <li>
       <button
@@ -215,6 +255,19 @@ function PaymentLine({ row, onOpen }: { row: PaymentRowView; onOpen: (id: string
         onClick={() => onOpen(row.id)}
       >
         <span className="[overflow-wrap:anywhere]">{head}</span>
+        {parts.length === 0 ? null : (
+          <span
+            className="text-muted-foreground [overflow-wrap:anywhere]"
+            data-testid="night-pay-parts"
+          >
+            {parts.map((text, index) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: two cards may read the same
+              <span key={index} className="block">
+                {text}
+              </span>
+            ))}
+          </span>
+        )}
         <span className="text-muted-foreground [overflow-wrap:anywhere]">
           {tip === null ? meta : `${meta} · ${tip}`}
         </span>
@@ -291,7 +344,7 @@ export function NightPaymentsList({ initial, frame }: { initial: PaymentsView; f
       {rows.length === 0 ? null : (
         <ul className="divide-y rounded-lg border" data-testid="night-pay-list">
           {rows.map((row) => (
-            <PaymentLine key={row.id} row={row} onOpen={setOpen} />
+            <PaymentLine key={row.id} row={row} source={frame.source} onOpen={setOpen} />
           ))}
         </ul>
       )}

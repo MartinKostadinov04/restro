@@ -77,6 +77,7 @@ import { parseStoredBills } from './bill'
 import { accessStillRefused, captureAnswers } from './capture-state'
 import { stopHeldWhilePaused, stoppedWhy } from './capture-stop-rule'
 import { defineCommand, type ServiceTx } from './definition'
+import type { PaymentEndReason } from './end-reasons'
 import { lockPaymentTables, paymentTablesOf, touchPaymentTables } from './group-pay'
 import {
   billClosedUntaken,
@@ -117,7 +118,12 @@ export const SHARE_REFUSALS = [
 export type ShareRefusal = (typeof SHARE_REFUSALS)[number]
 
 /** Why every hold of a share was let go (`payments.reason`, `payment_holds.reason`). */
-export const SHARE_END_REASONS = ['expired', 'cancelled', 'withdrawn', 'bill_changed'] as const
+export const SHARE_END_REASONS = [
+  'expired',
+  'cancelled',
+  'withdrawn',
+  'bill_changed',
+] as const satisfies readonly PaymentEndReason[]
 
 /** The hold states that hold, or may come to hold, part of the shared amount. */
 export const SHARE_ACTIVE_HOLD_STATES: readonly string[] = ['requested', 'awaiting_guest', 'held']

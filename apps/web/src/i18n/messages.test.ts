@@ -53,9 +53,6 @@ const TILL_WAITING: ReadonlySet<string> = new Set([
   'en tonight.lg_pay_till',
   'en tonight.lg_pay_notill',
   'en tonight.ps_entered',
-  'en tonight.pr_not_on_till',
-  'en tonight.pr_enter_refused',
-  'en tonight.pr_isolate_refused',
   'bg tonight.m_q_till',
   'bg tonight.m_till_ok',
   'bg tonight.m_till_no',
@@ -63,9 +60,6 @@ const TILL_WAITING: ReadonlySet<string> = new Set([
   'bg tonight.lg_pay_till',
   'bg tonight.lg_pay_notill',
   'bg tonight.ps_entered',
-  'bg tonight.pr_not_on_till',
-  'bg tonight.pr_enter_refused',
-  'bg tonight.pr_isolate_refused',
 ])
 
 /** Messages that still say "Something went wrong", on screens outside lane 5 (Studio, Tables, Design). */
