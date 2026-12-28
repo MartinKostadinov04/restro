@@ -47,6 +47,7 @@ import {
 import type { RvDetailView, RvFrame } from '@/server/reservations/view'
 import { ConfirmDialog } from '@/service/confirm-dialog'
 import { useMoney } from '@/service/money'
+import { LookMark } from '@/service/payment-look'
 import type { PartyName } from './booking-actions'
 import type { RvRunSpec } from './use-reservation-run'
 
@@ -506,6 +507,8 @@ export function PrepaymentSection({
   return (
     <section className="space-y-2" data-testid="rv-prepay">
       <h3 className="font-medium">{t('pp_title')}</h3>
+      {/* The row's mark again, over the line that says what is true of the payment (#1290). */}
+      {detail.row.look === undefined ? null : <LookMark />}
       {words === null ? null : (
         <p className="[overflow-wrap:anywhere]" data-testid="rv-prepay-state">
           {t(words, { amount })}

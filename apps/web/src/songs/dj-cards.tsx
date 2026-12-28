@@ -24,6 +24,7 @@ import {
 import { WRAPS } from '@/lib/wrapping'
 import type { DjRequest } from '@/server/songs/load'
 import type { DjReason } from '@/server/songs/write'
+import { PaymentLooks } from '@/service/payment-look'
 
 /** D167's four reasons, in the order the menu lists them. */
 export const DJ_REASONS: readonly DjReason[] = [
@@ -52,6 +53,11 @@ export interface CardActions {
 export function useSongName() {
   const t = useTranslations('songs')
   return (request: DjRequest) => request.title ?? t('song.unknown')
+}
+
+/** Its card payment needs a look (#1290): the mark and what is true, with no amount and no name. */
+function Looks({ request }: { request: DjRequest }) {
+  return <PaymentLooks looks={request.looks ?? []} source={null} className="pt-1 text-base" />
 }
 
 /** The line under a title: the artist, the guests behind it, free, and the name a guest chose. */
@@ -165,6 +171,7 @@ export function SetCard({ request, actions }: { request: DjRequest; actions: Car
       <div className="min-w-0 space-y-1">
         <p className="text-lg font-semibold [overflow-wrap:anywhere]">{name}</p>
         <Meta request={request} />
+        <Looks request={request} />
       </div>
       {/*
         No greeting's words stand on a song's card (D203): a greeting is its own order with its own
@@ -216,6 +223,7 @@ export function GreetingCard({ request, actions }: { request: DjRequest; actions
             <GreetingText text={request.greetingText} id={wordsId} />
           )}
           <Meta request={request} />
+          <Looks request={request} />
         </div>
       </div>
       <PlayedAndNot
@@ -256,6 +264,7 @@ export function QueueRow({
       <div className="min-w-0 flex-1 space-y-0.5">
         <p className="text-base font-medium [overflow-wrap:anywhere]">{name}</p>
         <Meta request={request} />
+        <Looks request={request} />
       </div>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>

@@ -32,6 +32,7 @@ import {
   undoMarkAction,
 } from '@/server/songs/actions'
 import type { DjRequest, DjView } from '@/server/songs/load'
+import { PayingFlag } from '@/service/paying-flag'
 
 import { type CardActions, GreetingCard, QueueRow, SetCard, useSongName } from './dj-cards'
 import { useDjRun } from './use-dj-run'
@@ -279,6 +280,7 @@ export function DjScreen({ venueId, initial }: { venueId: string; initial: DjVie
 
   return (
     <div className="space-y-6" data-testid="dj-screen">
+      {view.flag === undefined ? null : <PayingFlag venueId={venueId} {...view.flag} />}
       <ClosedBanner venueId={venueId} view={view} />
       <Door view={view} onToggle={toggleDoor} busy={doorBusy} />
 

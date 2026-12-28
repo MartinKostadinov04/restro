@@ -29,6 +29,7 @@ import {
 import { Label } from '@/components/ui/label'
 import { useTillLabel } from '@/fields/till-label'
 import type { HallView, TableRowView, TablesView, TableTagView } from '@/server/tables/view'
+import { PaymentLooks } from '@/service/payment-look'
 
 import { AreaSection } from './area-section'
 import { ConfirmDialog } from './confirm-dialog'
@@ -668,6 +669,7 @@ function CompactRow({
   const t = useTranslations('tables')
   const name = useTableName()
   const { clearNow, onRowClick } = useClearNew(row, canTag, run.clearNew)
+  const source = useTillLabel()
   return (
     <li
       className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2"
@@ -698,6 +700,11 @@ function CompactRow({
         <Badge variant="outline" data-testid="code-status">
           {t('row.codeNone')}
         </Badge>
+        <PaymentLooks
+          looks={row.looks ?? []}
+          source={source === '' ? null : source}
+          className="basis-full"
+        />
       </div>
       <TagControl
         tag={row.tag}

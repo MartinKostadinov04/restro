@@ -24,6 +24,7 @@ import {
 
 import { providerDisplayName } from '@/connectors/notices'
 
+import { type LookView, looksView } from '../paying-flag'
 import { type WhoView, whoView } from './who'
 
 /**
@@ -346,6 +347,11 @@ export interface TableTile {
    * and the time left, never who. Set on every table the share covers. Absent for none.
    */
   readonly share?: TileShare
+  /**
+   * What a person has to look at in this table's card payments (#1290): what is true of each, never
+   * an amount, a name or a reason. Absent for none.
+   */
+  readonly looks?: readonly LookView[]
   /** The table, or its hall, is hidden: it is in neither count and "Open all" leaves it closed. */
   readonly hidden: boolean
   /** When its sitting opened, as `HH:mm` in the venue's zone; null while closed. */
@@ -1139,6 +1145,9 @@ export function buildTonightView(input: {
           }))
         : [],
       ...(sharing === undefined ? {} : { share: sharing }),
+      ...(table.paymentLooks === undefined || table.paymentLooks.length === 0
+        ? {}
+        : { looks: looksView(table.paymentLooks) }),
       hidden: table.hidden,
     }
   })

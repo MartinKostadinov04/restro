@@ -64,6 +64,7 @@ import {
 } from './plan-state'
 import {
   accessOf,
+  cardsStoppedNow,
   openReservations,
   type ReservationAccess,
   type ReservationReadRefusal,
@@ -473,7 +474,10 @@ export async function readFloorPlan(
     const opened = await openReservations(tx, input)
     if (!opened.ok) return opened
     const { reader, editPastNights, phoneRequired } = opened
-    const access = accessOf(reader, editPastNights, phoneRequired)
+    const access = {
+      ...accessOf(reader, editPastNights, phoneRequired),
+      cardsStopped: await cardsStoppedNow(tx, opened),
+    }
     const now = input.now ?? new Date()
     const day = planDayOf(input.day, reader.today)
     const passed = day < reader.today

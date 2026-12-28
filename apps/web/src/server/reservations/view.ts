@@ -13,6 +13,7 @@ import type {
   FloorPlanRead,
   GuestCard,
   GuestListRead,
+  PaymentLookKind,
   PayRuleBeaten,
   PlanExtent,
   PrepaymentLife,
@@ -35,6 +36,7 @@ import type { RV_SPOT_STATES } from '@/reservations/spot-states'
 import type { RV_STATUSES } from '@/reservations/statuses'
 import type { PayWhy } from '@/service/payment-why'
 
+import { type PayingFlagView, payingFlagOf } from '../paying-flag'
 import { clockIn, type WhoView, whoView } from '../tonight/night-view'
 import { notEndedWord, paymentWhy } from '../tonight/payment-why'
 import { holdOf } from '../tonight/view'
@@ -110,11 +112,21 @@ export interface RvFrame {
   /** A booking taken by hand needs a phone (the owner's switch, on until turned off). */
   readonly phoneRequired: boolean
   readonly can: RvCan
+  /** Card payments are stopped (#1290): the flag above the list, the floor plan and the guests. */
+  readonly flag?: PayingFlagView
 }
 
-export function rvFrameOf(access: ReservationAccess, venueId: string): RvFrame {
+/** `source` is the till's name, read only when the flag shows. */
+export function rvFrameOf(
+  access: ReservationAccess,
+  venueId: string,
+  source: string | null = null,
+): RvFrame {
   const held = new Set<string>(access.permissions)
   return {
+    ...(access.cardsStopped == null
+      ? {}
+      : { flag: payingFlagOf(access.cardsStopped, { source, held, device: access.device }) }),
     venueId,
     timezone: access.venue.timezone,
     today: access.today,
@@ -161,6 +173,8 @@ export interface RvRowView {
   readonly endedAt: string | null
   /** Where its prepayment stands (#583): the row says "Prepayment pending" or "Card hold ended". */
   readonly prepayment: PrepaymentLife
+  /** Its prepayment needs a look (#1290); absent for none. No amount and no reason with it. */
+  readonly look?: PaymentLookKind
 }
 
 /** Counts for the filter chips: a status with no row gets no chip. */
@@ -349,6 +363,7 @@ export function rvRowView(row: ReservationRow, timezone: string): RvRowView {
     seatedAt: clock(row.seatedAt),
     endedAt: clock(row.endedAt),
     prepayment: row.prepayment,
+    ...(row.paymentLook === null ? {} : { look: row.paymentLook }),
   }
 }
 

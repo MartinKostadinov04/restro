@@ -94,6 +94,7 @@ import {
 } from './pay-first'
 import { type PayingProblem, payingProblemAt } from './paying-problem'
 import { loadPayingConnection } from './payment-connection'
+import { type PaymentLook, readTableLooks } from './payment-look'
 import {
   type DisputeToDo,
   disputesToDo,
@@ -1231,6 +1232,8 @@ export interface TonightTable {
    * Empty or absent where there is none, and for an actor without `reservations.tonight`.
    */
   readonly prepaidNotArrived?: readonly PrepaidNotArrived[]
+  /** What needs a look about the table's card payments (#1290); absent where nothing does. */
+  readonly paymentLooks?: readonly PaymentLook[]
 }
 
 /** An active pause as Tonight lists it: where it applies and who started it. */
@@ -1802,6 +1805,8 @@ export async function readTonight(
     // Why paying is stopped, for every role (the guest's phone already says "Ask your waiter").
     const connection = await loadPayingConnection(tx, venue.id)
     const paying = await payingProblemAt(tx, venue.id, connection)
+    // One query for all tables, and none at a venue that takes no card payments through Restro.
+    const looks = connection.providerKind === null ? null : await readTableLooks(tx, venue.id, day)
 
     const tonight: Tonight = {
       serviceDate: day,
@@ -1843,6 +1848,8 @@ export async function readTonight(
               })(),
         parties: row.sittingId === null ? [] : (tonightParties.get(row.id) ?? []),
         prepaidNotArrived: row.sittingId === null ? [] : (tonightNotArrived.get(row.id) ?? []),
+        // Read from no sitting: an open payment outlives the party that made it.
+        paymentLooks: looks?.get(row.id) ?? [],
       })),
       sentOrders: sent,
       alerts: openAlerts

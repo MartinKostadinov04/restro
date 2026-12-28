@@ -83,6 +83,7 @@ const read = (fixes: readonly NightPayFix[]): NightPayments => ({
   hasMore: false,
   paying: null,
   providerKind: null,
+  cardsStopped: null,
   money: null,
 })
 

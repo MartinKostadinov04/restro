@@ -16,6 +16,9 @@
 // it is long, and nothing else: no count, no weight, no colour of its own — the sheet carries the
 // guests. A second party is a plain "+1" that never gets cut off. A role that does not work
 // tonight's reservations is sent no names (`TableTile.parties`), so its tile is the plain one.
+//
+// **A tile whose card payment needs a look carries the mark** (#1290) under its state, which it does
+// not replace: whatever the table is doing, the payment is a second thing. The sheet says what it is.
 import {
   BellRingIcon,
   CircleCheckIcon,
@@ -33,6 +36,7 @@ import { cn } from '@/lib/utils'
 import { closeTableAction, openTableAction, tableBookedLaterAction } from '@/server/tonight/actions'
 import type { BarGroup, TableTile, TileState, TonightView } from '@/server/tonight/view'
 import { ConfirmDialog } from '@/service/confirm-dialog'
+import { LookMark } from '@/service/payment-look'
 
 import { useTonightRun, wroteSomething } from './run'
 import { useTableName } from './table-name'
@@ -64,8 +68,10 @@ function Tile({ tile, view, onOpen }: { tile: TableTile; view: TonightView; onOp
   const calm = tile.state === 'open' || tile.state === 'sharing'
   const needs = !calm && tile.state !== 'closed'
   const closed = tile.state === 'closed'
-  // A closed table's sheet only holds "Open for phones": without the right there is no sheet.
-  const tapOpens = closed && view.can.openClose
+  const marked = tile.looks !== undefined
+  // A closed table's sheet holds "Open for phones", and the line of a payment that needs a look:
+  // without the right and without such a payment there is no sheet.
+  const tapOpens = closed && (view.can.openClose || marked)
   const className = cn(
     // w-full: a button is as wide as its content unless told otherwise, and a long status word
     // (Bulgarian "Затворена") then pushed the tile past its grid column and made the panel scroll sideways.
@@ -92,8 +98,16 @@ function Tile({ tile, view, onOpen }: { tile: TableTile; view: TonightView; onOp
           {more > 0 ? <span className="shrink-0">+{more}</span> : null}
         </span>
       )}
+      {marked ? <LookMark /> : null}
     </>
   )
+  const said = closed
+    ? `${name}, ${t('w_closed')}`
+    : tile.state === 'open'
+      ? partyName === null
+        ? t('t_open', { table: name })
+        : `${t('t_open', { table: name })}, ${partyName}`
+      : `${name}, ${t(word)}`
   // A person who may not open tables sees a closed table as a plain status, never a greyed button.
   if (closed && !tapOpens) {
     return (
@@ -107,15 +121,7 @@ function Tile({ tile, view, onOpen }: { tile: TableTile; view: TonightView; onOp
       type="button"
       data-testid="table-tile"
       data-state={tile.state}
-      aria-label={
-        closed
-          ? `${name}, ${t('w_closed')}`
-          : tile.state === 'open'
-            ? partyName === null
-              ? t('t_open', { table: name })
-              : `${t('t_open', { table: name })}, ${partyName}`
-            : `${name}, ${t(word)}`
-      }
+      aria-label={marked ? `${said}, ${t('lk_payment')}` : said}
       disabled={busy}
       className={cn(
         className,

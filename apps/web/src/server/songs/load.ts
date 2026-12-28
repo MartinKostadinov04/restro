@@ -10,6 +10,8 @@ import {
 } from '@restro/core/service'
 
 import { getPool } from '../db'
+import { type LookView, looksView, type PayingFlagView, payingFlagOf } from '../paying-flag'
+import { tillLabelOfVenue } from '../tables/service'
 
 /** One request on the DJ's screen. */
 export interface DjRequest {
@@ -35,6 +37,8 @@ export interface DjRequest {
     readonly title: string | null
     readonly artist: string | null
   } | null
+  /** What its card payment needs a look for (#1290); empty for none. */
+  readonly looks?: readonly LookView[]
 }
 
 /** The DJ's screen, as the client draws it. */
@@ -62,6 +66,8 @@ export interface DjView {
   readonly played: number
   /** How long a mark can be undone, in ms. */
   readonly undoMs: number
+  /** Card payments are stopped (#1290): the flag at the top of the screen; absent for none. */
+  readonly flag?: PayingFlagView
 }
 
 const requestOf = (request: SongQueueRead['set'][number]): DjRequest => ({
@@ -75,11 +81,21 @@ const requestOf = (request: SongQueueRead['set'][number]): DjRequest => ({
   guestName: request.guestName,
   greetingText: request.greetingText,
   attachedTo: request.attachedTo,
+  ...(request.paymentLooks.length === 0 ? {} : { looks: looksView(request.paymentLooks) }),
 })
 
-/** The shape the screen draws, from the service read. */
-export function djViewOf(read: SongQueueRead): DjView {
+/** The shape the screen draws, from the service read; `source` is the till's name for the flag. */
+export function djViewOf(read: SongQueueRead, source: string | null = null): DjView {
   return {
+    ...(read.cardsStopped === null
+      ? {}
+      : {
+          flag: payingFlagOf(read.cardsStopped, {
+            source,
+            held: read.access.permissions,
+            device: read.access.device,
+          }),
+        }),
     requestsOn: read.requestsOn,
     mayChangeSetting: !read.access.device && read.access.permissions.includes('settings.songs'),
     mayDoor: read.mayDoor,
@@ -111,5 +127,11 @@ export async function loadDjView(
   { readonly ok: true; readonly view: DjView } | { readonly ok: false; readonly code: string }
 > {
   const read = await readSongQueue(getPool(), scope)
-  return read.ok ? { ok: true, view: djViewOf(read.queue) } : read
+  if (!read.ok) return read
+  // The till's name is one small read, made only while card payments are stopped.
+  const source =
+    read.queue.cardsStopped === null
+      ? null
+      : await tillLabelOfVenue(getPool(), scope.tenantId, scope.venueId)
+  return { ok: true, view: djViewOf(read.queue, source) }
 }

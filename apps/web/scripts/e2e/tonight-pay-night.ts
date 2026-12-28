@@ -7,6 +7,9 @@ import { createHash } from 'node:crypto'
 import { newId } from '@restro/core'
 import type pg from 'pg'
 
+/** The account the `cards-stopped` night leaves: every night's reset removes it by this name. */
+const STOPPED_ACCOUNT = 'simpay_cards_stopped'
+
 /** What the scene needs of the fixture. */
 export interface PayNightWorld {
   readonly owner: pg.Pool
@@ -27,11 +30,14 @@ export async function seedPayNight(
     | 'refunds'
     | 'group-paid'
     | 'sharing'
-    | 'stopped' = 'pay',
+    | 'stopped'
+    | 'cards-stopped' = 'pay',
 ): Promise<void> {
   const { owner, tenantId, venueId, day, tables, sitting } = world
-  if (scene === 'stopped') {
+  if (scene === 'stopped' || scene === 'cards-stopped') {
     await seedStoppedNight(world)
+    // The same night while the access is still gone (#1290): card payments are stopped now.
+    if (scene === 'cards-stopped') await seedLostAccount(world)
     return
   }
   if (scene === 'refunds') {
@@ -225,6 +231,27 @@ export async function seedPayNight(
   await payment('2', 'on_bill', 'close_unknown', null, 5)
   await payment('3', 'pay_first', 'enter_unknown', 'P3X1', 4)
   await payment('4', 'pay_first', 'enter_unknown', 'P4X2', 3)
+}
+
+/** Removes the account the `cards-stopped` night left; one another scene made stays. */
+export async function clearLostAccount(owner: pg.Pool, tenantId: string): Promise<void> {
+  await owner.query(
+    'delete from restro.payment_accounts where tenant_id = $1 and account_ref = $2',
+    [tenantId, STOPPED_ACCOUNT],
+  )
+}
+
+/** The venue's payment account, whose access the provider no longer gives Restro. */
+async function seedLostAccount({ owner, tenantId, venueId }: PayNightWorld): Promise<void> {
+  await owner.query('delete from restro.payment_accounts where venue_id = $1', [venueId])
+  await owner.query(
+    `insert into restro.payment_accounts
+       (tenant_id, venue_id, provider_kind, account_ref, state, account_name, checks, connected_at,
+        source, actor, job_id)
+     values ($1, $2, 'sim-pay', $3, 'lost_access', 'Tonight Club Ltd', '{}'::jsonb, now(),
+             'worker', 'system', 'e2e-seed')`,
+    [tenantId, venueId, STOPPED_ACCOUNT],
+  )
 }
 
 /**

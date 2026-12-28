@@ -43,7 +43,7 @@ import {
   type ReservationScene,
   seedReservationsNight,
 } from './e2e/reservations-night'
-import { seedPayNight } from './e2e/tonight-pay-night'
+import { clearLostAccount, seedPayNight } from './e2e/tonight-pay-night'
 import { assertDevEnvironment, readAdminCredentials } from './lib/guard'
 import { memberAs } from './lib/seed-member'
 
@@ -333,6 +333,7 @@ const NIGHTS = [
   'group-paid',
   'sharing',
   'stopped',
+  'cards-stopped',
 ] as const
 
 async function night(name: string): Promise<void> {
@@ -345,6 +346,8 @@ async function night(name: string): Promise<void> {
     for (const table of NIGHT_TABLES) {
       await owner.query(`delete from restro.${table} where tenant_id = $1`, [tenantId])
     }
+    // The payment account of the `cards-stopped` night goes with it.
+    await clearLostAccount(owner, tenantId)
     // Nobody is on the shared device when a night starts (#324): each story decides for itself
     // whether a PIN has been typed, so no story inherits another's session.
     await owner.query(
@@ -850,7 +853,8 @@ async function night(name: string): Promise<void> {
       name === 'refunds' ||
       name === 'group-paid' ||
       name === 'sharing' ||
-      name === 'stopped'
+      name === 'stopped' ||
+      name === 'cards-stopped'
     ) {
       await seedPayNight({ owner, tenantId, venueId, day, tables, sitting }, name)
     }

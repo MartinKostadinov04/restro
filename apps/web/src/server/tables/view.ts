@@ -3,6 +3,7 @@
 //
 // Nothing here carries a till id (rule 3): a table is its `tb_` id, its number as the till or
 // the owner gave it ("12", "VIP"), its area, and its QR token (the admin may read its own tokens).
+import type { LookView, PayingFlagView } from '../paying-flag'
 
 /** Where the menu a table or an area shows comes from (D95): its own entry, the area's, the venue's. */
 export type MenuLevel = 'table' | 'area' | 'venue'
@@ -84,6 +85,8 @@ export interface TableRowView {
   readonly bar: { readonly id: string; readonly name: string } | null
   /** Pay first at the table; null where it can't take effect (#217) or at a payment table. */
   readonly payFirst: PayFirstShown | null
+  /** What a card payment of the table needs a look for (#1290); absent for none. */
+  readonly looks?: readonly LookView[]
 }
 
 /** The tables of one area (D95), in the area's order. */
@@ -173,6 +176,8 @@ export interface TablesView {
    * code and what the table is called. Null when no table has one.
    */
   readonly sample: { readonly token: string; readonly shownAs: string | null } | null
+  /** Card payments are stopped (#1290): the flag at the top of the tab; absent for none. */
+  readonly flag?: PayingFlagView
 }
 
 /** A code the worker revealed for the tab (#70): what its card draws. */
