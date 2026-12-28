@@ -35,10 +35,11 @@ import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm
 import type { PayRule } from '../../pay-first-settings'
 import { readPayFirstSettings } from '../../pay-first-settings'
 import { actorText } from '../context'
+import { lateAnswersOf } from '../late-answer'
 import { open, type Reader, type ReadInput, type Who, whoOf } from '../night-read'
 import { type CardsStopped, hasPaymentAccount, readPayingNow } from '../paying-problem'
 import { becauseOf, type PaymentBecause } from '../payment-because'
-import { type PaymentLookKind, paymentLook } from '../payment-look'
+import { answeredLate, type PaymentLookKind, paymentLook } from '../payment-look'
 import { NOT_ENDED_KIND, TEAM_TOLD_KIND } from '../payment-trace'
 import type { Permission } from '../permissions'
 import type { TonightRefusal } from '../read'
@@ -566,6 +567,7 @@ const nightColumns = {
   paymentState: payments.state,
   paymentReason: payments.reason,
   paymentCaptureBefore: payments.captureBefore,
+  paymentAnsweredLate: answeredLate,
 } as const
 
 /** The Area an online request asked for (#580), joined by name for the list and the sheet. */
@@ -678,6 +680,7 @@ export async function readReservationNight(
         kind: 'prepayment',
         life: party.prepayment,
         state: row.paymentState,
+        answeredLate: row.paymentAnsweredLate,
       })
       return { ...party, paymentLook: look, late: isLate(party, now) }
     }
@@ -953,6 +956,14 @@ export async function readReservationDetail(
     })
     const prepayment = await prepaymentOfRow(tx, reader.venue.id, row, now)
     const life: PrepaymentLife = prepayment?.life ?? 'none'
+    const late =
+      prepayment === null || row.prepayPaymentId === null
+        ? []
+        : await tx
+            .select({ seq: logEntries.seq })
+            .from(logEntries)
+            .where(lateAnswersOf({ venueId: reader.venue.id, id: row.prepayPaymentId }))
+            .limit(1)
     // The link asks the booking's own amount, else the venue's online one; none where the venue
     // asks no prepayment (the command refuses `prepayment_off` the same way).
     const [asked] = await tx
@@ -976,6 +987,7 @@ export async function readReservationDetail(
             kind: 'prepayment',
             life,
             state: prepayment?.state ?? null,
+            answeredLate: late.length > 0,
           }),
           late: isLate(party, now),
         },

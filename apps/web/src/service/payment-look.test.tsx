@@ -110,8 +110,15 @@ describe('the mark and its line', () => {
     ])
   })
 
-  it('shows the label alone for a shared bill one of whose cards was charged', () => {
+  it('shows the label alone where items are still set aside though a card was charged', () => {
     expect(lines([{ look: 'locked_charged', provider: 'Stripe' }])).toEqual({
+      marks: ['Card payment needs a look'],
+      said: [],
+    })
+  })
+
+  it('shows the label alone once the provider answered for a payment not known', () => {
+    expect(lines([{ look: 'unknown_answered', provider: 'Stripe' }])).toEqual({
       marks: ['Card payment needs a look'],
       said: [],
     })

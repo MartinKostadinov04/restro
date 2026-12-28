@@ -575,6 +575,27 @@ describe.skipIf(!hasDatabase)("the mark of a staff screen's rows", () => {
     await stays(late)
   })
 
+  it('moves for the reservations when the answer is of a prepayment of that night', async () => {
+    const answered = (paymentId: string) => () =>
+      work({
+        type: 'payment.step',
+        paymentId,
+        step: 'capture',
+        outcome: 'done',
+        answer: null,
+        idempotencyKey: `restro:${paymentId}:capture`,
+      } as ServiceCommand)
+    const notKnown = async (serviceDate?: string) => {
+      const { paymentId } = await addPrepaid(serviceDate)
+      await run(`update restro.payments set state = 'outcome_unknown' where id = $1`, [paymentId])
+      return paymentId
+    }
+    const tonight = await notKnown()
+    const longAgo = await notKnown('2020-01-02')
+    await moves(answered(tonight), 'reservations')
+    await stays(answered(longAgo), 'reservations')
+  })
+
   it("stays when the provider refuses the money of the organisation's other venue", async () => {
     const area = await createArea(world.app, world.tenantId, neighbourId, 'Hall')
     if (!area.ok) throw new Error('area refused')
