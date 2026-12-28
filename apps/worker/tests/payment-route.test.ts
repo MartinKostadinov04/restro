@@ -3756,7 +3756,10 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         await drive(id, 2)
         expect(rowsOn(GUEST)).toEqual(['2002'])
         await stillLocked(id)
-        expect(await checked(id)).toEqual(['not_recorded'])
+        // Its bill gone, both items as the first move back recorded them are looked for (#1429): the
+        // voided one never comes back.
+        expect(await linesLeft(id)).toEqual([2])
+        expect(await checked(id)).toEqual(['not_recorded', 'not_found'])
       })
 
       it('another payment’s bill on the payment table: never kept as its own', async () => {
@@ -3911,6 +3914,23 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         expect(await openAlerts(id)).not.toContain('payment_stranded')
       })
 
+      it('the same stop, the items moved on, a bill like it on the payment table: locked (#1429)', async () => {
+        const id = await held(1)
+        await killAfter(id, 'isolateLines', 'done')
+        const table = openBillsOn(PAYMENT_TABLES)[0]?.table ?? ''
+        await removed()
+        await killAfter(id, 'undoIsolate', 'done')
+        const bill = openBillsOn([GUEST]).find((one) => one.rows.includes(movedRow()))
+        till().waiter.moveLines(bill?.id ?? '', [{ row: movedRow().id }], '30002')
+        // One of its lines is like the payment's own, so the next move back takes it.
+        till().waiter.addRound(table, [{ article: '2002', quantity: '2' }, { article: '2001' }])
+        await drive(id, 3)
+        expect(await movesBack(id)).toBe(2)
+        // That move was answered `done`, and says nothing of the lines the earlier one took.
+        expect(await stored(id)).toMatchObject({ state: 'not_charged' })
+        await stillLocked(id)
+      })
+
       it('the same stop, then a waiter moved the items on: locked, the team told (#1429)', async () => {
         const id = await held(1)
         await killAfter(id, 'isolateLines', 'done')
@@ -3927,6 +3947,45 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         await pass(id, BETWEEN_RUNS_MS)
         await drive(id, 2)
         expect(await ended(id)).toMatchObject({ back: true })
+      })
+
+      it('a move back that landed with no lines recorded: not proven, locked (#1429)', async () => {
+        const id = await held(1)
+        await killAfter(id, 'isolateLines', 'done')
+        await removed()
+        await killAfter(id, 'undoIsolate', 'done')
+        await withOwnerClient(db.ownerUrl, async (client) => {
+          await client.query('begin')
+          await client.query('set local session_replication_role = replica')
+          await client.query(
+            `update restro.payment_steps set lines = null
+              where payment_id = $1 and step = 'undoIsolate' and outcome = 'attempting'`,
+            [id],
+          )
+          await client.query('commit')
+        })
+        await drive(id, 3)
+        expect(await stored(id)).toMatchObject({ state: 'not_charged' })
+        await stillLocked(id)
+        expect(await linesLeft(id)).toEqual([])
+      })
+
+      it('its bill still on the payment table, with an item of a waiter added: not kept as gone (#1429)', async () => {
+        const id = await held(1)
+        let added = false
+        beforeCall = async (method) => {
+          const own = openBillsOn(PAYMENT_TABLES)[0]
+          if (method !== 'readTable' || added || own === undefined) return
+          // After the last refused move back, before the reading that keeps what was left.
+          if ((await stored(id))?.state !== 'not_charged') return
+          added = true
+          till().waiter.addRound(own.table, [{ article: '2003' }])
+        }
+        await leftBehind(id)
+        expect(added).toBe(true)
+        expect(openBillsOn(PAYMENT_TABLES).map((bill) => bill.rows.length)).toEqual([2])
+        expect(await linesLeft(id)).toEqual([])
+        await stillLocked(id)
       })
 
       it('the payment table freed first by another payment: looked for later, and free', async () => {

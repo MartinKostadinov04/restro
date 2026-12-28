@@ -3,7 +3,7 @@
 // The money rows of "Needs you" (#115; paying plan `docs/deliverables/2026-10-29-tonight-paying-plan.md`):
 // a payment question (two answers at equal weight, both outline), the alerts that only need
 // acknowledging (one outline button), and who sees and answers what. A shared device asks a
-// manager's PIN for money and the person's own for items stuck and stopped payments; a personal
+// manager's PIN for money and the person's own for a payment's items and stopped payments; a personal
 // phone taps once with the right and sees no button without it, only the line "A manager or owner
 // answers this." for a payment question (never a disabled button). The PIN sheet names the
 // consequence and is the confirmation: no Undo for an answer that moves money.

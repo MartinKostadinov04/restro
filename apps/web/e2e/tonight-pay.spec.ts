@@ -269,10 +269,10 @@ test('the end of the night lists the payment to fix and answers it, with the mon
   await expect(page.getByTestId('payment-sheet')).toHaveCount(0)
 })
 
-test("items stuck on a payment table are marked moved back with the person's own PIN", async () => {
+test("a card payment's items are marked moved back with the person's own PIN", async () => {
   const { page } = tablet
   await openPay(page, 'actions', 'pay-stuck')
-  const row = rows(page).filter({ hasText: 'Items stuck on a payment table' })
+  const row = rows(page).filter({ hasText: "Check where a card payment's items are" })
   await expect(row).toHaveCount(1)
   await expect(row).toContainText('Table 5')
   const moved = new Taps()

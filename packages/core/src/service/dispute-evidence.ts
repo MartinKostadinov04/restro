@@ -183,7 +183,7 @@ const BG: Words = {
     captured: 'таксувано',
     released: 'освободено',
     unconfirmed: 'без потвърждение',
-    stranded: 'артикулите останаха на маса за плащане',
+    stranded: 'артикулите може да не са върнати на масата на гостите',
     capture_failed: 'картата не е таксувана',
     // As Tonight words them (D213).
     not_charged: 'не е таксувано, Restro загуби достъп',
@@ -255,7 +255,7 @@ const EN: Words = {
     captured: 'charged',
     released: 'released',
     unconfirmed: 'not confirmed',
-    stranded: 'items stuck on a payment table',
+    stranded: 'items may not be back on the guests’ table',
     capture_failed: 'card not charged',
     not_charged: 'not charged, Restro lost access',
     outcome_unknown: 'not known if charged',

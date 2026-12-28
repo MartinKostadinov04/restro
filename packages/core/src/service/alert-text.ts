@@ -413,8 +413,9 @@ const EN: Strings = {
   paymentCheckFailed: (table) => `${table}: a card payment was stopped before closing`,
   paymentCheckFailedBody:
     'The bill changed, its payment table was busy or the card was refused, so it stopped before it closed. The card was not charged.',
-  paymentStranded: (table) => `${table}: items are stuck on a payment table`,
-  paymentStrandedBody: (source) => `Move them back to the table in ${source}.`,
+  paymentStranded: (table) => `${table}: check where a card payment’s items are`,
+  paymentStrandedBody: (source) =>
+    `If they aren’t on the guests’ table in ${source}, move them back.`,
   paymentStrandedUnknownBody: (source) =>
     `The card may already have been charged. Ask a manager before taking payment again. The payment table stays busy until it is cleared in ${source}.`,
   paymentCaptureFailed: (venue, table) =>
@@ -707,8 +708,8 @@ const BG: Strings = {
   paymentCheckFailed: (table) => `${table}: плащане с карта е спряно преди приключване`,
   paymentCheckFailedBody:
     'Сметката се промени, масата ѝ за плащане беше заета или картата беше отказана, затова плащането спря преди приключване. Картата не е таксувана.',
-  paymentStranded: (table) => `${table}: артикули останаха на маса за плащане`,
-  paymentStrandedBody: (source) => `Върнете ги на масата в ${source}.`,
+  paymentStranded: (table) => `${table}: проверете къде са артикулите от плащане с карта`,
+  paymentStrandedBody: (source) => `Ако не са на масата на гостите в ${source}, върнете ги там.`,
   paymentStrandedUnknownBody: (source) =>
     `Картата може вече да е таксувана. Попитайте мениджър, преди да вземете плащане отново. Масата за плащане остава заета, докато не бъде освободена в ${source}.`,
   paymentCaptureFailed: (venue, table) =>

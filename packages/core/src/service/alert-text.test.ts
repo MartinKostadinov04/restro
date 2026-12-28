@@ -192,8 +192,8 @@ const KINDS: readonly [string, Record<string, unknown>, Step, string, string][] 
     'payment_stranded',
     {},
     'new',
-    'Table 7: items are stuck on a payment table',
-    'Маса 7: артикули останаха на маса за плащане',
+    'Table 7: check where a card payment’s items are',
+    'Маса 7: проверете къде са артикулите от плащане с карта',
   ],
   [
     'payment_capture_failed',
@@ -223,6 +223,13 @@ describe('alertMessage, in both languages, for every kind', () => {
   it.each(KINDS)('%s %j at %s', (kind, details, step, en, bg) => {
     expect(alertMessage({ kind, details }, context('en'), step).title).toBe(en)
     expect(alertMessage({ kind, details }, context('bg'), step).title).toBe(bg)
+  })
+
+  it('says where a card payment’s items should be, and what to do if they are not there', () => {
+    const body = (locale: AlertLocale) =>
+      alertMessage({ kind: 'payment_stranded', details: {} }, context(locale), 'new').body
+    expect(body('en')).toBe('If they aren’t on the guests’ table in barsy, move them back.')
+    expect(body('bg')).toBe('Ако не са на масата на гостите в barsy, върнете ги там.')
   })
 
   it('words the Unconfirmed order’s items, reference and where to check', () => {

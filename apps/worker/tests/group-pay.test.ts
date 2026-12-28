@@ -904,6 +904,48 @@ describe.skipIf(!hasDatabase)("one payment over a linked group's tables", () => 
       expect(await back(id)).toEqual(LOCKED)
     })
 
+    it('an ordinary cancel in one run: no reading of the guests’ tables after the last move back', async () => {
+      const id = await held('3', [...(await linesOf('3')), ...(await linesOf('4'))])
+      let slipped = false
+      const seen: string[] = []
+      beforeCall = (method, args) => {
+        if (method === 'readIsolated' && !slipped) {
+          slipped = true
+          const isolated = args[1] as { table: { pos: string } }
+          sim.host.engine.waiter.addRound(isolated.table.pos, [{ article: '2003' }])
+        }
+        const table = (args[1] as { pos?: string } | undefined)?.pos ?? ''
+        if (method === 'undoIsolate') seen.push(method)
+        if (method === 'readTable') seen.push(PAYMENT_TABLES.includes(table) ? 'payment' : 'guests')
+      }
+      expect(await drive(id)).toMatchObject({ state: 'released', reason: 'check_failed' })
+      expect(await undone(id, 'done')).toBe(2)
+      expect(seen.slice(seen.lastIndexOf('undoIsolate') + 1)).not.toContain('guests')
+      expect((await back(id))?.stranded).toBe(false)
+    })
+
+    it('one table moved, its bill taken elsewhere, the other table refused: stranded, the team told', async () => {
+      const id = await held('3', [(await linesOf('3'))[0] as Line, (await linesOf('4'))[0] as Line])
+      fault({ on: 'moveRows', from: 2, fault: { kind: 'refuse', code: 'bill_locked' } })
+      let taken = false
+      beforeCall = (method) => {
+        const [there] = openRows(PAYMENT_TABLES)
+        if (method !== 'readTable' || taken || there === undefined) return
+        taken = true
+        sim.host.engine.waiter.moveLines(there.bill, [{ row: there.row }], ELSEWHERE)
+      }
+      const row = await drive(id)
+      expect(taken).toBe(true)
+      expect((await steps(id)).filter((one) => one.startsWith('isolateLines:'))).toEqual([
+        'isolateLines:attempting',
+        'isolateLines:done',
+        'isolateLines:attempting',
+        'isolateLines:refused',
+      ])
+      expect(row).toMatchObject({ state: 'stranded' })
+      expect((await back(id))?.stranded).toBe(true)
+    })
+
     it('an ordinary cancel, one table’s move back held up once: all back, and no alert about items', async () => {
       const before = everyTableRows()
       const id = await held('3', [...(await linesOf('3')), ...(await linesOf('4'))])
