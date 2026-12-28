@@ -262,3 +262,46 @@ test('the browser’s Back during an unanswered save keeps the panel and the tex
   await expect(description).toHaveValue('Kept through Back')
   await expect(page.getByTestId('item-panel-leave')).toHaveCount(0)
 })
+
+// Below 768 px the panel is a drawer, and a menu opens above it. Escape closes the top layer only.
+// With two copies of the library that keeps the list of open layers, one Escape closed both and the
+// page took no more taps (#1456).
+test('on a phone, Escape closes the panel’s menu, then the panel, and the page takes taps', async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  // The first request to each page compiles it in development.
+  test.setTimeout(240_000)
+  const origin = new URL(baseURL ?? 'http://127.0.0.1:3101').origin
+  await page.setViewportSize({ width: 390, height: 844 })
+  // The sign-in helper reads the form in Bulgarian, so the language is set after it.
+  await signInAs(page, ADMIN_EMAIL)
+  await context.addCookies([{ name: 'NEXT_LOCALE', value: 'en', url: origin }])
+  await page.goto(`/venues/${venueId}/studio`)
+  await expect(page.getByTestId('composer')).toBeVisible({ timeout: 120_000 })
+  // A tap before the page has hydrated does nothing.
+  await page.waitForLoadState('networkidle')
+
+  await page.getByTestId('section-picker').click()
+  await page.getByRole('option', { name: /^(Cocktails|Коктейли) \(e2e\)$/ }).click()
+  const item = page.getByTestId('item-open').filter({ hasText: ITEM_SHEET_ITEM })
+  await item.click()
+  const sheet = page.getByTestId('item-sheet')
+  await expect(sheet.getByTestId('item-panel')).toBeVisible({ timeout: 120_000 })
+
+  const menu = page.getByRole('menu')
+  await sheet.getByTestId('item-panel-menu').click()
+  await expect(menu).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(menu).toHaveCount(0)
+  // A panel on its way out is still on the page while it slides, so its state is what counts.
+  await expect(sheet).toHaveAttribute('data-state', 'open')
+  await expect(sheet.getByTestId('item-panel')).toBeVisible()
+
+  await page.keyboard.press('Escape')
+  await expect(sheet).toHaveCount(0)
+  await expect(page.locator('body')).not.toHaveCSS('pointer-events', 'none')
+  await item.click()
+  await expect(sheet.getByTestId('item-panel')).toBeVisible()
+})
