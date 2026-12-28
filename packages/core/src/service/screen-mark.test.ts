@@ -529,6 +529,50 @@ describe.skipIf(!hasDatabase)("the mark of a staff screen's rows", () => {
     await moves(() => called(`${refundId}:3`, 'unknown'))
   })
 
+  it('moves when the provider refuses the money, and not at every such refusal', async () => {
+    const paymentId = await addPayment({ state: 'closed' })
+    const called = (step: string, outcome: string) =>
+      run(
+        `insert into restro.payment_steps
+           (tenant_id, venue_id, payment_id, step, outcome, answer, idempotency_key,
+            source, actor, job_id)
+         values ($1, $2, $3, $4, $5, $6, $7, 'worker', 'system', 'test-seed')`,
+        [
+          world.tenantId,
+          world.venueId,
+          paymentId,
+          step,
+          outcome,
+          outcome === 'refused' ? 'access_lost' : null,
+          `${paymentId}:${randomUUID()}`,
+        ],
+      )
+    await stays(() => called('capture', 'attempting'))
+    await moves(() => called('capture', 'refused'))
+    await stays(() => called('capture', 'refused'))
+    await moves(() => called('stopCapture', 'done'))
+  })
+
+  it('moves the reservations screen when card payments stop, and when they work again', async () => {
+    const account = `simacct_${randomUUID().replaceAll('-', '')}`
+    await run(
+      `insert into restro.payment_accounts
+         (tenant_id, venue_id, provider_kind, account_ref, state, connected_at, source, actor, job_id)
+       values ($1, $2, 'sim-pay', $3, 'connected', now(), 'restro', 'system', 'test-seed')`,
+      [world.tenantId, world.venueId, account],
+    )
+    try {
+      const paused = (at: string) =>
+        run(`update restro.payment_accounts set paying_paused_at = ${at} where venue_id = $1`, [
+          world.venueId,
+        ])
+      await moves(() => paused('now()'), 'reservations')
+      await moves(() => paused('null'), 'reservations')
+    } finally {
+      await run('delete from restro.payment_accounts where account_ref = $1', [account])
+    }
+  })
+
   it('moves when a table is renamed', async () => {
     await moves(() => run(`update restro.tables set name = 'Terrace' where id = $1`, [tableId(2)]))
     await moves(
