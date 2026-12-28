@@ -15,7 +15,7 @@ Opening the menu from a table's QR code keeps that table's code in the tab. Ever
 | Name | Kind | Set when | What it holds | How long | Code |
 |---|---|---|---|---|---|
 | `restro_lang_<venue id>` | cookie, guest pages (`/m`) only | the guest picks a language | a language code (`bg`, `en`) | 180 days | `apps/web/src/guest/context.ts` |
-| `restro_songs_<venue id>` | cookie, HttpOnly, sent only to `/api/songs` | the guest first asks for a song or a greeting, or joins one | 256 random bits. The server keeps only their SHA-256, to know which requests are this guest's | 36 hours | `apps/web/src/server/songs/guest-session.ts` |
+| `restro_songs_<venue id>` | cookie, HttpOnly, sent only to `/api/songs` | the song page is read while requests are open, before anything is asked; each ask, join or greeting sends it again for another 36 hours | 256 random bits. The server keeps only their SHA-256, to know which requests are this guest's | 36 hours | `apps/web/src/server/songs/guest-session.ts` |
 | `rm-layout:<venue>` | sessionStorage (this tab only) | the guest switches the menu's layout | the layout's name | until the tab closes | `packages/faces/editorial-market/src/use-layout.ts` |
 | `restro.table.<venue id>` | sessionStorage | the page was opened from a table's QR code | the table's code (the one printed on the table) | until the tab closes | `apps/web/src/guest/context.ts` |
 | `restro.locationPass` | sessionStorage | the location check passed | a short-lived pass the server issued. No coordinates | until the tab closes | `apps/web/src/guest/services-client.ts` |
@@ -59,7 +59,7 @@ One interpretation question, per the 11-18 rule that plain rules are researched 
 
 - **Which of the items above fall within the exemption of чл. 4а, ал. 2 ЗЕТ** ("strictly necessary" for a service the guest asked for)?
   - The 180-day language cookie is the one in doubt. WP29 Opinion 04/2012 treats a cookie that remembers a display choice the user made as exempt. The question is whether Bulgarian practice reads 180 days as within it.
-  - The song session cookie, the payment handles and the tab-only items exist only after the guest asks for that service.
+  - The song session cookie exists from the guest opening the song page while requests are open. The payment handles and the tab-only items exist only after the guest asks for that service.
   - The location check already runs on consent (D119), so it is not part of the question.
 
 If the language cookie falls outside the exemption, the build change is small: shorten it to the session, or drop it and keep the choice in the tab. It needs no consent banner. Nothing waits on the answer (Martin 12-11: law never blocks building).

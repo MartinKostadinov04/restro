@@ -31,7 +31,7 @@ import { openServiceWorld, type ServiceWorld } from '../../testing/service-world
 import { applyService } from '../apply-service'
 import type { ServiceContext } from '../context'
 import { askForSong, readGuestSongs } from './guest'
-import { confirmCard } from './test-cards'
+import { confirmCard, endCard } from './test-cards'
 
 const sessionOf = (name: string) => createHash('sha256').update(`session-${name}`).digest('hex')
 const handleOf = (name: string) =>
@@ -298,6 +298,34 @@ describe.skipIf(!hasDatabase)('the free door at a priced venue (as the restro_ap
     expect(count?.n).toBe(0)
     const joined = await askAccepted('cy', 'Mike')
     expect(joined).toMatchObject({ supported: true, free: false })
+  })
+
+  // Their own request answers before the paid one does (issue 1422): a paid ask whose answer was
+  // lost, sent again as a free one, is about a request they already have.
+  it('answers a guest’s own paid request as already asked, never as a free ask not taken', async () => {
+    const before = await rows(
+      'select count(*)::int as n from restro.song_supports where guest_session_hash = $1',
+      [sessionOf('payer-waiting')],
+    )
+    expect(await refusedWith('payer-waiting', 'Mike', { free: true })).toBe('already_supporting')
+    expect(
+      await rows(
+        'select count(*)::int as n from restro.song_supports where guest_session_hash = $1',
+        [sessionOf('payer-waiting')],
+      ),
+    ).toEqual(before)
+  })
+
+  // An ask whose payment is over is not one they still have (#1233), so the paid request on the song
+  // answers: here the others' money keeps it live.
+  it('does not answer already asked where the guest’s own payment on the request is over', async () => {
+    const paid = await askAccepted('payer-over', 'Kilo')
+    const id = paid.songRequestId as string
+    await askAccepted('payer-stays', 'Kilo')
+    await confirmCard(world, id, sessionOf('payer-stays'))
+    await endCard(world, id, sessionOf('payer-over'), 'hold_expired')
+    expect((await guestRead('payer-over')).livePaid).toContain(refs.get('Kilo'))
+    expect(await refusedWith('payer-over', 'Kilo', { free: true })).toBe('free_not_allowed')
   })
 
   // The other side of Martin's rule: a request that is no longer live does not take the choice away.

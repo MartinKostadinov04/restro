@@ -25,10 +25,10 @@ import { newId } from '../../ids'
 import { openServiceWorld, type ServiceWorld } from '../../testing/service-world'
 import { applyService } from '../apply-service'
 import type { ServiceContext } from '../context'
-import { readGuestSongs } from './guest'
+import { orderGreeting as orderGreetingAs, readGuestSongs } from './guest'
 import { readSongQueue } from './read'
 import { MARK_UNDO_MS, songPaymentStep } from './rows'
-import { confirmCardIfPaid } from './test-cards'
+import { cardOf, confirmCard, confirmCardIfPaid } from './test-cards'
 
 /** The two halves of `songPaymentStep`'s input, read off the stored rows rather than retyped. */
 type StepRequest = Parameters<typeof songPaymentStep>[0]
@@ -314,6 +314,34 @@ describe.skipIf(!hasDatabase)('greetings (as the restro_app role)', () => {
       { type: 'songs.mark_played', songRequestId: made[0]?.songRequestId },
       person(djId),
     )
+  })
+
+  // A first order whose answer was lost, then other words under a new action id (issue 1422). Its
+  // handle was made for that one answer and is never sent again, so its card form cannot be opened.
+  it('gives no second way into an order whose answer was lost, and the DJ reads only the paid one', async () => {
+    const order = (actionId: string, greetingText: string) =>
+      orderGreetingAs(world.app, {
+        tenantId: world.tenantId,
+        venueId: world.venueId,
+        actionId,
+        sessionHash: sessionOf('lost-words'),
+        greetingText,
+      })
+    const firstAction = randomUUID()
+    const first = await order(firstAction, 'Old words')
+    const again = await order(firstAction, 'New words')
+    expect(again).toMatchObject({ status: 'accepted', details: { repeated: true } })
+    expect(again.paymentHandle).toBeUndefined()
+    const second = await order(randomUUID(), 'New words')
+    expect(second.paymentHandle).toEqual(expect.any(String))
+    const idOf = (result: typeof first) =>
+      (result as unknown as { details: { songRequestId: string } }).details.songRequestId
+    await confirmCard(world, idOf(second), sessionOf('lost-words'))
+    const listed = (await readQueue()).greetings.map((row) => row.id)
+    expect(listed).toContain(idOf(second))
+    expect(listed).not.toContain(idOf(first))
+    expect((await cardOf(world, idOf(first), sessionOf('lost-words'))).state).toBe('priced')
+    await accepted({ type: 'songs.mark_played', songRequestId: idOf(second) }, person(djId))
   })
 
   it('refuses the fourth greeting a guest has waiting, by name, and holds nothing for it', async () => {

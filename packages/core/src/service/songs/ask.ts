@@ -44,6 +44,7 @@ import {
   type SongNight,
   type SongRequest,
   type SongSettings,
+  type SongSupport,
   songPaymentAccountOf,
   supportOf,
   supportsOf,
@@ -138,7 +139,14 @@ export async function askSongRequest(
     // asked for nothing to be taken, so no card step may open on it. The paid join stays open to
     // them with `free` left out. **Only while the song is still waiting**: there it would take
     // the front of the paid block without paying for it, which is what the refusal is for.
-    if (command.free === true && !live.isFree && !withDj) return refuse('free_not_allowed')
+    if (command.free === true && !live.isFree && !withDj) {
+      // Their own request answers first (issue 1422): a paid ask whose answer was lost, sent again
+      // as a free one, is about a request they already have.
+      const own = await supportOf(stx, live.id, command.sessionHash)
+      return asksStill(own, own === null ? null : await paymentBehind(stx, own))
+        ? refuse('already_supporting')
+        : refuse('free_not_allowed')
+    }
     return await addSupport(stx, night, settings, live, {
       actionId: command.actionId,
       sessionHash: command.sessionHash,
@@ -351,6 +359,14 @@ export async function withdrawSongRequest(
 // ---------------------------------------------------------------------------------------------
 
 /**
+ * Whether this guest's own ask still stands on a request: not taken back, and its payment, where it
+ * has one, not over (#1233).
+ */
+function asksStill(own: SongSupport | null, payment: { readonly over: boolean } | null): boolean {
+  return own !== null && own.withdrawnAt === null && payment?.over !== true
+}
+
+/**
  * Adds one guest's second ask to a request that is still open, with their own payment row (D166),
  * charged the venue's current price rather than the amount frozen on the row they join (D197).
  */
@@ -391,7 +407,7 @@ async function addSupport(
   // A guest whose payment is over reads that it was not completed, so the song is theirs to ask for
   // again at once, while that payment is still being let go too (#1233).
   const earlier = existing === null ? null : await paymentBehind(stx, existing)
-  if (existing !== null && existing.withdrawnAt === null && earlier?.over !== true) {
+  if (asksStill(existing, earlier)) {
     return refuse('already_supporting')
   }
   if (await isSpentTap(stx, guest.actionId)) return refuse('request_settled')

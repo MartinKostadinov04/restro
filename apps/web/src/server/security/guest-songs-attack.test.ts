@@ -36,6 +36,7 @@ import {
   handleSongPayment,
   handleSongReport,
   handleSongSupport,
+  handleSongsState,
   handleSongWithdraw,
   SONG_ASK_LIMITS,
   SONG_READ_LIMITS,
@@ -742,5 +743,92 @@ describe.skipIf(!hasDatabase)('the guest song write routes, attacked (as restro_
       }
       expect(text).toContain(venue.id)
     }, 60_000)
+  })
+
+  // The first answer to a write can be lost on the way, and with it the only cookie the guest was
+  // ever sent: the next send then counted as another guest's (issue 1422). Last in the file, as it
+  // adds a guest to the venue.
+  describe('the session is issued by the read, before anything is sent', () => {
+    const read = (phone: Phone | null) =>
+      handleSongsState(
+        new Request(
+          `http://localhost/api/songs?organization=${victim.tenantId}&venue=${venue.id}`,
+          { headers: { 'x-forwarded-for': NETWORK, ...cookieOf(phone) } },
+        ),
+        deps(),
+      )
+    const phoneOf = (response: Response): Phone => {
+      const value = response.headers.get('set-cookie')?.split(';')[0]?.split('=')[1]
+      if (value === undefined) throw new Error('the read set no session cookie')
+      return { venueId: venue.id, value }
+    }
+    const rowsOfSession = async (value: string) => {
+      const { rows } = await owner.query<{ n: number }>(
+        'select count(*)::int as n from restro.song_supports where guest_session_hash = $1',
+        [createHash('sha256').update(value).digest('hex')],
+      )
+      return rows[0]?.n
+    }
+
+    it('a lost first answer is still theirs on the next read', async () => {
+      const first = await read(null)
+      expect(first.headers.get('cache-control')).toBe('no-store')
+      const phone = phoneOf(first)
+      expect(phone.value).toMatch(/^[A-Za-z0-9_-]{43}$/)
+      // Looking writes nothing: the row is made at the first ask.
+      expect(await rowsOfSession(phone.value)).toBe(0)
+      // Sent, and its answer never read.
+      await post(handleSongAsk, 'ask', askBody(), phone)
+      const after = (await (await read(phone)).json()) as { mine: { id: string }[] }
+      expect(after.mine.map((row) => row.id)).toEqual([request])
+    }, 60_000)
+
+    it('a read that carries a session sets none', async () => {
+      expect((await read(guest)).headers.get('set-cookie')).toBeNull()
+    }, 60_000)
+
+    // The cookie now starts at the first look, so an ask starts its 36 hours again.
+    it('an ask sends the guest’s own cookie again, for its whole life from now', async () => {
+      const phone = phoneOf(await read(null))
+      const response = await post(handleSongAsk, 'ask', askBody(), phone)
+      const set = response.headers.get('set-cookie') ?? ''
+      expect(set.split(';')[0]).toBe(`${songSessionCookieName(venue.id)}=${phone.value}`)
+      expect(set).toContain('Max-Age=129600')
+    }, 60_000)
+
+    it('a closed door issues none', async () => {
+      const door = (open: boolean) =>
+        owner.query('update restro.song_nights set requests_open = $2 where venue_id = $1', [
+          venue.id,
+          open,
+        ])
+      await door(false)
+      try {
+        const response = await read(null)
+        expect(((await response.json()) as { door: string }).door).toBe('closed')
+        expect(response.headers.get('set-cookie')).toBeNull()
+      } finally {
+        await door(true)
+      }
+    }, 60_000)
+
+    it.each([
+      ['a second ask', handleSongSupport, 'support', () => supportBody()],
+      [
+        'a greeting',
+        handleSongOrderGreeting,
+        'order-greeting',
+        () => orderGreetingBody({ attachedToId: undefined }),
+      ],
+    ] as const)(
+      '%s sends the guest’s own cookie again too',
+      async (_name, handler, route, body) => {
+        const phone = phoneOf(await read(null))
+        const set = (await post(handler, route, body(), phone)).headers.get('set-cookie') ?? ''
+        expect(set.split(';')[0]).toBe(`${songSessionCookieName(venue.id)}=${phone.value}`)
+        expect(set).toContain('Max-Age=129600')
+      },
+      60_000,
+    )
   })
 })
