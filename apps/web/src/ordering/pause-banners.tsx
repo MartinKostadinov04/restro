@@ -5,9 +5,8 @@
 // Restro's admin team only (nobody at the venue can lift it, D120, D122 §6); a staff pause has
 // "Resume ordering": a manager's PIN on the shared tablet, one tap for a manager on their own
 // session, no button for anyone else.
-import { type PauseCause, venuePath } from '@restro/core'
-import { CirclePauseIcon, CreditCardIcon, OctagonAlertIcon } from 'lucide-react'
-import Link from 'next/link'
+import type { PauseCause } from '@restro/core'
+import { CirclePauseIcon, OctagonAlertIcon } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { WRAPS } from '@/lib/wrapping'
@@ -17,7 +16,7 @@ import {
   pauseOrderingAction,
 } from '@/server/tonight/actions'
 import type { PauseBanner, TonightView } from '@/server/tonight/view'
-import { reconnectHelps } from '@/service/payment-state-words'
+import { PayingFlag } from '@/service/paying-flag'
 
 import { useTonightRun, wroteSomething } from './run'
 
@@ -121,68 +120,6 @@ function RestroBanner({ banner, view }: { banner: PauseBanner; view: TonightView
   )
 }
 
-/** What the Paying setup still misses, for the end of `pb_setup` (RR-O1): one `tonight` key each. */
-const SETUP_WORDS = {
-  cardPayments: 'pb_s_card',
-  cardTypeInTill: 'pb_s_till',
-  paymentTables: 'pb_s_tables',
-  receiptEmailsOff: 'pb_s_emails',
-  legalDetails: 'pb_s_details',
-} as const
-
-/** The words of each reason card payments are stopped; an unfinished setup names what is missing. */
-const STOPPED_WORDS = {
-  paused: 'pb_paused',
-  lost: 'pb_lost',
-  restricted: 'pb_restricted',
-  refused: 'pb_refused',
-  closed: 'pb_closed',
-  restro_key: 'pb_restro_key',
-} as const
-
-/**
- * Card payments in the app are stopped (#115; paying plan Q5): shown to everyone so a waiter
- * takes the payment at the till, stacked under any ordering pause, not dismissible. "Reconnect"
- * only where connecting again helps (`reconnectHelps`) and for the person who may connect payments;
- * anyone else reads who does (`pb_who`).
- */
-function PayingBanner({ view }: { view: TonightView }) {
-  const t = useTranslations('tonight')
-  const paying = view.paying
-  if (paying === null) return null
-  const provider = view.provider ?? t('pb_provider_none')
-  const words = { source: view.source, provider }
-  const text =
-    paying.state === 'setup'
-      ? t('pb_setup', { what: t(SETUP_WORDS[paying.missing ?? 'cardPayments'], words) })
-      : t(STOPPED_WORDS[paying.state], words)
-  const reconnect = paying.state === 'setup' || reconnectHelps(paying.state)
-  return (
-    <div
-      role="status"
-      className="flex flex-col gap-3 rounded-lg border bg-info/10 p-4 sm:flex-row sm:items-center"
-      data-testid="pause-banner"
-      data-kind="paying"
-      data-state={paying.state}
-    >
-      <CreditCardIcon aria-hidden className="size-5 shrink-0 text-info" />
-      <div className="min-w-0 flex-1 space-y-1">
-        <p className="text-base [overflow-wrap:anywhere]">{text}</p>
-        {reconnect && !paying.canReconnect ? (
-          <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">{t('pb_who')}</p>
-        ) : null}
-      </div>
-      {reconnect && paying.canReconnect ? (
-        <Button asChild variant="outline" className={WRAPS}>
-          <Link href={venuePath(view.venueId, 'ordering-settings', { section: 'paying' })}>
-            {t(paying.state === 'setup' ? 'pb_finish' : 'pb_reconnect')}
-          </Link>
-        </Button>
-      ) : null}
-    </div>
-  )
-}
-
 /** The banners at the top of Tonight. */
 export function PauseBanners({ view }: { view: TonightView }) {
   if (view.banners.length === 0 && view.paying === null) return null
@@ -195,7 +132,14 @@ export function PauseBanners({ view }: { view: TonightView }) {
           <StaffBanner key={banner.id} banner={banner} view={view} />
         ),
       )}
-      <PayingBanner view={view} />
+      {view.paying === null ? null : (
+        <PayingFlag
+          venueId={view.venueId}
+          source={view.source}
+          provider={view.provider}
+          {...view.paying}
+        />
+      )}
     </div>
   )
 }

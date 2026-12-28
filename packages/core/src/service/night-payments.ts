@@ -80,7 +80,7 @@ import {
 } from './night-read'
 import { type NightUnknownPayment, readUnknownPayments } from './night-unknown'
 import { PAYMENT_ANSWERS, PAYMENT_UNCONFIRMED_REASONS } from './pay-route'
-import { type PayingProblem, payingProblemAt } from './paying-problem'
+import { type CardsStopped, type PayingProblem, readPayingNow } from './paying-problem'
 import { type LogCard, stoppedCardsOf } from './payment-because'
 import { loadPayingConnection } from './payment-connection'
 import { foundByTable, isTablePaymentKind } from './payment-kind'
@@ -458,6 +458,8 @@ export interface NightPayments {
   readonly hasMore: boolean
   /** Only today: why card payments in the app are still stopped. */
   readonly paying: PayingProblem | null
+  /** The flag at the top of the page, on any night: card payments are stopped now (#1290). */
+  readonly cardsStopped: CardsStopped | null
   /** The venue's payment provider (its kind), for the words that name it; null with no account. */
   readonly providerKind: string | null
   readonly money: NightMoneySections | null
@@ -865,9 +867,9 @@ export async function readNightPayments(
         : []
     const cardRefunds = sees ? await readCardRefunds(tx, venue.id, day, full && !reader.device) : []
     const money = full ? await moneySections(tx, venue, day) : null
-    const connection = await loadPayingConnection(tx, venue.id)
-    const paying = day === reader.today ? await payingProblemAt(tx, venue.id, connection) : null
-    const { providerKind } = connection
+    const { providerKind } = await loadPayingConnection(tx, venue.id)
+    const now = providerKind === null ? null : await readPayingNow(tx, venue.id)
+    const paying = day === reader.today ? (now?.problem ?? null) : null
 
     return {
       ok: true,
@@ -891,6 +893,7 @@ export async function readNightPayments(
         songPayments,
         hasMore: listed.length > pageSize,
         paying,
+        cardsStopped: now?.cardsStopped ?? null,
         providerKind,
         money,
       },

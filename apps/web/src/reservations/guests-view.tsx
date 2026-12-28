@@ -39,6 +39,7 @@ import { Label } from '@/components/ui/label'
 import { WRAPS } from '@/lib/wrapping'
 import { guestCardAction, guestListAction, saveGuestAction } from '@/server/reservations/actions'
 import type { RvFrame, RvGuestListView, RvGuestRowView } from '@/server/reservations/view'
+import { PayingFlag } from '@/service/paying-flag'
 import { FailedBlock, NothingHere, RowsSkeleton } from '@/service/tab-parts'
 
 import { BookingForm, type BookingMode } from './booking-form'
@@ -328,6 +329,8 @@ export function GuestsView({
   const [open, setOpen] = useState<string | null>(openGuest ?? null)
   const [adding, setAdding] = useState(false)
   const [form, setForm] = useState<BookingMode | null>(null)
+  /** Card payments are stopped (#1290), as the last read said: the flag follows an open screen. */
+  const [flag, setFlag] = useState(frame.flag)
   const { run, busy, pinSheet } = useReservationRun({ device: frame.device })
   const searchId = useId()
 
@@ -336,6 +339,7 @@ export function GuestsView({
     void guestListAction({ venueId: frame.venueId })
       .then((answer) => {
         if (answer.ok) {
+          setFlag(answer.frame.flag)
           setList(answer.guests)
           setFailed(false)
         } else setFailed(true)
@@ -418,6 +422,7 @@ export function GuestsView({
 
   return (
     <div className="space-y-4" data-testid="reservations-guests">
+      {flag === undefined ? null : <PayingFlag venueId={frame.venueId} {...flag} />}
       <div className="flex flex-wrap items-start justify-between gap-2">
         <h2 className="text-xl font-semibold tracking-tight">{t('tab_guests')}</h2>
         {addButton}

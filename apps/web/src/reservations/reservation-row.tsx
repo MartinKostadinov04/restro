@@ -32,6 +32,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import type { RvRowView } from '@/server/reservations/view'
+import { LookMark } from '@/service/payment-look'
 
 import { useByClubWord, useGuestsText, useSpotsText, useStatusWord } from './reservation-words'
 
@@ -156,6 +157,8 @@ export function ReservationRow({
               {t(row.prepayment === 'pending' ? 'rw_prepay_pending' : 'rw_prepay_lapsed')}
             </Badge>
           ) : null}
+          {/* Its card payment can't move on, or nobody knows if it was charged (#1290). */}
+          {row.look === undefined ? null : <LookMark />}
         </span>
         <ChevronRightIcon
           aria-hidden

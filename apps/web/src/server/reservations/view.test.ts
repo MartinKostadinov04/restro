@@ -59,6 +59,7 @@ const row = (over: Partial<ReservationRow> = {}): ReservationRow => ({
   cancelledByVenue: false,
   updatedAt: new Date('2026-11-09T18:00:00Z'),
   prepayment: 'none',
+  paymentLook: null,
   ...over,
 })
 

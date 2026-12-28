@@ -29,6 +29,8 @@ export interface NightSectionSlot {
 
 /** What part 2 hands the page. */
 export interface NightSlots {
+  /** The "card payments are stopped" flag (#1290), at the top of the page; absent for none. */
+  readonly flag?: ReactNode
   /** More rows in "To fix" (a payment captured with no receipt number, …). */
   readonly fix: ReactNode
   /** How many rows `fix` holds, for the section's count. */

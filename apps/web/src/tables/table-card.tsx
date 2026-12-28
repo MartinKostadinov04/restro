@@ -51,6 +51,7 @@ import {
   turnOffCodeAction,
 } from '@/server/tables/actions'
 import type { MenuChoice, PayFirstTabView, TableRowView } from '@/server/tables/view'
+import { PaymentLooks } from '@/service/payment-look'
 
 import { ConfirmDialog } from './confirm-dialog'
 import { PayFirstPicker } from './pay-first-picker'
@@ -467,6 +468,8 @@ export function TableCard({
           </Badge>
         ) : null}
       </div>
+
+      <PaymentLooks looks={row.looks ?? []} source={source === '' ? null : source} />
 
       {ownMenu === undefined ? null : (
         <div className="grid gap-0.5 text-xs text-muted-foreground">

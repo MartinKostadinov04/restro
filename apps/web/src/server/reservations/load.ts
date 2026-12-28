@@ -25,6 +25,7 @@ import type { Venue } from '@restro/db'
 import { getPool } from '../db'
 import { prepaymentTermsOf } from '../prepayment-terms'
 import { signedInActor } from '../staff/acting'
+import { tillLabelOfVenue } from '../tables/service'
 import {
   type RvArrivalChecksView,
   type RvChecksView,
@@ -60,6 +61,15 @@ export interface RvScope {
 export type RvResult<T> =
   | ({ readonly ok: true; readonly frame: RvFrame } & T)
   | { readonly ok: false; readonly code: string }
+
+/** The till's name for the flag (#1290): one small read, only while card payments are stopped. */
+async function flaggedFrameOf(scope: RvScope, access: ReservationAccess): Promise<RvFrame> {
+  const source =
+    access.cardsStopped == null
+      ? null
+      : await tillLabelOfVenue(getPool(), scope.tenantId, scope.venue.id)
+  return rvFrameOf(access, scope.venue.id, source)
+}
 
 const inputOf = (scope: RvScope) => ({
   tenantId: scope.tenantId,
@@ -123,7 +133,7 @@ export async function loadReservationNight(
   if (!read.ok) return read
   return {
     ok: true,
-    frame: rvFrameOf(read.access, scope.venue.id),
+    frame: await flaggedFrameOf(scope, read.access),
     night: rvNightView(read.night, read.access.venue.timezone),
   }
 }
@@ -173,7 +183,7 @@ export async function loadFloorPlan(
   if (!read.ok) return read
   return {
     ok: true,
-    frame: rvFrameOf(read.access, scope.venue.id),
+    frame: await flaggedFrameOf(scope, read.access),
     plan: rvPlanView(read.plan, read.access.venue.timezone),
   }
 }
@@ -232,7 +242,7 @@ export async function loadGuestList(
   if (!read.ok) return read
   return {
     ok: true,
-    frame: rvFrameOf(read.access, scope.venue.id),
+    frame: await flaggedFrameOf(scope, read.access),
     guests: rvGuestListView(read.list),
   }
 }

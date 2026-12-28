@@ -32,6 +32,7 @@ import { blockSpotAction, floorPlanAction, unblockSpotAction } from '@/server/re
 import type { RvFrame, RvPlanView, RvSpotView } from '@/server/reservations/view'
 import { DayPicker, useDateText } from '@/service/day-picker'
 import { FEED_POLL_MS } from '@/service/live-feed'
+import { PayingFlag } from '@/service/paying-flag'
 import { FailedBlock } from '@/service/tab-parts'
 
 import type { BlockChoice } from './block-dialog'
@@ -165,6 +166,8 @@ export function FloorPlan({
   const [moving, setMoving] = useState<ChangeTablesParty | null>(null)
   const [failed, setFailed] = useState(false)
   const [loading, setLoading] = useState(false)
+  /** Card payments are stopped (#1290), as the last read said: the flag follows an open screen. */
+  const [flag, setFlag] = useState(frame.flag)
   const [frameEl, setFrameEl] = useState<HTMLDivElement | null>(null)
   // Each plan opens once at the zoom a phone needs (S17); a re-read of the same plan keeps the view.
   const opening = useMemo(
@@ -210,6 +213,7 @@ export function FloorPlan({
           }
           done?.()
           setFailed(false)
+          setFlag(result.frame.flag)
           setPlan(result.plan)
         })
         .catch(() => {
@@ -508,6 +512,7 @@ export function FloorPlan({
 
   return (
     <div className="space-y-4" data-testid="reservations-plan">
+      {flag === undefined ? null : <PayingFlag venueId={frame.venueId} {...flag} />}
       <div className="flex flex-wrap items-start justify-between gap-2">
         <h2 className="text-xl font-semibold tracking-tight">
           {t('tab_plan')}

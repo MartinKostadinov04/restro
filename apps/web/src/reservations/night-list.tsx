@@ -47,6 +47,7 @@ import { addWaitingAction, reservationNightAction } from '@/server/reservations/
 import type { RvDetailView, RvFrame, RvNightView, RvRowView } from '@/server/reservations/view'
 import { DayPicker, useDateText } from '@/service/day-picker'
 import { useLiveFeed } from '@/service/live-feed'
+import { PayingFlag } from '@/service/paying-flag'
 import { FailedBlock, NewLine, NothingHere, RowsSkeleton } from '@/service/tab-parts'
 import { useDuration } from '@/service/use-duration'
 import { useBookingActions } from './booking-actions'
@@ -230,6 +231,8 @@ export function NightList({
   const [giving, setGiving] = useState<string | null>(null)
   /** The waiting list's own form is open: a party is being written down (#330). */
   const [adding, setAdding] = useState(false)
+  /** Card payments are stopped (#1290), as the last read said: the flag follows an open screen. */
+  const [flag, setFlag] = useState(frame.flag)
   const { run, busy, pinSheet } = useReservationRun({ device: frame.device })
 
   const feed = useLiveFeed<RvNightView>({
@@ -245,7 +248,9 @@ export function NightList({
     }),
     load: async () => {
       const result = await reservationNightAction({ venueId: frame.venueId, day })
-      return result.ok ? result.night : null
+      if (!result.ok) return null
+      setFlag(result.frame.flag)
+      return result.night
     },
   })
   const night = feed.shown
@@ -419,6 +424,7 @@ export function NightList({
 
   return (
     <div className="space-y-4" data-testid="reservations-night">
+      {flag === undefined ? null : <PayingFlag venueId={frame.venueId} {...flag} />}
       {/* On a phone the list is the job (S8): the title is read out but not drawn — the view tabs
           above already say where she is — and the two doors share one row, so the first booking is
           on the first screen. */}

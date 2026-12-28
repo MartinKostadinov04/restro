@@ -59,6 +59,7 @@ import type { TableSheetBill, TableSheetGroup } from '@/server/tonight/load'
 import type { TableTile, TonightView } from '@/server/tonight/view'
 
 import { useMoney } from '@/service/money'
+import { PaymentLooks } from '@/service/payment-look'
 import { readAttempt } from '@/service/read-attempt'
 import { CLOSE_44 } from '@/service/tab-parts'
 import { usePhoneOrdersLine } from './phone-orders-line'
@@ -141,6 +142,8 @@ export function TableSheet({
     : bar === null
       ? t('sh_sub_nobar', { since })
       : t('sh_sub', { bar, since })
+  // A card payment that needs a look (#1290) comes first: the line says what to do about the money.
+  const looks = <PaymentLooks looks={tile.looks ?? []} source={view.source} className="px-4" />
   const details = (
     <dl className="space-y-1 px-4 text-base">
       {tile.parties.map((party) => (
@@ -369,6 +372,7 @@ export function TableSheet({
               <DrawerTitle className="[overflow-wrap:anywhere]">{name}</DrawerTitle>
               <DrawerDescription>{sub}</DrawerDescription>
             </DrawerHeader>
+            {looks}
             {details}
             <DrawerFooter>
               {actions}
@@ -385,6 +389,7 @@ export function TableSheet({
               <SheetTitle className="[overflow-wrap:anywhere]">{name}</SheetTitle>
               <SheetDescription>{sub}</SheetDescription>
             </SheetHeader>
+            {looks}
             {details}
             <SheetFooter>{actions}</SheetFooter>
           </SheetContent>

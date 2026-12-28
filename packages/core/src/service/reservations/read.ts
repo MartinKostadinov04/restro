@@ -36,7 +36,9 @@ import type { PayRule } from '../../pay-first-settings'
 import { readPayFirstSettings } from '../../pay-first-settings'
 import { actorText } from '../context'
 import { open, type Reader, type ReadInput, type Who, whoOf } from '../night-read'
+import { type CardsStopped, hasPaymentAccount, readPayingNow } from '../paying-problem'
 import { becauseOf, type PaymentBecause } from '../payment-because'
+import { type PaymentLookKind, paymentLook } from '../payment-look'
 import { NOT_ENDED_KIND, TEAM_TOLD_KIND } from '../payment-trace'
 import type { Permission } from '../permissions'
 import type { TonightRefusal } from '../read'
@@ -98,6 +100,11 @@ export interface ReservationAccess {
   readonly editPastNights: boolean
   /** A booking taken by hand needs a phone (D135, the settings switch); true until it is turned off. */
   readonly phoneRequired: boolean
+  /**
+   * Card payments are stopped at the venue now (#1290). Only the views carry it (the night's list,
+   * the floor plan, the guest list); absent elsewhere, and null while cards flow.
+   */
+  readonly cardsStopped?: CardsStopped | null
 }
 
 /** One reservation as the night's list reads it. */
@@ -134,6 +141,8 @@ export interface ReservationRow {
   readonly updatedAt: Date
   /** Where its prepayment stands (#583): "Prepayment pending" and "No longer paid" read from it. */
   readonly prepayment: PrepaymentLife
+  /** What needs a look about its prepayment (#1290), or null. */
+  readonly paymentLook: PaymentLookKind | null
 }
 
 /** The counts the filters carry: every status with a row, plus the whole night and the late ones. */
@@ -407,6 +416,8 @@ export async function openReservations(
       readonly reader: Reader
       readonly editPastNights: boolean
       readonly phoneRequired: boolean
+      /** The venue has a payment account: only then is `cardsStoppedNow` worth a read. */
+      readonly takesCards: boolean
     }
   | { readonly ok: false; readonly code: ReservationReadRefusal }
 > {
@@ -419,15 +430,28 @@ export async function openReservations(
     .select({
       editPastNights: reservationSettings.editPastNights,
       phoneRequired: reservationSettings.phoneRequired,
+      takesCards: hasPaymentAccount(opened.reader.venue.id),
     })
-    .from(reservationSettings)
-    .where(eq(reservationSettings.venueId, opened.reader.venue.id))
+    // From the venue: one whose reservation settings were never saved may still take cards.
+    .from(venues)
+    .leftJoin(reservationSettings, eq(reservationSettings.venueId, venues.id))
+    .where(eq(venues.id, opened.reader.venue.id))
   return {
     ok: true,
     reader: opened.reader,
     editPastNights: settings?.editPastNights ?? false,
     phoneRequired: settings?.phoneRequired ?? true,
+    takesCards: settings?.takesCards ?? false,
   }
+}
+
+/** The flag of a view (#1290): one read, and none at a venue that takes no cards through Restro. */
+export async function cardsStoppedNow(
+  tx: ReadTx,
+  opened: { readonly reader: Reader; readonly takesCards: boolean },
+): Promise<CardsStopped | null> {
+  if (!opened.takesCards) return null
+  return (await readPayingNow(tx, opened.reader.venue.id))?.cardsStopped ?? null
 }
 
 /** The actor's access, as both night reads and the plan read (#327) hand it to a screen. */
@@ -650,7 +674,12 @@ export async function readReservationNight(
         updatedAt: row.updatedAt,
         prepayment: lifeOfListed(row, now),
       }
-      return { ...party, late: isLate(party, now) }
+      const look = paymentLook({
+        kind: 'prepayment',
+        life: party.prepayment,
+        state: row.paymentState,
+      })
+      return { ...party, paymentLook: look, late: isLate(party, now) }
     }
     const rows: ReservationRow[] = page.map((row) => toRow(row))
 
@@ -714,7 +743,10 @@ export async function readReservationNight(
 
     return {
       ok: true,
-      access: accessOf(reader, editPastNights, phoneRequired),
+      access: {
+        ...accessOf(reader, editPastNights, phoneRequired),
+        cardsStopped: await cardsStoppedNow(tx, opened),
+      },
       night: {
         day,
         today: reader.today,
@@ -937,7 +969,16 @@ export async function readReservationDetail(
       ok: true,
       access,
       detail: {
-        row: { ...party, prepayment: life, late: isLate(party, now) },
+        row: {
+          ...party,
+          prepayment: life,
+          paymentLook: paymentLook({
+            kind: 'prepayment',
+            life,
+            state: prepayment?.state ?? null,
+          }),
+          late: isLate(party, now),
+        },
         serviceDate: row.serviceDate,
         madeBy: row.madeBy === null ? null : (named.get(`staff:${row.madeBy}`) ?? null),
         email: row.guestEmail,

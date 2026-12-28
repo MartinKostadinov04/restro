@@ -522,7 +522,7 @@ export {
   UNDONE_REASONS,
 } from './pay-route'
 export { payingPaused } from './paying-pause'
-export type { PayingProblem } from './paying-problem'
+export { type CardsStopped, hasPaymentAccount, type PayingProblem } from './paying-problem'
 export type { LogCard, PaymentBecause } from './payment-because'
 export {
   CONNECT_PERMISSION,
@@ -551,6 +551,12 @@ export {
   tablePaymentOf,
   tablePaymentOnly,
 } from './payment-kind'
+export {
+  type PaymentLook,
+  type PaymentLookKind,
+  readTablesPaying,
+  type TablesPaying,
+} from './payment-look'
 export { PAYMENT_NUMBER_LENGTH, paymentNumberOf } from './payment-number'
 export type { PaymentSong } from './payment-song'
 export type {
