@@ -34,6 +34,8 @@ export interface PaymentRowView {
   readonly state: string
   /** The reason code (the screen words it; a code with no word is never drawn raw). */
   readonly reason: string | null
+  /** Who cancelled it, where that is known (#1290): the guest, or the venue's staff. */
+  readonly cancelledBy?: 'guest' | 'staff'
   readonly amountMinor: number | null
   /** Null for a role that never sees tips. */
   readonly tipMinor: number | null
@@ -56,6 +58,7 @@ export function paymentRowView(
     payTable: row.payTable,
     state: row.state,
     reason: row.reason,
+    ...(row.cancelledBy === undefined ? {} : { cancelledBy: row.cancelledBy }),
     amountMinor: row.amountMinor,
     tipMinor: row.tipMinor,
     receiptNumber: row.receiptNumber,
@@ -544,6 +547,8 @@ export interface PaymentDetailView {
     readonly kind: 'payment.state' | 'payment.answered'
     readonly state: string | null
     readonly reason: string | null
+    /** As the row above has it. */
+    readonly cancelledBy?: 'guest' | 'staff'
     readonly by: WhoView
   }[]
   /** The payment provider's name for `{provider}`, or null where it is not known. */
@@ -609,6 +614,7 @@ export function paymentDetailView(detail: PaymentDetail, timezone: string): Paym
       kind: step.kind,
       state: step.toState,
       reason: step.reason,
+      ...(step.cancelledBy === undefined ? {} : { cancelledBy: step.cancelledBy }),
       by: whoView(step.who, step.via),
     })),
     provider: providerDisplayName(detail.providerKind),

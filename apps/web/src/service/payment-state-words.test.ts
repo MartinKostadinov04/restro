@@ -103,10 +103,20 @@ describe('the release reasons', () => {
 
   it('never returns a raw code', () => {
     const say = (key: string) => messages('en')[key] ?? key
-    expect(releaseReasonWord(say, 'expired', 'Mistral')).toBe('the hold ran out')
-    expect(releaseReasonWord(say, 'bill_changed', 'Mistral')).toBe('the bill changed')
-    expect(releaseReasonWord(say, 'a_code_with_no_word', 'Mistral')).toBeNull()
-    expect(releaseReasonWord(say, null, 'Mistral')).toBeNull()
+    expect(releaseReasonWord(say, 'expired', 'Mistral', null)).toBe('the hold ran out')
+    expect(releaseReasonWord(say, 'bill_changed', 'Mistral', null)).toBe('the bill changed')
+    expect(releaseReasonWord(say, 'a_code_with_no_word', 'Mistral', null)).toBeNull()
+    expect(releaseReasonWord(say, null, 'Mistral', null)).toBeNull()
+  })
+
+  it('says who cancelled only where that is known (#1290)', () => {
+    const cancelled = (locale: 'en' | 'bg', by: 'guest' | 'staff' | null | undefined) =>
+      releaseReasonWord((key) => messages(locale)[key] ?? key, 'cancelled', 'Mistral', by)
+    expect(cancelled('en', 'guest')).toBe('the guest cancelled')
+    expect(cancelled('en', 'staff')).toBe('the group payment was cancelled by the venue')
+    expect(cancelled('bg', 'staff')).toBe('груповото плащане беше отменено от заведението')
+    expect(cancelled('en', null)).toBeNull()
+    expect(cancelled('en', undefined)).toBeNull()
   })
 })
 

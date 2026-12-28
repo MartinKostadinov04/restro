@@ -217,7 +217,7 @@ function PaymentLine({
   const tableName = useTableName()
   const name = tableName(row.table, row.numbered)
   const stateKey = PAYMENT_STATE_WORDS[row.state]
-  const reason = releaseReasonWord(say, row.reason, source)
+  const reason = releaseReasonWord(say, row.reason, source, row.cancelledBy)
   const state = stateKey === undefined ? '' : t(stateKey)
   const head =
     row.amountMinor === null || stateKey === undefined

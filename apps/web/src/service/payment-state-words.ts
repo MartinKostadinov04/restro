@@ -73,10 +73,20 @@ export function paymentStateWords(say: Say): Readonly<Record<string, string>> {
 
 /**
  * The reason's word, or null for a code with none (reported by the loader, never shown raw).
- * `source` is the till's name, as every sentence names it.
+ * `source` is the till's name, as every sentence names it. A cancelled payment says who cancelled
+ * it, the guest or the venue, and has no word where that is not known (#1290).
  */
-export function releaseReasonWord(say: Say, reason: string | null, source: string): string | null {
+export function releaseReasonWord(
+  say: Say,
+  reason: string | null,
+  source: string,
+  cancelledBy: 'guest' | 'staff' | null | undefined,
+): string | null {
   if (reason === null) return null
+  if (reason === 'cancelled') {
+    if (cancelledBy === 'staff') return say('pr_cancelled_venue')
+    if (cancelledBy !== 'guest') return null
+  }
   const key = PAYMENT_RELEASE_REASONS[reason]
   return key === undefined ? null : say(key, { source })
 }

@@ -7,11 +7,13 @@
 // and the count of a stop in `stop-chain.test.ts`.
 import { randomUUID } from 'node:crypto'
 
+import { withTenant } from '@restro/db'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import { hasDatabase } from '../apply/test-database'
 import { newId } from '../ids'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
+import { cancelsOf } from './cancelled-by'
 import type { ServiceActor } from './context'
 import { applyService, type ServiceCommand } from './index'
 import { readNightPayments, readPaymentDetail } from './night-payments'
@@ -1031,6 +1033,280 @@ describe.skipIf(!hasDatabase)('what a payment keeps of why it stopped (restro_ap
         tonight: 1000,
         night: 1000,
       })
+    })
+  })
+
+  describe('who cancelled a payment (#1290)', () => {
+    const DAY = '2026-12-20'
+    const wrote = (
+      id: string,
+      entry: {
+        readonly actor: string
+        readonly to: string
+        readonly from?: string
+        readonly reason?: string
+        readonly card?: string
+        readonly cause?: string
+      },
+    ) =>
+      world.owner.query(
+        `insert into restro.log_entries
+           (tenant_id, venue_id, service_date, kind, payment_id, table_id, from_state, to_state,
+            reason, details, retention, source, actor, job_id)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, 'record', 'restro', $11,
+                 'test-seed')`,
+        [
+          world.tenantId,
+          world.venueId,
+          DAY,
+          entry.card === undefined ? 'payment.state' : 'payment.hold',
+          id,
+          world.tables[1],
+          entry.from ?? 'cancelling',
+          entry.to,
+          entry.reason ?? 'cancelled',
+          JSON.stringify({
+            ...(entry.card === undefined ? {} : { holdId: entry.card }),
+            ...(entry.cause === undefined ? {} : { cause: entry.cause }),
+          }),
+          entry.actor,
+        ],
+      )
+    const over = (more: Record<string, unknown> = {}) =>
+      seed('released', { reason: 'cancelled', settled_at: new Date(), service_date: DAY, ...more })
+    /** A group payment that is over, with one card let go for each of these reasons. */
+    const shared = async (reasons: readonly string[], reason = 'cancelled') => {
+      const id = await over({ amount_minor: null, shared_minor: 3000, reason })
+      const cards: string[] = []
+      for (const [index, why] of reasons.entries()) {
+        const card = newId('ph')
+        cards.push(card)
+        await world.owner.query(
+          `insert into restro.payment_holds
+             (id, tenant_id, venue_id, payment_id, state, reason, handle_hash, amount_minor,
+              tip_minor, currency, provider_kind, settled_at, created_at, source, actor, job_id)
+           values ($1, $2, $3, $4, 'released', $5, $6, 1000, 0, 'EUR', 'sim-pay', now(),
+                   now() + make_interval(secs => $7), 'restro', 'system', 'test-seed')`,
+          [
+            card,
+            world.tenantId,
+            world.venueId,
+            id,
+            why,
+            randomUUID().replaceAll('-', '').repeat(2),
+            index,
+          ],
+        )
+      }
+      return { id, cards }
+    }
+    const pick = (of?: unknown) => {
+      const { cancelledBy = null, by = null } = (of ?? {}) as { cancelledBy?: string; by?: unknown }
+      return { cancelledBy, by }
+    }
+    /** What each screen is told: the Log's ending, End of night's row, the sheet and its steps. */
+    const told = async (id: string, day: string | undefined = DAY) => {
+      const scope = { tenantId: world.tenantId, venueId: world.venueId, actor: owner() }
+      const line = (await logOf(id, owner(), day)).find((one) => one.toState === 'released')
+      const night = await readNightPayments(world.app, { ...scope, day: DAY })
+      const sheet = await readPaymentDetail(world.app, { ...scope, paymentId: id })
+      if (!night.ok || !sheet.ok || sheet.detail === null) throw new Error('not read')
+      const row = night.payments.rows.find((one) => one.id === id)
+      const cards = (of?: unknown) => ((of ?? []) as unknown[]).map((card) => pick(card))
+      return {
+        log: pick(line?.because),
+        logCards: cards(line?.cards),
+        night: pick(row).cancelledBy,
+        nightCards: cards(row?.cards),
+        sheet: pick(sheet.detail.payment).cancelledBy,
+        steps: sheet.detail.steps.map((step) => pick(step).cancelledBy),
+      }
+    }
+    const nobody = { cancelledBy: null, by: null }
+    const member = async (name: string) => {
+      const id = await world.addStaff([])
+      await world.owner.query('update restro.staff_members set display_name = $2 where id = $1', [
+        id,
+        name,
+      ])
+      return { actor: `staff:${id}`, by: { kind: 'person', name } }
+    }
+
+    it('is the guest, for a payment of one phone', async () => {
+      const id = await over()
+      await wrote(id, { actor: 'system', to: 'released' })
+      expect(await told(id)).toEqual({
+        log: { cancelledBy: 'guest', by: null },
+        logCards: [],
+        night: 'guest',
+        nightCards: [],
+        sheet: 'guest',
+        steps: ['guest'],
+      })
+    })
+
+    it('is the person who pressed "Cancel sharing", for the group payment and each of its cards', async () => {
+      const { actor, by } = await member('Mila')
+      const { id, cards } = await shared(['cancelled', 'cancelled', 'withdrawn'])
+      const [first] = cards as [string]
+      await wrote(id, { actor, card: first, from: 'held', to: 'releasing' })
+      await wrote(id, { actor, from: 'awaiting_guest', to: 'cancelling' })
+      // The worker lets the cards go and ends it: the second card has no entry but the worker's.
+      for (const card of cards) await wrote(id, { actor: 'system', card, to: 'released' })
+      await wrote(id, { actor: 'system', to: 'released' })
+      const staff = { cancelledBy: 'staff', by }
+      expect(await told(id)).toEqual({
+        log: staff,
+        // The Log's line leaves out a card's reason where it is the payment's own.
+        logCards: [nobody, nobody, nobody],
+        night: 'staff',
+        nightCards: [staff, staff, nobody],
+        sheet: 'staff',
+        steps: ['staff', 'staff'],
+      })
+    })
+
+    it('is staff with nobody named, where the person is not known any more', async () => {
+      const { id } = await shared(['cancelled'])
+      await wrote(id, { actor: `staff:${newId('sm')}`, from: 'awaiting_guest', to: 'cancelling' })
+      await wrote(id, { actor: 'system', to: 'released' })
+      const staff = { cancelledBy: 'staff', by: null }
+      expect(await told(id)).toMatchObject({ log: staff, night: 'staff', nightCards: [staff] })
+    })
+
+    it.each([
+      ['the worker alone', 'system'],
+      ['Restro’s team', 'operator:op_1'],
+    ])('is not known, where the group payment’s cancel is by %s', async (_, actor) => {
+      const { id, cards } = await shared(['cancelled'])
+      await wrote(id, { actor, card: cards[0] as string, from: 'held', to: 'releasing' })
+      await wrote(id, { actor, from: 'awaiting_guest', to: 'cancelling' })
+      await wrote(id, { actor: 'system', to: 'released' })
+      expect(await told(id)).toEqual({
+        log: nobody,
+        logCards: [nobody],
+        night: null,
+        nightCards: [nobody],
+        sheet: null,
+        steps: [null, null],
+      })
+    })
+
+    it('is not known, where the entry that cancelled the group payment is erased', async () => {
+      const { id } = await shared(['cancelled'])
+      await wrote(id, { actor: 'system', to: 'released' })
+      expect(await told(id)).toMatchObject({ log: nobody, night: null, nightCards: [nobody] })
+    })
+
+    it('is told of a card that staff let go, where the group payment’s own cancel is not known', async () => {
+      const { actor, by } = await member('Mila')
+      const { id, cards } = await shared(['cancelled'])
+      await wrote(id, { actor, card: cards[0] as string, from: 'held', to: 'releasing' })
+      await wrote(id, { actor: 'system', to: 'released' })
+      const staff = { cancelledBy: 'staff', by }
+      expect(await told(id)).toMatchObject({ log: nobody, logCards: [staff], nightCards: [staff] })
+    })
+
+    it('is not known, on an entry whose payment is not kept any more', async () => {
+      const gone = newId('py')
+      const id = await over()
+      await wrote(id, { actor: 'system', to: 'released' })
+      const read = await withTenant(world.app, world.tenantId, (tx) =>
+        cancelsOf(tx, world.venueId, [id, gone]),
+      )
+      expect(read.payment(id, false)).toEqual({ cancelledBy: 'guest', by: null })
+      expect(read.payment(gone, null)).toBeNull()
+    })
+
+    it('is not known for a card whose own cancel came before, by nobody who can be named', async () => {
+      const { actor, by } = await member('Mila')
+      const { id, cards } = await shared(['cancelled', 'cancelled'])
+      await wrote(id, { actor: 'system', card: cards[0] as string, from: 'held', to: 'releasing' })
+      await wrote(id, { actor, from: 'awaiting_guest', to: 'cancelling' })
+      await wrote(id, { actor: 'system', to: 'released' })
+      expect((await told(id)).nightCards).toEqual([nobody, { cancelledBy: 'staff', by }])
+    })
+
+    it('leaves a group payment with charged cards its own words, and tells each card let go', async () => {
+      const { actor, by } = await member('Mila')
+      const staff = { cancelledBy: 'staff', by }
+      // Before the bill's close, the payment's own entry keeps the cancel as its cause.
+      const closing = await shared(['cancelled'], 'share_refunded')
+      await wrote(closing.id, {
+        actor,
+        from: 'checked',
+        to: 'isolated',
+        reason: 'share_refunded',
+        cause: 'cancelled',
+      })
+      await wrote(closing.id, { actor: 'system', to: 'released', reason: 'share_refunded' })
+      // While it gathers, each card's does.
+      const gathering = await shared(['cancelled'], 'share_refunded')
+      const [card] = gathering.cards as [string]
+      await wrote(gathering.id, { actor, card, from: 'held', to: 'releasing' })
+      await wrote(gathering.id, { actor: 'system', to: 'released', reason: 'share_refunded' })
+      for (const { id } of [closing, gathering]) {
+        expect(await told(id)).toMatchObject({
+          log: nobody,
+          logCards: [staff],
+          night: null,
+          nightCards: [staff],
+          sheet: null,
+        })
+      }
+    })
+
+    it('is told of a cancel as staff really send it, whoever ends the payment after them', async () => {
+      const gather = () =>
+        seed('awaiting_guest', { amount_minor: null, shared_minor: 3000, service_date: DAY })
+      const cancel = (id: string) =>
+        accepted({ type: 'share.cancel', tableId: world.tables[1], paymentId: id }, 'staff')
+      const told = async (id: string) => {
+        const lines = await logOf(id)
+        return pick(lines.find((one) => one.toState === 'released')?.because)
+      }
+      // Nothing to let go: the same command ends it.
+      const alone = await gather()
+      await cancel(alone)
+      expect(await stateOf(alone)).toMatchObject({ state: 'released', reason: 'cancelled' })
+      expect((await told(alone)).cancelledBy).toBe('staff')
+      // A card that reached the provider: the worker ends it later, as itself.
+      const id = await gather()
+      const card = newId('ph')
+      await world.owner.query(
+        `insert into restro.payment_holds
+           (id, tenant_id, venue_id, payment_id, state, handle_hash, amount_minor, tip_minor,
+            currency, provider_kind, provider_payment_ref, source, actor, job_id)
+         values ($1, $2, $3, $4, 'held', $5, 1000, 0, 'EUR', 'sim-pay', $6, 'restro', 'system',
+                 'test-seed')`,
+        [
+          card,
+          world.tenantId,
+          world.venueId,
+          id,
+          randomUUID().replaceAll('-', '').repeat(2),
+          `simpay_${card}`,
+        ],
+      )
+      await cancel(id)
+      expect(await stateOf(id)).toMatchObject({ state: 'cancelling', reason: 'cancelled' })
+      await accepted({
+        type: 'share.hold_settle',
+        paymentId: id,
+        holdId: card,
+        reason: 'cancelled',
+      })
+      expect(await stateOf(id)).toMatchObject({ state: 'released', reason: 'cancelled' })
+      expect((await told(id)).cancelledBy).toBe('staff')
+      const night = await readNightPayments(world.app, {
+        tenantId: world.tenantId,
+        venueId: world.venueId,
+        actor: owner(),
+        day: DAY,
+      })
+      if (!night.ok) throw new Error(night.code)
+      const row = night.payments.rows.find((one) => one.id === id)
+      expect(row?.cards?.map((one) => pick(one).cancelledBy)).toEqual(['staff'])
     })
   })
 })

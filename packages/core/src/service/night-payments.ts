@@ -62,6 +62,7 @@ import {
   PAYMENT_UNCONFIRMED_KIND,
   somethingToCollect,
 } from './alert-rules'
+import { CANCELLED, type Cancel, type Cancels, cancelsOf } from './cancelled-by'
 import type { DisputeEvidenceInput, EvidenceWho } from './dispute-evidence'
 import { lineRefundStanding, type StaffLineRefundState } from './line-refund-state'
 import type { NightPayWhat } from './night-export'
@@ -238,6 +239,8 @@ export interface NightPaymentRow {
   readonly kind: string
   readonly state: string
   readonly reason: string | null
+  /** Who cancelled it, where its reason is that and the Log proves who; absent is not known. */
+  readonly cancelledBy?: Cancel['cancelledBy']
   /** A pay-first sent order's order reference. */
   readonly reference: string | null
   /** Without the tip for a role that never sees tips. */
@@ -486,6 +489,7 @@ type PaymentSelect = {
   state: string
   reason: string | null
   reference: string | null
+  sharedMinor: number | null
   amountMinor: number | null
   tipMinor: number
   capturedMinor: number | null
@@ -512,6 +516,7 @@ const columns = {
   state: payments.state,
   reason: payments.reason,
   reference: sentOrders.reference,
+  sharedMinor: payments.sharedMinor,
   amountMinor: payments.amountMinor,
   tipMinor: payments.tipMinor,
   capturedMinor: payments.capturedMinor,
@@ -535,9 +540,21 @@ function paymentQuery(tx: ReadTx) {
     .leftJoin(sentOrders, eq(sentOrders.id, payments.sentOrderId))
 }
 
+/** Who cancelled the payment, for a row or a step whose reason says that it was cancelled. */
+function cancelledBy(
+  payment: Pick<PaymentSelect, 'id' | 'sharedMinor'>,
+  reason: string | null,
+  cancels: Cancels,
+): { readonly cancelledBy?: Cancel['cancelledBy'] } {
+  if (reason !== CANCELLED) return {}
+  const cancel = cancels.payment(payment.id, payment.sharedMinor !== null)
+  return cancel === null ? {} : { cancelledBy: cancel.cancelledBy }
+}
+
 function rowOf(
   selected: Omit<PaymentSelect, 'tableId'> & { tableId: string | null },
   full: boolean,
+  cancels: Cancels,
 ): NightPaymentRow {
   // Every query here joins the payment's table (`paymentQuery`), so a reservation's prepayment
   // (#582), which has none, is never one of the night's payments: it is the booking's own money.
@@ -553,6 +570,7 @@ function rowOf(
     kind: row.kind,
     state: row.state,
     reason: row.reason,
+    ...cancelledBy(row, row.reason, cancels),
     reference: row.reference,
     amountMinor: full ? row.amountMinor : withoutTipMinor(row.amountMinor, row.tipMinor),
     tipMinor: full ? row.tipMinor : null,
@@ -771,6 +789,19 @@ export async function readNightPayments(
               ),
             )
             .orderBy(desc(alerts.raisedAt))
+    const limit =
+      input.all === undefined ? null : Math.min(Math.max(input.all, 1), PAYMENTS_MAX_ROWS)
+    const listed = await paymentQuery(tx)
+      .where(limit === null ? and(inDay, ne(payments.state, 'captured')) : inDay)
+      .orderBy(desc(payments.createdAt), desc(payments.id))
+      .limit((limit ?? PAYMENTS_MAX_ROWS) + 1)
+    const pageSize = limit ?? PAYMENTS_MAX_ROWS
+    const shown = listed.slice(0, pageSize)
+    const cancels = await cancelsOf(
+      tx,
+      venue.id,
+      [...fixRows, ...shown].flatMap((row) => (row.reason === CANCELLED ? [row.id] : [])),
+    )
     const fix = fixRows.flatMap((row): NightPayFix[] => {
       const problem = problemOf(row)
       if (problem === null) return []
@@ -787,7 +818,7 @@ export async function readNightPayments(
       )
       return [
         {
-          payment: rowOf(row, full),
+          payment: rowOf(row, full, cancels),
           problem,
           question: problem === 'unconfirmed' ? questionOf(row.reason) : null,
           earlier,
@@ -804,14 +835,6 @@ export async function readNightPayments(
       ]
     })
 
-    const limit =
-      input.all === undefined ? null : Math.min(Math.max(input.all, 1), PAYMENTS_MAX_ROWS)
-    const listed = await paymentQuery(tx)
-      .where(limit === null ? and(inDay, ne(payments.state, 'captured')) : inDay)
-      .orderBy(desc(payments.createdAt), desc(payments.id))
-      .limit((limit ?? PAYMENTS_MAX_ROWS) + 1)
-    const pageSize = limit ?? PAYMENTS_MAX_ROWS
-    const shown = listed.slice(0, pageSize)
     const cards = await stoppedCardsOf(
       tx,
       venue.id,
@@ -820,7 +843,7 @@ export async function readNightPayments(
     )
     const rows = shown.map((row): NightPaymentRow => {
       const its = cards.get(row.id)
-      return { ...rowOf(row, full), ...(its === undefined ? {} : { cards: its }) }
+      return { ...rowOf(row, full, cancels), ...(its === undefined ? {} : { cards: its }) }
     })
 
     const prepayments = await readPrepayments(tx, venue.id, day)
@@ -1364,6 +1387,8 @@ export interface PaymentStep {
   readonly kind: 'payment.state' | 'payment.answered'
   readonly toState: string | null
   readonly reason: string | null
+  /** As the payment's row has it. */
+  readonly cancelledBy?: Cancel['cancelledBy']
   readonly who: Who
   readonly via: string | null
 }
@@ -1610,11 +1635,17 @@ export async function readPaymentDetail(
             .orderBy(asc(logEntries.seq))
     const viaOf = (refundId: string) =>
       stornoVias.filter((entry) => entry.details.refundId === refundId).at(-1)?.via ?? null
+    const cancels = await cancelsOf(
+      tx,
+      reader.venue.id,
+      [row, ...steps].some((one) => one.reason === CANCELLED) ? [row.id] : [],
+    )
     const stepViews = steps.map((step) => ({
       at: step.at,
       kind: step.kind as PaymentStep['kind'],
       toState: step.toState,
       reason: step.reason,
+      ...cancelledBy(row, step.reason, cancels),
       who: names.get(step.actor) ?? RESTRO,
       via: step.via,
     }))
@@ -1666,7 +1697,7 @@ export async function readPaymentDetail(
               },
       }
     })
-    const payment = rowOf(row, full)
+    const payment = rowOf(row, full, cancels)
     const dispute =
       row.dispute === null
         ? null

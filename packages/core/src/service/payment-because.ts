@@ -14,6 +14,7 @@ import {
 } from '@restro/db'
 import { and, asc, eq, inArray } from 'drizzle-orm'
 
+import { CANCELLED, type Cancel, cancelsOf } from './cancelled-by'
 import { chargedAfterLetGo } from './pay'
 import { failedRefundStanding } from './payment-todos'
 import { TEAM_TOLD_KIND } from './payment-trace'
@@ -27,7 +28,9 @@ export interface PaymentBecause {
   readonly reason: string
   /** Whose pause it waited for; null where the entry doesn't say, which is never guessed. */
   readonly pausedBy: (typeof PAUSED_BY)[number] | null
-  /** Who paused ordering, or who recorded that the prepayment was paid in cash. */
+  /** Who cancelled a table's payment, where the Log proves it; absent is unknown, never guessed. */
+  readonly cancelledBy?: Cancel['cancelledBy']
+  /** Who paused ordering, who recorded the cash, or who of the staff cancelled the payment. */
   readonly by: Who | null
 }
 
@@ -39,6 +42,10 @@ interface Entry {
   readonly reason: string | null
   readonly reservationId: string | null
   readonly details: Readonly<Record<string, unknown>>
+  /** The payment, whether it is a group payment, and its state now: null once it is not kept. */
+  readonly paymentId?: string | null
+  readonly shared?: boolean
+  readonly paymentState?: string | null
 }
 
 const text = (value: unknown): string | null =>
@@ -59,6 +66,14 @@ const paidInCash = (entry: Entry): boolean =>
   entry.kind === 'reservation.prepayment' &&
   entry.reason === 'paid_cash' &&
   entry.reservationId !== null
+
+/** An entry of a table's payment that was cancelled: a booking's own cancel says nothing of a guest. */
+const cancelledPayment = (entry: Entry, reason: string): string | null =>
+  reason === CANCELLED &&
+  entry.reservationId === null &&
+  (entry.kind === 'payment.state' || entry.kind === TEAM_TOLD_KIND)
+    ? (entry.paymentId ?? null)
+    : null
 
 /** What each of these entries says of why its payment ended, by the entry's `seq`. */
 export async function becauseOf(
@@ -107,6 +122,11 @@ export async function becauseOf(
     tx,
     [...pausedBy, ...cash].map((row) => row.actor),
   )
+  const cancels = await cancelsOf(
+    tx,
+    venueId,
+    found.flatMap(({ entry, reason }) => cancelledPayment(entry, reason) ?? []),
+  )
   const pauseActor = new Map(pausedBy.map((row) => [row.id, row.actor]))
   /** The cash recorded last before the entry: an earlier one may have been taken back. */
   const cashActor = (entry: Entry) =>
@@ -118,6 +138,13 @@ export async function becauseOf(
       )?.actor
   return new Map(
     found.map(({ entry, reason, pausedBy: paused, pauseId }) => {
+      const cancelledId = cancelledPayment(entry, reason)
+      const kept = (entry.paymentState ?? null) !== null
+      const cancel =
+        cancelledId === null
+          ? null
+          : cancels.payment(cancelledId, kept ? (entry.shared ?? null) : null)
+      if (cancel !== null) return [entry.seq, { reason, pausedBy: paused, ...cancel }]
       const actor = paidInCash(entry)
         ? cashActor(entry)
         : paused === 'ordering'
@@ -138,6 +165,9 @@ export interface LogCard {
   readonly refundFailed: boolean
   /** Why it ended, where that is not the payment's own reason. */
   readonly reason: string | null
+  /** Who cancelled it, and the person of the staff, as `PaymentBecause` has them. */
+  readonly cancelledBy?: Cancel['cancelledBy']
+  readonly by?: Who | null
   /** The provider the payment is at (its kind). */
   readonly providerKind: string | null
 }
@@ -158,6 +188,7 @@ export async function cardsStopped(
     readonly shared: boolean
   })[],
   withTips: boolean,
+  becauses: ReadonlyMap<number, PaymentBecause>,
 ): Promise<ReadonlyMap<number, readonly LogCard[]>> {
   const ends = page.flatMap((entry) =>
     entry.kind === 'payment.state' &&
@@ -167,7 +198,7 @@ export async function cardsStopped(
     entry.toState !== entry.fromState &&
     entry.toState === entry.paymentState &&
     (PAYMENT_FINAL_STATES as readonly string[]).includes(entry.toState)
-      ? [{ seq: entry.seq, paymentId: entry.paymentId, reason: reasonOf(entry) }]
+      ? [{ seq: entry.seq, paymentId: entry.paymentId }]
       : [],
   )
   const cards = await stoppedCardsOf(
@@ -177,20 +208,25 @@ export async function cardsStopped(
     withTips,
   )
   return new Map(
-    ends.flatMap(({ seq, paymentId, reason }) => {
+    ends.flatMap(({ seq, paymentId }) => {
+      const own = becauses.get(seq)
       const its = cards.get(paymentId) ?? []
       if (its.length === 0) return []
       return [
         [
           seq,
-          its.map((card) => ({ ...card, reason: card.reason === reason ? null : card.reason })),
+          its.map((card): LogCard => {
+            if (card.reason !== own?.reason || card.cancelledBy !== own?.cancelledBy) return card
+            const { cancelledBy: _, by: __, ...rest } = card
+            return { ...rest, reason: null }
+          }),
         ],
       ]
     }),
   )
 }
 
-/** The cards of these group payments that stopped, in the order they joined, in two queries. */
+/** The cards of these group payments that stopped, in the order they joined, for all at once. */
 export async function stoppedCardsOf(
   tx: ReadTx,
   venueId: string,
@@ -232,6 +268,11 @@ export async function stoppedCardsOf(
         failedRefundStanding,
       ),
     )
+  const cancels = await cancelsOf(
+    tx,
+    venueId,
+    rows.flatMap((row) => (row.reason === CANCELLED ? [row.paymentId] : [])),
+  )
   const notBack = new Set(failed.map((refund) => refund.holdId))
   for (const row of rows) {
     const refundFailed = notBack.has(row.id)
@@ -244,6 +285,7 @@ export async function stoppedCardsOf(
       state: row.state,
       refundFailed,
       reason: row.reason,
+      ...(row.reason === CANCELLED ? cancels.card(row.paymentId, row.id) : null),
       providerKind: row.providerKind,
     }
     const its = found.get(row.paymentId)

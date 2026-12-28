@@ -61,7 +61,7 @@ export function sentCsvRow(
 /** One payment as a row of the CSV (#115): our `py_` id as its reference, never a provider's. */
 export function paymentCsvRow(row: PaymentRowView, say: Say, source: string): CsvRow {
   const stateKey = PAYMENT_STATE_WORDS[row.state]
-  const reason = releaseReasonWord(say, row.reason, source)
+  const reason = releaseReasonWord(say, row.reason, source, row.cancelledBy)
   return {
     section: say('nt_pay'),
     time: row.time,

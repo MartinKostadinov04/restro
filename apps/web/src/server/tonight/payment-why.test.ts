@@ -90,8 +90,16 @@ const APPROVED: readonly (readonly [readonly PayWhyOf[], string, string, string]
 ]
 const KINDS = ['table', 'card', 'song', 'greeting', 'booking'] as const satisfies PayWhyOf[]
 
+/** Who cancelled a table's payment is known here; what shows where it is not has its own test. */
 const why = (fields: Partial<PayWhyInput>) =>
-  paymentWhy({ of: 'table', state: 'released', reason: null, provider: 'Stripe', ...fields })
+  paymentWhy({
+    of: 'table',
+    state: 'released',
+    reason: null,
+    provider: 'Stripe',
+    cancelledBy: 'guest',
+    ...fields,
+  })
 const said = (fields: Partial<PayWhyInput>, locale: 'en' | 'bg' = 'en') => {
   const found = why(fields)
   return found === null ? null : payWhyText(found, speaker(locale))
@@ -200,6 +208,28 @@ describe('who let a payment go', () => {
     expect(said(stop)).toBe(`Why: ${en.tonight.pr_paying_paused}`)
     expect(why({ ...stop, pausedBy: 'ordering' })?.by).toBeUndefined()
   })
+
+  it.each(['table', 'card'] as const)(
+    'is told apart by who cancelled, for a %s payment, and nobody is named where that is not known',
+    (of) => {
+      const cancelled = { of, state: 'released', reason: 'cancelled' } as const
+      expect(said({ ...cancelled, cancelledBy: 'guest' })).toBe(
+        'Why (the guest): the guest cancelled',
+      )
+      const venue = { ...cancelled, cancelledBy: 'staff' } as const
+      expect(said({ ...venue, by })).toBe(
+        'Why (Maria): the group payment was cancelled by the venue',
+      )
+      expect(said({ ...venue, by }, 'bg')).toBe(
+        'Причина (Maria): груповото плащане беше отменено от заведението',
+      )
+      expect(said(venue)).toBe('Why: the group payment was cancelled by the venue')
+      for (const unknown of [null, undefined]) {
+        expect(why({ ...cancelled, cancelledBy: unknown, by })).toBeNull()
+        expect(why({ ...cancelled, cancelledBy: unknown, stuck: true })).toBeNull()
+      }
+    },
+  )
 
   it('is never said for a payment that went well, one that is not over, or one with no reason', () => {
     expect(why({ state: 'captured', reason: 'expired' })).toBeNull()

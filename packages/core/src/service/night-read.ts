@@ -1037,7 +1037,7 @@ async function logLinesOf(
   const ended = countEnded(await endedBy(tx, reader.venue.id, stops, logOf(reader, null)))
   const causes = await causesOf(tx, reader, page)
   const becauses = await becauseOf(tx, reader.venue.id, page)
-  const cardsAt = await cardsStopped(tx, reader.venue.id, page, fullNight)
+  const cardsAt = await cardsStopped(tx, reader.venue.id, page, fullNight, becauses)
   const stopOf = (row: LogRow): { readonly stop?: LogStop } => {
     const kind = stopOfEntry(row)
     if (kind === null) return {}

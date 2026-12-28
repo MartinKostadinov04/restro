@@ -591,6 +591,63 @@ describe('a Log line', () => {
     expect(under?.parts).toEqual([part])
   })
 
+  it('says who cancelled a group payment, on it and on each of its cards (#1290)', () => {
+    const mira = { kind: 'person', name: 'Мира' } as const
+    const card = { amountMinor: 1200, state: 'released', refundFailed: false, reason: 'cancelled' }
+    const cards = [
+      { ...card, providerKind: 'stripe', cancelledBy: 'staff' as const, by: mira },
+      { ...card, providerKind: 'stripe' },
+    ]
+    const cancelled = { reason: 'cancelled', pausedBy: null }
+    const ended = { kind: 'payment.state', toState: 'released', paymentId: 'py_1', cards } as const
+    const by = { who: mira, telegram: false }
+    const venue = { key: 'pr_cancelled_venue', who: 'person', provider: 'Stripe', by }
+    const staff = logLineView(
+      line({ ...ended, because: { ...cancelled, cancelledBy: 'staff', by: mira } }),
+      input,
+    )
+    expect(staff.because).toMatchObject({ key: 'pr_cancelled_venue', who: 'person', by })
+    expect(staff.parts?.map((part) => part.because)).toEqual([venue, undefined])
+    const guest = { ...cancelled, cancelledBy: 'guest' as const, by: null }
+    expect(logLineView(line({ ...ended, because: guest }), input).because).toMatchObject({
+      key: 'pr_cancelled',
+      who: 'guest',
+    })
+    const unknown = { ...cancelled, by: null }
+    expect(logLineView(line({ ...ended, because: unknown }), input).because).toBeUndefined()
+  })
+
+  it('hands End of night and the payment’s sheet who cancelled, and no id of theirs (#1290)', () => {
+    const at = new Date('2026-12-24T22:05:00Z')
+    const step = { kind: 'payment.state', at, toState: 'released', reason: 'cancelled', via: null }
+    const who = { kind: 'person', name: 'Мира' }
+    const sheet = (cancelledBy?: 'guest' | 'staff') =>
+      paymentDetailView(
+        {
+          payment: {
+            at,
+            reason: 'cancelled',
+            ...(cancelledBy === undefined ? {} : { cancelledBy }),
+          },
+          number: 1,
+          lines: [],
+          refundRouteOff: false,
+          steps: [{ ...step, who, ...(cancelledBy === undefined ? {} : { cancelledBy }) }],
+          providerKind: null,
+          refunds: [],
+          dispute: null,
+          evidence: null,
+        } as never,
+        'Europe/Sofia',
+      )
+    expect(sheet('staff')).toMatchObject({
+      row: { cancelledBy: 'staff' },
+      steps: [{ cancelledBy: 'staff' }],
+    })
+    expect(sheet().row).not.toHaveProperty('cancelledBy')
+    expect(sheet().steps[0]).not.toHaveProperty('cancelledBy')
+  })
+
   it('dates the provider’s later answer only when it came on another night (#1290)', () => {
     const answer = (day: string, at: string) => ({
       charged: true,

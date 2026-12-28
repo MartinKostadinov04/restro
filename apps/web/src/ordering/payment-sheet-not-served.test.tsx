@@ -79,6 +79,45 @@ beforeEach(() => {
   notServedAction.mockReset()
 })
 
+describe('who cancelled the payment, on its sheet (#1290)', () => {
+  const cancelled = (cancelledBy?: 'guest' | 'staff') => {
+    const base = detail()
+    const who = cancelledBy === undefined ? {} : { cancelledBy }
+    return detail({
+      row: { ...base.row, state: 'released', reason: 'cancelled', receiptNumber: null, ...who },
+      steps: [
+        {
+          time: '01:05',
+          kind: 'payment.state',
+          state: 'released',
+          reason: 'cancelled',
+          by: { who: { kind: 'person', name: 'Mira' }, telegram: false },
+          ...who,
+        },
+      ],
+    })
+  }
+  const venue = 'the group payment was cancelled by the venue'
+  const guest = 'the guest cancelled'
+
+  it.each([
+    ['guest', guest, venue],
+    ['staff', venue, guest],
+  ] as const)('says it was the %s, in the heading and on the step', async (by, said, other) => {
+    await open(cancelled(by))
+    const body = screen.getByTestId('payment-sheet-body')
+    expect(body.textContent?.split(said)).toHaveLength(3)
+    expect(body.textContent).not.toContain(other)
+  })
+
+  it('says neither where that is not known', async () => {
+    await open(cancelled())
+    const text = screen.getByTestId('payment-sheet-body').textContent
+    expect(text).not.toContain(guest)
+    expect(text).not.toContain(venue)
+  })
+})
+
 describe('a sheet the server answers and does not give (#1254)', () => {
   function expectNotGiven() {
     const sheet = screen.getByTestId('payment-sheet')

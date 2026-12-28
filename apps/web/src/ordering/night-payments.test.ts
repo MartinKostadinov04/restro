@@ -57,6 +57,18 @@ describe('a payment in the CSV', () => {
     })
   })
 
+  it('says who cancelled only where that is known (#1290)', () => {
+    const reason = (cancelledBy?: 'guest' | 'staff') =>
+      paymentCsvRow(
+        { ...row, reason: 'cancelled', ...(cancelledBy === undefined ? {} : { cancelledBy }) },
+        say,
+        'Mistral',
+      ).reason
+    expect(reason('guest')).toBe('pr_cancelled{"source":"Mistral"}')
+    expect(reason('staff')).toBe('pr_cancelled_venue')
+    expect(reason()).toBe('')
+  })
+
   it('has no tip column for a role that never sees tips', () => {
     expect(paymentCsvRow({ ...row, tipMinor: null }, say, 'Mistral')).not.toHaveProperty('tipMinor')
   })

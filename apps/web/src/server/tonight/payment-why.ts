@@ -31,7 +31,9 @@ export interface PayWhyInput {
   readonly stuck?: boolean
   /** Which stop let it go, where the entry says; absent is unknown and is never guessed. */
   readonly pausedBy?: 'paying' | 'ordering' | null
-  /** Who paused ordering, or who recorded the cash. */
+  /** Who cancelled a table's payment, where the Log proves it; absent is unknown, never guessed. */
+  readonly cancelledBy?: 'guest' | 'staff' | null
+  /** Who paused ordering, who recorded the cash, or who of the staff cancelled the payment. */
   readonly by?: WhoView | null
 }
 
@@ -52,9 +54,16 @@ const EXPIRED = word('pr_expired')
 const HOLD_REFUSED = word('pr_hold_refused')
 const CAPTURE_REFUSED = word('pw_capture_refused', 'provider')
 
+/** A cancelled table's payment, by who cancelled it: only a group payment can be the staff's. */
+const CANCELLED = {
+  guest: word('pr_cancelled', 'guest'),
+  staff: word('pr_cancelled_venue', 'person'),
+} as const satisfies Record<'guest' | 'staff', WhyWord>
+
 /** A table's payment and one guest's part of it. */
 export const TABLE_WHY = {
-  cancelled: word('pr_cancelled', 'guest'),
+  /** Only where a guest cancelled: `paymentWhy` asks who. */
+  cancelled: CANCELLED.guest,
   expired: EXPIRED,
   withdrawn: word('pw_withdrawn', 'guest'),
   below_minimum: word('pr_below_minimum'),
@@ -237,6 +246,9 @@ export function paymentWhy(input: PayWhyInput): PayWhy | null {
   }
   if (of === 'booking' && state !== null && STOP_ONLY.includes(state)) return null
   if (STILL_WAITING.includes(reason)) return null
+  if (reason === 'cancelled' && (of === 'table' || of === 'card')) {
+    return input.cancelledBy ? said(CANCELLED[input.cancelledBy]) : null
+  }
   const found = Object.hasOwn(WHY[of], reason) ? WHY[of][reason] : undefined
   if (found !== undefined) return found === null ? null : said(found)
   if (saysCode(input) && Object.hasOwn(PROVIDER_CODES, reason)) {

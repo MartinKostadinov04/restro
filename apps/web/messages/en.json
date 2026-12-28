@@ -2987,6 +2987,7 @@
     "ps_not_charged": "not charged, Restro lost access",
     "ps_outcome_unknown": "not known if charged",
     "pr_cancelled": "the guest cancelled",
+    "pr_cancelled_venue": "the group payment was cancelled by the venue",
     "pr_busy": "no payment table free in time",
     "pr_paying_paused": "card payments were paused",
     "pr_paying_not_offered": "card payments weren't on",

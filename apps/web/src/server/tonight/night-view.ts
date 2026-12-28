@@ -762,6 +762,7 @@ function endingOf(
           provider,
           stuck: stuck !== undefined,
           pausedBy: line.because.pausedBy,
+          cancelledBy: line.because.cancelledBy ?? null,
           by: line.because.by === null ? null : whoView(line.because.by, null),
         })
   return {
@@ -790,9 +791,18 @@ export function paymentPartsOf(
   cards: readonly LogCard[],
   withWhy: boolean,
 ): readonly PaymentPartView[] {
-  return cards.map(({ amountMinor, state, refundFailed, reason, providerKind }) => {
-    const provider = providerDisplayName(providerKind)
-    const because = withWhy ? paymentWhy({ of: 'card', state, reason, provider }) : null
+  return cards.map((card) => {
+    const { amountMinor, state, refundFailed, reason } = card
+    const because = withWhy
+      ? paymentWhy({
+          of: 'card',
+          state,
+          reason,
+          provider: providerDisplayName(card.providerKind),
+          cancelledBy: card.cancelledBy ?? null,
+          by: card.by ? whoView(card.by, null) : null,
+        })
+      : null
     return { amountMinor, state, refundFailed, ...(because === null ? {} : { because }) }
   })
 }

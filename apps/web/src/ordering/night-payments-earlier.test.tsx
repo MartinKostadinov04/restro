@@ -299,3 +299,28 @@ describe('a group payment that ended with a card still charged (#1290)', () => {
     )
   })
 })
+
+describe('who cancelled a payment, on the night (#1290)', () => {
+  const drawn = (cancelledBy?: 'guest' | 'staff') => {
+    const row = { ...paymentRow('py_1'), state: 'released', reason: 'cancelled' }
+    const shown = renderWithIntl(
+      <NightPaymentsList
+        initial={paymentsView(
+          { ...read([]), rows: [cancelledBy === undefined ? row : { ...row, cancelledBy }] },
+          'Europe/Sofia',
+        )}
+        frame={{ venueId: 'vn_1', source: 'Till', currency: 'EUR' } as unknown as Frame}
+      />,
+    )
+    const text = screen.getByTestId('night-pay-row').textContent
+    shown.unmount()
+    return text
+  }
+
+  it('is the guest or the venue where that is known, and neither where it is not', () => {
+    expect(drawn('guest')).toContain('(the guest cancelled)')
+    expect(drawn('staff')).toContain('(the group payment was cancelled by the venue)')
+    expect(drawn()).not.toContain('cancelled')
+    expect(drawn()).toContain('€36.00')
+  })
+})
