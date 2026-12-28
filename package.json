@@ -41,7 +41,8 @@
   },
   "pnpm": {
     "overrides": {
-      "undici": "8.12.2"
+      "undici": "8.12.2",
+      "vaul>@radix-ui/react-dialog": "1.1.23"
     }
   }
 }
