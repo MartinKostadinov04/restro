@@ -22,6 +22,7 @@ import {
 import { itemsOfVenue } from '@restro/core/apply'
 import {
   applyService,
+  menuAuthority,
   type QueueExecutor,
   type RefundAnswer,
   type RefusalCode,
@@ -291,7 +292,8 @@ export async function markItemSoldOut(
       tenantId: scope.tenantId,
       venueId: scope.venueId as VenueId,
       actor: scope.account,
-      // The command above is the gate; this call never decides who may mark.
+      // Core asks again, inside the write, whether the person who tapped may mark.
+      authority: menuAuthority(scope),
       canMark: true,
     },
     { enqueue: services.enqueue },

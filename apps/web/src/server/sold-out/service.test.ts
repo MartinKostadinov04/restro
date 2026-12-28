@@ -2,6 +2,7 @@
 // S3-08, D46): who may, what is written and where, what is queued with which payload, the
 // refusals, and the item sheet reading the same state. The queue is a fake; the worker's side
 // (live.json and the rollover) is tested in apps/worker.
+
 import { type ChangeSet, JOB_NAMES, newId, type ProducedJobName, type VenueId } from '@restro/core'
 import {
   apply,
@@ -12,6 +13,7 @@ import {
   provisionVenue,
   publishMenu,
 } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { createPool, type DbPool } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -49,6 +51,7 @@ describe.skipIf(!hasDatabase)('sold out tonight (as the restro_app role)', () =>
     tenantId: tenant,
     venueId,
     actor: 'user:us_manager',
+    authority: seedAuthority(tenant),
     canMark: true,
     ...overrides,
   })
@@ -106,6 +109,7 @@ describe.skipIf(!hasDatabase)('sold out tonight (as the restro_app role)', () =>
           { op: 'setPlacement', item: { id }, section: { id: section }, sortKey: 'end' },
         ]),
       ]),
+      seedAuthority(tenant),
     )
     expect(result.rejected).toEqual([])
     await publishMenu(

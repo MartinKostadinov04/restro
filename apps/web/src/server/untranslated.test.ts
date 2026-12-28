@@ -1,6 +1,7 @@
 // What the settings' language list counts, against a real Postgres as the restro_app role (#1374):
 // over all menus and every listed language, each thing once, from one read whatever the number of
 // languages, and the "Translate" address only for a person who may edit the menu.
+
 import { type ChangeSet, LOCALES, type NodeId, newId } from '@restro/core'
 import {
   apply,
@@ -10,6 +11,7 @@ import {
   provisionTenant,
   provisionVenue,
 } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -49,14 +51,19 @@ describe.skipIf(!hasDatabase)('what each language of a venue still lacks', () =>
     value,
   })
   const write = (ops: unknown[]) =>
-    apply(getPool(), tenant, {
-      id: newId('cs'),
-      source: 'manual',
-      jobId: newId('jb'),
-      actor: 'user:us_test',
-      observedAt: new Date().toISOString(),
-      ops,
-    } as unknown as ChangeSet)
+    apply(
+      getPool(),
+      tenant,
+      {
+        id: newId('cs'),
+        source: 'manual',
+        jobId: newId('jb'),
+        actor: 'user:us_test',
+        observedAt: new Date().toISOString(),
+        ops,
+      } as unknown as ChangeSet,
+      seedAuthority(tenant),
+    )
 
   /** A menu with one section of one item, its root and ids. */
   const menuWith = async (

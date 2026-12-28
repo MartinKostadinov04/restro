@@ -7,8 +7,10 @@
 //     left out rather than offered as a tile the renderer cannot draw.
 //   - DA-O11: the two name cases Restro refuses but the database's unique index would let through
 //     (a name differing only in case or in spaces) answer `name_taken` themselves.
+
 import { BASIC_DESIGN_VALUES, newId, type StyleValues, styleValuesOf } from '@restro/core'
 import { provisionTenant, provisionVenue } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import type pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
@@ -58,7 +60,12 @@ describe.skipIf(!hasDatabase)('My styles (as the restro_app role)', () => {
     ).rows
 
   const save = (styleId: string | null, name: string, tenantId = tenant) =>
-    saveStyle(getPool(), tenantId, { styleId, name, style: 'club', values: values(), actor })
+    saveStyle(
+      getPool(),
+      tenantId,
+      { styleId, name, style: 'club', values: values(), actor },
+      seedAuthority(tenantId),
+    )
 
   beforeAll(async () => {
     useTestServerEnvironment()
@@ -125,11 +132,16 @@ describe.skipIf(!hasDatabase)('My styles (as the restro_app role)', () => {
     it('answers not_found for a removed Style of its own, which Undo puts back first', async () => {
       const first = await save(null, 'Ours')
       if (!first.ok) throw new Error('setup')
-      await setStyleStatus(getPool(), tenant, {
-        styleId: first.styleId,
-        status: 'removed',
-        actor,
-      })
+      await setStyleStatus(
+        getPool(),
+        tenant,
+        {
+          styleId: first.styleId,
+          status: 'removed',
+          actor,
+        },
+        seedAuthority(tenant),
+      )
       expect(await save(first.styleId, 'Ours again')).toEqual({ ok: false, error: 'not_found' })
       expect(await storedStyles(tenant)).toEqual([{ id: first.styleId, name: 'Ours' }])
     })
@@ -151,15 +163,25 @@ describe.skipIf(!hasDatabase)('My styles (as the restro_app role)', () => {
     it('answers name_taken when Undo meets a name taken in another case', async () => {
       const first = await save(null, 'Night Club')
       if (!first.ok) throw new Error('setup')
-      await setStyleStatus(getPool(), tenant, { styleId: first.styleId, status: 'removed', actor })
+      await setStyleStatus(
+        getPool(),
+        tenant,
+        { styleId: first.styleId, status: 'removed', actor },
+        seedAuthority(tenant),
+      )
       const second = await save(null, 'night club')
       expect(second).toMatchObject({ ok: true })
       expect(
-        await setStyleStatus(getPool(), tenant, {
-          styleId: first.styleId,
-          status: 'active',
-          actor,
-        }),
+        await setStyleStatus(
+          getPool(),
+          tenant,
+          {
+            styleId: first.styleId,
+            status: 'active',
+            actor,
+          },
+          seedAuthority(tenant),
+        ),
       ).toEqual({ ok: false, error: 'name_taken' })
     })
 
@@ -190,9 +212,19 @@ describe.skipIf(!hasDatabase)('My styles (as the restro_app role)', () => {
     it('leaves out a removed Style, and shows it again after Undo', async () => {
       const first = await save(null, 'Ours')
       if (!first.ok) throw new Error('setup')
-      await setStyleStatus(getPool(), tenant, { styleId: first.styleId, status: 'removed', actor })
+      await setStyleStatus(
+        getPool(),
+        tenant,
+        { styleId: first.styleId, status: 'removed', actor },
+        seedAuthority(tenant),
+      )
       expect(await loadSavedStyles(getPool(), tenant)).toEqual([])
-      await setStyleStatus(getPool(), tenant, { styleId: first.styleId, status: 'active', actor })
+      await setStyleStatus(
+        getPool(),
+        tenant,
+        { styleId: first.styleId, status: 'active', actor },
+        seedAuthority(tenant),
+      )
       expect((await loadSavedStyles(getPool(), tenant)).map((style) => style.name)).toEqual([
         'Ours',
       ])

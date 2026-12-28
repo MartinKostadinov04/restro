@@ -3,6 +3,7 @@
 // of a venue fed by a till (`till_venue`) and of the live menu (`menu_live`), the bin and restore,
 // "Set live" queuing a publish of the menu, and the import of a hand-made venue's menu. The
 // session and the job queue are the only fakes.
+
 import { type ChangeSet, JOB_NAMES, newId } from '@restro/core'
 import {
   apply,
@@ -15,6 +16,7 @@ import {
   provisionVenue,
   upsertBarsyVenues,
 } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import type pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -369,7 +371,9 @@ describe.skipIf(!hasDatabase)('the menu actions (as the restro_app role)', () =>
           { op: 'setPlacement', item: { id: item }, section: { id: section }, sortKey: 'end' },
         ],
       } as ChangeSet
-      expect((await apply(getPool(), tenant, changeSet)).rejected).toEqual([])
+      expect((await apply(getPool(), tenant, changeSet, seedAuthority(tenant))).rejected).toEqual(
+        [],
+      )
 
       const imported = await importMenuAction({
         fromVenueId: source,

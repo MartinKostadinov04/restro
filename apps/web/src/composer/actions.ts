@@ -13,8 +13,8 @@
 // deletes sections and items; a venue with a till moves and reorders, hides, creates and deletes
 // its own sections, renames over the till's text, and never creates or deletes an item or deletes
 // a section of the till (`till_venue`, `till_section`).
+
 import {
-  type Actor,
   type ChangeSet,
   type ChangeSetOp,
   CurrencySchema,
@@ -53,6 +53,11 @@ import {
 import { getPool } from '@/server/db'
 import type { UndoStep } from '@/server/item-sheet/plan'
 import { logError } from '@/server/log'
+import {
+  menuAuthorityOf,
+  putBackAsNewAuthorityOf,
+  refusedPermission,
+} from '@/server/menu-authority'
 import { getNodeBasics, isNodeInMenu } from '@/server/menus'
 import { personRecord } from '@/server/restro-record'
 import { revalidateVenueScreens } from '@/server/revalidate-venue'
@@ -224,8 +229,8 @@ function stale(venueId: string): ActionResult {
 async function perform(
   scope: { readonly venueId: string; readonly menuId: string },
   build: (context: Context) => Promise<Built> | Built,
-  /** Who the change set names instead of the signed-in person. */
-  as?: Actor,
+  /** Recorded as Restro's own hiding instead of the person's change (`HELD_NEW_ACTOR`). */
+  { asNew = false }: { readonly asNew?: boolean } = {},
 ): Promise<ActionResult> {
   try {
     const { organization, user, sessionId } = await requireTenant()
@@ -253,18 +258,21 @@ async function perform(
     const undo = Array.isArray(built) ? undefined : built.undo
     if (ops.length === 0) return INVALID
 
-    const { actor } = await personRecord({ tenantId: organization.id, userId: user.id, sessionId })
+    const signIn = { tenantId: organization.id, userId: user.id, sessionId, venueId: venue.id }
+    const { actor } = await personRecord(signIn)
+    const authority = await (asNew ? putBackAsNewAuthorityOf : menuAuthorityOf)(signIn)
     const changeSet: ChangeSet = {
       id: newId('cs'),
       source: 'manual',
       jobId: newId('jb'),
-      actor: as ?? actor,
+      actor: asNew ? HELD_NEW_ACTOR : actor,
       observedAt: new Date().toISOString(),
       ops,
     }
     try {
-      await apply(getPool(), organization.id, changeSet, { atomic: true })
+      await apply(getPool(), organization.id, changeSet, authority, { atomic: true })
     } catch (error) {
+      if (refusedPermission(error)) return NOT_ALLOWED
       if (error instanceof ApplyError) {
         if (error.code === 'change_set_rejected') {
           // Changed between this action's read and its write (#1370).
@@ -459,7 +467,7 @@ export async function setItemHiddenAction(input: unknown): Promise<ActionResult>
         ...(setting ? { setting } : {}),
       })
     },
-    asNew ? HELD_NEW_ACTOR : undefined,
+    { asNew },
   )
 }
 

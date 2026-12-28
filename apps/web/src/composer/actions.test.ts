@@ -3,8 +3,10 @@
 // who may call it, and every refusal. The session is the only fake: it says which organisation and
 // role is asking. The menu is made by S4's menu action now (brief S6); the structure actions of S6
 // are in structure-actions.test.ts.
+
 import { type ChangeSet, newId } from '@restro/core'
 import { apply, provisionMenu, provisionTenant, provisionVenue } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import type pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -78,14 +80,19 @@ describe.skipIf(!hasDatabase)('createItemAction (as the restro_app role)', () =>
     manual(id, 'title', { bg_BG: title }),
   ]
   const fixture = (tenantId: string, ops: unknown[]) =>
-    apply(getPool(), tenantId, {
-      id: newId('cs'),
-      source: 'manual',
-      jobId: newId('jb'),
-      actor: 'system',
-      observedAt: new Date().toISOString(),
-      ops,
-    } as ChangeSet).then((result) => expect(result.rejected).toEqual([]))
+    apply(
+      getPool(),
+      tenantId,
+      {
+        id: newId('cs'),
+        source: 'manual',
+        jobId: newId('jb'),
+        actor: 'system',
+        observedAt: new Date().toISOString(),
+        ops,
+      } as ChangeSet,
+      seedAuthority(tenantId),
+    ).then((result) => expect(result.rejected).toEqual([]))
 
   const input = (overrides: Record<string, unknown> = {}) => ({
     venueId,

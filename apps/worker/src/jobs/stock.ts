@@ -36,6 +36,7 @@ import {
   type StockResult,
 } from '@restro/core/apply'
 import { applyService, type FailureFields, OUT_OF_STOCK_ALERT, wholeMs } from '@restro/core/service'
+import { systemAuthority } from '@restro/core/system-authority'
 import {
   authOrganization,
   type DbPool,
@@ -62,6 +63,9 @@ import { defineJob, type JobDefinition, type JobQueue } from './types'
 
 /** How often the tick asks the POS about marked items, and lapses an earlier day's marks. */
 export const STOCK_TICK_CRON = '*/5 * * * *'
+
+/** Core's leave for this job's marks (`access/system-authority.ts`). */
+const stockAuthority = (tenantId: string) => systemAuthority({ tenantId, reason: 'stock' })
 
 /** Where a stock pass runs: the venue, its POS instance, and the queue for `publish-live`. */
 export interface StockEnvironment {
@@ -106,12 +110,17 @@ export async function noteStock(
     items: findings.map((found) => ({ itemId: found.itemId, available: found.available })),
   }
   try {
-    const result = await recordPosStock(env.pool, target.tenantId, {
-      integrationId: target.integrationId,
-      venueId: target.venueId,
-      pass,
-      reading,
-    })
+    const result = await recordPosStock(
+      env.pool,
+      target.tenantId,
+      {
+        integrationId: target.integrationId,
+        venueId: target.venueId,
+        pass,
+        reading,
+      },
+      stockAuthority(target.tenantId),
+    )
     const names = new Map(findings.map((found) => [found.itemId, found.name]))
     await announce(env, target, {
       out: result.marked.map((itemId) => ({ itemId, name: names.get(itemId) ?? itemId })),
@@ -243,6 +252,7 @@ async function tickTenant(
         env.pool,
         tenantId,
         { ...target, itemIds },
+        stockAuthority(tenantId),
         { now: env.now() },
       )
       const left = itemIds.filter((id) => !lapsed.cleared.includes(id))
@@ -324,6 +334,7 @@ async function askAgain(
       pass: 'availability',
       reading: { complete: true, items: items.filter((item) => item.available) },
     },
+    stockAuthority(target.tenantId),
     { now: env.now() },
   )
 }

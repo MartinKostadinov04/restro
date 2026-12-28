@@ -52,6 +52,7 @@ import {
   updateIntegration,
 } from '@restro/core/apply'
 import { applyService, holdsOperatorGrant } from '@restro/core/service'
+import { systemAuthority } from '@restro/core/system-authority'
 import { type DbPool, integrations, type RunNoteCode, venues, withTenant } from '@restro/db'
 import {
   assertUploadableName,
@@ -560,11 +561,13 @@ async function writeMenu(
     if (row !== undefined) records.set(simRecordKey(record.externalType, record.externalId), row.id)
   })
 
+  const authority = systemAuthority({ tenantId, reason: 'catalogue_upload' })
   const totals: AppliedTotals = emptyTotals()
   const before = await readLinks(env, tenantId, integrationId)
   await applyMapped(
     env,
     tenantId,
+    authority,
     simCataloguePullChangeSet({
       catalogue,
       integrationId,
@@ -660,6 +663,7 @@ async function writeMenu(
   await applyOps(
     env,
     tenantId,
+    authority,
     {
       source: tillSource(integrationId),
       jobId: runId,

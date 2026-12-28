@@ -2,6 +2,7 @@
 // who may do what, what is queued with which payload (also for a menu that is not the live one,
 // S4), a rollback moving the pointer, the refusals, and the Automation settings (D82, D96). The
 // queue is a fake; the worker side is tested in apps/worker.
+
 import {
   type ChangeSet,
   JOB_NAMES,
@@ -22,6 +23,7 @@ import {
   publishMenu,
   setVenueAutoPublishPaused,
 } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { createPool, type DbPool } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -125,11 +127,19 @@ describe.skipIf(!hasDatabase)('publish now and rollback (as the restro_app role)
         manual(item, 'allergens', []),
         { op: 'setPlacement', item: { id: item }, section: { id: section }, sortKey: 'end' },
       ]),
+      seedAuthority(tenant),
     )
     expect(result.rejected).toEqual([])
     v1 = (await publish(0)).snapshot.id
     expect(
-      (await apply(app, tenant, changeSet([manual(item, 'price', eur(1400))]))).rejected,
+      (
+        await apply(
+          app,
+          tenant,
+          changeSet([manual(item, 'price', eur(1400))]),
+          seedAuthority(tenant),
+        )
+      ).rejected,
     ).toEqual([])
     v2 = (await publish(5)).snapshot.id
   })

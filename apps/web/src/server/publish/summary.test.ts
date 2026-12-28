@@ -3,6 +3,7 @@
 // draft cannot be built says so and the others still come back); whether anything can be
 // published; the held publish and the address in the page's state; and another organisation
 // seeing nothing.
+
 import { type ChangeSet, type NodeId, newId, type VenueId } from '@restro/core'
 import {
   apply,
@@ -15,6 +16,7 @@ import {
   renameMenu,
   setMenuRoute,
 } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { createPool, type DbPool } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -73,7 +75,7 @@ describe.skipIf(!hasDatabase)('loadPublishSummary (as the restro_app role)', () 
       observedAt: new Date().toISOString(),
       ops,
     } as ChangeSet
-    expect((await apply(app, tenant, changeSet)).rejected).toEqual([])
+    expect((await apply(app, tenant, changeSet, seedAuthority(tenant))).rejected).toEqual([])
   }
   const publish = (menuId: NodeId) =>
     publishMenu(app, tenant, { menuId, venueId, reason: 'manual', actor: 'user:us_s4' })

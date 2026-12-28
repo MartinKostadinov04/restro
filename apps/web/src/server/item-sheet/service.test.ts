@@ -16,6 +16,7 @@ import {
   provisionTenant,
   provisionVenue,
 } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { createPool, type DbPool, events, fieldValues, withTenant } from '@restro/db'
 import { and, eq } from 'drizzle-orm'
 import type pg from 'pg'
@@ -84,7 +85,7 @@ describe.skipIf(!hasDatabase)('the item sheet against Postgres (as the restro_ap
     store,
     userNames: async (ids) => new Map(ids.map((id) => [id, 'Anna Test'])),
   }
-  const actor = { userId, account: `user:${userId}` as const }
+  const actor = { userId, account: `user:${userId}` as const, authority: seedAuthority(tenant) }
 
   const section = newId('nd')
   const linked = newId('nd')
@@ -151,7 +152,12 @@ describe.skipIf(!hasDatabase)('the item sheet against Postgres (as the restro_ap
   })
   /** What a later pull of the article does: barsy's own values change. */
   const barsyChanges = (fieldKey: string, value: unknown) =>
-    apply(app, tenant, changeSet(`till:${integration}`, [tillField(fieldKey, value)]))
+    apply(
+      app,
+      tenant,
+      changeSet(`till:${integration}`, [tillField(fieldKey, value)]),
+      seedAuthority(tenant),
+    )
 
   beforeAll(async () => {
     owner = openOwnerPool()
@@ -202,6 +208,7 @@ describe.skipIf(!hasDatabase)('the item sheet against Postgres (as the restro_ap
         { op: 'createNode', id: busy, nodeType: 'item', parent: null, status: 'active' },
         { op: 'createNode', id: pictured, nodeType: 'item', parent: null, status: 'active' },
       ]),
+      seedAuthority(tenant),
     )
   })
 
@@ -639,7 +646,12 @@ describe.skipIf(!hasDatabase)('the item sheet against Postgres (as the restro_ap
         mappingVersion: 1,
       })
       const sync = (value: number) =>
-        apply(app, tenant, changeSet(`till:${integration}`, [tillPortion(value)]))
+        apply(
+          app,
+          tenant,
+          changeSet(`till:${integration}`, [tillPortion(value)]),
+          seedAuthority(tenant),
+        )
       await apply(
         app,
         tenant,
@@ -652,6 +664,7 @@ describe.skipIf(!hasDatabase)('the item sheet against Postgres (as the restro_ap
           },
           tillPortion(80),
         ]),
+        seedAuthority(tenant),
       )
       const scope = scopeOf(item)
       const loaded = field(await sheet(item), 'portion').loaded
@@ -798,7 +811,12 @@ describe.skipIf(!hasDatabase)('the item sheet against Postgres (as the restro_ap
         mappingVersion: 1,
       })
       const pull = async (ops: unknown[]) => {
-        const result = await apply(app, tenant, changeSet(`till:${integration}`, ops))
+        const result = await apply(
+          app,
+          tenant,
+          changeSet(`till:${integration}`, ops),
+          seedAuthority(tenant),
+        )
         expect(result.rejected).toEqual([])
       }
       /** Saves the name as the panel does: every language it shows, over what it loaded. */
@@ -1203,6 +1221,7 @@ describe.skipIf(!hasDatabase)('the item sheet against Postgres (as the restro_ap
             app,
             tenant,
             changeSet('manual', [{ op: 'unlinkSource', node: { id: item }, link }]),
+            seedAuthority(tenant),
           )
           expect(unlinked.rejected).toEqual([])
           expect(field(await sheet(item), 'name').value).toEqual(before)
@@ -1506,6 +1525,7 @@ describe.skipIf(!hasDatabase)('the item sheet against Postgres (as the restro_ap
           manual(pancake, 'name', { bg_BG: 'Палачинка' }),
           { op: 'setPlacement', item: { id: pancake }, section: { id: brunch }, sortKey: 'end' },
         ]),
+        seedAuthority(tenant),
       )
       expect(result.rejected).toEqual([])
 
@@ -1623,6 +1643,7 @@ describe.skipIf(!hasDatabase)('the item sheet against Postgres (as the restro_ap
               value: { bg_BG: 'Спритц' },
             },
           ]),
+          seedAuthority(tenant),
         )
       })
 
@@ -1748,6 +1769,7 @@ describe.skipIf(!hasDatabase)('the item sheet against Postgres (as the restro_ap
             manual(id, key, value),
           ),
         ]),
+        seedAuthority(tenant),
       )
       return id
     }

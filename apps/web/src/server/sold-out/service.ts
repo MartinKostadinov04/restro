@@ -12,6 +12,7 @@
 // removes OUR mark, so an item barsy has off sale stays off sale. What it queues afterwards:
 // `publish-live` for the menu + venue, which remakes `live.json`; guests see the change on their
 // next look at it (the page looks every 15 s). No snapshot is made.
+
 import {
   type Actor,
   JOB_NAMES,
@@ -21,6 +22,7 @@ import {
   type TenantId,
   type VenueId,
 } from '@restro/core'
+import type { Authority } from '@restro/core/apply'
 import { ApplyError, SoldOutError, setSoldOutTonight } from '@restro/core/apply'
 import type { DbPool } from '@restro/db'
 
@@ -34,6 +36,8 @@ export interface SoldOutScope {
   readonly venueId: VenueId
   /** The person (`personRecord`): recorded as the actor of the change. */
   readonly actor: Actor
+  /** What core asks inside its own transaction. */
+  readonly authority: Authority<'edit'>
   readonly canMark: boolean
 }
 
@@ -91,6 +95,7 @@ export async function setItemsSoldOut(
         soldOut: input.soldOut,
         actor: scope.actor,
       },
+      scope.authority,
       services.now ? { now: services.now() } : {},
     )
     changed = result.applied
@@ -99,6 +104,7 @@ export async function setItemsSoldOut(
       return fail(error.code === 'invalid_input' ? 'invalid' : 'not_found')
     }
     if (error instanceof ApplyError) {
+      if (error.code === 'not_allowed') return fail('not_allowed')
       if (error.code === 'change_set_rejected') {
         const codes = error.rejected.map((rejection) => rejection.code).join(',')
         logError('sold_out_rejected', new Error(`rejected: ${codes}`))
