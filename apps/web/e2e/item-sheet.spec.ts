@@ -226,8 +226,9 @@ test('the browser’s Back during an unanswered save keeps the panel and the tex
   // The first request to each page compiles it in development.
   test.setTimeout(240_000)
   const origin = new URL(baseURL ?? 'http://127.0.0.1:3101').origin
-  await context.addCookies([{ name: 'NEXT_LOCALE', value: 'en', url: origin }])
+  // The sign-in helper reads the form in Bulgarian, so the language is set after it.
   await signInAs(page, ADMIN_EMAIL)
+  await context.addCookies([{ name: 'NEXT_LOCALE', value: 'en', url: origin }])
   await page.goto(`/venues/${venueId}/studio`)
   await expect(page.getByTestId('composer')).toBeVisible({ timeout: 120_000 })
   await page.goto(`/venues/${venueId}/tables`)
