@@ -149,19 +149,19 @@ describe('items left on a payment table, on Tonight', () => {
     return { text, buttons }
   }
 
-  it('says the card may have been charged, and its button only that the table is cleared', () => {
+  it('says the card may have been charged, and its button only that the payment table is clear', () => {
     const { text, buttons } = draw(true)
     expect(text).toContain(
-      'Table 12: the card may already have been charged. Ask a manager before taking payment again, then clear the payment table in Till.',
+      "Table 12: the card may already have been charged. Ask a manager before taking payment for these items again. If they're still on the payment table in Till, clear it.",
     )
-    expect(buttons).toContain('Table cleared')
-    expect(draw(true, 'bg').buttons).toContain('Масата е освободена')
+    expect(buttons).toContain('Payment table is clear')
+    expect(draw(true, 'bg').buttons).toContain('Масата за плащане е свободна')
   })
 
   it('keeps the words of every other payment', () => {
     const { text, buttons } = draw(false)
     expect(text).not.toContain('may already have been charged')
-    expect(buttons).not.toContain('Table cleared')
+    expect(buttons).not.toContain('Payment table is clear')
   })
 })
 
@@ -211,7 +211,7 @@ describe('a card payment that failed or was taken in part, on Tonight (#1290)', 
     expect(text).not.toMatch(/wasn't charged|not charged/)
     expect(text).toContain("it isn't known if the card was charged")
     expect(text).toContain('before anyone takes the money again')
-    expect(buttons).not.toContain('Table cleared')
+    expect(buttons).not.toContain('Payment table is clear')
     expect(text).not.toContain('storno')
   })
 
@@ -343,6 +343,6 @@ describe('a card payment that failed or was taken in part, on Tonight (#1290)', 
       answer: { code: 'done', by, time: '23:10' },
     })
     expect(answered).toContain('Sorted')
-    expect(answered).not.toContain('Table cleared')
+    expect(answered).not.toContain('Payment table is clear')
   })
 })

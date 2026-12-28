@@ -4102,7 +4102,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       expect(await claims(id)).toEqual([true])
       expect(await refusedAs(moved)).toMatchObject({ code: 'being_paid' })
 
-      // "Table cleared" on Tonight answers the alert, and nothing else.
+      // "Payment table is clear" on Tonight answers the alert, and nothing else.
       expect(await answerStranded(id)).toMatchObject({
         status: 'accepted',
         details: { state: 'done' },

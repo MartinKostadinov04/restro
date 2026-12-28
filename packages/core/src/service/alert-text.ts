@@ -417,7 +417,7 @@ const EN: Strings = {
   paymentStrandedBody: (source) =>
     `If they aren’t on the guests’ table in ${source}, move them back.`,
   paymentStrandedUnknownBody: (source) =>
-    `The card may already have been charged. Ask a manager before taking payment again. The payment table stays busy until it is cleared in ${source}.`,
+    `The card may already have been charged. Ask a manager before taking payment for these items again. If they’re still on the payment table in ${source}, clear it.`,
   paymentCaptureFailed: (venue, table) =>
     `${venue}: a closed bill’s card payment couldn’t be taken (${table})`,
   paymentCaptureFailedBody: (source) =>
@@ -711,7 +711,7 @@ const BG: Strings = {
   paymentStranded: (table) => `${table}: проверете къде са артикулите от плащане с карта`,
   paymentStrandedBody: (source) => `Ако не са на масата на гостите в ${source}, върнете ги там.`,
   paymentStrandedUnknownBody: (source) =>
-    `Картата може вече да е таксувана. Попитайте мениджър, преди да вземете плащане отново. Масата за плащане остава заета, докато не бъде освободена в ${source}.`,
+    `Картата може вече да е таксувана. Попитайте мениджър, преди да вземете отново плащане за тези артикули. Ако още са на масата за плащане в ${source}, освободете я.`,
   paymentCaptureFailed: (venue, table) =>
     `${venue}: плащане с карта по приключена сметка не можа да бъде взето (${table})`,
   paymentCaptureFailedBody: (source) =>
