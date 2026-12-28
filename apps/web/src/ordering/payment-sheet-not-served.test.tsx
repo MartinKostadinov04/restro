@@ -118,6 +118,39 @@ describe('who cancelled the payment, on its sheet (#1290)', () => {
   })
 })
 
+describe('a payment whose time ran out, on its sheet (#1290)', () => {
+  const words = "the card payment wasn't completed"
+  const sheet = (row: string, step: string) =>
+    detail({
+      row: { ...detail().row, state: row, reason: 'expired', receiptNumber: null },
+      steps: [
+        {
+          time: '01:05',
+          kind: 'payment.state',
+          state: step,
+          reason: 'expired',
+          by: { who: { kind: 'restro' }, telegram: false },
+        },
+      ],
+    })
+
+  it.each([
+    ['released', 'released', 2],
+    ['captured', 'released', 1],
+    ['outcome_unknown', 'released', 1],
+    ['released', 'captured', 1],
+    ['released', 'outcome_unknown', 1],
+    ['captured', 'captured', 0],
+  ])(
+    '%s, with a step to %s: the heading and the step each go by their own state',
+    async (row, step, times) => {
+      await open(sheet(row, step))
+      const text = screen.getByTestId('payment-sheet-body').textContent
+      expect(text?.split(words)).toHaveLength(times + 1)
+    },
+  )
+})
+
 describe('a sheet the server answers and does not give (#1254)', () => {
   function expectNotGiven() {
     const sheet = screen.getByTestId('payment-sheet')

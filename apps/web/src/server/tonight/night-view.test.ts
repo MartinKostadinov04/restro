@@ -16,6 +16,7 @@ import {
 import { describe, expect, it } from 'vitest'
 
 import en from '../../../messages/en.json'
+import { logExportRows } from './export-csv'
 import { nightCsvRows } from './night-csv'
 import * as nightViews from './night-view'
 import {
@@ -630,9 +631,80 @@ describe('a Log line', () => {
         input,
       ).because
     expect(because('released', 'cancelled')).toMatchObject({ key: 'pw_booking_cancelled' })
-    expect(because('released', 'expired')).toBeUndefined()
+    for (const reason of ['expired', 'hold_expired']) {
+      expect(because('released', reason)).toMatchObject({ key: 'pr_expired' })
+      expect(because('outcome_unknown', reason)).toBeUndefined()
+    }
     expect(because('released', null)).toBeUndefined()
     expect(because('not_charged', 'cancelled')).toBeUndefined()
+  })
+
+  it('never says a payment was not completed where it was charged or nobody knows (#1290)', () => {
+    const say = (key: string, values: Record<string, string | number> = {}) =>
+      ((en.tonight as unknown as Record<string, string>)[key] ?? key).replace(
+        /\{(\w+)\}/g,
+        (_, name: string) => String(values[name] ?? ''),
+      )
+    const words = "the card payment wasn't completed"
+    const drawn = (fields: object) => {
+      const row = line({
+        kind: 'payment.state',
+        paymentId: 'py_1',
+        providerKind: 'stripe',
+        amountMinor: 1200,
+        ...fields,
+      } as Partial<LogLine>)
+      const view = logLineView(row, input)
+      const [csv] = logExportRows([{ day: '2026-10-26', rows: [view] }], {
+        say,
+        source: 'Till',
+        currency: 'EUR',
+        locale: 'en_US',
+      })
+      return { view, csv: csv?.what ?? '' }
+    }
+    const song = {
+      table: null,
+      songRequestId: 'sq_1',
+      songKind: 'song',
+      song: { title: 'Song', artist: 'Artist' },
+    }
+    const endings = [
+      ['payment.state', 'expired', {}],
+      ['song_request.money', 'hold_expired', song],
+      ['song_request.money', 'hold_expired', { ...song, songKind: 'greeting' }],
+    ] as const
+    for (const [kind, reason, whose] of endings) {
+      const because = { reason, pausedBy: null, by: null }
+      const told = drawn({ ...whose, kind, toState: 'released', because })
+      expect(told.view.because?.key, kind).toBe('pr_expired')
+      expect(told.csv).toContain(words)
+      for (const toState of ['captured', 'outcome_unknown']) {
+        for (const said of [kind, 'payment.team_told']) {
+          const silent = drawn({ ...whose, kind: said, toState, because })
+          expect(silent.view.because, `${said} ${toState}`).toBeUndefined()
+          expect(silent.csv).not.toBe('')
+          expect(silent.csv).not.toContain(words)
+        }
+      }
+    }
+    // One guest's card goes by its own state, not the group payment's.
+    const card = {
+      amountMinor: 1200,
+      refundFailed: true,
+      reason: 'expired',
+      providerKind: 'stripe',
+    }
+    const group = drawn({
+      toState: 'released',
+      cards: ['captured', 'outcome_unknown', 'released'].map((state) => ({ ...card, state })),
+    })
+    expect(group.view.parts?.map((part) => part.because?.key)).toEqual([
+      undefined,
+      undefined,
+      'pr_expired',
+    ])
+    expect(group.csv.split(words)).toHaveLength(2)
   })
 
   it('hands End of night and the payment’s sheet who cancelled, and no id of theirs (#1290)', () => {

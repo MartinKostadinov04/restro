@@ -300,6 +300,31 @@ describe('a group payment that ended with a card still charged (#1290)', () => {
   })
 })
 
+describe('a payment whose time ran out, on the night (#1290)', () => {
+  const drawn = (state: string) => {
+    const shown = renderWithIntl(
+      <NightPaymentsList
+        initial={paymentsView(
+          { ...read([]), rows: [{ ...paymentRow('py_1'), state, reason: 'expired' }] },
+          'Europe/Sofia',
+        )}
+        frame={{ venueId: 'vn_1', source: 'Till', currency: 'EUR' } as unknown as Frame}
+      />,
+    )
+    const text = screen.getByTestId('night-pay-row').textContent
+    shown.unmount()
+    return text
+  }
+
+  it('says it was not completed, and never where it was charged or nobody knows', () => {
+    expect(drawn('released')).toContain("(the card payment wasn't completed)")
+    for (const state of ['captured', 'outcome_unknown']) {
+      expect(drawn(state)).toContain('€36.00')
+      expect(drawn(state)).not.toContain('completed')
+    }
+  })
+})
+
 describe('who cancelled a payment, on the night (#1290)', () => {
   const drawn = (cancelledBy?: 'guest' | 'staff') => {
     const row = { ...paymentRow('py_1'), state: 'released', reason: 'cancelled' }

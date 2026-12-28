@@ -2994,7 +2994,7 @@
     "pr_check_failed": "the bill changed before closing",
     "pr_no_receipt": "answered: no receipt",
     "pr_not_on_till": "answered: not in {source}",
-    "pr_expired": "the hold ran out",
+    "pr_expired": "the card payment wasn't completed",
     "pr_hold_refused": "the card wasn't approved",
     "pr_access_refused": "the payment provider refused Restro's access",
     "pr_below_minimum": "below the smallest card payment",

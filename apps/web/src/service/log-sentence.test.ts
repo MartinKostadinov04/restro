@@ -1335,7 +1335,7 @@ describe('how a payment ended, under its line (#1290)', () => {
   it('says who and why, and leaves out who where it is not known', () => {
     const why = (because: NonNullable<LogLineView['because']>) => ended({ because })
     expect(under(why({ key: 'pr_expired', who: null, provider: 'Stripe' }))).toEqual([
-      'Why: the hold ran out',
+      "Why: the card payment wasn't completed",
     ])
     expect(under(why({ key: 'pw_withdrawn', who: 'guest', provider: 'Stripe' }))).toEqual([
       'Why (the guest): the guest took their part back',

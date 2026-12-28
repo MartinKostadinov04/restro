@@ -227,8 +227,18 @@ describe('one reservation’s sheet', () => {
       because: { key: 'pw_booking_declined' },
     })
     // A card let go for nothing that is sure, and one never charged: no line.
-    for (const reason of ['changed', 'expired', null]) {
+    for (const reason of ['changed', null]) {
       expect(history({ because: { ...because, reason } })).not.toHaveProperty('because')
+    }
+    // A hold that ended, however it did; nothing where the card was charged or nobody knows.
+    for (const reason of ['expired', 'hold_expired']) {
+      const ended = { ...because, reason }
+      expect(history({ because: ended })).toMatchObject({ because: { key: 'pr_expired' } })
+      for (const toState of ['captured', 'outcome_unknown']) {
+        expect(history({ toState, because: ended })).not.toHaveProperty('because')
+        const told = { kind: 'payment.team_told', toState, because: ended }
+        expect(history(told)).not.toHaveProperty('because')
+      }
     }
     expect(history({ toState: 'not_charged', because: declined })).not.toHaveProperty('because')
     expect(

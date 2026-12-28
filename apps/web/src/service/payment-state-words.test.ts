@@ -103,15 +103,35 @@ describe('the release reasons', () => {
 
   it('never returns a raw code', () => {
     const say = (key: string) => messages('en')[key] ?? key
-    expect(releaseReasonWord(say, 'expired', 'Mistral', null)).toBe('the hold ran out')
-    expect(releaseReasonWord(say, 'bill_changed', 'Mistral', null)).toBe('the bill changed')
-    expect(releaseReasonWord(say, 'a_code_with_no_word', 'Mistral', null)).toBeNull()
-    expect(releaseReasonWord(say, null, 'Mistral', null)).toBeNull()
+    const word = (reason: string | null) =>
+      releaseReasonWord(say, { state: 'released', reason }, 'Mistral')
+    expect(word('expired')).toBe("the card payment wasn't completed")
+    expect(word('bill_changed')).toBe('the bill changed')
+    expect(word('a_code_with_no_word')).toBeNull()
+    expect(word(null)).toBeNull()
+  })
+
+  it('never says a payment was not completed where it was charged, or where nobody knows (#1290)', () => {
+    const say = (key: string) => messages('bg')[key] ?? key
+    const word = (state: string | null, reason: string) =>
+      releaseReasonWord(say, { state, reason }, 'Mistral')
+    for (const state of ['captured', 'outcome_unknown']) {
+      expect(word(state, 'expired'), state).toBeNull()
+      // Only that reason is untrue there.
+      expect(word(state, 'bill_changed'), state).toBe('сметката се промени')
+    }
+    for (const state of ['released', 'capture_failed', 'not_charged', null]) {
+      expect(word(state, 'expired'), String(state)).toBe('плащането с карта не беше завършено')
+    }
   })
 
   it('says who cancelled only where that is known (#1290)', () => {
     const cancelled = (locale: 'en' | 'bg', by: 'guest' | 'staff' | null | undefined) =>
-      releaseReasonWord((key) => messages(locale)[key] ?? key, 'cancelled', 'Mistral', by)
+      releaseReasonWord(
+        (key) => messages(locale)[key] ?? key,
+        { state: 'released', reason: 'cancelled', cancelledBy: by },
+        'Mistral',
+      )
     expect(cancelled('en', 'guest')).toBe('the guest cancelled')
     expect(cancelled('en', 'staff')).toBe('the group payment was cancelled by the venue')
     expect(cancelled('bg', 'staff')).toBe('груповото плащане беше отменено от заведението')

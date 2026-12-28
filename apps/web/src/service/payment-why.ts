@@ -6,6 +6,17 @@ import type { WhoView } from '@/server/tonight/who'
 /** A message by its key, in the `tonight` namespace, as the Log's sentences take it. */
 type Say = (key: string, values?: Record<string, string | number>) => string
 
+/** Stored when a hold, or the time to pay, ended, however it ended: worded `pr_expired` (#1290). */
+const NOT_COMPLETED: readonly string[] = ['expired', 'hold_expired']
+
+/**
+ * Whether "the card payment wasn't completed" (`pr_expired`) would be untrue of this payment or
+ * card: it was charged after it was let go, or nobody knows yet whether it was (#1290).
+ */
+export function completedOrUnknown(state: string | null, reason: string): boolean {
+  return NOT_COMPLETED.includes(reason) && (state === 'captured' || state === 'outcome_unknown')
+}
+
 /** Who the line names. `person` is whoever did it, by name. */
 export type WhyNamed = 'guest' | 'source' | 'provider' | 'restro' | 'person'
 

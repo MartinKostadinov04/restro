@@ -6,6 +6,7 @@
 import type { TonightView } from '@/server/tonight/view'
 
 import type { Say } from './log-sentence'
+import { completedOrUnknown } from './payment-why'
 
 /** Why card payments are stopped, as the screens are told it. */
 type PayingProblem = Exclude<NonNullable<TonightView['paying']>['state'], 'setup'>
@@ -72,17 +73,25 @@ export function paymentStateWords(say: Say): Readonly<Record<string, string>> {
 }
 
 /**
- * The reason's word, or null for a code with none (reported by the loader, never shown raw).
+ * The word of why a payment, or one step of it, ended; null for a code with none (reported by the
+ * loader, never shown raw) or one that would be untrue in its state (`completedOrUnknown`).
  * `source` is the till's name, as every sentence names it. A cancelled payment says who cancelled
  * it, the guest or the venue, and has no word where that is not known (#1290).
  */
 export function releaseReasonWord(
   say: Say,
-  reason: string | null,
+  {
+    state,
+    reason,
+    cancelledBy,
+  }: {
+    readonly state: string | null
+    readonly reason: string | null
+    readonly cancelledBy?: 'guest' | 'staff' | null | undefined
+  },
   source: string,
-  cancelledBy: 'guest' | 'staff' | null | undefined,
 ): string | null {
-  if (reason === null) return null
+  if (reason === null || completedOrUnknown(state, reason)) return null
   if (reason === 'cancelled') {
     if (cancelledBy === 'staff') return say('pr_cancelled_venue')
     if (cancelledBy !== 'guest') return null

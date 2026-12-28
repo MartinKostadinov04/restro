@@ -14,7 +14,7 @@ import type {
   SongMoneyReason,
 } from '@restro/core/service'
 
-import type { PayWhy, WhyNamed, WhyWord } from '@/service/payment-why'
+import { completedOrUnknown, type PayWhy, type WhyNamed, type WhyWord } from '@/service/payment-why'
 
 import type { WhoView } from './who'
 
@@ -179,7 +179,8 @@ const ENDINGS: Readonly<Record<PayWhyOf, readonly string[]>> = {
     'not_charged',
     'outcome_unknown',
   ],
-  // A card taken after it was let go says why it was let go.
+  // A card taken after it was let go says why it was let go, unless the taking makes that untrue
+  // (`completedOrUnknown`).
   card: ['released', 'capture_failed', 'not_charged', 'outcome_unknown', 'captured'],
   song: ['released', 'capture_failed', 'not_charged', 'outcome_unknown'],
   greeting: ['released', 'capture_failed', 'not_charged', 'outcome_unknown'],
@@ -190,9 +191,9 @@ const ENDINGS: Readonly<Record<PayWhyOf, readonly string[]>> = {
 const STOP_ONLY = ['not_charged', 'outcome_unknown']
 
 /**
- * The booking's own reasons a held card is let go for, each sure to be true. `expired` and
- * `hold_expired` are not: core stores them for any hold that ended by itself, also one the venue
- * cancelled at the provider, so "the hold ran out" may be untrue.
+ * The booking's own reasons a held card is let go for, each sure to be true. Core stores `expired`
+ * and `hold_expired` for any hold that ended, also one the venue cancelled at the provider, so
+ * their words say only that the payment wasn't completed.
  */
 const LET_GO: readonly string[] = [
   'declined',
@@ -201,6 +202,8 @@ const LET_GO: readonly string[] = [
   'paid_cash',
   'paid_card',
   'paid_bank_transfer',
+  'expired',
+  'hold_expired',
   'capture_refused',
 ] satisfies PrepaymentEndReason[]
 
@@ -243,10 +246,10 @@ export function notEndedWord(code: string | null, of: PayWhyOf): string | null {
   return NOT_ENDED_WORDS[code as NotEndedCode]
 }
 
-/** Why the payment ended, or null: not an ending, no reason stored, or none with a word. */
+/** Why the payment ended, or null: not an ending, no reason stored, or none with a true word. */
 export function paymentWhy(input: PayWhyInput): PayWhy | null {
   const { of, state, reason, provider, by } = input
-  if (reason === null || !isEnding(input)) return null
+  if (reason === null || !isEnding(input) || completedOrUnknown(state, reason)) return null
   const said = (found: WhyWord): PayWhy => ({
     ...found,
     provider,
