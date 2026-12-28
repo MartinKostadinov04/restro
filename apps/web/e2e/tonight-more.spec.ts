@@ -15,6 +15,7 @@ import { type BrowserContext, expect, type Locator, type Page, test } from '@pla
 import { runScriptWith } from './global-setup'
 import { signInAs } from './sign-in'
 import {
+  expectHydrated,
   TONIGHT_OWNER_EMAIL,
   TONIGHT_PIN_PEPPER,
   TONIGHT_TABLET_EMAIL,
@@ -428,6 +429,8 @@ test.describe('the Log', () => {
     await expect(stop).toContainText('Card payments in the app were paused because of this')
 
     // The payments it ended, and one of them opened: keys alone.
+    // A key pressed before React has hydrated the button unfolds nothing.
+    await expectHydrated(stop.getByTestId('log-steps-toggle'))
     await stop.getByRole('button', { name: 'Show the steps' }).press('Enter')
     await expect(stop.getByTestId('log-ended-line')).toHaveCount(3)
     await expect(stop.getByTestId('log-ended-list')).toContainText('Table 3')
