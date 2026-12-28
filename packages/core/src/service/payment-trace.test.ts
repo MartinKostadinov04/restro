@@ -1034,6 +1034,26 @@ describe.skipIf(!hasDatabase)('what a payment keeps of why it stopped (restro_ap
         night: 1000,
       })
     })
+
+    it('gives a card’s refund nobody knows the end of less that card’s tip, never as nothing', async () => {
+      const { refundId } = await ended()
+      await changed('payment_refunds', refundId, { failed_at: null })
+      const unknown = async (actor = owner()) => {
+        const read = await readTonight(world.app, {
+          tenantId: world.tenantId,
+          venueId: world.venueId,
+          actor,
+        })
+        if (!read.ok) throw new Error(read.code)
+        const row = read.tonight.refunds?.unknown.find((one) => one.refundId === refundId)
+        return row && [row.amountMinor, row.tipMinor, row.chargeMinor]
+      }
+      expect(await unknown()).toEqual([1100, 100, 1100])
+      const reader = await world.addUser('member')
+      await world.addStaff(['tonight.see', 'night.view', 'money.follow_up'], reader)
+      // The whole amount stays for a manager's PIN to confirm.
+      expect(await unknown({ ...owner(), userId: reader } as ServiceActor)).toEqual([1000, 0, 1100])
+    })
   })
 
   describe('who cancelled a payment (#1290)', () => {

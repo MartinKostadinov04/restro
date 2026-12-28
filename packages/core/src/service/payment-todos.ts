@@ -371,8 +371,8 @@ export async function refundsNotKnown(
       name: venueTables.name,
       number: venueTables.number,
       amountMinor: paymentRefunds.amountMinor,
-      capturedMinor: payments.capturedMinor,
-      tipMinor: payments.tipMinor,
+      capturedMinor: refundedOf.capturedMinor,
+      tipMinor: refundedOf.tipMinor,
       currency: payments.currency,
       serviceDate: payments.serviceDate,
       seenAt: paymentRefunds.seenAt,
@@ -382,6 +382,7 @@ export async function refundsNotKnown(
     })
     .from(paymentRefunds)
     .innerJoin(payments, eq(payments.id, paymentRefunds.paymentId))
+    .leftJoin(paymentHolds, eq(paymentHolds.id, paymentRefunds.holdId))
     .leftJoin(venueTables, eq(venueTables.id, payments.tableId))
     .leftJoin(reservations, eq(reservations.id, payments.reservationId))
     .leftJoin(guests, eq(guests.id, reservations.guestId))
