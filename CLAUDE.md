@@ -75,7 +75,7 @@ The full `pnpm test`, `pnpm build` and the whole Playwright suite are CI's job, 
 ## Conventions
 - **Zod at every boundary** (POS responses, change sets, snapshots, server-action inputs).
 - **Layout is separate from the item schema.** Section membership and order are `placements` with fractional `sort_key`s.
-- **Time:** the venue's time zone and service day (ends 07:00 by default), with date-fns + @date-fns/tz.
+- **Time:** the venue's time zone and service day (ends 07:00 by default), with the built-in `Intl` functions.
 - **Ids:** opaque, prefixed by kind; never sequential integers in URLs.
 - **Logs:** structured (pino), never personal data, never secrets.
 - **Tests:** unit for pure logic, fast-check property tests for rules 5, 6 and 8, integration tests on Postgres for `apply()` and RLS, contract tests for every face.
