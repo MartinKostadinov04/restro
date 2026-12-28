@@ -102,6 +102,8 @@ const VENUE_ACCOUNT_IS = `with cards as (update restro.payment_holds set provide
 
 /** The guests' table at the POS. */
 const POS_TABLE = '30001'
+/** Another table of the floor: neither the guests' nor a payment table. */
+const THIRD_TABLE = '30002'
 const PAYMENT_TABLES = ['39001', 'pay main 2']
 /** The article the pay-first item is linked to: an Aperol Spritz at 11.00 on the POS. */
 const ARTICLE = '2002'
@@ -1089,6 +1091,17 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
       expect(calls('addRows')).toBe(1)
     })
 
+    const linesChecked = async (id: string) =>
+      (
+        await query<{ back: boolean; checked: string[] }>(
+          `select lines_back_at is not null as back,
+                  (select array_agg(e.reason order by e.seq) from restro.log_entries e
+                    where e.payment_id = p.id and e.kind = 'payment.lines_checked') as checked
+             from restro.payments p where p.id = $1`,
+          [id],
+        )
+      )[0]
+
     it.each([
       { less: 'a line with a smaller quantity', notes: [''], quantity: '1' },
       { less: 'one line of two', notes: ['', 'no ice'], quantity: undefined },
@@ -1116,17 +1129,42 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
         )
         await pass(id, BETWEEN_RUNS_MS)
         await drive(id, 2)
-        const [after] = await query<{ back: boolean; checked: string[] }>(
-          `select lines_back_at is not null as back,
-                (select array_agg(e.reason order by e.seq) from restro.log_entries e
-                  where e.payment_id = p.id and e.kind = 'payment.lines_checked') as checked
-           from restro.payments p where p.id = $1`,
-          [id],
-        )
-        expect(after).toEqual({ back: false, checked: ['not_recorded'] })
+        expect(await linesChecked(id)).toEqual({ back: false, checked: ['not_recorded'] })
         expect(await alertsOf(id)).toEqual(['payment_stranded:alerts.answer'])
       },
     )
+
+    it('only another bill with the same order left there: nothing kept, and it stays locked', async () => {
+      const id = await held()
+      engine.failReads()
+      expect(await drive(id, 1)).toMatchObject({ state: 'entered' })
+      engine.clearFaults()
+      const till = sim.host.engine
+      const bill = till.state.bills.find(
+        (one) => PAYMENT_TABLES.includes(one.table) && one.state === 'open',
+      )
+      if (bill === undefined) throw new Error('nothing was entered')
+      const paymentTable = bill.table
+      // The payment's own bill goes to a third table; a waiter types the same order in its place.
+      till.waiter.moveLines(
+        bill.id,
+        bill.rows.map((one) => ({ row: one.id })),
+        THIRD_TABLE,
+      )
+      const typed = till.waiter.addRound(paymentTable, [{ article: ARTICLE, quantity: '2' }])
+      expect(typed.bill).not.toBe(bill.id)
+      await access.remove(accountRef)
+      expect(await drive(id, 3)).toMatchObject({ state: 'not_charged' })
+      till.waiter.moveLines(
+        typed.bill,
+        typed.rows.map((row) => ({ row })),
+        POS_TABLE,
+      )
+      await pass(id, BETWEEN_RUNS_MS)
+      await drive(id, 2)
+      expect(await linesChecked(id)).toEqual({ back: false, checked: ['not_recorded'] })
+      expect(await alertsOf(id)).toEqual(['payment_stranded:alerts.answer'])
+    })
 
     it('with a capture that got no answer: outcome unknown, for staff and for Restro’s team', async () => {
       const id = await held()

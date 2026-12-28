@@ -223,23 +223,27 @@ describe.skipIf(!hasDatabase)('items back on the guests’ table (restro_app rol
     it('frees the items, refreshes the table and closes the open question', async () => {
       const id = await stranded()
       await alerted(id)
-      const before = await world.owner.query<{ updated: string }>(
-        'select updated_at::text as updated from restro.table_orders where table_id = $1',
-        [table(HERE)],
-      )
+      // An earlier reading, so the table's order row is there: a command makes it where it is missing.
+      await reading(id, { complete: false })
+      const version = async () =>
+        (
+          await world.owner.query<{ version: number }>(
+            `select o.version::int as version from restro.table_orders o
+               join restro.payments p on p.sitting_id = o.sitting_id where p.id = $1`,
+            [id],
+          )
+        ).rows.map((row) => row.version)
+      const before = await version()
+      expect(before).toEqual([expect.any(Number)])
       expect(await reading(id)).toMatchObject({
         status: 'accepted',
         details: { state: 'not_charged', changed: true, reading: 'back' },
       })
       expect(await locked(id)).toEqual([false, false])
       expect(await alertsOpen(id)).toEqual([false])
-      expect(await logged(id)).toEqual(['back'])
-      const after = await world.owner.query<{ updated: string }>(
-        'select updated_at::text as updated from restro.table_orders where table_id = $1',
-        [table(HERE)],
-      )
-      expect(after.rows).toHaveLength(1)
-      expect(after.rows).not.toEqual(before.rows)
+      expect(await logged(id)).toEqual(['incomplete', 'back'])
+      // What a phone at the table sees has changed, so the version rises once.
+      expect(await version()).toEqual(before.map((was) => was + 1))
     })
 
     it('run twice: one change, one entry', async () => {
@@ -291,6 +295,28 @@ describe.skipIf(!hasDatabase)('items back on the guests’ table (restro_app rol
       const [a, b] = left(id) as [Line, Line]
       await reading(id, { onGuestTables: [a, { ...b, quantity: '3', amountMinor: 3300 }] })
       expect(await locked(id)).toEqual([false, false])
+    })
+  })
+
+  describe('a line below zero, a return, counts the other way round', () => {
+    const returned = async (amountMinor: number) => {
+      const id = await seed()
+      const [a, b] = left(id) as [Line, Line]
+      const back = { ...b, quantity: '1', amountMinor: -500 }
+      expect(await kept(id, [a, back])).toMatchObject({ status: 'accepted' })
+      return { id, read: await reading(id, { onGuestTables: [a, { ...back, amountMinor }] }) }
+    }
+
+    it.each([-500, -700])('%i where -500 was left: back', async (amountMinor) => {
+      const { id, read } = await returned(amountMinor)
+      expect(read).toMatchObject({ details: { changed: true, reading: 'back' } })
+      expect(await locked(id)).toEqual([false, false])
+    })
+
+    it('-300 where -500 was left: not all of it', async () => {
+      const { id, read } = await returned(-300)
+      expect(read).toMatchObject({ details: { changed: false, reading: 'not_found' } })
+      await stays(id, ['not_found'])
     })
   })
 
