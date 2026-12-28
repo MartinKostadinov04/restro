@@ -10,7 +10,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const applyService = vi.hoisted(() => vi.fn())
 const setItemsSoldOut = vi.hoisted(() => vi.fn())
 const signedInActor = vi.hoisted(() => vi.fn())
-vi.mock('@restro/core/service', () => ({ applyService }))
+// The authority the menu change gets is only who it was made for.
+const menuAuthority = vi.hoisted(() => vi.fn((madeFor: unknown) => ({ madeFor })))
+vi.mock('@restro/core/service', () => ({ applyService, menuAuthority }))
 vi.mock('./service', () => ({ setItemsSoldOut }))
 vi.mock('../staff/acting', () => ({ signedInActor }))
 vi.mock('../log', () => ({ logError: vi.fn() }))
@@ -76,6 +78,10 @@ describe('a sold-out mark made in the Studio', () => {
     expect(context.jobId).toMatch(/^jb_/)
     const [soldOutScope, , input] = setItemsSoldOut.mock.calls[0] ?? []
     expect(soldOutScope).toMatchObject({ venueId: VENUE, actor: 'user:u1', canMark: true })
+    // Core asks the same person again, inside the menu write (D212).
+    expect(soldOutScope.authority).toMatchObject({
+      madeFor: { tenantId: TENANT, venueId: VENUE, actor: context.actor },
+    })
     expect(input).toEqual({ itemIds: ITEMS, soldOut: true })
     expect(applyService.mock.invocationCallOrder[0]).toBeLessThan(
       setItemsSoldOut.mock.invocationCallOrder[0] ?? 0,

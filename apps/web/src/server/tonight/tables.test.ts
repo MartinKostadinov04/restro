@@ -10,7 +10,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 const applyService = vi.hoisted(() => vi.fn())
 const itemsOfVenue = vi.hoisted(() => vi.fn())
 const setItemsSoldOut = vi.hoisted(() => vi.fn())
-vi.mock('@restro/core/service', () => ({ applyService }))
+// The authority the menu change gets is only who it was made for.
+const menuAuthority = vi.hoisted(() => vi.fn((madeFor: unknown) => ({ madeFor })))
+vi.mock('@restro/core/service', () => ({ applyService, menuAuthority }))
 vi.mock('@restro/core/apply', () => ({ itemsOfVenue }))
 vi.mock('../sold-out/service', () => ({ setItemsSoldOut }))
 vi.mock('../log', () => ({ logError: vi.fn() }))
@@ -150,6 +152,10 @@ describe('the sold-out mark from where orders are reviewed', () => {
     expect(command).toEqual({ type: 'sold_out.mark', itemIds: [ITEM], soldOut: true })
     const [soldOutScope, , input] = setItemsSoldOut.mock.calls[0] ?? []
     expect(soldOutScope).toMatchObject({ tenantId: TENANT, venueId: VENUE, actor: 'user:u1' })
+    // Core asks again whether the person who tapped may mark, not the account (D212).
+    expect(soldOutScope.authority).toMatchObject({
+      madeFor: { tenantId: TENANT, venueId: VENUE, actor: scope.actor },
+    })
     expect(input).toEqual({ itemIds: [ITEM], soldOut: true })
   })
 
