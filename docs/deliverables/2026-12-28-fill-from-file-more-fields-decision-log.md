@@ -25,6 +25,10 @@ Only D-numbers bind; this log is the index to them. Statuses: firm, later, on re
 | 1.15 | **Two files, one upload:** the menu downloaded from Restro and filled in, or the person's own list in any format. Both go through the same page and the same steps. | "having both for now is ok". D208 already works this way. | firm | D208, here |
 | 1.16 | **The template (version 2) is approved.** The lead asked for column changes, said that none would be taken as approval, and Martin named none. | The answer above. | firm | here |
 | 1.17 | **The plan is approved:** last questions, spec, tickets, build, check of the whole. Building starts after the weekly usage resets on 31 December. | "Approve the plan". | firm | here |
+| 1.18 | **A filled cell is the full list** of an item's allergens, or of its labels and tags. An item that would lose one starts unticked and shows what goes away. | "yes" to the lead's recommendation (closes 2.2). | firm | here |
+| 1.19 | **The person cannot go on from the check step until every unknown word is settled.** This replaces the lead's proposal that only that item is left unsaved. | "you cant continue until you settle all". The lead reads choosing "leave it out" as settling a word (1.10). | firm | here |
+| 1.20 | **A tag without a translation is not shown, and carries a warning that its translation is missing.** | "until translation is done it does not show and there is warning on the tag that translation i missing". Open: hidden everywhere, or only in the languages it has no name in. | firm, its reach open | here |
+| 1.21 | **The names of kinds of information (size, options) are translated by Restro,** not by the venue or a file; the values under them (small, large) are translated by the venue. The template gets no column for option groups. | "everything has internationalisation, the different attribute types such as size, options are restros's job to have them populated with transaltions not the particular attributes themselves such as small-malka but size-razmer". | firm; a group name Restro does not know is open | here |
 
 ## 2. What the lead proposes, shown on the template (version 2)
 
