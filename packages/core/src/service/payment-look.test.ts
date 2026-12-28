@@ -52,6 +52,8 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
     readonly state: string
     readonly table?: number
     readonly paymentTable?: number
+    /** An order paid before it goes to the POS, instead of a payment of the table's bill. */
+    readonly payFirst?: boolean
     readonly song?: string
     readonly booking?: string
     readonly reason?: string
@@ -64,6 +66,19 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
 
   const ENDED = ['captured', 'released', 'not_charged', 'outcome_unknown', 'capture_failed']
 
+  /** An order of the table that is paid before it goes to the POS. */
+  async function addPayFirstOrder(tableId: string) {
+    const id = await world.addSentOrder({
+      tableId,
+      sittingId: sittings.get(tableId) as string,
+      actionId: randomUUID(),
+      reference: randomUUID().slice(0, 6).toUpperCase(),
+      serviceDate: day,
+    })
+    await run("update restro.sent_orders set kind = 'pay_first' where id = $1", [id])
+    return id
+  }
+
   async function addPayment(fields: PaymentFields) {
     const at = fields.at ?? world
     const elsewhere = fields.song !== undefined || fields.booking !== undefined
@@ -71,15 +86,17 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
     if (tableId !== null && !sittings.has(tableId)) {
       sittings.set(tableId, await at.openSitting(tableId, day))
     }
+    const sentOrderId =
+      fields.payFirst === true && tableId !== null ? await addPayFirstOrder(tableId) : null
     const id = newId('py')
     await run(
       `insert into restro.payments
          (id, tenant_id, venue_id, table_id, sitting_id, reservation_id, song_request_id,
           payment_table_id, service_date, kind, state, reason, handle_hash, amount_minor, tip_minor,
           captured_minor, shared_minor, currency, provider_kind, provider_account_ref,
-          capture_before, lines_back_at, settled_at, source, actor, job_id)
+          capture_before, lines_back_at, settled_at, sent_order_id, source, actor, job_id)
        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 4000, 0, $14, $15, 'EUR',
-               'sim-pay', $16, $17, $18, $19, ${SEED})`,
+               'sim-pay', $16, $17, $18, $19, $20, ${SEED})`,
       [
         id,
         at.tenantId,
@@ -94,7 +111,9 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
           ? 'prepayment'
           : fields.song !== undefined
             ? 'song_request'
-            : 'on_bill',
+            : sentOrderId !== null
+              ? 'pay_first'
+              : 'on_bill',
         fields.state,
         fields.reason ?? null,
         sha(id),
@@ -104,6 +123,7 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
         fields.captureBefore ?? null,
         fields.itemsBack === true ? new Date() : null,
         ENDED.includes(fields.state) ? new Date() : null,
+        sentOrderId,
       ],
     )
     return id
@@ -275,6 +295,14 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
       await addCard(shared, 'captured', 2000)
       await addCard(shared, 'not_charged')
       expect(await looksOf(1)).toEqual(['locked_charged'])
+    })
+
+    it("says apart an order paid first, whose items were never on the guests' bill", async () => {
+      await addPayment({ state: 'not_charged', table: 1, payFirst: true })
+      expect(await looksOf(1)).toEqual(['locked_order'])
+      // Its items went back to the guests' phones: nothing to look at.
+      await addPayment({ state: 'not_charged', table: 2, payFirst: true, itemsBack: true })
+      expect(await looksOf(2)).toEqual([])
     })
 
     it('is marked once for a group payment, however many cards it has', async () => {
