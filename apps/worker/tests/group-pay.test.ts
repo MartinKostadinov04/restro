@@ -63,7 +63,7 @@ import {
   type SimServer,
   type SimSwitches,
 } from '@restro/sim-pos'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import { readFloorOf } from '../src/jobs/floor'
 import {
@@ -744,6 +744,185 @@ describe.skipIf(!hasDatabase)("one payment over a linked group's tables", () => 
       till.faults.clear()
       accountRef = await access.reconnect()
     }
+  })
+
+  describe('a cancel over two tables frees only what it saw back (#1429)', () => {
+    const access = removedAccess({
+      pool: () => pool,
+      query,
+      engine,
+      providerKind: SIM_PAY_KIND,
+      venue: () => ({ tenantId, venueId: demo.venueId }),
+    })
+    /** A table no line of the payment came from. */
+    const ELSEWHERE = POS_TABLES['2']
+    const openRows = (tables: readonly string[]) =>
+      sim.host.engine.state.bills
+        .filter((bill) => tables.includes(bill.table) && bill.state === 'open')
+        .flatMap((bill) => bill.rows.map((row) => ({ bill: bill.id, row: row.id })))
+    const undone = async (id: string, outcome: string) =>
+      (await steps(id)).filter((one) => one === `undoIsolate:${outcome}`).length
+
+    afterEach(async () => {
+      sim.host.engine.faults.clear()
+      if (cut) accountRef = await access.reconnect()
+      cut = false
+    })
+    let cut = false
+    async function removed() {
+      cut = true
+      await access.remove(accountRef)
+    }
+
+    /** Table 3's first line and table 4's, both on the payment table when the worker dies. */
+    async function onPaymentTable() {
+      const id = await held('3', [(await linesOf('3'))[0] as Line, (await linesOf('4'))[0] as Line])
+      const at = (table: TableNumber) => openRows([POS_TABLES[table]]).map((one) => one.row)
+      const all = [...at('3'), ...at('4')]
+      const ofTable3 = at('3')
+      await diesAfter(id, 'isolateLines', 2)
+      await pass(id, BETWEEN_RUNS_MS)
+      const gone = all.filter((row) => ![...at('3'), ...at('4')].includes(row))
+      const own = {
+        '3': gone.filter((row) => ofTable3.includes(row)),
+        '4': gone.filter((row) => !ofTable3.includes(row)),
+      }
+      expect([own['3'].length, own['4'].length]).toEqual([1, 1])
+      /** A waiter moves the payment's line of one table to another POS table. */
+      const move = (table: '3' | '4', to: string) => {
+        const every = [...PAYMENT_TABLES, ...Object.values(POS_TABLES)]
+        const one = openRows(every).find((row) => own[table].includes(row.row))
+        if (one === undefined) throw new Error('the line is nowhere')
+        sim.host.engine.waiter.moveLines(one.bill, [{ row: one.row }], to)
+      }
+      return { id, move }
+    }
+
+    /** The worker dies once `step` was answered `times` times. */
+    async function diesAfter(id: string, name: string, times: number) {
+      let seen = 0
+      const dying = {
+        ...env(),
+        onStep: async ({ step, outcome }: { step: string; outcome: string }) => {
+          if (step === name && outcome === 'done') seen += 1
+          if (seen === times) throw new Error('killed')
+        },
+      }
+      await expect(preparePayment(dying, target(id), deps())).rejects.toThrow('killed')
+    }
+
+    const back = async (id: string) =>
+      (
+        await query<{ back: boolean; open: boolean[]; stranded: boolean }>(
+          `select p.lines_back_at is not null as back,
+                  (select array_agg(l.open) from restro.payment_lines l
+                    where l.payment_id = p.id) as open,
+                  exists (select 1 from restro.alerts a
+                    where a.subject_id = p.id and a.kind = 'payment_stranded'
+                      and a.done_at is null) as stranded
+             from restro.payments p where p.id = $1`,
+          [id],
+        )
+      )[0]
+    const LOCKED = { back: false, open: [true, true], stranded: true }
+    const FREE = { back: true, open: [false, false], stranded: false }
+
+    it.each([
+      ['another bill on the payment table', true],
+      ['the payment table empty', false],
+    ] as const)(
+      'its bill gone before any move back, %s: locked, the team told',
+      async (_, beside) => {
+        const { id, move } = await onPaymentTable()
+        const table = PAYMENT_TABLES.find((one) => rowsOn(one).length > 0) ?? ''
+        move('3', ELSEWHERE)
+        move('4', ELSEWHERE)
+        if (beside) sim.host.engine.waiter.addRound(table, [{ article: '2003' }])
+        await removed()
+        await drive(id, 3)
+        expect(await stored(id)).toMatchObject({ state: 'not_charged' })
+        expect(await steps(id)).not.toContain('undoIsolate:attempting')
+        expect(await back(id)).toEqual(LOCKED)
+      },
+    )
+
+    it('one table’s line moved back, the other’s refused and then gone: locked until it is back', async () => {
+      const { id, move } = await onPaymentTable()
+      await removed()
+      // Table 4's line goes back first; the till refuses table 3's.
+      fault({ on: 'moveRows', from: 2, fault: { kind: 'refuse', code: 'bill_locked' } })
+      await drive(id, 1)
+      expect(await undone(id, 'done')).toBe(1)
+      expect(await undone(id, 'refused')).toBe(1)
+      move('3', ELSEWHERE)
+      expect(paymentTablesEmpty()).toBe(true)
+      await pass(id, BETWEEN_RUNS_MS)
+      await drive(id, 2)
+      expect(await stored(id)).toMatchObject({ state: 'not_charged' })
+      expect(await back(id)).toEqual(LOCKED)
+      move('3', POS_TABLES['3'])
+      await pass(id, BETWEEN_RUNS_MS)
+      await drive(id, 2)
+      expect(await back(id)).toEqual(FREE)
+    })
+
+    it('one table’s line moved back by an earlier run and then moved on: this run’s move proves only its own', async () => {
+      const { id, move } = await onPaymentTable()
+      await removed()
+      fault({ on: 'moveRows', from: 2, fault: { kind: 'refuse', code: 'bill_locked' } })
+      await drive(id, 1)
+      expect(await undone(id, 'done')).toBe(1)
+      move('4', ELSEWHERE)
+      await pass(id, BETWEEN_RUNS_MS)
+      await drive(id, 2)
+      expect(await undone(id, 'done')).toBe(2)
+      expect(await stored(id)).toMatchObject({ state: 'not_charged' })
+      expect(await back(id)).toEqual(LOCKED)
+      move('4', POS_TABLES['4'])
+      await pass(id, BETWEEN_RUNS_MS)
+      await drive(id, 2)
+      expect(await back(id)).toEqual(FREE)
+    })
+
+    it('the worker stopped right after both moves back landed: free at the next run, no alert', async () => {
+      const { id } = await onPaymentTable()
+      await removed()
+      await diesAfter(id, 'undoIsolate', 2)
+      expect(paymentTablesEmpty()).toBe(true)
+      await drive(id, 1)
+      expect(await stored(id)).toMatchObject({ state: 'not_charged', payment_table_id: null })
+      expect(await back(id)).toEqual(FREE)
+    })
+
+    it('the last table’s move back closed under it: not proven, locked', async () => {
+      const { id } = await onPaymentTable()
+      await removed()
+      fault({ on: 'moveRows', from: 2, fault: { kind: 'refuse', code: 'bill_closed' } })
+      await drive(id, 3)
+      expect(await undone(id, 'refused')).toBe(1)
+      expect(await stored(id)).toMatchObject({ state: 'not_charged' })
+      expect(await back(id)).toEqual(LOCKED)
+    })
+
+    it('an ordinary cancel, one table’s move back held up once: all back, and no alert about items', async () => {
+      const before = everyTableRows()
+      const id = await held('3', [...(await linesOf('3')), ...(await linesOf('4'))])
+      let slipped = false
+      beforeCall = (method, args) => {
+        if (method !== 'readIsolated' || slipped) return
+        slipped = true
+        const isolated = args[1] as { table: { pos: string } }
+        sim.host.engine.waiter.addRound(isolated.table.pos, [{ article: '2003' }])
+        fault({ on: 'moveRows', from: 2, fault: { kind: 'refuse', code: 'bill_locked' } })
+      }
+      const row = await drive(id)
+      expect(slipped).toBe(true)
+      expect(await undone(id, 'refused')).toBe(1)
+      expect(row).toMatchObject({ state: 'released', reason: 'check_failed' })
+      expect(everyTableRows()[3]).toEqual(before[3])
+      expect(everyTableRows()[2]).toEqual([...(before[2] ?? []), '2003'].sort())
+      expect((await back(id))?.stranded).toBe(false)
+    })
   })
 
   it("a waiter's bill like the picked lines on the payment table before any move: nothing moves onto it", async () => {
