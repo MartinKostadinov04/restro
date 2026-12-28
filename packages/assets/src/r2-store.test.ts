@@ -1,6 +1,11 @@
 // The R2 store against a mocked S3 client: no network and no real keys. Presigning is local
 // (it signs with the credentials), so a real client with made-up credentials proves the URL.
-import { type GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3'
+import {
+  DeleteObjectCommand,
+  type GetObjectCommand,
+  PutObjectCommand,
+  S3Client,
+} from '@aws-sdk/client-s3'
 import { describe, expect, it, vi } from 'vitest'
 
 import { R2AssetStore } from './r2-store'
@@ -54,6 +59,26 @@ describe('R2AssetStore', () => {
     send.mockRejectedValueOnce(new Error('AccessDenied'))
     await expect(store.put(KEY, Uint8Array.of(1), 'image/webp')).rejects.toThrow('AccessDenied')
   })
+
+  it('deletes the one object of an original, and lets a refusal through', async () => {
+    const { store, send } = makeStore()
+    await store.delete(KEY)
+    expect(send).toHaveBeenCalledTimes(1)
+    const command = send.mock.calls[0]?.[0] as DeleteObjectCommand
+    expect(command).toBeInstanceOf(DeleteObjectCommand)
+    expect(command.input).toEqual({ Bucket: BUCKET, Key: KEY })
+    send.mockRejectedValueOnce(new Error('AccessDenied'))
+    await expect(store.delete(KEY)).rejects.toThrow('AccessDenied')
+  })
+
+  it.each(['', 'tenants', KEY.replace('/original.webp', ''), KEY.replace('original', 'other')])(
+    'never sends a delete for %j, which is not the key of an original',
+    async (key) => {
+      const { store, send } = makeStore()
+      await expect(store.delete(key)).rejects.toThrow('not the key of an asset original')
+      expect(send).not.toHaveBeenCalled()
+    },
+  )
 
   it('returns a presigned GET URL of the private bucket that expires', async () => {
     const { store, send } = makeStore()

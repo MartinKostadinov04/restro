@@ -9,7 +9,12 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { sha256Hex } from '../hash'
 import { isId, newId } from '../ids'
 import * as core from '../index'
-import { CreateAssetError, type CreateAssetInput, createAsset } from './create-asset'
+import {
+  CreateAssetError,
+  type CreateAssetInput,
+  claimStoredAssets,
+  createAsset,
+} from './create-asset'
 import * as applyEntry from './index'
 import { provisionTenant } from './provision'
 import { appDatabaseUrl, cleanUp, hasDatabase, openOwnerPool } from './test-database'
@@ -144,5 +149,54 @@ describe.skipIf(!hasDatabase)('createAsset against Postgres (as the restro_app r
     // createAsset scopes the transaction to the tenant it is given, so a mismatch cannot happen
     // through it; a tenant id that does not exist at all is refused by the foreign key.
     await expect(createAsset(app, newId('tn'), input())).rejects.toThrow()
+  })
+
+  describe('claimStoredAssets (#830)', () => {
+    /** A photo last touched on `2026-01-01`, as the owner: a trigger keeps the column current. */
+    async function oldPhoto(overrides: Partial<CreateAssetInput> = {}) {
+      const { id } = await createAsset(app, tenant, input(overrides))
+      const client = await owner.connect()
+      try {
+        await client.query('begin')
+        await client.query('set local session_replication_role = replica')
+        await client.query("update restro.assets set updated_at = '2026-01-01' where id = $1", [id])
+        await client.query('commit')
+      } finally {
+        client.release()
+      }
+      return id
+    }
+    const touched = async (id: string) =>
+      ((await rowOf(tenant, id))[0]?.updatedAt.getTime() ?? 0) > Date.parse('2026-01-02')
+
+    it('marks the photos it returns as wanted now, by id', async () => {
+      const [wanted, other] = [await oldPhoto(), await oldPhoto()]
+      expect(await claimStoredAssets(app, tenant, { ids: [wanted, newId('as')] })).toEqual([
+        { id: wanted, checksum, variants: null },
+      ])
+      expect(await touched(wanted)).toBe(true)
+      expect(await touched(other)).toBe(false)
+    })
+
+    it('finds photos by their bytes, of one origin only', async () => {
+      const bytes = sha256Hex('the same picture twice')
+      const fetched = await oldPhoto({ checksum: bytes, origin: 'connector' })
+      const uploaded = await oldPhoto({ checksum: bytes })
+      const claimed = await claimStoredAssets(app, tenant, {
+        checksums: [bytes],
+        origin: 'connector',
+      })
+      expect(claimed.map((row) => row.id)).toEqual([fetched])
+      expect(await touched(uploaded)).toBe(false)
+    })
+
+    it('answers nothing for an empty claim, another tenant or a photo not stored', async () => {
+      const id = await oldPhoto()
+      expect(await claimStoredAssets(app, tenant, { ids: [] })).toEqual([])
+      expect(await claimStoredAssets(app, tenant, { checksums: [], origin: 'upload' })).toEqual([])
+      expect(await claimStoredAssets(app, otherTenant, { ids: [id] })).toEqual([])
+      await owner.query("update restro.assets set status = 'failed' where id = $1", [id])
+      expect(await claimStoredAssets(app, tenant, { ids: [id] })).toEqual([])
+    })
   })
 })

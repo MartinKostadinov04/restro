@@ -17,6 +17,8 @@
 //   - A tablet's own sign-in account that a refused pairing left behind (no device row names it)
 //     goes a day after it was made (#935: the routine `purge_orphan_device_accounts`, migration
 //     0077, which holds the rule; the worker's daily tick calls it).
+//   - A photo nothing uses goes once nobody uploaded, processed or picked it for 7 days (#830; what
+//     counts as a use is in the worker's `purge-photos.ts`).
 
 /** Days a deleted venue stays restorable in the bin before the purge. */
 export const VENUE_BIN_DAYS = 30
@@ -32,6 +34,13 @@ export const VERSIONS_KEPT = 2
 export const VERSION_PURGE_DAYS = 30
 /** Days the change log (`events`) is kept (D96: two months). */
 export const CHANGE_LOG_DAYS = 61
+/**
+ * Days a photo stays after it was uploaded, processed or last picked for a use, whether or not
+ * anything uses it (#830): somebody may still be about to put it on an item.
+ */
+export const PHOTO_GRACE_DAYS = 7
+/** How many photos one night's cleanup removes at most, over every organisation (#830). */
+export const PHOTOS_PER_NIGHT = 100
 
 const DAY_MS = 24 * 60 * 60 * 1000
 

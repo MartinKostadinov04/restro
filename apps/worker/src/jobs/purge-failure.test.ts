@@ -28,7 +28,12 @@ async function runJobs(notify: PurgeJobDeps['notify']) {
     pretty: false,
     destination: { write: (line: string) => void lines.push(line) },
   })
-  const jobs = createPurgeJobs({ purgeDatabaseUrl: PURGE_URL, publishStore, notify })
+  const jobs = createPurgeJobs({
+    purgeDatabaseUrl: PURGE_URL,
+    publishStore,
+    assetStore: { delete: async () => undefined },
+    notify,
+  })
   const named = (name: string): JobDefinition => {
     const job = jobs.find((definition) => definition.name === name)
     if (job === undefined) throw new Error(`the purge registers no job named ${name}`)

@@ -22,6 +22,7 @@ import {
   hasDatabase,
   SETUP_TIMEOUT_MS,
   type TestDatabase,
+  withOwnerClient,
 } from './database'
 import { createFakeBarsy } from './fake-barsy'
 import { createWorld, type World } from './world'
@@ -312,6 +313,33 @@ describe.skipIf(!hasDatabase)('asset-fetch', () => {
         startAfter: undefined,
       },
     ])
+  })
+
+  it('claims an old photo it reuses, so the nightly cleanup keeps it (#830)', async () => {
+    const png = makePng(6, 6)
+    serve(11, png)
+    serve(OTHER, png)
+    await fetchJob(11)
+    // Past the trigger that keeps `updated_at` current.
+    await withOwnerClient(db.ownerUrl, async (client) => {
+      await client.query('begin')
+      await client.query('set local session_replication_role = replica')
+      await client.query(
+        "update restro.assets set updated_at = now() - interval '100 days' where tenant_id = $1",
+        [world.tenantId],
+      )
+      await client.query('commit')
+    })
+
+    await fetchJob(OTHER)
+
+    expect((await lastRun()).counters).toMatchObject({ assets_created: 0, assets_reused: 1 })
+    expect(
+      await world.query(
+        "select updated_at > now() - interval '1 hour' as renewed from restro.assets where tenant_id = $1",
+        [world.tenantId],
+      ),
+    ).toEqual([{ renewed: true }])
   })
 
   it('fetching the same picture again changes nothing', async () => {

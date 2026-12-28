@@ -22,6 +22,7 @@ const noStore: AssetStore = {
   async get() {
     return null
   },
+  async delete() {},
 }
 
 describe.skipIf(!hasDatabase)('names that are the till’s own, against Postgres', () => {

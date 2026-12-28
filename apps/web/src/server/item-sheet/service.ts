@@ -40,6 +40,7 @@ import {
   ApplyError,
   type ApplyRejection,
   apply,
+  claimStoredAssets,
   ItemNotFoundError,
   loadItemDocument,
 } from '@restro/core/apply'
@@ -740,10 +741,10 @@ async function planPhoto(
       if (text.length > PHOTO_ALT_MAX) return refused('invalid_value')
       alt[locale] = text
     }
-    const [asset] = await withTenant(scope.pool, scope.tenantId, (tx) =>
-      tx.select({ status: assets.status }).from(assets).where(eq(assets.id, sent.asset_id)),
-    )
-    if (asset?.status !== 'stored') return refused('asset_not_found')
+    // Claimed, not only read: a photo stored long ago and used nowhere may be going in the
+    // nightly cleanup right now (#830). Gone already means not found; claimed means it stays.
+    const [asset] = await claimStoredAssets(scope.pool, scope.tenantId, { ids: [sent.asset_id] })
+    if (asset === undefined) return refused('asset_not_found')
     value = { asset_id: sent.asset_id, alt, focal: sent.focal }
   }
   const plan = planFieldSave(contextFor(state, scope.itemId, definition), value)

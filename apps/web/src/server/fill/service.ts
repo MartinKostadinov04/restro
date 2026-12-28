@@ -24,7 +24,7 @@ import {
   VENUE_MENU_TEMPLATE,
   venueLanguages,
 } from '@restro/core'
-import { loadMenuDocument, loadUnplacedItems } from '@restro/core/apply'
+import { claimStoredAssets, loadMenuDocument, loadUnplacedItems } from '@restro/core/apply'
 import { assets, type DbPool, venues, withTenant } from '@restro/db'
 import { and, eq, inArray, isNull } from 'drizzle-orm'
 
@@ -227,19 +227,9 @@ export async function storedPictures(
   { pool, tenantId }: Pick<FillScope, 'pool' | 'tenantId'>,
   checksums: readonly string[],
 ): Promise<FillStoredPicture[]> {
-  const rows = await withTenant(pool, tenantId, (tx) =>
-    tx
-      .select({ id: assets.id, checksum: assets.checksum, variants: assets.variants })
-      .from(assets)
-      .where(
-        and(
-          inArray(assets.checksum, [...checksums]),
-          eq(assets.origin, 'upload'),
-          eq(assets.status, 'stored'),
-        ),
-      )
-      .orderBy(assets.id),
-  )
+  // Claimed, not only read: the page goes on to use these instead of uploading the bytes again,
+  // so the nightly photo cleanup must not take one meanwhile (#830).
+  const rows = await claimStoredAssets(pool, tenantId, { checksums, origin: 'upload' })
   const found = new Map<string, FillStoredPicture>()
   for (const { id, checksum, variants } of rows) {
     if (checksum === null) continue

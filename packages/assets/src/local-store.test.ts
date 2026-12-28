@@ -74,6 +74,16 @@ describe('LocalAssetStore', () => {
     expect(await store.get(KEY)).toBeNull()
   })
 
+  it('deletes one original and nothing beside it; again is a no-op', async () => {
+    const other = KEY.replace('original.png', 'original.jpg')
+    await store.put(KEY, BYTES, 'image/png')
+    await store.put(other, BYTES, 'image/jpeg')
+    await store.delete(KEY)
+    await store.delete(KEY)
+    expect(await store.get(KEY)).toBeNull()
+    expect(await store.get(other)).not.toBeNull()
+  })
+
   it('gives the bytes back through the AssetStore contract (get)', async () => {
     await store.put(KEY, BYTES, 'image/png')
     expect(Array.from((await store.get(KEY)) ?? [])).toEqual(Array.from(BYTES))

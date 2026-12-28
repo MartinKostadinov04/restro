@@ -61,6 +61,9 @@ class MemoryStore implements AssetStore {
   async get(key: string) {
     return this.objects.get(key) ?? null
   }
+  async delete(key: string) {
+    this.objects.delete(key)
+  }
 }
 
 const eur = (amountMinor: number) => ({ amount_minor: amountMinor, currency: 'EUR' })
@@ -1283,6 +1286,31 @@ describe.skipIf(!hasDatabase)('the item sheet against Postgres (as the restro_ap
 
       okData(await undoItemSave(scopeOf(handMade), services, actor, undoOf(result)))
       expect(await ours(handMade)).toEqual(before)
+    })
+
+    it('claims an old photo it puts on an item, so the nightly cleanup keeps it (#830)', async () => {
+      const assetId = await upload()
+      const client = await owner.connect()
+      try {
+        // Past the trigger that keeps `updated_at` current.
+        await client.query('begin')
+        await client.query('set local session_replication_role = replica')
+        await client.query(
+          "update restro.assets set updated_at = now() - interval '100 days' where id = $1",
+          [assetId],
+        )
+        await client.query('commit')
+      } finally {
+        client.release()
+      }
+
+      okData(await send(handMade, [image(picture(assetId))]))
+
+      const { rows } = await owner.query(
+        "select updated_at > now() - interval '1 hour' as renewed from restro.assets where id = $1",
+        [assetId],
+      )
+      expect(rows).toEqual([{ renewed: true }])
     })
 
     it('Undo of a first photo leaves nothing where there was nothing', async () => {
