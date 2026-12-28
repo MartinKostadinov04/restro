@@ -51,6 +51,11 @@ const text =
   (key: VenueKey): KeysOfField =>
   (change, main) => {
     const locales = changedLocales(change.before, change.after)
+    // Not by language, so it may be any of them: apply keeps such a value, as a rejected one. A text
+    // taken away asks by the languages it had.
+    if (!isTexts(change.after) && (change.after !== null || locales.length === 0)) {
+      return [key, 'menu.item_translate']
+    }
     // The same words again: a translation confirmed, or a text kept after the till changed its own.
     if (locales.length === 0) return [change.layer === 'manual' ? 'menu.item_translate' : key]
     const keys: VenueKey[] = []
@@ -253,8 +258,7 @@ function changedLocales(before: unknown, after: unknown): string[] {
   )
 }
 
-function textsOf(value: unknown): Readonly<Record<string, unknown>> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {}
-}
+const isTexts = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+const textsOf = (value: unknown): Readonly<Record<string, unknown>> => (isTexts(value) ? value : {})

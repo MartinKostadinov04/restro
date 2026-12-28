@@ -181,6 +181,17 @@ describe('what the old value and the new one say', () => {
     expect(needsOf('edit', change, 'bg_BG')).toEqual(['menu.item_translate'])
   })
 
+  it('a text that is no map of languages asks the field’s own permission as well', () => {
+    const both = ['menu.item_name', 'menu.item_translate']
+    for (const after of ['Mojito', ['Mojito'], 5]) {
+      expect(edit(field('item', 'name', { after }))).toEqual(both)
+      expect(edit(field('item', 'name', { before: { en_GB: 'Mojito' }, after }))).toEqual(both)
+    }
+    // A text taken away is no such thing: it asks by the languages it had.
+    const cleared = field('item', 'name', { before: { en_GB: 'Mojito' }, after: null })
+    expect(edit(cleared)).toEqual(['menu.item_translate'])
+  })
+
   it('the same words written again are never free', () => {
     const same = { bg_BG: 'Мохито' }
     expect(name(same, same)).toEqual(['menu.item_translate'])
