@@ -15,6 +15,7 @@ import { getTableColumns, getTableName, type SQL, sql } from 'drizzle-orm'
 import type { PgTable } from 'drizzle-orm/pg-core'
 
 import { CAPTURE_STOPPED_STEP } from './capture-state'
+import { LATE_ANSWER_KIND } from './late-answer'
 import { COVERED_VENUES_KEY } from './pause-scope'
 import { OPEN_SENT_ORDER_STATES, TONIGHT_LOG_LIMIT } from './read'
 import { REFUND_LINE_STEP } from './refund-steps'
@@ -256,6 +257,16 @@ const nightPrepayments: MarkTable = {
   without: payments.without,
 }
 
+/** What the provider said of one of them after it had ended: the list's look at it reads that (#1435). */
+const nightLateAnswers: MarkTable = {
+  table: db.logEntries,
+  rows: ({ venueId, day }) =>
+    sql`t.venue_id = ${venueId} and t.kind = ${LATE_ANSWER_KIND}
+      and t.payment_id in (select r.prepay_payment_id from restro.reservations r
+        where r.venue_id = ${venueId} and r.service_date = ${day})`,
+  take: sql`t.seq`,
+}
+
 /**
  * A table's mark that its card payment needs a look (#1290): how the last call for the money of each
  * open payment ended, and whether Restro recorded that it stopped asking. A call is repeated until it
@@ -368,6 +379,7 @@ const SCREEN_TABLES: Record<MarkScreen, readonly MarkTable[]> = {
     reservationSettings,
     reservationNights,
     nightPrepayments,
+    nightLateAnswers,
     paymentAccounts,
     pauses,
   ],

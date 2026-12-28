@@ -82,6 +82,8 @@ describe.skipIf(!hasDatabase)("the mark of a staff screen's rows", () => {
   async function addPayment(input: {
     readonly state: string
     readonly settled?: boolean
+    /** Over with nothing charged that Restro knows of. */
+    readonly ended?: boolean
     readonly shared?: boolean
     readonly receipt?: boolean
     readonly disputed?: boolean
@@ -111,7 +113,7 @@ describe.skipIf(!hasDatabase)("the mark of a staff screen's rows", () => {
         randomUUID(),
         input.settled === true ? 1200 : null,
         input.shared === true ? 1200 : null,
-        input.settled === true,
+        input.settled === true || input.ended === true,
         input.receipt === true,
         input.disputed === true ? 'open' : null,
       ],
@@ -555,6 +557,43 @@ describe.skipIf(!hasDatabase)("the mark of a staff screen's rows", () => {
     await moves(() => called('capture', 'refused'))
     await stays(() => called('capture', 'refused'))
     await moves(() => called('stopCapture', 'done'))
+  })
+
+  it('moves when the provider answers after a payment has ended, and once', async () => {
+    const id = await addPayment({ state: 'outcome_unknown', ended: true })
+    const late = () =>
+      work({
+        type: 'payment.step',
+        paymentId: id,
+        step: 'capture',
+        outcome: 'done',
+        answer: null,
+        idempotencyKey: `restro:${id}:capture`,
+      } as ServiceCommand)
+    await moves(late)
+    // Told again it says nothing new.
+    await stays(late)
+  })
+
+  it('moves for the reservations when the answer is of a prepayment of that night', async () => {
+    const answered = (paymentId: string) => () =>
+      work({
+        type: 'payment.step',
+        paymentId,
+        step: 'capture',
+        outcome: 'done',
+        answer: null,
+        idempotencyKey: `restro:${paymentId}:capture`,
+      } as ServiceCommand)
+    const notKnown = async (serviceDate?: string) => {
+      const { paymentId } = await addPrepaid(serviceDate)
+      await run(`update restro.payments set state = 'outcome_unknown' where id = $1`, [paymentId])
+      return paymentId
+    }
+    const tonight = await notKnown()
+    const longAgo = await notKnown('2020-01-02')
+    await moves(answered(tonight), 'reservations')
+    await stays(answered(longAgo), 'reservations')
   })
 
   it("stays when the provider refuses the money of the organisation's other venue", async () => {

@@ -3015,7 +3015,7 @@
     "pw_restro_paused": "Restro paused card payments",
     "pw_ordering_paused": "ordering was paused",
     "pw_withdrawn": "the guest took their part back",
-    "pw_stranded": "the items couldn't go back to the guests' table",
+    "pw_stranded": "the items weren't confirmed back on the guests' table",
     "pw_close_unknown": "no answer when closing the bill",
     "pw_close_refused": "{source} refused to close the bill",
     "pw_lines_not_back": "the items weren't confirmed back on the guests' table",

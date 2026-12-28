@@ -7,6 +7,7 @@
 
 import {
   type DbPool,
+  logEntries,
   paymentAccounts,
   paymentHolds,
   paymentSteps,
@@ -21,6 +22,7 @@ import { isAccountRefusal } from '../account-refusals'
 import { CAPTURE_STOPPED_STEP, isFinalPaymentState } from './capture-state'
 import type { AccountRow } from './capture-stop-rule'
 import { accountStopOf, BEFORE_THE_CARD, billClosed } from './guest-stopped'
+import { lateAnswersOf, lateChargesOf } from './late-answer'
 import { type CardsStopped, readPayingNow } from './paying-problem'
 import type { PrepaymentLife } from './reservations/prepayment-life'
 import type { KeptAt } from './stop-cause'
@@ -29,12 +31,20 @@ import type { KeptAt } from './stop-cause'
  * What is true of a marked payment, so the screen can say the one line that fits:
  * - `open`: it is not over, and it cannot go on because of the provider;
  * - `unknown`: it is over, and nobody knows if the card was charged;
+ * - `unknown_answered`: it ended that way, and the provider has said since if it was charged;
  * - `locked`: the card was not charged, and its items are still set aside for it;
- * - `locked_charged`: the same items, but one of the cards of a shared bill was charged;
+ * - `locked_charged`: the same items, but a card was charged: one of a shared bill's, or any that
+ *   the provider said later it charged;
  * - `locked_order`: the card was not charged, and the order it paid for may be at the POS. Its
  *   items were never on the guests' bill, so what `locked` says of them is not true.
  */
-export type PaymentLookKind = 'open' | 'unknown' | 'locked' | 'locked_charged' | 'locked_order'
+export type PaymentLookKind =
+  | 'open'
+  | 'unknown'
+  | 'unknown_answered'
+  | 'locked'
+  | 'locked_charged'
+  | 'locked_order'
 
 /** One thing a person has to look at: the same truth at the same provider is said once. */
 export interface PaymentLook {
@@ -47,6 +57,7 @@ export interface PaymentLook {
 const LOOK_ORDER: readonly PaymentLookKind[] = [
   'open',
   'unknown',
+  'unknown_answered',
   'locked',
   'locked_charged',
   'locked_order',
@@ -69,8 +80,10 @@ interface CardPaymentFacts {
   readonly accountStopped: boolean
   /** The provider's last definite answer to asking for the money refused Restro itself. */
   readonly accessRefused: boolean
-  /** One of the cards of a shared bill was charged. */
+  /** A card was charged: one of a shared bill's, or any that the provider said later it charged. */
   readonly cardCharged: boolean
+  /** The provider said, after it had ended, if the card was charged. */
+  readonly answeredLate: boolean
 }
 
 /** What it reads of a booking's prepayment: where it stands for staff, and the payment's state. */
@@ -78,6 +91,8 @@ interface PrepaymentLookFacts {
   readonly kind: 'prepayment'
   readonly life: PrepaymentLife
   readonly state: string | null
+  /** The provider said, after it had ended, if the card was charged. */
+  readonly answeredLate: boolean
 }
 
 /** Whether a person has to look at the payment, and what is true of it; null where nobody has to. */
@@ -87,9 +102,12 @@ export function paymentLook(
   if (payment.kind === 'prepayment') {
     if (payment.life === 'checking') return 'open'
     // One a person closed as unresolved also reads `unknown`: they looked at it already.
-    return payment.life === 'unknown' && payment.state === 'outcome_unknown' ? 'unknown' : null
+    if (payment.life !== 'unknown' || payment.state !== 'outcome_unknown') return null
+    return payment.answeredLate ? 'unknown_answered' : 'unknown'
   }
-  if (payment.state === 'outcome_unknown') return 'unknown'
+  if (payment.state === 'outcome_unknown') {
+    return payment.answeredLate ? 'unknown_answered' : 'unknown'
+  }
   if (payment.state === 'not_charged') {
     if (payment.kind === 'song' || payment.linesBackAt !== null) return null
     if (payment.kind === 'order') return 'locked_order'
@@ -102,6 +120,10 @@ export function paymentLook(
   const stopped = payment.accountStopped && !BEFORE_THE_CARD.includes(payment.state)
   return recorded || stopped || payment.accessRefused ? 'open' : null
 }
+
+/** `answeredLate` in a query that joins `payments`. */
+export const answeredLate = sql<boolean>`exists (select 1 from ${logEntries}
+  where ${lateAnswersOf(payments)})`
 
 /** The payments `paymentLook` could mark, with its facts: one statement however many there are. */
 async function looksWhere(tx: Pick<ReadTx, 'select'>, venueId: string, which: SQL | undefined) {
@@ -134,8 +156,10 @@ async function looksWhere(tx: Pick<ReadTx, 'select'>, venueId: string, which: SQ
         where ${step} and ${paymentSteps.step} = 'capture'
           and ${paymentSteps.outcome} in ('done', 'refused')
         order by ${paymentSteps.seq} desc limit 1)`,
-      cardCharged: sql<boolean>`exists (select 1 from ${paymentHolds}
-        where ${hold} and ${paymentHolds.state} = 'captured')`,
+      cardCharged: sql<boolean>`(exists (select 1 from ${paymentHolds}
+          where ${hold} and ${paymentHolds.state} = 'captured')
+        or exists (select 1 from ${logEntries} where ${lateChargesOf(payments)}))`,
+      answeredLate,
       openCards: sql<readonly KeptAt[] | null>`(select json_agg(distinct jsonb_build_object(
           'providerKind', ${paymentHolds.providerKind},
           'providerAccountRef', ${paymentHolds.providerAccountRef})) from ${paymentHolds}

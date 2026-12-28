@@ -5,7 +5,7 @@
  * word: nothing says "not charged" after it.
  */
 import { logEntries, PAYMENT_HOLD_FINAL_STATES, paymentHolds, payments } from '@restro/db'
-import { and, eq, gt, sql } from 'drizzle-orm'
+import { and, type Column, eq, gt, type SQL, sql } from 'drizzle-orm'
 
 import { billClosedUntaken, captureAnswers, isFinalPaymentState } from './capture-state'
 import type { ServiceTx } from './definition'
@@ -13,6 +13,26 @@ import type { ServiceTx } from './definition'
 export const LATE_ANSWER_KIND = 'payment.late_answer'
 /** *Backend*: on that entry, the card of a group payment that was charged. */
 export const LATE_HOLD_DETAIL = 'holdId'
+
+/** A payment by its ids, or `payments` itself in a query that reads it. */
+interface PaymentRef {
+  readonly venueId: string | Column
+  readonly id: string | Column
+}
+
+/** The Log entries of a payment's late answers. */
+export function lateAnswersOf(payment: PaymentRef): SQL | undefined {
+  return and(
+    eq(logEntries.venueId, payment.venueId),
+    eq(logEntries.paymentId, payment.id),
+    eq(logEntries.kind, LATE_ANSWER_KIND),
+  )
+}
+
+/** Those of them that say a card of it was charged. */
+export function lateChargesOf(payment: PaymentRef): SQL | undefined {
+  return and(lateAnswersOf(payment), eq(logEntries.toState, 'charged'))
+}
 
 /** One step's outcome as `payment.step` records it, once its row is written. */
 interface StepOutcome {
@@ -80,13 +100,7 @@ export async function logLateAnswer(
       holdId: sql<string | null>`${logEntries.details} ->> ${LATE_HOLD_DETAIL}`,
     })
     .from(logEntries)
-    .where(
-      and(
-        eq(logEntries.venueId, stx.venueId),
-        eq(logEntries.paymentId, id),
-        eq(logEntries.kind, LATE_ANSWER_KIND),
-      ),
-    )
+    .where(lateAnswersOf({ venueId: stx.venueId, id }))
   const already = said.some((entry) =>
     answer === 'charged'
       ? entry.answer === 'charged' && entry.holdId === holdId
@@ -129,14 +143,7 @@ export async function chargedLate(stx: ServiceTx, id: string): Promise<boolean> 
   const [charged] = await stx.tx
     .select({ seq: logEntries.seq })
     .from(logEntries)
-    .where(
-      and(
-        eq(logEntries.venueId, stx.venueId),
-        eq(logEntries.paymentId, id),
-        eq(logEntries.kind, LATE_ANSWER_KIND),
-        eq(logEntries.toState, 'charged'),
-      ),
-    )
+    .where(lateChargesOf({ venueId: stx.venueId, id }))
     .limit(1)
   return charged !== undefined
 }

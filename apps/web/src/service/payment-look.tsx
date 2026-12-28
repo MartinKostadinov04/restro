@@ -31,9 +31,9 @@ export function LookMark({ of = 'payment' }: { of?: 'payment' | 'refund' }) {
 
 /**
  * The mark with a line for each thing that is true of a table's or a song request's payment. A
- * payment none of the lines fits shows the label alone: a shared bill one of whose cards was
- * charged, an order paid first that may be at the POS, and an unknown one at a provider that has no
- * name here.
+ * payment none of the lines fits shows the label alone: one whose items are still set aside though
+ * a card was charged, one the provider answered after it had ended as not known, an order paid first
+ * that may be at the POS, and an unknown one at a provider that has no name here.
  */
 export function PaymentLooks({
   looks,

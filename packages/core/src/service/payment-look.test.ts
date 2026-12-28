@@ -12,6 +12,7 @@ import { createArea, createTable } from '../apply/tables'
 import { hasDatabase, testSlug } from '../apply/test-database'
 import { newId } from '../ids'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
+import { applyService } from './apply-service'
 import type { ServiceActor } from './context'
 import {
   readFloorPlan,
@@ -22,6 +23,7 @@ import {
   readSongQueue,
   readTablesPaying,
   readTonight,
+  type ServiceCommand,
 } from './index'
 import { CLOSED_UNRESOLVED } from './reservations/prepayment-life'
 
@@ -187,7 +189,44 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
         ENDED.includes(state) ? new Date() : null,
       ],
     )
+    return id
   }
+
+  /**
+   * The provider's answer to asking for the money, recorded as the worker does once it comes. For a
+   * payment that has ended it is a late one: the payment stays as it is and the Log says it.
+   */
+  async function answers(
+    paymentId: string,
+    answer: 'charged' | 'not_charged',
+    /** The card of a group payment it is of. */
+    holdId?: string,
+  ) {
+    const command = {
+      type: 'payment.step',
+      paymentId,
+      ...(holdId === undefined ? {} : { holdId }),
+      step: 'capture',
+      outcome: answer === 'charged' ? 'done' : 'refused',
+      answer: answer === 'charged' ? null : 'gone',
+      idempotencyKey: `restro:${holdId ?? paymentId}:capture`,
+    } as ServiceCommand
+    const { result } = await applyService(world.app, command, {
+      tenantId: world.tenantId,
+      venueId: world.venueId,
+      origin: 'worker',
+      actor: { kind: 'system' },
+      jobId: `jb-${randomUUID()}`,
+    })
+    if (result.status !== 'accepted') throw new Error(`refused: ${result.code}`)
+    const { rows } = await run(
+      `select to_state from restro.log_entries
+        where payment_id = $1 and kind = 'payment.late_answer' order by seq`,
+      [paymentId],
+    )
+    expect(rows.at(-1)?.to_state).toBe(answer)
+  }
+  const LATE = ['charged', 'not_charged'] as const
 
   /** Paying is paused at the venue's account, as the provider's notice records it. */
   const pausePaying = (at: ServiceWorld = world) =>
@@ -361,6 +400,50 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
       expect(await looksOf(2)).toEqual([])
     })
 
+    it('no longer says "not charged" of a card the provider says later it charged', async () => {
+      const id = await addPayment({ state: 'not_charged' })
+      expect(await looksOf(1)).toEqual(['locked'])
+      await answers(id, 'charged')
+      expect(await looksOf(1)).toEqual(['locked_charged'])
+    })
+
+    it('nor of a shared bill with one card that it says later it charged', async () => {
+      const id = await addPayment({ state: 'not_charged', shared: true })
+      const card = await addCard(id, 'not_charged')
+      await addCard(id, 'not_charged')
+      expect(await looksOf(1)).toEqual(['locked'])
+      await answers(id, 'charged', card)
+      expect(await looksOf(1)).toEqual(['locked_charged'])
+    })
+
+    it.each(LATE)('no longer says "not known" once the provider answers: %s', async (answer) => {
+      const id = await addPayment({ state: 'outcome_unknown' })
+      expect(await looksOf(1)).toEqual(['unknown'])
+      await answers(id, answer)
+      expect(await looksOf(1)).toEqual(['unknown_answered'])
+    })
+
+    it('keeps what it says of a payment when the late answer is of another one there', async () => {
+      await addPayment({ state: 'not_charged' })
+      await addPayment({ state: 'outcome_unknown' })
+      const another = await addPayment({ state: 'not_charged', itemsBack: true })
+      expect(await looksOf(1)).toEqual(['unknown', 'locked'])
+      await answers(another, 'charged')
+      expect(await looksOf(1)).toEqual(['unknown', 'locked'])
+    })
+
+    it('stays unmarked by a late answer once the items are back', async () => {
+      const id = await addPayment({ state: 'not_charged', itemsBack: true })
+      await answers(id, 'charged')
+      expect(await looksOf(1)).toEqual([])
+    })
+
+    it('says the same of an order paid first, charged late', async () => {
+      const id = await addPayment({ state: 'not_charged', payFirst: true })
+      await answers(id, 'charged')
+      expect(await looksOf(1)).toEqual(['locked_order'])
+    })
+
     /** The payments of table 1, and what a person has to look at there. */
     const CASES: readonly (readonly [string, readonly string[], () => Promise<unknown>])[] = [
       [
@@ -491,6 +574,7 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
   })
 
   describe('a booking', () => {
+    const paymentOf = new Map<string, string>()
     /** A booking of tonight with its prepayment, and what marks it in the list and on its sheet. */
     async function addBooking(fields: {
       state: string
@@ -508,6 +592,7 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
         [id, world.tenantId, world.venueId, DAY],
       )
       const paymentId = await addPayment({ ...fields, booking: id })
+      paymentOf.set(id, paymentId)
       await run(
         `update restro.reservations
             set prepay_payment_id = $2, prepay_state = $3, prepay_minor = 4000,
@@ -545,10 +630,22 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
       const closed = await addBooking({ state: 'unconfirmed', reason: CLOSED_UNRESOLVED })
       expect(await lookOf(closed)).toBeNull()
     })
+
+    it.each(LATE)(
+      'stays marked, and is told as answered, after a late answer: %s',
+      async (answer) => {
+        const id = await addBooking({ state: 'outcome_unknown' })
+        const other = await addBooking({ state: 'outcome_unknown' })
+        await answers(paymentOf.get(id) as string, answer)
+        expect(await lookOf(id)).toBe('unknown_answered')
+        expect(await lookOf(other)).toBe('unknown')
+      },
+    )
   })
 
   describe('a song request', () => {
     const priceId = newId('pl')
+    const paymentOf = new Map<string, string>()
     let entered = 0
 
     beforeAll(async () => {
@@ -584,7 +681,7 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
          values ($1, $2, $3, $4, $5, 'restro', 'system', 'test-seed')`,
         [world.tenantId, world.venueId, DAY, id, entered],
       )
-      await addPayment({ state, song: id })
+      paymentOf.set(id, await addPayment({ state, song: id }))
       return id
     }
     /** A paid song behind the DJ's set: a guest's hold stands behind it. */
@@ -624,6 +721,12 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
     it('is marked where nobody knows if the card was charged, and not once it was', async () => {
       expect(await looks(await addSong('outcome_unknown'))).toEqual(['unknown'])
       expect(await looks(await addSong('captured'))).toEqual([])
+    })
+
+    it.each(LATE)('no longer says "not known" once the provider answers: %s', async (answer) => {
+      const id = await addSong('outcome_unknown')
+      await answers(paymentOf.get(id) as string, answer)
+      expect(await looks(id)).toEqual(['unknown_answered'])
     })
 
     it('is marked behind the set as in it', async () => {
