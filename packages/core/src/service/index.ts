@@ -18,6 +18,7 @@ export {
   type PinGuardCheck,
 } from '../pin-guard'
 export * from './access'
+export * from './access/authority'
 export { oldPermissionsOfRoles } from './access/convert'
 export type { AccessFacts } from './access-facts'
 export { ACCESS_WAIT_ALERT_MS } from './access-wait'

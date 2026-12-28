@@ -468,6 +468,43 @@ module.exports = {
         ],
       },
     },
+    // A menu write names who may make it (D212): a person through core/service, a job through the
+    // system's reasons, a seed or a test through its own.
+    {
+      name: 'seed-authority-only-from-tests-and-seeds',
+      severity: 'error',
+      comment:
+        'Only tests, their helpers, the end-to-end harnesses and the seed scripts may import @restro/core/seed-authority (packages/core/src/access/seed-authority.ts): it may write any menu, whoever is named. A person writes through menuAuthority (@restro/core/service), a job through @restro/core/system-authority.',
+      from: {
+        pathNot: [
+          '\\.test\\.[jt]sx?$',
+          '(^|/)tests/',
+          '^apps/web/src/server/access-record/',
+          '^apps/web/scripts/',
+          '^apps/worker/src/e2e/',
+          '^packages/core/src/testing/',
+        ],
+      },
+      to: {
+        path: [
+          '^packages/core/src/access/seed-authority\\.ts$',
+          '^@restro/core/seed-authority(/|$)',
+        ],
+      },
+    },
+    {
+      name: 'system-authority-only-from-worker',
+      severity: 'error',
+      comment:
+        "Only the worker's jobs and tests may import @restro/core/system-authority (packages/core/src/access/system-authority.ts): nobody's permission is asked of a job. In the web app a person always acts: apps/web/src/server/menu-authority.ts.",
+      from: { pathNot: ['\\.test\\.[jt]sx?$', '(^|/)tests/', '^apps/worker/src/'] },
+      to: {
+        path: [
+          '^packages/core/src/access/system-authority\\.ts$',
+          '^@restro/core/system-authority(/|$)',
+        ],
+      },
+    },
     {
       name: 'access-made-only-in-its-folder',
       severity: 'error',

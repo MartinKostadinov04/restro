@@ -1032,6 +1032,54 @@ describe('roles written past the commands are for tests and seeds only (#1271)',
   })
 })
 
+describe('who may write a menu without a person being asked (#1272)', () => {
+  const kit: Files = {
+    ...base,
+    'packages/core/src/access/seed-authority.ts': 'export const seedAuthority = 1',
+    'packages/core/src/access/system-authority.ts': 'export const systemAuthority = 1',
+  }
+
+  it('rejects the seeds’ own from the web app, the worker and core, by name and by path', async () => {
+    const lines = await expectRules(
+      {
+        ...kit,
+        'apps/web/src/server/menus.ts': "import '@restro/core/seed-authority'",
+        'apps/worker/src/jobs/stock.ts':
+          "import '../../../../packages/core/src/access/seed-authority'",
+        'packages/core/src/apply/tags.ts': "import '../access/seed-authority'",
+      },
+      ['seed-authority-only-from-tests-and-seeds'],
+    )
+    expect(lines).toHaveLength(3)
+  })
+
+  it('rejects a job’s own from the web app, its scripts and core', async () => {
+    const lines = await expectRules(
+      {
+        ...kit,
+        'apps/web/src/server/menus.ts': "import '@restro/core/system-authority'",
+        'apps/web/scripts/seed-club.ts': "import '@restro/core/system-authority'",
+        'packages/core/src/apply/tags.ts': "import '../access/system-authority'",
+      },
+      ['system-authority-only-from-worker'],
+    )
+    expect(lines).toHaveLength(3)
+  })
+
+  it('allows the seeds’ own in tests and seeds, and a job’s own in the worker', async () => {
+    await expectRules(
+      {
+        ...kit,
+        'apps/web/scripts/seed-club.ts': "import '@restro/core/seed-authority'",
+        'apps/worker/src/e2e/harness.ts': "import '@restro/core/seed-authority'",
+        'packages/core/src/apply/tags.test.ts': "import '../access/seed-authority'",
+        'apps/worker/src/jobs/stock.ts': "import '@restro/core/system-authority'",
+      },
+      [],
+    )
+  })
+})
+
 describe('access made out of nothing is for tests only (#1269)', () => {
   const kit: Files = {
     ...base,
