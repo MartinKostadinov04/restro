@@ -1672,8 +1672,8 @@ interface StepCalls {
   readonly outcome: string
   /** The latest row's answer: a refusal's code, or how an unknown ended. */
   readonly answer: string | null
-  /** One of the calls, not only the latest, was answered `done`. */
-  readonly done: boolean
+  /** One of the calls, not only the latest, has any answer but a plain no: it may have been done. */
+  readonly unrefused: boolean
   readonly lastAgeMs: number
   readonly firstAgeMs: number
 }
@@ -1702,7 +1702,9 @@ async function callsOf(
         answer: sql<
           string | null
         >`(array_agg(${paymentSteps.answer} order by ${paymentSteps.seq} desc))[1]`,
-        done: sql<boolean | null>`bool_or(${paymentSteps.outcome} = 'done')`,
+        // Every call leaves one `attempting` row, and one `refused` where the POS said no to it.
+        unrefused: sql<boolean>`count(*) filter (where ${left})
+          > count(*) filter (where ${paymentSteps.outcome} = 'refused')`,
         lastAgeMs: sql<string | null>`(extract(epoch from now() - max(${paymentSteps.at})
           filter (where ${left})) * 1000)::text`,
         firstAgeMs: sql<string | null>`(extract(epoch from now() - min(${paymentSteps.at})
@@ -1726,7 +1728,7 @@ async function callsOf(
   return {
     outcome: row.outcome,
     answer: row.answer ?? null,
-    done: row.done === true,
+    unrefused: row.unrefused,
     lastAgeMs: Number(row.lastAgeMs ?? 0),
     firstAgeMs: Number(row.firstAgeMs ?? 0),
   }
@@ -1825,7 +1827,10 @@ const queueStep: RouteStep = async (env, target, payment, deps) => {
 const isolateStep: RouteStep = async (env, target, payment, deps) => {
   const pos = await posOf(env, target, payment, deps)
   if (pos === null) {
-    await route(env, target, { type: 'payment.isolated', outcome: 'refused', code: 'bill_closed' })
+    // No POS to read: after a move it did not plainly refuse, nothing shows that nothing moved.
+    const earlier = await callsOf(env, target, 'isolateLines')
+    const outcome = earlier?.unrefused === true ? 'partly' : 'refused'
+    await route(env, target, { type: 'payment.isolated', outcome, code: 'bill_closed' })
     return 'next'
   }
   if (pos.paused) throw new PaymentStepRetry('the connection is paused')
@@ -1867,9 +1872,26 @@ const isolateStep: RouteStep = async (env, target, payment, deps) => {
 const MOVED = { outcome: 'moved', code: null } as const
 
 /**
+ * What a move that stopped says (#1429). `refused` says that nothing moved and frees the items, so
+ * it needs the POS's plain no to every move sent, or a fresh read that shows every one of the
+ * payment's lines on the guests' tables. Otherwise `partly`: the undo decides on its own proof.
+ */
+async function stopped(
+  unrefused: boolean,
+  sources: readonly PaymentSource[],
+  own: readonly OwnLine[],
+): Promise<'refused' | 'partly'> {
+  if (!unrefused) return 'refused'
+  // A line with no POS reference can't be told from a like one: no line is found under ''.
+  const lines = own.map((line) => ({ ...line, pos: line.pos ?? '' }))
+  return (await backOnTables(sources, lines)) ? 'refused' : 'partly'
+}
+
+/**
  * The move, or `later` while one whose outcome is unknown may still land. At most three reads
- * and one write, all inside the real table's turn (`paymentTurnSeconds`). `partly` where the lines
- * can't be found after a move the POS answered `done`: "refused" would say that nothing moved (#1429).
+ * and one write, all inside the real table's turn (`paymentTurnSeconds`); a fourth read only where
+ * a move sent again was refused, with nothing written after it. A no is `refused` or `partly`, as
+ * `stopped` says.
  */
 async function isolate(
   env: PaymentEnvironment,
@@ -1890,8 +1912,9 @@ async function isolate(
   const own = await ownLines(env, target)
   const landedOn = (table: TableBills) => table.bills.some((bill) => wholeOwnBill(bill, own))
   const landed = async () => landedOn(await readPos(pos, paymentTable))
-  const lost = (code: string) => ({
-    outcome: earlier?.done === true ? ('partly' as const) : ('refused' as const),
+  const unrefused = earlier?.unrefused === true
+  const stop = async (code: string) => ({
+    outcome: await stopped(unrefused, [{ tableId: payment.tableId, pos }], own),
     code,
   })
   if (earlier !== null) {
@@ -1899,7 +1922,7 @@ async function isolate(
     if (landedOn(onPaymentTable)) return MOVED
     if (mayStillLand(earlier, pos.timings)) return 'later'
     // A waiter's bill on the payment table: nothing is sent, the hold is released, a manager told.
-    if (onPaymentTable.bills.length > 0) return lost('payment_table_busy')
+    if (onPaymentTable.bills.length > 0) return stop('payment_table_busy')
   }
   const real = await readPos(pos, pos.table)
   const lines = await withTenant(env.pool, target.tenantId, (tx) =>
@@ -1916,7 +1939,7 @@ async function isolate(
     if (bill === undefined || found === undefined) {
       // Gone from the real table after an earlier move: that move may have landed since.
       if (earlier !== null && (await landed())) return MOVED
-      return lost('line_refused')
+      return { outcome: unrefused ? 'partly' : 'refused', code: 'line_refused' }
     }
     // The POS's own text for a whole line; the picked part as an exact decimal otherwise.
     const whole = quantityText(found.quantity) === quantityText(line.quantity)
@@ -1935,7 +1958,7 @@ async function isolate(
   if (outcome.kind === 'refused') {
     // After an earlier move, a refusal (the payment table busy, a line gone) may be that move.
     if (earlier !== null && (await landed())) return MOVED
-    return { outcome: 'refused', code: outcome.refusal.code }
+    return stop(outcome.refusal.code)
   }
   // Unknown: read it back now, and on the next runs for the window. Nothing on the payment table
   // yet concludes nothing (it may land).
@@ -1975,8 +1998,8 @@ function holdsAll(bill: TableBills['bills'][number], lines: readonly OwnLine[]):
  * waiter's, never the payment's. A table whose lines sit on several POS bills moves bill by bill,
  * each part named by the first of its lines, so a run that stopped between two parts resumes with
  * the rest. `busy` while a table's turn is a send's; `later` while a move whose outcome is unknown
- * may still land; `partly` for a no after some tables moved (their lines then go back, as after a
- * failed check), also where the POS answered such a move `done` and its bill has left since (#1429).
+ * may still land; `partly` for a no while the payment's bill is on the payment table (its lines then
+ * go back, as after a failed check). With no such bill there, a no is what `stopped` says (#1429).
  */
 async function isolateAcross(
   env: PaymentEnvironment,
@@ -1997,13 +2020,13 @@ async function isolateAcross(
   // Whether a move of this payment was ever sent: before one, nothing on the payment table is its.
   const before = await callsOf(env, target, 'isolateLines')
   let sent = before !== null
-  let moved = before?.done === true
+  let unrefused = before?.unrefused === true
   // The payment's bill on the payment table: every line one of its own. Another bill there is a
   // waiter's, and nothing more is sent onto it.
   const ours = (table: TableBills) =>
     sent ? table.bills.filter((bill) => wholeOwnBill(bill, own) && bill.lines.length > 0) : []
-  const stop = (code: string, onPaymentTable: TableBills) => ({
-    outcome: moved || ours(onPaymentTable).length > 0 ? ('partly' as const) : ('refused' as const),
+  const stop = async (code: string, onPaymentTable: TableBills) => ({
+    outcome: ours(onPaymentTable).length > 0 ? 'partly' : await stopped(unrefused, sources, own),
     code,
   })
   // The lines of the tables moved so far. A table's lines have landed when the payment's bill
@@ -2040,7 +2063,7 @@ async function isolateAcross(
         if (bill === undefined || found === undefined) {
           const landed =
             earlier !== null && into !== undefined && holdsAll(into, [...placed, ...arrived, line])
-          if (!landed) return stop('line_refused', onPaymentTable)
+          if (!landed) return await stop('line_refused', onPaymentTable)
           arrived.push(line)
           continue
         }
@@ -2069,9 +2092,9 @@ async function isolateAcross(
             ref: partRef,
           }),
         )
+        if (outcome.kind !== 'refused') unrefused = true
         if (outcome.kind === 'done') {
           handle = outcome.result.isolated
-          moved = true
           placed.push(...moving)
           continue
         }
@@ -2084,7 +2107,7 @@ async function isolateAcross(
           continue
         }
         if (outcome.kind === 'unknown') return 'later'
-        return stop(outcome.refusal.code, back)
+        return await stop(outcome.refusal.code, back)
       }
     } finally {
       await route(env, target, { type: 'payment.turn', release: fence, tableId: source.tableId })

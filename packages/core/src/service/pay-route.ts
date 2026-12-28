@@ -824,12 +824,11 @@ function isolateRefusalReason(code: string | null): IsolateRefusalReason {
 }
 
 /**
- * `payment.isolated`: the POS moved the payment's lines onto its payment table (`moved`), or said a
- * definite no (`refused`, nothing moved: the payment is cancelled and its hold released). A payment
- * over several tables moves each table's lines on its own (#542): a no after some of them moved is
- * `partly`, and so is a move the POS answered `done` whose lines can't be found since (#1429). The
- * lines that moved go back to their own tables (the undo, as after a failed check) before the hold is
- * released.
+ * `payment.isolated`: the POS moved the payment's lines onto its payment table (`moved`), or nothing
+ * moved (`refused`: the payment is cancelled and its hold released). `refused` needs the POS's plain
+ * no to every move sent, or a reading of every line on the guests' tables; any other stop is
+ * `partly` (#1429): some tables' lines moved (#542), or nothing shows where the lines are. The undo
+ * then takes back what is on the payment table, as after a failed check, before the hold is released.
  */
 export function paymentIsolated() {
   return defineCommand({

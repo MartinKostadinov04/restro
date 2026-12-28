@@ -119,8 +119,9 @@ async function linesBack(stx: ServiceTx, payment: PaymentRow, facts: Known): Pro
     return payment.reason === 'not_on_till' || !(await enterAttempted(stx, payment.id))
   }
   if (!facts.isolateAttempted) return true
-  // `cancelling` follows a move that did not take the items, as far as the POS said, or items moved
-  // back or read back on the guests' table; any others say `stranded` (#1429).
+  // `cancelling` follows a move that took nothing (the POS said no to every one sent, or the items
+  // were read on the guests' tables), or one undone; any other says `stranded` (#1429). An undo is
+  // proven for the items it moved back, which may be only some of the payment's.
   return payment.state === 'cancelling' && payment.reason !== 'stranded'
 }
 
