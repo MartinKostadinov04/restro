@@ -12,8 +12,9 @@ import { startEnrichmentRun, writeEnrichment } from '../../apply/enrichment-runs
 import { importMenu } from '../../apply/menus'
 import { provisionMenu, provisionVenue } from '../../apply/provision'
 import { setSoldOutTonight } from '../../apply/sold-out'
-import { hasDatabase, testSlug } from '../../apply/test-database'
-import type { ChangeSet } from '../../change-set'
+import { hasDatabase, NO_OPEN_PAYMENTS, testSlug } from '../../apply/test-database'
+import { archiveVenue } from '../../apply/venue-lifecycle'
+import type { ChangeSet, PersonActor } from '../../change-set'
 import { type NodeId, newId } from '../../ids'
 import { roleRows } from '../../testing/role-rows'
 import { openServiceWorld, type ServiceWorld } from '../../testing/service-world'
@@ -252,6 +253,44 @@ describe.skipIf(!hasDatabase)('a menu write asks who is writing', () => {
     await refuses(() => write(who, [set(loose, 'price', eur(310))], { venueId: there }), loose)
   })
 
+  describe('an item on the menu of a venue that was deleted', () => {
+    /** On the deleted venue's menu only; on that one and the menu here. */
+    let left: NodeId
+    let both: NodeId
+    beforeAll(async () => {
+      const venue = { name: 'Closed', slug: testSlug('menu-authority-closed') }
+      const gone = (await provisionVenue(world.app, world.tenantId, venue)).id
+      const menuId = (await provisionMenu(world.app, world.tenantId, gone)).id
+      const goneSection = newId('nd')
+      ;[left, both] = [newId('nd'), newId('nd')]
+      await seed([
+        create(goneSection, 'section', { id: menuId }),
+        create(left),
+        create(both),
+        place(left, goneSection, 'a0'),
+        place(both, goneSection, 'a1'),
+        place(both, section(here), 'a8'),
+      ])
+      await archiveVenue(world.app, world.tenantId, gone, NO_OPEN_PAYMENTS)
+    })
+    const keys = ['menu.see', 'menu.item_price', 'menu.item_place'] as const
+
+    it('and on no other is not the named venue’s to change, or to put on its menu', async () => {
+      const who = await person({ [here]: keys })
+      await refuses(() => write(who, [set(left, 'price', eur(100))]), left)
+      const puts = [place(left, section(here), 'a9')]
+      await refuses(() => write(who, puts), left)
+      await refuses(() => write(who, [...puts, set(left, 'price', eur(100))]), left)
+    })
+
+    it('and on the menu here asks the named venue', async () => {
+      const who = await person({ [here]: keys })
+      await write(who, [set(both, 'price', eur(100))])
+      const nobody = await person({ [here]: ['menu.see'] })
+      await refuses(() => write(nobody, [set(both, 'price', eur(110))]), both)
+    })
+  })
+
   it('adding an item with a price needs the price permission too', async () => {
     const adds = (id: string) => [
       create(id),
@@ -293,6 +332,28 @@ describe.skipIf(!hasDatabase)('a menu write asks who is writing', () => {
       const record = { sourceRecordId: newId('sr'), mappingVersion: 1 }
       const byTill = [{ ...set(mine, 'price', eur(510)), layer: 'till', ...record }]
       await refuses(() => as(`integration:${till}`, `till:${till}`, world.tenantId, byTill), mine)
+    })
+
+    it('is the account the tablet is signed in with, for a person named on it', async () => {
+      const [tablet, other] = [await world.addUser('member'), await world.addUser('member')]
+      const sessionId = `ses-${tablet}`
+      await world.addSharedDevice(sessionId)
+      const staffMemberId = await world.addStaff(['sold_out'])
+      const actor = { kind: 'staff', staffMemberId, sessionId } as const
+      const at = { tenantId: world.tenantId, venueId: here, actor }
+      const as = (author: PersonActor, account?: PersonActor) =>
+        setSoldOutTonight(
+          world.app,
+          world.tenantId,
+          { venueId: here, itemIds: [mine], soldOut: true, actor: author },
+          menuAuthority(account === undefined ? at : { ...at, account }),
+        )
+      const account = `user:${tablet}` as const
+      await refuses(() => as(`user:${other}`, account), mine)
+      // Nobody said which account it is.
+      await refuses(() => as(account), mine)
+      await as(account, account)
+      expect((await eventsOf(mine)).at(-1)?.actor).toBe(account)
     })
 
     it('is asked for even when nothing changes', async () => {

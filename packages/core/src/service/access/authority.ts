@@ -4,6 +4,7 @@
 
 import type { Authority, Purpose } from '../../access'
 import { makeAuthority } from '../../access/closed'
+import type { PersonActor } from '../../change-set'
 import { actorText, type ServiceActor } from '../context'
 import type { ReadOnly } from './facts'
 import { standingIn } from './index'
@@ -14,6 +15,12 @@ export interface MenuPerson {
   readonly venueId: string
   /** Who is asked: an account, a person named on a tablet, or one of Restro's team. */
   readonly actor: ServiceActor
+  /**
+   * For a person named on a tablet: the account the tablet is signed in with, which their changes are
+   * recorded under. From the server's own sign-in, never from the browser; without it such a person
+   * writes nothing.
+   */
+  readonly account?: PersonActor
 }
 
 /** The author of an item put back as new: Restro's own hiding, done again (`held-items.ts`). */
@@ -23,13 +30,13 @@ const RESTRO_AUTHOR = 'system'
  * True for the author this person's changes are recorded under. A person named on a tablet is
  * recorded under the account the tablet is signed in with, as the change log does today.
  */
-function writesAs(actor: ServiceActor, author: string): boolean {
+function writesAs({ actor, account }: Pick<MenuPerson, 'actor' | 'account'>, author: string) {
   switch (actor.kind) {
     case 'user':
     case 'operator':
       return author === actorText(actor)
     case 'staff':
-      return author.startsWith('user:')
+      return account !== undefined && author === account
     default:
       return false
   }
@@ -48,7 +55,7 @@ function personAuthority<P extends Purpose>(
     fromVenueId: more.fromVenueId ?? null,
     signs: (source, author) =>
       source === 'manual' &&
-      (writesAs(actor, author) || (more.asRestro === true && author === RESTRO_AUTHOR)),
+      (writesAs(person, author) || (more.asRestro === true && author === RESTRO_AUTHOR)),
     asks: {
       access: async (tx) => (await standingIn(tx as ReadOnly, { tenantId, actor })).access,
     },

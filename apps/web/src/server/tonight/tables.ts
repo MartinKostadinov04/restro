@@ -11,10 +11,10 @@
 // The answer is accepted with the service path's details, or refused with its code (D72); the
 // screen words the code.
 import {
-  type Actor,
   JOB_NAMES,
   type JobPayload,
   newId,
+  type PersonActor,
   type ProducedJobName,
   type TenantId,
   type VenueId,
@@ -150,7 +150,7 @@ export interface TonightScope {
    * be a user, an integration or the system, never a staff member, so a sold-out mark made by
    * a PIN'd person is the account's write with the person in the Log (#437).
    */
-  readonly account: Actor
+  readonly account: PersonActor
   /** When the account last entered its password: its session's start. */
   readonly signedInAt?: Date
 }
@@ -292,8 +292,14 @@ export async function markItemSoldOut(
       tenantId: scope.tenantId,
       venueId: scope.venueId as VenueId,
       actor: scope.account,
-      // Core asks again, inside the write, whether the person who tapped may mark.
-      authority: menuAuthority(scope),
+      // Core asks again, inside the write, whether the person who tapped may mark, and takes the
+      // change only as this account.
+      authority: menuAuthority({
+        tenantId: scope.tenantId,
+        venueId: scope.venueId,
+        actor: scope.actor,
+        account: scope.account,
+      }),
       canMark: true,
     },
     { enqueue: services.enqueue },

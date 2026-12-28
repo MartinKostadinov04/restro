@@ -188,6 +188,8 @@ interface Places {
   readonly onMenusOf: ReadonlyMap<string, ReadonlySet<string>>
   /** The venues the item has a value of its own for. */
   readonly valuesFor: ReadonlyMap<string, ReadonlySet<string>>
+  /** The items whose every menu is a deleted venue's: no living venue's to change. */
+  readonly leftBehind: ReadonlySet<string>
 }
 
 async function readPlaces(tx: WriteTx, itemIds: readonly NodeId[]): Promise<Places> {
@@ -201,7 +203,8 @@ async function readPlaces(tx: WriteTx, itemIds: readonly NodeId[]): Promise<Plac
   }
   const onMenusOf = new Map<string, Set<string>>()
   const valuesFor = new Map<string, Set<string>>()
-  if (itemIds.length === 0) return { mainOf, venueOfMenu, onMenusOf, valuesFor }
+  const leftBehind = new Set<string>()
+  if (itemIds.length === 0) return { mainOf, venueOfMenu, onMenusOf, valuesFor, leftBehind }
 
   const put = (into: Map<string, Set<string>>, itemId: string, venueId: string) => {
     if (!mainOf.has(venueId)) return
@@ -221,14 +224,17 @@ async function readPlaces(tx: WriteTx, itemIds: readonly NodeId[]): Promise<Plac
     select distinct item_id, id as menu_id from up where parent_id is null`)
   for (const row of placed.rows) {
     const venueId = venueOfMenu.get(row.menu_id)
-    if (venueId !== undefined) put(onMenusOf, row.item_id, venueId)
+    if (venueId === undefined) continue
+    put(onMenusOf, row.item_id, venueId)
+    leftBehind.add(row.item_id)
   }
+  for (const itemId of onMenusOf.keys()) leftBehind.delete(itemId)
   const own = await tx
     .selectDistinct({ itemId: fieldValues.nodeId, scope: fieldValues.scope })
     .from(fieldValues)
     .where(sql`${fieldValues.nodeId} = any(${ids}) and ${fieldValues.scope} like 'venue:%'`)
   for (const row of own) put(valuesFor, row.itemId, row.scope.slice('venue:'.length))
-  return { mainOf, venueOfMenu, onMenusOf, valuesFor }
+  return { mainOf, venueOfMenu, onMenusOf, valuesFor, leftBehind }
 }
 
 const NONE: ReadonlySet<string> = new Set()
@@ -293,8 +299,10 @@ async function neededFor(
     const valuesFor = places.valuesFor.get(itemId) ?? NONE
     const all = new Set([...onMenusOf, ...(goesTo.get(itemId) ?? NONE)])
     const isThere = all.has(named) || valuesFor.has(named)
-    // An item on no menu is asked about only at the named venue.
-    if (!isThere && (all.size > 0 || valuesFor.size > 0)) return null
+    // An item on no menu at all is asked about only at the named venue. A deleted venue's menu still
+    // counts as one, so what is only there isn't the named venue's.
+    const elsewhere = all.size > 0 || valuesFor.size > 0 || places.leftBehind.has(itemId)
+    if (!isThere && elsewhere) return null
     return [...all.add(named)]
   }
 
@@ -343,6 +351,7 @@ async function neededFor(
     if (change.kind === 'place' && !change.isNew && nodeId !== null) {
       const elsewhere = places.onMenusOf.get(nodeId) ?? NONE
       const here = elsewhere.has(named) || places.valuesFor.get(nodeId)?.has(named) === true
+      if (!here && places.leftBehind.has(nodeId)) return null
       if (elsewhere.size > 0 && !here) ask('menu.see', [...elsewhere])
     }
   }
