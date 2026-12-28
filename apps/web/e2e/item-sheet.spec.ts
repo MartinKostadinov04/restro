@@ -5,6 +5,7 @@ import { expect, type Locator, type Page, test } from '@playwright/test'
 
 import { makePng } from '../../../packages/assets/src/test-images'
 import { runScript } from './global-setup'
+import { signInAs } from './sign-in'
 import { ADMIN_EMAIL, ADMIN_PASSWORD, ITEM_SHEET_ITEM } from './support'
 
 // The item sheet on the development harness (/dev/item-sheet, which exists under `next dev`
@@ -17,8 +18,10 @@ test.describe.configure({ mode: 'serial' })
 
 // Every attempt starts from the seeded item: a retry would otherwise find the description and the
 // photo the failed attempt saved, and fail on those instead (#1019).
+let venueId = ''
 test.beforeEach(() => {
-  runScript('./scripts/seed-item-sheet.ts')
+  const done = runScript('./scripts/seed-item-sheet.ts').trim().split('\n').at(-1)
+  ;({ venueId } = JSON.parse(done ?? '{}') as { venueId: string })
 })
 
 const SCREENSHOT_DIR =
@@ -211,4 +214,50 @@ test('open an item from barsy, edit it, translate it, give it a photo, read its 
   await shot(page, 'details-mobile')
   await expect(page.getByTestId('item-image')).toBeVisible()
   await shot(page, 'media-mobile', page.getByTestId('item-image'))
+})
+
+// The panel in the Studio itself, reached through the side menu, so that Back is a step within the
+// same page, which the panel can refuse while its save is unanswered (#1438).
+test('the browser’s Back during an unanswered save keeps the panel and the text', async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  // The first request to each page compiles it in development.
+  test.setTimeout(240_000)
+  const origin = new URL(baseURL ?? 'http://127.0.0.1:3101').origin
+  await context.addCookies([{ name: 'NEXT_LOCALE', value: 'en', url: origin }])
+  await signInAs(page, ADMIN_EMAIL)
+  await page.goto(`/venues/${venueId}/studio`)
+  await expect(page.getByTestId('composer')).toBeVisible({ timeout: 120_000 })
+  await page.goto(`/venues/${venueId}/tables`)
+  // A tap before the page has hydrated loads the Studio afresh, or does nothing.
+  await page.waitForLoadState('networkidle')
+  await page.locator('[data-nav="studio"]').click()
+  await expect(page.getByTestId('composer')).toBeVisible({ timeout: 120_000 })
+
+  await page
+    .getByTestId('section-select')
+    .getByText(/^(Cocktails|Коктейли) \(e2e\)$/)
+    .click()
+  await page.getByTestId('item-open').filter({ hasText: ITEM_SHEET_ITEM }).click()
+  const sheet = page.getByTestId('item-sheet')
+  await expect(sheet.getByTestId('item-panel')).toBeVisible({ timeout: 120_000 })
+  const description = sheet.locator('[data-field-key="description"]').getByRole('textbox')
+  await description.fill('Kept through Back')
+
+  // The save is never answered.
+  let held = 0
+  await page.route('**/*', async (route) => {
+    if (route.request().headers()['next-action'] !== undefined) held += 1
+    else await route.fallback()
+  })
+  await sheet.getByTestId('item-panel-bar').getByRole('button', { name: 'Save' }).click()
+  await expect.poll(() => held).toBe(1)
+  // Once only: a second Back in a row is let through by the browser. A refused step never
+  // arrives, so the wait for it runs out.
+  await page.goBack({ timeout: 5_000 }).catch(() => {})
+  await expect(page).toHaveURL(/\/studio(\?|$)/)
+  await expect(description).toHaveValue('Kept through Back')
+  await expect(page.getByTestId('item-panel-leave')).toHaveCount(0)
 })

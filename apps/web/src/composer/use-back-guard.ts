@@ -1,12 +1,17 @@
 'use client'
 
-// The browser's Back while something is unsaved (#1369). Back cannot be refused, so an extra
-// history entry of the same address is held in front of the page: Back takes that one, the entry
-// is put back, and the caller asks. `release` gives the extra entry up again and resolves once
-// the address may be changed.
+// The browser's Back while something is unsaved (#1369). An extra history entry of the same
+// address is held in front of the page: Back takes that one, the entry is put back, and the caller
+// asks. `release` gives the extra entry up again and resolves once the address may be changed.
+// While `saving` there may be no such entry, so the step itself is refused (#1438), where the
+// browser can: it has `window.navigation` and calls the step cancelable.
 import { useCallback, useEffect, useRef } from 'react'
 
-export function useBackGuard(active: boolean, onBack: () => void): () => Promise<void> {
+export function useBackGuard(
+  active: boolean,
+  onBack: () => void,
+  saving: boolean,
+): () => Promise<void> {
   const held = useRef(false)
   const releasing = useRef<{ done: Promise<void>; finish: () => void } | null>(null)
   const back = useRef(onBack)
@@ -44,6 +49,17 @@ export function useBackGuard(active: boolean, onBack: () => void): () => Promise
     window.addEventListener('popstate', popped)
     return () => window.removeEventListener('popstate', popped)
   }, [hold])
+
+  useEffect(() => {
+    if (!saving) return
+    const refuse = (event: NavigateEvent) => {
+      // Never `release`'s own step back: the save waits for it.
+      if (event.navigationType === 'traverse' && event.cancelable && !releasing.current)
+        event.preventDefault()
+    }
+    window.navigation?.addEventListener('navigate', refuse)
+    return () => window.navigation?.removeEventListener('navigate', refuse)
+  }, [saving])
 
   useEffect(() => {
     if (active && !held.current && !releasing.current) hold()

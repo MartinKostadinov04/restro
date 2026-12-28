@@ -248,9 +248,13 @@ export function ItemSheet({
   // back and then refreshing reloads the whole page (Next 16). So the entry is given up while
   // `busy`, every save waits for that, and a refused save takes it again. The switch, sold out and
   // a new tag run from that entry: tried in a browser, they reload nothing and keep the draft.
-  const release = useBackGuard(changed && (!busy || progress !== null), () => {
-    if (!busy) setAsking(true)
-  })
+  const release = useBackGuard(
+    changed && (!busy || progress !== null),
+    () => {
+      if (!busy) setAsking(true)
+    },
+    busy,
+  )
 
   const setData = useCallback(
     (next: ItemSheetData) => setLoaded({ status: 'ready', data: next }),
