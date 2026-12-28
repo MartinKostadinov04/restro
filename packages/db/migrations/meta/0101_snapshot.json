@@ -1,6 +1,6 @@
 {
-  "id": "695a82ce-09b3-4fd6-9bf5-a495c1e959a3",
-  "prevId": "77f6008d-ea58-46cd-a591-5b1ac485e5f4",
+  "id": "58376473-bbc7-4ae0-8136-86383a7d466d",
+  "prevId": "4e698d96-9cbf-41dc-a67a-55213b646473",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -3826,6 +3826,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "cause_seq": {
+          "name": "cause_seq",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
         "details": {
           "name": "details",
           "type": "jsonb",
@@ -4012,6 +4018,28 @@
           ],
           "isUnique": false,
           "where": "\"restro\".\"log_entries\".\"payment_id\" is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "log_entries_cause_seq_idx": {
+          "name": "log_entries_cause_seq_idx",
+          "columns": [
+            {
+              "expression": "cause_seq",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "seq",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"restro\".\"log_entries\".\"cause_seq\" is not null",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -5371,6 +5399,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "paying_paused_seq": {
+          "name": "paying_paused_seq",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
         "refund_route_off_at": {
           "name": "refund_route_off_at",
           "type": "timestamp with time zone",
@@ -6269,6 +6303,42 @@
           "primaryKey": false,
           "notNull": false
         },
+        "unknown_at": {
+          "name": "unknown_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "answer": {
+          "name": "answer",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "answered_at": {
+          "name": "answered_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "answered_by": {
+          "name": "answered_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "no_receipt_at": {
+          "name": "no_receipt_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "no_receipt_by": {
+          "name": "no_receipt_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "source": {
           "name": "source",
           "type": "text",
@@ -6524,7 +6594,7 @@
         },
         "payment_refunds_line": {
           "name": "payment_refunds_line",
-          "value": "(\"restro\".\"payment_refunds\".\"origin\" = 'line') = (\"restro\".\"payment_refunds\".\"line_position\" is not null) and (\"restro\".\"payment_refunds\".\"line_position\" is null or \"restro\".\"payment_refunds\".\"line_position\" >= 1) and (\"restro\".\"payment_refunds\".\"confirmed_at\" is null or \"restro\".\"payment_refunds\".\"origin\" = 'line')"
+          "value": "(\"restro\".\"payment_refunds\".\"origin\" = 'line') = (\"restro\".\"payment_refunds\".\"line_position\" is not null) and (\"restro\".\"payment_refunds\".\"line_position\" is null or \"restro\".\"payment_refunds\".\"line_position\" >= 1) and (\"restro\".\"payment_refunds\".\"confirmed_at\" is null or \"restro\".\"payment_refunds\".\"origin\" in ('line', 'share_ended'))"
         },
         "payment_refunds_id_format": {
           "name": "payment_refunds_id_format",
@@ -6541,6 +6611,18 @@
         "payment_refunds_storno": {
           "name": "payment_refunds_storno",
           "value": "(\"restro\".\"payment_refunds\".\"storno_at\" is null) = (\"restro\".\"payment_refunds\".\"storno_by\" is null) and (\"restro\".\"payment_refunds\".\"storno_by\" is null or \"restro\".\"payment_refunds\".\"storno_by\" ~ '^(system|guest|(user|staff|integration|operator):[A-Za-z0-9][A-Za-z0-9_.:-]{0,127})$')"
+        },
+        "payment_refunds_unknown": {
+          "name": "payment_refunds_unknown",
+          "value": "\"restro\".\"payment_refunds\".\"unknown_at\" is null or \"restro\".\"payment_refunds\".\"origin\" in ('line', 'share_ended')"
+        },
+        "payment_refunds_answer": {
+          "name": "payment_refunds_answer",
+          "value": "(\"restro\".\"payment_refunds\".\"answer\" is null) = (\"restro\".\"payment_refunds\".\"answered_at\" is null) and (\"restro\".\"payment_refunds\".\"answer\" is null) = (\"restro\".\"payment_refunds\".\"answered_by\" is null) and (\"restro\".\"payment_refunds\".\"answer\" is null or (\"restro\".\"payment_refunds\".\"unknown_at\" is not null and \"restro\".\"payment_refunds\".\"answer\" in ('refunded', 'not_refunded') and \"restro\".\"payment_refunds\".\"answered_by\" ~ '^(system|guest|(user|staff|integration|operator):[A-Za-z0-9][A-Za-z0-9_.:-]{0,127})$')) and (\"restro\".\"payment_refunds\".\"answer\" is distinct from 'not_refunded' or \"restro\".\"payment_refunds\".\"failed_at\" is not null or \"restro\".\"payment_refunds\".\"provider_refund_ref\" is not null)"
+        },
+        "payment_refunds_no_receipt": {
+          "name": "payment_refunds_no_receipt",
+          "value": "(\"restro\".\"payment_refunds\".\"no_receipt_at\" is null) = (\"restro\".\"payment_refunds\".\"no_receipt_by\" is null) and (\"restro\".\"payment_refunds\".\"no_receipt_by\" is null or \"restro\".\"payment_refunds\".\"no_receipt_by\" ~ '^(system|guest|(user|staff|integration|operator):[A-Za-z0-9][A-Za-z0-9_.:-]{0,127})$')"
         },
         "payment_refunds_source": {
           "name": "payment_refunds_source",
@@ -6632,6 +6714,18 @@
           "primaryKey": false,
           "notNull": false
         },
+        "cause_seq": {
+          "name": "cause_seq",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "request_id": {
+          "name": "request_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "at": {
           "name": "at",
           "type": "timestamp with time zone",
@@ -6676,6 +6770,28 @@
             }
           ],
           "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "payment_steps_cause_seq_idx": {
+          "name": "payment_steps_cause_seq_idx",
+          "columns": [
+            {
+              "expression": "cause_seq",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "seq",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"restro\".\"payment_steps\".\"cause_seq\" is not null",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -6745,7 +6861,11 @@
         },
         "payment_steps_lines": {
           "name": "payment_steps_lines",
-          "value": "\"restro\".\"payment_steps\".\"lines\" is null or (\"restro\".\"payment_steps\".\"step\" = 'undoIsolate' and \"restro\".\"payment_steps\".\"outcome\" = 'attempting'\n        and case when jsonb_typeof(\"restro\".\"payment_steps\".\"lines\") = 'array'\n          then jsonb_array_length(\"restro\".\"payment_steps\".\"lines\") between 1 and 500\n            and not jsonb_path_exists(\"restro\".\"payment_steps\".\"lines\", '$[*] ? (@.type() != \"object\" || !exists(@.pos) || !exists(@.quantity) || !exists(@.amountMinor) || @.pos.type() != \"string\" || !(@.pos like_regex \"^.{1,200}$\") || @.quantity.type() != \"string\" || !(@.quantity like_regex \"^-?(0|[1-9][0-9]{0,14})([.][0-9]{1,6})?$\") || @.amountMinor.type() != \"number\" || @.amountMinor.floor() != @.amountMinor)')\n          else false end)"
+          "value": "\"restro\".\"payment_steps\".\"lines\" is null or (((\"restro\".\"payment_steps\".\"step\" = 'undoIsolate' and \"restro\".\"payment_steps\".\"outcome\" = 'attempting')\n          or (\"restro\".\"payment_steps\".\"step\" = 'linesLeft' and \"restro\".\"payment_steps\".\"outcome\" = 'done'))\n        and case when jsonb_typeof(\"restro\".\"payment_steps\".\"lines\") = 'array'\n          then jsonb_array_length(\"restro\".\"payment_steps\".\"lines\") between 1 and 500\n            and not jsonb_path_exists(\"restro\".\"payment_steps\".\"lines\", '$[*] ? (@.type() != \"object\" || !exists(@.pos) || !exists(@.quantity) || !exists(@.amountMinor) || @.pos.type() != \"string\" || !(@.pos like_regex \"^.{1,200}$\") || @.quantity.type() != \"string\" || !(@.quantity like_regex \"^-?(0|[1-9][0-9]{0,14})([.][0-9]{1,6})?$\") || @.amountMinor.type() != \"number\" || @.amountMinor.floor() != @.amountMinor)')\n          else false end)"
+        },
+        "payment_steps_request_id": {
+          "name": "payment_steps_request_id",
+          "value": "\"restro\".\"payment_steps\".\"request_id\" is null or (\"restro\".\"payment_steps\".\"outcome\" <> 'attempting' and \"restro\".\"payment_steps\".\"request_id\" ~ '^req_[A-Za-z0-9]{1,64}$')"
         },
         "payment_steps_source": {
           "name": "payment_steps_source",
@@ -7871,6 +7991,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "provider_at": {
+          "name": "provider_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
         "received_at": {
           "name": "received_at",
           "type": "timestamp with time zone",
@@ -7880,6 +8006,18 @@
         },
         "handled_at": {
           "name": "handled_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "outcome": {
+          "name": "outcome",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "team_told_at": {
+          "name": "team_told_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
@@ -7916,6 +8054,22 @@
           ],
           "isUnique": false,
           "where": "\"restro\".\"provider_notices\".\"handled_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "provider_notices_untold_idx": {
+          "name": "provider_notices_untold_idx",
+          "columns": [
+            {
+              "expression": "seq",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"restro\".\"provider_notices\".\"team_told_at\" is null and \"restro\".\"provider_notices\".\"kind\" = 'access_lost' and \"restro\".\"provider_notices\".\"outcome\" = 'unknown_account'",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -7959,6 +8113,10 @@
         "provider_notices_handled_after_received": {
           "name": "provider_notices_handled_after_received",
           "value": "\"restro\".\"provider_notices\".\"handled_at\" is null or \"restro\".\"provider_notices\".\"handled_at\" >= \"restro\".\"provider_notices\".\"received_at\""
+        },
+        "provider_notices_outcome": {
+          "name": "provider_notices_outcome",
+          "value": "\"restro\".\"provider_notices\".\"outcome\" is null or (\"restro\".\"provider_notices\".\"handled_at\" is not null and \"restro\".\"provider_notices\".\"outcome\" in ('recorded', 'queued', 'connection', 'unchanged', 'no_handler', 'unknown_account', 'not_ours', 'refused'))"
         },
         "provider_notices_source": {
           "name": "provider_notices_source",
@@ -9561,6 +9719,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "venue_id": {
+          "name": "venue_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "edited_at": {
           "name": "edited_at",
           "type": "timestamp with time zone",
@@ -9657,6 +9821,34 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "roles_venue_shipped_unique": {
+          "name": "roles_venue_shipped_unique",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "venue_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "kind",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"restro\".\"roles\".\"kind\" in ('venue_owner', 'manager', 'staff') and \"restro\".\"roles\".\"venue_id\" is not null and \"restro\".\"roles\".\"archived_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -9668,6 +9860,16 @@
           "columnsFrom": ["tenant_id"],
           "columnsTo": ["id"],
           "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "roles_venue_fk": {
+          "name": "roles_venue_fk",
+          "tableFrom": "roles",
+          "tableTo": "venues",
+          "schemaTo": "restro",
+          "columnsFrom": ["tenant_id", "venue_id"],
+          "columnsTo": ["tenant_id", "id"],
+          "onDelete": "no action",
           "onUpdate": "no action"
         }
       },
@@ -9681,6 +9883,10 @@
       },
       "policies": {},
       "checkConstraints": {
+        "roles_venue": {
+          "name": "roles_venue",
+          "value": "\"restro\".\"roles\".\"venue_id\" is null or \"restro\".\"roles\".\"kind\" is null or \"restro\".\"roles\".\"kind\" in ('venue_owner', 'manager', 'staff')"
+        },
         "roles_id_format": {
           "name": "roles_id_format",
           "value": "\"restro\".\"roles\".\"id\" ~ '^rl_[0-9A-Za-z]+$'"
@@ -13823,6 +14029,28 @@
           ],
           "isUnique": true,
           "where": "\"restro\".\"staff_members\".\"pin_hmac\" is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "staff_members_live_account_unique": {
+          "name": "staff_members_live_account_unique",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"restro\".\"staff_members\".\"user_id\" is not null and \"restro\".\"staff_members\".\"archived_at\" is null",
           "concurrently": false,
           "method": "btree",
           "with": {}
