@@ -4,9 +4,10 @@
 // failed human checks stop at their own limit, each one reaching nothing. With #293's DA-1: a
 // "Send and pay" whose pay part the phone's own limits drop still sends its bill lines, and the
 // Pay's wait is neither taken twice nor freed.
-import { randomUUID } from 'node:crypto'
 
+import { randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { seedAuthority } from '../access/seed-authority'
 
 import { apply } from '../apply/apply'
 import { provisionMenu } from '../apply/provision'
@@ -174,7 +175,9 @@ describe.skipIf(!hasDatabase)('the Send limits count Sends that go out (RR-26)',
         ops,
       }) as unknown as ChangeSet
     const run = async (changes: ChangeSet) => {
-      expect((await apply(world.app, world.tenantId, changes)).rejected).toEqual([])
+      expect(
+        (await apply(world.app, world.tenantId, changes, seedAuthority(world.tenantId))).rejected,
+      ).toEqual([])
     }
     await run(
       changeSet('manual', MANAGER, [
@@ -246,12 +249,17 @@ describe.skipIf(!hasDatabase)('the Send limits count Sends that go out (RR-26)',
       menu.id,
     ])
     await world.declareCapabilities({ notesReachTicket: true, firstItemsOpenBill: true })
-    await setSoldOutTonight(world.app, world.tenantId, {
-      venueId: world.venueId,
-      itemIds: [cola as NodeId],
-      soldOut: true,
-      actor: MANAGER,
-    })
+    await setSoldOutTonight(
+      world.app,
+      world.tenantId,
+      {
+        venueId: world.venueId,
+        itemIds: [cola as NodeId],
+        soldOut: true,
+        actor: MANAGER,
+      },
+      seedAuthority(world.tenantId),
+    )
   })
 
   afterAll(async () => {

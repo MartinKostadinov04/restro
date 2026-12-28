@@ -1,0 +1,461 @@
+// A menu write asks the person's own rights inside its own transaction (the permissions plan, §4):
+// against Postgres as restro_app, with roles given one fine permission at a time. Which permission
+// a change asks is `core/apply/needs.test.ts`; here, that it is asked, of whom, and at which venue.
+
+import { withTenant } from '@restro/db'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+
+import { type Authority, PERMISSION_LIST_VERSION, type PermissionKey } from '../../access'
+import { seedAuthority } from '../../access/seed-authority'
+import { apply } from '../../apply/apply'
+import { startEnrichmentRun, writeEnrichment } from '../../apply/enrichment-runs'
+import { importMenu } from '../../apply/menus'
+import { provisionMenu, provisionVenue } from '../../apply/provision'
+import { setSoldOutTonight } from '../../apply/sold-out'
+import { hasDatabase, testSlug } from '../../apply/test-database'
+import type { ChangeSet } from '../../change-set'
+import { type NodeId, newId } from '../../ids'
+import { roleRows } from '../../testing/role-rows'
+import { openServiceWorld, type ServiceWorld } from '../../testing/service-world'
+import type { ServiceActor } from '../context'
+import {
+  copyAuthority,
+  fillAuthority,
+  fillUndoAuthority,
+  menuAuthority,
+  putBackAsNewAuthority,
+  stylesAuthority,
+} from './authority'
+
+describe.skipIf(!hasDatabase)('a menu write asks who is writing', () => {
+  let world: ServiceWorld
+  /** Two venues of the organisation, each with a menu and a section on it. */
+  let here: string
+  let there: string
+  const menuOf: Record<string, NodeId> = {}
+  const sectionOf: Record<string, NodeId> = {}
+  /** On the menu here; on both menus; on the menu there; on none. */
+  let mine: NodeId
+  let shared: NodeId
+  let theirs: NodeId
+  let loose: NodeId
+  const refused = { name: 'ApplyError', code: 'not_allowed' }
+
+  const eur = (amountMinor: number) => ({ amount_minor: amountMinor, currency: 'EUR' })
+  const set = (id: string, fieldKey: string, value: unknown, scope = 'master') => ({
+    op: 'setField',
+    node: { id },
+    fieldKey,
+    layer: 'manual',
+    scope,
+    value,
+  })
+  const create = (id: string, nodeType = 'item', parent: unknown = null) => ({
+    op: 'createNode',
+    id,
+    nodeType,
+    parent,
+    status: 'active',
+  })
+  const place = (itemId: string, sectionId: string, sortKey = 'a0') => ({
+    op: 'setPlacement',
+    section: { id: sectionId },
+    item: { id: itemId },
+    sortKey,
+  })
+  const changeSet = (actor: string, ops: unknown[], source = 'manual') =>
+    ({
+      id: newId('cs'),
+      source,
+      jobId: newId('jb'),
+      actor,
+      observedAt: new Date().toISOString(),
+      ops,
+    }) as ChangeSet
+
+  interface Person {
+    readonly userId: string
+    readonly actor: ServiceActor
+  }
+  /** Somebody with a role at each venue that holds exactly these permissions. */
+  async function person(at: Record<string, readonly PermissionKey[]>): Promise<Person> {
+    const rows = roleRows(world.owner, world.tenantId)
+    const userId = await world.addUser('member')
+    const staffMemberId = await rows.personOf(userId)
+    for (const [venueId, permissions] of Object.entries(at)) {
+      const roleId = newId('rl')
+      await world.owner.query(
+        `insert into restro.roles
+           (id, tenant_id, venue_id, name, permissions, kind, catalogue_seen, source, actor, job_id)
+         values ($1, $2, $3, $4, $5, null, $6, 'restro', 'system', 'test-seed')`,
+        [roleId, world.tenantId, venueId, roleId, [...permissions], PERMISSION_LIST_VERSION],
+      )
+      await rows.holdAtVenue(staffMemberId, venueId, roleId)
+    }
+    return { userId, actor: { kind: 'user', userId, sessionId: `ses-${userId}` } }
+  }
+  const editing = (who: Person, venueId = here) =>
+    menuAuthority({ tenantId: world.tenantId, venueId, actor: who.actor })
+  const write = (
+    who: Person,
+    ops: unknown[],
+    more: { venueId?: string; atomic?: boolean; authority?: Authority<'edit'> } = {},
+  ) =>
+    apply(
+      world.app,
+      world.tenantId,
+      changeSet(`user:${who.userId}`, ops),
+      more.authority ?? editing(who, more.venueId),
+      { atomic: more.atomic ?? true },
+    )
+  const seed = async (ops: unknown[]) => {
+    const set = changeSet('user:us_seed', ops)
+    const result = await apply(world.app, world.tenantId, set, seedAuthority(world.tenantId))
+    expect(result.rejected).toEqual([])
+  }
+  const eventsOf = async (nodeId: string) => {
+    const { rows } = await world.owner.query<{ op: string; field_key: string; actor: string }>(
+      'select op, field_key, actor from restro.events where node_id = $1 order by seq',
+      [nodeId],
+    )
+    return rows
+  }
+  const lines = async (nodeId: string) => (await eventsOf(nodeId)).length
+  /** The write is refused, and leaves nothing of itself behind. */
+  async function refuses(attempt: () => Promise<unknown>, ...nodeIds: string[]) {
+    const before = await Promise.all(nodeIds.map(lines))
+    await expect(attempt()).rejects.toMatchObject(refused)
+    expect(await Promise.all(nodeIds.map(lines))).toEqual(before)
+  }
+
+  beforeAll(async () => {
+    world = await openServiceWorld('menu-authority')
+    here = world.venueId
+    const other = { name: 'Bar', slug: testSlug('menu-authority-bar') }
+    there = (await provisionVenue(world.app, world.tenantId, other)).id
+    for (const venueId of [here, there]) {
+      const menuId = (await provisionMenu(world.app, world.tenantId, venueId)).id
+      menuOf[venueId] = menuId
+      sectionOf[venueId] = newId('nd')
+      await seed([create(sectionOf[venueId], 'section', { id: menuId })])
+    }
+    ;[mine, shared, theirs, loose] = [newId('nd'), newId('nd'), newId('nd'), newId('nd')]
+    await seed([
+      ...[mine, shared, theirs, loose].map((id) => create(id)),
+      place(mine, section(here), 'a0'),
+      place(shared, section(here), 'a1'),
+      place(shared, section(there), 'a0'),
+      place(theirs, section(there), 'a1'),
+    ])
+  }, 60_000)
+  afterAll(() => world?.close())
+
+  const section = (venueId: string) => sectionOf[venueId] as NodeId
+
+  it('writes what they may, under their own name', async () => {
+    const who = await person({ [here]: ['menu.see', 'menu.item_price'] })
+    await write(who, [set(mine, 'price', eur(500))])
+    expect((await eventsOf(mine)).at(-1)).toEqual({
+      op: 'setField',
+      field_key: 'price',
+      actor: `user:${who.userId}`,
+    })
+    await refuses(() => write(who, [set(mine, 'name', { bg_BG: 'Мохито' })]), mine)
+  })
+
+  it('refuses the whole change for one permission, also where it may be accepted in part', async () => {
+    const who = await person({ [here]: ['menu.see', 'menu.item_text'] })
+    const ops = [
+      set(mine, 'description', { bg_BG: 'С лайм' }),
+      set(mine, 'price', eur(600)),
+      set(mine, 'portion', 'not a portion'),
+    ]
+    for (const atomic of [false, true]) {
+      await refuses(() => write(who, ops, { atomic }), mine)
+    }
+    // Without the price, the part that is valid is accepted and the rest is not.
+    const result = await write(who, [ops[0], ops[2]], { atomic: false })
+    expect(result.rejected).toHaveLength(1)
+    expect((await eventsOf(mine)).at(-1)?.field_key).toBe('description')
+  })
+
+  it('asks nothing for a change that leaves everything as it was', async () => {
+    const editor = await person({ [here]: ['menu.see', 'menu.item_text'] })
+    const nobody = await person({})
+    const ops = [set(mine, 'internal_note', 'Shake it')]
+    await write(editor, ops)
+    const before = await lines(mine)
+    await write(nobody, ops)
+    expect(await lines(mine)).toBe(before)
+  })
+
+  describe('an item on the menus of two venues', () => {
+    const price = (minor: number) => [set(shared, 'price', eur(minor))]
+
+    it('needs the permission at both', async () => {
+      const one = await person({ [here]: ['menu.see', 'menu.item_price'], [there]: ['menu.see'] })
+      await refuses(() => write(one, price(700)), shared)
+      const both = await person({
+        [here]: ['menu.see', 'menu.item_price'],
+        [there]: ['menu.see', 'menu.item_price'],
+      })
+      await write(both, price(700))
+      await write(both, price(710), { venueId: there })
+    })
+
+    it('needs it only at one for sold out', async () => {
+      const sold = (who: Person, venueId: string, itemIds: NodeId[]) =>
+        setSoldOutTonight(
+          world.app,
+          world.tenantId,
+          { venueId, itemIds, soldOut: true, actor: `user:${who.userId}` },
+          editing(who, venueId),
+        )
+      const who = await person({ [here]: ['menu.see', 'menu.item_sold_out'] })
+      const before = await lines(shared)
+      await sold(who, here, [shared])
+      expect(await lines(shared)).toBeGreaterThan(before)
+      const nobody = await person({ [here]: ['menu.see'] })
+      await refuses(() => sold(nobody, here, [shared, mine]), shared, mine)
+    })
+
+    it('counts the venue a change puts the item on, and seeing it where it is', async () => {
+      const keys = ['menu.see', 'menu.item_place'] as const
+      const ops = [place(theirs, section(here), 'a5')]
+      const blind = await person({ [here]: keys })
+      await refuses(() => write(blind, ops), theirs)
+      const both = await person({ [here]: keys, [there]: ['menu.see'] })
+      // Its price is asked at both once it is on both, also in the same change.
+      const priced = await person({
+        [here]: [...keys, 'menu.item_price'],
+        [there]: ['menu.see'],
+      })
+      await refuses(() => write(priced, [...ops, set(theirs, 'price', eur(100))]), theirs)
+      await write(both, ops)
+    })
+  })
+
+  it('an item the named venue does not have is not its to change', async () => {
+    const other = newId('nd')
+    await seed([create(other), place(other, section(there), 'a6')])
+    const both = await person({
+      [here]: ['menu.see', 'menu.item_price'],
+      [there]: ['menu.see', 'menu.item_price'],
+    })
+    await refuses(() => write(both, [set(other, 'price', eur(100))]), other)
+    await write(both, [set(other, 'price', eur(100))], { venueId: there })
+  })
+
+  it('an item on no menu asks the named venue alone', async () => {
+    const who = await person({ [here]: ['menu.see', 'menu.item_price'] })
+    await write(who, [set(loose, 'price', eur(300))])
+    await refuses(() => write(who, [set(loose, 'price', eur(310))], { venueId: there }), loose)
+  })
+
+  it('adding an item with a price needs the price permission too', async () => {
+    const adds = (id: string) => [
+      create(id),
+      set(id, 'name', { bg_BG: 'Ново' }),
+      place(id, section(here), 'a7'),
+    ]
+    const adder = await person({ [here]: ['menu.see', 'menu.item_add'] })
+    const [plain, priced] = [newId('nd'), newId('nd')]
+    await write(adder, adds(plain))
+    await refuses(() => write(adder, [...adds(priced), set(priced, 'price', eur(900))]), priced)
+    const both = await person({ [here]: ['menu.see', 'menu.item_add', 'menu.item_price'] })
+    await write(both, [...adds(priced), set(priced, 'price', eur(900))])
+  })
+
+  it('a section of another venue’s menu is not the named venue’s to change', async () => {
+    const keys = ['menu.see', 'menu.section_name'] as const
+    const both = await person({ [here]: keys, [there]: keys })
+    const ops = [set(section(there), 'title', { bg_BG: 'Коктейли' })]
+    await refuses(() => write(both, ops), section(there))
+    await write(both, ops, { venueId: there })
+  })
+
+  describe('who the change says it is by', () => {
+    it('must be the one who is asked', async () => {
+      const who = await person({ [here]: ['menu.see', 'menu.item_price'] })
+      const ops = [set(mine, 'price', eur(510))]
+      const as = (actor: string, source = 'manual', tenantId = world.tenantId, what = ops) =>
+        apply(
+          world.app,
+          world.tenantId,
+          changeSet(actor, what, source),
+          menuAuthority({ tenantId, venueId: here, actor: who.actor }),
+        )
+      await refuses(() => as('user:us_somebody'), mine)
+      await refuses(() => as(`operator:${who.userId}`), mine)
+      await refuses(() => as('system'), mine)
+      await refuses(() => as(`user:${who.userId}`, 'manual', newId('tn')), mine)
+      const till = newId('in')
+      const record = { sourceRecordId: newId('sr'), mappingVersion: 1 }
+      const byTill = [{ ...set(mine, 'price', eur(510)), layer: 'till', ...record }]
+      await refuses(() => as(`integration:${till}`, `till:${till}`, world.tenantId, byTill), mine)
+    })
+
+    it('is asked for even when nothing changes', async () => {
+      const who = await person({ [here]: ['menu.see'] })
+      const active = { op: 'setNodeStatus', node: { id: mine }, status: 'active' }
+      const set = changeSet('user:us_somebody', [active])
+      await expect(apply(world.app, world.tenantId, set, editing(who))).rejects.toMatchObject(
+        refused,
+      )
+    })
+
+    it('Restro’s own hiding is signed only by putting an item back as new', async () => {
+      const who = await person({ [here]: ['menu.see', 'menu.item_hide'] })
+      const hide = () =>
+        changeSet('system', [{ op: 'setNodeStatus', node: { id: loose }, status: 'hidden' }])
+      const person1 = { tenantId: world.tenantId, venueId: here, actor: who.actor }
+      const by = (authority: Authority<'edit'>) =>
+        apply(world.app, world.tenantId, hide(), authority)
+      await refuses(() => by(menuAuthority(person1)), loose)
+      await by(putBackAsNewAuthority(person1))
+      expect((await eventsOf(loose)).at(-1)?.actor).toBe('system')
+      const nobody = await person({ [here]: ['menu.see'] })
+      const show = changeSet('system', [
+        { op: 'setNodeStatus', node: { id: loose }, status: 'active' },
+      ])
+      const authority = putBackAsNewAuthority({ ...person1, actor: nobody.actor })
+      await refuses(() => apply(world.app, world.tenantId, show, authority), loose)
+    })
+
+    it('Restro’s team holds everything, under its own name', async () => {
+      const userId = await world.addUser()
+      const actor = { kind: 'operator', userId, sessionId: `ses-${userId}` } as const
+      const change = (minor: number) =>
+        apply(
+          world.app,
+          world.tenantId,
+          changeSet(`operator:${userId}`, [set(shared, 'price', eur(minor))]),
+          menuAuthority({ tenantId: world.tenantId, venueId: here, actor }),
+        )
+      // Not on the team yet.
+      await refuses(() => change(810), shared)
+      await world.addOperator(userId)
+      await change(820)
+      expect((await eventsOf(shared)).at(-1)?.actor).toBe(`operator:${userId}`)
+    })
+  })
+
+  it('the answer is read inside the write, so a right taken away before it counts', async () => {
+    const who = await person({ [here]: ['menu.see', 'menu.item_price'] })
+    const authority = editing(who)
+    await write(who, [set(mine, 'price', eur(520))], { authority })
+    await world.owner.query(
+      `update restro.role_assignments a set ended_at = now() from restro.staff_members s
+        where s.id = a.staff_member_id and s.user_id = $1`,
+      [who.userId],
+    )
+    await refuses(() => write(who, [set(mine, 'price', eur(530))], { authority }), mine)
+  })
+
+  describe('the bulk writers', () => {
+    const filling = async (who: Person, ops: unknown[]) => {
+      const scope = { venueId: here, menuId: menuOf[here] as NodeId }
+      const run = await startEnrichmentRun(world.app, world.tenantId, {
+        ...scope,
+        itemIds: [mine],
+        actor: `user:${who.userId}`,
+      } as Parameters<typeof startEnrichmentRun>[2])
+      if (!run.ok) throw new Error(run.reason)
+      return writeEnrichment(
+        world.app,
+        world.tenantId,
+        { ...scope, runId: run.runId, itemId: mine, actor: `user:${who.userId}` },
+        fillAuthority({ tenantId: world.tenantId, venueId: here, actor: who.actor }),
+        () => ops as never,
+      )
+    }
+    const everything = [
+      'menu.see',
+      'menu.fill_from_file',
+      'menu.item_price',
+      'menu.item_name',
+      'menu.item_text',
+      'menu.menu_copy',
+    ] as const
+
+    it('core itself refuses a price sent through a fill, whoever sends it', async () => {
+      const who = await person({ [here]: everything })
+      const before = await lines(mine)
+      expect(await filling(who, [set(mine, 'price', eur(1))])).toEqual({
+        ok: true,
+        outcome: { kind: 'left_out', reason: 'refused' },
+      })
+      // With a description beside it, neither is written.
+      const both = [set(mine, 'description', { bg_BG: 'Нов' }), set(mine, 'price', eur(1))]
+      expect(await filling(who, both)).toMatchObject({ outcome: { reason: 'refused' } })
+      expect(await lines(mine)).toBe(before)
+      expect(await filling(who, both.slice(0, 1))).toMatchObject({ outcome: { kind: 'saved' } })
+    })
+
+    it('a fill asks its own permission, not the one of the text it writes', async () => {
+      const editor = await person({ [here]: ['menu.see', 'menu.item_text'] })
+      const text = [set(mine, 'description', { bg_BG: 'По рецепта' })]
+      expect(await filling(editor, text)).toMatchObject({ outcome: { reason: 'refused' } })
+      const filler = await person({ [here]: ['menu.see', 'menu.fill_from_file'] })
+      expect(await filling(filler, text)).toMatchObject({ outcome: { kind: 'saved' } })
+    })
+
+    it('a bulk writer’s authority carries nothing past its own limits, even forced', async () => {
+      const who = await person({ [here]: everything })
+      const at = { tenantId: world.tenantId, venueId: here, actor: who.actor }
+      const ops = [set(mine, 'price', eur(2))]
+      for (const authority of [fillAuthority(at), fillUndoAuthority(at)]) {
+        await refuses(
+          () => write(who, ops, { authority: authority as unknown as Authority<'edit'> }),
+          mine,
+        )
+      }
+      const copy = copyAuthority({ ...at, fromVenueId: there }) as unknown as Authority<'edit'>
+      await refuses(() => write(who, ops, { authority: copy }), mine)
+    })
+
+    it('a copy asks to copy here and to see the menu there', async () => {
+      const copy = (who: Person, fromVenueId = there) =>
+        importMenu(
+          world.app,
+          world.tenantId,
+          {
+            fromVenueId: there,
+            fromMenuId: menuOf[there] as NodeId,
+            toVenueId: here,
+            actor: `user:${who.userId}`,
+          },
+          copyAuthority({ tenantId: world.tenantId, venueId: here, actor: who.actor, fromVenueId }),
+        )
+      const menus = async () =>
+        (
+          await withTenant(world.app, world.tenantId, (tx) =>
+            tx.execute(`select id from restro.menus where venue_id = '${here}'`),
+          )
+        ).rows.length
+      const before = await menus()
+      const keys = ['menu.see', 'menu.menu_copy'] as const
+      for (const at of [{ [here]: keys }, { [here]: ['menu.see'], [there]: keys }] as const) {
+        const who = await person(at)
+        await expect(copy(who)).rejects.toMatchObject(refused)
+      }
+      const who = await person({ [here]: keys, [there]: ['menu.see'] })
+      // Made for another venue than the one it is used on.
+      await expect(copy(who, here)).rejects.toMatchObject(refused)
+      expect(await menus()).toBe(before)
+      expect(await copy(who)).toMatchObject({ ok: true })
+      expect(await menus()).toBe(before + 1)
+    })
+  })
+
+  it('a Style of the organisation asks nobody of one venue', async () => {
+    const authority = (who: Person) =>
+      stylesAuthority({ tenantId: world.tenantId, actor: who.actor })
+    const who = await person({ [here]: ['menu.see', 'design.edit', 'menu.item_price'] })
+    // An item is never the organisation's own to change without a venue.
+    await refuses(
+      () => write(who, [set(mine, 'price', eur(1))], { authority: authority(who) }),
+      mine,
+    )
+  })
+})

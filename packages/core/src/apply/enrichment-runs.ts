@@ -30,6 +30,7 @@ import {
 import { type WriteTx, withTenantWrite } from '@restro/db/write'
 import { and, asc, eq, inArray, or, type SQL, sql } from 'drizzle-orm'
 
+import type { AnyOf, Authority } from '../access'
 import { parseAssetVariants } from '../asset-variants'
 import {
   type Actor,
@@ -45,7 +46,7 @@ import type { MenuDocument } from '../document/types'
 import { canonicalJson } from '../hash'
 import { isId, type NodeId, newId } from '../ids'
 import { CHANGE_LOG_DAYS, cutoff } from '../purge'
-import { ApplyError, applyInTransaction } from './apply'
+import { ApplyError, type ApplyResult, applyInTransaction, notAllowed, requireVenue } from './apply'
 import { lockTenantDocument } from './lock'
 import { lockLiveVenue, venueRefusalText } from './venue-lock'
 
@@ -232,9 +233,11 @@ export async function writeEnrichment(
     readonly actor: Actor
     readonly now?: Date
   },
+  authority: Authority<'fill'>,
   plan: EnrichmentPlanner,
 ): Promise<{ readonly ok: true; readonly outcome: EnrichmentOutcome } | Refused> {
   const { venueId, runId, itemId } = input
+  requireVenue(authority, venueId)
   const answer = (outcome: EnrichmentOutcome) => ({ ok: true, outcome }) as const
   const leftOut = (reason: EnrichmentLeftOut) => answer({ kind: 'left_out', reason })
   const step = inVenue(pool, tenantId, input, async (tx) => {
@@ -282,10 +285,13 @@ export async function writeEnrichment(
     if (!(await picturesReady(tx, ops, held))) return leftOut('picture_not_ready')
     try {
       const changeSet = changeSetOf(input, runId, ops)
-      await applyInTransaction(tx, tenantId, changeSet, { atomic: true })
+      await applyInTransaction(tx, tenantId, changeSet, authority, { atomic: true })
     } catch (error) {
+      if (!(error instanceof ApplyError)) throw error
+      // One item's own answer: it may be on the menu of a venue where they may not fill in.
+      if (error.code === 'not_allowed') return leftOut('refused')
       // Its message may hold a value, so only its codes are read.
-      if (!(error instanceof ApplyError) || error.rejected.length === 0) throw error
+      if (error.rejected.length === 0) throw error
       const stale = error.rejected.some((rejection) => rejection.code === 'stale_value')
       return leftOut(stale ? 'changed_since' : 'refused')
     }
@@ -436,9 +442,19 @@ export async function undoEnrichmentRun(
     readonly from?: number
     readonly now?: Date
   },
+  authority: Authority<'fill_undo'>,
 ): Promise<EnrichmentUndoBatch | Refused> {
   const now = input.now ?? new Date()
-  const undo = await inVenue(pool, tenantId, input, (tx) => openUndo(tx, tenantId, input, now))
+  requireVenue(authority, input.venueId)
+  const undo = await inVenue(pool, tenantId, input, async (tx) => {
+    // Asked here too, so an Undo with nothing to put back opens no run for somebody who may not.
+    const stated = { tenantId, source: 'manual', actor: input.actor }
+    const asks: AnyOf[] = [[{ key: 'menu.fill_from_file', venueId: input.venueId }]]
+    if ((await authority.check(tx, stated, asks)) === null) {
+      throw notAllowed('undoing an upload here is not permitted')
+    }
+    return openUndo(tx, tenantId, input, now)
+  })
   if (!undo.ok) return undo
 
   // Never past what this Undo has handled, so it cannot finish over items it did not look at.
@@ -448,7 +464,7 @@ export async function undoEnrichmentRun(
   const left: EnrichmentLeft[] = []
   for (const itemId of itemIds) {
     const item = await inVenue(pool, tenantId, input, (tx) =>
-      undoItem(tx, tenantId, input, undo, itemId as NodeId),
+      undoItem(tx, tenantId, input, authority, undo, itemId as NodeId),
     )
     if (!item.ok) return item
     if (item.restored) restored += 1
@@ -525,6 +541,7 @@ async function undoItem(
   tx: WriteTx,
   tenantId: string,
   input: { readonly runId: string; readonly actor: Actor; readonly now?: Date },
+  authority: Authority<'fill_undo'>,
   undo: OpenUndo,
   itemId: NodeId,
 ): Promise<{ ok: true; restored: boolean; left: EnrichmentLeft[] }> {
@@ -606,7 +623,17 @@ async function undoItem(
   }
   if (ops.length === 0) return { ok: true, restored, left }
   // Not atomic: a value that cannot go back does not hold up the item's others.
-  const { rejected } = await applyInTransaction(tx, tenantId, changeSetOf(input, undo.undoId, ops))
+  const changeSet = changeSetOf(input, undo.undoId, ops)
+  let rejected: ApplyResult['rejected']
+  try {
+    ;({ rejected } = await applyInTransaction(tx, tenantId, changeSet, authority))
+  } catch (error) {
+    // The item is now on another venue's menu too, where this person may not write: nothing of it
+    // goes back, and like any item that cannot, it doesn't hold up the others.
+    if (!(error instanceof ApplyError && error.code === 'not_allowed')) throw error
+    for (const { fieldKey } of ops) left.push({ itemId, fieldKey, reason: 'refused' })
+    return { ok: true, restored, left }
+  }
   for (const { code, fieldKey = '' } of rejected) {
     left.push({ itemId, fieldKey, reason: code === 'stale_value' ? 'changed_since' : 'refused' })
   }

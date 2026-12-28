@@ -9,6 +9,7 @@ import { and, eq, sql } from 'drizzle-orm'
 import * as fc from 'fast-check'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { seedAuthority } from '../access/seed-authority'
 
 import type { ChangeSet } from '../change-set'
 import { tillVenueLinks } from '../connectors/till-venues'
@@ -43,7 +44,12 @@ describe('input checks (no database needed)', () => {
     ['an unknown field', { value: true }],
   ])('refuses %s before touching the database', async (_label, overrides) => {
     await expect(
-      setSoldOutTonight(unusedPool, newId('tn'), { ...valid, ...overrides } as never),
+      setSoldOutTonight(
+        unusedPool,
+        newId('tn'),
+        { ...valid, ...overrides } as never,
+        seedAuthority(newId('tn')),
+      ),
     ).rejects.toMatchObject({ name: 'SoldOutError', code: 'invalid_input' })
   })
 })
@@ -104,7 +110,7 @@ describe.skipIf(!hasDatabase)('sold out tonight (as the restro_app role)', () =>
     mappingVersion: 1,
   })
   async function run(ops: unknown[], source = 'manual') {
-    const result = await apply(app, tenant, changeSet(source, ops))
+    const result = await apply(app, tenant, changeSet(source, ops), seedAuthority(tenant))
     expect(result.rejected).toEqual([])
   }
   const mark = (ids: readonly string[], soldOut: boolean, now: Date) =>
@@ -112,6 +118,7 @@ describe.skipIf(!hasDatabase)('sold out tonight (as the restro_app role)', () =>
       app,
       tenant,
       { venueId, itemIds: [...ids] as NodeId[], soldOut, actor: manager },
+      seedAuthority(tenant),
       { now },
     )
   const overlayAt = async (now: Date) =>
@@ -356,6 +363,7 @@ describe.skipIf(!hasDatabase)('sold out tonight (as the restro_app role)', () =>
             value: true,
           },
         ]),
+        seedAuthority(tenant),
       )
       expect(result.applied).toBe(0)
       expect(result.rejected).toMatchObject([{ code: 'less_cautious' }])
@@ -377,6 +385,7 @@ describe.skipIf(!hasDatabase)('sold out tonight (as the restro_app role)', () =>
               scope: `venue:${venueId}`,
             },
           ]),
+          seedAuthority(tenant),
         ),
       ).rejects.toMatchObject({ code: 'invalid_change_set' })
       expect((await rowsOf(barsyOff)).map((row) => row.layer)).toEqual(['till'])
@@ -447,12 +456,17 @@ describe.skipIf(!hasDatabase)('sold out tonight (as the restro_app role)', () =>
       }
       // Another tenant's session sees none of this tenant's nodes or venues.
       await expect(
-        setSoldOutTonight(app, otherTenant, {
-          venueId,
-          itemIds: [handMade[0]],
-          soldOut: true,
-          actor: manager,
-        }),
+        setSoldOutTonight(
+          app,
+          otherTenant,
+          {
+            venueId,
+            itemIds: [handMade[0]],
+            soldOut: true,
+            actor: manager,
+          },
+          seedAuthority(otherTenant),
+        ),
       ).rejects.toBeInstanceOf(SoldOutError)
       // The other tenant's attempt wrote nothing for this evening.
       const tonight = (await rowsOf(handMade[0])).filter(
@@ -479,6 +493,7 @@ describe.skipIf(!hasDatabase)('sold out tonight (as the restro_app role)', () =>
           app,
           tenant,
           { venueId: posVenue, itemIds: [barsyOn], soldOut, actor: manager },
+          seedAuthority(tenant),
           { now: night },
         )
       // The mark goes in the venue’s service edition, as it does on a hand-made venue: rule 5
@@ -497,12 +512,17 @@ describe.skipIf(!hasDatabase)('sold out tonight (as the restro_app role)', () =>
 
     it('refuses an unknown venue', async () => {
       await expect(
-        setSoldOutTonight(app, tenant, {
-          venueId: newId('vn'),
-          itemIds: [handMade[0]],
-          soldOut: true,
-          actor: manager,
-        }),
+        setSoldOutTonight(
+          app,
+          tenant,
+          {
+            venueId: newId('vn'),
+            itemIds: [handMade[0]],
+            soldOut: true,
+            actor: manager,
+          },
+          seedAuthority(tenant),
+        ),
       ).rejects.toMatchObject({ code: 'unknown_venue' })
     })
   })

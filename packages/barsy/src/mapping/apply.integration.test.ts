@@ -4,6 +4,7 @@
 // modifier groups take their `supplement_group` link, so their barsy values land too.
 //
 // It lives here because it needs both sides: barsy may import core, never the other way round.
+
 import { newId } from '@restro/core'
 import {
   apply,
@@ -13,6 +14,7 @@ import {
   provisionTenant,
   provisionVenue,
 } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 // Test-only reach into core's database test set-up and db's read entry point (barsy itself has
@@ -108,7 +110,7 @@ describe.skipIf(!hasDatabase)('mapCatalogue → apply(): the demo catalogue and 
   it('applies with zero refused writes, and the document holds what was mapped', async () => {
     const changeSet = mapping.changeSet
     if (changeSet === null) throw new Error('the mapping produced no change set')
-    const result = await apply(app, tenant, changeSet)
+    const result = await apply(app, tenant, changeSet, seedAuthority(tenant))
     expect(result.rejected).toEqual([])
     expect(result.skipped).toBe(0)
     expect(result.applied + result.unchanged).toBe(changeSet.ops.length)
@@ -155,7 +157,7 @@ describe.skipIf(!hasDatabase)('mapCatalogue → apply(): the demo catalogue and 
   it('applying the same output again changes nothing; every placement is skipped', async () => {
     const changeSet = mapping.changeSet
     if (changeSet === null) throw new Error('the mapping produced no change set')
-    const again = await apply(app, tenant, { ...changeSet, id: newId('cs') })
+    const again = await apply(app, tenant, { ...changeSet, id: newId('cs') }, seedAuthority(tenant))
     expect(again).toMatchObject({ applied: 0, rejected: [], eventsWritten: 0, skipped: 59 })
   })
 })

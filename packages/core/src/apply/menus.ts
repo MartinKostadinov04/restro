@@ -23,6 +23,7 @@ import { type WriteTx, withTenantWrite } from '@restro/db/write'
 import { and, asc, eq, isNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
+import type { Authority } from '../access'
 import {
   ActorSchema,
   type ChangeSet,
@@ -35,10 +36,12 @@ import { idSchema, type NodeId, newId, type VenueId } from '../ids'
 import { checkMenuName } from '../menus'
 import { sortKeyBetween } from '../sort-keys'
 import { VENUE_MENU_TEMPLATE } from '../templates/venue-menu'
-import { type ApplyResult, applyInTransaction } from './apply'
+import { type ApplyResult, applyInTransaction, notAllowed, requireVenue } from './apply'
 import type { ChangeTrace } from './change-trace'
+import { copyAsks } from './check'
 import { readMenuDocument } from './load-document'
 import { lockTenantDocument } from './lock'
+import { NOT_COPIED_FIELDS } from './needs'
 import { lockLiveVenue, venueRefusalText } from './venue-lock'
 
 /** Why a menu writer refused. Nothing is written when one is returned. */
@@ -507,21 +510,20 @@ export type ImportMenuResult =
     }
   | MenuFailure
 
-/** The fields a copy leaves out: a venue's own vocabulary (tags are per venue, D60). */
-const NOT_COPIED_FIELDS = new Set(['tags'])
-
 /**
  * Copies a hand-made venue's menu into another hand-made venue, once (D88, "Import menu"): a new
  * menu with the source's sections, specials, items, modifier groups and options, their
  * manual-layer values (except `tags`: the vocabulary is the venue's own) and their placements, as
  * one atomic change set. Archived nodes and rejected values are left out; the copy has no link to
  * the source afterwards. Both venues must be hand-made (`till_venue`); the source menu must be in
- * use and the source venue's (`unknown_source`).
+ * use and the source venue's (`unknown_source`). A person needs to copy menus here and to see the
+ * menu there: asked before the first row, because a menu with nothing on it is copied too.
  */
 export async function importMenu(
   pool: DbPool,
   tenantId: string,
   input: ImportMenuInput,
+  authority: Authority<'copy'>,
   options: { readonly now?: Date; readonly trace?: ChangeTrace | undefined } = {},
 ): Promise<ImportMenuResult> {
   const name = checkMenuName(input.name)
@@ -553,6 +555,13 @@ export async function importMenu(
         return failure('unknown_source', `the source venue has no menu ${input.fromMenuId} in use`)
       }
       const doc = await readMenuDocument(tx, input.fromMenuId)
+
+      requireVenue(authority, input.toVenueId)
+      const stated = { tenantId, source: 'manual', actor: actor.data }
+      const mayCopy =
+        (authority.isSystem || authority.fromVenueId === input.fromVenueId) &&
+        (await authority.check(tx, stated, copyAsks(authority))) !== null
+      if (!mayCopy) throw notAllowed('copying this menu here is not permitted')
 
       const sortKey = keyAt(await venueMenuOrder(tx, input.toVenueId), 'end', null)
       if (sortKey === null) return failure('invalid_input', 'no position for the new menu')
@@ -680,7 +689,7 @@ export async function importMenu(
               createdNodeIds: [],
               eventsWritten: 0,
             }
-          : await applyInTransaction(tx, tenantId, changeSet, { atomic: true })
+          : await applyInTransaction(tx, tenantId, changeSet, authority, { atomic: true })
       // The menu's own row names nobody, as `createMenu`'s does not.
       await options.trace?.(tx, { venueId: input.toVenueId, what: 'menus' })
       return { ok: true, menu: toSummary(row, liveMenuId), copied: counts, result }

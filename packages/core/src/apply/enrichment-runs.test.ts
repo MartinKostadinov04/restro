@@ -1,10 +1,12 @@
 // Save and Undo of "Fill in from a file" (D208) against Postgres as the restro_app role: what one
 // run writes, what a closed run refuses, what Undo puts back and leaves alone, and the races between
 // them. Everything here is made up (D190).
+
 import { createPool, type DbPool, events, fieldValues, jobRuns, withTenant } from '@restro/db'
 import { and, asc, eq } from 'drizzle-orm'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { seedAuthority } from '../access/seed-authority'
 
 import type { ChangeSet, ClearField, FieldWrite } from '../change-set'
 import { type NodeId, newId } from '../ids'
@@ -49,7 +51,7 @@ describe.skipIf(!hasDatabase)('filling in from a file: a run and its Undo (as re
       observedAt: new Date().toISOString(),
       ops,
     } as ChangeSet
-    await apply(app, tenant, changeSet, { atomic: true })
+    await apply(app, tenant, changeSet, seedAuthority(tenant), { atomic: true })
   }
   const byPos = (ops: unknown[]) => edit(ops, `till:${integration}`)
   const set = (item: string, fieldKey: string, value: unknown, more: object = {}): FieldWrite =>
@@ -104,12 +106,23 @@ describe.skipIf(!hasDatabase)('filling in from a file: a run and its Undo (as re
     at = scope,
   ) => {
     const planner = typeof plan === 'function' ? plan : () => plan
-    const answer = await writeEnrichment(app, tenant, { ...at, runId, itemId, actor }, planner)
+    const answer = await writeEnrichment(
+      app,
+      tenant,
+      { ...at, runId, itemId, actor },
+      seedAuthority(tenant, 'fill', { venueId: at.venueId }),
+      planner,
+    )
     return answer.ok ? answer.outcome : answer.error
   }
   const text = (itemId: string, en: string) => [set(itemId, 'description', { en_US: en })]
   const undo = (runId: string, more: object = {}) =>
-    undoEnrichmentRun(app, tenant, { ...scope, runId, actor: 'user:us_undoer', ...more })
+    undoEnrichmentRun(
+      app,
+      tenant,
+      { ...scope, runId, actor: 'user:us_undoer', ...more },
+      seedAuthority(tenant, 'fill_undo', { venueId: scope.venueId }),
+    )
   /** Calls Undo until it has finished, as the page does. */
   const undoAll = async (runId: string) => {
     const batches: EnrichmentUndoBatch[] = []
@@ -331,7 +344,14 @@ describe.skipIf(!hasDatabase)('filling in from a file: a run and its Undo (as re
       expect(undoId).not.toBe(runId)
       expect(await undo(undoId)).toMatchObject(refusal)
       // Another organisation does not see the venue, let alone the run.
-      expect(await undoEnrichmentRun(app, otherTenant, { ...scope, runId, actor })).toMatchObject({
+      expect(
+        await undoEnrichmentRun(
+          app,
+          otherTenant,
+          { ...scope, runId, actor },
+          seedAuthority(otherTenant, 'fill_undo', { venueId: scope.venueId }),
+        ),
+      ).toMatchObject({
         error: 'unknown_venue',
       })
     })
