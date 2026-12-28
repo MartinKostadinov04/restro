@@ -7,6 +7,7 @@ import {
   NOT_ENDED_CODES,
   PAYMENT_END_REASONS,
   PREPAYMENT_END_REASONS,
+  PROVIDER_REFUSAL_REASONS,
   SONG_MONEY_REASONS,
 } from '@restro/core/service'
 import { createTranslator } from 'next-intl'
@@ -243,5 +244,14 @@ describe('who let a payment go', () => {
     expect(why({ ...booking, reason: 'cancelled' })).toBeNull()
     expect(why({ ...booking, reason: 'hold_expired' })).toBeNull()
     expect(why({ ...booking, reason: 'access_removed' })?.key).toBe('pw_access_removed')
+  })
+})
+
+// The service path imports no connector (core's `no-outbound.test.ts`), so it keeps its own list of
+// the refusal codes it stores. This file may read both: a code added to the contract alone would be
+// stored with no name in the service.
+describe('the refusal codes the service stores', () => {
+  it('are the ones of the connector contract, one for one', () => {
+    expect([...PROVIDER_REFUSAL_REASONS]).toEqual([...PAYMENT_REFUSAL_CODES])
   })
 })

@@ -6,8 +6,8 @@
 
 /**
  * The provider's own refusal codes, stored as they came. The service imports no connector
- * (`no-outbound.test.ts`), so this is its own list; a test on the connectors' side keeps it the same
- * as the contract's (`connectors/payment/refusal-reasons.test.ts`).
+ * (`no-outbound.test.ts`), so this is its own list; a test of the web app's server keeps it the same
+ * as the contract's (`apps/web/src/server/tonight/payment-why.test.ts`).
  */
 export const PROVIDER_REFUSAL_REASONS = [
   'amount_too_small',
