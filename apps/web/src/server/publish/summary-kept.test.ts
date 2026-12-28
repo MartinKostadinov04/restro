@@ -2,6 +2,7 @@
 // nothing a menu's draft hangs on has moved, neither the menu nor its published body is read; an
 // edit to a field, a tag, a picture, a venue setting or a publish gives a new comparison; and a
 // failure is never kept.
+
 import { createHash } from 'node:crypto'
 import { type ChangeSet, type NodeId, newId, type VenueId } from '@restro/core'
 import {
@@ -15,6 +16,7 @@ import {
   renameVenue,
   setAssetVariants,
 } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { createPool, type DbPool } from '@restro/db'
 import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -60,7 +62,7 @@ describe.skipIf(!hasDatabase)('the header’s kept comparison (as restro_app)', 
       observedAt: new Date().toISOString(),
       ops,
     } as ChangeSet
-    expect((await apply(app, tenant, changeSet)).rejected).toEqual([])
+    expect((await apply(app, tenant, changeSet, seedAuthority(tenant))).rejected).toEqual([])
   }
   const price = (amount: number) =>
     run([manual(item, 'price', { amount_minor: amount, currency: 'EUR' })])

@@ -4,8 +4,8 @@
 // changes. The change is refused, before anything is written; with nothing depending on the
 // instance it still resets the connection as before; the same address with new credentials is not
 // a change. As the restro_app role, on a real Postgres.
-import { generateKeyPairSync } from 'node:crypto'
 
+import { generateKeyPairSync } from 'node:crypto'
 import { type ChangeSet, newId } from '@restro/core'
 import {
   apply,
@@ -16,6 +16,7 @@ import {
   provisionVenue,
   upsertBarsyVenues,
 } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { createPool, type DbPool } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -83,7 +84,7 @@ describe.skipIf(!hasDatabase)('changing the host of a connection that holds a me
         },
       ],
     }
-    expect((await apply(app, tenant, changeSet)).rejected).toEqual([])
+    expect((await apply(app, tenant, changeSet, seedAuthority(tenant))).rejected).toEqual([])
   }
 
   beforeAll(async () => {

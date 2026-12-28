@@ -2,6 +2,7 @@
 // `changeLanguagesAction` writes, who may call it and what it answers, and what `readLanguagesCard`
 // gives the card. The session is the only fake: it says who is asking and in which organisation.
 // Each role is a real member, since what somebody may do is read from the database.
+
 import { type ChangeSet, newId } from '@restro/core'
 import {
   apply,
@@ -11,6 +12,7 @@ import {
   recordLanguageReport,
 } from '@restro/core/apply'
 import { roleRows } from '@restro/core/role-rows-testing'
+import { seedAuthority } from '@restro/core/seed-authority'
 import type pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -71,28 +73,33 @@ describe.skipIf(!hasDatabase)('the menu languages action (as the restro_app role
       scope: 'master',
       value,
     })
-    await apply(getPool(), tenant, {
-      id: newId('cs'),
-      source: 'manual',
-      jobId: newId('jb'),
-      actor: 'user:us_test',
-      observedAt: new Date().toISOString(),
-      ops: [
-        {
-          op: 'createNode',
-          id: section,
-          nodeType: 'section',
-          parent: { id: menu.id },
-          status: 'active',
-          sortKey: 'end',
-        },
-        manual(section, 'title', { bg_BG: 'Коктейли', en_US: 'Cocktails' }),
-        { op: 'createNode', id: item, nodeType: 'item', parent: null, status: 'active' },
-        manual(item, 'name', { bg_BG: 'Лимонада' }),
-        manual(item, 'price', { amount_minor: 500, currency: 'EUR' }),
-        { op: 'setPlacement', item: { id: item }, section: { id: section }, sortKey: 'end' },
-      ],
-    } as unknown as ChangeSet)
+    await apply(
+      getPool(),
+      tenant,
+      {
+        id: newId('cs'),
+        source: 'manual',
+        jobId: newId('jb'),
+        actor: 'user:us_test',
+        observedAt: new Date().toISOString(),
+        ops: [
+          {
+            op: 'createNode',
+            id: section,
+            nodeType: 'section',
+            parent: { id: menu.id },
+            status: 'active',
+            sortKey: 'end',
+          },
+          manual(section, 'title', { bg_BG: 'Коктейли', en_US: 'Cocktails' }),
+          { op: 'createNode', id: item, nodeType: 'item', parent: null, status: 'active' },
+          manual(item, 'name', { bg_BG: 'Лимонада' }),
+          manual(item, 'price', { amount_minor: 500, currency: 'EUR' }),
+          { op: 'setPlacement', item: { id: item }, section: { id: section }, sortKey: 'end' },
+        ],
+      } as unknown as ChangeSet,
+      seedAuthority(tenant),
+    )
   }
 
   beforeAll(async () => {

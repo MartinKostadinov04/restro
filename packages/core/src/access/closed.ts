@@ -6,10 +6,12 @@
 // - `Access` is what they may do right now: `Held`, cut by the venue's modules and by how they
 //   signed in (a shared tablet adds its own short list). Everything else asks it.
 // - `Can<'key'>` is the proof a passed check returns, and nothing else does.
+// - `Authority` is what a writer asks when only it can work out what a change needs, and `Signed`
+//   is the answer: who the rows of the change carry. The writer writes nothing without it.
 //
 // The makers are for `core/service/access` only, which reads the roles they are made from
 // (dependency-cruiser: `access-makers-only-from-access`); `index.ts` exports none of them, and the
-// three classes as types alone. Nothing here reads anything: no I/O.
+// classes as types alone. Nothing here reads anything: no I/O.
 
 import type { VenueModules } from '../modules'
 import { type SignInLevel, signInReaches } from './entry'
@@ -48,8 +50,16 @@ export type Who =
   /** One of Restro's own jobs, with the reason it may write: there is no person to ask. */
   | { readonly kind: 'system'; readonly reason: SystemReason }
 
-/** Why the system writes. Closed: a new reason is a line here. */
-export type SystemReason = 'sync' | 'purge'
+/**
+ * Why the system writes. Closed: a new reason is a line here.
+ *
+ * - `sync`: the catalogue read from the POS, its pictures and what follows from them.
+ * - `catalogue_upload`: a catalogue file Restro's team uploaded, read by the worker.
+ * - `stock`: the POS's stock marks, set and lapsed.
+ * - `seed`: seed and demo scripts and tests, never the app or the worker
+ *   (`seed-authority-only-from-tests-and-seeds`).
+ */
+export type SystemReason = 'sync' | 'catalogue_upload' | 'stock' | 'seed'
 
 /** One role a person has, and where. */
 export type HeldRole =
@@ -232,6 +242,11 @@ export class Access {
     Object.freeze(this)
   }
 
+  /** Who it is about; null for somebody who may do nothing. */
+  get who(): Who | null {
+    return this.#who
+  }
+
   /** True when they may do it there, now. */
   holds<K extends PermissionKey>(key: K, where: Where<K>): boolean {
     return this.#may(key, where.venueId)
@@ -354,4 +369,111 @@ export function makeRestroAccess({ tenantId, venues, fresh, userId }: RestroAcce
 /** A guest, the system or a POS integration: nothing. */
 export function makeNoAccess(tenantId: string): Access {
   return new Access(MAKER, tenantId, new Map(), null, () => false)
+}
+
+/**
+ * What an authority may be used for. `edit` asks the permission of each change; the others are the
+ * bulk writers, each with a permission of its own, and core limits what each may write.
+ */
+export type Purpose = 'edit' | 'fill' | 'fill_undo' | 'copy'
+
+/** What a change set says about itself. */
+export interface Stated {
+  readonly tenantId: string
+  readonly source: string
+  readonly actor: string
+}
+
+/** One thing a change needs: any one of these is enough. Nearly always there is only one. */
+export type AnyOf = readonly Need[]
+
+/** A passed check: the author every row of the change carries. Only a check makes one. */
+export class Signed {
+  readonly #who: Who
+  readonly tenantId: string
+  readonly source: string
+  readonly actor: string
+
+  constructor(token: symbol, stated: Stated, who: Who) {
+    onlyFromHere(token)
+    this.tenantId = stated.tenantId
+    this.source = stated.source
+    this.actor = stated.actor
+    this.#who = who
+    Object.freeze(this)
+  }
+
+  /** Who the check passed for. */
+  get who(): Who {
+    return this.#who
+  }
+}
+
+export interface AuthorityInput<P extends Purpose> {
+  readonly purpose: P
+  readonly tenantId: string
+  /** The venue the caller works at; null for the system and for the organisation's own Styles. */
+  readonly venueId: string | null
+  /** A copy: the venue the menu is copied from. */
+  readonly fromVenueId?: string | null
+  /** True for the source and author this authority may write under. */
+  readonly signs: (source: string, actor: string) => boolean
+  /**
+   * Reads what the person may do, inside the writer's own transaction (`unknown` here: this folder
+   * knows no database). A system reason has nobody to ask.
+   */
+  readonly asks:
+    | { readonly access: (tx: unknown) => Promise<Access> }
+    | { readonly reason: SystemReason }
+}
+
+/**
+ * Handed to a writer that alone can tell what a change needs, because that follows from the old
+ * values and the new ones. It names who acts: a person, Restro's team, or the system with a reason.
+ */
+export class Authority<P extends Purpose = Purpose> {
+  readonly #input: AuthorityInput<P>
+  readonly purpose: P
+  readonly venueId: string | null
+  readonly fromVenueId: string | null
+
+  constructor(token: symbol, input: AuthorityInput<P>) {
+    onlyFromHere(token)
+    this.#input = input
+    this.purpose = input.purpose
+    this.venueId = input.venueId
+    this.fromVenueId = input.fromVenueId ?? null
+    Object.freeze(this)
+  }
+
+  /** True when there is nobody to ask: what a change needs isn't worked out for the system. */
+  get isSystem(): boolean {
+    return 'reason' in this.#input.asks
+  }
+
+  /** True when the change set is this organisation's and its stated source and author are ours. */
+  signs(stated: Stated): boolean {
+    const { tenantId, signs } = this.#input
+    return stated.tenantId === tenantId && signs(stated.source, stated.actor)
+  }
+
+  /**
+   * The one check: every entry of `needs` must be held (any one permission inside it), and the
+   * change must state this author. Null when anything is missing; a person who asks nothing gets
+   * null too. Restro's team holds everything, so its people pass the same way.
+   */
+  async check(tx: unknown, stated: Stated, needs: readonly AnyOf[]): Promise<Signed | null> {
+    if (!this.signs(stated)) return null
+    const { asks } = this.#input
+    if ('reason' in asks) return new Signed(MAKER, stated, { kind: 'system', reason: asks.reason })
+    if (needs.length === 0) return null
+    const access = await asks.access(tx)
+    const who = access.who
+    const held = needs.every((anyOf) => anyOf.some((need) => access.holdsAll([need])))
+    return held && who !== null ? new Signed(MAKER, stated, who) : null
+  }
+}
+
+export function makeAuthority<P extends Purpose>(input: AuthorityInput<P>): Authority<P> {
+  return new Authority(MAKER, input)
 }

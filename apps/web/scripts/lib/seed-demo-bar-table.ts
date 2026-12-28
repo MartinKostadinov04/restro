@@ -5,6 +5,7 @@
 // no pause), the venue in the Style the test asks for, and the menu published through the real
 // publisher. The menu's items are the POS's, so they are orderable: a hand-made item never is.
 // Idempotent: each run gives the table a new code, ends its sitting and opens a new one.
+
 import { createPublishStore, publishStoreConfig, writeTableTokenFile } from '@restro/assets'
 import {
   type ChangeSet,
@@ -31,6 +32,7 @@ import {
   startJobRun,
   updateIntegration,
 } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { integrations, venues, withTenant } from '@restro/db'
 import { styleCases } from '@restro/shell/testing'
 import { and, eq, isNull } from 'drizzle-orm'
@@ -131,21 +133,26 @@ async function setStyle(pool: Pool, tenantId: string, venueId: VenueId, style: S
   )
   const values = styleCases().find((one) => one.id === `style:${style}`)?.values
   if (venue === undefined || values === undefined) throw new Error('the Style could not be set')
-  const applied = await apply(pool, tenantId, {
-    id: newId('cs'),
-    source: 'manual',
-    jobId: newId('jb'),
-    actor: 'system',
-    observedAt: new Date().toISOString(),
-    ops: [
-      {
-        op: 'setDesign',
-        venueId,
-        expectedRevision: readDesign(venue.settings).revision,
-        design: { style, values, logo_asset_id: null },
-      },
-    ],
-  } as ChangeSet)
+  const applied = await apply(
+    pool,
+    tenantId,
+    {
+      id: newId('cs'),
+      source: 'manual',
+      jobId: newId('jb'),
+      actor: 'system',
+      observedAt: new Date().toISOString(),
+      ops: [
+        {
+          op: 'setDesign',
+          venueId,
+          expectedRevision: readDesign(venue.settings).revision,
+          design: { style, values, logo_asset_id: null },
+        },
+      ],
+    } as ChangeSet,
+    seedAuthority(tenantId),
+  )
   if (applied.rejected.length > 0) {
     throw new Error(`the Style was refused: ${JSON.stringify(applied.rejected)}`)
   }

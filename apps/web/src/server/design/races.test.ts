@@ -2,6 +2,7 @@
 // is told when two Style saves race, when Undo meets a reused name, and when a saved Style or a
 // venue's design holds something the contract no longer allows. The owner must get a clear
 // answer, never a database error.
+
 import {
   BASIC_DESIGN_VALUES,
   DEFAULT_DESIGN,
@@ -10,6 +11,7 @@ import {
   styleValuesOf,
 } from '@restro/core'
 import { provisionTenant, provisionVenue } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import type pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
@@ -79,13 +81,18 @@ describe.skipIf(!hasDatabase)('the Design page’s server side under races (as r
       await owner.query('delete from restro.design_styles where tenant_id = $1', [tenant])
       const answers = await Promise.all(
         ['Night', 'night', ' NIGHT ', 'Night'].map((name) =>
-          saveStyle(getPool(), tenant, {
-            styleId: null,
-            name,
-            style: 'club',
-            values: values(),
-            actor,
-          }).catch((error: unknown) => ({ ok: false as const, error: `threw ${String(error)}` })),
+          saveStyle(
+            getPool(),
+            tenant,
+            {
+              styleId: null,
+              name,
+              style: 'club',
+              values: values(),
+              actor,
+            },
+            seedAuthority(tenant),
+          ).catch((error: unknown) => ({ ok: false as const, error: `threw ${String(error)}` })),
         ),
       )
       expect(answers.filter((a) => a.ok)).toHaveLength(1)
@@ -98,37 +105,62 @@ describe.skipIf(!hasDatabase)('the Design page’s server side under races (as r
   })
 
   it('answers Undo of a Style whose name was reused with name_taken', async () => {
-    const first = await saveStyle(getPool(), tenant, {
-      styleId: null,
-      name: 'Night',
-      style: 'club',
-      values: values(),
-      actor,
-    })
+    const first = await saveStyle(
+      getPool(),
+      tenant,
+      {
+        styleId: null,
+        name: 'Night',
+        style: 'club',
+        values: values(),
+        actor,
+      },
+      seedAuthority(tenant),
+    )
     if (!first.ok) throw new Error('setup')
-    await setStyleStatus(getPool(), tenant, { styleId: first.styleId, status: 'removed', actor })
-    await saveStyle(getPool(), tenant, {
-      styleId: null,
-      name: 'night',
-      style: 'club',
-      values: values(),
-      actor,
-    })
+    await setStyleStatus(
+      getPool(),
+      tenant,
+      { styleId: first.styleId, status: 'removed', actor },
+      seedAuthority(tenant),
+    )
+    await saveStyle(
+      getPool(),
+      tenant,
+      {
+        styleId: null,
+        name: 'night',
+        style: 'club',
+        values: values(),
+        actor,
+      },
+      seedAuthority(tenant),
+    )
     expect(
-      await setStyleStatus(getPool(), tenant, { styleId: first.styleId, status: 'active', actor }),
+      await setStyleStatus(
+        getPool(),
+        tenant,
+        { styleId: first.styleId, status: 'active', actor },
+        seedAuthority(tenant),
+      ),
     ).toEqual({ ok: false, error: 'name_taken' })
   })
 
   it('answers a Style id that another organisation already holds without a database error', async () => {
     const taken = newId('ds')
     await put('club', 'Theirs', values(), otherTenant, taken)
-    const answer = await saveStyle(getPool(), tenant, {
-      styleId: taken,
-      name: 'Mine',
-      style: 'club',
-      values: values(),
-      actor,
-    }).catch((error: unknown) => ({ threw: String(error).slice(0, 100) }))
+    const answer = await saveStyle(
+      getPool(),
+      tenant,
+      {
+        styleId: taken,
+        name: 'Mine',
+        style: 'club',
+        values: values(),
+        actor,
+      },
+      seedAuthority(tenant),
+    ).catch((error: unknown) => ({ threw: String(error).slice(0, 100) }))
     // Not a thrown unique-key violation: the action would turn that into a bare "failed", and the
     // refusal would tell a caller that the id exists in another organisation.
     expect(answer).not.toHaveProperty('threw')

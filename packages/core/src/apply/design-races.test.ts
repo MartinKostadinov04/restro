@@ -2,10 +2,12 @@
 // against a real Postgres as restro_app, with many writers at once and a publish in the middle.
 // Each test states the invariant it holds. Every loop here went red once under a deliberate
 // mutation before it was kept (the mutation is named in the audit's robustness.md).
+
 import { createPool, type DbPool } from '@restro/db'
 import * as fc from 'fast-check'
 import type pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { seedAuthority } from '../access/seed-authority'
 
 import type { ChangeSet } from '../change-set'
 import type { DesignValues } from '../design/contract'
@@ -79,12 +81,17 @@ describe.skipIf(!hasDatabase)('the designer wave under concurrency (as restro_ap
 
   const saveDesign = (expectedRevision: number, design: DesignContent, venue: string = venueId) => {
     const set = changeSet([{ op: 'setDesign', venueId: venue, expectedRevision, design }])
-    return apply(app, tenant, set).then((result) => ({ set, result }))
+    return apply(app, tenant, set, seedAuthority(tenant)).then((result) => ({ set, result }))
   }
   const saveStyle = (styleId: string, content: SavedStyleContent, tenantId = tenant) =>
-    apply(app, tenantId, changeSet([{ op: 'setStyle', styleId, content }]))
+    apply(app, tenantId, changeSet([{ op: 'setStyle', styleId, content }]), seedAuthority(tenantId))
   const setStatus = (styleId: string, status: 'active' | 'removed') =>
-    apply(app, tenant, changeSet([{ op: 'setStyleStatus', styleId, status }]))
+    apply(
+      app,
+      tenant,
+      changeSet([{ op: 'setStyleStatus', styleId, status }]),
+      seedAuthority(tenant),
+    )
 
   const storedSettings = async () =>
     (
@@ -165,6 +172,7 @@ describe.skipIf(!hasDatabase)('the designer wave under concurrency (as restro_ap
         manual(item, 'allergens', []),
         { op: 'setPlacement', item: { id: item }, section: { id: section }, sortKey: 'end' },
       ]),
+      seedAuthority(tenant),
     )
     expect(made.rejected).toEqual([])
   }, 60_000)
@@ -466,6 +474,7 @@ describe.skipIf(!hasDatabase)('the designer wave under concurrency (as restro_ap
           { op: 'setStyle', styleId: newId('ds'), content: styleContent('Fresh', 2) },
           { op: 'setStyle', styleId: newId('ds'), content: styleContent('dup', 3) },
         ]),
+        seedAuthority(tenant),
       )
       expect(result).toMatchObject({ applied: 1, eventsWritten: 1 })
       expect(await liveStyles()).toHaveLength(2)

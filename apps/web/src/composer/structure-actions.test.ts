@@ -2,6 +2,7 @@
 // restro_app role: deleting, renaming and laying out sections, deleting and renaming items, on a
 // venue made by hand and on a venue with a till, and the menu each action names (a venue has
 // several; a binned menu or another venue's is refused). The session is the only fake.
+
 import { type ChangeSet, newId } from '@restro/core'
 import {
   apply,
@@ -15,6 +16,7 @@ import {
   recordLanguageReport,
 } from '@restro/core/apply'
 import { roleRows } from '@restro/core/role-rows-testing'
+import { seedAuthority } from '@restro/core/seed-authority'
 import type pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -113,14 +115,19 @@ describe.skipIf(!hasDatabase)('the structure actions of S6 (as the restro_app ro
     { op: 'setPlacement', item: { id }, section: { id: sectionId }, sortKey: 'end' },
   ]
   const change = (source: string, ops: unknown[]) =>
-    apply(getPool(), tenant, {
-      id: newId('cs'),
-      source,
-      jobId: newId('jb'),
-      actor: source === 'manual' ? 'system' : `integration:${integration}`,
-      observedAt: new Date().toISOString(),
-      ops,
-    } as ChangeSet).then((result) => expect(result.rejected).toEqual([]))
+    apply(
+      getPool(),
+      tenant,
+      {
+        id: newId('cs'),
+        source,
+        jobId: newId('jb'),
+        actor: source === 'manual' ? 'system' : `integration:${integration}`,
+        observedAt: new Date().toISOString(),
+        ops,
+      } as ChangeSet,
+      seedAuthority(tenant),
+    ).then((result) => expect(result.rejected).toEqual([]))
 
   const status = async (id: string) =>
     (await owner.query<{ status: string }>('select status from restro.nodes where id = $1', [id]))
@@ -417,14 +424,19 @@ describe.skipIf(!hasDatabase)('the structure actions of S6 (as the restro_app ro
 
   describe('renameSectionAction', () => {
     it('refuses to write over a name changed since it was loaded (#1370)', async () => {
-      await apply(getPool(), tenant, {
-        id: newId('cs'),
-        source: 'manual',
-        jobId: newId('jb'),
-        actor: 'system',
-        observedAt: new Date().toISOString(),
-        ops: [manual(ids.food, 'title', { bg_BG: 'Храна', en_US: 'Theirs' })],
-      } as ChangeSet)
+      await apply(
+        getPool(),
+        tenant,
+        {
+          id: newId('cs'),
+          source: 'manual',
+          jobId: newId('jb'),
+          actor: 'system',
+          observedAt: new Date().toISOString(),
+          ops: [manual(ids.food, 'title', { bg_BG: 'Храна', en_US: 'Theirs' })],
+        } as ChangeSet,
+        seedAuthority(tenant),
+      )
       const save = (own: object) =>
         renameSectionAction({
           venueId: hand,
@@ -439,14 +451,19 @@ describe.skipIf(!hasDatabase)('the structure actions of S6 (as the restro_app ro
     })
 
     it('renames a section of the venue’s own in the language given, keeping the others', async () => {
-      await apply(getPool(), tenant, {
-        id: newId('cs'),
-        source: 'manual',
-        jobId: newId('jb'),
-        actor: 'system',
-        observedAt: new Date().toISOString(),
-        ops: [manual(ids.food, 'title', { bg_BG: 'Храна', en_US: 'Food' })],
-      } as ChangeSet)
+      await apply(
+        getPool(),
+        tenant,
+        {
+          id: newId('cs'),
+          source: 'manual',
+          jobId: newId('jb'),
+          actor: 'system',
+          observedAt: new Date().toISOString(),
+          ops: [manual(ids.food, 'title', { bg_BG: 'Храна', en_US: 'Food' })],
+        } as ChangeSet,
+        seedAuthority(tenant),
+      )
       expect(
         await renameSectionAction({
           venueId: hand,
@@ -471,14 +488,19 @@ describe.skipIf(!hasDatabase)('the structure actions of S6 (as the restro_app ro
         })
       const stored = async () => (await values(ids.food, 'title'))[0]?.value
       // What a main language chosen later leaves behind: a title that says English only.
-      await apply(getPool(), tenant, {
-        id: newId('cs'),
-        source: 'manual',
-        jobId: newId('jb'),
-        actor: 'system',
-        observedAt: new Date().toISOString(),
-        ops: [manual(ids.food, 'title', { en_US: 'Fod' })],
-      } as ChangeSet)
+      await apply(
+        getPool(),
+        tenant,
+        {
+          id: newId('cs'),
+          source: 'manual',
+          jobId: newId('jb'),
+          actor: 'system',
+          observedAt: new Date().toISOString(),
+          ops: [manual(ids.food, 'title', { en_US: 'Fod' })],
+        } as ChangeSet,
+        seedAuthority(tenant),
+      )
       expect(await write({ en_US: 'Food' })).toEqual({ ok: true })
       expect(await stored()).toEqual({ en_US: 'Food' })
       expect(await write({ bg_BG: 'Храна' })).toEqual({ ok: true })

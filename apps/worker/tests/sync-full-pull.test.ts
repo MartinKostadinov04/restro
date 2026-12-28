@@ -2,6 +2,7 @@
 // second pull that changes nothing, a failing page, absence (rule 6) with the race guard and the
 // one-venue guard, paging that halves, combos, and the refused writes that reach job_runs. As
 // restro_app, on a real Postgres, through the job's real handler.
+
 import {
   type ChangeSet,
   JOB_NAMES,
@@ -11,6 +12,7 @@ import {
   VENUE_MENU_TEMPLATE,
 } from '@restro/core'
 import { apply, loadMenuDocument, provisionVenue, upsertBarsyVenues } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 // Test-only reach into barsy's mapping to name the node it would derive (not exported on purpose).
@@ -350,7 +352,9 @@ describe.skipIf(!hasDatabase)('barsy-full-pull', () => {
           },
         ],
       }
-      expect((await apply(world.pool, world.tenantId, enrich)).rejected).toEqual([])
+      expect(
+        (await apply(world.pool, world.tenantId, enrich, seedAuthority(world.tenantId))).rejected,
+      ).toEqual([])
 
       const visibleItem = async () => {
         const doc = await loadMenuDocument(world.pool, world.tenantId, world.menuId as NodeId)
@@ -576,7 +580,9 @@ describe.skipIf(!hasDatabase)('barsy-full-pull', () => {
         },
       ],
     }
-    expect((await apply(world.pool, world.tenantId, occupy)).rejected).toEqual([])
+    expect(
+      (await apply(world.pool, world.tenantId, occupy, seedAuthority(world.tenantId))).rejected,
+    ).toEqual([])
 
     await pull()
     const run = await lastPull()

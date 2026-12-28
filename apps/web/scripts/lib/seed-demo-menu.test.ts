@@ -2,6 +2,7 @@
 // again (nothing may change), then load, resolve and build the view the screen gets. Runs when
 // DATABASE_URL_OWNER is set (after `pnpm db:migrate && pnpm db:roles`), like the other database
 // tests; CI sets it and then the test is required.
+
 import {
   type ChangeSet,
   mergeDocumentParts,
@@ -17,6 +18,7 @@ import {
   provisionTenant,
   provisionVenue,
 } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { createPool, type DbPool } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -176,6 +178,7 @@ describe.skipIf(!hasDatabase)('the demo menu against Postgres (as the restro_app
         scope: 'master',
         value: true,
       }),
+      seedAuthority(tenant),
     )
     expect(show.rejected.map((rejection) => rejection.code)).toEqual(['less_cautious'])
     await apply(
@@ -188,6 +191,7 @@ describe.skipIf(!hasDatabase)('the demo menu against Postgres (as the restro_app
         layer: 'manual',
         scope: 'master',
       }),
+      seedAuthority(tenant),
     )
     const after = resolve(VENUE_MENU_TEMPLATE, await loadMenuDocument(app, tenant, menu.id), {
       venueScope: `venue:${venueId}`,

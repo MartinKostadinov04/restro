@@ -36,6 +36,7 @@ import {
   VENUE_MENU_TEMPLATE,
   venueLanguages,
 } from '@restro/core'
+import type { Authority } from '@restro/core/apply'
 import {
   ApplyError,
   type ApplyRejection,
@@ -47,11 +48,11 @@ import {
 import { payFirstPossibleAt } from '@restro/core/service'
 import { assets, type DbPool, events, venues, withTenant } from '@restro/db'
 import { and, desc, eq, isNull, lt } from 'drizzle-orm'
-
 import { setItemHiddenOps } from '@/composer/ops'
 import { readNameFallbackNodeIds } from '@/connectors/sync-reads'
 import { liveMenuOf, menuInUse } from '@/server/composer/menu'
 import { logError } from '../log'
+import { refusedPermission } from '../menu-authority'
 import { loadTillLabels, tillLabelOf } from '../till-label'
 
 import { type LayerView, layerMap, layerView, loadedValues, masterValue } from './layers'
@@ -453,6 +454,8 @@ export interface SheetActor {
   readonly userId: string
   /** The person as the change set's actor (`personRecord`). */
   readonly account: PersonActor
+  /** What core asks, inside its own transaction, whether they may make the change. */
+  readonly authority: Authority<'edit'>
 }
 
 const failed = (error: SheetErrorCode, detail?: string, fieldKey?: string): SheetResult => ({
@@ -557,10 +560,13 @@ async function applyOps(
     ops,
   }
   try {
-    const result = await apply(scope.pool, scope.tenantId, changeSet, { atomic: true })
+    const result = await apply(scope.pool, scope.tenantId, changeSet, actor.authority, {
+      atomic: true,
+    })
     const refused = result.rejected[0]
     return refused ? rejectionToError(refused) : null
   } catch (error) {
+    if (refusedPermission(error)) return failed('not_allowed')
     const refused = error instanceof ApplyError ? error.rejected[0] : undefined
     if (refused) return rejectionToError(refused)
     logError('item_sheet_save_failed', error)

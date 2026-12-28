@@ -7,11 +7,12 @@
 // before its first item is not ended by its empty bill; the sitting ends when its bill closes
 // after it held lines, unless a payment holds a payment table; and nothing backend reaches the
 // table's state. Skipped without a database.
-import { createHash, randomUUID } from 'node:crypto'
 
+import { createHash, randomUUID } from 'node:crypto'
 import { withTenantWrite } from '@restro/db/write'
 import { sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { seedAuthority } from '../access/seed-authority'
 
 import { apply } from '../apply/apply'
 import { provisionMenu } from '../apply/provision'
@@ -72,7 +73,9 @@ describe.skipIf(!hasDatabase)('readings of the table bill (as the restro_app rol
         },
       ],
     } as ChangeSet
-    expect((await apply(world.app, world.tenantId, till)).rejected).toEqual([])
+    expect(
+      (await apply(world.app, world.tenantId, till, seedAuthority(world.tenantId))).rejected,
+    ).toEqual([])
     const override: ChangeSet = {
       id: newId('cs'),
       source: 'manual',
@@ -91,7 +94,9 @@ describe.skipIf(!hasDatabase)('readings of the table bill (as the restro_app rol
         },
       ],
     } as ChangeSet
-    expect((await apply(world.app, world.tenantId, override)).rejected).toEqual([])
+    expect(
+      (await apply(world.app, world.tenantId, override, seedAuthority(world.tenantId))).rejected,
+    ).toEqual([])
   })
 
   afterAll(async () => {
@@ -387,7 +392,9 @@ describe.skipIf(!hasDatabase)('names on the table bill come from the published m
       ops,
     }) as unknown as ChangeSet
   const run = async (changes: ChangeSet) => {
-    expect((await apply(world.app, world.tenantId, changes)).rejected).toEqual([])
+    expect(
+      (await apply(world.app, world.tenantId, changes, seedAuthority(world.tenantId))).rejected,
+    ).toEqual([])
   }
   const rename = (id: string, value: Record<string, string>, basis: Record<string, string>) =>
     run(

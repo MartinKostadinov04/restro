@@ -1,7 +1,21 @@
-// The permission list and its closed types (the permissions plan, §3). The three classes leave as
-// types only and their makers not at all: `core/service/access` makes them, from the roles it reads.
+// The permission list and its closed types (the permissions plan, §3). The classes leave as types
+// only and their makers not at all: `core/service/access` makes them, from the roles it reads. The
+// system's own authority has its own way out (`system-authority.ts`), which the web app may not use.
 
-export type { Access, Can, Held, Need, SystemReason, Where, Who } from './closed'
+export type {
+  Access,
+  AnyOf,
+  Authority,
+  Can,
+  Held,
+  Need,
+  Purpose,
+  Signed,
+  Stated,
+  SystemReason,
+  Where,
+  Who,
+} from './closed'
 export { proves } from './closed'
 export * from './entry'
 export * from './list'

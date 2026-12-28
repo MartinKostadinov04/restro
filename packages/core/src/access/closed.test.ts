@@ -6,6 +6,7 @@ import {
   Can,
   type HeldRole,
   makeAccess,
+  makeAuthority,
   makeHeld,
   makeNoAccess,
   makeRestroAccess,
@@ -23,6 +24,7 @@ import {
   proves,
   TABLET_PERMISSIONS,
 } from './index'
+import { systemAuthority } from './system-authority'
 
 const A = 'venue-a'
 const B = 'venue-b'
@@ -269,6 +271,78 @@ describe('the proof of a passed check', () => {
   })
 })
 
+describe('the authority a writer asks', () => {
+  const stated = { tenantId: 'org-1', source: 'manual', actor: 'user:user-1' }
+  const price: Need = { key: 'menu.item_price', venueId: A }
+  const priceAtB: Need = { key: 'menu.item_price', venueId: B }
+  const authority = (may: Access) =>
+    makeAuthority({
+      purpose: 'edit',
+      tenantId: 'org-1',
+      venueId: A,
+      signs: (source, actor) => source === 'manual' && actor === 'user:user-1',
+      asks: { access: async () => may },
+    })
+  const priced = authority(access([club(A, 'menu.item_price')]))
+
+  it('answers with the author every row carries, once everything asked is held', async () => {
+    const signed = await priced.check(null, stated, [[price]])
+    expect(signed).toMatchObject({ ...stated, who })
+    expect(Object.isFrozen(signed)).toBe(true)
+    expect(Object.isFrozen(priced)).toBe(true)
+    expect(priced.isSystem).toBe(false)
+  })
+
+  it('needs every entry, and only one permission inside an entry', async () => {
+    expect(await priced.check(null, stated, [[price], [priceAtB]])).toBeNull()
+    expect(await priced.check(null, stated, [[priceAtB, price]])).not.toBeNull()
+    expect(await priced.check(null, stated, [[price], []])).toBeNull()
+  })
+
+  it('never passes a person nothing was asked of, nor somebody unknown', async () => {
+    expect(await priced.check(null, stated, [])).toBeNull()
+    expect(await authority(makeNoAccess('org-1')).check(null, stated, [[price]])).toBeNull()
+  })
+
+  it.each([
+    { tenantId: 'org-2' },
+    { source: 'integration:in_x' },
+    { actor: 'user:user-2' },
+    { actor: 'system' },
+  ])('signs nothing that states another author: %o', async (other) => {
+    expect(priced.signs({ ...stated, ...other })).toBe(false)
+    expect(await priced.check(null, { ...stated, ...other }, [[price]])).toBeNull()
+  })
+
+  it('a job signs with its reason, and only its own source and author', async () => {
+    const [sync, upload, stock] = (['sync', 'catalogue_upload', 'stock'] as const).map((reason) =>
+      systemAuthority({ tenantId: 'org-1', reason }),
+    )
+    for (const [job, reason] of [
+      [sync, 'sync'],
+      [upload, 'catalogue_upload'],
+      [stock, 'stock'],
+    ] as const) {
+      expect(job?.isSystem).toBe(true)
+      const ways = ['manual', 'till:in_x', 'till:in_y'].flatMap((source) =>
+        ['user:user-1', 'operator:user-1', 'system', 'integration:in_x'].map((actor) => ({
+          tenantId: 'org-1',
+          source,
+          actor,
+        })),
+      )
+      const signed = ways.filter((way) => job?.signs(way))
+      expect(signed.length).toBeGreaterThan(0)
+      // No job writes as a person of the organisation.
+      expect(signed.filter(({ actor }) => actor === 'user:user-1')).toEqual([])
+      for (const way of signed) {
+        expect((await job?.check(null, way, []))?.who).toEqual({ kind: 'system', reason })
+        expect(await job?.check(null, { ...way, tenantId: 'org-2' }, [])).toBeNull()
+      }
+    }
+  })
+})
+
 describe('closed', () => {
   const may = access([OWNER])
   const can = may.check('menu.see', { venueId: A })
@@ -283,7 +357,8 @@ describe('closed', () => {
   })
 
   it('leaves the folder without its makers or its classes', () => {
-    expect(Object.keys(folder).filter((name) => /^make|^(Held|Access|Can)$/.test(name))).toEqual([])
+    const hidden = /^make|^(Held|Access|Can|Authority|Signed)$/
+    expect(Object.keys(folder).filter((name) => hidden.test(name))).toEqual([])
     const closed = Object.keys(closedFile).filter((name) => name in folder)
     expect(closed).toEqual(['proves'])
   })

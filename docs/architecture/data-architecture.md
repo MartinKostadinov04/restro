@@ -267,8 +267,16 @@ No adapter writes to tiers 2–4. Each adapter produces a change set and hands i
 1. Validate every write against its field definition (type, shape, constraints). Invalid writes are kept as rejected rows with a reason; they never replace the last good value.
 2. Resolve identity: find the node through `source_links`, or create the node and link (see Identity and linking).
 3. Skip writes whose `value_hash` equals the current value in that layer. Re-delivered webhooks and repeated pulls become no-ops.
-4. Upsert the remaining `field_values` rows and append one `events` row per change.
-5. Mark the affected menus dirty and queue a resolve.
+4. Ask whether whoever writes may do all of it (see Who may write a menu). One refusal refuses the whole change set, also one that may be accepted in part.
+5. Upsert the remaining `field_values` rows and append one `events` row per change.
+6. Mark the affected menus dirty and queue a resolve.
+
+**Who may write a menu (D212).** `apply()` and every writer of the menu's values take a required `authority`, which only `core/access` can make. It names who acts: a person or Restro's team (`menuAuthority` and its kin in `core/service`, which read the person's rights), a job of ours with its reason (`systemAuthority`, for the worker only: `sync`, `catalogue_upload`, `stock`), or a seed or test (`seedAuthority`, which app code can't import). The check runs in the write's own transaction, once every change is decided in memory and before the first row. It returns the author and source every row carries, and the write takes them from nowhere else, so a writer that skips the check does not compile. A change set whose stated author or source is not the authority's is refused.
+
+- **What is asked** follows from the old and the new value, not from the operation's name, in one file (`core/apply/needs.ts`). A field or node type it doesn't know is refused.
+- **Where.** The caller names the venue, and the item must be there. An item on the menus of several venues needs the permission at every one of them; an item on no menu, at the named venue only; an item that is only on a deleted venue's menu can't be changed; sold out is enough at one. An item brought from another venue's menu must be one the person can see there. The organisation's own Styles are asked of the organisation.
+- **Bulk writers** carry their own permission and core limits what they write: fill in from a file and its undo write a description, a portion and a picture; copying a menu writes only what it makes, and asks to see the menu it copies.
+- `core/apply` never reads the staff tables: the authority brings the reader. It locks no staff row, so a write that began a moment before somebody lost a right may finish; their next one is refused.
 
 Service data is not the menu and has its own writer. `applyService(command)` in `core/service`, beside `apply()`, with its form for the organisation `applyOrganization(command)`, is the only writer of the service tables (sittings, orders and sent orders, readings, the Log and the rest, see Outbound: orders and tables). It never writes `field_values`, `events`, resolved documents or snapshots, and `apply()` never writes the service tables.
 

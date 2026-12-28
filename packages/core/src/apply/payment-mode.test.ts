@@ -5,6 +5,7 @@ import { createPool, type DbPool, fieldValues, withTenant } from '@restro/db'
 import { withTenantWrite } from '@restro/db/write'
 import { and, eq, sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { seedAuthority } from '../access/seed-authority'
 
 import type { ChangeSet } from '../change-set'
 import { sha256Hex } from '../hash'
@@ -36,7 +37,12 @@ describe('input checks (no database needed)', () => {
     ['an unknown field', { value: true }],
   ])('refuses %s before touching the database', async (_label, overrides) => {
     await expect(
-      setItemPaymentMode(unusedPool, newId('tn'), { ...valid, ...overrides } as never),
+      setItemPaymentMode(
+        unusedPool,
+        newId('tn'),
+        { ...valid, ...overrides } as never,
+        seedAuthority(newId('tn')),
+      ),
     ).rejects.toMatchObject({ name: 'PaymentModeError', code: 'invalid_input' })
   })
 })
@@ -79,7 +85,12 @@ describe.skipIf(!hasDatabase)('the payment mode of a selection (as the restro_ap
       )
     )[0]
   const set = (ids: readonly string[], mode: 'on_bill' | 'pay_first' | null) =>
-    setItemPaymentMode(app, tenant, { venueId, itemIds: [...ids] as NodeId[], mode, actor })
+    setItemPaymentMode(
+      app,
+      tenant,
+      { venueId, itemIds: [...ids] as NodeId[], mode, actor },
+      seedAuthority(tenant),
+    )
 
   beforeAll(async () => {
     owner = openOwnerPool()
@@ -142,7 +153,7 @@ describe.skipIf(!hasDatabase)('the payment mode of a selection (as the restro_ap
         place(elsewhere, otherSection),
       ],
     } as ChangeSet
-    expect((await apply(app, tenant, changeSet)).rejected).toEqual([])
+    expect((await apply(app, tenant, changeSet, seedAuthority(tenant))).rejected).toEqual([])
     // The POS's own item: made and valued by the POS's change set, then placed by ours.
     const tillSet = {
       id: newId('cs'),
@@ -169,9 +180,9 @@ describe.skipIf(!hasDatabase)('the payment mode of a selection (as the restro_ap
         },
       ],
     } as ChangeSet
-    expect((await apply(app, tenant, tillSet)).rejected).toEqual([])
+    expect((await apply(app, tenant, tillSet, seedAuthority(tenant))).rejected).toEqual([])
     const placed = { ...changeSet, id: newId('cs'), ops: [place(linked, section)] } as ChangeSet
-    expect((await apply(app, tenant, placed)).rejected).toEqual([])
+    expect((await apply(app, tenant, placed, seedAuthority(tenant))).rejected).toEqual([])
   })
 
   afterAll(async () => {

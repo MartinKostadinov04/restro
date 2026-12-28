@@ -17,6 +17,7 @@
 // Where it runs changes a few choices (`DemoClubOptions`, `demo-seed-plan.ts`): locally it records
 // a simulated payment account and writes the published files itself; on staging the owner connects
 // the real provider, and the worker's publish job writes the files on the volume it shares.
+
 import { createPublishStore, publishStoreConfig } from '@restro/assets'
 import {
   CALL_WAITER_KINDS,
@@ -55,6 +56,7 @@ import {
   updateIntegration,
   upsertBarsyVenues,
 } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import {
   type DbPool,
   floorPlans,
@@ -216,7 +218,7 @@ async function seedMenu(
     records.set(recordKey(record.externalType, record.externalId), stored.id)
   }
   const set = demoBarPullChangeSet({ scenario, integrationId, venueId, menuId, records })
-  const pull = await apply(pool, tenantId, set)
+  const pull = await apply(pool, tenantId, set, seedAuthority(tenantId))
   if (pull.rejected.length > 0) {
     throw new Error(`the club menu was refused: ${pull.rejected.map((one) => one.code).join(', ')}`)
   }
@@ -311,14 +313,19 @@ async function enrich(
   if (hidden !== undefined)
     ops.push(...setItemHiddenOps({ itemId: hidden, hidden: true, status: 'active' }))
   if (ops.length === 0) return 0
-  const applied = await apply(pool, tenantId, {
-    id: newId('cs'),
-    source: 'manual',
-    jobId: newId('jb'),
-    actor: 'system',
-    observedAt: new Date().toISOString(),
-    ops,
-  } as ChangeSet)
+  const applied = await apply(
+    pool,
+    tenantId,
+    {
+      id: newId('cs'),
+      source: 'manual',
+      jobId: newId('jb'),
+      actor: 'system',
+      observedAt: new Date().toISOString(),
+      ops,
+    } as ChangeSet,
+    seedAuthority(tenantId),
+  )
   if (applied.rejected.length > 0) {
     throw new Error(
       `the club's own menu layer was refused: ${JSON.stringify(applied.rejected.slice(0, 3))}`,
@@ -477,21 +484,26 @@ async function seedDesign(pool: DbPool, tenantId: string, venueId: VenueId): Pro
   const current = readDesign(venue.settings)
   const values = valuesOfStyle('club', current.design.values)
   if (values === null) throw new Error('the shell has no Club Style to draw')
-  const applied = await apply(pool, tenantId, {
-    id: newId('cs'),
-    source: 'manual',
-    jobId: newId('jb'),
-    actor: 'system',
-    observedAt: new Date().toISOString(),
-    ops: [
-      {
-        op: 'setDesign',
-        venueId,
-        expectedRevision: current.revision,
-        design: { style: 'club', values, logo_asset_id: null },
-      },
-    ],
-  } as ChangeSet)
+  const applied = await apply(
+    pool,
+    tenantId,
+    {
+      id: newId('cs'),
+      source: 'manual',
+      jobId: newId('jb'),
+      actor: 'system',
+      observedAt: new Date().toISOString(),
+      ops: [
+        {
+          op: 'setDesign',
+          venueId,
+          expectedRevision: current.revision,
+          design: { style: 'club', values, logo_asset_id: null },
+        },
+      ],
+    } as ChangeSet,
+    seedAuthority(tenantId),
+  )
   if (applied.rejected.length > 0) {
     throw new Error(`the club's design was refused: ${JSON.stringify(applied.rejected)}`)
   }

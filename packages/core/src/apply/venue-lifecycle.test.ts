@@ -3,13 +3,14 @@
 // delete that releases the till link in the same transaction (and rolls both back together), the
 // idempotence of archive and restore, tenant isolation, one table over every guarded writer, the
 // guard inside apply(), and that a save and a delete never interleave (the row lock).
-import { generateKeyPairSync } from 'node:crypto'
 
+import { generateKeyPairSync } from 'node:crypto'
 import { barsyVenues, createPool, type DbPool, venues, withTenant } from '@restro/db'
 import { withTenantWrite } from '@restro/db/write'
 import { eq } from 'drizzle-orm'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { seedAuthority } from '../access/seed-authority'
 
 import { type ChangeSet, tillSource } from '../change-set'
 import { newId } from '../ids'
@@ -591,12 +592,17 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
       [
         'setSoldOutTonight',
         (venueId) =>
-          applyEntry.setSoldOutTonight(app, tenant, {
-            venueId,
-            itemIds: [newId('nd')],
-            soldOut: true,
-            actor: 'system',
-          }),
+          applyEntry.setSoldOutTonight(
+            app,
+            tenant,
+            {
+              venueId,
+              itemIds: [newId('nd')],
+              soldOut: true,
+              actor: 'system',
+            },
+            seedAuthority(tenant),
+          ),
         'venue_archived',
         'unknown_venue',
       ],
@@ -634,13 +640,18 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
       [
         'setItemTags',
         (venueId) =>
-          applyEntry.setItemTags(app, tenant, {
-            venueId,
-            itemIds: [newId('nd')],
-            add: [newId('tg')],
-            remove: [],
-            actor: 'system',
-          }),
+          applyEntry.setItemTags(
+            app,
+            tenant,
+            {
+              venueId,
+              itemIds: [newId('nd')],
+              add: [newId('tg')],
+              remove: [],
+              actor: 'system',
+            },
+            seedAuthority(tenant),
+          ),
         'venue_archived',
         'unknown_venue',
       ],
@@ -658,6 +669,7 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
             app,
             tenant,
             { venueId, menuId, runId: newId('jb'), itemId: newId('nd'), actor: 'system' },
+            seedAuthority(tenant, 'fill', { venueId }),
             () => [],
           ),
         'venue_archived',
@@ -673,12 +685,17 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
       [
         'undoEnrichmentRun',
         (venueId, menuId) =>
-          applyEntry.undoEnrichmentRun(app, tenant, {
-            venueId,
-            menuId,
-            runId: newId('jb'),
-            actor: 'system',
-          }),
+          applyEntry.undoEnrichmentRun(
+            app,
+            tenant,
+            {
+              venueId,
+              menuId,
+              runId: newId('jb'),
+              actor: 'system',
+            },
+            seedAuthority(tenant, 'fill_undo', { venueId }),
+          ),
         'venue_archived',
         'unknown_venue',
       ],
@@ -801,6 +818,7 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
           { op: 'createNode', id: item, nodeType: 'item', parent: null, status: 'active' },
           manual(item, 'name', { bg_BG: 'Негрони', en_US: 'Negroni' }),
         ]),
+        seedAuthority(tenant),
       )
       expect(setup.rejected).toEqual([])
 
@@ -827,6 +845,7 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
           // 3: a master value of the item, which is no part of any menu
           manual(item, 'name', { bg_BG: 'Негрони 2', en_US: 'Negroni 2' }),
         ]),
+        seedAuthority(tenant),
       )
       expect(result.rejected.map((r) => [r.opIndex, r.code])).toEqual([
         [0, 'venue_archived'],
@@ -868,7 +887,7 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
         source: tillSource(integrationId),
         actor: `integration:${integrationId}`,
       } as ChangeSet
-      const tillResult = await apply(app, tenant, tillSet)
+      const tillResult = await apply(app, tenant, tillSet, seedAuthority(tenant))
       expect(tillResult.rejected.map((r) => [r.opIndex, r.code])).toEqual([
         [0, 'venue_archived'],
         [1, 'venue_archived'],
@@ -886,6 +905,7 @@ describe.skipIf(!hasDatabase)('the life of a venue (as the restro_app role)', ()
         changeSet([
           { op: 'setPlacement', item: { id: item }, section: { id: section }, sortKey: 'end' },
         ]),
+        seedAuthority(tenant),
       )
       expect(again.rejected).toEqual([])
       expect(again.applied).toBe(1)

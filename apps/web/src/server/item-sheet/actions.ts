@@ -4,6 +4,7 @@
 // in, take the tenant from their organisation (never from the request), check every argument
 // with Zod, and call the service. Every write is a change set through `apply()` (U4); after one,
 // the venue page is revalidated so the composer behind the sheet shows the new values.
+
 import { FIELD_KEY_PATTERN, isId, LOCALES } from '@restro/core'
 import { itemsOfVenue } from '@restro/core/apply'
 import { authMember, authUser } from '@restro/db'
@@ -11,10 +12,10 @@ import { and, eq, inArray } from 'drizzle-orm'
 import { z } from 'zod'
 import { action, type Refusal } from '@/server/action'
 import { revalidateVenueScreens } from '@/server/revalidate-venue'
-
 import { getAssetStore } from '../assets'
 import { getAuthDb, getPool } from '../db'
 import { logError } from '../log'
+import { menuAuthorityOf } from '../menu-authority'
 import { personRecord } from '../restro-record'
 import { canEditMenu } from '../roles'
 import { requireTenant } from '../session'
@@ -96,7 +97,13 @@ async function session(
   const person = venuePersonOf(tenant)
   const venue = await getVenue(organization.id, ids.venueId)
   if (venue === null || !(await opensScreenAt(person, venue, 'studio'))) return 'not_allowed'
-  const { actor } = await personRecord({ tenantId: organization.id, userId: user.id, sessionId })
+  const signIn = {
+    tenantId: organization.id,
+    userId: user.id,
+    sessionId,
+    venueId: ids.venueId,
+  }
+  const { actor } = await personRecord(signIn)
   return {
     scope: {
       pool: getPool(),
@@ -111,7 +118,7 @@ async function session(
       store: await getAssetStore(),
       userNames: (userIds) => userNames(organization.id, userIds),
     },
-    actor: { userId: user.id, account: actor },
+    actor: { userId: user.id, account: actor, authority: await menuAuthorityOf(signIn) },
   }
 }
 

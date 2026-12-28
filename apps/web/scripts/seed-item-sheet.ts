@@ -8,10 +8,11 @@
 // the integration row and its source record: no writer for them exists until the sync jobs of
 // S2-03 do, so they are inserted with the database owner, which this script uses nowhere else.
 // Like db:seed:dev it refuses to run unless NODE_ENV is development and the database is local.
-import { createHash } from 'node:crypto'
 
+import { createHash } from 'node:crypto'
 import { type ChangeSetOp, newId } from '@restro/core'
 import { apply, provisionMenu } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { authOrganization, venues, withTenant } from '@restro/db'
 import { eq } from 'drizzle-orm'
 import pg from 'pg'
@@ -95,48 +96,53 @@ async function main(): Promise<void> {
       }) as ChangeSetOp
     const section = newId('nd')
     const item = newId('nd')
-    await apply(pool, tenantId, {
-      id: newId('cs'),
-      source: `till:${integration}`,
-      jobId: newId('jb'),
-      actor: `integration:${integration}`,
-      observedAt: new Date().toISOString(),
-      ops: [
-        {
-          op: 'createNode',
-          id: section,
-          nodeType: 'section',
-          parent: { id: menu.id },
-          status: 'active',
-          sortKey: 'end',
-        },
-        { op: 'linkSource', node: { id: section }, link: category },
-        {
-          op: 'setField',
-          node: { link: category },
-          fieldKey: 'title',
-          layer: 'till',
-          scope: 'master',
-          value: { bg_BG: 'Коктейли (e2e)', en_US: 'Cocktails (e2e)' },
-          sourceRecordId: record,
-          mappingVersion: 1,
-        },
-        { op: 'createNode', id: item, nodeType: 'item', parent: null, status: 'active' },
-        { op: 'linkSource', node: { id: item }, link: article },
-        field('name', { bg_BG: ITEM_NAME }),
-        field('price', { amount_minor: 1250, currency: 'EUR' }, `venue:${venue.id}`),
-        field('for_sale', true, `venue:${venue.id}`),
-        field('visible', true),
-        field('allergens', ['sulphites']),
-        field('portion', { value: 80, unit: 'ml' }),
-        {
-          op: 'setPlacement',
-          item: { link: article },
-          section: { link: category },
-          sortKey: 'end',
-        },
-      ] as ChangeSetOp[],
-    })
+    await apply(
+      pool,
+      tenantId,
+      {
+        id: newId('cs'),
+        source: `till:${integration}`,
+        jobId: newId('jb'),
+        actor: `integration:${integration}`,
+        observedAt: new Date().toISOString(),
+        ops: [
+          {
+            op: 'createNode',
+            id: section,
+            nodeType: 'section',
+            parent: { id: menu.id },
+            status: 'active',
+            sortKey: 'end',
+          },
+          { op: 'linkSource', node: { id: section }, link: category },
+          {
+            op: 'setField',
+            node: { link: category },
+            fieldKey: 'title',
+            layer: 'till',
+            scope: 'master',
+            value: { bg_BG: 'Коктейли (e2e)', en_US: 'Cocktails (e2e)' },
+            sourceRecordId: record,
+            mappingVersion: 1,
+          },
+          { op: 'createNode', id: item, nodeType: 'item', parent: null, status: 'active' },
+          { op: 'linkSource', node: { id: item }, link: article },
+          field('name', { bg_BG: ITEM_NAME }),
+          field('price', { amount_minor: 1250, currency: 'EUR' }, `venue:${venue.id}`),
+          field('for_sale', true, `venue:${venue.id}`),
+          field('visible', true),
+          field('allergens', ['sulphites']),
+          field('portion', { value: 80, unit: 'ml' }),
+          {
+            op: 'setPlacement',
+            item: { link: article },
+            section: { link: category },
+            sortKey: 'end',
+          },
+        ] as ChangeSetOp[],
+      },
+      seedAuthority(tenantId),
+    )
 
     // A clean slate for the test: remove whatever a previous run wrote by hand, and its history.
     const [node] = (

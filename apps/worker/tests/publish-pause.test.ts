@@ -5,13 +5,14 @@
 //     queued it (a sync, a photo, a job that was already waiting), and neither trigger queues one;
 //   - a manual publish runs while paused, and resumes automatic publishing when it goes through;
 //   - a manual publish that is refused leaves the pause alone.
+
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-
 import { LocalPublishStore } from '@restro/assets'
 import { autoPublishPaused, type ChangeSet, JOB_NAMES, type NodeId, newId } from '@restro/core'
 import { apply, createAsset, setVenueAutoPublishPaused } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import type { Job } from 'pg-boss'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
@@ -63,7 +64,12 @@ describe.skipIf(!hasDatabase)('the pause of automatic publishing after a rollbac
   })
   const eur = (amountMinor: number) => ({ amount_minor: amountMinor, currency: 'EUR' })
   async function change(ops: unknown[]) {
-    const result = await apply(world.pool, world.tenantId, changeSet(ops))
+    const result = await apply(
+      world.pool,
+      world.tenantId,
+      changeSet(ops),
+      seedAuthority(world.tenantId),
+    )
     expect(result.rejected).toEqual([])
   }
 

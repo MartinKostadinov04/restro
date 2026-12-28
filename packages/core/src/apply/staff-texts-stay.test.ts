@@ -3,11 +3,13 @@
 // and the node is marked; a language nobody typed follows the POS; "keep ours" and "take the
 // POS's" settle one language without touching the others; a read that did not bring a text, and
 // losing the POS link, change nothing guests read.
+
 import { createPool, type DbPool, events, fieldValues, withTenant } from '@restro/db'
 import { withTenantWrite } from '@restro/db/write'
 import { and, asc, eq, sql } from 'drizzle-orm'
 import type pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { seedAuthority } from '../access/seed-authority'
 
 import { type ChangeSet, ChangeSetSchema } from '../change-set'
 import { sha256Hex } from '../hash'
@@ -50,7 +52,7 @@ describe.skipIf(!hasDatabase)('a text typed by staff stays (as the restro_app ro
       observedAt: new Date().toISOString(),
       ops,
     }) as ChangeSet
-    const result = await apply(app, tenant, changeSet)
+    const result = await apply(app, tenant, changeSet, seedAuthority(tenant))
     expect(result.rejected).toEqual([])
     return result
   }
@@ -366,6 +368,7 @@ describe.skipIf(!hasDatabase)('a text typed by staff stays (as the restro_app ro
             ),
           ],
         }) as ChangeSet,
+        seedAuthority(tenant),
       )
     // A save that says it saw the POS's German text is still checked against the POS's value.
     expect((await save(['de_DE'])).rejected).toMatchObject([{ code: 'stale_value' }])

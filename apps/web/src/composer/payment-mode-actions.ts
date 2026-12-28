@@ -5,12 +5,14 @@
 // that their role may edit the menu (owners and admins, `canEditMenu`; RR-70), that the venue is
 // theirs, parses its input with Zod and hands it to core's `setItemPaymentMode`,
 // one atomic change set for `apply()` (rule 1). Then it revalidates the venue page.
+
 import { idSchema, PAYMENT_MODES } from '@restro/core'
 import { ApplyError, itemsOfVenue, PaymentModeError, setItemPaymentMode } from '@restro/core/apply'
 import { z } from 'zod'
 import { readItemPayFirstDefault } from '@/server/composer/pay-first'
 import { getPool } from '@/server/db'
 import { logError } from '@/server/log'
+import { menuAuthorityOf, refusedPermission } from '@/server/menu-authority'
 import { personRecord } from '@/server/restro-record'
 import { revalidateVenueScreens } from '@/server/revalidate-venue'
 import { canEditMenu } from '@/server/roles'
@@ -47,15 +49,17 @@ export async function setItemPaymentModeAction(input: unknown): Promise<ActionRe
     if ((await readItemPayFirstDefault(getPool(), organization.id, venue)) === null) {
       return { ok: false, error: 'invalid' }
     }
-    const { actor } = await personRecord({ tenantId: organization.id, userId: user.id, sessionId })
+    const signIn = { tenantId: organization.id, userId: user.id, sessionId, venueId: venue.id }
+    const { actor } = await personRecord(signIn)
     try {
-      await setItemPaymentMode(getPool(), organization.id, {
-        venueId: venue.id,
-        itemIds,
-        mode,
-        actor,
-      })
+      await setItemPaymentMode(
+        getPool(),
+        organization.id,
+        { venueId: venue.id, itemIds, mode, actor },
+        await menuAuthorityOf(signIn),
+      )
     } catch (error) {
+      if (refusedPermission(error)) return { ok: false, error: 'not_allowed' }
       if (error instanceof ApplyError && error.code === 'change_set_rejected') {
         const codes = error.rejected.map((rejection) => rejection.code).join(',')
         logError('composer_payment_mode_rejected', new Error(`rejected: ${codes}`))

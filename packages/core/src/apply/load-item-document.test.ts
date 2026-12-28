@@ -1,9 +1,11 @@
 // loadItemDocument(): the menu document plus an item that no section places (brief S2-06b).
+
 import { createPool, type DbPool } from '@restro/db'
 import { withTenantWrite } from '@restro/db/write'
 import { sql } from 'drizzle-orm'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { seedAuthority } from '../access/seed-authority'
 
 import type { ChangeSet } from '../change-set'
 import { sha256Hex } from '../hash'
@@ -117,6 +119,7 @@ describe.skipIf(!hasDatabase)('loadItemDocument against Postgres', () => {
         barsyField('a1', 'price', { amount_minor: 450, currency: 'EUR' }, `venue:${venueId}`),
         { op: 'setPlacement', item: { id: placed }, section: { id: section }, sortKey: 'end' },
       ]),
+      seedAuthority(tenant),
     )
     await apply(
       app,
@@ -139,6 +142,7 @@ describe.skipIf(!hasDatabase)('loadItemDocument against Postgres', () => {
           value: { en_US: 'Our description' },
         },
       ]),
+      seedAuthority(tenant),
     )
   })
 

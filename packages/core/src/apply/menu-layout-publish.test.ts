@@ -1,9 +1,11 @@
 // The menu's layout and the sections' layout reach the snapshot (D92, D129; brief S6): `publishMenu`
 // reads the design record's layout and guest switch and the sections' `layout` field, and writes
 // `layout` and `hints.layout`. Postgres as restro_app.
+
 import { createPool, type DbPool } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { seedAuthority } from '../access/seed-authority'
 
 import type { ChangeSet } from '../change-set'
 import { BASIC_DESIGN_VALUES, DEFAULT_DESIGN } from '../design/record'
@@ -30,14 +32,19 @@ describe.skipIf(!hasDatabase)('the menu and section layouts in a publish', () =>
       { now: new Date(Date.parse('2026-10-13T18:00:00Z') + minutes * 60_000) },
     )
   const change = (ops: unknown[]) =>
-    apply(app, tenant, {
-      id: newId('cs'),
-      source: 'manual',
-      jobId: newId('jb'),
-      actor: 'user:us_test',
-      observedAt: new Date().toISOString(),
-      ops,
-    } as ChangeSet).then((result) => expect(result.rejected).toEqual([]))
+    apply(
+      app,
+      tenant,
+      {
+        id: newId('cs'),
+        source: 'manual',
+        jobId: newId('jb'),
+        actor: 'user:us_test',
+        observedAt: new Date().toISOString(),
+        ops,
+      } as ChangeSet,
+      seedAuthority(tenant),
+    ).then((result) => expect(result.rejected).toEqual([]))
   const saveLayout = (expectedRevision: number, layout: string, guest_switch: string) =>
     change([
       {

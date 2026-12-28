@@ -9,8 +9,8 @@
 // link table holds what migration 0016 leaves (the catalogue, the price per venue; its backfill
 // is pinned in packages/db/tests/venue-catalogue-migration.test.ts). Then one full pull of the
 // new sync runs through its real job handler, against the same recordings.
-import { randomUUID } from 'node:crypto'
 
+import { randomUUID } from 'node:crypto'
 import {
   type Article,
   BARSY_MAPPING_VERSION,
@@ -40,6 +40,7 @@ import {
 } from '@restro/core/apply'
 import { parseSealPublicKey, sealBarsyCredentials } from '@restro/core/seal'
 import { generateSealKeyPair, parseSealPrivateKey } from '@restro/core/seal-open'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { createPool, type DbPool } from '@restro/db'
 import type { Job } from 'pg-boss'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -275,7 +276,7 @@ describe.skipIf(!hasDatabase)('migration 0016 and the first sync after it (CF-16
       now: () => clock.now,
     } as unknown as SyncEnvironment
     const totals = emptyTotals()
-    await applyMapped(env, tenantId, mapping.changeSet, totals)
+    await applyMapped(env, tenantId, seedAuthority(tenantId), mapping.changeSet, totals)
     const hashOf = new Map(
       mapping.sourceRecords.map((record) => [
         `${record.externalType}:${record.externalId}`,
@@ -299,6 +300,7 @@ describe.skipIf(!hasDatabase)('migration 0016 and the first sync after it (CF-16
     await applyOps(
       env,
       tenantId,
+      seedAuthority(tenantId),
       {
         source: tillSource(integrationId as IntegrationId),
         jobId: runId,

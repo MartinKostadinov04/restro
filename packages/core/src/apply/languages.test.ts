@@ -1,10 +1,12 @@
 // Integration tests on a real Postgres (as restro_app): the connector's language report is
 // recorded on the venue and the venue's languages follow it (D77, adjustments L1, I3); a person
 // adds, removes and switches languages and picks the main one, and Undo takes it back (D218).
+
 import { createPool, type DbPool, venues, withTenant } from '@restro/db'
 import { eq } from 'drizzle-orm'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { seedAuthority } from '../access/seed-authority'
 
 import type { ChangeSet } from '../change-set'
 import { sha256Hex } from '../hash'
@@ -384,30 +386,35 @@ describe.skipIf(!hasDatabase)('changing a venue’s languages (as the restro_app
         scope: 'master',
         value,
       })
-      const result = await apply(app, tenant, {
-        id: newId('cs'),
-        source: 'manual',
-        jobId: newId('jb'),
-        actor: 'user:us_test',
-        observedAt: new Date().toISOString(),
-        ops: [
-          {
-            op: 'createNode',
-            id: section,
-            nodeType: 'section',
-            parent: { id: menuId },
-            status: 'active',
-            sortKey: 'end',
-          },
-          manual(section, 'title', title),
-          ...items.flatMap((id, index) => [
-            { op: 'createNode', id, nodeType: 'item', parent: null, status: 'active' },
-            manual(id, 'name', names[index]),
-            manual(id, 'price', { amount_minor: 500, currency: 'EUR' }),
-            { op: 'setPlacement', item: { id }, section: { id: section }, sortKey: 'end' },
-          ]),
-        ],
-      } as unknown as ChangeSet)
+      const result = await apply(
+        app,
+        tenant,
+        {
+          id: newId('cs'),
+          source: 'manual',
+          jobId: newId('jb'),
+          actor: 'user:us_test',
+          observedAt: new Date().toISOString(),
+          ops: [
+            {
+              op: 'createNode',
+              id: section,
+              nodeType: 'section',
+              parent: { id: menuId },
+              status: 'active',
+              sortKey: 'end',
+            },
+            manual(section, 'title', title),
+            ...items.flatMap((id, index) => [
+              { op: 'createNode', id, nodeType: 'item', parent: null, status: 'active' },
+              manual(id, 'name', names[index]),
+              manual(id, 'price', { amount_minor: 500, currency: 'EUR' }),
+              { op: 'setPlacement', item: { id }, section: { id: section }, sortKey: 'end' },
+            ]),
+          ],
+        } as unknown as ChangeSet,
+        seedAuthority(tenant),
+      )
       expect(result.rejected).toEqual([])
       return { section, items }
     }

@@ -10,12 +10,13 @@
 // venue the guest page's test reads, or the Publish tab's fixture, which expects nothing published.
 // The publish itself is the real worker's, started by playwright.config.ts. Like `db:seed:dev` this
 // refuses to run unless NODE_ENV is development and the database is on this machine.
+
 import { rm } from 'node:fs/promises'
 import path from 'node:path'
-
 import { publishStoreConfig } from '@restro/assets'
 import { type ChangeSet, type NodeId, newId } from '@restro/core'
 import { apply, provisionMenu, provisionVenue } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { authOrganization, nodes, venues, withTenant } from '@restro/db'
 import { eq, inArray } from 'drizzle-orm'
 import pg from 'pg'
@@ -192,6 +193,7 @@ async function seed(): Promise<void> {
             ]),
       ]),
     ]),
+    seedAuthority(organizationId),
   )
   if (result.rejected.length > 0) throw new Error('the design e2e fixtures were refused')
 

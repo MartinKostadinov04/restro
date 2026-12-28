@@ -9,6 +9,7 @@
 //
 // "Set live" moves the live pointer and then queues a publish of that menu (D90: switching the
 // live menu publishes it), with the person as the actor, the way the Publish bar does.
+
 import { idSchema, isId, MAX_MENU_NAME_LENGTH } from '@restro/core'
 import {
   createMenu,
@@ -24,14 +25,15 @@ import {
 } from '@restro/core/apply'
 import { z } from 'zod'
 import { revalidateVenueScreens } from '@/server/revalidate-venue'
-
 import { getPool } from './db'
 import { enqueueJob } from './jobs'
 import { logError } from './log'
+import { copyAuthorityOf, refusedPermission } from './menu-authority'
 import { publishNow } from './publish/service'
 import { type PersonRecord, personRecord } from './restro-record'
 import { canManageIntegration, canPublishMenu } from './roles'
 import { requireTenant } from './session'
+import type { SignIn } from './staff/acting'
 import { onSharedDevice } from './staff/shared-device'
 import { listVenues, venueHasTill } from './venues'
 
@@ -61,6 +63,7 @@ async function run<T extends { readonly ok: true }>(
     tenantId: string,
     record: PersonRecord,
     role: string,
+    signIn: SignIn,
   ) => Promise<T | { readonly ok: false; readonly error: MenuWriteError }>,
 ): Promise<T | Failure> {
   try {
@@ -69,14 +72,16 @@ async function run<T extends { readonly ok: true }>(
     if (await onSharedDevice({ tenantId: organization.id, sessionId })) {
       return { ok: false, error: 'not_allowed' }
     }
-    const record = await personRecord({ tenantId: organization.id, userId: user.id, sessionId })
-    const result = await write(organization.id, record, organization.role)
+    const signIn = { tenantId: organization.id, userId: user.id, sessionId }
+    const record = await personRecord(signIn)
+    const result = await write(organization.id, record, organization.role, signIn)
     if (!result.ok) return { ok: false, error: result.error }
     revalidateVenueScreens(revalidate)
     return result
   } catch (error) {
     // redirect() and notFound() are control flow, not failures.
     if (error instanceof Error && 'digest' in error) throw error
+    if (refusedPermission(error)) return { ok: false, error: 'not_allowed' }
     logError(label, error)
     return { ok: false, error: 'failed' }
   }
@@ -217,21 +222,26 @@ export async function importMenuAction(input: unknown): Promise<MenuActionResult
   const parsed = ImportInput.safeParse(input)
   if (!parsed.success) return { ok: false, error: 'invalid' }
   const { fromVenueId, fromMenuId, toVenueId, name } = parsed.data
-  return run<Success>('menu_import_failed', toVenueId, async (tenantId, { actor, trace }) => {
-    const result = await importMenu(
-      getPool(),
-      tenantId,
-      {
-        fromVenueId,
-        fromMenuId,
-        toVenueId,
-        ...(name === undefined ? {} : { name }),
-        actor,
-      },
-      { trace },
-    )
-    return result.ok ? summary(result) : result
-  })
+  return run<Success>(
+    'menu_import_failed',
+    toVenueId,
+    async (tenantId, { actor, trace }, _role, signIn) => {
+      const result = await importMenu(
+        getPool(),
+        tenantId,
+        {
+          fromVenueId,
+          fromMenuId,
+          toVenueId,
+          ...(name === undefined ? {} : { name }),
+          actor,
+        },
+        await copyAuthorityOf({ ...signIn, venueId: toVenueId, fromVenueId }),
+        { trace },
+      )
+      return result.ok ? summary(result) : result
+    },
+  )
 }
 
 /** A venue a menu can be imported from, with its menus in use. */

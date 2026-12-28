@@ -22,6 +22,7 @@ import {
   tillSource,
 } from '@restro/core'
 import { type ApplyRejection, apply, claimStoredAssets, createAsset } from '@restro/core/apply'
+import { systemAuthority } from '@restro/core/system-authority'
 import { sourceLinks, sourceRecords, withTenant } from '@restro/db'
 import { and, eq } from 'drizzle-orm'
 
@@ -301,31 +302,36 @@ export async function fetchPhoto(
     return { status: 'obsolete', reason: now.obsolete, asset, assetId }
   }
 
-  const result = await apply(env.pool, tenantId, {
-    id: newId('cs'),
-    source: tillSource(integrationId),
-    jobId: runId,
-    actor: `integration:${integrationId}`,
-    observedAt: env.now().toISOString(),
-    ops: [
-      {
-        op: 'setField',
-        node: {
-          link: {
-            integration: integrationId,
-            externalType: 'article',
-            externalId: request.articleExternalId,
+  const result = await apply(
+    env.pool,
+    tenantId,
+    {
+      id: newId('cs'),
+      source: tillSource(integrationId),
+      jobId: runId,
+      actor: `integration:${integrationId}`,
+      observedAt: env.now().toISOString(),
+      ops: [
+        {
+          op: 'setField',
+          node: {
+            link: {
+              integration: integrationId,
+              externalType: 'article',
+              externalId: request.articleExternalId,
+            },
           },
+          fieldKey: 'image',
+          layer: 'till',
+          scope: 'master',
+          value: { asset_id: assetId, alt: {}, focal: null },
+          sourceRecordId: now.recordId,
+          mappingVersion: BARSY_MAPPING_VERSION,
         },
-        fieldKey: 'image',
-        layer: 'till',
-        scope: 'master',
-        value: { asset_id: assetId, alt: {}, focal: null },
-        sourceRecordId: now.recordId,
-        mappingVersion: BARSY_MAPPING_VERSION,
-      },
-    ],
-  })
+      ],
+    },
+    systemAuthority({ tenantId, reason: 'sync' }),
+  )
   return {
     status: 'stored',
     asset,
