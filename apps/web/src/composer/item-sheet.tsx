@@ -253,7 +253,7 @@ export function ItemSheet({
     () => {
       if (!busy) setAsking(true)
     },
-    busy,
+    changed && busy,
   )
 
   const setData = useCallback(

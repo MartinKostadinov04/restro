@@ -987,6 +987,38 @@ describe('ItemSheet', () => {
       expect(refused()).toBe(false)
     })
 
+    /** A save that was answered, then its Undo pressed, which is not. */
+    async function unansweredUndo(typedSince: string) {
+      A.saveItemAction.mockResolvedValueOnce({
+        ok: true,
+        data: item(),
+        undo: [{ marker: 1 } as never],
+      })
+      A.undoItemSaveAction.mockReturnValueOnce(new Promise(() => {}))
+      await openHosted()
+      await save()
+      await waitFor(() => expect(bar()).toBeNull())
+      if (typedSince) {
+        await userEvent.type(screen.getByRole('textbox', { name: 'Name English' }), typedSince)
+      }
+      const [, options] = vi.mocked(toast.success).mock.calls[0]! as unknown as [
+        string,
+        { action: { onClick: () => void } },
+      ]
+      act(() => options.action.onClick())
+      await waitFor(() => expect(A.undoItemSaveAction).toHaveBeenCalledTimes(1))
+    }
+
+    it('leaves it alone while an Undo is unanswered and nothing is typed', async () => {
+      await unansweredUndo('')
+      expect(refused()).toBe(false)
+    })
+
+    it('refuses it while an Undo is unanswered and something is typed', async () => {
+      await unansweredUndo(' Grande')
+      expect(refused()).toBe(true)
+    })
+
     // As during a photo's upload: saving already, and the guard's entry still held.
     it('never refuses the guard’s own step back', async () => {
       const guard = renderHook(() => useBackGuard(true, () => {}, true))
