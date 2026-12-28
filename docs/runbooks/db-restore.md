@@ -101,5 +101,5 @@ SQL
 ## 3. When the database's disk itself is lost
 
 A deploy then finds an empty database and stops, on purpose. Set `DATABASE_START_EMPTY` to `1` in
-Coolify, **Deploy**, take the setting away again, and follow §2 straight away, naming the backup you
+Coolify, **Deploy**, save the setting empty again, and follow §2 straight away, naming the backup you
 want: after about a day the worker will have taken a new backup, of the empty database.
