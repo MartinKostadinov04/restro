@@ -13,6 +13,7 @@
 // worker's own `writePublishFiles`. Like `db:seed:dev` this refuses to run unless NODE_ENV is
 // development and the database is on this machine. It prints one JSON line with the ids the test
 // needs (`seed_lifecycle_e2e_done`).
+
 import { createPublishStore, publishStoreConfig, writeTableTokenFile } from '@restro/assets'
 import { type ChangeSet, hashTableCode, newId, newTableToken } from '@restro/core'
 import {
@@ -26,6 +27,7 @@ import {
   upsertBarsyVenues,
   upsertPlaces,
 } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { authOrganization } from '@restro/db'
 import { eq } from 'drizzle-orm'
 import pg from 'pg'
@@ -181,30 +183,35 @@ async function seed(): Promise<void> {
     scope: 'master',
     value,
   })
-  const applied = await apply(pool, organizationId, {
-    id: newId('cs'),
-    source: 'manual',
-    jobId: newId('jb'),
-    actor: 'user:us_e2e',
-    observedAt: new Date().toISOString(),
-    ops: [
-      manual(barMenu.id, 'title', text('Lifecycle Bar')),
-      {
-        op: 'createNode',
-        id: section,
-        nodeType: 'section',
-        parent: { id: barMenu.id },
-        status: 'active',
-        sortKey: 'end',
-      },
-      manual(section, 'title', text('Cocktails')),
-      { op: 'createNode', id: item, nodeType: 'item', parent: null, status: 'active' },
-      manual(item, 'name', text('Lifecycle Negroni')),
-      manual(item, 'price', { amount_minor: 1250, currency: 'EUR' }),
-      manual(item, 'allergens', []),
-      { op: 'setPlacement', item: { id: item }, section: { id: section }, sortKey: 'end' },
-    ],
-  } as ChangeSet)
+  const applied = await apply(
+    pool,
+    organizationId,
+    {
+      id: newId('cs'),
+      source: 'manual',
+      jobId: newId('jb'),
+      actor: 'user:us_e2e',
+      observedAt: new Date().toISOString(),
+      ops: [
+        manual(barMenu.id, 'title', text('Lifecycle Bar')),
+        {
+          op: 'createNode',
+          id: section,
+          nodeType: 'section',
+          parent: { id: barMenu.id },
+          status: 'active',
+          sortKey: 'end',
+        },
+        manual(section, 'title', text('Cocktails')),
+        { op: 'createNode', id: item, nodeType: 'item', parent: null, status: 'active' },
+        manual(item, 'name', text('Lifecycle Negroni')),
+        manual(item, 'price', { amount_minor: 1250, currency: 'EUR' }),
+        manual(item, 'allergens', []),
+        { op: 'setPlacement', item: { id: item }, section: { id: section }, sortKey: 'end' },
+      ],
+    } as ChangeSet,
+    seedAuthority(organizationId),
+  )
   if (applied.rejected.length > 0) throw new Error('the lifecycle e2e fixtures were refused')
 
   const integration = await createIntegration(pool, organizationId, {

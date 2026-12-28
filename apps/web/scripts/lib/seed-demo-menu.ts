@@ -3,6 +3,7 @@
 
 import { type NodeId, newId } from '@restro/core'
 import { appendSourceRecords, apply, createIntegration, provisionMenu } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import type { DbPool } from '@restro/db'
 import { fieldValues, sourceLinks, withTenant } from '@restro/db'
 import { and, eq, sql } from 'drizzle-orm'
@@ -65,6 +66,7 @@ export async function seedDemoMenu(
       categoryRecords,
       articleRecords,
     }),
+    seedAuthority(tenantId),
   )
   if (pull.rejected.length > 0) {
     throw new Error(
@@ -86,7 +88,7 @@ export async function seedDemoMenu(
     nodeIdByArticle: new Map(links.map((link) => [link.externalId, link.nodeId as NodeId])),
   })
   if (manual) {
-    const written = await apply(pool, tenantId, manual)
+    const written = await apply(pool, tenantId, manual, seedAuthority(tenantId))
     if (written.rejected.length > 0) throw new Error('the demo descriptions were refused')
   }
 
@@ -120,23 +122,28 @@ export async function seedDemoMenu(
         .limit(1),
     )
     if (!laidOut) {
-      const strip = await apply(pool, tenantId, {
-        id: newId('cs'),
-        source: 'manual',
-        jobId: newId('jb'),
-        actor: `user:${userId}`,
-        observedAt: new Date().toISOString(),
-        ops: [
-          {
-            op: 'setField',
-            node: { id: firstSection.nodeId as NodeId },
-            fieldKey: 'layout',
-            layer: 'manual',
-            scope: 'master',
-            value: 'horizontal',
-          },
-        ],
-      })
+      const strip = await apply(
+        pool,
+        tenantId,
+        {
+          id: newId('cs'),
+          source: 'manual',
+          jobId: newId('jb'),
+          actor: `user:${userId}`,
+          observedAt: new Date().toISOString(),
+          ops: [
+            {
+              op: 'setField',
+              node: { id: firstSection.nodeId as NodeId },
+              fieldKey: 'layout',
+              layer: 'manual',
+              scope: 'master',
+              value: 'horizontal',
+            },
+          ],
+        },
+        seedAuthority(tenantId),
+      )
       if (strip.rejected.length > 0) throw new Error('the demo strip was refused')
     }
   }
@@ -160,6 +167,7 @@ export async function seedDemoMenu(
       pool,
       tenantId,
       demoOwnedItemChangeSet({ userId, itemId: newId('nd') }),
+      seedAuthority(tenantId),
     )
     if (owned.rejected.length > 0) throw new Error('the hand-made demo item was refused')
     created += owned.createdNodeIds.length

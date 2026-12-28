@@ -2,6 +2,7 @@
 // SSRF guard (same origin only), the image checks (magic bytes, 10 MB), the checksum dedupe, the
 // barsy-layer `image` field and the rule that a manual photo still wins. The store is an
 // in-memory fake (the R2 implementation is mocked in its own package's tests).
+
 import { BARSY_MAPPING_VERSION } from '@restro/barsy'
 import {
   type ChangeSet,
@@ -12,6 +13,7 @@ import {
   VENUE_MENU_TEMPLATE,
 } from '@restro/core'
 import { apply, createAsset, loadMenuDocument } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 // Test-only reach into the asset package's sample images.
@@ -425,7 +427,9 @@ describe.skipIf(!hasDatabase)('asset-fetch', () => {
         },
       ],
     }
-    expect((await apply(world.pool, world.tenantId, change)).rejected).toEqual([])
+    expect(
+      (await apply(world.pool, world.tenantId, change, seedAuthority(world.tenantId))).rejected,
+    ).toEqual([])
 
     // A later sync of the barsy photo does not displace it.
     await fetchJob(OTHER)
@@ -608,7 +612,9 @@ describe.skipIf(!hasDatabase)('asset-fetch', () => {
             },
           ],
         }
-        expect((await apply(world.pool, world.tenantId, change)).rejected).toEqual([])
+        expect(
+          (await apply(world.pool, world.tenantId, change, seedAuthority(world.tenantId))).rejected,
+        ).toEqual([])
 
         // barsy removes both pictures; the next full pull runs.
         for (const id of [11, OTHER]) {

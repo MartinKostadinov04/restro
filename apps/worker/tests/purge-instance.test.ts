@@ -6,10 +6,10 @@
 // the instance row stay until no menu uses it); an instance a venue links to is skipped; the
 // tick picks an instance removed 31 days ago and leaves one removed yesterday. Skipped without a
 // database or the purge role.
+
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-
 import { LocalPublishStore } from '@restro/assets'
 import { type ChangeSet, JOB_NAMES, newId, tillSource } from '@restro/core'
 import {
@@ -23,6 +23,7 @@ import {
   upsertBarsyVenues,
   upsertPlaces,
 } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { createPool, type DbPool } from '@restro/db'
 import type { Job } from 'pg-boss'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -101,14 +102,19 @@ describe.skipIf(!hasPurge)('the purge of a removed POS instance (as the restro_p
     return stored.map((record) => record.id)
   }
   async function change(source: string, ops: unknown[]) {
-    const result = await apply(world.pool, world.tenantId, {
-      id: newId('cs'),
-      source,
-      jobId: newId('jb'),
-      actor: source === 'manual' ? 'user:us_test' : `integration:${source.slice('till:'.length)}`,
-      observedAt: new Date().toISOString(),
-      ops,
-    } as ChangeSet)
+    const result = await apply(
+      world.pool,
+      world.tenantId,
+      {
+        id: newId('cs'),
+        source,
+        jobId: newId('jb'),
+        actor: source === 'manual' ? 'user:us_test' : `integration:${source.slice('till:'.length)}`,
+        observedAt: new Date().toISOString(),
+        ops,
+      } as ChangeSet,
+      seedAuthority(world.tenantId),
+    )
     expect(result.rejected).toEqual([])
   }
   const node = (id: string, nodeType: string, parent: string | null) => ({

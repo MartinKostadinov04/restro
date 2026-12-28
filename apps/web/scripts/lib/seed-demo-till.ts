@@ -15,6 +15,7 @@ import {
   provisionVenue,
   upsertBarsyVenues,
 } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { type DbPool, fieldValues, sourceLinks, venues, withTenant } from '@restro/db'
 import { and, eq, inArray } from 'drizzle-orm'
 
@@ -91,6 +92,7 @@ export async function seedDemoTill(
       articleRecords,
       catalogue: DEMO_TILL_CATALOGUE,
     }),
+    seedAuthority(tenantId),
   )
   if (pull.rejected.length > 0) {
     throw new Error(
@@ -145,6 +147,7 @@ export async function seedDemoTill(
         userId,
         overrides: missing,
       }),
+      seedAuthority(tenantId),
     )
     if (written.rejected.length > 0) {
       throw new Error(

@@ -3,10 +3,10 @@
 // code and tokens are tombstoned, what another venue uses stays and the till's places survive;
 // a live venue is refused; old versions go by the rule; a binned menu, deleted tables and the
 // old change log go after their time. Skipped without a database or the purge role.
+
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-
 import {
   bookingPath,
   currentPath,
@@ -41,6 +41,7 @@ import {
   publishMenu,
   upsertPlaces,
 } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { openCardPayment } from '@restro/core/service'
 import { createPool, type DbPool } from '@restro/db'
 import type { Job } from 'pg-boss'
@@ -98,14 +99,19 @@ describe.skipIf(!hasPurge)('the purge (as the restro_purge role)', () => {
     value,
   })
   async function change(ops: unknown[]) {
-    const result = await apply(world.pool, world.tenantId, {
-      id: newId('cs'),
-      source: 'manual',
-      jobId: newId('jb'),
-      actor: 'user:us_test',
-      observedAt: new Date().toISOString(),
-      ops,
-    } as ChangeSet)
+    const result = await apply(
+      world.pool,
+      world.tenantId,
+      {
+        id: newId('cs'),
+        source: 'manual',
+        jobId: newId('jb'),
+        actor: 'user:us_test',
+        observedAt: new Date().toISOString(),
+        ops,
+      } as ChangeSet,
+      seedAuthority(world.tenantId),
+    )
     expect(result.rejected).toEqual([])
   }
   /** A section with `items` in `menuId`; items not given are made here (name, price). */

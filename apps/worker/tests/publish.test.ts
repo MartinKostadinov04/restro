@@ -7,11 +7,11 @@
 //     nothing any more); a refused one (V10) is recorded, not retried;
 //   - two automatic publishes inside the merge window are one publish (one waiting job per key);
 //   - asset-variants: widths, aspect ratio, no metadata, a small original, idempotence, the backfill.
+
 import { createHash } from 'node:crypto'
 import { mkdtemp, rm, unlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-
 import {
   bookingPath,
   currentPath,
@@ -49,6 +49,7 @@ import {
   renameVenueSlug,
   rollbackTo,
 } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import type { Job } from 'pg-boss'
 import sharp, { type WriteableMetadata } from 'sharp'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
@@ -141,7 +142,12 @@ describe.skipIf(!hasDatabase)('the publish jobs and photo variants', () => {
   })
   const eur = (amountMinor: number) => ({ amount_minor: amountMinor, currency: 'EUR' })
   async function change(ops: unknown[]) {
-    const result = await apply(world.pool, world.tenantId, changeSet(ops))
+    const result = await apply(
+      world.pool,
+      world.tenantId,
+      changeSet(ops),
+      seedAuthority(world.tenantId),
+    )
     expect(result.rejected).toEqual([])
   }
 
@@ -656,6 +662,7 @@ describe.skipIf(!hasDatabase)('the publish jobs and photo variants', () => {
               : { op: 'clearField', node: { id }, fieldKey: 'for_sale', layer, scope: 'master' },
           ),
         ),
+        seedAuthority(world.tenantId),
       )
       expect(result.rejected).toEqual([])
     }
