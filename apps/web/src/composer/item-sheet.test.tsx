@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, screen, waitFor, within } from '@testing-library/react'
+import { act, renderHook, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { toast } from 'sonner'
@@ -11,6 +11,7 @@ import { renderWithIntl } from '@/test-utils'
 
 import { ItemSheet } from './item-sheet'
 import { sheetData } from './item-sheet-test-data'
+import { useBackGuard } from './use-back-guard'
 
 // The sheet talks to the server through these actions; the tests answer for them.
 vi.mock('@/server/item-sheet/actions', () => ({
@@ -907,5 +908,143 @@ describe('ItemSheet', () => {
     act(() => answer({ ok: true, data: item() }))
     await waitFor(() => expect(bar()).toBeNull())
     expect(screen.queryByTestId('item-panel-leave')).toBeNull()
+  })
+
+  // jsdom has no Navigation API: an EventTarget stands for it.
+  describe('the browser’s Back during a save (#1438)', () => {
+    let navigation: EventTarget
+    beforeEach(() => {
+      navigation = new EventTarget()
+      Object.defineProperty(window, 'navigation', { configurable: true, value: navigation })
+    })
+    afterEach(() => {
+      Reflect.deleteProperty(window, 'navigation')
+    })
+
+    /** A step through the history, as the browser announces it: true when it was refused. */
+    const refused = () => {
+      const event = Object.assign(new Event('navigate', { cancelable: true }), {
+        navigationType: 'traverse',
+      })
+      navigation.dispatchEvent(event)
+      return event.defaultPrevented
+    }
+
+    type Answer = Awaited<ReturnType<typeof actions.saveItemAction>>
+
+    /** Something typed, Save pressed, and no answer yet. */
+    async function unanswered() {
+      let answer: (result: Answer) => void = () => {}
+      let breakOff: (reason: Error) => void = () => {}
+      A.saveItemAction.mockReturnValueOnce(
+        new Promise((resolve, reject) => {
+          answer = resolve
+          breakOff = reject
+        }),
+      )
+      await openHosted()
+      await save()
+      await waitFor(() => expect(A.saveItemAction).toHaveBeenCalledTimes(1))
+      return { answer, breakOff }
+    }
+
+    const typed = () =>
+      (screen.getByRole('textbox', { name: 'Name English' }) as HTMLInputElement).value
+
+    it('refuses it: the panel and the text stay, and nothing is asked', async () => {
+      await unanswered()
+      expect(refused()).toBe(true)
+      expect(typed()).toBe('Negroni Grande')
+      expect(screen.queryByTestId('item-panel-leave')).toBeNull()
+    })
+
+    it.each([
+      [
+        'refused',
+        (save: { answer: (result: Answer) => void }) => save.answer({ ok: false, error: 'failed' }),
+      ],
+      [
+        'broken',
+        (save: { breakOff: (reason: Error) => void }) => save.breakOff(new Error('offline')),
+      ],
+    ])('asks again after a %s save', async (_, end) => {
+      const pending = await unanswered()
+      act(() => end(pending))
+      await waitFor(() => expect(toast.error).toHaveBeenCalled())
+      expect(refused()).toBe(false)
+      act(() => window.history.back())
+      await screen.findByTestId('item-panel-leave')
+    })
+
+    it('leaves it alone with nothing changed, and after a successful save', async () => {
+      await open()
+      expect(refused()).toBe(false)
+      await userEvent.type(screen.getByRole('textbox', { name: 'Name English' }), ' Grande')
+      expect(refused()).toBe(false)
+      A.saveItemAction.mockResolvedValueOnce({ ok: true, data: item() })
+      await save()
+      await waitFor(() => expect(bar()).toBeNull())
+      expect(refused()).toBe(false)
+    })
+
+    /** A save that was answered, then its Undo pressed, which is not. */
+    async function unansweredUndo(typedSince: string) {
+      A.saveItemAction.mockResolvedValueOnce({
+        ok: true,
+        data: item(),
+        undo: [{ marker: 1 } as never],
+      })
+      A.undoItemSaveAction.mockReturnValueOnce(new Promise(() => {}))
+      await openHosted()
+      await save()
+      await waitFor(() => expect(bar()).toBeNull())
+      if (typedSince) {
+        await userEvent.type(screen.getByRole('textbox', { name: 'Name English' }), typedSince)
+      }
+      const [, options] = vi.mocked(toast.success).mock.calls[0]! as unknown as [
+        string,
+        { action: { onClick: () => void } },
+      ]
+      act(() => options.action.onClick())
+      await waitFor(() => expect(A.undoItemSaveAction).toHaveBeenCalledTimes(1))
+    }
+
+    it('leaves it alone while an Undo is unanswered and nothing is typed', async () => {
+      await unansweredUndo('')
+      expect(refused()).toBe(false)
+    })
+
+    it('refuses it while an Undo is unanswered and something is typed', async () => {
+      await unansweredUndo(' Grande')
+      expect(refused()).toBe(true)
+    })
+
+    // As during a photo's upload: saving already, and the guard's entry still held.
+    it('never refuses the guard’s own step back', async () => {
+      const guard = renderHook(() => useBackGuard(true, () => {}, true))
+      let done: Promise<void> = Promise.resolve()
+      act(() => {
+        done = guard.result.current()
+      })
+      expect(refused()).toBe(false)
+      await act(() => done)
+      expect(refused()).toBe(true)
+      guard.unmount()
+      expect(refused()).toBe(false)
+    })
+
+    it('warns before the page is refreshed or closed', async () => {
+      await unanswered()
+      const leaving = new Event('beforeunload', { cancelable: true })
+      window.dispatchEvent(leaving)
+      expect(leaving.defaultPrevented).toBe(true)
+    })
+
+    it('throws nothing where the browser has no Navigation API', async () => {
+      Reflect.deleteProperty(window, 'navigation')
+      const pending = await unanswered()
+      act(() => pending.answer({ ok: true, data: item() }))
+      await waitFor(() => expect(bar()).toBeNull())
+    })
   })
 })
