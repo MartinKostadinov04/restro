@@ -7,8 +7,10 @@
 // Written the way the service paths write it: the document through `apply()`, the clean slate as the
 // database owner (the app role deletes no rows). Like `db:seed:dev` this refuses to run unless
 // NODE_ENV is development and the database is on this machine.
+
 import { type ChangeSet, type NodeId, newId } from '@restro/core'
 import { apply, provisionMenu } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { nodes, withTenant } from '@restro/db'
 import { inArray } from 'drizzle-orm'
 import pg from 'pg'
@@ -73,33 +75,38 @@ async function seed(): Promise<void> {
               ...(nodeType === 'section' ? { sortKey: 'end' } : {}),
             },
           ]
-    const result = await apply(pool, venue.tenant_id, {
-      id: newId('cs'),
-      source: 'manual',
-      jobId: newId('jb'),
-      actor: 'system',
-      observedAt: new Date().toISOString(),
-      ops: [
-        ...create(SECTION.id, 'section', menu.id),
-        manual(SECTION.id, 'title', { bg_BG: SECTION.bg, en_US: SECTION.en }),
-        ...ITEMS.flatMap((item) => [
-          ...create(item.id, 'item', null),
-          manual(item.id, 'name', { bg_BG: item.bg, en_US: item.en }),
-          manual(item.id, 'price', eur(item.price)),
-          manual(item.id, 'allergens', []),
-          ...(known.has(item.id)
-            ? []
-            : [
-                {
-                  op: 'setPlacement',
-                  item: { id: item.id },
-                  section: { id: SECTION.id },
-                  sortKey: 'end',
-                },
-              ]),
-        ]),
-      ],
-    } as ChangeSet)
+    const result = await apply(
+      pool,
+      venue.tenant_id,
+      {
+        id: newId('cs'),
+        source: 'manual',
+        jobId: newId('jb'),
+        actor: 'system',
+        observedAt: new Date().toISOString(),
+        ops: [
+          ...create(SECTION.id, 'section', menu.id),
+          manual(SECTION.id, 'title', { bg_BG: SECTION.bg, en_US: SECTION.en }),
+          ...ITEMS.flatMap((item) => [
+            ...create(item.id, 'item', null),
+            manual(item.id, 'name', { bg_BG: item.bg, en_US: item.en }),
+            manual(item.id, 'price', eur(item.price)),
+            manual(item.id, 'allergens', []),
+            ...(known.has(item.id)
+              ? []
+              : [
+                  {
+                    op: 'setPlacement',
+                    item: { id: item.id },
+                    section: { id: SECTION.id },
+                    sortKey: 'end',
+                  },
+                ]),
+          ]),
+        ],
+      } as ChangeSet,
+      seedAuthority(venue.tenant_id),
+    )
     if (result.rejected.length > 0) throw new Error('the pay-first item fixtures were refused')
 
     // A clean slate: no item has a payment mode of its own.

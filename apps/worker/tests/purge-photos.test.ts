@@ -2,10 +2,10 @@
 // nightly tick. It deletes what nobody can bring back, so nearly every test here is a photo that
 // must still be there: one per rule of the ticket, one per race, and one per way a run can break.
 // `gone()` and `kept()` look at the row and at every file, so a test cannot pass on half of it.
+
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-
 import {
   assetStorageKey,
   LocalAssetStore,
@@ -34,6 +34,7 @@ import {
   provisionVenue,
   setAssetVariants,
 } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { openCardPayment } from '@restro/core/service'
 import { createPool, type DbPool } from '@restro/db'
 import type pg from 'pg'
@@ -158,14 +159,19 @@ describe.skipIf(!hasPurge)('the photo cleanup (as the restro_purge role)', () =>
   }
 
   async function change(ops: unknown[]) {
-    const result = await apply(world.pool, world.tenantId, {
-      id: newId('cs'),
-      source: 'manual',
-      jobId: newId('jb'),
-      actor: 'user:us_test',
-      observedAt: new Date().toISOString(),
-      ops,
-    } as ChangeSet)
+    const result = await apply(
+      world.pool,
+      world.tenantId,
+      {
+        id: newId('cs'),
+        source: 'manual',
+        jobId: newId('jb'),
+        actor: 'user:us_test',
+        observedAt: new Date().toISOString(),
+        ops,
+      } as ChangeSet,
+      seedAuthority(world.tenantId),
+    )
     expect(result.rejected).toEqual([])
   }
   const manual = (node: string, fieldKey: string, value: unknown) => ({

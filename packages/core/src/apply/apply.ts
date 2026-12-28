@@ -14,7 +14,10 @@
 //      the node's context, resolve identity through source_links (a createNode + linkSource pair
 //      whose link already exists collapses onto the linked node), skip writes whose value hash
 //      equals the stored one, compute 'end' sort keys;
-//   3. write the result: new nodes, statuses, links and their lifecycle (setLinkState),
+//   3. ask the authority the caller handed in whether they may make every change decided (who they
+//      are, what the change needs and at which venues: ./check.ts); one refused permission refuses
+//      the whole change set. The `Signed` it answers with is what step 4 writes under;
+//   4. write the result: new nodes, statuses, links and their lifecycle (setLinkState),
 //      placements, field values (upserts and deletions), one events row per changed value, and
 //      one revision step per touched node.
 // Each op ends applied, unchanged (a no-op) or rejected with a reason; a rejected op changes
@@ -58,6 +61,7 @@ import { type WriteTx, withTenantWrite } from '@restro/db/write'
 import { asc, eq, type SQL, sql } from 'drizzle-orm'
 import type { AnyPgColumn } from 'drizzle-orm/pg-core'
 
+import type { Authority, Signed } from '../access'
 import {
   type ChangeSet,
   type ChangeSetOp,
@@ -115,6 +119,7 @@ import { VENUE_MENU_TEMPLATE } from '../templates/venue-menu'
 import { type PairIssue, validateRoles } from '../theme/roles'
 import { themeRolesOf } from '../theme/settings'
 import { validateWrite } from '../validate-write'
+import { checkChange, writesNothing } from './check'
 import { lockTenantDocument } from './lock'
 import { unlinkCopy } from './unlink'
 
@@ -282,6 +287,8 @@ export type ApplyErrorCode =
   | 'menu_not_found'
   /** `atomic` apply: at least one op was rejected, so none was applied. */
   | 'change_set_rejected'
+  /** A permission the change needs is missing, or it states an author its authority isn't. */
+  | 'not_allowed'
 
 /** Thrown when a change set is refused as a whole, or a document cannot be read. */
 export class ApplyError extends Error {
@@ -2304,13 +2311,17 @@ function parentsFirst(created: readonly NodeState[]): NodeState[] {
   return ordered
 }
 
-/** Writes what the run decided (step 3). */
+/**
+ * Writes what the run decided (step 4), under the source and author the check signed: without the
+ * check there is no `Signed`, so there is nothing to write with.
+ */
 async function flush(
   tx: WriteTx,
-  tenantId: string,
-  set: ChangeSet,
+  signed: Signed,
+  set: Pick<ChangeSet, 'id' | 'jobId' | 'observedAt'>,
   state: DocumentState,
 ): Promise<void> {
+  const { tenantId, source, actor } = signed
   // New nodes, parents before children (one statement checks its foreign keys at its end). A
   // node created and then moved in this set is written where it ended up.
   for (const batch of batches(parentsFirst(state.createdNodes))) {
@@ -2456,7 +2467,7 @@ async function flush(
   for (const batch of batches(keptRows, 250)) {
     await tx
       .insert(fieldValues)
-      .values(batch.map((row) => ({ tenantId, ...row })))
+      .values(batch.map((row) => ({ ...row, tenantId, source, actor })))
       .onConflictDoUpdate({
         target: [fieldValues.nodeId, fieldValues.fieldKey, fieldValues.layer, fieldValues.scope],
         set: {
@@ -2492,8 +2503,8 @@ async function flush(
       styleValues: style.values as Record<string, unknown>,
       removedAt: style.removed ? new Date() : null,
       layer: 'manual',
-      source: set.source,
-      actor: set.actor,
+      source,
+      actor,
       jobId: set.jobId,
       changeSetId: set.id,
     }
@@ -2521,8 +2532,8 @@ async function flush(
       batch.map((event) => ({
         tenantId,
         ...event,
-        source: set.source,
-        actor: set.actor,
+        source,
+        actor,
         jobId: set.jobId,
         changeSetId: set.id,
       })),
@@ -2538,18 +2549,21 @@ async function flush(
 
 /**
  * Applies a change set to one tenant's document, atomically (rule 1: the only write path).
- * Refuses the whole set with an `ApplyError` when it does not parse or names an integration the
- * tenant does not have; otherwise every op is applied, a no-op, or rejected with a reason (see
+ * `authority` names who acts and is asked for what the change needs: `core/service` makes one for a
+ * person, `system-authority.ts` for a job. Refuses the whole set with an `ApplyError` when it does
+ * not parse, names an integration the tenant does not have, or needs a permission the authority
+ * does not hold; otherwise every op is applied, a no-op, or rejected with a reason (see
  * `ApplyResult`), and the applied ones are committed together.
  */
 export async function apply(
   pool: DbPool,
   tenantId: string,
   changeSet: ChangeSet,
+  authority: Authority<'edit'>,
   options: ApplyOptions = {},
 ): Promise<ApplyResult> {
   return withTenantWrite(pool, tenantId, (tx) =>
-    applyInTransaction(tx, tenantId, changeSet, options),
+    applyInTransaction(tx, tenantId, changeSet, authority, options),
   )
 }
 
@@ -2564,11 +2578,14 @@ export async function applyInTransaction(
   tx: WriteTx,
   tenantId: string,
   changeSet: ChangeSet,
+  authority: Authority,
   options: ApplyOptions = {},
 ): Promise<ApplyResult> {
   const parsed = parseChangeSet(changeSet)
   if (!parsed.ok) throw new ApplyError('invalid_change_set', parsed.reason)
   const set = parsed.value
+  const stated = { tenantId, source: set.source, actor: set.actor }
+  if (!authority.signs(stated)) throw notAllowed('it states an author its authority is not')
   const template = options.template ?? VENUE_MENU_TEMPLATE
   await lockTenantDocument(tx, tenantId)
   const state = await loadState(tx, set, template)
@@ -2581,6 +2598,10 @@ export async function applyInTransaction(
   }
   const run = new Run(set, template, state, options.tillLinkTypes ?? TILL_LINK_TYPES)
   run.processAll()
+  // A change set that changes nothing needs nothing: a save sent twice, or every op rejected.
+  const unchanged = writesNothing(state)
+  const signed = unchanged ? null : await checkChange(tx, authority, stated, state)
+  if (signed === null && !unchanged) throw notAllowed('a permission it needs is missing')
   if (options.atomic === true && run.rejected.length > 0) {
     const first = run.rejected[0]
     throw new ApplyError(
@@ -2589,6 +2610,18 @@ export async function applyInTransaction(
       run.rejected,
     )
   }
-  await flush(tx, tenantId, set, state)
+  if (signed !== null) await flush(tx, signed, set, state)
   return run.result()
+}
+
+/** A person's authority is for the venue they work at: the one the writer was asked about. */
+export function requireVenue(authority: Authority, venueId: string): void {
+  if (!authority.isSystem && authority.venueId !== venueId) {
+    throw notAllowed('its authority is for another venue')
+  }
+}
+
+/** One refusal for the whole change set: nothing is written, whatever else it holds. */
+export function notAllowed(why: string): ApplyError {
+  return new ApplyError('not_allowed', `the change set is not allowed: ${why}`)
 }

@@ -82,6 +82,7 @@ import {
   upsertPlaces,
 } from '@restro/core/apply'
 import { applyService } from '@restro/core/service'
+import { systemAuthority } from '@restro/core/system-authority'
 import type { RunNoteCode } from '@restro/db'
 
 import { type AppliedTotals, applyMapped, applyOps, emptyTotals } from './apply-chunks'
@@ -538,6 +539,7 @@ async function syncFetched(
   const { env, session, target, start } = ctx
   const tenantId = session.tenantId
   const integrationId = session.integration.id as IntegrationId
+  const authority = systemAuthority({ tenantId, reason: 'sync' })
   const startIso = start.toISOString()
   const noteCodes: RunNoteCode[] = []
   let deletionCheckSkipped = false
@@ -547,17 +549,22 @@ async function syncFetched(
 
   // One menu per root the till designates for the venue (D88): its public menu, its till tree.
   // A venue mapped before D88 keeps the menu the picker filled for the root it chose.
-  const tillMenus = await ensureTillMenus(env.pool, tenantId, {
-    venueId: target.venueId,
-    integrationId,
-    roots: fetched.roots.map((root) => ({ externalId: tillMenuRootId(root, target.venueId) })),
-    adoptFor:
-      target.catalogueRootCatId === null
-        ? undefined
-        : tillMenuRootId(target.catalogueRootCatId, target.venueId),
-    jobId: ctx.runId,
-    now: start,
-  })
+  const tillMenus = await ensureTillMenus(
+    env.pool,
+    tenantId,
+    {
+      venueId: target.venueId,
+      integrationId,
+      roots: fetched.roots.map((root) => ({ externalId: tillMenuRootId(root, target.venueId) })),
+      adoptFor:
+        target.catalogueRootCatId === null
+          ? undefined
+          : tillMenuRootId(target.catalogueRootCatId, target.venueId),
+      jobId: ctx.runId,
+      now: start,
+    },
+    authority,
+  )
   const menuIds = tillMenus.menus.map((menu) => menu.menuId as string)
   // Which section keys each menu uses, and which sections are the venue's own (CF-16, D88).
   const owners = await readSectionOwners(env, tenantId, integrationId)
@@ -628,6 +635,7 @@ async function syncFetched(
     await applyMapped(
       env,
       tenantId,
+      authority,
       one.changeSet,
       totals,
       holding ? { runId: ctx.runId, observedAt: startIso } : undefined,
@@ -841,7 +849,7 @@ async function syncFetched(
     actor: `integration:${integrationId}` as const,
     observedAt: startIso,
   }
-  await applyOps(env, tenantId, base, [...seenOps, ...moves, ...hideOps], totals)
+  await applyOps(env, tenantId, authority, base, [...seenOps, ...moves, ...hideOps], totals)
 
   // D191: the read is adopted; a big change is said in the run and told to people, once.
   if (bigChanges.length > 0) {

@@ -1,10 +1,12 @@
 // The venue's guest services (brief SH-01 §9–11): the writer `setGuestFeatures`, and the publisher
 // writing `features` into the snapshot. Postgres as restro_app. (The template choice that lived
 // here retired with the design record, D129: the snapshot no longer carries `presentation`.)
+
 import { createPool, type DbPool, venues, withTenant } from '@restro/db'
 import { eq } from 'drizzle-orm'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { seedAuthority } from '../access/seed-authority'
 
 import type { ChangeSet } from '../change-set'
 import { type NodeId, newId } from '../ids'
@@ -110,38 +112,43 @@ describe.skipIf(!hasDatabase)('guest features against Postgres', () => {
       scope: 'master',
       value,
     })
-    const result = await apply(app, tenant, {
-      id: newId('cs'),
-      source: 'manual',
-      jobId: newId('jb'),
-      actor: 'user:us_test',
-      observedAt: new Date().toISOString(),
-      ops: [
-        {
-          op: 'createNode',
-          id: section,
-          nodeType: 'section',
-          parent: { id: menu.id },
-          status: 'active',
-          sortKey: 'end',
-        },
-        manual(section, 'title', { bg_BG: 'Бар', en_US: 'Bar' }),
-        ...[water, soda].flatMap((item, index) => [
-          { op: 'createNode', id: item, nodeType: 'item', parent: null, status: 'active' },
-          manual(
-            item,
-            'name',
-            index === 0 ? { bg_BG: 'Вода', en_US: 'Water' } : { bg_BG: 'Сода', en_US: 'Soda' },
-          ),
-          manual(item, 'price', { amount_minor: 300 + index * 100, currency: 'EUR' }),
-          manual(item, 'allergens', []),
-          // Rule 3's leak guard: internal notes that read exactly like a design value and a
-          // request kind the venue publishes. They must not block the publish.
-          manual(item, 'internal_note', index === 0 ? 'two' : 'bill'),
-          { op: 'setPlacement', item: { id: item }, section: { id: section }, sortKey: 'end' },
-        ]),
-      ],
-    } as ChangeSet)
+    const result = await apply(
+      app,
+      tenant,
+      {
+        id: newId('cs'),
+        source: 'manual',
+        jobId: newId('jb'),
+        actor: 'user:us_test',
+        observedAt: new Date().toISOString(),
+        ops: [
+          {
+            op: 'createNode',
+            id: section,
+            nodeType: 'section',
+            parent: { id: menu.id },
+            status: 'active',
+            sortKey: 'end',
+          },
+          manual(section, 'title', { bg_BG: 'Бар', en_US: 'Bar' }),
+          ...[water, soda].flatMap((item, index) => [
+            { op: 'createNode', id: item, nodeType: 'item', parent: null, status: 'active' },
+            manual(
+              item,
+              'name',
+              index === 0 ? { bg_BG: 'Вода', en_US: 'Water' } : { bg_BG: 'Сода', en_US: 'Soda' },
+            ),
+            manual(item, 'price', { amount_minor: 300 + index * 100, currency: 'EUR' }),
+            manual(item, 'allergens', []),
+            // Rule 3's leak guard: internal notes that read exactly like a design value and a
+            // request kind the venue publishes. They must not block the publish.
+            manual(item, 'internal_note', index === 0 ? 'two' : 'bill'),
+            { op: 'setPlacement', item: { id: item }, section: { id: section }, sortKey: 'end' },
+          ]),
+        ],
+      } as ChangeSet,
+      seedAuthority(tenant),
+    )
     expect(result.rejected).toEqual([])
   })
   afterAll(async () => {

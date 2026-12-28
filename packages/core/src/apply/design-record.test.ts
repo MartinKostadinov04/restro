@@ -2,11 +2,13 @@
 // Postgres as restro_app. One event with provenance per save, a stale revision refused with the
 // stored record, the row-level security that keeps a record to its organisation, and the property:
 // any record built from the contract's values comes back unchanged from apply and from a snapshot.
+
 import { createPool, type DbPool, venues, withTenant } from '@restro/db'
 import { eq } from 'drizzle-orm'
 import * as fc from 'fast-check'
 import type pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { seedAuthority } from '../access/seed-authority'
 
 import type { ChangeSet } from '../change-set'
 import { DESIGN_PAGES, type DesignValues } from '../design/contract'
@@ -107,7 +109,12 @@ describe.skipIf(!hasDatabase)('the design record (as the restro_app role)', () =
       observedAt: new Date().toISOString(),
       ops: [{ op: 'setDesign', venueId: venue, expectedRevision, design }],
     }
-    return apply(app, fields.tenantId ?? tenant, set as ChangeSet).then((result) => ({
+    return apply(
+      app,
+      fields.tenantId ?? tenant,
+      set as ChangeSet,
+      seedAuthority(fields.tenantId ?? tenant),
+    ).then((result) => ({
       set,
       result,
     }))
@@ -184,29 +191,34 @@ describe.skipIf(!hasDatabase)('the design record (as the restro_app role)', () =
       scope: 'master',
       value,
     })
-    const made = await apply(app, tenant, {
-      id: newId('cs'),
-      source: 'manual',
-      jobId: newId('jb'),
-      actor: 'user:us_test',
-      observedAt: new Date().toISOString(),
-      ops: [
-        {
-          op: 'createNode',
-          id: section,
-          nodeType: 'section',
-          parent: { id: menu.id },
-          status: 'active',
-          sortKey: 'end',
-        },
-        manual(section, 'title', { bg_BG: 'Напитки' }),
-        { op: 'createNode', id: item, nodeType: 'item', parent: null, status: 'active' },
-        manual(item, 'name', { bg_BG: 'Вода' }),
-        manual(item, 'price', { amount_minor: 500, currency: 'EUR' }),
-        manual(item, 'allergens', []),
-        { op: 'setPlacement', item: { id: item }, section: { id: section }, sortKey: 'end' },
-      ],
-    } as ChangeSet)
+    const made = await apply(
+      app,
+      tenant,
+      {
+        id: newId('cs'),
+        source: 'manual',
+        jobId: newId('jb'),
+        actor: 'user:us_test',
+        observedAt: new Date().toISOString(),
+        ops: [
+          {
+            op: 'createNode',
+            id: section,
+            nodeType: 'section',
+            parent: { id: menu.id },
+            status: 'active',
+            sortKey: 'end',
+          },
+          manual(section, 'title', { bg_BG: 'Напитки' }),
+          { op: 'createNode', id: item, nodeType: 'item', parent: null, status: 'active' },
+          manual(item, 'name', { bg_BG: 'Вода' }),
+          manual(item, 'price', { amount_minor: 500, currency: 'EUR' }),
+          manual(item, 'allergens', []),
+          { op: 'setPlacement', item: { id: item }, section: { id: section }, sortKey: 'end' },
+        ],
+      } as ChangeSet,
+      seedAuthority(tenant),
+    )
     expect(made.rejected).toEqual([])
   })
 

@@ -13,13 +13,14 @@
 // What the test does after that goes through the web app and the REAL worker started by
 // playwright.config.ts. Like `db:seed:dev` this refuses to run unless NODE_ENV is development and
 // the database is on this machine.
+
 import { createHash } from 'node:crypto'
 import { rm } from 'node:fs/promises'
 import path from 'node:path'
-
 import { createPublishStore, publishStoreConfig } from '@restro/assets'
 import { type ChangeSet, type ChangeSetOp, type NodeId, newId } from '@restro/core'
 import { apply, provisionMenu, provisionVenue, publishMenu } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { authOrganization, nodes, venues, withTenant } from '@restro/db'
 import { eq, inArray } from 'drizzle-orm'
 import pg from 'pg'
@@ -228,6 +229,7 @@ async function seed(): Promise<void> {
               ]),
         ]),
       ]),
+      seedAuthority(organizationId),
     )
     if (made.rejected.length > 0) throw new Error('the sold-out e2e fixtures were refused')
 
@@ -263,6 +265,7 @@ async function seed(): Promise<void> {
           sortKey: 'end',
         },
       ] as ChangeSetOp[]),
+      seedAuthority(organizationId),
     )
     if (linked.rejected.length > 0) throw new Error('the barsy-linked fixture was refused')
 

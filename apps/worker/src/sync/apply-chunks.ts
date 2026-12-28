@@ -13,6 +13,7 @@ import { type ChangeSet, type ChangeSetOp, type NodeId, newId } from '@restro/co
 import {
   type ApplyRejection,
   type ApplyResult,
+  type Authority,
   apply,
   HELD_NEW_ACTOR,
   heldNewItemOps,
@@ -79,18 +80,20 @@ function createdItemIds(set: ChangeSet, result: ApplyResult): NodeId[] {
 async function holdItems(
   env: ApplyEnvironment,
   tenantId: string,
+  authority: Authority<'edit'>,
   hold: HoldNewItems,
   itemIds: readonly NodeId[],
   totals: AppliedTotals,
 ): Promise<void> {
-  const result = await apply(env.pool, tenantId, {
+  const changeSet: ChangeSet = {
     id: newId('cs'),
     source: 'manual',
     jobId: hold.runId,
     actor: HELD_NEW_ACTOR,
     observedAt: hold.observedAt,
     ops: heldNewItemOps(itemIds),
-  })
+  }
+  const result = await apply(env.pool, tenantId, changeSet, authority)
   totals.held += result.applied
   totals.eventsWritten += result.eventsWritten
   totals.rejected.push(...result.rejected)
@@ -99,17 +102,18 @@ async function holdItems(
 async function applyAll(
   env: ApplyEnvironment,
   tenantId: string,
+  authority: Authority<'edit'>,
   sets: readonly ChangeSet[],
   totals: AppliedTotals,
   hold?: HoldNewItems,
 ): Promise<void> {
   for (const set of sets) {
     if (env.signal?.aborted) throw new SyncError('aborted', 'The worker is shutting down.')
-    const result = await apply(env.pool, tenantId, set)
+    const result = await apply(env.pool, tenantId, set, authority)
     addTotals(totals, result)
     if (hold !== undefined) {
       const created = createdItemIds(set, result)
-      if (created.length > 0) await holdItems(env, tenantId, hold, created, totals)
+      if (created.length > 0) await holdItems(env, tenantId, authority, hold, created, totals)
     }
   }
 }
@@ -118,6 +122,7 @@ async function applyAll(
 export async function applyMapped(
   env: ApplyEnvironment,
   tenantId: string,
+  authority: Authority<'edit'>,
   changeSet: ChangeSet | null,
   totals: AppliedTotals,
   hold?: HoldNewItems,
@@ -126,6 +131,7 @@ export async function applyMapped(
   await applyAll(
     env,
     tenantId,
+    authority,
     chunkChangeSet(changeSet, () => newId('cs')),
     totals,
     hold,
@@ -136,6 +142,7 @@ export async function applyMapped(
 export async function applyOps(
   env: ApplyEnvironment,
   tenantId: string,
+  authority: Authority<'edit'>,
   base: Pick<ChangeSet, 'source' | 'jobId' | 'actor' | 'observedAt'>,
   ops: readonly ChangeSetOp[],
   totals: AppliedTotals,
@@ -143,6 +150,7 @@ export async function applyOps(
   await applyAll(
     env,
     tenantId,
+    authority,
     sliceOps(base, ops, () => newId('cs')),
     totals,
   )

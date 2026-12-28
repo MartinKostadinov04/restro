@@ -13,9 +13,9 @@
 //
 // The publish itself is the real worker's, started by playwright.config.ts. Like `db:seed:dev` this
 // refuses to run unless NODE_ENV is development and the database is on this machine.
+
 import { rm } from 'node:fs/promises'
 import path from 'node:path'
-
 import { publishStoreConfig } from '@restro/assets'
 import { type ChangeSet, JOB_NAMES, type NodeId, newId, prepareJob } from '@restro/core'
 import {
@@ -27,6 +27,7 @@ import {
   setAutoPublishPaused,
   upsertBarsyVenues,
 } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { authOrganization, nodes, venues, withTenant } from '@restro/db'
 import { eq, inArray } from 'drizzle-orm'
 import pg from 'pg'
@@ -219,6 +220,7 @@ async function seed(): Promise<void> {
             ]),
       ]),
     ]),
+    seedAuthority(organizationId),
   )
   if (result.rejected.length > 0) throw new Error('the publish e2e fixtures were refused')
   await unhide()
@@ -258,7 +260,12 @@ async function price(minor: number, index: number): Promise<void> {
   const item = ITEMS[index]
   if (item === undefined) throw new Error('price needs the number of a drink (0 to 4)')
   const { pool, tenantId } = await target()
-  const result = await apply(pool, tenantId, changeSet([manual(item.id, 'price', eur(minor))]))
+  const result = await apply(
+    pool,
+    tenantId,
+    changeSet([manual(item.id, 'price', eur(minor))]),
+    seedAuthority(tenantId),
+  )
   if (result.rejected.length > 0) throw new Error('the price was refused')
 }
 
@@ -269,6 +276,7 @@ async function hide(): Promise<void> {
     pool,
     tenantId,
     changeSet(ITEMS.slice(0, 3).map((item) => manual(item.id, 'visible', false))),
+    seedAuthority(tenantId),
   )
   if (result.rejected.length > 0) throw new Error('the hides were refused')
 }
@@ -325,6 +333,7 @@ async function unhide(): Promise<void> {
         scope: 'master',
       })),
     ),
+    seedAuthority(tenantId),
   )
   if (result.rejected.length > 0) throw new Error('showing the drinks was refused')
 }

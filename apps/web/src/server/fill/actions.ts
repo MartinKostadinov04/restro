@@ -9,6 +9,7 @@
 //
 // A Save is a start, its rows in batches, and a finish. After a lost answer the same batch is sent
 // again under the same run: what it wrote answers as saved. An Undo is called until `next` is null.
+
 import { type Actor, type AssetId, idSchema, JOB_NAMES, type TenantId } from '@restro/core'
 import {
   type EnrichmentError,
@@ -19,12 +20,17 @@ import {
   undoEnrichmentRun,
 } from '@restro/core/apply'
 import { z } from 'zod'
-
 import { FILL_LIMITS, type FillList, FillRowSchema, type FillStoredPicture } from '@/fill/rows'
 import { getAssetStore } from '../assets'
 import { getPool } from '../db'
 import { enqueueJob } from '../jobs'
 import { logError } from '../log'
+import {
+  fillAuthorityOf,
+  fillUndoAuthorityOf,
+  refusedPermission,
+  type SignInAt,
+} from '../menu-authority'
 import { authPersonNames } from '../publish/load'
 import { personRecord } from '../restro-record'
 import { revalidateVenueScreens } from '../revalidate-venue'
@@ -114,6 +120,7 @@ const REFUSALS: Readonly<Record<EnrichmentError, FillError>> = {
 interface Asked {
   readonly scope: FillScope
   readonly actor: Actor
+  readonly signIn: SignInAt
 }
 
 /** A signed-in person who may edit the menu of the venue they ask about. */
@@ -141,6 +148,7 @@ async function asEditor<T extends { readonly ok: boolean }>(
   } catch (error) {
     // A redirect (not signed in) must reach Next.js; anything else is logged without its values.
     if (error instanceof Error && 'digest' in error) throw error
+    if (refusedPermission(error)) return { ok: false, error: 'not_allowed' }
     logError('fill_action_failed', error)
     return { ok: false, error: 'failed' }
   }
@@ -158,8 +166,9 @@ function withMenu<T extends { readonly ok: true }>(
     const scope = { pool: getPool(), tenantId, venueId, menuId }
     const menu = await readFillMenu(scope)
     if (menu === null) return { ok: false, error: 'not_found' }
-    const { actor } = await personRecord({ tenantId, userId, sessionId })
-    const answered = await answer(menu, { scope, actor })
+    const signIn = { tenantId, userId, sessionId, venueId }
+    const { actor } = await personRecord(signIn)
+    const answered = await answer(menu, { scope, actor, signIn })
     return answered.ok ? answered : { ok: false, error: REFUSALS[answered.error] }
   })
 }
@@ -233,8 +242,8 @@ export async function saveFillRowsAction(
   const parsed = SaveInput.safeParse(input)
   if (!parsed.success) return { ok: false, error: 'invalid' }
   const { rows, runId, ...target } = parsed.data
-  const answer = await withMenu(target, (menu, { scope, actor }) =>
-    saveFillRows(scope, menu, { runId, actor, rows }),
+  const answer = await withMenu(target, async (menu, { scope, actor, signIn }) =>
+    saveFillRows(scope, menu, { runId, actor, rows }, await fillAuthorityOf(signIn)),
   )
   if (answer.ok && answer.rows.some((row) => row.kind === 'saved')) {
     revalidateVenueScreens(target.venueId)
@@ -269,9 +278,11 @@ export async function undoFillRunAction(input: unknown): Promise<FillUndoBatch |
   const parsed = UndoInput.safeParse(input)
   if (!parsed.success) return { ok: false, error: 'invalid' }
   const { runId, from = 0, ...target } = parsed.data
-  const answer = await withMenu<FillUndoBatch>(target, async (menu, { scope, actor }) => {
+  const answer = await withMenu<FillUndoBatch>(target, async (menu, { scope, actor, signIn }) => {
     const { pool, tenantId } = scope
-    const batch = await undoEnrichmentRun(pool, tenantId, { ...target, runId, actor, from })
+    const authority = await fillUndoAuthorityOf(signIn)
+    const input = { ...target, runId, actor, from }
+    const batch = await undoEnrichmentRun(pool, tenantId, input, authority)
     if (!batch.ok) return batch
     const nameOf = (id: string) => menu.items.find((item) => item.id === id)?.name
     return { ...batch, left: batch.left.map((one) => ({ ...one, name: nameOf(one.itemId) })) }

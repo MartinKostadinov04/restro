@@ -1,6 +1,7 @@
 // The reads of "Fill in from a file" against a real Postgres, as the restro_app role: what the
 // list of a menu holds, what a batch of rows would do to it, and which menus answer at all.
 // Everything here is made up (D190).
+
 import type { AssetStore } from '@restro/assets'
 import { type ChangeSet, newId } from '@restro/core'
 import {
@@ -12,6 +13,7 @@ import {
   provisionVenue,
   recordLanguageReport,
 } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { createPool, type DbPool } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -123,7 +125,7 @@ describe.skipIf(!hasDatabase)('fill in from a file, the reads (as restro_app)', 
     })
     const venueScope = `venue:${scope.venueId}`
     const applied = async (tenantId: string, set: ChangeSet) => {
-      await apply(app, tenantId, set, { atomic: true })
+      await apply(app, tenantId, set, seedAuthority(tenantId), { atomic: true })
     }
     await applied(
       tenant,

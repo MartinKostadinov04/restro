@@ -5,6 +5,7 @@
 // may change the design (owners and admins), that the device is their own, that the venue is theirs,
 // checks the input with Zod and calls the service, which writes through `setDesign` in core/apply
 // with the person as the actor. A change reaches guests with the next publish, like any hand edit.
+
 import {
   DesignContentSchema,
   idSchema,
@@ -14,9 +15,9 @@ import {
   StyleStatusSchema,
   StyleValuesSchema,
 } from '@restro/core'
+import type { Authority } from '@restro/core/apply'
 import { z } from 'zod'
 import { revalidateVenueScreens } from '@/server/revalidate-venue'
-
 import { getAssetStore } from '../assets'
 import { getPool } from '../db'
 import {
@@ -25,6 +26,7 @@ import {
   type OtherOrganization,
 } from '../drawn-organization'
 import { logError } from '../log'
+import { menuAuthorityOf, refusedPermission, stylesAuthorityOf } from '../menu-authority'
 import { personRecord } from '../restro-record'
 import { canManageIntegration } from '../roles'
 import { requireTenant } from '../session'
@@ -53,11 +55,13 @@ export async function saveDesignAction(input: unknown): Promise<DesignSaveResult
     }
     const venue = await getVenue(organization.id, parsed.data.venueId)
     if (!venue) return { ok: false, error: 'not_found' }
-    const { actor } = await personRecord({ tenantId: organization.id, userId: user.id, sessionId })
+    const signIn = { tenantId: organization.id, userId: user.id, sessionId, venueId: venue.id }
+    const { actor } = await personRecord(signIn)
     const result = await saveDesign(
       getPool(),
       organization.id,
       { ...parsed.data, actor },
+      await menuAuthorityOf(signIn),
       { store: getAssetStore, role: organization.role },
     )
     if (result.ok) {
@@ -68,6 +72,7 @@ export async function saveDesignAction(input: unknown): Promise<DesignSaveResult
   } catch (error) {
     // redirect() and notFound() are control flow, not failures.
     if (error instanceof Error && 'digest' in error) throw error
+    if (refusedPermission(error)) return { ok: false, error: 'forbidden' }
     logError('design_save_action_failed', error)
     return { ok: false, error: 'failed' }
   }
@@ -101,7 +106,7 @@ export async function saveStyleAction(
   if (!parsed.success) return { ok: false, error: 'invalid' }
   const { organizationId, ...style } = parsed.data
   return runStyleWrite(
-    (tenantId, actor) => saveStyle(getPool(), tenantId, { ...style, actor }),
+    (tenantId, actor, authority) => saveStyle(getPool(), tenantId, { ...style, actor }, authority),
     organizationId,
   )
 }
@@ -110,12 +115,16 @@ export async function saveStyleAction(
 export async function setStyleStatusAction(input: unknown): Promise<StyleSaveResult> {
   const parsed = StyleStatusInput.safeParse(input)
   if (!parsed.success) return { ok: false, error: 'invalid' }
-  return runStyleWrite((tenantId, actor) =>
-    setStyleStatus(getPool(), tenantId, { ...parsed.data, actor }),
+  return runStyleWrite((tenantId, actor, authority) =>
+    setStyleStatus(getPool(), tenantId, { ...parsed.data, actor }, authority),
   )
 }
 
-type StyleWrite = (tenantId: string, actor: PersonActor) => Promise<StyleSaveResult>
+type StyleWrite = (
+  tenantId: string,
+  actor: PersonActor,
+  authority: Authority<'edit'>,
+) => Promise<StyleSaveResult>
 
 /**
  * The checks both Style writes share; a new or updated Style also says which organisation it was
@@ -139,11 +148,13 @@ async function runStyleWrite(
     if (await onSharedDevice({ tenantId: organization.id, sessionId })) {
       return { ok: false, error: 'forbidden' }
     }
-    const { actor } = await personRecord({ tenantId: organization.id, userId: user.id, sessionId })
-    return await write(organization.id, actor)
+    const signIn = { tenantId: organization.id, userId: user.id, sessionId }
+    const { actor } = await personRecord(signIn)
+    return await write(organization.id, actor, await stylesAuthorityOf(signIn))
   } catch (error) {
     // redirect() and notFound() are control flow, not failures.
     if (error instanceof Error && 'digest' in error) throw error
+    if (refusedPermission(error)) return { ok: false, error: 'forbidden' }
     logError('design_style_action_failed', error)
     return { ok: false, error: 'failed' }
   }

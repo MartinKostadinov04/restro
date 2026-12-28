@@ -3,9 +3,10 @@
 // written. The venue's own item is taken whether or not guests can see it on the menu: what may be
 // sent is Send's to check. A line already on the order is still the table's to change. Skipped
 // without a database.
-import { randomUUID } from 'node:crypto'
 
+import { randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { seedAuthority } from '../access/seed-authority'
 
 import { apply } from '../apply/apply'
 import { provisionMenu, provisionVenue } from '../apply/provision'
@@ -60,7 +61,9 @@ describe.skipIf(!hasDatabase)('the order takes only the items of its venue (#134
       observedAt: new Date().toISOString(),
       ops,
     } as unknown as ChangeSet
-    expect((await apply(world.app, world.tenantId, changes)).rejected).toEqual([])
+    expect(
+      (await apply(world.app, world.tenantId, changes, seedAuthority(world.tenantId))).rejected,
+    ).toEqual([])
   }
 
   const node = (id: string, nodeType: string, parent: string | null) => ({
@@ -222,12 +225,17 @@ describe.skipIf(!hasDatabase)('the order takes only the items of its venue (#134
     for (const id of [beer, later, hidden]) {
       expect((await add(id)).result).toMatchObject({ status: 'accepted', code: null })
     }
-    await setSoldOutTonight(world.app, world.tenantId, {
-      venueId: world.venueId,
-      itemIds: [beer],
-      soldOut: true,
-      actor: MANAGER,
-    })
+    await setSoldOutTonight(
+      world.app,
+      world.tenantId,
+      {
+        venueId: world.venueId,
+        itemIds: [beer],
+        soldOut: true,
+        actor: MANAGER,
+      },
+      seedAuthority(world.tenantId),
+    )
     const answer = await add(beer)
     expect(answer.result).toMatchObject({ status: 'accepted', code: null })
     expect(answer.state?.order?.lines.map((line) => line.itemId)).toEqual(

@@ -1,8 +1,10 @@
 // loadMenusUsingAsset (which menus a picture is part of) and loadHeldNewItemIds / heldNewItemOps
 // (the items the sync hid for review): against Postgres as the restro_app role (brief S3-04).
+
 import { createPool, type DbPool } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { seedAuthority } from '../access/seed-authority'
 
 import type { ChangeSet } from '../change-set'
 import { type NodeId, newId } from '../ids'
@@ -66,7 +68,7 @@ describe.skipIf(!hasDatabase)('the readers against Postgres (as the restro_app r
     } as ChangeSet
   }
   async function change(ops: unknown[], actor = 'user:us_test', forTenant = tenant) {
-    const result = await apply(app, forTenant, changeSet(actor, ops))
+    const result = await apply(app, forTenant, changeSet(actor, ops), seedAuthority(forTenant))
     expect(result.rejected).toEqual([])
   }
   const section = (id: string, parent: string) => ({

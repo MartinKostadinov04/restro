@@ -264,6 +264,33 @@ function stripComments(text: string): string {
   return text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1')
 }
 
+/** The tables that say who somebody is and what they may do. */
+const STAFF_TABLES = [
+  'staff_members',
+  'venue_roles',
+  'staff_assignments',
+  'roles',
+  'role_assignments',
+  'shared_devices',
+  'device_pairing_codes',
+  'operators',
+]
+
+/** The staff tables the text names in raw SQL, and any import of `core/src/service`. */
+function staffReads(source: string): string[] {
+  const text = stripComments(source)
+  return [
+    ...[...text.matchAll(/"?\brestro"?\s*\.\s*"?([a-z_]+)"?/gi)]
+      .map((match) => (match[1] ?? '').toLowerCase())
+      .filter((name) => STAFF_TABLES.includes(name)),
+    ...[
+      ...text.matchAll(
+        /(?:from|import)\s*\(?\s*['"]((?:\.\.?|@restro\/core)\/service(?:\/[^'"]*)?)['"]/g,
+      ),
+    ].map((match) => match[1] ?? ''),
+  ]
+}
+
 const rel = (file: string) => relative(srcRoot, file).replaceAll('\\', '/')
 
 describe('the write-target guard', () => {
@@ -284,6 +311,21 @@ describe('the write-target guard', () => {
         .map((name) => `${rel(file)}: ${name}`),
     )
     expect(found).toEqual([])
+  })
+
+  // Who may write is decided by the authority handed in (the permissions plan, §4): `core/apply`
+  // asks it and never looks the person up, neither in raw SQL nor through core/service.
+  it('core/apply reads no staff table and reaches for no core/service', () => {
+    const found = applyFiles.flatMap((file) =>
+      staffReads(readFileSync(file, 'utf8')).map((name) => `${rel(file)}: ${name}`),
+    )
+    expect(found).toEqual([])
+    expect(staffReads('sql`select 1 from restro.role_assignments a`')).toEqual(['role_assignments'])
+    expect(staffReads('sql`join "restro"."staff_members" on true`')).toEqual(['staff_members'])
+    expect(staffReads("import { standingIn } from '../service/access/authority'")).toEqual([
+      '../service/access/authority',
+    ])
+    expect(staffReads('// reads restro.roles\n/* restro.operators */')).toEqual([])
   })
 
   it('core/apply writes no service table, by Drizzle or by SQL', () => {

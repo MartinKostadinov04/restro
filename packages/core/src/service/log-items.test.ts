@@ -2,9 +2,10 @@
 // an out-of-stock alert name their items by the public name the guest menu shows now (a rename
 // reads by its new name), one tap of several items is one line naming them all in order, and an
 // item no published menu holds any more is a null, never its id. Skipped without a database.
-import { randomUUID } from 'node:crypto'
 
+import { randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { seedAuthority } from '../access/seed-authority'
 
 import { apply } from '../apply/apply'
 import { provisionMenu } from '../apply/provision'
@@ -107,6 +108,7 @@ describe.skipIf(!hasDatabase)('the items a Log line names (as the restro_app rol
           { op: 'setPlacement', item: { id }, section: { id: section }, sortKey: 'end' },
         ]),
       ]),
+      seedAuthority(world.tenantId),
     )
     expect(made.rejected).toEqual([])
     await publish()
@@ -146,6 +148,7 @@ describe.skipIf(!hasDatabase)('the items a Log line names (as the restro_app rol
       world.app,
       world.tenantId,
       changeSet([manual(MOJITO, 'name', { bg_BG: 'Мохито XL', en_US: 'Mojito XL' })]),
+      seedAuthority(world.tenantId),
     )
     expect(renamed.rejected).toEqual([])
     await publish()

@@ -2,9 +2,11 @@
 // the menu's name (`renameMenu`) and the venue's name, and the snapshot's `menu.title` is the
 // header name, else the venue's name. A rename is a change waiting to be published. Postgres as
 // restro_app.
+
 import { createPool, type DbPool } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { seedAuthority } from '../access/seed-authority'
 
 import type { ChangeSet } from '../change-set'
 import { newId } from '../ids'
@@ -55,31 +57,36 @@ describe.skipIf(!hasDatabase)('the menu’s header name in a publish', () => {
       scope: 'master',
       value,
     })
-    const result = await apply(app, tenant, {
-      id: newId('cs'),
-      source: 'manual',
-      jobId: newId('jb'),
-      actor: 'user:us_test',
-      observedAt: new Date().toISOString(),
-      ops: [
-        {
-          op: 'createNode',
-          id: section,
-          nodeType: 'section',
-          parent: { id: menu.id },
-          status: 'active',
-          sortKey: 'end',
-        },
-        manual(section, 'title', { bg_BG: 'Напитки' }),
-        { op: 'createNode', id: item, nodeType: 'item', parent: null, status: 'active' },
-        manual(item, 'name', { bg_BG: 'Вода' }),
-        manual(item, 'price', { amount_minor: 300, currency: 'EUR' }),
-        manual(item, 'allergens', []),
-        // An internal note that reads like the header name: the heading is public all the same.
-        manual(item, 'internal_note', 'Club Sofia'),
-        { op: 'setPlacement', item: { id: item }, section: { id: section }, sortKey: 'end' },
-      ],
-    } as ChangeSet)
+    const result = await apply(
+      app,
+      tenant,
+      {
+        id: newId('cs'),
+        source: 'manual',
+        jobId: newId('jb'),
+        actor: 'user:us_test',
+        observedAt: new Date().toISOString(),
+        ops: [
+          {
+            op: 'createNode',
+            id: section,
+            nodeType: 'section',
+            parent: { id: menu.id },
+            status: 'active',
+            sortKey: 'end',
+          },
+          manual(section, 'title', { bg_BG: 'Напитки' }),
+          { op: 'createNode', id: item, nodeType: 'item', parent: null, status: 'active' },
+          manual(item, 'name', { bg_BG: 'Вода' }),
+          manual(item, 'price', { amount_minor: 300, currency: 'EUR' }),
+          manual(item, 'allergens', []),
+          // An internal note that reads like the header name: the heading is public all the same.
+          manual(item, 'internal_note', 'Club Sofia'),
+          { op: 'setPlacement', item: { id: item }, section: { id: section }, sortKey: 'end' },
+        ],
+      } as ChangeSet,
+      seedAuthority(tenant),
+    )
     expect(result.rejected).toEqual([])
   })
   afterAll(async () => {

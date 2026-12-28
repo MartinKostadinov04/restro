@@ -19,6 +19,7 @@ import { type DbPool, fieldValues, sourceLinks, sourceRecords, withTenant } from
 import { type WriteTx, withTenantWrite } from '@restro/db/write'
 import { and, eq, inArray } from 'drizzle-orm'
 
+import type { Authority } from '../access'
 import type { Actor, ChangeSet, ChangeSetOp } from '../change-set'
 import { canonicalJson, sha256Hex } from '../hash'
 import { idSchema, type NodeId, newId } from '../ids'
@@ -156,6 +157,7 @@ async function readSlots(
 async function writeStock(
   tx: WriteTx,
   tenantId: string,
+  authority: Authority<'edit'>,
   target: {
     readonly integrationId: string
     readonly venueId: string
@@ -232,7 +234,7 @@ async function writeStock(
     observedAt: now.toISOString(),
     ops,
   }
-  const result = await applyInTransaction(tx, tenantId, changeSet)
+  const result = await applyInTransaction(tx, tenantId, changeSet, authority)
   const refused = new Set(result.rejected.map((rejection) => rejection.opIndex))
   return {
     marked: plan.mark.filter((_, index) => !refused.has(index)) as NodeId[],
@@ -249,6 +251,7 @@ export async function recordPosStock(
   pool: DbPool,
   tenantId: string,
   input: RecordStockInput,
+  authority: Authority<'edit'>,
   options: { readonly now?: Date } = {},
 ): Promise<StockResult> {
   idSchema('in').parse(input.integrationId)
@@ -260,6 +263,7 @@ export async function recordPosStock(
     writeStock(
       tx,
       tenantId,
+      authority,
       {
         integrationId: input.integrationId,
         venueId: input.venueId,
@@ -323,6 +327,7 @@ export async function lapseStockMarks(
     readonly venueId: string
     readonly itemIds: readonly string[]
   },
+  authority: Authority<'edit'>,
   options: { readonly now?: Date } = {},
 ): Promise<StockResult> {
   if (target.itemIds.length === 0) return NOTHING
@@ -330,6 +335,7 @@ export async function lapseStockMarks(
     writeStock(
       tx,
       tenantId,
+      authority,
       { ...target, pass: 'lapse', jobId: newId('jb'), now: options.now ?? new Date() },
       (slots, day) => {
         const marks = [...slots]

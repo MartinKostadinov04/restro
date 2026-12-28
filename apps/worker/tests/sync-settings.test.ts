@@ -9,11 +9,11 @@
 //     integration waits for Publish.
 //
 // (`publish.after_sync = manual` after a pull is in sync-publish.test.ts, beside its siblings.)
+
 import { createHash } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-
 import { LocalPublishStore } from '@restro/assets'
 import { type ChangeSet, JOB_NAMES, type NodeId, newId, type VenueId } from '@restro/core'
 import {
@@ -23,6 +23,7 @@ import {
   loadHeldNewItemIds,
   setVenuePublishRules,
 } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import type { Job } from 'pg-boss'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
@@ -357,6 +358,7 @@ describe.skipIf(!hasDatabase)('the sync settings (D59)', () => {
             value: { bg_BG: 'Раздел' },
           })),
         ),
+        seedAuthority(world.tenantId),
       )
       expect(result.rejected).toEqual([])
     }
@@ -526,6 +528,7 @@ describe.skipIf(!hasDatabase)('the sync settings (D59)', () => {
             value: { asset_id: assetId, alt: {}, focal: null },
           },
         ]),
+        seedAuthority(world.tenantId),
       )
       await runPublishJob(JOB_NAMES.assetVariants, { tenantId: world.tenantId, assetId })
       expect(publishes()).toEqual([])

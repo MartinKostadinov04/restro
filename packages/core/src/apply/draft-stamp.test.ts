@@ -1,9 +1,11 @@
 // The draft's stamp (#1203) must cover whatever the draft reads: a table `loadDraft` comes to read
 // that the stamp does not would leave the venue header showing an old comparison. Against a real
 // Postgres, as the restro_app role.
+
 import { createPool, type DbPool } from '@restro/db'
 import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { seedAuthority } from '../access/seed-authority'
 
 import type { ChangeSet } from '../change-set'
 import { sha256Hex } from '../hash'
@@ -47,30 +49,35 @@ describe.skipIf(!hasDatabase)('the draft’s stamp (as the restro_app role)', ()
       scope: 'master',
       value,
     })
-    const result = await apply(app, tenant, {
-      id: newId('cs'),
-      source: 'manual',
-      jobId: newId('jb'),
-      actor: 'user:us_stamp',
-      observedAt: new Date().toISOString(),
-      ops: [
-        {
-          op: 'createNode',
-          id: section,
-          nodeType: 'section',
-          parent: { id: menuId },
-          status: 'active',
-          sortKey: 'end',
-        },
-        manual(section, 'title', { bg_BG: 'Напитки', en_US: 'Drinks' }),
-        { op: 'createNode', id: item, nodeType: 'item', parent: null, status: 'active' },
-        manual(item, 'name', { bg_BG: 'Напитка', en_US: 'Drink' }),
-        manual(item, 'price', { amount_minor: 500, currency: 'EUR' }),
-        manual(item, 'allergens', []),
-        manual(item, 'image', { asset_id: asset.id, alt: {}, focal: null }),
-        { op: 'setPlacement', item: { id: item }, section: { id: section }, sortKey: 'end' },
-      ],
-    } as ChangeSet)
+    const result = await apply(
+      app,
+      tenant,
+      {
+        id: newId('cs'),
+        source: 'manual',
+        jobId: newId('jb'),
+        actor: 'user:us_stamp',
+        observedAt: new Date().toISOString(),
+        ops: [
+          {
+            op: 'createNode',
+            id: section,
+            nodeType: 'section',
+            parent: { id: menuId },
+            status: 'active',
+            sortKey: 'end',
+          },
+          manual(section, 'title', { bg_BG: 'Напитки', en_US: 'Drinks' }),
+          { op: 'createNode', id: item, nodeType: 'item', parent: null, status: 'active' },
+          manual(item, 'name', { bg_BG: 'Напитка', en_US: 'Drink' }),
+          manual(item, 'price', { amount_minor: 500, currency: 'EUR' }),
+          manual(item, 'allergens', []),
+          manual(item, 'image', { asset_id: asset.id, alt: {}, focal: null }),
+          { op: 'setPlacement', item: { id: item }, section: { id: section }, sortKey: 'end' },
+        ],
+      } as ChangeSet,
+      seedAuthority(tenant),
+    )
     expect(result.rejected).toEqual([])
   }, 60_000)
 

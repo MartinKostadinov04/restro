@@ -1,10 +1,12 @@
 // A venue's state (D86): the pure function, and Unpublish against Postgres as the restro_app
 // role: it flags the venue, a publish of any of its menus clears the flag, a deleted venue is
 // refused. Skipped without a database (the pure part always runs).
+
 import { createPool, type DbPool, venues, withTenant } from '@restro/db'
 import { eq } from 'drizzle-orm'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { seedAuthority } from '../access/seed-authority'
 
 import type { ChangeSet } from '../change-set'
 import { newId } from '../ids'
@@ -77,29 +79,34 @@ describe.skipIf(!hasDatabase)('unpublishVenue (as the restro_app role)', () => {
       scope: 'master',
       value,
     })
-    const result = await apply(app, tenant, {
-      id: newId('cs'),
-      source: 'manual',
-      jobId: newId('jb'),
-      actor: 'user:us_test',
-      observedAt: new Date().toISOString(),
-      ops: [
-        {
-          op: 'createNode',
-          id: section,
-          nodeType: 'section',
-          parent: { id: menuId },
-          status: 'active',
-          sortKey: 'end',
-        },
-        manual(section, 'title', { bg_BG: 'Main', en_US: 'Main' }),
-        { op: 'createNode', id: item, nodeType: 'item', parent: null, status: 'active' },
-        manual(item, 'name', { bg_BG: 'Item', en_US: 'Item' }),
-        manual(item, 'price', { amount_minor: 900, currency: 'EUR' }),
-        manual(item, 'allergens', []),
-        { op: 'setPlacement', item: { id: item }, section: { id: section }, sortKey: 'end' },
-      ],
-    } as ChangeSet)
+    const result = await apply(
+      app,
+      tenant,
+      {
+        id: newId('cs'),
+        source: 'manual',
+        jobId: newId('jb'),
+        actor: 'user:us_test',
+        observedAt: new Date().toISOString(),
+        ops: [
+          {
+            op: 'createNode',
+            id: section,
+            nodeType: 'section',
+            parent: { id: menuId },
+            status: 'active',
+            sortKey: 'end',
+          },
+          manual(section, 'title', { bg_BG: 'Main', en_US: 'Main' }),
+          { op: 'createNode', id: item, nodeType: 'item', parent: null, status: 'active' },
+          manual(item, 'name', { bg_BG: 'Item', en_US: 'Item' }),
+          manual(item, 'price', { amount_minor: 900, currency: 'EUR' }),
+          manual(item, 'allergens', []),
+          { op: 'setPlacement', item: { id: item }, section: { id: section }, sortKey: 'end' },
+        ],
+      } as ChangeSet,
+      seedAuthority(tenant),
+    )
     expect(result.rejected).toEqual([])
     await publishMenu(app, tenant, { menuId, venueId, reason: 'manual', actor: 'user:us_test' })
     return { venueId, menuId }

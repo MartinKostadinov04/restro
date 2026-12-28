@@ -1,6 +1,7 @@
 // The Design page's server action against a real Postgres, as the restro_app role (D129): what
 // saveDesignAction writes through `setDesign`, who may call it, and every refusal. The session is the
-// only fake: it says which organisation and role is asking.
+// only fake: it says which organisation and role is asking; the roles themselves are real rows,
+// because core reads them again (D212).
 import {
   BASIC_DESIGN_VALUES,
   DEFAULT_DESIGN,
@@ -13,6 +14,7 @@ import {
   THEME_PRESETS,
 } from '@restro/core'
 import { provisionTenant, provisionVenue } from '@restro/core/apply'
+import { roleRows } from '@restro/core/role-rows-testing'
 import type pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -22,12 +24,12 @@ import { hasDatabase, openOwnerPool, testSlug, useTestServerEnvironment } from '
 import { saveDesignAction } from './actions'
 import { loadDesign } from './service'
 
-const asked = vi.hoisted(() => ({ tenantId: '', role: 'owner' }))
+const asked = vi.hoisted(() => ({ tenantId: '', role: 'owner', people: new Map<string, string>() }))
 const revalidated = vi.hoisted(() => [] as string[])
 
 vi.mock('@/server/session', () => ({
   requireTenant: async () => ({
-    user: { id: 'us_sh05atester', name: 'Tester', email: 'tester@example.test' },
+    user: { id: asked.people.get(asked.role), name: 'Tester', email: 'tester@example.test' },
     sessionId: 'tester-session',
     organizations: [],
     organization: {
@@ -98,6 +100,25 @@ describe.skipIf(!hasDatabase)('the Design page’s action (as the restro_app rol
       await provisionVenue(getPool(), otherTenant, { name: 'Elsewhere', slug: testSlug('else') })
     ).id
     asked.tenantId = tenant
+    await owner.query('insert into restro.auth_organization (id, name, slug) values ($1, $2, $3)', [
+      tenant,
+      'Design club',
+      tenant.toLowerCase().replaceAll('_', '-'),
+    ])
+    for (const role of ['owner', 'admin', 'member'] as const) {
+      const userId = `design-${newId('us').slice(3)}`
+      asked.people.set(role, userId)
+      await owner.query('insert into restro.auth_user (id, name, email) values ($1, $2, $3)', [
+        userId,
+        'Tester',
+        `${userId}@example.test`,
+      ])
+      await owner.query(
+        'insert into restro.auth_member (id, organization_id, user_id, role) values ($1, $2, $3, $4)',
+        [`mb-${userId}`, tenant, userId, 'member'],
+      )
+      if (role !== 'member') await roleRows(owner, tenant).holdEverywhere(userId, role)
+    }
   })
 
   beforeEach(async () => {
@@ -110,9 +131,21 @@ describe.skipIf(!hasDatabase)('the Design page’s action (as the restro_app rol
   afterAll(async () => {
     if (owner) {
       const tenants = [tenant, otherTenant]
-      for (const table of ['events', 'menus', 'nodes', 'venues']) {
+      const people = [...asked.people.values()]
+      await owner.query('delete from restro.auth_member where user_id = any($1)', [people])
+      await owner.query('delete from restro.auth_organization where id = $1', [tenant])
+      for (const table of [
+        'events',
+        'role_assignments',
+        'staff_members',
+        'roles',
+        'menus',
+        'nodes',
+        'venues',
+      ]) {
         await owner.query(`delete from restro.${table} where tenant_id = any($1)`, [tenants])
       }
+      await owner.query('delete from restro.auth_user where id = any($1)', [people])
       await owner.query('delete from restro.tenants where id = any($1)', [tenants])
       await owner.end()
     }
@@ -127,7 +160,11 @@ describe.skipIf(!hasDatabase)('the Design page’s action (as the restro_app rol
         style: 'basic',
         logo_asset_id: null,
         colors: midnight.colours,
-        provenance: { layer: 'manual', source: 'manual', actor: 'user:us_sh05atester' },
+        provenance: {
+          layer: 'manual',
+          source: 'manual',
+          actor: `user:${asked.people.get('owner')}`,
+        },
       })
       expect(stored?.values.general).toMatchObject({ body_font: 'lora', screen: 'dark' })
       expect(stored?.overrides?.dark?.background).toBe('#0e0d0c')
@@ -148,7 +185,7 @@ describe.skipIf(!hasDatabase)('the Design page’s action (as the restro_app rol
       const added = (await eventsOfVenue()).rows.slice(before)
       expect(added.map((row) => row.field_key)).toEqual(['design', 'design'])
       for (const row of added) {
-        expect(row).toMatchObject({ source: 'manual', actor: 'user:us_sh05atester' })
+        expect(row).toMatchObject({ source: 'manual', actor: `user:${asked.people.get('owner')}` })
         expect(row.job_id).toMatch(/^jb_/)
       }
     })

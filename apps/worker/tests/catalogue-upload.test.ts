@@ -10,10 +10,10 @@
 // section, rename, hide and picture; a refused package, an unreachable simulator, a link
 // in place of menu.json, a hand-made venue, a venue of another source and someone who is not an
 // operator all change nothing and leave one failed run with a plain line.
+
 import { link, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-
 import {
   type CatalogueUploadJob,
   type ChangeSet,
@@ -34,6 +34,7 @@ import {
   provisionVenue,
   upsertBarsyVenues,
 } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { createPool, type DbPool } from '@restro/db'
 import { createSimServer, type SimServer } from '@restro/sim-pos'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -434,7 +435,7 @@ describe.skipIf(!hasDatabase)('the catalogue upload job', () => {
         },
       ],
     }
-    expect((await apply(pool, tenantId, picture)).rejected).toEqual([])
+    expect((await apply(pool, tenantId, picture, seedAuthority(tenantId))).rejected).toEqual([])
     const nodesBefore = await countOf('nodes')
 
     const smaller = ITEMS.filter((item) => item.id !== 'test-tonic')
@@ -581,7 +582,7 @@ describe.skipIf(!hasDatabase)('the catalogue upload job', () => {
         manual(pictured, 'image', { asset_id: assetId, alt: {}, focal: null }),
       ],
     }
-    expect((await apply(pool, tenantId, own)).rejected).toEqual([])
+    expect((await apply(pool, tenantId, own, seedAuthority(tenantId))).rejected).toEqual([])
 
     // The till keeps four of the ten (60% gone) and adds one in a new section.
     const outcome = await upload(
@@ -775,7 +776,7 @@ describe.skipIf(!hasDatabase)('the catalogue upload job', () => {
         { op: 'setPlacement', item: { id: item }, section: { id: own }, sortKey: 'end' },
       ],
     }
-    expect((await apply(pool, tenantId, move)).rejected).toEqual([])
+    expect((await apply(pool, tenantId, move, seedAuthority(tenantId))).rejected).toEqual([])
 
     expect(await upload({ integrationId, venueId }, await landed(testBar(ITEMS)))).toMatchObject({
       kind: 'loaded',
@@ -799,20 +800,25 @@ describe.skipIf(!hasDatabase)('the catalogue upload job', () => {
       ])
     const [before] = await placed()
     // The composer's "Move to Unsorted": one removal, by a person.
-    const taken = await apply(pool, tenantId, {
-      id: newId('cs'),
-      source: 'manual',
-      jobId: newId('jb'),
-      actor: 'system',
-      observedAt: new Date().toISOString(),
-      ops: [
-        {
-          op: 'removePlacement',
-          item: { id: item },
-          section: { id: before?.section_id as NodeId },
-        },
-      ],
-    })
+    const taken = await apply(
+      pool,
+      tenantId,
+      {
+        id: newId('cs'),
+        source: 'manual',
+        jobId: newId('jb'),
+        actor: 'system',
+        observedAt: new Date().toISOString(),
+        ops: [
+          {
+            op: 'removePlacement',
+            item: { id: item },
+            section: { id: before?.section_id as NodeId },
+          },
+        ],
+      },
+      seedAuthority(tenantId),
+    )
     expect(taken).toMatchObject({ applied: 1, rejected: [] })
 
     for (let time = 0; time < 2; time += 1) {
