@@ -19,11 +19,14 @@ import {
   songRequests,
   songSettings,
   songs,
+  venues,
   withTenant,
 } from '@restro/db'
 import { and, asc, count, eq, inArray, isNull, or } from 'drizzle-orm'
 
 import { type Opened, open, type Reader, type ReadInput } from '../night-read'
+import { type CardsStopped, hasPaymentAccount, readPayingNow } from '../paying-problem'
+import { type PaymentLook, readSongLooks } from '../payment-look'
 import type { Permission } from '../permissions'
 import type { TonightRefusal } from '../read'
 import { MARK_UNDO_MS, queueOrder, requestStands } from './rows'
@@ -72,6 +75,8 @@ export interface SongQueueRequest {
     readonly artist: string | null
   } | null
   readonly askedAt: Date
+  /** What needs a look about its card payment (#1290); empty where nothing does. */
+  readonly paymentLooks: readonly PaymentLook[]
 }
 
 /** The DJ's screen for one night. */
@@ -103,6 +108,8 @@ export interface SongQueueRead {
   readonly played: number
   /** How long a mark can be undone, so the screen's toast lasts as long (row 1.20). */
   readonly undoMs: number
+  /** Card payments are stopped at the venue now (#1290); null while they flow. */
+  readonly cardsStopped: CardsStopped | null
 }
 
 /** Opens the DJ's screens: the actor must hold the song queue (D171). */
@@ -169,6 +176,7 @@ function requestOf(
   over: {
     readonly withDj?: boolean
     readonly attachedTo?: SongQueueRequest['attachedTo']
+    readonly looks?: ReadonlyMap<string, readonly PaymentLook[]>
   } = {},
 ): SongQueueRequest {
   return {
@@ -183,6 +191,7 @@ function requestOf(
     greetingText: row.greetingText,
     attachedTo: over.attachedTo ?? null,
     askedAt: row.askedAt,
+    paymentLooks: over.looks?.get(row.id) ?? [],
   }
 }
 
@@ -206,9 +215,12 @@ export async function readSongQueue(
         requestsOn: songSettings.requestsOn,
         awaitingSetSize: songSettings.awaitingSetSize,
         showGuestNames: songSettings.showGuestNames,
+        takesCards: hasPaymentAccount(venueId),
       })
-      .from(songSettings)
-      .where(eq(songSettings.venueId, venueId))
+      // From the venue: one whose song settings were never saved may still take cards.
+      .from(venues)
+      .leftJoin(songSettings, eq(songSettings.venueId, venues.id))
+      .where(eq(venues.id, venueId))
     const [door] = await tx
       .select({
         requestsOpen: songNights.requestsOpen,
@@ -321,6 +333,18 @@ export async function readSongQueue(
         ),
       )
 
+    // Read only where the venue has a payment account: one statement for the flag, and one for all the
+    // requests listed.
+    const cards = settings?.takesCards === true ? await readPayingNow(tx, venueId) : null
+    const looks =
+      cards === null
+        ? new Map<string, readonly PaymentLook[]>()
+        : await readSongLooks(
+            tx,
+            venueId,
+            [...inSet, ...toRead, ...behind].map((row) => row.id),
+          )
+
     return {
       ok: true,
       queue: {
@@ -330,16 +354,18 @@ export async function readSongQueue(
         requestsOpen: door?.requestsOpen ?? false,
         autoStopped: door?.requestsOpen !== true && door?.autoStoppedAt != null,
         awaitingSetSize: settings?.awaitingSetSize ?? 3,
-        set: inSet.map((row) => requestOf(row, showNames, { withDj: true })),
+        set: inSet.map((row) => requestOf(row, showNames, { withDj: true, looks })),
         greetings: toRead.map((row) =>
           requestOf(row, showNames, {
             attachedTo: attachedById.get(row.attachedToId ?? '') ?? null,
+            looks,
           }),
         ),
-        queue: behind.map((row) => requestOf(row, showNames)),
+        queue: behind.map((row) => requestOf(row, showNames, { looks })),
         waiting: waitingRow?.total ?? 0,
         played: playedRow?.total ?? 0,
         undoMs: MARK_UNDO_MS,
+        cardsStopped: cards?.cardsStopped ?? null,
       },
     } as const
   })

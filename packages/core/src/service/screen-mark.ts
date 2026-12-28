@@ -14,6 +14,7 @@ import * as db from '@restro/db'
 import { getTableColumns, getTableName, type SQL, sql } from 'drizzle-orm'
 import type { PgTable } from 'drizzle-orm/pg-core'
 
+import { CAPTURE_STOPPED_STEP } from './capture-state'
 import { COVERED_VENUES_KEY } from './pause-scope'
 import { OPEN_SENT_ORDER_STATES, TONIGHT_LOG_LIMIT } from './read'
 import { REFUND_LINE_STEP } from './refund-steps'
@@ -255,6 +256,48 @@ const nightPrepayments: MarkTable = {
   without: payments.without,
 }
 
+/**
+ * A table's mark that its card payment needs a look (#1290): how the last call for the money of each
+ * open payment ended, and whether Restro recorded that it stopped asking. A call is repeated until it
+ * is answered, so only its ending is taken.
+ */
+const captureCalls: MarkTable = {
+  table: db.paymentSteps,
+  rows: ({ venueId }) =>
+    sql`t.seq = any(array(select max(s.seq) from restro.payment_steps s
+      where s.payment_id = any(array(select p.id from restro.payments p
+          where p.venue_id = ${venueId} and p.settled_at is null))
+        and ((s.step = 'capture' and s.outcome in ('done', 'refused'))
+          or s.step = ${CAPTURE_STOPPED_STEP})
+      group by s.payment_id, s.step))`,
+  take: sql`jsonb_build_array(t.payment_id, t.step, t.outcome, t.answer)`,
+}
+
+const pauses: MarkTable = {
+  table: db.pauses,
+  // The rows `pausesOfVenue` takes: the venue's own, and a connection pause stored under
+  // another venue that lists this one as covered.
+  rows: ({ venueId, day }) =>
+    sql`(t.venue_id = ${venueId} or (t.scope = 'connection'
+        and coalesce(t.details -> ${COVERED_VENUES_KEY}::text, '[]'::jsonb) ? ${venueId}::text))
+      and (t.lifted_at is null or t.service_date = ${day} or t.updated_at > ${lately})`,
+  // A paused connection is probed every few seconds: the count, the next probe, `details`
+  // (the breaker's state and the diagnosis: the integration status card reads it, and has no
+  // mark; no screen with a mark does) and who wrote the probe. Tonight does show `actor`, as
+  // who paused, but only of a pause a person started (`restro_started` is false). The writes
+  // that leave a pause active (a probe, a venue that joins) are of connection pauses, which
+  // Restro starts. Every other write lifts the pause, and `lifted_at` is in the mark.
+  without: [
+    'details',
+    'probe_count',
+    'next_probe_at',
+    'updated_at',
+    'source',
+    'actor',
+    ...PROVENANCE_RUN,
+  ],
+}
+
 const SCREEN_TABLES: Record<MarkScreen, readonly MarkTable[]> = {
   tonight: [
     venue,
@@ -279,33 +322,11 @@ const SCREEN_TABLES: Record<MarkScreen, readonly MarkTable[]> = {
         sql`t.venue_id = ${venueId} and (t.done_at is null or t.service_date = ${day})`,
       without: [...PROVENANCE_RUN],
     },
-    {
-      table: db.pauses,
-      // The rows `pausesOfVenue` takes: the venue's own, and a connection pause stored under
-      // another venue that lists this one as covered.
-      rows: ({ venueId, day }) =>
-        sql`(t.venue_id = ${venueId} or (t.scope = 'connection'
-            and coalesce(t.details -> ${COVERED_VENUES_KEY}::text, '[]'::jsonb) ? ${venueId}::text))
-          and (t.lifted_at is null or t.service_date = ${day} or t.updated_at > ${lately})`,
-      // A paused connection is probed every few seconds: the count, the next probe, `details`
-      // (the breaker's state and the diagnosis: the integration status card reads it, and has no
-      // mark; no screen with a mark does) and who wrote the probe. Tonight does show `actor`, as
-      // who paused, but only of a pause a person started (`restro_started` is false). The writes
-      // that leave a pause active (a probe, a venue that joins) are of connection pauses, which
-      // Restro starts. Every other write lifts the pause, and `lifted_at` is in the mark.
-      without: [
-        'details',
-        'probe_count',
-        'next_probe_at',
-        'updated_at',
-        'source',
-        'actor',
-        ...PROVENANCE_RUN,
-      ],
-    },
+    pauses,
     payments,
     paymentRefunds,
     refundCalls,
+    captureCalls,
     paymentLines,
     paymentHolds,
     paymentAccounts,
@@ -347,6 +368,8 @@ const SCREEN_TABLES: Record<MarkScreen, readonly MarkTable[]> = {
     reservationSettings,
     reservationNights,
     nightPrepayments,
+    paymentAccounts,
+    pauses,
   ],
   alerts: [
     venue,

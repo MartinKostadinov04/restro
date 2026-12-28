@@ -35,6 +35,7 @@ import type { Reader, ReadInput } from '../night-read'
 import { compareSpotNames } from './plan-state'
 import {
   accessOf,
+  cardsStoppedNow,
   openReservations,
   type ReservationAccess,
   type ReservationReadRefusal,
@@ -222,7 +223,10 @@ export async function readGuestList(
     const mine = owner.ok ? await ownNotes(tx, reader.venue.id, owner.staffMemberId) : new Map()
     return {
       ok: true,
-      access: accessOf(reader, opened.editPastNights, opened.phoneRequired),
+      access: {
+        ...accessOf(reader, opened.editPastNights, opened.phoneRequired),
+        cardsStopped: await cardsStoppedNow(tx, opened),
+      },
       list: {
         rows: rows.slice(0, MAX_GUEST_ROWS).map((row) => ({
           id: row.id,

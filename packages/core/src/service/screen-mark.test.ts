@@ -10,6 +10,7 @@ import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { provisionVenue } from '../apply/provision'
+import { createArea, createTable } from '../apply/tables'
 import { hasDatabase, testSlug } from '../apply/test-database'
 import { type Id, newId } from '../ids'
 import { serviceDate as serviceDateOf } from '../service-day'
@@ -85,8 +86,11 @@ describe.skipIf(!hasDatabase)("the mark of a staff screen's rows", () => {
     readonly receipt?: boolean
     readonly disputed?: boolean
     readonly serviceDate?: string
+    /** Another venue of the organisation, with its table; the world's own without it. */
+    readonly at?: { readonly venueId: string; readonly tableId: string; readonly sittingId: string }
   }) {
     const id = newId('py')
+    const at = input.at ?? { venueId: world.venueId, tableId: tableId(0), sittingId }
     await run(
       `insert into restro.payments
          (id, tenant_id, venue_id, table_id, sitting_id, service_date, kind, state, handle_hash,
@@ -98,9 +102,9 @@ describe.skipIf(!hasDatabase)("the mark of a staff screen's rows", () => {
       [
         id,
         world.tenantId,
-        world.venueId,
-        tableId(0),
-        sittingId,
+        at.venueId,
+        at.tableId,
+        at.sittingId,
         input.serviceDate ?? day,
         input.state,
         createHash('sha256').update(randomUUID()).digest('hex'),
@@ -527,6 +531,77 @@ describe.skipIf(!hasDatabase)("the mark of a staff screen's rows", () => {
     await moves(() => called(refundId, 'refused'))
     await stays(() => called(`${refundId}:2`, 'refused'))
     await moves(() => called(`${refundId}:3`, 'unknown'))
+  })
+
+  it('moves when the provider refuses the money, and not at every such refusal', async () => {
+    const paymentId = await addPayment({ state: 'closed' })
+    const called = (step: string, outcome: string) =>
+      run(
+        `insert into restro.payment_steps
+           (tenant_id, venue_id, payment_id, step, outcome, answer, idempotency_key,
+            source, actor, job_id)
+         values ($1, $2, $3, $4, $5, $6, $7, 'worker', 'system', 'test-seed')`,
+        [
+          world.tenantId,
+          world.venueId,
+          paymentId,
+          step,
+          outcome,
+          outcome === 'refused' ? 'access_lost' : null,
+          `${paymentId}:${randomUUID()}`,
+        ],
+      )
+    await stays(() => called('capture', 'attempting'))
+    await moves(() => called('capture', 'refused'))
+    await stays(() => called('capture', 'refused'))
+    await moves(() => called('stopCapture', 'done'))
+  })
+
+  it("stays when the provider refuses the money of the organisation's other venue", async () => {
+    const area = await createArea(world.app, world.tenantId, neighbourId, 'Hall')
+    if (!area.ok) throw new Error('area refused')
+    const table = { areaId: area.area.id, name: null, number: '1' }
+    const made = await createTable(world.app, world.tenantId, table)
+    if (!made.ok) throw new Error('table refused')
+    const at = { venueId: neighbourId, tableId: made.table.id, sittingId: newId('st') }
+    await run(
+      `insert into restro.sittings
+         (id, tenant_id, venue_id, table_id, service_date, opened_how, source, actor, job_id)
+       values ($1, $2, $3, $4, $5, 'one', 'worker', 'system', 'test-seed')`,
+      [at.sittingId, world.tenantId, at.venueId, at.tableId, day],
+    )
+    const paymentId = await addPayment({ state: 'closed', at })
+    const refused = () =>
+      run(
+        `insert into restro.payment_steps
+           (tenant_id, venue_id, payment_id, step, outcome, answer, idempotency_key,
+            source, actor, job_id)
+         values ($1, $2, $3, 'capture', 'refused', 'access_lost', $4,
+                 'worker', 'system', 'test-seed')`,
+        [world.tenantId, neighbourId, paymentId, `${paymentId}:${randomUUID()}`],
+      )
+    // The same row moves the mark of its own venue, and not of this one.
+    await stays(() => moves(refused, 'tonight', neighbourId))
+  })
+
+  it('moves the reservations screen when card payments stop, and when they work again', async () => {
+    const account = `simacct_${randomUUID().replaceAll('-', '')}`
+    await run(
+      `insert into restro.payment_accounts
+         (tenant_id, venue_id, provider_kind, account_ref, state, connected_at, source, actor, job_id)
+       values ($1, $2, 'sim-pay', $3, 'connected', now(), 'restro', 'system', 'test-seed')`,
+      [world.tenantId, world.venueId, account],
+    )
+    try {
+      const paused = (at: string) =>
+        run(`update restro.payment_accounts set paying_paused_at = ${at} where venue_id = $1`, [
+          world.venueId,
+        ])
+      await moves(() => paused('now()'), 'reservations')
+      await moves(() => paused('null'), 'reservations')
+    } finally {
+      await run('delete from restro.payment_accounts where account_ref = $1', [account])
+    }
   })
 
   it('moves when a table is renamed', async () => {

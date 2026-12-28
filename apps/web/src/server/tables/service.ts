@@ -65,18 +65,22 @@ import {
 } from '@restro/core/apply'
 import {
   applyService,
+  hasPaymentAccount,
+  type PaymentLook,
   type PaymentTableBoard,
   type QueueExecutor,
   type RefusalCode,
   readPayFirstTablesBoard,
   readPayingOffer,
   readPaymentTableBoard,
+  readTablesPaying,
 } from '@restro/core/service'
-import { type DbPool, integrations, type Venue, withTenant } from '@restro/db'
+import { type DbPool, integrations, type Venue, venues, withTenant } from '@restro/db'
 import { eq } from 'drizzle-orm'
 
 import { tillVenueLinks } from '../../connectors/till-venues'
 import { logError } from '../log'
+import { looksView, payingFlagOf } from '../paying-flag'
 import { type RevealActor, type RevealCodes, revealNothing } from '../reveal'
 import { actorOfSignIn } from '../staff/acting'
 import { tillLabelOfKind } from '../till-label'
@@ -111,7 +115,12 @@ export interface TablesScope {
    * The signed-in person, for payment tables: whether they hold `settings.payment_tables` (and are
    * not on a shared device, the page decides) and their email for the password again.
    */
-  readonly person?: { readonly canMarkPaymentTables: boolean; readonly email: string }
+  readonly person?: {
+    readonly canMarkPaymentTables: boolean
+    /** Holds `settings.connect_payments` on their own sign-in: offered Reconnect (#1290). */
+    readonly canConnectPayments?: boolean
+    readonly email: string
+  }
   /**
    * Records in the Log what a change stores no actor for, for Restro's team only (`personRecord`).
    * Undefined for everybody else, and always said.
@@ -176,8 +185,37 @@ export async function tillLabelOfVenue(
       .limit(1),
   )
   if (link === undefined) return null
-  return link.kind === null ? '' : tillLabelOfKind(link.kind)
+  return tillLabelOfLink(link.kind)
 }
+
+/**
+ * What the tab asks of its till, in the one read: its name, and whether the venue has a payment
+ * account at all (#1290). One that takes no card payments reads nothing more about them.
+ */
+async function tillAndAccountOf(
+  scope: Pick<TablesReadScope, 'pool' | 'tenantId'> & { readonly venue: Pick<Venue, 'id'> },
+): Promise<{ readonly till: string | null; readonly account: boolean }> {
+  const [row] = await withTenant(scope.pool, scope.tenantId, (tx) =>
+    tx
+      .select({
+        linked: tillVenueLinks.venueId,
+        kind: integrations.kind,
+        account: hasPaymentAccount(scope.venue.id),
+      })
+      .from(venues)
+      .leftJoin(tillVenueLinks, eq(tillVenueLinks.venueId, venues.id))
+      .leftJoin(integrations, eq(integrations.id, tillVenueLinks.integrationId))
+      .where(eq(venues.id, scope.venue.id))
+      .limit(1),
+  )
+  return {
+    till: row === undefined || row.linked === null ? null : tillLabelOfLink(row.kind),
+    account: row?.account === true,
+  }
+}
+
+/** The name of a linked till; '' for a link whose connection is gone. */
+const tillLabelOfLink = (kind: string | null) => (kind === null ? '' : tillLabelOfKind(kind))
 
 /**
  * The names the admin lists the venue's menus by: the header name, else the venue's name (D92).
@@ -222,6 +260,7 @@ async function toRow(
   canReveal: boolean,
   bar: TableRowView['bar'],
   payFirst: PayFirstShown | null,
+  looks: readonly PaymentLook[],
 ): Promise<TableRowView> {
   // A hidden table keeps its code for when it is shown again, but its code leads nowhere now.
   const text = code === null || !active ? null : codeAddress(baseUrl, code)
@@ -245,6 +284,7 @@ async function toRow(
     isNew: table.isNew,
     bar,
     payFirst,
+    ...(looks.length === 0 ? {} : { looks: looksView(looks) }),
   }
 }
 
@@ -312,14 +352,14 @@ export async function loadTablesView(
   render: (text: string) => Promise<string> = qrSvg,
   reveal: RevealCodes = revealNothing,
 ): Promise<TablesView> {
-  const [areas, allTables, summaries, routes, resolved, till, offer, payFirstBoard] =
+  const [areas, allTables, summaries, routes, resolved, { till, account }, offer, payFirstBoard] =
     await Promise.all([
       listVenueAreas(scope.pool, scope.tenantId, scope.venue.id),
       listVenueTables(scope.pool, scope.tenantId, scope.venue.id),
       listMenus(scope.pool, scope.tenantId, scope.venue.id),
       listMenuRoutes(scope.pool, scope.tenantId, scope.venue.id),
       resolveRoutes(scope.pool, scope.tenantId, scope.venue.id),
-      tillLabelOfVenue(scope.pool, scope.tenantId, scope.venue.id),
+      tillAndAccountOf(scope),
       readPayingOffer(scope.pool, scope.tenantId, scope.venue.id),
       scope.venue.settings === undefined
         ? null
@@ -334,6 +374,9 @@ export async function loadTablesView(
   const board = offer.offered
     ? await readPaymentTableBoard(scope.pool, scope.tenantId, scope.venue.id)
     : null
+  // Whether card payments work, and the tables whose payment needs a look: read once when the tab
+  // opens, for the whole venue, and only where it has a payment account (#1290).
+  const cards = account ? await readTablesPaying(scope.pool, scope.tenantId, scope.venue.id) : null
   const baseUrl = codeBaseUrl(defaultBaseUrl)
   const choices = menuChoices(summaries, scope.venue.name)
   const names = new Map(choices.map((menu) => [menu.id, menu.name] as const))
@@ -384,6 +427,7 @@ export async function loadTablesView(
         scope.canManage,
         bar,
         payFirst,
+        cards?.looks.get(table.id) ?? [],
       )
     }),
   )
@@ -446,6 +490,15 @@ export async function loadTablesView(
       firstShown === undefined || firstCode === undefined
         ? null
         : { token: firstCode, shownAs: firstShown.shownAs },
+    ...(cards === null || cards.cardsStopped === null
+      ? {}
+      : {
+          flag: payingFlagOf(cards.cardsStopped, {
+            source: till === '' ? null : till,
+            held: scope.person?.canConnectPayments === true ? ['settings.connect_payments'] : [],
+            device: false,
+          }),
+        }),
   }
 }
 

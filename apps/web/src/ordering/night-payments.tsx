@@ -23,6 +23,7 @@ import type {
 import { useDateText } from '@/service/day-picker'
 import { partTexts } from '@/service/log-sentence'
 import { useMoney } from '@/service/money'
+import { LookMark } from '@/service/payment-look'
 import {
   PAYMENT_ANSWER_WORDS,
   PAYMENT_STATE_WORDS,
@@ -533,6 +534,12 @@ export function NightRefunds({
                   amt: money(refund.amountMinor, refund.currency),
                   storno: state,
                 })}
+                {/* It waits because the provider refuses Restro (#1290): the row's own words say so. */}
+                {refund.waitsForAccess === true ? (
+                  <span className="mt-1 block">
+                    <LookMark of="refund" />
+                  </span>
+                ) : null}
               </button>
             </li>
           )

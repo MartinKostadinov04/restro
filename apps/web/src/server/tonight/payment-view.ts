@@ -20,6 +20,7 @@ import {
 
 import { providerDisplayName } from '@/connectors/notices'
 
+import type { PayingFlagView } from '../paying-flag'
 import { clockIn, type PaymentPartView, paymentPartsOf } from './night-view'
 import { type ActionRow, holdOf, MONEY_VARIANT, type MoneyVariant } from './view'
 import { type WhoView, whoView } from './who'
@@ -297,6 +298,11 @@ export interface PaymentsView {
   readonly songPayments?: readonly SongPaymentRowView[]
   readonly hasMore: boolean
   readonly paying: NightPayments['paying']
+  /**
+   * Card payments are stopped now, whichever night is read (#1290): the flag above the page, with
+   * the name of the connected account's provider. Null while they work or Restro's own pause shows.
+   */
+  readonly stopped?: Pick<PayingFlagView, 'state' | 'provider'> | null
   /** The payment provider's name for `{provider}`, or null where it is not known. */
   readonly provider: string | null
   readonly money: MoneySectionsView | null
@@ -410,6 +416,13 @@ export function paymentsView(read: NightPayments, timezone: string): PaymentsVie
     })),
     hasMore: read.hasMore,
     paying: read.paying,
+    stopped:
+      read.cardsStopped === null
+        ? null
+        : {
+            state: read.cardsStopped.problem,
+            provider: providerDisplayName(read.cardsStopped.providerKind),
+          },
     provider: providerDisplayName(read.providerKind),
     money:
       read.money === null

@@ -7,6 +7,7 @@ import { getTranslations } from 'next-intl/server'
 import type { NightScope } from '@/server/tonight/night-load'
 import type { Frame, NightView } from '@/server/tonight/night-view'
 import { loadNightPayments } from '@/server/tonight/payment-load'
+import { PayingFlag } from '@/service/paying-flag'
 import { Section } from './night-page'
 import {
   NightDisputes,
@@ -99,6 +100,15 @@ export async function nightSlots(
   }
 
   return {
+    flag:
+      payments.stopped == null ? null : (
+        <PayingFlag
+          venueId={frame.venueId}
+          source={frame.source}
+          {...payments.stopped}
+          canReconnect={frame.canConnect && !frame.device}
+        />
+      ),
     fix:
       fixCount === 0 ? null : (
         <NightPayFixRows payments={payments} frame={frame} today={night.today} />

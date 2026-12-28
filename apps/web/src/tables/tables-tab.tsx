@@ -42,6 +42,8 @@ export async function TablesTab({
       person: {
         canMarkPaymentTables:
           !access.sharedDevice && access.held.includes('settings.payment_tables'),
+        canConnectPayments:
+          !access.sharedDevice && access.held.includes('settings.connect_payments'),
         email,
       },
     },

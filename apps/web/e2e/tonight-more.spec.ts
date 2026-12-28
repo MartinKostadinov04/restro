@@ -20,6 +20,7 @@ import {
   TONIGHT_TABLET_EMAIL,
   TONIGHT_WAITER_EMAIL,
 } from './support'
+import { openTableFolds } from './tables-folds'
 
 test.describe.configure({ mode: 'serial' })
 test.setTimeout(240_000)
@@ -710,4 +711,41 @@ test('all three screens hold at 390 px and at 1180 px, in both themes: no sidewa
   await expect(page.getByRole('navigation', { name: 'Jump to a section' })).toBeVisible()
   await page.setViewportSize(TABLET)
   await expect(page.getByRole('navigation', { name: 'Jump to a section' })).toBeHidden()
+})
+
+test('Tables and Tonight both say that card payments are stopped, and mark the table whose payment needs a look (#1290)', async () => {
+  const { page } = owner
+  // Table 1's payment was not charged and its items never came back to the bill; Table 5 had none.
+  await open(page, 'cards-stopped')
+  const flag = page.locator('[data-testid="pause-banner"][data-kind="paying"]')
+  await expect(flag).toHaveCount(1)
+  await expect(flag).toHaveAttribute('data-state', 'lost')
+  const tile = (name: string) =>
+    page.locator(`[data-testid="table-tile"][aria-label^="${name}"]:visible`)
+  await expect(tile('Table 1').getByTestId('payment-look')).toHaveText('Card payment needs a look')
+  await expect(tile('Table 5').getByTestId('payment-look')).toHaveCount(0)
+
+  // Opened, it says what is true of the payment.
+  await tile('Table 1').click()
+  await expect(page.getByTestId('table-sheet').getByTestId('payment-look-line')).toContainText(
+    'The card was not charged',
+  )
+
+  await page.goto(`${venueUrl(page)}/tables`)
+  await expect(flag).toHaveCount(1)
+  await expect(flag).toHaveAttribute('data-state', 'lost')
+  await openTableFolds(page)
+  // Tables 1 to 4 each have a payment that ended tonight and still waits; Tables 5 and 6 have none.
+  const tables = page.locator('[data-table-id]')
+  await expect(tables).toHaveCount(6)
+  const marked = tables.filter({ has: page.getByTestId('payment-look') })
+  await expect(marked).toHaveCount(4)
+  await expect(marked.filter({ hasText: /Table [56]/ })).toHaveCount(0)
+  await expect(marked.first().getByTestId('payment-look')).toHaveText('Card payment needs a look')
+
+  // The next night starts without the stopped account.
+  seed('night', 'empty')
+  await page.reload()
+  await expect(page.getByTestId('tables-tab')).toBeVisible()
+  await expect(flag).toHaveCount(0)
 })

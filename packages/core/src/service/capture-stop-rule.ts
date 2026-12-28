@@ -126,6 +126,25 @@ export async function payingStoppedAt(
   return (await stoppedAccount(stx, kept)) !== null
 }
 
+/** The venue's account row, as far as the rule of `payingStoppedAt` goes. */
+export interface AccountRow {
+  readonly providerKind: string
+  readonly accountRef: string | null
+  readonly state: string
+  readonly payingPausedAt: Date | null
+  readonly checks: unknown
+}
+
+/** The rule of `payingStoppedAt` over a row already read: a read of many payments asks it too. */
+export function stoppedAtAccount(account: AccountRow, kept: KeptAt): boolean {
+  if (account.providerKind !== kept.providerKind) return false
+  if (kept.providerAccountRef !== null && kept.providerAccountRef !== account.accountRef) {
+    return false
+  }
+  if (goneReason(readAccountChecks(account.checks).lostReason) !== null) return false
+  return payingStopped(account)
+}
+
 /** The venue's account where `payingStoppedAt` holds, or null: one read decides and says why. */
 async function stoppedAccount(
   stx: { readonly tx: Pick<ReadTx, 'select'>; readonly venueId: string },
@@ -143,12 +162,8 @@ async function stoppedAccount(
     })
     .from(paymentAccounts)
     .where(eq(paymentAccounts.venueId, stx.venueId))
-  if (account === undefined || account.providerKind !== kept.providerKind) return null
-  if (kept.providerAccountRef !== null && kept.providerAccountRef !== account.accountRef) {
-    return null
-  }
-  if (goneReason(readAccountChecks(account.checks).lostReason) !== null) return null
-  return payingStopped(account) ? { ...account, pausedAt: account.payingPausedAt } : null
+  if (account === undefined || !stoppedAtAccount(account, kept)) return null
+  return { ...account, pausedAt: account.payingPausedAt }
 }
 
 /**

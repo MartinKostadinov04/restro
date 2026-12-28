@@ -31,6 +31,7 @@ import {
 import { TillLabelProvider } from '@/fields/till-label'
 import { createAllCodesAction } from '@/server/tables/actions'
 import { type TablesView, withRevealed } from '@/server/tables/view'
+import { PayingFlag } from '@/service/paying-flag'
 import { useSignInAgain } from '@/service/use-settings-run'
 
 import { AddAreaDialog } from './add-area-dialog'
@@ -151,26 +152,32 @@ function Panel({ view: given }: { view: TablesView }) {
     }
   }, [codesUnavailable, t])
 
+  // Card payments are stopped (#1290): first on the tab, whatever it lists.
+  const flag = view.flag === undefined ? null : <PayingFlag venueId={view.venueId} {...view.flag} />
+
   if (view.fromTill && view.total === 0) {
     return (
-      <Empty className="min-h-72" data-testid="tables-empty">
-        <EmptyHeader>
-          <EmptyMedia variant="icon">
-            <TableIcon aria-hidden />
-          </EmptyMedia>
-          <EmptyTitle>{t('empty.title')}</EmptyTitle>
-          <EmptyDescription>
-            {t('empty.description', { source: view.sourceLabel })}
-          </EmptyDescription>
-        </EmptyHeader>
-        <EmptyContent>
-          <Button asChild variant="outline">
-            <Link href={venuePath(view.venueId, 'settings', {}, 'menu-source')}>
-              {t('empty.action')}
-            </Link>
-          </Button>
-        </EmptyContent>
-      </Empty>
+      <div className="space-y-8">
+        {flag}
+        <Empty className="min-h-72" data-testid="tables-empty">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <TableIcon aria-hidden />
+            </EmptyMedia>
+            <EmptyTitle>{t('empty.title')}</EmptyTitle>
+            <EmptyDescription>
+              {t('empty.description', { source: view.sourceLabel })}
+            </EmptyDescription>
+          </EmptyHeader>
+          <EmptyContent>
+            <Button asChild variant="outline">
+              <Link href={venuePath(view.venueId, 'settings', {}, 'menu-source')}>
+                {t('empty.action')}
+              </Link>
+            </Button>
+          </EmptyContent>
+        </Empty>
+      </div>
     )
   }
 
@@ -216,6 +223,7 @@ function Panel({ view: given }: { view: TablesView }) {
   return (
     <div className="space-y-8" data-testid="tables-tab">
       {again.dialog}
+      {flag}
       {view.paying === null ? null : <PaymentTablesBanner missing={view.paying.missing} />}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="max-w-2xl">

@@ -12,7 +12,7 @@ import { and, eq, inArray } from 'drizzle-orm'
 
 import { accessRemovedAt } from '../payment-connection'
 import { captureAnswers, captureStopped, isFinalPaymentState } from './capture-state'
-import { payingStoppedAt } from './capture-stop-rule'
+import { type AccountRow, payingStoppedAt, stoppedAtAccount } from './capture-stop-rule'
 import { SHARE_REFUNDED } from './group-payment'
 import { chargedAfterLetGo } from './pay'
 import { refundedInFull } from './refund-result'
@@ -45,19 +45,26 @@ interface Reads {
   readonly venueId: string
 }
 
-async function accountStop(reads: Reads, kept: Kept): Promise<AccountStop> {
-  if (await payingStoppedAt(reads, kept)) return 'stopped'
+/** Where the account a payment is kept at stands, by the venue's account row. */
+export function accountStopOf(row: AccountRow | null, kept: Kept): AccountStop {
+  if (row !== null && stoppedAtAccount(row, kept)) return 'stopped'
   if (kept.providerAccountRef === null) return 'works'
+  const account = { providerKind: kept.providerKind, accountRef: kept.providerAccountRef }
+  return accessRemovedAt(row, account) ? 'removed' : 'works'
+}
+
+async function accountStop(reads: Reads, kept: Kept): Promise<AccountStop> {
   const [row] = await reads.tx
     .select({
       providerKind: paymentAccounts.providerKind,
       accountRef: paymentAccounts.accountRef,
+      state: paymentAccounts.state,
+      payingPausedAt: paymentAccounts.payingPausedAt,
       checks: paymentAccounts.checks,
     })
     .from(paymentAccounts)
     .where(eq(paymentAccounts.venueId, reads.venueId))
-  const account = { providerKind: kept.providerKind, accountRef: kept.providerAccountRef }
-  return accessRemovedAt(row ?? null, account) ? 'removed' : 'works'
+  return accountStopOf(row ?? null, kept)
 }
 
 /** What the stop of a payment reads of it. */
@@ -70,11 +77,11 @@ export interface StoppablePayment extends Kept {
 }
 
 /** A bill the POS already closed: its money is still to be taken, once paying works again. */
-const billClosed = (payment: StoppablePayment): boolean =>
+export const billClosed = (payment: Pick<StoppablePayment, 'state' | 'reason'>): boolean =>
   payment.state === 'closed' || payment.reason === 'receipt_printed'
 
 /** The states of a payment whose guest was never shown a card form. */
-const BEFORE_THE_CARD: readonly string[] = ['requested', 'priced']
+export const BEFORE_THE_CARD: readonly string[] = ['requested', 'priced']
 
 /** Whether the payment can still change, or was let go: only then does a stop say anything of it. */
 const stopSays = (payment: StoppablePayment): boolean =>

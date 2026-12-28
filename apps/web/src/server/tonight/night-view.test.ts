@@ -77,6 +77,7 @@ describe('the Payments page’s money rows (#1290)', () => {
         rows: [],
         prepayments: [],
         songPayments: [],
+        cardsStopped: null,
         providerKind: null,
       } as never,
       'Europe/Sofia',
