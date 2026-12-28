@@ -1,8 +1,9 @@
 /**
  * What a payment keeps of its own story besides its states (#1290, 7A): why Restro could not end it by
  * itself after a removal, that Restro's team was told, with the last call and its answer, and what a
- * reading of the POS said of the items it left on its payment table. Three kinds of Log entry, kept as long as the payment's own. Neither moves the payment or its money, and both
- * carry codes only: never a reference of the provider's, an amount, or the provider's name for a call.
+ * reading of the POS said of the items it left on its payment table. Three kinds of Log entry, kept
+ * as long as the payment's own. None moves the payment or its money, and all carry codes only: never
+ * a reference of the provider's, an amount, or the provider's name for a call.
  */
 import { logEntries, paymentSteps, payments } from '@restro/db'
 import { and, desc, eq, notInArray, sql } from 'drizzle-orm'
