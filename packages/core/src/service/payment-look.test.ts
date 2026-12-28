@@ -6,7 +6,9 @@ import { createHash, randomUUID } from 'node:crypto'
 import pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { setModules, setOpenedModules } from '../apply/modules'
-import { hasDatabase } from '../apply/test-database'
+import { provisionVenue } from '../apply/provision'
+import { createArea, createTable } from '../apply/tables'
+import { hasDatabase, testSlug } from '../apply/test-database'
 import { newId } from '../ids'
 import { openServiceWorld, type ServiceWorld } from '../testing/service-world'
 import type { ServiceActor } from './context'
@@ -301,6 +303,42 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
       expect(await looksOf(3)).toEqual([])
     })
 
+    it('says the same truth once and two truths in one order, whichever came first', async () => {
+      await addPayment({ state: 'not_charged', table: 1 })
+      await addPayment({ state: 'held', table: 1 })
+      await addPayment({ state: 'closed', table: 1 })
+      await pausePaying()
+      expect(await looksOf(1)).toEqual(['open', 'locked'])
+    })
+
+    it("is never read with the tables of the organisation's other venue", async () => {
+      const second = await provisionVenue(world.app, world.tenantId, {
+        name: 'Second',
+        slug: testSlug('look-second'),
+      })
+      const area = await createArea(world.app, world.tenantId, second.id, 'Hall')
+      if (!area.ok) throw new Error('area refused')
+      const made = await createTable(world.app, world.tenantId, {
+        areaId: area.area.id,
+        name: null,
+        number: '1',
+      })
+      if (!made.ok) throw new Error('table refused')
+      const there = made.table.id
+      const sitting = newId('st')
+      await run(
+        `insert into restro.sittings
+           (id, tenant_id, venue_id, table_id, service_date, opened_how, source, actor, job_id)
+         values ($1, $2, $3, $4, $5, 'one', ${SEED})`,
+        [sitting, world.tenantId, second.id, there, day],
+      )
+      sittings.set(there, sitting)
+      const at = { ...world, venueId: second.id, tables: [there] }
+      await addPayment({ state: 'outcome_unknown', table: 1, at })
+      const mine = await readTablesPaying(world.app, world.tenantId, world.venueId)
+      expect([...mine.looks.keys()]).toEqual([])
+    })
+
     it("is never marked by another venue's payment", async () => {
       await addPayment({ state: 'outcome_unknown', table: 1, at: other })
       const mine = await readTablesPaying(world.app, world.tenantId, world.venueId)
@@ -353,6 +391,9 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
       const ahead = new Date(Date.now() + 100 * HOUR)
       expect(await lookOf(await addBooking({ state: 'held', captureBefore: past }))).toBe('open')
       expect(await lookOf(await addBooking({ state: 'held', captureBefore: ahead }))).toBeNull()
+      // The guest is still paying it: nothing to look at.
+      const paying = await addBooking({ state: 'awaiting_guest', prepay: 'asked' })
+      expect(await lookOf(paying)).toBeNull()
     })
 
     it('is marked where nobody knows if the prepayment was charged, and not once it was', async () => {
@@ -401,6 +442,21 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
       await addPayment({ state, song: id })
       return id
     }
+    /** A paid song behind the DJ's set: a guest's hold stands behind it. */
+    async function addWaiting() {
+      const id = await addSong('held')
+      await run('delete from restro.song_awaiting where song_request_id = $1', [id])
+      await run("update restro.song_requests set status = 'waiting' where id = $1", [id])
+      await run(
+        `insert into restro.song_supports
+           (id, tenant_id, venue_id, song_request_id, guest_session_hash, payment_id, amount_minor,
+            source, actor, job_id)
+         select $1, tenant_id, venue_id, song_request_id, $2, id, 1000, 'guest', 'guest', 'test-seed'
+           from restro.payments where song_request_id = $3`,
+        [newId('sb'), sha(id), id],
+      )
+      return id
+    }
     async function queue() {
       const read = await readSongQueue(world.app, input())
       if (!read.ok) throw new Error(`refused: ${read.code}`)
@@ -423,6 +479,15 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
     it('is marked where nobody knows if the card was charged, and not once it was', async () => {
       expect(await looks(await addSong('outcome_unknown'))).toEqual(['unknown'])
       expect(await looks(await addSong('captured'))).toEqual([])
+    })
+
+    it('is marked behind the set as in it', async () => {
+      const id = await addWaiting()
+      const waiting = async () =>
+        (await queue()).queue.find((one) => one.id === id)?.paymentLooks.map((one) => one.look)
+      expect(await waiting()).toEqual([])
+      await pausePaying()
+      expect(await waiting()).toEqual(['open'])
     })
   })
 
@@ -475,6 +540,24 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
       )
       try {
         expect(await flags()).toEqual(everywhere(null))
+      } finally {
+        await run('update restro.pauses set lifted_at = now() where id = $1', [pause])
+      }
+    })
+
+    it('stays while only a person paused ordering', async () => {
+      await pausePaying()
+      const pause = newId('pa')
+      await run(
+        `insert into restro.pauses
+           (id, tenant_id, venue_id, service_date, scope, target_id, cause, restro_started,
+            source, actor, job_id)
+         values ($1, $2, $3, $4, 'venue', $3, 'staff', false, ${SEED})`,
+        [pause, world.tenantId, world.venueId, day],
+      )
+      try {
+        expect(await flags()).toEqual(everywhere('paused'))
+        expect((await tonight()).paying).toBe('paused')
       } finally {
         await run('update restro.pauses set lifted_at = now() where id = $1', [pause])
       }

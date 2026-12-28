@@ -8,7 +8,7 @@ import { newId } from '@restro/core'
 import type pg from 'pg'
 
 /** The account the `cards-stopped` night leaves: every night's reset removes it by this name. */
-export const STOPPED_ACCOUNT = 'simpay_cards_stopped'
+const STOPPED_ACCOUNT = 'simpay_cards_stopped'
 
 /** What the scene needs of the fixture. */
 export interface PayNightWorld {
@@ -231,6 +231,14 @@ export async function seedPayNight(
   await payment('2', 'on_bill', 'close_unknown', null, 5)
   await payment('3', 'pay_first', 'enter_unknown', 'P3X1', 4)
   await payment('4', 'pay_first', 'enter_unknown', 'P4X2', 3)
+}
+
+/** Removes the account the `cards-stopped` night left; one another scene made stays. */
+export async function clearLostAccount(owner: pg.Pool, tenantId: string): Promise<void> {
+  await owner.query(
+    'delete from restro.payment_accounts where tenant_id = $1 and account_ref = $2',
+    [tenantId, STOPPED_ACCOUNT],
+  )
 }
 
 /** The venue's payment account, whose access the provider no longer gives Restro. */

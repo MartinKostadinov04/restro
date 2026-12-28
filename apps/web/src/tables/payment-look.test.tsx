@@ -42,10 +42,15 @@ const halls = (over: Partial<TableRowView> = {}) => [
 
 describe('the flag on Tables', () => {
   it.each([
-    ['a venue with tables', view({ flag })],
-    ['a POS venue whose tables did not come yet', view({ flag, halls: [] })],
-  ])('is the first thing on the tab of %s, once', (_, shown) => {
+    ['a venue with tables', view({ flag }), 'tables-tab'],
+    [
+      'a POS venue whose tables did not come yet',
+      view({ flag, fromTill: true, total: 0, halls: [] }),
+      'tables-empty',
+    ],
+  ])('is the first thing on the tab of %s, once', (_, shown, tab) => {
     const { container } = renderOpen(<TablesPanel view={shown} />)
+    expect(screen.getByTestId(tab)).toBeTruthy()
     const flags = screen.getAllByTestId('pause-banner')
     expect(flags).toHaveLength(1)
     expect((container.textContent ?? '').startsWith(flags[0]?.textContent ?? '-')).toBe(true)

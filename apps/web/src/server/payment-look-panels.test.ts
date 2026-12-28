@@ -21,6 +21,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import { holdRoleAtVenue } from '../../scripts/lib/seed-venue-role'
 import { getPool } from './db'
+import { payingFlagOf } from './paying-flag'
 import { loadFloorPlan, loadGuestList, loadReservationNight } from './reservations/load'
 import { loadDjView } from './songs/load'
 import { loadTablesView } from './tables/service'
@@ -36,6 +37,18 @@ import { loadNightPayments } from './tonight/payment-load'
 const SEED = ['restro', 'system', 'test-seed'] as const
 const HOUR = 3_600_000
 const sha = (text: string) => createHash('sha256').update(text).digest('hex')
+
+describe('the flag for one person (#1290)', () => {
+  it('offers Reconnect on their own sign-in, never on a shared device holding the same right', () => {
+    const offered = (device: boolean) =>
+      payingFlagOf(
+        { problem: 'lost', providerKind: 'sim-pay' },
+        { source: null, held: ['settings.connect_payments'], device },
+      ).canReconnect
+    expect(offered(false)).toBe(true)
+    expect(offered(true)).toBe(false)
+  })
+})
 
 describe.skipIf(!hasDatabase)('card payments that stopped, on each staff panel (#1290)', () => {
   let owner: pg.Pool
