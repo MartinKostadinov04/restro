@@ -1088,6 +1088,20 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
     })
   })
 
+  /**
+   * The first move gets no answer, and the run that sent it ends. A minute's window later it has
+   * landed ('landsLate'), or never will ('hang').
+   */
+  async function movedWithNoAnswer(id: string, kind: 'landsLate' | 'hang') {
+    fault({ on: 'moveRows', fault: { kind } })
+    await drive(id, 1)
+    expect(await steps(id)).toContain('isolateLines:unknown:late')
+    expect(paymentTablesEmpty()).toBe(true)
+    await pass(id, LATE_LANDING_MS + 1_000)
+    sim.host.engine.settle()
+    expect(paymentTablesEmpty()).toBe(kind === 'hang')
+  }
+
   /** A waiter puts a sent order on the payment's bill on its payment table, after the move. */
   function slipSentOrderOntoPaymentTable() {
     let done = false
@@ -1219,6 +1233,167 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       expect(row).toMatchObject({ state: 'released', reason: 'check_failed' })
       expect(rowsOn(POS_TABLE)).toEqual(['2001', '2001', '2002'])
       expect(await alertsOf(id)).toEqual(['payment_check_failed:alerts.answer'])
+    })
+
+    describe('the move onto the payment table: "nothing moved" needs the POS’s no, or a sight of the items', () => {
+      /** The guests' table gone from the POS's floor while `act` runs. */
+      async function withoutItsPlace(act: () => Promise<void>) {
+        const [place] = await query<{ id: string; state: string }>(
+          'select id, state from restro.places where table_id = $1',
+          [tableId],
+        )
+        await query(`update restro.places set state = 'deleted' where id = $1`, [place?.id])
+        try {
+          await act()
+        } finally {
+          await query('update restro.places set state = $2 where id = $1', [
+            place?.id,
+            place?.state,
+          ])
+        }
+      }
+      const released = (id: string) =>
+        expect(engine.paymentsOf(providerRef(accountRef), id as never)).toEqual([
+          expect.objectContaining({ status: 'released' }),
+        ])
+      /** Ended with the items on neither table: the hold let go, and the team told. */
+      async function strandedAndTold(id: string) {
+        expect(await stored(id)).toMatchObject({ state: 'stranded' })
+        expect(await alertsOf(id)).toContain('payment_stranded:alerts.answer')
+        released(id)
+      }
+      /** Ended with nothing moved: the hold let go, and nobody asked about the items. */
+      async function free(id: string, alerts: string[] = []) {
+        expect(await stored(id)).toMatchObject({ state: 'released' })
+        expect(await alertsOf(id)).toEqual(alerts)
+        released(id)
+      }
+
+      it.each([
+        ['another bill on the payment table', ['2003']],
+        ['the payment table empty', []],
+      ])(
+        'no answer, landed late, its bill taken to a third table, %s: stranded',
+        async (_, beside) => {
+          const id = await held(1)
+          await movedWithNoAnswer(id, 'landsLate')
+          const table = PAYMENT_TABLES.find((one) => rowsOn(one).length > 0) ?? ''
+          parkedElsewhere()
+          for (const article of beside) sim.host.engine.waiter.addRound(table, [{ article }])
+          await drive(id)
+          expect(rowsOn(POS_TABLE)).toEqual(['2001'])
+          expect(calls('moveRows')).toBe(1)
+          await strandedAndTold(id)
+        },
+      )
+
+      it('no answer and never landed, a waiter’s bill on the payment table: free, no alert about items', async () => {
+        const id = await held(1)
+        await movedWithNoAnswer(id, 'hang')
+        for (const table of PAYMENT_TABLES)
+          sim.host.engine.waiter.addRound(table, [{ article: '2003' }])
+        await drive(id)
+        expect(calls('moveRows')).toBe(1)
+        // The one alert is about the bill on the payment table.
+        await free(id, ['payment_check_failed:alerts.answer'])
+      })
+
+      it('no answer and never landed, the items still there: sent again and paid, no alert', async () => {
+        const id = await held(1)
+        await movedWithNoAnswer(id, 'hang')
+        const { row } = await drive(id)
+        expect(row).toMatchObject({ state: 'captured', captured_minor: '2200' })
+        expect(calls('moveRows')).toBe(2)
+        expect(await alertsOf(id)).toEqual([])
+      })
+
+      it('sent again and refused, the items still there: free, no alert about items', async () => {
+        const id = await held(1)
+        await movedWithNoAnswer(id, 'hang')
+        fault({ on: 'moveRows', fault: { kind: 'refuse', code: 'bill_locked' } })
+        await drive(id)
+        expect(await steps(id)).toContain('isolateLines:refused:bill_locked')
+        await free(id)
+      })
+
+      it('sent again and refused, the items taken away under it: stranded', async () => {
+        const id = await held(1)
+        await movedWithNoAnswer(id, 'hang')
+        let taken = false
+        alsoBefore((method) => {
+          if (method !== 'isolateLines' || taken) return
+          taken = true
+          const till = sim.host.engine
+          for (const bill of till.state.bills.filter(
+            (one) => one.table === POS_TABLE && one.state === 'open',
+          )) {
+            const row = bill.rows.find((one) => one.article === '2002')
+            if (row !== undefined) till.waiter.moveLines(bill.id, [{ row: row.id }], '30002')
+          }
+        })
+        await drive(id)
+        expect(taken).toBe(true)
+        expect(
+          (await steps(id)).filter((one) => one.startsWith('isolateLines:refused')),
+        ).toHaveLength(1)
+        await strandedAndTold(id)
+      })
+
+      it('refused plainly: free, with no reading of the guests’ table after it', async () => {
+        const id = await held(1)
+        fault({ on: 'moveRows', fault: { kind: 'refuse', code: 'bill_locked' } })
+        const seen: string[] = []
+        alsoBefore((method, args) => {
+          const table = (args[1] as { pos?: string } | undefined)?.pos ?? ''
+          if (method === 'isolateLines') seen.push(method)
+          if (method === 'readTable')
+            seen.push(PAYMENT_TABLES.includes(table) ? 'payment' : 'guests')
+        })
+        await drive(id)
+        expect(seen.slice(seen.lastIndexOf('isolateLines') + 1)).not.toContain('guests')
+        await free(id)
+      })
+
+      it('refused plainly, the worker stopped before it said so, the items then taken away: free', async () => {
+        const id = await held(1)
+        fault({ on: 'moveRows', fault: { kind: 'refuse', code: 'bill_locked' } })
+        await killAfter(id, 'isolateLines', 'refused')
+        const till = sim.host.engine
+        const bill = till.state.bills.find((one) => one.table === POS_TABLE && one.state === 'open')
+        const row = bill?.rows.find((one) => one.article === '2002')
+        till.waiter.moveLines(bill?.id ?? '', [{ row: row?.id ?? '' }], '30002')
+        // The POS said no to the only move: Restro moved nothing, so the items are the till's own.
+        await drive(id)
+        await free(id)
+      })
+
+      it('moved, the guests’ table then gone from the floor: stranded, and it ends', async () => {
+        const id = await held(1)
+        await killAfter(id, 'isolateLines', 'done')
+        await withoutItsPlace(async () => {
+          await drive(id, 3)
+          await strandedAndTold(id)
+        })
+      })
+
+      it('no answer, the guests’ table then gone from the floor: stranded, and it ends', async () => {
+        const id = await held(1)
+        await movedWithNoAnswer(id, 'hang')
+        await withoutItsPlace(async () => {
+          await drive(id, 3)
+          await strandedAndTold(id)
+        })
+      })
+
+      it('refused plainly, the guests’ table then gone from the floor: free', async () => {
+        const id = await held(1)
+        fault({ on: 'moveRows', fault: { kind: 'refuse', code: 'bill_locked' } })
+        await killAfter(id, 'isolateLines', 'refused')
+        await withoutItsPlace(async () => {
+          await drive(id, 3)
+          await free(id)
+        })
+      })
     })
   })
 
@@ -3848,6 +4023,31 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
           expect(await checked(id)).toEqual(['not_recorded'])
         },
       )
+
+      it.each(BESIDE)(
+        'its first move landed late with no answer, its bill then on a third table, %s: locked, the team told (#1429)',
+        async (_, beside) => {
+          const id = await held(1)
+          await movedWithNoAnswer(id, 'landsLate')
+          takenAway(beside)
+          await removed()
+          await drive(id)
+          expect(await stored(id)).toMatchObject({ state: 'not_charged' })
+          await stillLocked(id)
+        },
+      )
+
+      it('its first move never landed, a waiter’s bill on the payment table: free, no alert about items (#1429)', async () => {
+        const id = await held(1)
+        await movedWithNoAnswer(id, 'hang')
+        for (const table of PAYMENT_TABLES) till().waiter.addRound(table, [{ article: '2003' }])
+        await removed()
+        await drive(id)
+        expect(await stored(id)).toMatchObject({ state: 'not_charged' })
+        expect(await ended(id)).toMatchObject({ back: true })
+        expect(await claims(id)).toEqual([false])
+        expect(await openAlerts(id)).not.toContain('payment_stranded')
+      })
 
       it.each(BESIDE)(
         'its bill on a third table after refused moves back, %s: locked, and free once it is back (#1429)',
