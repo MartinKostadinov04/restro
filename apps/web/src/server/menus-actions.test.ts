@@ -42,6 +42,7 @@ const queue = vi.hoisted(() => ({
 vi.mock('@/server/session', () => ({
   requireTenant: async () => ({
     user: { id: 'us_s4tester', name: 'Tester', email: 'tester@example.test' },
+    sessionId: 'tester-session',
     organizations: [],
     organization: { id: asked.tenantId, name: 'S4 club', slug: 's4-club', role: asked.role },
   }),

@@ -53,11 +53,11 @@ export async function ownersOf(
 }
 
 /**
- * Whether the organisation has an owner who can sign in: a live person with the Owner role, an
- * account with a password, and a membership that has not ended. An account of Restro's team is
- * let in as the team and not as a person of the club, so it doesn't count.
+ * The accounts of the owners who can sign in: a live person with the Owner role, an account with a
+ * password, and a membership that has not ended. An account of Restro's team is let in as the team
+ * and not as a person of the club, so it doesn't count.
  */
-export async function hasOwnerWhoCanSignIn(tx: ReadOnly, tenantId: string): Promise<boolean> {
+export async function ownersWhoCanSignIn(tx: ReadOnly, tenantId: string): Promise<string[]> {
   const able = await tx
     .select({ userId: authMember.userId })
     .from(roleAssignments)
@@ -90,7 +90,12 @@ export async function hasOwnerWhoCanSignIn(tx: ReadOnly, tenantId: string): Prom
     tenantId,
     able.map(({ userId }) => userId),
   )
-  return able.some(({ userId }) => !ended.has(userId))
+  return able.flatMap(({ userId }) => (ended.has(userId) ? [] : [userId]))
+}
+
+/** Whether the organisation has an owner who can sign in. */
+export async function hasOwnerWhoCanSignIn(tx: ReadOnly, tenantId: string): Promise<boolean> {
+  return (await ownersWhoCanSignIn(tx, tenantId)).length > 0
 }
 
 /**

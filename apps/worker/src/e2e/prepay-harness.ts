@@ -100,7 +100,10 @@ async function main(): Promise<void> {
   /** The club's owner, for the hostess's Confirm. */
   async function ownerOf(tenantId: string): Promise<string> {
     const [member] = await query<{ user_id: string }>(
-      `select user_id from restro.auth_member where organization_id = $1 and role = 'owner' limit 1`,
+      `select sm.user_id from restro.role_assignments a
+         join restro.roles r on r.id = a.role_id and r.kind = 'owner'
+         join restro.staff_members sm on sm.id = a.staff_member_id and sm.user_id is not null
+        where a.tenant_id = $1 and a.ended_at is null limit 1`,
       [tenantId],
     )
     if (member === undefined) throw new Error('the club has no owner')

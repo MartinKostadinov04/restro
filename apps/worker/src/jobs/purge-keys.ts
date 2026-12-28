@@ -217,6 +217,11 @@ export const PURGED_KEY_ANSWERS: Readonly<Record<string, string>> = {
   // `venue_roles`, erased by the venue purge only (`VENUE_SERVICE_TABLES`).
   'staff_assignments.staff_assignments_role_fk':
     'children first: the assignments go before the roles',
+  // `roles` of one venue, erased by the venue purge only (`VENUE_SERVICE_TABLES`).
+  'role_assignments.role_assignments_role_fk':
+    'children first: a role with a venue is held in that venue only, and those assignments go before it',
+  'shared_devices.shared_devices_role_fk':
+    "a tablet holds only the organisation's Shared tablet role, which names no venue, so the venue purge never erases it",
   // `venues`, erased by the venue purge, last of all; `venueTablesNotAccountedFor` already holds that list complete, table by table.
   'alerts.alerts_venue_fk':
     'children first: erased by a step of the venue purge before the venue row',
@@ -298,6 +303,8 @@ export const PURGED_KEY_ANSWERS: Readonly<Record<string, string>> = {
   'spots.spots_venue_fk':
     'children first: erased by a step of the venue purge before the venue row',
   'role_assignments.role_assignments_venue_fk':
+    'children first: erased by a step of the venue purge before the venue row',
+  'roles.roles_venue_fk':
     'children first: erased by a step of the venue purge before the venue row',
   'staff_assignments.staff_assignments_venue_fk':
     'children first: erased by a step of the venue purge before the venue row',

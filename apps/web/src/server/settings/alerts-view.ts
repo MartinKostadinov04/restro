@@ -8,7 +8,7 @@ import { readOrderingSettings } from '@restro/core'
 import {
   logEntries,
   pushSubscriptions,
-  staffAssignments,
+  roleAssignments,
   staffMembers,
   type Venue,
   venues,
@@ -81,15 +81,20 @@ export async function loadAlertsView(input: {
           telegramUserId: staffMembers.telegramUserId,
         })
         .from(staffMembers)
-        .innerJoin(
-          staffAssignments,
+        .where(
           and(
-            eq(staffAssignments.staffMemberId, staffMembers.id),
-            eq(staffAssignments.venueId, input.venue.id),
-            isNull(staffAssignments.endedAt),
+            isNull(staffMembers.archivedAt),
+            inArray(
+              staffMembers.id,
+              tx
+                .select({ id: roleAssignments.staffMemberId })
+                .from(roleAssignments)
+                .where(
+                  and(eq(roleAssignments.venueId, input.venue.id), isNull(roleAssignments.endedAt)),
+                ),
+            ),
           ),
         )
-        .where(isNull(staffMembers.archivedAt))
         .orderBy(staffMembers.displayName, staffMembers.id)
       const userIds = people.flatMap((person) => (person.userId === null ? [] : [person.userId]))
       const devices =

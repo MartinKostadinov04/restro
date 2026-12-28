@@ -27,6 +27,7 @@ import { prepaymentTermsOf } from '../prepayment-terms'
 import { requireTenant } from '../session'
 import { signedInActor } from '../staff/acting'
 import { personAtSharedDevice } from '../staff/service'
+import { venuePersonOf } from '../venue-viewer'
 import { getVenue } from '../venues'
 import {
   loadArrivalChecks,
@@ -77,13 +78,16 @@ const REFUSED = { ok: false } as const
  * Reservations are off (D155, #461), whose screens and reads are refused.
  */
 async function scopeOf(id: string): Promise<(RvScope & { readonly venue: Venue }) | null> {
-  const { organization, user, sessionId } = await requireTenant()
+  const tenant = await requireTenant()
+  const { organization } = tenant
+  const person = venuePersonOf(tenant)
   const venue = await getVenue(organization.id, id)
   if (!venue || !readModules(venue.settings).reservations) return null
   return {
     tenantId: organization.id,
     venue,
-    actor: await signedInActor({ tenantId: organization.id, userId: user.id, sessionId }),
+    actor: await signedInActor(person),
+    facts: person.facts,
   }
 }
 

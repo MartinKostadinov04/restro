@@ -264,7 +264,9 @@ export async function nightEndPreviewAction(
   const parsed = OnVenueRead.safeParse(input)
   if (!parsed.success) return { ok: false, error: 'invalid' }
   try {
-    const { organization, user, sessionId } = await requireTenant()
+    const tenant = await requireTenant()
+    const { organization } = tenant
+    const person = venuePersonOf(tenant)
     const venue = await getVenue(organization.id, parsed.data.venueId)
     // An off Ordering (D155, #461) is refused like a missing venue: its screens are gone.
     if (!venue || !readModules(venue.settings).ordering)
@@ -273,7 +275,8 @@ export async function nightEndPreviewAction(
     const read = await readNightEndPreview(getPool(), {
       tenantId: organization.id,
       venueId: venue.id,
-      actor: await signedInActor({ tenantId: organization.id, userId: user.id, sessionId }),
+      actor: await signedInActor(person),
+      facts: person.facts,
       now,
     })
     if (!read.ok) return { ok: false, error: read.code }
@@ -629,13 +632,16 @@ export async function tableBookedLaterAction(
   const parsed = OnTableRead.safeParse(input)
   if (!parsed.success) return { ok: false }
   try {
-    const { organization, user, sessionId } = await requireTenant()
+    const tenant = await requireTenant()
+    const { organization } = tenant
+    const person = venuePersonOf(tenant)
     const venue = await getVenue(organization.id, parsed.data.venueId)
     if (!venue || !readModules(venue.settings).ordering) return { ok: false }
     const read = await readTablesTonight(getPool(), {
       tenantId: organization.id,
       venueId: venue.id,
-      actor: await signedInActor({ tenantId: organization.id, userId: user.id, sessionId }),
+      actor: await signedInActor(person),
+      facts: person.facts,
       tableIds: [parsed.data.tableId],
     })
     if (!read.ok) return { ok: false }

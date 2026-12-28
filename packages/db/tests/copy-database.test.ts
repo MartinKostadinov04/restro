@@ -310,13 +310,28 @@ describe.skipIf(!hasDatabase)('the one-time copy of the old database', () => {
     await withClient(onDatabase(old(), older), 'restro-db-test', async (client) => {
       // What staging held on the day of its move.
       await updateUntil(client, '0089_songs_checks_that_run')
-      await client.query("insert into restro.tenants (id, name) values ('tn_1', 'Club')")
+      // An organisation has an owner, and the update that moves the roles refuses one without.
+      await client.query(`
+        insert into restro.tenants (id, name) values ('tn_1', 'Club');
+        insert into restro.auth_organization (id, name, slug) values ('tn_1', 'Club', 'club');
+        insert into restro.auth_user (id, name, email) values ('user_1', 'Ana', 'ana@example.test');
+        insert into restro.auth_member (id, organization_id, user_id, role)
+          values ('member_1', 'tn_1', 'user_1', 'owner');`)
     })
 
     await expect(copy({ from: onDatabase(old(), older) })).resolves.toBe('copied')
     expect((await pictureOf(fresh())).tables.has('restro.roles')).toBe(false)
 
-    await withClient(fresh(), 'restro-db-test', (client) => update(client))
+    const owners = await withClient(fresh(), 'restro-db-test', async (client) => {
+      await update(client)
+      const { rows } = await client.query(
+        `select s.user_id from restro.role_assignments a
+          join restro.roles r on r.id = a.role_id and r.kind = 'owner'
+          join restro.staff_members s on s.id = a.staff_member_id`,
+      )
+      return rows
+    })
+    expect(owners).toEqual([{ user_id: 'user_1' }])
     const now = await pictureOf(fresh())
     expect(now.definitions).toEqual((await pictureOf(old())).definitions)
     for (const table of REQUIRED_SINCE.tables) expect(now.tables.has(table), table).toBe(true)

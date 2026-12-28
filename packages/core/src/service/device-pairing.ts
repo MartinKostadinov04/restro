@@ -42,7 +42,9 @@ import { z } from 'zod'
 
 import { idSchema, newId } from '../ids'
 import { defineCommand, type ServiceTx } from './definition'
+import { appendOrganizationLogEntry } from './log'
 import { accepted, refused, type ServiceResult } from './results'
+import { organizationRoleOf } from './shipped-roles'
 
 /**
  * The reserved domain of every paired tablet's own account (`.invalid` reaches nobody, RFC 2606).
@@ -383,6 +385,9 @@ export async function pairDevice(
     stx.keepOnRefusal(() => endCode(stx, code, 'expired'))
     return refused(null, 'code_expired')
   }
+  const roleId = await organizationRoleOf(stx, 'shared_tablet', (entry) =>
+    appendOrganizationLogEntry(stx.tx, stx, entry),
+  )
   const [row] = await stx.tx
     .insert(sharedDevices)
     .values({
@@ -393,6 +398,8 @@ export async function pairDevice(
       sessionId: command.sessionId,
       accountUserId: userId,
       credentialHash: command.credentialHash,
+      roleId,
+      roleHolder: 'tablet',
       ...stx.provenance,
     })
     .onConflictDoNothing()

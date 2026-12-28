@@ -2,6 +2,8 @@
 // real Postgres as restro_app: the CSV downloads, the QR file, the upload, the two file routes.
 import { newId } from '@restro/core'
 import { finishJobRun, startJobRun } from '@restro/core/apply'
+import { roleRows } from '@restro/core/role-rows-testing'
+import { DEFAULT_ROLE_PERMISSIONS } from '@restro/core/service'
 import type { DbPool } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -248,12 +250,9 @@ describe.skipIf(!hasDatabase)('the route handlers, attacked (as restro_app)', ()
 
     it('refuses a shared device, whatever the account behind it may do (RR-85)', async () => {
       asOwnerOf(attacker)
-      const device = newId('dv')
-      await owner.query(
-        `insert into restro.shared_devices
-           (id, tenant_id, venue_id, name, session_id, source, actor, job_id)
-         values ($1, $2, $3, 'RR-85 tablet', $4, 'restro', 'system', 'attack-seed')`,
-        [device, attacker.tenantId, attacker.venues[0].id, `s-${attacker.ownerId}`],
+      const device = await roleRows(owner, attacker.tenantId, 'attack-seed').tablet(
+        attacker.venues[0].id,
+        `s-${attacker.ownerId}`,
       )
       const png = new Blob([new Uint8Array(10)], { type: 'image/png' })
       try {
@@ -349,12 +348,9 @@ describe.skipIf(!hasDatabase)('the route handlers, attacked (as restro_app)', ()
       expect((await publisherState(stateUrl(id), venueParams(id))).status).toBe(404)
 
       asOwnerOf(victim)
-      const device = newId('dv')
-      await owner.query(
-        `insert into restro.shared_devices
-           (id, tenant_id, venue_id, name, session_id, source, actor, job_id)
-         values ($1, $2, $3, 'publisher tablet', $4, 'restro', 'system', 'attack-seed')`,
-        [device, victim.tenantId, id, `s-${victim.ownerId}`],
+      const device = await roleRows(owner, victim.tenantId, 'attack-seed').tablet(
+        id,
+        `s-${victim.ownerId}`,
       )
       try {
         expect((await publisherState(stateUrl(id), venueParams(id))).status).toBe(404)
@@ -494,8 +490,9 @@ describe.skipIf(!hasDatabase)('the route handlers, attacked (as restro_app)', ()
         `${userId}@example.test`,
       ])
       await owner.query(
-        'insert into restro.auth_member (id, organization_id, user_id, role) values ($1, $2, $3, $4)',
-        [`mb-${userId}`, victim.tenantId, userId, 'member'],
+        `insert into restro.auth_member (id, organization_id, user_id, role)
+         values ($1, $2, $3, 'member')`,
+        [`mb-${userId}`, victim.tenantId, userId],
       )
       asOwnerOf(victim)
       const venue = victim.venues[0].id
@@ -504,18 +501,9 @@ describe.skipIf(!hasDatabase)('the route handlers, attacked (as restro_app)', ()
       ).details
       const roleId = role.roleId as string
       // By SQL: adding through the screen also asks the worker to show a PIN.
-      const staffMemberId = newId('sm')
-      await owner.query(
-        `insert into restro.staff_members (id, tenant_id, display_name, source, actor, job_id)
-         values ($1, $2, $3, 'restro', 'system', 'test')`,
-        [staffMemberId, victim.tenantId, label],
-      )
-      await owner.query(
-        `insert into restro.staff_assignments
-           (tenant_id, staff_member_id, venue_id, role_id, source, actor, job_id)
-         values ($1, $2, $3, $4, 'restro', 'system', 'test')`,
-        [victim.tenantId, staffMemberId, venue, roleId],
-      )
+      const roles = roleRows(owner, victim.tenantId)
+      const staffMemberId = await roles.personOf(null, label)
+      await roles.holdAtVenue(staffMemberId, venue, roleId)
       done(await linkAccountAction({ venueId: venue, staffMemberId, userId }))
       const person = { userId, staffMemberId, roleId }
       hired.push(person)
@@ -590,11 +578,7 @@ describe.skipIf(!hasDatabase)('the route handlers, attacked (as restro_app)', ()
           }),
         )
       }
-      const { rows } = await owner.query<{ permissions: string[] }>(
-        'select permissions from restro.venue_roles where id = $1',
-        [person.roleId],
-      )
-      const held = rows[0]?.permissions ?? []
+      const held = DEFAULT_ROLE_PERMISSIONS.staff
       expect(held).toContain('reservations.tonight')
 
       // Reservations is opened by one right; Tonight by any right at the venue.

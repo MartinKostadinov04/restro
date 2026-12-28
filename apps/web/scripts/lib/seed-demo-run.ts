@@ -9,13 +9,12 @@
 // The organisation goes through Better Auth's `createOrganization`, whose hook provisions the
 // tenant. Safe to repeat: an account, the organisation and a membership are found before they are
 // made, and an existing account is given the run's password again.
-import { provisionTenant } from '@restro/core/apply'
-import { authMember, authOrganization } from '@restro/db'
-import { and, eq } from 'drizzle-orm'
 
+import { provisionTenant } from '@restro/core/apply'
+import { authOrganization } from '@restro/db'
+import { eq } from 'drizzle-orm'
 import { createAuth } from '../../src/server/auth'
 import { getAuthDb, getPool } from '../../src/server/db'
-import { authModelId } from '../../src/server/ids'
 import { DEMO_ORGANIZATION, DEMO_PEOPLE } from './demo-club'
 import type { DemoSeedPlan } from './demo-seed-plan'
 import { type SeededDemoClub, seedDemoClub } from './seed-demo-club'
@@ -25,6 +24,7 @@ import {
   seedDemoNight,
   seedDemoPeople,
 } from './seed-demo-night'
+import { memberAs } from './seed-member'
 
 /** What one run left behind. */
 export interface DemoSeedRun {
@@ -93,18 +93,7 @@ export async function runDemoSeed(input: {
   for (const person of DEMO_PEOPLE) {
     const userId = accounts.get(person.email)
     if (userId === undefined) continue
-    const [membership] = await db
-      .select({ id: authMember.id })
-      .from(authMember)
-      .where(and(eq(authMember.organizationId, tenantId), eq(authMember.userId, userId)))
-      .limit(1)
-    if (membership) continue
-    await db.insert(authMember).values({
-      id: authModelId('member'),
-      organizationId: tenantId,
-      userId,
-      role: person.defaultRole === null ? 'owner' : 'member',
-    })
+    await memberAs(tenantId, userId, person.defaultRole === null ? 'owner' : 'member')
   }
 
   // 4. The club itself, up to the published snapshot.

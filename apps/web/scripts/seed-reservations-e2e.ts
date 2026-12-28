@@ -17,14 +17,15 @@
 // refuses to run unless NODE_ENV is development and the database is on this machine.
 import { newId } from '@restro/core'
 import { provisionVenue } from '@restro/core/apply'
-import { authMember, authOrganization, venues, withTenant } from '@restro/db'
-import { and, eq } from 'drizzle-orm'
+import { authOrganization, venues, withTenant } from '@restro/db'
+import { eq } from 'drizzle-orm'
 import pg from 'pg'
 
 import { createAuth } from '../src/server/auth'
 import { getAuthDb, getPool } from '../src/server/db'
-import { authModelId } from '../src/server/ids'
 import { assertDevEnvironment, readAdminCredentials } from './lib/guard'
+import { type MemberRole, memberAs } from './lib/seed-member'
+import { holdRoleAtVenue } from './lib/seed-venue-role'
 
 const ORGANIZATION = { name: 'Reservations Club', slug: 'reservations-club' }
 const VENUE = { name: 'Reservations Club Sofia', slug: 'reservations-club' }
@@ -32,7 +33,6 @@ const EMAILS = {
   owner: 'reservations-owner@demo-club.test',
   viewer: 'reservations-viewer@demo-club.test',
 } as const
-const SEED = ['restro', 'system', 'e2e-seed'] as const
 const PLAN_EDITOR = {
   organization: { name: 'Plan Editor Club', slug: 'plan-editor-club' },
   owner: 'plan-editor-owner@demo-club.test',
@@ -69,7 +69,7 @@ async function ensureOrganization(
   auth: ReturnType<typeof createAuth>,
   organization: { readonly name: string; readonly slug: string },
   creatorId: string,
-  members: readonly (readonly [string, string])[],
+  members: readonly (readonly [string, MemberRole])[],
 ): Promise<string> {
   const db = getAuthDb()
   const [found] = await db
@@ -85,18 +85,7 @@ async function ensureOrganization(
       })
     ).id
   for (const [userId, role] of members) {
-    const [membership] = await db
-      .select({ id: authMember.id })
-      .from(authMember)
-      .where(and(eq(authMember.organizationId, tenantId), eq(authMember.userId, userId)))
-      .limit(1)
-    if (!membership) {
-      await db
-        .insert(authMember)
-        .values({ id: authModelId('member'), organizationId: tenantId, userId, role })
-    } else {
-      await db.update(authMember).set({ role }).where(eq(authMember.id, membership.id))
-    }
+    await memberAs(tenantId, userId, role)
   }
   return tenantId
 }
@@ -135,36 +124,14 @@ async function seed(): Promise<void> {
 
     // The viewer: a role that works tonight's reservations and reads the Log, and nothing of the
     // settings (more than Staff's rights, so the venue's Settings open for it, read-only: D157).
-    const staff = await owner.query<{ id: string }>(
-      'select id from restro.staff_members where tenant_id = $1 and user_id = $2',
-      [tenantId, viewerId],
-    )
-    if (staff.rows.length === 0) {
-      const staffId = newId('sm')
-      const roleId = newId('rl')
-      await owner.query(
-        `insert into restro.staff_members (id, tenant_id, display_name, user_id, source, actor, job_id)
-         values ($1, $2, $3, $4, $5, $6, $7)`,
-        [staffId, tenantId, 'Reservations Viewer', viewerId, ...SEED],
-      )
-      await owner.query(
-        `insert into restro.venue_roles (id, tenant_id, venue_id, name, permissions, source, actor, job_id)
-         values ($1, $2, $3, $4, $5::jsonb, $6, $7, $8)`,
-        [
-          roleId,
-          tenantId,
-          venueId,
-          'Floor',
-          JSON.stringify(['reservations.tonight', 'log.view']),
-          ...SEED,
-        ],
-      )
-      await owner.query(
-        `insert into restro.staff_assignments (tenant_id, staff_member_id, venue_id, role_id, source, actor, job_id)
-         values ($1, $2, $3, $4, $5, $6, $7)`,
-        [tenantId, staffId, venueId, roleId, ...SEED],
-      )
-    }
+    await holdRoleAtVenue(owner, {
+      tenantId,
+      venueId,
+      userId: viewerId,
+      displayName: 'Reservations Viewer',
+      roleName: 'Floor',
+      permissions: ['reservations.tonight', 'log.view'],
+    })
     console.log(
       JSON.stringify({ level: 'info', event: 'seed_reservations_e2e_done', tenantId, venueId }),
     )

@@ -149,6 +149,11 @@ export interface CommandDefinition<S extends z.ZodType = z.ZodType> {
    */
   readonly alsoPermittedBy?: readonly Permission[]
   /**
+   * Permissions a staff actor needs beside the one above, every one of them (`songs.open_door`:
+   * the ordering pause and the DJ's queue). Left out: none.
+   */
+  readonly alsoNeeds?: readonly Permission[]
+  /**
    * How hard the engine locks the venue row for the command. `update` is for a command that
    * rewrites `venues.settings` (a read-modify-write): two of them queue instead of both holding
    * the shared lock and deadlocking on the upgrade. Left out: `share`.

@@ -33,7 +33,7 @@ import { archiveEmptyZonesIn } from '../apply/till-tables'
 import { type Floor, posRef, type Reading } from '../connectors/service'
 import { newId } from '../ids'
 import type { ServiceContext } from './context'
-import { applyService, type ServiceCommand } from './index'
+import { applyOrganization, applyService, type ServiceCommand } from './index'
 
 /** One POS table: its POS id, its number and its hall. */
 type T = readonly [pos: string, name: string, hall: string]
@@ -89,8 +89,14 @@ describe.skipIf(!hasDatabase)(
       ])
       await owner.query(
         'insert into restro.auth_member (id, organization_id, user_id, role) values ($1, $2, $3, $4)',
-        [`mb-${ownerId}`, tenant, ownerId, 'owner'],
+        [`mb-${ownerId}`, tenant, ownerId, 'member'],
       )
+      const made = await applyOrganization(
+        app,
+        { type: 'owner.first', userId: ownerId, displayName: 'Zones owner' },
+        { tenantId: tenant, origin: 'worker', actor: { kind: 'system' }, jobId: 'test-seed' },
+      )
+      if (made.status !== 'accepted') throw new Error(JSON.stringify(made))
     })
 
     afterAll(async () => {

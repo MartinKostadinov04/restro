@@ -3,7 +3,7 @@
 // The composer's sold-out writes (brief S3-08, D46). A thin server action over
 // `server/sold-out/service.ts`, in the shape of ./tag-actions.ts: it checks who is asking
 // (`requireTenant`: the tenant is the person's organisation, never the request's), that the venue
-// is theirs and that their role may mark items sold out, parses its input with Zod and calls the
+// is theirs and that they may mark items sold out here, parses its input with Zod and calls the
 // Studio's mark (`server/sold-out/studio.ts`), which writes the tap's one Log entry through
 // applyService, then the change through apply() (rule 1), and queues the job that remakes
 // `live.json`.
@@ -17,10 +17,10 @@ import { enqueueJob } from '@/server/jobs'
 import { logError } from '@/server/log'
 import { personRecord } from '@/server/restro-record'
 import { revalidateVenueScreens } from '@/server/revalidate-venue'
-import { canMarkSoldOut } from '@/server/roles'
 import { requireTenant } from '@/server/session'
 import { markSoldOutInStudio } from '@/server/sold-out/studio'
 import { onSharedDevice } from '@/server/staff/shared-device'
+import { marksSoldOutInStudio, venuePersonOf } from '@/server/venue-viewer'
 import { getVenue } from '@/server/venues'
 
 import type { ActionResult } from './action-result'
@@ -31,13 +31,14 @@ const SetSoldOutInput = z.strictObject({
   soldOut: z.boolean(),
 })
 
-/** Marks items sold out tonight, or takes the mark off again (owner or admin). */
+/** Marks items sold out tonight, or takes the mark off again (`marksSoldOutInStudio`). */
 export async function setItemsSoldOutAction(input: unknown): Promise<ActionResult> {
   const parsed = SetSoldOutInput.safeParse(input)
   if (!parsed.success) return { ok: false, error: 'invalid' }
   const { venueId, itemIds, soldOut } = parsed.data
   try {
-    const { organization, user, sessionId } = await requireTenant()
+    const tenant = await requireTenant()
+    const { organization, user, sessionId } = tenant
     if (await onSharedDevice({ tenantId: organization.id, sessionId })) {
       return { ok: false, error: 'not_allowed' }
     }
@@ -55,7 +56,7 @@ export async function setItemsSoldOutAction(input: unknown): Promise<ActionResul
         userId: user.id,
         account: actor,
         sessionId,
-        canMark: canMarkSoldOut(organization.role),
+        canMark: await marksSoldOutInStudio(venuePersonOf(tenant), venue),
       },
       { enqueue: enqueueJob },
       { itemIds, soldOut },

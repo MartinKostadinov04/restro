@@ -3,8 +3,8 @@
 // `markItemSoldOut`), in the same order:
 //  1. the service command `sold_out.mark`, `via: 'studio'`, through `applyService` (rule 1): the
 //     night's one Log entry for the tap, naming the items and the person (rule 2's source, actor
-//     and job). An owner or admin holds every permission at every venue, so it passes for whoever
-//     the Studio lets mark; a shared device's own account is refused `pin_required` there too.
+//     and job). Whoever the Studio lets mark holds `sold_out` at the venue, so it passes for
+//     them (an owner or admin at every venue); a shared device's own account is refused `pin_required` there too.
 //  2. the menu change itself through apply() (`setItemsSoldOut`), which queues `publish-live`.
 // The Log line comes first, as Tonight's does: nothing is written for somebody the command
 // refuses. If the menu change then fails, the Log keeps a line saying the person marked the items,
@@ -32,7 +32,7 @@ export interface StudioSoldOutScope {
   readonly sessionId: string
   /** The person as the menu change's actor (`personRecord`). */
   readonly account: PersonActor
-  /** From the organisation role (`canMarkSoldOut`). */
+  /** Whether they mark in this venue's Studio (`marksSoldOutInStudio`). */
   readonly canMark: boolean
 }
 
@@ -81,7 +81,7 @@ export async function markSoldOutInStudio(
       tenantId: scope.tenantId,
       venueId: scope.venueId,
       actor: scope.account,
-      // The organisation role was checked above and the command agreed.
+      // Checked above, and the command agreed.
       canMark: true,
     },
     services,

@@ -22,6 +22,7 @@ import {
   upsertBarsyVenues,
   upsertPlaces,
 } from '@restro/core/apply'
+import { roleRows } from '@restro/core/role-rows-testing'
 import { createPool, type DbPool, type Venue, venues, withTenant } from '@restro/db'
 import { eq } from 'drizzle-orm'
 import type pg from 'pg'
@@ -212,9 +213,11 @@ describe.skipIf(!hasDatabase)('the Table manager service (as the restro_app role
       `${actor.userId}@example.test`,
     ])
     await owner.query(
-      'insert into restro.auth_member (id, organization_id, user_id, role) values ($1, $2, $3, $4)',
-      [`mb-${actor.userId}`, tenant, actor.userId, 'owner'],
+      `insert into restro.auth_member (id, organization_id, user_id, role)
+       values ($1, $2, $3, 'member')`,
+      [`mb-${actor.userId}`, tenant, actor.userId],
     )
+    await roleRows(owner, tenant).holdEverywhere(actor.userId, 'owner')
     venue = await provisionVenue(app, tenant, {
       name: 'Tables tab venue',
       slug: testSlug('tables-tab'),
@@ -284,6 +287,9 @@ describe.skipIf(!hasDatabase)('the Table manager service (as the restro_app role
         'menus',
         'nodes',
         'source_records',
+        'role_assignments',
+        'staff_members',
+        'roles',
         'job_runs',
         'places',
         'tables',

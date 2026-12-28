@@ -19,6 +19,7 @@ import {
 } from '@/server/reservations/load'
 import { drawnMark, type MarkViewer } from '@/server/screen-mark'
 import { signedInActor } from '@/server/staff/acting'
+import { factsOfSignIn } from '@/server/staff/facts'
 
 import { FloorPlan } from './floor-plan'
 import { GuestsView } from './guests-view'
@@ -57,10 +58,12 @@ export async function ReservationsTab({
   guest?: string | undefined
 }) {
   const t = await getTranslations('reservations')
+  const signIn = { tenantId, userId, sessionId }
   const scope: RvScope = {
     tenantId,
     venue,
-    actor: await signedInActor({ tenantId, userId, sessionId }),
+    actor: await signedInActor(signIn),
+    facts: await factsOfSignIn(signIn),
   }
   const noAccess = (
     <Empty>

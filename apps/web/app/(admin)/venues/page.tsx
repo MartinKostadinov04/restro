@@ -18,7 +18,7 @@ import {
 import { venueListFor } from '@/server/opening-venue'
 import { canManageIntegration } from '@/server/roles'
 import { requireTenant } from '@/server/session'
-import { sharedDeviceOf } from '@/server/staff/shared-device'
+import { tabletOfSignIn } from '@/server/staff/facts'
 import { staffLanding } from '@/server/tonight/landing'
 import { venuePersonOf } from '@/server/venue-viewer'
 
@@ -29,25 +29,20 @@ export async function generateMetadata() {
 
 export default async function VenuesPage() {
   // The query runs inside withTenant: row-level security shows only this organisation's venues.
-  const { organization, user, sessionId } = await requireTenant()
+  const tenant = await requireTenant()
+  const { organization } = tenant
+  const person = venuePersonOf(tenant)
   // A shared device has its own venue and no list of the organisation's (D122 §7, #467): the
   // venue's own address opens its first screen.
-  const device = await sharedDeviceOf(organization.id, sessionId)
+  const device = await tabletOfSignIn(person)
   if (device !== null) redirect(venuePath(device.venueId))
   // A staff-only sign-in lands on the first screen its role allows (D141, Martin 11-08):
   // Reservations at the door, else Tonight behind the bar, else the venue's own page.
-  const landing = await staffLanding({
-    tenantId: organization.id,
-    role: organization.role,
-    userId: user.id,
-    sessionId,
-  })
+  const landing = await staffLanding(person)
   if (landing !== null) {
     redirect(venuePath(landing.venueId, landing.tab ?? 'studio'))
   }
-  const { cards: venues, empty } = await venueListFor(
-    venuePersonOf({ organization, user, sessionId }),
-  )
+  const { cards: venues, empty } = await venueListFor(person)
   const t = await getTranslations('venues')
   // Owners and admins add and unpublish venues (the actions check the role again).
   const canCreate = canManageIntegration(organization.role)

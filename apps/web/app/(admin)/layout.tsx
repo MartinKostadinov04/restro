@@ -11,7 +11,7 @@ import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar'
 import { reservationsOfferedAt } from '@/server/reservations/load'
 import { canManageIntegration } from '@/server/roles'
 import { requireTenant } from '@/server/session'
-import { sharedDeviceOf } from '@/server/staff/shared-device'
+import { tabletOfSignIn } from '@/server/staff/facts'
 import { staffLandingVenue } from '@/server/tonight/landing'
 import { opensOrganizationSettings, venueScreensOf } from '@/server/venue-screen-rules'
 import {
@@ -35,8 +35,10 @@ export const metadata: Metadata = {
 // D157) is a convenience the page asks again. The venue's sidebar is drawn here, not by a venue
 // layout, because this is where the sidebar is; a change of rights shows after a reload.
 export default async function AdminLayout({ children }: { children: ReactNode }) {
-  const { user, organization, organizations, sessionId, restroTeam } = await requireTenant()
-  const device = await sharedDeviceOf(organization.id, sessionId)
+  const tenant = await requireTenant()
+  const { user, organization, organizations, restroTeam } = tenant
+  const person = venuePersonOf(tenant)
+  const device = await tabletOfSignIn(person)
   // The sidebar keeps its open/collapsed state in a cookie (see components/ui/sidebar.tsx). The
   // page's frame is min-w-0: a wide row inside (a long label) scrolls in its own box instead of
   // widening the page past the screen (WCAG 1.4.10, lane 5 S3, N1).
@@ -57,7 +59,6 @@ export default async function AdminLayout({ children }: { children: ReactNode })
     )
   }
 
-  const person = venuePersonOf({ organization, user, sessionId })
   const everyVenue = await reachesEveryVenue(person)
   const [venues, landing] = await Promise.all([
     listVenues(organization.id).then(async (all) => {

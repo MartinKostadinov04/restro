@@ -137,7 +137,7 @@ function view(overrides: Partial<StaffView> = {}): StaffView {
         roleRef: 'staff',
         hasPin: true,
         accountId: null,
-        accountKept: false,
+        everywhere: false,
         telegramGroup: false,
         manageable: true,
         neededRole: null,
@@ -148,7 +148,7 @@ function view(overrides: Partial<StaffView> = {}): StaffView {
         roleRef: 'owner',
         hasPin: true,
         accountId: 'u1',
-        accountKept: true,
+        everywhere: true,
         telegramGroup: false,
         manageable: false,
         neededRole: 'Owner',
@@ -326,9 +326,9 @@ describe('Settings › Staff and roles', () => {
       ],
       [
         'an owner’s account and a Telegram group',
-        { accountId: 'u2', accountKept: true, telegramGroup: true },
-        'Ana loses the role and the PIN at every venue. As an owner or admin of the organisation, they can still sign in and manage everything. Their past actions stay in the Log.',
-        false,
+        { accountId: 'u2', everywhere: true, telegramGroup: true },
+        'Ana is removed from every venue. Their PIN, their access with their own account and the alerts sent to them personally stop at once. A shared device signed in with their account is signed out too. Their past actions stay in the Log.',
+        true,
       ],
     ])('says what removing for good ends: %s', async (_who, over, words, telegram) => {
       await choose(view({ people: [ana(over)] }), 'Remove for good')
@@ -348,7 +348,7 @@ describe('Settings › Staff and roles', () => {
         'Ana is removed from Club Nova. Undo brings back only the role. Alerts and shared devices have to be set up again.',
         true,
       ],
-      ['an owner’s account', { accountId: 'u2', accountKept: true }, true, 'Saved', false],
+      ['an owner’s account', { accountId: 'u2', everywhere: true }, true, 'Saved', false],
     ])(
       'says what Undo leaves out after removing from one venue: %s',
       async (_who, over, group, words, telegram) => {
@@ -376,6 +376,27 @@ describe('Settings › Staff and roles', () => {
       expect(said()?.[0]).toBe(words)
     })
 
+    it('says what stayed as it was when no owner would be left who can sign in', async () => {
+      const last = { ok: false, error: 'last_owner' } as const
+      vi.mocked(linkAccountAction).mockResolvedValue(last)
+      vi.mocked(removeForGoodAction).mockResolvedValue(last)
+      const user = await choose(
+        view({ people: [ana({ accountId: 'u2', everywhere: true })] }),
+        'Unlink the account',
+      )
+      const refused = async (words: string) =>
+        waitFor(() => expect(toast.error).toHaveBeenLastCalledWith(words, expect.anything()))
+      await refused(
+        "Ana's account was not changed: no owner would be left who can sign in. Someone else who can sign in has to become an owner first.",
+      )
+      await user.click(screen.getByRole('button', { name: 'Ana' }))
+      await user.click(await screen.findByRole('menuitem', { name: 'Remove for good' }))
+      await user.click(await screen.findByRole('button', { name: 'Remove Ana' }))
+      await refused(
+        'Ana was not removed: no owner would be left who can sign in. Someone else who can sign in has to become an owner first.',
+      )
+    })
+
     it('lists the people with no role apart, to give a role or remove for good', async () => {
       const MILA = 'sm_0000000000000000000003'
       vi.mocked(assignRoleAction).mockResolvedValue(OK)
@@ -386,7 +407,14 @@ describe('Settings › Staff and roles', () => {
           view={view({
             people: [],
             withoutRole: [
-              { id: MILA, name: 'Mila', accountId: null, accountKept: false, telegramGroup: true },
+              {
+                id: MILA,
+                name: 'Mila',
+                accountId: null,
+                telegramGroup: true,
+                organizationRole: null,
+                removable: true,
+              },
             ],
           })}
         />,
@@ -408,6 +436,41 @@ describe('Settings › Staff and roles', () => {
       await waitFor(() =>
         expect(removeForGoodAction).toHaveBeenCalledWith({ venueId: VENUE, staffMemberId: MILA }),
       )
+    })
+
+    it('names the organisation role there, and offers no removal the person may not do', () => {
+      const person = { accountId: null, telegramGroup: false }
+      renderWithIntl(
+        <StaffPanel
+          view={view({
+            people: [],
+            withoutRole: [
+              {
+                ...person,
+                id: 'sm_0000000000000000000003',
+                name: 'Mila',
+                organizationRole: 'Owner',
+                removable: false,
+              },
+              {
+                ...person,
+                id: 'sm_0000000000000000000004',
+                name: 'Petar',
+                organizationRole: 'Admin',
+                removable: true,
+              },
+            ],
+          })}
+        />,
+      )
+      const group = screen.getByRole('region', { name: 'No role at any venue' })
+      const [mila, petar] = within(group).getAllByRole('listitem')
+      if (mila === undefined || petar === undefined) throw new Error('two people are listed')
+      expect(within(mila).getByText('Owner')).toBeTruthy()
+      expect(within(mila).getByRole('combobox', { name: 'Role: Mila' })).toBeTruthy()
+      expect(within(mila).queryByRole('button', { name: /Remove for good/ })).toBeNull()
+      expect(within(petar).getByText('Admin')).toBeTruthy()
+      expect(within(petar).getByRole('button', { name: 'Remove for good: Petar' })).toBeTruthy()
     })
 
     it('shows no such group while everybody has a role', () => {
@@ -582,6 +645,8 @@ describe('Settings › Staff and roles', () => {
     await user.click(within(roles).getByText('Owner'))
     const sheet = await screen.findByRole('dialog')
     expect(within(sheet).getByTestId('role-owner-fixed').textContent).toContain('every ability')
+    // Codes are the owner's and admin's: a tick for them would decide nothing.
+    expect(within(sheet).queryByText('Make new table codes')).toBeNull()
     for (const box of within(sheet).getAllByRole('checkbox')) {
       expect((box as HTMLInputElement).disabled || box.getAttribute('data-disabled') !== null).toBe(
         true,

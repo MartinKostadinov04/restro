@@ -283,16 +283,17 @@ in_old pnpm db:migrate
 in_old pnpm db:roles
 in_old pnpm db:seed:demo
 tonight seed
-# The demo data has no operator and no role of the new kind yet, and both must come across.
+# The demo data has no operator, and nothing in the two tables the roles were moved out of (D212),
+# which stay for the way back. All three must come across.
 old -q << END
 insert into restro.operators (user_id, granted_by)
   select id, 'rehearsal' from restro.auth_user where email = 'tonight-owner@demo-club.test';
-insert into restro.roles (id, tenant_id, name, permissions, catalogue_seen, source, actor, job_id)
-  select 'rl_rehearsal' || row_number() over (order by id), id, 'Rehearsal', '{}', 1, 'restro', 'system', 'rehearsal'
-  from restro.tenants;
-insert into restro.role_assignments (id, tenant_id, staff_member_id, role_id, role_holder, source, actor, job_id)
-  select 'ra_rehearsal' || row_number() over (order by m.id), m.tenant_id, m.id, r.id, r.holder, 'restro', 'system', 'rehearsal'
-  from restro.staff_members m join restro.roles r on r.tenant_id = m.tenant_id and r.job_id = 'rehearsal';
+insert into restro.venue_roles (id, tenant_id, venue_id, name, source, actor, job_id)
+  select 'rl_rehearsal' || row_number() over (order by id), tenant_id, id, 'Rehearsal', 'restro', 'system', 'rehearsal'
+  from restro.venues;
+insert into restro.staff_assignments (tenant_id, staff_member_id, venue_id, role_id, source, actor, job_id)
+  select m.tenant_id, m.id, r.venue_id, r.id, 'restro', 'system', 'rehearsal'
+  from restro.staff_members m join restro.venue_roles r on r.tenant_id = m.tenant_id and r.job_id = 'rehearsal';
 END
 
 step 'On the old database: an owner signs in, and a tablet is paired'

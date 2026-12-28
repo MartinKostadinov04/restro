@@ -192,11 +192,11 @@ describe.skipIf(!hasDatabase)('an action asks for its own permission and nothing
             : member(keys, { wayIn: { way: 'session', fresh: false } })
         await allRefused(await answers(earlier), 'sign_in_again')
       }
-      const tablet = member(keys, { wayIn: { way: 'tablet', venueId } })
+      const tablet = member(keys, { wayIn: { way: 'tablet', venueId, keys } })
       if (signIn === 'pin') return allRefused(await answers(tablet), 'pin_required')
       await allRefused(await answers(tablet), 'own_sign_in_required')
       if (place === 'restro') return
-      const byPin = member(keys, { wayIn: { way: 'tablet_pin', venueId } })
+      const byPin = member(keys, { wayIn: { way: 'tablet_pin', venueId, keys } })
       await allRefused(await answers(byPin), 'own_sign_in_required')
     })
   })

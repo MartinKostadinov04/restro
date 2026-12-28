@@ -11,8 +11,9 @@
 //   signed in; server code can still create one by passing a `userId` (that is how the seed does).
 // - Deleting rows: the app role has no DELETE on users, organisations or members (see
 //   packages/db/src/table-access.ts).
+import { newId } from '@restro/core'
 import { provisionTenant } from '@restro/core/apply'
-import { FRESH_SIGN_IN_MINUTES } from '@restro/core/service'
+import { applyOrganization, FRESH_SIGN_IN_MINUTES } from '@restro/core/service'
 import { type BetterAuthPlugin, betterAuth } from 'better-auth'
 import { drizzleAdapter } from 'better-auth/adapters/drizzle'
 import { nextCookies } from 'better-auth/next-js'
@@ -122,6 +123,9 @@ export const SESSION_OPTIONS = {
   },
 } as const
 
+/** How long a person's name may be in the staff list. */
+const MAX_PERSON_NAME_LENGTH = 60
+
 /** Better Auth's own path of the password sign-in, the one way a person starts a session today. */
 const PASSWORD_SIGN_IN_PATH = '/sign-in/email'
 
@@ -170,13 +174,31 @@ export function createAuth({ scripts = false }: { scripts?: boolean } = {}) {
         disableOrganizationDeletion: true,
         organizationHooks: {
           // The organisation id is the tenant id: create the matching `restro.tenants` row
-          // through core (inside a write transaction scoped to that tenant).
-          afterCreateOrganization: async ({ organization }) => {
+          // through core (inside a write transaction scoped to that tenant). Whoever it was made for
+          // is its first owner: a person with the organisation's Owner role (D212). The word Better
+          // Auth writes on the membership decides nothing.
+          afterCreateOrganization: async ({ organization, user }) => {
             try {
               await provisionTenant(getPool(), {
                 tenantId: organization.id,
                 name: organization.name,
               })
+              const owner = await applyOrganization(
+                getPool(),
+                {
+                  type: 'owner.first',
+                  userId: user.id,
+                  displayName: user.name.trim().slice(0, MAX_PERSON_NAME_LENGTH).trim() || 'Owner',
+                },
+                {
+                  tenantId: organization.id,
+                  origin: 'worker',
+                  actor: { kind: 'system' },
+                  jobId: newId('jb'),
+                },
+              )
+              if (owner.status === 'refused')
+                throw new Error(`the first owner was not made: ${owner.code}`)
             } catch (error) {
               logError('tenant_provision_failed', error)
               throw error

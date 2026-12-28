@@ -5,7 +5,7 @@
 // to sign in again while the person on it stays signed in elsewhere; and when the sign-out itself
 // fails they are out all the same, and the next request or the same removal finishes it.
 import { generateKeyPairSync } from 'node:crypto'
-
+import { roleRows } from '@restro/core/role-rows-testing'
 import type { DbPool } from '@restro/db'
 import pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -174,8 +174,9 @@ describe.skipIf(!hasDatabase)(
     const asOwner = <T>(org: SeededOrg, work: () => Promise<T>) =>
       as(ownerCookies.get(org.tenantId) ?? '', work)
 
-    /** A new account, a plain member of `org` with a password. */
-    async function account(org: SeededOrg, role = 'member'): Promise<string> {
+    type Role = 'owner' | 'admin' | 'member'
+    /** A new account with a password: a plain member of `org`, or its owner or admin. */
+    async function account(org: SeededOrg, role: Role = 'member'): Promise<string> {
       const userId = `lv-${crypto.randomUUID()}`
       people.push(userId)
       await owner.query('insert into restro.auth_user (id, name, email) values ($1, $2, $3)', [
@@ -187,11 +188,21 @@ describe.skipIf(!hasDatabase)(
       await givePassword(userId)
       return userId
     }
-    const join = (org: SeededOrg, userId: string, role = 'member') =>
-      owner.query(
-        'insert into restro.auth_member (id, organization_id, user_id, role) values ($1, $2, $3, $4)',
-        [`mb-${crypto.randomUUID()}`, org.tenantId, userId, role],
+    async function join(org: SeededOrg, userId: string, role: Role = 'member'): Promise<void> {
+      await owner.query(
+        `insert into restro.auth_member (id, organization_id, user_id, role)
+         values ($1, $2, $3, 'member')`,
+        [`mb-${crypto.randomUUID()}`, org.tenantId, userId],
       )
+      if (role !== 'member') await roleRows(owner, org.tenantId).holdEverywhere(userId, role)
+    }
+    /** The person this account already is also works at the first venue; answers with them. */
+    async function alsoAtVenue(org: SeededOrg, userId: string): Promise<string> {
+      const roles = roleRows(owner, org.tenantId)
+      const staffMemberId = await roles.personOf(userId)
+      await roles.holdAtVenue(staffMemberId, org.venues[0].id, org.venues[0].role)
+      return staffMemberId
+    }
     /** The account is a waiter with Staff's rights at these venues, added by the owner. */
     async function hire(org: SeededOrg, userId: string, venues = [0]): Promise<string> {
       const added = await asOwner(org, () =>
@@ -208,10 +219,10 @@ describe.skipIf(!hasDatabase)(
       )
       expect(linked).toMatchObject({ ok: true })
       if (venues.includes(1)) {
-        await owner.query(
-          `insert into restro.staff_assignments (tenant_id, staff_member_id, venue_id, role_id, source, actor, job_id)
-         values ($1, $2, $3, $4, 'restro', 'system', 'test')`,
-          [org.tenantId, staffMemberId, org.venues[1].id, org.venues[1].role],
+        await roleRows(owner, org.tenantId).holdAtVenue(
+          staffMemberId,
+          org.venues[1].id,
+          org.venues[1].role,
         )
       }
       return staffMemberId
@@ -350,14 +361,30 @@ describe.skipIf(!hasDatabase)(
       expect(await sessionsOf(userId)).toEqual([])
     }, 60_000)
 
-    it('never signs an owner out of their own club when they are removed as staff', async () => {
+    it('leaves nothing to an owner or an admin removed for good, in an open session too', async () => {
+      for (const role of ['owner', 'admin'] as const) {
+        const userId = await account(a, role)
+        const staffMemberId = await alsoAtVenue(a, userId)
+        const phone = await signIn(userId)
+        expect(await next(phone, a), role).toMatchObject({ page: a.venues[0].id, refresh: true })
+        expect(await remove(a, staffMemberId), role).toMatchObject({ ok: true })
+        expect(await sessionsOf(userId), role).toEqual([])
+        expect(await memberRole(userId, a.tenantId), role).toBe('left')
+        expect(await next(phone, a), role).toEqual(REFUSED)
+        expect(await as(await signIn(userId), () => page(a)), role).toBe('/no-organization')
+      }
+    }, 60_000)
+
+    it('leaves an owner taken off one venue everything they have there', async () => {
       const userId = await account(a, 'owner')
-      const staffMemberId = await hire(a, userId)
+      const staffMemberId = await alsoAtVenue(a, userId)
       const phone = await signIn(userId)
-      expect(await remove(a, staffMemberId)).toMatchObject({ ok: true })
+      const venueId = a.venues[0].id
+      expect(
+        await asOwner(a, () => removeFromVenueAction({ venueId, staffMemberId })),
+      ).toMatchObject({ ok: true })
       expect(await sessionsOf(userId)).toHaveLength(1)
-      expect(await memberRole(userId, a.tenantId)).toBe('owner')
-      expect(await next(phone, a)).toMatchObject({ page: a.venues[0].id, refresh: true })
+      expect(await next(phone, a)).toMatchObject({ page: venueId, refresh: true })
     }, 60_000)
 
     it('leaves an account’s other organisation, and its sign-in there, alone', async () => {
@@ -486,21 +513,18 @@ describe.skipIf(!hasDatabase)(
       60_000,
     )
 
-    it('says what unlinking did: an owner’s account stays signed in', async () => {
+    it('signs an unlinked account out and says so, an owner’s and an admin’s too', async () => {
       const venueId = a.venues[0].id
-      for (const [role, signedIn, sessions] of [
-        ['member', 'ended', 0],
-        ['owner', 'kept', 1],
-        ['admin', 'kept', 1],
-      ] as const) {
+      for (const role of ['member', 'owner', 'admin'] as const) {
         const userId = await account(a, role)
-        const staffMemberId = await hire(a, userId)
+        const staffMemberId =
+          role === 'member' ? await hire(a, userId) : await alsoAtVenue(a, userId)
         await signIn(userId)
         const answer = await asOwner(a, () =>
           linkAccountAction({ venueId, staffMemberId, userId: null }),
         )
-        expect(answer, role).toMatchObject({ ok: true, details: { signIn: signedIn } })
-        expect(await sessionsOf(userId), role).toHaveLength(sessions)
+        expect(answer, role).toMatchObject({ ok: true, details: { signIn: 'ended' } })
+        expect(await sessionsOf(userId), role).toEqual([])
       }
     }, 60_000)
 
@@ -629,14 +653,10 @@ describe.skipIf(!hasDatabase)(
         id: staffMemberId,
         name: 'Waiter',
         accountId: userId,
-        accountKept: false,
         telegramGroup: false,
+        organizationRole: null,
+        removable: true,
       })
-      await owner.query(`update restro.auth_member set role = 'admin' where user_id = $1`, [userId])
-      expect(await listed()).toMatchObject({ accountKept: true })
-      await owner.query(`update restro.auth_member set role = 'member' where user_id = $1`, [
-        userId,
-      ])
       expect(await remove(a, staffMemberId)).toMatchObject({ ok: true })
       expect(await sessionsOf(userId)).toEqual([])
       expect(await as(phone, () => page(a))).toBe('/login')

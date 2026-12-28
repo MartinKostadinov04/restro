@@ -122,6 +122,7 @@ own sign-in | Restro's team, Restro's team as member | own_session_required
 own sign-in | Restro's team before entering | sent to /organizations
 own sign-in | another organisation | venue_missing
 one old permission | night.view | ok
+one old permission | night.view_full | staff_account_required
 signed in earlier | owner, admin, venue owner, manager | sign_in_again
 tablet, nobody named | marked, paired | pin_required
 tablet with a PIN | venue owner, manager, staff, staff and log, DJ, reservations only, reservations.manage only, empty role, manager elsewhere, left | pin_required

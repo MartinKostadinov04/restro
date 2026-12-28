@@ -129,12 +129,12 @@ async function asEditor<T extends { readonly ok: boolean }>(
   answer: (editor: Editor) => Promise<T>,
 ): Promise<T | Refused> {
   try {
-    const { user, organization, sessionId } = await requireTenant()
+    const tenant = await requireTenant()
+    const { user, organization, sessionId } = tenant
     if (!canEditMenu(organization.role)) return { ok: false, error: 'not_allowed' }
     const tenantId = organization.id
     if (await onSharedDevice({ tenantId, sessionId })) return { ok: false, error: 'not_allowed' }
-    const person = venuePersonOf({ organization, user, sessionId })
-    if (!(await mayOpenVenueScreen(person, venueId, 'studio'))) {
+    if (!(await mayOpenVenueScreen(venuePersonOf(tenant), venueId, 'studio'))) {
       return { ok: false, error: 'not_allowed' }
     }
     return await answer({ tenantId, userId: user.id, sessionId })

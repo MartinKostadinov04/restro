@@ -2,23 +2,18 @@
 // decides on, read for the page guard, the admin frame's sidebar, the venues list and the server
 // actions behind the menu's screens, so all of them answer alike.
 //
-// A role at the venue is read through the service read side (`readVenueAccess`), the same check
-// every command makes: an owner or admin of the organisation holds every right at every venue, and
-// so does Restro's team (D211). Anyone else holds what their one live assignment at the venue
-// holds, and nothing without one.
+// Everything here answers from the one reading of the sign-in's roles this request made
+// (`factsOfSignIn`): an owner or admin of the organisation opens every venue's screens, and so does
+// Restro's team (D211). Anyone else opens what their roles at the venue hold (`venueRoleIn`), and
+// nothing without one. A write is checked again by its own command.
 import { readModules, type VenueScreen } from '@restro/core'
-import {
-  holdsSongRightsOnly,
-  holdsStaffRightsOnly,
-  readSongAccess,
-  readVenueAccess,
-} from '@restro/core/service'
+import { type ActorFacts, holdsAtVenue, readSongAccess, venueRoleIn } from '@restro/core/service'
 
 import { getPool } from './db'
 import { reservationsOffered } from './reservations/load'
-import { canManageIntegration } from './roles'
+import { canManageIntegration, canMarkSoldOut } from './roles'
 import { isRestroTeam, signedInActor } from './staff/acting'
-import { sharedDeviceOf } from './staff/shared-device'
+import { factsOfSignIn, tabletOfSignIn } from './staff/facts'
 import {
   mayWatchPublisher,
   type OrganizationViewer,
@@ -34,8 +29,10 @@ export interface VenuePerson {
   readonly tenantId: string
   readonly userId: string
   readonly sessionId: string
-  /** `auth_member.role` in the organisation. */
+  /** What they are for the whole organisation (`organizationRoleIn`): owner, admin or member. */
   readonly role: string
+  /** What this request read of the sign-in; read here when left out (`factsOfSignIn`). */
+  readonly facts?: ActorFacts | undefined
 }
 
 /** The person `requireTenant` answered with. */
@@ -43,12 +40,14 @@ export function venuePersonOf(tenant: {
   readonly organization: { readonly id: string; readonly role: string }
   readonly user: { readonly id: string }
   readonly sessionId: string
+  readonly facts?: ActorFacts | undefined
 }): VenuePerson {
   return {
     tenantId: tenant.organization.id,
     userId: tenant.user.id,
     sessionId: tenant.sessionId,
     role: tenant.organization.role,
+    facts: tenant.facts,
   }
 }
 
@@ -68,20 +67,7 @@ async function venueRoleOf(
   everyVenue: boolean,
 ): Promise<Pick<VenueViewer, 'venueRole' | 'staffOnly' | 'songsOnly'>> {
   if (everyVenue) return { venueRole: true, staffOnly: false, songsOnly: false }
-  const access = await readVenueAccess(getPool(), {
-    tenantId: person.tenantId,
-    venueId,
-    actor: await signedInActor(person),
-  })
-  // A refused read (an archived venue, an account that is not the organisation's) is no role.
-  if (!access.ok || access.permissions.length === 0) {
-    return { venueRole: false, staffOnly: false, songsOnly: false }
-  }
-  return {
-    venueRole: true,
-    staffOnly: holdsStaffRightsOnly(access.permissions),
-    songsOnly: holdsSongRightsOnly(access.permissions),
-  }
+  return venueRoleIn(await factsOfSignIn(person), venueId)
 }
 
 /** Whether the person has a role at this venue (`VenueViewer.venueRole`), as a person of their own. */
@@ -99,6 +85,7 @@ async function songsOf(person: VenuePerson, venueId: string, moduleOn: boolean):
     tenantId: person.tenantId,
     venueId,
     actor: await signedInActor(person),
+    facts: person.facts,
   })
   return read.ok
 }
@@ -161,7 +148,7 @@ export async function venueViewerFor(
   venue: { readonly id: string; readonly settings?: unknown },
 ): Promise<VenueViewer> {
   const [device, everyVenue] = await Promise.all([
-    sharedDeviceOf(person.tenantId, person.sessionId),
+    tabletOfSignIn(person),
     reachesEveryVenue(person),
   ])
   return venueViewerOf(person, venue, device?.venueId ?? null, everyVenue)
@@ -194,7 +181,7 @@ export async function screenViewerAt(
   if (module !== null && !readModules(venue.settings)[module]) return null
   const facts = screenFactsOf(screen)
   const [device, everyVenue] = await Promise.all([
-    sharedDeviceOf(person.tenantId, person.sessionId),
+    tabletOfSignIn(person),
     reachesEveryVenue(person),
   ])
   const viewer = await viewerReading(person, venue, device?.venueId ?? null, everyVenue, {
@@ -220,6 +207,20 @@ export async function mayOpenVenueScreen(
 }
 
 /**
+ * True when the signed-in person marks items sold out from the Studio of `venue`: an owner or admin,
+ * and since the roles moved (D212) whoever opens the Studio there and may mark from Tonight, a
+ * manager say. The command checks the permission again.
+ */
+export async function marksSoldOutInStudio(
+  person: VenuePerson,
+  venue: { readonly id: string; readonly settings?: unknown },
+): Promise<boolean> {
+  if (canMarkSoldOut(person.role)) return true
+  if (!holdsAtVenue(await factsOfSignIn(person), venue.id, 'menu.item_sold_out')) return false
+  return opensScreenAt(person, venue, 'studio')
+}
+
+/**
  * True when the signed-in person sees the venue's publish header on a screen they open
  * (`mayWatchPublisher`), for the small read behind it (#1203). Another organisation's venue and
  * a made-up id are false.
@@ -233,7 +234,7 @@ export async function mayWatchPublisherAt(person: VenuePerson, venueId: string):
 /** Who `person` is across the organisation, for its Settings (D157). */
 export async function organizationViewerFor(person: VenuePerson): Promise<OrganizationViewer> {
   const [device, everyVenue] = await Promise.all([
-    sharedDeviceOf(person.tenantId, person.sessionId),
+    tabletOfSignIn(person),
     reachesEveryVenue(person),
   ])
   if (device !== null || everyVenue) {

@@ -2,7 +2,12 @@
 // the service read side refuses a role without `songs.queue`, and no POS and no payment provider is
 // called (rule 7). Our ids and public fields only (rule 3): a guest is never more than the name he
 // chose to show.
-import { readSongQueue, type ServiceActor, type SongQueueRead } from '@restro/core/service'
+import {
+  type ActorFacts,
+  readSongQueue,
+  type ServiceActor,
+  type SongQueueRead,
+} from '@restro/core/service'
 
 import { getPool } from '../db'
 
@@ -95,6 +100,8 @@ export interface SongScope {
   readonly tenantId: string
   readonly venueId: string
   readonly actor: ServiceActor
+  /** What this request read of the sign-in, so the read need not ask again. */
+  readonly facts?: ActorFacts | undefined
 }
 
 /** Tonight's requests for the DJ, or why they cannot be shown. */

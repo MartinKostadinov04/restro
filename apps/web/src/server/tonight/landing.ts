@@ -1,17 +1,16 @@
 // Where a staff-only sign-in lands (plan §2, Q11): on Tonight of the venue they work at, so a bar
 // tablet or a waiter's phone never shows the venues list. Staff-only means an account that is not
 // an owner or admin of the organisation; it lands only when exactly one venue is theirs (a shared
-// device's venue, or the one their staff assignment names), and a person's own sign-in only where
+// device's venue, or the one their roles are at), and a person's own sign-in only where
 // they have a role at it (#1305).
 import { readModules } from '@restro/core'
-import { readNightAccess } from '@restro/core/service'
-import { sharedDevices, staffAssignments, staffMembers, withTenant } from '@restro/db'
-import { and, eq, isNull } from 'drizzle-orm'
+import { type ActorFacts, readNightAccess } from '@restro/core/service'
 
 import { getPool } from '../db'
 import { reservationsOffered } from '../reservations/load'
 import { canManageIntegration } from '../roles'
 import { signedInActor } from '../staff/acting'
+import { factsOfSignIn } from '../staff/facts'
 import { holdsRoleAt } from '../venue-viewer'
 import { getVenue } from '../venues'
 
@@ -21,33 +20,14 @@ async function staffLandingPlace(input: {
   readonly role: string
   readonly userId: string
   readonly sessionId: string
+  readonly facts?: ActorFacts | undefined
 }): Promise<{ venueId: string | null; device: boolean }> {
   if (canManageIntegration(input.role)) return { venueId: null, device: false }
-  let device = false
-  const venueIds = await withTenant(getPool(), input.tenantId, async (tx) => {
-    const found = await tx
-      .select({ venueId: sharedDevices.venueId })
-      .from(sharedDevices)
-      .where(and(eq(sharedDevices.sessionId, input.sessionId), isNull(sharedDevices.revokedAt)))
-    if (found.length > 0) {
-      device = true
-      return found.map((row) => row.venueId)
-    }
-    const assigned = await tx
-      .select({ venueId: staffAssignments.venueId })
-      .from(staffAssignments)
-      .innerJoin(staffMembers, eq(staffMembers.id, staffAssignments.staffMemberId))
-      .where(
-        and(
-          eq(staffMembers.userId, input.userId),
-          isNull(staffMembers.archivedAt),
-          isNull(staffAssignments.endedAt),
-        ),
-      )
-    return assigned.map((row) => row.venueId)
-  })
-  const unique = [...new Set(venueIds)]
-  return { venueId: unique.length === 1 ? (unique[0] ?? null) : null, device }
+  const { tablet, ended, roles } = await factsOfSignIn(input)
+  if (tablet !== null) return { venueId: tablet.venueId, device: true }
+  const atVenues = ended ? [] : roles.flatMap((role) => role.venueId ?? [])
+  const unique = [...new Set(atVenues)]
+  return { venueId: unique.length === 1 ? (unique[0] ?? null) : null, device: false }
 }
 
 /** The one venue a staff-only sign-in works at, or null (then the venues list shows). */
@@ -56,6 +36,7 @@ export async function staffLandingVenue(input: {
   readonly role: string
   readonly userId: string
   readonly sessionId: string
+  readonly facts?: ActorFacts | undefined
 }): Promise<string | null> {
   return (await staffLandingPlace(input)).venueId
 }
@@ -89,6 +70,7 @@ export async function staffLanding(input: {
   readonly role: string
   readonly userId: string
   readonly sessionId: string
+  readonly facts?: ActorFacts | undefined
 }): Promise<StaffLanding | null> {
   const { venueId, device } = await staffLandingPlace(input)
   if (venueId === null) return null
@@ -105,12 +87,18 @@ export async function staffLanding(input: {
       venueId,
       userId: input.userId,
       sessionId: input.sessionId,
+      facts: input.facts,
     }))
   ) {
     return { venueId, tab: 'reservations' }
   }
   if (!modules.ordering) return { venueId, tab: null }
-  const night = await readNightAccess(getPool(), { tenantId: input.tenantId, venueId, actor })
+  const night = await readNightAccess(getPool(), {
+    tenantId: input.tenantId,
+    venueId,
+    actor,
+    facts: input.facts,
+  })
   const opens =
     night.ok && (night.access.permissions as readonly string[]).includes('tables.open_close')
   return { venueId, tab: opens ? 'tonight' : null }

@@ -68,8 +68,8 @@ const anyRoles = fc.array(anyRole, { maxLength: 4 })
 const anyWayIn: fc.Arbitrary<PersonWayIn> = fc.constantFrom<PersonWayIn>(
   { way: 'session', fresh: true },
   { way: 'session', fresh: false },
-  { way: 'tablet', venueId: A },
-  { way: 'tablet_pin', venueId: A },
+  { way: 'tablet', venueId: A, keys: TABLET_PERMISSIONS },
+  { way: 'tablet_pin', venueId: A, keys: TABLET_PERMISSIONS },
   { way: 'telegram' },
   { way: 'set_for_later' },
 )
@@ -190,7 +190,7 @@ describe('what somebody may do now', () => {
   })
 
   it('leaves Owner and Admin out of a PIN, and counts the person’s other roles', () => {
-    const pin: PersonWayIn = { way: 'tablet_pin', venueId: A }
+    const pin: PersonWayIn = { way: 'tablet_pin', venueId: A, keys: TABLET_PERMISSIONS }
     const admin: HeldRole = { kind: 'admin', venueId: null, keys: [...PERMISSION_KEYS] }
     expect(yes(access([OWNER, admin], pin), A)).toEqual([...TABLET_PERMISSIONS])
     const sold = { kind: 'staff', venueId: A, keys: ['menu.item_sold_out', 'menu.see'] } as const
@@ -204,10 +204,14 @@ describe('what somebody may do now', () => {
     expect(yes(everywhere, null)).toEqual([])
   })
 
-  it('gives a tablet with nobody named its fixed list, whatever its account holds', () => {
-    const tablet = access([OWNER], { way: 'tablet', venueId: A })
+  it('gives a tablet with nobody named what its own role holds, whatever its account does', () => {
+    const tablet = access([OWNER], { way: 'tablet', venueId: A, keys: TABLET_PERMISSIONS })
     expect(yes(tablet, A)).toEqual([...TABLET_PERMISSIONS])
     expect(yes(tablet, B)).toEqual([])
+    // Only what a tap reaches counts, whatever is on the role, and nothing nobody has heard of.
+    const wide = ['tonight.see', 'menu.item_sold_out', 'no.such_thing']
+    expect(yes(access([], { way: 'tablet', venueId: A, keys: wide }), A)).toEqual(['tonight.see'])
+    expect(yes(access([], { way: 'tablet', venueId: A, keys: [] }), A)).toEqual([])
   })
 
   it('gives Restro’s team everything, its own permissions included, by the same sign-in', () => {

@@ -7,6 +7,8 @@ import { applyService } from '@restro/core/service'
 import type { DbPool } from '@restro/db'
 import type { SimPayEngine } from '@restro/sim-pay'
 
+import { roleRowsBy } from './database'
+
 /** Card payments allowed and both ticks done: the account takes payments. */
 const TAKES_PAYMENTS = JSON.stringify({
   cardPayments: true,
@@ -19,7 +21,7 @@ const TAKES_PAYMENTS = JSON.stringify({
 export interface RemovedAccessDeps {
   /** Read at each call: the suites open their pool before their tests. */
   readonly pool: () => DbPool
-  readonly query: (sql: string, params?: unknown[]) => Promise<unknown>
+  readonly query: (sql: string, params?: unknown[]) => Promise<Record<string, unknown>[]>
   readonly engine: SimPayEngine
   readonly providerKind: string
   /** Read at each call: the suites make their venue before their tests. */
@@ -61,8 +63,9 @@ export function removedAccess(deps: RemovedAccessDeps) {
       ])
       await query(
         'insert into restro.auth_member (id, organization_id, user_id, role) values ($1, $2, $3, $4)',
-        [`mb-${ownerId}`, tenantId, ownerId, 'owner'],
+        [`mb-${ownerId}`, tenantId, ownerId, 'member'],
       )
+      await roleRowsBy(query, tenantId).holdEverywhere(ownerId, 'owner')
       const { result } = await applyService(
         deps.pool(),
         { type: 'payment_account.connect', providerKind: deps.providerKind },

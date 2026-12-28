@@ -24,6 +24,7 @@ import {
   allowSlowSetup,
   createTestDatabase,
   hasDatabase,
+  roleRowsBy,
   SETUP_TIMEOUT_MS,
   type TestDatabase,
 } from './database'
@@ -174,8 +175,9 @@ describe.skipIf(!hasDatabase)('table codes stored in plain before #70', () => {
       ])
       await world.query(
         'insert into restro.auth_member (id, organization_id, user_id, role) values ($1, $2, $3, $4)',
-        [`mb-${userId}`, world.tenantId, userId, 'owner'],
+        [`mb-${userId}`, world.tenantId, userId, 'member'],
       )
+      await roleRowsBy(world.query, world.tenantId).holdEverywhere(userId, 'owner')
       // A real sign-in: the internal endpoints look the session up (RR-10).
       await world.query(
         "insert into restro.auth_session (id, expires_at, token, user_id) values ($1, now() + interval '1 hour', $2, $3)",
@@ -183,8 +185,15 @@ describe.skipIf(!hasDatabase)('table codes stored in plain before #70', () => {
       )
       return userId
     }
-    const removeUser = (userId: string) =>
-      world.query('delete from restro.auth_user where id = $1', [userId])
+    /** The account, and the people and roles the test gave the organisation. */
+    const removeUser = async (userId: string) => {
+      await world.query('delete from restro.role_assignments where tenant_id = $1', [
+        world.tenantId,
+      ])
+      await world.query('delete from restro.staff_members where tenant_id = $1', [world.tenantId])
+      await world.query('delete from restro.roles where tenant_id = $1', [world.tenantId])
+      await world.query('delete from restro.auth_user where id = $1', [userId])
+    }
 
     it('opens the codes for the venue’s owner, a plain one too, and writes one record entry', async () => {
       const [legacy] = await legacyCodes(1)
@@ -300,11 +309,6 @@ describe.skipIf(!hasDatabase)('table codes stored in plain before #70', () => {
         expect(JSON.stringify(entries)).not.toContain(pin)
       } finally {
         await world.query('delete from restro.log_entries where tenant_id = $1', [world.tenantId])
-        await world.query('delete from restro.staff_assignments where tenant_id = $1', [
-          world.tenantId,
-        ])
-        await world.query('delete from restro.staff_members where tenant_id = $1', [world.tenantId])
-        await world.query('delete from restro.venue_roles where tenant_id = $1', [world.tenantId])
         await removeUser(userId)
       }
     })

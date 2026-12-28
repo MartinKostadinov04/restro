@@ -10,17 +10,17 @@ import {
   venuePath,
 } from '@restro/core'
 import {
+  type ActorFacts,
   DEFAULT_ROLE_PERMISSIONS,
+  loadFacts,
+  newPermissionsOfRole,
   type Permission,
   readSongAccess,
-  readVenueAccess,
 } from '@restro/core/service'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { reservationsOffered } from '@/server/reservations/load'
 import { requireTenant } from '@/server/session'
-import { isRestroTeam } from '@/server/staff/acting'
-import { sharedDeviceOf } from '@/server/staff/shared-device'
 import { staffLandingVenue } from '@/server/tonight/landing'
 import { getVenue, listVenues } from '@/server/venues'
 
@@ -58,19 +58,11 @@ vi.mock('@/server/session', () => ({ requireTenant: vi.fn() }))
 vi.mock('@/server/db', () => ({ getPool: () => ({}) }))
 vi.mock('@/server/venues', () => ({ getVenue: vi.fn(), listVenues: vi.fn() }))
 vi.mock('@/server/tonight/landing', () => ({ staffLandingVenue: vi.fn() }))
-vi.mock('@/server/staff/shared-device', () => ({ sharedDeviceOf: vi.fn() }))
-vi.mock('@/server/staff/acting', () => ({
-  isRestroTeam: vi.fn(),
-  signedInActor: async (signIn: { userId: string; sessionId: string }) => ({
-    kind: 'user',
-    userId: signIn.userId,
-    sessionId: signIn.sessionId,
-  }),
-}))
+vi.mock('@/server/staff/team', () => ({ isTeamSignIn: async () => true }))
 vi.mock('@/server/reservations/load', () => ({ reservationsOffered: vi.fn() }))
 vi.mock('@restro/core/service', async (original) => ({
   ...(await original<typeof import('@restro/core/service')>()),
-  readVenueAccess: vi.fn(),
+  loadFacts: vi.fn(),
   readSongAccess: vi.fn(),
 }))
 
@@ -84,7 +76,7 @@ const without = (held: readonly Permission[], gone: Permission) => held.filter((
 
 /** A kind of visitor, as the guard's reads see them. */
 interface Visitor {
-  /** `auth_member.role` in the organisation. */
+  /** What they are for the whole organisation (D212): the Owner role, the Admin role or neither. */
   readonly role: 'owner' | 'admin' | 'member'
   /** The venue is another organisation's (row-level security hides it) or does not exist. */
   readonly otherTenant?: boolean
@@ -93,7 +85,7 @@ interface Visitor {
   readonly deviceElsewhere?: boolean
   /** On Restro's team, on its own sign-in. */
   readonly operator?: boolean
-  /** What the person's role at this venue holds (`readVenueAccess`); none without one. */
+  /** What the person's role at this venue holds, in today's permissions; none without one. */
   readonly held?: readonly Permission[]
   /** Holds `reservations.tonight` at the venue. */
   readonly reservations: boolean
@@ -286,11 +278,57 @@ const TABLE: Readonly<Record<keyof typeof VISITORS, Readonly<Record<VenueScreen,
   'shared device of another venue': EVERY_SCREEN_404,
 }
 
+type HeldRole = ActorFacts['roles'][number]
+
+/** Gives the sign-in of the last `visit` other facts. */
+async function withFacts(changed: Partial<ActorFacts>) {
+  const tenant = await requireTenant()
+  vi.mocked(requireTenant).mockResolvedValue({
+    ...tenant,
+    facts: { ...(tenant.facts as ActorFacts), ...changed },
+  })
+}
+
+/** What the one reading of the sign-in says of the visitor (`staff/facts.ts`). */
+function factsOf(visitor: Visitor): ActorFacts {
+  const { role, held = [] } = visitor
+  const everywhere: HeldRole[] =
+    role === 'owner'
+      ? [{ kind: 'owner', venueId: null }]
+      : role === 'admin'
+        ? [{ kind: 'admin', venueId: null, keys: [] }]
+        : []
+  const here: HeldRole[] =
+    held.length > 0 ? [{ kind: null, venueId: VENUE, keys: newPermissionsOfRole(held) }] : []
+  return {
+    tenantId: 'org_ours',
+    who: { userId: 'us_1', sessionId: 'se_1' },
+    team: visitor.operator === true,
+    member: true,
+    ended: false,
+    tablet:
+      visitor.device === true
+        ? {
+            id: 'sd_1',
+            venueId: visitor.deviceElsewhere === true ? OTHER_VENUE : VENUE,
+            name: 'Bar tablet',
+            keys: [],
+            person: null,
+          }
+        : null,
+    tabletStopped: false,
+    person: { id: 'st_1', userId: 'us_1', name: 'Person' },
+    roles: [...everywhere, ...here],
+  }
+}
+
 function visit(visitor: Visitor) {
+  const facts = factsOf(visitor)
   vi.mocked(requireTenant).mockResolvedValue({
     organization: { id: 'org_ours', role: visitor.role, name: 'Ours' },
     user: { id: 'us_1', email: 'person@example.com', name: 'Person' },
     sessionId: 'se_1',
+    facts,
   } as unknown as Awaited<ReturnType<typeof requireTenant>>)
   vi.mocked(getVenue).mockResolvedValue(
     visitor.otherTenant === true
@@ -305,20 +343,7 @@ function visit(visitor: Visitor) {
               : { modules: { ...MODULES_BEFORE_THE_SWITCH, ...visitor.modules } },
         } as unknown as Awaited<ReturnType<typeof getVenue>>),
   )
-  vi.mocked(sharedDeviceOf).mockResolvedValue(
-    visitor.device === true
-      ? ({
-          name: 'Bar tablet',
-          venueId: visitor.deviceElsewhere === true ? OTHER_VENUE : VENUE,
-        } as Awaited<ReturnType<typeof sharedDeviceOf>>)
-      : null,
-  )
-  vi.mocked(isRestroTeam).mockResolvedValue(visitor.operator === true)
-  vi.mocked(readVenueAccess).mockResolvedValue({
-    ok: true,
-    permissions: visitor.held ?? [],
-    device: false,
-  })
+  vi.mocked(loadFacts).mockResolvedValue(facts)
   vi.mocked(reservationsOffered).mockResolvedValue(visitor.reservations)
 }
 
@@ -362,7 +387,7 @@ describe('venuePageGuard: every venue address × every visitor', () => {
     visit(VISITORS['other tenant'])
     await answerOf('settings')
     expect(reservationsOffered).not.toHaveBeenCalled()
-    expect(sharedDeviceOf).not.toHaveBeenCalled()
+    expect(readSongAccess).not.toHaveBeenCalled()
   })
 
   it('hands the open screen what it needs to draw', async () => {
@@ -380,25 +405,27 @@ describe('venuePageGuard: every venue address × every visitor', () => {
     })
   })
 
-  it('asks an owner’s or admin’s rights at no venue: they hold every one (D122 §7)', async () => {
-    visit(VISITORS.admin)
-    await answerOf('settings')
-    expect(readVenueAccess).not.toHaveBeenCalled()
-  })
+  it.each(['admin', 'staff-only', 'manager', 'shared device', 'Restro team'] as const)(
+    '%s: answers from what the request has read of the sign-in, with no question of its own',
+    async (name) => {
+      visit(VISITORS[name])
+      await answerOf('studio')
+      await answerOf('tonight')
+      expect(loadFacts).not.toHaveBeenCalled()
+    },
+  )
 
-  it('reads a member’s role at this venue, as the member', async () => {
-    visit(VISITORS['staff-only'])
-    await answerOf('studio')
-    expect(readVenueAccess).toHaveBeenCalledWith(expect.anything(), {
-      tenantId: 'org_ours',
-      venueId: VENUE,
-      actor: { kind: 'user', userId: 'us_1', sessionId: 'se_1' },
-    })
-  })
-
-  it('reads a refused access read as no role', async () => {
+  it('counts a role at this venue, never one at another', async () => {
     visit(VISITORS.manager)
-    vi.mocked(readVenueAccess).mockResolvedValue({ ok: false, code: 'venue_archived' })
+    const keys = newPermissionsOfRole(MANAGER)
+    await withFacts({ roles: [{ kind: null, venueId: OTHER_VENUE, keys }] })
+    expect(await answerOf('studio')).toBe('404')
+    expect(await answerOf('tonight')).toBe('404')
+  })
+
+  it('gives a membership that has ended nothing, whatever roles are left', async () => {
+    visit(VISITORS.manager)
+    await withFacts({ ended: true })
     expect(await answerOf('studio')).toBe('404')
     expect(await answerOf('tonight')).toBe('404')
   })
@@ -601,32 +628,33 @@ describe('venueScreenAnswer: the DJ’s screen (D171, #526)', () => {
   })
 
   it('reads the DJ’s rights from the role, as the member', async () => {
-    const owner = { role: 'member' as const, reservations: false }
-    visit({ ...owner, held: ['songs.queue', 'ordering.pause'] })
-    vi.mocked(getVenue).mockResolvedValue({
-      id: VENUE,
-      name: 'Club',
-      slug: 'club',
-      settings: { modules: { ordering: false, reservations: false, song_requests: true } },
-    } as unknown as Awaited<ReturnType<typeof getVenue>>)
-    vi.mocked(readSongAccess).mockResolvedValue({
-      ok: true,
-      access: { permissions: ['songs.queue', 'ordering.pause'] },
-    } as unknown as Awaited<ReturnType<typeof readSongAccess>>)
+    const visitWith = (held: readonly Permission[]) => {
+      visit({ role: 'member', reservations: false, held })
+      vi.mocked(getVenue).mockResolvedValue({
+        id: VENUE,
+        name: 'Club',
+        slug: 'club',
+        settings: { modules: { ordering: false, reservations: false, song_requests: true } },
+      } as unknown as Awaited<ReturnType<typeof getVenue>>)
+      vi.mocked(readSongAccess).mockResolvedValue({
+        ok: true,
+        access: { permissions: held },
+      } as unknown as Awaited<ReturnType<typeof readSongAccess>>)
+    }
+    visitWith(['songs.queue', 'ordering.pause'])
     expect(await answerOf('songs')).toBe('open')
     expect(readSongAccess).toHaveBeenCalledWith(expect.anything(), {
       tenantId: 'org_ours',
       venueId: VENUE,
       actor: { kind: 'user', userId: 'us_1', sessionId: 'se_1' },
+      facts: expect.objectContaining({ tenantId: 'org_ours' }),
     })
     expect(await answerOf('studio')).toBe(`redirect ${venuePath(VENUE, 'songs')}`)
-    // Anything beyond the DJ's own rights is no DJ-only sign-in: the Studio stays open.
-    const more: Permission[] = ['songs.queue', 'tables.open_close']
-    vi.mocked(readVenueAccess).mockResolvedValue({ ok: true, permissions: more, device: false })
-    vi.mocked(readSongAccess).mockResolvedValue({
-      ok: true,
-      access: { permissions: more },
-    } as unknown as Awaited<ReturnType<typeof readSongAccess>>)
+    // Staff's rights beside the queue are the floor's and the booth's, not the office's (D212).
+    visitWith(['songs.queue', 'tables.open_close'])
+    expect(await answerOf('studio')).toBe(`redirect ${venuePath(VENUE, 'songs')}`)
+    // Anything beyond the two: the Studio stays open.
+    visitWith(['songs.queue', 'log.view'])
     expect(await answerOf('studio')).toBe('open')
   })
 
@@ -772,8 +800,8 @@ describe('nothingToOpenGuard: the page that says there is nothing to open (#1265
   it('is the 404 of no venue for another organisation, and reads nothing of the venue', async () => {
     visit({ ...VISITORS[DJ], otherTenant: true })
     expect(await answerOfPage()).toBe('404')
-    expect(readVenueAccess).not.toHaveBeenCalled()
-    expect(sharedDeviceOf).not.toHaveBeenCalled()
+    expect(reservationsOffered).not.toHaveBeenCalled()
+    expect(readSongAccess).not.toHaveBeenCalled()
   })
 
   it('never loops: every way in ends on a page, a screen or the 404, for every visitor', async () => {
@@ -923,8 +951,6 @@ describe('opensScreenAt: one screen’s answer reads only that screen’s facts 
       expect(opens).toBe(TABLE[name].tonight === 'open')
       expect(reservationsOffered).not.toHaveBeenCalled()
       expect(readSongAccess).not.toHaveBeenCalled()
-      // A shared device holds Staff's rights whoever's account it is (D122 §7): no role to read.
-      if (visitor.device === true) expect(readVenueAccess).not.toHaveBeenCalled()
     },
   )
 
@@ -933,8 +959,7 @@ describe('opensScreenAt: one screen’s answer reads only that screen’s facts 
     const settings = { modules: { ordering: false, reservations: true, song_requests: true } }
     const venue = { id: VENUE, settings }
     expect(await opensScreenAt({ ...person, role: 'member' }, venue, 'tonight')).toBe(false)
-    for (const read of [sharedDeviceOf, isRestroTeam, readVenueAccess])
-      expect(read).not.toHaveBeenCalled()
+    expect(loadFacts).not.toHaveBeenCalled()
   })
 
   it('reads the one fact a screen does use', async () => {
@@ -1055,11 +1080,13 @@ describe('organizationSettingsGuard: every page of the organisation’s Settings
 
   /** What the person's role holds at each venue, where the two differ. */
   function holdsAt(held: Readonly<Record<string, readonly Permission[]>>) {
-    vi.mocked(readVenueAccess).mockImplementation(async (_pool, { venueId }) => ({
-      ok: true,
-      permissions: held[venueId] ?? [],
-      device: false,
-    }))
+    return withFacts({
+      roles: Object.entries(held).map(([venueId, permissions]) => ({
+        kind: null,
+        venueId,
+        keys: newPermissionsOfRole(permissions),
+      })),
+    })
   }
 
   it.each([
@@ -1101,20 +1128,19 @@ describe('organizationSettingsGuard: every page of the organisation’s Settings
 
   it('refuses a sign-in that is a DJ at one venue and Staff at the other (#1254)', async () => {
     atVenues(VISITORS['staff-only'], null)
-    holdsAt({ [VENUE]: ['songs.queue'], [OTHER_VENUE]: STAFF })
+    await holdsAt({ [VENUE]: ['songs.queue'], [OTHER_VENUE]: STAFF })
     expect(await answer()).toBe('404')
   })
 
   it('opens them to a DJ at one venue who is a manager at the other (#1254)', async () => {
     atVenues(VISITORS.manager)
-    holdsAt({ [VENUE]: ['songs.queue'], [OTHER_VENUE]: MANAGER })
+    await holdsAt({ [VENUE]: ['songs.queue'], [OTHER_VENUE]: MANAGER })
     expect(await answer()).toBe('open')
   })
 
-  it('sends a shared device to its own venue, without reading a role (#467)', async () => {
+  it('sends a shared device to its own venue (#467)', async () => {
     atVenues(VISITORS['shared device'])
     expect(await answer()).toBe(`redirect ${venuePath(VENUE)}`)
-    expect(readVenueAccess).not.toHaveBeenCalled()
   })
 
   it('sends a shared device of another venue to that venue, whoever’s account it is', async () => {
@@ -1128,15 +1154,11 @@ describe('organizationSettingsGuard: every page of the organisation’s Settings
     expect(staffLandingVenue).not.toHaveBeenCalled()
   })
 
-  it('reads a member’s role at every venue of the organisation, as the member', async () => {
+  it('knows a member’s role at every venue from what the request has read of the sign-in', async () => {
     atVenues(VISITORS['staff-only'])
-    await answer()
-    for (const venueId of [VENUE, OTHER_VENUE])
-      expect(readVenueAccess).toHaveBeenCalledWith(expect.anything(), {
-        tenantId: 'org_ours',
-        venueId,
-        actor: { kind: 'user', userId: 'us_1', sessionId: 'se_1' },
-      })
+    await holdsAt({ [OTHER_VENUE]: MANAGER })
+    expect(await answer()).toBe('open')
+    expect(loadFacts).not.toHaveBeenCalled()
   })
 })
 

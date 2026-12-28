@@ -8,14 +8,20 @@
 // out, never in, and everything here may run again: the same change asked again finishes it, and
 // so does the next request of the sign-in that was to end.
 //
-// Nobody is signed out of what they still have. An account with another organisation, or an
-// owner's, keeps its sessions; only a browser that was a shared device here is signed out, because
+// Nobody is signed out of what they still have. An account with another organisation keeps its
+// sessions; only a browser that was a shared device here is signed out, because
 // a device never goes back to being a person's own sign-in. An account of Restro's team keeps its
 // sessions too: they work where the team entered, and no membership moves or ends them (D211).
 //
 // `getAccess` runs on every request, so it reads what one membership is worth, not all of them: the
 // active organisation's, and another's only when that one has ended (#1203).
-import { endedAccounts, holdsOperatorGrant, LEFT_ROLE, signInStanding } from '@restro/core/service'
+import {
+  type ActorFacts,
+  endedAccounts,
+  holdsOperatorGrant,
+  LEFT_ROLE,
+  signInStandingOf,
+} from '@restro/core/service'
 import {
   authMember,
   authOrganization,
@@ -28,8 +34,12 @@ import {
 import { and, asc, eq, inArray, isNull } from 'drizzle-orm'
 
 import { getAuthDb, getPool } from '../db'
+import { factsOfSignIn } from './facts'
 
-/** One membership of an account, as Better Auth's row says. */
+/**
+ * One membership of an account, as Better Auth's row says. Its `role` is only the mark of who has
+ * left (`LEFT_ROLE`): what the account may do there comes from its roles (D212, `staff/facts.ts`).
+ */
 export interface Membership {
   /** The organisation's id, which is the tenant's. */
   readonly id: string
@@ -84,6 +94,8 @@ export async function membershipsOf(userId: string): Promise<Membership[]> {
 export interface SignInPlace {
   /** The first organisation the account still has: the active one if it can be; null for none. */
   readonly current: Membership | null
+  /** What was read of the person there, for the rest of the request to use; null with `current`. */
+  readonly facts: ActorFacts | null
   /** The browser was a shared device and was stopped: it has to sign in again. */
   readonly deviceStopped: boolean
   /** The organisations found ended on the way. */
@@ -107,14 +119,14 @@ export async function placeOf(
     row.id === signIn.activeId ? 0 : row.role === LEFT_ROLE ? 2 : 1
   const ended: Membership[] = []
   for (const row of [...memberships].sort((a, b) => rank(a) - rank(b))) {
-    const standing = await withTenant(getPool(), row.id, (tx) =>
-      signInStanding(tx, { tenantId: row.id, userId: signIn.userId, sessionId: signIn.sessionId }),
-    )
-    if (standing.deviceStopped) return { current: null, deviceStopped: true, ended }
-    if (!standing.ended) return { current: row, deviceStopped: false, ended }
+    const { userId, sessionId } = signIn
+    const facts = await factsOfSignIn({ tenantId: row.id, userId, sessionId })
+    const standing = signInStandingOf(facts)
+    if (standing.deviceStopped) return { current: null, facts: null, deviceStopped: true, ended }
+    if (!standing.ended) return { current: row, facts, deviceStopped: false, ended }
     ended.push(row)
   }
-  return { current: null, deviceStopped: false, ended }
+  return { current: null, facts: null, deviceStopped: false, ended }
 }
 
 /**

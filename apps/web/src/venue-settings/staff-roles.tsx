@@ -105,7 +105,6 @@ export const PERMISSION_GROUPS = [
     note: 'sf_own_signin',
     permissions: [
       'settings.guards',
-      'settings.codes',
       'settings.payment_tables',
       'settings.alerts',
       'settings.connect_payments',

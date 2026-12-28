@@ -53,6 +53,7 @@ import {
   allowSlowSetup,
   createTestDatabase,
   hasDatabase,
+  roleRowsBy,
   SETUP_TIMEOUT_MS,
   type TestDatabase,
   testSlug,
@@ -246,8 +247,9 @@ describe.skipIf(!hasDatabase)("the venue's song queue file (q/<venue id>.json)",
     ])
     await query(
       'insert into restro.auth_member (id, organization_id, user_id, role) values ($1, $2, $3, $4)',
-      [`mb-${ownerId}`, tenantId, ownerId, 'owner'],
+      [`mb-${ownerId}`, tenantId, ownerId, 'member'],
     )
+    await roleRowsBy(query, tenantId).holdEverywhere(ownerId, 'owner')
     const venue = await provisionVenue(pool, tenantId, {
       name: 'Клуб Нощ',
       slug: testSlug('song-queue'),

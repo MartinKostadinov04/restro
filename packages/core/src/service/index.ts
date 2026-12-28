@@ -18,6 +18,7 @@ export {
   type PinGuardCheck,
 } from '../pin-guard'
 export * from './access'
+export { oldPermissionsOfRoles } from './access/convert'
 export type { AccessFacts } from './access-facts'
 export { ACCESS_WAIT_ALERT_MS } from './access-wait'
 export { ACTION_RING_SIZE } from './action-ring'
@@ -337,7 +338,7 @@ export {
   type TakeResult,
   takeLease,
 } from './leases'
-export { type SignInStanding, signInStanding } from './leaving'
+export { type SignInStanding, signInStandingOf } from './leaving'
 export {
   checkPassKey,
   type LocationPassClaims,
@@ -574,20 +575,14 @@ export {
   DEFAULT_ROLE_KINDS,
   DEFAULT_ROLE_PERMISSIONS,
   type DefaultRoleKind,
-  EDITABLE_DEFAULT_ROLE_KINDS,
   holdsSongRightsOnly,
   holdsStaffRightsOnly,
-  isEditableDefaultKind,
   isPermission,
   isSettingsPermission,
-  newPermissionsOf,
   OPERATOR_PERMISSIONS,
   PERMISSIONS,
   type Permission,
   PermissionSchema,
-  type RoleRow,
-  roleGrants,
-  roleIsEdited,
 } from './permissions'
 export { checkPinPepper, MIN_PIN_PEPPER_LENGTH } from './pins'
 export {
@@ -1048,6 +1043,7 @@ export {
   type RoleView,
   readStaffSettings,
   readVenueAccess,
+  refusalToLinkTelegram,
   type StaffSettings,
   type StaffSettingsRefusal,
   type StaffView,

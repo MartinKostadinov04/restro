@@ -88,17 +88,16 @@ ordering off | staff without reservations.tonight | permission_denied
 everybody | refused
 
 ## setDoorAction
-own sign-in | owner, admin, venue owner, manager, staff, staff and log, DJ, Restro's team, Restro's team as member | door_unchanged
-own sign-in | member, reservations only, reservations.manage only, empty role, manager elsewhere | permission_denied
+own sign-in | owner, admin, venue owner, manager, DJ, Restro's team, Restro's team as member | door_unchanged
+own sign-in | member, staff, staff and log, reservations only, reservations.manage only, empty role, manager elsewhere | permission_denied
 own sign-in | left, nobody | sent to /login
 own sign-in | Restro's team before entering | sent to /organizations
 own sign-in | another organisation | venue_missing
-one old permission | ordering.pause | door_unchanged
-tablet, nobody named | marked, paired | door_unchanged
-tablet with a PIN | venue owner, manager, staff, staff and log, DJ, left | door_unchanged
-tablet with a PIN | reservations only, reservations.manage only, empty role, manager elsewhere | permission_denied
+tablet, nobody named | marked, paired | permission_denied
+tablet with a PIN | venue owner, manager, DJ | door_unchanged
+tablet with a PIN | staff, staff and log, reservations only, reservations.manage only, empty role, manager elsewhere, left | permission_denied
 every module off | owner, DJ, staff, marked | venue_missing
-ordering off | staff without reservations.tonight | door_unchanged
+ordering off | staff without reservations.tonight | permission_denied
 
 ## songQueueAction
 own sign-in | owner, admin, venue owner, Restro's team, Restro's team as member | ok

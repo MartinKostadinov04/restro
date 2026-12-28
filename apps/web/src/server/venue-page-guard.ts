@@ -19,7 +19,7 @@ import {
 } from '@/components/admin/workspace-tab-defs'
 
 import { requireTenant } from './session'
-import { sharedDeviceOf } from './staff/shared-device'
+import { tabletOfSignIn } from './staff/facts'
 import { staffLandingVenue } from './tonight/landing'
 import {
   nothingToOpenWords,
@@ -103,7 +103,7 @@ export async function organizationSettingsGuard(): Promise<Tenant> {
   const viewer = await organizationViewerFor(person)
   if (opensOrganizationSettings(viewer)) return tenant
   if (viewer.sharedDevice) {
-    const device = await sharedDeviceOf(tenant.organization.id, tenant.sessionId)
+    const device = await tabletOfSignIn(person)
     if (device !== null) redirect(venuePath(device.venueId))
     notFound()
   }

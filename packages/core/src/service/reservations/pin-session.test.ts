@@ -245,6 +245,18 @@ describe.skipIf(!hasDatabase)('reservations: the permissions and the shared devi
     expect(await run({ type: 'night.end' }, person(bookOnly))).toMatchObject({
       code: 'permission_denied',
     })
+    // Bringing a deleted booking back, or undoing a put-back, needs both keys (D212): the book's
+    // alone gets neither, and with tonight's beside it does.
+    const both = await world.addStaff(['reservations.manage', 'reservations.tonight'])
+    const deleted = await book(20)
+    await accept({ type: 'reservation.delete', reservationId: deleted })
+    const restore = { type: 'reservation.restore', reservationId: deleted } as const
+    expect(await run(restore, person(bookOnly))).toMatchObject({ code: 'permission_denied' })
+    expect(await run(restore, person(tonightOnly))).toMatchObject({ code: 'permission_denied' })
+    expect(
+      await run({ type: 'reservation.undo_put_back', reservationId: deleted }, person(bookOnly)),
+    ).toMatchObject({ code: 'permission_denied' })
+    expect(await run(restore, person(both))).toMatchObject({ status: 'accepted' })
     // A PIN never reaches the settings-class two, whoever's PIN it is (`isSettingsPermission`).
     expect(
       await run(

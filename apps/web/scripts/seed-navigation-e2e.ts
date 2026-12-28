@@ -11,15 +11,15 @@
 // Like `db:seed:dev` this refuses to run unless NODE_ENV is development and the database is on
 // this machine.
 import { provisionMenu, provisionVenue } from '@restro/core/apply'
-import { authMember, authOrganization } from '@restro/db'
-import { and, eq } from 'drizzle-orm'
+import { authOrganization } from '@restro/db'
+import { eq } from 'drizzle-orm'
 import pg from 'pg'
 
 import { createAuth } from '../src/server/auth'
 import { getAuthDb, getPool } from '../src/server/db'
-import { authModelId } from '../src/server/ids'
 import { assertDevEnvironment, readAdminCredentials } from './lib/guard'
-import { readerAtVenues } from './lib/seed-venue-role'
+import { memberAs } from './lib/seed-member'
+import { clearVenueRoles, readerAtVenues } from './lib/seed-venue-role'
 
 const ORGANIZATION = { name: 'Navigation Club', slug: 'navigation-club' }
 const OWNER_EMAIL = 'navigation-owner@demo-club.test'
@@ -58,9 +58,6 @@ async function ensureUser(
 
 /** Every table that holds an organisation's menus, children before parents. */
 const TENANT_TABLES = [
-  // The plain member's roles at the venues, before the venues they belong to.
-  'staff_assignments',
-  'venue_roles',
   'publish_pointers',
   'item_first_published',
   'snapshots',
@@ -80,6 +77,7 @@ async function clearOrganization(organizationId: string): Promise<void> {
   if (!ownerUrl) throw new Error('seed-navigation-e2e needs DATABASE_URL_OWNER (see .env.example).')
   const owner = new pg.Pool({ connectionString: ownerUrl, max: 1 })
   try {
+    await clearVenueRoles(owner, organizationId)
     for (const table of TENANT_TABLES) {
       await owner.query(`delete from restro.${table} where tenant_id = $1`, [organizationId])
     }
@@ -115,18 +113,7 @@ async function seed(): Promise<void> {
     [ownerId, 'owner'],
     [memberId, 'member'],
   ] as const) {
-    const [membership] = await db
-      .select({ id: authMember.id, role: authMember.role })
-      .from(authMember)
-      .where(and(eq(authMember.organizationId, organizationId), eq(authMember.userId, userId)))
-      .limit(1)
-    if (!membership) {
-      await db
-        .insert(authMember)
-        .values({ id: authModelId('member'), organizationId, userId, role })
-    } else if (membership.role !== role) {
-      await db.update(authMember).set({ role }).where(eq(authMember.id, membership.id))
-    }
+    await memberAs(organizationId, userId, role)
   }
 
   await clearOrganization(organizationId)

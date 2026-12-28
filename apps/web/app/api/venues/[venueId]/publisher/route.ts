@@ -32,11 +32,7 @@ export async function GET(
   if (!parsedId.success) return new Response('Not found', { status: 404, headers: NO_STORE })
 
   try {
-    const person = venuePersonOf({
-      organization,
-      user: access.user,
-      sessionId: access.sessionId,
-    })
+    const person = venuePersonOf({ ...access, organization })
     if (!(await mayWatchPublisherAt(person, parsedId.data))) {
       return new Response('Not found', { status: 404, headers: NO_STORE })
     }

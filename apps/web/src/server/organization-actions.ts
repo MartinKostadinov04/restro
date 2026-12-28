@@ -9,11 +9,10 @@
 // organisation the screen was drawn in. Then:
 //   1. the address name is checked free before anything is changed (`organizationSlugIsFree`:
 //      not another organisation's current or earlier name);
-//   2. Better Auth saves name and slug together (it checks the role and the slug once more).
-//      Restro's team is no member (D211), which Better Auth refuses: `saveOrganization` writes the
-//      same row for it;
+//   2. name and slug are saved together on that row (`saveOrganization`); the database refuses a
+//      slug another organisation took meanwhile;
 //   3. core remembers the old address name, so `o/<old>.json` redirects, and keeps the tenant
-//      row's copy of the name in step (`renameTenant`). If either fails, Better Auth is put back
+//      row's copy of the name in step (`renameTenant`). If either fails, the row is put back
 //      as it was: no half-renamed organisation, no printed link left without its redirect;
 //   4. a new address name is carried to the guest files by the worker: the organisation's index
 //      and the redirect (`publish-organization-index`), every venue's table files
@@ -38,14 +37,11 @@ import {
 } from '@restro/core/apply'
 import { postgresCode } from '@restro/core/service'
 import { authOrganization } from '@restro/db'
-import { isAPIError } from 'better-auth/api'
 import { eq } from 'drizzle-orm'
 import { revalidatePath } from 'next/cache'
-import { headers } from 'next/headers'
 import { z } from 'zod'
 
 import { action, type Person, type Refusal } from './action'
-import { getAuth } from './auth'
 import { getAuthDb, getPool } from './db'
 import {
   DrawnOrganizationId,
@@ -66,36 +62,27 @@ const UpdateOrganizationInput = z
   })
   .refine((input) => input.name !== undefined || input.slug !== undefined)
 
-/** Better Auth's answer when the slug belongs to another organisation (a race with the check). */
-const SLUG_TAKEN_CODE = 'ORGANIZATION_SLUG_ALREADY_TAKEN'
-/** The database's own, for the same race. */
+/** The database's answer when another organisation took the slug (a race with the check). */
 const UNIQUE_VIOLATION = '23505'
 
-/** True when Better Auth refused the change because another organisation holds the slug. */
+/** True when the change was refused because another organisation holds the slug. */
 function isSlugTaken(error: unknown): boolean {
-  if (isAPIError(error)) return error.body?.code === SLUG_TAKEN_CODE
   return postgresCode(error) === UNIQUE_VIOLATION
 }
 
 /**
- * Better Auth's update of the organisation, as the signed-in person. It refuses whoever is no
- * member, which Restro's team is not (D211), so theirs writes the same row itself.
+ * Writes the organisation's row. Better Auth's own update asks the word on the membership, which
+ * decides nothing any more (D212) and which Restro's team does not have (D211): the action has
+ * asked for `owner.rename` already.
  */
 async function saveOrganization(
-  { organizationId, restroTeam }: { readonly organizationId: string; readonly restroTeam: boolean },
+  organizationId: string,
   data: { readonly name?: string; readonly slug?: string },
 ): Promise<void> {
-  if (restroTeam) {
-    await getAuthDb()
-      .update(authOrganization)
-      .set({ ...data })
-      .where(eq(authOrganization.id, organizationId))
-    return
-  }
-  await getAuth().api.updateOrganization({
-    body: { organizationId, data: { ...data } },
-    headers: await headers(),
-  })
+  await getAuthDb()
+    .update(authOrganization)
+    .set({ ...data })
+    .where(eq(authOrganization.id, organizationId))
 }
 
 /**
@@ -175,7 +162,7 @@ export const updateOrganizationAction = action(
 
 async function updateOrganization(
   { name, slug }: z.output<typeof UpdateOrganizationInput>,
-  { organization, user, sessionId, restroTeam }: Person,
+  { organization, user, sessionId }: Person,
 ): Promise<UpdateOrganizationResult> {
   const pool = getPool()
   const tenantId = organization.id
@@ -187,10 +174,9 @@ async function updateOrganization(
     return { ok: false, error: 'taken' }
   }
   const nameChanged = name !== undefined && name !== before.name
-  const saved = { organizationId: tenantId, restroTeam }
   if (nameChanged || slugChanged) {
     try {
-      await saveOrganization(saved, {
+      await saveOrganization(tenantId, {
         ...(nameChanged ? { name } : {}),
         ...(slugChanged ? { slug } : {}),
       })
@@ -216,9 +202,9 @@ async function updateOrganization(
       await renameTenant(pool, tenantId, name, nameChanged && !slugChanged ? trace : undefined)
     }
   } catch (error) {
-    // Better Auth already saved: put it back, so no address changes without its redirect.
+    // The row is saved already: put it back, so no address changes without its redirect.
     if (nameChanged || slugChanged) {
-      await saveOrganization(saved, { name: before.name, slug: before.slug }).catch(
+      await saveOrganization(tenantId, { name: before.name, slug: before.slug }).catch(
         (revertError: unknown) => logError('organization_update_not_reverted', revertError),
       )
     }

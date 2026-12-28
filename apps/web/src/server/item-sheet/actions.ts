@@ -16,10 +16,11 @@ import { getAssetStore } from '../assets'
 import { getAuthDb, getPool } from '../db'
 import { logError } from '../log'
 import { personRecord } from '../restro-record'
-import { canEditMenu, canMarkSoldOut } from '../roles'
+import { canEditMenu } from '../roles'
 import { requireTenant } from '../session'
 import { onSharedDevice } from '../staff/shared-device'
-import { mayOpenVenueScreen, venuePersonOf } from '../venue-viewer'
+import { marksSoldOutInStudio, opensScreenAt, venuePersonOf } from '../venue-viewer'
+import { getVenue } from '../venues'
 import {
   loadHistory,
   loadItemSheet,
@@ -77,22 +78,24 @@ async function userNames(
 /**
  * The sheet's session, or why there is none: a shared tablet never edits the menu (D122 §7, RR-83),
  * a save needs a role that edits the menu (owners and admins, RR-70), reading it needs the Studio
- * (`mayOpenVenueScreen`, D157), and an item of another venue is not this venue's sheet (RR-72; the tenant's
+ * (`opensScreenAt`, D157), and an item of another venue is not this venue's sheet (RR-72; the tenant's
  * rows are all the database hides).
  */
 async function session(
   ids: z.infer<typeof Ids>,
   purpose: 'read' | 'write' = 'read',
 ): Promise<Session | 'not_allowed' | 'not_found'> {
-  const { user, organization, sessionId } = await requireTenant()
+  const tenant = await requireTenant()
+  const { user, organization, sessionId } = tenant
   if (purpose === 'write' && !canEditMenu(organization.role)) return 'not_allowed'
   if (await onSharedDevice({ tenantId: organization.id, sessionId })) return 'not_allowed'
   const ours = await itemsOfVenue(getPool(), organization.id, ids.venueId, [ids.itemId])
   if (!ours.has(ids.itemId)) return 'not_found'
   // The sheet is the Studio's: whoever the Studio refuses (D157: a staff-only sign-in, anyone
   // without a role at this venue) reads nothing of it either.
-  const person = venuePersonOf({ organization, user, sessionId })
-  if (!(await mayOpenVenueScreen(person, ids.venueId, 'studio'))) return 'not_allowed'
+  const person = venuePersonOf(tenant)
+  const venue = await getVenue(organization.id, ids.venueId)
+  if (venue === null || !(await opensScreenAt(person, venue, 'studio'))) return 'not_allowed'
   const { actor } = await personRecord({ tenantId: organization.id, userId: user.id, sessionId })
   return {
     scope: {
@@ -102,7 +105,7 @@ async function session(
       // Every venue marks, a POS venue included (D147, which decided what D124 §6 left open):
       // the mark is the cautious direction, so where the menu comes from does not matter. An
       // item the POS itself has off sale still shows no button at all — that is `offSale`.
-      canMarkSoldOut: canMarkSoldOut(organization.role),
+      canMarkSoldOut: await marksSoldOutInStudio(person, venue),
     },
     services: {
       store: await getAssetStore(),

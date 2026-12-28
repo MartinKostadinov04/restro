@@ -20,13 +20,7 @@ import {
   PERMISSION_LIST,
   type PermissionKey,
 } from './list'
-import {
-  type PersonWayIn,
-  TABLET_PERMISSIONS,
-  TELEGRAM_PERMISSIONS,
-  WAYS_IN,
-  type WayInRow,
-} from './ways-in'
+import { type PersonWayIn, TELEGRAM_PERMISSIONS, WAYS_IN, type WayInRow } from './ways-in'
 
 /**
  * Where a question is asked: a venue, or null for the whole organisation. A permission of the
@@ -43,7 +37,7 @@ export type Need = {
 
 /** Who acts: what every row a checked write leaves behind carries. */
 export type Who =
-  /** `staffMemberId` is null for an owner or admin with no entry in the team, and on a bare tablet. */
+  /** `staffMemberId` is null on a tablet with nobody named, and for an account with no entry in the team. */
   | {
       readonly kind: 'person'
       readonly staffMemberId: string | null
@@ -313,7 +307,7 @@ export function makeAccess(input: AccessInput): Access {
   const held = makeHeld({ tenantId, venueIds, roles })
   const holds = (key: PermissionKey, venueId: string | null) =>
     held.holds(key, { venueId } as Where<PermissionKey>)
-  const onTablet: Keys = new Set(TABLET_PERMISSIONS)
+  const onTablet: Keys = new Set('keys' in wayIn ? wayIn.keys.filter(isPermissionKey) : [])
   const byTelegram: Keys = new Set(TELEGRAM_PERMISSIONS)
 
   const { signIn, reach }: Partial<WayInRow> = WAYS_IN[wayIn.way] ?? {}

@@ -401,6 +401,43 @@ describe.skipIf(!hasDatabase)('guests and regulars (as the restro_app role)', ()
     })
     expect(JSON.stringify(colleagueCard)).not.toContain('tips well')
 
+    // Nor does an owner's or an admin's, who keep one of their own (D212).
+    for (const userId of [ownerId, await world.addUser('admin')]) {
+      expect(await readPrivateList(world.app, reader(userId))).toMatchObject({
+        ok: true,
+        entries: [],
+      })
+      const card = await readGuestCard(world.app, { ...reader(userId), guestId })
+      expect(card.ok && card.card?.mine).toEqual({ onList: false, note: null })
+      const list = await readGuestList(world.app, reader(userId))
+      expect(list.ok && list.list.privateList).toBe(true)
+      expect(JSON.stringify([card, list])).not.toContain('tips well')
+
+      const note = `from ${userId}`
+      await accept({ type: 'guest.private_note', guestId, note } as ServiceCommand, staff(userId))
+      expect(await readPrivateList(world.app, reader(userId))).toMatchObject({
+        ok: true,
+        entries: [{ guestId, note }],
+      })
+      // On a shared device, by their PIN, they have none either.
+      const { rows } = await world.owner.query<{ id: string }>(
+        'select id from restro.staff_members where user_id = $1',
+        [userId],
+      )
+      const actor = {
+        kind: 'staff',
+        staffMemberId: rows[0]?.id as Id<'sm'>,
+        sessionId: 'sess-device',
+      } as const
+      expect(await readPrivateList(world.app, { ...reader(userId), actor })).toMatchObject({
+        ok: false,
+      })
+    }
+    expect(await readPrivateList(world.app, reader(managerId))).toMatchObject({
+      ok: true,
+      entries: [{ guestId, note: 'tips well' }],
+    })
+
     // The hostess keeps none: the read refuses her, and her card and list carry nothing of it.
     expect(await readPrivateList(world.app, reader(hostessId))).toEqual({
       ok: false,

@@ -3,23 +3,16 @@
 // them is missing, in one transaction, so it can be repeated and repairs whatever an earlier try
 // or another tool left half made.
 
-import {
-  authMember,
-  authUser,
-  roleAssignments,
-  roles,
-  sharedDevices,
-  staffMembers,
-} from '@restro/db'
+import { authMember, authUser, roleAssignments, sharedDevices, staffMembers } from '@restro/db'
 import { and, asc, eq, isNull } from 'drizzle-orm'
 
-import { PERMISSION_LIST_VERSION, shippedRole } from '../../access'
 import { newId } from '../../ids'
 import { isDeviceAccountEmail } from '../device-pairing'
 import { endedAccounts, holdsOperatorGrant } from '../grants'
 import { hasOwnerWhoCanSignIn, ownersOf } from '../owners'
 import { accepted, refused, type ServiceResult } from '../results'
 import { logRole, rolesHeld } from '../roles-held'
+import { organizationRoleOf } from '../shipped-roles'
 import type { OrganizationTx } from './definition'
 
 interface NewOwner {
@@ -46,7 +39,7 @@ export async function makeFirstOwner(
 export async function addOwner(otx: OrganizationTx, command: NewOwner): Promise<ServiceResult> {
   if (!(await mayBeAPerson(otx, command.userId))) return refused(null, 'account_unknown')
   const staffMemberId = await personOf(otx, command)
-  const roleId = await ownerRoleOf(otx)
+  const roleId = await organizationRoleOf(otx, 'owner', otx.log)
   const before = await rolesHeld(otx.tx, staffMemberId)
   if (!before.some((held) => held.roleId === roleId)) {
     await otx.tx.insert(roleAssignments).values({
@@ -129,26 +122,5 @@ async function personOf(otx: OrganizationTx, owner: NewOwner): Promise<string> {
     ...otx.provenance,
   })
   await otx.log({ kind: 'staff.changed', toState: 'added', details: { staffMemberId: id } })
-  return id
-}
-
-async function ownerRoleOf(otx: OrganizationTx): Promise<string> {
-  const [role] = await otx.tx
-    .select({ id: roles.id })
-    .from(roles)
-    .where(and(eq(roles.kind, 'owner'), isNull(roles.archivedAt)))
-  if (role !== undefined) return role.id
-  const id = newId('rl')
-  const { kind, name, permissions } = shippedRole('owner')
-  await otx.tx.insert(roles).values({
-    id,
-    tenantId: otx.tenantId,
-    kind,
-    name,
-    permissions: [...permissions],
-    catalogueSeen: PERMISSION_LIST_VERSION,
-    ...otx.provenance,
-  })
-  await otx.log({ kind: 'role.changed', toState: 'created', details: { roleId: id } })
   return id
 }

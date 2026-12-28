@@ -10,6 +10,7 @@ import {
   provisionVenue,
   recordLanguageReport,
 } from '@restro/core/apply'
+import { roleRows } from '@restro/core/role-rows-testing'
 import type pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -105,7 +106,7 @@ describe.skipIf(!hasDatabase)('the menu languages action (as the restro_app role
       'Club',
       testSlug('languages'),
     ])
-    for (const role of ['owner', 'admin', 'member']) {
+    for (const role of ['owner', 'admin', 'member'] as const) {
       const userId = `lang-${newId('us').slice(3)}`
       asked.people.set(role, userId)
       await owner.query('insert into restro.auth_user (id, name, email) values ($1, $2, $3)', [
@@ -115,8 +116,9 @@ describe.skipIf(!hasDatabase)('the menu languages action (as the restro_app role
       ])
       await owner.query(
         'insert into restro.auth_member (id, organization_id, user_id, role) values ($1, $2, $3, $4)',
-        [`mb-${userId}`, tenant, userId, role],
+        [`mb-${userId}`, tenant, userId, 'member'],
       )
+      if (role !== 'member') await roleRows(owner, tenant).holdEverywhere(userId, role)
     }
     foreignVenueId = (
       await provisionVenue(pool, otherTenant, { name: 'Else', slug: testSlug('else') })
@@ -136,6 +138,9 @@ describe.skipIf(!hasDatabase)('the menu languages action (as the restro_app role
       const tenants = [tenant, otherTenant]
       for (const table of [
         'log_entries',
+        'role_assignments',
+        'staff_members',
+        'roles',
         'events',
         'field_values',
         'placements',

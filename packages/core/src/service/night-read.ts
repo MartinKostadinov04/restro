@@ -25,6 +25,7 @@ import {
   type ReadTx,
   reservationNights,
   reservationSettings,
+  roles,
   sentOrderNotes,
   sentOrders,
   serviceDays,
@@ -32,7 +33,6 @@ import {
   songRequests,
   songs,
   staffMembers,
-  venueRoles,
   venues,
   venueTables,
   withTenant,
@@ -54,6 +54,7 @@ import {
 import { offSaleOf, soldOutTonightOf } from '../apply/sold-out'
 import { type LocalizedText, LocalizedTextSchema } from '../locales'
 import { serviceDate } from '../service-day'
+import type { ActorFacts } from './access/facts'
 import { TEAM_ALERT_KINDS } from './alert-rules'
 import { type FailureView, failureOfLogDetails, failureView } from './connection-diagnosis'
 import type { ServiceActor } from './context'
@@ -177,6 +178,8 @@ export interface ReadInput {
   readonly venueId: string
   readonly actor: ServiceActor
   readonly now?: Date
+  /** What the same request has already read of the actor. */
+  readonly facts?: ActorFacts | undefined
 }
 
 /** The actor's grants at the venue, as `readTonight` checks them. */
@@ -191,10 +194,13 @@ export async function open(tx: ReadTx, input: ReadInput): Promise<Opened> {
   const [venue] = await tx.select().from(venues).where(eq(venues.id, input.venueId))
   if (venue === undefined) return { ok: false, code: 'venue_missing' }
   if (venue.archivedAt !== null) return { ok: false, code: 'venue_archived' }
-  const grants = await resolveGrants(tx, input.tenantId, venue.id, input.actor, { quick: true })
+  const grants = await resolveGrants(tx, input.tenantId, venue.id, input.actor, {
+    quick: true,
+    facts: input.facts,
+  })
   if (!grants.ok) return { ok: false, code: grants.code }
   const held = grants.permissions
-  if (held.size === 0) return { ok: false, code: 'permission_denied' }
+  if (!grants.reads) return { ok: false, code: 'permission_denied' }
   return {
     ok: true,
     reader: {
@@ -997,9 +1003,9 @@ async function logLinesOf(
   }
   if (subjectIds.role.length > 0) {
     for (const role of await tx
-      .select({ id: venueRoles.id, name: venueRoles.name })
-      .from(venueRoles)
-      .where(inArray(venueRoles.id, subjectIds.role))) {
+      .select({ id: roles.id, name: roles.name })
+      .from(roles)
+      .where(inArray(roles.id, subjectIds.role))) {
       subjectName.set(role.id, role.name)
     }
   }

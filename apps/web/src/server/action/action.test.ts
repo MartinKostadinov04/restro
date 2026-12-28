@@ -2,6 +2,7 @@
 // restro_app role. The session is the only fake.
 import { createHmac } from 'node:crypto'
 import { newId } from '@restro/core'
+import { roleRows } from '@restro/core/role-rows-testing'
 import type pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
@@ -155,11 +156,11 @@ describe.skipIf(!hasDatabase)('the wrapper (as the restro_app role)', () => {
         JSON.stringify({ ordering: true, reservations: true, song_requests: true }),
       ],
     )
-    await owner.query(
-      `update restro.venue_roles set permissions = permissions || '["songs.queue"]'::jsonb
-        where id = $1`,
-      [org.venues[0].role],
-    )
+    await roleRows(owner, org.tenantId).setPermissions(org.venues[0].role, [
+      'night.view',
+      'tables.open_close',
+      'songs.queue',
+    ])
     await name(staff)
     expect(await made(true)(here())).toEqual({
       ok: true,
@@ -185,13 +186,8 @@ describe.skipIf(!hasDatabase)('the wrapper (as the restro_app role)', () => {
       async ({ actor }) => ({ ok: true as const, actor }),
     )
     const allow = (permissions: readonly string[]) =>
-      owner.query('update restro.venue_roles set permissions = $2::jsonb where id = $1', [
-        role,
-        JSON.stringify(permissions),
-      ])
-    const { rows } = await owner.query('select permissions from restro.venue_roles where id = $1', [
-      role,
-    ])
+      roleRows(owner, org.tenantId).setPermissions(role, permissions)
+    const { rows } = await owner.query('select permissions from restro.roles where id = $1', [role])
     await owner.query(
       'update restro.staff_members set pin_hmac = $2, pin_sealed = $3, pin_set_at = now() where id = $1',
       [
@@ -226,7 +222,10 @@ describe.skipIf(!hasDatabase)('the wrapper (as the restro_app role)', () => {
       why: ['device_waiting'],
       retryAfterSeconds: expect.any(Number),
     })
-    await allow(rows[0].permissions)
+    await owner.query('update restro.roles set permissions = $2 where id = $1', [
+      role,
+      rows[0].permissions,
+    ])
   })
 
   it('does not know a tablet of another venue, as before the wrapper', async () => {

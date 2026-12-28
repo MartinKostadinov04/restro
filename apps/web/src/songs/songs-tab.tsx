@@ -7,6 +7,7 @@ import { getTranslations } from 'next-intl/server'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { loadDjView } from '@/server/songs/load'
 import { signedInActor } from '@/server/staff/acting'
+import { factsOfSignIn } from '@/server/staff/facts'
 import { DjScreen } from './dj-screen'
 
 export async function SongsTab({
@@ -21,10 +22,12 @@ export async function SongsTab({
   sessionId: string
 }) {
   const t = await getTranslations('songs')
+  const signIn = { tenantId, userId, sessionId }
   const read = await loadDjView({
     tenantId,
     venueId: venue.id,
-    actor: await signedInActor({ tenantId, userId, sessionId }),
+    actor: await signedInActor(signIn),
+    facts: await factsOfSignIn(signIn),
   })
   if (!read.ok) {
     return (

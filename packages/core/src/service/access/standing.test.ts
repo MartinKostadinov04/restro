@@ -1,6 +1,7 @@
-// What somebody may do, read from today's roles and answered in the new permissions (the
+// What somebody may do, read from their roles and answered in the new permissions (the
 // permissions plan, §3 and §7), on a real Postgres as the restro_app role: it agrees with
-// `resolveGrants`, which decides today, for every kind of person and way in, and it says why not.
+// `resolveGrants`, which answers the unmoved checks, for every kind of person and way in, and it
+// says why not.
 // Skipped without a database.
 import { randomUUID } from 'node:crypto'
 
@@ -66,8 +67,7 @@ describe.skipIf(!hasDatabase)('what somebody may do (as the restro_app role)', (
   it('gives an owner everything an organisation can hold, and an admin all but the owner’s own', async () => {
     const owner = await standing(user(await world.addUser('owner')))
     expect(held(owner)).toEqual(PERMISSION_KEYS.filter((key) => shippedFor(key).includes('owner')))
-    // Better Auth may join several roles in one text.
-    const admin = await standing(user(await world.addUser('member, admin')))
+    const admin = await standing(user(await world.addUser('admin')))
     expect(held(admin)).toEqual(PERMISSION_KEYS.filter((key) => shippedFor(key).includes('admin')))
   })
 

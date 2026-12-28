@@ -998,6 +998,40 @@ describe('the payment conformance suite is for tests only (#103)', () => {
   })
 })
 
+describe('roles written past the commands are for tests and seeds only (#1271)', () => {
+  const kit: Files = {
+    ...base,
+    'packages/core/src/testing/role-rows.ts': 'export const roleRows = 1',
+  }
+
+  it('rejects them from the web app, the worker and core, by name and by path', async () => {
+    const lines = await expectRules(
+      {
+        ...kit,
+        'apps/web/src/server/action/contest.ts': "import '@restro/core/role-rows-testing'",
+        'apps/worker/src/jobs/pay.ts': "import '../../../../packages/core/src/testing/role-rows'",
+        'packages/core/src/service/staff.ts': "import '../testing/role-rows'",
+      },
+      ['role-rows-only-from-tests-and-seeds'],
+    )
+    expect(lines).toHaveLength(3)
+  })
+
+  it('allows them in tests, their helpers and the seed scripts', async () => {
+    await expectRules(
+      {
+        ...kit,
+        'apps/web/scripts/seed-club.ts': "import '@restro/core/role-rows-testing'",
+        'apps/worker/src/e2e/harness.ts': "import '@restro/core/role-rows-testing'",
+        'apps/worker/tests/alerts.test.ts': "import '@restro/core/role-rows-testing'",
+        'packages/core/src/testing/world.ts': "import './role-rows'",
+        'packages/core/src/service/staff.test.ts': "import '../testing/role-rows'",
+      },
+      [],
+    )
+  })
+})
+
 describe('access made out of nothing is for tests only (#1269)', () => {
   const kit: Files = {
     ...base,

@@ -2,6 +2,7 @@
 // Postgres as restro_app, through the real actions: an owner or admin on their own sign-in. Another
 // organisation's owner and the shared tablet are attacked with every action (`../security`).
 import { JOB_NAMES, newId } from '@restro/core'
+import { roleRows } from '@restro/core/role-rows-testing'
 import { DEFAULT_ROLE_PERMISSIONS } from '@restro/core/service'
 import type pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -77,10 +78,10 @@ describe.skipIf(!hasDatabase)('fill in from a file, who may ask (as restro_app)'
       org.venues[0].staff,
       org.memberId,
     ])
-    await owner.query('update restro.venue_roles set permissions = $2::jsonb where id = $1', [
+    await roleRows(owner, org.tenantId).setPermissions(
       org.venues[0].role,
-      JSON.stringify(DEFAULT_ROLE_PERMISSIONS.manager),
-    ])
+      DEFAULT_ROLE_PERMISSIONS.manager,
+    )
   }, 60_000)
 
   beforeEach(() => seen.reset())

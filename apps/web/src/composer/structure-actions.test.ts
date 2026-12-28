@@ -14,6 +14,7 @@ import {
   provisionVenue,
   recordLanguageReport,
 } from '@restro/core/apply'
+import { roleRows } from '@restro/core/role-rows-testing'
 import type pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -49,6 +50,7 @@ const revalidated = vi.hoisted(() => [] as string[])
 vi.mock('@/server/session', () => ({
   requireTenant: async () => ({
     user: { id: asked.userId, name: 'Tester', email: 'tester@example.test' },
+    sessionId: 'tester-session',
     organizations: [],
     organization: { id: asked.tenantId, name: 'S6 club', slug: 's6-club', role: asked.role },
   }),
@@ -158,8 +160,9 @@ describe.skipIf(!hasDatabase)('the structure actions of S6 (as the restro_app ro
     ])
     await owner.query(
       'insert into restro.auth_member (id, organization_id, user_id, role) values ($1, $2, $3, $4)',
-      [`mb-${asked.userId}`, tenant, asked.userId, 'owner'],
+      [`mb-${asked.userId}`, tenant, asked.userId, 'member'],
     )
+    await roleRows(owner, tenant).holdEverywhere(asked.userId, 'owner')
 
     hand = (await provisionVenue(pool, tenant, { name: 'By hand', slug: testSlug('hand') })).id
     menu = (await provisionMenu(pool, tenant, hand)).id
@@ -257,7 +260,6 @@ describe.skipIf(!hasDatabase)('the structure actions of S6 (as the restro_app ro
   afterAll(async () => {
     if (owner) {
       await owner.query('delete from restro.auth_member where user_id = $1', [asked.userId])
-      await owner.query('delete from restro.auth_user where id = $1', [asked.userId])
       await owner.query('delete from restro.auth_organization where id = $1', [tenant])
       for (const table of [
         'barsy_venues',
@@ -273,9 +275,17 @@ describe.skipIf(!hasDatabase)('the structure actions of S6 (as the restro_app ro
       await owner.query('update restro.venues set live_menu_id = null where tenant_id = $1', [
         tenant,
       ])
-      for (const table of ['menus', 'nodes', 'venues']) {
+      for (const table of [
+        'role_assignments',
+        'staff_members',
+        'roles',
+        'menus',
+        'nodes',
+        'venues',
+      ]) {
         await owner.query(`delete from restro.${table} where tenant_id = $1`, [tenant])
       }
+      await owner.query('delete from restro.auth_user where id = $1', [asked.userId])
       await owner.query('delete from restro.tenants where id = $1', [tenant])
       await owner.end()
     }

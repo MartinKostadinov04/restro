@@ -169,7 +169,7 @@ export function venueScreensOf(viewer: VenueViewer): VenueScreen[] {
  * The screen a person's own address of the venue opens, and where a refused screen sends them. A
  * shared device's is Tonight, or Reservations where Ordering is off and its account works them; a
  * staff-only sign-in's follows D141's landing order, Reservations where they work them, else
- * Tonight; anyone else's the Studio. It may itself be refused (a module off, no role here): then
+ * Tonight, else the song queue where Ordering is off and they play it; anyone else's the Studio. It may itself be refused (a module off, no role here): then
  * `venueScreenAnswer` gives the 404, or the page of nothing to open (#1265, #1305).
  */
 export function firstVenueScreen(viewer: VenueViewer): VenueScreen {
@@ -180,7 +180,9 @@ export function firstVenueScreen(viewer: VenueViewer): VenueScreen {
       : 'tonight'
   }
   if (viewer.staffOnly) {
-    return viewer.modules.reservations && viewer.reservations ? 'reservations' : 'tonight'
+    if (viewer.modules.reservations && viewer.reservations) return 'reservations'
+    const songsAlone = !viewer.modules.ordering && viewer.modules.song_requests && viewer.songs
+    return songsAlone ? 'songs' : 'tonight'
   }
   return 'studio'
 }

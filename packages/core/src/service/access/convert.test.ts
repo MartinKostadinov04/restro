@@ -4,9 +4,9 @@
 import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 
-import { PERMISSION_LIST } from '../../access'
-import { PERMISSIONS, type Permission } from '../permissions'
-import { newPermissionsOfRole, oldPermissionsOfRole } from './convert'
+import { PERMISSION_LIST, shippedRole, TABLET_PERMISSIONS } from '../../access'
+import { DEFAULT_ROLE_PERMISSIONS, PERMISSIONS, type Permission } from '../permissions'
+import { newPermissionsOfRole, oldPermissionsOfRole, oldPermissionsOfTablet } from './convert'
 
 /** The two that do not come back as they went (plan §7), and what they come back as. */
 const NOT_THE_SAME: Partial<Record<Permission, readonly Permission[]>> = {
@@ -43,6 +43,18 @@ describe('today’s permissions as the new list, and back', () => {
     expect(newPermissionsOfRole(['reservations.manage'])).toContain('booking_money.cash')
   })
 
+  it('does not open the Studio and the settings for Staff with the DJ’s queue', () => {
+    const staff = DEFAULT_ROLE_PERMISSIONS.staff
+    const opens = (held: readonly Permission[]) => newPermissionsOfRole(held).includes('menu.see')
+    expect(opens([...staff, 'songs.queue'])).toBe(false)
+    expect(opens(['songs.queue', 'ordering.pause'])).toBe(false)
+    expect(opens(['songs.queue'])).toBe(false)
+    // Anything else beyond Staff still opens them, the song settings included.
+    expect(opens([...staff, 'settings.songs'])).toBe(true)
+    expect(opens([...staff, 'songs.queue', 'log.view'])).toBe(true)
+    expect(newPermissionsOfRole([...staff, 'songs.queue'])).toContain('songs.see')
+  })
+
   it('gives nothing for nothing, and never the owner’s or Restro’s own', () => {
     expect(newPermissionsOfRole([])).toEqual([])
     for (const key of newPermissionsOfRole(PERMISSIONS)) {
@@ -50,6 +62,17 @@ describe('today’s permissions as the new list, and back', () => {
         PERMISSION_LIST[key].today,
       )
     }
+  })
+
+  it('answers for a tablet with nobody named as today: Staff’s rights, and never more', () => {
+    expect(oldPermissionsOfTablet(TABLET_PERMISSIONS)).toEqual([...DEFAULT_ROLE_PERMISSIONS.staff])
+    expect(oldPermissionsOfTablet(shippedRole('manager').permissions)).toEqual([
+      ...DEFAULT_ROLE_PERMISSIONS.staff,
+    ])
+    expect(oldPermissionsOfTablet([])).toEqual([])
+    // The screens of the night are the least it needs for any of them.
+    const blind = TABLET_PERMISSIONS.filter((key) => key !== 'tonight.see')
+    expect(oldPermissionsOfTablet(blind)).toEqual([])
   })
 
   it('does not take a part of an old permission for the whole of it', () => {

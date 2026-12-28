@@ -2,6 +2,7 @@
 // `night-view.ts`. Reads only: nothing here writes and no POS is called. The service read side
 // refuses what the actor does not hold, so a screen a role may not see never gets its data.
 import {
+  type ActorFacts,
   type NightAccess,
   readLog,
   readLogEnded,
@@ -37,6 +38,8 @@ export interface NightScope {
   readonly tenantId: string
   readonly venue: Pick<Venue, 'id' | 'timezone'>
   readonly actor: ServiceActor
+  /** What this request read of the sign-in, so the reads need not ask again. */
+  readonly facts?: ActorFacts | undefined
   /**
    * A person's own short session is on this shared device (D141 12.11, #324): the screens' writes
    * then ask for no PIN, because the PIN that started the session already named them. The actor
@@ -64,6 +67,7 @@ export async function loadNightAccess(
     tenantId: scope.tenantId,
     venueId: scope.venue.id,
     actor: scope.actor,
+    facts: scope.facts,
     ...(scope.now === undefined ? {} : { now: scope.now }),
   })
   if (!read.ok) return read
@@ -94,6 +98,7 @@ export async function loadSentOrders(
     tenantId: scope.tenantId,
     venueId: scope.venue.id,
     actor: scope.actor,
+    facts: scope.facts,
     ...(scope.now === undefined ? {} : { now: scope.now }),
     ...query,
   })
@@ -123,6 +128,7 @@ export async function loadSentOrderDetail(
     tenantId: scope.tenantId,
     venueId: scope.venue.id,
     actor: scope.actor,
+    facts: scope.facts,
     sentOrderId,
   })
   if (!read.ok) return read
@@ -157,6 +163,7 @@ export async function loadLog(
     tenantId: scope.tenantId,
     venueId: scope.venue.id,
     actor: scope.actor,
+    facts: scope.facts,
     ...(scope.now === undefined ? {} : { now: scope.now }),
     ...rest,
   })
@@ -220,6 +227,7 @@ export async function loadNight(
     tenantId: scope.tenantId,
     venueId: scope.venue.id,
     actor: scope.actor,
+    facts: scope.facts,
     ...(scope.now === undefined ? {} : { now: scope.now }),
     ...query,
   })

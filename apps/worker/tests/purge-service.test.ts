@@ -1293,13 +1293,21 @@ describe.skipIf(!hasPurge)('the service purge (as the restro_purge role)', () =>
        values ($1, $2, 'Door', '{}', 1, $3, $4, $5)`,
       [roleId, tenantId, ...SEED],
     )
-    const hold = async (staffMemberId: string, venueId: string | null) => {
+    // Until step 8 of the permissions plan a role names the venue whose settings edit it.
+    const venuesOwn = newId('rl')
+    await query(
+      `insert into restro.roles
+         (id, tenant_id, venue_id, name, permissions, catalogue_seen, source, actor, job_id)
+       values ($1, $2, $3, 'Door', '{}', 1, $4, $5, $6)`,
+      [venuesOwn, tenantId, venue, ...SEED],
+    )
+    const hold = async (staffMemberId: string, venueId: string | null, role = roleId) => {
       const id = newId('ra')
       await query(
         `insert into restro.role_assignments
            (id, tenant_id, staff_member_id, role_id, role_holder, venue_id, source, actor, job_id)
          values ($1, $2, $3, $4, 'any', $5, $6, $7, $8)`,
-        [id, tenantId, staffMemberId, roleId, venueId, ...SEED],
+        [id, tenantId, staffMemberId, role, venueId, ...SEED],
       )
       return id
     }
@@ -1308,6 +1316,7 @@ describe.skipIf(!hasPurge)('the service purge (as the restro_purge role)', () =>
     const heldByGone = await hold(gone, null)
     const everywhere = await hold(stays, null)
     const here = await hold(stays, venue)
+    await hold(stays, venue, venuesOwn)
     await purgeService({ purgePool }, { tenantId, now: NOW })
     expect(await exists('staff_members', gone)).toBe(false)
     expect(await exists('role_assignments', heldByGone)).toBe(false)
@@ -1326,6 +1335,7 @@ describe.skipIf(!hasPurge)('the service purge (as the restro_purge role)', () =>
     expect(await exists('role_assignments', here)).toBe(false)
     expect(await exists('role_assignments', everywhere)).toBe(true)
     expect(await exists('roles', roleId)).toBe(true)
+    expect(await exists('roles', venuesOwn)).toBe(false)
   })
 
   it('erases a night of song requests on its date, the guest before their payment (#521)', async () => {

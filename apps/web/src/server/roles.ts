@@ -1,6 +1,7 @@
-// What a role in the organisation (`auth_member.role`) allows. Pure, so pages, server actions and
-// tests share one answer. Better Auth stores a role as text and may join several with commas
-// (`admin,member`); anything that is not exactly `owner` or `admin` grants nothing.
+// What a role in the organisation allows. Pure, so pages, server actions and tests share one
+// answer. The role is the one the person holds for the whole organisation (`organizationRoleIn`,
+// D212), never what Better Auth's member row says; anything that is not `owner` or `admin` grants
+// nothing.
 
 /** The roles that may connect barsy, change its credentials or settings, and start a sync. */
 const INTEGRATION_MANAGERS: ReadonlySet<string> = new Set(['owner', 'admin'])
@@ -66,7 +67,8 @@ export function canPublishMenu(role: string | null | undefined): boolean {
 
 /**
  * True for the roles that may mark items sold out tonight, or take the mark off (brief S3-08,
- * D46): an owner or admin. Waiters do not use our admin.
+ * D46), at every venue: an owner or admin. Whoever opens one venue's Studio and holds the right
+ * there marks too (`marksSoldOutInStudio`); Waiters do not use our admin.
  */
 export function canMarkSoldOut(role: string | null | undefined): boolean {
   return canManageIntegration(role)

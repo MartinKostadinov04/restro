@@ -414,27 +414,6 @@ export async function seedReservationsNight(
      values ($1, $2, $3, $4, $5, $6, true, $7, $8, $9)`,
     [newId('gu'), tenantId, venueId, REGULAR.phoneKey, REGULAR.name, REGULAR.phone, ...SEED],
   )
-  // A private list is kept by a staff member signed in as themselves (D140): the owner gets a
-  // staff record of their own, with no role here (an owner holds everything anyway).
-  const ownerUser = (
-    await owner.query<{ id: string }>(
-      `select u.id from restro.auth_user u
-         join restro.auth_member m on m.user_id = u.id
-       where m.organization_id = $1 and m.role = 'owner'
-       limit 1`,
-      [tenantId],
-    )
-  ).rows[0]?.id
-  if (ownerUser !== undefined) {
-    await owner.query(
-      `insert into restro.staff_members (id, tenant_id, display_name, user_id, source, actor, job_id)
-       select $1, $2, 'Tonight Owner', $3, $4, $5, $6
-       where not exists (
-         select 1 from restro.staff_members where tenant_id = $2 and user_id = $3
-       )`,
-      [newId('sm'), tenantId, ownerUser, ...SEED],
-    )
-  }
 
   /** One line of the book. `at` is an interval from now, or an hour of the service day. */
   const reservation = async (one: {

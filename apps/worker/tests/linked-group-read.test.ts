@@ -34,6 +34,7 @@ import {
   allowSlowSetup,
   createTestDatabase,
   hasDatabase,
+  roleRowsBy,
   type TestDatabase,
   testSlug,
   withOwnerClient,
@@ -123,8 +124,9 @@ describe.skipIf(!hasDatabase)("a linked group's bill when a member table did not
     ])
     await query(
       'insert into restro.auth_member (id, organization_id, user_id, role) values ($1, $2, $3, $4)',
-      [`mb-${ownerId}`, tenantId, ownerId, 'owner'],
+      [`mb-${ownerId}`, tenantId, ownerId, 'member'],
     )
+    await roleRowsBy(query, tenantId).holdEverywhere(ownerId, 'owner')
     log = await createLogger({ level: 'debug', pretty: false, destination: { write: () => {} } })
     sim = createSimServer({ scenario: 'demo-bar', print: () => {}, clock: simClock })
     const host = `127.0.0.1:${await sim.listen(0)}`
