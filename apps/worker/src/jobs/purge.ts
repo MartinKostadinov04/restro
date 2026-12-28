@@ -14,7 +14,9 @@
 //                 links, the items that came only from them and no menu places, their sections
 //                 that sit in no menu any more),
 //                 deleted areas and tables, versions past the rule in ../../core's
-//                 `versionsToPurge`, the change log past two months, and the service rows past
+//                 `versionsToPurge`, the change log past two months, the photos nothing uses any
+//                 more (#830: `purgeUnusedPhotos` in ./purge-photos.ts, which holds the rules;
+//                 a night that erased a venue leaves them to the next), and the service rows past
 //                 their retention (#84, D111, D122 §7: `purgeService`), the payments 18 months
 //                 after they settled among them (#112), and the provider's notices 18 months
 //                 after they arrived (#166: `purgeProviderNotices`, outside any organisation),
@@ -41,6 +43,7 @@
 // The purge pool is opened for the run and closed after it: a purge is rare, and the worker
 // holds no idle connection as the role that may delete.
 import {
+  type AssetStore,
   bookingPath,
   currentPath,
   livePath,
@@ -58,6 +61,7 @@ import {
   JOB_NAMES,
   MENU_BIN_DAYS,
   type NodeId,
+  PHOTOS_PER_NIGHT,
   type PurgeVenueJob,
   PurgeVenueJobSchema,
   type SnapshotId,
@@ -132,6 +136,7 @@ import { type RunReport, trackedRun } from '../sync/run'
 // venue tell the same team chat, and neither may put a connection string in a message.
 import { withoutSecrets } from './db-backup'
 import { clearArchivedMakers } from './purge-makers'
+import { purgeUnusedPhotos } from './purge-photos'
 // The refresh job's own read of what still refers to a song: one definition, used by the job that
 // keeps those rows fresh and by the step that erases the rest.
 import { referredSongIds } from './song-refresh'
@@ -141,6 +146,8 @@ export interface PurgeJobDeps {
   /** Connection string of the purge role (DATABASE_URL_PURGE). */
   readonly purgeDatabaseUrl: string
   readonly publishStore: PublishStore
+  /** Where the photos' originals are: the cleanup deletes the unused ones (#830). */
+  readonly assetStore: Pick<AssetStore, 'delete'>
   /**
    * Tells the Restro team's Telegram chat that a purge run failed, as a failed database dump does
    * (`db-backup.ts`): a purge belongs to no venue, so there is no alert row to raise and no
@@ -1754,10 +1761,15 @@ export function createPurgeJobs(deps: PurgeJobDeps): JobDefinition[] {
    * written down as failed with its reason (`trackedRun`) and pg-boss retries it; this is the part
    * that reaches a person. The connection string never goes in the message.
    */
-  const tellTheTeam = async (log: WorkerContext['log'], what: string, error: unknown) => {
+  const tellTheTeam = async (
+    log: WorkerContext['log'],
+    what: string,
+    error: unknown,
+    outcome = 'Nothing of that transaction was erased; the run is in job_runs as failed.',
+  ) => {
     const text = withoutSecrets(
       `The purge (${what}) failed at ${new Date().toISOString()}. ${summarizeError(error)}. ` +
-        'Nothing of that transaction was erased; the run is in job_runs as failed.',
+        outcome,
       deps.purgeDatabaseUrl,
     )
     const notify = deps.notify ?? null
@@ -1853,6 +1865,8 @@ export function createPurgeJobs(deps: PurgeJobDeps): JobDefinition[] {
         } catch (error) {
           context.log.warn({ err: error }, 'purge: the catalogue failed')
         }
+        // One allowance for the whole night, so that no wrong night can empty the storage (#830).
+        let photosLeft = PHOTOS_PER_NIGHT
         for (const { id: tenantId } of organizations) {
           await trackedRun(
             { pool: context.pool, log: context.log, now: context.now },
@@ -1867,6 +1881,7 @@ export function createPurgeJobs(deps: PurgeJobDeps): JobDefinition[] {
                 tables: 0,
                 areas: 0,
                 events: 0,
+                photos: 0,
                 service: 0,
                 makers: 0,
                 device_accounts: 0,
@@ -1904,6 +1919,40 @@ export function createPurgeJobs(deps: PurgeJobDeps): JobDefinition[] {
                 counters.areas = (counters.areas ?? 0) + result.areas
               }
               counters.events = (await purgeChangeLog(scoped, { tenantId, now })).events
+              // #830: the photos nothing uses. Its own step: whatever goes wrong here keeps the
+              // photos and is told to the team, and the retention steps below still run.
+              try {
+                const photos = await purgeUnusedPhotos(
+                  {
+                    ...scoped,
+                    publishStore: deps.publishStore,
+                    assetStore: deps.assetStore,
+                    log: context.log,
+                  },
+                  // A venue's photos go in a run after the one that erased the venue.
+                  { tenantId, now, limit: counters.venues === 0 ? photosLeft : 0 },
+                )
+                counters.photos = photos.removed
+                photosLeft -= photos.removed
+                const [first] = photos.failures
+                if (first !== undefined) {
+                  // A store that refuses today gets no more work tonight.
+                  photosLeft = 0
+                  await tellTheTeam(
+                    context.log,
+                    'the files of unused photos',
+                    first.error,
+                    `The files of ${photos.failures.length} unused photos are still stored; the next night tries them again.`,
+                  )
+                }
+              } catch (error) {
+                await tellTheTeam(
+                  context.log,
+                  'unused photos',
+                  error,
+                  'The photos not removed by then are kept; the rest of the purge went on.',
+                )
+              }
               // D186: the archived makers' names off their bookings first, through the service
               // write path as the app role, so `purgeService` can then erase those members.
               counters.makers = await clearArchivedMakers(

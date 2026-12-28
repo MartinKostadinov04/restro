@@ -382,3 +382,184 @@ describe('useSongs, a lost answer and then a changed choice', () => {
     expect(result.current.refusal).toBeNull()
   })
 })
+
+// Greeting words changed after a lost answer (issue 1422). The server here answers as
+// `orderSongGreeting` does: a known action id repeats its order with no handle, whatever the words
+// say, and a new one makes an order with a handle of its own.
+describe('useSongs, a greeting sent again after a lost answer', () => {
+  let sent: { actionId: string; greetingText: string; attachedToId?: string }[] = []
+  let lose = 1
+
+  beforeEach(() => {
+    sent = []
+    lose = 1
+    sessionStorage.clear()
+    const orders = new Map<string, string>()
+    const reading = fetch
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url !== '/api/songs/order-greeting') return reading(url)
+        const body = JSON.parse(String(init?.body))
+        sent.push(body)
+        const repeated = orders.has(body.actionId)
+        if (!repeated) orders.set(body.actionId, `sq_000000000000000000000${orders.size + 1}`)
+        if (lose > 0) {
+          lose -= 1
+          throw new Error('the answer was lost')
+        }
+        return Response.json({
+          ok: true,
+          songRequestId: orders.get(body.actionId),
+          payment: repeated ? null : { handle: 'B'.repeat(22) },
+        })
+      }),
+    )
+  })
+
+  async function order(result: Awaited<ReturnType<typeof open>>, words: string) {
+    act(() => result.current.setGreetingWords(words))
+    await act(async () => result.current.orderGreeting(null))
+    await pass(0)
+  }
+
+  it('sends changed words under a new action id, and keeps the card step of that order alone', async () => {
+    const written = vi.spyOn(Storage.prototype, 'setItem')
+    const result = await open()
+    await order(result, 'Old words')
+    expect(result.current.refusal).toBe('unavailable')
+    await order(result, 'New words')
+    expect(sent[1]?.actionId).not.toBe(sent[0]?.actionId)
+    expect(sent[1]?.greetingText).toBe('New words')
+    const kept = written.mock.calls.filter(([key]) => key === `restro.songs.payment.${IDS.venue}`)
+    expect(kept.length).toBeGreaterThan(0)
+    for (const [, value] of kept) expect(value).toContain('sq_0000000000000000000002')
+    written.mockRestore()
+  })
+
+  it('keeps the action id while the words are the same, spaces at the ends aside', async () => {
+    lose = 2
+    const result = await open()
+    await order(result, 'Same words')
+    await order(result, 'Same words ')
+    await order(result, 'Same words')
+    expect(new Set(sent.map((body) => body.actionId)).size).toBe(1)
+    expect(result.current.refusal).toBeNull()
+  })
+})
+
+// What makes a send a new one (issue 1422). Every send's answer is lost, so the id is what is read.
+describe('useSongs, the action id of a send', () => {
+  const SONG = { providerRef: 'ref', title: 'Song', artist: 'Artist' }
+  let sent: { url: string; actionId: string }[] = []
+
+  beforeEach(() => {
+    sent = []
+    const reading = fetch
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method !== 'POST') return reading(url)
+        sent.push({ url, ...JSON.parse(String(init.body)) })
+        throw new Error('the answer was lost')
+      }),
+    )
+  })
+
+  async function greet(result: Awaited<ReturnType<typeof open>>, attached: string | null) {
+    act(() => result.current.setGreetingWords('Words'))
+    await act(async () => result.current.orderGreeting(attached))
+    await pass(0)
+  }
+
+  it('is new for another attached song, "none" included, and kept for the same one', async () => {
+    const result = await open()
+    await greet(result, 'sq_0000000000000000000001')
+    await greet(result, 'sq_0000000000000000000002')
+    await greet(result, null)
+    await greet(result, null)
+    const ids = sent.map((body) => body.actionId)
+    expect(new Set(ids.slice(0, 3)).size).toBe(3)
+    expect(ids[3]).toBe(ids[2])
+  })
+
+  it('is new for a song asked after a greeting, with no other song picked between', async () => {
+    const result = await open()
+    act(() => result.current.pick(SONG))
+    await greet(result, null)
+    await act(async () => result.current.ask())
+    await pass(0)
+    expect(sent.map((body) => body.url)).toEqual(['/api/songs/order-greeting', '/api/songs/ask'])
+    expect(sent[1]?.actionId).not.toBe(sent[0]?.actionId)
+  })
+})
+
+// One read of the state at a time (issue 1422): each read with no cookie is answered with a new one.
+describe('useSongs, a slow first read', () => {
+  const SONG = { providerRef: 'ref', title: 'Song', artist: 'Artist' }
+  /** Answers each read held back, oldest first. */
+  let answer: (() => void)[] = []
+  let posts = 0
+
+  beforeEach(() => {
+    answer = []
+    posts = 0
+    mine = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: RequestInit) => {
+        if (init?.method === 'POST') posts += 1
+        if (!url.startsWith('/api/songs?')) {
+          return Promise.resolve(new Response(null, { status: 404 }))
+        }
+        return new Promise<Response>((resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new Error('aborted')))
+          answer.push(() => resolve(Response.json(reply())))
+        })
+      }),
+    )
+  })
+
+  const mount = (venue: string) => renderHook(() => useSongs({ ...IDS, venue }))
+  const answerNext = async () => {
+    await act(async () => answer.shift()?.())
+    await pass(0)
+  }
+
+  it('starts no second read while the first is unanswered, the page left and opened again', async () => {
+    const venue = 'vn_0000000000000000000002'
+    const first = mount(venue)
+    await pass(0)
+    first.unmount()
+    const again = mount(venue)
+    await pass(0)
+    expect(answer).toHaveLength(1)
+    // And nothing is sent before a read has answered this page.
+    act(() => again.result.current.pick(SONG))
+    act(() => again.result.current.setGreetingWords('Words'))
+    await act(async () => again.result.current.ask())
+    await act(async () => again.result.current.orderGreeting(null))
+    await act(async () => again.result.current.support('sq_0000000000000000000001'))
+    expect(posts).toBe(0)
+    await answerNext()
+    expect(answer).toHaveLength(1)
+    await answerNext()
+    expect(again.result.current.stage).toBe('ready')
+    again.unmount()
+  })
+
+  it('gives up on a read that hangs, and lets the next one run', async () => {
+    const venue = 'vn_0000000000000000000003'
+    const first = mount(venue)
+    await pass(0)
+    first.unmount()
+    const again = mount(venue)
+    await pass(0)
+    answer.shift()
+    await pass(10_000)
+    expect(answer).toHaveLength(1)
+    await answerNext()
+    expect(again.result.current.stage).toBe('ready')
+    again.unmount()
+  })
+})

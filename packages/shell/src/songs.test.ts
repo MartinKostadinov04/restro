@@ -456,7 +456,18 @@ describe('the song screen words', () => {
     // The subject "заявки" is plural.
     const plural = 'В момента плащането не е налично, затова не могат да се приемат заявки.'
     expect(songStringsFor('bg_BG').cannotPay).toBe(plural)
-    expect(songStringsFor('bg_BG').refusal.paying_unavailable).toBe(plural)
+    expect(songStringsFor('bg_BG').refusal.paying_unavailable).toBe(
+      'В момента плащането не е налично, затова не могат да се приемат платени заявки.',
+    )
+    expect(songStringsFor('en_US').refusal.paying_unavailable).toBe(
+      'Paying isn’t available here right now, so paid requests can’t be taken.',
+    )
+    expect(songStringsFor('bg_BG').decide.songCannotPay).toBe(
+      'В момента плащането не е налично, затова тази песен не може да се заяви. Изберете друга.',
+    )
+    expect(songStringsFor('en_US').decide.songCannotPay).toBe(
+      'Paying isn’t available here right now, so this song can’t be asked for. Choose another one.',
+    )
     expect(songStringsFor('bg_BG').refusal.already_with_dj).toBe(
       'Вече е при диджея, затова не може да се оттегли.',
     )

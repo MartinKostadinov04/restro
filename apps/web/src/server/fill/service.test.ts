@@ -5,6 +5,7 @@ import type { AssetStore } from '@restro/assets'
 import { type ChangeSet, newId } from '@restro/core'
 import {
   apply,
+  createAsset,
   createMenu,
   provisionMenu,
   provisionTenant,
@@ -24,6 +25,7 @@ import {
   fillListOf,
   previewRows,
   readFillMenu,
+  storedPictures,
   withPictures,
 } from './service'
 
@@ -421,6 +423,43 @@ describe.skipIf(!hasDatabase)('fill in from a file, the reads (as restro_app)', 
       [{ cell: 'picture', answer: 'new', now: null, after: null }],
       [{ cell: 'picture', answer: 'unusable', reason: 'picture_missing' }],
     ])
+  })
+
+  it('claims an old picture it finds stored, so the nightly cleanup keeps it (#830)', async () => {
+    const id = newId('as')
+    const checksum = 'e'.repeat(64)
+    await createAsset(app, tenant, {
+      id,
+      origin: 'upload',
+      contentType: 'image/png',
+      checksum,
+      width: 10,
+      height: 10,
+      storageKey: `${tenant}/${id}/original.png`,
+    })
+    const client = await owner.connect()
+    try {
+      // Past the trigger that keeps `updated_at` current.
+      await client.query('begin')
+      await client.query('set local session_replication_role = replica')
+      await client.query(
+        "update restro.assets set updated_at = now() - interval '100 days' where id = $1",
+        [id],
+      )
+      await client.query('commit')
+    } finally {
+      client.release()
+    }
+
+    expect(await storedPictures(scope, [checksum])).toEqual([
+      { checksum, assetId: id, ready: false },
+    ])
+
+    const { rows } = await owner.query(
+      "select updated_at > now() - interval '1 hour' as renewed from restro.assets where id = $1",
+      [id],
+    )
+    expect(rows).toEqual([{ renewed: true }])
   })
 
   it('knows no item of another menu, by its code or its name', async () => {

@@ -218,7 +218,7 @@ export async function buildJobs(config: WorkerConfig, log: Logger): Promise<JobD
   const purgeJobs =
     purgeDatabaseUrl === null
       ? []
-      : createPurgeJobs({ purgeDatabaseUrl, publishStore, notify: tellTheTeam })
+      : createPurgeJobs({ purgeDatabaseUrl, publishStore, assetStore, notify: tellTheTeam })
   if (purgeDatabaseUrl === null) {
     log.warn('DATABASE_URL_PURGE is not set: the purge jobs are not registered (nothing is erased)')
   } else if (tellTheTeam === null) {

@@ -257,7 +257,8 @@ describe.each(LANGUAGES)(
     it('offers no send on a song with a live paid request, which can be neither paid nor free', () => {
       draw(locale, { state: { ...PAUSED, livePaid: ['abc'] } })
       const panel = screen.getByRole('region', { name: words.decide.title })
-      expect(panel.textContent).toContain(words.refusal.paying_unavailable)
+      expect(panel.textContent).toContain(words.decide.songCannotPay)
+      expect(panel.textContent).not.toContain(words.refusal.paying_unavailable)
       expect(panel.textContent ?? '').not.toMatch(MONEY)
       expect(screen.queryByRole('button', { name: words.decide.sendFree })).toBeNull()
       expect(screen.getByRole('button', { name: words.decide.change })).toBeTruthy()

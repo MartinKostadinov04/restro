@@ -118,7 +118,7 @@ describe.skipIf(!hasDatabase)('answering an online request (as the restro_app ro
         job_id: string
       }>(
         `select seq::text, from_state, to_state, reason, job_id from restro.log_entries
-          where reservation_id = $1 and kind = 'reservation.status' order by seq`,
+          where reservation_id = $1 and kind = 'reservation.status' order by log_entries.seq`,
         [id],
       )
     ).rows

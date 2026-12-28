@@ -199,7 +199,11 @@ describe.skipIf(!hasPurge)('the purge (as the restro_purge role)', () => {
           publishStore: store,
           assetStore: { get: async (key) => world.stored.get(key) ?? null },
         }),
-        ...createPurgeJobs({ purgeDatabaseUrl: db.purgeUrl, publishStore: store }),
+        ...createPurgeJobs({
+          purgeDatabaseUrl: db.purgeUrl,
+          publishStore: store,
+          assetStore: { delete: async (key) => void world.stored.delete(key) },
+        }),
       ].map((job) => [job.name, job]),
     )
     sharedItem = newId('nd')

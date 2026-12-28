@@ -485,6 +485,19 @@ describe.skipIf(!hasDatabase)(
         expect(read.page.days).toContain(yesterday)
       })
 
+      it('keeps the code that words an alert’s title (#1214)', async () => {
+        const codeDay = '2026-01-03'
+        await addLog({
+          kind: 'alert.raised',
+          reason: 'ordering_paused',
+          details: { alertId: 'al_x', code: 'not_released' },
+          serviceDate: codeDay,
+        })
+        const read = await readLog(world.app, { ...input(user(managerUser)), day: codeDay })
+        if (!read.ok) throw new Error(read.code)
+        expect(read.page.rows[0]?.alertSaid).toEqual({ code: 'not_released' })
+      })
+
       it('keeps the keys a settings change named, one by one (S15)', async () => {
         const read = await readLog(world.app, input(user(managerUser)))
         if (!read.ok) throw new Error(read.code)
