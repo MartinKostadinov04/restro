@@ -89,6 +89,8 @@ const PLACES: Record<string, readonly string[]> = {
   'apps/worker/src/publish/after-sync.ts': ['integration'],
   'apps/worker/src/sync/catalogue.ts': ['integration', 'system', 'integration'],
   'apps/worker/src/sync/photos.ts': ['integration'],
+  'packages/core/src/access/closed.ts': ['system'],
+  'packages/core/src/access/system-authority.ts': ['integration'],
   'packages/core/src/apply/held-items.ts': ['system'],
   'packages/core/src/apply/stock.ts': ['integration'],
   'packages/core/src/apply/till-menus.ts': ['system', 'integration'],

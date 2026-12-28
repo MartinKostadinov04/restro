@@ -10,7 +10,7 @@
 
 import { fieldValues, menus, venues } from '@restro/db'
 import type { WriteTx } from '@restro/db/write'
-import { sql } from 'drizzle-orm'
+import { isNull, sql } from 'drizzle-orm'
 
 import type { AnyOf, Authority, Need, OrgKey, Signed, VenueKey } from '../access'
 import type { ChangeSetOpName, Layer, Scope } from '../change-set'
@@ -192,16 +192,8 @@ interface Places {
 
 async function readPlaces(tx: WriteTx, itemIds: readonly NodeId[]): Promise<Places> {
   const mainOf = new Map<string, Locale>()
-  for (const row of await tx
-    .select({
-      id: venues.id,
-      defaultLocale: venues.defaultLocale,
-      enabledLocales: venues.enabledLocales,
-      settings: venues.settings,
-      archivedAt: venues.archivedAt,
-    })
-    .from(venues)) {
-    if (row.archivedAt === null) mainOf.set(row.id, venueLanguages(row).main)
+  for (const venue of await tx.select().from(venues).where(isNull(venues.archivedAt))) {
+    mainOf.set(venue.id, venueLanguages(venue).main)
   }
   const venueOfMenu = new Map<string, string>()
   for (const row of await tx.select({ id: menus.id, venueId: menus.venueId }).from(menus)) {

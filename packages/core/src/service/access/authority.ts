@@ -4,7 +4,7 @@
 
 import type { Authority, Purpose } from '../../access'
 import { makeAuthority } from '../../access/closed'
-import type { ServiceActor } from '../context'
+import { actorText, type ServiceActor } from '../context'
 import type { ReadOnly } from './facts'
 import { standingIn } from './index'
 
@@ -26,9 +26,8 @@ const RESTRO_AUTHOR = 'system'
 function writesAs(actor: ServiceActor, author: string): boolean {
   switch (actor.kind) {
     case 'user':
-      return author === `user:${actor.userId}`
     case 'operator':
-      return author === `operator:${actor.userId}`
+      return author === actorText(actor)
     case 'staff':
       return author.startsWith('user:')
     default:
