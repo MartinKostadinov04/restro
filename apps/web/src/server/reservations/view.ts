@@ -33,8 +33,10 @@ import type {
 import { providerDisplayName } from '@/connectors/notices'
 import type { RV_SPOT_STATES } from '@/reservations/spot-states'
 import type { RV_STATUSES } from '@/reservations/statuses'
+import type { PayWhy } from '@/service/payment-why'
 
 import { clockIn, type WhoView, whoView } from '../tonight/night-view'
+import { notEndedWord, paymentWhy } from '../tonight/payment-why'
 import { holdOf } from '../tonight/view'
 
 /**
@@ -221,6 +223,12 @@ export interface RvHistoryView {
   readonly toState: string | null
   readonly reason: string | null
   readonly by: WhoView
+  /** The payment provider's name, where the line's words carry it (#1290). */
+  readonly provider?: string | null
+  /** Why the prepayment ended or is stuck, by its own entry (#1290). */
+  readonly because?: PayWhy
+  /** The message key of why Restro could not end it by itself (`payment.not_ended`). */
+  readonly notEnded?: string
   /** The person reading wrote it: never "changed by" news to them (the sheet's stale notice). */
   readonly mine: boolean
 }
@@ -413,7 +421,35 @@ export function rvDetailView(
       reason: line.reason,
       by: whoView(line.who, line.via),
       mine: line.mine,
+      ...prepaymentEnding(line),
     })),
+  }
+}
+
+/** Why a booking's prepayment ended or got stuck, as the Log words it (#1290). */
+function prepaymentEnding(
+  line: ReservationDetail['history'][number],
+): Pick<RvHistoryView, 'because' | 'notEnded' | 'provider'> {
+  const stuck = line.kind === 'payment.not_ended' || line.kind === 'payment.team_told'
+  if (!stuck && line.kind !== 'reservation.prepayment') return {}
+  const provider = providerDisplayName(line.providerKind)
+  const notEnded = line.kind === 'payment.not_ended' ? notEndedWord(line.reason, 'booking') : null
+  const because =
+    line.because === undefined
+      ? null
+      : paymentWhy({
+          of: 'booking',
+          state: line.toState,
+          reason: line.because.reason,
+          provider,
+          stuck,
+          pausedBy: line.because.pausedBy,
+          by: line.because.by === null ? null : whoView(line.because.by, null),
+        })
+  return {
+    provider,
+    ...(notEnded === null ? {} : { notEnded }),
+    ...(because === null ? {} : { because }),
   }
 }
 

@@ -236,8 +236,10 @@ export async function whyEnded(
         : null
     if (began !== null) return { details: { ...details, ...began } }
   }
-  // Under ordering's pause too: a stop of paying may have ended its charge for good before that. No
-  // other stop stands there, since `payment.claim_table` names ordering's only where none does.
+  // Under ordering's pause too: a stop of paying may have ended its charge for good before that. At
+  // the venue's current account no other stop stands there, since `payment.claim_table` names
+  // ordering's only where none does; it does not look at an earlier account the payment is kept at,
+  // which `causeAt` does.
   const cause = await causeOfEnding(stx, ending)
   if (details === undefined) return cause
   if (cause.causeSeq === undefined) return { details }

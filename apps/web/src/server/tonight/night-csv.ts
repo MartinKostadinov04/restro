@@ -59,9 +59,9 @@ export function sentCsvRow(
 }
 
 /** One payment as a row of the CSV (#115): our `py_` id as its reference, never a provider's. */
-export function paymentCsvRow(row: PaymentRowView, say: Say): CsvRow {
+export function paymentCsvRow(row: PaymentRowView, say: Say, source: string): CsvRow {
   const stateKey = PAYMENT_STATE_WORDS[row.state]
-  const reason = releaseReasonWord(say, row.reason)
+  const reason = releaseReasonWord(say, row, source)
   return {
     section: say('nt_pay'),
     time: row.time,
@@ -197,7 +197,7 @@ export function nightCsvRows(
   }
 
   for (const row of sent) rows.push(sentCsvRow(row, { say, source }))
-  for (const row of input.payments ?? []) rows.push(paymentCsvRow(row, say))
+  for (const row of input.payments ?? []) rows.push(paymentCsvRow(row, say, source))
   if (input.money !== undefined) {
     rows.push(...moneyCsvRows(input.money.sections, { say, ...input.money }))
   }

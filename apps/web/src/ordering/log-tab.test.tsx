@@ -287,3 +287,39 @@ describe('why a payment ended', () => {
     expect(within(screen.getByTestId('log-step')).getByTestId('log-why')).toBeTruthy()
   })
 })
+
+describe('how a payment ended, on its line (#1290)', () => {
+  it('is said under the sentence, as text and no link', () => {
+    draw([
+      payment('py_1', 4, {
+        paymentState: 'released',
+        because: { key: 'pw_restro_paused', who: 'restro', provider: 'Stripe' },
+        parts: [{ amountMinor: 1200, state: 'captured', refundFailed: true }],
+      }),
+      payment('py_2', 3, { paymentState: 'captured' }),
+    ])
+    const ending = within(rowOf(4)).getByTestId('log-ending')
+    expect(ending.textContent).toContain('Why (Restro): Restro paused card payments')
+    expect(ending.textContent).toContain("charged, the refund didn't go through")
+    expect(ending.querySelector('a, button')).toBeNull()
+    expect(within(rowOf(3)).queryByTestId('log-ending')).toBeNull()
+  })
+
+  it('is a line of its own for a payment that is stuck, and no line where it has no word', () => {
+    const paidFor = { of: 'table', song: null, paymentNumber: 'AB3CD' } as const
+    draw([
+      payment('py_1', 4, {
+        kind: 'payment.team_told',
+        paidFor,
+        stuck: { kind: 'not_moving', state: 'held' },
+      }),
+      payment('py_2', 3, {
+        kind: 'payment.team_told',
+        paidFor,
+        stuck: { kind: 'not_moving', state: 'a_new_state' },
+      }),
+    ])
+    expect(rowOf(4).textContent).toContain("last state “on hold”. Restro's team was told")
+    expect(rowOf(3)).toBeNull()
+  })
+})

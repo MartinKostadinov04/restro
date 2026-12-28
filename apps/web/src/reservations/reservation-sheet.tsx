@@ -102,6 +102,7 @@ import {
   useByClubWord,
   useGuestsText,
   useHistoryText,
+  useHistoryWhy,
   usePayRuleWord,
   useStatusWord,
 } from './reservation-words'
@@ -270,6 +271,7 @@ function Body({
   const guests = useGuestsText()
   const byClub = useByClubWord()
   const sentence = useHistoryText()
+  const why = useHistoryWhy()
   const who = useWho()
   const { row } = detail
   const history = detail.history
@@ -353,6 +355,11 @@ function Body({
                 {words}
                 {' · '}
                 {who(line.by)}
+                {line.because === undefined ? null : (
+                  <span className="block" data-testid="rv-history-why">
+                    {why(line)}
+                  </span>
+                )}
               </li>
             ))}
           </ul>

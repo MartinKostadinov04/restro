@@ -45,20 +45,46 @@ describe('a payment in the CSV', () => {
   }
 
   it('carries our id as its reference, its state and reason words and its amounts', () => {
-    expect(paymentCsvRow(row, say)).toMatchObject({
+    expect(paymentCsvRow(row, say, 'Mistral')).toMatchObject({
       section: 'nt_pay',
       time: '01:30',
       reference: 'py_0123456789ABCDEF',
       state: 'ps_released',
-      reason: 'pr_busy',
+      reason: 'pr_busy{"source":"Mistral"}',
       amountMinor: 3800,
       tipMinor: 200,
       detail: '',
     })
   })
 
+  it('says who cancelled only where that is known (#1290)', () => {
+    const reason = (cancelledBy?: 'guest' | 'staff') =>
+      paymentCsvRow(
+        { ...row, reason: 'cancelled', ...(cancelledBy === undefined ? {} : { cancelledBy }) },
+        say,
+        'Mistral',
+      ).reason
+    expect(reason('guest')).toBe('pr_cancelled{"source":"Mistral"}')
+    expect(reason('staff')).toBe('pr_cancelled_venue')
+    expect(reason()).toBe('')
+  })
+
+  it('gives no reason that would be untrue of a card that was charged, or may have been (#1290)', () => {
+    const drawn = (state: string, reason: string) =>
+      paymentCsvRow({ ...row, state, reason }, say, 'Mistral').reason
+    for (const [reason, key] of [
+      ['expired', 'pr_expired'],
+      ['hold_refused', 'pr_hold_refused'],
+      ['capture_refused', 'pw_capture_refused'],
+    ] as const) {
+      expect(drawn('released', reason)).toBe(`${key}{"source":"Mistral"}`)
+      for (const state of ['captured', 'outcome_unknown']) expect(drawn(state, reason)).toBe('')
+    }
+    expect(drawn('captured', 'paying_paused')).toBe('pr_paying_paused{"source":"Mistral"}')
+  })
+
   it('has no tip column for a role that never sees tips', () => {
-    expect(paymentCsvRow({ ...row, tipMinor: null }, say)).not.toHaveProperty('tipMinor')
+    expect(paymentCsvRow({ ...row, tipMinor: null }, say, 'Mistral')).not.toHaveProperty('tipMinor')
   })
 })
 

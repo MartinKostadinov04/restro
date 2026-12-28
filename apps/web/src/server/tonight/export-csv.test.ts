@@ -166,6 +166,36 @@ describe('the Log export', () => {
     expect(rows[0]?.what).toBe(english('lg_opened', { table: 'Table 7' }))
   })
 
+  it('says how each card of a group payment stopped, and why, as the screen does (#1290)', () => {
+    const [row] = logExportRows(
+      [
+        {
+          day: '2026-10-26',
+          rows: [
+            logLine({
+              kind: 'payment.state',
+              paymentState: 'not_charged',
+              parts: [
+                { amountMinor: 1200, state: 'captured', refundFailed: true },
+                {
+                  amountMinor: 800,
+                  state: 'released',
+                  refundFailed: false,
+                  because: { key: 'pw_withdrawn', who: 'guest', provider: 'Stripe' },
+                },
+              ],
+            }),
+          ],
+        },
+      ],
+      context as never,
+    )
+    expect(row?.what).toContain(
+      " · One guest's part, €12.00: charged, the refund didn't go through · ",
+    )
+    expect(row?.what).toMatch(/ · Why \(the guest\): the guest took their part back$/)
+  })
+
   it('says what a stop ended and why a payment ended, as the screen does (#1290)', () => {
     const rows = (locale: typeof english) =>
       logExportRows(
@@ -278,13 +308,14 @@ describe('the day CSV of an unanswered payment', () => {
   }
 
   it('is a row of its own, marked as not confirmed, in both languages', () => {
-    expect(paymentCsvRow(payment, english)).toMatchObject({
+    expect(paymentCsvRow(payment, english, 'Mistral')).toMatchObject({
       reference: 'py_A1',
       state: en.tonight.ps_unconfirmed,
       amountMinor: 1450,
     })
-    expect(paymentCsvRow(payment, bulgarian).state).toBe(bg.tonight.ps_unconfirmed)
-    const line = nightCsv([paymentCsvRow(payment, english)], 'EUR').split('\r\n')[1] ?? ''
+    expect(paymentCsvRow(payment, bulgarian, 'Mistral').state).toBe(bg.tonight.ps_unconfirmed)
+    const line =
+      nightCsv([paymentCsvRow(payment, english, 'Mistral')], 'EUR').split('\r\n')[1] ?? ''
     expect(line).toContain(',py_A1,')
     expect(line).toContain(`,${en.tonight.ps_unconfirmed},`)
     expect(line).toContain(',14.50,')

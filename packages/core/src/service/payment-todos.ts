@@ -371,8 +371,8 @@ export async function refundsNotKnown(
       name: venueTables.name,
       number: venueTables.number,
       amountMinor: paymentRefunds.amountMinor,
-      capturedMinor: payments.capturedMinor,
-      tipMinor: payments.tipMinor,
+      capturedMinor: refundedOf.capturedMinor,
+      tipMinor: refundedOf.tipMinor,
       currency: payments.currency,
       serviceDate: payments.serviceDate,
       seenAt: paymentRefunds.seenAt,
@@ -382,6 +382,7 @@ export async function refundsNotKnown(
     })
     .from(paymentRefunds)
     .innerJoin(payments, eq(payments.id, paymentRefunds.paymentId))
+    .leftJoin(paymentHolds, eq(paymentHolds.id, paymentRefunds.holdId))
     .leftJoin(venueTables, eq(venueTables.id, payments.tableId))
     .leftJoin(reservations, eq(reservations.id, payments.reservationId))
     .leftJoin(guests, eq(guests.id, reservations.guestId))
@@ -486,6 +487,16 @@ const wholeCardRanOut = sql`(${paymentRefunds.origin} = 'share_ended'
       where r.payment_id = ${paymentRefunds.paymentId} and r.hold_id = ${paymentRefunds.holdId}
         and r.origin = 'share_ended') >= ${REFUND_CARD_TRIES}))`
 
+/**
+ * A card's whole refund whose money is back all the same: the venue gave all the card was charged
+ * back itself, on the provider's own page, so nothing is left for a person to do. A part of it
+ * leaves the rest to give back. The same rule as `cardRefundFailed`, which tells the guest.
+ */
+const cardGivenBack = sql`(${paymentRefunds.origin} = 'share_ended'
+  and exists (select 1 from ${paymentHolds} h
+    where h.id = ${paymentRefunds.holdId}
+      and h.refunded_minor >= coalesce(h.captured_minor, h.amount_minor)))`
+
 /** Another refund, read beside the one a query is about: its table is `r` in the SQL. */
 const otherRefund = alias(paymentRefunds, 'r')
 
@@ -513,9 +524,10 @@ const oneStornoTooMany = sql<boolean>`(not ${refundSaidNotMadeSql()}
  * without a row, as when the provider declines it, changes nothing. So a line and card have one row
  * at most, the newest that has one, and none once the money went back, but for `oneStornoTooMany`.
  * A refund made in the provider's dashboard is of no line, so no other refund speaks for it
- * (#1290).
+ * (#1290). No row stands for a card whose money the venue gave back in full (`cardGivenBack`).
  */
-export const failedRefundStanding = sql<boolean>`(${wholeCardRanOut} or (${failedWithRow(paymentRefunds)}
+export const failedRefundStanding = sql<boolean>`(not ${cardGivenBack}
+  and (${wholeCardRanOut} or (${failedWithRow(paymentRefunds)}
   and (${paymentRefunds.origin} = 'provider' or not exists (select 1 from ${paymentRefunds} r
     where r.payment_id = ${paymentRefunds.paymentId}
       and r.line_position is not distinct from ${paymentRefunds.linePosition}
@@ -523,7 +535,20 @@ export const failedRefundStanding = sql<boolean>`(${wholeCardRanOut} or (${faile
       and r.id <> ${paymentRefunds.id}
       and ((r.failed_at is null and not ${oneStornoTooMany})
         or ((r.seen_at, r.id) > (${paymentRefunds.seenAt}, ${paymentRefunds.id})
-          and ${failedWithRow(otherRefund)}))))))`
+          and ${failedWithRow(otherRefund)})))))))`
+
+/**
+ * What the refund's charge took, and the tip in it: a card's whole refund is of that card alone, as
+ * its payment ended and may have taken nothing. A query that reads these joins `payment_holds` by
+ * the refund's `hold_id`.
+ */
+export const refundedOf = {
+  capturedMinor: sql<number | null>`case when ${paymentRefunds.origin} = 'share_ended'
+    then coalesce(${paymentHolds.capturedMinor}, ${paymentHolds.amountMinor})
+    else ${payments.capturedMinor} end`.mapWith(payments.capturedMinor),
+  tipMinor: sql<number>`case when ${paymentRefunds.origin} = 'share_ended'
+    then ${paymentHolds.tipMinor} else ${payments.tipMinor} end`.mapWith(payments.tipMinor),
+}
 
 /**
  * The refunds that did not go through and still ask for a person, failed after `failedFrom` whatever
@@ -550,8 +575,8 @@ export async function refundsFailed(
       name: venueTables.name,
       number: venueTables.number,
       amountMinor: paymentRefunds.amountMinor,
-      capturedMinor: payments.capturedMinor,
-      tipMinor: payments.tipMinor,
+      capturedMinor: refundedOf.capturedMinor,
+      tipMinor: refundedOf.tipMinor,
       currency: payments.currency,
       failedAt: paymentRefunds.failedAt,
       confirmedAt: paymentRefunds.confirmedAt,
@@ -566,6 +591,7 @@ export async function refundsFailed(
     })
     .from(paymentRefunds)
     .innerJoin(payments, eq(payments.id, paymentRefunds.paymentId))
+    .leftJoin(paymentHolds, eq(paymentHolds.id, paymentRefunds.holdId))
     .leftJoin(venueTables, eq(venueTables.id, payments.tableId))
     .leftJoin(reservations, eq(reservations.id, payments.reservationId))
     .leftJoin(guests, eq(guests.id, reservations.guestId))

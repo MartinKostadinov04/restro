@@ -15,7 +15,7 @@ import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { hasDatabase } from '../../apply/test-database'
-import type { Id } from '../../ids'
+import { type Id, newId } from '../../ids'
 import { DEFAULT_ORDERING_SETTINGS, type ServiceHours } from '../../ordering-settings'
 import { openServiceWorld, type ServiceWorld } from '../../testing/service-world'
 import { applyService } from '../apply-service'
@@ -513,6 +513,92 @@ describe.skipIf(!hasDatabase)('the money on a reservation (as the restro_app rol
       const marked = await actorOf(id, 'reservation.prepayment', 'cash')
       expect(marked).toHaveLength(1)
       expect(marked[0]).toContain(managerId)
+    })
+
+    it('says in its history why the prepayment ended, and that Restro could not finish it (#1290)', async () => {
+      const id = await pending('reserved')
+      // The owner recorded cash first and took it back; the manager's is the one that counts.
+      await world.owner.query(
+        `insert into restro.log_entries
+           (tenant_id, venue_id, service_date, kind, reservation_id, to_state, details, retention,
+            source, actor, job_id)
+         values ($1, $2, $3, 'reservation.prepayment', $4, 'cash', '{}'::jsonb, 'record', 'staff',
+                 $5, 'test-seed')`,
+        [world.tenantId, world.venueId, NIGHT, id, `user:${ownerId}`],
+      )
+      await accept(cash(id), staff(managerId))
+      const paymentId = newId('py')
+      await world.owner.query(
+        `insert into restro.payments
+           (id, tenant_id, venue_id, reservation_id, service_date, kind, state, handle_hash,
+            amount_minor, currency, provider_kind, provider_account_ref, provider_payment_ref,
+            settled_at, source, actor, job_id)
+         values ($1, $2, $3, $4, $5, 'prepayment', 'released', $6, $7, 'EUR', 'sim-pay',
+                 'acct_hidden', 'simpay_hidden', now(), 'restro', 'system', 'test-seed')`,
+        [
+          paymentId,
+          world.tenantId,
+          world.venueId,
+          id,
+          NIGHT,
+          randomUUID().replaceAll('-', '').repeat(2),
+          AMOUNT,
+        ],
+      )
+      const wrote = (
+        kind: string,
+        toState: string | null,
+        reason: string,
+        details: Record<string, unknown> = {},
+      ) =>
+        world.owner.query(
+          `insert into restro.log_entries
+             (tenant_id, venue_id, service_date, kind, reservation_id, payment_id, to_state, reason,
+              details, retention, source, actor, job_id)
+           values ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, 'record', 'worker', 'system',
+                   'test-seed')`,
+          [
+            world.tenantId,
+            world.venueId,
+            NIGHT,
+            kind,
+            id,
+            paymentId,
+            toState,
+            reason,
+            JSON.stringify(details),
+          ],
+        )
+      await wrote('payment.not_ended', null, 'account_unrecorded', { providerKind: 'sim-pay' })
+      await wrote('payment.team_told', 'held', 'not_moving', { stateReason: 'access_removed' })
+      await wrote('reservation.prepayment', 'released', 'paid_cash')
+      const read = await readReservationDetail(world.app, {
+        tenantId: world.tenantId,
+        venueId: world.venueId,
+        actor: staff(managerId).actor,
+        reservationId: id,
+      })
+      if (!read.ok || read.detail === null) throw new Error('detail not read')
+      const { history } = read.detail
+      const said = (kind: string) => history.filter((line) => line.kind === kind)
+      expect(said('payment.not_ended')).toMatchObject([
+        { reason: 'account_unrecorded', providerKind: 'sim-pay' },
+      ])
+      expect(said('payment.team_told')).toMatchObject([
+        {
+          toState: 'held',
+          reason: 'not_moving',
+          because: { reason: 'access_removed', pausedBy: null, by: null },
+        },
+      ])
+      // Who took the cash is who recorded it, never Restro, which let the card go.
+      expect(
+        said('reservation.prepayment').find((line) => line.toState === 'released'),
+      ).toMatchObject({
+        providerKind: 'sim-pay',
+        because: { reason: 'paid_cash', by: { kind: 'person', name: 'Waiter' } },
+      })
+      expect(JSON.stringify(history)).not.toMatch(new RegExp(`hidden|${paymentId}`))
     })
 
     it('keeps changing the amount the pay rule’s', async () => {

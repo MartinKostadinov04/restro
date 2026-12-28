@@ -729,3 +729,33 @@ describe('the sheet, when the read gives no reservation (#1257)', () => {
     await waitFor(() => expect(screen.getByTestId('rv-stale').textContent).toContain('Petar'))
   })
 })
+
+describe('the history of a prepayment (#1290)', () => {
+  it('says why it ended under its line, and that Restro could not finish it', async () => {
+    await openAndChange({
+      ...line(2, true, 'Maria'),
+      kind: 'reservation.prepayment',
+      toState: 'released',
+      provider: 'Stripe',
+      because: { key: 'pw_access_removed', who: 'provider', provider: 'Stripe' },
+    })
+    expect((await screen.findByTestId('rv-history-why')).textContent).toBe(
+      "Why (Stripe): Restro's access was removed",
+    )
+    cleanup()
+    vi.mocked(reservationDetailAction).mockReset()
+    await openAndChange({
+      ...line(2, true, 'Maria'),
+      kind: 'payment.not_ended',
+      toState: 'held',
+      provider: 'Stripe',
+      notEnded: 'pn_account_unrecorded',
+    })
+    expect(
+      await screen.findByText(
+        /Prepayment: Restro couldn't close it by itself: no record of which account at Stripe/,
+      ),
+    ).toBeTruthy()
+    expect(screen.queryByTestId('rv-history-why')).toBeNull()
+  })
+})

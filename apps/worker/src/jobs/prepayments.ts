@@ -39,6 +39,7 @@ import {
 } from '@restro/core'
 import {
   type PAYMENT_STEP_NAMES,
+  type PrepaymentEndReason,
   paidAnotherWay,
   prepaymentCaptureDue,
   prepaymentCaptureMinor,
@@ -168,7 +169,7 @@ function isOver(payment: ProviderPayment): boolean {
 }
 
 /** Why a refused hold lets the prepayment go. */
-function holdRefusalReason(code: string | null): string {
+function holdRefusalReason(code: string | null): PrepaymentEndReason {
   if (code === 'amount_too_small') return 'below_minimum'
   return isAccountRefusal(code) ? 'paying_paused' : 'hold_refused'
 }
@@ -200,7 +201,7 @@ async function descriptionOf(kit: PrepaymentKit): Promise<string> {
 
 /** `priced`: the hold, asked for once (D127 3.15). */
 async function hold(kit: PrepaymentKit, { payment }: Read): Promise<void> {
-  const settle = (reason: string) =>
+  const settle = (reason: PrepaymentEndReason) =>
     kit.apply({ type: 'prepayment.settle', paymentId: payment.id, from: 'priced', reason })
   // Read before the gate, the account and the amount are: whatever they say now, a hold an earlier
   // call may have made is not settled before the provider was asked for it (#1287).

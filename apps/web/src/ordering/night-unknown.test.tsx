@@ -60,6 +60,7 @@ const lineOf = (fields: Partial<Unknown>, locale: 'en' | 'bg' = 'en') => {
     noReceipt: [],
     notBrought: [],
     stornoFix: [],
+    cardRefunds: [],
     paying: null,
     unknown: [entry(fields)],
   } as unknown as PaymentsView

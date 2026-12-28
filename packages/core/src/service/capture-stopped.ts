@@ -135,7 +135,7 @@ async function endPartlyCharged(
     [AMOUNT_BEFORE_DETAIL]: locked.payment.amountMinor,
     [TIP_BEFORE_DETAIL]: locked.payment.tipMinor,
   }
-  const set = { reason: 'close_refused', capturedMinor, ...paid }
+  const set = { reason: 'close_refused' as const, capturedMinor, ...paid }
   await move(stx, own, 'unconfirmed', set, details, true)
   const parts = subtractMinor(paid.amountMinor, paid.tipMinor)
   const shared = locked.payment.sharedMinor ?? parts
