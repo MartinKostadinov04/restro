@@ -1,11 +1,13 @@
 // A venue's tags against Postgres as the restro_app role (brief S3-06, integration tests): the
 // writers (create, rename, reorder, archive, restore), tenant and venue isolation, the `unknown_tag`
 // check of apply(), the atomic bulk assignment, and the publisher's tag vocabulary.
+
 import { createPool, type DbPool, tags } from '@restro/db'
 import { withTenantWrite } from '@restro/db/write'
 import { eq } from 'drizzle-orm'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { seedAuthority } from '../access/seed-authority'
 
 import type { ChangeSet } from '../change-set'
 import { type NodeId, newId, type TagId } from '../ids'
@@ -68,14 +70,21 @@ describe('input checks (no database needed)', () => {
       remove: [],
       actor: 'system' as const,
     }
-    await expect(setItemTags(unusedPool, newId('tn'), { ...base, add: [] })).rejects.toMatchObject({
+    await expect(
+      setItemTags(unusedPool, newId('tn'), { ...base, add: [] }, seedAuthority(newId('tn'))),
+    ).rejects.toMatchObject({
       name: 'SetItemTagsError',
     })
     await expect(
-      setItemTags(unusedPool, newId('tn'), { ...base, itemIds: [] }),
+      setItemTags(unusedPool, newId('tn'), { ...base, itemIds: [] }, seedAuthority(newId('tn'))),
     ).rejects.toMatchObject({ name: 'SetItemTagsError' })
     await expect(
-      setItemTags(unusedPool, newId('tn'), { ...base, actor: 'martin@example.com' } as never),
+      setItemTags(
+        unusedPool,
+        newId('tn'),
+        { ...base, actor: 'martin@example.com' } as never,
+        seedAuthority(newId('tn')),
+      ),
     ).rejects.toMatchObject({ name: 'SetItemTagsError' })
   })
 })
@@ -187,6 +196,7 @@ describe.skipIf(!hasDatabase)('tags against Postgres (as the restro_app role)', 
           },
         ]),
       ]),
+      seedAuthority(tenant),
     )
     expect(result.rejected).toEqual([])
   })
@@ -438,7 +448,12 @@ describe.skipIf(!hasDatabase)('tags against Postgres (as the restro_app role)', 
 
   describe('apply() checks the tag ids an item is given', () => {
     const write = (item: string, value: unknown, extra: Record<string, unknown> = {}) =>
-      apply(app, tenant, changeSet([{ ...manual(item, 'tags', value), ...extra }]))
+      apply(
+        app,
+        tenant,
+        changeSet([{ ...manual(item, 'tags', value), ...extra }]),
+        seedAuthority(tenant),
+      )
 
     it('accepts active tags of the item’s venue, in any order, once each', async () => {
       const result = await write(items[0], [ids.spicy, ids.signature])
@@ -489,6 +504,7 @@ describe.skipIf(!hasDatabase)('tags against Postgres (as the restro_app role)', 
             scope: 'master',
           },
         ]),
+        seedAuthority(tenant),
       )
       expect(result).toMatchObject({ applied: 1, rejected: [] })
       expect(await tagsOf(items[0])).toBeNull()
@@ -502,6 +518,7 @@ describe.skipIf(!hasDatabase)('tags against Postgres (as the restro_app role)', 
         changeSet([
           { op: 'createNode', id: loose, nodeType: 'item', parent: null, status: 'active' },
         ]),
+        seedAuthority(tenant),
       )
       expect(made.rejected).toEqual([])
       expect((await write(loose, [ids.signature])).rejected).toEqual([])
@@ -517,13 +534,18 @@ describe.skipIf(!hasDatabase)('tags against Postgres (as the restro_app role)', 
       add: readonly string[],
       remove: readonly string[] = [],
     ) =>
-      setItemTags(app, tenant, {
-        venueId,
-        itemIds: [...itemIds] as NodeId[],
-        add: [...add] as TagId[],
-        remove: [...remove] as TagId[],
-        actor: 'user:us_test',
-      })
+      setItemTags(
+        app,
+        tenant,
+        {
+          venueId,
+          itemIds: [...itemIds] as NodeId[],
+          add: [...add] as TagId[],
+          remove: [...remove] as TagId[],
+          actor: 'user:us_test',
+        },
+        seedAuthority(tenant),
+      )
 
     it('adds a tag to every selected item in one change set, keeping what each holds', async () => {
       // Start: items[2] holds vegan+signature+spicy, items[3] holds signature (venue scope, so
@@ -593,13 +615,18 @@ describe.skipIf(!hasDatabase)('tags against Postgres (as the restro_app role)', 
 
   describe('setTagItems', () => {
     const run = (add: readonly string[], remove: readonly string[], tagId: string) =>
-      setTagItems(app, tenant, {
-        venueId,
-        tagId: tagId as TagId,
-        add: [...add] as NodeId[],
-        remove: [...remove] as NodeId[],
-        actor: 'user:us_test',
-      })
+      setTagItems(
+        app,
+        tenant,
+        {
+          venueId,
+          tagId: tagId as TagId,
+          add: [...add] as NodeId[],
+          remove: [...remove] as NodeId[],
+          actor: 'user:us_test',
+        },
+        seedAuthority(tenant),
+      )
 
     it('gives the tag to some items and takes it from others in one change set', async () => {
       await run([items[3]], [], ids.vegan)

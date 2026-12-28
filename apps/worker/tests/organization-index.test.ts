@@ -3,10 +3,10 @@
 // name; a renamed venue keeps its old name as a redirect entry; an unpublished or deleted venue
 // leaves the list (and loses its own index file); a renamed organisation gets its index under the
 // new slug and a redirect under the old one.
+
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-
 import {
   LocalPublishStore,
   organizationIndexPath,
@@ -33,6 +33,7 @@ import {
   setOpenedModules,
   unpublishVenue,
 } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { openCardPayment } from '@restro/core/service'
 import type { Job } from 'pg-boss'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -124,29 +125,34 @@ describe.skipIf(!hasDatabase)('the organisation index (o/<slug>.json)', () => {
       scope: 'master',
       value,
     })
-    const result = await apply(world.pool, world.tenantId, {
-      id: newId('cs'),
-      source: 'manual',
-      jobId: newId('jb'),
-      actor: 'user:us_test',
-      observedAt: new Date().toISOString(),
-      ops: [
-        {
-          op: 'createNode',
-          id: section,
-          nodeType: 'section',
-          parent: { id: world.menuId },
-          status: 'active',
-          sortKey: 'end',
-        },
-        manual(section, 'title', { bg_BG: 'Коктейли', en_US: 'Cocktails' }),
-        { op: 'createNode', id: item, nodeType: 'item', parent: null, status: 'active' },
-        manual(item, 'name', { bg_BG: 'Мохито', en_US: 'Mojito' }),
-        manual(item, 'price', { amount_minor: 900, currency: 'EUR' }),
-        manual(item, 'allergens', []),
-        { op: 'setPlacement', item: { id: item }, section: { id: section }, sortKey: 'end' },
-      ],
-    } as ChangeSet)
+    const result = await apply(
+      world.pool,
+      world.tenantId,
+      {
+        id: newId('cs'),
+        source: 'manual',
+        jobId: newId('jb'),
+        actor: 'user:us_test',
+        observedAt: new Date().toISOString(),
+        ops: [
+          {
+            op: 'createNode',
+            id: section,
+            nodeType: 'section',
+            parent: { id: world.menuId },
+            status: 'active',
+            sortKey: 'end',
+          },
+          manual(section, 'title', { bg_BG: 'Коктейли', en_US: 'Cocktails' }),
+          { op: 'createNode', id: item, nodeType: 'item', parent: null, status: 'active' },
+          manual(item, 'name', { bg_BG: 'Мохито', en_US: 'Mojito' }),
+          manual(item, 'price', { amount_minor: 900, currency: 'EUR' }),
+          manual(item, 'allergens', []),
+          { op: 'setPlacement', item: { id: item }, section: { id: section }, sortKey: 'end' },
+        ],
+      } as ChangeSet,
+      seedAuthority(world.tenantId),
+    )
     expect(result.rejected).toEqual([])
   }, SETUP_TIMEOUT_MS)
 

@@ -20,6 +20,7 @@ import { type DbPool, menus, sourceLinks, withTenant } from '@restro/db'
 import { withTenantWrite } from '@restro/db/write'
 import { and, eq, inArray, isNull } from 'drizzle-orm'
 
+import type { Authority } from '../access'
 import { type ChangeSet, type SourceLink, tillSource } from '../change-set'
 import { type IntegrationId, isId, type NodeId, newId } from '../ids'
 import { sortKeyBetween } from '../sort-keys'
@@ -80,6 +81,7 @@ export async function ensureTillMenus(
   pool: DbPool,
   tenantId: string,
   input: EnsureTillMenusInput,
+  authority: Authority<'edit'>,
 ): Promise<TillMenus> {
   if (!isId('tn', tenantId)) throw new ProvisionError('invalid_input', 'tenantId must be a tn_ id')
   if (!isId('vn', input.venueId)) {
@@ -208,7 +210,7 @@ export async function ensureTillMenus(
       })
     }
     for (const changeSet of changeSets) {
-      const applied = await applyInTransaction(tx, tenantId, changeSet, { atomic: true })
+      const applied = await applyInTransaction(tx, tenantId, changeSet, authority, { atomic: true })
       if (applied.rejected.length > 0) {
         throw new ProvisionError(
           'invalid_input',

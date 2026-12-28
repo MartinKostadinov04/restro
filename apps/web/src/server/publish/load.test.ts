@@ -2,6 +2,7 @@
 // what the live card, the changes, the held banner and the history say; "return to this version"
 // pausing automatic publishing; approving and rejecting a held publish; the preview; who may do
 // what; and another organisation seeing none of it. The queue is a fake.
+
 import {
   type ChangeSet,
   JOB_NAMES,
@@ -28,6 +29,7 @@ import {
   startJobRun,
   upsertBarsyVenues,
 } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { createPool, type DbPool, integrations, withTenant } from '@restro/db'
 import { eq } from 'drizzle-orm'
 import type pg from 'pg'
@@ -113,7 +115,7 @@ describe.skipIf(!hasDatabase)('the Publish tab (as the restro_app role)', () => 
       ops,
     }) as ChangeSet
   async function change(ops: unknown[]) {
-    expect((await apply(app, tenant, changeSet(ops))).rejected).toEqual([])
+    expect((await apply(app, tenant, changeSet(ops), seedAuthority(tenant))).rejected).toEqual([])
   }
   const publish = (
     reason: 'manual' | 'auto_sync',

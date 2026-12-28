@@ -28,6 +28,7 @@ import { type WriteTx, withTenantWrite } from '@restro/db/write'
 import { and, eq, inArray } from 'drizzle-orm'
 import { z } from 'zod'
 
+import type { Authority } from '../access'
 import { ActorSchema, type ChangeSet, type ChangeSetOp } from '../change-set'
 import type { MenuDocument } from '../document/types'
 import { idSchema, type NodeId, newId } from '../ids'
@@ -37,7 +38,7 @@ import { type OffSaleBy, saleStateOf } from '../sale-state'
 import { liveEditions, serviceDate, serviceEditionLayer } from '../service-day'
 import { findField } from '../template'
 import { VENUE_MENU_TEMPLATE } from '../templates/venue-menu'
-import { type ApplyResult, applyInTransaction } from './apply'
+import { type ApplyResult, applyInTransaction, requireVenue } from './apply'
 import { lockTenantDocument } from './lock'
 import { lockLiveVenue, venueRefusalText } from './venue-lock'
 
@@ -96,6 +97,7 @@ export async function setSoldOutTonight(
   pool: DbPool,
   tenantId: string,
   input: SetSoldOutInput,
+  authority: Authority<'edit'>,
   options: { readonly now?: Date } = {},
 ): Promise<SoldOutResult> {
   const parsed = SetSoldOutSchema.safeParse(input)
@@ -103,6 +105,7 @@ export async function setSoldOutTonight(
     throw new SoldOutError('invalid_input', parsed.error.issues[0]?.message ?? 'invalid input')
   }
   const { venueId, itemIds, soldOut, actor } = parsed.data
+  requireVenue(authority, venueId)
   const now = options.now ?? new Date()
   const unique = [...new Set(itemIds)]
   return withTenantWrite(pool, tenantId, async (tx) => {
@@ -130,7 +133,7 @@ export async function setSoldOutTonight(
       observedAt: now.toISOString(),
       ops,
     }
-    const result = await applyInTransaction(tx, tenantId, changeSet, { atomic: true })
+    const result = await applyInTransaction(tx, tenantId, changeSet, authority, { atomic: true })
     return { ...result, day }
   })
 }

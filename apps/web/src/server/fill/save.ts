@@ -2,6 +2,7 @@
 // each. The browser sends the rows, never a write: each is planned again here (`./plan`), over what
 // its item holds under core's document lock (`writeEnrichment` calls back). Plain functions of a
 // database pool; `actions.ts` wraps them. An answer names our ids and the list's own keys only.
+
 import {
   type Actor,
   findField,
@@ -10,6 +11,7 @@ import {
   type NodeId,
   VENUE_MENU_TEMPLATE,
 } from '@restro/core'
+import type { Authority } from '@restro/core/apply'
 import {
   type EnrichmentChange,
   type EnrichmentError,
@@ -71,6 +73,7 @@ export async function saveFillRows(
   { pool, tenantId, venueId, menuId }: FillScope,
   menu: FillMenu,
   { runId, actor, rows }: { runId: string; actor: Actor; rows: readonly FillSaveRow[] },
+  authority: Authority<'fill'>,
 ): Promise<{ readonly ok: true; readonly rows: readonly FillRowResult[] } | Refused> {
   const choices = rows.map((row) => itemOfRow(menu, row))
   // A suggestion counts only when the person chose it, and then the row carries the item's id.
@@ -96,6 +99,7 @@ export async function saveFillRows(
       pool,
       tenantId,
       { venueId, menuId, runId, itemId: itemId as NodeId, actor },
+      authority,
       (held) => planRow(menu, itemId, row, held),
     )
     if (!answer.ok) return { ok: false, error: answer.error }

@@ -1,6 +1,7 @@
 // Integration tests of the structural half of apply() on a real Postgres, as restro_app (brief
 // S2-06a): moveNode (reorder, reparent, depth, cycles, other menus, groups and options), the
 // structural changelog rows (`events.op`), atomic change sets, and loadUnplacedItems.
+
 import {
   createPool,
   type DbPool,
@@ -14,6 +15,7 @@ import { withTenantWrite } from '@restro/db/write'
 import { asc, eq, sql } from 'drizzle-orm'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { seedAuthority } from '../access/seed-authority'
 
 import { CHANGE_SET_OP_NAMES, type ChangeSet } from '../change-set'
 import { mergeDocumentParts } from '../document/merge'
@@ -60,7 +62,7 @@ describe.skipIf(!hasDatabase)('structure: moveNode, structural events, atomic, u
   }
   const manual = (ops: unknown[]) => changeSet('manual', ops)
   const run = (ops: unknown[], options?: { atomic?: boolean }) =>
-    apply(app, tenant, manual(ops), options)
+    apply(app, tenant, manual(ops), seedAuthority(tenant), options)
   const codesOf = (result: ApplyResult) => result.rejected.map((rejection) => rejection.code)
 
   const nodeOf = async (id: string) =>
@@ -90,6 +92,7 @@ describe.skipIf(!hasDatabase)('structure: moveNode, structural events, atomic, u
           sortKey: 'end',
         },
       ]),
+      seedAuthority(tenantId),
     )
     expect(result.rejected).toEqual([])
     return id
@@ -260,6 +263,7 @@ describe.skipIf(!hasDatabase)('structure: moveNode, structural events, atomic, u
         changeSet(`till:${integration}`, [
           { op: 'moveNode', node: { id: section }, parent: { id: menu.id }, sortKey: 'end' },
         ]),
+        seedAuthority(tenant),
       )
       expect(codesOf(result)).toEqual(['source_not_allowed'])
     })
@@ -613,6 +617,7 @@ describe.skipIf(!hasDatabase)('structure: moveNode, structural events, atomic, u
               mappingVersion: 1,
             },
           ]),
+          seedAuthority(tenant),
         )
         expect(result.rejected).toEqual([])
         expect((await loadUnplacedItems(app, tenant, posMenu.id)).itemIds).toContain(tillItem)
@@ -657,6 +662,7 @@ describe.skipIf(!hasDatabase)('structure: moveNode, structural events, atomic, u
             mappingVersion: 1,
           },
         ]),
+        seedAuthority(tenant),
       )
       expect(result.rejected).toEqual([])
       expect((await loadUnplacedItems(app, tenant, secondMenu.id)).itemIds).toContain(item)
@@ -723,6 +729,7 @@ describe.skipIf(!hasDatabase)('structure: moveNode, structural events, atomic, u
         manual([
           { op: 'createNode', id: newId('nd'), nodeType: 'item', parent: null, status: 'active' },
         ]),
+        seedAuthority(otherTenant),
       )
       const ours = await loadUnplacedItems(app, tenant, menu.id)
       expect(ours.itemIds).not.toContain(theirs.createdNodeIds[0])

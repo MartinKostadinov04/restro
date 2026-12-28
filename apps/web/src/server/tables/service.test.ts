@@ -5,6 +5,7 @@
 // the menu routes, and the file downloads. The queue is a fake, and so is the worker's reveal:
 // a code is stored as its hash and a copy only the worker can open (#70), so the fake "reveals"
 // a made-up code per table and the tests compare hashes where they compared codes.
+
 import { generateKeyPairSync } from 'node:crypto'
 import { type ChangeSet, JOB_NAMES, newId } from '@restro/core'
 import {
@@ -23,6 +24,7 @@ import {
   upsertPlaces,
 } from '@restro/core/apply'
 import { roleRows } from '@restro/core/role-rows-testing'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { createPool, type DbPool, type Venue, venues, withTenant } from '@restro/db'
 import { eq } from 'drizzle-orm'
 import type pg from 'pg'
@@ -165,29 +167,34 @@ describe.skipIf(!hasDatabase)('the Table manager service (as the restro_app role
       scope: 'master',
       value,
     })
-    const result = await apply(app, tenant, {
-      id: newId('cs'),
-      source: 'manual',
-      jobId: newId('jb'),
-      actor: 'user:us_test',
-      observedAt: new Date().toISOString(),
-      ops: [
-        {
-          op: 'createNode',
-          id: section,
-          nodeType: 'section',
-          parent: { id: menuId },
-          status: 'active',
-          sortKey: 'end',
-        },
-        manual(section, 'title', { bg_BG: name, en_US: name }),
-        { op: 'createNode', id: item, nodeType: 'item', parent: null, status: 'active' },
-        manual(item, 'name', { bg_BG: `${name} 1`, en_US: `${name} 1` }),
-        manual(item, 'price', { amount_minor: 900, currency: 'EUR' }),
-        manual(item, 'allergens', []),
-        { op: 'setPlacement', item: { id: item }, section: { id: section }, sortKey: 'end' },
-      ],
-    } as ChangeSet)
+    const result = await apply(
+      app,
+      tenant,
+      {
+        id: newId('cs'),
+        source: 'manual',
+        jobId: newId('jb'),
+        actor: 'user:us_test',
+        observedAt: new Date().toISOString(),
+        ops: [
+          {
+            op: 'createNode',
+            id: section,
+            nodeType: 'section',
+            parent: { id: menuId },
+            status: 'active',
+            sortKey: 'end',
+          },
+          manual(section, 'title', { bg_BG: name, en_US: name }),
+          { op: 'createNode', id: item, nodeType: 'item', parent: null, status: 'active' },
+          manual(item, 'name', { bg_BG: `${name} 1`, en_US: `${name} 1` }),
+          manual(item, 'price', { amount_minor: 900, currency: 'EUR' }),
+          manual(item, 'allergens', []),
+          { op: 'setPlacement', item: { id: item }, section: { id: section }, sortKey: 'end' },
+        ],
+      } as ChangeSet,
+      seedAuthority(tenant),
+    )
     expect(result.rejected).toEqual([])
   }
 

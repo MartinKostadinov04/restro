@@ -1,9 +1,11 @@
 // Integration tests of the source plumbing the dev seed and the sync use: an integration per
 // host (create, update), and tier-1 records that are appended only when their content is new.
+
 import { createPool, type DbPool, integrations, sourceRecords, withTenant } from '@restro/db'
 import { asc, eq } from 'drizzle-orm'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { seedAuthority } from '../access/seed-authority'
 
 import type { ChangeSet } from '../change-set'
 import { newId } from '../ids'
@@ -309,9 +311,12 @@ describe.skipIf(!hasDatabase)('integrations and source records (as the restro_ap
         },
       ],
     }
-    expect((await apply(app, tenant, changeSet)).rejected).toEqual([])
+    expect((await apply(app, tenant, changeSet, seedAuthority(tenant))).rejected).toEqual([])
     // And again: nothing new.
-    expect(await apply(app, tenant, changeSet)).toMatchObject({ applied: 0, unchanged: 3 })
+    expect(await apply(app, tenant, changeSet, seedAuthority(tenant))).toMatchObject({
+      applied: 0,
+      unchanged: 3,
+    })
   })
 
   it('refuses a malformed tenant id, scope and record id', async () => {

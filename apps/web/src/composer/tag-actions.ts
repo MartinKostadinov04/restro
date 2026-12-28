@@ -7,6 +7,7 @@
 // table), the assignment of tags to items through `setTagItems`, which builds one
 // atomic change set for `apply()` (rule 1). Then it revalidates the venue page so the client gets the fresh
 // view in the same round trip.
+
 import { idSchema, TagColorSchema, TagLabelSchema } from '@restro/core'
 import {
   ApplyError,
@@ -24,6 +25,7 @@ import { z } from 'zod'
 import { action, type Refusal } from '@/server/action'
 import { getPool } from '@/server/db'
 import { logError } from '@/server/log'
+import { menuAuthorityOf, refusedPermission } from '@/server/menu-authority'
 import { type PersonRecord, personRecord } from '@/server/restro-record'
 import { revalidateVenueScreens } from '@/server/revalidate-venue'
 import { canEditMenu } from '@/server/roles'
@@ -182,14 +184,22 @@ export const setTagItemsAction = action(
     // Only this venue's items (RR-72; screen review 11-18, S29), as the sold-out action checks.
     const ours = await itemsOfVenue(getPool(), tenantId, id, itemIds)
     if (itemIds.some((itemId) => !ours.has(itemId))) return NOT_FOUND
-    const { actor } = await personRecord({
+    const signIn = {
       tenantId,
       userId: person.user.id,
       sessionId: person.sessionId,
-    })
+      venueId: id,
+    }
+    const { actor } = await personRecord(signIn)
     try {
-      await setTagItems(getPool(), tenantId, { venueId: id, ...change, actor })
+      await setTagItems(
+        getPool(),
+        tenantId,
+        { venueId: id, ...change, actor },
+        await menuAuthorityOf(signIn),
+      )
     } catch (error) {
+      if (refusedPermission(error)) return { ok: false, error: 'not_allowed' }
       if (error instanceof ApplyError && error.code === 'change_set_rejected') {
         const codes = error.rejected.map((rejection) => rejection.code).join(',')
         logError('composer_tags_rejected', new Error(`rejected: ${codes}`))

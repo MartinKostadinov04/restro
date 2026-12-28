@@ -4,6 +4,7 @@
 // organisation's venues hidden by row-level security, and the same number of queries however many
 // venues there are; and `unpublishVenueAction`, which turns a live card into a draft. The session
 // and the job queue are the only fakes. Skipped without a database.
+
 import { JOB_NAMES, newId } from '@restro/core'
 import {
   apply,
@@ -18,6 +19,7 @@ import {
   updateIntegration,
   upsertBarsyVenues,
 } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { openCardPayment } from '@restro/core/service'
 import pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -76,29 +78,34 @@ describe.skipIf(!hasDatabase)('listVenueCards (as the restro_app role)', () => {
         scope: 'master',
         value,
       })
-      const result = await apply(getPool(), tenantId, {
-        id: newId('cs'),
-        source: 'manual',
-        jobId: newId('jb'),
-        actor: 'user:us_test',
-        observedAt: new Date().toISOString(),
-        ops: [
-          {
-            op: 'createNode',
-            id: section,
-            nodeType: 'section',
-            parent: { id: menu.id },
-            status: 'active',
-            sortKey: 'end',
-          },
-          manual(section, 'title', { bg_BG: 'Main', en_US: 'Main' }),
-          { op: 'createNode', id: item, nodeType: 'item', parent: null, status: 'active' },
-          manual(item, 'name', { bg_BG: 'Item', en_US: 'Item' }),
-          manual(item, 'price', { amount_minor: 900, currency: 'EUR' }),
-          manual(item, 'allergens', []),
-          { op: 'setPlacement', item: { id: item }, section: { id: section }, sortKey: 'end' },
-        ],
-      } as never)
+      const result = await apply(
+        getPool(),
+        tenantId,
+        {
+          id: newId('cs'),
+          source: 'manual',
+          jobId: newId('jb'),
+          actor: 'user:us_test',
+          observedAt: new Date().toISOString(),
+          ops: [
+            {
+              op: 'createNode',
+              id: section,
+              nodeType: 'section',
+              parent: { id: menu.id },
+              status: 'active',
+              sortKey: 'end',
+            },
+            manual(section, 'title', { bg_BG: 'Main', en_US: 'Main' }),
+            { op: 'createNode', id: item, nodeType: 'item', parent: null, status: 'active' },
+            manual(item, 'name', { bg_BG: 'Item', en_US: 'Item' }),
+            manual(item, 'price', { amount_minor: 900, currency: 'EUR' }),
+            manual(item, 'allergens', []),
+            { op: 'setPlacement', item: { id: item }, section: { id: section }, sortKey: 'end' },
+          ],
+        } as never,
+        seedAuthority(tenantId),
+      )
       expect(result.rejected).toEqual([])
       await publishMenu(getPool(), tenantId, {
         menuId: menu.id,

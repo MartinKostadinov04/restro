@@ -12,10 +12,11 @@ import { type WriteTx, withTenantWrite } from '@restro/db/write'
 import { and, eq, inArray, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
+import type { Authority } from '../access'
 import { ActorSchema, type ChangeSet, type ChangeSetOp } from '../change-set'
 import { idSchema, newId } from '../ids'
 import { PAYMENT_MODES } from '../templates/venue-menu'
-import { type ApplyResult, applyInTransaction } from './apply'
+import { type ApplyResult, applyInTransaction, requireVenue } from './apply'
 import { lockTenantDocument } from './lock'
 import { lockLiveVenue, venueRefusalText } from './venue-lock'
 
@@ -64,6 +65,7 @@ export async function setItemPaymentMode(
   pool: DbPool,
   tenantId: string,
   input: SetItemPaymentModeInput,
+  authority: Authority<'edit'>,
   options: { readonly now?: Date } = {},
 ): Promise<ApplyResult> {
   const parsed = SetItemPaymentModeSchema.safeParse(input)
@@ -71,6 +73,7 @@ export async function setItemPaymentMode(
     throw new PaymentModeError(parsed.error.issues[0]?.message ?? 'invalid input')
   }
   const { venueId, itemIds, mode, actor } = parsed.data
+  requireVenue(authority, venueId)
   const unique = [...new Set(itemIds)]
   return withTenantWrite(pool, tenantId, async (tx) => {
     await lockTenantDocument(tx, tenantId)
@@ -108,7 +111,7 @@ export async function setItemPaymentMode(
       observedAt: (options.now ?? new Date()).toISOString(),
       ops,
     }
-    return applyInTransaction(tx, tenantId, changeSet, { atomic: true })
+    return applyInTransaction(tx, tenantId, changeSet, authority, { atomic: true })
   })
 }
 

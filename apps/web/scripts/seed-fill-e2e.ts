@@ -7,8 +7,10 @@
 //
 // Like `db:seed:dev` this refuses to run unless NODE_ENV is development and the database is on
 // this machine.
+
 import { type ChangeSet, type NodeId, newId } from '@restro/core'
 import { apply, provisionMenu, provisionVenue } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { authOrganization, nodes, venues, withTenant } from '@restro/db'
 import { eq, inArray } from 'drizzle-orm'
 import pg from 'pg'
@@ -120,42 +122,47 @@ async function seed(): Promise<void> {
             ...(nodeType === 'section' ? { sortKey: 'end' } : {}),
           },
         ]
-  const result = await apply(pool, organizationId, {
-    id: newId('cs'),
-    source: 'manual',
-    jobId: newId('jb'),
-    actor: 'system',
-    observedAt: new Date().toISOString(),
-    ops: [
-      ...SECTIONS.flatMap((section) => [
-        ...create(section.id, 'section', menu.id),
-        manual(section.id, 'title', { bg_BG: section.bg, en_US: section.en }),
-      ]),
-      ...ITEMS.flatMap((item) => [
-        ...create(item.id, 'item', null),
-        manual(item.id, 'name', { bg_BG: item.bg, en_US: item.en }),
-        manual(item.id, 'price', { amount_minor: item.price, currency: 'EUR' }),
-        ...['description', 'portion', 'image'].map((fieldKey) => ({
-          op: 'clearField',
-          node: { id: item.id },
-          fieldKey,
-          layer: 'manual',
-          scope: 'master',
-        })),
-        ...(known.has(item.id)
-          ? []
-          : [
-              {
-                op: 'setPlacement',
-                item: { id: item.id },
-                section: { id: SECTIONS[item.section].id },
-                sortKey: 'end',
-              },
-            ]),
-      ]),
-      manual(ITEMS[0].id, 'description', DESCRIBED),
-    ],
-  } as ChangeSet)
+  const result = await apply(
+    pool,
+    organizationId,
+    {
+      id: newId('cs'),
+      source: 'manual',
+      jobId: newId('jb'),
+      actor: 'system',
+      observedAt: new Date().toISOString(),
+      ops: [
+        ...SECTIONS.flatMap((section) => [
+          ...create(section.id, 'section', menu.id),
+          manual(section.id, 'title', { bg_BG: section.bg, en_US: section.en }),
+        ]),
+        ...ITEMS.flatMap((item) => [
+          ...create(item.id, 'item', null),
+          manual(item.id, 'name', { bg_BG: item.bg, en_US: item.en }),
+          manual(item.id, 'price', { amount_minor: item.price, currency: 'EUR' }),
+          ...['description', 'portion', 'image'].map((fieldKey) => ({
+            op: 'clearField',
+            node: { id: item.id },
+            fieldKey,
+            layer: 'manual',
+            scope: 'master',
+          })),
+          ...(known.has(item.id)
+            ? []
+            : [
+                {
+                  op: 'setPlacement',
+                  item: { id: item.id },
+                  section: { id: SECTIONS[item.section].id },
+                  sortKey: 'end',
+                },
+              ]),
+        ]),
+        manual(ITEMS[0].id, 'description', DESCRIBED),
+      ],
+    } as ChangeSet,
+    seedAuthority(organizationId),
+  )
   if (result.rejected.length > 0) throw new Error('the fill e2e fixtures were refused')
 
   // No earlier uploads. The app role cannot delete these.

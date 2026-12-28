@@ -2,7 +2,9 @@
 // the restro_app role: what each action writes, who may call it (owners and admins), the refusals
 // of a venue fed by a till (`till_venue`) and of the live menu (`menu_live`), the bin and restore,
 // "Set live" queuing a publish of the menu, and the import of a hand-made venue's menu. The
-// session and the job queue are the only fakes.
+// session and the job queue are the only fakes: the roles are real rows, because core reads them
+// again when a menu is copied (D212).
+
 import { type ChangeSet, JOB_NAMES, newId } from '@restro/core'
 import {
   apply,
@@ -15,6 +17,8 @@ import {
   provisionVenue,
   upsertBarsyVenues,
 } from '@restro/core/apply'
+import { roleRows } from '@restro/core/role-rows-testing'
+import { seedAuthority } from '@restro/core/seed-authority'
 import type pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -32,7 +36,7 @@ import {
 import { venueScreenPaths } from './revalidate-venue'
 import { hasDatabase, openOwnerPool, testSlug, useTestServerEnvironment } from './test-database'
 
-const asked = vi.hoisted(() => ({ tenantId: '', role: 'owner' }))
+const asked = vi.hoisted(() => ({ tenantId: '', role: 'owner', people: new Map<string, string>() }))
 const revalidated = vi.hoisted(() => [] as string[])
 const queue = vi.hoisted(() => ({
   jobs: [] as { name: string; data: Record<string, unknown> }[],
@@ -41,7 +45,7 @@ const queue = vi.hoisted(() => ({
 
 vi.mock('@/server/session', () => ({
   requireTenant: async () => ({
-    user: { id: 'us_s4tester', name: 'Tester', email: 'tester@example.test' },
+    user: { id: asked.people.get(asked.role), name: 'Tester', email: 'tester@example.test' },
     sessionId: 'tester-session',
     organizations: [],
     organization: { id: asked.tenantId, name: 'S4 club', slug: 's4-club', role: asked.role },
@@ -80,6 +84,25 @@ describe.skipIf(!hasDatabase)('the menu actions (as the restro_app role)', () =>
     await provisionTenant(getPool(), { tenantId: tenant, name: 'S4 club' })
     await provisionTenant(getPool(), { tenantId: otherTenant, name: 'Another club' })
     asked.tenantId = tenant
+    await owner.query('insert into restro.auth_organization (id, name, slug) values ($1, $2, $3)', [
+      tenant,
+      'S4 club',
+      tenant.toLowerCase().replaceAll('_', '-'),
+    ])
+    for (const role of ['owner', 'admin', 'member'] as const) {
+      const userId = `menu-${newId('us').slice(3)}`
+      asked.people.set(role, userId)
+      await owner.query('insert into restro.auth_user (id, name, email) values ($1, $2, $3)', [
+        userId,
+        'Tester',
+        `${userId}@example.test`,
+      ])
+      await owner.query(
+        'insert into restro.auth_member (id, organization_id, user_id, role) values ($1, $2, $3, $4)',
+        [`mb-${userId}`, tenant, userId, 'member'],
+      )
+      if (role !== 'member') await roleRows(owner, tenant).holdEverywhere(userId, role)
+    }
     handMade = (await provisionVenue(getPool(), tenant, { name: 'By hand', slug: testSlug('s4') }))
       .id
     liveMenu = (await provisionMenu(getPool(), tenant, handMade)).id
@@ -110,6 +133,9 @@ describe.skipIf(!hasDatabase)('the menu actions (as the restro_app role)', () =>
 
   afterAll(async () => {
     if (owner) {
+      const people = [...asked.people.values()]
+      await owner.query('delete from restro.auth_member where user_id = any($1)', [people])
+      await owner.query('delete from restro.auth_organization where id = $1', [tenant])
       const tenants = [tenant, otherTenant]
       for (const table of [
         'job_runs',
@@ -122,12 +148,16 @@ describe.skipIf(!hasDatabase)('the menu actions (as the restro_app role)', () =>
         'barsy_venues',
         'integrations',
         'menu_routes',
+        'role_assignments',
+        'staff_members',
+        'roles',
         'menus',
         'nodes',
         'venues',
       ]) {
         await owner.query(`delete from restro.${table} where tenant_id = any($1)`, [tenants])
       }
+      await owner.query('delete from restro.auth_user where id = any($1)', [people])
       await owner.query('delete from restro.tenants where id = any($1)', [tenants])
       await owner.end()
     }
@@ -268,7 +298,7 @@ describe.skipIf(!hasDatabase)('the menu actions (as the restro_app role)', () =>
             menuId: made.menu.id,
             venueId: handMade,
             reason: 'manual',
-            actor: 'user:us_s4tester',
+            actor: `user:${asked.people.get('owner')}`,
           },
         },
       ])
@@ -346,7 +376,7 @@ describe.skipIf(!hasDatabase)('the menu actions (as the restro_app role)', () =>
         id: newId('cs'),
         source: 'manual',
         jobId: newId('jb'),
-        actor: 'user:us_s4tester',
+        actor: 'system',
         observedAt: new Date().toISOString(),
         ops: [
           {
@@ -369,7 +399,9 @@ describe.skipIf(!hasDatabase)('the menu actions (as the restro_app role)', () =>
           { op: 'setPlacement', item: { id: item }, section: { id: section }, sortKey: 'end' },
         ],
       } as ChangeSet
-      expect((await apply(getPool(), tenant, changeSet)).rejected).toEqual([])
+      expect((await apply(getPool(), tenant, changeSet, seedAuthority(tenant))).rejected).toEqual(
+        [],
+      )
 
       const imported = await importMenuAction({
         fromVenueId: source,

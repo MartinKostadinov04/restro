@@ -2,6 +2,7 @@
 // lifecycle, its events and `state_changed_at`, seen/hash bookkeeping, refusals, the enrichment
 // that a state change never touches, the resolver hiding and showing the node) and
 // `onlyIfUnplaced` placements (a re-sync never undoes the manager's arrangement).
+
 import {
   createPool,
   type DbPool,
@@ -15,6 +16,7 @@ import { withTenantWrite } from '@restro/db/write'
 import { and, asc, eq, sql } from 'drizzle-orm'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { seedAuthority } from '../access/seed-authority'
 
 import type { ChangeSet, SourceLink } from '../change-set'
 import { sha256Hex } from '../hash'
@@ -59,9 +61,10 @@ describe.skipIf(!hasDatabase)('setLinkState and onlyIfUnplaced (as the restro_ap
       ops,
     } as ChangeSet
   }
-  const barsy = (ops: unknown[]) => apply(app, tenant, changeSet(`till:${integration}`, ops))
+  const barsy = (ops: unknown[]) =>
+    apply(app, tenant, changeSet(`till:${integration}`, ops), seedAuthority(tenant))
   const manual = (ops: unknown[], options?: { atomic?: boolean }) =>
-    apply(app, tenant, changeSet('manual', ops), options)
+    apply(app, tenant, changeSet('manual', ops), seedAuthority(tenant), options)
 
   const barsyField = (link: SourceLink, fieldKey: string, value: unknown, scope = 'master') => ({
     op: 'setField',
@@ -342,7 +345,12 @@ describe.skipIf(!hasDatabase)('setLinkState and onlyIfUnplaced (as the restro_ap
       const fromPerson = await manual([setLinkState(art, 'missing')])
       expect(codesOf(fromPerson)).toEqual([[0, 'source_not_allowed']])
       await expect(
-        apply(app, tenant, changeSet(`till:${newId('in')}`, [setLinkState(art, 'missing')])),
+        apply(
+          app,
+          tenant,
+          changeSet(`till:${newId('in')}`, [setLinkState(art, 'missing')]),
+          seedAuthority(tenant),
+        ),
       ).rejects.toMatchObject({ code: 'invalid_change_set' })
       expect((await linkRow(art)).state).toBe('active')
     })

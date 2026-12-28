@@ -19,6 +19,7 @@ import {
   updateIntegration,
   upsertBarsyVenues,
 } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { type DbPool, venues, withTenant } from '@restro/db'
 import { eq } from 'drizzle-orm'
 
@@ -101,6 +102,7 @@ export async function seedDemoBar(pool: DbPool, tenantId: string): Promise<Seede
       menuId: menu.id,
       records,
     }),
+    seedAuthority(tenantId),
   )
   if (pull.rejected.length > 0) {
     throw new Error(

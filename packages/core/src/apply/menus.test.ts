@@ -1,9 +1,11 @@
 // Integration tests on a real Postgres (as restro_app): a venue's menus (D88, D90, D91, D92;
 // adjustments M1): several per venue, exactly one live, named, ordered, binned and restored,
 // the one-time copy into another hand-made venue, and what a till venue is refused.
+
 import { createPool, type DbPool } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { seedAuthority } from '../access/seed-authority'
 
 import type { Actor, ChangeSet } from '../change-set'
 import { type NodeId, newId } from '../ids'
@@ -219,16 +221,21 @@ describe.skipIf(!hasDatabase)('menus of a venue (as the restro_app role)', () =>
         { op: 'setPlacement', item: { id: item }, section: { id: section }, sortKey: 'end' },
       ],
     }
-    const seeded = await apply(app, tenant, seed)
+    const seeded = await apply(app, tenant, seed, seedAuthority(tenant))
     expect(seeded.rejected).toEqual([])
 
-    const imported = await importMenu(app, tenant, {
-      fromVenueId: handA,
-      fromMenuId: firstA,
-      toVenueId: handB,
-      name: 'Copied',
-      actor,
-    })
+    const imported = await importMenu(
+      app,
+      tenant,
+      {
+        fromVenueId: handA,
+        fromMenuId: firstA,
+        toVenueId: handB,
+        name: 'Copied',
+        actor,
+      },
+      seedAuthority(tenant, 'copy', { venueId: handB, fromVenueId: handA }),
+    )
     expect(imported.ok).toBe(true)
     if (!imported.ok) return
     expect(imported.menu).toMatchObject({ venueId: handB, name: 'Copied', live: false })
@@ -268,33 +275,62 @@ describe.skipIf(!hasDatabase)('menus of a venue (as the restro_app role)', () =>
 
   it('refuses a copy from or into a till venue, from a binned or foreign menu, or into itself', async () => {
     const base = { fromVenueId: handA, fromMenuId: firstA, actor }
-    expect(await importMenu(app, tenant, { ...base, toVenueId: till })).toMatchObject({
+    expect(
+      await importMenu(
+        app,
+        tenant,
+        { ...base, toVenueId: till },
+        seedAuthority(tenant, 'copy', { venueId: till, fromVenueId: base.fromVenueId }),
+      ),
+    ).toMatchObject({
       ok: false,
       error: 'till_venue',
     })
     const tillMenus = await listMenus(app, tenant, till)
     expect(
-      await importMenu(app, tenant, {
-        fromVenueId: till,
-        fromMenuId: tillMenus[0]?.id ?? '',
-        toVenueId: handB,
-        actor,
-      }),
+      await importMenu(
+        app,
+        tenant,
+        {
+          fromVenueId: till,
+          fromMenuId: tillMenus[0]?.id ?? '',
+          toVenueId: handB,
+          actor,
+        },
+        seedAuthority(tenant, 'copy', { venueId: handB, fromVenueId: till }),
+      ),
     ).toMatchObject({ ok: false, error: 'till_venue' })
     expect(
-      await importMenu(app, tenant, {
-        fromVenueId: handB,
-        fromMenuId: firstA,
-        toVenueId: handA,
-        actor,
-      }),
+      await importMenu(
+        app,
+        tenant,
+        {
+          fromVenueId: handB,
+          fromMenuId: firstA,
+          toVenueId: handA,
+          actor,
+        },
+        seedAuthority(tenant, 'copy', { venueId: handA, fromVenueId: handB }),
+      ),
     ).toMatchObject({ ok: false, error: 'unknown_source' })
-    expect(await importMenu(app, tenant, { ...base, toVenueId: handA })).toMatchObject({
+    expect(
+      await importMenu(
+        app,
+        tenant,
+        { ...base, toVenueId: handA },
+        seedAuthority(tenant, 'copy', { venueId: handA, fromVenueId: base.fromVenueId }),
+      ),
+    ).toMatchObject({
       ok: false,
       error: 'invalid_input',
     })
     expect(
-      await importMenu(app, tenant, { ...base, toVenueId: handB, actor: 'nobody' }),
+      await importMenu(
+        app,
+        tenant,
+        { ...base, toVenueId: handB, actor: 'nobody' },
+        seedAuthority(tenant, 'copy', { venueId: handB, fromVenueId: base.fromVenueId }),
+      ),
     ).toMatchObject({ ok: false, error: 'invalid_input' })
   })
 })

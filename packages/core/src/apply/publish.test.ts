@@ -3,11 +3,13 @@
 // notice that never holds (D191), approval and rejection of a publish held before D191,
 // first-published dates, tenant isolation, concurrency, and the database's own refusal to change a
 // snapshot.
+
 import { createPool, type DbPool, itemFirstPublished, snapshots, withTenant } from '@restro/db'
 import { withTenantWrite } from '@restro/db/write'
 import { eq, sql } from 'drizzle-orm'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { seedAuthority } from '../access/seed-authority'
 
 import type { ChangeSet } from '../change-set'
 import { sha256Hex } from '../hash'
@@ -117,7 +119,7 @@ describe.skipIf(!hasDatabase)('publishing against Postgres (as the restro_app ro
     mappingVersion: 1,
   })
   async function run(ops: unknown[], source = 'manual') {
-    const result = await apply(app, tenant, changeSet(source, ops))
+    const result = await apply(app, tenant, changeSet(source, ops), seedAuthority(tenant))
     expect(result.rejected).toEqual([])
   }
   const eur = (amountMinor: number) => ({ amount_minor: amountMinor, currency: 'EUR' })
@@ -708,14 +710,19 @@ describe.skipIf(!hasDatabase)('V10 names its cause (#25, #1039)', () => {
     value,
   })
   async function run(ops: unknown[]) {
-    const result = await apply(app, tenant, {
-      id: newId('cs'),
-      source: 'manual',
-      jobId: newId('jb'),
-      actor: 'user:us_test',
-      observedAt: new Date().toISOString(),
-      ops,
-    } as ChangeSet)
+    const result = await apply(
+      app,
+      tenant,
+      {
+        id: newId('cs'),
+        source: 'manual',
+        jobId: newId('jb'),
+        actor: 'user:us_test',
+        observedAt: new Date().toISOString(),
+        ops,
+      } as ChangeSet,
+      seedAuthority(tenant),
+    )
     expect(result.rejected).toEqual([])
   }
   const item = (id: string, name: string) => [

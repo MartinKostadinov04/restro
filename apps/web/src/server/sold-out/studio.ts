@@ -10,7 +10,7 @@
 // refuses. If the menu change then fails, the Log keeps a line saying the person marked the items,
 // which is true of the tap, and the Studio says it was not saved.
 import { newId, type PersonActor, type VenueId } from '@restro/core'
-import { applyService } from '@restro/core/service'
+import { applyService, menuAuthority } from '@restro/core/service'
 import type { DbPool } from '@restro/db'
 
 import { logError } from '../log'
@@ -62,15 +62,17 @@ export async function markSoldOutInStudio(
   input: { readonly itemIds: readonly string[]; readonly soldOut: boolean },
 ): Promise<SoldOutResult> {
   if (!scope.canMark) return { ok: false, error: 'not_allowed' }
+  const { tenantId, venueId } = scope
+  const actor = await signedInActor(scope)
   const { result } = await applyService(
     scope.pool,
     { type: 'sold_out.mark', itemIds: [...input.itemIds], soldOut: input.soldOut },
     {
-      tenantId: scope.tenantId,
-      venueId: scope.venueId,
+      tenantId,
+      venueId,
       origin: 'staff',
       via: 'studio',
-      actor: await signedInActor(scope),
+      actor,
       jobId: newId('jb'),
     },
   )
@@ -78,9 +80,10 @@ export async function markSoldOutInStudio(
   const saved = await setItemsSoldOut(
     {
       pool: scope.pool,
-      tenantId: scope.tenantId,
-      venueId: scope.venueId,
+      tenantId,
+      venueId,
       actor: scope.account,
+      authority: menuAuthority({ tenantId, venueId, actor }),
       // Checked above, and the command agreed.
       canMark: true,
     },

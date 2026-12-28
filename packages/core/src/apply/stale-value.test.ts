@@ -3,11 +3,13 @@
 // it with `stale_value`, handing back the stored value, when the slot holds something else. A
 // write without `expected` behaves as before; writes to different fields never block each
 // other. As the restro_app role on a real Postgres; skipped without a database.
+
 import { createPool, type DbPool, events, fieldValues, withTenant } from '@restro/db'
 import { withTenantWrite } from '@restro/db/write'
 import { asc, eq, sql } from 'drizzle-orm'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { seedAuthority } from '../access/seed-authority'
 
 import type { ChangeSet } from '../change-set'
 import { sha256Hex } from '../hash'
@@ -33,7 +35,8 @@ describe.skipIf(!hasDatabase)('a save based on a value changed since (as restro_
       observedAt: new Date().toISOString(),
       ops,
     }) as ChangeSet
-  const save = (ops: unknown[]) => apply(app, tenant, changeSet('manual', ops))
+  const save = (ops: unknown[]) =>
+    apply(app, tenant, changeSet('manual', ops), seedAuthority(tenant))
   const set = (node: NodeId, fieldKey: string, value: unknown, extra: object = {}) => ({
     op: 'setField',
     node: { id: node },
@@ -241,6 +244,7 @@ describe.skipIf(!hasDatabase)('a save based on a value changed since (as restro_
         { op: 'linkSource', node: { id: item }, link },
         till('name', { bg_BG: 'Негрони', en_US: 'Negroni' }),
       ]),
+      seedAuthority(tenant),
     )
     expect(pulled.rejected).toEqual([])
     const basis = { bg_BG: 'Негрони', en_US: 'Negroni' }
@@ -270,7 +274,8 @@ describe.skipIf(!hasDatabase)('a save based on a value changed since (as restro_
     const MOVED = { bg_BG: 'Негрони', en_US: 'Negroni Sbagliato' }
     const OURS = { bg_BG: 'Негрони', en_US: 'Negroni, ours' }
 
-    const pull = (ops: unknown[]) => apply(app, tenant, changeSet(`till:${integration}`, ops))
+    const pull = (ops: unknown[]) =>
+      apply(app, tenant, changeSet(`till:${integration}`, ops), seedAuthority(tenant))
     const tillName = (item: NodeId, value: unknown) => ({
       op: 'setField',
       node: { id: item },

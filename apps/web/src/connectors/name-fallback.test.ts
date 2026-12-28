@@ -5,6 +5,7 @@
 import type { AssetStore } from '@restro/assets'
 import { type ChangeSet, newId } from '@restro/core'
 import { apply, provisionMenu, provisionTenant, provisionVenue } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { createPool, type DbPool, withTenant } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -160,97 +161,107 @@ describe.skipIf(!hasDatabase)('names that are the till’s own, against Postgres
     })
     await insertRecord(record.combo, 'article_supplements', '1', [{ supplement_group_name: 'Own' }])
 
-    await apply(app, tenant, {
-      id: newId('cs'),
-      source: `till:${integration}`,
-      jobId: newId('jb'),
-      actor: `integration:${integration}`,
-      observedAt: new Date().toISOString(),
-      ops: [
-        {
-          op: 'createNode',
-          id: section.own,
-          nodeType: 'section',
-          parent: { id: menu.id },
-          status: 'active',
-        },
-        { op: 'linkSource', node: { id: section.own }, link: link('category', '10') },
-        tillSet(section.own, 'title', { bg_BG: 'Own section' }, record.ownCategory),
-        {
-          op: 'createNode',
-          id: section.public,
-          nodeType: 'section',
-          parent: { id: menu.id },
-          status: 'active',
-        },
-        { op: 'linkSource', node: { id: section.public }, link: link('category', '11') },
-        tillSet(section.public, 'title', { bg_BG: 'Public section' }, record.publicCategory),
+    await apply(
+      app,
+      tenant,
+      {
+        id: newId('cs'),
+        source: `till:${integration}`,
+        jobId: newId('jb'),
+        actor: `integration:${integration}`,
+        observedAt: new Date().toISOString(),
+        ops: [
+          {
+            op: 'createNode',
+            id: section.own,
+            nodeType: 'section',
+            parent: { id: menu.id },
+            status: 'active',
+          },
+          { op: 'linkSource', node: { id: section.own }, link: link('category', '10') },
+          tillSet(section.own, 'title', { bg_BG: 'Own section' }, record.ownCategory),
+          {
+            op: 'createNode',
+            id: section.public,
+            nodeType: 'section',
+            parent: { id: menu.id },
+            status: 'active',
+          },
+          { op: 'linkSource', node: { id: section.public }, link: link('category', '11') },
+          tillSet(section.public, 'title', { bg_BG: 'Public section' }, record.publicCategory),
 
-        { op: 'createNode', id: item.own, nodeType: 'item', parent: null, status: 'active' },
-        { op: 'linkSource', node: { id: item.own }, link: link('article', '1') },
-        tillSet(item.own, 'name', { bg_BG: 'Own item' }, record.ownArticle),
-        { op: 'createNode', id: item.typed, nodeType: 'item', parent: null, status: 'active' },
-        { op: 'linkSource', node: { id: item.typed }, link: link('article', '2') },
-        tillSet(item.typed, 'name', { bg_BG: 'Own typed over' }, record.typedArticle),
-        { op: 'createNode', id: item.public, nodeType: 'item', parent: null, status: 'active' },
-        { op: 'linkSource', node: { id: item.public }, link: link('article', '3') },
-        tillSet(item.public, 'name', { bg_BG: 'Public item' }, record.publicArticle),
-        { op: 'createNode', id: item.notAsked, nodeType: 'item', parent: null, status: 'active' },
-        { op: 'linkSource', node: { id: item.notAsked }, link: link('article', '8') },
-        tillSet(item.notAsked, 'name', { bg_BG: 'Old name' }, record.notAskedArticle),
-        // The sync before D75 left the name empty: no value, so nothing to flag until a new pull.
-        { op: 'createNode', id: item.cleared, nodeType: 'item', parent: null, status: 'active' },
-        { op: 'linkSource', node: { id: item.cleared }, link: link('article', '6') },
-        { op: 'createNode', id: item.handMade, nodeType: 'item', parent: null, status: 'active' },
+          { op: 'createNode', id: item.own, nodeType: 'item', parent: null, status: 'active' },
+          { op: 'linkSource', node: { id: item.own }, link: link('article', '1') },
+          tillSet(item.own, 'name', { bg_BG: 'Own item' }, record.ownArticle),
+          { op: 'createNode', id: item.typed, nodeType: 'item', parent: null, status: 'active' },
+          { op: 'linkSource', node: { id: item.typed }, link: link('article', '2') },
+          tillSet(item.typed, 'name', { bg_BG: 'Own typed over' }, record.typedArticle),
+          { op: 'createNode', id: item.public, nodeType: 'item', parent: null, status: 'active' },
+          { op: 'linkSource', node: { id: item.public }, link: link('article', '3') },
+          tillSet(item.public, 'name', { bg_BG: 'Public item' }, record.publicArticle),
+          { op: 'createNode', id: item.notAsked, nodeType: 'item', parent: null, status: 'active' },
+          { op: 'linkSource', node: { id: item.notAsked }, link: link('article', '8') },
+          tillSet(item.notAsked, 'name', { bg_BG: 'Old name' }, record.notAskedArticle),
+          // The sync before D75 left the name empty: no value, so nothing to flag until a new pull.
+          { op: 'createNode', id: item.cleared, nodeType: 'item', parent: null, status: 'active' },
+          { op: 'linkSource', node: { id: item.cleared }, link: link('article', '6') },
+          { op: 'createNode', id: item.handMade, nodeType: 'item', parent: null, status: 'active' },
 
-        // An option is an article too: its name cites the option article's record.
-        {
-          op: 'createNode',
-          id: group,
-          nodeType: 'modifier_group',
-          parent: { id: item.own },
-          status: 'active',
-        },
-        { op: 'linkSource', node: { id: group }, link: link('supplement_group', '1:7') },
-        tillSet(group, 'name', { bg_BG: 'Own' }, record.combo),
-        {
-          op: 'createNode',
-          id: option.own,
-          nodeType: 'option',
-          parent: { id: group },
-          status: 'active',
-        },
-        { op: 'linkSource', node: { id: option.own }, link: link('supplement', '1:7:4') },
-        tillSet(option.own, 'name', { bg_BG: 'Own option' }, record.ownOption),
-        {
-          op: 'createNode',
-          id: option.public,
-          nodeType: 'option',
-          parent: { id: group },
-          status: 'active',
-        },
-        { op: 'linkSource', node: { id: option.public }, link: link('supplement', '1:7:5') },
-        tillSet(option.public, 'name', { bg_BG: 'Public option' }, record.publicOption),
-      ],
-    } as ChangeSet)
+          // An option is an article too: its name cites the option article's record.
+          {
+            op: 'createNode',
+            id: group,
+            nodeType: 'modifier_group',
+            parent: { id: item.own },
+            status: 'active',
+          },
+          { op: 'linkSource', node: { id: group }, link: link('supplement_group', '1:7') },
+          tillSet(group, 'name', { bg_BG: 'Own' }, record.combo),
+          {
+            op: 'createNode',
+            id: option.own,
+            nodeType: 'option',
+            parent: { id: group },
+            status: 'active',
+          },
+          { op: 'linkSource', node: { id: option.own }, link: link('supplement', '1:7:4') },
+          tillSet(option.own, 'name', { bg_BG: 'Own option' }, record.ownOption),
+          {
+            op: 'createNode',
+            id: option.public,
+            nodeType: 'option',
+            parent: { id: group },
+            status: 'active',
+          },
+          { op: 'linkSource', node: { id: option.public }, link: link('supplement', '1:7:5') },
+          tillSet(option.public, 'name', { bg_BG: 'Public option' }, record.publicOption),
+        ],
+      } as ChangeSet,
+      seedAuthority(tenant),
+    )
     // Hand-made item: its name is ours (the manual layer), cites no record.
-    await apply(app, tenant, {
-      id: newId('cs'),
-      source: 'manual',
-      jobId: newId('jb'),
-      actor: `user:${userId}`,
-      observedAt: new Date().toISOString(),
-      ops: [
-        {
-          op: 'setField',
-          node: { id: item.handMade },
-          fieldKey: 'name',
-          layer: 'manual',
-          scope: 'master',
-          value: { bg_BG: 'Made here' },
-        },
-      ],
-    } as ChangeSet)
+    await apply(
+      app,
+      tenant,
+      {
+        id: newId('cs'),
+        source: 'manual',
+        jobId: newId('jb'),
+        actor: `user:${userId}`,
+        observedAt: new Date().toISOString(),
+        ops: [
+          {
+            op: 'setField',
+            node: { id: item.handMade },
+            fieldKey: 'name',
+            layer: 'manual',
+            scope: 'master',
+            value: { bg_BG: 'Made here' },
+          },
+        ],
+      } as ChangeSet,
+      seedAuthority(tenant),
+    )
   })
 
   afterAll(async () => {
@@ -322,7 +333,7 @@ describe.skipIf(!hasDatabase)('names that are the till’s own, against Postgres
     const saved = await saveField(
       scopeOf(item.typed),
       { store: noStore },
-      { userId, account: `user:${userId}` },
+      { userId, account: `user:${userId}`, authority: seedAuthority(tenant) },
       { fieldKey: 'name', value: { bg_BG: 'Typed here' } },
     )
     if (!saved.ok) throw new Error(`save failed: ${saved.error}`)

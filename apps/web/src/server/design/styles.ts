@@ -11,6 +11,7 @@
 // colours, the Advanced roles or the logo (D128). That is why copying another venue's design can
 // never carry that venue's brand: `styleValuesOf` drops the one brand option, and the page puts the
 // reading venue's own body font back.
+
 import {
   type Actor,
   type ChangeSet,
@@ -22,6 +23,7 @@ import {
   type StyleValues,
   styleValuesOf,
 } from '@restro/core'
+import type { Authority } from '@restro/core/apply'
 import { apply } from '@restro/core/apply'
 import { type DbPool, designStyles, venues, withTenant } from '@restro/db'
 import { and, asc, eq, isNull, ne } from 'drizzle-orm'
@@ -172,6 +174,7 @@ export async function saveStyle(
     readonly values: StyleValues
     readonly actor: Actor
   },
+  authority: Authority<'edit'>,
 ): Promise<StyleSaveResult> {
   const content = SavedStyleContentSchema.safeParse({
     name: input.name,
@@ -187,6 +190,7 @@ export async function saveStyle(
     pool,
     tenantId,
     oneOp(input.actor, { op: 'setStyle', styleId: styleId as never, content: content.data }),
+    authority,
   )
   const rejected = result.rejected[0]
   if (rejected === undefined) return { ok: true, styleId }
@@ -198,6 +202,7 @@ export async function setStyleStatus(
   pool: DbPool,
   tenantId: string,
   input: { readonly styleId: string; readonly status: StyleStatus; readonly actor: Actor },
+  authority: Authority<'edit'>,
 ): Promise<StyleSaveResult> {
   const result = await apply(
     pool,
@@ -207,6 +212,7 @@ export async function setStyleStatus(
       styleId: input.styleId as never,
       status: input.status,
     }),
+    authority,
   )
   const rejected = result.rejected[0]
   if (rejected === undefined) return { ok: true, styleId: input.styleId }

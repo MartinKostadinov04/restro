@@ -9,6 +9,7 @@
 //
 // The logo's picture on the page is a signed link to the stored original, like the photos of the
 // item sheet; guests never see it, they get the webp variants through the snapshot.
+
 import type { AssetStore } from '@restro/assets'
 import {
   type Actor,
@@ -22,6 +23,7 @@ import {
   type StoredDesign,
   type VenueTheme,
 } from '@restro/core'
+import type { Authority } from '@restro/core/apply'
 import { apply } from '@restro/core/apply'
 import { assets, type DbPool, type Venue, withTenant } from '@restro/db'
 
@@ -165,6 +167,7 @@ export async function saveDesign(
     readonly design: DesignContent
     readonly actor: Actor
   },
+  authority: Authority<'edit'>,
   view: {
     readonly store: () => Promise<Pick<AssetStore, 'getUrl'>>
     readonly role: string | null | undefined
@@ -185,7 +188,7 @@ export async function saveDesign(
       },
     ],
   }
-  const result = await apply(pool, tenantId, changeSet)
+  const result = await apply(pool, tenantId, changeSet, authority)
   const rejected = result.rejected[0]
   if (rejected === undefined) {
     // A save that changes nothing keeps the revision it named.

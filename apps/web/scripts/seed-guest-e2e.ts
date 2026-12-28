@@ -13,11 +13,11 @@
 // `writePublishFiles` (snapshot, pointer, venue index) and `runAssetVariants` (webp photo variants
 // with sharp). Run after `pnpm db:seed:dev` and `seed-item-sheet` (the e2e global setup does).
 // Idempotent; refuses to run unless NODE_ENV is development and the database is local.
+
 import { createHash } from 'node:crypto'
 import { rm } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import path from 'node:path'
-
 import {
   assetStorageKey,
   assetStoreConfig,
@@ -44,6 +44,7 @@ import {
   type VenueId,
 } from '@restro/core'
 import { apply, createAsset, provisionMenu, publishMenu } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { authOrganization, sourceLinks, venues, withTenant } from '@restro/db'
 import { fixture } from '@restro/shell/testing'
 import { and, eq, inArray } from 'drizzle-orm'
@@ -178,48 +179,58 @@ async function main(): Promise<void> {
     scope: 'master',
     value,
   })
-  const result = await apply(pool, tenantId, {
-    id: newId('cs'),
-    source: 'manual',
-    jobId: newId('jb'),
-    actor: 'user:us_e2e',
-    observedAt: new Date().toISOString(),
-    ops: [
-      manual(menu.id, 'title', { bg_BG: 'Демо клуб', en_US: 'Demo Club' }),
-      manual(menu.id, 'intro', {
-        bg_BG: 'Добре дошли! Менюто се обновява през нощта.',
-        en_US: 'Welcome! The menu is updated through the night.',
-      }),
-      ...PHOTOS.map((photo) =>
-        manual(nodeOf(photo.article), 'image', {
-          asset_id: photo.id,
-          alt: { bg_BG: 'Снимка на напитка', en_US: 'Photo of the drink' },
-          focal: null,
+  const result = await apply(
+    pool,
+    tenantId,
+    {
+      id: newId('cs'),
+      source: 'manual',
+      jobId: newId('jb'),
+      actor: 'user:us_e2e',
+      observedAt: new Date().toISOString(),
+      ops: [
+        manual(menu.id, 'title', { bg_BG: 'Демо клуб', en_US: 'Demo Club' }),
+        manual(menu.id, 'intro', {
+          bg_BG: 'Добре дошли! Менюто се обновява през нощта.',
+          en_US: 'Welcome! The menu is updated through the night.',
         }),
-      ),
-      ...Object.entries(DIETARY).map(([article, labels]) =>
-        manual(nodeOf(article), 'dietary', [...labels]),
-      ),
-    ],
-  } as ChangeSet)
+        ...PHOTOS.map((photo) =>
+          manual(nodeOf(photo.article), 'image', {
+            asset_id: photo.id,
+            alt: { bg_BG: 'Снимка на напитка', en_US: 'Photo of the drink' },
+            focal: null,
+          }),
+        ),
+        ...Object.entries(DIETARY).map(([article, labels]) =>
+          manual(nodeOf(article), 'dietary', [...labels]),
+        ),
+      ],
+    } as ChangeSet,
+    seedAuthority(tenantId),
+  )
   if (result.rejected.length > 0) throw new Error('the guest e2e fixtures were refused')
 
   // --- the look, a table code, and the publish ---------------------------------------------
-  const look = await apply(pool, tenantId, {
-    id: newId('cs'),
-    source: 'manual',
-    jobId: newId('jb'),
-    actor: 'system',
-    observedAt: new Date().toISOString(),
-    ops: [
-      {
-        op: 'setDesign',
-        venueId: venue.id as never,
-        expectedRevision: readDesign(venue.settings).revision,
-        design: { ...DEFAULT_DESIGN, brand: GUEST_BRAND, logo_asset_id: LOGO.id },
-      },
-    ],
-  })
+  const look = await apply(
+    pool,
+    tenantId,
+    {
+      id: newId('cs'),
+      source: 'manual',
+      jobId: newId('jb'),
+      actor: 'system',
+      observedAt: new Date().toISOString(),
+      ops: [
+        {
+          op: 'setDesign',
+          venueId: venue.id as never,
+          expectedRevision: readDesign(venue.settings).revision,
+          design: { ...DEFAULT_DESIGN, brand: GUEST_BRAND, logo_asset_id: LOGO.id },
+        },
+      ],
+    },
+    seedAuthority(tenantId),
+  )
   if (look.rejected.length > 0) throw new Error('the guest e2e look was refused')
   const published = await publishMenu(pool, tenantId, {
     menuId: menu.id,

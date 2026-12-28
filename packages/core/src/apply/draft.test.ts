@@ -1,11 +1,13 @@
 // loadDraft against Postgres as the restro_app role (brief S3-05): the draft is what a publish
 // would write, built in memory and never stored; it refuses the way a publish refuses; it lists
 // stale overrides (V12) and the sold-out marks of the day.
+
 import { createPool, type DbPool, snapshots, withTenant } from '@restro/db'
 import { withTenantWrite } from '@restro/db/write'
 import { eq, sql } from 'drizzle-orm'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { seedAuthority } from '../access/seed-authority'
 
 import type { ChangeSet } from '../change-set'
 import { sha256Hex } from '../hash'
@@ -60,7 +62,7 @@ describe.skipIf(!hasDatabase)('the draft of a menu (as the restro_app role)', ()
     mappingVersion: 1,
   })
   async function run(ops: unknown[], source = 'manual') {
-    const result = await apply(app, tenant, changeSet(source, ops))
+    const result = await apply(app, tenant, changeSet(source, ops), seedAuthority(tenant))
     expect(result.rejected).toEqual([])
   }
   const eur = (amountMinor: number) => ({ amount_minor: amountMinor, currency: 'EUR' })

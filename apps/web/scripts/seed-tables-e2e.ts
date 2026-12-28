@@ -37,11 +37,11 @@
 //
 // Like the other seeds it refuses to run unless NODE_ENV is development and the database is on
 // this machine.
+
 import { readFileSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
-
 import {
   createPublishStore,
   publishStoreConfig,
@@ -63,6 +63,7 @@ import {
   upsertBarsyVenues,
   upsertPlaces,
 } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { authOrganization, barsyVenues, integrations, venues, withTenant } from '@restro/db'
 import { eq } from 'drizzle-orm'
 import pg from 'pg'
@@ -373,34 +374,39 @@ async function secondMenu(): Promise<void> {
     scope: 'master',
     value,
   })
-  const result = await apply(getPool(), tenantId, {
-    id: newId('cs'),
-    source: 'manual',
-    jobId: newId('jb'),
-    actor: 'system',
-    observedAt: new Date().toISOString(),
-    ops: [
-      {
-        op: 'createNode',
-        id: SECOND.section,
-        nodeType: 'section',
-        parent: { id: SECOND.menu },
-        status: 'active',
-        sortKey: 'end',
-      },
-      manual(SECOND.section, 'title', { bg_BG: 'Нощно меню', en_US: 'Late night' }),
-      { op: 'createNode', id: SECOND.item, nodeType: 'item', parent: null, status: 'active' },
-      manual(SECOND.item, 'name', { bg_BG: 'Еспресо мартини', en_US: 'Espresso martini' }),
-      manual(SECOND.item, 'price', { amount_minor: 1100, currency: 'EUR' }),
-      manual(SECOND.item, 'allergens', []),
-      {
-        op: 'setPlacement',
-        item: { id: SECOND.item },
-        section: { id: SECOND.section },
-        sortKey: 'end',
-      },
-    ],
-  } as ChangeSet)
+  const result = await apply(
+    getPool(),
+    tenantId,
+    {
+      id: newId('cs'),
+      source: 'manual',
+      jobId: newId('jb'),
+      actor: 'system',
+      observedAt: new Date().toISOString(),
+      ops: [
+        {
+          op: 'createNode',
+          id: SECOND.section,
+          nodeType: 'section',
+          parent: { id: SECOND.menu },
+          status: 'active',
+          sortKey: 'end',
+        },
+        manual(SECOND.section, 'title', { bg_BG: 'Нощно меню', en_US: 'Late night' }),
+        { op: 'createNode', id: SECOND.item, nodeType: 'item', parent: null, status: 'active' },
+        manual(SECOND.item, 'name', { bg_BG: 'Еспресо мартини', en_US: 'Espresso martini' }),
+        manual(SECOND.item, 'price', { amount_minor: 1100, currency: 'EUR' }),
+        manual(SECOND.item, 'allergens', []),
+        {
+          op: 'setPlacement',
+          item: { id: SECOND.item },
+          section: { id: SECOND.section },
+          sortKey: 'end',
+        },
+      ],
+    } as ChangeSet,
+    seedAuthority(tenantId),
+  )
   if (result.rejected.length > 0) {
     throw new Error(`the second menu was rejected: ${JSON.stringify(result.rejected)}`)
   }

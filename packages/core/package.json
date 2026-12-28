@@ -11,12 +11,14 @@
     "./connectors/testing": "./src/connectors/service/testing/index.ts",
     "./events": "./src/events/index.ts",
     "./seal": "./src/seal/index.ts",
+    "./seed-authority": "./src/access/seed-authority.ts",
     "./service": "./src/service/index.ts",
     "./service/access-testing": "./src/service/access/testing.ts",
     "./service/notices": "./src/service/notices.ts",
     "./role-rows-testing": "./src/testing/role-rows.ts",
     "./service/song-catalogue": "./src/service/song-catalogue.ts",
-    "./seal-open": "./src/seal/open/index.ts"
+    "./seal-open": "./src/seal/open/index.ts",
+    "./system-authority": "./src/access/system-authority.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"

@@ -8,10 +8,10 @@
 //   - a job that started before the deletion cannot bring the page back: whichever job runs last
 //     leaves what the database says;
 //   - a publish, a live overlay and the schedules for a deleted venue end skipped, writing nothing.
+
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-
 import {
   currentPath,
   LocalPublishStore,
@@ -43,6 +43,7 @@ import {
   unpublishVenue,
   upsertPlaces,
 } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { openCardPayment } from '@restro/core/service'
 import type { Job } from 'pg-boss'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
@@ -203,6 +204,7 @@ describe.skipIf(!hasDatabase)('a deleted venue and the files guests read (CF-18)
           { op: 'setPlacement', item: { id }, section: { id: section }, sortKey: 'end' },
         ]),
       ]),
+      seedAuthority(world.tenantId),
     )
     expect(result.rejected).toEqual([])
   })

@@ -8,6 +8,7 @@ import { withTenantWrite } from '@restro/db/write'
 import { and, asc, eq, sql } from 'drizzle-orm'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { seedAuthority } from '../access/seed-authority'
 
 import { type ChangeSet, ChangeSetSchema } from '../change-set'
 import { sha256Hex } from '../hash'
@@ -94,7 +95,12 @@ describe.skipIf(!hasDatabase)('confirming a translation (as the restro_app role)
   const ours = { en_US: 'Negroni', de_DE: 'Negroni (DE)' }
 
   async function applyOk(source: string, ops: unknown[], observedAt: string) {
-    const result = await apply(app, tenant, changeSet(source, ops, observedAt))
+    const result = await apply(
+      app,
+      tenant,
+      changeSet(source, ops, observedAt),
+      seedAuthority(tenant),
+    )
     expect(result.rejected).toEqual([])
     return result
   }
@@ -107,6 +113,7 @@ describe.skipIf(!hasDatabase)('confirming a translation (as the restro_app role)
         [ourName(id, value, { confirmLocale: locale })],
         new Date().toISOString(),
       ),
+      seedAuthority(tenant),
     )
   const nameRows = (id: string) =>
     withTenant(app, tenant, (tx) =>
@@ -278,6 +285,7 @@ describe.skipIf(!hasDatabase)('confirming a translation (as the restro_app role)
         [{ ...tillName(external, { bg_BG: 'Негрони 2' }), confirmLocale: 'bg_BG' }],
         new Date().toISOString(),
       ),
+      seedAuthority(tenant),
     )
     expect(result.rejected).toEqual([expect.objectContaining({ code: 'layer_not_allowed' })])
     expect(await nameRows(id)).toEqual(before)

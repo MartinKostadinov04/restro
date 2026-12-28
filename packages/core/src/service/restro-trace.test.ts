@@ -3,10 +3,11 @@
 // call that changes nothing records nothing. Then what `restroTrace` writes: the line's kind, part,
 // actor, service day and 18 months, in one venue's Log or in every live venue's. Skipped without a
 // database.
-import { generateKeyPairSync } from 'node:crypto'
 
+import { generateKeyPairSync } from 'node:crypto'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { seedAuthority } from '../access/seed-authority'
 
 import {
   archiveTag,
@@ -350,6 +351,7 @@ describe.skipIf(!hasDatabase)('what Restro’s team changed (as the restro_app r
           toVenueId: venueId,
           actor: `operator:${teamId}`,
         },
+        seedAuthority(tenantId, 'copy', { venueId: venueId, fromVenueId: world.venueId }),
         { trace },
       ),
     )

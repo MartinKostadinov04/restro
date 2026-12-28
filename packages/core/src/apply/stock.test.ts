@@ -8,6 +8,7 @@ import { withTenantWrite } from '@restro/db/write'
 import { and, eq, sql } from 'drizzle-orm'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { seedAuthority } from '../access/seed-authority'
 
 import type { ChangeSet } from '../change-set'
 import { sha256Hex } from '../hash'
@@ -82,7 +83,7 @@ describe.skipIf(!hasDatabase)('stock from the POS (as the restro_app role)', () 
     mappingVersion: 1,
   })
   async function run(ops: unknown[], source = 'manual') {
-    const result = await apply(app, tenant, changeSet(source, ops))
+    const result = await apply(app, tenant, changeSet(source, ops), seedAuthority(tenant))
     expect(result.rejected).toEqual([])
   }
   const reading = (items: [NodeId, boolean][]) =>
@@ -99,6 +100,7 @@ describe.skipIf(!hasDatabase)('stock from the POS (as the restro_app role)', () 
       app,
       tenant,
       { integrationId: integration, venueId, pass, reading: reading(items) },
+      seedAuthority(tenant),
       { now },
     )
   const slotOf = async (node: string) => {
@@ -241,6 +243,7 @@ describe.skipIf(!hasDatabase)('stock from the POS (as the restro_app role)', () 
       app,
       tenant,
       { integrationId: integration, venueId, pass: 'availability', reading: { complete: false } },
+      seedAuthority(tenant),
       { now: night },
     )
     expect(result).toEqual({ marked: [], cleared: [] })
@@ -272,6 +275,7 @@ describe.skipIf(!hasDatabase)('stock from the POS (as the restro_app role)', () 
         app,
         tenant,
         { integrationId: integration, venueId, itemIds: [negroni] },
+        seedAuthority(tenant),
         { now: night },
       ),
     ).toEqual({ marked: [], cleared: [] })
@@ -280,6 +284,7 @@ describe.skipIf(!hasDatabase)('stock from the POS (as the restro_app role)', () 
         app,
         tenant,
         { integrationId: integration, venueId, itemIds: [negroni, campari] },
+        seedAuthority(tenant),
         { now: morning },
       ),
     ).toEqual({ marked: [], cleared: [negroni] })
@@ -299,6 +304,7 @@ describe.skipIf(!hasDatabase)('stock from the POS (as the restro_app role)', () 
           app,
           tenant,
           { integrationId: integration, venueId, itemIds: [negroni] },
+          seedAuthority(tenant),
           { now: morning },
         ),
       ).toEqual({ marked: [], cleared: [negroni] })

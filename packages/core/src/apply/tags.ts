@@ -18,6 +18,7 @@ import { type WriteTx, withTenantWrite } from '@restro/db/write'
 import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
+import type { Authority } from '../access'
 import { ActorSchema, type ChangeSet, type ChangeSetOp } from '../change-set'
 import { canonicalJson } from '../hash'
 import { idSchema, type NodeId, newId, type TagId, type VenueId } from '../ids'
@@ -33,7 +34,7 @@ import {
   type TagColor,
   TagColorSchema,
 } from '../tags'
-import { type ApplyResult, applyInTransaction } from './apply'
+import { type ApplyResult, applyInTransaction, requireVenue } from './apply'
 import type { ChangeTrace } from './change-trace'
 import { lockTenantDocument } from './lock'
 import { lockLiveVenue, venueRefusalText } from './venue-lock'
@@ -442,6 +443,7 @@ export async function setItemTags(
   pool: DbPool,
   tenantId: string,
   input: SetItemTagsInput,
+  authority: Authority<'edit'>,
   options: { readonly now?: Date } = {},
 ): Promise<ApplyResult> {
   const parsed = SetItemTagsSchema.safeParse(input)
@@ -450,7 +452,7 @@ export async function setItemTags(
   }
   const { venueId, itemIds, add, remove, actor } = parsed.data
   const unique = [...new Set<NodeId>(itemIds)]
-  return writeItemTags(pool, tenantId, {
+  return writeItemTags(pool, tenantId, authority, {
     venueId,
     actor,
     changes: new Map(unique.map((id) => [id, { add, remove }])),
@@ -484,6 +486,7 @@ export async function setTagItems(
   pool: DbPool,
   tenantId: string,
   input: SetTagItemsInput,
+  authority: Authority<'edit'>,
   options: { readonly now?: Date } = {},
 ): Promise<ApplyResult> {
   const parsed = SetTagItemsSchema.safeParse(input)
@@ -494,7 +497,7 @@ export async function setTagItems(
   const changes = new Map<NodeId, TagChange>()
   for (const id of add) changes.set(id, { add: [tagId], remove: [] })
   for (const id of remove) changes.set(id, { add: [], remove: [tagId] })
-  return writeItemTags(pool, tenantId, { venueId, actor, changes, now: options.now })
+  return writeItemTags(pool, tenantId, authority, { venueId, actor, changes, now: options.now })
 }
 
 /** What one item gains and loses. */
@@ -507,6 +510,7 @@ interface TagChange {
 async function writeItemTags(
   pool: DbPool,
   tenantId: string,
+  authority: Authority<'edit'>,
   input: {
     readonly venueId: string
     readonly actor: z.output<typeof ActorSchema>
@@ -515,6 +519,7 @@ async function writeItemTags(
   },
 ): Promise<ApplyResult> {
   const { venueId, actor, changes } = input
+  requireVenue(authority, venueId)
   const unique = [...changes.keys()]
   return withTenantWrite(pool, tenantId, async (tx) => {
     await lockTenantDocument(tx, tenantId)
@@ -582,7 +587,7 @@ async function writeItemTags(
       observedAt: (input.now ?? new Date()).toISOString(),
       ops,
     }
-    const result = await applyInTransaction(tx, tenantId, changeSet, { atomic: true })
+    const result = await applyInTransaction(tx, tenantId, changeSet, authority, { atomic: true })
     return { ...result, unchanged: result.unchanged + (unique.length - ops.length) }
   })
 }

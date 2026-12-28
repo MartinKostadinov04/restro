@@ -2,11 +2,12 @@
 // Postgres: an entry per area or table, the most specific published menu wins, an unpublished or
 // binned menu falls back to the next level up, the live menu is the default, and the token files
 // carry the menu each code opens. Skipped without a database.
-import { generateKeyPairSync } from 'node:crypto'
 
+import { generateKeyPairSync } from 'node:crypto'
 import { createPool, type DbPool } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { seedAuthority } from '../access/seed-authority'
 
 import type { ChangeSet } from '../change-set'
 import { type AreaId, newId, type TableId } from '../ids'
@@ -60,29 +61,34 @@ describe.skipIf(!hasDatabase)('menu routes (as the restro_app role)', () => {
       scope: 'master',
       value,
     })
-    const result = await apply(app, tenant, {
-      id: newId('cs'),
-      source: 'manual',
-      jobId: newId('jb'),
-      actor: 'user:us_test',
-      observedAt: new Date().toISOString(),
-      ops: [
-        {
-          op: 'createNode',
-          id: section,
-          nodeType: 'section',
-          parent: { id: menuId },
-          status: 'active',
-          sortKey: 'end',
-        },
-        manual(section, 'title', { bg_BG: name, en_US: name }),
-        { op: 'createNode', id: item, nodeType: 'item', parent: null, status: 'active' },
-        manual(item, 'name', { bg_BG: `${name} 1`, en_US: `${name} 1` }),
-        manual(item, 'price', { amount_minor: 900, currency: 'EUR' }),
-        manual(item, 'allergens', []),
-        { op: 'setPlacement', item: { id: item }, section: { id: section }, sortKey: 'end' },
-      ],
-    } as ChangeSet)
+    const result = await apply(
+      app,
+      tenant,
+      {
+        id: newId('cs'),
+        source: 'manual',
+        jobId: newId('jb'),
+        actor: 'user:us_test',
+        observedAt: new Date().toISOString(),
+        ops: [
+          {
+            op: 'createNode',
+            id: section,
+            nodeType: 'section',
+            parent: { id: menuId },
+            status: 'active',
+            sortKey: 'end',
+          },
+          manual(section, 'title', { bg_BG: name, en_US: name }),
+          { op: 'createNode', id: item, nodeType: 'item', parent: null, status: 'active' },
+          manual(item, 'name', { bg_BG: `${name} 1`, en_US: `${name} 1` }),
+          manual(item, 'price', { amount_minor: 900, currency: 'EUR' }),
+          manual(item, 'allergens', []),
+          { op: 'setPlacement', item: { id: item }, section: { id: section }, sortKey: 'end' },
+        ],
+      } as ChangeSet,
+      seedAuthority(tenant),
+    )
     expect(result.rejected).toEqual([])
   }
   const publish = (menuId: string) =>

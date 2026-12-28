@@ -3,10 +3,12 @@
 // per write, a name no second live Style may hold, a delete that is a soft removal the toast's Undo
 // puts back, a venue's design left alone by all of it, and the row-level security that keeps a
 // Style to its organisation for reading and for writing alike.
+
 import { createPool, type DbPool, designStyles, venues, withTenant } from '@restro/db'
 import { eq } from 'drizzle-orm'
 import type pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { seedAuthority } from '../access/seed-authority'
 
 import type { ChangeSet } from '../change-set'
 import type { DesignValues } from '../design/contract'
@@ -42,7 +44,12 @@ describe.skipIf(!hasDatabase)('the organisation’s saved Styles (as the restro_
       observedAt: new Date().toISOString(),
       ops,
     }
-    return apply(app, fields.tenantId ?? tenant, set as ChangeSet).then((result) => ({
+    return apply(
+      app,
+      fields.tenantId ?? tenant,
+      set as ChangeSet,
+      seedAuthority(fields.tenantId ?? tenant),
+    ).then((result) => ({
       set,
       result,
     }))

@@ -1,6 +1,7 @@
 // Save of "Fill in from a file" (D208) against a real Postgres, as the restro_app role: which row
 // writes which item, what is left out, and what the answer of a batch says. The run, Undo and the
 // races are core's (`packages/core/src/apply/enrichment-runs.test.ts`). All made up (D190).
+
 import { type ChangeSet, newId } from '@restro/core'
 import {
   apply,
@@ -9,6 +10,7 @@ import {
   provisionVenue,
   undoEnrichmentRun,
 } from '@restro/core/apply'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { createPool, type DbPool } from '@restro/db'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -40,7 +42,7 @@ describe.skipIf(!hasDatabase)('fill in from a file, Save (as restro_app)', () =>
       observedAt: new Date().toISOString(),
       ops,
     } as ChangeSet
-    await apply(app, tenant, changeSet, { atomic: true })
+    await apply(app, tenant, changeSet, seedAuthority(tenant), { atomic: true })
   }
   const byPos = (ops: unknown[]) => edit(ops, `till:${integration}`)
   const set = (id: string, fieldKey: string, value: unknown, more: object = {}) => ({
@@ -117,7 +119,12 @@ describe.skipIf(!hasDatabase)('fill in from a file, Save (as restro_app)', () =>
     return run.runId
   }
   const save = async (runId: string, rows: readonly FillSaveRow[]) => {
-    const answer = await saveFillRows(scope, await menuOf(), { runId, actor, rows })
+    const answer = await saveFillRows(
+      scope,
+      await menuOf(),
+      { runId, actor, rows },
+      seedAuthority(scope.tenantId, 'fill', { venueId: scope.venueId }),
+    )
     if (!answer.ok) throw new Error(answer.error)
     return answer.rows
   }
@@ -322,7 +329,14 @@ describe.skipIf(!hasDatabase)('fill in from a file, Save (as restro_app)', () =>
     await save(runId, await rowsFor([row(item, { portion: '0.5 l' }, { replace: true })]))
     expect(await stored(item, 'portion', 'override')).toMatchObject({ basis: ml(330) })
     const { venueId, menuId } = scope
-    expect(await undoEnrichmentRun(app, tenant, { venueId, menuId, runId, actor })).toMatchObject({
+    expect(
+      await undoEnrichmentRun(
+        app,
+        tenant,
+        { venueId, menuId, runId, actor },
+        seedAuthority(tenant, 'fill_undo', { venueId: venueId }),
+      ),
+    ).toMatchObject({
       restored: 1,
       left: [],
       next: null,
@@ -348,7 +362,14 @@ describe.skipIf(!hasDatabase)('fill in from a file, Save (as restro_app)', () =>
     expect((await stored(item, 'description'))?.value).toEqual({ en_US: 'Ours' })
 
     const { venueId, menuId } = scope
-    expect(await undoEnrichmentRun(app, tenant, { venueId, menuId, runId, actor })).toMatchObject({
+    expect(
+      await undoEnrichmentRun(
+        app,
+        tenant,
+        { venueId, menuId, runId, actor },
+        seedAuthority(tenant, 'fill_undo', { venueId: venueId }),
+      ),
+    ).toMatchObject({
       restored: 1,
       left: [],
     })
@@ -375,7 +396,12 @@ describe.skipIf(!hasDatabase)('fill in from a file, Save (as restro_app)', () =>
     })
     // Undo brings back the first file's text, not the one of the POS.
     const { venueId, menuId } = scope
-    await undoEnrichmentRun(app, tenant, { venueId, menuId, runId, actor })
+    await undoEnrichmentRun(
+      app,
+      tenant,
+      { venueId, menuId, runId, actor },
+      seedAuthority(tenant, 'fill_undo', { venueId: venueId }),
+    )
     expect(previewRows(await menuOf(), [row(item, en('Crisp'))])).toMatchObject([
       { cells: [{ answer: 'kept', now: 'Ours' }] },
     ])

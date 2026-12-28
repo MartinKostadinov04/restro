@@ -1,10 +1,12 @@
 // Integration tests on a real Postgres (as restro_app): a till venue's menus follow the roots the
 // till designates (D88, adjustments B3): one menu per root, an older menu adopted for the root
 // the caller names, the first root's menu live when the venue has none, and all of it idempotent.
+
 import { createPool, type DbPool, sourceLinks, withTenant } from '@restro/db'
 import { and, eq } from 'drizzle-orm'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { seedAuthority } from '../access/seed-authority'
 
 import { newId } from '../ids'
 import { listMenus } from './menus'
@@ -50,13 +52,18 @@ describe.skipIf(!hasDatabase)(
     ]
 
     it('adopts the older menu for the root the caller names and creates a menu for the other', async () => {
-      const result = await ensureTillMenus(app, tenant, {
-        venueId,
-        integrationId: integration,
-        roots: roots(),
-        adoptFor: tillMenuRootId(1091, venueId),
-        jobId: newId('jb'),
-      })
+      const result = await ensureTillMenus(
+        app,
+        tenant,
+        {
+          venueId,
+          integrationId: integration,
+          roots: roots(),
+          adoptFor: tillMenuRootId(1091, venueId),
+          jobId: newId('jb'),
+        },
+        seedAuthority(tenant),
+      )
       expect(result.menus.map((menu) => [menu.externalId, menu.created, menu.adopted])).toEqual([
         [tillMenuRootId(1171, venueId), true, false],
         [tillMenuRootId(1091, venueId), false, true],
@@ -91,27 +98,37 @@ describe.skipIf(!hasDatabase)(
     })
 
     it('a second call with the same roots changes nothing', async () => {
-      const again = await ensureTillMenus(app, tenant, {
-        venueId,
-        integrationId: integration,
-        roots: roots(),
-        jobId: newId('jb'),
-      })
+      const again = await ensureTillMenus(
+        app,
+        tenant,
+        {
+          venueId,
+          integrationId: integration,
+          roots: roots(),
+          jobId: newId('jb'),
+        },
+        seedAuthority(tenant),
+      )
       expect(again.menus.every((menu) => !menu.created && !menu.adopted)).toBe(true)
       expect((await listMenus(app, tenant, venueId)).map((menu) => menu.id)).toHaveLength(2)
     })
 
     it('a root the till no longer names: its menu follows the new root instead of a second menu', async () => {
       // The public menu's category changed at the till: 1171 became 1180.
-      const moved = await ensureTillMenus(app, tenant, {
-        venueId,
-        integrationId: integration,
-        roots: [
-          { externalId: tillMenuRootId(1180, venueId) },
-          { externalId: tillMenuRootId(1091, venueId) },
-        ],
-        jobId: newId('jb'),
-      })
+      const moved = await ensureTillMenus(
+        app,
+        tenant,
+        {
+          venueId,
+          integrationId: integration,
+          roots: [
+            { externalId: tillMenuRootId(1180, venueId) },
+            { externalId: tillMenuRootId(1091, venueId) },
+          ],
+          jobId: newId('jb'),
+        },
+        seedAuthority(tenant),
+      )
       const publicMenu = (await listTillMenus(app, tenant, venueId, integration)).find(
         (menu) => menu.externalId === tillMenuRootId(1180, venueId),
       )
@@ -130,15 +147,20 @@ describe.skipIf(!hasDatabase)(
     })
 
     it('a venue without a live menu gets the first root’s menu as its live one', async () => {
-      const result = await ensureTillMenus(app, tenant, {
-        venueId: fresh,
-        integrationId: integration,
-        roots: [
-          { externalId: tillMenuRootId(1171, fresh) },
-          { externalId: tillMenuRootId(1091, fresh) },
-        ],
-        jobId: newId('jb'),
-      })
+      const result = await ensureTillMenus(
+        app,
+        tenant,
+        {
+          venueId: fresh,
+          integrationId: integration,
+          roots: [
+            { externalId: tillMenuRootId(1171, fresh) },
+            { externalId: tillMenuRootId(1091, fresh) },
+          ],
+          jobId: newId('jb'),
+        },
+        seedAuthority(tenant),
+      )
       expect(result.menus.map((menu) => menu.created)).toEqual([true, true])
       expect(result.liveMenuId).toBe(result.menus[0]?.menuId)
       expect((await listMenus(app, tenant, fresh)).map((menu) => [menu.id, menu.live])).toEqual([
@@ -149,20 +171,30 @@ describe.skipIf(!hasDatabase)(
 
     it('refuses a bad root key and a venue the tenant does not have', async () => {
       await expect(
-        ensureTillMenus(app, tenant, {
-          venueId,
-          integrationId: integration,
-          roots: [{ externalId: 'not safe at all!' }],
-          jobId: newId('jb'),
-        }),
+        ensureTillMenus(
+          app,
+          tenant,
+          {
+            venueId,
+            integrationId: integration,
+            roots: [{ externalId: 'not safe at all!' }],
+            jobId: newId('jb'),
+          },
+          seedAuthority(tenant),
+        ),
       ).rejects.toMatchObject({ code: 'invalid_input' })
       await expect(
-        ensureTillMenus(app, tenant, {
-          venueId: newId('vn'),
-          integrationId: integration,
-          roots: roots(),
-          jobId: newId('jb'),
-        }),
+        ensureTillMenus(
+          app,
+          tenant,
+          {
+            venueId: newId('vn'),
+            integrationId: integration,
+            roots: roots(),
+            jobId: newId('jb'),
+          },
+          seedAuthority(tenant),
+        ),
       ).rejects.toMatchObject({ code: 'venue_missing' })
     })
   },

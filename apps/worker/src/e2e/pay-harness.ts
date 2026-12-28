@@ -45,9 +45,9 @@
 //
 // It refuses a database that is not on this machine, and the simulated provider refuses
 // production. Its own log goes to stderr, so stdout carries only the JSON lines.
+
 import { randomUUID } from 'node:crypto'
 import { createInterface } from 'node:readline'
-
 import { createPublishStore, publishStoreConfig, writeTableTokenFile } from '@restro/assets'
 import {
   DEFAULT_ORDERING_SETTINGS,
@@ -76,6 +76,7 @@ import {
   upsertBarsyVenues,
 } from '@restro/core/apply'
 import { roleRows } from '@restro/core/role-rows-testing'
+import { seedAuthority } from '@restro/core/seed-authority'
 import { applyService, type ServiceCommand } from '@restro/core/service'
 import { createPool } from '@restro/db'
 import { createSimPayProvider, SIM_PAY_KIND, SimPayEngine } from '@restro/sim-pay'
@@ -503,7 +504,7 @@ async function publishPayFirstMenu(
     ]),
   ]
   for (const step of steps) {
-    const applied = await apply(pool, tenantId, step)
+    const applied = await apply(pool, tenantId, step, seedAuthority(tenantId))
     if (applied.rejected.length > 0) {
       throw new Error(`the pay-first menu was refused: ${JSON.stringify(applied.rejected)}`)
     }
@@ -516,6 +517,7 @@ async function publishPayFirstMenu(
       changeSet('manual', 'system', [
         { op: 'setDesign', venueId, expectedRevision: 0, design: PAGE_DESIGN },
       ]),
+      seedAuthority(tenantId),
     )
     if (applied.rejected.length > 0) {
       throw new Error(`the design was refused: ${JSON.stringify(applied.rejected)}`)
