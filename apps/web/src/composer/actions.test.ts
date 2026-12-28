@@ -1,11 +1,12 @@
 // The composer's "new item" action against a real Postgres, as the restro_app role (CF-01): what
 // createItemAction writes (node, name, price in minor units, placement, all in the manual layer),
 // who may call it, and every refusal. The session is the only fake: it says which organisation and
-// role is asking. The menu is made by S4's menu action now (brief S6); the structure actions of S6
+// role is asking; the roles themselves are real rows, because core reads them again (D212). The menu is made by S4's menu action now (brief S6); the structure actions of S6
 // are in structure-actions.test.ts.
 
 import { type ChangeSet, newId } from '@restro/core'
 import { apply, provisionMenu, provisionTenant, provisionVenue } from '@restro/core/apply'
+import { roleRows } from '@restro/core/role-rows-testing'
 import { seedAuthority } from '@restro/core/seed-authority'
 import type pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -22,12 +23,12 @@ import { venueHasTill } from '@/server/venues'
 
 import { createItemAction } from './actions'
 
-const asked = vi.hoisted(() => ({ tenantId: '', role: 'owner' }))
+const asked = vi.hoisted(() => ({ tenantId: '', role: 'owner', people: new Map<string, string>() }))
 const revalidated = vi.hoisted(() => [] as string[])
 
 vi.mock('@/server/session', () => ({
   requireTenant: async () => ({
-    user: { id: 'us_cf01tester', name: 'Tester', email: 'tester@example.test' },
+    user: { id: asked.people.get(asked.role), name: 'Tester', email: 'tester@example.test' },
     sessionId: 'tester-session',
     organizations: [],
     organization: { id: asked.tenantId, name: 'CF-01 club', slug: 'cf01-club', role: asked.role },
@@ -139,6 +140,25 @@ describe.skipIf(!hasDatabase)('createItemAction (as the restro_app role)', () =>
     await provisionTenant(pool, { tenantId: tenant, name: 'CF-01 club' })
     await provisionTenant(pool, { tenantId: otherTenant, name: 'Another club' })
     asked.tenantId = tenant
+    await owner.query('insert into restro.auth_organization (id, name, slug) values ($1, $2, $3)', [
+      tenant,
+      'CF-01 club',
+      tenant.toLowerCase().replaceAll('_', '-'),
+    ])
+    for (const role of ['owner', 'admin', 'member'] as const) {
+      const userId = `menu-${newId('us').slice(3)}`
+      asked.people.set(role, userId)
+      await owner.query('insert into restro.auth_user (id, name, email) values ($1, $2, $3)', [
+        userId,
+        'Tester',
+        `${userId}@example.test`,
+      ])
+      await owner.query(
+        'insert into restro.auth_member (id, organization_id, user_id, role) values ($1, $2, $3, $4)',
+        [`mb-${userId}`, tenant, userId, 'member'],
+      )
+      if (role !== 'member') await roleRows(owner, tenant).holdEverywhere(userId, role)
+    }
     venueId = (await provisionVenue(pool, tenant, { name: 'Main', slug: testSlug('main') })).id
     menuId = (await provisionMenu(pool, tenant, venueId)).id
     const secondVenue = (
@@ -194,6 +214,9 @@ describe.skipIf(!hasDatabase)('createItemAction (as the restro_app role)', () =>
 
   afterAll(async () => {
     if (owner) {
+      const people = [...asked.people.values()]
+      await owner.query('delete from restro.auth_member where user_id = any($1)', [people])
+      await owner.query('delete from restro.auth_organization where id = $1', [tenant])
       const tenants = [tenant, otherTenant]
       for (const table of [
         'barsy_venues',
@@ -201,12 +224,16 @@ describe.skipIf(!hasDatabase)('createItemAction (as the restro_app role)', () =>
         'events',
         'field_values',
         'placements',
+        'role_assignments',
+        'staff_members',
+        'roles',
         'menus',
         'nodes',
         'venues',
       ]) {
         await owner.query(`delete from restro.${table} where tenant_id = any($1)`, [tenants])
       }
+      await owner.query('delete from restro.auth_user where id = any($1)', [people])
       await owner.query('delete from restro.tenants where id = any($1)', [tenants])
       await owner.end()
     }
@@ -230,7 +257,7 @@ describe.skipIf(!hasDatabase)('createItemAction (as the restro_app role)', () =>
           layer: 'manual',
           scope: 'master',
           source: 'manual',
-          actor: 'user:us_cf01tester',
+          actor: `user:${asked.people.get('owner')}`,
         })
       }
       expect(rows.find((row) => row.field_key === 'name')?.value).toEqual({
