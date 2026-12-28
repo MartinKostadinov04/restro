@@ -7,6 +7,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { Frame, NightView } from '@/server/tonight/night-view'
+import { loadNightPayments } from '@/server/tonight/payment-load'
 import type { TableTile, TonightView } from '@/server/tonight/view'
 import { PayingFlag } from '@/service/paying-flag'
 import { renderWithIntl } from '@/test-utils'
@@ -14,6 +15,7 @@ import { renderWithIntl } from '@/test-utils'
 import { NightPage } from './night-page'
 import { NightRefunds } from './night-payments'
 import { type NightSlots, NO_SLOTS } from './night-slots'
+import { nightSlots } from './night-slots-part2'
 import { TonightPanel } from './tonight-panel'
 
 vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { error: vi.fn() }) }))
@@ -34,6 +36,8 @@ vi.mock('next/navigation', () => ({
 }))
 vi.mock('@/server/tonight/tables', () => ({}))
 vi.mock('@/server/tonight/payment-actions', () => ({ nightPaymentsAction: vi.fn() }))
+vi.mock('@/server/tonight/payment-load', () => ({ loadNightPayments: vi.fn() }))
+vi.mock('next-intl/server', () => ({ getTranslations: async () => (key: string) => key }))
 vi.mock('@/server/tonight/night-actions', () => ({ sentOrdersAction: vi.fn() }))
 
 const VENUE = 'vn_0123456789ABCDEFGHIJKL'
@@ -195,6 +199,33 @@ describe('End of night', () => {
     const page = screen.getByTestId('tonight-night')
     expect(screen.getAllByTestId('pause-banner')).toHaveLength(1)
     expect(page.firstElementChild?.getAttribute('data-testid')).toBe('pause-banner')
+  })
+
+  it('takes the flag from what the read of its payments says of card payments', async () => {
+    /** The top of the page, as the page's own server part fills it. */
+    async function top(stopped: object | null) {
+      const payments = {
+        day: '2026-11-26',
+        fix: [],
+        noReceipt: [],
+        notBrought: [],
+        stornoFix: [],
+        paying: null,
+        counts: { all: 0 },
+        money: null,
+        stopped,
+      }
+      vi.mocked(loadNightPayments).mockResolvedValue({ ok: true, payments } as never)
+      const { flag } = await nightSlots(
+        {} as never,
+        { day: '2026-11-26', today: false, money: null } as unknown as NightView,
+        { venueId: VENUE, source: 'Till', canConnect: true, device: false } as unknown as Frame,
+      )
+      return flag
+    }
+    expect(await top(null)).toBeNull()
+    night({ ...NO_SLOTS, flag: await top({ state: 'refused', provider: 'Stripe' }) })
+    expect(screen.getByTestId('pause-banner').textContent).toContain('Stripe')
   })
 
   it('has none while card payments work', () => {

@@ -3,6 +3,7 @@
 // request, and what does not. Skipped without a database.
 import { createHash, randomUUID } from 'node:crypto'
 
+import { PAYMENT_FINAL_STATES } from '@restro/db'
 import pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { setModules, setOpenedModules } from '../apply/modules'
@@ -22,21 +23,28 @@ import {
   readTablesPaying,
   readTonight,
 } from './index'
+import { CLOSED_UNRESOLVED } from './reservations/prepayment-life'
 
 const sha = (text: string) => createHash('sha256').update(text).digest('hex')
 const HOUR = 3_600_000
+// The night every read here is told it is, and never the real one: a read that takes the computer's
+// clock instead looks at another service day and fails.
+const NOW = new Date('2026-11-14T21:00:00.000Z')
+const DAY = '2026-11-14'
 
 describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
   let world: ServiceWorld
   let other: ServiceWorld
   let owner: ServiceActor
-  let day: string
   const account = `simacct_${randomUUID().replaceAll('-', '')}`
+  const EARLIER = 'simacct_earlier'
   const sittings = new Map<string, string>()
   const SEED = `'worker', 'system', 'test-seed'`
 
   const run = (text: string, values: unknown[] = []) => world.owner.query(text, values)
-  const input = () => ({ tenantId: world.tenantId, venueId: world.venueId, actor: owner })
+  const input = () => ({ tenantId: world.tenantId, venueId: world.venueId, actor: owner, now: NOW })
+  const tablesPaying = (at: ServiceWorld = world) =>
+    readTablesPaying(at.app, at.tenantId, at.venueId, NOW)
   const table = (number: number, at: ServiceWorld = world) => at.tables[number - 1] as string
 
   async function addAccount(at: ServiceWorld, ref: string) {
@@ -58,13 +66,18 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
     readonly booking?: string
     readonly reason?: string
     readonly shared?: boolean
+    /** What the provider answered it charged. */
+    readonly chargedMinor?: number
+    readonly provider?: string
+    /** The provider's account it was made at, instead of the venue's own now. */
+    readonly madeAt?: string
     readonly itemsBack?: boolean
     readonly serviceDate?: string
     readonly captureBefore?: Date
     readonly at?: ServiceWorld
   }
 
-  const ENDED = ['captured', 'released', 'not_charged', 'outcome_unknown', 'capture_failed']
+  const ENDED: readonly string[] = PAYMENT_FINAL_STATES
 
   /** An order of the table that is paid before it goes to the POS. */
   async function addPayFirstOrder(tableId: string) {
@@ -73,7 +86,7 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
       sittingId: sittings.get(tableId) as string,
       actionId: randomUUID(),
       reference: randomUUID().slice(0, 6).toUpperCase(),
-      serviceDate: day,
+      serviceDate: DAY,
     })
     await run("update restro.sent_orders set kind = 'pay_first' where id = $1", [id])
     return id
@@ -84,7 +97,7 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
     const elsewhere = fields.song !== undefined || fields.booking !== undefined
     const tableId = elsewhere ? null : table(fields.table ?? 1, at)
     if (tableId !== null && !sittings.has(tableId)) {
-      sittings.set(tableId, await at.openSitting(tableId, day))
+      sittings.set(tableId, await at.openSitting(tableId, DAY))
     }
     const sentOrderId =
       fields.payFirst === true && tableId !== null ? await addPayFirstOrder(tableId) : null
@@ -96,7 +109,7 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
           captured_minor, shared_minor, currency, provider_kind, provider_account_ref,
           capture_before, lines_back_at, settled_at, sent_order_id, source, actor, job_id)
        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 4000, 0, $14, $15, 'EUR',
-               'sim-pay', $16, $17, $18, $19, $20, ${SEED})`,
+               $21, $16, $17, $18, $19, $20, ${SEED})`,
       [
         id,
         at.tenantId,
@@ -106,7 +119,7 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
         fields.booking ?? null,
         fields.song ?? null,
         fields.paymentTable === undefined ? null : table(fields.paymentTable, at),
-        fields.serviceDate ?? day,
+        fields.serviceDate ?? DAY,
         fields.booking !== undefined
           ? 'prepayment'
           : fields.song !== undefined
@@ -117,13 +130,14 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
         fields.state,
         fields.reason ?? null,
         sha(id),
-        fields.state === 'captured' ? 4000 : null,
+        fields.chargedMinor ?? (fields.state === 'captured' ? 4000 : null),
         fields.shared === true ? 4000 : null,
-        at === world ? account : null,
+        fields.madeAt ?? (at === world ? account : null),
         fields.captureBefore ?? null,
         fields.itemsBack === true ? new Date() : null,
         ENDED.includes(fields.state) ? new Date() : null,
         sentOrderId,
+        fields.provider ?? 'sim-pay',
       ],
     )
     return id
@@ -148,7 +162,12 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
   }
 
   /** One card of a group payment. */
-  async function addCard(paymentId: string, state: string, chargedMinor: number | null = null) {
+  async function addCard(
+    paymentId: string,
+    state: string,
+    chargedMinor: number | null = null,
+    madeAt = account,
+  ) {
     const id = newId('ph')
     await run(
       `insert into restro.payment_holds
@@ -164,16 +183,27 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
         state,
         sha(id),
         chargedMinor,
-        account,
+        madeAt,
         ENDED.includes(state) ? new Date() : null,
       ],
     )
   }
 
   /** Paying is paused at the venue's account, as the provider's notice records it. */
-  const pausePaying = () =>
+  const pausePaying = (at: ServiceWorld = world) =>
     run('update restro.payment_accounts set paying_paused_at = now() where venue_id = $1', [
+      at.venueId,
+    ])
+
+  /** The venue connected another account since, and Restro lost its access to the earlier one. */
+  const removeEarlierAccount = () =>
+    run('update restro.payment_accounts set checks = $2 where venue_id = $1', [
       world.venueId,
+      JSON.stringify({
+        earlierAccounts: [
+          { providerKind: 'sim-pay', accountRef: EARLIER, removedAt: '2026-11-01T10:00:00.000Z' },
+        ],
+      }),
     ])
 
   async function tonight() {
@@ -184,10 +214,36 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
   /** What marks the table on Tonight, and on Tables: the same rule, so always the same answer. */
   async function looksOf(number: number) {
     const onTonight = (await tonight()).tables.find((one) => one.id === table(number))
-    const onTables = await readTablesPaying(world.app, world.tenantId, world.venueId)
+    const onTables = await tablesPaying()
     const looks = (onTonight?.paymentLooks ?? []).map((one) => one.look)
     expect((onTables.looks.get(table(number)) ?? []).map((one) => one.look)).toEqual(looks)
     return looks
+  }
+
+  /** Another venue of the same organisation, with one table and guests at it. */
+  async function secondVenue(): Promise<ServiceWorld> {
+    const { id: venueId } = await provisionVenue(world.app, world.tenantId, {
+      name: 'Second',
+      slug: testSlug('look-second'),
+    })
+    const area = await createArea(world.app, world.tenantId, venueId, 'Hall')
+    if (!area.ok) throw new Error('area refused')
+    const made = await createTable(world.app, world.tenantId, {
+      areaId: area.area.id,
+      name: null,
+      number: '1',
+    })
+    if (!made.ok) throw new Error('table refused')
+    const there = made.table.id
+    const sitting = newId('st')
+    await run(
+      `insert into restro.sittings
+         (id, tenant_id, venue_id, table_id, service_date, opened_how, source, actor, job_id)
+       values ($1, $2, $3, $4, $5, 'one', ${SEED})`,
+      [sitting, world.tenantId, venueId, there, DAY],
+    )
+    sittings.set(there, sitting)
+    return { ...world, venueId, tables: [there] }
   }
 
   beforeAll(async () => {
@@ -212,7 +268,7 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
     )
     await addAccount(world, account)
     await addAccount(other, `simacct_${randomUUID().replaceAll('-', '')}`)
-    day = (await tonight()).serviceDate
+    expect((await tonight()).serviceDate).toBe(DAY)
   }, 180_000)
 
   beforeEach(async () => {
@@ -230,8 +286,8 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
 
   afterAll(async () => {
     for (const one of [world, other]) {
-      await one?.owner.query('delete from restro.payment_accounts where venue_id = $1', [
-        one.venueId,
+      await one?.owner.query('delete from restro.payment_accounts where tenant_id = $1', [
+        one.tenantId,
       ])
       await one?.close()
     }
@@ -305,6 +361,85 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
       expect(await looksOf(2)).toEqual([])
     })
 
+    /** The payments of table 1, and what a person has to look at there. */
+    const CASES: readonly (readonly [string, readonly string[], () => Promise<unknown>])[] = [
+      [
+        'one Restro stopped asking for, whose bill is closed at the POS',
+        [],
+        async () => addStep(await addPayment({ state: 'closed' }), 'stopCapture', 'done'),
+      ],
+      [
+        'one the provider has charged, with only its own ending left',
+        [],
+        async () => {
+          await addPayment({ state: 'closed', chargedMinor: 4000 })
+          await pausePaying()
+        },
+      ],
+      [
+        'a shared bill with one card charged, the others no longer asked for',
+        ['open'],
+        async () => {
+          const id = await addPayment({ state: 'cancelling', shared: true, chargedMinor: 2000 })
+          await addStep(id, 'stopCapture', 'done')
+        },
+      ],
+      [
+        'one with no card yet, while paying is stopped',
+        [],
+        async () => {
+          await addPayment({ state: 'requested' })
+          await addPayment({ state: 'priced' })
+          await pausePaying()
+        },
+      ],
+      [
+        'one made at an earlier account that Restro lost, while the account now works',
+        ['open'],
+        async () => {
+          await addPayment({ state: 'held', madeAt: EARLIER })
+          await removeEarlierAccount()
+        },
+      ],
+      [
+        'a shared bill with one open card at that earlier account',
+        ['open'],
+        async () => {
+          const id = await addPayment({ state: 'held', shared: true })
+          await addCard(id, 'held')
+          await addCard(id, 'held', null, EARLIER)
+          await removeEarlierAccount()
+        },
+      ],
+      [
+        'one the provider refused Restro, asked again with no answer yet',
+        ['open'],
+        async () => {
+          const id = await addPayment({ state: 'closed' })
+          await addStep(id, 'capture', 'refused', 'access_lost')
+          await addStep(id, 'capture', 'attempting')
+          await addStep(id, 'capture', 'unknown')
+        },
+      ],
+      [
+        'an order paid first, with nobody knowing if the card was charged',
+        ['unknown'],
+        () => addPayment({ state: 'outcome_unknown', payFirst: true }),
+      ],
+      [
+        'two of those from two providers, each to be looked up at its own',
+        ['unknown', 'unknown'],
+        async () => {
+          await addPayment({ state: 'outcome_unknown' })
+          await addPayment({ state: 'outcome_unknown', provider: 'sim-pay-two' })
+        },
+      ],
+    ]
+    it.each(CASES)('%s: %j', async (_what, looks, arrange) => {
+      await arrange()
+      expect(await looksOf(1)).toEqual(looks)
+    })
+
     it('is marked once for a group payment, however many cards it has', async () => {
       const shared = await addPayment({ state: 'held', table: 1, shared: true })
       await addCard(shared, 'held')
@@ -340,37 +475,16 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
     })
 
     it("is never read with the tables of the organisation's other venue", async () => {
-      const second = await provisionVenue(world.app, world.tenantId, {
-        name: 'Second',
-        slug: testSlug('look-second'),
-      })
-      const area = await createArea(world.app, world.tenantId, second.id, 'Hall')
-      if (!area.ok) throw new Error('area refused')
-      const made = await createTable(world.app, world.tenantId, {
-        areaId: area.area.id,
-        name: null,
-        number: '1',
-      })
-      if (!made.ok) throw new Error('table refused')
-      const there = made.table.id
-      const sitting = newId('st')
-      await run(
-        `insert into restro.sittings
-           (id, tenant_id, venue_id, table_id, service_date, opened_how, source, actor, job_id)
-         values ($1, $2, $3, $4, $5, 'one', ${SEED})`,
-        [sitting, world.tenantId, second.id, there, day],
-      )
-      sittings.set(there, sitting)
-      const at = { ...world, venueId: second.id, tables: [there] }
+      const at = await secondVenue()
       await addPayment({ state: 'outcome_unknown', table: 1, at })
-      const mine = await readTablesPaying(world.app, world.tenantId, world.venueId)
+      const mine = await tablesPaying()
       expect([...mine.looks.keys()]).toEqual([])
     })
 
     it("is never marked by another venue's payment", async () => {
       await addPayment({ state: 'outcome_unknown', table: 1, at: other })
-      const mine = await readTablesPaying(world.app, world.tenantId, world.venueId)
-      const theirs = await readTablesPaying(other.app, other.tenantId, other.venueId)
+      const mine = await tablesPaying()
+      const theirs = await tablesPaying(other)
       expect([...mine.looks.keys()]).toEqual([])
       expect([...theirs.looks.keys()]).toEqual([table(1, other)])
     })
@@ -391,7 +505,7 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
             source, actor, job_id)
          values ($1, $2, $3, $4::date, ($4::date + time '20:00') at time zone 'UTC', 'booking',
                  'reserved', 4, 'Maria', 'restro', 'system', 'test-seed')`,
-        [id, world.tenantId, world.venueId, day],
+        [id, world.tenantId, world.venueId, DAY],
       )
       const paymentId = await addPayment({ ...fields, booking: id })
       await run(
@@ -415,8 +529,8 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
     }
 
     it('is marked once its open prepayment is past its deadline, and not before', async () => {
-      const past = new Date(Date.now() - HOUR)
-      const ahead = new Date(Date.now() + 100 * HOUR)
+      const past = new Date(NOW.getTime() - HOUR)
+      const ahead = new Date(NOW.getTime() + 100 * HOUR)
       expect(await lookOf(await addBooking({ state: 'held', captureBefore: past }))).toBe('open')
       expect(await lookOf(await addBooking({ state: 'held', captureBefore: ahead }))).toBeNull()
       // The guest is still paying it: nothing to look at.
@@ -427,6 +541,9 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
     it('is marked where nobody knows if the prepayment was charged, and not once it was', async () => {
       expect(await lookOf(await addBooking({ state: 'outcome_unknown' }))).toBe('unknown')
       expect(await lookOf(await addBooking({ state: 'captured', prepay: 'taken' }))).toBeNull()
+      // A person closed it as unresolved: they looked at it already.
+      const closed = await addBooking({ state: 'unconfirmed', reason: CLOSED_UNRESOLVED })
+      expect(await lookOf(closed)).toBeNull()
     })
   })
 
@@ -456,16 +573,16 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
            (id, tenant_id, venue_id, service_date, kind, song_id, guest_session_hash, status,
             is_free, amount_minor, price_id, currency, supporters, asked_at, release_by,
             source, actor, job_id)
-         values ($1, $2, $3, $4, 'song', $5, $6, 'with_dj', false, 1000, $7, 'EUR', 1, now(),
-                 now() + interval '1 hour', 'guest', 'guest', 'test-seed')`,
-        [id, world.tenantId, world.venueId, day, songId, sha(id), priceId],
+         values ($1, $2, $3, $4, 'song', $5, $6, 'with_dj', false, 1000, $7, 'EUR', 1, $8,
+                 $8::timestamptz + interval '1 hour', 'guest', 'guest', 'test-seed')`,
+        [id, world.tenantId, world.venueId, DAY, songId, sha(id), priceId, NOW],
       )
       entered += 1
       await run(
         `insert into restro.song_awaiting
            (tenant_id, venue_id, service_date, song_request_id, entered_no, source, actor, job_id)
          values ($1, $2, $3, $4, $5, 'restro', 'system', 'test-seed')`,
-        [world.tenantId, world.venueId, day, id, entered],
+        [world.tenantId, world.venueId, DAY, id, entered],
       )
       await addPayment({ state, song: id })
       return id
@@ -523,7 +640,7 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
     /** The flag as each panel reads it. */
     async function flags() {
       const [tables, night, plan, guests, songs, end] = [
-        await readTablesPaying(world.app, world.tenantId, world.venueId),
+        await tablesPaying(),
         await readReservationNight(world.app, input()),
         await readFloorPlan(world.app, input()),
         await readGuestList(world.app, input()),
@@ -556,6 +673,33 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
       expect((await tonight()).paying).toBe('paused')
     })
 
+    it("is the venue's own, never that of the organisation's other venue", async () => {
+      const second = await secondVenue()
+      await addAccount(second, `simacct_${randomUUID().replaceAll('-', '')}`)
+      const problems = async () =>
+        [await tablesPaying(), await tablesPaying(second)].map(
+          (one) => one.cardsStopped?.problem ?? null,
+        )
+      await pausePaying()
+      expect(await problems()).toEqual(['paused', null])
+      await pausePaying(second)
+      await run('update restro.payment_accounts set paying_paused_at = null where venue_id = $1', [
+        world.venueId,
+      ])
+      expect(await problems()).toEqual([null, 'paused'])
+    })
+
+    it.each([
+      ['account_closed', 'closed'],
+      ['access_removed', 'lost'],
+    ])('tells why Restro lost its access: %s', async (lostReason, problem) => {
+      await run(
+        "update restro.payment_accounts set state = 'lost_access', checks = $2 where venue_id = $1",
+        [world.venueId, JSON.stringify({ lostReason })],
+      )
+      expect(await flags()).toEqual(everywhere(problem))
+    })
+
     it("stays away while Restro's own connection pause shows", async () => {
       await pausePaying()
       const pause = newId('pa')
@@ -564,7 +708,7 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
            (id, tenant_id, venue_id, service_date, scope, target_id, cause, restro_started,
             source, actor, job_id)
          values ($1, $2, $3, $4, 'venue', $3, 'pos_unreachable', true, ${SEED})`,
-        [pause, world.tenantId, world.venueId, day],
+        [pause, world.tenantId, world.venueId, DAY],
       )
       try {
         expect(await flags()).toEqual(everywhere(null))
@@ -581,7 +725,7 @@ describe.skipIf(!hasDatabase)('a card payment that needs a look', () => {
            (id, tenant_id, venue_id, service_date, scope, target_id, cause, restro_started,
             source, actor, job_id)
          values ($1, $2, $3, $4, 'venue', $3, 'staff', false, ${SEED})`,
-        [pause, world.tenantId, world.venueId, day],
+        [pause, world.tenantId, world.venueId, DAY],
       )
       try {
         expect(await flags()).toEqual(everywhere('paused'))
