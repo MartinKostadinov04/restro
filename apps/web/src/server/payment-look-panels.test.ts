@@ -14,6 +14,7 @@ import {
   setModules,
   setOpenedModules,
 } from '@restro/core/apply'
+import { roleRows } from '@restro/core/role-rows-testing'
 import type { Permission } from '@restro/core/service'
 import type { DbPool, Venue } from '@restro/db'
 import type pg from 'pg'
@@ -183,24 +184,36 @@ describe.skipIf(!hasDatabase)('card payments that stopped, on each staff panel (
       'Look club',
       tenantId.toLowerCase().replaceAll('_', '-'),
     ])
-    for (const [userId, role] of [
-      [ownerId, 'owner'],
-      [memberId, 'member'],
+    for (const [userId, name] of [
+      [ownerId, 'Owner'],
+      [memberId, 'Door'],
     ] as const) {
       await run('insert into restro.auth_user (id, name, email) values ($1, $2, $3)', [
         userId,
-        role,
+        name,
         `${userId}@example.test`,
       ])
       await run(
-        'insert into restro.auth_member (id, organization_id, user_id, role) values ($1, $2, $3, $4)',
-        [`mb-${userId}`, tenantId, userId, role],
+        `insert into restro.auth_member (id, organization_id, user_id, role)
+         values ($1, $2, $3, 'member')`,
+        [`mb-${userId}`, tenantId, userId],
       )
     }
+    const roles = roleRows(owner, tenantId)
+    await roles.holdEverywhere(ownerId, 'owner')
     await run(
-      `insert into restro.shared_devices (id, tenant_id, venue_id, name, session_id, source, actor, job_id)
-       values ($1, $2, $3, 'Door tablet', $4, $5, $6, $7)`,
-      [newId('dv'), tenantId, venue.id, deviceSession, ...SEED],
+      `insert into restro.shared_devices
+         (id, tenant_id, venue_id, name, session_id, role_id, role_holder, source, actor, job_id)
+       select $1, $2, $3, 'Door tablet', $4, r.id, r.holder, $5, $6, $7
+         from restro.roles r where r.id = $8`,
+      [
+        newId('dv'),
+        tenantId,
+        venue.id,
+        deviceSession,
+        ...SEED,
+        await roles.organizationRole('shared_tablet'),
+      ],
     )
   }, 120_000)
 
