@@ -72,7 +72,6 @@ import { and, count, desc, eq, gt, inArray, isNull, lt, or, sql } from 'drizzle-
 import { z } from 'zod'
 
 import { isAccountRefusal } from '../account-refusals'
-import type { PaymentRefusalCode } from '../connectors/payment'
 import { idSchema, newId } from '../ids'
 import { addMinor, subtractMinor, sumSignedMinor } from '../money'
 import { DecimalQuantitySchema } from '../quantity'
@@ -92,7 +91,7 @@ import {
 import { anyCaptureUnanswered } from './capture-state'
 import { ACCESS_REFUSED_REASON } from './capture-stop-rule'
 import { defineCommand, type ServiceTx } from './definition'
-import type { IsolateRefusalReason, PaymentEndReason } from './end-reasons'
+import type { IsolateRefusalReason, PaymentEndReason, ProviderRefusalReason } from './end-reasons'
 import { lockPaymentTables, paymentTablesOf, touchPaymentTables } from './group-pay'
 import { tableIsNotGone } from './guest-tables'
 import {
@@ -342,11 +341,15 @@ async function refundedOfTaken(stx: ServiceTx, paymentId: string): Promise<numbe
  * (`end-reasons.ts`), the provider's own code, a manager's answer, or none.
  */
 type MoveSet = Omit<Partial<typeof payments.$inferInsert>, 'reason'> & {
-  readonly reason?: PaymentEndReason | PaymentRefusalCode | (typeof PAYMENT_ANSWERS)[number] | null
+  readonly reason?:
+    | PaymentEndReason
+    | ProviderRefusalReason
+    | (typeof PAYMENT_ANSWERS)[number]
+    | null
 }
 
 /** The provider's code as the worker reports it: one of the connector contract's. */
-const providerCode = (code: string) => code as PaymentRefusalCode
+const providerCode = (code: string) => code as ProviderRefusalReason
 
 /**
  * Moves the payment to `state` (with more columns), logs it, and touches the table. A group
