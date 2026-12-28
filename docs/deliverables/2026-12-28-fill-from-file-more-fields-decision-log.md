@@ -4,6 +4,8 @@ Made by: the branching manager (Opus), 2026-12-28. Martin answered nine question
 
 Only D-numbers bind; this log is the index to them. Statuses: firm, later, on request, out, open. The decision that carries these answers is [D220](../decisions/D220.md); nothing here is built yet.
 
+The spec is issue #1441.
+
 ## 1. What Martin decided
 
 | # | Decision | Why | Status | Recorded in |
@@ -29,7 +31,7 @@ Only D-numbers bind; this log is the index to them. Statuses: firm, later, on re
 | 1.19 | **The person cannot go on from the check step until every unknown word is settled.** This replaces the lead's proposal that only that item is left unsaved. | "you cant continue until you settle all". The lead reads choosing "leave it out" as settling a word (1.10). | firm | [D220](../decisions/D220.md) |
 | 1.20 | **A tag without a translation is not shown, and carries a warning that its translation is missing.** | "until translation is done it does not show and there is warning on the tag that translation i missing". Its reach: 1.22. | firm | [D220](../decisions/D220.md) |
 | 1.21 | **The names of kinds of information (size, options) are translated by Restro,** not by the venue or a file; the values under them (small, large) are translated by the venue. The template gets no column for option groups. | "everything has internationalisation, the different attribute types such as size, options are restros's job to have them populated with transaltions not the particular attributes themselves such as small-malka but size-razmer". | firm; a heading Restro does not know: 1.23 | [D220](../decisions/D220.md) |
-| 1.22 | **An untranslated tag is hidden only in the languages it has no name in.** Bulgarian guests still see "Острo". It holds for every tag, not only for tags from a file. | "yes" to the lead's recommendation (closes the open reach in 1.20). | firm | [D220](../decisions/D220.md) |
+| 1.22 | **An untranslated tag is hidden only in the languages it has no name in.** Bulgarian guests still see "Люто". It holds for every tag, not only for tags from a file. | "yes" to the lead's recommendation (closes the open reach in 1.20). | firm | [D220](../decisions/D220.md) |
 | 1.23 | **A column Restro does not know can become a new attribute** while the person matches columns. | "during the import mapping a column can become a new attribute - that should settle this". It was the answer to a question about a heading of options from the POS that Restro cannot translate; that heading is no column, so the lead applies the same idea there: the venue gives its translation once, in the list of attributes. | firm; the reading for the POS's headings, and who sees a new attribute, to confirm | [D220](../decisions/D220.md) |
 | 1.24 | **Restro never guesses which option a name belongs to.** When the numbers differ (three sizes in the POS, two names in the cell), the check step shows both side by side and the person matches them before going on. | "yes" to the lead's recommendation (closes 2.4). | firm | [D220](../decisions/D220.md) |
 | 1.25 | **Who may do it is a permission set.** | "working with the structure and editing names, adding pictures, etc is a permission set ." The lead reads: the file asks the permission for filling in from a file and, for each kind of information, the permission that kind asks everywhere else; a column the person may not change is shown as not allowed and is left out. | firm, the reading to confirm | [D220](../decisions/D220.md) |
