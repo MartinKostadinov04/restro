@@ -717,19 +717,22 @@ describe.skipIf(!hasDatabase)("one payment over a linked group's tables", () => 
             [id],
           )
         )[0]
-      const moveBack = (table: TableNumber, own: boolean) => {
-        for (const one of openRows(PAYMENT_TABLES)) {
+      const moveBack = (table: TableNumber, own: boolean, from: readonly string[]) => {
+        for (const one of openRows(from)) {
           if (ofTable3.includes(one.row) !== own) continue
           till.waiter.moveLines(one.bill, [{ row: one.row }], POS_TABLES[table])
         }
       }
 
-      moveBack('3', true)
+      // Table 4's line leaves the payment table too, for a table of nobody's.
+      moveBack('3', true, PAYMENT_TABLES)
+      moveBack('2', false, PAYMENT_TABLES)
+      expect(openRows(PAYMENT_TABLES)).toEqual([])
       await pass(id, BETWEEN_RUNS_MS)
       await drive(id, 2)
       expect(await back()).toEqual({ back: false, open: [true, true], checked: ['not_found'] })
 
-      moveBack('4', false)
+      moveBack('4', false, [POS_TABLES['2']])
       await pass(id, BETWEEN_RUNS_MS)
       await drive(id, 2)
       expect(await back()).toEqual({

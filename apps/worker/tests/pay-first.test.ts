@@ -391,23 +391,21 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
   })
 
   /** A guest adds two gins (with `note`) and sends them; the Send's answer. */
-  async function send(priceMinor = POS_PRICE, note = '') {
-    const added = await applyService(
-      pool,
-      {
-        type: 'order.add',
-        tableId,
-        actionId: randomUUID(),
-        ageMs: 50,
-        itemId: gin,
-        optionIds: [],
-        qty: 2,
-        note,
-      },
-      guest(),
-    )
-    expect(added.result.status).toBe('accepted')
-    const line = { itemId: gin, optionIds: [], qty: 2, note }
+  async function send(priceMinor = POS_PRICE, ...notes: readonly string[]) {
+    const lines = (notes.length === 0 ? [''] : notes).map((note) => ({
+      itemId: gin,
+      optionIds: [],
+      qty: 2,
+      note,
+    }))
+    for (const line of lines) {
+      const added = await applyService(
+        pool,
+        { type: 'order.add', tableId, actionId: randomUUID(), ageMs: 50, ...line },
+        guest(),
+      )
+      expect(added.result.status).toBe('accepted')
+    }
     return (
       await applyService(
         pool,
@@ -418,7 +416,7 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
           ageMs: 50,
           lines: [],
           payFirst: {
-            lines: [line],
+            lines,
             tip: { kind: 'none' },
             handleHash: createHash('sha256').update(randomUUID()).digest('hex'),
           },
@@ -429,9 +427,9 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
     ).result
   }
 
-  /** A pay-first Send, priced, held at the provider; the payment's id. */
-  async function held(priceMinor = POS_PRICE, note = ''): Promise<string> {
-    const result = await send(priceMinor, note)
+  /** A pay-first Send of one line per note, priced, held at the provider; the payment's id. */
+  async function held(priceMinor = POS_PRICE, ...notes: readonly string[]): Promise<string> {
+    const result = await send(priceMinor, ...notes)
     expect(result).toMatchObject({ status: 'accepted' })
     const id = result.status === 'accepted' ? result.details.paymentId : null
     if (typeof id !== 'string') throw new Error('no payment')
@@ -1091,33 +1089,44 @@ describe.skipIf(!hasDatabase)('pay-first items on the payment route', () => {
       expect(calls('addRows')).toBe(1)
     })
 
-    it('less than the whole order left there: nothing kept, and it stays locked', async () => {
-      const id = await held()
-      engine.failReads()
-      expect(await drive(id, 1)).toMatchObject({ state: 'entered' })
-      engine.clearFaults()
-      const till = sim.host.engine
-      const bill = till.state.bills.find(
-        (one) => PAYMENT_TABLES.includes(one.table) && one.state === 'open',
-      )
-      const [row] = bill?.rows ?? []
-      if (bill === undefined || row === undefined) throw new Error('nothing was entered')
-      till.waiter.voidLine(bill.id, row.id, '1')
-      await access.remove(accountRef)
-      expect(await drive(id, 3)).toMatchObject({ state: 'not_charged' })
-      till.waiter.moveLines(bill.id, [{ row: row.id }], POS_TABLE)
-      await pass(id, BETWEEN_RUNS_MS)
-      await drive(id, 2)
-      const [after] = await query<{ back: boolean; checked: string[] }>(
-        `select lines_back_at is not null as back,
+    it.each([
+      { less: 'a line with a smaller quantity', notes: [''], quantity: '1' },
+      { less: 'one line of two', notes: ['', 'no ice'], quantity: undefined },
+    ])(
+      'less than the whole order left there, $less: nothing kept, and it stays locked',
+      async ({ notes, quantity }) => {
+        const id = await held(POS_PRICE, ...notes)
+        engine.failReads()
+        expect(await drive(id, 1)).toMatchObject({ state: 'entered' })
+        engine.clearFaults()
+        const till = sim.host.engine
+        const bill = till.state.bills.find(
+          (one) => PAYMENT_TABLES.includes(one.table) && one.state === 'open',
+        )
+        const row = bill?.rows.at(-1)
+        if (bill === undefined || row === undefined) throw new Error('nothing was entered')
+        expect(bill.rows).toHaveLength(notes.length)
+        till.waiter.voidLine(bill.id, row.id, quantity)
+        await access.remove(accountRef)
+        expect(await drive(id, 3)).toMatchObject({ state: 'not_charged' })
+        till.waiter.moveLines(
+          bill.id,
+          bill.rows.map((one) => ({ row: one.id })),
+          POS_TABLE,
+        )
+        await pass(id, BETWEEN_RUNS_MS)
+        await drive(id, 2)
+        const [after] = await query<{ back: boolean; checked: string[] }>(
+          `select lines_back_at is not null as back,
                 (select array_agg(e.reason order by e.seq) from restro.log_entries e
                   where e.payment_id = p.id and e.kind = 'payment.lines_checked') as checked
            from restro.payments p where p.id = $1`,
-        [id],
-      )
-      expect(after).toEqual({ back: false, checked: ['not_recorded'] })
-      expect(await alertsOf(id)).toEqual(['payment_stranded:alerts.answer'])
-    })
+          [id],
+        )
+        expect(after).toEqual({ back: false, checked: ['not_recorded'] })
+        expect(await alertsOf(id)).toEqual(['payment_stranded:alerts.answer'])
+      },
+    )
 
     it('with a capture that got no answer: outcome unknown, for staff and for Restro’s team', async () => {
       const id = await held()
