@@ -615,6 +615,8 @@ export const SENTENCES = {
   'lease.taken_over': null,
   'payment.hold_unread': null,
   'payment.hold': null,
+  // What a reading said of the items a stopped payment left on its payment table (#1290): no words.
+  'payment.lines_checked': null,
   // Why Restro could not end a payment by itself, and that Restro's team was told of one (#1290).
   'payment.not_ended': stuckText,
   'payment.team_told': stuckText,

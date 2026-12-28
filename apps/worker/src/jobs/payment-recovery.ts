@@ -145,6 +145,11 @@ export interface RecoveryRow {
    */
   readonly releaseRefused: boolean
   /**
+   * Its lines were left on a payment table it no longer owns, and the guests are still there: they
+   * are looked for again (#1290). Left out, they are not.
+   */
+  readonly linesAwaited?: boolean
+  /**
    * A group payment, one card per guest (#543): a refused release of one of its cards raises no
    * alert of its own, as a whole-bill payment's does (`payment.release_refused`).
    */
@@ -280,12 +285,12 @@ function actionsByKind(row: RecoveryRow): readonly RecoveryAction[] {
       ? ['stuck']
       : []
   if (row.idleMs < PAYMENT_STALE_MS) return stuck
-  // A final payment whose lines are still on its payment table: that table is read again
-  // minutes later, not on every pass (#166).
+  // A final payment whose lines are still on its payment table, or not proven back since (#1290):
+  // the tables are read again minutes later, not on every pass (#166).
   if (
     row.state !== 'unconfirmed' &&
     isFinalPaymentState(row.state) &&
-    row.paymentTableId !== null
+    (row.paymentTableId !== null || row.linesAwaited === true)
   ) {
     return ['free_later']
   }
@@ -394,6 +399,21 @@ const stillOpen = () =>
   )
 
 /**
+ * A payment that ended not charged, whose payment table another payment has freed since, with its
+ * lines not proven back (#1290). They are looked for while the guests sit there, where what was
+ * left is known, and never once a card was charged: those lines stay locked.
+ */
+const linesAwaited = () => sql<boolean>`(${payments.state} = 'not_charged'
+  and ${payments.linesBackAt} is null and ${payments.paymentTableId} is null
+  and ${payments.capturedMinor} is null
+  and exists (select 1 from restro.payment_steps s
+    where s.payment_id = restro.payments.id and s.step = 'linesLeft')
+  and exists (select 1 from restro.sittings t
+    where t.id = restro.payments.sitting_id and t.ended_at is null)
+  and not exists (select 1 from restro.payment_holds h
+    where h.payment_id = restro.payments.id and h.state = 'captured'))`
+
+/**
  * What every payment phase reads of a payment, whatever its kind.
  *
  * **The outer payment is written out in full, schema and table** (`restro.payments.id`) inside
@@ -437,6 +457,7 @@ const paymentFields = () => ({
   from restro.log_entries l
   where l.venue_id = restro.payments.venue_id and l.payment_id = restro.payments.id
     and l.kind = 'payment.hold_unread')`,
+  linesAwaited: linesAwaited(),
 })
 
 /** The venue's payment account as its row stands, read beside a payment. */
@@ -461,6 +482,7 @@ interface PaymentRead {
   readonly releaseRefused: boolean | null
   readonly shared: boolean | null
   readonly holdUnread: boolean | null
+  readonly linesAwaited: boolean | null
   readonly prepaymentAnswered?: boolean | null
   readonly overdueMs?: string | null
   readonly songStepDue?: boolean | null
@@ -505,6 +527,7 @@ async function recoverOne(input: PhaseInput, row: PaymentRead): Promise<void> {
       releaseRefused: row.releaseRefused === true,
       shared: row.shared === true,
       holdUnread: row.holdUnread === true,
+      linesAwaited: row.linesAwaited === true,
       prepaymentAnswered: row.prepaymentAnswered === true,
       overdueMs: row.overdueMs == null ? null : ms(row.overdueMs),
       songStepDue: row.songStepDue === true,
@@ -554,7 +577,7 @@ async function recoverTablePayments(input: PhaseInput): Promise<void> {
     tx
       .select(paymentFields())
       .from(payments)
-      .where(and(inArray(payments.kind, [...TABLE_PAYMENT_KINDS]), stillOpen()))
+      .where(and(inArray(payments.kind, [...TABLE_PAYMENT_KINDS]), or(stillOpen(), linesAwaited())))
       .orderBy(payments.id),
   )
   for (const row of rows) await recoverOne(input, row)

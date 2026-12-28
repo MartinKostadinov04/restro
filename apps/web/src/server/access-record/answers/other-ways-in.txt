@@ -71,6 +71,7 @@ payment.hold_created | from worker | no permission
 payment.hold_unknown | from worker | no permission
 payment.hold_unread | from worker | no permission
 payment.isolated | from worker | no permission
+payment.lines_back | from worker | no permission
 payment.no_receipt | from staff | money.follow_up
 payment.no_receipt_undo | from staff | money.follow_up
 payment.observe | from worker | no permission

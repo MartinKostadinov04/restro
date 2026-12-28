@@ -1,8 +1,9 @@
 /**
  * What a payment keeps of its own story besides its states (#1290, 7A): why Restro could not end it by
- * itself after a removal, and that Restro's team was told, with the last call and its answer. Two kinds
- * of Log entry, kept as long as the payment's own. Neither moves the payment or its money, and both
- * carry codes only: never a reference of the provider's, an amount, or the provider's name for a call.
+ * itself after a removal, that Restro's team was told, with the last call and its answer, and what a
+ * reading of the POS said of the items it left on its payment table. Three kinds of Log entry, kept
+ * as long as the payment's own. None moves the payment or its money, and all carry codes only: never
+ * a reference of the provider's, an amount, or the provider's name for a call.
  */
 import { logEntries, paymentSteps, payments } from '@restro/db'
 import { and, desc, eq, notInArray, sql } from 'drizzle-orm'
@@ -12,6 +13,7 @@ import type { ServiceTx } from './definition'
 
 export const NOT_ENDED_KIND = 'payment.not_ended'
 export const TEAM_TOLD_KIND = 'payment.team_told'
+export const LINES_CHECKED_KIND = 'payment.lines_checked'
 
 /** Why Restro could not end a payment by itself after its account was removed: the entry's reason. */
 export const NOT_ENDED_CODES = [
@@ -113,9 +115,48 @@ export async function logNotEnded(
   })
 }
 
+/**
+ * What a reading said of the items a stopped payment left on its payment table: the entry's reason.
+ * `back` frees them; the others prove nothing.
+ */
+export type LinesReading =
+  /** Every one is on the guests' tables again. */
+  | 'back'
+  /** The POS did not show all it has on one of the tables. */
+  | 'incomplete'
+  /** They are missing, only partly there, or still on the payment table. */
+  | 'not_found'
+  /** Nothing usable was kept of what was left, so no reading can prove them back. */
+  | 'not_recorded'
+
+/**
+ * Keeps what a reading said of the items the payment left, the first time and again only when it
+ * changes: the tables are read every few minutes. The caller holds the payment's lock.
+ */
+export async function logLinesChecked(
+  stx: ServiceTx,
+  payment: TracedPayment,
+  reading: LinesReading,
+): Promise<void> {
+  const [last] = await stx.tx
+    .select({ reason: logEntries.reason })
+    .from(logEntries)
+    .where(
+      and(
+        eq(logEntries.venueId, stx.venueId),
+        eq(logEntries.paymentId, payment.id),
+        eq(logEntries.kind, LINES_CHECKED_KIND),
+      ),
+    )
+    .orderBy(desc(logEntries.seq))
+    .limit(1)
+  if (last?.reason === reading) return
+  await stx.log({ kind: LINES_CHECKED_KIND, ...placeOf(payment), reason: reading })
+}
+
 /** Restro's own records among a payment's steps: no call was made for them. */
 export const CHARGE_REFUSED_STEP = 'chargeRefused'
-const OWN_RECORDS = [CAPTURE_STOPPED_STEP, CHARGE_REFUSED_STEP]
+const OWN_RECORDS = [CAPTURE_STOPPED_STEP, CHARGE_REFUSED_STEP, 'linesLeft']
 
 /** The last call made for a payment and its answer, as codes. */
 export interface LastCall {

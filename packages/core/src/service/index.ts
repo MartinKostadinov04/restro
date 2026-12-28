@@ -493,6 +493,7 @@ export {
 } from './pay'
 export {
   billIsSentOrder,
+  matchSentOrder,
   type PayFirstCheck,
   type PayFirstLine,
   type PayFirstState,

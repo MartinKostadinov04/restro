@@ -468,6 +468,8 @@ describe.skipIf(!hasDatabase)('paying tables (migration 0030)', () => {
     for (const fields of [
       { outcome: 'done', lines: [line] },
       { step: 'payAndClose', lines: [line] },
+      { step: 'linesLeft', lines: [line] },
+      { step: 'linesLeft', outcome: 'done', lines: [] },
       { lines: [] },
       { lines: many },
       { lines: { pos: '9100003' } },
@@ -492,6 +494,8 @@ describe.skipIf(!hasDatabase)('paying tables (migration 0030)', () => {
         ),
     )
     expect(row?.lines).toEqual([line, { pos: '9100004', quantity: '2', amountMinor: 2200 }])
+    // What a payment that ended "not charged" left on its payment table (#1290).
+    await step({ step: 'linesLeft', outcome: 'done', lines: [line] })
   })
 
   it('keeps a picked quantity above zero and exact', async () => {
