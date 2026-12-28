@@ -34,9 +34,8 @@ Only D-numbers bind; this log is the index to them. Statuses: firm, later, on re
 
 ## 3. Still open, for the grilling
 
-- Does a new tag from a file need a translation, and where is it given? How tags hold languages was not checked.
+- A tag has a name per language and must have one in the menu's default language (`packages/core/src/apply/tags.ts`). In which language is a new tag from a file saved, and where does the person translate it? Recommendation: the default language; the translation is given once, in the venue's tag list.
 - The name of a group of options is not in the file. Is it needed?
-- One option can belong to many items. Does a new name in one row change it for all of them? Not checked in the code.
 
 ## 4. Facts checked in the code on 2026-12-28
 
@@ -45,4 +44,6 @@ Only D-numbers bind; this log is the index to them. Statuses: firm, later, on re
 - A new item in the POS lands in the section of its own POS category, so a person moves it on.
 - The Studio has ticks and "select all" on item lists, but they lead only to setting how several items are paid, and show only where that can be set (`apps/web/src/composer/item-toolbar.tsx`, D217). There is no action to move ticked items, and none to merge sections.
 - No screen for renaming options was found in the Studio.
-- The barsy connector reads the POS's languages for item names, section names and descriptions, and maps barsy's language keys to ours (`packages/barsy/src/mapping/text.ts`, `catalogue.ts`). The name of a group of options comes without a language. Whether single options come with languages was not checked.
+- The barsy connector reads the POS's languages for item names, section names and descriptions, and maps barsy's language keys to ours (`packages/barsy/src/mapping/text.ts`, `catalogue.ts`). The name of a group of options comes without a language. A single option takes its name, with its languages, from its own article in the POS.
+- An option belongs to one item in our model (`mapCombo` in `catalogue.ts`), so a new name in one row changes only that item.
+- The barsy connector already reads allergens from the POS's text and lists the words it does not know (`parseAllergenText`); the file's check step can use the same reader if it moves out of the connector.
