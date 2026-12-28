@@ -16,6 +16,7 @@ import type { ServiceActor } from './context'
 import { applyService, type ServiceCommand } from './index'
 import { readNightPayments, readPaymentDetail } from './night-payments'
 import { readLog, readNight } from './night-read'
+import { readTonight } from './read'
 
 const NOT_ENDED = 'payment.not_ended'
 const TEAM_TOLD = 'payment.team_told'
@@ -768,9 +769,54 @@ describe.skipIf(!hasDatabase)('what a payment keeps of why it stopped (restro_ap
       })
       if (!read.ok) throw new Error(read.code)
       return read as unknown as {
-        payments: { rows: { id: string; cards?: unknown }[]; cardRefunds: { refundId: string }[] }
+        payments: {
+          rows: { id: string; cards?: { state: string; refundFailed: boolean }[] }[]
+          cardRefunds: { refundId: string; amountMinor: number }[]
+        }
       }
     }
+    /** Tonight's rows of refunds that did not go through. */
+    const tonightOf = async (actor = owner()) => {
+      const read = await readTonight(world.app, {
+        tenantId: world.tenantId,
+        venueId: world.venueId,
+        actor,
+      })
+      if (!read.ok) throw new Error(read.code)
+      return read.tonight.refunds?.failed ?? []
+    }
+    /** What the three screens say of the charged card: a row on two of them, a mark on the third. */
+    const standing = async (id: string, refundId: string, actor = owner()) => {
+      const night = await nightOf(actor)
+      const card = (cards?: readonly { state: string; refundFailed: boolean }[]) =>
+        cards?.find((one) => one.state === 'captured')?.refundFailed ?? null
+      const [line] = await logOf(id, actor, '2026-12-20')
+      return {
+        tonight: (await tonightOf(actor)).some((one) => one.refundId === refundId),
+        fix: night.payments.cardRefunds.some((one) => one.refundId === refundId),
+        night: card(night.payments.rows.find((one) => one.id === id)?.cards),
+        log: card(line?.cards as Parameters<typeof card>[0]),
+      }
+    }
+    /** The charged card as the provider reads it, after the venue gave money back there by hand. */
+    const byHand = (id: string, card: string, amountMinor: number) =>
+      accepted({
+        type: 'payment.observe',
+        paymentId: id,
+        providerKind: 'sim-pay',
+        providerPaymentRef: `simpay_${card}`,
+        capturedMinor: 1100,
+        refunds: [{ ref: `re_${randomUUID()}`, amountMinor, failed: false }],
+        dispute: null,
+        disputeDueAt: null,
+      })
+    const changed = (table: string, id: string, values: Record<string, unknown>) =>
+      world.owner.query(
+        `update restro.${table} set ${Object.keys(values)
+          .map((name, index) => `${name} = $${index + 2}`)
+          .join(', ')} where id = $1`,
+        [id, ...Object.values(values)],
+      )
 
     it('names the provider of a stuck payment, and what its state was waiting on', async () => {
       const id = await seed('cancelling', { reason: 'busy' })
@@ -859,6 +905,132 @@ describe.skipIf(!hasDatabase)('what a payment keeps of why it stopped (restro_ap
       expect(await listed({ ...owner(), userId: reader } as ServiceActor)).toEqual([])
       await accepted({ type: 'payment.refund_failed_seen', refundId }, 'staff')
       expect(await listed()).toEqual([])
+    })
+
+    describe.each([
+      ['whose tries ran out', { answer: null }],
+      [
+        'which a person recorded as not refunded',
+        { answer: 'not_refunded', answered_at: new Date(), answered_by: 'system' },
+      ],
+    ])('a failed refund %s', (_name, answer) => {
+      it.each([
+        ['nothing', 0, true],
+        ['a part', 400, true],
+        ['all but a cent', 1099, true],
+      ])(
+        'still stands on each screen while the venue gave back %s by hand',
+        async (_said, amount) => {
+          const { id, cards, refundId } = await ended()
+          await changed('payment_refunds', refundId, answer)
+          if (amount > 0) await byHand(id, cards[0] as string, amount)
+          expect(await standing(id, refundId)).toEqual({
+            tonight: true,
+            fix: true,
+            night: true,
+            log: true,
+          })
+        },
+      )
+
+      it('stands on no screen once the venue gave the whole card back by hand', async () => {
+        const { id, cards, refundId } = await ended()
+        await changed('payment_refunds', refundId, answer)
+        await byHand(id, cards[0] as string, 1100)
+        // Nothing is left to say of the card: it is no longer among those that stopped.
+        expect(await standing(id, refundId)).toEqual({
+          tonight: false,
+          fix: false,
+          night: null,
+          log: null,
+        })
+      })
+    })
+
+    it('never lists a card whose refund went through, or is under way', async () => {
+      for (const went of [
+        { failed_at: null, unknown_at: null, confirmed_at: new Date() },
+        { failed_at: null, unknown_at: null },
+      ]) {
+        const { id, refundId } = await ended()
+        await changed('payment_refunds', refundId, went)
+        expect(await standing(id, refundId)).toEqual({
+          tonight: false,
+          fix: false,
+          // Charged for the removal, and not yet given back as far as the card says.
+          night: false,
+          log: false,
+        })
+      }
+    })
+
+    it('says a card charged after it was let go was charged, with no refund tried yet', async () => {
+      const { id, refundId } = await ended()
+      await world.owner.query('delete from restro.payment_refunds where id = $1', [refundId])
+      expect(await standing(id, refundId)).toEqual({
+        tonight: false,
+        fix: false,
+        night: false,
+        log: false,
+      })
+    })
+
+    it('keeps the cards off an entry whose state the payment has left', async () => {
+      const { id } = await ended()
+      await changed('payments', id, { state: 'released' })
+      const [line] = await logOf(id, owner(), '2026-12-20')
+      expect(line?.toState).toBe('not_charged')
+      expect(line?.cards ?? []).toEqual([])
+    })
+
+    it('lists a card to give back on its own night and in its own venue alone', async () => {
+      const venueId = newId('vn')
+      await world.owner.query(
+        `insert into restro.venues (id, tenant_id, name, slug, public_id, settings)
+         select $1, tenant_id, $1, $1, $2, settings from restro.venues where id = $3`,
+        [venueId, randomUUID().replaceAll('-', '').slice(0, 12), world.venueId],
+      )
+      const fixes = async (refundId: string) =>
+        (await nightOf()).payments.cardRefunds.some((one) => one.refundId === refundId)
+      const { refundId } = await ended()
+      expect(await fixes(refundId)).toBe(true)
+      const night = await ended()
+      await changed('payments', night.id, { service_date: '2026-12-19' })
+      expect(await fixes(night.refundId)).toBe(false)
+      const refund = await ended()
+      await changed('payment_refunds', refund.refundId, { venue_id: venueId })
+      expect(await fixes(refund.refundId)).toBe(false)
+      const payment = await ended()
+      await changed('payments', payment.id, { venue_id: venueId })
+      expect(await fixes(payment.refundId)).toBe(false)
+    })
+
+    it('gives the card back without its tip to who reads no tips, and on the shared tablet', async () => {
+      const { refundId } = await ended()
+      const amounts = async (actor: ServiceActor) => ({
+        tonight: (await tonightOf(actor)).find((one) => one.refundId === refundId)?.amountMinor,
+        night: (await nightOf(actor)).payments.cardRefunds.find((one) => one.refundId === refundId)
+          ?.amountMinor,
+      })
+      expect(await amounts(owner())).toEqual({ tonight: 1100, night: 1100 })
+      const reader = await world.addUser('member')
+      await world.addStaff(['tonight.see', 'night.view', 'money.follow_up'], reader)
+      expect(await amounts({ ...owner(), userId: reader } as ServiceActor)).toEqual({
+        tonight: 1000,
+        night: 1000,
+      })
+      const sessionId = `sess-${randomUUID()}`
+      const tablet = await world.addUser('member')
+      await world.owner.query(
+        `insert into restro.auth_session (id, token, user_id, expires_at, updated_at)
+         values ($1, $2, $3, now() + interval '1 day', now())`,
+        [sessionId, `tok-${sessionId}`, tablet],
+      )
+      await world.addSharedDevice(sessionId)
+      expect(await amounts({ kind: 'user', userId: tablet, sessionId })).toEqual({
+        tonight: 1000,
+        night: 1000,
+      })
     })
   })
 })

@@ -36,6 +36,7 @@ import {
   guests,
   logEntries,
   paymentAccounts,
+  paymentHolds,
   paymentLines,
   paymentRefunds,
   payments,
@@ -89,6 +90,8 @@ import {
   failedRefundSeen,
   failedRefundStanding,
   noReceiptSaidSql,
+  refundedOf,
+  refundShownMinor,
   refundsToDo,
 } from './payment-todos'
 import type { Permission } from './permissions'
@@ -262,7 +265,7 @@ export interface NightCardRefund {
   readonly paymentNumber: string
   readonly table: string
   readonly numbered: boolean
-  /** What the card was charged, its tip with it: the refund to make by hand is of all of it. */
+  /** What the card was charged; without its tip for a reader who sees no tips (Martin 10-29). */
   readonly amountMinor: number
   readonly currency: string
   /** The provider the money is given back in (its kind). */
@@ -568,6 +571,7 @@ async function readCardRefunds(
   tx: ReadTx,
   venueId: string,
   day: string,
+  readsTips: boolean,
 ): Promise<readonly NightCardRefund[]> {
   const rows = await tx
     .select({
@@ -576,15 +580,19 @@ async function readCardRefunds(
       name: venueTables.name,
       number: venueTables.number,
       amountMinor: paymentRefunds.amountMinor,
+      capturedMinor: refundedOf.capturedMinor,
+      tipMinor: refundedOf.tipMinor,
       currency: payments.currency,
       providerKind: payments.providerKind,
     })
     .from(paymentRefunds)
     .innerJoin(payments, eq(payments.id, paymentRefunds.paymentId))
+    .innerJoin(paymentHolds, eq(paymentHolds.id, paymentRefunds.holdId))
     .innerJoin(venueTables, eq(venueTables.id, payments.tableId))
     .where(
       and(
         eq(paymentRefunds.venueId, venueId),
+        eq(payments.venueId, venueId),
         eq(paymentRefunds.origin, 'share_ended'),
         eq(payments.serviceDate, day),
         failedRefundStanding,
@@ -593,8 +601,11 @@ async function readCardRefunds(
     )
     .orderBy(asc(paymentRefunds.failedAt), asc(paymentRefunds.id))
     .limit(PAYMENTS_MAX_ROWS)
-  return rows.map(({ name, number, ...refund }) => ({
+  return rows.map(({ name, number, capturedMinor, tipMinor, ...refund }) => ({
     ...refund,
+    amountMinor: readsTips
+      ? refund.amountMinor
+      : refundShownMinor(refund.amountMinor, capturedMinor ?? 0, tipMinor),
     paymentNumber: paymentNumberOf(refund.paymentId),
     table: name ?? number ?? '',
     numbered: name === null && number !== null,
@@ -829,7 +840,7 @@ export async function readNightPayments(
             receiptUnknown: refund.receiptUnknown,
           }))
         : []
-    const cardRefunds = sees ? await readCardRefunds(tx, venue.id, day) : []
+    const cardRefunds = sees ? await readCardRefunds(tx, venue.id, day, full && !reader.device) : []
     const money = full ? await moneySections(tx, venue, day) : null
     const connection = await loadPayingConnection(tx, venue.id)
     const paying = day === reader.today ? await payingProblemAt(tx, venue.id, connection) : null

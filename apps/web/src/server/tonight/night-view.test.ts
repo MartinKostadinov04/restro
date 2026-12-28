@@ -550,9 +550,14 @@ describe('a Log line', () => {
       because: { key: 'pr_busy' },
     })
     expect(stuck({ ...told, tableId: null, table: null }).paidFor?.of).toBe('booking')
-    expect(stuck({ ...told, reason: 'charge_not_recorded' }).stuck).toEqual({
-      kind: 'charge_not_recorded',
+    // The card was charged: why its payment stopped before that is no part of the line.
+    const charged = stuck({
+      ...told,
+      reason: 'charge_not_recorded',
+      because: { reason: 'busy', pausedBy: null, by: null },
     })
+    expect(charged.stuck).toEqual({ kind: 'charge_not_recorded' })
+    expect(charged.because).toBeUndefined()
   })
 
   it('gives each card that stopped its words, and its reason where no stop’s line says it (#1290)', () => {

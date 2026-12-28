@@ -517,6 +517,15 @@ describe.skipIf(!hasDatabase)('the money on a reservation (as the restro_app rol
 
     it('says in its history why the prepayment ended, and that Restro could not finish it (#1290)', async () => {
       const id = await pending('reserved')
+      // The owner recorded cash first and took it back; the manager's is the one that counts.
+      await world.owner.query(
+        `insert into restro.log_entries
+           (tenant_id, venue_id, service_date, kind, reservation_id, to_state, details, retention,
+            source, actor, job_id)
+         values ($1, $2, $3, 'reservation.prepayment', $4, 'cash', '{}'::jsonb, 'record', 'staff',
+                 $5, 'test-seed')`,
+        [world.tenantId, world.venueId, NIGHT, id, `user:${ownerId}`],
+      )
       await accept(cash(id), staff(managerId))
       const paymentId = newId('py')
       await world.owner.query(
