@@ -1330,11 +1330,24 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         expect(await alertsOf(id)).toEqual(TOLD)
       })
 
+      it('a waiter’s identical order on the payment’s own bill is not the missing item: stranded', async () => {
+        const id = await held('all')
+        beforeTheMoveBack(() => {
+          // The payment's own, the first of the two: the waiter's stays and goes back with the bill.
+          const { bill, row } = rowOf('2001', PAYMENT_TABLES)
+          till().waiter.moveLines(bill, [{ row: row.id }], '30002')
+        })
+        const { row } = await drive(id)
+        expect(rowsOn(POS_TABLE)).toEqual(['2001', '2002'])
+        expect(row).toMatchObject({ state: 'stranded' })
+        expect(await alertsOf(id)).toEqual(TOLD)
+      })
+
       /**
        * A waiter raises the item's quantity before the move, at a POS that moves part of a line:
        * the POS splits it, and the reference that was picked stays with the rest.
        */
-      async function heldAndSplit(picked: 1 | 'all') {
+      async function heldAndSplit() {
         const scenario = loadScenarioFile('demo-bar')
         const switches = {
           ...scenario.switches,
@@ -1344,7 +1357,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         sim.host.engine = buildEngine({ ...scenario, switches }, { clock: simClock })
         till().waiter.addRound(POS_TABLE, [{ article: '2001' }, { article: '2002', quantity: '2' }])
         await read()
-        const id = await held(picked)
+        const id = await held('all')
         const { row } = rowOf('2002', [POS_TABLE])
         Object.assign(row, { quantity: row.quantity * 2, amountMinor: row.amountMinor * 2 })
         const splitting: typeof connectorFor = (integration, simPolicy) => {
@@ -1367,7 +1380,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       }
 
       it('what is left of a split line is not the missing item: stranded', async () => {
-        const { id, splitting } = await heldAndSplit('all')
+        const { id, splitting } = await heldAndSplit()
         beforeTheMoveBack(() => secondItemTo('30002'))
         const { row } = await drive(id, 40, { connectorFor: splitting })
         // The rest of the line stands on the guests' table with the reference that was picked.
@@ -1407,7 +1420,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       )
 
       it('an ordinary full cancel of a split line: released with no reading more', async () => {
-        const { id, splitting } = await heldAndSplit(1)
+        const { id, splitting } = await heldAndSplit()
         slipSentOrderOntoPaymentTable()
         const after = callsFromTheUndo()
         const { row } = await drive(id, 40, { connectorFor: splitting })

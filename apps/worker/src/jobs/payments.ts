@@ -1574,7 +1574,10 @@ async function writePos<R>(
   lines: PaymentStepLines | null = null,
   /** False for the close: its answer is recorded with its state (`payment.closed`, #112). */
   recordAnswer = true,
-  /** On the close's `attempting` row: the POS bill it closes (`closeProofOf`). */
+  /**
+   * On the `attempting` row: the POS bill a close closes (`closeProofOf`), or that a move takes part
+   * of a line (`PART_OF_LINE`).
+   */
   attemptAnswer: string | null = null,
 ): Promise<WriteOutcome<R>> {
   await pos.pause()
@@ -1933,6 +1936,7 @@ async function isolate(
       .orderBy(paymentLines.position),
   )
   const picks: { bill: PosRef; line: PosRef; quantity: string }[] = []
+  let split = false
   for (const line of lines) {
     const bill = real.bills.find((b) => b.lines.some((l) => l.ref.pos === line.pos))
     const found = bill?.lines.find((l) => l.ref.pos === line.pos)
@@ -1943,6 +1947,7 @@ async function isolate(
     }
     // The POS's own text for a whole line; the picked part as an exact decimal otherwise.
     const whole = quantityText(found.quantity) === quantityText(line.quantity)
+    if (!whole) split = true
     picks.push({
       bill: bill.ref,
       line: found.ref,
@@ -1951,8 +1956,16 @@ async function isolate(
   }
   if (picks.length === 0) return { outcome: 'refused', code: 'line_refused' }
   const ref = `${payment.id}-isolate`
-  const outcome = await writePos(env, target, pos, 'isolateLines', ref, () =>
-    pos.connector.isolateLines(pos.context, { table: pos.table, picks, paymentTable, ref }),
+  const outcome = await writePos(
+    env,
+    target,
+    pos,
+    'isolateLines',
+    ref,
+    () => pos.connector.isolateLines(pos.context, { table: pos.table, picks, paymentTable, ref }),
+    null,
+    true,
+    split ? PART_OF_LINE : null,
   )
   if (outcome.kind === 'done') return MOVED
   if (outcome.kind === 'refused') {
@@ -3462,7 +3475,7 @@ async function undo(
   if (recorded === null) return 'not_back'
   const moved = [...recorded, ...linesOf({ ...onTable, bills: mine })]
   if (proving && moved.length === 0) return 'not_back'
-  const done = new Set<string>()
+  const done: PaymentStepLines[number][] = []
   for (const [index, bill] of mine.entries()) {
     const ref = `${payment.id}-undo${index === 0 ? '' : `-${index}`}`
     const isolated: IsolatedHandle = { ref: bill.ref, table: paymentTable }
@@ -3493,30 +3506,103 @@ async function undo(
       const back = await readPos(pos, paymentTable)
       if (back.bills.some((b) => b.ref.pos === bill.ref.pos)) return 'later'
     }
-    if (outcome.kind === 'done') for (const line of lines.data ?? []) done.add(line.pos)
+    if (outcome.kind === 'done') done.push(...(lines.data ?? []))
   }
-  if (!proving) return undone(env, target, [{ tableId: payment.tableId, pos }], done)
+  if (!proving) return undone(env, target, [{ tableId: payment.tableId, pos }], own, done)
   return (await backOnTable(pos, moved)) ? 'returned' : 'not_back'
 }
 
 /**
- * How a cancel other than "No receipt" ends (#1429). `returned` frees the items for a new payment,
- * so it is said only of lines whose move back the POS answered `done` in this run (`done`: no
- * further read), and of lines recorded before any other move back that a fresh read shows on the
- * guests' tables. An empty payment table, somebody else's bill on it or a bill closed under the
- * move shows nothing: the items may stand on a third table.
+ * How a cancel other than "No receipt" ends (#1429). `returned` frees every item for a new payment,
+ * so it is said only when every item of the payment is back (#1442): a line whose move back the POS
+ * answered `done` in this run (`done`: no further read), or one a fresh read shows on the guests'
+ * tables, a line recorded before any other move back or an item that was not there to move. An empty
+ * payment table, somebody else's bill on it or a bill closed under the move shows nothing: the items
+ * may stand on a third table. The guests' tables are read once, and only when something is missing.
  */
 async function undone(
   env: PaymentEnvironment,
   target: PaymentJob,
   sources: readonly PaymentSource[],
-  done: ReadonlySet<string>,
+  own: readonly OwnLine[],
+  done: readonly PaymentStepLines[number][],
 ): Promise<'returned' | 'stranded'> {
   const recorded = await recordedLines(env, target)
   if (recorded === null) return 'stranded'
-  const unseen = recorded.filter((line) => !done.has(line.pos))
-  if (unseen.length === 0) return done.size > 0 ? 'returned' : 'stranded'
-  return (await backOnTables(sources, unseen)) ? 'returned' : 'stranded'
+  // By reference: a move back tried twice recorded its lines twice, and what it moved in the end
+  // counts.
+  const taken = new Map([...recorded, ...done].map((line) => [line.pos, line]))
+  const moved = new Set(done.map((line) => line.pos))
+  const toSee = recorded.filter((line) => !moved.has(line.pos))
+  let missing = notAmong(own, taken, false)
+  if (missing.length > 0) {
+    const split = await splitAtTheMove(env, target)
+    // Lines the POS gave new references at the move are told by quantity and amount: those of a
+    // line it split, or all of them where none kept its own.
+    if (split || !own.some((line) => line.pos !== null && taken.has(line.pos)))
+      missing = notAmong(own, taken, true)
+    // What is left of a split line on the guests' table keeps the reference that was picked.
+    if (split && missing.length > 0) return 'stranded'
+  }
+  for (const line of missing) {
+    if (line.pos === null) return 'stranded'
+    toSee.push({ pos: line.pos, quantity: line.quantity, amountMinor: line.amountMinor })
+  }
+  if (toSee.length === 0) return done.length > 0 ? 'returned' : 'stranded'
+  return (await backOnTables(sources, toSee)) ? 'returned' : 'stranded'
+}
+
+/**
+ * The payment's own lines that are not among the lines moved back: each by its POS reference, with
+ * at least its quantity (a discount given meanwhile changes its amount, never where it stands).
+ * With `bySize`, a line whose reference is not there may be another moved line of its quantity and
+ * amount, one each.
+ */
+function notAmong(
+  own: readonly OwnLine[],
+  taken: ReadonlyMap<string, PaymentStepLines[number]>,
+  bySize: boolean,
+): OwnLine[] {
+  const refs = new Set(own.map((line) => line.pos))
+  const others = [...taken.values()].filter((line) => !refs.has(line.pos))
+  return own.filter((line) => {
+    const same = line.pos === null ? undefined : taken.get(line.pos)
+    if (same !== undefined) return !atLeast(quantityKey(same.quantity), quantityKey(line.quantity))
+    const at = bySize
+      ? others.findIndex(
+          (other) =>
+            quantityKey(other.quantity) === quantityKey(line.quantity) &&
+            other.amountMinor === line.amountMinor,
+        )
+      : -1
+    if (at >= 0) others.splice(at, 1)
+    return at < 0
+  })
+}
+
+/**
+ * On a move's `attempting` row: it took part of a line, so the POS split it, and the reference that
+ * was picked may name what was left on the guests' table (#1442).
+ */
+const PART_OF_LINE = 'part_of_line'
+
+/** True when the payment's move onto its payment table took part of a line. */
+async function splitAtTheMove(env: PaymentEnvironment, target: PaymentJob): Promise<boolean> {
+  const rows = await withTenant(env.pool, target.tenantId, (tx) =>
+    tx
+      .select({ seq: paymentSteps.seq })
+      .from(paymentSteps)
+      .where(
+        and(
+          eq(paymentSteps.paymentId, target.paymentId),
+          eq(paymentSteps.step, 'isolateLines'),
+          eq(paymentSteps.outcome, 'attempting'),
+          eq(paymentSteps.answer, PART_OF_LINE),
+        ),
+      )
+      .limit(1),
+  )
+  return rows.length > 0
 }
 
 /**
@@ -3548,7 +3634,7 @@ async function undoAcross(
   const moved = [...recorded, ...linesOf({ ...onTable, bills: mine })]
   if (proving && moved.length === 0) return 'not_back'
   const rest = sources.find((source) => source.tableId === payment.tableId) ?? sources[0]
-  const done = new Set<string>()
+  const done: PaymentStepLines[number][] = []
   for (const [billIndex, bill] of mine.entries()) {
     const isolated: IsolatedHandle = { ref: bill.ref, table: paymentTable }
     // Each source table its own lines by ref; the table that takes the rest goes last, with no
@@ -3613,13 +3699,14 @@ async function undoAcross(
             return 'later'
           }
         }
-        if (outcome.kind === 'done') for (const line of lines) done.add(line.ref.pos)
+        if (outcome.kind === 'done')
+          done.push(...linesOf({ ...onTable, bills: [{ ...bill, lines }] }))
       } finally {
         await route(env, target, { type: 'payment.turn', release: fence, tableId: source.tableId })
       }
     }
   }
-  if (!proving) return undone(env, target, sources, done)
+  if (!proving) return undone(env, target, sources, own, done)
   return (await backOnTables(sources, moved)) ? 'returned' : 'not_back'
 }
 
@@ -3746,6 +3833,9 @@ async function backOnTable(pos: PaymentPos, moved: PaymentStepLines): Promise<bo
   return backOnTables([{ tableId: '', pos }], moved)
 }
 
+/** As much or more, by sign: a discount line's amount (or a negative count) only as negative. */
+const atLeast = (have: bigint, moved: bigint) => (moved < 0n ? have <= moved : have >= moved)
+
 /** `backOnTable` over the tables a payment's lines came from (#542): each line on one of them. */
 async function backOnTables(
   sources: readonly PaymentSource[],
@@ -3757,8 +3847,6 @@ async function backOnTables(
   return moved.every((line) => {
     const found = real.get(line.pos)
     if (found === undefined) return false
-    // As much or more, by sign: a discount line's amount (or a negative count) only as negative.
-    const atLeast = (have: bigint, moved: bigint) => (moved < 0n ? have <= moved : have >= moved)
     return (
       atLeast(BigInt(found.amountMinor), BigInt(line.amountMinor)) &&
       atLeast(quantityKey(found.quantity), quantityKey(line.quantity))
