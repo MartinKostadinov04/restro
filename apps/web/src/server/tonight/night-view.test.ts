@@ -617,6 +617,24 @@ describe('a Log line', () => {
     expect(logLineView(line({ ...ended, because: unknown }), input).because).toBeUndefined()
   })
 
+  it('says why a booking’s card was let go, and nothing where the reason is not sure (#1290)', () => {
+    const because = (toState: string, reason: string | null) =>
+      logLineView(
+        line({
+          kind: 'reservation.prepayment',
+          toState,
+          paymentId: 'py_1',
+          providerKind: 'stripe',
+          because: { reason, pausedBy: null, by: null },
+        } as Partial<LogLine>),
+        input,
+      ).because
+    expect(because('released', 'cancelled')).toMatchObject({ key: 'pw_booking_cancelled' })
+    expect(because('released', 'expired')).toBeUndefined()
+    expect(because('released', null)).toBeUndefined()
+    expect(because('not_charged', 'cancelled')).toBeUndefined()
+  })
+
   it('hands End of night and the payment’s sheet who cancelled, and no id of theirs (#1290)', () => {
     const at = new Date('2026-12-24T22:05:00Z')
     const step = { kind: 'payment.state', at, toState: 'released', reason: 'cancelled', via: null }

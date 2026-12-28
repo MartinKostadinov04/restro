@@ -3020,7 +3020,7 @@
     "pw_hold_unknown": "no answer when the card was held",
     "pw_same_card": "this card was already used for the same request",
     "pw_card_not_completed": "the card details weren't completed in time",
-    "pw_song_withdrew": "the guest took the request back",
+    "pw_song_withdrew": "the guest withdrew from the request",
     "pw_greet_withdrew": "the guest took the greeting back",
     "pw_song_not_played": "not played in the promised time",
     "pw_greet_not_read": "not read out in the promised time",

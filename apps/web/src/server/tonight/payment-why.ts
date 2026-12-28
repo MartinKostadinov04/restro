@@ -187,7 +187,22 @@ const ENDINGS: Readonly<Record<PayWhyOf, readonly string[]>> = {
 }
 
 /** A booking's endings that say why only for a stop or a lost access. */
-const STOP_ONLY = ['released', 'not_charged', 'outcome_unknown']
+const STOP_ONLY = ['not_charged', 'outcome_unknown']
+
+/**
+ * The booking's own reasons a held card is let go for, each sure to be true. `expired` and
+ * `hold_expired` are not: core stores them for any hold that ended by itself, also one the venue
+ * cancelled at the provider, so "the hold ran out" may be untrue.
+ */
+const LET_GO: readonly string[] = [
+  'declined',
+  'cancelled',
+  'deleted',
+  'paid_cash',
+  'paid_card',
+  'paid_bank_transfer',
+  'capture_refused',
+] satisfies PrepaymentEndReason[]
 
 /**
  * Reasons that say what an open payment waits for now. An entry stays in the Log for ever, and one
@@ -245,6 +260,7 @@ export function paymentWhy(input: PayWhyInput): PayWhy | null {
     return said(PAUSED)
   }
   if (of === 'booking' && state !== null && STOP_ONLY.includes(state)) return null
+  if (of === 'booking' && state === 'released' && !LET_GO.includes(reason)) return null
   if (STILL_WAITING.includes(reason)) return null
   if (reason === 'cancelled' && (of === 'table' || of === 'card')) {
     return input.cancelledBy ? said(CANCELLED[input.cancelledBy]) : null

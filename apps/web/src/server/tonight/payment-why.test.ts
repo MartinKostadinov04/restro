@@ -131,6 +131,12 @@ describe('every reason core stores for an ending', () => {
     }
   })
 
+  it('says a guest withdrew from a song request, which other guests may still ask for', () => {
+    const ended = { of: 'song', state: 'released', reason: 'guest_withdrew' } as const
+    expect(said(ended)).toBe('Why (the guest): the guest withdrew from the request')
+    expect(said(ended, 'bg')).toBe('Причина (гостът): гостът се отказа от заявката')
+  })
+
   it('names Restro where Restro turned prepayments off', () => {
     const ended = { of: 'booking', state: 'not_held', reason: 'prepayments_closed' } as const
     expect(said(ended)).toBe('Why (Restro): Restro turned prepayments off')
@@ -239,11 +245,41 @@ describe('who let a payment go', () => {
     expect(why({ state: 'held', reason: 'busy', stuck: true })?.key).toBe('pr_busy')
   })
 
-  it('is said on a booking let go or not taken only where a stop or lost access did it', () => {
+  // Core lets a held card go for these, each true of the booking whatever the provider answers. A
+  // hold that ended by itself is `expired` or `hold_expired` also where the venue cancelled it at
+  // the provider, so "the hold ran out" may be untrue. Core lets no card go for the rest.
+  it('says why a booking’s card was let go, only for what is sure to be true', () => {
     const booking = { of: 'booking', state: 'released' } as const
-    expect(why({ ...booking, reason: 'cancelled' })).toBeNull()
-    expect(why({ ...booking, reason: 'hold_expired' })).toBeNull()
-    expect(why({ ...booking, reason: 'access_removed' })?.key).toBe('pw_access_removed')
+    const drawn = PREPAYMENT_END_REASONS.filter((reason) => why({ ...booking, reason }) !== null)
+    expect(drawn).toEqual([
+      'paying_paused',
+      'capture_refused',
+      'access_removed',
+      'paid_cash',
+      'paid_card',
+      'paid_bank_transfer',
+      'cancelled',
+      'declined',
+      'deleted',
+    ])
+    for (const reason of drawn) {
+      for (const locale of LOCALES) {
+        const text = said({ ...booking, reason }, locale)
+        isWords(text, reason)
+        expect(text).toBe(said({ ...booking, state: 'not_held', reason }, locale))
+      }
+    }
+    for (const reason of [null, 'released', 'amount_too_small']) {
+      expect(why({ ...booking, reason })).toBeNull()
+    }
+  })
+
+  it('says why a booking’s card was not charged only for a stop or lost access', () => {
+    for (const state of ['not_charged', 'outcome_unknown']) {
+      const booking = { of: 'booking', state } as const
+      const drawn = PREPAYMENT_END_REASONS.filter((reason) => why({ ...booking, reason }) !== null)
+      expect(drawn).toEqual(['paying_paused', 'access_removed'])
+    }
   })
 })
 
