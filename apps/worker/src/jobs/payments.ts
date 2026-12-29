@@ -3517,12 +3517,14 @@ async function undo(
 }
 
 /**
- * How a cancel other than "No receipt" ends (#1429). Both answers let the payment's lines go; only
- * `stranded` tells staff. So `returned` is said only when every item of the payment is back (#1442): a line whose move back the POS
- * answered `done` in this run (`done`: no further read), or one a fresh read shows on the guests'
- * tables, a line recorded before any other move back or an item that was not there to move. An empty
- * payment table, somebody else's bill on it or a bill closed under the move shows nothing: the items
- * may stand on a third table. The guests' tables are read once, and only when something is missing.
+ * How a cancel other than "No receipt" ends (#1429). Both answers let the payment's lines go, except
+ * that `stranded` keeps those of a payment that ends `not_charged` (#1290); only `stranded` tells
+ * staff. So `returned` is said only when every item of the payment is back (#1442): a line whose move
+ * back the POS answered `done` in this run (`done`: no further read), or one a fresh read shows on
+ * the guests' tables, a line recorded before any other move back or an item that was not there to
+ * move. An empty payment table, somebody else's bill on it or a bill closed under the move shows
+ * nothing: the items may stand on a third table. The guests' tables are read once, and only when
+ * something is missing.
  */
 async function undone(
   env: PaymentEnvironment,

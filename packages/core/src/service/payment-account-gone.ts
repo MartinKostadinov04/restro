@@ -121,7 +121,7 @@ async function linesBack(stx: ServiceTx, payment: PaymentRow, facts: Known): Pro
   if (!facts.isolateAttempted) return true
   // `cancelling` follows a move that took nothing (the POS said no to every one sent, or the items
   // were read on the guests' tables), or one undone; any other says `stranded` (#1429). An undo is
-  // proven for the items it moved back, which may be only some of the payment's.
+  // proven only when every item of the payment is back (#1442).
   return payment.state === 'cancelling' && payment.reason !== 'stranded'
 }
 
