@@ -1052,6 +1052,88 @@ describe.skipIf(!hasDatabase)("one payment over a linked group's tables", () => 
       expect((await back(id))?.stranded).toBe(false)
     })
 
+    /** The late moves land at the POS, with hardly any time gone by for the worker. */
+    const landNow = () => {
+      simClock.advance(sim.host.engine.switches.lateLandingMs + 1_000)
+      sim.host.engine.settle()
+    }
+    /** Another bill, a waiter's, beside the payment's own on its payment table. */
+    const billBeside = () => {
+      const { bills } = sim.host.engine.state
+      const own = bills.find((bill) => PAYMENT_TABLES.includes(bill.table) && bill.state === 'open')
+      const row = own?.rows[0]
+      if (own === undefined || row === undefined) throw new Error('nothing was moved')
+      bills.push({
+        ...own,
+        id: 'waiters-bill',
+        rows: [{ ...row, id: 'waiters-row', article: '2003', amountMinor: 777 }],
+      })
+    }
+    /** The first table's move landed, the second's has no answer yet, a waiter's bill beside them. */
+    async function secondMovePending(alike: boolean) {
+      const ofTable4 = await linesOf('4')
+      const first = (await linesOf('3'))[0] as Line
+      const second = ofTable4.find(
+        (line) => (line.amountMinor === first.amountMinor) === alike,
+      ) as Line
+      const id = await held('2', [first, second])
+      fault({ on: 'moveRows', times: 2, fault: { kind: 'landsLate' } })
+      await drive(id, 1)
+      landNow()
+      await drive(id, 1)
+      expect((await steps(id)).filter((one) => one === 'isolateLines:unknown')).toHaveLength(2)
+      expect(openRows(PAYMENT_TABLES)).toHaveLength(1)
+      billBeside()
+      await pass(id, BETWEEN_RUNS_MS)
+      await drive(id, 1)
+      // The second may still land: nothing is said yet, and nothing is sent again.
+      expect(await stored(id)).toMatchObject({ state: 'queued' })
+      expect(calls('moveRows')).toBe(2)
+      return id
+    }
+
+    it.each([
+      ['two different items', false],
+      ['two like items', true],
+    ] as const)(
+      'its first move landed, its second still without an answer, a waiter’s bill beside them, %s: waited for, then moved back (#1452)',
+      async (_, alike) => {
+        const before = everyTableRows()
+        const id = await secondMovePending(alike)
+        landNow()
+        expect(openRows(PAYMENT_TABLES)).toHaveLength(3)
+        await drive(id)
+        expect(await stored(id)).toMatchObject({ state: 'released' })
+        expect(everyTableRows()).toEqual(before)
+        expect(PAYMENT_TABLES.flatMap((table) => rowsOn(table))).toEqual(['2003'])
+        expect((await steps(id)).filter((one) => one === 'isolateLines:attempting')).toHaveLength(2)
+        expect((await back(id))?.stranded).toBe(false)
+      },
+    )
+
+    it('the same, and the second never lands: the wait ends with the read-back window (#1452)', async () => {
+      const before = everyTableRows()
+      const id = await secondMovePending(false)
+      await pass(id, TIMINGS.readBackWindowMs)
+      await drive(id, 1)
+      expect(await stored(id)).toMatchObject({ state: 'released' })
+      expect(everyTableRows()).toEqual(before)
+      expect((await back(id))?.stranded).toBe(false)
+    })
+
+    it('its first move landed with no answer, a waiter’s bill beside it: not waited for (#1452)', async () => {
+      const before = everyTableRows()
+      const id = await held('2', [(await linesOf('3'))[0] as Line, (await linesOf('4'))[0] as Line])
+      fault({ on: 'moveRows', fault: { kind: 'landsLate' } })
+      await drive(id, 1)
+      landNow()
+      billBeside()
+      await drive(id, 1)
+      expect(await stored(id)).toMatchObject({ state: 'released' })
+      expect(everyTableRows()).toEqual(before)
+      expect((await back(id))?.stranded).toBe(false)
+    })
+
     it('its bill taken elsewhere after a failed last check, a waiter’s with one like line in its place: it stays, the team told (#1452)', async () => {
       const id = await held('2', [(await linesOf('3'))[0] as Line, (await linesOf('4'))[0] as Line])
       let there: { table: string; articles: string[] } | null = null

@@ -1366,7 +1366,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
        * A waiter raises the item's quantity before the move, at a POS that moves part of a line:
        * the POS splits it, and the reference that was picked stays with the rest.
        */
-      async function heldAndSplit(article = '2002') {
+      async function heldAndSplit(article = '2002', times = 2) {
         const scenario = loadScenarioFile('demo-bar')
         const switches = {
           ...scenario.switches,
@@ -1378,7 +1378,10 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         await read()
         const id = await held('all')
         const { row } = rowOf(article, [POS_TABLE])
-        Object.assign(row, { quantity: row.quantity * 2, amountMinor: row.amountMinor * 2 })
+        Object.assign(row, {
+          quantity: row.quantity * times,
+          amountMinor: row.amountMinor * times,
+        })
         const splitting: typeof connectorFor = (integration, simPolicy) => {
           const real = createSimPosConnector({
             transport: fetchTransport(`http://${integration.host}`, {
@@ -1552,18 +1555,25 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
           expect(rowsOn(POS_TABLE)).toEqual(['2001'])
         })
 
-        it('the rest of a split line, with the reference that was picked, on a waiter’s bill: it stays, stranded', async () => {
-          const { id, splitting } = await heldAndSplit()
-          beforeTheMoveBack(() => {
-            const table = openBills(PAYMENT_TABLES)[0]?.table ?? ''
-            parkedElsewhere()
-            const { bill, row } = rowOf('2002', [POS_TABLE])
-            till().waiter.moveLines(bill, [{ row: row.id }], table)
-            till().waiter.addRound(table, [{ article: '2003' }])
-          })
-          await drive(id, 40, { connectorFor: splitting })
-          await leftAlone(id, ['2002', '2003'])
-        })
+        it.each([
+          ['on a waiter’s bill', 2, ['2003']],
+          // Three times the picked quantity: the rest is no look-alike of the part that was moved.
+          ['alone on a bill', 3, []],
+        ] as const)(
+          'the rest of a split line, with the reference that was picked, %s: it stays, stranded',
+          async (_, times, beside) => {
+            const { id, splitting } = await heldAndSplit('2002', times)
+            beforeTheMoveBack(() => {
+              const table = openBills(PAYMENT_TABLES)[0]?.table ?? ''
+              parkedElsewhere()
+              const { bill, row } = rowOf('2002', [POS_TABLE])
+              till().waiter.moveLines(bill, [{ row: row.id }], table)
+              for (const article of beside) till().waiter.addRound(table, [{ article }])
+            })
+            await drive(id, 40, { connectorFor: splitting })
+            await leftAlone(id, ['2002', ...beside])
+          },
+        )
 
         /** The last check fails with nothing added to the bill, whose lines have new references. */
         async function newReferencesAlone() {
