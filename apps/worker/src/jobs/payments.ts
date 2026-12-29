@@ -2046,21 +2046,19 @@ async function isolateAcross(
     outcome: ours(onPaymentTable).length > 0 ? 'partly' : await stopped(unrefused, sources, own),
     code,
   })
-  // Whether an earlier run's move without an answer may still land: inside its read-back window,
-  // and the payment's bill does not hold the lines of its table and those before it yet. A no said
-  // meanwhile would call items unmoved that then land (#1452).
+  // Whether an earlier run's move without an answer may still land: the latest one sent, inside its
+  // read-back window, while the payment's bill does not hold the lines of every table a move was
+  // sent for (a table's move is sent only once those before it landed). A no said meanwhile would
+  // call items unmoved that then land (#1452).
   const stillLanding = async (bills: TableBills['bills']) => {
     if (before === null || !mayStillLand(before, pos.timings)) return false
-    const upTo: OwnLine[] = []
+    const sentFor: OwnLine[] = []
     for (const [index, source] of sources.entries()) {
-      upTo.push(...own.filter((line) => line.tableId === source.tableId))
       const ref = `${payment.id}-isolate-${index + 1}`
-      const calls = await callsOf(env, target, 'isolateLines', ref)
-      if (calls !== null && mayStillLand(calls, pos.timings)) {
-        return !bills.some((bill) => holdsAll(bill, upTo))
-      }
+      if ((await callsOf(env, target, 'isolateLines', ref)) === null) break
+      sentFor.push(...own.filter((line) => line.tableId === source.tableId))
     }
-    return true
+    return !bills.some((bill) => holdsAll(bill, sentFor))
   }
   // The lines of the tables moved so far. A table's lines have landed when the payment's bill
   // holds them beside these: two tables' lines may be alike (the same item at the same price), so
@@ -3833,8 +3831,8 @@ function wholeOwnBill(
  * line the payment moved whole, or one whose every line is the payment's (the POS may give a moved
  * line a new reference). One line of the same quantity and amount proves nothing, nor does the
  * reference of a line `split` at the move: its rest may keep it. Of several, the one that
- * holds the payment's lines and nothing else, unless only another carries a reference; null where
- * that names no single bill. The known limit: a waiter's bill whose every line is like the
+ * holds the payment's lines and nothing else and carries such a reference; null where that names
+ * no single bill. The known limit: a waiter's bill whose every line is like the
  * payment's can't be told from it.
  */
 function billsToMoveBack(
@@ -3850,7 +3848,7 @@ function billsToMoveBack(
   const alone = mine.filter(whole)
   const [one] = alone
   if (one === undefined || alone.length > 1) return null
-  return carries(one) || !mine.some(carries) ? alone : null
+  return carries(one) ? alone : null
 }
 
 /**
