@@ -1025,6 +1025,65 @@ describe.skipIf(!hasDatabase)("one payment over a linked group's tables", () => 
       },
     )
 
+    it('its first move still without an answer when a waiter’s bill comes to the payment table: waited for, then moved back (#1452)', async () => {
+      const before = everyTableRows()
+      const id = await held('2', [(await linesOf('3'))[0] as Line, (await linesOf('4'))[0] as Line])
+      fault({ on: 'moveRows', fault: { kind: 'landsLate' } })
+      await drive(id, 1)
+      expect(await steps(id)).toContain('isolateLines:unknown')
+      expect(paymentTablesEmpty()).toBe(true)
+      waitersBills()
+      await pass(id, BETWEEN_RUNS_MS)
+      await drive(id, 1)
+      // It may still land: nothing is said yet, and nothing is sent again.
+      expect(await stored(id)).toMatchObject({ state: 'queued' })
+      expect(calls('moveRows')).toBe(1)
+      await pass(id, sim.host.engine.switches.lateLandingMs + 1_000)
+      sim.host.engine.settle()
+      await drive(id)
+      expect((await steps(id)).filter((one) => one === 'isolateLines:attempting')).toHaveLength(1)
+      expect(await undone(id, 'done')).toBe(1)
+      expect(await stored(id)).toMatchObject({ state: 'released' })
+      expect(everyTableRows()).toEqual(before)
+      expect(PAYMENT_TABLES.map((table) => rowsOn(table))).toEqual(
+        PAYMENT_TABLES.map(() => ['2003']),
+      )
+      expect((await back(id))?.stranded).toBe(false)
+    })
+
+    it('its bill taken elsewhere after a failed last check, a waiter’s with one like line in its place: it stays, the team told (#1452)', async () => {
+      const id = await held('2', [(await linesOf('3'))[0] as Line, (await linesOf('4'))[0] as Line])
+      let there: { table: string; articles: string[] } | null = null
+      let failed = false
+      beforeCall = (method, args) => {
+        if (method === 'readIsolated' && !failed) {
+          failed = true
+          const isolated = args[1] as { table: { pos: string } }
+          sim.host.engine.waiter.addRound(isolated.table.pos, [{ article: '2003' }])
+          return
+        }
+        if (!failed || there !== null) return
+        const own = sim.host.engine.state.bills.find(
+          (bill) => PAYMENT_TABLES.includes(bill.table) && bill.state === 'open',
+        )
+        const like = own?.rows[0]
+        if (own === undefined || like === undefined) throw new Error('nothing was moved')
+        there = { table: own.table, articles: [like.article, '2003'].sort() }
+        takenElsewhere()
+        sim.host.engine.waiter.addRound(there.table, [
+          { article: like.article },
+          { article: '2003' },
+        ])
+      }
+      await drive(id)
+      expect(PAYMENT_TABLES.flatMap((table) => rowsOn(table))).toEqual(
+        (there as { articles: string[] } | null)?.articles,
+      )
+      expect(await undone(id, 'attempting')).toBe(0)
+      expect(await stored(id)).toMatchObject({ state: 'stranded' })
+      expect((await back(id))?.stranded).toBe(true)
+    })
+
     it('its first move never landed, a waiter’s bill on the payment table: free, no alert about items', async () => {
       const id = await movedWithNoAnswer('hang')
       waitersBills()
