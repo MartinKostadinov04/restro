@@ -106,6 +106,7 @@ import {
   type PaymentJobDeps,
   type PaymentRunOutcome,
   PaymentStepRetry,
+  partOfLines,
   paymentStepMs,
   preparePayment,
 } from '../src/jobs/payments'
@@ -1233,6 +1234,251 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
       expect(row).toMatchObject({ state: 'released', reason: 'check_failed' })
       expect(rowsOn(POS_TABLE)).toEqual(['2001', '2001', '2002'])
       expect(await alertsOf(id)).toEqual(['payment_check_failed:alerts.answer'])
+    })
+
+    describe('only when every item of the payment is back (#1442)', () => {
+      const till = () => sim.host.engine
+      const openBills = (on: readonly string[]) =>
+        till().state.bills.filter((one) => on.includes(one.table) && one.state === 'open')
+      /** The open row of `article` on `tables`, with its bill. */
+      function rowOf(article: string, tables: readonly string[]) {
+        for (const bill of openBills(tables)) {
+          const row = bill.rows.find((one) => one.article === article)
+          if (row !== undefined) return { bill: bill.id, row }
+        }
+        throw new Error(`no ${article} there`)
+      }
+      /** `act`, once, between the check that failed and the move back. */
+      function beforeTheMoveBack(act: () => void) {
+        slipSentOrderOntoPaymentTable()
+        let failed = false
+        let acted = false
+        alsoBefore((method) => {
+          if (method === 'readIsolated') failed = true
+          else if (failed && !acted) {
+            acted = true
+            act()
+          }
+        })
+      }
+      /** A waiter moves the payment's `article` (the first of it there) off the payment table. */
+      const itemTo = (article: string, table: string) => {
+        const { bill, row } = rowOf(article, PAYMENT_TABLES)
+        till().waiter.moveLines(bill, [{ row: row.id }], table)
+      }
+      const secondItemTo = (table: string) => itemTo('2002', table)
+      /** The POS gives every line on the payment table a new reference, as a move may. */
+      const newReferences = () => {
+        for (const bill of openBills(PAYMENT_TABLES))
+          for (const [index, row] of bill.rows.entries())
+            Object.assign(row, { id: `given-at-the-move-${index}` })
+      }
+      const CHECK_ONLY = ['payment_check_failed:alerts.answer']
+      const TOLD = [...CHECK_ONLY, 'payment_stranded:alerts.answer']
+      const ORDINARY = ['read payment', 'undoIsolate', 'read payment']
+      /** The guests' tables read once, after the move back. */
+      const ONE_LOOK = ['read payment', 'undoIsolate', 'read guests', 'read payment']
+
+      it('a waiter moved one item to a third table: stranded, the team told, after one look', async () => {
+        const id = await held('all')
+        beforeTheMoveBack(() => secondItemTo('30002'))
+        const after = callsFromTheUndo()
+        const { row } = await drive(id)
+        expect(await steps(id)).toContain('undoIsolate:done')
+        expect(rowsOn('30002')).toEqual(['2002'])
+        expect(row).toMatchObject({ state: 'stranded' })
+        expect(await alertsOf(id)).toEqual(TOLD)
+        expect(after()).toEqual(ONE_LOOK)
+      })
+
+      it('an item voided on the payment table: stranded, the team told', async () => {
+        const id = await held('all')
+        beforeTheMoveBack(() => {
+          const { bill, row } = rowOf('2002', PAYMENT_TABLES)
+          till().waiter.voidLine(bill, row.id)
+        })
+        const { row } = await drive(id)
+        expect(await steps(id)).toContain('undoIsolate:done')
+        expect(row).toMatchObject({ state: 'stranded' })
+        expect(await alertsOf(id)).toEqual(TOLD)
+      })
+
+      it('part of an item voided on the payment table: stranded, the team told', async () => {
+        const id = await held(1)
+        beforeTheMoveBack(() => {
+          const { bill, row } = rowOf('2002', PAYMENT_TABLES)
+          till().waiter.voidLine(bill, row.id, '1')
+        })
+        const { row } = await drive(id)
+        expect(await steps(id)).toContain('undoIsolate:done')
+        expect(row).toMatchObject({ state: 'stranded' })
+        expect(await alertsOf(id)).toEqual(TOLD)
+      })
+
+      it('the missing item already back on the guests’ table: released after one look, no alert', async () => {
+        const id = await held('all')
+        beforeTheMoveBack(() => secondItemTo(POS_TABLE))
+        const after = callsFromTheUndo()
+        const { row } = await drive(id)
+        expect(row).toMatchObject({ state: 'released', reason: 'check_failed' })
+        expect(rowsOn(POS_TABLE)).toEqual(['2001', '2001', '2002'])
+        expect(await alertsOf(id)).toEqual(CHECK_ONLY)
+        expect(after()).toEqual(ONE_LOOK)
+      })
+
+      it('a waiter’s identical order on the guests’ table is not the missing item: stranded', async () => {
+        const id = await held('all')
+        beforeTheMoveBack(() => {
+          secondItemTo('30002')
+          till().waiter.addRound(POS_TABLE, [{ article: '2002', quantity: '2' }])
+        })
+        const { row } = await drive(id)
+        expect(rowsOn(POS_TABLE)).toEqual(['2001', '2001', '2002'])
+        expect(row).toMatchObject({ state: 'stranded' })
+        expect(await alertsOf(id)).toEqual(TOLD)
+      })
+
+      it('a waiter’s identical order on the payment’s own bill is not the missing item: stranded', async () => {
+        const id = await held('all')
+        // The payment's own, the first of the two: the waiter's stays and goes back with the bill.
+        beforeTheMoveBack(() => itemTo('2001', '30002'))
+        const { row } = await drive(id)
+        expect(rowsOn(POS_TABLE)).toEqual(['2001', '2002'])
+        expect(row).toMatchObject({ state: 'stranded' })
+        expect(await alertsOf(id)).toEqual(TOLD)
+      })
+
+      it('two equal items with new references, one taken away: the other is not both, stranded', async () => {
+        till().waiter.addRound(POS_TABLE, [{ article: '2002', quantity: '2' }])
+        await read()
+        const id = await held('all')
+        beforeTheMoveBack(() => {
+          newReferences()
+          secondItemTo('30002')
+        })
+        const { row } = await drive(id)
+        expect(rowsOn('30002')).toEqual(['2002'])
+        expect(row).toMatchObject({ state: 'stranded' })
+        expect(await alertsOf(id)).toEqual(TOLD)
+      })
+
+      /**
+       * A waiter raises the item's quantity before the move, at a POS that moves part of a line:
+       * the POS splits it, and the reference that was picked stays with the rest.
+       */
+      async function heldAndSplit(article = '2002') {
+        const scenario = loadScenarioFile('demo-bar')
+        const switches = {
+          ...scenario.switches,
+          lateLandingMs: LATE_LANDING_MS,
+          movePartialQuantity: true,
+        }
+        sim.host.engine = buildEngine({ ...scenario, switches }, { clock: simClock })
+        till().waiter.addRound(POS_TABLE, [{ article: '2001' }, { article: '2002', quantity: '2' }])
+        await read()
+        const id = await held('all')
+        const { row } = rowOf(article, [POS_TABLE])
+        Object.assign(row, { quantity: row.quantity * 2, amountMinor: row.amountMinor * 2 })
+        const splitting: typeof connectorFor = (integration, simPolicy) => {
+          const real = createSimPosConnector({
+            transport: fetchTransport(`http://${integration.host}`, {
+              env: simPolicy.env,
+              allowHosts: simPolicy.allowHosts,
+            }),
+            login: readingLogin(scenario),
+            switches,
+          })
+          // As it is asked everywhere else, but for the move of part of a line.
+          return {
+            ...connectorFor(integration, simPolicy),
+            isolateLines: (...args: Parameters<ServiceConnector['isolateLines']>) =>
+              real.isolateLines(...args),
+          } as ServiceConnector
+        }
+        return { id, splitting }
+      }
+
+      it('what is left of a split line is not the missing item: stranded', async () => {
+        const { id, splitting } = await heldAndSplit()
+        beforeTheMoveBack(() => secondItemTo('30002'))
+        const { row } = await drive(id, 40, { connectorFor: splitting })
+        // The rest of the line stands on the guests' table with the reference that was picked.
+        expect(rowsOn(POS_TABLE)).toContain('2002')
+        expect(rowsOn('30002')).toEqual(['2002'])
+        expect(row).toMatchObject({ state: 'stranded' })
+        expect(await alertsOf(id)).toEqual(TOLD)
+      })
+
+      it('the whole item gone, a waiter’s identical order beside a split line: stranded', async () => {
+        const { id, splitting } = await heldAndSplit()
+        beforeTheMoveBack(() => itemTo('2001', '30002'))
+        const { row } = await drive(id, 40, { connectorFor: splitting })
+        expect(rowsOn('30002')).toEqual(['2001'])
+        expect(row).toMatchObject({ state: 'stranded' })
+        expect(await alertsOf(id)).toEqual(TOLD)
+        // The split line is the payment's second.
+        expect(await steps(id)).toContain('isolateLines:attempting:part_of_line_2')
+      })
+
+      it('the whole item already back beside a split line: released after one look, no alert', async () => {
+        const { id, splitting } = await heldAndSplit('2001')
+        beforeTheMoveBack(() => secondItemTo(POS_TABLE))
+        const after = callsFromTheUndo()
+        const { row } = await drive(id, 40, { connectorFor: splitting })
+        expect(row).toMatchObject({ state: 'released', reason: 'check_failed' })
+        expect(after()).toEqual(ONE_LOOK)
+        expect(await alertsOf(id)).toEqual(CHECK_ONLY)
+        expect(await steps(id)).toContain('isolateLines:attempting:part_of_line_1')
+      })
+
+      it('the note of the split lines is a short code: with too many, it means every line', () => {
+        expect(partOfLines([])).toBeNull()
+        expect(partOfLines([1, 3])).toBe('part_of_line_1_3')
+        expect(partOfLines(Array.from({ length: 50 }, (_, at) => at))).toBe('part_of_line')
+      })
+
+      it.each([
+        ['two items', 'all', () => {}],
+        ['references the POS changed at the move', 'all', newReferences],
+        [
+          'a waiter’s discount on the payment table',
+          1,
+          () => Object.assign(rowOf('2002', PAYMENT_TABLES).row, { amountMinor: 1_100 }),
+        ],
+      ] as const)(
+        'an ordinary full cancel, %s: released with no reading more',
+        async (_, picked, act) => {
+          const id = await held(picked)
+          beforeTheMoveBack(act)
+          const after = callsFromTheUndo()
+          const { row } = await drive(id)
+          expect(row).toMatchObject({ state: 'released', reason: 'check_failed' })
+          expect(after()).toEqual(ORDINARY)
+          expect(await alertsOf(id)).toEqual(CHECK_ONLY)
+        },
+      )
+
+      it('an ordinary full cancel of a split line: released with no reading more', async () => {
+        const { id, splitting } = await heldAndSplit()
+        slipSentOrderOntoPaymentTable()
+        const after = callsFromTheUndo()
+        const { row } = await drive(id, 40, { connectorFor: splitting })
+        expect(row).toMatchObject({ state: 'released', reason: 'check_failed' })
+        expect(after()).toEqual(ORDINARY)
+        expect(await alertsOf(id)).toEqual(CHECK_ONLY)
+      })
+
+      it('two items, the move back tried twice: released with no reading more', async () => {
+        const id = await held('all')
+        slipSentOrderOntoPaymentTable()
+        fault({ on: 'moveRows', from: 2, fault: { kind: 'refuse', code: 'bill_locked' } })
+        const after = callsFromTheUndo()
+        const { row } = await drive(id)
+        expect(await steps(id)).toContain('undoIsolate:refused:bill_locked')
+        expect(row).toMatchObject({ state: 'released', reason: 'check_failed' })
+        expect(after()).not.toContain('read guests')
+        expect(await alertsOf(id)).toEqual(CHECK_ONLY)
+      })
     })
 
     describe('the move onto the payment table: "nothing moved" needs the POS’s no, or a sight of the items', () => {

@@ -884,6 +884,42 @@ describe.skipIf(!hasDatabase)("one payment over a linked group's tables", () => 
       expect(await back(id)).toEqual(FREE)
     })
 
+    it('one table’s line gone before the move back, the other’s moved back: locked, the team told (#1442)', async () => {
+      const { id, move } = await onPaymentTable()
+      move('3', ELSEWHERE)
+      await removed()
+      await drive(id, 3)
+      expect(await undone(id, 'done')).toBe(1)
+      expect(await stored(id)).toMatchObject({ state: 'not_charged' })
+      expect(await back(id)).toEqual(LOCKED)
+    })
+
+    it('one table’s line already back on its table, the other’s moved back: free, no alert (#1442)', async () => {
+      const { id, move } = await onPaymentTable()
+      await removed()
+      // The till refuses the first move back; a waiter then moves table 3's line back by hand.
+      fault({ on: 'moveRows', fault: { kind: 'refuse', code: 'bill_locked' } })
+      await drive(id, 1)
+      expect(await undone(id, 'refused')).toBe(1)
+      move('3', POS_TABLES['3'])
+      await pass(id, BETWEEN_RUNS_MS)
+      const seen: string[] = []
+      beforeCall = (method, args) => {
+        const table = (args[1] as { pos?: string } | undefined)?.pos ?? ''
+        if (method === 'undoIsolate') seen.push(method)
+        if (method === 'readTable') seen.push(PAYMENT_TABLES.includes(table) ? 'payment' : 'guests')
+      }
+      await drive(id, 1)
+      expect(await undone(id, 'done')).toBe(1)
+      // Each of the two guests' tables was looked at, once.
+      expect(seen.slice(seen.lastIndexOf('undoIsolate') + 1).slice(0, 2)).toEqual([
+        'guests',
+        'guests',
+      ])
+      expect(await stored(id)).toMatchObject({ state: 'not_charged' })
+      expect(await back(id)).toEqual(FREE)
+    })
+
     it('the worker stopped right after both moves back landed: free at the next run, no alert', async () => {
       const { id } = await onPaymentTable()
       await removed()

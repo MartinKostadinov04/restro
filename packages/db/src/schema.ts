@@ -4005,7 +4005,9 @@ export const paymentSteps = restro.table(
     outcome: text('outcome').notNull(),
     /**
      * The connector's or provider's answer in short: a code, never a raw response. *Backend*: on a
-     * `payAndClose` `attempting` row, the POS reference of the bill it closes (rule 3); on a
+     * `payAndClose` `attempting` row, the POS reference of the bill it closes (rule 3); on an
+     * `isolateLines` one, `part_of_line` and the positions of the payment's lines the move took only
+     * part of (`part_of_line_1_3`; none named means every line, #1442); on a
      * `linesLeft` row, our id of the payment table the lines were left on (#1290).
      */
     answer: text('answer'),
