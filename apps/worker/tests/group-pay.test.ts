@@ -1085,6 +1085,42 @@ describe.skipIf(!hasDatabase)("one payment over a linked group's tables", () => 
       expect((await back(id))?.stranded).toBe(true)
     })
 
+    it('its move back with no answer yet when a waiter adds an item to its bill: waited for, then released (#1452)', async () => {
+      const id = await held('2', [(await linesOf('3'))[0] as Line, (await linesOf('4'))[0] as Line])
+      const paymentRef = providerRef((await stored(id))?.provider_payment_ref ?? '')
+      const onTable = () =>
+        sim.host.engine.state.bills.find(
+          (bill) => PAYMENT_TABLES.includes(bill.table) && bill.state === 'open',
+        )
+      let done = false
+      beforeCall = (method) => {
+        if (method !== 'readIsolated' || done) return
+        done = true
+        // New references at the move, and the hold gone at the provider: the check fails.
+        for (const [index, row] of (onTable()?.rows ?? []).entries())
+          Object.assign(row, { id: `given-at-the-move-${index}` })
+        engine.release({
+          accountRef: providerRef(accountRef),
+          paymentRef,
+          idempotencyKey: `${id}:outside`,
+        })
+      }
+      fault({ on: 'moveRows', from: 3, fault: { kind: 'landsLate' } })
+      for (let run = 0; run < 10 && (await undone(id, 'unknown')) === 0; run += 1) {
+        await drive(id, 1)
+      }
+      expect(await undone(id, 'unknown')).toBe(1)
+      sim.host.engine.waiter.addRound(onTable()?.table ?? '', [{ article: '2003' }])
+      await drive(id, 1)
+      expect(await stored(id)).toMatchObject({ state: 'isolated' })
+      expect(calls('moveRows')).toBe(3)
+      await pass(id, sim.host.engine.switches.lateLandingMs + 1_000)
+      sim.host.engine.settle()
+      await drive(id)
+      expect(await stored(id)).toMatchObject({ state: 'released' })
+      expect((await back(id))?.stranded).toBe(false)
+    })
+
     it('its first move never landed, a waiter’s bill on the payment table: free, no alert about items', async () => {
       const id = await movedWithNoAnswer('hang')
       waitersBills()

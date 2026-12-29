@@ -1420,11 +1420,39 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         expect(await steps(id)).toContain('isolateLines:attempting:part_of_line_2')
       })
 
-      it('the whole item already back beside a split line: released after one look, no alert', async () => {
+      it('the whole item already back, the split part beside a waiter’s item: it stays, stranded (#1452)', async () => {
         const { id, splitting } = await heldAndSplit('2001')
         beforeTheMoveBack(() => secondItemTo(POS_TABLE))
-        const after = callsFromTheUndo()
         const { row } = await drive(id, 40, { connectorFor: splitting })
+        expect(row).toMatchObject({ state: 'stranded' })
+        expect(await steps(id)).not.toContain('undoIsolate:attempting')
+        // The split part and the waiter's item: neither has a reference that proves the bill.
+        expect(PAYMENT_TABLES.flatMap((table) => rowsOn(table))).toEqual(['2001', '2001'])
+        expect(await alertsOf(id)).toEqual(TOLD)
+      })
+
+      it('the whole item already back, the split part alone: released after one look, no alert (#1452)', async () => {
+        const { id, splitting } = await heldAndSplit('2001')
+        const paymentRef = providerRef((await stored(id))?.provider_payment_ref ?? '')
+        const after = callsFromTheUndo()
+        let failed = false
+        let moved = false
+        alsoBefore((method) => {
+          if (method === 'readIsolated' && !failed) {
+            failed = true
+            // The hold gone at the provider: the check fails, with nothing added to the bill.
+            engine.release({
+              accountRef: providerRef(accountRef),
+              paymentRef,
+              idempotencyKey: `${id}:outside`,
+            })
+          } else if (failed && !moved) {
+            moved = true
+            secondItemTo(POS_TABLE)
+          }
+        })
+        const { row } = await drive(id, 40, { connectorFor: splitting })
+        expect(paymentTablesEmpty()).toBe(true)
         expect(row).toMatchObject({ state: 'released', reason: 'check_failed' })
         expect(after()).toEqual(ONE_LOOK)
         expect(await alertsOf(id)).toEqual(CHECK_ONLY)
@@ -1439,7 +1467,6 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
 
       it.each([
         ['two items', 'all', () => {}],
-        ['references the POS changed at the move', 'all', newReferences],
         [
           'a waiter’s discount on the payment table',
           1,
@@ -1457,6 +1484,17 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
           expect(await alertsOf(id)).toEqual(CHECK_ONLY)
         },
       )
+
+      it('references the POS changed at the move, and a waiter’s item on the bill: it stays, stranded (#1452)', async () => {
+        const id = await held('all')
+        beforeTheMoveBack(newReferences)
+        const { row } = await drive(id)
+        expect(row).toMatchObject({ state: 'stranded' })
+        expect(await steps(id)).not.toContain('undoIsolate:attempting')
+        // The payment's two items and the waiter's: nothing on the bill proves whose it is.
+        expect(PAYMENT_TABLES.flatMap((table) => rowsOn(table))).toEqual(['2001', '2001', '2002'])
+        expect(await alertsOf(id)).toEqual(TOLD)
+      })
 
       it('an ordinary full cancel of a split line: released with no reading more', async () => {
         const { id, splitting } = await heldAndSplit()
@@ -1527,7 +1565,8 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
           await leftAlone(id, ['2002', '2003'])
         })
 
-        it('its own bill, every line with a new reference: moved back, with no reading more', async () => {
+        /** The last check fails with nothing added to the bill, whose lines have new references. */
+        async function newReferencesAlone() {
           const id = await held('all')
           const paymentRef = providerRef((await stored(id))?.provider_payment_ref ?? '')
           const after = callsFromTheUndo()
@@ -1543,11 +1582,35 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
               idempotencyKey: `${id}:outside`,
             })
           })
+          return { id, after }
+        }
+
+        it('its own bill, every line with a new reference: moved back, with no reading more', async () => {
+          const { id, after } = await newReferencesAlone()
           const { row } = await drive(id)
-          expect(done).toBe(true)
           expect(row).toMatchObject({ state: 'released', reason: 'check_failed' })
           expect(rowsOn(POS_TABLE)).toEqual(['2001', '2002'])
           expect(after()).toEqual(ORDINARY)
+          expect(await alertsOf(id)).toEqual(CHECK_ONLY)
+        })
+
+        it('the same, its move back with no answer yet when a waiter adds an item: waited for, then released', async () => {
+          const { id } = await newReferencesAlone()
+          fault({ on: 'moveRows', from: 2, fault: { kind: 'landsLate' } })
+          for (let run = 0; run < 10; run += 1) {
+            if ((await steps(id)).includes('undoIsolate:unknown:late')) break
+            await drive(id, 1)
+          }
+          till().waiter.addRound(openBills(PAYMENT_TABLES)[0]?.table ?? '', [{ article: '2003' }])
+          await drive(id, 1)
+          // The bill no longer proves itself, but the move back may still land.
+          expect((await stored(id))?.state).toBe('isolated')
+          expect(calls('moveRows')).toBe(2)
+          await pass(id, LATE_LANDING_MS + 1_000)
+          till().settle()
+          const { row } = await drive(id)
+          expect(row).toMatchObject({ state: 'released', reason: 'check_failed' })
+          expect(calls('moveRows')).toBe(2)
           expect(await alertsOf(id)).toEqual(CHECK_ONLY)
         })
       })
@@ -4284,7 +4347,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
           const table = openBillsOn(PAYMENT_TABLES)[0]?.table
           if (table === undefined) throw new Error('nothing was moved')
           parkedOn('30002')
-          // One of its lines is like the payment's own, so the ending can't tell it apart.
+          // One of its lines is like the payment's own: while it stands there, nothing is kept.
           till().waiter.addRound(table, [{ article: '2002', quantity: '2' }, { article: '2001' }])
         })
         expect(await linesLeft(id)).toEqual([])
@@ -4292,7 +4355,9 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         await movedBackByHand()
         await drive(id, 2)
         await stillLocked(id)
-        expect(await checked(id)).toEqual(['not_recorded'])
+        // No move back took that bill, so only the payment's own line is recorded (#1452). The bill
+        // gone, that line is looked for by its reference, and it is not on the guests' table.
+        expect(await checked(id)).toEqual(['not_recorded', 'not_found'])
       })
 
       it('a bill of others beside its own on the payment table: its own is kept, and freed', async () => {
@@ -4464,8 +4529,8 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         await killAfter(id, 'undoIsolate', 'done')
         const bill = openBillsOn([GUEST]).find((one) => one.rows.includes(movedRow()))
         till().waiter.moveLines(bill?.id ?? '', [{ row: movedRow().id }], '30002')
-        // One of its lines is like the payment's own, so the next move back takes it.
-        till().waiter.addRound(table, [{ article: '2002', quantity: '2' }, { article: '2001' }])
+        // Its only line is like the payment's own, so the next move back takes it.
+        till().waiter.addRound(table, [{ article: '2002', quantity: '2' }])
         await drive(id, 3)
         expect(await movesBack(id)).toBe(2)
         // That move was answered `done`, and says nothing of the lines the earlier one took.
