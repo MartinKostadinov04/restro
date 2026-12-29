@@ -3865,6 +3865,30 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
     expect(await alertsOf(id)).toEqual(['payment_check_failed:alerts.answer'])
   })
 
+  // A waiter's item on the payment's own bill, and beside it a waiter's bill like the payment's: the
+  // reference is on one, every line matches on the other, so neither is taken (#1452).
+  it('its own bill with a waiter’s item, a waiter’s bill like the payment’s beside it: neither moves, staff are told', async () => {
+    const id = await held(1)
+    waitersBillBeside(null)
+    const beside = beforeCall
+    beforeCall = (method, args) => {
+      beside(method, args)
+      const own = sim.host.engine.state.bills.find(
+        (bill) =>
+          PAYMENT_TABLES.includes(bill.table) &&
+          bill.state === 'open' &&
+          bill.id !== 'waiters-bill',
+      )
+      const both = sim.host.engine.state.bills.some((bill) => bill.id === 'waiters-bill')
+      if (!both || own === undefined || own.rows.length > 1) return
+      own.rows.push({ ...(own.rows[0] as (typeof own.rows)[number]), id: 'added', amountMinor: 1 })
+    }
+    const { row } = await drive(id)
+    expect(row).toMatchObject({ state: 'stranded' })
+    expect(await steps(id)).not.toContain('undoIsolate:attempting')
+    expect(PAYMENT_TABLES.flatMap((table) => rowsOn(table))).toHaveLength(3)
+  })
+
   // Two bills the same to the line: which one the payment moved can't be told, so neither moves.
   it('a waiter’s bill the same as the payment’s: neither moves, staff are told', async () => {
     const id = await held(1)

@@ -2046,6 +2046,22 @@ async function isolateAcross(
     outcome: ours(onPaymentTable).length > 0 ? 'partly' : await stopped(unrefused, sources, own),
     code,
   })
+  // Whether an earlier run's move without an answer may still land: inside its read-back window,
+  // and the payment's bill does not hold the lines of its table and those before it yet. A no said
+  // meanwhile would call items unmoved that then land (#1452).
+  const stillLanding = async (bills: TableBills['bills']) => {
+    if (before === null || !mayStillLand(before, pos.timings)) return false
+    const upTo: OwnLine[] = []
+    for (const [index, source] of sources.entries()) {
+      upTo.push(...own.filter((line) => line.tableId === source.tableId))
+      const ref = `${payment.id}-isolate-${index + 1}`
+      const calls = await callsOf(env, target, 'isolateLines', ref)
+      if (calls !== null && mayStillLand(calls, pos.timings)) {
+        return !bills.some((bill) => holdsAll(bill, upTo))
+      }
+    }
+    return true
+  }
   // The lines of the tables moved so far. A table's lines have landed when the payment's bill
   // holds them beside these: two tables' lines may be alike (the same item at the same price), so
   // one table's lines alone would match another's that moved first.
@@ -2056,6 +2072,7 @@ async function isolateAcross(
     const bills = ours(onPaymentTable)
     const into = bills[0]
     if (bills.length > 1 || onPaymentTable.bills.length > bills.length) {
+      if (await stillLanding(bills)) return 'later'
       return stop('payment_table_busy', onPaymentTable)
     }
     const ref = `${payment.id}-isolate-${index + 1}`
@@ -3460,14 +3477,13 @@ async function undo(
   const earlier = await callsOf(env, target, 'undoIsolate')
   const own = await ownLines(env, target)
   // Only the payment's own bill goes back; a waiter's bill on the payment table stays there.
-  const mine = billsToMoveBack(onTable, own)
+  const mine = billsToMoveBack(onTable, own, await splitAtTheMove(env, target))
   // Two bills that may each be the payment's: which one it moved can't be told. Staff move it.
   if (mine === null) return 'stranded'
   // A move back whose outcome is unknown may land late: inside the read-back window it is read
   // back, never sent again (D127 3.4, design §5.3).
-  if (mine.length > 0 && earlier !== null && mayStillLand(earlier, pos.timings)) {
-    return 'later'
-  }
+  const mayBeThere = onTable.bills.some((bill) => ownBill(bill, own))
+  if (mayBeThere && earlier !== null && mayStillLand(earlier, pos.timings)) return 'later'
   // After "No receipt" a close was attempted, and it may land after the read-back window (C52):
   // the lines are back only when a fresh read shows every line read on the payment table before a
   // move back, this run's and those an earlier run recorded, on the real table by its POS
@@ -3658,9 +3674,10 @@ async function undoAcross(
   const onTable = await readPos(pos, paymentTable)
   const earlier = await callsOf(env, target, 'undoIsolate')
   const own = await ownLines(env, target)
-  const mine = billsToMoveBack(onTable, own)
+  const mine = billsToMoveBack(onTable, own, await splitAtTheMove(env, target))
   if (mine === null) return 'stranded'
-  if (mine.length > 0 && earlier !== null && mayStillLand(earlier, pos.timings)) return 'later'
+  const mayBeThere = onTable.bills.some((bill) => ownBill(bill, own))
+  if (mayBeThere && earlier !== null && mayStillLand(earlier, pos.timings)) return 'later'
   const proving = payment.reason === 'no_receipt'
   const recorded = proving ? await recordedLines(env, target) : []
   if (recorded === null) return 'not_back'
@@ -3786,23 +3803,25 @@ function ownBill(
   )
 }
 
-/** True when each line of a bill, and at least one, is one of the payment's own lines. */
+/**
+ * True when each line of a bill, and at least one, is one of the payment's own lines. The rest of a
+ * line `split` at the move may keep the reference that was picked, so a split line's reference
+ * counts only with its quantity.
+ */
 function wholeOwnBill(
   bill: TableBills['bills'][number],
-  own: readonly {
-    readonly pos: string | null
-    readonly quantity: string
-    readonly amountMinor: number
-  }[],
+  own: readonly OwnLine[],
+  split: ((line: OwnLine) => boolean) | null = null,
 ): boolean {
   const left = [...own]
   for (const line of bill.lines) {
-    const mine = left.findIndex(
-      (candidate) =>
-        candidate.pos === line.ref.pos ||
-        (quantityKey(candidate.quantity) === quantityKey(line.quantity) &&
-          candidate.amountMinor === line.amountMinor),
-    )
+    const mine = left.findIndex((candidate) => {
+      const sameQuantity = quantityKey(candidate.quantity) === quantityKey(line.quantity)
+      return (
+        (candidate.pos === line.ref.pos && (sameQuantity || split?.(candidate) !== true)) ||
+        (sameQuantity && candidate.amountMinor === line.amountMinor)
+      )
+    })
     if (mine < 0) return false
     left.splice(mine, 1)
   }
@@ -3810,21 +3829,28 @@ function wholeOwnBill(
 }
 
 /**
- * The bills on the payment table a move back takes: those that may be the payment's own. Of several,
- * the one that holds the payment's lines and nothing else; null where that names no single bill.
+ * The bills on the payment table a move back takes (#1452): one that carries the POS reference of a
+ * line the payment moved whole, or one whose every line is the payment's (the POS may give a moved
+ * line a new reference). One line of the same quantity and amount proves nothing, nor does the
+ * reference of a line `split` at the move: its rest may keep it. Of several, the one that
+ * holds the payment's lines and nothing else, unless only another carries a reference; null where
+ * that names no single bill. The known limit: a waiter's bill whose every line is like the
+ * payment's can't be told from it.
  */
 function billsToMoveBack(
   table: TableBills,
-  own: readonly {
-    readonly pos: string | null
-    readonly quantity: string
-    readonly amountMinor: number
-  }[],
+  own: readonly OwnLine[],
+  split: ((line: OwnLine) => boolean) | null,
 ): TableBills['bills'] | null {
-  const mine = table.bills.filter((bill) => ownBill(bill, own))
+  const carries = (bill: TableBills['bills'][number]) =>
+    bill.lines.some((line) => own.some((o) => o.pos === line.ref.pos && split?.(o) !== true))
+  const whole = (bill: TableBills['bills'][number]) => wholeOwnBill(bill, own, split)
+  const mine = table.bills.filter((bill) => carries(bill) || whole(bill))
   if (mine.length <= 1) return mine
-  const whole = mine.filter((bill) => wholeOwnBill(bill, own))
-  return whole.length === 1 ? whole : null
+  const alone = mine.filter(whole)
+  const [one] = alone
+  if (one === undefined || alone.length > 1) return null
+  return carries(one) || !mine.some(carries) ? alone : null
 }
 
 /**
@@ -4047,7 +4073,7 @@ async function movedLines(
   there: TableBills,
   own: Awaited<ReturnType<typeof ownLines>>,
 ): Promise<PaymentStepLines | null> {
-  if (billsToMoveBack(there, own)?.length !== 0) return null
+  if (there.bills.some((bill) => ownBill(bill, own))) return null
   const recorded = await recordedLines(env, target)
   if (recorded === null) return null
   // A move tried again recorded its lines again.

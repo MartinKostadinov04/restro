@@ -1044,10 +1044,11 @@ describe.skipIf(!hasDatabase)("one payment over a linked group's tables", () => 
       expect((await steps(id)).filter((one) => one === 'isolateLines:attempting')).toHaveLength(1)
       expect(await undone(id, 'done')).toBe(1)
       expect(await stored(id)).toMatchObject({ state: 'released' })
-      expect(everyTableRows()).toEqual(before)
-      expect(PAYMENT_TABLES.map((table) => rowsOn(table))).toEqual(
-        PAYMENT_TABLES.map(() => ['2003']),
-      )
+      // This POS puts the late item on the waiter's own bill, which goes back whole to its table:
+      // the first of the two by table id.
+      const withTheirs = (number: TableNumber) =>
+        before.map((rows, index) => (NUMBERS[index] === number ? [...rows, '2003'].sort() : rows))
+      expect([withTheirs('3'), withTheirs('4')]).toContainEqual(everyTableRows())
       expect((await back(id))?.stranded).toBe(false)
     })
 
