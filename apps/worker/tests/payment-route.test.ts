@@ -106,6 +106,7 @@ import {
   type PaymentJobDeps,
   type PaymentRunOutcome,
   PaymentStepRetry,
+  partOfLines,
   paymentStepMs,
   preparePayment,
 } from '../src/jobs/payments'
@@ -1260,10 +1261,17 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
           }
         })
       }
-      /** A waiter moves the payment's second item off the payment table. */
-      const secondItemTo = (table: string) => {
-        const { bill, row } = rowOf('2002', PAYMENT_TABLES)
+      /** A waiter moves the payment's `article` (the first of it there) off the payment table. */
+      const itemTo = (article: string, table: string) => {
+        const { bill, row } = rowOf(article, PAYMENT_TABLES)
         till().waiter.moveLines(bill, [{ row: row.id }], table)
+      }
+      const secondItemTo = (table: string) => itemTo('2002', table)
+      /** The POS gives every line on the payment table a new reference, as a move may. */
+      const newReferences = () => {
+        for (const bill of openBills(PAYMENT_TABLES))
+          for (const [index, row] of bill.rows.entries())
+            Object.assign(row, { id: `given-at-the-move-${index}` })
       }
       const CHECK_ONLY = ['payment_check_failed:alerts.answer']
       const TOLD = [...CHECK_ONLY, 'payment_stranded:alerts.answer']
@@ -1332,13 +1340,24 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
 
       it('a waiter’s identical order on the payment’s own bill is not the missing item: stranded', async () => {
         const id = await held('all')
-        beforeTheMoveBack(() => {
-          // The payment's own, the first of the two: the waiter's stays and goes back with the bill.
-          const { bill, row } = rowOf('2001', PAYMENT_TABLES)
-          till().waiter.moveLines(bill, [{ row: row.id }], '30002')
-        })
+        // The payment's own, the first of the two: the waiter's stays and goes back with the bill.
+        beforeTheMoveBack(() => itemTo('2001', '30002'))
         const { row } = await drive(id)
         expect(rowsOn(POS_TABLE)).toEqual(['2001', '2002'])
+        expect(row).toMatchObject({ state: 'stranded' })
+        expect(await alertsOf(id)).toEqual(TOLD)
+      })
+
+      it('two equal items with new references, one taken away: the other is not both, stranded', async () => {
+        till().waiter.addRound(POS_TABLE, [{ article: '2002', quantity: '2' }])
+        await read()
+        const id = await held('all')
+        beforeTheMoveBack(() => {
+          newReferences()
+          secondItemTo('30002')
+        })
+        const { row } = await drive(id)
+        expect(rowsOn('30002')).toEqual(['2002'])
         expect(row).toMatchObject({ state: 'stranded' })
         expect(await alertsOf(id)).toEqual(TOLD)
       })
@@ -1347,7 +1366,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
        * A waiter raises the item's quantity before the move, at a POS that moves part of a line:
        * the POS splits it, and the reference that was picked stays with the rest.
        */
-      async function heldAndSplit() {
+      async function heldAndSplit(article = '2002') {
         const scenario = loadScenarioFile('demo-bar')
         const switches = {
           ...scenario.switches,
@@ -1358,7 +1377,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         till().waiter.addRound(POS_TABLE, [{ article: '2001' }, { article: '2002', quantity: '2' }])
         await read()
         const id = await held('all')
-        const { row } = rowOf('2002', [POS_TABLE])
+        const { row } = rowOf(article, [POS_TABLE])
         Object.assign(row, { quantity: row.quantity * 2, amountMinor: row.amountMinor * 2 })
         const splitting: typeof connectorFor = (integration, simPolicy) => {
           const real = createSimPosConnector({
@@ -1390,17 +1409,37 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
         expect(await alertsOf(id)).toEqual(TOLD)
       })
 
+      it('the whole item gone, a waiter’s identical order beside a split line: stranded', async () => {
+        const { id, splitting } = await heldAndSplit()
+        beforeTheMoveBack(() => itemTo('2001', '30002'))
+        const { row } = await drive(id, 40, { connectorFor: splitting })
+        expect(rowsOn('30002')).toEqual(['2001'])
+        expect(row).toMatchObject({ state: 'stranded' })
+        expect(await alertsOf(id)).toEqual(TOLD)
+        // The split line is the payment's second.
+        expect(await steps(id)).toContain('isolateLines:attempting:part_of_line_2')
+      })
+
+      it('the whole item already back beside a split line: released after one look, no alert', async () => {
+        const { id, splitting } = await heldAndSplit('2001')
+        beforeTheMoveBack(() => secondItemTo(POS_TABLE))
+        const after = callsFromTheUndo()
+        const { row } = await drive(id, 40, { connectorFor: splitting })
+        expect(row).toMatchObject({ state: 'released', reason: 'check_failed' })
+        expect(after()).toEqual(ONE_LOOK)
+        expect(await alertsOf(id)).toEqual(CHECK_ONLY)
+        expect(await steps(id)).toContain('isolateLines:attempting:part_of_line_1')
+      })
+
+      it('the note of the split lines is a short code: with too many, it means every line', () => {
+        expect(partOfLines([])).toBeNull()
+        expect(partOfLines([1, 3])).toBe('part_of_line_1_3')
+        expect(partOfLines(Array.from({ length: 50 }, (_, at) => at))).toBe('part_of_line')
+      })
+
       it.each([
         ['two items', 'all', () => {}],
-        [
-          'references the POS changed at the move',
-          'all',
-          () => {
-            for (const bill of openBills(PAYMENT_TABLES))
-              for (const [index, row] of bill.rows.entries())
-                Object.assign(row, { id: `given-at-the-move-${index}` })
-          },
-        ],
+        ['references the POS changed at the move', 'all', newReferences],
         [
           'a waiter’s discount on the payment table',
           1,
